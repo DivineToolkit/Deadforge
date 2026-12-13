@@ -3,6 +3,8 @@
 // distance rods, pull back to the animated pose, gravity, collision with the body's capsules).
 //
 // This replays a single clip. Runtime graph blending and world interactions can still differ.
+import { characterShader } from "./characterShader";
+import { useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -88,6 +90,7 @@ type Props = {
 const srcToGl = (p: ArrayLike<number>, out = new THREE.Vector3()) => out.set(p[1] * INCH, p[2] * INCH, p[0] * INCH);
 
 const PhysicsViewer = forwardRef<PhysicsViewerHandle, Props>(function PhysicsViewer(props, ref) {
+  const shaderEnabled = useDeadlockShader();
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<ReturnType<typeof createSim> | null>(null);
   const live = useRef(props);
@@ -98,6 +101,9 @@ const PhysicsViewer = forwardRef<PhysicsViewerHandle, Props>(function PhysicsVie
     api.current = sim;
     return () => sim.dispose();
   }, []);
+  useEffect(() => {
+    api.current?.setShader(shaderEnabled);
+  }, [shaderEnabled]);
   useEffect(() => {
     api.current?.load(props.glb, props.info);
   }, [props.glb, props.info]);
@@ -166,6 +172,8 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   });
   ro.observe(hostEl);
 
+  let shader: ReturnType<typeof characterShader> | undefined;
+  let useShader = false;
   let model: THREE.Object3D | null = null;
   let info: PhysInfo | null = null;
   let nodes: SimNode[] = [];
@@ -239,6 +247,8 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   function clear() {
     stopClip();
     if (model) {
+      shader?.dispose();
+      shader = undefined;
       display.remove(model);
       model.traverse((o) => {
         const m = o as THREE.Mesh;
@@ -300,6 +310,8 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
         if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
       });
       display.add(model);
+      shader = characterShader(gltf, () => {});
+      void shader.set(useShader);
       model.updateMatrixWorld(true);
       build(inf);
       bindConstraints();
@@ -1016,6 +1028,10 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
 
   return {
     load,
+    setShader(on: boolean) {
+      useShader = on;
+      void shader?.set(on);
+    },
     setClip,
     setConstraints,
     refresh,

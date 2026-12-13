@@ -22,18 +22,18 @@ function start() {
 }
 
 /** A picture (data URL, "" when there is nothing to see) of a `.glb`, which is used up. */
-export function drawModel(glb: ArrayBuffer): Promise<string> {
+export function drawModel(glb: ArrayBuffer, shader = false): Promise<string> {
   return new Promise((ok, no) => {
     const id = ++last;
     waiting.set(id, { ok, no });
-    (worker ??= start()).postMessage({ id, glb }, [glb]);
+    (worker ??= start()).postMessage({ id, glb, shader }, [glb]);
     // A model that never finishes must not hold up the others.
     setTimeout(() => waiting.delete(id) && no(new Error("took too long")), 90_000);
   });
 }
 
 /** A picture of a model of the opened mod or the game: the kept one, else a new one. */
-export async function modelThumb(path: string): Promise<string> {
-  const kept = await invoke<string | null>("model_thumb_kept", { path }).catch(() => null);
-  return kept ?? drawModel(await invoke<ArrayBuffer>("model_thumb_glb", { path }));
+export async function modelThumb(path: string, shader: boolean): Promise<string> {
+  const kept = shader ? null : await invoke<string | null>("model_thumb_kept", { path }).catch(() => null);
+  return kept ?? drawModel(await invoke<ArrayBuffer>("model_thumb_glb", { path }), shader);
 }

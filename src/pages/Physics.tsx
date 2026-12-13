@@ -6,6 +6,7 @@ import type { BoneConstraint, ClipInfo } from "../types";
 import { invoke, useExternalEdits } from "../lib/edits";
 import { useUndoable } from "../lib/undo";
 import { AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
+import ShaderToggle from "../components/ShaderToggle";
 import KindPicker from "../components/KindPicker";
 import { asKind, FEELS, KINDS, kindGuess } from "../components/physPresets";
 import { DEFAULT_GROUP, type PhysicsClip, type AddChain, type GroupSetting, type PhysInfo, type PhysicsViewerHandle, type PhysSettings } from "../components/PhysicsViewer";
@@ -371,6 +372,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
           <>
             <div className="phys-head">
               <strong>{modelName(path)}</strong>
+              <ShaderToggle />
               <span className="muted small" title={path}>
                 {path.split("/").slice(0, -1).join("/")}
               </span>

@@ -1,0 +1,124 @@
+import { Color, Mesh, MeshStandardMaterial, Texture } from "three";
+import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
+
+type SourceMaterial = {
+  ints?: Record<string, number>;
+  vectors?: Record<string, number[]>;
+  textures?: Record<string, number>;
+};
+
+const slots = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"] as const;
+type Maps = Partial<Record<typeof slots[number], Texture>>;
+
+// Parameters and transfer curves from the Blender add-on's shader_preview.py.
+// Keep the glTF material's normal maps, skinning, alpha test, AO, metallic response
+// and emission. The packed tint/rim map stores the rim mask in green.
+function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
+  const vectors = params.vectors ?? {};
+  const tint = vectors.g_vSolidOutlineTint ?? [0.05, 0.03, 0.05];
+  const outline = params.ints?.F_SOLID_COLOR_OUTLINE === 0 ? 0 : vectors.TextureNprOutlineMask1?.[0] ?? 0.85;
+  const rim = vectors.TextureRimLightMask1?.[0] ?? 0.15;
+  const inkMap = outline > 0 && maps.g_tNprOutlineMask;
+  const rimMap = maps.g_tTintMaskRimLightMask;
+  const shadowMap = maps.g_tNprTransmissiveColor;
+  mat.customProgramCacheKey = () => 'deadlock-v1-' + [inkMap, rimMap, shadowMap].map(v => Number(!!v)).join("");
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, {
+      dfTint: { value: new Color(tint[0], tint[1], tint[2]) },
+      dfOutline: { value: outline }, dfRim: { value: rim },
+      dfInkMap: { value: inkMap }, dfRimMap: { value: rimMap }, dfShadowMap: { value: shadowMap },
+    });
+    shader.vertexShader = 'varying vec2 dfUv;\n' + shader.vertexShader.replace(
+      '#include <uv_vertex>', '#include <uv_vertex>\n dfUv = uv;');
+    shader.fragmentShader = `
+      varying vec2 dfUv;
+      uniform vec3 dfTint;
+      uniform float dfOutline, dfRim;
+      uniform sampler2D dfInkMap, dfRimMap, dfShadowMap;
+    ` + shader.fragmentShader.replace('#include <lights_physical_fragment>', `
+      float dfFacing = 1.0 - abs(dot(normal, normalize(vViewPosition)));
+      float dfInk = ${inkMap ? "texture2D(dfInkMap, dfUv).r" : "dfOutline"};
+      float dfLight = ${rimMap ? "texture2D(dfRimMap, dfUv).g" : "dfRim"};
+      vec3 dfBase = mix(diffuseColor.rgb, dfTint, clamp((dfFacing - 0.9) * 10.0, 0.0, 1.0) * dfInk);
+      vec3 dfPigment = ${shadowMap ? "sRGBTransferEOTF(texture2D(dfShadowMap, dfUv)).rgb" : "vec3(0.32, 0.30, 0.36)"};
+      // White diffuse illumination in view space, independent of the surface albedo.
+      float dfLux = 0.06;
+      #if NUM_DIR_LIGHTS > 0
+        for (int j = 0; j < NUM_DIR_LIGHTS; ++j) {
+          dfLux += max(0.0, dot(normal, directionalLights[j].direction)) *
+            dot(directionalLights[j].color, vec3(0.2126, 0.7152, 0.0722)) * RECIPROCAL_PI;
+        }
+      #endif
+      float dfShade = 0.72 * (1.0 - smoothstep(0.06, 0.38, dfLux));
+      diffuseColor.rgb = dfBase * mix(vec3(1.0), dfPigment, dfShade);
+      totalEmissiveRadiance += dfBase * dfLight * dfFacing;
+      #include <lights_physical_fragment>
+    `);
+  };
+}
+
+// A controller belongs to one parsed scene. Resolve non-PBR maps only on demand.
+// Reuse materials so toggling never replaces skeleton bindings or restarts playback.
+export function characterShader(gltf: GLTF, invalidate: () => void) {
+  const materials = new Map<MeshStandardMaterial, {
+    compile: MeshStandardMaterial["onBeforeCompile"]; key: MeshStandardMaterial["customProgramCacheKey"];
+    params: SourceMaterial; maps: Maps;
+  }>();
+  const standard = new Set<Texture>();
+  const extra = new Set<Texture>();
+  gltf.scene.traverse(obj => {
+    if (!(obj instanceof Mesh)) return;
+    for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+      if (!(mat instanceof MeshStandardMaterial) || materials.has(mat)) continue;
+      for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
+      if (mat.userData.morphic?.ints?.F_USE_NPR_LIGHTING === 0) continue;
+      materials.set(mat, { compile: mat.onBeforeCompile, key: mat.customProgramCacheKey, params: mat.userData.morphic ?? {}, maps: {} });
+    }
+  });
+  let active = false;
+  let disposed = false;
+  let ready: Promise<void> | undefined;
+  async function load() {
+    const pending = new Map<number, Array<{ maps: Maps; slot: typeof slots[number] }>>();
+    for (const { params, maps } of materials.values()) {
+      for (const slot of slots) {
+        const index = params.textures?.[slot];
+        if (index == null || !gltf.parser.json.textures?.[index]) continue;
+        if (!pending.has(index)) pending.set(index, []);
+        pending.get(index)!.push({ maps, slot });
+      }
+    }
+    await Promise.all(Array.from(pending, async ([index, targets]) => {
+      const tex = await gltf.parser.getDependency("texture", index).catch(() => null);
+      if (!tex) return;
+      if (!standard.has(tex) && !extra.has(tex)) {
+        extra.add(tex);
+        if (disposed) tex.dispose();
+      }
+      if (disposed) return;
+      for (const { maps, slot } of targets) maps[slot] = tex;
+    }));
+  }
+  return {
+    async set(on: boolean) {
+      if (disposed || active === on) return;
+      active = on;
+      if (on) await (ready ??= load());
+      if (disposed || on !== active) return;
+      for (const [mat, data] of materials) {
+        if (on) shade(mat, data.params, data.maps);
+        else {
+          mat.onBeforeCompile = data.compile;
+          mat.customProgramCacheKey = data.key;
+        }
+        mat.needsUpdate = true;
+      }
+      invalidate();
+    },
+    dispose() {
+      disposed = true;
+      extra.forEach(tex => tex.dispose());
+      materials.clear();
+    },
+  };
+}

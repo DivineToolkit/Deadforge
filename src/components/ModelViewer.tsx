@@ -1,3 +1,5 @@
+import { characterShader } from "./characterShader";
+import ShaderToggle, { useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import * as THREE from "three";
 import { RotateCcw } from "lucide-react";
@@ -30,6 +32,7 @@ type Callbacks = {
 type Viewer = ViewerHandle & {
   load(glb: ArrayBuffer): Promise<Stats | null>;
   setConstraints(list: BoneConstraint[]): void;
+  setShader(on: boolean): void;
   setWireframe(on: boolean): void;
   resetView(): void;
   dispose(): void;
@@ -142,6 +145,8 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
 
   let model: THREE.Object3D | null = null;
   let wireframe = false;
+  let useShader = false;
+  let shader: ReturnType<typeof characterShader> | undefined;
   let loadToken = 0;
   let disposed = false;
   const home = { pos: new THREE.Vector3(0, 1, 3), target: new THREE.Vector3(0, 0.5, 0) };
@@ -257,6 +262,8 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   function clearModel() {
     dropAnimation();
     if (!model) return;
+    shader?.dispose();
+    shader = undefined;
     scene.remove(model);
     disposeTree(model);
     model = null;
@@ -310,6 +317,8 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
           if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
         });
         scene.add(model);
+        shader = characterShader(gltf, requestRender);
+        void shader.set(useShader);
         bindConstraints();
         applyWireframe();
         frame(model);
@@ -409,6 +418,10 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
       bindConstraints();
     },
 
+    setShader(on) {
+      useShader = on;
+      void shader?.set(on);
+    },
     setWireframe(on) {
       wireframe = on;
       applyWireframe();
@@ -451,6 +464,7 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
 ) {
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
+  const shader = useDeadlockShader();
   const [wire, setWire] = useState(false);
   const [stats, setStats] = useState<Stats | null>(null);
   const [error, setError] = useState("");
@@ -504,6 +518,10 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
   }, [constraints]);
 
   useEffect(() => {
+    viewer.current?.setShader(shader);
+  }, [shader]);
+
+  useEffect(() => {
     viewer.current?.setWireframe(wire);
   }, [wire]);
 
@@ -514,6 +532,7 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
         <button className="vb-btn" onClick={() => viewer.current?.resetView()}>
           <RotateCcw size={14} /> Reset view
         </button>
+        <ShaderToggle />
         <label>
           <input type="checkbox" checked={wire} onChange={(e) => setWire(e.target.checked)} /> wireframe
         </label>

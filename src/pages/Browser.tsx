@@ -7,6 +7,7 @@ import { useHeroNames } from "../lib/heroes";
 import GameTest from "../components/GameTest";
 import Preview from "../components/Preview";
 import { fileKind, fmtSize, KIND_ORDER } from "../components/fileTypes";
+import ShaderToggle from "../components/ShaderToggle";
 import { Boxes, Check, ImageUp, ChevronRight, Copy, Download, Droplet, Undo2, Folder, FolderOpen, LayoutGrid, Link2, List, Package, PackagePlus, Play, Search, SquareCheck, Unlink, X } from "lucide-react";
 import FileThumb from "../components/FileThumb";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
@@ -477,6 +478,9 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                 </>
               )}
               <span className="view-tools">
+                {(rows.some(r => r.ext === "vmdl_c") ||
+                  (view === "grid" && folders.some(f => samples[f.name]?.some(path => path.endsWith(".vmdl_c"))))) &&
+                  <ShaderToggle />}
         {vpkPath && (
           <label className="small game-toggle" title="Also list the game's own files, so you can replace things your mod does not have yet (like models/abilities/astro_explosive)">
             <input

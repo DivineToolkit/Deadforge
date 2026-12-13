@@ -1,11 +1,12 @@
 // Draws pictures of models on a thread of its own, so the app stays smooth meanwhile: one small
 // renderer, used for one model at a time.
-type Kit = { draw: (glb: ArrayBuffer) => Promise<string> };
+type Kit = { draw: (glb: ArrayBuffer, shader: boolean) => Promise<string> };
 let kit: Promise<Kit> | null = null;
 
 async function build(): Promise<Kit> {
   const THREE = await import("three");
   const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
+  const { characterShader } = await import("./characterShader");
   const { RoomEnvironment } = await import("three/examples/jsm/environments/RoomEnvironment.js");
   const SIZE = 320;
   const canvas = new OffscreenCanvas(SIZE, SIZE);
@@ -29,10 +30,12 @@ async function build(): Promise<Kit> {
   const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 5000);
   const loader = new GLTFLoader();
   return {
-    async draw(glb) {
+    async draw(glb, shader) {
       const gltf = await loader.parseAsync(glb, "");
       const root = gltf.scene;
+      const effect = shader ? characterShader(gltf, () => {}) : undefined;
       try {
+        await effect?.set(true);
         scene.add(root);
         root.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(root);
@@ -60,6 +63,7 @@ async function build(): Promise<Kit> {
         const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.85 });
         return new FileReaderSync().readAsDataURL(blob);
       } finally {
+        effect?.dispose();
         scene.remove(root);
         root.traverse((o) => {
           const m = o as InstanceType<typeof THREE.Mesh>;
@@ -84,13 +88,13 @@ async function build(): Promise<Kit> {
 declare class FileReaderSync {
   readAsDataURL(b: Blob): string;
 }
-const self_ = self as unknown as { onmessage: (e: MessageEvent<{ id: number; glb: ArrayBuffer }>) => void; postMessage: (m: unknown) => void };
+const self_ = self as unknown as { onmessage: (e: MessageEvent<{ id: number; glb: ArrayBuffer; shader: boolean }>) => void; postMessage: (m: unknown) => void };
 let turn = Promise.resolve();
 self_.onmessage = (e) => {
-  const { id, glb } = e.data;
+  const { id, glb, shader } = e.data;
   turn = turn.then(async () => {
     try {
-      self_.postMessage({ id, url: await (await (kit ??= build())).draw(glb) });
+      self_.postMessage({ id, url: await (await (kit ??= build())).draw(glb, shader) });
     } catch (err) {
       self_.postMessage({ id, error: String(err) });
     }

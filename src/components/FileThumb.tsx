@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import type { ColorSlot } from "../types";
 import { fileKind } from "./fileTypes";
 import { modelThumb } from "./modelThumb";
+import { useDeadlockShader } from "./ShaderToggle";
 import Thumb from "./Thumb";
 
 const canvas = (w: number, h: number) => {
@@ -79,6 +80,7 @@ export const hasThumb = (ext: string) => /^(vtex_c|vmat_c|vmdl_c|vpcf_c|vsnd_c)$
 
 /** `ver` changes when edits change what files look like. */
 export default function FileThumb({ path, ext, ver, className, icon = 30 }: { path: string; ext: string; ver: string | number; className?: string; icon?: number }): ReactNode {
+  const shader = useDeadlockShader() && ext === "vmdl_c";
   const k = fileKind(ext);
   const cls = `${className ?? ""} ft-${k.tone} th-${k.id}`;
   if (!hasThumb(ext))
@@ -89,11 +91,11 @@ export default function FileThumb({ path, ext, ver, className, icon = 30 }: { pa
     );
   const load =
     ext === "vmdl_c"
-      ? () => modelThumb(path)
+      ? () => modelThumb(path, shader)
       : ext === "vpcf_c"
         ? () => effectThumb(path)
         : ext === "vsnd_c"
           ? () => soundThumb(path)
           : () => invoke<{ data_url: string }>("preview_texture", { path, maxDim: 256, opaque: /^(materials|models)\//.test(path) }).then((d) => d.data_url);
-  return <Thumb id={`f:${ver}:${path}`} lane={ext === "vmdl_c" ? "model" : "file"} className={cls + (ext === "vtex_c" ? " checker" : "")} load={load} fallback={<k.icon size={icon} />} />;
+  return <Thumb id={`f:${ver}:${path}${shader ? ":shader" : ""}`} lane={ext === "vmdl_c" ? "model" : "file"} className={cls + (ext === "vtex_c" ? " checker" : "")} load={load} fallback={<k.icon size={icon} />} />;
 }
