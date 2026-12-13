@@ -12,7 +12,8 @@ const k = (id: string, name: string, cat: KindPreset["cat"], match: RegExp, hint
   hint,
   cat,
   match,
-  set: { stiff_top, stiff_tip, gravity, bend, radius, radius_tip, friction },
+  // Keep built-in padding modest. Manual thickness controls retain their full range.
+  set: { stiff_top, stiff_tip, gravity, bend, radius: Math.min(radius, 0.6), radius_tip: Math.min(radius_tip, 1), friction },
 });
 
 /** Most specific first: the first whose names fit is the one suggested. */
@@ -51,7 +52,7 @@ export const KINDS: KindPreset[] = [
   k("tentacle", "Tentacle", "Body parts", /tentacle|tongue/i, "Floats and curls: no gravity", [0.7, 0.1, 0, 0.3, 0.5, 0.5, 0]),
   k("antenna", "Antenna", "Body parts", /antenna/i, "Thin and whippy", [0.75, 0.3, 0.3, 1, 0.3, 0.3, 0]),
 ];
-export const KIND_CATS = ["Hair", "Clothes", "Dangling", "Body parts"] as const;
+
 const byId = (id: string) => KINDS.find((x) => x.id === id)!;
 
 /** The kind some bones look like, going by their names (null = can't tell). */
@@ -62,10 +63,6 @@ export function kindGuess(bones: string[]): KindPreset | null {
   return hit;
 }
 export const presetOr = (bones: string[]): KindPreset => kindGuess(bones) ?? byId("tail");
-
-const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
-/** Which kind's numbers a chain has right now. */
-export const kindOfChain = (c: AddChain) => KINDS.find((p) => Object.entries(p.set).every(([key, v]) => near((c as unknown as Record<string, number>)[key] ?? c.radius, v as number)))?.id ?? null;
 
 // ---- Jiggle ---------------------------------------------------------------------------------
 
@@ -95,8 +92,6 @@ export const JIGGLES: JigglePreset[] = [
   j("jelly", "Jelly", "Wobbles every way for ages", [60, 0.8, null, null, 45, 0, 60, 1.2, 1.4]),
 ];
 export const jiggleGuess = (bone: string) => JIGGLES.find((p) => p.match?.test(bone)) ?? JIGGLES.find((p) => p.id === "soft")!;
-export const jiggleOf = (c: AddChain) => JIGGLES.find((p) => Object.entries(p.set).every(([key, v]) => { const now = (c as unknown as Record<string, number | null | undefined>)[key] ?? null; return v === null ? now === null : now !== null && near(now, v as number); }))?.id ?? null;
-
 // ---- The model's own parts --------------------------------------------------------------------
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -114,8 +109,8 @@ export function asKind(p: KindPreset, nodes: PhysNode[]): GroupSetting {
     stiffness: Math.max(0.05, times(goal, mean(list.map((n) => n.anim_force)), 4)),
     gravity: times(p.set.gravity * 360, mean(list.map((n) => n.gravity)), 3),
     weight: 1,
-    radius: times((p.set.radius + (p.set.radius_tip ?? p.set.radius)) / 2, mean(list.map((n) => n.radius)), 4),
-    friction: times(p.set.friction, mean(list.map((n) => n.friction)), 3),
+    radius: times((p.set.radius + (p.set.radius_tip ?? p.set.radius)) / 2, mean(list.map((n) => n.radius)), 1),
+    friction: times(p.set.friction, mean(list.map((n) => n.friction)), 1),
   };
 }
 

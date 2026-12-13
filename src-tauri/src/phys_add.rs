@@ -25,6 +25,8 @@ pub struct AddChain {
     pub stiff_tip: f64,
     #[serde(default = "d_one")]
     pub gravity: f64,
+    #[serde(default = "collision_on")]
+    pub collision: bool,
     /// Thickness in inches when it hits the body.
     #[serde(default = "d_one")]
     pub radius: f64,
@@ -61,6 +63,9 @@ pub struct AddChain {
 }
 fn d_bounce_damp() -> f64 {
     5.0
+}
+fn collision_on() -> bool {
+    true
 }
 fn d_top() -> f64 {
     0.35
@@ -594,7 +599,7 @@ fn merge(fe: &mut Value, phys: &Value, sk: &Skeleton, chains: &[AddChain], body:
                 gravity: c.gravity,
                 radius: (c.radius + (c.radius_tip.unwrap_or(c.radius) - c.radius) * t).max(0.0),
                 friction: c.friction.clamp(0.0, 1.0),
-                mask: 15,
+                mask: if c.collision { 15 } else { 0 },
             });
         }
     }

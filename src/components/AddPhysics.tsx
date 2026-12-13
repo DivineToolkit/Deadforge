@@ -2,7 +2,7 @@
 import { useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import type { AddChain, PhysSettings } from "./PhysicsViewer";
-import { JIGGLES, jiggleGuess, jiggleOf, kindGuess, kindOfChain, presetOr } from "./physPresets";
+import { JIGGLES, jiggleGuess, kindGuess, KINDS, presetOr } from "./physPresets";
 import KindPicker from "./KindPicker";
 
 export type AddBone = { name: string; parent: number; pos: [number, number, number]; cloth: "moving" | "fixed" | null; body: boolean; /** Some of the mesh moves with it. */ skinned?: boolean };
@@ -261,7 +261,8 @@ export function AddPhysicsEditor({ chain, full, onChange, onRemove }: { chain: A
         </span>
       </div>
     ));
-  const onKind = jiggle ? jiggleOf(chain) : kindOfChain(chain);
+  const { stiff_top, stiff_tip, gravity, bend, radius, radius_tip = radius, friction, collision = true,
+    spring, damping, spring2 = null, damping2 = null, angle, sag = 0, bounce = 0, bounce_damping = 5, bounce_max = 1 } = chain;
   return (
     <>
       <div className="phys-edit-head">
@@ -294,13 +295,9 @@ export function AddPhysicsEditor({ chain, full, onChange, onRemove }: { chain: A
       </div>
       {jiggle ? (
         <>
-          <div className="phys-presets">
-            {JIGGLES.map((p) => (
-              <button key={p.id} className={"ghost small" + (onKind === p.id ? " on" : "")} title={p.hint} onClick={() => onChange({ ...chain, ...p.set })}>
-                {p.name}
-              </button>
-            ))}
-          </div>
+          <KindPicker key={chain.bones[0]} scope="jiggle" options={JIGGLES}
+            current={{ spring, damping, spring2, damping2, angle, sag, bounce, bounce_damping, bounce_max }}
+            onPick={set => onChange({ ...chain, ...set })} />
           {sliders(SWAY)}
           <label className="vfx-check small phys-opt">
             <input type="checkbox" checked={split} onChange={(e) => onChange({ ...chain, spring2: e.target.checked ? chain.spring : null, damping2: e.target.checked ? chain.damping : null })} />
@@ -316,8 +313,16 @@ export function AddPhysicsEditor({ chain, full, onChange, onRemove }: { chain: A
         </>
       ) : (
         <>
-          <KindPicker on={onKind} suggested={kindGuess(chain.bones)?.id ?? null} onPick={(p) => onChange({ ...chain, ...p.set })} />
-          {sliders(CHAIN)}
+          <KindPicker key={chain.bones[0]} scope="chain" suggested={kindGuess(chain.bones)?.id}
+            options={KINDS.map(p => ({ ...p, set: { ...p.set, radius_tip: p.set.radius_tip ?? p.set.radius, collision: true } }))}
+            current={{ stiff_top, stiff_tip, gravity, bend, radius, radius_tip: radius_tip ?? radius, friction, collision }}
+            onPick={set => onChange({ ...chain, ...set })} />
+          {sliders(CHAIN.slice(0, 4))}
+          <label className="vfx-check small phys-opt">
+            <input type="checkbox" checked={collision} onChange={e => onChange({ ...chain, collision: e.target.checked })} />
+            Body collision
+          </label>
+          {collision && sliders(CHAIN.slice(4))}
         </>
       )}
     </>

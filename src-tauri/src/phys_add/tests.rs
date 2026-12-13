@@ -13,6 +13,33 @@ fn chain(b: &[&str]) -> AddChain {
 }
 
 #[test]
+fn chain_collision_mask() {
+    let mut c = chain(&["root", "tip"]);
+    assert!(c.collision, "older settings keep body collisions");
+    if std::env::var("DF_GAME").is_err() {
+        return;
+    }
+    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let b = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
+    let bones = offer(&b).unwrap().bones;
+    let tip = bones.iter().find(|x| {
+        if x.body || x.cloth.is_some() || x.parent < 0 {
+            return false;
+        }
+        let parent = &bones[x.parent as usize];
+        !parent.body && parent.cloth.is_none() && parent.pos != x.pos
+    }).unwrap();
+    c.bones = vec![bones[tip.parent as usize].name.clone(), tip.name.clone()];
+    let don = donors(&v);
+    for (enabled, mask) in [(true, 15), (false, 0)] {
+        c.collision = enabled;
+        let out = add(&b, std::slice::from_ref(&c), &[], &don).unwrap();
+        let fe = fe_value(&out).unwrap();
+        assert_eq!(int(&list(&fe, "m_TreeCollisionMasks")[0]), Some(mask));
+    }
+}
+
+#[test]
 fn hash_matches_valve() {
     assert_eq!(name_hash("b0"), 2574596613);
     assert_eq!(name_hash("head"), 1237665725);

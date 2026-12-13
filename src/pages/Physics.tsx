@@ -73,9 +73,11 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const [playing, setPlaying] = useState(true);
   const [inPlace, setInPlace] = useState(true);
   const [clipErr, setClipErr] = useState("");
+  const [wind, setWind] = useState(4);
+  const [windAngle, setWindAngle] = useState(0);
   const [speed, setSpeed] = useState(1);
-  const [showPoints, setShowPoints] = useState(true);
-  const [showColliders, setShowColliders] = useState(true);
+  const [showPoints, setShowPoints] = useState(false);
+  const [showColliders, setShowColliders] = useState(false);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
   const [note, setNote] = useState("");
@@ -365,7 +367,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
             <div className="phys-stage">
               {glb && info && (
                 <Suspense fallback={null}>
-                  <PhysicsViewer ref={viewer} glb={glb} info={info} settings={settings} clip={clipGlb} constraints={constraints} playing={playing} inPlace={inPlace} speed={speed} showPoints={showPoints} showColliders={showColliders} focus={focus} />
+                  <PhysicsViewer ref={viewer} glb={glb} info={info} settings={settings} clip={clipGlb} constraints={constraints} playing={playing} inPlace={inPlace} speed={speed} wind={wind} windAngle={windAngle} showPoints={showPoints} showColliders={showColliders} focus={focus} />
                 </Suspense>
               )}
               {busy && (
@@ -374,11 +376,23 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                   <span>{busy}</span>
                 </div>
               )}
+              <div className="phys-wind" title="Wind affects only the preview">
+                <label><Wind size={15} /> Wind
+                  <input type="range" min={0} max={20} step={1} value={wind} onChange={e => setWind(+e.target.value)} />
+                  <span>{wind ? wind * 5 + "%" : "Off"}</span>
+                </label>
+                <select aria-label="Wind direction" disabled={!wind} value={windAngle} onChange={e => setWindAngle(+e.target.value)}>
+                  <option value={0}>+X</option>
+                  <option value={180}>−X</option>
+                  <option value={90}>+Z</option>
+                  <option value={270}>−Z</option>
+                </select>
+              </div>
               <div className="phys-toolbar">
-                <button className="icon-btn" title={playing ? "Pause" : "Play"} disabled={clipIdx === null} onClick={() => setPlaying(!playing)}>
+                <button className="icon-btn" title={playing ? "Pause" : "Play"} disabled={!glb} onClick={() => setPlaying(!playing)}>
                   {playing ? <Pause size={15} /> : <Play size={15} />}
                 </button>
-                <input className="phys-clip-find" placeholder={`Search ${clips.filter((c) => !c.additive).length} game animations…`} value={clipFilter} onChange={(e) => setClipFilter(e.target.value)} />
+                <input className="phys-clip-find" placeholder={`Find animation…`} value={clipFilter} onChange={(e) => setClipFilter(e.target.value)} />
                 <select className="phys-clip" value={clipIdx ?? ""} onChange={(e) => path && pickClip(path, e.target.value === "" ? null : +e.target.value)}>
                   <option value="">Bind pose (no animation)</option>
                   {shownClips.map((c) => (
@@ -398,7 +412,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                   <input type="checkbox" checked={showPoints} onChange={(e) => setShowPoints(e.target.checked)} /> points
                 </label>
                 <label className="vfx-check small">
-                  <input type="checkbox" checked={showColliders} onChange={(e) => setShowColliders(e.target.checked)} /> collision
+                  <input type="checkbox" checked={showColliders} onChange={(e) => setShowColliders(e.target.checked)} /> colliders
                 </label>
                 <button className="icon-btn" title="Drop the physics back to rest" onClick={() => viewer.current?.reset()}>
                   <RotateCcw size={15} />
@@ -435,25 +449,17 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                       reset
                     </button>
                   </div>
-                  <div className="kinds-row">
-                    <span className="muted small">Feel</span>
-                    <div className="phys-presets">
-                      {FEELS.map((f) => {
-                        const g = group(selGroup.id);
-                        const on = Object.entries(f.set).every(([k, v]) => Math.abs(g[k as keyof typeof f.set] - v) < 1e-6) && (f.id !== "own" || isDefault(g));
-                        return (
-                          <button key={f.id} disabled={!g.on} className={"ghost small" + (on ? " on" : "")} title={f.hint} onClick={() => setGroup(selGroup.id, { ...g, ...f.set, ...(f.id === "own" ? { radius: 1 } : {}) })}>
-                            {f.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
                   {(() => {
                     const nodes = selGroup.nodes.map((i) => info!.nodes[i]);
-                    const g = group(selGroup.id);
-                    const same = (a: GroupSetting) => SLIDERS.every((s) => Math.abs(a[s.key] - g[s.key]) < 1e-6);
-                    return <KindPicker disabled={!g.on} on={KINDS.find((p) => !isDefault(g) && same(asKind(p, nodes)))?.id ?? null} suggested={kindGuess([selGroup.label, ...nodes.map((n) => n.name)])?.id ?? null} onPick={(p) => setGroup(selGroup.id, asKind(p, nodes))} />;
+                    const { on, ...current } = group(selGroup.id);
+                    const feels = FEELS.map(f => ({ ...f, cat: "Feel", set: { ...f.set, radius: f.id === "own" ? 1 : current.radius } }));
+                    const kinds = KINDS.map(p => {
+                      const { on, ...set } = asKind(p, nodes);
+                      return { ...p, set };
+                    });
+                    return <KindPicker key={selGroup.id} scope="group" disabled={!on} current={current}
+                      options={[...feels, ...kinds]} suggested={kindGuess([selGroup.label, ...nodes.map(n => n.name)])?.id}
+                      onPick={set => setGroup(selGroup.id, { on, ...set })} />;
                   })()}
                   {SLIDERS.map((s) => {
                     const g = group(selGroup.id);

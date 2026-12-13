@@ -32,7 +32,7 @@ export type PhysGroup = { id: string; label: string; kind: "bones" | "cloth"; an
 export type PhysCollider = { id: string; kind: "capsule" | "sphere"; node: number; spheres: [number, number, number, number][]; mask: number };
 export type GroupSetting = { on: boolean; stiffness: number; gravity: number; radius: number; weight: number; friction: number };
 /** Bones given physics they did not have: two or more are a chain, one is a jiggle bone. */
-export type AddChain = { bones: string[]; stiff_top: number; stiff_tip: number; gravity: number; radius: number; radius_tip?: number | null; bend: number; friction: number; spring: number; damping: number; angle: number; spring2?: number | null; damping2?: number | null; sag?: number; bounce?: number; bounce_damping?: number; bounce_max?: number };
+export type AddChain = { collision?: boolean; bones: string[]; stiff_top: number; stiff_tip: number; gravity: number; radius: number; radius_tip?: number | null; bend: number; friction: number; spring: number; damping: number; angle: number; spring2?: number | null; damping2?: number | null; sag?: number; bounce?: number; bounce_damping?: number; bounce_max?: number };
 export type PhysSettings = { groups: Record<string, GroupSetting>; colliders: Record<string, number>; added: AddChain[]; added_body: string[]; /** How loose to make the hair and skirts the model already has (0 = as they are). */ loose: number };
 export type PhysInfo = {
   path: string;
@@ -64,6 +64,8 @@ type Props = {
   constraints: BoneConstraint[];
   playing: boolean;
   speed: number;
+  wind: number;
+  windAngle: number;
   /** Keep the model on the spot when the animation walks it away. */
   inPlace: boolean;
   settings: PhysSettings;
@@ -121,6 +123,7 @@ type SimNode = {
   grav: number;
   vtx: number;
   force: number;
+  friction: number;
   damp: number;
   radius: number;
   mask: number;
@@ -403,6 +406,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
         grav: n.gravity * INCH,
         vtx: n.anim_vertex,
         force: n.anim_force,
+        friction: n.friction,
         damp: n.damping,
         radius: n.radius * INCH,
         mask: n.mask,
@@ -549,9 +553,11 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     for (const n of nodes) {
       const raw = info.nodes[n.i];
       const gs = (n.group && s.groups[n.group]) || DEFAULT_GROUP;
+      n.force = Math.min(0.99, raw.anim_force * gs.stiffness);
       n.vtx = gs.on ? Math.min(0.99, raw.anim_vertex * gs.stiffness) : 1;
       n.grav = raw.gravity * INCH * gs.gravity;
       n.inv = raw.inv_mass > 0 && gs.weight > 0 ? raw.inv_mass / gs.weight : raw.inv_mass;
+      n.friction = Math.min(1, raw.friction * gs.friction);
       n.radius = raw.radius * INCH * gs.radius;
     }
     const col = pointsObj.geometry.getAttribute("color") as THREE.BufferAttribute;
@@ -594,6 +600,9 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   const tmpA = new THREE.Vector3();
   const tmpC = new THREE.Vector3();
   const down = new THREE.Vector3(0, -1, 0);
+  // Preview-only acceleration in m/s^2. Keep gusts coherent across connected points.
+  const breeze = new THREE.Vector3();
+  let windTime = 0;
   function step(dt: number) {
     const st = props();
     const gscale = info?.gravity_scale ?? 1;
@@ -608,6 +617,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       n.prev.copy(n.x);
       n.x.add(tmpV);
       n.x.addScaledVector(down, n.grav * gscale * dt * dt);
+      n.x.addScaledVector(breeze, dt * dt);
       // spring toward the animated pose
       if (n.force > 0) n.x.addScaledVector(tmpV.copy(n.target).sub(n.x), Math.min(1, n.force * 0.02));
     }
@@ -647,7 +657,14 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
           tmpV.copy(n.x).sub(tmpC);
           const d = tmpV.length();
           const min = r + n.radius;
-          if (d < min && d > 1e-7) n.x.copy(tmpC).addScaledVector(tmpV, min / d);
+          if (d < min && d > 1e-7) {
+            tmpV.divideScalar(d);
+            n.x.copy(tmpC).addScaledVector(tmpV, min);
+            // Reduce sliding along the contact surface by the friction impulse.
+            tmpA.subVectors(n.x, n.prev);
+            tmpA.addScaledVector(tmpV, -tmpA.dot(tmpV));
+            n.prev.add(tmpA.clampLength(0, n.friction * (min - d)));
+          }
         }
       }
     }
@@ -714,6 +731,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
         const v0 = jig.v.dot(axis);
         jig.v.addScaledVector(axis, (v0 + dir.dot(axis) * k * dt) / (1 + c * dt) - v0);
       }
+      jig.v.addScaledVector(breeze, dt);
       jig.v.y -= jig.sag * dt;
       jig.x.addScaledVector(jig.v, dt);
       // Fixed arm length, and no further than the limit from the animated direction.
@@ -808,10 +826,10 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     const dt = last ? Math.min((ts - last) / 1000, 1 / 20) : 1 / 60;
     last = ts;
     const st = props();
-    if (model && (nodes.length || mixer)) {
+    if (model && st.playing && (nodes.length || mixer)) {
       const sdt = dt * st.speed;
       unturn();
-      if (mixer && action && st.playing) {
+      if (mixer && action) {
         mixer.update(sdt);
         // The clip looped: the body jumped back, so start the cloth from the new pose.
         const jumped = action.time < lastTime;
@@ -823,7 +841,11 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
         afterAnim();
         updateTargets();
       }
-      const sub = 2;
+      windTime += sdt;
+      const angle = st.windAngle * Math.PI / 180 + 0.22 * Math.sin(windTime * 1.7);
+      const gust = 0.75 + 0.4 * Math.sin(windTime * 2.4) + 0.15 * Math.sin(windTime * 5.3);
+      breeze.set(Math.cos(angle), 0.12 * Math.sin(windTime * 3), Math.sin(angle)).multiplyScalar(st.wind * gust);
+      const sub = Math.max(1, Math.round(sdt * 120));
       jiggleGoals();
       for (let i = 0; i < sub; i++) step(sdt / sub);
       for (let i = 0; i < 4; i++) stepJiggles(sdt / 4);
@@ -862,6 +884,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     }
   }
   function resetSim() {
+    windTime = 0;
     unturn();
     for (const t of turners) if (t.jig) t.jig.init = false;
     if (model) {

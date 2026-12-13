@@ -1458,20 +1458,22 @@ html.reduce-motion .kofi-heart { animation: none; }
 .phys-stage { position: relative; height: 460px; min-height: 300px; flex: none; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: radial-gradient(120% 90% at 50% 0%, rgba(var(--accent-rgb),.14), transparent 60%), #0e0b14; }
 .pv-canvas { position: absolute; inset: 0; }
 .pv-canvas canvas { display: block; }
-.phys-toolbar { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 10px; border-radius: 10px; background: rgba(10,8,16,.7); backdrop-filter: blur(4px); }
+.phys-toolbar { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-radius: 10px; background: rgba(10,8,16,.7); backdrop-filter: blur(4px); }
 .phys-toolbar .seg { display: flex; gap: 2px; }
 .phys-toolbar .seg button { padding: 3px 9px; font-size: 12px; }
 .phys-toolbar .seg button.on { border-color: var(--accent); color: var(--accent); }
 .phys-toolbar label { display: flex; align-items: center; gap: 6px; }
-.phys-toolbar input[type=range] { width: 90px; }
-.phys-edit { max-width: 760px; }
+
+.phys-edit { max-width: 960px; }
 .phys-edit-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .phys-slider { display: grid; grid-template-columns: 120px 1fr 56px; align-items: center; gap: 12px; margin: 6px 0; font-size: 13px; }
 .phys-val { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .phys-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .phys-actions button { display: inline-flex; align-items: center; gap: 6px; }
-.phys-clip-find { width: 170px; padding: 3px 8px; font-size: 12px; }
-.phys-clip { max-width: 240px; font-size: 12px; }
+.phys-clip-find { width: 130px; padding: 3px 8px; font-size: 12px; }
+.phys-clip { flex: 1 1 115px; min-width: 100px; max-width: 240px; font-size: 12px; }
+.phys-toolbar .icon-btn { padding: 5px; min-width: 26px; }
+.phys-toolbar input[type=range] { width: 68px; }
 .phys-toolbar .icon-btn:disabled { opacity: .4; }
 
 /* Temperature colors (Recolor) */
@@ -1501,12 +1503,16 @@ html.reduce-motion .kofi-heart { animation: none; }
 .pal-swatch { width: 34px; height: 10px; border-radius: 3px; display: inline-block; }
 
 /* ---------- physics presets by kind ---------- */
-.kinds { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
-.kinds-row { display: grid; grid-template-columns: 80px 1fr; align-items: baseline; gap: 8px; margin-bottom: 4px; }
-.kinds-row .phys-presets { margin: 0; }
-.phys-presets button { background: rgba(255,255,255,.05); padding: 2px 10px; }
-.phys-presets button.on { background: var(--sel); color: var(--lilac); box-shadow: 0 0 0 1px rgba(var(--lilac-rgb),.35) inset; }
-.phys-presets button.tip { box-shadow: 0 0 0 1px rgba(var(--lilac-rgb),.35) inset; color: var(--text); }
+.phys-presets, .phys-presets label, .phys-presets form, .phys-wind, .phys-wind label {
+  display: flex; align-items: center; gap: 8px; font-size: 13px;
+}
+.phys-presets form { flex-wrap: wrap; }
+.phys-presets select { width: 200px; }
+.phys-presets input { width: 160px; }
+.phys-wind { position: absolute; top: 10px; right: 10px; background: rgba(10,8,16,.78); padding: 5px 9px; border-radius: 10px; }
+.phys-wind input { width: 96px; }
+.phys-wind span { min-width: 34px; font-variant-numeric: tabular-nums; }
+.phys-wind select, .phys-presets select, .phys-presets input { padding: 4px 8px; font-size: 13px; }
 .phys-opt { margin: 8px 0 4px; }
 .phys-slider { grid-template-columns: 150px 1fr 60px; }
 
