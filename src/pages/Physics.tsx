@@ -8,7 +8,7 @@ import { useUndoable } from "../lib/undo";
 import { AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
 import KindPicker from "../components/KindPicker";
 import { asKind, FEELS, KINDS, kindGuess } from "../components/physPresets";
-import { DEFAULT_GROUP, type AddChain, type GroupSetting, type PhysInfo, type PhysicsViewerHandle, type PhysSettings } from "../components/PhysicsViewer";
+import { DEFAULT_GROUP, type PhysicsClip, type AddChain, type GroupSetting, type PhysInfo, type PhysicsViewerHandle, type PhysSettings } from "../components/PhysicsViewer";
 
 // three.js is big: only load it when this page shows a model.
 const PhysicsViewer = lazy(() => import("../components/PhysicsViewer"));
@@ -25,16 +25,17 @@ function defaultClip(clips: ClipInfo[]): ClipInfo | undefined {
 }
 
 /** One game clip of `path`: `u32 LE json_len`, info JSON, then a bones-only glb. */
-async function fetchPhysClip(path: string, index: number): Promise<ArrayBuffer> {
+async function fetchPhysClip(path: string, index: number): Promise<PhysicsClip> {
   const buf = await coreInvoke<ArrayBuffer>("phys_clip_glb", { path, index });
   const jsonLen = new DataView(buf).getUint32(0, true);
-  return buf.slice(4 + jsonLen);
+  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, jsonLen)));
+  return { glb: buf.slice(4 + jsonLen), motion: meta.root_motion, looping: !!meta.looping, additive: !!meta.additive };
 }
 
 const SLIDERS: { key: keyof Omit<GroupSetting, "on">; label: string; hint: string; min: number; max: number }[] = [
   { key: "stiffness", label: "Stiffness", hint: "How strongly it holds its animated shape. Low = loose and floppy.", min: 0, max: 4 },
   { key: "gravity", label: "Gravity", hint: "How much it hangs down.", min: 0, max: 3 },
-  { key: "weight", label: "Weight", hint: "Heavier points move less when pushed and swing slower.", min: 0.25, max: 4 },
+  { key: "weight", label: "Weight", hint: "Scales point mass in the model. Rods retain their compiled weights.", min: 0.25, max: 4 },
   { key: "radius", label: "Collision size", hint: "How thick each point is when it hits the body.", min: 0, max: 4 },
   { key: "friction", label: "Friction", hint: "How much it slides when it rubs on the body.", min: 0, max: 3 },
 ];
@@ -68,7 +69,8 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const [clips, setClips] = useState<ClipInfo[]>([]);
   const [constraints, setConstraints] = useState<BoneConstraint[]>([]);
   const [clipIdx, setClipIdx] = useState<number | null>(null);
-  const [clipGlb, setClipGlb] = useState<ArrayBuffer | null>(null);
+  const [clipGlb, setClipGlb] = useState<PhysicsClip | null>(null);
+  const clipRequest = useRef(0);
   const [clipFilter, setClipFilter] = useState("");
   const [playing, setPlaying] = useState(true);
   const [inPlace, setInPlace] = useState(true);
@@ -95,24 +97,36 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   }, [active, epoch, withGame]);
 
   const pickClip = async (p: string, index: number | null) => {
+    const request = ++clipRequest.current;
     setClipIdx(index);
     setClipErr("");
     if (index === null) return setClipGlb(null);
     try {
-      setClipGlb(await fetchPhysClip(p, index));
+      const clip = await fetchPhysClip(p, index);
+      if (request !== clipRequest.current) return;
+      setClipGlb(clip);
       setPlaying(true);
     } catch (e) {
+      if (request !== clipRequest.current) return;
       setClipErr(String(e));
       setClipGlb(null);
     }
   };
   const shownClips = useMemo(() => {
     const q = clipFilter.trim().toLowerCase();
-    const list = clips.filter((c) => !c.additive);
+    const list = clips;
     return q ? list.filter((c) => c.name.toLowerCase().includes(q) || c.index === clipIdx) : list;
   }, [clips, clipFilter, clipIdx]);
 
+  const modelRequest = useRef(0);
   const openModel = async (p: string) => {
+    const request = ++modelRequest.current;
+    setClips([]);
+    setClipIdx(null);
+    setClipErr("");
+    setConstraints([]);
+    clipRequest.current++;
+    setClipGlb(null);
     setPath(p);
     setErr("");
     setNote("");
@@ -124,27 +138,30 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     setBusy("Reading the physics…");
     try {
       const inf = await coreInvoke<PhysInfo>("phys_read", { path: p });
+      if (request !== modelRequest.current) return;
       const s = whole(inf.settings);
       builtFor.current = addedKey(s);
       setInfo(inf);
-      setOffer(await coreInvoke<AddInfo>("phys_bones", { path: p }).catch(() => null));
+      const bones = await coreInvoke<AddInfo>("phys_bones", { path: p }).catch(() => null);
+      if (request !== modelRequest.current) return;
+      setOffer(bones);
       resetSettings(s);
       setSaved(JSON.stringify(s));
       setBusy("Building the model…");
-      setGlb(await coreInvoke<ArrayBuffer>("model_preview_glb", { path: p }));
-      setClips([]);
-      setClipIdx(null);
-      setClipGlb(null);
+      const model = await coreInvoke<ArrayBuffer>("model_preview_glb", { path: p });
+      if (request !== modelRequest.current) return;
+      setGlb(model);
       setBusy("Finding the animations…");
       const sum = await coreInvoke<Summary>("phys_clips", { path: p }).catch(() => ({ clips: [] }) as Summary);
+      if (request !== modelRequest.current) return;
       setClips(sum.clips);
       setConstraints(sum.constraints ?? []);
       const first = defaultClip(sum.clips);
       if (first) await pickClip(p, first.index);
     } catch (e) {
-      setErr(String(e));
+      if (request === modelRequest.current) setErr(String(e));
     } finally {
-      setBusy("");
+      if (request === modelRequest.current) setBusy("");
     }
   };
   // Undo / load elsewhere: read the model's saved tuning again.
@@ -362,6 +379,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                   {stats.dyn} moving points · {stats.rods} links · {stats.colliders} colliders
                 </span>
               )}
+              {clipGlb?.additive && <span className="muted small">Additive clip over bind pose</span>}
               {info?.edited && !dirty && <span className="tag ok">physics saved</span>}
             </div>
             <div className="phys-stage">

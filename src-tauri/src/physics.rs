@@ -118,7 +118,11 @@ pub struct PhysCollider {
 pub struct PhysInfo {
     path: String,
     nodes: Vec<PhysNode>,
-    rods: Vec<(usize, usize, f32, f32, f32)>,
+    rods: Vec<(usize, usize, f32, f32, f32, f32)>,
+    strays: Vec<(usize, f32, f32)>,
+    reverse_offsets: Vec<(usize, usize, [f32; 3])>,
+    twists: Vec<phys_add::Twist>,
+    extra_iterations: u32,
     /// node, x0, x1, y0, y1, qAdjust: a bone's turn from four solved points.
     bases: Vec<(usize, usize, usize, usize, usize, [f32; 4])>,
     groups: Vec<PhysGroup>,
@@ -279,6 +283,10 @@ fn no_physics(path: &str) -> PhysInfo {
         path: path.to_string(),
         nodes: vec![],
         rods: vec![],
+        strays: vec![],
+        reverse_offsets: vec![],
+        twists: vec![],
+        extra_iterations: 0,
         bases: vec![],
         groups: vec![],
         jiggles: vec![],
@@ -299,7 +307,7 @@ fn read_info(path: &str, bytes: &[u8], edit: Option<&PhysEdit>) -> PhysInfo {
 }
 
 fn info_of(path: &str, bytes: &[u8], fe: &FeModel, edit: Option<&PhysEdit>) -> PhysInfo {
-    let (locked, jiggles) = phys_add::extras(bytes);
+    let (locked, jiggles, twists) = phys_add::preview_extras(bytes);
     let is_jiggle = |i: usize| jiggles.iter().any(|j| j.node == i);
     let nodes = fe
         .nodes
@@ -326,7 +334,11 @@ fn info_of(path: &str, bytes: &[u8], fe: &FeModel, edit: Option<&PhysEdit>) -> P
     PhysInfo {
         path: path.to_string(),
         nodes,
-        rods: fe.rods.iter().map(|r| (r.a, r.b, r.min, r.max, r.relax)).collect(),
+        rods: fe.rods.iter().map(|r| (r.a, r.b, r.min, r.max, r.relax, r.weight)).collect(),
+        strays: fe.anim_stray_radii.iter().map(|r| (r.node[0], r.max_dist, r.relax)).collect(),
+        reverse_offsets: fe.reverse_offsets.iter().map(|r| (r.bone_ctrl, r.target_node, r.offset)).collect(),
+        twists,
+        extra_iterations: fe.extra_iterations,
         bases: fe.node_bases.iter().map(|b| (b.node, b.x0, b.x1, b.y0, b.y1, b.q_adjust)).collect(),
         groups: groups_of(fe)
             .into_iter()
@@ -438,12 +450,12 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Vec<Seg>, 
         for &i in &g.nodes {
             let n = &fe.nodes[i];
             let integ = |f: &str| fe_path(vec![k("m_NodeIntegrator"), Seg::Index(i), k(f)]);
-            let vtx = if gs.on { (n.anim_vertex as f64 * gs.stiffness).clamp(0.0, 0.99) } else { 1.0 };
+            let vtx = if gs.on { (n.anim_vertex as f64 * gs.stiffness).clamp(0.0, 1.0) } else { 1.0 };
             if changed(vtx, n.anim_vertex as f64) {
                 edits.push((integ("flAnimationVertexAttraction"), vtx));
             }
-            let force = (n.anim_force as f64 * gs.stiffness).clamp(0.0, 0.99);
-            if gs.on && changed(force, n.anim_force as f64) {
+            let force = if gs.on { (n.anim_force as f64 * gs.stiffness).clamp(0.0, 1.0) } else { 1.0 };
+            if changed(force, n.anim_force as f64) {
                 edits.push((integ("flAnimationForceAttraction"), force));
             }
             let grav = n.gravity as f64 * gs.gravity;

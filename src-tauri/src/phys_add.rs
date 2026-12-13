@@ -377,16 +377,18 @@ fn grow_tree(fe: &mut Value, old: usize, masks: &[usize]) -> R<()> {
     Ok(())
 }
 
-/// The per-node pull the solver uses for a goal strength (ModelDoc's goal damping at the small
-/// value the game's own chains use): force, then how far back to the animated spot.
+/// ModelDoc goal attraction at the chain default damping.
 fn goal(strength: f64) -> (f64, f64) {
-    let s = strength.clamp(0.0, 1.0);
-    if s <= 0.0 {
-        return (0.0, 0.0);
+    let force = strength.clamp(0.0, 1.0).powi(3);
+    let damping = 0.001;
+    if force < 1e-4 {
+        return (force, 0.0);
     }
-    let force = s * s * s;
-    let x = 0.001 * (s.powf(-1.5) + 1.2 * s * s);
-    (force, 1.0 - (1.0 - force) / ((1.0 + x) * (1.0 + x)))
+    if force >= 1.0 {
+        return (force, damping);
+    }
+    let z = damping / (force * (1.0 - force)).sqrt();
+    (force, 1.0 - (1.0 - force) * ((1.0 + z * z).sqrt() - z).powi(2))
 }
 
 struct NewNode {
@@ -721,6 +723,28 @@ fn merge(fe: &mut Value, phys: &Value, sk: &Skeleton, chains: &[AddChain], body:
     let w0 = |r: &Rod| if r.a < s1 { 0.0 } else { 0.5 };
     for r in &rods {
         arr(fe, "m_Rods")?.push(obj(vec![("nNode", us(&[r.a, r.b])), ("flMaxDist", f(r.len)), ("flMinDist", f(r.len)), ("flWeight0", f(w0(r))), ("flRelaxationFactor", f(r.relax))]));
+    }
+    // Bare chains use ordered swing/twist pairs. The shared top is fixed in
+    // position but can turn toward the average of its branches.
+    let mut branches = HashMap::<usize, usize>::new();
+    for c in chains.iter().filter(|c| c.bones.len() > 1) {
+        let hair = c.bones.iter().any(|b| {
+            let name = b.to_ascii_lowercase();
+            ["hair", "braid", "bang", "pony", "fringe"].iter().any(|part| name.contains(part))
+        });
+        let relax = if hair { 0.18 } else { 1.0 };
+        let twists = arr(fe, "m_Twists")?;
+        for (i, pair) in c.bones.windows(2).enumerate() {
+            let (a, b) = (place[&pair[0]], place[&pair[1]]);
+            let count = branches.entry(a).or_insert(usize::from(i > 0));
+            *count += 1;
+            let make = |o, e, twist, swing| obj(vec![
+                ("nNodeOrient", u(o)), ("nNodeEnd", u(e)),
+                ("flTwistRelax", f(twist)), ("flSwingRelax", f(swing)),
+            ]);
+            twists.push(make(a, b, if i == 0 { 0.0 } else { 0.382 * relax }, 1.0 / *count as f64));
+            twists.push(make(b, a, 0.618 * relax, if i + 2 == c.bones.len() { 1.0 } else { 0.0 }));
+        }
     }
     // The same rods four at a time; the four in a group never move the same node.
     let mut left: Vec<&Rod> = rods.iter().collect();
@@ -1122,13 +1146,26 @@ pub struct Jiggle {
     sag: f64,
     bounce: f64,
     bounce_damping: f64,
-    bounce_max: f64,
+    /// Bounds along the bone's forward, left and up axes, in inches.
+    base_limits: [[f64; 2]; 3],
+    /// ModelDoc's paired yaw and pitch constraints, in radians.
+    swing_limits: Option<[[f64; 2]; 2]>,
 }
 
-/// What the preview needs beyond the solver's nodes: how many of the fixed nodes may not turn
-/// (the first ones), and the jiggle bones.
-pub fn extras(bytes: &[u8]) -> (usize, Vec<Jiggle>) {
-    let Some(fe) = fe_value(bytes) else { return (0, vec![]) };
+pub type Twist = (usize, usize, f64, f64);
+
+#[cfg(test)]
+fn extras(bytes: &[u8]) -> (usize, Vec<Jiggle>) {
+    let (locked, jiggles, _) = preview_extras(bytes);
+    (locked, jiggles)
+}
+
+pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
+    let Some(fe) = fe_value(bytes) else { return Default::default() };
+    let twists = list(&fe, "m_Twists").iter().filter_map(|t| {
+        Some((num(t, "nNodeOrient"), num(t, "nNodeEnd"),
+              float(get(t, "flTwistRelax")?), float(get(t, "flSwingRelax")?)))
+    }).collect();
     let jiggles = list(&fe, "m_JiggleBones")
         .iter()
         .filter_map(|j| {
@@ -1146,11 +1183,20 @@ pub fn extras(bytes: &[u8]) -> (usize, Vec<Jiggle>) {
                 sag: g("m_flTipMass"),
                 bounce: if flags & 64 != 0 { g("m_flBaseStiffness") } else { 0.0 },
                 bounce_damping: g("m_flBaseDamping"),
-                bounce_max: g("m_flBaseMaxUp"),
+                base_limits: [
+                    [g("m_flBaseMinForward"), g("m_flBaseMaxForward")],
+                    [g("m_flBaseMinLeft"), g("m_flBaseMaxLeft")],
+                    [g("m_flBaseMinUp"), g("m_flBaseMaxUp")],
+                ],
+                // Blender's paired yaw/pitch limits compile to flags 61 vs 49 without them.
+                swing_limits: (flags & 12 == 12).then(|| [
+                    [g("m_flMinYaw"), g("m_flMaxYaw")],
+                    [g("m_flMinPitch"), g("m_flMaxPitch")],
+                ]),
             })
         })
         .collect();
-    (num(&fe, "m_nRotLockStaticNodes"), jiggles)
+    (num(&fe, "m_nRotLockStaticNodes"), jiggles, twists)
 }
 
 /// The bones and body shapes that "Add physics" offers.
@@ -1158,7 +1204,11 @@ pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     let res = Resource::parse(bytes).map_err(|e| e.to_string())?;
     let sk = decode_skeleton(bytes).map_err(|e| e.to_string())?;
     let phys = res.find_block(*b"PHYS").and_then(|b| kv3::decode(b).ok()).unwrap_or(Value::Null);
-    let parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
+    let mut parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
+    // Hero swaps can skin the torso to constrained copies absent from PHYS.
+    // Keep these as animation anchors when suggesting new chains.
+    let names: Vec<_> = sk.bones.iter().map(|b| b.name.clone()).collect();
+    parts.extend(dl_preview::constraints::model_constraints(bytes, &names).into_iter().map(|c| c.slave));
     let locked = locked_bones(&sk, &parts);
     let null = Value::Null;
     let fe = get(&phys, "m_pFeModel").unwrap_or(&null);

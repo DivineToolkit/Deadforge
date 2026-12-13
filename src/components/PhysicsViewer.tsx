@@ -2,14 +2,16 @@
 // jiggle points are simulated on top the way the game's cloth solver does it (verlet points,
 // distance rods, pull back to the animated pose, gravity, collision with the body's capsules).
 //
-// It is an approximation of the game's solver, close enough to judge stiffness, gravity and
-// collision size; the game's own result can differ a little.
+// This replays a single clip. Runtime graph blending and world interactions can still differ.
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { solveTwist, type Joint } from "./clothRig";
+import { DT, INCH, stepCloth, type Particle, type Rod, type Collider, type Stray } from "./clothSim";
 import type { BoneConstraint } from "../types";
+import { limitBase, limitSwing, type BaseLimits, type SwingLimits } from "./jiggleLimits";
 
 export type PhysNode = {
   name: string;
@@ -37,11 +39,15 @@ export type PhysSettings = { groups: Record<string, GroupSetting>; colliders: Re
 export type PhysInfo = {
   path: string;
   nodes: PhysNode[];
-  rods: [number, number, number, number, number][];
+  rods: [number, number, number, number, number, number][];
+  strays: [number, number, number][];
+  extra_iterations: number;
+  reverse_offsets: [number, number, [number, number, number]][];
+  twists: [number, number, number, number][];
   bases: [number, number, number, number, number, [number, number, number, number]][];
   groups: PhysGroup[];
   /** Angles in radians, lengths in inches; the arm goes along the bone's X. */
-  jiggles?: { node: number; spring: number; damping: number; spring2: number; damping2: number; angle: number; len: number; sag: number; bounce: number; bounce_damping: number; bounce_max: number }[];
+  jiggles?: { node: number; spring: number; damping: number; spring2: number; damping2: number; angle: number; len: number; sag: number; bounce: number; bounce_damping: number; base_limits: BaseLimits; swing_limits: SwingLimits | null }[];
   colliders: PhysCollider[];
   gravity_scale: number;
   settings: PhysSettings;
@@ -54,13 +60,14 @@ export const DEFAULT_GROUP: GroupSetting = { on: true, stiffness: 1, gravity: 1,
 export type PhysicsViewerHandle = { reset(): void; resetView(): void };
 
 /** A jiggle bone's springy arm, and the bounce of the bone itself (`bx` = how far it is from where the animation has it). */
-type Jig = { k: number; c: number; k2: number; c2: number; limit: number; len: number; sag: number; b: number; bc: number; bmax: number; x: THREE.Vector3; v: THREE.Vector3; goal: THREE.Vector3; side: THREE.Vector3; up: THREE.Vector3; bx: THREE.Vector3; bv: THREE.Vector3; at: THREE.Vector3; init: boolean };
+type Jig = { k: number; c: number; k2: number; c2: number; limit: number; len: number; sag: number; b: number; bc: number; base: BaseLimits; swing: SwingLimits | null; x: THREE.Vector3; v: THREE.Vector3; goal: THREE.Vector3; forward: THREE.Vector3; side: THREE.Vector3; up: THREE.Vector3; bx: THREE.Vector3; bv: THREE.Vector3; at: THREE.Vector3; init: boolean };
 
+export type PhysicsClip = { glb: ArrayBuffer; additive: boolean; looping: boolean; motion?: [number, number, number, number][] };
 type Props = {
   glb: ArrayBuffer;
   info: PhysInfo;
   /** A bones-only glb holding one game animation; null = stand in the bind pose. */
-  clip: ArrayBuffer | null;
+  clip: PhysicsClip | null;
   constraints: BoneConstraint[];
   playing: boolean;
   speed: number;
@@ -76,7 +83,7 @@ type Props = {
   onTime?: (t: number, duration: number) => void;
 };
 
-const INCH = 0.0254;
+
 /** Source (inches, Z up) to glTF (meters, Y up): (x, y, z) -> (y, z, x). */
 const srcToGl = (p: ArrayLike<number>, out = new THREE.Vector3()) => out.set(p[1] * INCH, p[2] * INCH, p[0] * INCH);
 
@@ -111,22 +118,10 @@ export default PhysicsViewer;
 /** Where a point sits relative to the animated body bone that carries it. */
 type Anchor = { bone: THREE.Bone | null; local: THREE.Vector3; restQinv: THREE.Quaternion };
 
-type SimNode = {
+type SimNode = Particle & Joint & {
   i: number;
-  rest: THREE.Vector3; // model space, meters
-  x: THREE.Vector3;
-  prev: THREE.Vector3;
-  target: THREE.Vector3;
+  rest: THREE.Vector3;
   anchor: Anchor;
-  pinned: boolean;
-  inv: number;
-  grav: number;
-  vtx: number;
-  force: number;
-  friction: number;
-  damp: number;
-  radius: number;
-  mask: number;
   group: string | null;
 };
 
@@ -174,8 +169,12 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   let model: THREE.Object3D | null = null;
   let info: PhysInfo | null = null;
   let nodes: SimNode[] = [];
-  let rods: { a: SimNode; b: SimNode; min: number; max: number; relax: number }[] = [];
-  let colliders: { id: string; anchors: Anchor[]; radii: number[]; mask: number; centers: THREE.Vector3[] }[] = [];
+  let rods: Rod[] = [];
+  let twists: PhysInfo["twists"] = [];
+  let reverse = new Map<number, { target: SimNode; offset: THREE.Vector3 }>();
+  let oriented = new Set<number>();
+  let strays: Stray[] = [];
+  let colliders: (Collider & { id: string; anchors: Anchor[] })[] = [];
   let groupOf = new Map<number, string>();
   // Bones the simulation drives, parents first.
   let driven: {
@@ -186,7 +185,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     aim: SimNode | null;
     restAim: THREE.Vector3 | null;
     base: number[] | null;
-    restBasis: THREE.Matrix4 | null;
+    adjust: THREE.Quaternion | null;
     /** No bone below: keeps its angle to the bone above. */
     follow: THREE.Quaternion | null;
   }[] = [];
@@ -200,6 +199,8 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     saved: THREE.Quaternion | null;
     savedPos?: THREE.Vector3 | null;
   }[] = [];
+  let clipLoading = false;
+  const bindPose = new Map<THREE.Bone, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>();
   let lastGlb: ArrayBuffer | null = null;
   let pointsObj: THREE.Points | null = null;
   let rodsObj: THREE.LineSegments | null = null;
@@ -211,21 +212,34 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   // ---- animation ----
   let mixer: THREE.AnimationMixer | null = null;
   let action: THREE.AnimationAction | null = null;
-  let pendingClip: ArrayBuffer | null = null;
+  let pendingClip: PhysicsClip | null = null;
   let clipToken = 0;
   let lastTime = 0;
   let rootBone: THREE.Bone | null = null;
   const rootRest = new THREE.Vector3();
+  const rootStart = new THREE.Vector3();
+  let elapsed = 0;
+  let loadToken = 0;
   let constraintList: BoneConstraint[] = [];
   let bound: { kind: string; slave: THREE.Object3D; target: THREE.Object3D; q: THREE.Quaternion; v: THREE.Vector3 }[] = [];
 
   const loader = new GLTFLoader();
   const parse = (b: ArrayBuffer) => new Promise<GLTF>((res, rej) => loader.parse(b.slice(0), "", res, rej));
 
+  function clearOverlay(group: THREE.Group) {
+    group.traverse(o => {
+      if (o instanceof THREE.Line || o instanceof THREE.Points || o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        o.material.dispose();
+      }
+    });
+    group.clear();
+  }
+
   function clear() {
     stopClip();
     if (model) {
-      scene.remove(model);
+      display.remove(model);
       model.traverse((o) => {
         const m = o as THREE.Mesh;
         if (m.isMesh) {
@@ -235,7 +249,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       });
     }
     model = null;
-    overlay.clear();
+    clearOverlay(overlay);
     pointsObj = rodsObj = null;
     colliderObj = null;
     nodes = [];
@@ -245,18 +259,47 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     turners = [];
     bound = [];
     rootBone = null;
+    bindPose.clear();
   }
 
   function load(glb: ArrayBuffer, inf: PhysInfo) {
+    const token = ++loadToken;
+    if (model && lastGlb === glb && !clipLoading) {
+      // A settings edit changes only the solver. Preserve the clip time and camera.
+      unturn();
+      for (const d of driven) d.bone.matrixAutoUpdate = true;
+      for (const [bone, bind] of bindPose) {
+        bone.position.copy(bind.position);
+        bone.quaternion.copy(bind.quaternion);
+        bone.scale.copy(bind.scale);
+      }
+      model.position.set(0, 0, 0);
+      model.rotation.y = 0;
+      model.updateMatrixWorld(true);
+      info = inf;
+      build(inf);
+      if (action && mixer) {
+        const time = action.time;
+        mixer.stopAllAction();
+        action.play();
+        action.time = time;
+        mixer.update(0);
+      }
+      resetSim();
+      return;
+    }
     parse(glb).then((gltf) => {
-      if (disposed) return;
+      if (disposed || token !== loadToken) return;
       clear();
       info = inf;
       model = gltf.scene;
       model.traverse((o) => {
+        if (o instanceof THREE.Bone) bindPose.set(o, {
+          position: o.position.clone(), quaternion: o.quaternion.clone(), scale: o.scale.clone(),
+        });
         if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
       });
-      scene.add(model);
+      display.add(model);
       model.updateMatrixWorld(true);
       build(inf);
       bindConstraints();
@@ -264,6 +307,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       if (lastGlb !== glb) frame();
       lastGlb = glb;
       if (pendingClip) setClip(pendingClip);
+      else resetSim();
     });
   }
 
@@ -310,6 +354,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
 
   function stopClip() {
     clipToken++;
+    clipLoading = false;
     if (mixer) {
       mixer.stopAllAction();
       if (model) mixer.uncacheRoot(model);
@@ -318,8 +363,9 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     action = null;
   }
 
-  function setClip(glb: ArrayBuffer | null) {
-    pendingClip = glb;
+  function setClip(data: PhysicsClip | null) {
+    pendingClip = data;
+    const glb = data?.glb;
     if (!model) return;
     stopClip();
     for (const t of turners) t.saved = t.savedPos = null;
@@ -328,36 +374,49 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       const sm = o as THREE.SkinnedMesh;
       if (sm.isSkinnedMesh) sm.skeleton.pose();
     });
+    model.position.set(0, 0, 0);
+    model.rotation.y = 0;
     if (rootBone) rootBone.position.copy(rootRest);
     resetSim();
     if (!glb) return;
+    unturn();
     const token = clipToken;
+    clipLoading = true;
     parse(glb).then((g) => {
       if (token !== clipToken || !model) return;
+      clipLoading = false;
       const clip = g.animations[0];
       if (!clip) return;
-      // The simulation owns the bones it drives: drop any track that would fight it.
-      const own = new Set(driven.map((d) => d.bone.name));
-      clip.tracks = clip.tracks.filter((t) => !own.has(t.name.split(".")[0]));
+      // Sample all local animation tracks before writing simulated world matrices.
       mixer = new THREE.AnimationMixer(model);
       action = mixer.clipAction(clip);
       action.setLoop(THREE.LoopRepeat, Infinity);
       action.play();
       lastTime = 0;
       mixer.update(0);
-      afterAnim();
-      resetSim();
+      if (rootBone) rootStart.copy(rootBone.position);
+      settleClip(clip.duration, data?.looping ?? false);
     });
   }
 
-  /** After the animation moved the bones: constraints, in-place, world matrices. */
+  // Sample the detached movement channel for the entire rig, including separate cloth roots.
   function afterAnim() {
     if (!model) return;
-    applyConstraints();
-    if (rootBone && props().inPlace) {
-      rootBone.position.x = rootRest.x;
-      rootBone.position.z = rootRest.z;
+    const motion = pendingClip?.motion;
+    if (action && motion?.length && action.getClip().duration > 0) {
+      const frame = Math.min(1, action.time / action.getClip().duration) * (motion.length - 1);
+      const i = Math.floor(frame);
+      const a = motion[i], b = motion[i + 1] ?? a;
+      const t = frame - i;
+      srcToGl(a, model.position).lerp(srcToGl(b, tmpV), t);
+      model.rotation.y = a[3] + t * Math.atan2(Math.sin(b[3] - a[3]), Math.cos(b[3] - a[3]));
+    } else if (action && rootBone && props().inPlace) {
+      // Bone-local translations are in Source space, before the glTF axis conversion.
+      rootBone.position.x = rootStart.x;
+      rootBone.position.y = rootStart.y;
     }
+    for (const d of driven) d.bone.updateMatrix();
+    applyConstraints();
     model.updateMatrixWorld(true);
   }
 
@@ -369,39 +428,35 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       if ((o as THREE.Bone).isBone) bones.set(o.name, o as THREE.Bone);
     });
     const byName = (n: string) => bones.get(n) ?? bones.get(THREE.PropertyBinding.sanitizeNodeName(n));
-    // The topmost bone carries any walk-away motion of a clip.
-    for (const b of bones.values()) {
-      if (!(b.parent as THREE.Bone | null)?.isBone) {
-        rootBone = b;
-        rootRest.copy(b.position);
-        break;
-      }
-    }
-    // The glb's root transform: the average offset between our conversion and the bones.
-    const off = new THREE.Vector3();
-    let matched = 0;
-    const tmp = new THREE.Vector3();
-    const wp = new THREE.Vector3();
+    rootBone = byName("root_motion") ?? [...bones.values()].find(b => !(b.parent as THREE.Bone | null)?.isBone) ?? null;
+    if (rootBone) rootRest.copy(rootBone.position);
+    // Ignore detached assemblies with a different rest pose when aligning the FE skeleton.
+    const offsets: THREE.Vector3[] = [];
     for (const n of inf.nodes) {
-      const b = byName(n.name);
-      if (!b) continue;
-      b.getWorldPosition(wp);
-      off.add(wp.sub(srcToGl(n.pos, tmp)));
-      matched++;
+      const bone = byName(n.name);
+      if (bone) offsets.push(bone.getWorldPosition(new THREE.Vector3()).sub(srcToGl(n.pos)));
     }
-    if (matched) off.divideScalar(matched);
+    const off = new THREE.Vector3();
+    for (const axis of ["x", "y", "z"] as const) {
+      const sorted = offsets.map(v => v[axis]).sort((a, b) => a - b);
+      off[axis] = sorted[Math.floor(sorted.length / 2)] ?? 0;
+    }
     const place = (p: ArrayLike<number>) => srcToGl(p).add(off);
 
     nodes = inf.nodes.map((n, i) => {
       const rest = place(n.pos);
+      const restQ = byName(n.name)?.getWorldQuaternion(new THREE.Quaternion())
+        ?? new THREE.Quaternion(0.5, 0.5, 0.5, -0.5).multiply(new THREE.Quaternion(...n.rot));
       return {
         i,
         rest,
+        restQ, rotation: restQ.clone(),
         x: rest.clone(),
         prev: rest.clone(),
         target: rest.clone(),
         anchor: { bone: null, local: rest.clone(), restQinv: new THREE.Quaternion() },
         pinned: n.pinned,
+        locked: false,
         inv: n.inv_mass,
         grav: n.gravity * INCH,
         vtx: n.anim_vertex,
@@ -413,18 +468,31 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
         group: groupOf.get(i) ?? null,
       };
     });
-    rods = inf.rods.map(([a, b, min, max, relax]) => ({ a: nodes[a], b: nodes[b], min: min * INCH, max: max * INCH, relax }));
+    twists = inf.twists.filter(([a, b]) => nodes[a] && nodes[b]);
+    oriented = new Set(twists.map(([i]) => i));
+    reverse = new Map();
+    for (const [i, j, offset] of inf.reverse_offsets) {
+      if (!nodes[i] || !nodes[j]) continue;
+      reverse.set(i, { target: nodes[j], offset: new THREE.Vector3(...offset).multiplyScalar(INCH) });
+    }
+    rods = inf.rods.filter(([a, b]) => nodes[a] && nodes[b]).map(([a, b, min, max, relax, weight]) =>
+      ({ a: nodes[a], b: nodes[b], min: min * INCH, max: max * INCH, relax, weight }));
 
     // Bones driven by the simulation (hair, skirt, earrings and the cloth points' own bones).
     const childOf = new Map<number, number>();
     inf.nodes.forEach((n, i) => {
       if (n.parent >= 0 && !childOf.has(n.parent)) childOf.set(n.parent, i);
     });
-    const baseOf = new Map<number, number[]>();
-    for (const [node, x0, x1, y0, y1] of inf.bases) baseOf.set(node, [x0, x1, y0, y1]);
+    const baseOf = new Map<number, { axes: number[]; adjust: THREE.Quaternion }>();
+    for (const [node, x0, x1, y0, y1, adjust] of inf.bases) {
+      const axes = [x0, x1, y0, y1];
+      if (axes.every(i => nodes[i])) baseOf.set(node, { axes, adjust: new THREE.Quaternion(...adjust).normalize() });
+    }
     const list: typeof driven = [];
     for (const s of nodes) {
-      if (s.pinned) continue;
+      // Proxy bones are often detached roots in the render skeleton. Even a
+      // pinned proxy needs its animated FE parent transform written to the skin.
+      if (s.pinned && !reverse.has(s.i) && !inf.nodes[s.i].name.startsWith("$cloth")) continue;
       const bone = byName(inf.nodes[s.i].name);
       if (!bone) continue;
       const restQ = new THREE.Quaternion();
@@ -432,10 +500,11 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       bone.matrixWorld.decompose(new THREE.Vector3(), restQ, restScale);
       const c = childOf.get(s.i);
       const aim = c !== undefined ? nodes[c] : null;
-      const base = baseOf.get(s.i) ?? null;
+      const frame = baseOf.get(s.i);
+      const base = frame?.axes ?? null;
       let follow: THREE.Quaternion | null = null;
       if (!aim && !base && bone.parent) follow = bone.parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(restQ);
-      list.push({ bone, node: s, restQ, restScale, aim, restAim: aim ? aim.rest.clone().sub(s.rest).normalize() : null, base, restBasis: base ? basis(base, true) : null, follow });
+      list.push({ bone, node: s, restQ, restScale, aim, restAim: aim ? aim.rest.clone().sub(s.rest).normalize() : null, base, adjust: frame?.adjust ?? null, follow });
     }
     const depth = (o: THREE.Object3D) => {
       let d = 0;
@@ -455,22 +524,28 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       const j = jig.get(s.i);
       if (j) {
         const v = () => new THREE.Vector3();
-        turners.push({ bone, node: s, aim: null, jig: { k: j.spring, c: j.damping, k2: j.spring2, c2: j.damping2, limit: j.angle, len: j.len * INCH, sag: j.sag * INCH, b: j.bounce, bc: j.bounce_damping, bmax: j.bounce_max * INCH, x: v(), v: v(), goal: v(), side: v(), up: v(), bx: v(), bv: v(), at: v(), init: false }, saved: null });
+        const base = j.base_limits.map(([lo, hi]) => [lo * INCH, hi * INCH]) as BaseLimits;
+        turners.push({ bone, node: s, aim: null, jig: {
+          k: j.spring, c: j.damping, k2: j.spring2, c2: j.damping2, limit: j.angle, len: j.len * INCH, sag: j.sag * INCH,
+          b: j.bounce, bc: j.bounce_damping, base, swing: j.swing_limits,
+          x: v(), v: v(), goal: v(), forward: v(), side: v(), up: v(), bx: v(), bv: v(), at: v(), init: false,
+        }, saved: null });
         continue;
       }
       const c = childOf.get(s.i);
-      if (!inf.nodes[s.i].turns || c === undefined || inf.nodes[c].pinned || byName(inf.nodes[c].name)?.parent !== bone) continue;
-      turners.push({ bone, node: s, aim: nodes[c], jig: null, saved: null });
+      if (!inf.nodes[s.i].turns || reverse.has(s.i)) continue;
+      if (!oriented.has(s.i) && (c === undefined || inf.nodes[c].pinned || byName(inf.nodes[c].name)?.parent !== bone)) continue;
+      turners.push({ bone, node: s, aim: c === undefined ? null : nodes[c], jig: null, saved: null });
     }
 
-    // Each point rides on the first animated body bone up its tree (else the nearest one).
+    // Proxy points inherit animation from their FE skeleton parent.
     const bodyBones = [...bones.values()].filter((b) => !drivenSet.has(b));
     const bonePos = new Map(bodyBones.map((b) => [b, b.getWorldPosition(new THREE.Vector3())]));
     const anchorBone = (i: number): THREE.Bone | null => {
       let n = i;
-      for (let k = 0; k < inf.nodes.length && n >= 0; k++) {
+      for (let k = 0; k < inf.nodes.length && inf.nodes[n]; k++) {
         const b = byName(inf.nodes[n].name);
-        if (b && !drivenSet.has(b)) return b;
+        if (b && !drivenSet.has(b) && !inf.nodes[n].name.startsWith("$cloth")) return b;
         const p = inf.nodes[n].parent;
         if (p === n) break;
         n = p;
@@ -491,9 +566,13 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       const inv = bone.matrixWorld.clone().invert();
       return { bone, local: p.clone().applyMatrix4(inv), restQinv: bone.getWorldQuaternion(new THREE.Quaternion()).invert() };
     };
-    for (const n of nodes) n.anchor = anchorFor(anchorBone(n.i), n.rest);
+    for (const n of nodes) {
+      const raw = inf.nodes[n.i];
+      const bone = raw.name.startsWith("$cloth") ? anchorBone(n.i) : byName(raw.name) ?? anchorBone(n.i);
+      n.anchor = anchorFor(bone, n.rest);
+    }
 
-    colliders = inf.colliders.map((c) => {
+    colliders = inf.colliders.filter(c => nodes[c.node] && c.spheres.length).map((c) => {
       const n = inf.nodes[c.node];
       const q = new THREE.Quaternion(n.rot[0], n.rot[1], n.rot[2], n.rot[3]);
       const bone = anchorBone(c.node);
@@ -501,7 +580,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
         const p = new THREE.Vector3(x, y, z).applyQuaternion(q).add(new THREE.Vector3(...n.pos));
         return anchorFor(bone, place([p.x, p.y, p.z]));
       });
-      return { id: c.id, anchors, radii: c.spheres.map((s) => s[3] * INCH), mask: c.mask, centers: anchors.map((a) => a.local.clone()) };
+      return { id: c.id, anchors, scale: 1, radii: c.spheres.map((s) => s[3] * INCH), mask: c.mask, centers: anchors.map((a) => a.local.clone()) };
     });
     updateTargets();
     buildOverlay();
@@ -513,18 +592,17 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     for (const c of colliders) c.anchors.forEach((a, k) => at(a, c.centers[k]));
   }
 
-  /** An orthonormal frame from four points (x from x0 - x1, y from y0 - y1). */
-  function basis(b: number[], rest: boolean) {
-    const p = (i: number) => (rest ? nodes[i].rest : nodes[i].x);
-    const x = p(b[0]).clone().sub(p(b[1])).normalize();
-    const y = p(b[2]).clone().sub(p(b[3]));
-    y.sub(x.clone().multiplyScalar(x.dot(y))).normalize();
-    const z = new THREE.Vector3().crossVectors(x, y);
-    return new THREE.Matrix4().makeBasis(x, y, z);
+  const xAxis = new THREE.Vector3(), yAxis = new THREE.Vector3(), zAxis = new THREE.Vector3();
+  function solveBase([x0, x1, y0, y1]: number[], adjust: THREE.Quaternion, out: THREE.Quaternion) {
+    yAxis.subVectors(nodes[y1].x, nodes[y0].x).normalize();
+    zAxis.subVectors(nodes[x1].x, nodes[x0].x).cross(yAxis).normalize();
+    if (zAxis.lengthSq() < 1e-8) return;
+    xAxis.crossVectors(yAxis, zAxis);
+    out.setFromRotationMatrix(m4.makeBasis(xAxis, yAxis, zAxis)).multiply(adjust);
   }
 
   function buildOverlay() {
-    overlay.clear();
+    clearOverlay(overlay);
     const pos = new Float32Array(nodes.length * 3);
     const col = new Float32Array(nodes.length * 3);
     const g = new THREE.BufferGeometry();
@@ -553,13 +631,20 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     for (const n of nodes) {
       const raw = info.nodes[n.i];
       const gs = (n.group && s.groups[n.group]) || DEFAULT_GROUP;
-      n.force = Math.min(0.99, raw.anim_force * gs.stiffness);
-      n.vtx = gs.on ? Math.min(0.99, raw.anim_vertex * gs.stiffness) : 1;
+      n.locked = !gs.on || reverse.has(n.i);
+      n.force = Math.min(1, raw.anim_force * gs.stiffness);
+      n.vtx = Math.min(1, raw.anim_vertex * gs.stiffness);
       n.grav = raw.gravity * INCH * gs.gravity;
       n.inv = raw.inv_mass > 0 && gs.weight > 0 ? raw.inv_mass / gs.weight : raw.inv_mass;
       n.friction = Math.min(1, raw.friction * gs.friction);
       n.radius = raw.radius * INCH * gs.radius;
     }
+    for (const cl of colliders) cl.scale = s.colliders[cl.id] ?? 1;
+    strays = info.strays.filter(([i]) => nodes[i]).map(([i, dist, relax]) => {
+      const node = nodes[i];
+      const k = node.group ? s.groups[node.group]?.stiffness ?? 1 : 1;
+      return { node, limit: dist * INCH / (k < 0.999 ? Math.max(0.1, k) : 1), relax };
+    });
     const col = pointsObj.geometry.getAttribute("color") as THREE.BufferAttribute;
     const c = new THREE.Color();
     for (const n of nodes) {
@@ -574,7 +659,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     pointsObj.visible = st.showPoints;
     rodsObj!.visible = st.showPoints;
     // Colliders: wire spheres (a capsule is two spheres and the line joining them).
-    colliderObj!.clear();
+    clearOverlay(colliderObj!);
     if (st.showColliders) {
       for (const cl of colliders) {
         const m = s.colliders[cl.id] ?? 1;
@@ -593,85 +678,14 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
         }
       }
     }
+    updateOverlay();
   }
 
   // ---- solver ----
   const tmpV = new THREE.Vector3();
-  const tmpA = new THREE.Vector3();
-  const tmpC = new THREE.Vector3();
-  const down = new THREE.Vector3(0, -1, 0);
   // Preview-only acceleration in m/s^2. Keep gusts coherent across connected points.
   const breeze = new THREE.Vector3();
   let windTime = 0;
-  function step(dt: number) {
-    const st = props();
-    const gscale = info?.gravity_scale ?? 1;
-    for (const n of nodes) {
-      if (n.pinned || n.inv <= 0) {
-        n.prev.copy(n.x);
-        n.x.copy(n.target);
-        continue;
-      }
-      // verlet: x' = x + (x - prev) * (1 - damping) + g dt^2
-      tmpV.copy(n.x).sub(n.prev).multiplyScalar(1 - Math.min(0.9, n.damp));
-      n.prev.copy(n.x);
-      n.x.add(tmpV);
-      n.x.addScaledVector(down, n.grav * gscale * dt * dt);
-      n.x.addScaledVector(breeze, dt * dt);
-      // spring toward the animated pose
-      if (n.force > 0) n.x.addScaledVector(tmpV.copy(n.target).sub(n.x), Math.min(1, n.force * 0.02));
-    }
-    for (let it = 0; it < 4; it++) {
-      for (const r of rods) {
-        const wa = r.a.pinned ? 0 : r.a.inv;
-        const wb = r.b.pinned ? 0 : r.b.inv;
-        const w = wa + wb;
-        if (w <= 0) continue;
-        tmpV.copy(r.b.x).sub(r.a.x);
-        const d = tmpV.length();
-        if (d < 1e-7) continue;
-        let goal: number;
-        if (d > r.max) goal = r.max;
-        else if (d < r.min) goal = r.min;
-        else continue;
-        const corr = ((d - goal) / d) * r.relax;
-        r.a.x.addScaledVector(tmpV, (corr * wa) / w);
-        r.b.x.addScaledVector(tmpV, (-corr * wb) / w);
-      }
-      for (const cl of colliders) {
-        const m = st.settings.colliders[cl.id] ?? 1;
-        for (const n of nodes) {
-          if (n.pinned || n.inv <= 0 || !(n.mask & cl.mask)) continue;
-          let r: number;
-          if (cl.centers.length === 2) {
-            const a = cl.centers[0];
-            tmpA.copy(cl.centers[1]).sub(a);
-            const len2 = tmpA.lengthSq() || 1e-9;
-            const f = Math.max(0, Math.min(1, tmpV.copy(n.x).sub(a).dot(tmpA) / len2));
-            tmpC.copy(a).addScaledVector(tmpA, f);
-            r = (cl.radii[0] + (cl.radii[1] - cl.radii[0]) * f) * m;
-          } else {
-            tmpC.copy(cl.centers[0]);
-            r = cl.radii[0] * m;
-          }
-          tmpV.copy(n.x).sub(tmpC);
-          const d = tmpV.length();
-          const min = r + n.radius;
-          if (d < min && d > 1e-7) {
-            tmpV.divideScalar(d);
-            n.x.copy(tmpC).addScaledVector(tmpV, min);
-            // Reduce sliding along the contact surface by the friction impulse.
-            tmpA.subVectors(n.x, n.prev);
-            tmpA.addScaledVector(tmpV, -tmpA.dot(tmpV));
-            n.prev.add(tmpA.clampLength(0, n.friction * (min - d)));
-          }
-        }
-      }
-    }
-    // stiffness: pull toward the animated pose (1 = locked to it)
-    for (const n of nodes) if (!n.pinned && n.vtx > 0) n.x.lerp(n.target, n.vtx);
-  }
-
   // ---- write the result to the skeleton and overlay ----
   const m4 = new THREE.Matrix4();
   const pm = new THREE.Matrix4();
@@ -697,8 +711,9 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       const at = ra.setFromMatrixPosition(bone.matrixWorld);
       jig.side.set(e[4], e[5], e[6]).normalize();
       jig.up.set(e[8], e[9], e[10]).normalize();
-      jig.goal.set(e[0], e[1], e[2]).normalize().multiplyScalar(jig.len).add(at);
-      if (!jig.init) {
+      jig.forward.set(e[0], e[1], e[2]).normalize();
+      jig.goal.copy(at).addScaledVector(jig.forward, jig.len);
+      if (!jig.init || at.distanceToSquared(jig.at) > 4) {
         jig.x.copy(jig.goal);
         jig.v.set(0, 0, 0);
         jig.bx.set(0, 0, 0);
@@ -708,7 +723,6 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       } else if (jig.b > 0) {
         // The body moved: the bone stays behind and its spring pulls it along.
         jig.bx.sub(tmpV.copy(at).sub(jig.at));
-        if (jig.bx.lengthSq() > 4) jig.bx.set(0, 0, 0);
       }
       jig.at.copy(at);
     }
@@ -719,10 +733,9 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       if (jig.b > 0) {
         jig.bv.addScaledVector(jig.bx, -jig.b * dt).multiplyScalar(1 / (1 + jig.bc * dt));
         jig.bx.addScaledVector(jig.bv, dt);
-        if (jig.bx.length() > jig.bmax) {
-          jig.bx.setLength(jig.bmax);
-          jig.bv.multiplyScalar(0.5);
-        }
+        limitBase(jig.bx, jig.bv, jig.forward, jig.base[0]);
+        limitBase(jig.bx, jig.bv, jig.side, jig.base[1]);
+        limitBase(jig.bx, jig.bv, jig.up, jig.base[2]);
       }
       ra.setFromMatrixPosition(bone.matrixWorld);
       // A spring of its own for each way it can lean, and its weight pulling down.
@@ -735,19 +748,50 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       jig.v.y -= jig.sag * dt;
       jig.x.addScaledVector(jig.v, dt);
       // Fixed arm length, and no further than the limit from the animated direction.
-      dir.copy(jig.goal).sub(ra).normalize();
+      dir.copy(jig.forward);
       tmpV.copy(jig.x).sub(ra).normalize();
+      if (!tmpV.lengthSq()) tmpV.copy(dir);
+      if (jig.swing) {
+        limitSwing(tmpV, jig.v, dir, jig.side, jig.swing[0]);
+        limitSwing(tmpV, jig.v, dir, jig.up, jig.swing[1]);
+      }
       const a = dir.angleTo(tmpV);
       if (a > jig.limit) {
         dq.setFromUnitVectors(dir, tmpV);
         tmpV.copy(dir).applyQuaternion(q.identity().slerp(dq, jig.limit / a));
         jig.v.multiplyScalar(0.5);
       }
+      // The fixed-length arm cannot accumulate velocity along its own axis.
+      jig.v.addScaledVector(tmpV, -jig.v.dot(tmpV));
       jig.x.copy(ra).addScaledVector(tmpV, jig.len);
     }
   }
   function pose() {
+    // Capture the animated frame before applying any simulated parent transforms.
+    for (const n of nodes) {
+      n.rotation.copy(n.restQ);
+      if (n.anchor.bone) {
+        aq.setFromRotationMatrix(m4.extractRotation(n.anchor.bone.matrixWorld)).multiply(n.anchor.restQinv);
+        n.rotation.premultiply(aq);
+      }
+    }
+    for (const d of driven) {
+      if (d.base && d.adjust) solveBase(d.base, d.adjust, d.node.rotation);
+    }
+    for (const [i, j, twist, swing] of twists) {
+      if (!nodes[i].locked) solveTwist(nodes[i], nodes[j], twist, swing);
+    }
+    for (const [i, { target, offset }] of reverse) {
+      nodes[i].x.copy(target.x).sub(tmpV.copy(offset).applyQuaternion(nodes[i].rotation));
+    }
     for (const t of turners) {
+      if (!t.jig && oriented.has(t.node.i)) {
+        t.saved = t.bone.quaternion.clone();
+        t.bone.parent!.getWorldQuaternion(aq);
+        t.bone.quaternion.copy(aq.invert().multiply(t.node.rotation));
+        t.bone.updateMatrixWorld(true);
+        continue;
+      }
       if (t.jig) {
         dir.copy(t.jig.x).sub(ra.setFromMatrixPosition(t.bone.matrixWorld)).normalize();
         ra.subVectors(t.jig.goal, ra).normalize();
@@ -768,23 +812,16 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       t.bone.updateMatrixWorld(true);
     }
     for (const d of driven) {
-      // How far the body bone it hangs from has turned since the bind pose.
-      const a = d.node.anchor;
-      if (a.bone) a.bone.getWorldQuaternion(aq).multiply(a.restQinv);
-      else aq.identity();
-      q.copy(d.restQ);
-      if (d.base && d.restBasis) {
-        const now = basis(d.base, false);
-        dq.setFromRotationMatrix(now.multiply(d.restBasis.clone().invert()));
-        q.premultiply(dq);
-      } else if (d.aim && d.restAim) {
-        dir.copy(d.aim.x).sub(d.node.x).normalize();
-        ra.copy(d.restAim).applyQuaternion(aq);
-        dq.setFromUnitVectors(ra, dir);
-        q.premultiply(aq).premultiply(dq);
-      } else if (d.follow) {
-        q.setFromRotationMatrix(m4.extractRotation(d.bone.parent!.matrixWorld)).multiply(d.follow);
-      } else q.premultiply(aq);
+      q.copy(d.node.rotation);
+      if (!d.base && !oriented.has(d.node.i) && !d.node.locked && !d.node.pinned) {
+        if (d.aim && d.restAim) {
+          dir.subVectors(d.aim.x, d.node.x).normalize();
+          ra.copy(d.restAim).applyQuaternion(aq.copy(q).multiply(dq.copy(d.restQ).invert()));
+          if (dir.lengthSq() && ra.lengthSq()) q.premultiply(dq.setFromUnitVectors(ra, dir));
+        } else if (d.follow) {
+          q.setFromRotationMatrix(m4.extractRotation(d.bone.parent!.matrixWorld)).multiply(d.follow);
+        }
+      }
       m4.compose(d.node.x, q, d.restScale);
       const parent = d.bone.parent!;
       pm.copy(parent.matrixWorld).invert();
@@ -792,6 +829,10 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       d.bone.matrixWorld.copy(m4);
       for (const ch of d.bone.children) ch.updateMatrixWorld(true);
     }
+    updateOverlay();
+  }
+
+  function updateOverlay() {
     if (pointsObj && pointsObj.visible) {
       const pa = pointsObj.geometry.getAttribute("position") as THREE.BufferAttribute;
       for (const n of nodes) pa.setXYZ(n.i, n.x.x, n.x.y, n.x.z);
@@ -816,6 +857,79 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     }
   }
 
+  // Cancel travel only for display. Inertia still sees the same world-space trajectory.
+  const display = new THREE.Group();
+  scene.add(display);
+  display.add(overlay);
+  // At a cycle boundary, express the old particles in the next cycle's frame.
+  // Translating both Verlet positions preserves velocity and avoids a snap on each stride.
+  function wrapMotion(motion: NonNullable<PhysicsClip["motion"]>) {
+    const start = motion[0], end = motion[motion.length - 1];
+    const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), start[3] - end[3]);
+    const shift = srcToGl(start).sub(srcToGl(end).applyQuaternion(rotation));
+    const move = (v: THREE.Vector3) => v.applyQuaternion(rotation).add(shift);
+    for (const n of nodes) {
+      move(n.x);
+      move(n.prev);
+    }
+    for (const { jig } of turners) if (jig?.init) {
+      move(jig.at);
+      move(jig.x);
+      for (const v of [jig.v, jig.bx, jig.bv]) v.applyQuaternion(rotation);
+    }
+  }
+
+  let framedMotion: PhysicsClip["motion"];
+  function frameTravel(motion: PhysicsClip["motion"]) {
+    if (motion === framedMotion) return;
+    framedMotion = motion;
+    if (!motion?.length) return resetView();
+    const bounds = new THREE.Box3();
+    for (const sample of motion) bounds.expandByPoint(srcToGl(sample, tmpV));
+    const size = bounds.getSize(new THREE.Vector3());
+    bounds.getCenter(controls.target).add(home.target);
+    // Look across the path so forward travel remains visible at both endpoints.
+    const height = home.pos.distanceTo(home.target) / 2.12;
+    const span = Math.hypot(size.x, size.z);
+    const distance = Math.max(height + size.y, (span + height) / camera.aspect) * 2;
+    camera.position.set(size.z >= size.x ? 1 : 0, 0.18, size.z >= size.x ? 0 : 1)
+      .normalize().multiplyScalar(distance).add(controls.target);
+  }
+
+  // Use the end of a loop as the lead-in to frame zero. A non-looping clip
+  // settles on its first pose. Neither case advances the visible animation.
+  function settleClip(duration: number, looping: boolean) {
+    if (!mixer || !action || !nodes.length || duration < DT) return resetSim();
+    const steps = looping ? Math.floor(Math.min(4, duration) / DT) : 64;
+    if (looping) {
+      action.time = duration - steps * DT;
+      mixer.update(0);
+    }
+    resetSim();
+    unturn();
+    afterAnim();
+    breeze.set(0, 0, 0);
+    for (let k = 0; k < steps; k++) {
+      if (looping) {
+        const lastStep = k === steps - 1;
+        action.time = lastStep ? 0 : duration - (steps - k - 1) * DT;
+        mixer.update(0);
+        afterAnim();
+        updateTargets();
+        if (lastStep && pendingClip?.motion?.length) wrapMotion(pendingClip.motion);
+      }
+      simulate();
+    }
+    pose();
+    last = 0;
+  }
+
+  function simulate() {
+    jiggleGoals();
+    stepCloth(nodes, rods, strays, colliders, info?.gravity_scale ?? 1, breeze, Math.min(16, info?.extra_iterations ?? 0));
+    for (let i = 0; i < 4; i++) stepJiggles(DT / 4);
+  }
+
   let lastReport = 0;
   function tick(ts: number) {
     raf = requestAnimationFrame(tick);
@@ -823,40 +937,43 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       last = 0;
       return; // hidden page: no work
     }
-    const dt = last ? Math.min((ts - last) / 1000, 1 / 20) : 1 / 60;
+    const dt = last ? Math.min((ts - last) / 1000, 0.125) : DT;
     last = ts;
     const st = props();
     if (model && st.playing && (nodes.length || mixer)) {
-      const sdt = dt * st.speed;
-      unturn();
-      if (mixer && action) {
-        mixer.update(sdt);
-        // The clip looped: the body jumped back, so start the cloth from the new pose.
-        const jumped = action.time < lastTime;
-        lastTime = action.time;
+      elapsed += dt * st.speed;
+      while (elapsed >= DT) {
+        elapsed -= DT;
+        unturn();
+        mixer?.update(DT);
+        const loop = action && action.time < lastTime;
+        lastTime = action?.time ?? 0;
         afterAnim();
         updateTargets();
-        if (jumped && !st.inPlace) snap();
-      } else {
-        afterAnim();
-        updateTargets();
+        if (loop && pendingClip?.motion?.length) wrapMotion(pendingClip.motion);
+        else if (loop && !st.inPlace) snap();
+        windTime += DT;
+        const angle = st.windAngle * Math.PI / 180 + 0.22 * Math.sin(windTime * 1.7);
+        const gust = 0.75 + 0.4 * Math.sin(windTime * 2.4) + 0.15 * Math.sin(windTime * 5.3);
+        breeze.set(Math.cos(angle), 0.12 * Math.sin(windTime * 3), Math.sin(angle)).multiplyScalar(st.wind * gust);
+        simulate();
+        pose();
       }
-      windTime += sdt;
-      const angle = st.windAngle * Math.PI / 180 + 0.22 * Math.sin(windTime * 1.7);
-      const gust = 0.75 + 0.4 * Math.sin(windTime * 2.4) + 0.15 * Math.sin(windTime * 5.3);
-      breeze.set(Math.cos(angle), 0.12 * Math.sin(windTime * 3), Math.sin(angle)).multiplyScalar(st.wind * gust);
-      const sub = Math.max(1, Math.round(sdt * 120));
-      jiggleGoals();
-      for (let i = 0; i < sub; i++) step(sdt / sub);
-      for (let i = 0; i < 4; i++) stepJiggles(sdt / 4);
-      pose();
       if (action && st.onTime && ts - lastReport > 100) {
         lastReport = ts;
         st.onTime(action.time, action.getClip().duration);
       }
     }
+    if (model) frameTravel(st.inPlace ? undefined : pendingClip?.motion);
     controls.update();
-    renderer.render(scene, camera);
+    if (model && st.inPlace && pendingClip?.motion?.length) {
+      display.quaternion.copy(model.quaternion).invert();
+      display.position.copy(model.position).negate().applyQuaternion(display.quaternion);
+      renderer.render(scene, camera);
+      display.quaternion.identity();
+      display.position.set(0, 0, 0);
+      display.updateMatrixWorld(true);
+    } else renderer.render(scene, camera);
   }
   raf = requestAnimationFrame(tick);
 
@@ -878,20 +995,23 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   }
   /** Put every point on its animated spot, at rest. */
   function snap() {
+    for (const t of turners) if (t.jig) t.jig.init = false;
     for (const n of nodes) {
       n.x.copy(n.target);
       n.prev.copy(n.target);
     }
   }
   function resetSim() {
+    elapsed = 0;
     windTime = 0;
     unturn();
-    for (const t of turners) if (t.jig) t.jig.init = false;
     if (model) {
       afterAnim();
       updateTargets();
     }
     snap();
+    jiggleGoals();
+    if (model) pose();
   }
 
   return {

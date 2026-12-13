@@ -36,6 +36,10 @@ fn chain_collision_mask() {
         let out = add(&b, std::slice::from_ref(&c), &[], &don).unwrap();
         let fe = fe_value(&out).unwrap();
         assert_eq!(int(&list(&fe, "m_TreeCollisionMasks")[0]), Some(mask));
+        let (_, _, twists) = preview_extras(&out);
+        let [(a, b, t, s), (c, d, _, end)] = &twists[twists.len() - 2..] else { panic!("missing twist pair") };
+        assert_eq!((*a, *b), (*d, *c));
+        assert_eq!((*t, *s, *end), (0.0, 1.0, 1.0));
     }
 }
 
@@ -48,6 +52,8 @@ fn hash_matches_valve() {
 
 #[test]
 fn goal_matches_valve() {
+    assert_eq!(goal(0.01).1, 0.0);
+    assert_eq!(goal(1.0), (1.0, 0.001));
     for (s, v) in [(0.1, 0.062245548), (0.3, 0.038932323), (0.6, 0.21980101), (0.9, 0.7302165)] {
         assert!((goal(s).1 - v).abs() < 0.001, "{s}: {} vs {v}", goal(s).1);
     }
@@ -637,8 +643,25 @@ fn jiggle_options() {
         assert!((float(get(j, k).unwrap()) - want).abs() < 1e-4, "{k}");
     }
     let (_, e) = extras(&out);
-    assert_eq!(serde_json::to_value(&e[0]).unwrap()["bounce_max"], 2.0);
+    assert_eq!(e[0].base_limits, [[-2.0, 2.0]; 3]);
+    assert!(e[0].swing_limits.is_none());
     if let Ok(d) = std::env::var("DF_DUMP") {
         std::fs::write(format!("{d}/v_jigopts.vmdl_c"), &out).unwrap();
+    }
+}
+
+/// DF_BLENDER_JIGGLE: a model compiled from core.physics.jiggle_params.
+#[test]
+fn blender_jiggle_limits() {
+    let Ok(path) = std::env::var("DF_BLENDER_JIGGLE") else { return };
+    let (_, jiggles) = extras(&std::fs::read(path).unwrap());
+    assert!(!jiggles.is_empty());
+    for j in jiggles {
+        assert_eq!(j.bounce, 0.0);
+        assert!((j.angle.to_degrees() - 25.0).abs() < 1e-4);
+        for [lo, hi] in j.swing_limits.unwrap() {
+            assert!((lo.to_degrees() + 20.0).abs() < 1e-4);
+            assert!((hi.to_degrees() - 20.0).abs() < 1e-4);
+        }
     }
 }
