@@ -7,6 +7,7 @@ use std::fmt;
 use std::io::Cursor;
 
 mod alpha_patch;
+mod clip_motion;
 pub mod glb_pack;
 mod session;
 mod sheet;

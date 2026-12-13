@@ -218,7 +218,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
         {clipError && <p className="status small vw-pad">Cannot play {clipError}</p>}
         {cur?.additive && (
           <p className="muted small vw-pad">
-            Additive clip: it adds to another pose, so it looks odd when played on its own.
+            This additive clip plays over the bind pose. In game, the base animation can vary.
           </p>
         )}
         <div className="vw-transport">

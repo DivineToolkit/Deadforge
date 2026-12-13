@@ -11,11 +11,11 @@
 use std::collections::BTreeSet;
 
 use morphic::model::{
-    decode_nm_clip, decode_nm_skeleton, nm_clip_to_clip, Clip, Model, NmSkeleton, Skeleton,
+    decode_nm_clip, decode_nm_skeleton, nm_clip_to_clip, Clip, Model, NmClip, NmSkeleton, Skeleton,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{glb_from_model, model_stats, FileResolver, ModelStats, PreviewError};
+use crate::{clip_motion, glb_from_model, model_stats, FileResolver, ModelStats, PreviewError};
 
 /// What the session needs from the game files: read a file, check one exists,
 /// and list a folder.
@@ -43,8 +43,11 @@ pub struct ClipInfo {
     pub fps: Option<f32>,
     pub duration: Option<f32>,
     pub looping: Option<bool>,
-    /// Additive clips are deltas on top of another pose and look wrong played alone.
+    /// Additive clips are shown over the bind pose for standalone playback.
     pub additive: Option<bool>,
+    /// Only populated on playback. Per frame: Source XYZ inches, then yaw in radians.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub root_motion: Vec<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -96,6 +99,7 @@ pub struct ModelSession {
     /// The model with its embedded clips moved out into `embedded`.
     model: Model,
     embedded: Vec<Clip>,
+    movement: clip_motion::Movements,
     loose: Vec<LooseClip>,
     model_dir: String,
     model_stem: String,
@@ -122,16 +126,13 @@ fn nm_skeleton_path(skeleton_ref: &str, dir: &str, stem: &str) -> String {
     }
 }
 
-/// Decode loose clip bytes and map its tracks onto the model's bones by name.
-fn nm_bytes_to_clip(
-    bytes: &[u8],
-    skel: &NmSkeleton,
-    skeleton: &Skeleton,
-    name: &str,
-) -> Result<(Clip, bool), PreviewError> {
-    let nm = decode_nm_clip(bytes).map_err(|e| PreviewError::Decode(format!("clip {name}: {e}")))?;
-    let clip = nm_clip_to_clip(&nm, skel, skeleton, name);
-    Ok((clip, nm.additive))
+/// Map the decoded NM tracks onto the model and make the result playable in isolation.
+fn nm_preview(nm: &NmClip, skel: &NmSkeleton, skeleton: &Skeleton, name: &str) -> (Clip, bool) {
+    let mut clip = nm_clip_to_clip(nm, skel, skeleton, name);
+    if nm.additive {
+        clip_motion::compose_additive(&mut clip, skeleton);
+    }
+    (clip, nm.additive)
 }
 
 /// Wrap one clip in a GLB that holds only the skeleton and that animation. Bone
@@ -163,6 +164,7 @@ fn embedded_info(index: usize, c: &Clip) -> ClipInfo {
         duration: Some(c.frame_count.saturating_sub(1) as f32 / fps),
         looping: Some(c.looping),
         additive: Some(false),
+        root_motion: vec![],
     }
 }
 
@@ -178,6 +180,9 @@ impl ModelSession {
         let names: Vec<String> = model.skeleton.bones.iter().map(|b| b.name.clone()).collect();
         let mut session = Self::from_model(model, model_path, src);
         session.constraints = crate::constraints::model_constraints(vmdl_c, &names);
+        if !session.embedded.is_empty() {
+            session.movement = clip_motion::embedded(vmdl_c).unwrap_or_default();
+        }
         Ok(session)
     }
 
@@ -201,6 +206,7 @@ impl ModelSession {
         Self {
             model,
             embedded,
+            movement: Default::default(),
             loose,
             model_dir: dir.to_string(),
             model_stem: stem.to_string(),
@@ -227,6 +233,7 @@ impl ModelSession {
             duration: None,
             looping: None,
             additive: None,
+            root_motion: vec![],
         }));
         out
     }
@@ -243,8 +250,9 @@ impl ModelSession {
     /// One clip as a skeleton-only GLB, plus its now-known details.
     pub fn clip_glb(&self, index: usize, src: &dyn ResourceSource) -> Result<ClipGlb, PreviewError> {
         let n = self.embedded.len();
-        let (clip, additive, kind) = if let Some(c) = self.embedded.get(index) {
-            (c.clone(), false, ClipKind::Embedded)
+        let (clip, additive, kind, root_motion) = if let Some(c) = self.embedded.get(index) {
+            let motion = clip_motion::samples(&self.movement, c);
+            (c.clone(), false, ClipKind::Embedded, motion)
         } else {
             let l = self
                 .loose
@@ -253,7 +261,6 @@ impl ModelSession {
             let bytes = src
                 .resolve(&l.path)
                 .ok_or_else(|| PreviewError::Decode(format!("clip file not found: {}", l.path)))?;
-            // Peek the skeleton reference without decoding twice.
             let nm = decode_nm_clip(&bytes)
                 .map_err(|e| PreviewError::Decode(format!("clip {}: {e}", l.name)))?;
             let skel_path = nm_skeleton_path(&nm.skeleton_ref, &self.model_dir, &self.model_stem);
@@ -262,8 +269,9 @@ impl ModelSession {
             })?;
             let skel = decode_nm_skeleton(&skel_bytes)
                 .map_err(|e| PreviewError::Decode(format!("skeleton {skel_path}: {e}")))?;
-            let (clip, additive) = nm_bytes_to_clip(&bytes, &skel, &self.model.skeleton, &l.name)?;
-            (clip, additive, ClipKind::Loose)
+            let (clip, additive) = nm_preview(&nm, &skel, &self.model.skeleton, &l.name);
+            let motion = clip_motion::loose(&bytes, clip.frame_count).unwrap_or_default();
+            (clip, additive, ClipKind::Loose, motion)
         };
 
         let fps = if clip.fps > 0.0 { clip.fps } else { 30.0 };
@@ -276,6 +284,7 @@ impl ModelSession {
             duration: Some(clip.frame_count.saturating_sub(1) as f32 / fps),
             looping: Some(clip.looping),
             additive: Some(additive),
+            root_motion,
         };
         let glb = clip_to_glb(&self.model.skeleton, clip)?;
         Ok(ClipGlb { glb, info })
@@ -449,6 +458,53 @@ mod tests {
     }
 
     #[test]
+    fn additive_pose_uses_local_rest_then_delta_and_restores_unit_scale() {
+        let mut model = animated_sphere();
+        model.skeleton.bones[0].position.x = 7.0;
+        model.skeleton.bones[0].rotation = Quat { x: 1.0, ..Quat::default() };
+        let clip = &mut model.animations[0];
+        let t = &mut clip.tracks[0];
+        t.translations.as_mut().unwrap()[0].x = -2.0;
+        t.rotations.as_mut().unwrap()[0] = Quat { y: 1.0, ..Quat::default() };
+        t.scales = Some(vec![0.0; clip.frame_count]);
+        clip_motion::compose_additive(clip, &model.skeleton);
+        let t = &clip.tracks[0];
+        assert_eq!(t.translations.as_ref().unwrap()[0].x, 5.0);
+        assert_eq!(t.rotations.as_ref().unwrap()[0], Quat { z: 1.0, ..Quat::default() });
+        assert_eq!(t.scales.as_ref().unwrap()[0], 1.0);
+    }
+
+    #[test]
+    fn movement_is_separate_from_root_bone_channels_and_only_sent_on_playback() {
+        let mut s = ModelSession::from_model(animated_sphere(), "models/h/h.vmdl_c", &Fixtures);
+        let original = s.clip_glb(0, &Fixtures).unwrap();
+        s.movement.insert("bob".to_owned(), vec![
+            (10, [5.0, 0.0, 0.0, 0.0]),
+            (30, [25.0, 4.0, 0.0, 1.0]),
+        ]);
+        assert!(serde_json::to_value(s.clips()).unwrap()[0].get("root_motion").is_none());
+        let played = s.clip_glb(0, &Fixtures).unwrap();
+        assert_eq!(original.glb, played.glb);
+        let path = played.info.root_motion;
+        assert_eq!(path.len(), 31);
+        assert_eq!(path[0], [0.0; 4]);
+        assert_eq!(path[10], [5.0, 0.0, 0.0, 0.0]);
+        assert_eq!(path[20], [15.0, 2.0, 0.0, 0.5]);
+        assert_eq!(path[30], [25.0, 4.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn embedded_turn_crosses_signed_boundary_without_spinning_backwards() {
+        let mut s = ModelSession::from_model(animated_sphere(), "models/h/h.vmdl_c", &Fixtures);
+        let keys = [(0, 179f32), (10, -179.), (20, -175.)];
+        s.movement.insert("bob".to_owned(), keys.map(|(i, a)| (i, [0., 0., 0., a.to_radians()])).to_vec());
+        let path = s.clip_glb(0, &Fixtures).unwrap().info.root_motion;
+        for (i, expected) in [(5, 180.), (15, 183.), (30, 185.)] {
+            assert!((path[i][3].to_degrees() - expected).abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn model_glb_has_no_animations_but_clip_glb_has_exactly_one() {
         let s = ModelSession::from_model(animated_sphere(), "models/h/h.vmdl_c", &Fixtures);
         let model_glb = s.glb(&Fixtures, 512).unwrap();
@@ -507,7 +563,7 @@ mod tests {
         let skeleton = Skeleton { bones: (0..n).map(bone).collect() };
         let nm_skel = NmSkeleton { bone_names: names };
 
-        let (clip, additive) = nm_bytes_to_clip(FIXTURE_NM, &nm_skel, &skeleton, "reload").unwrap();
+        let (clip, additive) = nm_preview(&nm, &nm_skel, &skeleton, "reload");
         assert_eq!(clip.tracks.len(), n);
         assert_eq!(clip.frame_count as u32, nm.frame_count);
         assert!((clip.fps - nm.fps()).abs() < 1e-3, "fps carried over");
@@ -535,7 +591,7 @@ mod tests {
                 inverse_bind: Mat4::IDENTITY,
             }],
         };
-        let (clip, _) = nm_bytes_to_clip(FIXTURE_NM, &nm_skel, &skeleton, "x").unwrap();
+        let (clip, _) = nm_preview(&decode_nm_clip(FIXTURE_NM).unwrap(), &nm_skel, &skeleton, "x");
         let e = clip_to_glb(&skeleton, clip).unwrap_err().to_string();
         assert!(e.contains("none of this model's bones"), "{e}");
     }
