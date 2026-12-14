@@ -655,6 +655,51 @@ mod tests {
     }
 
     #[test]
+    fn pack_omits_defaults_and_preserves_new_paths() {
+        let (layers, root, game) = layered("mod-pack");
+        let edits = std::collections::BTreeMap::from([
+            ("models/hero.vmdl_c".into(), b"GAME-MODEL".to_vec()),
+            ("sounds/vo/b.vsnd_c".into(), b"GAME-B".to_vec()),
+            ("particles/p.vpcf_c".into(), b"EDIT-P".to_vec()),
+            ("custom/copy.vsnd_c".into(), b"GAME-B".to_vec()),
+        ]);
+        let (files, count) = layers.mod_files(edits.clone(), false).unwrap();
+        assert_eq!((files.len(), count), (3, 2));
+        let out = root.join("output_dir.vpk");
+        write_vpk(&out, &files).unwrap();
+        let packed = VpkArchive::open(out).unwrap();
+        assert!(packed.get("models/hero.vmdl_c").is_none());
+        assert!(packed.get("sounds/vo/b.vsnd_c").is_none());
+        let installed = Layers::new(packed, Some(VpkArchive::open(game).unwrap()));
+        assert_eq!(installed.read("models/hero.vmdl_c").unwrap(), b"GAME-MODEL");
+        assert_eq!(installed.read("sounds/vo/a.vsnd_c").unwrap(), b"MOD-A");
+        assert_eq!(installed.read("particles/p.vpcf_c").unwrap(), b"EDIT-P");
+        assert_eq!(installed.read("custom/copy.vsnd_c").unwrap(), b"GAME-B");
+        let (patch, count) = layers.mod_files(edits, true).unwrap();
+        assert_eq!((patch.len(), count), (2, 2));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn pack_skips_stock_copies_and_never_bundles_the_open_game() {
+        let root = tmp_dir("pack-defaults");
+        let dir = root.join("citadel");
+        let addons = dir.join("addons");
+        std::fs::create_dir_all(&addons).unwrap();
+        let stock = build(&dir, &[tf("ui/a.vtex_c", b"AAA"), tf("ui/b.vtex_c", b"BBB")], 2);
+        let addon = build(&addons, &[tf("ui/a.vtex_c", b"AAA"), tf("ui/b.vtex_c", b"XYZ")], 2);
+        let game = Layers::new(VpkArchive::open(&stock).unwrap(), None);
+        assert!(game.mod_files(Default::default(), false).unwrap().0.is_empty());
+        let layers = Layers::new(VpkArchive::open(&addon).unwrap(), Some(VpkArchive::open(stock).unwrap()));
+        let (files, count) = layers.mod_files(Default::default(), false).unwrap();
+        assert_eq!(files, vec![("ui/b.vtex_c".to_owned(), b"XYZ".to_vec())]);
+        assert_eq!(count, 0);
+        let standalone = layers.with_base(None);
+        assert_eq!(standalone.mod_files(Default::default(), false).unwrap().0.len(), 2);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn layers_mod_wins_and_game_fills_gaps() {
         let (l, root, _) = layered("layers-get");
         assert_eq!(l.read("models/hero.vmdl_c").unwrap(), b"MOD-MODEL");

@@ -69,6 +69,55 @@ impl Layers {
         self.base.is_some()
     }
 
+    /// Opening the installed game directly starts an empty mod. An addon can
+    /// itself be named pak01_dir.vpk, so the parent directory matters.
+    pub fn opened_game(&self) -> bool {
+        let path = self.top.dir_path();
+        path.file_name().is_some_and(|s| s.eq_ignore_ascii_case("pak01_dir.vpk"))
+            && path.parent().and_then(Path::file_name).is_some_and(|s| s.eq_ignore_ascii_case("citadel"))
+    }
+
+    /// The game supplies its own unchanged files. Only compare at the same
+    /// virtual path: a copy under a new name can be a required mod dependency.
+    pub fn mod_files(
+        &self,
+        edits: BTreeMap<String, Vec<u8>>,
+        only_edits: bool,
+    ) -> Result<(Vec<(String, Vec<u8>)>, usize)> {
+        let direct = self.opened_game();
+        let game = if direct { Some(&self.top) } else { self.base() };
+        let is_default = |path: &str, data: &[u8]| -> Result<bool> {
+            let Some(game) = game else { return Ok(false) };
+            let Some(entry) = game.get(path) else { return Ok(false) };
+            if entry.size() != data.len() as u64 || entry.crc != crate::crc32(data) {
+                return Ok(false);
+            }
+            Ok(game.read(entry)? == data)
+        };
+
+        let mut files = Vec::new();
+        if !only_edits && !direct {
+            for entry in self.top.entries() {
+                // A reset to stock must also suppress the old mod override.
+                if edits.contains_key(&entry.path) {
+                    continue;
+                }
+                let data = self.top.read(entry)?;
+                if !is_default(&entry.path, &data)? {
+                    files.push((entry.path.clone(), data));
+                }
+            }
+        }
+        let existing = files.len();
+        for (path, data) in edits {
+            if !is_default(&path, &data)? {
+                files.push((path, data));
+            }
+        }
+        let changed = files.len() - existing;
+        Ok((files, changed))
+    }
+
     /// Same layers with a different (or no) game VPK under the opened one.
     pub fn with_base(self, base: Option<VpkArchive>) -> Self {
         Self::new(self.top, base)

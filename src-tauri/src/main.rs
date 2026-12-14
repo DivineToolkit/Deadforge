@@ -1244,18 +1244,10 @@ fn all_edits(state: &State<AppState>) -> std::collections::BTreeMap<String, Vec<
 /// then read it back: a pack that does not open or fails its checksums is worse than none.
 /// The file is written next to `out` first and moved into place at the end.
 fn write_pack(out: &std::path::Path, layers: &Layers, edits: std::collections::BTreeMap<String, Vec<u8>>, only_edits: bool) -> Result<(usize, usize, u64), String> {
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
-    if !only_edits {
-        for e in layers.top().entries() {
-            if edits.contains_key(&e.path) {
-                continue; // replaced below
-            }
-            let data = layers.top().read(e).map_err(|err| format!("{}: {err}", e.path))?;
-            files.push((e.path.clone(), data));
-        }
+    let (mut files, edited) = layers.mod_files(edits, only_edits).map_err(|e| e.to_string())?;
+    if files.is_empty() {
+        return Err("Nothing to pack. No new files or changes from the game defaults.".into());
     }
-    let edited = edits.len();
-    files.extend(edits);
     // Physics written by an older version the game can't load: repaired on the way out.
     for (_, b) in files.iter_mut().filter(|(p, _)| p.ends_with(".vmdl_c")) {
         if let Some(h) = phys_add::heal(b) {
@@ -1286,14 +1278,14 @@ fn pack_vpk(output: String, only_edits: bool, state: State<AppState>) -> Result<
     let layers = open_archive(&state)?;
     let edits = all_edits(&state);
     if only_edits && edits.is_empty() {
-        return Err("no edits yet: replace a voiceline or save a recolor first, or pack the whole mod".into());
+        return Err("No edits to pack yet.".into());
     }
     let out = std::path::Path::new(&output);
     if !output.to_lowercase().ends_with("_dir.vpk") {
         return Err("the file name must end with _dir.vpk (for example pak99_dir.vpk)".into());
     }
-    if is_same_file(out, layers.top().dir_path()) {
-        return Err("pick a different file than the VPK you opened (it would overwrite it)".into());
+    if is_same_file(out, layers.top().dir_path()) || layers.base().is_some_and(|b| is_same_file(out, b.dir_path())) {
+        return Err("Choose a different output file to avoid overwriting the mod or game archive.".into());
     }
     let (files, edited, bytes) = write_pack(out, &layers, edits, only_edits)?;
     Ok(PackResult { path: output, files, edited, bytes })

@@ -114,8 +114,9 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       ) : (
         <>
           <p className="small muted" title="Packs your mod with every edit into the game's addons folder, then starts Deadlock.">
-            {edits ? `${[info.voice_edits ? `${info.voice_edits} voiceline edit${info.voice_edits === 1 ? "" : "s"}` : "", info.vfx_edits ? `${info.vfx_edits} recolored effect${info.vfx_edits === 1 ? "" : "s"}` : "", info.tex_edits ? `${info.tex_edits} texture${info.tex_edits === 1 ? "" : "s"} with new alpha` : "", info.anim_edits ? `${info.anim_edits} animation graph${info.anim_edits === 1 ? "" : "s"} with swapped clips` : "", info.model_edits ? `${info.model_edits} replaced model${info.model_edits === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ")} go into the game.` : "No edits yet: installs the mod as it is."}
+            {edits ? `${[info.voice_edits ? `${info.voice_edits} voiceline edit${info.voice_edits === 1 ? "" : "s"}` : "", info.vfx_edits ? `${info.vfx_edits} recolored effect${info.vfx_edits === 1 ? "" : "s"}` : "", info.tex_edits ? `${info.tex_edits} texture${info.tex_edits === 1 ? "" : "s"}` : "", info.anim_edits ? `${info.anim_edits} animation graph${info.anim_edits === 1 ? "" : "s"} with swapped clips` : "", info.model_edits ? `${info.model_edits} replaced model${info.model_edits === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ")} go into the game.` : "No new edits. Installs the existing mod files."}
           </p>
+          <p className="small muted">Files identical to the linked game are left out.</p>
           <label className="small gt-save">
             Mod name{" "}
             <input value={modName} placeholder="What is this mod called?" onChange={(e) => setModName(e.target.value)} />
@@ -149,7 +150,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
             </div>
           )}
           <div className="gt-row">
-            <button className="primary" disabled={busy || unsaved || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "No edits yet: this installs the mod as it is"}>
+            <button className="primary" disabled={busy || unsaved || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
             {busy ? "Packing…" : launch ? "Pack and start Deadlock" : "Pack into addons"}
           </button>
   <label className="small">

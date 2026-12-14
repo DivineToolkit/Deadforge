@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ExternalLink, FolderOpen, PackagePlus, Redo2, ShoppingBag, Undo2 } from "lucide-react";
 import { recentVpks, type Opened } from "../pages/Browser";
 import { openMenu, type MenuItem } from "./ContextMenu";
-import { filesToVpk } from "../lib/extract";
+import { toVpk, type VpkOut } from "../lib/extract";
 import { useEditState } from "../lib/edits";
 import { useUndoPeek } from "../lib/undo";
 import { toast } from "../lib/toast";
@@ -27,17 +27,16 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
     ...(recent.length ? (["line", { title: "Opened before" }] as MenuItem[]) : []),
     ...recent.slice(0, 6).map((r) => ({ label: r.path.split(/[\\/]/).slice(-2).join(" / "), run: () => openVpk(r.path) })),
   ];
+  const pack = (onlyEdits: boolean) =>
+    toVpk(onlyEdits ? `${base}_changes` : base, (output) => invoke<VpkOut>("pack_vpk", { output, onlyEdits }));
   const outs = (): MenuItem[] => [
-    { title: "Extract to VPK" },
-    { label: "The whole mod, with your changes", icon: PackagePlus, run: () => void filesToVpk(base, { folders: [""] }) },
+    { title: opened?.game ? "Game defaults are excluded" : "Extract to VPK" },
+    { label: "Mod files and your changes", icon: PackagePlus, run: () => void pack(false) },
     {
-      label: st?.edits ? "Only what you changed" : "Only what you changed (nothing yet)",
+      label: st?.edits ? "Only your edits" : "Only your edits (nothing yet)",
       icon: PackagePlus,
       off: !st?.edits,
-      run: () =>
-        void invoke<string[]>("edited_paths")
-          .then((paths) => filesToVpk(`${base}_changes`, { paths }))
-          .catch((e) => toast(String(e))),
+      run: () => void pack(true),
     },
   ];
   const sites: MenuItem[] = [{ title: "Looking for mods?" }, ...MOD_SITES.map((s) => ({ label: `${s.name} (${s.url})`, icon: ExternalLink, run: () => void openSite(s.id) }))];
