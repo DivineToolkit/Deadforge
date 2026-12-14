@@ -541,7 +541,7 @@ pub fn image_list(prefix: String, state: State<AppState>) -> Result<Vec<ImageEnt
             }
         }
     };
-    add(layers.top(), "mod");
+    add(layers.top(), if layers.opened_game() { "game" } else { "mod" });
     if let Some(b) = layers.base() {
         add(b, "game");
     }

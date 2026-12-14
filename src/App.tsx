@@ -261,7 +261,7 @@ function MainApp() {
         )}
         {show("images") && (
           <div className="page" hidden={page !== "images"}>
-            <Images active={page === "images"} epoch={epoch} />
+            <Images modName={opened ? fileName(opened.path) : ""} active={page === "images"} epoch={epoch} />
           </div>
         )}
         {show("physics") && (

@@ -1,3 +1,4 @@
+import { storeGroup, storeLabel, storeSections, modelHero } from "../lib/imageCatalog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Copy, Download, Image as ImageIcon, ImageUp, PackagePlus, Palette, Search, SquareCheck, Undo2, X } from "lucide-react";
@@ -17,6 +18,7 @@ type Replaced = { width: number; height: number; png_width: number; png_height: 
 const ROOT = "panorama/images/";
 // Which images each tab shows: folders under panorama/images/ ("-" leaves one out).
 const TABS = [
+  { id: "mod", label: "My mod", hint: "Images in the open VPK and game images you have edited" },
   { id: "icons", label: "Heroes", in: ["heroes/"], hint: "Portraits, cards, minimap faces, backgrounds and guns of every hero" },
   { id: "abilities", label: "Abilities", in: ["hud/abilities/"], hint: "Ability icons, by hero" },
   { id: "items", label: "Shop items", in: ["items/", "upgrades/"], hint: "Item icons: weapon, vitality and spirit" },
@@ -31,10 +33,52 @@ type TabId = (typeof TABS)[number]["id"];
 const base = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.vtex_c$/, "");
 const tidy = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 const nice = (p: string) => tidy(base(p).replace(/_(psd|png|tga)(_[0-9a-f]{8})?$/, ""));
+const displayName = (path: string) => path.startsWith(ROOT + "shop/") ? storeLabel(path) : nice(path);
 /** Hero images are named <hero>_<kind>_psd. */
 const HERO = /^([a-z0-9]+?)_(card_critical|card_gloat|card|mm|sm|vertical|bg|gun)(?:_|$)/;
 const KIND: Record<string, string> = { card: "Card", card_critical: "Card, low health", card_gloat: "Card, gloating", mm: "Minimap", sm: "Small portrait", vertical: "Tall portrait", bg: "Background", gun: "Gun" };
 const heroImg = (p: string) => (p.startsWith(ROOT + "heroes/") ? HERO.exec(base(p)) : null);
+type ModView = "included" | "hero" | "shared" | "store";
+const sharedPick = (p: string) => p.startsWith(ROOT + "main_menu/pick_screen/") ||
+  p === ROOT + "main_menu/play/card_roster_subject_psd.vtex_c" || p === ROOT + "masks/hero_roster_psd.vtex_c";
+
+function heroCatalog(images: ImageEntry[], models: string[], names: Record<string, string>) {
+  const aliases = new Map<string, string>();
+  function register(raw: string) {
+    const code = heroCode(raw, names);
+    aliases.set(raw, code);
+    aliases.set(code, code);
+    if (names[code]) aliases.set(names[code].toLowerCase().replace(/[^a-z0-9]/g, ""), code);
+  }
+  for (const e of images) {
+    const raw = heroImg(e.path)?.[1] ?? /^hud\/abilities\/([^/]+)\//.exec(e.path.slice(ROOT.length))?.[1];
+    if (raw) register(raw);
+  }
+  if (aliases.has("gigawatt")) aliases.set("giga", "gigawatt");
+  const byHero = new Map<string, ImageEntry[]>();
+  const detected = new Set<string>();
+  for (const e of images) {
+    const rel = e.path.slice(ROOT.length);
+    // Ability folders take precedence over names in the file (e.g. hornet/vindicta_flight).
+    const raw = /^hud\/abilities\/([^/]+)\//.exec(rel)?.[1] ?? heroImg(e.path)?.[1];
+    if (rel.startsWith("shop/")) continue;
+    const background = /^heroes\/backgrounds\/(.+)_bg_/.exec(rel)?.[1];
+    const code = raw ? aliases.get(raw) : (background && aliases.get(heroCode(background, names))) ||
+      rel.split(/[/_.]/).map((part) => aliases.get(part)).find(Boolean);
+    if (!code || sharedPick(e.path)) continue;
+    if (!byHero.has(code)) byHero.set(code, []);
+    byHero.get(code)!.push(e);
+    if (e.origin === "mod") detected.add(code);
+  }
+  for (const path of models) {
+    const code = modelHero(path, (raw) => aliases.get(raw) ?? aliases.get(heroCode(raw, names)));
+    if (code && byHero.has(code)) detected.add(code);
+  }
+  const heroes = [...byHero.keys()].sort((a, b) => Number(detected.has(b)) - Number(detected.has(a)) ||
+    (names[a] ?? a).localeCompare(names[b] ?? b));
+  return { byHero, heroes, detected };
+}
+
 const FOLDER: Record<string, string> = {
   "hud/core": "Ability frames and core",
   "hud/healthbar": "Health bar",
@@ -58,7 +102,7 @@ const FOLDER: Record<string, string> = {
   "upgrades/mods_weapon": "Weapon (older icons)",
 };
 
-const ORDER = Object.keys(FOLDER);
+const ORDER: string[] = [...storeSections, ...Object.keys(FOLDER)];
 const rank = (g: { id: string }) => (ORDER.includes(g.id) ? ORDER.indexOf(g.id) : 99);
 type Group = { id: string; hero?: string; name?: string };
 /** Where an image belongs on a tab: a hero, or a folder. */
@@ -66,7 +110,7 @@ function groupOf(p: string, tab: TabId, names: Record<string, string>): Group {
   const rel = p.slice(ROOT.length);
   const hm = heroImg(p);
   const hero = (x: string) => ({ id: heroCode(x, names), hero: heroCode(x, names) });
-  if (tab === "icons" && hm) return hero(hm[1]);
+  if ((tab === "icons" || tab === "mod") && hm) return hero(hm[1]);
   const ab = /^hud\/abilities\/([^/]+)\//.exec(rel);
   if (ab) return hero(ab[1]);
   const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
@@ -100,7 +144,7 @@ async function adjusted(url: string, a: Adj): Promise<HTMLCanvasElement> {
   return c;
 }
 
-export default function Images({ active, epoch }: { active: boolean; epoch: number }) {
+export default function Images({ active, epoch, modName }: { active: boolean; epoch: number; modName: string }) {
   const [tab, setTab] = useState<TabId>("icons");
   const [list, setList] = useState<ImageEntry[] | null>(null);
   const [err, setErr] = useState("");
@@ -123,13 +167,43 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
   const names = useHeroNames();
   const t = TABS.find((x) => x.id === tab)!;
 
-  const load = () =>
-    invoke<ImageEntry[]>("image_list", { prefix: ROOT })
+  const [view, setView] = useState<ModView>("included");
+  const [chosenHero, setChosenHero] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    setModels([]);
+    setChosenHero("");
+    setView("included");
+    invoke<{ rows: { path: string }[] }>("search_vpk", { query: ".vmdl_c", game: false })
+      .then(({ rows }) => { if (live) setModels(rows.filter((r) => r.path.endsWith(".vmdl_c")).map((r) => r.path)); })
+      .catch(() => {}); // Image paths and manual hero selection still work.
+    return () => { live = false; };
+  }, [epoch]);
+  const catalog = useMemo(() => heroCatalog(list ?? [], models, names), [list, models, names]);
+  const currentHero = chosenHero || catalog.heroes.find((h) => catalog.detected.has(h)) || "";
+  const heroName = names[currentHero] ?? tidy(currentHero);
+  const linked = useMemo(() => list?.some((e) => e.origin === "game"), [list]);
+  const modImages = useMemo(() => (list ?? []).filter((e) => e.origin === "mod" || e.edited), [list]);
+  const scoped = useMemo(() => {
+    if (view === "store") return (list ?? []).filter((e) => e.path.startsWith(ROOT + "shop/"));
+    if (view === "shared") return (list ?? []).filter((e) => sharedPick(e.path));
+    if (view === "hero") return catalog.byHero.get(currentHero) ?? [];
+    return modImages;
+  }, [view, list, modImages, catalog, currentHero]);
+  const request = useRef(0);
+  const load = () => {
+    const id = ++request.current;
+    return invoke<ImageEntry[]>("image_list", { prefix: ROOT })
       .then((l) => {
+        if (id !== request.current) return;
         setList(l);
         setErr("");
       })
-      .catch((e) => setErr(String(e)));
+      .catch((e) => {
+        if (id === request.current) setErr(String(e));
+      });
+  };
   const fresh = () => {
     clearThumbs("img:");
     setVer((v) => v + 1);
@@ -138,6 +212,12 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
   const seen = useRef<number | null>(null);
   useEffect(() => {
     if (!active || seen.current === epoch) return;
+    if (seen.current !== null) {
+      setQ("");
+      setOnlyChanged(false);
+      setGroup(null);
+    }
+    anchor.current = null;
     seen.current = epoch;
     setList(null);
     setSel([]);
@@ -151,7 +231,14 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
   useEffect(() => {
     setLimit(300);
     scroller.current?.scrollTo(0, 0);
-  }, [tab, group, q, onlyChanged]);
+  }, [tab, group, q, onlyChanged, view, currentHero]);
+
+  useEffect(() => {
+    if (tab !== "mod") return;
+    // Reverting a game image removes it from the mod and any bulk selection.
+    const paths = new Set(scoped.map((e) => e.path));
+    setSel((prev) => prev.filter((path) => paths.has(path)));
+  }, [tab, scoped]);
 
   const main = sel[sel.length - 1] ?? null;
   useEffect(() => {
@@ -189,30 +276,49 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
   }, [big, adj]);
 
   const inTab = useMemo(() => {
+    if (t.id === "mod") return scoped;
     const yes = t.in.filter((x) => !x.startsWith("-")).map((x) => ROOT + x);
     const no = t.in.filter((x) => x.startsWith("-")).map((x) => ROOT + x.slice(1));
     return (list ?? []).filter((e) => yes.some((p) => e.path.startsWith(p)) && !no.some((p) => e.path.startsWith(p)));
-  }, [list, t]);
+  }, [list, t, scoped]);
   const label = (g: Group) => (g.hero ? (names[g.hero] ?? tidy(g.hero)) : g.name!);
+  function imageGroup(path: string): Group {
+    if (tab === "mod" && view === "store") {
+      const name = storeGroup(path);
+      return { id: name, name };
+    }
+    if (tab === "mod" && view === "hero") {
+      const rel = path.slice(ROOT.length);
+      const name = rel.startsWith("hud/abilities/") ? "Abilities" : rel.startsWith("heroes/") ? "Hero artwork" :
+        rel.startsWith("hud/") ? "HUD" : "Menus and events";
+      return { id: name, name };
+    }
+    if (tab === "mod" && view === "shared") return { id: "shared", name: "Hero select" };
+    return groupOf(path, tab, names);
+  }
+  const changedHere = useMemo(() => inTab.filter((e) => e.edited).length, [inTab]);
+  useEffect(() => {
+    if (!changedHere) setOnlyChanged(false);
+  }, [changedHere]);
   const found = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     return inTab.filter((e) => {
       if (onlyChanged && !e.edited) return false;
-      const g = groupOf(e.path, tab, names);
-      const hay = `${e.path} ${nice(e.path)} ${g.hero ? heroLabel(g.hero, names) : g.name}`.toLowerCase();
+      const g = imageGroup(e.path);
+      const hay = `${e.path} ${displayName(e.path)} ${g.hero ? heroLabel(g.hero, names) : g.name}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     });
-  }, [inTab, q, names, onlyChanged, tab]);
+  }, [inTab, q, names, onlyChanged, tab, view]);
   const groups = useMemo(() => {
     const m = new Map<string, Group & { list: ImageEntry[] }>();
     for (const e of found) {
-      const g = groupOf(e.path, tab, names);
+      const g = imageGroup(e.path);
       if (!m.has(g.id)) m.set(g.id, { ...g, list: [] });
       m.get(g.id)!.list.push(e);
     }
     return [...m.values()].sort((a, b) => Number(!a.hero) - Number(!b.hero) || rank(a) - rank(b) || label(a).localeCompare(label(b)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [found, tab, names]);
+  }, [found, tab, names, view]);
   const shownGroups = group && groups.some((g) => g.id === group) ? groups.filter((g) => g.id === group) : groups;
   const flat = shownGroups.flatMap((g) => g.list);
   const edited = useMemo(() => new Set((list ?? []).filter((e) => e.edited).map((e) => e.path)), [list]);
@@ -348,7 +454,50 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
     onDrop: (ev: React.DragEvent) => void onDrop(ev, path),
   });
 
-  const mainHero = main && tab === "icons" ? heroImg(main) : null;
+  function changeView(next: ModView, hero = chosenHero) {
+    setView(next);
+    setChosenHero(hero);
+    setQ("");
+    setGroup(null);
+    setOnlyChanged(false);
+    setSel([]);
+    anchor.current = null;
+  }
+
+  function switchTab(next: TabId) {
+    if (next === tab) return;
+    if (next === "mod" || tab === "mod") {
+      setQ("");
+      setOnlyChanged(false);
+    }
+    setGroup(null);
+    setSel([]);
+    anchor.current = null;
+    setTab(next);
+  }
+
+  // A mod can override both the PNG and PSD variants of the same portrait.
+  const variants = useMemo(() => {
+    const labels = new Map<string, string>();
+    if (tab !== "mod") return labels;
+    const first = new Map<string, string>();
+    for (const { path } of scoped) {
+      const match = heroImg(path);
+      if (!match) continue;
+      const key = match[1] + "_" + match[2];
+      const other = first.get(key);
+      if (!other) {
+        first.set(key, path);
+        continue;
+      }
+      for (const p of [other, path]) {
+        const format = /_(png|psd|tga)(?:_|$)/.exec(base(p))?.[1];
+        if (format) labels.set(p, (match[2] === "sm" ? "Small" : KIND[match[2]]) + " (" + format.toUpperCase() + ")");
+      }
+    }
+    return labels;
+  }, [tab, scoped]);
+  const mainHero = main && (tab === "icons" || tab === "mod") ? heroImg(main) : null;
   let left = limit;
   return (
     <div className="img-page ui-page">
@@ -357,18 +506,37 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
           <button
             key={x.id}
             className={x.id === tab ? "on" : ""}
-            onClick={() => {
-              setTab(x.id);
-              setGroup(null);
-            }}
-            title={x.hint}
+            onClick={() => switchTab(x.id)}
+            title={x.id === "mod" ? modName : x.hint}
           >
-            {x.label}
+            {x.label}{x.id === "mod" && list ? ` (${modImages.length.toLocaleString()})` : ""}
           </button>
         ))}
       </nav>
+      {tab === "mod" && list && (
+        <div className="mod-images-bar">
+          <div className="seg">
+            <button className={view === "included" ? "on" : ""} onClick={() => changeView("included")}>In mod</button>
+            <button className={view === "hero" ? "on" : ""} onClick={() => changeView("hero")}>Hero assets</button>
+            <button className={view === "shared" ? "on" : ""} onClick={() => changeView("shared")}>Hero select (shared)</button>
+            <button className={view === "store" ? "on" : ""} onClick={() => changeView("store")}>Store (shared)</button>
+          </div>
+          {view === "hero" && (
+            <select aria-label="Hero" value={currentHero} onChange={(e) => changeView("hero", e.target.value)}>
+              {!currentHero && <option value="">Choose a hero</option>}
+              {catalog.heroes.map((h) => <option key={h} value={h}>{names[h] ?? tidy(h)}{catalog.detected.has(h) ? " (in mod)" : ""}</option>)}
+            </select>
+          )}
+          <span className="muted small">
+            {!linked ? "Link the game VPK in VPK Browser to see defaults." :
+              (view === "shared" || view === "store") ? "Changes to these images affect all heroes." :
+              view === "hero" ? "Editing a game image adds it to your mod." :
+              currentHero ? `See ${heroName} defaults in Hero assets.` : "Choose a hero in Hero assets to see game defaults."}
+          </span>
+        </div>
+      )}
       <div className="ui-cols">
-        {groups.length > 1 && (
+        {groups.length > 1 && !(tab === "mod" && view === "hero") && (
           <aside className="ui-groups">
             <button className={"ui-group" + (group ? "" : " on")} onClick={() => setGroup(null)}>
               <ImageIcon size={16} /> <span>All</span> <i>{found.length.toLocaleString()}</i>
@@ -387,12 +555,12 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
           <div className="ui-bar">
             <label className="img-search">
               <Search size={14} />
-              <input placeholder={tab === "icons" || tab === "abilities" ? "Search a hero or image" : "Search"} value={q} onChange={(e) => setQ(e.target.value)} />
+              <input placeholder={tab === "icons" || tab === "mod" || tab === "abilities" ? "Search a hero or image" : "Search"} value={q} onChange={(e) => setQ(e.target.value)} />
             </label>
             <span className="muted small">{list ? `${flat.length.toLocaleString()} images` : "Loading…"}</span>
-            {edited.size > 0 && (
+            {changedHere > 0 && (
               <button className={"chip" + (onlyChanged ? " on" : "")} onClick={() => setOnlyChanged(!onlyChanged)}>
-                {edited.size} changed
+                {changedHere} changed
               </button>
             )}
             <input
@@ -411,7 +579,18 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
           </div>
           <div className="ui-grid-wrap" ref={scroller} style={{ "--tile": `${tile}px` } as React.CSSProperties}>
             {err && <p className="status small">{err}</p>}
-            {list && !found.length && <p className="muted vo-msg">{onlyChanged ? "Nothing changed here." : "Nothing found."}</p>}
+            {list && !found.length && !err && (
+              tab === "mod" && view !== "included" && !scoped.length ? (
+                <p className="muted vo-msg">{!linked ? "Link the game VPK to load default images." : view === "hero" ? "Choose a hero to see their images." : "No matching images in this game archive."}</p>
+              ) : tab === "mod" && view === "included" && !modImages.length ? (
+                <div className="vo-msg">
+                  <p>No icons or HUD images in {modName} yet.</p>
+                  <p>Replace or recolor a game image to add it here.</p>
+                  <button className="primary" onClick={() => changeView("hero")}>Browse hero assets</button>{" "}
+                  <button onClick={() => switchTab("all")}>Browse all images</button>
+                </div>
+              ) : <p className="muted vo-msg">{onlyChanged ? "Nothing changed here." : "Nothing found."}</p>
+            )}
             {shownGroups.map((g) => {
               if (left <= 0) return null;
               const part = g.list.slice(0, left);
@@ -444,8 +623,9 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
                             load={() => invoke<TexturePreview>("preview_texture", { path: e.path, maxDim: 192 }).then((p) => p.data_url)}
                             fallback={<ImageIcon size={20} />}
                           />
-                          <div className="img-name">{hm && tab === "icons" ? (KIND[hm[2]] ?? nice(e.path)) : nice(e.path)}</div>
-                          {e.edited && <span className="tbadge ft-purple img-badge">changed</span>}
+                          <div className="img-name">{hm && (tab === "icons" || tab === "mod") ? (variants.get(e.path) ?? KIND[hm[2]] ?? nice(e.path)) : displayName(e.path)}</div>
+                          {e.edited ? <span className="tbadge ft-purple img-badge">changed</span> :
+                            tab === "mod" && view !== "included" && <span className="img-source">{e.origin === "mod" ? "In mod" : "Game default"}</span>}
                         </div>
                       );
                     })}
@@ -477,11 +657,11 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
                 )}
               </div>
               <div className="fd-name" title={entry.path}>
-                {sel.length > 1 ? `${sel.length} images picked` : mainHero ? `${heroLabel(heroCode(mainHero[1], names), names)}: ${KIND[mainHero[2]]}` : nice(main)}
+                {sel.length > 1 ? `${sel.length} images picked` : mainHero ? `${heroLabel(heroCode(mainHero[1], names), names)}: ${variants.get(main) ?? KIND[mainHero[2]]}` : displayName(main)}
               </div>
               {big && sel.length === 1 && (
                 <div className="muted small">
-                  {big.source_width}×{big.source_height}, {entry.origin === "mod" ? "in your mod" : "from the game"}
+                  {big.source_width}×{big.source_height}, {entry.origin === "mod" ? "in your mod" : entry.edited ? "edited for your mod" : "from the game"}
                 </div>
               )}
               <div className="ui-acts">
@@ -545,7 +725,10 @@ export default function Images({ active, epoch }: { active: boolean; epoch: numb
           ) : (
             <div className="ui-none">
               <ImageUp size={28} />
-              <p>{t.hint}.</p>
+              {tab === "mod" && <p><strong>{modName}</strong></p>}
+              <p>{tab === "mod" && view === "store" ? "Start with a background or pick a group to recolor it together. Find individual item icons under Shop items" :
+                tab === "mod" && view === "shared" ? "These hero-select images are shared by all heroes" :
+                tab === "mod" && view === "hero" ? "Your mod replaces only the game images you edit" : t.hint}.</p>
               <p className="muted small">Click an image to change it, or drop a picture on it.</p>
             </div>
           )}
