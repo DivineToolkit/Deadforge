@@ -9,9 +9,11 @@ use std::io::Cursor;
 mod alpha_patch;
 mod clip_motion;
 pub mod glb_pack;
+mod equivalent;
 mod session;
 mod sheet;
 mod texture_fix;
+pub use equivalent::same_ui_image;
 pub use session::*;
 pub use sheet::{sprite_sheet, SheetSequence};
 

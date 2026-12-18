@@ -9,6 +9,7 @@ mod extra;
 mod packing;
 mod phys_add;
 mod physics;
+mod stock;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::ModelSession;
@@ -1244,7 +1245,7 @@ fn all_edits(state: &State<AppState>) -> std::collections::BTreeMap<String, Vec<
 /// then read it back: a pack that does not open or fails its checksums is worse than none.
 /// The file is written next to `out` first and moved into place at the end.
 fn write_pack(out: &std::path::Path, layers: &Layers, edits: std::collections::BTreeMap<String, Vec<u8>>, only_edits: bool) -> Result<(usize, usize, u64), String> {
-    let (mut files, edited) = layers.mod_files(edits, only_edits).map_err(|e| e.to_string())?;
+    let (mut files, edited) = layers.mod_files_with(edits, only_edits, |game, entry, data, _| stock::skip(game, entry, data)).map_err(|e| e.to_string())?;
     if files.is_empty() {
         return Err("Nothing to pack. No new files or changes from the game defaults.".into());
     }

@@ -594,6 +594,7 @@ dependencies = [
  "dl-vfx",
  "dl-voice",
  "dl-vpk",
+ "image",
  "morphic",
  "serde",
  "serde_json",

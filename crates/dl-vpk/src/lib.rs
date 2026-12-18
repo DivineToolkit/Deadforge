@@ -700,6 +700,34 @@ mod tests {
     }
 
     #[test]
+    fn pack_callback_sees_only_changed_files_the_game_also_has() {
+        let (layers, root, _) = layered("mod-callback");
+        let edits = std::collections::BTreeMap::from([
+            ("sounds/vo/b.vsnd_c".into(), b"GAME-B".to_vec()), // a byte copy: no need to ask
+            ("particles/p.vpcf_c".into(), b"EDIT-P".to_vec()),
+            ("custom/new.vsnd_c".into(), b"NEW".to_vec()),
+        ]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let (files, count) = layers
+            .mod_files_with(edits, false, |_, entry, data, edited| {
+                asked.borrow_mut().push((entry.path.clone(), data.to_vec(), edited));
+                !edited && entry.path.starts_with("sounds/vo/")
+            })
+            .unwrap();
+        let mut asked = asked.into_inner();
+        asked.sort();
+        assert_eq!(asked, vec![
+            ("models/hero.vmdl_c".to_owned(), b"MOD-MODEL".to_vec(), false),
+            ("particles/p.vpcf_c".to_owned(), b"EDIT-P".to_vec(), true),
+            ("sounds/vo/a.vsnd_c".to_owned(), b"MOD-A".to_vec(), false),
+        ]);
+        let mut paths: Vec<_> = files.iter().map(|f| f.0.as_str()).collect();
+        paths.sort();
+        assert_eq!((paths, count), (vec!["custom/new.vsnd_c", "models/hero.vmdl_c", "particles/p.vpcf_c"], 2));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn layers_mod_wins_and_game_fills_gaps() {
         let (l, root, _) = layered("layers-get");
         assert_eq!(l.read("models/hero.vmdl_c").unwrap(), b"MOD-MODEL");

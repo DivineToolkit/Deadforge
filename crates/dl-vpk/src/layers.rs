@@ -84,15 +84,26 @@ impl Layers {
         edits: BTreeMap<String, Vec<u8>>,
         only_edits: bool,
     ) -> Result<(Vec<(String, Vec<u8>)>, usize)> {
+        self.mod_files_with(edits, only_edits, |_, _, _, _| false)
+    }
+
+    /// The caller can check format-specific equivalence for same-path overrides.
+    /// The last argument distinguishes a pending edit from a bundled file.
+    pub fn mod_files_with(
+        &self,
+        edits: BTreeMap<String, Vec<u8>>,
+        only_edits: bool,
+        skip: impl Fn(&VpkArchive, &VpkEntry, &[u8], bool) -> bool,
+    ) -> Result<(Vec<(String, Vec<u8>)>, usize)> {
         let direct = self.opened_game();
         let game = if direct { Some(&self.top) } else { self.base() };
-        let is_default = |path: &str, data: &[u8]| -> Result<bool> {
+        let is_default = |path: &str, data: &[u8], edited: bool| -> Result<bool> {
             let Some(game) = game else { return Ok(false) };
             let Some(entry) = game.get(path) else { return Ok(false) };
-            if entry.size() != data.len() as u64 || entry.crc != crate::crc32(data) {
-                return Ok(false);
+            if entry.size() == data.len() as u64 && entry.crc == crate::crc32(data) && game.read(entry)? == data {
+                return Ok(true);
             }
-            Ok(game.read(entry)? == data)
+            Ok(skip(game, entry, data, edited))
         };
 
         let mut files = Vec::new();
@@ -103,14 +114,14 @@ impl Layers {
                     continue;
                 }
                 let data = self.top.read(entry)?;
-                if !is_default(&entry.path, &data)? {
+                if !is_default(&entry.path, &data, false)? {
                     files.push((entry.path.clone(), data));
                 }
             }
         }
         let existing = files.len();
         for (path, data) in edits {
-            if !is_default(&path, &data)? {
+            if !is_default(&path, &data, true)? {
                 files.push((path, data));
             }
         }
