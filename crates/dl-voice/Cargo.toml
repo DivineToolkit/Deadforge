@@ -8,3 +8,6 @@ version.workspace = true
 morphic.workspace = true
 dl-vpk.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

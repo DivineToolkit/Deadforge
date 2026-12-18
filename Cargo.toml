@@ -31,3 +31,19 @@ tauri-build = "2"
 tauri-plugin-dialog = "2"
 ttf-parser = "0.25"
 usvg = { version = "0.51.0", default-features = false }
+
+[workspace.lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+perf = { level = "warn", priority = -1 }
+style = { level = "warn", priority = -1 }
+complexity = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"
+# Only `#[expect(..., reason = "...")]` may silence a lint.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+
+# Parsing stays fast in debug builds.
+[profile.dev.package."*"]
+opt-level = 3

@@ -11,3 +11,6 @@ morphic.workspace = true
 
 [dev-dependencies]
 dl-vpk.workspace = true
+
+[lints]
+workspace = true

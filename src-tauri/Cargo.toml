@@ -23,3 +23,6 @@ usvg.workspace = true
 
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }
+
+[lints]
+workspace = true

@@ -108,7 +108,7 @@ Deadforge is free. If it saved you time, you can help pay for my guitar:
 
 ## Build from source
 
-Prerequisites: Rust (stable, 1.98 or newer), Node 20+, pnpm, WebView2, and the Visual Studio C++ Build Tools.
+Prerequisites: Rust 1.100.1 (rustup installs it from rust-toolchain.toml), Node 20+, pnpm, WebView2, and the Visual Studio C++ Build Tools.
 
 ```
 pnpm install
