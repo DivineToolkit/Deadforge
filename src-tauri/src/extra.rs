@@ -78,7 +78,7 @@ fn restore(s: &AppState, v: Snapshot) {
 fn count(s: &AppState) -> usize {
     s.voice_edits.lock().unwrap().len()
         + s.vfx_edits.lock().unwrap().len()
-        + s.tex_edits.lock().unwrap().len()
+        + crate::select::edit_count(s.tex_edits.lock().unwrap().keys())
         + s.anim_edits.lock().unwrap().len()
         + s.clip_edits.lock().unwrap().len()
         + s.model_edits.lock().unwrap().len()

@@ -21,6 +21,8 @@ morphic = { git = "https://github.com/Slush97/vpkmerge", rev = "df03da47af66cf91
 dl-voice = { path = "../crates/dl-voice" }
 dl-vfx = { path = "../crates/dl-vfx" }
 base64 = "0.22"
+ttf-parser = "0.25"
+usvg = { version = "0.51.0", default-features = false }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }

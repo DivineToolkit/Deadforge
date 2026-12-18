@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AudioLines, Clapperboard, FolderOpen, House, Image as ImageIcon, LayoutGrid, PackageOpen, Palette, Settings as SettingsIcon, Wind, type LucideIcon } from "lucide-react";
+import { AudioLines, Clapperboard, FolderOpen, House, IdCard, Image as ImageIcon, LayoutGrid, PackageOpen, Palette, Settings as SettingsIcon, Wind, type LucideIcon } from "lucide-react";
 import Browser, { type Opened, type OpenRequest } from "./pages/Browser";
 import Home from "./pages/Home";
 import logoUrl from "./assets/logo.png";
@@ -8,6 +8,7 @@ import Placeholder from "./pages/Placeholder";
 import VfxRecolor from "./pages/VfxRecolor";
 import Animations from "./pages/Animations";
 import Images from "./pages/Images";
+import HeroSelect from "./pages/HeroSelect";
 import Physics from "./pages/Physics";
 import Extractor from "./pages/Extractor";
 import Settings from "./pages/Settings";
@@ -38,7 +39,7 @@ function isViewerWindow() {
 }
 const VIEWER = isViewerWindow();
 
-type PageId = "home" | "browser" | "voicelines" | "vfx" | "anims" | "images" | "physics" | "extract" | "mods" | "settings";
+type PageId = "home" | "browser" | "voicelines" | "vfx" | "anims" | "images" | "select" | "physics" | "extract" | "mods" | "settings";
 
 const PAGES: { id: PageId; label: string; hint: string; needsVpk: boolean; ready: boolean; blurb?: string }[] = [
   { id: "home", label: "Home", hint: "Start here", needsVpk: false, ready: true },
@@ -47,6 +48,7 @@ const PAGES: { id: PageId; label: string; hint: string; needsVpk: boolean; ready
   { id: "vfx", label: "Recolor", hint: "Change ability effect colors", needsVpk: true, ready: true },
   { id: "anims", label: "Animations", hint: "See and swap what plays when", needsVpk: true, ready: true },
   { id: "images", label: "Icons & HUD", hint: "Change hero icons, HUD and item images", needsVpk: true, ready: true },
+  { id: "select", label: "Hero select", hint: "Change a hero's title, name and art on the select screen", needsVpk: true, ready: true },
   { id: "physics", label: "Physics", hint: "Tune hair and cloth physics with a live preview", needsVpk: true, ready: true },
   { id: "extract", label: "Extractor", hint: "Get game models out for Blender", needsVpk: false, ready: true },
   { id: "mods", label: "Mod Library", hint: "Name, thumbnail and credit your mods", needsVpk: false, ready: true },
@@ -61,6 +63,7 @@ const ICONS: Record<PageId, LucideIcon> = {
   vfx: Palette,
   anims: Clapperboard,
   images: ImageIcon,
+  select: IdCard,
   physics: Wind,
   extract: PackageOpen,
   mods: LayoutGrid,
@@ -262,6 +265,11 @@ function MainApp() {
         {show("images") && (
           <div className="page" hidden={page !== "images"}>
             <Images modName={opened ? fileName(opened.path) : ""} active={page === "images"} epoch={epoch} />
+          </div>
+        )}
+        {show("select") && (
+          <div className="page" hidden={page !== "select"}>
+            <HeroSelect active={page === "select"} epoch={epoch} />
           </div>
         )}
         {show("physics") && (

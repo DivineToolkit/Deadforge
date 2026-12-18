@@ -1,19 +1,20 @@
 import { storeGroup, storeLabel, storeSections, modelHero } from "../lib/imageCatalog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { Copy, Download, Image as ImageIcon, ImageUp, PackagePlus, Palette, Search, SquareCheck, Undo2, X } from "lucide-react";
-import { invoke, invokeGroup, useExternalEdits } from "../lib/edits";
+import { Copy, Download, Image as ImageIcon, ImageUp, PackagePlus, Search, SquareCheck, Undo2 } from "lucide-react";
+import { invoke, useExternalEdits } from "../lib/edits";
 import { filesToVpk, safeName } from "../lib/extract";
 import { toast } from "../lib/toast";
 import { heroCode, heroLabel, useHeroNames } from "../lib/heroes";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import HeroFace from "../components/HeroFace";
 import GameTest from "../components/GameTest";
+import ColorTool, { adjusted, isAdj, NO_ADJ, type Adj } from "../components/ColorTool";
+import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
 import Thumb, { clearThumbs } from "../components/Thumb";
 
 type ImageEntry = { path: string; size: number; origin: string; edited: boolean };
 type TexturePreview = { width: number; height: number; source_width: number; source_height: number; data_url: string };
-type Replaced = { width: number; height: number; png_width: number; png_height: number };
 
 const ROOT = "panorama/images/";
 // Which images each tab shows: folders under panorama/images/ ("-" leaves one out).
@@ -115,33 +116,6 @@ function groupOf(p: string, tab: TabId, names: Record<string, string>): Group {
   if (ab) return hero(ab[1]);
   const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
   return { id: dir, name: FOLDER[dir] ?? (dir ? dir.split("/").map(tidy).join(" / ") : "Other") };
-}
-
-type Adj = { hue: number; sat: number; light: number; tint: string | null };
-const NO_ADJ: Adj = { hue: 0, sat: 100, light: 100, tint: null };
-const TINTS = ["#ff4d4d", "#ff9d3c", "#ffd84d", "#5ee07a", "#4dc9ff", "#6f7bff", "#b36bff", "#ff6bd0"];
-const isAdj = (a: Adj) => a.hue !== 0 || a.sat !== 100 || a.light !== 100 || !!a.tint;
-
-/** The image with its colors changed, transparency kept. */
-async function adjusted(url: string, a: Adj): Promise<HTMLCanvasElement> {
-  const img = new Image();
-  img.src = url;
-  await img.decode();
-  const c = document.createElement("canvas");
-  c.width = img.naturalWidth;
-  c.height = img.naturalHeight;
-  const g = c.getContext("2d")!;
-  g.filter = `${a.tint ? "grayscale(1) " : ""}hue-rotate(${a.hue}deg) saturate(${a.sat}%) brightness(${a.light}%)`;
-  g.drawImage(img, 0, 0);
-  g.filter = "none";
-  if (a.tint) {
-    g.globalCompositeOperation = "multiply";
-    g.fillStyle = a.tint;
-    g.fillRect(0, 0, c.width, c.height);
-    g.globalCompositeOperation = "destination-in";
-    g.drawImage(img, 0, 0);
-  }
-  return c;
 }
 
 export default function Images({ active, epoch, modName }: { active: boolean; epoch: number; modName: string }) {
@@ -339,19 +313,12 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     else setSel([path]);
   };
 
-  const stage = (data: ArrayBuffer, ext: string) => invoke<string>("voice_stage_file", data, { headers: { "x-ext": ext } });
-
   async function replace(paths: string[], file?: string) {
-    const img =
-      file ?? (await open({ multiple: false, title: "New image (it is resized to fit)", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tga"] }] }));
-    if (typeof img !== "string") return;
+    const img = file ?? (await pickImage());
+    if (!img) return;
     setBusy("Rebuilding…");
     try {
-      const out: Replaced[] = [];
-      await invokeGroup("replace image", async (call) => {
-        for (const path of paths) out.push(await call<Replaced>("texture_image", { path, pngPath: img }));
-      });
-      const x = out[0];
+      const x = (await replaceImages(paths, img))[0];
       const resized = x.png_width !== x.width || x.png_height !== x.height;
       toast(paths.length > 1 ? `Replaced ${paths.length} images.` : `Replaced ${nice(paths[0])}${resized ? `, resized from ${x.png_width}×${x.png_height} to ${x.width}×${x.height}` : ""}.`);
     } catch (e) {
@@ -366,15 +333,9 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     const paths = [...sel];
     let done = 0;
     try {
-      await invokeGroup("recolor images", async (call) => {
-        for (const path of paths) {
-          setBusy(`Recoloring ${done + 1} of ${paths.length}…`);
-          const c = await adjusted(await call<string>("image_png", { path, original: false }), adj);
-          const blob = await new Promise<Blob | null>((res) => c.toBlob(res, "image/png"));
-          const file = await stage(await blob!.arrayBuffer(), "png");
-          await call("texture_image", { path, pngPath: file });
-          done++;
-        }
+      await recolorImages(paths, adj, (n) => {
+        done = n;
+        if (n < paths.length) setBusy(`Recoloring ${n + 1} of ${paths.length}…`);
       });
       toast(`Recolored ${done} image${done === 1 ? "" : "s"}.`);
       setAdj(NO_ADJ);
@@ -433,10 +394,9 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     setDropOn(null);
     const f = e.dataTransfer.files?.[0];
     if (!f) return;
-    const ext = (/\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1] ?? "png").toLowerCase();
     try {
       const many = selSet.has(path) && sel.length > 1;
-      const file = await stage(await f.arrayBuffer(), ext);
+      const file = await stage(f);
       if (!many) setSel([path]);
       await replace(many ? sel : [path], file);
     } catch (er) {
@@ -675,46 +635,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
                   <PackagePlus size={14} /> VPK
                 </button>
               </div>
-              <div className="ui-color">
-                <div className="sec-title">
-                  <Palette size={13} /> Change its color
-                </div>
-                <div className="ui-tints">
-                  <button className={"ui-tint none" + (adj.tint ? "" : " on")} title="Keep its own color" onClick={() => setAdj({ ...adj, tint: null })}>
-                    <X size={12} />
-                  </button>
-                  {TINTS.map((c) => (
-                    <button key={c} className={"ui-tint" + (adj.tint === c ? " on" : "")} style={{ background: c }} title={c} onClick={() => setAdj({ ...adj, tint: c })} />
-                  ))}
-                  <label className={"ui-tint any" + (adj.tint && !TINTS.includes(adj.tint) ? " on" : "")} title="Any color">
-                    <input type="color" value={adj.tint ?? "#b36bff"} onChange={(e) => setAdj({ ...adj, tint: e.target.value })} />
-                  </label>
-                </div>
-                {(
-                  [
-                    ["hue", "Hue", -180, 180, 0, "°"],
-                    ["sat", "Saturation", 0, 250, 100, "%"],
-                    ["light", "Brightness", 20, 220, 100, "%"],
-                  ] as const
-                ).map(([k, name, min, max, home, unit]) => (
-                  <label key={k} className="ui-slide" title="Double click to reset" onDoubleClick={() => setAdj({ ...adj, [k]: home })}>
-                    <span>{name}</span>
-                    <input type="range" min={min} max={max} value={adj[k]} onChange={(e) => setAdj({ ...adj, [k]: +e.target.value })} />
-                    <em>
-                      {adj[k]}
-                      {unit}
-                    </em>
-                  </label>
-                ))}
-                <div className="ui-acts">
-                  <button className={isAdj(adj) ? "primary" : ""} disabled={!isAdj(adj) || !!busy} onClick={() => void applyColors()}>
-                    {sel.length > 1 ? `Recolor ${sel.length} images` : "Recolor"}
-                  </button>
-                  <button className="ghost" disabled={!isAdj(adj)} onClick={() => setAdj(NO_ADJ)}>
-                    Reset
-                  </button>
-                </div>
-              </div>
+              <ColorTool adj={adj} setAdj={setAdj} busy={!!busy} count={sel.length} onApply={() => void applyColors()} />
               {sel.some((p) => edited.has(p)) && (
                 <button className="ghost" disabled={!!busy} onClick={() => void revert(sel.filter((p) => edited.has(p)))}>
                   <Undo2 size={14} /> Back to the original

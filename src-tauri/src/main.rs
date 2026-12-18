@@ -9,6 +9,7 @@ mod extra;
 mod packing;
 mod phys_add;
 mod physics;
+mod select;
 mod stock;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -52,6 +53,7 @@ struct AppState {
     /// Textures given a new alpha from a PNG: `.vtex_c` path -> the rebuilt file and how much
     /// of it is see-through. Also shown by the previews and the model viewer.
     tex_edits: Mutex<std::collections::BTreeMap<String, TexEdit>>,
+    select: select::Cached,
     /// Animation graph variations with swapped clips: graph path -> swaps (original clip -> new
     /// clip) and the rebuilt file.
     anim_edits: Mutex<std::collections::BTreeMap<String, AnimEdit>>,
@@ -463,9 +465,10 @@ struct TexImage {
 }
 
 /// Replace a texture's picture (or a material's color texture) with a PNG/JPG. Builds on the
-/// current edit, so an alpha patched in earlier stays when the new image is opaque.
+/// current edit, so an alpha patched in earlier stays when the new image is opaque, unless
+/// `keep_shape` is false.
 #[tauri::command(async)]
-fn texture_image(app: tauri::AppHandle, path: String, png_path: String, state: State<AppState>) -> Result<TexImage, String> {
+fn texture_image(app: tauri::AppHandle, path: String, png_path: String, keep_shape: Option<bool>, state: State<AppState>) -> Result<TexImage, String> {
     let vpk = open_archive(&state)?;
     let (texture, extra) = if path.ends_with(".vmat_c") {
         let m = read_base(&vpk, &path, &state)?;
@@ -480,7 +483,7 @@ fn texture_image(app: tauri::AppHandle, path: String, png_path: String, state: S
     };
     let cur = read_edited(&vpk, &texture, &state).map_err(|e| format!("{texture}: {e}"))?;
     let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
-    let p = dl_preview::replace_image(&cur, &png).map_err(|e| e.to_string())?;
+    let p = dl_preview::replace_image_shaped(&cur, &png, keep_shape.unwrap_or(true)).map_err(|e| e.to_string())?;
     // The shader's other copies of the picture get it too, or the old one shows through in game.
     let mut also = vec![];
     for t in &extra {
@@ -2286,7 +2289,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     let layers = open_archive(&state)?;
     let voice_edits = state.voice_edits.lock().unwrap().len();
     let vfx_edits = state.vfx_edits.lock().unwrap().len();
-    let tex_edits = state.tex_edits.lock().unwrap().len();
+    let tex_edits = select::edit_count(state.tex_edits.lock().unwrap().keys());
     let anim_edits = state.anim_edits.lock().unwrap().len() + state.clip_edits.lock().unwrap().len();
     let model_edits = state.model_edits.lock().unwrap().len();
     let Some(dir) = addons_dir(&layers) else {
@@ -2691,6 +2694,13 @@ fn main() {
             extra::sounds_rename,
             extra::sounds_read,
             extra::hero_names,
+            select::select_heroes,
+            select::select_text,
+            select::hero_title_set,
+            select::hero_name_set,
+            select::title_fonts,
+            select::title_draw,
+            select::svg_read,
             extra::image_list,
             extra::extractor_open,
             extra::extractor_models,

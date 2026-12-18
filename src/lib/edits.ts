@@ -21,6 +21,8 @@ const EDIT_LABELS: Record<string, string> = {
   texture_alpha: "add transparency",
   texture_image: "replace image",
   texture_revert: "undo texture",
+  hero_title_set: "change title",
+  hero_name_set: "rename hero",
   anim_swap: "swap animation",
   anim_revert: "undo animations",
   anim_soften: "soften neck",
