@@ -109,6 +109,12 @@ pub struct ImagePatch {
 /// re-encoded in its own format. A PNG with transparency brings its alpha; an opaque one
 /// keeps the texture's alpha (so cut-outs such as hair keep working).
 pub fn replace_image(vtex_c: &[u8], png: &[u8]) -> Result<ImagePatch, PreviewError> {
+    replace_image_shaped(vtex_c, png, true)
+}
+
+/// [`replace_image`], where `keep_shape` says whether a picture without transparency of its own
+/// is cut to the outline the texture had.
+pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Result<ImagePatch, PreviewError> {
     let unpacked;
     let vtex_c = match morphic::decode(vtex_c) {
         Ok(_) => vtex_c,
@@ -138,7 +144,7 @@ pub fn replace_image(vtex_c: &[u8], png: &[u8]) -> Result<ImagePatch, PreviewErr
             let i = ((y * w + x) * 4) as usize;
             let p = src.get_pixel(x, y).0;
             rgba[i..i + 3].copy_from_slice(&p[..3]);
-            if png_alpha {
+            if png_alpha || !keep_shape {
                 rgba[i + 3] = p[3];
             }
             if rgba[i + 3] < 128 {
@@ -149,9 +155,12 @@ pub fn replace_image(vtex_c: &[u8], png: &[u8]) -> Result<ImagePatch, PreviewErr
     if clear > 0 {
         bleed_colors(&mut rgba, w, h);
     }
-    let mut out = morphic::replace_mip_chain(vtex_c, &morphic::Image { width: w, height: h, data: ImageData::Rgba8(rgba) })
+    let new = morphic::Image { width: w, height: h, data: ImageData::Rgba8(rgba) };
+    // A few pictures (Vindicta's small portrait) are a PNG inside, which has no mips to replace.
+    let png_inside = info.format == morphic::TextureFormat::PngRgba8888;
+    let mut out = if png_inside { morphic::encode_vtex_png_rgba8888(&new, info.flags) } else { morphic::replace_mip_chain(vtex_c, &new) }
         .map_err(|e| PreviewError::Png(format!("re-encoding the texture failed: {e}")))?;
-    if crate::texture_fix::mark_mips_raw(&mut out) == crate::texture_fix::MipTable::Unexpected {
+    if !png_inside && crate::texture_fix::mark_mips_raw(&mut out) == crate::texture_fix::MipTable::Unexpected {
         return Err(PreviewError::Png("could not update the texture's mip size table".into()));
     }
     Ok(ImagePatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, png_alpha, transparent: clear as f32 / (aw * ah) as f32 })
@@ -274,4 +283,25 @@ pub fn outline_mask(mask_vtex_c: &[u8], alpha: &GrayImage) -> Result<Vec<u8>, Pr
         return Err(PreviewError::Png("could not update the outline mask's mip size table".into()));
     }
     Ok(vtex)
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    fn png(alpha: u8) -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(16, 16, |x, _| image::Rgba([200, 30, 30, if x < 8 { alpha } else { 255 }]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn a_solid_picture_can_drop_or_keep_the_old_outline() {
+        let old = morphic::encode_vtex_png_rgba8888_from_png(&png(0), morphic::TextureFlags::empty()).unwrap();
+        assert_eq!(replace_image(&old, &png(255)).unwrap().transparent, 0.5);
+        assert_eq!(replace_image_shaped(&old, &png(255), false).unwrap().transparent, 0.0);
+        // A picture with its own outline brings it either way.
+        assert_eq!(replace_image(&old, &png(0)).unwrap().transparent, 0.5);
+    }
 }
