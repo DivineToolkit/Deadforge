@@ -1,28 +1,25 @@
 [package]
 name = "deadlock-tool"
-version = "0.2.0"
-edition = "2021"
-
-# Standalone workspace root so it does not join the root workspace.
-[workspace]
+version.workspace = true
+edition.workspace = true
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build.workspace = true
 
 [dependencies]
-crc32fast = "1"
-tauri = { version = "2", features = [] }
-tauri-plugin-dialog = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-dl-vpk = { path = "../crates/dl-vpk" }
-dl-preview = { path = "../crates/dl-preview" }
-morphic = { git = "https://github.com/Slush97/vpkmerge", rev = "df03da47af66cf914f80adfa166c61982acd78a2" }
-dl-voice = { path = "../crates/dl-voice" }
-dl-vfx = { path = "../crates/dl-vfx" }
-base64 = "0.22"
-ttf-parser = "0.25"
-usvg = { version = "0.51.0", default-features = false }
+crc32fast.workspace = true
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dl-vpk.workspace = true
+dl-preview.workspace = true
+morphic.workspace = true
+dl-voice.workspace = true
+dl-vfx.workspace = true
+base64.workspace = true
+ttf-parser.workspace = true
+usvg.workspace = true
 
 [dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { workspace = true, features = ["png"] }

@@ -5,10 +5,9 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-# MIT, same pin as dl-preview / dl-voice.
-morphic = { git = "https://github.com/Slush97/vpkmerge", rev = "df03da47af66cf914f80adfa166c61982acd78a2" }
+serde.workspace = true
+serde_json.workspace = true
+morphic.workspace = true
 
 [dev-dependencies]
-dl-vpk = { path = "../dl-vpk" }
+dl-vpk.workspace = true

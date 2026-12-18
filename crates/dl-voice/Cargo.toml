@@ -5,7 +5,6 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
-# MIT, pinned like dl-preview.
-morphic = { git = "https://github.com/Slush97/vpkmerge", rev = "df03da47af66cf914f80adfa166c61982acd78a2" }
-dl-vpk = { path = "../dl-vpk" }
-serde = { version = "1", features = ["derive"] }
+morphic.workspace = true
+dl-vpk.workspace = true
+serde.workspace = true

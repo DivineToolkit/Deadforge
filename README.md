@@ -113,7 +113,7 @@ Prerequisites: Rust (stable, 1.98 or newer), Node 20+, pnpm, WebView2, and the V
 ```
 pnpm install
 pnpm tauri dev      # run in development
-pnpm tauri build    # makes the installer in src-tauri/target/release/bundle/nsis
+pnpm tauri build    # makes the installer in target/release/bundle/nsis
 ```
 
 Project layout:

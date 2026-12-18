@@ -1,10 +1,33 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
-# src-tauri is its own workspace so `cargo test` at the root does not need
-# WebKit / Tauri system libraries.
-exclude = ["src-tauri"]
+members = ["crates/*", "src-tauri"]
+# A plain `cargo build` / `cargo test` skips the Tauri app.
+default-members = ["crates/*"]
 
 [workspace.package]
 edition = "2021"
 version = "0.2.0"
+
+[workspace.dependencies]
+dl-preview = { path = "crates/dl-preview" }
+dl-vfx = { path = "crates/dl-vfx" }
+dl-voice = { path = "crates/dl-voice" }
+dl-vpk = { path = "crates/dl-vpk" }
+
+morphic = { git = "https://github.com/Slush97/vpkmerge", rev = "df03da47af66cf914f80adfa166c61982acd78a2" }
+
+base64 = "0.22"
+crc32fast = "1"
+gltf = { version = "1", default-features = false }
+half = "2"
+image = { version = "0.25", default-features = false }
+lz4_flex = { version = "0.11", default-features = false, features = ["std"] }
+mp3lame-encoder = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+symphonia = { version = "0.5", default-features = false }
+tauri = "2"
+tauri-build = "2"
+tauri-plugin-dialog = "2"
+ttf-parser = "0.25"
+usvg = { version = "0.51.0", default-features = false }

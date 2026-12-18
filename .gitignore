@@ -1,7 +1,6 @@
 node_modules/
 dist/
 target/
-src-tauri/target/
 src-tauri/gen/
 *.log
 _backup_icons_*/
@@ -14,3 +13,4 @@ my-logo.png
 
 # Game files used by tests (not redistributed). Put your own copies here to run the tests.
 crates/*/tests/fixtures/*_c
+.superpowers/
