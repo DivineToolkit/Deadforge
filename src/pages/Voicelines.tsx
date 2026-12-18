@@ -7,7 +7,7 @@ import { AudioLines, ChevronDown, ChevronRight, Copy, Download, FolderInput, Mor
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, useExternalEdits } from "../lib/edits";
 import { heroLabel, useHeroNames } from "../lib/heroes";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
   Facet,
   VoiceEdit,
@@ -342,7 +342,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       return spread({ clips }, paths, `${clips.length} takes`);
     }
     const b = JSON.parse(target.slice(2)) as BranchDrop;
-    const ok = window.confirm(
+    const ok = await confirm(
       `Replace every line in "${b.name}" (${b.lines.toLocaleString()} line${b.lines === 1 ? "" : "s"}${
         filter.hero ? `, hero ${filter.hero}` : filter.text ? ", with your current filters" : ", all heroes"
       }) with ${paths.length === 1 ? "this file" : `these ${paths.length} files in random order`}?
