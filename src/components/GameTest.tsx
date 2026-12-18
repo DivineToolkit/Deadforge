@@ -36,6 +36,8 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     if (name) setModName((cur) => modTitle(name) ?? cur);
   }, [name]);
   const [busy, setBusy] = useState(false);
+  // A model swap that leaves voice and UI to the game or to other mods. Off every time: it drops files.
+  const [omitMedia, setOmitMedia] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   // Nothing goes into the game until the changes are saved.
   const es = useEditState(refresh);
@@ -64,7 +66,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<{ path: string; files: number; edited: number; bytes: number }>("export_dmm", { output: out, pakName: name || null });
+      const r = await invoke<{ path: string; files: number; edited: number; bytes: number }>("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
       if (name) setModTitle(name, modName.trim());
       setNote({
         ok: true,
@@ -81,7 +83,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<TestResult>("test_in_game", { name, launch });
+      const r = await invoke<TestResult>("test_in_game", { name, launch, omitBundledMedia: omitMedia });
       setModTitle(name, modName.trim());
       setNote({
         ok: true,
@@ -104,6 +106,8 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   if (!info) return null;
   const edits = info.voice_edits + info.vfx_edits + (info.tex_edits ?? 0) + (info.anim_edits ?? 0) + (info.model_edits ?? 0);
   const existing = info.paks.find((p) => p.name === name);
+  // It would take the files out of the mod you have open, not out of a copy.
+  const strips = omitMedia && !!info.opened && name === info.opened;
   const others = info.paks.filter((p) => p.name !== info.opened);
 
   return (
@@ -139,6 +143,10 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           {!info.opened && name === info.free && info.paks.length > 0 && (
             <p className="small muted">If another pak in addons changes the same files, the lower number wins.</p>
           )}
+          <label className="small" title="For a model swap: leaves out the mod's own voicelines and UI images wherever the game has a file of the same name. Your edits and files with new names stay in.">
+            <input type="checkbox" checked={omitMedia} onChange={(e) => setOmitMedia(e.target.checked)} /> leave out the mod's own voice and UI files
+          </label>
+          {strips && <p className="small status">This would remove them from the mod you have open. Pick another pak name to test it. The zip export is fine.</p>}
           {info.running && <p className="small status">Deadlock is running. Close it first: it only reads addons when it starts, and it may hold the file.</p>}
           {!info.enabled && <p className="small status">The game's gameinfo.gi does not load citadel/addons, so the game will not see the pack.</p>}
           {unsaved && (
@@ -150,7 +158,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
             </div>
           )}
           <div className="gt-row">
-            <button className="primary" disabled={busy || unsaved || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
+            <button className="primary" disabled={busy || unsaved || strips || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
             {busy ? "Packing…" : launch ? "Pack and start Deadlock" : "Pack into addons"}
           </button>
   <label className="small">

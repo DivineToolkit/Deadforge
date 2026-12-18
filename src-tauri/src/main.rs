@@ -1244,8 +1244,11 @@ fn all_edits(state: &State<AppState>) -> std::collections::BTreeMap<String, Vec<
 /// Write `out` from the opened VPK's files plus the edits (edits win), or just the edits,
 /// then read it back: a pack that does not open or fails its checksums is worse than none.
 /// The file is written next to `out` first and moved into place at the end.
-fn write_pack(out: &std::path::Path, layers: &Layers, edits: std::collections::BTreeMap<String, Vec<u8>>, only_edits: bool) -> Result<(usize, usize, u64), String> {
-    let (mut files, edited) = layers.mod_files_with(edits, only_edits, |game, entry, data, _| stock::skip(game, entry, data)).map_err(|e| e.to_string())?;
+/// `omit_bundled_media` leaves out the mod's own UI images and voice (not the edits).
+fn write_pack(out: &std::path::Path, layers: &Layers, edits: std::collections::BTreeMap<String, Vec<u8>>, only_edits: bool, omit_bundled_media: bool) -> Result<(usize, usize, u64), String> {
+    let (mut files, edited) = layers.mod_files_with(edits, only_edits, |game, entry, data, edited| {
+        stock::skip(game, entry, data, omit_bundled_media && !edited)
+    }).map_err(|e| e.to_string())?;
     if files.is_empty() {
         return Err("Nothing to pack. No new files or changes from the game defaults.".into());
     }
@@ -1275,7 +1278,7 @@ fn write_pack(out: &std::path::Path, layers: &Layers, edits: std::collections::B
 /// Write a VPK with the opened VPK's files plus the edits (voice and recolors; edits win), or
 /// with just the edits. The result is one `*_dir.vpk` to copy into the game's addons folder.
 #[tauri::command(async)]
-fn pack_vpk(output: String, only_edits: bool, state: State<AppState>) -> Result<PackResult, String> {
+fn pack_vpk(output: String, only_edits: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<PackResult, String> {
     let layers = open_archive(&state)?;
     let edits = all_edits(&state);
     if only_edits && edits.is_empty() {
@@ -1288,7 +1291,7 @@ fn pack_vpk(output: String, only_edits: bool, state: State<AppState>) -> Result<
     if is_same_file(out, layers.top().dir_path()) || layers.base().is_some_and(|b| is_same_file(out, b.dir_path())) {
         return Err("Choose a different output file to avoid overwriting the mod or game archive.".into());
     }
-    let (files, edited, bytes) = write_pack(out, &layers, edits, only_edits)?;
+    let (files, edited, bytes) = write_pack(out, &layers, edits, only_edits, omit_bundled_media.unwrap_or(false))?;
     Ok(PackResult { path: output, files, edited, bytes })
 }
 
@@ -1357,7 +1360,7 @@ struct DmmExport {
 /// Export the mod (opened VPK + every edit) as a .zip that Deadlock Mod Manager takes with
 /// "Add Local Mod": one `pakNN_dir.vpk` inside, the way mods are shared on GameBanana.
 #[tauri::command(async)]
-fn export_dmm(output: String, pak_name: Option<String>, state: State<AppState>) -> Result<DmmExport, String> {
+fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<DmmExport, String> {
     let layers = open_archive(&state)?;
     if extra::is_dirty(&state) {
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
@@ -1372,7 +1375,7 @@ fn export_dmm(output: String, pak_name: Option<String>, state: State<AppState>) 
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let tmp = tmp_dir.join(&pak);
-    let res = write_pack(&tmp, &layers, edits, false);
+    let res = write_pack(&tmp, &layers, edits, false, omit_bundled_media.unwrap_or(false));
     let out = res.and_then(|(files, edited, _)| {
         let data = std::fs::read(&tmp).map_err(|e| e.to_string())?;
         let out = std::path::Path::new(&output);
@@ -2326,7 +2329,7 @@ struct TestResult {
 /// (`pakNN_dir.vpk`), then start Deadlock through Steam if `launch`. Replacing a file that is
 /// already there keeps a copy of it as `<name>.bak`. Replacing the VPK you opened reopens it.
 #[tauri::command(async)]
-fn test_in_game(name: String, launch: bool, state: State<AppState>) -> Result<TestResult, String> {
+fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<TestResult, String> {
     let layers = open_archive(&state)?;
     if !is_pak_name(&name) {
         return Err("the name must look like pak05_dir.vpk (the game only loads pak01..pak99 from addons)".into());
@@ -2334,6 +2337,11 @@ fn test_in_game(name: String, launch: bool, state: State<AppState>) -> Result<Te
     let dir = addons_dir(&layers).ok_or("the game's addons folder was not found: open the game VPK too (Browser page)")?;
     let out = dir.join(&name);
     let replacing_opened = is_same_file(&out, layers.top().dir_path());
+    let omit = omit_bundled_media.unwrap_or(false);
+    if omit && replacing_opened {
+        // The opened mod would lose those files, and packing twice would lose its backup too.
+        return Err("Leaving out voice and UI files would remove them from the mod you have open. Choose another pak name.".into());
+    }
     let mut backup = None;
     if out.exists() {
         let bak = dir.join(format!("{name}.bak"));
@@ -2341,7 +2349,7 @@ fn test_in_game(name: String, launch: bool, state: State<AppState>) -> Result<Te
         backup = Some(bak.display().to_string());
     }
     let edits = all_edits(&state);
-    let (files, edited, bytes) = write_pack(&out, &layers, edits, false)?;
+    let (files, edited, bytes) = write_pack(&out, &layers, edits, false, omit)?;
     if replacing_opened {
         // The old file is gone: read the new one, so the app keeps working on what is in the game.
         let top = VpkArchive::open(&out).map_err(|e| e.to_string())?;

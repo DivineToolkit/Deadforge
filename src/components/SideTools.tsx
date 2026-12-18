@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { confirm } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, ExternalLink, FolderOpen, PackagePlus, Redo2, ShoppingBag, Undo2 } from "lucide-react";
 import { recentVpks, type Opened } from "../pages/Browser";
 import { openMenu, type MenuItem } from "./ContextMenu";
@@ -27,8 +28,16 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
     ...(recent.length ? (["line", { title: "Opened before" }] as MenuItem[]) : []),
     ...recent.slice(0, 6).map((r) => ({ label: r.path.split(/[\\/]/).slice(-2).join(" / "), run: () => openVpk(r.path) })),
   ];
-  const pack = (onlyEdits: boolean) =>
-    toVpk(onlyEdits ? `${base}_changes` : base, (output) => invoke<VpkOut>("pack_vpk", { output, onlyEdits }));
+  const pack = (onlyEdits: boolean, omitBundledMedia = false) =>
+    toVpk(onlyEdits ? `${base}_changes` : omitBundledMedia ? `${base}_swap` : base,
+      (output) => invoke<VpkOut>("pack_vpk", { output, onlyEdits, omitBundledMedia }));
+  const packSwap = async () => {
+    const ok = await confirm(
+      "Leave out this mod's own voicelines and UI images (icons, portraits, store art) wherever the game has a file of the same name?\n\nOther mods, or the game, then supply them. Images and voicelines you edited here, and files with new names, stay in.",
+      { title: "Skip bundled voice and UI overrides" },
+    );
+    if (ok) await pack(false, true);
+  };
   const outs = (): MenuItem[] => [
     { title: opened?.game ? "Game defaults are excluded" : "Extract to VPK" },
     { label: "Mod files and your changes", icon: PackagePlus, run: () => void pack(false) },
@@ -38,6 +47,11 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
       off: !st?.edits,
       run: () => void pack(true),
     },
+    ...(opened?.game ? ([
+      "line",
+      { title: "Model swap · keeps your edits" },
+      { label: "Skip bundled voice and UI overrides", icon: PackagePlus, run: () => void packSwap() },
+    ] as MenuItem[]) : []),
   ];
   const sites: MenuItem[] = [{ title: "Looking for mods?" }, ...MOD_SITES.map((s) => ({ label: `${s.name} (${s.url})`, icon: ExternalLink, run: () => void openSite(s.id) }))];
   return (

@@ -9,17 +9,25 @@ enum Kind {
 }
 
 /// Called only for a file with a counterpart at the same game path.
-pub fn skip(game: &VpkArchive, entry: &VpkEntry, data: &[u8]) -> bool {
+pub fn skip(game: &VpkArchive, entry: &VpkEntry, data: &[u8], omit_bundled: bool) -> bool {
     let path = &entry.path;
+    let voice = path.starts_with("sounds/vo/") && path.ends_with(".vsnd_c");
     let kind = if path.starts_with("panorama/images/") && path.ends_with(".vtex_c") {
         Some(Kind::Image)
-    } else if path.starts_with("sounds/vo/") && path.ends_with(".vsnd_c") {
+    } else if voice {
         Some(Kind::Voice)
     } else if path.starts_with("panorama/styles/") && path.ends_with(".vcss_c") {
         Some(Kind::Style) // a style the mod changed always stays in
     } else {
         None
     };
+    if omit_bundled
+        && (path.starts_with("panorama/images/")
+            || voice
+            || (path.starts_with("soundevents/vo/") && path.ends_with(".vsndevts_c")))
+    {
+        return true;
+    }
     let Some(kind) = kind else { return false };
     let Ok(stock) = game.read(entry) else {
         return false;
@@ -85,6 +93,7 @@ mod tests {
     use super::*;
     use dl_vpk::{write_vpk, Layers};
     use morphic::kv3::{self, Format, Value};
+    use std::collections::BTreeMap;
 
     /// A resource file: the header, the block table, the blocks, then `tail`.
     fn resource(blocks: &[([u8; 4], &[u8])], tail: &[u8]) -> Vec<u8> {
@@ -169,7 +178,7 @@ mod tests {
     const NEW: &str = "panorama/images/heroes/nurse_new_psd.vtex_c";
     const SKIN: &str = "models/nurse_skin.vtex_c";
 
-    fn packed() -> Vec<(String, Vec<u8>)> {
+    fn packed(edits: &[(&str, Vec<u8>)], omit: bool) -> Vec<(String, Vec<u8>)> {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("df_stock_{}_{n}", std::process::id()));
@@ -203,8 +212,9 @@ mod tests {
             (NEW, image(255, false)),                          // no such file in the game
             (SKIN, image(255, false)),                         // not a UI image
         ]);
+        let edits: BTreeMap<String, Vec<u8>> = edits.iter().map(|(p, d)| (p.to_string(), d.clone())).collect();
         let out = root.join("out_dir.vpk");
-        super::super::write_pack(&out, &Layers::new(top, Some(game)), Default::default(), false).unwrap();
+        super::super::write_pack(&out, &Layers::new(top, Some(game)), edits, false, omit).unwrap();
         let back = VpkArchive::open(&out).unwrap();
         let mut files: Vec<_> = back.entries().iter().map(|e| (e.path.clone(), back.read_verified(e).unwrap())).collect();
         files.sort();
@@ -223,7 +233,15 @@ mod tests {
 
     #[test]
     fn a_pack_drops_only_repacked_stock_media() {
-        assert_eq!(names(&packed()), sorted(vec![ICON, LINE2, EVENTS, MODEL, STYLE, NEW, SKIN]));
+        assert_eq!(names(&packed(&[], false)), sorted(vec![ICON, LINE2, EVENTS, MODEL, STYLE, NEW, SKIN]));
     }
 
+    #[test]
+    fn a_swap_drops_bundled_media_but_keeps_edits_and_new_files() {
+        assert_eq!(names(&packed(&[], true)), sorted(vec![MODEL, STYLE, NEW, SKIN]));
+        let (card, line) = (image(40, true), clip(b"mine", b"x", -1, &mp3(8)));
+        let files = packed(&[(CARD, card.clone()), (LINE, line.clone())], true);
+        assert_eq!(names(&files), sorted(vec![CARD, LINE, MODEL, STYLE, NEW, SKIN]));
+        assert!(files.contains(&(CARD.to_string(), card)) && files.contains(&(LINE.to_string(), line)));
+    }
 }
