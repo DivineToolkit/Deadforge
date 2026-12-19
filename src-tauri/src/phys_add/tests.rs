@@ -450,10 +450,7 @@ fn write_steps() {
         println!("{n} {:?}", ints(rr.find(FourCC::PHYS).map(|(_, b)| b).unwrap()));
         std::fs::write(format!("{out}/h_{n}.vmdl_c"), &r).unwrap();
     }
-    let (pt, sk) = crate::physics::patch(
-        phys,
-        &[(vec![kv3::Seg::Key("m_pFeModel".into()), kv3::Seg::Key("m_NodeIntegrator".into()), kv3::Seg::Index(40), kv3::Seg::Key("flGravity".into())], 300.0)],
-    );
+    let (pt, sk) = crate::physics::patch(phys, &[(Path::root().key("m_pFeModel").key("m_NodeIntegrator").index(40).key("flGravity"), 300.0)]).unwrap();
     println!("patch skipped {sk} {:?}", ints(&pt));
     std::fs::write(format!("{out}/h_patch.vmdl_c"), {
         let mut buf = res.to_buf();

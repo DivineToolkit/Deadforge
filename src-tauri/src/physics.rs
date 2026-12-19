@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use morphic::kv3::Seg;
 use morphic::model::{decode_fe_model, FeModel};
+use s2_kv3::{Number, Path};
 use s2_resource::{FourCC, Resource};
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -439,17 +439,13 @@ pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>,
     Ok(out)
 }
 
-fn k(s: &str) -> Seg {
-    Seg::Key(s.to_string())
-}
-fn fe_path(v: Vec<Seg>) -> Vec<Seg> {
-    let mut p = vec![k("m_pFeModel")];
-    p.extend(v);
-    p
+/// `m_pFeModel.<list>`, the start of every path tuning writes to.
+fn fe_list(list: &str) -> Path {
+    Path::root().key("m_pFeModel").key(list)
 }
 
 /// Every number to write for `settings` (only those that change).
-fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Vec<Seg>, f64)> {
+fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)> {
     let mut edits = Vec::new();
     let statics = fe.nodes.iter().take_while(|n| n.is_pinned()).count();
     let changed = |a: f64, b: f64| (a - b).abs() > 1e-7 * (1.0 + a.abs());
@@ -457,7 +453,7 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Vec<Seg>, 
         let Some(gs) = s.groups.get(&g.id) else { continue };
         for &i in &g.nodes {
             let n = &fe.nodes[i];
-            let integ = |f: &str| fe_path(vec![k("m_NodeIntegrator"), Seg::Index(i), k(f)]);
+            let integ = |f: &str| fe_list("m_NodeIntegrator").index(i).key(f);
             let vtx = if gs.on { (n.anim_vertex as f64 * gs.stiffness).clamp(0.0, 1.0) } else { 1.0 };
             if changed(vtx, n.anim_vertex as f64) {
                 edits.push((integ("flAnimationVertexAttraction"), vtx));
@@ -473,18 +469,18 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Vec<Seg>, 
             if n.inv_mass > 0.0 && gs.weight > 0.0 {
                 let im = n.inv_mass as f64 / gs.weight;
                 if changed(im, n.inv_mass as f64) {
-                    edits.push((fe_path(vec![k("m_NodeInvMasses"), Seg::Index(i)]), im));
+                    edits.push((fe_list("m_NodeInvMasses").index(i), im));
                 }
             }
             if i >= statics {
                 let slot = i - statics;
                 let r = n.collide_radius as f64 * gs.radius;
                 if changed(r, n.collide_radius as f64) {
-                    edits.push((fe_path(vec![k("m_NodeCollisionRadii"), Seg::Index(slot)]), r));
+                    edits.push((fe_list("m_NodeCollisionRadii").index(slot), r));
                 }
                 let f = (n.friction as f64 * gs.friction).clamp(0.0, 1.0);
                 if changed(f, n.friction as f64) {
-                    edits.push((fe_path(vec![k("m_DynNodeFriction"), Seg::Index(slot)]), f));
+                    edits.push((fe_list("m_DynNodeFriction").index(slot), f));
                 }
             }
         }
@@ -499,13 +495,13 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Vec<Seg>, 
             "cap" => {
                 if let Some(c) = fe.capsules.get(idx) {
                     for (j, sp) in [c.sphere0, c.sphere1].iter().enumerate() {
-                        edits.push((fe_path(vec![k("m_TaperedCapsuleRigids"), Seg::Index(idx), k("vSphere"), Seg::Index(j), Seg::Index(3)]), sp[3] as f64 * m));
+                        edits.push((fe_list("m_TaperedCapsuleRigids").index(idx).key("vSphere").index(j).index(3), sp[3] as f64 * m));
                     }
                 }
             }
             "sph" => {
                 if let Some(sp) = fe.spheres.get(idx) {
-                    edits.push((fe_path(vec![k("m_SphereRigids"), Seg::Index(idx), k("vSphere"), Seg::Index(3)]), sp.sphere[3] as f64 * m));
+                    edits.push((fe_list("m_SphereRigids").index(idx).key("vSphere").index(3), sp.sphere[3] as f64 * m));
                 }
             }
             _ => {}
@@ -515,7 +511,7 @@ fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Vec<Seg>, 
 }
 
 /// Less stiffness also lets a part stray further from its animation.
-fn leash_plan(leashes: &[(Vec<Seg>, usize, f64)], groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Vec<Seg>, f64)> {
+fn leash_plan(leashes: &[(Path, usize, f64)], groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)> {
     let mut out = Vec::new();
     for (path, node, dist) in leashes {
         let gs = groups.iter().find(|g| g.nodes.contains(node)).and_then(|g| s.groups.get(&g.id));
@@ -526,34 +522,12 @@ fn leash_plan(leashes: &[(Vec<Seg>, usize, f64)], groups: &[PhysGroup], s: &Phys
     out
 }
 
-/// Patch every edit that can be patched; returns the block and how many had to be left out.
-/// Some values are stored without bytes of their own (an exact 0 or 1) and cannot change in
-/// place: those are found by splitting the batch and are skipped.
-pub(crate) fn patch(block: &[u8], edits: &[(Vec<Seg>, f64)]) -> (Vec<u8>, usize) {
-    fn ok_set(block: &[u8], edits: &[(Vec<Seg>, f64)]) -> Vec<(Vec<Seg>, f64)> {
-        if edits.is_empty() {
-            return vec![];
-        }
-        if morphic::kv3::set_reals(block, edits).is_ok() {
-            return edits.to_vec();
-        }
-        if edits.len() == 1 {
-            return vec![];
-        }
-        let (a, b) = edits.split_at(edits.len() / 2);
-        let mut v = ok_set(block, a);
-        v.extend(ok_set(block, b));
-        v
-    }
-    let good = ok_set(block, edits);
-    let skipped = edits.len() - good.len();
-    if good.is_empty() {
-        return (block.to_vec(), skipped);
-    }
-    match morphic::kv3::set_reals(block, &good) {
-        Ok(b) => (b, skipped),
-        Err(_) => (block.to_vec(), edits.len()),
-    }
+/// Patch every edit that can be patched; returns the block and how many had to be left out
+/// (a path the block does not have, or a fraction for a whole-number field).
+pub(crate) fn patch(block: &[u8], edits: &[(Path, f64)]) -> Result<(Vec<u8>, usize), String> {
+    let edits: Vec<(Path, Number)> = edits.iter().map(|(p, v)| (p.clone(), Number::Double(*v))).collect();
+    let p = s2_kv3::patch::set_numbers(block, &edits).map_err(|e| e.to_string())?;
+    Ok((p.bytes, p.skipped.len()))
 }
 
 #[derive(Serialize)]
@@ -583,10 +557,10 @@ pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) 
     }
     let res = Resource::parse(&bytes).map_err(|e| e.to_string())?;
     let (idx, block) = res.find(FourCC::PHYS).ok_or("model has no PHYS block")?;
-    let (new_block, skipped) = patch(block, &edits);
+    let (new_block, skipped) = patch(block, &edits)?;
     let changed = edits.len() - skipped;
     if changed == 0 && !added {
-        return Err("None of these values can change in this model (they are stored as fixed constants).".into());
+        return Err("None of these values can change in this model.".into());
     }
     let mut buf = res.to_buf();
     buf.replace(idx, new_block).map_err(|e| e.to_string())?;
@@ -663,6 +637,21 @@ pub fn phys_clip_glb(path: String, index: usize, state: State<AppState>) -> Resu
 mod tests {
     use super::*;
     #[test]
+    fn patch_writes_constants_and_skips_only_paths_the_block_lacks() {
+        use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
+        let lz4 = Compression::Lz4 { frame_size: 16384 };
+        // flGravity is 0.0, which the game stores as a constant with no bytes of its own.
+        let integrator = Value::Array(vec![Value::Object(vec![("flGravity".into(), Value::Double(0.0))])]);
+        let v = Value::Object(vec![("m_pFeModel".into(), Value::Object(vec![("m_NodeIntegrator".into(), integrator)]))]);
+        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: lz4, dict_id: 0 };
+        let block = Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap();
+        let gravity = fe_list("m_NodeIntegrator").index(0).key("flGravity");
+        let (out, skipped) = patch(&block, &[(gravity.clone(), 360.0), (fe_list("m_NodeIntegrator").index(5).key("flGravity"), 1.0)]).unwrap();
+        assert_eq!(skipped, 1);
+        let d = s2_kv3::decode(&out).unwrap();
+        assert_eq!((d.get(&gravity).and_then(|n| n.as_f64()), d.header.compression), (Some(360.0), lz4));
+    }
+    #[test]
     fn tune_without_physics_is_no_edit() {
         assert!(matches!(tune(vec![0u8; 64], &PhysSettings::default(), &[]), Ok(None)));
         assert!(group_ids(&[0u8; 64]).is_err());
@@ -687,7 +676,7 @@ mod tests {
         let res = Resource::parse(&bytes).unwrap();
         let (idx, block) = res.find(FourCC::PHYS).unwrap();
         let t = std::time::Instant::now();
-        let (nb, skipped) = patch(block, &edits);
+        let (nb, skipped) = patch(block, &edits).unwrap();
         println!("edits {} skipped {} in {:?}", edits.len(), skipped, t.elapsed());
         let mut buf = res.to_buf();
         buf.replace(idx, nb).unwrap();

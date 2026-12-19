@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use morphic::kv3::{self, Document, Node, Val, Value};
 use morphic::model::{decode_fe_model, decode_skeleton, Skeleton};
+use s2_kv3::Path;
 use s2_resource::{FourCC, Resource};
 use serde::{Deserialize, Serialize};
 
@@ -1646,27 +1647,19 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
 }
 
 /// Leashes: which number in the file, the node it holds, and how far it may stray.
-pub fn leashes(bytes: &[u8]) -> Vec<(Vec<kv3::Seg>, usize, f64)> {
+pub fn leashes(bytes: &[u8]) -> Vec<(Path, usize, f64)> {
     let Some(fe) = fe_value(bytes) else { return vec![] };
-    let key = |s: &str| kv3::Seg::Key(s.into());
+    let fe_list = |k: &str| Path::root().key("m_pFeModel").key(k);
     let mut out = vec![];
     for (i, e) in list(&fe, "m_AnimStrayRadii").iter().enumerate() {
         if let Some(n) = list(e, "nNode").first().and_then(int) {
-            out.push((
-                vec![key("m_pFeModel"), key("m_AnimStrayRadii"), kv3::Seg::Index(i), key("flMaxDist")],
-                n as usize,
-                get(e, "flMaxDist").map_or(0.0, float),
-            ));
+            out.push((fe_list("m_AnimStrayRadii").index(i).key("flMaxDist"), n as usize, get(e, "flMaxDist").map_or(0.0, float)));
         }
     }
     for (i, e) in list(&fe, "m_SimdAnimStrayRadii").iter().enumerate() {
         if let Some(Value::Array(a)) = list(e, "nNode").first() {
             for (k, (n, d)) in a.iter().zip(floats(get(e, "flMaxDist").unwrap_or(&Value::Null))).enumerate() {
-                out.push((
-                    vec![key("m_pFeModel"), key("m_SimdAnimStrayRadii"), kv3::Seg::Index(i), key("flMaxDist"), kv3::Seg::Index(k)],
-                    int(n).unwrap_or(-1) as usize,
-                    d,
-                ));
+                out.push((fe_list("m_SimdAnimStrayRadii").index(i).key("flMaxDist").index(k), int(n).unwrap_or(-1) as usize, d));
             }
         }
     }
