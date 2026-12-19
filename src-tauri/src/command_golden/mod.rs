@@ -9,6 +9,7 @@ mod record;
 mod s_anim;
 mod s_edits;
 mod s_install;
+mod s_select;
 mod s_voice;
 mod sandbox;
 mod scenarios;
