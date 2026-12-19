@@ -65,6 +65,16 @@ pub fn graph_info(bytes: &[u8]) -> Result<GraphInfo, String> {
     Ok(GraphInfo { variation: s("m_variationID"), skeleton: s("m_skeleton"), slots })
 }
 
+/// Write `tree` as the DATA block of `original`, shaped like the original's, and lay the file out Valve's way.
+pub(crate) fn encode_like(original: &[u8], tree: &Kv) -> Result<Vec<u8>, String> {
+    let res = s2_resource::Resource::parse(original).map_err(|e| e.to_string())?;
+    let shape = morphic::kv3::decode_lossless(res.data().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let data = morphic::kv3::encode_v5_like(tree, &shape).map_err(|e| e.to_string())?;
+    let mut buf = res.to_buf();
+    buf.replace_kind(s2_resource::FourCC::DATA, data).map_err(|e| e.to_string())?;
+    Ok(buf.encode())
+}
+
 /// Make every node that plays data slot `slot` loop (or play once and hold the last frame).
 pub fn set_slot_looping(bytes: &[u8], slot: usize, on: bool) -> Result<Vec<u8>, String> {
     let mut tree = morphic::decode_kv3_resource(bytes).map_err(|e| e.to_string())?;
@@ -90,7 +100,7 @@ pub fn set_slot_looping(bytes: &[u8], slot: usize, on: bool) -> Result<Vec<u8>, 
     if hit == 0 {
         return Err("no clip node plays that slot".into());
     }
-    morphic::encode_kv3_resource_like(bytes, &tree).map_err(|e| e.to_string())
+    encode_like(bytes, &tree)
 }
 
 /// Point clips of a graph at others: `(old, new)` clip names as the graph stores them
@@ -496,7 +506,7 @@ pub fn write_clip(template: &[u8], clip: &NmClip, new_clip: bool) -> Result<Vec<
         }
         read += if st.rotation_static { 0 } else { 3 } + if st.translation_static { 0 } else { 3 } + if st.scale_static { 0 } else { 1 };
     }
-    morphic::encode_kv3_resource_like(template, &tree).map_err(|e| e.to_string())
+    encode_like(template, &tree)
 }
 
 /// Turn one of a model's embedded (old-format) animations into an AnimGraph2 clip for
@@ -784,5 +794,46 @@ mod tests {
         }
         let out = swap_clips(&bytes, &[("models/a.vnmclip".into(), "Models/A.vnmclip".into())]).unwrap();
         assert_eq!(out, bytes);
+    }
+
+    fn looping_graph(names: &[&str]) -> Vec<u8> {
+        let node =
+            |slot: i64, looping: bool| Value::Object(vec![("m_nDataSlotIdx".into(), Value::Int(slot)), ("m_bAllowLooping".into(), Value::Bool(looping))]);
+        let doc = Value::Object(vec![
+            ("m_resources".into(), Value::Array(names.iter().map(|n| Value::String(n.to_string())).collect())),
+            ("m_nodes".into(), Value::Array(vec![node(0, false), node(1, false)])),
+        ]);
+        let mut graph = ResourceBuf::new(0);
+        graph.push(FourCC::RERL, rerl::write(&names.iter().map(|n| rerl::ExtRef::named(n)).collect::<Vec<_>>())).unwrap();
+        graph.push(FourCC::RED2, *b"red2").unwrap();
+        graph.push(FourCC::DATA, kv3::encode(&doc, &Format([7; 16]))).unwrap();
+        graph.encode()
+    }
+
+    #[test]
+    fn looping_a_swapped_graph_keeps_the_reference_list_and_alignment() {
+        let swapped = swap_clips(&looping_graph(&["models/a.vnmclip", "models/c.vnmclip"]), &[("models/a.vnmclip".into(), "models/b.vnmclip".into())]).unwrap();
+        let looped = set_slot_looping(&swapped, 0, true).unwrap();
+        let (before, after) = (Resource::parse(&swapped).unwrap(), Resource::parse(&looped).unwrap());
+        let list = |r: &Resource| rerl::read(r.find(FourCC::RERL).unwrap().1).unwrap();
+        assert_eq!(list(&after), list(&before));
+        for b in after.blocks() {
+            let Some(start) = b.offset else { continue };
+            if b.kind == FourCC::RERL {
+                let table = u32::from_le_bytes(looped[start..start + 4].try_into().unwrap()) as usize;
+                assert_eq!((start + table) % 8, 0, "entry table off the 8-byte boundary");
+            } else {
+                assert_eq!(start % 16, 0, "{:?} not on 16", b.kind);
+            }
+        }
+    }
+
+    #[test]
+    fn looping_writes_the_same_data_block_as_encoding_like_the_original() {
+        let bytes = looping_graph(&["models/a.vnmclip", "models/c.vnmclip"]);
+        let out = set_slot_looping(&bytes, 1, true).unwrap();
+        let template = kv3::decode_lossless(Resource::parse(&bytes).unwrap().data().unwrap()).unwrap();
+        let tree = morphic::decode_kv3_resource(&out).unwrap();
+        assert_eq!(Resource::parse(&out).unwrap().data().unwrap(), kv3::encode_v5_like(&tree, &template).unwrap());
     }
 }

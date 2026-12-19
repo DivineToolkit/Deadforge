@@ -7,12 +7,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Files a compiled resource names in its `RERL` block, as compiled paths
-/// (`materials/x.vtex` -> `materials/x.vtex_c`), lowercase.
-pub fn resource_refs(bytes: &[u8]) -> Vec<String> {
-    let Ok(res) = s2_resource::Resource::parse(bytes) else { return vec![] };
-    let Some((_, block)) = res.find(s2_resource::FourCC::RERL) else { return vec![] };
-    let Ok(list) = s2_resource::rerl::read(block) else { return vec![] };
-    list.into_iter()
+/// (`materials/x.vtex` -> `materials/x.vtex_c`), lowercase. A list that cannot be read is an error.
+pub fn resource_refs(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let Ok(res) = s2_resource::Resource::parse(bytes) else { return Ok(vec![]) };
+    let Some((_, block)) = res.find(s2_resource::FourCC::RERL) else { return Ok(vec![]) };
+    let list = s2_resource::rerl::read(block).map_err(|e| format!("reference list: {e}"))?;
+    Ok(list
+        .into_iter()
         .map(|r| {
             let n = r.name.replace('\\', "/").to_ascii_lowercase();
             if n.ends_with("_c") {
@@ -21,7 +22,7 @@ pub fn resource_refs(bytes: &[u8]) -> Vec<String> {
                 format!("{n}_c")
             }
         })
-        .collect()
+        .collect())
 }
 
 /// The model's files to bring along: the model itself (under `target`) and, following
@@ -43,7 +44,7 @@ pub fn gather(model: &str, target: &str, mut read: impl FnMut(&str) -> Option<Ve
     let mut files = BTreeMap::new();
     let mut missing = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::from([model.clone()]);
-    let mut todo: Vec<String> = resource_refs(&root);
+    let mut todo: Vec<String> = resource_refs(&root).map_err(|e| format!("{model}: {e}"))?;
     files.insert(target.to_ascii_lowercase(), root);
     while let Some(p) = todo.pop() {
         if !seen.insert(p.clone()) {
@@ -51,7 +52,7 @@ pub fn gather(model: &str, target: &str, mut read: impl FnMut(&str) -> Option<Ve
         }
         match read(&p) {
             Some(b) => {
-                todo.extend(resource_refs(&b));
+                todo.extend(resource_refs(&b).map_err(|e| format!("{p}: {e}"))?);
                 files.insert(p, b);
             }
             None => missing.push(p),
@@ -59,4 +60,44 @@ pub fn gather(model: &str, target: &str, mut read: impl FnMut(&str) -> Option<Ve
     }
     missing.sort();
     Ok(Gathered { files, missing })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use s2_resource::{rerl, FourCC, ResourceBuf};
+
+    fn file(names: &[&str], break_name: bool) -> Vec<u8> {
+        let mut block = rerl::write(&names.iter().map(|n| rerl::ExtRef::named(n)).collect::<Vec<_>>());
+        if break_name {
+            let at = block.len() - 2;
+            block[at] = 0xff;
+        }
+        let mut buf = ResourceBuf::new(0);
+        buf.push(FourCC::RERL, block).unwrap();
+        buf.push(FourCC::DATA, vec![0u8; 8]).unwrap();
+        buf.encode()
+    }
+
+    #[test]
+    fn a_reference_list_that_cannot_be_read_fails_the_swap() {
+        let read = |p: &str| match p {
+            "models/a.vmdl_c" => Some(file(&["materials/x.vmat"], true)),
+            _ => None,
+        };
+        let err = gather("models/a.vmdl_c", "models/b.vmdl_c", read).err().unwrap();
+        assert!(err.starts_with("models/a.vmdl_c: ") && err.contains("UTF-8"), "{err}");
+        assert_eq!(resource_refs(&file(&["materials/x.vmat"], false)).unwrap(), ["materials/x.vmat_c"]);
+    }
+
+    #[test]
+    fn a_dependency_with_an_unreadable_list_names_that_file() {
+        let read = |p: &str| match p {
+            "models/a.vmdl_c" => Some(file(&["materials/x.vmat"], false)),
+            "materials/x.vmat_c" => Some(file(&["materials/t.vtex"], true)),
+            _ => None,
+        };
+        let err = gather("models/a.vmdl_c", "models/a.vmdl_c", read).err().unwrap();
+        assert!(err.starts_with("materials/x.vmat_c: "), "{err}");
+    }
 }

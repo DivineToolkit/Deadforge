@@ -1070,6 +1070,10 @@ fn flag_bones(data: &[u8], bones: &[(String, bool)]) -> R<Vec<u8>> {
     kv3::encode_v5(&doc).map_err(|e| e.to_string())
 }
 
+fn phys_block<'a>(res: &Resource<'a>) -> Option<&'a [u8]> {
+    res.find(FourCC::PHYS).map(|(_, b)| b)
+}
+
 /// The model file with these blocks replaced, or added at the end.
 fn rebuild(res: &Resource, put: Vec<(FourCC, Vec<u8>)>) -> R<Vec<u8>> {
     let mut buf = res.to_buf();
@@ -1143,7 +1147,7 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
         .filter(|d| d.root.get("m_pFeModel").is_some_and(|f| matches!(f.val, Val::Object(_))))
         .collect();
     let donor = donors.first().ok_or("the game's own models are needed to add physics: set the Deadlock folder first")?;
-    let own = res.find(FourCC::PHYS).map(|(_, b)| b);
+    let own = phys_block(&res);
     let (mut phys, mut doc) = match own {
         Some(b) => {
             let d = kv3::decode_lossless(b).map_err(e)?;
@@ -1263,7 +1267,7 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
 pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     let res = Resource::parse(bytes).map_err(|e| e.to_string())?;
     let sk = decode_skeleton(bytes).map_err(|e| e.to_string())?;
-    let phys = res.find(FourCC::PHYS).map(|(_, b)| b).and_then(|b| kv3::decode(b).ok()).unwrap_or(Value::Null);
+    let phys = phys_block(&res).and_then(|b| kv3::decode(b).ok()).unwrap_or(Value::Null);
     let mut parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
     // Hero swaps can skin the torso to constrained copies absent from PHYS.
     // Keep these as animation anchors when suggesting new chains.
@@ -1500,7 +1504,7 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
     let e = |e: &dyn std::fmt::Display| e.to_string();
     let res = Resource::parse(bytes).map_err(|x| e(&x))?;
     let sk = decode_skeleton(bytes).map_err(|x| e(&x))?;
-    let mut doc = kv3::decode_lossless(res.find(FourCC::PHYS).map(|(_, b)| b).ok_or("this model has no physics")?).map_err(|x| e(&x))?;
+    let mut doc = kv3::decode_lossless(phys_block(&res).ok_or("this model has no physics")?).map_err(|x| e(&x))?;
     let mut phys = doc.to_value();
     let mut fe = match get(&phys, "m_pFeModel") {
         Some(x @ Value::Object(_)) => x.clone(),

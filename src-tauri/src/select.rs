@@ -173,6 +173,7 @@ pub(crate) fn title_file(donor: &[u8], svg: &str) -> Result<Vec<u8>, String> {
     data.extend_from_slice(svg.as_bytes());
     let mut out = Resource::parse(donor).map_err(|e| e.to_string())?.to_buf();
     out.replace_kind(FourCC::DATA, data).map_err(|e| e.to_string())?;
+    out.set_tail(Vec::new());
     Ok(out.encode())
 }
 
@@ -692,6 +693,19 @@ mod tests {
         assert!(draw_text(&font, 0, "", "#ffffff", 0.0).is_err());
         assert!(draw_text(&font, 0, "\u{e000}", "#ffffff", 0.0).is_err());
         assert!(draw_text(&font, 0, "Bob", "red\"/>", 0.0).is_err());
+    }
+
+    #[test]
+    fn a_title_file_drops_the_donor_tail() {
+        let mut donor = s2_resource::ResourceBuf::new(0);
+        donor.push(FourCC::DATA, vec![1u8; 20]).unwrap();
+        donor.set_tail(b"after the last block".to_vec());
+        let donor = donor.encode();
+        assert!(!Resource::parse(&donor).unwrap().trailing().is_empty());
+        let out = title_file(&donor, "<svg/>").unwrap();
+        let r = Resource::parse(&out).unwrap();
+        assert!(r.trailing().is_empty());
+        assert_eq!(title_svg(&out).as_deref(), Some("<svg/>"));
     }
 
     /// With the game installed: every title survives a rebuild byte for byte, and heroes have their parts.

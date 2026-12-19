@@ -8,8 +8,8 @@
 //! (a template taken from a game file, so every field has the game's types) added at the end
 //! of its operators, so it decides the final color.
 //!
-//! Adding an operator changes the file's layout, so the file is re-encoded (morphic's
-//! `encode_kv3_resource_like`, which keeps the original's wire shapes wherever paths line up:
+//! Adding an operator changes the file's layout, so the DATA block is re-encoded (morphic's
+//! `kv3::encode_v5_like`, which keeps the original's wire shapes wherever paths line up:
 //! new operators go last so no existing path moves).
 
 use morphic::kv3::Value as Kv;
@@ -236,7 +236,7 @@ mod tests {
             let b = v.read(e).unwrap();
             let root = morphic::decode_kv3_resource(&b).unwrap();
             // Re-encoding an untouched file keeps every node's wire shape (tags, flags, framing).
-            let re = morphic::encode_kv3_resource_like(&b, &root).unwrap();
+            let re = crate::anim::encode_like(&b, &root).unwrap();
             let doc = |x: &[u8]| morphic::kv3::decode_lossless(s2_resource::Resource::parse(x).unwrap().data().unwrap()).unwrap();
             let (d0, d1) = (doc(&b), doc(&re));
             if d0.root == d1.root {
