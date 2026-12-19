@@ -101,7 +101,67 @@ pub fn swap_clips(bytes: &[u8], swaps: &[(String, String)]) -> Result<Vec<u8>, S
     if map.is_empty() {
         return Ok(bytes.to_vec());
     }
-    morphic::repoint_resource_refs(bytes, &map).map(|(b, _)| b).map_err(|e| e.to_string())
+    repoint_refs(bytes, &map)
+}
+
+// Every DATA string naming an old resource names the new one; the reference list follows.
+fn repoint_refs(bytes: &[u8], map: &[(String, String)]) -> Result<Vec<u8>, String> {
+    use s2_resource::{rerl, FourCC};
+    fn e(e: impl std::fmt::Display) -> String {
+        e.to_string()
+    }
+    let res = s2_resource::Resource::parse(bytes).map_err(e)?;
+    let (data_at, data) = res.find(FourCC::DATA).ok_or("resource has no DATA block")?;
+    let mut fields = Vec::new();
+    string_fields(&morphic::kv3::decode(data).map_err(e)?, &mut Vec::new(), &mut fields);
+    let pairs: Vec<(String, String)> = map.iter().map(|(old, new)| (old.to_ascii_lowercase(), new.to_ascii_lowercase())).collect();
+    let mut after: Vec<&str> = fields.iter().map(|(_, value)| value.as_str()).collect();
+    let mut edits = Vec::new();
+    for (old, new) in &pairs {
+        let before = edits.len();
+        for (i, (path, value)) in fields.iter().enumerate() {
+            if value.eq_ignore_ascii_case(old) {
+                after[i] = new;
+                edits.push((path.clone(), new.clone()));
+            }
+        }
+        if edits.len() == before {
+            return Err(format!("resource reference not found in DATA: {old}"));
+        }
+    }
+    let mut buf = res.to_buf();
+    buf.replace(data_at, morphic::kv3::set_strings_adding(data, &edits).map_err(e)?).map_err(e)?;
+    if let Some((at, block)) = res.find(FourCC::RERL) {
+        let mut refs = rerl::read(block).map_err(e)?;
+        for (old, new) in &pairs {
+            rerl::repoint(&mut refs, old, new, after.iter().any(|v| v.eq_ignore_ascii_case(old)));
+        }
+        buf.replace(at, rerl::write(&refs)).map_err(e)?;
+    }
+    Ok(buf.encode())
+}
+
+// Every string value under `value`, with its path.
+fn string_fields(value: &morphic::kv3::Value, path: &mut Vec<morphic::kv3::Seg>, out: &mut Vec<(Vec<morphic::kv3::Seg>, String)>) {
+    use morphic::kv3::{Seg, Value};
+    match value {
+        Value::String(s) => out.push((path.clone(), s.clone())),
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                path.push(Seg::Index(i));
+                string_fields(item, path, out);
+                path.pop();
+            }
+        }
+        Value::Object(members) => {
+            for (key, member) in members {
+                path.push(Seg::Key(key.clone()));
+                string_fields(member, path, out);
+                path.pop();
+            }
+        }
+        _ => {}
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -675,4 +735,54 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<
         buf.replace(*bi, patched).map_err(|e| e.to_string())?;
     }
     Ok(Some(buf.encode()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use morphic::kv3::{self, Format, Value};
+    use s2_resource::{rerl, FourCC, Resource, ResourceBuf};
+
+    fn clips(names: &[&str]) -> Value {
+        Value::Object(vec![("m_resources".into(), Value::Array(names.iter().map(|n| Value::String(n.to_string())).collect()))])
+    }
+
+    fn graph(names: &[&str]) -> Vec<u8> {
+        let mut graph = ResourceBuf::new(0);
+        graph.push(FourCC::RERL, rerl::write(&names.iter().map(|n| rerl::ExtRef::named(n)).collect::<Vec<_>>())).unwrap();
+        graph.push(FourCC::RED2, *b"red2").unwrap();
+        graph.push(FourCC::DATA, kv3::encode(&clips(names), &Format([7; 16]))).unwrap();
+        graph.encode()
+    }
+
+    #[test]
+    fn swapping_a_clip_keeps_valve_layout_and_the_reference_list() {
+        let out = swap_clips(&graph(&["models/a.vnmclip"]), &[("models/a.vnmclip".into(), "models/b.vnmclip".into())]).unwrap();
+        let r = Resource::parse(&out).unwrap();
+        assert_eq!(r.blocks()[0].offset, Some(52));
+        assert_eq!(rerl::read(r.block(0).unwrap()).unwrap(), [rerl::ExtRef::named("models/b.vnmclip")]);
+        assert_eq!(kv3::decode(r.data().unwrap()).unwrap(), clips(&["models/b.vnmclip"]));
+    }
+
+    #[test]
+    fn swapping_a_clip_the_graph_does_not_name_is_an_error() {
+        let mut graph = ResourceBuf::new(0);
+        graph.push(FourCC::DATA, kv3::encode(&clips(&["models/a.vnmclip"]), &Format([7; 16]))).unwrap();
+        let err = swap_clips(&graph.encode(), &[("models/x.vnmclip".into(), "models/b.vnmclip".into())]).unwrap_err();
+        assert_eq!(err, "resource reference not found in DATA: models/x.vnmclip");
+    }
+
+    #[test]
+    fn swapping_a_clip_with_itself_keeps_the_reference_list() {
+        let bytes = graph(&["models/a.vnmclip", "models/c.vnmclip"]);
+        for new in ["models/a.vnmclip", "Models/A.vnmclip"] {
+            let out = repoint_refs(&bytes, &[("models/a.vnmclip".into(), new.into())]).unwrap();
+            let r = Resource::parse(&out).unwrap();
+            let list = rerl::read(r.block(0).unwrap()).unwrap();
+            assert_eq!(list, [rerl::ExtRef::named("models/a.vnmclip"), rerl::ExtRef::named("models/c.vnmclip")], "{new}");
+            assert_eq!(kv3::decode(r.data().unwrap()).unwrap(), clips(&["models/a.vnmclip", "models/c.vnmclip"]));
+        }
+        let out = swap_clips(&bytes, &[("models/a.vnmclip".into(), "Models/A.vnmclip".into())]).unwrap();
+        assert_eq!(out, bytes);
+    }
 }

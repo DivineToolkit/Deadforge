@@ -9,12 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Files a compiled resource names in its `RERL` block, as compiled paths
 /// (`materials/x.vtex` -> `materials/x.vtex_c`), lowercase.
 pub fn resource_refs(bytes: &[u8]) -> Vec<String> {
-    let Ok(res) = morphic::resource::Resource::parse(bytes) else { return vec![] };
-    let Some(block) = res.find_block(*b"RERL") else { return vec![] };
-    let Ok(list) = morphic::resource::read_rerl(block) else { return vec![] };
+    let Ok(res) = s2_resource::Resource::parse(bytes) else { return vec![] };
+    let Some((_, block)) = res.find(s2_resource::FourCC::RERL) else { return vec![] };
+    let Ok(list) = s2_resource::rerl::read(block) else { return vec![] };
     list.into_iter()
-        .map(|(_, n)| {
-            let n = n.replace('\\', "/").to_ascii_lowercase();
+        .map(|r| {
+            let n = r.name.replace('\\', "/").to_ascii_lowercase();
             if n.ends_with("_c") {
                 n
             } else {
@@ -37,7 +37,7 @@ pub struct Gathered {
 pub fn gather(model: &str, target: &str, mut read: impl FnMut(&str) -> Option<Vec<u8>>) -> Result<Gathered, String> {
     let model = model.to_ascii_lowercase();
     let root = read(&model).ok_or_else(|| format!("{model}: not found in the source"))?;
-    if morphic::resource::Resource::parse(&root).is_err() {
+    if s2_resource::Resource::parse(&root).is_err() {
         return Err(format!("{model}: not a compiled Source 2 file"));
     }
     let mut files = BTreeMap::new();
