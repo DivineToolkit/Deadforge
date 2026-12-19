@@ -7,9 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use morphic::kv3::{self, Document, Node, Val, Value};
 use morphic::model::{decode_fe_model, decode_skeleton, Skeleton};
-use s2_kv3::Path;
+use s2_kv3::{Compression, Document, Node, Number, Path, Val, Value, WireType};
 use s2_resource::{FourCC, Resource};
 use serde::{Deserialize, Serialize};
 
@@ -123,6 +122,19 @@ pub struct AddInfo {
 }
 
 type R<T> = Result<T, String>;
+
+/// How rebuilt blocks are compressed: as the model has them, or not at all for a preview that is never saved.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Kept,
+    Preview,
+}
+
+impl Output {
+    fn compression(self) -> Option<Compression> {
+        (self == Output::Preview).then_some(Compression::None)
+    }
+}
 
 // ---- KV3 value helpers ----
 
@@ -1012,16 +1024,22 @@ fn blank(like: &Value) -> R<Value> {
     ))
 }
 
+fn member<'a>(n: &'a Node, k: &str) -> Option<&'a Node> {
+    match &n.value {
+        Val::Object(m) => m.iter().find(|(q, _)| q == k).map(|(_, n)| n),
+        _ => None,
+    }
+}
 fn node_mut<'a>(n: &'a mut Node, k: &str) -> Option<&'a mut Node> {
-    match &mut n.val {
+    match &mut n.value {
         Val::Object(m) => m.iter_mut().find(|(q, _)| q == k).map(|(_, n)| n),
         _ => None,
     }
 }
 fn empty_list(n: &Node) -> bool {
-    match &n.val {
+    match &n.value {
         Val::Array(a) => a.is_empty(),
-        Val::Typed { items, .. } => items.is_empty(),
+        Val::Typed(t) => t.items.is_empty(),
         _ => false,
     }
 }
@@ -1029,46 +1047,48 @@ fn empty_list(n: &Node) -> bool {
 /// Number formats to write the new data in: the model's own, and for lists it has none of, the
 /// ones the game's other models use.
 fn shape_from(doc: &mut Document, donors: &[Document]) {
-    let has_fe = doc.root.get("m_pFeModel").is_some_and(|n| matches!(n.val, Val::Object(_)));
+    let has_fe = member(&doc.root, "m_pFeModel").is_some_and(|n| matches!(n.value, Val::Object(_)));
     if !has_fe {
-        if let (Val::Object(m), Some(fe)) = (&mut doc.root.val, donors.first().and_then(|d| d.root.get("m_pFeModel"))) {
+        if let (Val::Object(m), Some(fe)) = (&mut doc.root.value, donors.first().and_then(|d| member(&d.root, "m_pFeModel"))) {
             m.retain(|(k, _)| k != "m_pFeModel");
             m.push(("m_pFeModel".into(), fe.clone()));
         }
     }
-    let Some(Node { val: Val::Object(m), .. }) = node_mut(&mut doc.root, "m_pFeModel") else { return };
+    let Some(Node { value: Val::Object(m), .. }) = node_mut(&mut doc.root, "m_pFeModel") else { return };
     for (k, n) in m.iter_mut().filter(|(_, n)| empty_list(n)) {
-        if let Some(d) = donors.iter().filter_map(|d| d.root.get("m_pFeModel")?.get(k)).find(|d| !empty_list(d)) {
+        if let Some(d) = donors.iter().filter_map(|d| member(member(&d.root, "m_pFeModel")?, k)).find(|d| !empty_list(d)) {
             *n = d.clone();
         }
     }
 }
 
 /// Set the cloth flags of `bones` in the model's skeleton.
-fn flag_bones(data: &[u8], bones: &[(String, bool)]) -> R<Vec<u8>> {
-    let mut doc = kv3::decode_lossless(data).map_err(|e| e.to_string())?;
-    let names: Vec<String> = match doc.root.get("m_modelSkeleton").and_then(|s| s.get("m_boneName")).map(Node::to_value) {
+fn flag_bones(data: &[u8], bones: &[(String, bool)], out: Output) -> R<Vec<u8>> {
+    let mut doc = s2_kv3::decode(data).map_err(|e| e.to_string())?;
+    let skeleton = Path::root().key("m_modelSkeleton");
+    let names: Vec<String> = match doc.get(&skeleton.clone().key("m_boneName")).map(|n| n.to_value()) {
         Some(Value::Array(a)) => a.iter().map(|x| text(x).to_string()).collect(),
         _ => return Err("the model has no skeleton".into()),
     };
-    let node = node_mut(&mut doc.root, "m_modelSkeleton").and_then(|s| node_mut(s, "m_nFlag")).ok_or("the model's skeleton has no flags")?;
+    let flags = skeleton.key("m_nFlag");
+    doc.get(&flags).ok_or("the model's skeleton has no flags")?;
     // 32 and 64 bit numbers only: the flags need more than 16 bits.
-    let wide = |t: u8| matches!(t, 3 | 4 | 11 | 12);
+    let wide = |t: WireType| matches!(t, WireType::Int64 | WireType::UInt64 | WireType::Int32 | WireType::UInt32);
     for (b, turns) in bones {
         let i = names.iter().position(|n| n == b).ok_or_else(|| format!("no bone {b}"))?;
         let add = if *turns { 0x40_0008u64 } else { 8 };
-        let v = match &mut node.val {
-            Val::Typed { sub, items, .. } if wide(*sub) => items.get_mut(i),
-            Val::Array(a) => a.get_mut(i).filter(|n| wide(n.tag)).map(|n| &mut n.val),
-            _ => None,
-        };
-        match v {
-            Some(Val::Int(x)) => *x |= add as i64,
-            Some(Val::UInt(x)) => *x |= add,
+        let at = flags.clone().index(i);
+        let n = match doc.get(&at) {
+            Some(x) if wide(x.ty) => match *x.value {
+                Val::Int(v) => Number::Int(v | add as i64),
+                Val::UInt(v) => Number::UInt(v | add),
+                _ => return Err("the model's skeleton flags are stored in a way I can't change".into()),
+            },
             _ => return Err("the model's skeleton flags are stored in a way I can't change".into()),
-        }
+        };
+        doc.set_number(&at, n).map_err(|e| e.to_string())?;
     }
-    kv3::encode_v5(&doc).map_err(|e| e.to_string())
+    dl_vfx::encode_kept(&doc, out.compression())
 }
 
 fn phys_block<'a>(res: &Resource<'a>) -> Option<&'a [u8]> {
@@ -1090,53 +1110,38 @@ fn rebuild(res: &Resource, put: Vec<(FourCC, Vec<u8>)>) -> R<Vec<u8>> {
 
 /// Write a block in the number formats of `like`. Empty lists are always written plain: the game
 /// refuses a whole file with an empty typed list ("Invalid uniform array count").
-fn encode(v: &Value, like: &Document) -> R<Vec<u8>> {
-    let mut doc = kv3::encode_v5_like(v, like).and_then(|b| kv3::decode_lossless(&b)).map_err(|e| e.to_string())?;
-    plain_empty(&mut doc.root);
-    kv3::encode_v5(&doc).map_err(|e| e.to_string())
-}
-
-fn plain_empty(n: &mut Node) {
-    if matches!(&n.val, Val::Typed { items, .. } if items.is_empty()) {
-        n.tag = 8; // a plain array
-        n.val = Val::Array(vec![]);
-    }
-    plain_empty_in(&mut n.val);
-}
-
-fn plain_empty_in(v: &mut Val) {
-    match v {
-        Val::Array(a) => a.iter_mut().for_each(plain_empty),
-        Val::Object(m) => m.iter_mut().for_each(|(_, n)| plain_empty(n)),
-        Val::Typed { items, .. } => items.iter_mut().for_each(plain_empty_in),
-        _ => {}
-    }
+fn encode(v: &Value, like: &Document, out: Output) -> R<Vec<u8>> {
+    let mut doc = Document::from_value_like(v, like).map_err(|e| e.to_string())?;
+    doc.normalize();
+    dl_vfx::encode_kept(&doc, out.compression())
 }
 
 /// The model with its physics block rewritten, if it has the empty typed lists older versions of
 /// this app wrote (the game shows ERROR instead of such a model).
 pub fn heal(bytes: &[u8]) -> Option<Vec<u8>> {
     let res = Resource::parse(bytes).ok()?;
-    let doc = kv3::decode_lossless(res.find(FourCC::PHYS)?.1).ok()?;
-    if !empty_typed(&doc.root.val) {
+    let keep = s2_kv3::DecodeOptions { keep_empty_typed: true, ..Default::default() };
+    let mut doc = s2_kv3::decode_with(res.find(FourCC::PHYS)?.1, keep).ok()?;
+    if !empty_typed(&doc.root.value) {
         return None;
     }
-    rebuild(&res, vec![(FourCC::PHYS, encode(&doc.to_value(), &doc).ok()?)]).ok()
+    doc.normalize();
+    rebuild(&res, vec![(FourCC::PHYS, doc.encode().ok()?)]).ok()
 }
 
 /// An empty list stored as a typed one: the game rejects the whole block.
 fn empty_typed(v: &Val) -> bool {
     match v {
-        Val::Typed { items, .. } => items.is_empty() || items.iter().any(empty_typed),
-        Val::Array(a) => a.iter().any(|n| empty_typed(&n.val)),
-        Val::Object(m) => m.iter().any(|(_, n)| empty_typed(&n.val)),
+        Val::Typed(t) => t.items.is_empty() || t.items.iter().any(empty_typed),
+        Val::Array(a) => a.iter().any(|n| empty_typed(&n.value)),
+        Val::Object(m) => m.iter().any(|(_, n)| empty_typed(&n.value)),
         _ => false,
     }
 }
 
 /// Add physics to a model. `donors` are game models with physics of their own, for the number
 /// formats (and the field list when this model has no physics at all).
-pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>]) -> R<Vec<u8>> {
+pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>], out: Output) -> R<Vec<u8>> {
     fn e(e: impl std::fmt::Display) -> String {
         e.to_string()
     }
@@ -1144,14 +1149,14 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     let sk = decode_skeleton(bytes).map_err(e)?;
     let donors: Vec<Document> = donors
         .iter()
-        .filter_map(|d| kv3::decode_lossless(Resource::parse(d).ok()?.find(FourCC::PHYS)?.1).ok())
-        .filter(|d| d.root.get("m_pFeModel").is_some_and(|f| matches!(f.val, Val::Object(_))))
+        .filter_map(|d| s2_kv3::decode(Resource::parse(d).ok()?.find(FourCC::PHYS)?.1).ok())
+        .filter(|d| member(&d.root, "m_pFeModel").is_some_and(|f| matches!(f.value, Val::Object(_))))
         .collect();
     let donor = donors.first().ok_or("the game's own models are needed to add physics: set the Deadlock folder first")?;
     let own = phys_block(&res);
     let (mut phys, mut doc) = match own {
         Some(b) => {
-            let d = kv3::decode_lossless(b).map_err(e)?;
+            let d = s2_kv3::decode(b).map_err(e)?;
             (d.to_value(), d)
         }
         // No physics block at all: an empty one, without body parts.
@@ -1174,30 +1179,30 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     let (nodes, rods) = (num(&fe, "m_nNodeCount"), list(&fe, "m_Rods").len());
     *slot(&mut phys, "m_pFeModel")? = fe;
     shape_from(&mut doc, &donors);
-    let block = encode(&phys, &doc)?;
-    if kv3::decode(&block).map_err(e)?.get("m_pFeModel").map(|f| list(f, "m_CtrlName").len()) != Some(nodes) {
+    let block = encode(&phys, &doc, out)?;
+    if s2_kv3::decode(&block).map_err(e)?.to_value().get("m_pFeModel").map(|f| list(f, "m_CtrlName").len()) != Some(nodes) {
         return Err("the new physics does not read back".into());
     }
-    let mut put = vec![(FourCC::PHYS, block), (FourCC::DATA, flag_bones(res.data().map_err(e)?, &flags)?)];
+    let mut put = vec![(FourCC::PHYS, block), (FourCC::DATA, flag_bones(res.data().map_err(e)?, &flags, out)?)];
     if own.is_none() {
-        let d = kv3::decode_lossless(res.find(FourCC::CTRL).map(|(_, b)| b).ok_or("this model can't take physics (no control block)")?).map_err(e)?;
+        let d = s2_kv3::decode(res.find(FourCC::CTRL).map(|(_, b)| b).ok_or("this model can't take physics (no control block)")?).map_err(e)?;
         let mut v = d.to_value();
         *slot(&mut v, "embedded_physics")? = obj(vec![("phys_data_block", u(res.blocks().len()))]);
-        put.push((FourCC::CTRL, encode(&v, &d)?));
+        put.push((FourCC::CTRL, encode(&v, &d, out)?));
     }
-    let out = rebuild(&res, put)?;
+    let model = rebuild(&res, put)?;
     // Must read back as built.
-    let back = decode_fe_model(&out).ok_or("the model does not read back with its new physics")?;
+    let back = decode_fe_model(&model).ok_or("the model does not read back with its new physics")?;
     if back.nodes.len() != nodes || back.rods.len() != rods {
         return Err("the model does not read back the same with its new physics".into());
     }
-    decode_skeleton(&out).map_err(e)?;
-    Ok(out)
+    decode_skeleton(&model).map_err(e)?;
+    Ok(model)
 }
 
 fn fe_value(bytes: &[u8]) -> Option<Value> {
     let res = Resource::parse(bytes).ok()?;
-    kv3::decode(res.find(FourCC::PHYS)?.1).ok()?.get("m_pFeModel").cloned()
+    s2_kv3::decode(res.find(FourCC::PHYS)?.1).ok()?.to_value().get("m_pFeModel").cloned()
 }
 
 /// A jiggle bone, for the preview.
@@ -1268,7 +1273,7 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
 pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     let res = Resource::parse(bytes).map_err(|e| e.to_string())?;
     let sk = decode_skeleton(bytes).map_err(|e| e.to_string())?;
-    let phys = phys_block(&res).and_then(|b| kv3::decode(b).ok()).unwrap_or(Value::Null);
+    let phys = phys_block(&res).and_then(|b| s2_kv3::decode(b).ok()).map_or(Value::Null, |d| d.to_value());
     let mut parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
     // Hero swaps can skin the torso to constrained copies absent from PHYS.
     // Keep these as animation anchors when suggesting new chains.
@@ -1501,11 +1506,11 @@ fn unfreeze(fe: &mut Value, sk: &Skeleton, i: usize, parent: usize) -> R<()> {
 /// Let the hair and skirts the model already has swing freely (`amount` 0 to 1): weaker pull to
 /// the animation, no leash on how far they may stray from it, and thick enough to stay off the
 /// body. `skip`: bones with added physics, which have settings of their own.
-pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>]) -> R<Vec<u8>> {
+pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>], out: Output) -> R<Vec<u8>> {
     let e = |e: &dyn std::fmt::Display| e.to_string();
     let res = Resource::parse(bytes).map_err(|x| e(&x))?;
     let sk = decode_skeleton(bytes).map_err(|x| e(&x))?;
-    let mut doc = kv3::decode_lossless(phys_block(&res).ok_or("this model has no physics")?).map_err(|x| e(&x))?;
+    let mut doc = s2_kv3::decode(phys_block(&res).ok_or("this model has no physics")?).map_err(|x| e(&x))?;
     let mut phys = doc.to_value();
     let mut fe = match get(&phys, "m_pFeModel") {
         Some(x @ Value::Object(_)) => x.clone(),
@@ -1637,11 +1642,11 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
     }
     let nodes = all.len();
     *slot(&mut phys, "m_pFeModel")? = fe;
-    let donors: Vec<Document> = donors.iter().filter_map(|d| kv3::decode_lossless(Resource::parse(d).ok()?.find(FourCC::PHYS)?.1).ok()).collect();
+    let donors: Vec<Document> = donors.iter().filter_map(|d| s2_kv3::decode(Resource::parse(d).ok()?.find(FourCC::PHYS)?.1).ok()).collect();
     shape_from(&mut doc, &donors);
-    let out = rebuild(&res, vec![(FourCC::PHYS, encode(&phys, &doc)?)])?;
-    match decode_fe_model(&out) {
-        Some(b) if b.nodes.len() == nodes => Ok(out),
+    let model = rebuild(&res, vec![(FourCC::PHYS, encode(&phys, &doc, out)?)])?;
+    match decode_fe_model(&model) {
+        Some(b) if b.nodes.len() == nodes => Ok(model),
         _ => Err("the model does not read back with its loosened physics".into()),
     }
 }

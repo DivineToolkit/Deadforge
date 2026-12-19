@@ -12,7 +12,7 @@ use s2_resource::{FourCC, Resource};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use super::phys_add::{self, AddChain, AddInfo};
+use super::phys_add::{self, AddChain, AddInfo, Output};
 use super::{open_archive, AppState};
 
 /// A tuned physics model kept until packed: the rebuilt file and the settings that made it.
@@ -158,22 +158,22 @@ pub(crate) fn donor_models(archive: &s2_vpk::VpkArchive) -> Vec<Vec<u8>> {
     DONORS.iter().filter_map(|p| archive.get(p).and_then(|e| archive.read(e).ok())).collect()
 }
 
-/// `bytes` with the added physics of `s` (if any).
+/// `bytes` with the added physics of `s` (if any), for reading only: nothing here is saved.
 fn with_added(bytes: Vec<u8>, s: &PhysSettings, state: &State<AppState>) -> Result<Vec<u8>, String> {
     if !s.builds() {
         return Ok(bytes);
     }
     let layers = open_archive(state)?;
-    build(bytes, s, &donor_models(layers.base().unwrap_or(layers.top())))
+    build(bytes, s, &donor_models(layers.base().unwrap_or(layers.top())), Output::Preview)
 }
 
-pub(crate) fn build(mut bytes: Vec<u8>, s: &PhysSettings, donors: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+pub(crate) fn build(mut bytes: Vec<u8>, s: &PhysSettings, donors: &[Vec<u8>], out: Output) -> Result<Vec<u8>, String> {
     if !(s.added.is_empty() && s.added_body.is_empty()) {
-        bytes = phys_add::add(&bytes, &s.added, &s.added_body, donors)?;
+        bytes = phys_add::add(&bytes, &s.added, &s.added_body, donors, out)?;
     }
     if s.loose > 0.0 {
         let skip = s.added.iter().flat_map(|c| &c.bones).map(String::as_str).collect();
-        bytes = phys_add::loosen(&bytes, s.loose, &skip, donors)?;
+        bytes = phys_add::loosen(&bytes, s.loose, &skip, donors, out)?;
     }
     Ok(bytes)
 }
@@ -543,7 +543,7 @@ pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) 
         // Physics was added to a model without any, and taken off again.
         return Ok(None);
     }
-    let bytes = if added { build(bytes, settings, donors)? } else { bytes };
+    let bytes = if added { build(bytes, settings, donors, Output::Kept)? } else { bytes };
     let fe = fe_of(&bytes)?;
     let groups = groups_of(&fe);
     let mut edits = plan(&fe, &groups, settings);
@@ -707,7 +707,7 @@ mod tests {
         if let Ok(j) = std::env::var("DF_PHYS_ADD") {
             let s: PhysSettings = serde_json::from_str(&j).unwrap();
             let donors: Vec<Vec<u8>> = DONORS.iter().map(|p| layers.read(p).unwrap()).collect();
-            let b = phys_add::add(&bytes, &s.added, &s.added_body, &donors).unwrap();
+            let b = phys_add::add(&bytes, &s.added, &s.added_body, &donors, Output::Kept).unwrap();
             std::fs::write(format!("{out}/added.json"), serde_json::to_vec(&read_info(path, &b, None)).unwrap()).unwrap();
             std::fs::write(format!("{out}/added.vmdl_c"), &b).unwrap();
         }

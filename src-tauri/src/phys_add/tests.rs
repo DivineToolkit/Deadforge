@@ -41,7 +41,7 @@ fn chain_collision_mask() {
     let don = donors(&v);
     for (enabled, mask) in [(true, 15), (false, 0)] {
         c.collision = enabled;
-        let out = add(&b, std::slice::from_ref(&c), &[], &don).unwrap();
+        let out = add(&b, std::slice::from_ref(&c), &[], &don, Output::Kept).unwrap();
         let fe = fe_value(&out).unwrap();
         assert_eq!(int(&list(&fe, "m_TreeCollisionMasks")[0]), Some(mask));
         let (_, _, twists) = preview_extras(&out);
@@ -81,7 +81,7 @@ fn same_as_valve_compiler() {
     let mut jig = chain(&["br"]);
     jig.bones = vec!["br".into()];
     for (name, c) in [("one", vec![one.clone()]), ("two", vec![one.clone(), b]), ("jig1", vec![jig])] {
-        let mine = add(&plain, &c, &[], &donors(&v)).unwrap();
+        let mine = add(&plain, &c, &[], &donors(&v), Output::Kept).unwrap();
         let theirs = std::fs::read(format!("{dir}/x_{name}.vmdl_c")).unwrap();
         let (a, t) = (fe_value(&mine).unwrap(), fe_value(&theirs).unwrap());
         println!("== {name}");
@@ -94,7 +94,7 @@ fn same_as_valve_compiler() {
         }
         let fl = |x: &[u8]| {
             let r = Resource::parse(x).unwrap();
-            kv3::decode(r.data().unwrap()).unwrap().get("m_modelSkeleton").unwrap().get("m_nFlag").cloned()
+            s2_kv3::decode(r.data().unwrap()).unwrap().to_value().get("m_modelSkeleton").unwrap().get("m_nFlag").cloned()
         };
         assert!(close(&fl(&mine).unwrap(), &fl(&theirs).unwrap()), "bone flags");
         let r = Resource::parse(&mine).unwrap();
@@ -147,12 +147,12 @@ fn every_hero() {
             continue;
         }
         let body: Vec<String> = o.body.iter().filter(|x| !x.used).map(|x| x.bone.clone()).collect();
-        match add(&b, &chains, &body, &don) {
+        match add(&b, &chains, &body, &don, Output::Kept) {
             Ok(out) => {
                 ok += 1;
                 let block = Resource::parse(&out).unwrap();
-                let doc = kv3::decode_lossless(block.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap();
-                assert!(!empty_typed(&doc.root.val), "{}: an empty typed list, which the game refuses", e.path());
+                let doc = s2_kv3::decode(block.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap();
+                assert!(!empty_typed(&doc.root.value), "{}: an empty typed list, which the game refuses", e.path());
                 // DF_DUMP=<dir>: every few models (and all that had no physics), for Valve's own reader.
                 if let Ok(d) = std::env::var("DF_DUMP") {
                     let fresh = Resource::parse(&b).unwrap().find(FourCC::PHYS).map(|(_, b)| b).is_none() || morphic::model::decode_fe_model(&b).is_none();
@@ -411,7 +411,7 @@ fn diff_models() {
             let d = r.find(k).unwrap().1;
             println!("{n} head {:02x?}", &d[..120]);
         }
-        let (x, y) = (kv3::decode(ra.find(k).unwrap().1).unwrap(), kv3::decode(rb.find(k).unwrap().1).unwrap());
+        let (x, y) = (s2_kv3::decode(ra.find(k).unwrap().1).unwrap().to_value(), s2_kv3::decode(rb.find(k).unwrap().1).unwrap().to_value());
         walk("", &x, &y, &mut 0);
     }
     println!("== DATA");
@@ -419,7 +419,7 @@ fn diff_models() {
         let d = r.data().unwrap();
         println!("{n} head {:02x?}", &d[..120]);
     }
-    walk("", &kv3::decode(ra.data().unwrap()).unwrap(), &kv3::decode(rb.data().unwrap()).unwrap(), &mut 0);
+    walk("", &s2_kv3::decode(ra.data().unwrap()).unwrap().to_value(), &s2_kv3::decode(rb.data().unwrap()).unwrap().to_value(), &mut 0);
     let names = |v: &[u8]| list(&fe_value(v).unwrap(), "m_CtrlName").iter().map(|x| text(x).to_string()).collect::<Vec<_>>();
     let (x, y) = (names(&a), names(&b));
     println!("new nodes: {:?}", y.iter().filter(|n| !x.contains(n)).collect::<Vec<_>>());
@@ -435,17 +435,17 @@ fn write_steps() {
     let res = Resource::parse(&b).unwrap();
     let phys = res.find(FourCC::PHYS).map(|(_, b)| b).unwrap();
     let idx = res.find(FourCC::PHYS).unwrap().0;
-    let doc = kv3::decode_lossless(phys).unwrap();
-    let same = kv3::encode_v5(&doc).unwrap();
+    let doc = s2_kv3::decode(phys).unwrap();
+    let same = doc.encode().unwrap();
     let ints = |d: &[u8]| (7..30).map(|i| u32::from_le_bytes(d[i * 4..i * 4 + 4].try_into().unwrap())).collect::<Vec<_>>();
     println!("valve {:?}\nours  {:?}", ints(phys), ints(&same));
     std::fs::write(format!("{out}/h_same.vmdl_c"), rebuild(&res, vec![(FourCC::PHYS, same)]).unwrap()).unwrap();
-    let like = kv3::encode_v5_like(&doc.to_value(), &doc).unwrap();
+    let like = Document::from_value_like(&doc.to_value(), &doc).unwrap().encode().unwrap();
     println!("like  {:?}", ints(&like));
     std::fs::write(format!("{out}/h_like.vmdl_c"), rebuild(&res, vec![(FourCC::PHYS, like)]).unwrap()).unwrap();
     let c: AddChain = chain(&["hair_b_0", "hair_b_1", "hair_b_2", "hair_b_3"]);
     for (n, body) in [("chain", vec![]), ("body", vec!["leg_upper_L".to_string()])] {
-        let r = add(&b, std::slice::from_ref(&c), &body, std::slice::from_ref(&b)).unwrap();
+        let r = add(&b, std::slice::from_ref(&c), &body, std::slice::from_ref(&b), Output::Kept).unwrap();
         let rr = Resource::parse(&r).unwrap();
         println!("{n} {:?}", ints(rr.find(FourCC::PHYS).map(|(_, b)| b).unwrap()));
         std::fs::write(format!("{out}/h_{n}.vmdl_c"), &r).unwrap();
@@ -470,23 +470,24 @@ fn list_forms() {
     let load = |p: &str| {
         let b = std::fs::read(p).unwrap();
         let r = Resource::parse(&b).unwrap();
-        kv3::decode_lossless(r.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap()
+        let keep = s2_kv3::DecodeOptions { keep_empty_typed: true, ..Default::default() };
+        s2_kv3::decode_with(r.find(FourCC::PHYS).map(|(_, b)| b).unwrap(), keep).unwrap()
     };
     let (a, b) = (load(g), load(p));
     let raw = std::fs::read(p).unwrap();
     let res = Resource::parse(&raw).unwrap();
-    let again = encode(&b.to_value(), &b).unwrap();
+    let again = encode(&b.to_value(), &b, Output::Kept).unwrap();
     println!("file  {:?}\nagain {:?}", ints(res.find(FourCC::PHYS).map(|(_, b)| b).unwrap()), ints(&again));
     std::fs::write(format!("{out}/h_again.vmdl_c"), rebuild(&res, vec![(FourCC::PHYS, again)]).unwrap()).unwrap();
     fn form(n: &Node) -> String {
-        match &n.val {
-            Val::Typed { sub, items, .. } => format!("tag {} sub {sub} len {}", n.tag, items.len()),
-            Val::Array(i) => format!("tag {} len {}", n.tag, i.len()),
-            _ => format!("tag {}", n.tag),
+        match &n.value {
+            Val::Typed(t) => format!("tag {} sub {} len {}", n.ty.code(), t.elem.code(), t.items.len()),
+            Val::Array(i) => format!("tag {} len {}", n.ty.code(), i.len()),
+            _ => format!("tag {}", n.ty.code()),
         }
     }
-    let Val::Object(fa) = &a.root.get("m_pFeModel").unwrap().val else { panic!() };
-    let Val::Object(fb) = &b.root.get("m_pFeModel").unwrap().val else { panic!() };
+    let Val::Object(fa) = &member(&a.root, "m_pFeModel").unwrap().value else { panic!() };
+    let Val::Object(fb) = &member(&b.root, "m_pFeModel").unwrap().value else { panic!() };
     for (k, n) in fb.iter() {
         let o = fa.iter().find(|x| x.0 == *k).map(|x| form(&x.1)).unwrap_or_default();
         if o != form(n) {
@@ -560,7 +561,7 @@ fn dump_fe() {
         }
     }
     let r = Resource::parse(&b).unwrap();
-    let phys = kv3::decode(r.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap();
+    let phys = s2_kv3::decode(r.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap().to_value();
     for (k, s) in body_shapes(&phys) {
         println!("BODY {k} {s:?} at {:?}", pose(&decode_skeleton(&b).unwrap(), &k).map(|p| p.0));
     }
@@ -676,7 +677,7 @@ fn make_model() {
     let p: Vec<&str> = x.splitn(3, ';').collect();
     let s: crate::physics::PhysSettings = serde_json::from_str(p[2]).unwrap();
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
-    let b = crate::physics::build(std::fs::read(p[0]).unwrap(), &s, &donors(&v)).unwrap();
+    let b = crate::physics::build(std::fs::read(p[0]).unwrap(), &s, &donors(&v), Output::Kept).unwrap();
     std::fs::write(p[1], b).unwrap();
 }
 
@@ -694,12 +695,12 @@ fn loosen_heroes() {
         if fe_value(&b).is_none() {
             continue;
         }
-        match loosen(&b, 0.5, &HashSet::new(), &don) {
+        match loosen(&b, 0.5, &HashSet::new(), &don, Output::Kept) {
             Ok(o) if o == b => same += 1,
             Ok(o) => {
                 ok += 1;
                 let r = Resource::parse(&o).unwrap();
-                assert!(!empty_typed(&kv3::decode_lossless(r.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap().root.val));
+                assert!(!empty_typed(&s2_kv3::decode(r.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap().root.value));
                 if let Ok(d) = std::env::var("DF_DUMP") {
                     if ok % 2 == 0 {
                         std::fs::write(format!("{d}/l_{ok}.vmdl_c"), &o).unwrap();
@@ -728,7 +729,7 @@ fn pack_model() {
         .iter()
         .map(|e| {
             let b = v.read_verified(e).unwrap();
-            (e.path().to_owned(), if e.path().ends_with(".vmdl_c") { crate::physics::build(b, &s, &donors(&game)).unwrap() } else { b })
+            (e.path().to_owned(), if e.path().ends_with(".vmdl_c") { crate::physics::build(b, &s, &donors(&game), Output::Kept).unwrap() } else { b })
         })
         .collect();
     s2_vpk::write_vpk(p[1], &files).unwrap();
@@ -840,7 +841,7 @@ fn jiggle_options() {
     let o = offer(&b).unwrap();
     let bone = o.bones.iter().find(|x| x.cloth.is_none() && !x.body).unwrap().name.clone();
     let c: AddChain = serde_json::from_value(serde_json::json!({ "bones": [bone], "spring": 60, "damping": 4, "spring2": 66, "damping2": 5, "sag": 40, "bounce": 77, "bounce_damping": 6, "bounce_max": 2 })).unwrap();
-    let out = add(&b, &[c], &[], &donors(&v)).unwrap();
+    let out = add(&b, &[c], &[], &donors(&v), Output::Kept).unwrap();
     let fe = fe_value(&out).unwrap();
     let j = &list(&fe, "m_JiggleBones")[0];
     let j = get(j, "m_jiggleBone").unwrap();
@@ -879,4 +880,52 @@ fn blender_jiggle_limits() {
             assert!((hi.to_degrees() - 20.0).abs() < 1e-4);
         }
     }
+}
+
+/// DF_GAME=1: a preview build holds the same physics as the saved one, only uncompressed.
+#[test]
+fn preview_is_the_saved_physics_uncompressed() {
+    if std::env::var("DF_GAME").is_err() {
+        return;
+    }
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
+    let b = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
+    let bones = offer(&b).unwrap().bones;
+    let tip = bones
+        .iter()
+        .find(|x| x.parent >= 0 && !x.body && x.cloth.is_none() && !bones[x.parent as usize].body && bones[x.parent as usize].cloth.is_none())
+        .unwrap();
+    let c = chain(&[&bones[tip.parent as usize].name, &tip.name]);
+    let (kept, fast) = (add(&b, std::slice::from_ref(&c), &[], &donors(&v), Output::Kept).unwrap(), add(&b, &[c], &[], &donors(&v), Output::Preview).unwrap());
+    let (game, k, f) = (Resource::parse(&b).unwrap(), Resource::parse(&kept).unwrap(), Resource::parse(&fast).unwrap());
+    for kind in [FourCC::PHYS, FourCC::DATA] {
+        let doc = |r: &Resource| s2_kv3::decode(r.find(kind).unwrap().1).unwrap();
+        let (g, k, f) = (doc(&game), doc(&k), doc(&f));
+        assert_eq!(k.root, f.root, "{kind}");
+        assert_eq!((k.header.compression, f.header.compression), (g.header.compression, Compression::None), "{kind}");
+    }
+}
+
+#[test]
+fn heal_turns_empty_typed_lists_into_plain_ones() {
+    // m_Rods as a typed list: with one item, and with none, as older versions of this app wrote it.
+    let block = |n: usize| {
+        let rods = Node::new(WireType::ArrayTypedAux, Val::Typed(s2_kv3::Typed { elem: WireType::True, flag: None, items: vec![Val::None; n] }));
+        let fe = Node::new(WireType::Object, Val::Object(vec![("m_Rods".into(), rods)]));
+        let header = s2_kv3::Header { version: s2_kv3::Version::V5, format: s2_kv3::Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+        Document::new(header, Node::new(WireType::Object, Val::Object(vec![("m_pFeModel".into(), fe)]))).encode().unwrap()
+    };
+    let (one, two) = (block(1), block(2));
+    let count = (0..one.len()).find(|&i| one[i] != two[i]).unwrap();
+    let mut empty = one.clone();
+    empty[count] = 0;
+    let model = |phys: Vec<u8>| {
+        let mut buf = s2_resource::ResourceBuf::new(0);
+        buf.push(FourCC::PHYS, phys).unwrap();
+        buf.encode()
+    };
+    assert_eq!(heal(&model(one)), None);
+    let healed = heal(&model(empty)).unwrap();
+    let d = s2_kv3::decode(Resource::parse(&healed).unwrap().find(FourCC::PHYS).unwrap().1).unwrap();
+    assert_eq!(d.get(&Path::root().key("m_pFeModel").key("m_Rods")).map(|n| (n.ty, n.len())), Some((WireType::Array, 0)));
 }
