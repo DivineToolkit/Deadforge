@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use df_golden::{compare_runs, manifest, manifest_text, Verdict};
+use df_golden::{compare_runs, manifest, manifest_text, Summary, Verdict};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -47,22 +47,19 @@ fn compare(old: &Path, new: &Path) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let (mut same, mut equiv, mut diff) = (0, 0, 0);
+    let summary = Summary::of(&results);
     for (path, v) in &results {
         match v {
-            Verdict::Identical => same += 1,
-            Verdict::Equivalent => {
-                equiv += 1;
-                println!("equivalent {path}");
-            }
-            Verdict::Different(why) => {
-                diff += 1;
-                println!("DIFFERENT  {path}: {why}");
-            }
+            Verdict::Identical => {}
+            Verdict::Equivalent => println!("equivalent {path}"),
+            Verdict::Different(why) => println!("DIFFERENT  {path}: {why}"),
         }
     }
-    println!("{same} identical, {equiv} equivalent, {diff} different");
-    if diff == 0 {
+    println!("{} identical, {} equivalent, {} different", summary.identical, summary.equivalent, summary.different);
+    if results.is_empty() {
+        eprintln!("no files were compared; check the run folders");
+    }
+    if summary.passed() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

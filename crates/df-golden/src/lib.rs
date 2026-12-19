@@ -72,11 +72,20 @@ fn fourcc(kind: [u8; 4]) -> String {
     String::from_utf8_lossy(&kind).into_owned()
 }
 
-// Bytes after the last block, without trailing zero padding.
+// Bytes after the last block.
 fn tail<'a>(bytes: &'a [u8], r: &Resource) -> &'a [u8] {
     let end = r.blocks().iter().map(|b| b.offset as usize + b.size as usize).max().unwrap_or(16).min(bytes.len());
-    let t = &bytes[end..];
-    &t[..t.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1)]
+    &bytes[end..]
+}
+
+/// Container padding is shorter than this.
+const MAX_PADDING: usize = 16;
+
+// Equal, or one side has fewer than `MAX_PADDING` extra trailing zero bytes.
+fn same_tail(a: &[u8], b: &[u8]) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let (head, extra) = long.split_at(short.len());
+    head == short && extra.len() < MAX_PADDING && extra.iter().all(|&x| x == 0)
 }
 
 fn equivalent(old: &[u8], new: &[u8]) -> Result<(), String> {
@@ -101,16 +110,51 @@ fn equivalent(old: &[u8], new: &[u8]) -> Result<(), String> {
         if !(is_kv3(x) && is_kv3(y)) {
             return Err(format!("block {i} {kind}: bytes differ"));
         }
-        match (morphic::kv3::decode(x), morphic::kv3::decode(y)) {
-            (Ok(v), Ok(w)) if v == w => {}
-            (Ok(_), Ok(_)) => return Err(format!("block {i} {kind}: KV3 values differ")),
+        match (morphic::kv3::decode_flagged(x), morphic::kv3::decode_flagged(y)) {
+            (Ok((v, vf)), Ok((w, wf))) => {
+                if v != w {
+                    return Err(format!("block {i} {kind}: KV3 values differ"));
+                }
+                if vf != wf {
+                    return Err(format!("block {i} {kind}: KV3 value flags differ"));
+                }
+            }
             _ => return Err(format!("block {i} {kind}: KV3 does not decode")),
         }
+        if morphic::kv3::Format::from_payload(x).ok() != morphic::kv3::Format::from_payload(y).ok() {
+            return Err(format!("block {i} {kind}: KV3 format differs"));
+        }
     }
-    if tail(old, &a) != tail(new, &b) {
+    if !same_tail(tail(old, &a), tail(new, &b)) {
         return Err("bytes after the last block differ".into());
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Summary {
+    pub identical: usize,
+    pub equivalent: usize,
+    pub different: usize,
+}
+
+impl Summary {
+    pub fn of(results: &[(String, Verdict)]) -> Self {
+        let mut s = Self::default();
+        for (_, v) in results {
+            match v {
+                Verdict::Identical => s.identical += 1,
+                Verdict::Equivalent => s.equivalent += 1,
+                Verdict::Different(_) => s.different += 1,
+            }
+        }
+        s
+    }
+
+    /// True when files were compared and none is different.
+    pub fn passed(&self) -> bool {
+        self.different == 0 && self.identical + self.equivalent > 0
+    }
 }
 
 /// Entry by entry; an entry on one side only is different.
@@ -208,7 +252,7 @@ mod tests {
         assert_ne!(v4(3), v5(3));
         let old = resource(&[(b"RED2", b"meta"), (b"DATA", &v4(3))], 0);
         assert_eq!(classify(&old, &resource(&[(b"RED2", b"meta"), (b"DATA", &v5(3))], 0)), Verdict::Equivalent);
-        assert_eq!(classify(&old, &resource(&[(b"RED2", b"meta"), (b"DATA", &v4(3))], 16)), Verdict::Equivalent);
+        assert_eq!(classify(&old, &resource(&[(b"RED2", b"meta"), (b"DATA", &v4(3))], 15)), Verdict::Equivalent);
     }
 
     #[test]
@@ -226,6 +270,73 @@ mod tests {
         version[6] = 2;
         assert!(diff(&version));
         assert_eq!(classify(b"a", b"b"), Verdict::Different("bytes differ (not a resource file)".into()));
+    }
+
+    fn flagged_doc(flagged: bool, guid: u8) -> Vec<u8> {
+        use morphic::kv3::{Seg, ValueFlags};
+        let v = Value::Object(vec![("m_hModel".into(), Value::String("models/a.vmdl".into()))]);
+        let mut flags = ValueFlags::new();
+        if flagged {
+            flags.insert(vec![Seg::Key("m_hModel".into())], 1);
+        }
+        kv3::encode_flagged(&v, &Format([guid; 16]), &flags)
+    }
+
+    fn data_file(block: &[u8]) -> Vec<u8> {
+        resource(&[(b"DATA", block)], 0)
+    }
+
+    #[test]
+    fn kv3_value_flags_must_match() {
+        let (with, without) = (data_file(&flagged_doc(true, 7)), data_file(&flagged_doc(false, 7)));
+        assert!(matches!(classify(&with, &without), Verdict::Different(_)));
+        assert!(matches!(classify(&without, &with), Verdict::Different(_)));
+        assert_eq!(classify(&with, &data_file(&flagged_doc(true, 7))), Verdict::Identical);
+    }
+
+    #[test]
+    fn kv3_flags_survive_a_version_change() {
+        let flagged = flagged_doc(true, 7);
+        let v5 = kv3::encode_v5(&kv3::decode_lossless(&flagged).unwrap()).unwrap();
+        assert_ne!(flagged, v5);
+        assert_eq!(classify(&data_file(&flagged), &data_file(&v5)), Verdict::Equivalent);
+    }
+
+    #[test]
+    fn kv3_format_guid_must_match() {
+        assert!(matches!(classify(&data_file(&flagged_doc(false, 7)), &data_file(&flagged_doc(false, 9))), Verdict::Different(_)));
+        assert!(matches!(classify(&data_file(&flagged_doc(true, 7)), &data_file(&flagged_doc(true, 9))), Verdict::Different(_)));
+    }
+
+    fn with_tail(tail: &[u8]) -> Vec<u8> {
+        let mut f = resource(&[(b"DATA", b"hdr")], 0);
+        f.extend_from_slice(tail);
+        f
+    }
+
+    #[test]
+    fn tails_are_compared_strictly() {
+        let is_diff = |a: &[u8], b: &[u8]| matches!(classify(&with_tail(a), &with_tail(b)), Verdict::Different(_));
+        assert_eq!(classify(&with_tail(&[1, 2, 3]), &with_tail(&[1, 2, 3])), Verdict::Identical);
+        assert_eq!(classify(&with_tail(&[1, 2, 3, 0, 0, 0]), &with_tail(&[1, 2, 3])), Verdict::Equivalent);
+        assert!(is_diff(&[1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], &[1, 2, 3]));
+        assert!(is_diff(&[1, 2, 3], &[1, 2, 4]));
+        assert!(is_diff(&[1, 2, 3, 0], &[1, 2, 4, 0]));
+        assert!(is_diff(&[0; 16], &[]));
+        assert!(is_diff(&[7; 16], &[]));
+        assert_eq!(classify(&with_tail(&[0; 15]), &with_tail(&[])), Verdict::Equivalent);
+        assert!(is_diff(&[1, 0, 0, 0, 1], &[1]));
+    }
+
+    #[test]
+    fn an_empty_comparison_does_not_pass() {
+        assert!(!Summary::of(&[]).passed());
+        let same = [("a".to_string(), Verdict::Identical), ("b".to_string(), Verdict::Equivalent)];
+        assert!(Summary::of(&same).passed());
+        let bad = [("a".to_string(), Verdict::Identical), ("b".to_string(), Verdict::Different("x".into()))];
+        let s = Summary::of(&bad);
+        assert!(!s.passed());
+        assert_eq!((s.identical, s.equivalent, s.different), (1, 0, 1));
     }
 
     fn tmp_dir(tag: &str) -> std::path::PathBuf {
