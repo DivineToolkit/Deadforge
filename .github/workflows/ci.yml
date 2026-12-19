@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Deadforge
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Deadforge
+      # Sibling layout so ../DTK/deadlock-toolkit resolves.
+      - uses: actions/checkout@v4
+        with:
+          repository: DivineToolkit/deadlock-toolkit
+          path: DTK/deadlock-toolkit
+      # Installs the toolchain named in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Deadforge -> target
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets
+      - run: cargo test
+      - run: cargo check -p deadlock-tool
+
+  frontend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
