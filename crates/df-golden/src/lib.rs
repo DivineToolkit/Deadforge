@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use morphic::resource::Resource;
+use s2_resource::Resource;
 use s2_vpk::VpkArchive;
 
 /// Files of a run the comparison does not look at.
@@ -68,16 +68,6 @@ fn is_kv3(block: &[u8]) -> bool {
     block.len() >= 4 && block[1..4] == [0x33, 0x56, 0x4B]
 }
 
-fn fourcc(kind: [u8; 4]) -> String {
-    String::from_utf8_lossy(&kind).into_owned()
-}
-
-// Bytes after the last block.
-fn tail<'a>(bytes: &'a [u8], r: &Resource) -> &'a [u8] {
-    let end = r.blocks().iter().map(|b| b.offset as usize + b.size as usize).max().unwrap_or(16).min(bytes.len());
-    &bytes[end..]
-}
-
 /// Container padding is shorter than this.
 const MAX_PADDING: usize = 16;
 
@@ -95,18 +85,22 @@ fn equivalent(old: &[u8], new: &[u8]) -> Result<(), String> {
     if old.get(4..8) != new.get(4..8) {
         return Err("header versions differ".into());
     }
-    let kinds = |r: &Resource| r.blocks().iter().map(|b| fourcc(b.kind)).collect::<Vec<_>>();
+    let kinds = |r: &Resource| r.blocks().iter().map(|b| b.kind.to_string()).collect::<Vec<_>>();
     if kinds(&a) != kinds(&b) {
         return Err(format!("block lists differ: {:?} vs {:?}", kinds(&a), kinds(&b)));
     }
     for (i, info) in a.blocks().iter().enumerate() {
-        let (Some(x), Some(y)) = (a.get_block_by_index(i), b.get_block_by_index(i)) else {
-            return Err(format!("block {i} is out of range"));
+        let (Some(x), Some(y)) = (a.block(i), b.block(i)) else {
+            // A null entry must be a null entry of the same stored size on both sides.
+            if info.is_null() && b.blocks()[i].is_null() && info.size == b.blocks()[i].size {
+                continue;
+            }
+            return Err(format!("block {i} {}: null entries differ", info.kind));
         };
         if x == y {
             continue;
         }
-        let kind = fourcc(info.kind);
+        let kind = info.kind;
         if !(is_kv3(x) && is_kv3(y)) {
             return Err(format!("block {i} {kind}: bytes differ"));
         }
@@ -125,7 +119,7 @@ fn equivalent(old: &[u8], new: &[u8]) -> Result<(), String> {
             return Err(format!("block {i} {kind}: KV3 format differs"));
         }
     }
-    if !same_tail(tail(old, &a), tail(new, &b)) {
+    if !same_tail(a.trailing(), b.trailing()) {
         return Err("bytes after the last block differ".into());
     }
     Ok(())
@@ -326,6 +320,24 @@ mod tests {
         assert!(is_diff(&[7; 16], &[]));
         assert_eq!(classify(&with_tail(&[0; 15]), &with_tail(&[])), Verdict::Equivalent);
         assert!(is_diff(&[1, 0, 0, 0, 1], &[1]));
+    }
+
+    #[test]
+    fn null_entries_must_match_in_kind_and_size() {
+        // Zero the offset of block 1 (table entry at 16 + 12, offset field after the kind).
+        let null = |f: &mut Vec<u8>, size: u32| {
+            f[33..37].fill(0);
+            f[37..41].copy_from_slice(&size.to_le_bytes());
+        };
+        let base = resource(&[(b"RED2", b"meta"), (b"DATA", b"data")], 0);
+        let (mut a, mut b, mut c) = (base.clone(), base.clone(), base.clone());
+        null(&mut a, 4);
+        null(&mut b, 4);
+        null(&mut c, 9);
+        assert_eq!(classify(&a, &b), Verdict::Identical);
+        assert!(matches!(classify(&a, &c), Verdict::Different(_)));
+        assert!(matches!(classify(&a, &base), Verdict::Different(_)));
+        assert!(matches!(classify(&base, &a), Verdict::Different(_)));
     }
 
     #[test]

@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 crc32fast.workspace = true
 morphic.workspace = true
+s2-resource.workspace = true
 s2-vpk.workspace = true
 
 [lints]
