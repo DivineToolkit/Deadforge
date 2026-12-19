@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use super::harness::Harness;
+use super::harness::{Harness, Reply};
 use super::inputs::{Inputs, HUD_IMAGE, SWAP_SOURCE};
 use super::normalise::Normaliser;
 use super::record::Scenario;
@@ -32,6 +32,14 @@ impl Ctx<'_> {
 
 pub fn open(c: &Ctx, s: &mut Scenario) -> Value {
     s.call("open_vpk", json!({ "path": c.inp.mod_vpk, "gamePath": c.inp.game })).ok().clone()
+}
+
+/// What the page does before packing: refuse while unsaved, so save first.
+pub fn save_then_pack(c: &Ctx, s: &mut Scenario, name: &str, only_edits: bool, omit: bool) -> Reply {
+    if s.call("edit_state", json!({})).ok()["dirty"] == true {
+        s.call("edits_save", json!({}));
+    }
+    s.call("pack_vpk", json!({ "output": c.sb.out().join(name), "onlyEdits": only_edits, "omitBundledMedia": omit }))
 }
 
 /// The mod's first particle with colors to change.
@@ -71,4 +79,6 @@ pub fn s01_open(c: &Ctx) {
 
 pub fn all(c: &Ctx) {
     s01_open(c);
+    super::s_voice::s02_voice(c);
+    super::s_voice::s10_sounds(c);
 }

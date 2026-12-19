@@ -6,6 +6,7 @@ mod harness;
 mod inputs;
 mod normalise;
 mod record;
+mod s_voice;
 mod sandbox;
 mod scenarios;
 
