@@ -29,8 +29,7 @@ pub struct GraphInfo {
 }
 
 fn decode(bytes: &[u8]) -> Result<Value, String> {
-    let root = morphic::decode_kv3_resource(bytes).map_err(|e| e.to_string())?;
-    Ok(crate::to_json(&root))
+    crate::data_json(bytes, None)
 }
 
 /// Just the skeleton and variation id (cheap enough to run over every hero's main graph).

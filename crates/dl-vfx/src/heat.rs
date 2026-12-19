@@ -8,11 +8,11 @@
 //! (a template taken from a game file, so every field has the game's types) added at the end
 //! of its operators, so it decides the final color.
 //!
-//! Adding an operator changes the file's layout, so the DATA block is re-encoded (morphic's
-//! `kv3::encode_v5_like`, which keeps the original's wire shapes wherever paths line up:
-//! new operators go last so no existing path moves).
+//! Adding an operator changes the file's layout, so the DATA block is re-encoded shaped like the
+//! original, which keeps its wire shapes wherever paths line up: new operators go last so no
+//! existing path moves.
 
-use morphic::kv3::Value as Kv;
+use s2_kv3::{Document, Node, Val, Value as Kv};
 
 /// One color of the gradient: `pos` 0..=1 over the particle's life, `rgb` 0..=255.
 #[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize)]
@@ -118,10 +118,10 @@ fn set_stops(op: &mut Kv, stops: &[Stop], stop_like: &Kv) -> Result<(), String> 
     Ok(())
 }
 
-/// The operator list of a lossless document's root.
-fn ops_node(doc: &mut morphic::kv3::Document) -> Option<&mut morphic::kv3::Node> {
-    match &mut doc.root.val {
-        morphic::kv3::Val::Object(kv) => kv.iter_mut().find(|(k, _)| k == "m_Operators").map(|(_, n)| n),
+/// The operator list of a document's root.
+fn ops_node(doc: &mut Document) -> Option<&mut Node> {
+    match &mut doc.root.value {
+        Val::Object(kv) => kv.iter_mut().find(|(k, _)| k == "m_Operators").map(|(_, n)| n),
         _ => None,
     }
 }
@@ -129,22 +129,20 @@ fn ops_node(doc: &mut morphic::kv3::Document) -> Option<&mut morphic::kv3::Node>
 /// A game file that holds the operator, and where: the decoded operator and its exact wire node.
 pub struct Template {
     op: Kv,
-    node: morphic::kv3::Node,
+    node: Node,
 }
 
 impl Template {
     /// Take the first plain age-gradient color operator out of a game `.vpcf_c`.
     pub fn from_file(bytes: &[u8]) -> Option<Template> {
-        let root = morphic::decode_kv3_resource(bytes).ok()?;
+        let mut doc = crate::data_document(bytes, None).ok()?;
+        let root = doc.to_value();
         let op = find_template(&root)?;
         let Some(Kv::Array(ops)) = get(&root, "m_Operators") else { return None };
         let i = ops.iter().position(|o| *o == op)?;
-        let res = s2_resource::Resource::parse(bytes).ok()?;
-        let mut doc = morphic::kv3::decode_lossless(res.data().ok()?).ok()?;
-        let n = ops_node(&mut doc)?;
-        let node = match &n.val {
-            morphic::kv3::Val::Array(a) => a.get(i)?.clone(),
-            morphic::kv3::Val::Typed { sub, sub_flag, items } => morphic::kv3::Node { tag: *sub, flag: *sub_flag, val: items.get(i)?.clone() },
+        let node = match &ops_node(&mut doc)?.value {
+            Val::Array(a) => a.get(i)?.clone(),
+            Val::Typed(t) => Node { ty: t.elem, flag: t.flag, value: t.items.get(i)?.clone() },
             _ => return None,
         };
         Some(Template { op, node })
@@ -159,7 +157,8 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop], tpl: &Template) -> Result<(Vec<u8
     }
     let mut stops = stops.to_vec();
     stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
-    let mut root = morphic::decode_kv3_resource(bytes).map_err(|e| e.to_string())?;
+    let mut shape = crate::data_document(bytes, None)?;
+    let mut root = shape.to_value();
     let stop_like = get(get(get(&tpl.op, "m_InputValue").ok_or("bad template")?, "m_Gradient").ok_or("bad template")?, "m_Stops")
         .and_then(|s| match s {
             Kv::Array(a) => a.first().cloned(),
@@ -176,8 +175,6 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop], tpl: &Template) -> Result<(Vec<u8
         changed += 1;
     }
     let added = changed == 0;
-    let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
-    let mut shape = morphic::kv3::decode_lossless(res.data().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     if added {
         let mut op = tpl.op.clone();
         set_stops(&mut op, &stops, &stop_like)?;
@@ -185,18 +182,19 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop], tpl: &Template) -> Result<(Vec<u8
         // The new operator is written exactly the way the game's own file stores it: give the
         // encoder that node as the shape to copy at the new index.
         let n = ops_node(&mut shape).ok_or("this effect has no operator list")?;
-        match &mut n.val {
-            morphic::kv3::Val::Array(a) => a.push(tpl.node.clone()),
-            morphic::kv3::Val::Typed { sub, items, .. } if *sub == tpl.node.tag => items.push(tpl.node.val.clone()),
+        match &mut n.value {
+            Val::Array(a) => a.push(tpl.node.clone()),
+            Val::Typed(t) if t.elem == tpl.node.ty => t.items.push(tpl.node.value.clone()),
             _ => return Err("this effect stores its operators in a way that cannot take a new one".into()),
         }
     }
-    let data = morphic::kv3::encode_v5_like(&root, &shape).map_err(|e| e.to_string())?;
+    let data = crate::adapter::encode_kept(&Document::from_value_like(&root, &shape).map_err(|e| e.to_string())?, None)?;
+    let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
     let mut buf = res.to_buf();
     buf.replace_kind(s2_resource::FourCC::DATA, data).map_err(|e| e.to_string())?;
     let out = buf.encode();
     // Must read back, with the new colors in it.
-    let back = morphic::decode_kv3_resource(&out).map_err(|e| format!("the new file does not read back: {e}"))?;
+    let back = crate::data_document(&out, None).map_err(|e| format!("the new file does not read back: {e}"))?.to_value();
     let Some(Kv::Array(bops)) = get(&back, "m_Operators") else { return Err("the new file lost its operators".into()) };
     if !bops.iter().any(is_age_gradient_op) {
         return Err("the new file does not hold the colors".into());
@@ -234,10 +232,10 @@ mod tests {
                 break;
             }
             let b = v.read(e).unwrap();
-            let root = morphic::decode_kv3_resource(&b).unwrap();
-            // Re-encoding an untouched file keeps every node's wire shape (tags, flags, framing).
-            let re = crate::anim::encode_like(&b, &crate::data_document(&b, None).unwrap().to_value()).unwrap();
-            let doc = |x: &[u8]| morphic::kv3::decode_lossless(s2_resource::Resource::parse(x).unwrap().data().unwrap()).unwrap();
+            let root = crate::data_document(&b, None).unwrap().to_value();
+            // Re-encoding an untouched file keeps every node's wire shape (types, flags, framing).
+            let re = crate::anim::encode_like(&b, &root).unwrap();
+            let doc = |x: &[u8]| crate::data_document(x, None).unwrap();
             let (d0, d1) = (doc(&b), doc(&re));
             if d0.root == d1.root {
                 same += 1;
@@ -248,7 +246,7 @@ mod tests {
                 Ok((out, _)) => {
                     ok += 1;
                     // Everything else reads back the same.
-                    let back = morphic::decode_kv3_resource(&out).unwrap();
+                    let back = crate::data_document(&out, None).unwrap().to_value();
                     let (a, z) = (crate::to_json(&root), crate::to_json(&back));
                     for k in ["m_Initializers", "m_Renderers", "m_Emitters", "m_Children", "m_nMaxParticles"] {
                         assert_eq!(a.get(k), z.get(k), "{} {k}", e.path());
@@ -258,53 +256,51 @@ mod tests {
             }
         }
         // The added operator has the same wire shape as the game's own (stops aside).
-        fn shape(n: &morphic::kv3::Node, out: &mut String) {
-            use morphic::kv3::Val;
-            match &n.val {
+        fn shape(ty: s2_kv3::WireType, v: &Val, out: &mut String) {
+            match v {
                 Val::Object(kv) => {
-                    out.push_str(&format!("{{{}:", n.tag));
+                    out.push_str(&format!("{{{}:", ty.code()));
                     for (k, c) in kv {
                         if k == "m_Stops" {
                             continue;
                         }
                         out.push_str(k);
-                        shape(c, out);
+                        shape(c.ty, &c.value, out);
                     }
                     out.push('}');
                 }
                 Val::Array(a) => {
-                    out.push_str(&format!("[{}:", n.tag));
+                    out.push_str(&format!("[{}:", ty.code()));
                     for c in a {
-                        shape(c, out);
+                        shape(c.ty, &c.value, out);
                     }
                     out.push(']');
                 }
-                Val::Typed { sub, items, .. } => out.push_str(&format!("<{} {} {}>", n.tag, sub, items.len())),
-                Val::String(_) => out.push_str(&format!("s{}", n.tag)),
+                Val::Typed(t) => out.push_str(&format!("<{} {} {}>", ty.code(), t.elem.code(), t.items.len())),
+                Val::String(_) => out.push_str(&format!("s{}", ty.code())),
                 _ => out.push('#'),
             }
         }
-        let doc = |x: &[u8]| morphic::kv3::decode_lossless(s2_resource::Resource::parse(x).unwrap().data().unwrap()).unwrap();
-        let last_op = |d: &morphic::kv3::Document, pick: &dyn Fn(usize) -> bool| -> String {
-            let morphic::kv3::Val::Object(kv) = &d.root.val else { panic!() };
+        let doc = |x: &[u8]| crate::data_document(x, None).unwrap();
+        let last_op = |d: &Document, pick: &dyn Fn(usize) -> bool| -> String {
+            let Val::Object(kv) = &d.root.value else { panic!() };
             let ops = &kv.iter().find(|(k, _)| k == "m_Operators").unwrap().1;
             let mut s = String::new();
-            match &ops.val {
-                morphic::kv3::Val::Array(a) => {
+            match &ops.value {
+                Val::Array(a) => {
                     let i = (0..a.len()).rev().find(|&i| pick(i)).unwrap();
-                    shape(&a[i], &mut s);
+                    shape(a[i].ty, &a[i].value, &mut s);
                 }
-                morphic::kv3::Val::Typed { sub, items, .. } => {
-                    // Objects in a typed array: compare the element's payload as a node of tag `sub`.
-                    let i = (0..items.len()).rev().find(|&i| pick(i)).unwrap();
-                    let n = morphic::kv3::Node { tag: *sub, flag: None, val: items[i].clone() };
-                    shape(&n, &mut s);
+                Val::Typed(t) => {
+                    // Objects in a typed array: compare the element's payload under its element type.
+                    let i = (0..t.items.len()).rev().find(|&i| pick(i)).unwrap();
+                    shape(t.elem, &t.items[i], &mut s);
                 }
-                _ => panic!("ops: {}", ops.tag),
+                _ => panic!("ops: {:?}", ops.ty),
             }
             s
         };
-        let tpl_root = morphic::decode_kv3_resource(&tpl_file).unwrap();
+        let tpl_root = crate::data_document(&tpl_file, None).unwrap().to_value();
         let Kv::Array(tops) = get(&tpl_root, "m_Operators").unwrap() else { panic!() };
         let ti = tops.iter().position(|o| is_age_gradient_op(o)).unwrap();
         let want = last_op(&doc(&tpl_file), &|i| i == ti);

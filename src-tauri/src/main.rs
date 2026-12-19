@@ -321,8 +321,7 @@ fn preview_texture(path: String, max_dim: Option<u32>, opaque: Option<bool>, sta
 
 /// One named texture (`g_tNprOutlineMask`, ...) of a compiled material, as a `.vtex_c` path.
 fn material_texture(vmat_c: &[u8], name: &str) -> Option<String> {
-    let text = dl_vfx::raw_json(vmat_c, usize::MAX).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let v = material_json(vmat_c)?;
     let t = v.get("m_textureParams")?.as_array()?.iter().find(|p| p.get("m_name").and_then(|n| n.as_str()) == Some(name))?.get("m_pValue")?.as_str()?;
     Some(if t.ends_with("_c") { t.to_string() } else { format!("{t}_c") })
 }
@@ -333,8 +332,7 @@ fn material_texture(vmat_c: &[u8], name: &str) -> Option<String> {
 fn material_picture_textures(vmat_c: &[u8]) -> Vec<String> {
     let Some(main) = material_color_texture(vmat_c) else { return vec![] };
     let mut out = vec![main];
-    let Ok(text) = dl_vfx::raw_json(vmat_c, usize::MAX) else { return out };
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return out };
+    let Some(v) = material_json(vmat_c) else { return out };
     for p in v.get("m_textureParams").and_then(|x| x.as_array()).into_iter().flatten() {
         let name = p.get("m_name").and_then(|n| n.as_str()).unwrap_or("");
         let Some(t) = p.get("m_pValue").and_then(|n| n.as_str()) else { continue };
@@ -349,9 +347,13 @@ fn material_picture_textures(vmat_c: &[u8]) -> Vec<String> {
     out
 }
 
+// Materials are read on the cache's worker threads too, so each decode gets the lower limit.
+fn material_json(vmat_c: &[u8]) -> Option<serde_json::Value> {
+    dl_vfx::data_json(vmat_c, Some(dl_vfx::PARALLEL_MAX_HEAP)).ok()
+}
+
 fn material_color_texture(vmat_c: &[u8]) -> Option<String> {
-    let text = dl_vfx::raw_json(vmat_c, usize::MAX).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let v = material_json(vmat_c)?;
     let params = v.get("m_textureParams")?.as_array()?;
     let pick =
         params.iter().find(|p| p.get("m_name").and_then(|n| n.as_str()).map(|n| n.starts_with("g_tColor")).unwrap_or(false)).or_else(|| params.first())?;
@@ -2732,5 +2734,29 @@ mod zip_tests {
         let p = std::env::temp_dir().join("df_zip_test.zip");
         super::write_stored_zip(&p, &[("pak01_dir.vpk".into(), b"hello vpk".to_vec())]).unwrap();
         assert!(std::fs::metadata(&p).unwrap().len() > 9);
+    }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
+
+    // A compiled material naming these textures.
+    fn material(params: &[(&str, &str)]) -> Vec<u8> {
+        let p = |(n, t): &(&str, &str)| Value::Object(vec![("m_name".into(), Value::String((*n).into())), ("m_pValue".into(), Value::String((*t).into()))]);
+        let v = Value::Object(vec![("m_textureParams".into(), Value::Array(params.iter().map(p).collect()))]);
+        let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+        let mut buf = s2_resource::ResourceBuf::new(0);
+        buf.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V4).unwrap()).encode().unwrap()).unwrap();
+        buf.encode()
+    }
+
+    #[test]
+    fn materials_name_their_textures() {
+        let m = material(&[("g_tNormal", "materials/n.vtex"), ("g_tColor", "materials/c.vtex"), ("g_tNprOutlineMask", "materials/o.vtex")]);
+        assert_eq!(super::material_color_texture(&m).as_deref(), Some("materials/c.vtex_c"));
+        assert_eq!(super::material_texture(&m, "g_tNprOutlineMask").as_deref(), Some("materials/o.vtex_c"));
+        assert_eq!(super::material_picture_textures(&m), ["materials/c.vtex_c"]);
+        assert_eq!(super::material_json(&m).and_then(|v| v["m_textureParams"].as_array().map(|a| a.len())), Some(3));
     }
 }

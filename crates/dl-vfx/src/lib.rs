@@ -1,7 +1,7 @@
 //! Particle recolor core.
 //!
-//! Works on a `serde_json::Value` tree (KV3 is JSON-like). A thin adapter in the app turns
-//! morphic's KV3 value into this tree and back. Nothing here touches files.
+//! Works on a `serde_json::Value` tree (KV3 is JSON-like). A thin adapter turns the KV3 value
+//! into this tree. Nothing here touches files.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -10,7 +10,7 @@ mod adapter;
 pub mod anim;
 pub mod heat;
 pub mod model_swap;
-pub use adapter::{data_document, encode_kept, hide_vpcf, raw_json, recolor_vpcf, scan_vpcf, to_json, Patched};
+pub use adapter::{data_document, data_json, encode_kept, hide_vpcf, raw_json, recolor_vpcf, scan_vpcf, to_json, Patched, PARALLEL_MAX_HEAP};
 
 /// How a color is stored in the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

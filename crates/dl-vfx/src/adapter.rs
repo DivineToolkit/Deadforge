@@ -1,15 +1,18 @@
-//! morphic KV3 value -> JSON tree, read side only.
+//! KV3 value -> JSON tree, read side only.
 //!
-//! Object, Array and String are matched by name (as `dl-voice` does). Numbers come through
-//! `as_f64`, then a Debug-text fallback for integers and bools. Anything else becomes null.
-//! This tree is for reading only; it is NOT enough to write a file back out.
+//! Numbers become JSON floats and blobs and non-finite doubles become null, the shape the page
+//! and the color scan have always read. This tree is for reading only; it is NOT enough to write
+//! a file back out.
 
 use crate::{scan, Slot};
-use morphic::kv3::Value as Kv;
+use s2_kv3::{patch, Document, Number, Path, Seg, Value as Kv};
 use serde_json::{Map, Value};
 
+/// A heap limit for decodes that run on many threads at once (the largest block in the game needs 65.9 MiB).
+pub const PARALLEL_MAX_HEAP: u64 = 96 << 20;
+
 /// The KV3 document in the DATA block of a compiled file; `max_heap` overrides the default decode limit.
-pub fn data_document(bytes: &[u8], max_heap: Option<u64>) -> Result<s2_kv3::Document, String> {
+pub fn data_document(bytes: &[u8], max_heap: Option<u64>) -> Result<Document, String> {
     let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
     let data = res.data().map_err(|e| e.to_string())?;
     s2_kv3::decode_with(data, s2_kv3::DecodeOptions { max_heap_bytes: max_heap, ..Default::default() }).map_err(|e| e.to_string())
@@ -17,12 +20,17 @@ pub fn data_document(bytes: &[u8], max_heap: Option<u64>) -> Result<s2_kv3::Docu
 
 /// The block in its own version (v5 when a node taken from a v5 file cannot be written in v4) and
 /// in its own compression unless `compression` is given.
-pub fn encode_kept(doc: &s2_kv3::Document, compression: Option<s2_kv3::Compression>) -> Result<Vec<u8>, String> {
+pub fn encode_kept(doc: &Document, compression: Option<s2_kv3::Compression>) -> Result<Vec<u8>, String> {
     match doc.encode_with(s2_kv3::EncodeOptions { version: None, compression }) {
         Err(s2_kv3::Error::NotInVersion { .. }) => doc.encode_with(s2_kv3::EncodeOptions { version: Some(s2_kv3::Version::V5), compression }),
         other => other,
     }
     .map_err(|e| e.to_string())
+}
+
+/// The DATA block of a compiled file as a JSON tree.
+pub fn data_json(bytes: &[u8], max_heap: Option<u64>) -> Result<Value, String> {
+    Ok(to_json(&data_document(bytes, max_heap)?.to_value()))
 }
 
 pub fn to_json(v: &Kv) -> Value {
@@ -36,39 +44,20 @@ pub fn to_json(v: &Kv) -> Value {
         }
         Kv::Array(items) => Value::Array(items.iter().map(to_json).collect()),
         Kv::String(s) => Value::String(s.clone()),
-        other => other.as_f64().and_then(serde_json::Number::from_f64).map(Value::Number).unwrap_or_else(|| from_debug(other)),
+        Kv::Bool(b) => Value::Bool(*b),
+        other => other.as_f64().and_then(serde_json::Number::from_f64).map(Value::Number).unwrap_or(Value::Null),
     }
-}
-
-/// Last resort for value types this file does not know by name (integers, bools, null).
-/// Reads the Debug text, e.g. `Int(255)`, `UInt(7)`, `Double(0.5)`, `Bool(true)`.
-fn from_debug(v: &Kv) -> Value {
-    let s = format!("{v:?}");
-    let Some((name, rest)) = s.split_once('(') else { return Value::Null };
-    let inner = rest.trim_end_matches(')').trim();
-    if name.to_ascii_lowercase().contains("bool") {
-        return Value::Bool(inner == "true");
-    }
-    if let Ok(i) = inner.parse::<i64>() {
-        return Value::from(i);
-    }
-    if let Ok(f) = inner.parse::<f64>() {
-        return serde_json::Number::from_f64(f).map(Value::Number).unwrap_or(Value::Null);
-    }
-    Value::Null
 }
 
 /// Colors found in a compiled particle file (`.vpcf_c`).
 pub fn scan_vpcf(bytes: &[u8]) -> Result<Vec<Slot>, String> {
-    let root = morphic::decode_kv3_resource(bytes).map_err(|e| e.to_string())?;
-    Ok(scan(&to_json(&root)))
+    Ok(scan(&data_json(bytes, None)?))
 }
 
 /// The whole particle file as pretty JSON text (cut at `max` bytes), for looking at what is
 /// really in it when the color scan finds nothing.
 pub fn raw_json(bytes: &[u8], max: usize) -> Result<String, String> {
-    let root = morphic::decode_kv3_resource(bytes).map_err(|e| e.to_string())?;
-    let mut text = serde_json::to_string_pretty(&to_json(&root)).map_err(|e| e.to_string())?;
+    let mut text = serde_json::to_string_pretty(&data_json(bytes, None)?).map_err(|e| e.to_string())?;
     if text.len() > max {
         let mut cut = max;
         while !text.is_char_boundary(cut) {
@@ -88,114 +77,91 @@ pub struct Patched {
     pub bytes: Vec<u8>,
     /// Colors that now have their new value.
     pub changed: usize,
-    /// Colors that could not be written in place (stored in a form the patcher cannot
-    /// change without rebuilding the file); they keep their old value.
+    /// Colors that could not be written (a fraction into a whole-number field); they keep their old value.
     pub skipped: usize,
 }
 
-fn segs(pointer: &str) -> Vec<morphic::kv3::Seg> {
-    use morphic::kv3::Seg;
-    pointer
-        .split('/')
-        .skip(1)
-        .map(|s| {
-            let k = s.replace("~1", "/").replace("~0", "~");
-            match k.parse::<usize>() {
-                Ok(i) => Seg::Index(i),
-                Err(_) => Seg::Key(k),
-            }
-        })
-        .collect()
+fn path_of(pointer: &str) -> Path {
+    Path(
+        pointer
+            .split('/')
+            .skip(1)
+            .map(|s| {
+                let k = s.replace("~1", "/").replace("~0", "~");
+                match k.parse::<usize>() {
+                    Ok(i) => Seg::Index(i),
+                    Err(_) => Seg::Key(k),
+                }
+            })
+            .collect(),
+    )
 }
 
-/// One channel to write: its path, and the value as an integer (byte colors) or a real.
-enum Edit {
-    Int(Vec<morphic::kv3::Seg>, i64),
-    Real(Vec<morphic::kv3::Seg>, f64),
-}
-
-fn apply(bytes: &[u8], edits: &[Edit]) -> Result<Vec<u8>, String> {
+/// The file with these numbers written into its DATA block, and the edits that could not be made.
+fn apply(bytes: &[u8], edits: &[(Path, Number)]) -> Result<(Vec<u8>, Vec<Path>), String> {
     let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
-    let mut data = res.data().map_err(|e| e.to_string())?.to_vec();
-    let ints: Vec<_> = edits.iter().filter_map(|e| if let Edit::Int(p, v) = e { Some((p.clone(), *v)) } else { None }).collect();
-    let reals: Vec<_> = edits.iter().filter_map(|e| if let Edit::Real(p, v) = e { Some((p.clone(), *v)) } else { None }).collect();
-    if !ints.is_empty() {
-        data = morphic::kv3::set_scalars(&data, &ints).map_err(|e| e.to_string())?;
-    }
-    if !reals.is_empty() {
-        data = morphic::kv3::set_reals(&data, &reals).map_err(|e| e.to_string())?;
-    }
+    let p = patch::set_numbers(res.data().map_err(|e| e.to_string())?, edits).map_err(|e| e.to_string())?;
     let mut out = res.to_buf();
-    out.replace_kind(s2_resource::FourCC::DATA, data).map_err(|e| e.to_string())?;
-    Ok(out.encode())
+    out.replace_kind(s2_resource::FourCC::DATA, p.bytes).map_err(|e| e.to_string())?;
+    Ok((out.encode(), p.skipped.into_iter().map(|(path, _)| path).collect()))
+}
+
+/// Writes every group that can be written whole; returns the file and how many groups were written.
+fn apply_groups(bytes: &[u8], mut groups: Vec<Vec<(Path, Number)>>) -> Result<(Vec<u8>, usize), String> {
+    loop {
+        let all: Vec<(Path, Number)> = groups.iter().flatten().cloned().collect();
+        let (out, skipped) = apply(bytes, &all)?;
+        if skipped.is_empty() {
+            return Ok((out, groups.len()));
+        }
+        groups.retain(|g| !g.iter().any(|(p, _)| skipped.contains(p)));
+        if groups.is_empty() {
+            return Ok((bytes.to_vec(), 0));
+        }
+    }
 }
 
 /// Recolor a compiled particle file (`.vpcf_c`) in place: every color the scan finds goes
-/// through `f`. Only the color numbers change; every other byte of the particle data (value
+/// through `f`. Only the color numbers change; every other node of the particle data (value
 /// flags, typed arrays, resource references) stays as it was, which the game's particle
 /// loader needs. Alpha is never touched. The result is checked by reading it back.
 pub fn recolor_vpcf(bytes: &[u8], f: impl Fn([u8; 3]) -> [u8; 3]) -> Result<Patched, String> {
-    let slots = scan_vpcf(bytes)?;
+    let before = data_json(bytes, None)?;
+    let slots = scan(&before);
     // Each color is a group of channel edits; a group is written whole or not at all.
-    let mut groups: Vec<Vec<Edit>> = Vec::new();
+    let mut groups: Vec<Vec<(Path, Number)>> = Vec::new();
     for s in &slots {
         let new = f(s.rgb);
         if new == s.rgb {
             continue;
         }
-        let base = segs(&s.path);
+        let base = path_of(&s.path);
         let mut g = Vec::new();
         for i in 0..3 {
             if new[i] == s.rgb[i] {
                 continue;
             }
-            let mut p = base.clone();
-            p.push(morphic::kv3::Seg::Index(i));
-            g.push(match s.scale {
-                crate::Scale::Bytes => Edit::Int(p, new[i] as i64),
-                crate::Scale::Unit => Edit::Real(p, new[i] as f64 / 255.0),
-            });
+            g.push((
+                base.clone().index(i),
+                match s.scale {
+                    crate::Scale::Bytes => Number::Int(new[i].into()),
+                    crate::Scale::Unit => Number::Double(f64::from(new[i]) / 255.0),
+                },
+            ));
         }
         groups.push(g);
     }
     if groups.is_empty() {
         return Ok(Patched { bytes: bytes.to_vec(), changed: 0, skipped: 0 });
     }
-    let all: Vec<Edit> = groups.iter().flatten().map(clone_edit).collect();
-    let (out, changed, skipped) = match apply(bytes, &all) {
-        Ok(out) => (out, groups.len(), 0),
-        Err(_) => {
-            // Some channel is stored in a form that cannot be patched in place: write the
-            // colors one by one and keep the ones that work.
-            let mut cur = bytes.to_vec();
-            let (mut ok, mut bad) = (0, 0);
-            for g in &groups {
-                let g: Vec<Edit> = g.iter().map(clone_edit).collect();
-                match apply(&cur, &g) {
-                    Ok(next) => {
-                        cur = next;
-                        ok += 1;
-                    }
-                    Err(_) => bad += 1,
-                }
-            }
-            (cur, ok, bad)
-        }
-    };
+    let total = groups.len();
+    let (out, changed) = apply_groups(bytes, groups)?;
     // Read it back: it must still decode, and nothing but colors may have moved.
-    let before = to_json(&morphic::decode_kv3_resource(bytes).map_err(|e| e.to_string())?);
-    let after = to_json(&morphic::decode_kv3_resource(&out).map_err(|e| format!("recolored file does not read back: {e}"))?);
+    let after = data_json(&out, None).map_err(|e| format!("recolored file does not read back: {e}"))?;
     if !same_except_colors(&before, &after, &slots) {
         return Err("recolored file changed more than its colors; not saved".into());
     }
-    Ok(Patched { bytes: out, changed, skipped })
-}
-
-fn clone_edit(e: &Edit) -> Edit {
-    match e {
-        Edit::Int(p, v) => Edit::Int(p.clone(), *v),
-        Edit::Real(p, v) => Edit::Real(p.clone(), *v),
-    }
+    Ok(Patched { bytes: out, changed, skipped: total - changed })
 }
 
 /// The two trees are equal, apart from the numbers inside color arrays.
@@ -217,40 +183,33 @@ fn same_except_colors(a: &Value, b: &Value, slots: &[Slot]) -> bool {
 
 /// Make a compiled particle system draw nothing: its emitters emit no particles (counts and
 /// rates set to 0), it starts with none, and its constant color is fully transparent. Only
-/// numbers are changed, in place, so the file stays a valid particle file the game loads (an
-/// empty system rather than a missing file, which the game would complain about).
+/// numbers are changed, so the file stays a valid particle file the game loads (an empty
+/// system rather than a missing file, which the game would complain about).
 /// `changed` = how many numbers were set; 0 means there was nothing to switch off.
 pub fn hide_vpcf(bytes: &[u8]) -> Result<Patched, String> {
-    use morphic::kv3::Seg;
-    let root = morphic::decode_kv3_resource(bytes).map_err(|e| e.to_string())?;
-    let is_int = |v: &Kv| format!("{v:?}").to_ascii_lowercase().contains("int");
-    let num = |v: &Kv| v.as_f64().is_some() || matches!(from_debug(v), Value::Number(_));
-    let mut edits: Vec<Edit> = Vec::new();
-    let zero = |path: Vec<Seg>, v: &Kv, edits: &mut Vec<Edit>| {
-        if !num(v) {
-            return;
+    let root = data_document(bytes, None)?.to_value();
+    let mut edits: Vec<(Path, Number)> = Vec::new();
+    let zero = |path: Path, v: &Kv, edits: &mut Vec<(Path, Number)>| {
+        let n = match v {
+            Kv::Int(_) | Kv::UInt(_) => Number::Int(0),
+            Kv::Double(_) => Number::Double(0.0),
+            _ => return,
+        };
+        if v.as_f64() != Some(0.0) {
+            edits.push((path, n));
         }
-        let cur = v.as_f64().or_else(|| from_debug(v).as_f64()).unwrap_or(0.0);
-        if cur == 0.0 {
-            return;
-        }
-        edits.push(if is_int(v) { Edit::Int(path, 0) } else { Edit::Real(path, 0.0) });
     };
     // Every literal / random / output number inside the emitters.
-    fn walk(v: &Kv, path: &mut Vec<Seg>, f: &mut dyn FnMut(Vec<Seg>, &Kv)) {
+    fn walk(v: &Kv, path: &Path, f: &mut dyn FnMut(Path, &Kv)) {
         match v {
             Kv::Object(pairs) => {
                 for (k, c) in pairs {
-                    path.push(Seg::Key(k.clone()));
-                    walk(c, path, f);
-                    path.pop();
+                    walk(c, &path.clone().key(k.as_str()), f);
                 }
             }
             Kv::Array(items) => {
                 for (i, c) in items.iter().enumerate() {
-                    path.push(Seg::Index(i));
-                    walk(c, path, f);
-                    path.pop();
+                    walk(c, &path.clone().index(i), f);
                 }
             }
             other => f(path.clone(), other),
@@ -261,21 +220,18 @@ pub fn hide_vpcf(bytes: &[u8]) -> Result<Patched, String> {
         for (k, v) in pairs {
             match k.as_str() {
                 "m_Emitters" => {
-                    let mut path = vec![Seg::Key(k.clone())];
-                    walk(v, &mut path, &mut |p, leaf| {
-                        if let Some(Seg::Key(last)) = p.last() {
+                    walk(v, &Path::root().key(k.as_str()), &mut |p, leaf| {
+                        if let Some(Seg::Key(last)) = p.segs().last() {
                             if KEYS.contains(&last.as_str()) {
                                 zero(p.clone(), leaf, &mut edits);
                             }
                         }
                     });
                 }
-                "m_nInitialParticles" => zero(vec![Seg::Key(k.clone())], v, &mut edits),
+                "m_nInitialParticles" => zero(Path::root().key(k.as_str()), v, &mut edits),
                 "m_ConstantColor" => {
-                    if let Kv::Array(items) = v {
-                        if let Some(a) = items.get(3) {
-                            zero(vec![Seg::Key(k.clone()), Seg::Index(3)], a, &mut edits);
-                        }
+                    if let Some(a) = v.as_array().and_then(|items| items.get(3)) {
+                        zero(Path::root().key(k.as_str()).index(3), a, &mut edits);
                     }
                 }
                 _ => {}
@@ -285,24 +241,94 @@ pub fn hide_vpcf(bytes: &[u8]) -> Result<Patched, String> {
     if edits.is_empty() {
         return Ok(Patched { bytes: bytes.to_vec(), changed: 0, skipped: 0 });
     }
-    // All at once, else one by one keeping what works.
-    let (out, changed, skipped) = match apply(bytes, &edits) {
-        Ok(o) => (o, edits.len(), 0),
-        Err(_) => {
-            let mut cur = bytes.to_vec();
-            let (mut ok, mut bad) = (0, 0);
-            for e in &edits {
-                match apply(&cur, std::slice::from_ref(e)) {
-                    Ok(n) => {
-                        cur = n;
-                        ok += 1;
-                    }
-                    Err(_) => bad += 1,
-                }
-            }
-            (cur, ok, bad)
+    let (out, skipped) = apply(bytes, &edits)?;
+    data_document(&out, None).map_err(|e| format!("hidden file does not read back: {e}"))?;
+    Ok(Patched { bytes: out, changed: edits.len() - skipped.len(), skipped: skipped.len() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use s2_kv3::{Compression, Guid, Header, Node, Typed, Val, Version, WireType};
+    use s2_resource::{FourCC, ResourceBuf};
+
+    const LZ4: Compression = Compression::Lz4 { frame_size: 16384 };
+
+    // A compiled file whose DATA block holds `root`.
+    fn file(version: Version, compression: Compression, root: Node) -> Vec<u8> {
+        let header = Header { version, format: Guid::GENERIC, compression, dict_id: 0 };
+        let mut buf = ResourceBuf::new(0);
+        buf.push(FourCC::DATA, Document::new(header, root).encode().unwrap()).unwrap();
+        buf.encode()
+    }
+
+    fn object(members: Vec<(&str, Node)>) -> Node {
+        Node::new(WireType::Object, Val::Object(members.into_iter().map(|(k, n)| (k.to_string(), n)).collect()))
+    }
+
+    fn ints(kind: WireType, items: &[i64]) -> Node {
+        Node::new(kind, Val::Typed(Typed { elem: WireType::Int32, flag: None, items: items.iter().map(|&i| Val::Int(i)).collect() }))
+    }
+
+    #[test]
+    fn json_keeps_the_shape_the_page_reads() {
+        let root = object(vec![
+            ("i", Node::new(WireType::Int32, Val::Int(255))),
+            ("u", Node::new(WireType::UInt64, Val::UInt(7))),
+            ("one", Node::new(WireType::Int64One, Val::None)),
+            ("f", Node::new(WireType::Float, Val::Float(0.5))),
+            ("t", Node::new(WireType::True, Val::None)),
+            ("n", Node::new(WireType::Null, Val::None)),
+            ("blob", Node::new(WireType::Blob, Val::Blob(vec![1, 2]))),
+            ("nan", Node::new(WireType::Double, Val::Double(f64::NAN))),
+            ("s", Node::new(WireType::String, Val::String("x".into()))),
+            ("a", ints(WireType::ArrayTypedAux, &[1, 2])),
+        ]);
+        let json = data_json(&file(Version::V5, Compression::None, root), None).unwrap();
+        let want = r#"{"a":[1.0,2.0],"blob":null,"f":0.5,"i":255.0,"n":null,"nan":null,"one":1.0,"s":"x","t":true,"u":7.0}"#;
+        assert_eq!(serde_json::to_string(&json).unwrap(), want);
+    }
+
+    #[test]
+    fn a_heap_limit_is_passed_to_the_decoder() {
+        let f = file(Version::V5, Compression::None, object(vec![("a", ints(WireType::ArrayTypedAux, &[1, 2]))]));
+        assert!(data_document(&f, None).is_ok());
+        assert!(data_document(&f, Some(16)).unwrap_err().contains("decoded heap bytes"), "the limit is not used");
+    }
+
+    #[test]
+    fn recolor_keeps_the_version_and_compression() {
+        for (version, kind) in [(Version::V4, WireType::ArrayTypedByteLength), (Version::V5, WireType::ArrayTypedAux)] {
+            let f = file(version, LZ4, object(vec![("m_ConstantColor", ints(kind, &[255, 0, 0, 255]))]));
+            let p = recolor_vpcf(&f, |_| [0, 0, 255]).unwrap();
+            assert_eq!((p.changed, p.skipped), (1, 0));
+            let d = data_document(&p.bytes, None).unwrap();
+            assert_eq!((d.header.version, d.header.compression), (version, LZ4));
+            assert_eq!(d.to_value().get("m_ConstantColor"), Some(&Kv::Array([0, 0, 255, 255].map(Kv::Int).to_vec())));
         }
-    };
-    morphic::decode_kv3_resource(&out).map_err(|e| format!("hidden file does not read back: {e}"))?;
-    Ok(Patched { bytes: out, changed, skipped })
+    }
+
+    #[test]
+    fn a_color_with_a_fraction_for_a_whole_number_is_skipped_whole() {
+        // A unit color [1, 0.5, 0] whose first channel is stored as the whole-number constant 1.
+        let channels = vec![Node::new(WireType::Int64One, Val::None), Node::new(WireType::Double, Val::Double(0.5)), Node::new(WireType::Int64Zero, Val::None)];
+        let f = file(Version::V5, Compression::None, object(vec![("m_ColorMin", Node::new(WireType::Array, Val::Array(channels)))]));
+        let p = recolor_vpcf(&f, |_| [128, 0, 0]).unwrap();
+        assert_eq!((p.changed, p.skipped), (0, 1));
+        assert_eq!(p.bytes, f);
+    }
+
+    #[test]
+    fn hide_zeroes_constants_and_keeps_the_compression() {
+        let root = object(vec![
+            ("m_nInitialParticles", Node::new(WireType::Int64One, Val::None)),
+            ("m_ConstantColor", ints(WireType::ArrayTypedByteLength, &[255, 255, 255, 255])),
+        ]);
+        let p = hide_vpcf(&file(Version::V4, LZ4, root)).unwrap();
+        assert_eq!((p.changed, p.skipped), (2, 0));
+        let d = data_document(&p.bytes, None).unwrap();
+        assert_eq!((d.header.version, d.header.compression), (Version::V4, LZ4));
+        assert_eq!(d.to_value().get("m_nInitialParticles"), Some(&Kv::Int(0)));
+        assert_eq!(d.to_value().get("m_ConstantColor"), Some(&Kv::Array([255, 255, 255, 0].map(Kv::Int).to_vec())));
+    }
 }
