@@ -106,4 +106,5 @@ pub fn all(c: &Ctx) {
     super::s_select::s11_hero_select(c);
     super::s_select::s12_physics_add(c);
     super::s_select::s13_undo_save_load(c);
+    super::s_cache::s14_game_cache(c);
 }

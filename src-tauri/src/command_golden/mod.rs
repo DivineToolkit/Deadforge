@@ -7,6 +7,7 @@ mod inputs;
 mod normalise;
 mod record;
 mod s_anim;
+mod s_cache;
 mod s_edits;
 mod s_install;
 mod s_select;
