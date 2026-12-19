@@ -1135,25 +1135,9 @@ pub(crate) fn repaired(block: &[u8]) -> Result<Document, String> {
     Ok(doc)
 }
 
-/// The block written again without its empty typed lists; `None` when it has none.
-pub(crate) fn mended(block: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    let mut doc = read_lenient(block)?;
-    if !empty_typed(&doc.root.value) {
-        return Ok(None);
-    }
-    doc.normalize();
-    dl_vfx::encode_kept(&doc, None).map(Some)
-}
-
-/// An empty list stored as a typed one: the game rejects the whole block.
-fn empty_typed(v: &Val) -> bool {
-    match v {
-        Val::Typed(t) => t.items.is_empty() || t.items.iter().any(empty_typed),
-        Val::Array(a) => a.iter().any(|n| empty_typed(&n.value)),
-        Val::Object(m) => m.iter().any(|(_, n)| empty_typed(&n.value)),
-        _ => false,
-    }
-}
+#[cfg(test)]
+use dl_vfx::empty_typed;
+pub(crate) use dl_vfx::mended;
 
 /// Add physics to a model. `donors` are game models with physics of their own, for the number
 /// formats (and the field list when this model has no physics at all).

@@ -38,6 +38,27 @@ pub fn encode_kept(doc: &Document, compression: Option<s2_kv3::Compression>) -> 
     .map_err(|e| e.to_string())
 }
 
+/// The block written again without its empty typed lists; `None` when it has none.
+pub fn mended(block: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    let mut doc = s2_kv3::decode_with(block, lenient(None)).map_err(|e| e.to_string())?;
+    if !empty_typed(&doc.root.value) {
+        return Ok(None);
+    }
+    doc.normalize();
+    encode_kept(&doc, None).map(Some)
+}
+
+/// An empty list stored as a typed one: the game rejects the whole block.
+pub fn empty_typed(v: &s2_kv3::Val) -> bool {
+    use s2_kv3::Val;
+    match v {
+        Val::Typed(t) => t.items.is_empty() || t.items.iter().any(empty_typed),
+        Val::Array(a) => a.iter().any(|n| empty_typed(&n.value)),
+        Val::Object(m) => m.iter().any(|(_, n)| empty_typed(&n.value)),
+        _ => false,
+    }
+}
+
 /// The DATA block of a compiled file as a JSON tree.
 pub fn data_json(bytes: &[u8], max_heap: Option<u64>) -> Result<Value, String> {
     Ok(to_json(&data_document(bytes, max_heap)?.to_value()))

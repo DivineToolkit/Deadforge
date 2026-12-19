@@ -710,7 +710,8 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<
     let mut buf = res.to_buf();
     for (bi, edits) in &per_block {
         let bytes = res.block(*bi).ok_or("missing block")?;
-        let patched = s2_kv3::patch::set_numbers(bytes, edits).map_err(|e| format!("camera points: {e}"))?;
+        let mended = crate::mended(bytes)?;
+        let patched = s2_kv3::patch::set_numbers(mended.as_deref().unwrap_or(bytes), edits).map_err(|e| format!("camera points: {e}"))?;
         if let Some((path, why)) = patched.skipped.first() {
             return Err(format!("camera points: {path}: {why:?}"));
         }
@@ -874,6 +875,36 @@ mod tests {
         let mut model = ResourceBuf::new(0);
         model.push(FourCC::DATA, empty).unwrap();
         assert_eq!(camera_points(&model.encode()).unwrap(), [(0, 0, "near_cam".to_string(), [1.5, 2.0, 3.0])]);
+    }
+
+    #[test]
+    fn menu_cameras_are_restored_in_a_model_with_an_empty_typed_list() {
+        let block = |x: f64, items: usize| {
+            let offsets = Value::Array(vec![Value::Array(vec![Value::Double(x), Value::Double(2.0), Value::Double(3.0)])]);
+            let camera = Value::Object(vec![("m_name".into(), Value::String("near_cam".into())), ("m_vInfluenceOffsets".into(), offsets)]);
+            let v = Value::Object(vec![("m_attachments".into(), Value::Array(vec![Value::Object(vec![("value".into(), camera)])]))]);
+            let mut root = Node::from_value(&v, Version::V4).unwrap();
+            if let s2_kv3::Val::Object(m) = &mut root.value {
+                let list = s2_kv3::Typed { elem: s2_kv3::WireType::True, flag: None, items: vec![s2_kv3::Val::None; items] };
+                m.push(("m_extra".into(), Node::new(s2_kv3::WireType::ArrayTypedByteLength, s2_kv3::Val::Typed(list))));
+            }
+            let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+            Document::new(header, root).encode().unwrap()
+        };
+        let model = |data: Vec<u8>| {
+            let mut buf = ResourceBuf::new(0);
+            buf.push(FourCC::DATA, data).unwrap();
+            buf.encode()
+        };
+        // The count is the only byte that differs between one item and two: zero it.
+        let (one, two) = (block(9.0, 1), block(9.0, 2));
+        let at = (0..one.len()).find(|&i| one[i] != two[i]).unwrap();
+        let mut empty = one;
+        empty[at] = 0;
+        let (moved, game) = (model(empty), model(block(1.5, 1)));
+        let fixed = restore_menu_cameras(&moved, &game).unwrap().unwrap();
+        assert_eq!(camera_points(&fixed).unwrap(), camera_points(&game).unwrap());
+        assert!(s2_kv3::decode(Resource::parse(&fixed).unwrap().data().unwrap()).is_ok());
     }
 
     #[test]
