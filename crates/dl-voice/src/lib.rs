@@ -12,7 +12,7 @@ pub use audio::{load_as_mp3, mint_clip, mint_silent, mp3_info, silent_mp3, Mp3In
 
 use std::collections::BTreeMap;
 
-use morphic::kv3::Value;
+use s2_kv3::Value;
 use s2_vpk::{Layers, Origin};
 use serde::{Deserialize, Serialize};
 
@@ -472,7 +472,9 @@ pub fn detect_heroes<'a>(paths: impl Iterator<Item = &'a str>, known: &[String])
 
 /// Events of one `.vsndevts_c` file.
 pub fn lines_from_soundevents(bytes: &[u8], source: &str) -> Vec<VoiceLine> {
-    let Ok(root) = morphic::decode_kv3_resource(bytes) else { return Vec::new() };
+    let Some(root) = s2_resource::Resource::parse(bytes).ok().and_then(|r| s2_kv3::decode(r.data().ok()?).ok()).map(|d| d.to_value()) else {
+        return Vec::new();
+    };
     let Value::Object(pairs) = &root else { return Vec::new() };
     let file_hero = hero_from_vo_entry(source);
     let mut out = Vec::new();
@@ -600,11 +602,12 @@ pub fn clip_mp3(vsnd_c: &[u8]) -> Result<Vec<u8>, VoiceError> {
 mod tests {
     use super::*;
 
-    use morphic::kv3::{encode, Format};
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Version};
 
     // A compiled soundevents file: header, one DATA block, the KV3 events.
     fn soundevents(events: Vec<(String, Value)>) -> Vec<u8> {
-        let data = encode(&Value::Object(events), &Format([0; 16]));
+        let header = Header { version: Version::V4, format: Guid([0; 16]), compression: Compression::None, dict_id: 0 };
+        let data = Document::new(header, Node::from_value(&Value::Object(events), Version::V4).unwrap()).encode().unwrap();
         let mut out = ((28 + data.len()) as u32).to_le_bytes().to_vec();
         out.extend_from_slice(&12u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());

@@ -63,7 +63,7 @@ fn equivalent(a: &[u8], b: &[u8], kind: Kind) -> Option<bool> {
         return Some(dl_preview::same_ui_image(a, b));
     }
     // Preserve loop points, envelopes, timing, channels and other playback settings.
-    if morphic::kv3::decode(x.find(payload)?.1).ok()? != morphic::kv3::decode(y.find(payload)?.1).ok()? {
+    if s2_kv3::decode(x.find(payload)?.1).ok()?.to_value() != s2_kv3::decode(y.find(payload)?.1).ok()?.to_value() {
         return Some(false);
     }
     Some(match (morphic::extract_vsnd_audio(a).ok()?, morphic::extract_vsnd_audio(b).ok()?) {
@@ -76,7 +76,7 @@ fn equivalent(a: &[u8], b: &[u8], kind: Kind) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use morphic::kv3::{self, Format, Value};
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
     use s2_vpk::{write_vpk, Layers};
     use std::collections::BTreeMap;
 
@@ -104,7 +104,8 @@ mod tests {
             "m_vSound".into(),
             Value::Object(vec![("m_nLoopStart".into(), Value::Int(loop_start)), ("m_nStreamingSize".into(), Value::UInt(audio.len() as u64))]),
         )]);
-        let ctrl = kv3::encode(&ctrl, &Format([7; 16]));
+        let header = Header { version: Version::V4, format: Guid([7; 16]), compression: Compression::None, dict_id: 0 };
+        let ctrl = Document::new(header, Node::from_value(&ctrl, Version::V4).unwrap()).encode().unwrap();
         resource(&[(*b"RED2", provenance), (*b"CTRL", &ctrl), (*b"DATA", data)], audio)
     }
 

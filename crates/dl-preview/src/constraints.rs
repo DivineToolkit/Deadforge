@@ -104,7 +104,9 @@ pub fn parse_constraints(kv_text: &str, bone_names: &[String]) -> Vec<BoneConstr
 
 /// The constraints of a `.vmdl_c` (empty when it has none or its data cannot be read).
 pub fn model_constraints(vmdl_c: &[u8], bone_names: &[String]) -> Vec<BoneConstraint> {
-    let Ok(root) = morphic::decode_kv3_resource(vmdl_c) else { return Vec::new() };
+    let Some(root) = s2_resource::Resource::parse(vmdl_c).ok().and_then(|r| s2_kv3::decode(r.data().ok()?).ok()).map(|d| d.to_value()) else {
+        return Vec::new();
+    };
     let Some(text) = root.get("m_modelInfo").and_then(|m| m.get("m_keyValueText")).and_then(|t| t.as_str()) else {
         return Vec::new();
     };

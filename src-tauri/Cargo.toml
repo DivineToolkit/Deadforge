@@ -16,6 +16,7 @@ s2-vpk.workspace = true
 dl-game.workspace = true
 dl-preview.workspace = true
 morphic.workspace = true
+s2-kv3.workspace = true
 s2-resource.workspace = true
 dl-voice.workspace = true
 dl-vfx.workspace = true

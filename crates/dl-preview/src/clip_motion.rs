@@ -1,8 +1,8 @@
 //! Movement lives beside the local bone channels. Keep it separate so a viewer can
 //! move all skeleton roots together or play in place without changing the bind pose.
 
-use morphic::kv3::{self, Value};
 use morphic::model::{Clip, Quat, Skeleton};
+use s2_kv3::Value;
 use s2_resource::{FourCC, Resource};
 use std::collections::HashMap;
 
@@ -46,7 +46,7 @@ fn number(field: &Value) -> Option<f32> {
 /// Embedded ANIM clips describe motion by endpoints. Keep those sparse until playback.
 pub fn embedded(bytes: &[u8]) -> Option<Movements> {
     let resource = Resource::parse(bytes).ok()?;
-    let anim = kv3::decode(resource.find(FourCC::ANIM)?.1).ok()?;
+    let anim = s2_kv3::decode(resource.find(FourCC::ANIM)?.1).ok()?.to_value();
     let mut result = Movements::new();
     for entry in anim.get("m_animArray")?.as_array()? {
         let Some(name) = entry.get("m_name").and_then(Value::as_str) else {
@@ -57,7 +57,7 @@ pub fn embedded(bytes: &[u8]) -> Option<Movements> {
         };
         let mut keys = Vec::new();
         for (frame, sample) in segments.iter().filter_map(|s| {
-            let end = usize::try_from(s.get("endframe")?.as_uint()?).ok()?;
+            let end = usize::try_from(s.get("endframe")?.as_u64()?).ok()?;
             let p = s.get("position")?.as_array()?;
             let angle = number(s.get("angle")?)?.to_radians();
             Some((end, [number(p.first()?)?, number(p.get(1)?)?, 0.0, angle]))
@@ -104,7 +104,7 @@ pub fn samples(movements: &Movements, clip: &Clip) -> Vec<Sample> {
 /// NM stores one transform per frame in [position, scale, quaternion] order.
 /// Unwrap yaw so interpolation through 180 degrees takes the short path.
 pub fn loose(bytes: &[u8], frames: usize) -> Option<Vec<Sample>> {
-    let kv = morphic::decode_kv3_resource(bytes).ok()?;
+    let kv = s2_kv3::decode(Resource::parse(bytes).ok()?.data().ok()?).ok()?.to_value();
     let transforms = kv.get("m_rootMotion")?.get("m_transforms")?.as_array()?;
     transform_samples(transforms, frames)
 }
@@ -144,5 +144,24 @@ mod tests {
         assert!((path[1][3].to_degrees() - 181.0).abs() < 0.001);
         assert_eq!(path[1], path[2]);
         assert!(transform_samples(&[Value::Null], 1).is_none());
+    }
+
+    #[test]
+    fn embedded_motion_comes_from_the_anim_block() {
+        use s2_kv3::{Compression, Document, Guid, Header, Node, Version};
+        let segment = Value::Object(vec![
+            ("endframe".into(), Value::UInt(10)),
+            ("position".into(), Value::Array(vec![Value::Double(4.0), Value::Double(2.0)])),
+            ("angle".into(), Value::Double(90.0)),
+        ]);
+        let anim = Value::Object(vec![(
+            "m_animArray".into(),
+            Value::Array(vec![Value::Object(vec![("m_name".into(), Value::String("run".into())), ("m_movementArray".into(), Value::Array(vec![segment]))])]),
+        )]);
+        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+        let mut file = s2_resource::ResourceBuf::new(0);
+        file.push(FourCC::ANIM, Document::new(header, Node::from_value(&anim, Version::V5).unwrap()).encode().unwrap()).unwrap();
+        let m = embedded(&file.encode()).unwrap();
+        assert_eq!(m["run"], [(10, [4.0, 2.0, 0.0, 90f32.to_radians()])]);
     }
 }

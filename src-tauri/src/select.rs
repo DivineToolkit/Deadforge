@@ -6,7 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use morphic::kv3::{self, Value};
+use s2_kv3::Value;
 use s2_resource::{FourCC, Resource};
 use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
@@ -48,7 +48,7 @@ fn game_path(link: &str) -> Option<String> {
 fn vdata(l: &Layers, path: &str) -> Result<Value, String> {
     let b = l.read(path).map_err(|e| format!("{path}: {e}"))?;
     let r = Resource::parse(&b).map_err(|e| format!("{path}: {e}"))?;
-    kv3::decode(r.data().map_err(|e| e.to_string())?).map_err(|e| format!("{path}: {e}"))
+    s2_kv3::decode(r.data().map_err(|e| e.to_string())?).map(|d| d.to_value()).map_err(|e| format!("{path}: {e}"))
 }
 
 /// The first text under `key`, at any depth.

@@ -656,6 +656,7 @@ dependencies = [
  "dl-voice",
  "image",
  "morphic",
+ "s2-kv3",
  "s2-resource",
  "s2-testkit",
  "s2-vpk",
@@ -800,6 +801,7 @@ dependencies = [
  "image",
  "lz4_flex",
  "morphic",
+ "s2-kv3",
  "s2-resource",
  "s2-testkit",
  "s2-vpk",
@@ -812,6 +814,7 @@ name = "dl-vfx"
 version = "0.2.0"
 dependencies = [
  "morphic",
+ "s2-kv3",
  "s2-resource",
  "s2-testkit",
  "s2-vpk",
@@ -824,6 +827,8 @@ name = "dl-voice"
 version = "0.2.0"
 dependencies = [
  "morphic",
+ "s2-kv3",
+ "s2-resource",
  "s2-testkit",
  "s2-vpk",
  "serde",

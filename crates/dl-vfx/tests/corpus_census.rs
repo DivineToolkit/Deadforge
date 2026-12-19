@@ -51,7 +51,7 @@ fn kv3_version_census() {
             };
             let kind = info.kind;
             let group = format!("{}/{kind}/v{}/{method}", item.extension, block[0]);
-            match morphic::kv3::decode(block) {
+            match s2_kv3::decode(block) {
                 Ok(_) => r.pass(&group),
                 Err(e) => r.fail(&group, item.path, &e.to_string()),
             }
