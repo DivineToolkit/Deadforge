@@ -368,11 +368,13 @@ pub(crate) mod tests {
         }
     }
 
-    // A file from the installed game; `None` skips the test.
+    // A file from the installed game; `None` (no install) skips the test, any other failure panics.
     pub(crate) fn game_file(path: &str) -> Option<Vec<u8>> {
         let corpus = s2_testkit::Corpus::open()?;
-        let vpk = s2_vpk::VpkArchive::open(corpus.install().game_vpk()).ok()?;
-        vpk.read(vpk.get(path)?).ok()
+        let archive = corpus.install().game_vpk();
+        let vpk = s2_vpk::VpkArchive::open(&archive).unwrap_or_else(|e| panic!("cannot open {}: {e}", archive.display()));
+        let entry = vpk.get(path).unwrap_or_else(|| panic!("{path} not found in {}", archive.display()));
+        Some(vpk.read(entry).unwrap_or_else(|e| panic!("cannot read {path} from {}: {e}", archive.display())))
     }
     pub(crate) struct Nothing;
     impl FileResolver for Nothing {
