@@ -110,6 +110,14 @@ Deadforge is free. If it saved you time, you can help pay for my guitar:
 
 Prerequisites: Rust 1.100.1 (rustup installs it from rust-toolchain.toml), Node 20+, pnpm, WebView2, and the Visual Studio C++ Build Tools.
 
+The file-format crates (VPK, resources, KeyValues3, game discovery) come from the toolkit repository. Clone it next to this one so that `../DTK/deadlock-toolkit` resolves:
+
+```
+<parent>/
+  Deadforge/
+  DTK/deadlock-toolkit/
+```
+
 ```
 pnpm install
 pnpm tauri dev      # run in development
@@ -117,7 +125,7 @@ pnpm tauri build    # makes the installer in target/release/bundle/nsis
 ```
 
 Project layout:
-- `crates/`: file-format libraries, one crate per format (VPK, textures and models, particles, voice, audio).
+- `crates/`: Deadforge's own libraries (textures and models, particles, voice, audio) and `df-golden`, which compares recorded outputs.
 - `src-tauri/`: the desktop app's backend.
 - `src/`: the user interface (React).
 

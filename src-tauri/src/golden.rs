@@ -1,5 +1,6 @@
 //! Golden outputs: every workflow that writes game files, run on fixed inputs from the installed game.
 //! `DEADFORGE_GOLDEN_DIR=<dir> DEADFORGE_GOLDEN_LABEL=<label> cargo test -p deadlock-tool golden -- --ignored`
+//! The label is required and names a new folder; an existing recording is never overwritten.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -272,26 +273,35 @@ fn pack_full(game_path: &Path, files: Vec<(String, Vec<u8>)>, run: &mut Run) {
     run.note(format!("pack_full: {} files given, {kept} kept", files.len()));
 }
 
-// The folder a run is written to: always a named subfolder of the golden directory.
+// The new folder a run is written to: a required label, never an existing recording.
 fn run_root(dir: &Path, label: Option<&str>) -> Result<PathBuf, String> {
-    let label = label.map(str::trim).filter(|l| !l.is_empty()).unwrap_or("baseline");
+    let label = label.map(str::trim).filter(|l| !l.is_empty()).ok_or("set DEADFORGE_GOLDEN_LABEL to name this run")?;
     let mut parts = Path::new(label).components();
-    match (parts.next(), parts.next()) {
-        (Some(std::path::Component::Normal(_)), None) => Ok(dir.join(label)),
-        _ => Err(format!("label {label:?} must be a single folder name")),
+    let root = match (parts.next(), parts.next()) {
+        (Some(std::path::Component::Normal(_)), None) => dir.join(label),
+        _ => return Err(format!("label {label:?} must be a single folder name")),
+    };
+    if root.exists() {
+        return Err(format!("{} already exists: remove it or pick another label", root.display()));
     }
+    Ok(root)
 }
 
 #[test]
-fn run_root_is_always_a_subfolder() {
-    let dir = Path::new("golden");
-    for unset in [None, Some(""), Some("   ")] {
-        assert_eq!(run_root(dir, unset).unwrap(), dir.join("baseline"));
+fn run_root_is_a_new_named_subfolder() {
+    let dir = std::env::temp_dir().join(format!("deadforge-golden-label-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("taken")).unwrap();
+    for missing in [None, Some(""), Some("   ")] {
+        let e = run_root(&dir, missing).unwrap_err();
+        assert!(e.contains("DEADFORGE_GOLDEN_LABEL"), "{e}");
     }
-    assert_eq!(run_root(dir, Some(" check ")).unwrap(), dir.join("check"));
+    assert_eq!(run_root(&dir, Some(" check ")).unwrap(), dir.join("check"));
     for bad in [".", "..", "a/b", "a\\b", "/abs", "C:\\x"] {
-        assert!(run_root(dir, Some(bad)).is_err(), "{bad}");
+        assert!(run_root(&dir, Some(bad)).is_err(), "{bad}");
     }
+    let e = run_root(&dir, Some("taken")).unwrap_err();
+    assert!(e.contains("taken") && e.contains("remove"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -301,10 +311,9 @@ fn record_golden_outputs() {
         eprintln!("skipped: set DEADFORGE_GOLDEN_DIR");
         return;
     };
-    let Some(corpus) = s2_testkit::Corpus::open() else { return };
     let label = std::env::var("DEADFORGE_GOLDEN_LABEL").ok();
-    let root = run_root(Path::new(&dir), label.as_deref()).unwrap();
-    let _ = std::fs::remove_dir_all(&root);
+    let root = run_root(Path::new(&dir), label.as_deref()).unwrap_or_else(|e| panic!("{e}"));
+    let Some(corpus) = s2_testkit::Corpus::open() else { return };
     std::fs::create_dir_all(&root).unwrap();
     let game = VpkArchive::open(corpus.install().game_vpk()).unwrap();
     let layers = Layers::new(VpkArchive::open(corpus.install().game_vpk()).unwrap(), None);
