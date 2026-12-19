@@ -1,18 +1,20 @@
 //! `df-golden manifest <run>` writes `<run>/manifest.txt`.
-//! `df-golden compare <old run> <new run>` exits 1 if any file is different.
+//! `df-golden compare [--values] <old run> <new run>` exits 1 if any file is different;
+//! `--values` lets KV3 number widths, constants and array kinds differ.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use df_golden::{compare_runs, manifest, manifest_text, Summary, Verdict};
+use df_golden::{compare_runs, manifest, manifest_text, Rule, Summary, Verdict};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["manifest", run] => write_manifest(Path::new(run)),
-        ["compare", old, new] => compare(Path::new(old), Path::new(new)),
+        ["compare", old, new] => compare(Path::new(old), Path::new(new), Rule::Strict),
+        ["compare", "--values", old, new] => compare(Path::new(old), Path::new(new), Rule::Values),
         _ => {
-            eprintln!("usage: df-golden manifest <run> | df-golden compare <old run> <new run>");
+            eprintln!("usage: df-golden manifest <run> | df-golden compare [--values] <old run> <new run>");
             ExitCode::from(2)
         }
     }
@@ -39,8 +41,8 @@ fn write_manifest(run: &Path) -> ExitCode {
     }
 }
 
-fn compare(old: &Path, new: &Path) -> ExitCode {
-    let results = match compare_runs(old, new) {
+fn compare(old: &Path, new: &Path, rule: Rule) -> ExitCode {
+    let results = match compare_runs(old, new, rule) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");

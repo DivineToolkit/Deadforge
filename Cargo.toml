@@ -13,6 +13,7 @@ dl-game = { path = "../DTK/deadlock-toolkit/crates/dl-game" }
 dl-preview = { path = "crates/dl-preview" }
 dl-vfx = { path = "crates/dl-vfx" }
 dl-voice = { path = "crates/dl-voice" }
+s2-kv3 = { path = "../DTK/deadlock-toolkit/crates/s2-kv3" }
 s2-resource = { path = "../DTK/deadlock-toolkit/crates/s2-resource" }
 s2-testkit = { path = "../DTK/deadlock-toolkit/crates/s2-testkit" }
 s2-vpk = { path = "../DTK/deadlock-toolkit/crates/s2-vpk" }

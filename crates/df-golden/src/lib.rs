@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use s2_kv3::{Flag, Val, Value};
 use s2_resource::{rerl, FourCC, Resource};
 use s2_vpk::VpkArchive;
 
@@ -12,9 +13,19 @@ const SKIP: &[&str] = &["manifest.txt"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Identical,
-    /// Same blocks and same KV3 values; only KV3 version, compression or padding differ.
+    /// Same blocks and the same KV3 content; only KV3 version, compression, string order or padding differ.
     Equivalent,
     Different(String),
+}
+
+/// What two KV3 blocks with different bytes must share to be equivalent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Rule {
+    /// Every node: wire type, flag, array kind and value.
+    #[default]
+    Strict,
+    /// The plain values and their flags: number widths, constants and array kinds may differ.
+    Values,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,12 +64,16 @@ pub fn manifest_text(entries: &[Entry]) -> String {
     entries.iter().map(|e| format!("{:08x} {:>12} {}\n", e.crc, e.size, e.path)).collect()
 }
 
-/// One file of the old run against the same file of the new run.
+/// One file of the old run against the same file of the new run, under the strict rule.
 pub fn classify(old: &[u8], new: &[u8]) -> Verdict {
+    classify_with(old, new, Rule::Strict)
+}
+
+pub fn classify_with(old: &[u8], new: &[u8], rule: Rule) -> Verdict {
     if old == new {
         return Verdict::Identical;
     }
-    match equivalent(old, new) {
+    match equivalent(old, new, rule) {
         Ok(()) => Verdict::Equivalent,
         Err(why) => Verdict::Different(why),
     }
@@ -78,7 +93,52 @@ fn same_tail(a: &[u8], b: &[u8]) -> bool {
     head == short && extra.len() < MAX_PADDING && extra.iter().all(|&x| x == 0)
 }
 
-fn equivalent(old: &[u8], new: &[u8]) -> Result<(), String> {
+// Each flagged node and typed-array item, by path.
+fn flags(flag: Option<Flag>, v: &Val, path: String, out: &mut Vec<(String, Flag)>) {
+    if let Some(f) = flag {
+        out.push((path.clone(), f));
+    }
+    match v {
+        Val::Object(m) => m.iter().for_each(|(k, n)| flags(n.flag, &n.value, format!("{path}.{k}"), out)),
+        Val::Array(a) => a.iter().enumerate().for_each(|(i, n)| flags(n.flag, &n.value, format!("{path}[{i}]"), out)),
+        Val::Typed(t) => t.items.iter().enumerate().for_each(|(i, x)| flags(t.flag, x, format!("{path}[{i}]"), out)),
+        _ => {}
+    }
+}
+
+// Equal values; doubles compare by value, and NaN equals NaN.
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Double(x), Value::Double(y)) => x == y || (x.is_nan() && y.is_nan()),
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same_value(a, b)),
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().zip(y).all(|((k, a), (l, b))| k == l && same_value(a, b)),
+        _ => a == b,
+    }
+}
+
+fn same_kv3(x: &[u8], y: &[u8], rule: Rule) -> Result<(), &'static str> {
+    let (Ok(a), Ok(b)) = (s2_kv3::decode(x), s2_kv3::decode(y)) else { return Err("KV3 does not decode") };
+    if a.header.format != b.header.format {
+        return Err("KV3 format differs");
+    }
+    match rule {
+        Rule::Strict if a.root != b.root => Err("KV3 nodes differ"),
+        Rule::Values if !same_value(&a.to_value(), &b.to_value()) => Err("KV3 values differ"),
+        Rule::Values => {
+            let (mut fa, mut fb) = (Vec::new(), Vec::new());
+            flags(a.root.flag, &a.root.value, String::new(), &mut fa);
+            flags(b.root.flag, &b.root.value, String::new(), &mut fb);
+            if fa == fb {
+                Ok(())
+            } else {
+                Err("KV3 value flags differ")
+            }
+        }
+        Rule::Strict => Ok(()),
+    }
+}
+
+fn equivalent(old: &[u8], new: &[u8], rule: Rule) -> Result<(), String> {
     let (Ok(a), Ok(b)) = (Resource::parse(old), Resource::parse(new)) else {
         return Err("bytes differ (not a resource file)".into());
     };
@@ -111,20 +171,7 @@ fn equivalent(old: &[u8], new: &[u8]) -> Result<(), String> {
         if !(is_kv3(x) && is_kv3(y)) {
             return Err(format!("block {i} {kind}: bytes differ"));
         }
-        match (morphic::kv3::decode_flagged(x), morphic::kv3::decode_flagged(y)) {
-            (Ok((v, vf)), Ok((w, wf))) => {
-                if v != w {
-                    return Err(format!("block {i} {kind}: KV3 values differ"));
-                }
-                if vf != wf {
-                    return Err(format!("block {i} {kind}: KV3 value flags differ"));
-                }
-            }
-            _ => return Err(format!("block {i} {kind}: KV3 does not decode")),
-        }
-        if morphic::kv3::Format::from_payload(x).ok() != morphic::kv3::Format::from_payload(y).ok() {
-            return Err(format!("block {i} {kind}: KV3 format differs"));
-        }
+        same_kv3(x, y, rule).map_err(|why| format!("block {i} {kind}: {why}"))?;
     }
     if !same_tail(a.trailing(), b.trailing()) {
         return Err("bytes after the last block differ".into());
@@ -159,7 +206,7 @@ impl Summary {
 }
 
 /// Entry by entry; an entry on one side only is different.
-pub fn compare_vpk(old: &Path, new: &Path) -> Result<Vec<(String, Verdict)>, String> {
+pub fn compare_vpk(old: &Path, new: &Path, rule: Rule) -> Result<Vec<(String, Verdict)>, String> {
     let open = |p: &Path| VpkArchive::open(p).map_err(|e| format!("{}: {e}", p.display()));
     let (a, b) = (open(old)?, open(new)?);
     let paths: BTreeSet<&str> = a.entries().iter().chain(b.entries()).map(|e| e.path()).collect();
@@ -167,7 +214,7 @@ pub fn compare_vpk(old: &Path, new: &Path) -> Result<Vec<(String, Verdict)>, Str
     for p in paths {
         let verdict = match (a.get(p), b.get(p)) {
             (Some(x), Some(y)) => match (a.read(x), b.read(y)) {
-                (Ok(x), Ok(y)) => classify(&x, &y),
+                (Ok(x), Ok(y)) => classify_with(&x, &y, rule),
                 (Err(e), _) | (_, Err(e)) => Verdict::Different(format!("unreadable: {e}")),
             },
             (Some(_), None) => Verdict::Different("missing in new run".into()),
@@ -179,7 +226,7 @@ pub fn compare_vpk(old: &Path, new: &Path) -> Result<Vec<(String, Verdict)>, Str
 }
 
 /// File by file; `*_dir.vpk` files are compared entry by entry as `<file>!<entry>`.
-pub fn compare_runs(old: &Path, new: &Path) -> std::io::Result<Vec<(String, Verdict)>> {
+pub fn compare_runs(old: &Path, new: &Path, rule: Rule) -> std::io::Result<Vec<(String, Verdict)>> {
     let a: BTreeSet<String> = manifest(old)?.into_iter().map(|e| e.path).collect();
     let b: BTreeSet<String> = manifest(new)?.into_iter().map(|e| e.path).collect();
     let mut out = Vec::new();
@@ -187,11 +234,11 @@ pub fn compare_runs(old: &Path, new: &Path) -> std::io::Result<Vec<(String, Verd
         match (a.contains(p), b.contains(p)) {
             (true, false) => out.push((p.clone(), Verdict::Different("missing in new run".into()))),
             (false, _) => out.push((p.clone(), Verdict::Different("only in new run".into()))),
-            (true, true) if p.ends_with("_dir.vpk") => match compare_vpk(&old.join(p), &new.join(p)) {
+            (true, true) if p.ends_with("_dir.vpk") => match compare_vpk(&old.join(p), &new.join(p), rule) {
                 Ok(v) => out.extend(v.into_iter().map(|(e, v)| (format!("{p}!{e}"), v))),
                 Err(e) => out.push((p.clone(), Verdict::Different(e))),
             },
-            (true, true) => out.push((p.clone(), classify(&std::fs::read(old.join(p))?, &std::fs::read(new.join(p))?))),
+            (true, true) => out.push((p.clone(), classify_with(&std::fs::read(old.join(p))?, &std::fs::read(new.join(p))?, rule))),
         }
     }
     Ok(out)
@@ -199,7 +246,7 @@ pub fn compare_runs(old: &Path, new: &Path) -> std::io::Result<Vec<(String, Verd
 #[cfg(test)]
 mod tests {
     use super::*;
-    use morphic::kv3::{self, Format, Value};
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Typed, Version, WireType};
 
     // A resource file: header, block table, blocks 16-aligned, then `pad` zero bytes.
     fn resource(blocks: &[(&[u8; 4], &[u8])], pad: usize) -> Vec<u8> {
@@ -229,18 +276,96 @@ mod tests {
         out
     }
 
-    fn value(x: i64) -> Value {
-        Value::Object(vec![("m_name".into(), Value::String("fire".into())), ("m_nCount".into(), Value::Int(x))])
+    fn header(version: Version, compression: Compression, guid: u8) -> Header {
+        Header { version, format: Guid([guid; 16]), compression, dict_id: 0 }
+    }
+
+    // `{ m_name = "fire", m_nCount = count }` in one version and compression.
+    fn block(count: Node, version: Version, compression: Compression) -> Vec<u8> {
+        let root = Node::new(
+            WireType::Object,
+            Val::Object(vec![("m_name".into(), Node::new(WireType::String, Val::String("fire".into()))), ("m_nCount".into(), count)]),
+        );
+        Document::new(header(version, compression, 7), root).encode().unwrap()
+    }
+
+    fn int32(x: i64) -> Node {
+        Node::new(WireType::Int32, Val::Int(x))
     }
 
     fn v4(x: i64) -> Vec<u8> {
-        kv3::encode(&value(x), &Format([7; 16]))
+        block(int32(x), Version::V4, Compression::None)
     }
 
     fn v5(x: i64) -> Vec<u8> {
-        kv3::encode_v5(&kv3::decode_lossless(&v4(x)).unwrap()).unwrap()
+        block(int32(x), Version::V5, Compression::Lz4 { frame_size: 16384 })
     }
 
+    fn data_file(block: &[u8]) -> Vec<u8> {
+        resource(&[(b"DATA", block)], 0)
+    }
+
+    // The verdict of a file holding `a` against one holding `b`, under both rules.
+    fn verdicts(a: &[u8], b: &[u8]) -> (Verdict, Verdict) {
+        (classify(&data_file(a), &data_file(b)), classify_with(&data_file(a), &data_file(b), Rule::Values))
+    }
+
+    fn nodes_differ() -> Verdict {
+        Verdict::Different("block 0 DATA: KV3 nodes differ".into())
+    }
+
+    #[test]
+    fn wire_types_count_only_under_the_strict_rule() {
+        let old = block(int32(3), Version::V5, Compression::None);
+        let typed = |elem: WireType, items: Vec<Val>| Node::new(WireType::ArrayTypedAux, Val::Typed(Typed { elem, flag: None, items }));
+        let plain = Node::new(WireType::Array, Val::Array(vec![int32(1), int32(2)]));
+        let cases = [
+            (int32(3), Node::new(WireType::Int64, Val::Int(3))),
+            (Node::new(WireType::Int32, Val::Int(0)), Node::new(WireType::Int64Zero, Val::None)),
+            (Node::new(WireType::Float, Val::Float(0.5)), Node::new(WireType::Double, Val::Double(0.5))),
+            (typed(WireType::Int32, vec![Val::Int(1), Val::Int(2)]), plain),
+        ];
+        // Each pair both ways: widened and narrowed, constant and stored, float and double, typed and plain.
+        for (a, b) in cases {
+            let (a, b) = (block(a, Version::V5, Compression::None), block(b, Version::V5, Compression::None));
+            assert_eq!(verdicts(&a, &b), (nodes_differ(), Verdict::Equivalent));
+            assert_eq!(verdicts(&b, &a), (nodes_differ(), Verdict::Equivalent));
+        }
+        assert_eq!(verdicts(&old, &old), (Verdict::Identical, Verdict::Identical));
+    }
+
+    #[test]
+    fn version_compression_and_string_order_are_equivalent_under_both_rules() {
+        let doc = |strings: Vec<String>| {
+            let root = Node::new(WireType::Object, Val::Object(vec![("a".into(), Node::new(WireType::String, Val::String("b".into())))]));
+            Document { header: header(Version::V5, Compression::None, 7), strings: strings.into(), root }.encode().unwrap()
+        };
+        let (ab, ba) = (doc(vec!["a".into(), "b".into()]), doc(vec!["b".into(), "a".into()]));
+        assert_ne!(ab, ba);
+        assert_eq!(verdicts(&ab, &ba), (Verdict::Equivalent, Verdict::Equivalent));
+        assert_eq!(verdicts(&v4(3), &v5(3)), (Verdict::Equivalent, Verdict::Equivalent));
+        let zstd = block(int32(3), Version::V5, Compression::Zstd);
+        assert_eq!(verdicts(&v4(3), &zstd), (Verdict::Equivalent, Verdict::Equivalent));
+    }
+
+    #[test]
+    fn values_flags_and_format_count_under_both_rules() {
+        let flagged = |flag: Option<Flag>, guid: u8| {
+            let n = Node { ty: WireType::String, flag, value: Val::String("models/a.vmdl".into()) };
+            Document::new(header(Version::V5, Compression::None, guid), Node::new(WireType::Object, Val::Object(vec![("m_hModel".into(), n)])))
+                .encode()
+                .unwrap()
+        };
+        let (with, without) = (flagged(Some(Flag::Resource), 7), flagged(None, 7));
+        let flags = Verdict::Different("block 0 DATA: KV3 value flags differ".into());
+        assert_eq!(verdicts(&with, &without), (nodes_differ(), flags.clone()));
+        assert_eq!(verdicts(&without, &with), (nodes_differ(), flags));
+        let format = Verdict::Different("block 0 DATA: KV3 format differs".into());
+        assert_eq!(verdicts(&without, &flagged(None, 9)), (format.clone(), format));
+        assert_eq!(verdicts(&v4(3), &v5(4)), (nodes_differ(), Verdict::Different("block 0 DATA: KV3 values differ".into())));
+        let broken = Verdict::Different("block 0 DATA: KV3 does not decode".into());
+        assert_eq!(verdicts(&v4(3), &v4(3)[..40]), (broken.clone(), broken));
+    }
     #[test]
     fn same_bytes_are_identical() {
         let f = resource(&[(b"RED2", b"meta"), (b"DATA", &v4(3))], 0);
@@ -303,42 +428,6 @@ mod tests {
         assert!(differs(&[1, 2, 3], &ab));
         assert_eq!(classify(&file(&ab), &file(&ab)), Verdict::Identical);
         assert_eq!(classify(&file(&ab), &file(&at_12(&ab))), Verdict::Equivalent);
-    }
-
-    fn flagged_doc(flagged: bool, guid: u8) -> Vec<u8> {
-        use morphic::kv3::{Seg, ValueFlags};
-        let v = Value::Object(vec![("m_hModel".into(), Value::String("models/a.vmdl".into()))]);
-        let mut flags = ValueFlags::new();
-        if flagged {
-            flags.insert(vec![Seg::Key("m_hModel".into())], 1);
-        }
-        kv3::encode_flagged(&v, &Format([guid; 16]), &flags)
-    }
-
-    fn data_file(block: &[u8]) -> Vec<u8> {
-        resource(&[(b"DATA", block)], 0)
-    }
-
-    #[test]
-    fn kv3_value_flags_must_match() {
-        let (with, without) = (data_file(&flagged_doc(true, 7)), data_file(&flagged_doc(false, 7)));
-        assert!(matches!(classify(&with, &without), Verdict::Different(_)));
-        assert!(matches!(classify(&without, &with), Verdict::Different(_)));
-        assert_eq!(classify(&with, &data_file(&flagged_doc(true, 7))), Verdict::Identical);
-    }
-
-    #[test]
-    fn kv3_flags_survive_a_version_change() {
-        let flagged = flagged_doc(true, 7);
-        let v5 = kv3::encode_v5(&kv3::decode_lossless(&flagged).unwrap()).unwrap();
-        assert_ne!(flagged, v5);
-        assert_eq!(classify(&data_file(&flagged), &data_file(&v5)), Verdict::Equivalent);
-    }
-
-    #[test]
-    fn kv3_format_guid_must_match() {
-        assert!(matches!(classify(&data_file(&flagged_doc(false, 7)), &data_file(&flagged_doc(false, 9))), Verdict::Different(_)));
-        assert!(matches!(classify(&data_file(&flagged_doc(true, 7)), &data_file(&flagged_doc(true, 9))), Verdict::Different(_)));
     }
 
     fn with_tail(tail: &[u8]) -> Vec<u8> {
@@ -429,7 +518,7 @@ mod tests {
             let files = vec![("particles/p.vpcf_c".to_string(), resource(&[(b"DATA", &data)], 0)), ("readme.txt".to_string(), b"same".to_vec())];
             s2_vpk::write_vpk(dir.join("pack/pak01_dir.vpk"), &files).unwrap();
         }
-        let got = compare_runs(&old, &new).unwrap();
+        let got = compare_runs(&old, &new, Rule::Strict).unwrap();
         let show: Vec<(&str, &Verdict)> = got.iter().map(|(p, v)| (p.as_str(), v)).collect();
         assert_eq!(
             show,
