@@ -96,6 +96,9 @@ pub fn all(c: &Ctx) {
     s01_open(c);
     super::s_voice::s02_voice(c);
     super::s_anim::s03_animation(c);
+    super::s_edits::s04_particles(c);
+    super::s_edits::s05_merge(c);
+    super::s_edits::s06_model_revert(c);
     super::s_anim::s07_menu_cameras(c);
     super::s_voice::s10_sounds(c);
 }

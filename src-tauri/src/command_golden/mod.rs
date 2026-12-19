@@ -7,6 +7,7 @@ mod inputs;
 mod normalise;
 mod record;
 mod s_anim;
+mod s_edits;
 mod s_voice;
 mod sandbox;
 mod scenarios;
