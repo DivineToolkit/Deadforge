@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::inputs::HERO_MODEL;
+use super::inputs::{pinned, EMBEDDED_CLIP, HERO_MODEL, HERO_UI_GRAPH, MENU_SLOT_CLIP, MENU_SWAP_CLIP, SECOND_SLOT_CLIP};
 use super::record::Scenario;
 use super::scenarios::{open, save_then_pack, tuned, Ctx};
 
@@ -29,13 +29,19 @@ pub fn menu_slot(s: &mut Scenario) -> (String, Value, Value) {
         .find(|x| x["embedded"].is_null() && x["head_turn"].is_number() && !x["clip"].as_str().unwrap().eq_ignore_ascii_case(slot["clip"].as_str().unwrap()))
         .unwrap()
         .clone();
+    pinned("menu graph", &json!(ui), json!(HERO_UI_GRAPH));
+    pinned("menu slot", &slot["clip"], json!(MENU_SLOT_CLIP));
+    pinned("menu clip", &clip["clip"], json!(MENU_SWAP_CLIP));
     (ui, slot, clip)
 }
 
 pub fn s03_animation(c: &Ctx) {
     let mut s = c.scenario("03_animation");
     open(c, &mut s);
-    s.call("anim_heroes", json!({}));
+    let heroes = s.call("anim_heroes", json!({}));
+    // The page sends the skeleton of the hero this reply lists.
+    let skel = heroes.ok().as_array().unwrap().iter().find(|h| h["variation"] == "haze").unwrap()["skeleton"].clone();
+    pinned("hero skeleton", &skel, json!(HERO_SKELETON));
     let (ui, slot, clip) = menu_slot(&mut s);
     s.edit("anim_swap", json!({ "graph": ui, "original": slot["clip"], "new": clip["clip"], "embedded": null, "skeleton": HERO_SKELETON }));
     s.call("anim_graph", json!({ "path": ui }));
@@ -45,6 +51,8 @@ pub fn s03_animation(c: &Ctx) {
     if let Some(e) = clips.ok().as_array().unwrap().iter().find(|x| x["embedded"].is_string()).cloned() {
         let view = s.call("anim_graph", json!({ "path": ui }));
         let other = view.ok()["info"]["slots"].as_array().unwrap().iter().filter(|x| !x["used_by"].as_array().unwrap().is_empty()).nth(1).unwrap().clone();
+        pinned("embedded clip", &e["clip"], json!(EMBEDDED_CLIP));
+        pinned("second slot", &other["clip"], json!(SECOND_SLOT_CLIP));
         s.edit("anim_swap", json!({ "graph": ui, "original": other["clip"], "new": e["clip"], "embedded": e["embedded"], "skeleton": HERO_SKELETON }));
     } else {
         s.skipped("anim_swap_embedded", "the hero's model has no embedded animations");

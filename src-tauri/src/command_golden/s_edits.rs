@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::inputs::{HERO_MODEL, SWAP_SOURCE};
+use super::inputs::{pinned, HERO_MODEL, MENU_SWAP_CLIP, OTHER_PARTICLE, SWAP_SOURCE};
 use super::record::Scenario;
 use super::s_anim::HERO_SKELETON;
 use super::scenarios::{open, particle, save_then_pack, tuned, Ctx};
@@ -21,6 +21,7 @@ pub fn s04_particles(c: &Ctx) {
     let p = particle(&mut s);
     let files = s.call("vfx_list", json!({ "includeGame": false, "heroes": null }));
     let q = files.ok()["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_string()).find(|x| *x != p).unwrap();
+    pinned("second particle", &json!(q), json!(OTHER_PARTICLE));
     s.edit("vfx_apply", json!({ "paths": [p], "recolor": shift() }));
     s.edit("vfx_heat", json!({ "paths": [p], "stops": stops() }));
     s.call("vfx_edits", json!({}));
@@ -49,6 +50,7 @@ pub fn s05_merge(c: &Ctx) {
     s.edit("phys_apply", json!({ "path": HERO_MODEL, "settings": settings }));
     let clips = s.call("anim_clips", json!({ "skeleton": HERO_SKELETON }));
     let clip = clips.ok().as_array().unwrap().iter().find(|x| x["embedded"].is_null() && x["head_turn"].is_number()).unwrap()["clip"].clone();
+    pinned("softened clip", &clip, json!(MENU_SWAP_CLIP));
     s.edit("anim_soften", json!({ "skeleton": HERO_SKELETON, "clip": clip, "on": true, "embedded": null }));
     let p = particle(&mut s);
     s.edit("vfx_apply", json!({ "paths": [p], "recolor": shift() }));

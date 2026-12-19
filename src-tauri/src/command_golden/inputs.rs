@@ -9,6 +9,26 @@ pub const SWAP_SOURCE: &str = "models/heroes_wip/ratking/ratking_minion_nibbler.
 pub const HUD_IMAGE: &str = "panorama/images/hud/abilities/ability_activate_psd.vtex_c";
 pub const PARTICLES: &str = "particles/abilities/abrams/";
 
+// What the scenarios pick from list replies today: a reordered list must fail, not shift the recordings.
+pub const PICKED_PARTICLE: &str = "particles/abilities/abrams/abrams_ambient_book_cover_trace.vpcf_c";
+pub const OTHER_PARTICLE: &str = "particles/abilities/abrams/abrams_ambient_book.vpcf_c";
+pub const HERO_UI_GRAPH: &str = "animgraphs/animgraph2/hero/hero_ui.vnmgraph+haze.vnmgraph_c";
+pub const MENU_SLOT_CLIP: &str = "models/heroes_staging/haze/clips/ui_shop.vnmclip";
+pub const MENU_SWAP_CLIP: &str = "models/heroes_staging/haze/clips/ability_bullet_flurry.vnmclip";
+pub const EMBEDDED_CLIP: &str = "models/heroes_staging/haze/clips/WallAttach_forward.vnmclip";
+pub const SECOND_SLOT_CLIP: &str = "models/heroes_staging/haze/clips/ui_hero_info.vnmclip";
+pub const VOICE_LINES: [&str; 3] = [
+    "sounds/vo/haze/haze_desperation_power1_01.vsnd_c",
+    "sounds/vo/haze/haze_desperation_power1_02.vsnd_c",
+    "sounds/vo/haze/haze_desperation_power1_03.vsnd_c",
+];
+pub const ADDED_CHAIN: [&str; 2] = ["rider_neck_0", "rider_head"];
+
+/// `got`, after checking it is the value the recordings were made with.
+pub fn pinned(what: &str, got: &serde_json::Value, want: serde_json::Value) {
+    assert!(*got == want, "{what}: picked {got}, the recordings use {want}");
+}
+
 pub struct Inputs {
     pub game: PathBuf,
     pub mod_vpk: PathBuf,

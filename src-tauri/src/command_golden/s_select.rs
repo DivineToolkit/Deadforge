@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::inputs::HUD_IMAGE;
+use super::inputs::{pinned, ADDED_CHAIN, HUD_IMAGE};
 use super::s_anim::menu_slot;
 use super::s_edits::shift;
 use super::scenarios::{open, particle, save_then_pack, Ctx};
@@ -39,7 +39,9 @@ fn chain(offer: &Value) -> Value {
             p >= 0 && free(x) && free(&bones[p as usize]) && bones[p as usize]["pos"] != x["pos"]
         })
         .unwrap();
-    json!({ "bones": [bones[tip["parent"].as_i64().unwrap() as usize]["name"], tip["name"]] })
+    let c = json!({ "bones": [bones[tip["parent"].as_i64().unwrap() as usize]["name"], tip["name"]] });
+    pinned("added chain", &c["bones"], json!(ADDED_CHAIN));
+    c
 }
 
 pub fn s12_physics_add(c: &Ctx) {

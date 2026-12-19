@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use super::harness::{Harness, Reply};
-use super::inputs::{Inputs, HUD_IMAGE, SWAP_SOURCE};
+use super::inputs::{pinned, Inputs, HUD_IMAGE, PICKED_PARTICLE, SWAP_SOURCE};
 use super::normalise::Normaliser;
 use super::record::Scenario;
 use super::sandbox::Sandbox;
@@ -47,7 +47,9 @@ pub fn save_then_pack(c: &Ctx, s: &mut Scenario, name: &str, only_edits: bool, o
 pub fn particle(s: &mut Scenario) -> String {
     let l = s.call("vfx_list", json!({ "includeGame": false, "heroes": null }));
     let files = l.ok()["files"].as_array().unwrap();
-    files.iter().find(|f| f["colors"].as_u64().is_some_and(|n| n > 0)).map(|f| f["path"].as_str().unwrap().to_string()).unwrap()
+    let p = files.iter().find(|f| f["colors"].as_u64().is_some_and(|n| n > 0)).map(|f| f["path"].clone()).unwrap();
+    pinned("particle", &p, json!(PICKED_PARTICLE));
+    p.as_str().unwrap().to_string()
 }
 
 /// Every physics group of a model, stiffer and heavier.

@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::inputs::has_ffmpeg;
+use super::inputs::{has_ffmpeg, pinned, VOICE_LINES};
 use super::scenarios::{open, save_then_pack, Ctx};
 
 const SPREAD_SEED: u64 = 7;
@@ -19,6 +19,9 @@ pub fn s02_voice(c: &Ctx) {
     s.call("voice_open", json!({}));
     let page = s.call("voice_search", json!({ "filter": filter(Some("power1"), None), "offset": 0, "limit": 200 }));
     let rows = page.ok()["rows"].as_array().unwrap().clone();
+    for (i, want) in VOICE_LINES.iter().enumerate() {
+        pinned("voice line", &rows[i]["clips"], json!([want]));
+    }
     let (line, other) = (rows[0]["clips"].clone(), rows[1]["clips"].clone());
     let first = line[0].as_str().unwrap().to_string();
     // MP3s the game ships, saved by the app itself.
