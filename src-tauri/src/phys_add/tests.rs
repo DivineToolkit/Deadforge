@@ -2,7 +2,7 @@ use super::*;
 
 const GAME: &str = "C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk";
 
-fn donors(v: &dl_vpk::VpkArchive) -> Vec<Vec<u8>> {
+fn donors(v: &s2_vpk::VpkArchive) -> Vec<Vec<u8>> {
     [
         "models/heroes_wip/geist/geist.vmdl_c",
         "models/heroes_wip/abrams/abrams.vmdl_c",
@@ -24,7 +24,7 @@ fn chain_collision_mask() {
     if std::env::var("DF_GAME").is_err() {
         return;
     }
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let b = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
     let bones = offer(&b).unwrap().bones;
     let tip = bones
@@ -72,7 +72,7 @@ fn goal_matches_valve() {
 #[test]
 fn same_as_valve_compiler() {
     let Ok(dir) = std::env::var("DF_ORACLE") else { return };
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let plain = std::fs::read(format!("{dir}/x_nocl.vmdl_c")).unwrap();
     let mut one = chain(&["a0", "a1", "a2"]);
     (one.stiff_top, one.stiff_tip, one.bend) = (0.1, 0.1, 1.0);
@@ -117,7 +117,7 @@ fn every_hero() {
     if std::env::var("DF_GAME").is_err() {
         return;
     }
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let don = donors(&v);
     let (mut ok, mut none, mut bad) = (0, 0, 0);
     for e in v.entries() {
@@ -235,7 +235,7 @@ fn list_free() {
     if std::env::var("DF_LIST").is_err() {
         return;
     }
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     for e in v.entries() {
         let p: Vec<&str> = e.path.split('/').collect();
         if !e.path.starts_with("models/heroes") || p.len() != 4 || p[3].strip_suffix(".vmdl_c") != Some(p[2]) {
@@ -253,7 +253,7 @@ fn survey_hair_skirt() {
     if std::env::var("DF_SURVEY").is_err() {
         return;
     }
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     for e in v.entries() {
         let p: Vec<&str> = e.path.split('/').collect();
         if !e.path.starts_with("models/heroes") || p.len() != 4 || p[3].strip_suffix(".vmdl_c") != Some(p[2]) {
@@ -307,7 +307,7 @@ fn dump_priest_skirt() {
     if std::env::var("DF_SKIRT").is_err() {
         return;
     }
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     for e in v.entries().iter().filter(|e| e.path.ends_with("/priest/priest.vmdl_c")) {
         let b = v.read(e).unwrap();
         let fe = &fe_value(&b).unwrap();
@@ -333,7 +333,7 @@ fn dump_priest_skirt() {
 fn inspect_paks() {
     let Ok(paks) = std::env::var("DF_VPK") else { return };
     for p in paks.split(';') {
-        let v = dl_vpk::VpkArchive::open(p).unwrap();
+        let v = s2_vpk::VpkArchive::open(p).unwrap();
         println!("#### {p}");
         for e in v.entries() {
             let b = match v.read(e) {
@@ -498,7 +498,7 @@ fn list_forms() {
 fn fix_pak() {
     let Ok(x) = std::env::var("DF_FIX") else { return };
     let (i, o) = x.split_once(';').unwrap();
-    let v = dl_vpk::VpkArchive::open(i).unwrap();
+    let v = s2_vpk::VpkArchive::open(i).unwrap();
     let files: Vec<(String, Vec<u8>)> = v
         .entries()
         .iter()
@@ -509,8 +509,8 @@ fn fix_pak() {
             (e.path.clone(), h.unwrap_or(b))
         })
         .collect();
-    dl_vpk::write_vpk(o, &files).unwrap();
-    let c = dl_vpk::VpkArchive::open(o).unwrap();
+    s2_vpk::write_vpk(o, &files).unwrap();
+    let c = s2_vpk::VpkArchive::open(o).unwrap();
     for e in c.entries() {
         c.read_verified(e).unwrap();
     }
@@ -673,7 +673,7 @@ fn make_model() {
     let Ok(x) = std::env::var("DF_MAKE") else { return };
     let p: Vec<&str> = x.splitn(3, ';').collect();
     let s: crate::physics::PhysSettings = serde_json::from_str(p[2]).unwrap();
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let b = crate::physics::build(std::fs::read(p[0]).unwrap(), &s, &donors(&v)).unwrap();
     std::fs::write(p[1], b).unwrap();
 }
@@ -684,7 +684,7 @@ fn loosen_heroes() {
     if std::env::var("DF_GAME").is_err() {
         return;
     }
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let don = donors(&v);
     let (mut ok, mut same, mut bad) = (0, 0, 0);
     for e in v.entries().iter().filter(|e| e.path.starts_with("models/heroes") && e.path.ends_with(".vmdl_c")) {
@@ -719,8 +719,8 @@ fn pack_model() {
     let Ok(x) = std::env::var("DF_PACK") else { return };
     let p: Vec<&str> = x.splitn(3, ';').collect();
     let s: crate::physics::PhysSettings = serde_json::from_str(p[2]).unwrap();
-    let game = dl_vpk::VpkArchive::open(GAME).unwrap();
-    let v = dl_vpk::VpkArchive::open(p[0]).unwrap();
+    let game = s2_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(p[0]).unwrap();
     let files: Vec<(String, Vec<u8>)> = v
         .entries()
         .iter()
@@ -729,8 +729,8 @@ fn pack_model() {
             (e.path.clone(), if e.path.ends_with(".vmdl_c") { crate::physics::build(b, &s, &donors(&game)).unwrap() } else { b })
         })
         .collect();
-    dl_vpk::write_vpk(p[1], &files).unwrap();
-    let c = dl_vpk::VpkArchive::open(p[1]).unwrap();
+    s2_vpk::write_vpk(p[1], &files).unwrap();
+    let c = s2_vpk::VpkArchive::open(p[1]).unwrap();
     for e in c.entries() {
         c.read_verified(e).unwrap();
     }
@@ -743,7 +743,7 @@ fn survey_kinds() {
     if std::env::var("DF_KINDS").is_err() {
         return;
     }
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let kinds: &[(&str, &[&str])] = &[
         ("bangs", &["bang", "fringe"]),
         ("pony", &["pony", "pigtail", "braid"]),
@@ -833,7 +833,7 @@ fn jiggle_options() {
     if std::env::var("DF_GAME").is_err() {
         return;
     }
-    let v = dl_vpk::VpkArchive::open(GAME).unwrap();
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let b = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
     let o = offer(&b).unwrap();
     let bone = o.bones.iter().find(|x| x.cloth.is_none() && !x.body).unwrap().name.clone();

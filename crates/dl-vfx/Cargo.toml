@@ -10,7 +10,7 @@ serde_json.workspace = true
 morphic.workspace = true
 
 [dev-dependencies]
-dl-vpk.workspace = true
+s2-vpk.workspace = true
 
 [lints]
 workspace = true

@@ -9,10 +9,11 @@ edition = "2021"
 version = "0.2.0"
 
 [workspace.dependencies]
+dl-game = { path = "../DTK/deadlock-toolkit/crates/dl-game" }
 dl-preview = { path = "crates/dl-preview" }
 dl-vfx = { path = "crates/dl-vfx" }
 dl-voice = { path = "crates/dl-voice" }
-dl-vpk = { path = "crates/dl-vpk" }
+s2-vpk = { path = "../DTK/deadlock-toolkit/crates/s2-vpk" }
 
 morphic = { git = "https://github.com/Slush97/vpkmerge", rev = "df03da47af66cf914f80adfa166c61982acd78a2" }
 

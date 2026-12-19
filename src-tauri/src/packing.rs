@@ -3,7 +3,7 @@
 
 use super::{all_edits, cached, is_same_file, open_archive, read_edited, resolver, AppState};
 use dl_preview::ModelSession;
-use dl_vpk::VpkArchive;
+use s2_vpk::VpkArchive;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ fn write_checked(output: &str, files: &[(String, Vec<u8>)]) -> Result<VpkOut, St
     // The archive reader wants the name a VPK of its own has.
     let tmp = out.with_file_name(format!("deadforge_writing_{}_dir.vpk", std::process::id()));
     let r = (|| {
-        dl_vpk::write_vpk(&tmp, files).map_err(|e| e.to_string())?;
+        s2_vpk::write_vpk(&tmp, files).map_err(|e| e.to_string())?;
         let back = VpkArchive::open(&tmp).map_err(|e| format!("the VPK does not read back: {e}"))?;
         if back.entries().len() != files.len() {
             return Err(format!("the VPK holds {} of {} files", back.entries().len(), files.len()));

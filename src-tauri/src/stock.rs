@@ -1,5 +1,5 @@
-use dl_vpk::{VpkArchive, VpkEntry};
 use morphic::{resource::Resource, VsndAudio};
+use s2_vpk::{VpkArchive, VpkEntry};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -75,8 +75,8 @@ fn equivalent(a: &[u8], b: &[u8], kind: Kind) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dl_vpk::{write_vpk, Layers};
     use morphic::kv3::{self, Format, Value};
+    use s2_vpk::{write_vpk, Layers};
     use std::collections::BTreeMap;
 
     /// A resource file: the header, the block table, the blocks, then `tail`.

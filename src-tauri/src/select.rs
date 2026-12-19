@@ -6,9 +6,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use dl_vpk::{Layers, VpkArchive};
 use morphic::kv3::{self, Value};
 use morphic::resource::Resource;
+use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
 use tauri::State;
 

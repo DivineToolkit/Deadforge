@@ -8,7 +8,7 @@
 use super::{material_color_texture, AppState, VpkResolver};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
-use dl_vpk::{Layers, VpkArchive};
+use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::File;
@@ -682,7 +682,7 @@ mod tests {
     fn vpk(dir: &Path, name: &str, files: &[(&str, &[u8])]) -> VpkArchive {
         let p = dir.join(name);
         let files: Vec<(String, Vec<u8>)> = files.iter().map(|(a, b)| (a.to_string(), b.to_vec())).collect();
-        dl_vpk::write_vpk(&p, &files).unwrap();
+        s2_vpk::write_vpk(&p, &files).unwrap();
         VpkArchive::open(&p).unwrap()
     }
     fn cache_in(dir: &Path) -> Cache {

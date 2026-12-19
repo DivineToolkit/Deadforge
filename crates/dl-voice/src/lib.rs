@@ -5,15 +5,15 @@
 //! `.vsnd_c` with an MP3 appended, which a browser `<audio>` can play directly.
 //!
 //! The event layout and the label rules follow vpkmerge's `catalog.rs` (MIT,
-//! https://github.com/Slush97/vpkmerge), reimplemented here on `dl-vpk`.
+//! https://github.com/Slush97/vpkmerge), reimplemented here on `s2-vpk`.
 
 mod audio;
 pub use audio::{load_as_mp3, mint_clip, mint_silent, mp3_info, silent_mp3, Mp3Info};
 
 use std::collections::BTreeMap;
 
-use dl_vpk::{Layers, Origin};
 use morphic::kv3::Value;
+use s2_vpk::{Layers, Origin};
 use serde::{Deserialize, Serialize};
 
 const VO_TREE_PREFIX: &str = "soundevents/vo/";

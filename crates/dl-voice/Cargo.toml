@@ -6,7 +6,7 @@ version.workspace = true
 
 [dependencies]
 morphic.workspace = true
-dl-vpk.workspace = true
+s2-vpk.workspace = true
 serde.workspace = true
 
 [lints]

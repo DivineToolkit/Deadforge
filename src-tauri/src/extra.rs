@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dl_preview::ModelSession;
-use dl_vpk::{Layers, VpkArchive};
+use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 
@@ -484,7 +484,7 @@ pub fn sounds_read(path: String) -> Result<tauri::ipc::Response, String> {
 // ---- Hero names -----------------------------------------------------------------------------
 
 pub fn game_pak() -> Option<PathBuf> {
-    dl_vpk::guess_game_vpk(Path::new("Z:/__deadforge__/none_dir.vpk"))
+    dl_game::GameInstall::discover().ok().map(|g| g.game_vpk())
 }
 
 /// Hero code names (`astro`) -> their names in game (`Holliday`), from the game's own text.

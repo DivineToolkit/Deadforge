@@ -15,7 +15,7 @@ mod stock;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::ModelSession;
 use dl_voice::{Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
-use dl_vpk::{guess_game_vpk, write_vpk, Layers, Origin, VpkArchive, VpkEntry};
+use s2_vpk::{write_vpk, Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -763,7 +763,7 @@ fn open_vpk(path: String, game_path: Option<String>, state: State<AppState>) -> 
     let opened = std::path::Path::new(&path);
     let base = match game_path.filter(|g| !is_same_file(std::path::Path::new(g), opened)) {
         Some(g) => Some(VpkArchive::open(&g).map_err(|e| format!("game VPK {g}: {e}"))?),
-        None => guess_game_vpk(opened).and_then(|g| VpkArchive::open(g).ok()),
+        None => dl_game::guess_game_vpk(opened).and_then(|g| VpkArchive::open(g).ok()),
     };
     let layers = Layers::new(top, base);
     let result = to_result(&layers, "");
@@ -2025,8 +2025,6 @@ fn anim_revert(graph: Option<String>, state: State<AppState>) {
 // ---------------------------------------------------------------------------------------
 // Test in game: pack into the game's addons folder and start Deadlock.
 
-const DEADLOCK_APP_ID: &str = "1422450";
-
 #[derive(Serialize)]
 struct AddonPak {
     name: String,
@@ -2093,7 +2091,7 @@ fn library_scan(game_vpk: Option<String>, state: State<AppState>) -> Result<Libr
     let from_open = open_archive(&state).ok().and_then(|l| addons_dir(&l));
     let from_steam = || {
         let here = std::env::current_dir().ok()?;
-        dl_vpk::guess_game_vpk(&here).and_then(|p| p.parent().map(|d| d.join("addons"))).filter(|d| d.is_dir())
+        dl_game::guess_game_vpk(&here).and_then(|p| p.parent().map(|d| d.join("addons"))).filter(|d| d.is_dir())
     };
     let Some(dir) = from_game.or(from_open).or_else(from_steam) else {
         return Ok(LibraryInfo { dir: None, paks: vec![] });
@@ -2198,7 +2196,7 @@ fn start_game() -> Result<bool, String> {
     if deadlock_running() {
         return Ok(false);
     }
-    let url = format!("steam://rungameid/{DEADLOCK_APP_ID}");
+    let url = format!("steam://rungameid/{}", dl_game::APP_ID);
     std::process::Command::new("explorer").arg(&url).spawn().map_err(|e| format!("could not start Steam: {e}"))?;
     Ok(true)
 }
@@ -2317,7 +2315,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
     }
     let mut launched = false;
     if launch {
-        let url = format!("steam://rungameid/{DEADLOCK_APP_ID}");
+        let url = format!("steam://rungameid/{}", dl_game::APP_ID);
         launched = std::process::Command::new("explorer").arg(&url).spawn().is_ok();
     }
     Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, launched })

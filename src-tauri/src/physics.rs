@@ -677,7 +677,7 @@ mod tests {
     fn dump_for_ui_test() {
         let Ok(out) = std::env::var("DF_PHYS_DUMP") else { return };
         let game = "C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk";
-        let layers = std::sync::Arc::new(dl_vpk::Layers::new(dl_vpk::VpkArchive::open(game).unwrap(), None));
+        let layers = std::sync::Arc::new(s2_vpk::Layers::new(s2_vpk::VpkArchive::open(game).unwrap(), None));
         let path = &std::env::var("DF_PHYS_PATH").unwrap_or("models/heroes_wip/geist/geist.vmdl_c".into());
         let bytes = layers.read(path).unwrap();
         // DF_PHYS_ADD: settings JSON with physics to add, written as added.json.

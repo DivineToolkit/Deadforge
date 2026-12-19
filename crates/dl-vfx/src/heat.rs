@@ -210,7 +210,7 @@ mod tests {
     #[test]
     fn heat_on_game_effects() {
         let Ok(game) = std::env::var("DF_GAME_VPK") else { return };
-        let v = dl_vpk::VpkArchive::open(&game).unwrap();
+        let v = s2_vpk::VpkArchive::open(&game).unwrap();
         let read = |p: &str| v.read(v.entries().iter().find(|e| e.path == p).unwrap()).unwrap();
         let tpl_file = read("particles/abilities/abrams/abrams_anim_leap_inair_sphere.vpcf_c");
         let tpl = Template::from_file(&tpl_file).expect("template");

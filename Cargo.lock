@@ -629,12 +629,13 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
+ "dl-game",
  "dl-preview",
  "dl-vfx",
  "dl-voice",
- "dl-vpk",
  "image",
  "morphic",
+ "s2-vpk",
  "serde",
  "serde_json",
  "tauri",
@@ -740,6 +741,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dl-game"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "winreg",
+]
+
+[[package]]
 name = "dl-preview"
 version = "0.2.0"
 dependencies = [
@@ -756,8 +765,8 @@ dependencies = [
 name = "dl-vfx"
 version = "0.2.0"
 dependencies = [
- "dl-vpk",
  "morphic",
+ "s2-vpk",
  "serde",
  "serde_json",
 ]
@@ -766,14 +775,10 @@ dependencies = [
 name = "dl-voice"
 version = "0.2.0"
 dependencies = [
- "dl-vpk",
  "morphic",
+ "s2-vpk",
  "serde",
 ]
-
-[[package]]
-name = "dl-vpk"
-version = "0.2.0"
 
 [[package]]
 name = "dlopen2"
@@ -3006,6 +3011,10 @@ checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
 dependencies = [
  "twox-hash",
 ]
+
+[[package]]
+name = "s2-vpk"
+version = "0.1.0"
 
 [[package]]
 name = "same-file"
