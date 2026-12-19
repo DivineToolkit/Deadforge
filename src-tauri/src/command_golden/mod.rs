@@ -1,5 +1,71 @@
 //! Command-level recordings: the real commands, through the real state and handler list.
+//! `DEADFORGE_GOLDEN_DIR=<dir> DEADFORGE_GOLDEN_LABEL=<label> cargo test -p deadlock-tool command_golden::record_command_outputs -- --ignored --exact --test-threads=1`
+//! Writes `<dir>/<label>/commands`; the label folder may hold a library-level run, `commands` must be new.
 
 mod harness;
+mod inputs;
 mod normalise;
+mod record;
 mod sandbox;
+mod scenarios;
+
+use std::path::{Path, PathBuf};
+
+// `<dir>/<label>/commands`, refusing a missing or nested label and an existing recording.
+fn commands_root(dir: &Path, label: Option<&str>) -> Result<PathBuf, String> {
+    let label = label.map(str::trim).filter(|l| !l.is_empty()).ok_or("set DEADFORGE_GOLDEN_LABEL to name this run")?;
+    let mut parts = Path::new(label).components();
+    let root = match (parts.next(), parts.next()) {
+        (Some(std::path::Component::Normal(_)), None) => dir.join(label).join("commands"),
+        _ => return Err(format!("label {label:?} must be a single folder name")),
+    };
+    if root.exists() {
+        return Err(format!("{} already exists: remove it or pick another label", root.display()));
+    }
+    Ok(root)
+}
+
+#[test]
+fn commands_root_is_new_and_named() {
+    let dir = std::env::temp_dir().join(format!("deadforge-commands-label-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("lib")).unwrap();
+    std::fs::create_dir_all(dir.join("taken").join("commands")).unwrap();
+    for missing in [None, Some(""), Some("  ")] {
+        assert!(commands_root(&dir, missing).unwrap_err().contains("DEADFORGE_GOLDEN_LABEL"));
+    }
+    assert_eq!(commands_root(&dir, Some("lib")).unwrap(), dir.join("lib").join("commands"));
+    assert_eq!(commands_root(&dir, Some("new")).unwrap(), dir.join("new").join("commands"));
+    for bad in [".", "..", "a/b", "a\\b", "C:\\x"] {
+        assert!(commands_root(&dir, Some(bad)).is_err(), "{bad}");
+    }
+    assert!(commands_root(&dir, Some("taken")).unwrap_err().contains("remove"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore = "reads the installed game, writes DEADFORGE_GOLDEN_DIR"]
+fn record_command_outputs() {
+    let Some(dir) = std::env::var_os("DEADFORGE_GOLDEN_DIR") else {
+        eprintln!("skipped: set DEADFORGE_GOLDEN_DIR");
+        return;
+    };
+    let label = std::env::var("DEADFORGE_GOLDEN_LABEL").ok();
+    let out = commands_root(Path::new(&dir), label.as_deref()).unwrap_or_else(|e| panic!("{e}"));
+    let Some(corpus) = s2_testkit::Corpus::open() else { return };
+    assert!(!crate::deadlock_running(), "close Deadlock first: the library commands refuse to run while it is open");
+    let real = sandbox::real_places(corpus.install().root());
+    let before = sandbox::Listing::of(&real);
+    let sb = sandbox::Sandbox::new(std::env::temp_dir().join("deadforge-command-golden"));
+    let inp = inputs::make(&corpus.install().game_vpk(), &sb.inputs());
+    let norm = normalise::Normaliser::new(&[(sb.root.as_path(), "<sandbox>"), (corpus.install().root(), "<game>")]);
+    let h = harness::Harness::new();
+    std::fs::create_dir_all(&out).unwrap();
+    let c = scenarios::Ctx { h: &h, norm: &norm, sb: &sb, inp: &inp, out: out.clone() };
+    scenarios::all(&c);
+    let ffmpeg = if inputs::has_ffmpeg() { "found" } else { "not found" };
+    let notes = format!("build {:?}\nffmpeg {ffmpeg}\n{}", corpus.install().build_id(), inp.describe(&norm));
+    std::fs::write(out.join("inputs.txt"), notes).unwrap();
+    drop(sb);
+    let changed = sandbox::Listing::of(&real).changes(&before);
+    assert!(changed.is_empty(), "written outside the sandbox: {changed:#?}");
+}
