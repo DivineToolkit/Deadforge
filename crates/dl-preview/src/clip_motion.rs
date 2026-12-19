@@ -92,11 +92,7 @@ pub fn samples(movements: &Movements, clip: &Clip) -> Vec<Sample> {
         }
         last_heading = Some(heading);
         while samples.len() <= end && samples.len() < clip.frame_count {
-            let t = if end == start {
-                1.0
-            } else {
-                (samples.len() - start) as f32 / (end - start) as f32
-            };
+            let t = if end == start { 1.0 } else { (samples.len() - start) as f32 / (end - start) as f32 };
             samples.push(std::array::from_fn(|i| prev[i] + t * (next[i] - prev[i])));
         }
         (start, prev) = (end, next);
@@ -141,12 +137,7 @@ mod tests {
     fn nm_motion_preserves_height_and_unwraps_yaw() {
         let transform = |degrees: f64| {
             let (z, w) = (degrees.to_radians() * 0.5).sin_cos();
-            Value::Array(
-                [1.0, 2.0, 3.0, 1.0, 0.0, 0.0, z, w]
-                    .into_iter()
-                    .map(Value::Double)
-                    .collect(),
-            )
+            Value::Array([1.0, 2.0, 3.0, 1.0, 0.0, 0.0, z, w].into_iter().map(Value::Double).collect())
         };
         let path = transform_samples(&[transform(179.0), transform(-179.0)], 3).unwrap();
         assert_eq!(&path[0][..3], &[1.0, 2.0, 3.0]);

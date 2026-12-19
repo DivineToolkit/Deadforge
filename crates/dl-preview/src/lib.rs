@@ -8,8 +8,8 @@ use std::io::Cursor;
 
 mod alpha_patch;
 mod clip_motion;
-pub mod glb_pack;
 mod equivalent;
+pub mod glb_pack;
 mod session;
 mod sheet;
 mod texture_fix;
@@ -70,8 +70,7 @@ fn texture_png(vtex_c: &[u8], max_dim: u32, opaque: bool) -> Result<PngPreview, 
     let (out, sw, sh) = texture_pixels(vtex_c, max_dim, opaque)?;
     let (width, height) = out.dimensions();
     let mut png = Vec::new();
-    out.write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
-        .map_err(|e| PreviewError::Png(e.to_string()))?;
+    out.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).map_err(|e| PreviewError::Png(e.to_string()))?;
     Ok(PngPreview { width, height, source_width: sw, source_height: sh, png })
 }
 
@@ -119,11 +118,7 @@ fn texture_pixels(vtex_c: &[u8], max_dim: u32, opaque: bool) -> Result<(RgbaImag
         Ok(decoded) => {
             let info = morphic::inspect(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
             // Non power-of-two textures are padded on disk; show only the real pixels.
-            morphic::crop_to_actual(
-                &decoded,
-                u32::from(info.actual_width),
-                u32::from(info.actual_height),
-            )
+            morphic::crop_to_actual(&decoded, u32::from(info.actual_width), u32::from(info.actual_height))
         }
         // Many game textures keep their mips LZ4-compressed; the plain decoder
         // cannot read those, the stored-mip reader can.
@@ -136,9 +131,7 @@ fn texture_pixels(vtex_c: &[u8], max_dim: u32, opaque: bool) -> Result<(RgbaImag
                     let info = morphic::inspect(vtex_c)
                         .map(|i| format!("{:?} {}x{} mips={} flags={:?}", i.format, i.width, i.height, i.mip_count, i.flags))
                         .unwrap_or_else(|e| format!("header unreadable: {e}"));
-                    return Err(PreviewError::Decode(format!(
-                        "{first}; fallback also failed: {second}; texture: {info}"
-                    )));
+                    return Err(PreviewError::Decode(format!("{first}; fallback also failed: {second}; texture: {info}")));
                 }
             },
         },
@@ -154,9 +147,7 @@ fn sized(img: &morphic::Image, max_dim: u32, opaque: bool) -> Result<RgbaImage, 
         ImageData::Rgba16F(px) => px
             .chunks_exact(4)
             .flat_map(|p| {
-                let enc = |v: half::f16| {
-                    (v.to_f32().clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8
-                };
+                let enc = |v: half::f16| (v.to_f32().clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
                 [enc(p[0]), enc(p[1]), enc(p[2]), (p[3].to_f32().clamp(0.0, 1.0) * 255.0 + 0.5) as u8]
             })
             .collect(),
@@ -164,8 +155,7 @@ fn sized(img: &morphic::Image, max_dim: u32, opaque: bool) -> Result<RgbaImage, 
 
     let rgba = if opaque { rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2], 255]).collect() } else { rgba };
     let (sw, sh) = (img.width, img.height);
-    let mut out = RgbaImage::from_raw(sw, sh, rgba)
-        .ok_or_else(|| PreviewError::Decode("pixel buffer size mismatch".into()))?;
+    let mut out = RgbaImage::from_raw(sw, sh, rgba).ok_or_else(|| PreviewError::Decode("pixel buffer size mismatch".into()))?;
 
     if max_dim > 0 && (sw > max_dim || sh > max_dim) {
         let scale = f64::from(max_dim) / f64::from(sw.max(sh));
@@ -200,31 +190,16 @@ pub struct ModelPreview {
 /// Textures are embedded at most `max_texture_edge` pixels on the long side
 /// (0 = full size). Materials or textures that cannot be found fall back to a
 /// plain default material instead of failing the whole model.
-pub fn model_to_glb(
-    vmdl_c: &[u8],
-    files: &dyn FileResolver,
-    max_texture_edge: u32,
-) -> Result<ModelPreview, PreviewError> {
-    let model =
-        morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
+pub fn model_to_glb(vmdl_c: &[u8], files: &dyn FileResolver, max_texture_edge: u32) -> Result<ModelPreview, PreviewError> {
+    let model = morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
     glb_from_model(model, files, max_texture_edge)
 }
 
 pub(crate) fn model_stats(model: &Model, clips: usize) -> ModelStats {
-    let materials: HashSet<&str> = model
-        .meshes
-        .iter()
-        .flat_map(|m| &m.primitives)
-        .map(|p| p.material.as_str())
-        .collect();
+    let materials: HashSet<&str> = model.meshes.iter().flat_map(|m| &m.primitives).map(|p| p.material.as_str()).collect();
     ModelStats {
         vertices: model.total_vertices(),
-        triangles: model
-            .meshes
-            .iter()
-            .flat_map(|m| &m.primitives)
-            .map(|p| p.indices.len() / 3)
-            .sum(),
+        triangles: model.meshes.iter().flat_map(|m| &m.primitives).map(|p| p.indices.len() / 3).sum(),
         bones: model.skeleton.bones.len(),
         materials: materials.len(),
         clips,
@@ -281,22 +256,14 @@ impl FileResolver for Transcoding<'_> {
     }
 }
 
-pub(crate) fn glb_from_model(
-    mut model: Model,
-    files: &dyn FileResolver,
-    max_texture_edge: u32,
-) -> Result<ModelPreview, PreviewError> {
+pub(crate) fn glb_from_model(mut model: Model, files: &dyn FileResolver, max_texture_edge: u32) -> Result<ModelPreview, PreviewError> {
     let clips = model.animations.len();
     model.animations.clear();
     let stats = model_stats(&model, clips);
 
-    let opts = GlbOptions {
-        max_texture_edge: (max_texture_edge > 0).then_some(max_texture_edge),
-        ..GlbOptions::default()
-    };
+    let opts = GlbOptions { max_texture_edge: (max_texture_edge > 0).then_some(max_texture_edge), ..GlbOptions::default() };
     let files = Transcoding { inner: files, max_edge: max_texture_edge };
-    let glb = morphic::model::to_glb_textured(&model, &files, opts)
-        .map_err(|e| PreviewError::Decode(e.to_string()))?;
+    let glb = morphic::model::to_glb_textured(&model, &files, opts).map_err(|e| PreviewError::Decode(e.to_string()))?;
     Ok(ModelPreview { glb, stats })
 }
 
@@ -342,7 +309,10 @@ pub(crate) mod tests {
             let p = texture_to_png(&bytes, 512).unwrap_or_else(|e| panic!("{f}: {e}"));
             println!("{f}: {}x{} (source {}x{})", p.width, p.height, p.source_width, p.source_height);
             std::fs::write(dir.join(format!("tex{i}.png")), &p.png).unwrap();
-            let Some(t) = transcode_texture(&bytes, 1024) else { println!("  decodes plainly, no transcode needed"); continue };
+            let Some(t) = transcode_texture(&bytes, 1024) else {
+                println!("  decodes plainly, no transcode needed");
+                continue;
+            };
             let q = texture_to_png(&t, 4096).unwrap();
             println!("  transcoded for model: {}x{}", q.width, q.height);
             assert!(q.width.max(q.height) <= 1024);
@@ -371,12 +341,9 @@ pub(crate) mod tests {
 
     // ---- model -------------------------------------------------------------
 
-    use morphic::model::{
-        Bone, Mat4, MeshPart, Primitive, Quat, Skeleton, Vec3, VertexBuffer,
-    };
+    use morphic::model::{Bone, Mat4, MeshPart, Primitive, Quat, Skeleton, Vec3, VertexBuffer};
 
-    pub(crate) const FIXTURE_NM: &[u8] =
-        include_bytes!("../tests/fixtures/yamato_reload_idle_quick.vnmclip_c");
+    pub(crate) const FIXTURE_NM: &[u8] = include_bytes!("../tests/fixtures/yamato_reload_idle_quick.vnmclip_c");
     const FIXTURE_VMAT: &[u8] = include_bytes!("../tests/fixtures/vindicta_headv2.vmat_c");
     const FIXTURE_VTEX: &[u8] = include_bytes!("../tests/fixtures/generic_sleep_icon.vtex_c");
 
@@ -462,12 +429,7 @@ pub(crate) mod tests {
             global_bind: Mat4::IDENTITY,
             inverse_bind: Mat4::IDENTITY,
         };
-        Model {
-            skeleton: Skeleton { bones: vec![root] },
-            meshes: vec![part],
-            animations: Vec::new(),
-            cloth: None,
-        }
+        Model { skeleton: Skeleton { bones: vec![root] }, meshes: vec![part], animations: Vec::new(), cloth: None }
     }
 
     #[test]
@@ -483,10 +445,7 @@ pub(crate) mod tests {
     #[test]
     fn model_glb_is_valid_and_textured() {
         let out = glb_from_model(sphere_model(12, 16), &Fixtures, 1024).unwrap();
-        assert_eq!(
-            out.stats,
-            ModelStats { vertices: 13 * 17, triangles: 12 * 16 * 2, bones: 1, materials: 1, clips: 0 }
-        );
+        assert_eq!(out.stats, ModelStats { vertices: 13 * 17, triangles: 12 * 16 * 2, bones: 1, materials: 1, clips: 0 });
 
         let g = gltf::Gltf::from_slice(&out.glb).expect("valid glb");
         let doc = &g.document;

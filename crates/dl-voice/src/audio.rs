@@ -97,14 +97,7 @@ pub fn mp3_info(d: &[u8]) -> Result<Mp3Info, VoiceError> {
         return Err(not());
     }
     let samples = u32::try_from(samples).unwrap_or(u32::MAX);
-    Ok(Mp3Info {
-        rate: first.rate,
-        channels: first.channels,
-        samples,
-        duration: samples as f64 / first.rate as f64,
-        start,
-        end,
-    })
+    Ok(Mp3Info { rate: first.rate, channels: first.channels, samples, duration: samples as f64 / first.rate as f64, start, end })
 }
 
 /// The user's file as clean MP3 bytes. An MP3 is used as is (tags trimmed);
@@ -142,15 +135,8 @@ fn nanos() -> u128 {
 pub fn mint_clip(donor: &[u8], mp3: &[u8]) -> Result<(Vec<u8>, Mp3Info), VoiceError> {
     let info = mp3_info(mp3)?;
     let looped = morphic::sound::vsnd_looped(donor).unwrap_or(false);
-    let params = morphic::VsndParams {
-        rate: info.rate,
-        channels: info.channels,
-        sample_count: info.samples,
-        duration: info.duration,
-        looped,
-    };
-    let out = morphic::encode_vsnd_c(donor, mp3, &params)
-        .map_err(|e| VoiceError(format!("the clip being replaced cannot be used as a template: {e}")))?;
+    let params = morphic::VsndParams { rate: info.rate, channels: info.channels, sample_count: info.samples, duration: info.duration, looped };
+    let out = morphic::encode_vsnd_c(donor, mp3, &params).map_err(|e| VoiceError(format!("the clip being replaced cannot be used as a template: {e}")))?;
     Ok((out, info))
 }
 

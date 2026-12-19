@@ -76,14 +76,16 @@ pub fn is_age_gradient_op(op: &Kv) -> bool {
 /// The first age-gradient color operator in a decoded particle file (a template).
 pub fn find_template(root: &Kv) -> Option<Kv> {
     let Some(Kv::Array(ops)) = get(root, "m_Operators") else { return None };
-    ops.iter().find(|o| {
-        is_age_gradient_op(o)
+    ops.iter()
+        .find(|o| {
+            is_age_gradient_op(o)
             // A template needs at least one stop to copy the stop's shape from.
             && matches!(get(get(get(o, "m_InputValue").unwrap(), "m_Gradient").unwrap(), "m_Stops"), Some(Kv::Array(s)) if !s.is_empty())
             // The plain kind (linear in age), not one bent by a curve, and not scaled.
             && get(o, "m_InputValue").and_then(|iv| get(iv, "m_FloatInterp")).and_then(|f| str_of(get(f, "m_nMapType"))) != Some("PF_MAP_TYPE_CURVE")
             && str_of(get(o, "m_nSetMethod")).map_or(true, |m| !m.contains("SCALE"))
-    }).cloned()
+        })
+        .cloned()
 }
 
 /// Replace the stops of an age-gradient operator, copying the shape of its first stop
@@ -213,7 +215,12 @@ mod tests {
         let tpl_file = read("particles/abilities/abrams/abrams_anim_leap_inair_sphere.vpcf_c");
         let tpl = Template::from_file(&tpl_file).expect("template");
         // Re-encoding an untouched file gives the same bytes back.
-        let stops = [Stop { pos: 0.0, rgb: [255, 255, 230] }, Stop { pos: 0.3, rgb: [255, 200, 40] }, Stop { pos: 0.6, rgb: [255, 90, 0] }, Stop { pos: 1.0, rgb: [90, 10, 0] }];
+        let stops = [
+            Stop { pos: 0.0, rgb: [255, 255, 230] },
+            Stop { pos: 0.3, rgb: [255, 200, 40] },
+            Stop { pos: 0.6, rgb: [255, 90, 0] },
+            Stop { pos: 1.0, rgb: [90, 10, 0] },
+        ];
         let mut tried = 0;
         let (mut ok, mut same) = (0, 0);
         for e in v.entries() {
@@ -255,13 +262,21 @@ mod tests {
                 Val::Object(kv) => {
                     out.push_str(&format!("{{{}:", n.tag));
                     for (k, c) in kv {
-                        if k == "m_Stops" { continue; }
+                        if k == "m_Stops" {
+                            continue;
+                        }
                         out.push_str(k);
                         shape(c, out);
                     }
                     out.push('}');
                 }
-                Val::Array(a) => { out.push_str(&format!("[{}:", n.tag)); for c in a { shape(c, out); } out.push(']'); }
+                Val::Array(a) => {
+                    out.push_str(&format!("[{}:", n.tag));
+                    for c in a {
+                        shape(c, out);
+                    }
+                    out.push(']');
+                }
                 Val::Typed { sub, items, .. } => out.push_str(&format!("<{} {} {}>", n.tag, sub, items.len())),
                 Val::String(_) => out.push_str(&format!("s{}", n.tag)),
                 _ => out.push('#'),
@@ -295,7 +310,9 @@ mod tests {
         let (out, added) = heat_vpcf(&plain, &stops, &tpl).unwrap();
         assert!(added);
         let got = last_op(&doc(&out), &|_| true);
-        if want != got { println!("WANT {want}\nGOT  {got}"); }
+        if want != got {
+            println!("WANT {want}\nGOT  {got}");
+        }
         assert_eq!(want, got, "added operator wire shape");
         println!("tried {} re-encode same shape {} heat ok {}", tried.min(300), same, ok);
         assert!(ok > 250);

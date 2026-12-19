@@ -162,14 +162,7 @@ fn read_base(vpk: &Layers, path: &str, state: &State<AppState>) -> Result<Vec<u8
 
 impl dl_preview::ResourceSource for VpkResolver {
     fn list_files(&self, dir: &str, suffix: &str) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .0
-            .read_dir(dir)
-            .files
-            .iter()
-            .filter(|(_, e)| e.path.ends_with(suffix))
-            .map(|(_, e)| e.path.clone())
-            .collect();
+        let mut out: Vec<String> = self.0.read_dir(dir).files.iter().filter(|(_, e)| e.path.ends_with(suffix)).map(|(_, e)| e.path.clone()).collect();
         // Files a replaced model brought along live only in the edits.
         let prefix = format!("{}/", dir.trim_end_matches('/'));
         for k in self.1.keys() {
@@ -202,12 +195,7 @@ struct EntryInfo {
 }
 
 fn entry_info(origin: Origin, e: &VpkEntry) -> EntryInfo {
-    EntryInfo {
-        path: e.path.clone(),
-        size: e.size(),
-        ext: e.extension().to_string(),
-        origin: origin.as_str().to_string(),
-    }
+    EntryInfo { path: e.path.clone(), size: e.size(), ext: e.extension().to_string(), origin: origin.as_str().to_string() }
 }
 
 /// What is stacked: the opened VPK and the game VPK under it.
@@ -222,12 +210,7 @@ struct LayerInfo {
 
 fn layer_info(l: &Layers) -> LayerInfo {
     let (mod_files, game_files) = l.counts();
-    LayerInfo {
-        mod_path: l.top().dir_path().display().to_string(),
-        mod_files,
-        game_path: l.base().map(|b| b.dir_path().display().to_string()),
-        game_files,
-    }
+    LayerInfo { mod_path: l.top().dir_path().display().to_string(), mod_files, game_path: l.base().map(|b| b.dir_path().display().to_string()), game_files }
 }
 
 #[derive(Serialize)]
@@ -290,16 +273,8 @@ fn list_dir(dir: String, game: Option<bool>, state: State<AppState>) -> Result<D
     }
     let listing = vpk.top().read_dir(&dir); // the opened VPK only, not the game fill-in
     Ok(DirResult {
-        folders: listing
-            .folders
-            .into_iter()
-            .map(|f| FolderRow { name: f.name, file_count: f.file_count })
-            .collect(),
-        files: listing
-            .files
-            .into_iter()
-            .map(|e| entry_info(Origin::Mod, e))
-            .collect(),
+        folders: listing.folders.into_iter().map(|f| FolderRow { name: f.name, file_count: f.file_count }).collect(),
+        files: listing.files.into_iter().map(|e| entry_info(Origin::Mod, e)).collect(),
     })
 }
 
@@ -317,12 +292,7 @@ struct TexturePreview {
 /// Decode a `.vtex_c` from the open VPK into a PNG data URL for the preview pane.
 /// `async` so decoding runs on a worker thread, not the UI thread.
 #[tauri::command(async)]
-fn preview_texture(
-    path: String,
-    max_dim: Option<u32>,
-    opaque: Option<bool>,
-    state: State<AppState>,
-) -> Result<TexturePreview, String> {
+fn preview_texture(path: String, max_dim: Option<u32>, opaque: Option<bool>, state: State<AppState>) -> Result<TexturePreview, String> {
     let vpk = open_archive(&state)?;
     if max_dim.is_some_and(|m| m <= 256) && opaque.unwrap_or(false) == cache::opaque(&path) {
         if let Some((m, data_url)) = state.cache.picture(&path, &vpk, &|p| edited(&state, p)) {
@@ -336,8 +306,7 @@ fn preview_texture(
         bytes = read_edited(&vpk, &tex, &state).map_err(|e| format!("{tex}: {e}"))?;
     }
     let png = if opaque == Some(true) { dl_preview::texture_to_png_opaque } else { dl_preview::texture_to_png };
-    let p = png(&bytes, max_dim.unwrap_or(2048))
-        .map_err(|e| format!("{path}: {e} ({} bytes)", bytes.len()))?;
+    let p = png(&bytes, max_dim.unwrap_or(2048)).map_err(|e| format!("{path}: {e} ({} bytes)", bytes.len()))?;
     Ok(TexturePreview {
         width: p.width,
         height: p.height,
@@ -352,13 +321,7 @@ fn preview_texture(
 fn material_texture(vmat_c: &[u8], name: &str) -> Option<String> {
     let text = dl_vfx::raw_json(vmat_c, usize::MAX).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let t = v
-        .get("m_textureParams")?
-        .as_array()?
-        .iter()
-        .find(|p| p.get("m_name").and_then(|n| n.as_str()) == Some(name))?
-        .get("m_pValue")?
-        .as_str()?;
+    let t = v.get("m_textureParams")?.as_array()?.iter().find(|p| p.get("m_name").and_then(|n| n.as_str()) == Some(name))?.get("m_pValue")?.as_str()?;
     Some(if t.ends_with("_c") { t.to_string() } else { format!("{t}_c") })
 }
 
@@ -388,10 +351,8 @@ fn material_color_texture(vmat_c: &[u8]) -> Option<String> {
     let text = dl_vfx::raw_json(vmat_c, usize::MAX).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let params = v.get("m_textureParams")?.as_array()?;
-    let pick = params
-        .iter()
-        .find(|p| p.get("m_name").and_then(|n| n.as_str()).map(|n| n.starts_with("g_tColor")).unwrap_or(false))
-        .or_else(|| params.first())?;
+    let pick =
+        params.iter().find(|p| p.get("m_name").and_then(|n| n.as_str()).map(|n| n.starts_with("g_tColor")).unwrap_or(false)).or_else(|| params.first())?;
     let t = pick.get("m_pValue")?.as_str()?;
     Some(if t.ends_with("_c") { t.to_string() } else { format!("{t}_c") })
 }
@@ -497,7 +458,16 @@ fn texture_image(app: tauri::AppHandle, path: String, png_path: String, keep_sha
     state.tex_edits.lock().unwrap().insert(texture.clone(), TexEdit { bytes: p.vtex_c, transparent: p.transparent });
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
-    Ok(TexImage { texture, also, width: p.width, height: p.height, png_width: p.png_width, png_height: p.png_height, png_alpha: p.png_alpha, transparent: p.transparent })
+    Ok(TexImage {
+        texture,
+        also,
+        width: p.width,
+        height: p.height,
+        png_width: p.png_width,
+        png_height: p.png_height,
+        png_alpha: p.png_alpha,
+        transparent: p.transparent,
+    })
 }
 
 #[derive(Serialize)]
@@ -721,12 +691,7 @@ fn model_clip_glb(index: usize, state: State<AppState>) -> Result<tauri::ipc::Re
 /// Show a model in the viewer window, creating the window the first time.
 /// `async` because creating a window from a sync command can deadlock on Windows.
 #[tauri::command(async)]
-fn open_viewer_window(
-    app: tauri::AppHandle,
-    path: String,
-    clip: Option<String>,
-    state: State<AppState>,
-) -> Result<(), String> {
+fn open_viewer_window(app: tauri::AppHandle, path: String, clip: Option<String>, state: State<AppState>) -> Result<(), String> {
     let same = state.viewer_target.lock().unwrap().as_deref() == Some(path.as_str());
     *state.viewer_target.lock().unwrap() = Some(path.clone());
     let has_clip = clip.is_some();
@@ -793,11 +758,7 @@ fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// the mod does not carry (voicelines, particles, ...) still show up. `game_path`
 /// picks that VPK; without it the app looks near the opened file and in Steam folders.
 #[tauri::command(async)]
-fn open_vpk(
-    path: String,
-    game_path: Option<String>,
-    state: State<AppState>,
-) -> Result<SearchResult, String> {
+fn open_vpk(path: String, game_path: Option<String>, state: State<AppState>) -> Result<SearchResult, String> {
     let top = VpkArchive::open(&path).map_err(|e| e.to_string())?;
     let opened = std::path::Path::new(&path);
     let base = match game_path.filter(|g| !is_same_file(std::path::Path::new(g), opened)) {
@@ -849,11 +810,7 @@ fn search_vpk(query: String, game: Option<bool>, state: State<AppState>) -> Resu
 
 /// Extract the given entry paths into `out_dir`. Returns how many were written.
 #[tauri::command]
-fn extract_entries(
-    paths: Vec<String>,
-    out_dir: String,
-    state: State<AppState>,
-) -> Result<usize, String> {
+fn extract_entries(paths: Vec<String>, out_dir: String, state: State<AppState>) -> Result<usize, String> {
     let guard = state.vpk.lock().unwrap();
     let vpk = guard.as_ref().ok_or("no VPK open")?;
     let mut n = 0;
@@ -881,11 +838,7 @@ fn voice_info(state: &State<AppState>) -> Result<VoiceInfo, String> {
     let full = state.voice_full.lock().unwrap().clone().ok_or("voicelines not loaded")?;
     let vpk = open_archive(state)?;
     let heroes = full.heroes();
-    let detected = if vpk.has_base() {
-        dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path.as_str()), &heroes)
-    } else {
-        Vec::new()
-    };
+    let detected = if vpk.has_base() { dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path.as_str()), &heroes) } else { Vec::new() };
     let scope = if vpk.has_base() { Some(state.voice_scope.lock().unwrap().clone().unwrap_or(detected.clone())) } else { None };
     Ok(VoiceInfo { facets: idx.facets(), all_heroes: full.facets().heroes, scope, detected })
 }
@@ -928,12 +881,7 @@ struct VoicePage {
 
 /// One page of voice events that pass the filter.
 #[tauri::command]
-fn voice_search(
-    filter: VoiceFilter,
-    offset: usize,
-    limit: usize,
-    state: State<AppState>,
-) -> Result<VoicePage, String> {
+fn voice_search(filter: VoiceFilter, offset: usize, limit: usize, state: State<AppState>) -> Result<VoicePage, String> {
     let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
     let filter = with_edit_sets(filter, &state);
     let mut matches = 0usize;
@@ -1016,13 +964,7 @@ struct EditInfo {
 #[tauri::command]
 fn voice_edits(state: State<AppState>) -> Vec<EditInfo> {
     let muted = state.voice_muted.lock().unwrap();
-    state
-        .voice_edits
-        .lock()
-        .unwrap()
-        .keys()
-        .map(|c| EditInfo { clip: c.clone(), muted: muted.contains(c) })
-        .collect()
+    state.voice_edits.lock().unwrap().keys().map(|c| EditInfo { clip: c.clone(), muted: muted.contains(c) }).collect()
 }
 
 /// Make clips silent (`mute`), or take the silence off again. Unmuting leaves
@@ -1089,15 +1031,8 @@ fn voice_stage_file(request: tauri::ipc::Request<'_>) -> Result<String, String> 
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected the file's bytes".into());
     };
-    let ext: String = request
-        .headers()
-        .get("x-ext")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("bin")
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .take(5)
-        .collect();
+    let ext: String =
+        request.headers().get("x-ext").and_then(|v| v.to_str().ok()).unwrap_or("bin").chars().filter(char::is_ascii_alphanumeric).take(5).collect();
     let dir = std::env::temp_dir().join("deadlock-tool-drops");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -1166,9 +1101,7 @@ fn voice_replace_spread(
         let m = dl_voice::load_as_mp3(std::path::Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
         mp3s.push(m);
     }
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(1, |d| d.as_nanos() as u64);
+    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
     let plan = dl_voice::spread_files(&lines, mp3s.len(), seed);
     if plan.is_empty() {
         return Err("those lines have no clips".into());
@@ -1248,10 +1181,16 @@ fn all_edits(state: &State<AppState>) -> std::collections::BTreeMap<String, Vec<
 /// then read it back: a pack that does not open or fails its checksums is worse than none.
 /// The file is written next to `out` first and moved into place at the end.
 /// `omit_bundled_media` leaves out the mod's own UI images and voice (not the edits).
-fn write_pack(out: &std::path::Path, layers: &Layers, edits: std::collections::BTreeMap<String, Vec<u8>>, only_edits: bool, omit_bundled_media: bool) -> Result<(usize, usize, u64), String> {
-    let (mut files, edited) = layers.mod_files_with(edits, only_edits, |game, entry, data, edited| {
-        stock::skip(game, entry, data, omit_bundled_media && !edited)
-    }).map_err(|e| e.to_string())?;
+fn write_pack(
+    out: &std::path::Path,
+    layers: &Layers,
+    edits: std::collections::BTreeMap<String, Vec<u8>>,
+    only_edits: bool,
+    omit_bundled_media: bool,
+) -> Result<(usize, usize, u64), String> {
+    let (mut files, edited) = layers
+        .mod_files_with(edits, only_edits, |game, entry, data, edited| stock::skip(game, entry, data, omit_bundled_media && !edited))
+        .map_err(|e| e.to_string())?;
     if files.is_empty() {
         return Err("Nothing to pack. No new files or changes from the game defaults.".into());
     }
@@ -1449,10 +1388,7 @@ fn hero_of(path: &str, heroes: &[String]) -> Option<String> {
     let lower = path.to_lowercase();
     let mut parts: Vec<&str> = lower.split('/').collect();
     let file = parts.pop().unwrap_or("");
-    heroes
-        .iter()
-        .find(|h| parts.iter().any(|s| s == h) || file.starts_with(&format!("{h}_")))
-        .cloned()
+    heroes.iter().find(|h| parts.iter().any(|s| s == h) || file.starts_with(&format!("{h}_"))).cloned()
 }
 
 /// Particle files for the VFX tab: the opened (custom) VPK's own, each already scanned for
@@ -1505,7 +1441,9 @@ fn vfx_data(path: String, state: State<AppState>) -> Result<String, String> {
 #[derive(serde::Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]
 enum RecolorArg {
-    Shift { t: ShiftArg },
+    Shift {
+        t: ShiftArg,
+    },
     Pick {
         color: [u8; 3],
         #[serde(rename = "keepBrightness")]
@@ -1561,10 +1499,7 @@ fn vfx_apply(paths: Vec<String>, recolor: RecolorArg, state: State<AppState>) ->
     let layers = open_archive(&state)?;
     let mut out = Vec::new();
     for path in paths {
-        let res = layers
-            .read(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|b| dl_vfx::recolor_vpcf(&b, |c| recolor.apply(c)));
+        let res = layers.read(&path).map_err(|e| e.to_string()).and_then(|b| dl_vfx::recolor_vpcf(&b, |c| recolor.apply(c)));
         match res {
             Ok(p) => {
                 let mut edits = state.vfx_edits.lock().unwrap();
@@ -1992,10 +1927,11 @@ fn anim_swap(
     if let (true, Some(n), None, Some(sk)) = (menu, &new, &embedded, &skeleton) {
         if !n.eq_ignore_ascii_case(&original) {
             let copy = copy_for(&original, n);
-            state.placed_clips.lock().unwrap().insert(
-                format!("{copy}_c"),
-                (format!("{}_c", n.trim_end_matches("_c")), format!("{}_c", game_original.trim_end_matches("_c")), sk.clone()),
-            );
+            state
+                .placed_clips
+                .lock()
+                .unwrap()
+                .insert(format!("{copy}_c"), (format!("{}_c", n.trim_end_matches("_c")), format!("{}_c", game_original.trim_end_matches("_c")), sk.clone()));
         }
     }
     state.clip_edits.lock().unwrap().retain(|k, _| !k.contains("__at_") || state.placed_clips.lock().unwrap().contains_key(k));
@@ -2122,7 +2058,8 @@ struct AddonsInfo {
 fn addons_dir(layers: &Layers) -> Option<std::path::PathBuf> {
     // The game VPK lives in game/citadel; the opened mod may already sit in game/citadel/addons.
     let from_base = layers.base().and_then(|b| b.dir_path().parent()).map(|d| d.join("addons"));
-    let from_top = layers.top().dir_path().parent().filter(|d| d.file_name().map(|n| n.eq_ignore_ascii_case("addons")).unwrap_or(false)).map(|d| d.to_path_buf());
+    let from_top =
+        layers.top().dir_path().parent().filter(|d| d.file_name().map(|n| n.eq_ignore_ascii_case("addons")).unwrap_or(false)).map(|d| d.to_path_buf());
     from_base.filter(|d| d.is_dir()).or(from_top)
 }
 
@@ -2152,10 +2089,7 @@ struct LibraryInfo {
 /// folder comes from the game VPK path the app remembers, or from where Steam installs it.
 #[tauri::command(async)]
 fn library_scan(game_vpk: Option<String>, state: State<AppState>) -> Result<LibraryInfo, String> {
-    let from_game = game_vpk
-        .map(std::path::PathBuf::from)
-        .and_then(|p| p.parent().map(|d| d.join("addons")))
-        .filter(|d| d.is_dir());
+    let from_game = game_vpk.map(std::path::PathBuf::from).and_then(|p| p.parent().map(|d| d.join("addons"))).filter(|d| d.is_dir());
     let from_open = open_archive(&state).ok().and_then(|l| addons_dir(&l));
     let from_steam = || {
         let here = std::env::current_dir().ok()?;
@@ -2242,11 +2176,7 @@ fn library_toggle(dir: String, id: String, enable: bool) -> Result<String, Strin
     let (from, to) = if enable { (off.clone(), addons.clone()) } else { (addons.clone(), off.clone()) };
     std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
     let taken = |n: &str| to.join(format!("pak{n}_dir.vpk")).exists();
-    let new_num = if !taken(&num) {
-        num.clone()
-    } else {
-        (1..=99).map(|n| format!("{n:02}")).find(|n| !taken(n)).ok_or("no free pak number left")?
-    };
+    let new_num = if !taken(&num) { num.clone() } else { (1..=99).map(|n| format!("{n:02}")).find(|n| !taken(n)).ok_or("no free pak number left")? };
     for f in pak_files(&from, &num) {
         let target = format!("pak{new_num}{}", &f[5..]);
         std::fs::rename(from.join(&f), to.join(&target)).map_err(|e| format!("could not move {f}: {e}"))?;
@@ -2293,15 +2223,29 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     let anim_edits = state.anim_edits.lock().unwrap().len() + state.clip_edits.lock().unwrap().len();
     let model_edits = state.model_edits.lock().unwrap().len();
     let Some(dir) = addons_dir(&layers) else {
-        return Ok(AddonsInfo { dir: None, enabled: false, paks: vec![], opened: None, free: None, running: deadlock_running(), voice_edits, vfx_edits, tex_edits, anim_edits, model_edits });
+        return Ok(AddonsInfo {
+            dir: None,
+            enabled: false,
+            paks: vec![],
+            opened: None,
+            free: None,
+            running: deadlock_running(),
+            voice_edits,
+            vfx_edits,
+            tex_edits,
+            anim_edits,
+            model_edits,
+        });
     };
     let gameinfo = dir.parent().map(|c| c.join("gameinfo.gi"));
     let enabled = gameinfo
         .and_then(|g| std::fs::read_to_string(g).ok())
-        .map(|t| t.lines().any(|l| {
-            let l = l.trim().to_ascii_lowercase();
-            !l.starts_with("//") && l.contains("citadel/addons")
-        }))
+        .map(|t| {
+            t.lines().any(|l| {
+                let l = l.trim().to_ascii_lowercase();
+                !l.starts_with("//") && l.contains("citadel/addons")
+            })
+        })
         .unwrap_or(false);
     let mut paks: Vec<AddonPak> = std::fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
@@ -2314,7 +2258,19 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     paks.sort_by(|a, b| a.name.cmp(&b.name));
     let opened = paks.iter().find(|p| is_same_file(&dir.join(&p.name), layers.top().dir_path())).map(|p| p.name.clone());
     let free = (1..=99).map(|n| format!("pak{n:02}_dir.vpk")).find(|n| !paks.iter().any(|p| p.name.eq_ignore_ascii_case(n)));
-    Ok(AddonsInfo { dir: Some(dir.display().to_string()), enabled, paks, opened, free, running: deadlock_running(), voice_edits, vfx_edits, tex_edits, anim_edits, model_edits })
+    Ok(AddonsInfo {
+        dir: Some(dir.display().to_string()),
+        enabled,
+        paks,
+        opened,
+        free,
+        running: deadlock_running(),
+        voice_edits,
+        vfx_edits,
+        tex_edits,
+        anim_edits,
+        model_edits,
+    })
 }
 
 #[derive(Serialize)]
@@ -2374,7 +2330,11 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
 enum ModelSource {
     Vpk(VpkArchive),
     /// The file, its path as the game would name it, and the folders that could be its root.
-    Loose { file: std::path::PathBuf, model: String, roots: Vec<std::path::PathBuf> },
+    Loose {
+        file: std::path::PathBuf,
+        model: String,
+        roots: Vec<std::path::PathBuf>,
+    },
 }
 
 impl ModelSource {
@@ -2516,7 +2476,6 @@ fn model_revert(app: tauri::AppHandle, targets: Option<Vec<String>>, state: Stat
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
 }
-
 
 /// Size and change time of a VPK set (the dir file and its numbered archives).
 fn vpk_signature(dir: &std::path::Path) -> Option<Vec<(u64, std::time::SystemTime)>> {
@@ -2668,7 +2627,6 @@ fn main() {
             anim_clips,
             anim_soften,
             anim_loop,
-
             anim_swap,
             anim_revert,
             viewer_take_clip,

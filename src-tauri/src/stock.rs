@@ -21,11 +21,7 @@ pub fn skip(game: &VpkArchive, entry: &VpkEntry, data: &[u8], omit_bundled: bool
     } else {
         None
     };
-    if omit_bundled
-        && (path.starts_with("panorama/images/")
-            || voice
-            || (path.starts_with("soundevents/vo/") && path.ends_with(".vsndevts_c")))
-    {
+    if omit_bundled && (path.starts_with("panorama/images/") || voice || (path.starts_with("soundevents/vo/") && path.ends_with(".vsndevts_c"))) {
         return true;
     }
     let Some(kind) = kind else { return false };
@@ -47,13 +43,8 @@ fn equivalent(a: &[u8], b: &[u8], kind: Kind) -> Option<bool> {
         Kind::Style => None,
     };
     let count = |r: &Resource| r.blocks().iter().filter(|v| v.kind == payload.unwrap_or(*b"DATA")).count();
-    let other = |kind: [u8; 4]| {
-        Some(kind) != payload && kind != *b"RED2" && kind != *b"REDI" && (kind != *b"SrMa" || payload.is_some())
-    };
-    if a.get(4..8)? != b.get(4..8)?
-        || count(&x) != 1
-        || count(&y) != 1
-    {
+    let other = |kind: [u8; 4]| Some(kind) != payload && kind != *b"RED2" && kind != *b"REDI" && (kind != *b"SrMa" || payload.is_some());
+    if a.get(4..8)? != b.get(4..8)? || count(&x) != 1 || count(&y) != 1 {
         return Some(false);
     }
     let mut right = y.blocks().iter().enumerate().filter(|(_, v)| other(v.kind));
@@ -71,21 +62,14 @@ fn equivalent(a: &[u8], b: &[u8], kind: Kind) -> Option<bool> {
         return Some(dl_preview::same_ui_image(a, b));
     }
     // Preserve loop points, envelopes, timing, channels and other playback settings.
-    if morphic::kv3::decode(x.find_block(payload)?).ok()?
-        != morphic::kv3::decode(y.find_block(payload)?).ok()?
-    {
+    if morphic::kv3::decode(x.find_block(payload)?).ok()? != morphic::kv3::decode(y.find_block(payload)?).ok()? {
         return Some(false);
     }
-    Some(
-        match (
-            morphic::extract_vsnd_audio(a).ok()?,
-            morphic::extract_vsnd_audio(b).ok()?,
-        ) {
-            (VsndAudio::Mp3(l), VsndAudio::Mp3(r)) => l == r,
-            (VsndAudio::WavPcm16 { wav: l, .. }, VsndAudio::WavPcm16 { wav: r, .. }) => l == r,
-            _ => false,
-        },
-    )
+    Some(match (morphic::extract_vsnd_audio(a).ok()?, morphic::extract_vsnd_audio(b).ok()?) {
+        (VsndAudio::Mp3(l), VsndAudio::Mp3(r)) => l == r,
+        (VsndAudio::WavPcm16 { wav: l, .. }, VsndAudio::WavPcm16 { wav: r, .. }) => l == r,
+        _ => false,
+    })
 }
 
 #[cfg(test)]
@@ -128,10 +112,7 @@ mod tests {
     fn clip(provenance: &[u8], data: &[u8], loop_start: i64, audio: &[u8]) -> Vec<u8> {
         let ctrl = Value::Object(vec![(
             "m_vSound".into(),
-            Value::Object(vec![
-                ("m_nLoopStart".into(), Value::Int(loop_start)),
-                ("m_nStreamingSize".into(), Value::UInt(audio.len() as u64)),
-            ]),
+            Value::Object(vec![("m_nLoopStart".into(), Value::Int(loop_start)), ("m_nStreamingSize".into(), Value::UInt(audio.len() as u64))]),
         )]);
         let ctrl = kv3::encode(&ctrl, &Format([7; 16]));
         resource(&[(*b"RED2", provenance), (*b"CTRL", &ctrl), (*b"DATA", data)], audio)
@@ -148,9 +129,7 @@ mod tests {
         pixels[3] = alpha;
         let mut png = Vec::new();
         let level = if fast { CompressionType::Fast } else { CompressionType::Best };
-        PngEncoder::new_with_quality(&mut png, level, FilterType::NoFilter)
-            .write_image(&pixels, 32, 32, image::ExtendedColorType::Rgba8)
-            .unwrap();
+        PngEncoder::new_with_quality(&mut png, level, FilterType::NoFilter).write_image(&pixels, 32, 32, image::ExtendedColorType::Rgba8).unwrap();
         morphic::encode_vtex_png_rgba8888_from_png(&png, morphic::TextureFlags::empty()).unwrap()
     }
 
@@ -189,29 +168,35 @@ mod tests {
             write_vpk(&path, &files).unwrap();
             VpkArchive::open(&path).unwrap()
         };
-        let game = write("game_dir.vpk", vec![
-            (CARD, image(255, true)),
-            (ICON, image(255, true)),
-            (LINE, clip(b"valve", b"x", -1, &mp3(0))),
-            (LINE2, clip(b"valve", b"x", -1, &mp3(0))),
-            (EVENTS, b"game events".to_vec()),
-            (MODEL, b"game model".to_vec()),
-            (STYLE, style(b"valve", b".a{}")),
-            (STYLE2, style(b"valve", b".a{}")),
-            (SKIN, image(255, true)),
-        ]);
-        let top = write("mod_dir.vpk", vec![
-            (CARD, image(255, false)),                         // repacked, same picture
-            (ICON, image(9, false)),                           // another picture
-            (LINE, clip(b"tool", b"x", -1, &mp3(0))),    // repacked, same audio
-            (LINE2, clip(b"tool", b"x", -1, &mp3(5))),   // another line
-            (EVENTS, b"mod events".to_vec()),
-            (MODEL, b"mod model".to_vec()),
-            (STYLE, style(b"tool", b".b{}")),                  // changed by the mod
-            (STYLE2, style(b"tool", b".a{}")),                 // only compiled again
-            (NEW, image(255, false)),                          // no such file in the game
-            (SKIN, image(255, false)),                         // not a UI image
-        ]);
+        let game = write(
+            "game_dir.vpk",
+            vec![
+                (CARD, image(255, true)),
+                (ICON, image(255, true)),
+                (LINE, clip(b"valve", b"x", -1, &mp3(0))),
+                (LINE2, clip(b"valve", b"x", -1, &mp3(0))),
+                (EVENTS, b"game events".to_vec()),
+                (MODEL, b"game model".to_vec()),
+                (STYLE, style(b"valve", b".a{}")),
+                (STYLE2, style(b"valve", b".a{}")),
+                (SKIN, image(255, true)),
+            ],
+        );
+        let top = write(
+            "mod_dir.vpk",
+            vec![
+                (CARD, image(255, false)),                 // repacked, same picture
+                (ICON, image(9, false)),                   // another picture
+                (LINE, clip(b"tool", b"x", -1, &mp3(0))),  // repacked, same audio
+                (LINE2, clip(b"tool", b"x", -1, &mp3(5))), // another line
+                (EVENTS, b"mod events".to_vec()),
+                (MODEL, b"mod model".to_vec()),
+                (STYLE, style(b"tool", b".b{}")),  // changed by the mod
+                (STYLE2, style(b"tool", b".a{}")), // only compiled again
+                (NEW, image(255, false)),          // no such file in the game
+                (SKIN, image(255, false)),         // not a UI image
+            ],
+        );
         let edits: BTreeMap<String, Vec<u8>> = edits.iter().map(|(p, d)| (p.to_string(), d.clone())).collect();
         let out = root.join("out_dir.vpk");
         super::super::write_pack(&out, &Layers::new(top, Some(game)), edits, false, omit).unwrap();

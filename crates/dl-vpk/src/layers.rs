@@ -47,13 +47,7 @@ impl Layers {
     /// `top` is what the user opened. `base` is the game VPK under it, if any.
     pub fn new(top: VpkArchive, base: Option<VpkArchive>) -> Self {
         let base_only = match &base {
-            Some(b) => b
-                .entries()
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| top.get(&e.path).is_none())
-                .map(|(i, _)| i)
-                .collect(),
+            Some(b) => b.entries().iter().enumerate().filter(|(_, e)| top.get(&e.path).is_none()).map(|(i, _)| i).collect(),
             None => Vec::new(),
         };
         Self { top, base, base_only }
@@ -79,11 +73,7 @@ impl Layers {
 
     /// The game supplies its own unchanged files. Only compare at the same
     /// virtual path: a copy under a new name can be a required mod dependency.
-    pub fn mod_files(
-        &self,
-        edits: BTreeMap<String, Vec<u8>>,
-        only_edits: bool,
-    ) -> Result<(Vec<(String, Vec<u8>)>, usize)> {
+    pub fn mod_files(&self, edits: BTreeMap<String, Vec<u8>>, only_edits: bool) -> Result<(Vec<(String, Vec<u8>)>, usize)> {
         self.mod_files_with(edits, only_edits, |_, _, _, _| false)
     }
 
@@ -163,18 +153,13 @@ impl Layers {
     /// Every file in the merged view: the mod's first, then the game-only ones.
     pub fn entries(&self) -> impl Iterator<Item = (Origin, &VpkEntry)> + '_ {
         let base = self.base.as_ref();
-        self.top.entries().iter().map(|e| (Origin::Mod, e)).chain(
-            self.base_only
-                .iter()
-                .filter_map(move |&i| base.map(|b| (Origin::Game, &b.entries()[i]))),
-        )
+        self.top.entries().iter().map(|e| (Origin::Mod, e)).chain(self.base_only.iter().filter_map(move |&i| base.map(|b| (Origin::Game, &b.entries()[i]))))
     }
 
     /// Case-insensitive substring search over merged paths.
     pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = (Origin, &'a VpkEntry)> + 'a {
         let q = query.to_lowercase();
-        self.entries()
-            .filter(move |(_, e)| q.is_empty() || e.path.to_lowercase().contains(&q))
+        self.entries().filter(move |(_, e)| q.is_empty() || e.path.to_lowercase().contains(&q))
     }
 
     /// One folder level of the merged view.
@@ -196,10 +181,7 @@ impl Layers {
             }
         }
         files.sort_by(|a, b| a.1.path.cmp(&b.1.path));
-        LayeredListing {
-            folders: folders.into_iter().map(|(name, file_count)| FolderInfo { name, file_count }).collect(),
-            files,
-        }
+        LayeredListing { folders: folders.into_iter().map(|(name, file_count)| FolderInfo { name, file_count }).collect(), files }
     }
 
     /// Game-only files at one level, and per-folder counts of game-only files below.
@@ -224,10 +206,7 @@ impl Layers {
         match self.get(path) {
             Some((Origin::Mod, e)) => self.top.read(e),
             Some((Origin::Game, e)) => self.base.as_ref().expect("game entry needs base").read(e),
-            None => Err(VpkError::Io(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("not in archive: {path}"),
-            ))),
+            None => Err(VpkError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("not in archive: {path}")))),
         }
     }
 
@@ -236,10 +215,7 @@ impl Layers {
         match self.get(path) {
             Some((Origin::Mod, e)) => self.top.extract(e, out_dir),
             Some((Origin::Game, e)) => self.base.as_ref().expect("game entry needs base").extract(e, out_dir),
-            None => Err(VpkError::Io(std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                format!("not in archive: {path}"),
-            ))),
+            None => Err(VpkError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("not in archive: {path}")))),
         }
     }
 }

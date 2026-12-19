@@ -42,21 +42,11 @@ pub fn graph_skeleton(bytes: &[u8]) -> Option<(String, String)> {
 pub fn graph_info(bytes: &[u8]) -> Result<GraphInfo, String> {
     let v = decode(bytes)?;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
-    let resources: Vec<String> = v
-        .get("m_resources")
-        .and_then(|x| x.as_array())
-        .map(|a| a.iter().map(|r| r.as_str().unwrap_or("").to_string()).collect())
-        .unwrap_or_default();
-    let paths: Vec<&str> = v
-        .get("m_nodePaths")
-        .and_then(|x| x.as_array())
-        .map(|a| a.iter().map(|p| p.as_str().unwrap_or("")).collect())
-        .unwrap_or_default();
-    let mut slots: Vec<GraphSlot> = resources
-        .iter()
-        .enumerate()
-        .map(|(index, clip)| GraphSlot { index, clip: clip.clone(), used_by: vec![], looping: false })
-        .collect();
+    let resources: Vec<String> =
+        v.get("m_resources").and_then(|x| x.as_array()).map(|a| a.iter().map(|r| r.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
+    let paths: Vec<&str> = v.get("m_nodePaths").and_then(|x| x.as_array()).map(|a| a.iter().map(|p| p.as_str().unwrap_or("")).collect()).unwrap_or_default();
+    let mut slots: Vec<GraphSlot> =
+        resources.iter().enumerate().map(|(index, clip)| GraphSlot { index, clip: clip.clone(), used_by: vec![], looping: false }).collect();
     for (i, n) in v.get("m_nodes").and_then(|x| x.as_array()).into_iter().flatten().enumerate() {
         let Some(slot) = n.get("m_nDataSlotIdx").and_then(|x| x.as_f64()) else { continue };
         if slot < 0.0 {
@@ -269,7 +259,13 @@ fn range_of(samples: impl Iterator<Item = f32>) -> QuantRange {
         lo = lo.min(v);
         hi = hi.max(v);
     }
-    if lo > hi { QuantRange { start: 0.0, length: 0.1 } } else if hi - lo < 1e-6 { QuantRange { start: lo, length: 0.1 } } else { QuantRange { start: lo, length: hi - lo } }
+    if lo > hi {
+        QuantRange { start: 0.0, length: 0.1 }
+    } else if hi - lo < 1e-6 {
+        QuantRange { start: lo, length: 0.1 }
+    } else {
+        QuantRange { start: lo, length: hi - lo }
+    }
 }
 
 /// The cloth event Valve's menu clips carry (harmless: it only stiffens cloth for a moment).
@@ -358,7 +354,14 @@ pub fn write_clip(template: &[u8], clip: &NmClip, new_clip: bool) -> Result<Vec<
     }
     if let Some(Kv::Array(a)) = obj_get_mut(&mut tree, "m_compressedPoseOffsets") {
         let proto = a.first().cloned().unwrap_or(Kv::UInt(0));
-        *a = offsets.iter().map(|&o| { let mut v = proto.clone(); set_num(&mut v, o as f64); v }).collect();
+        *a = offsets
+            .iter()
+            .map(|&o| {
+                let mut v = proto.clone();
+                set_num(&mut v, o as f64);
+                v
+            })
+            .collect();
     }
     if let Some(rm) = obj_get_mut(&mut tree, "m_rootMotion") {
         if let Some(x) = obj_get_mut(rm, "m_nNumFrames") {
@@ -588,7 +591,6 @@ pub use morphic::model::Quat as AnimQuat;
 pub fn decode_skeleton(vnmskel_c: &[u8]) -> Result<NmSkeleton, String> {
     morphic::model::decode_nm_skeleton(vnmskel_c).map_err(|e| e.to_string())
 }
-
 
 // ---- Menu camera repair ---------------------------------------------------------------------
 

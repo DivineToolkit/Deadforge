@@ -206,20 +206,69 @@ fn name_hash(n: &str) -> u64 {
 
 /// Arrays whose entries name nodes by index under these keys.
 const NODE_LISTS: &[&str] = &[
-    "m_NodeBases", "m_SimdNodeBases", "m_Quads", "m_SimdQuads", "m_Tris", "m_SimdTris", "m_SimdRods", "m_SimdRodsAnim", "m_Rods", "m_Twists", "m_HingeLimits", "m_AxialEdges",
-    "m_CtrlOffsets", "m_CollisionPlanes", "m_TaperedCapsuleRigids", "m_SphereRigids", "m_BoxRigids", "m_FitMatrices", "m_FitWeights", "m_ReverseOffsets", "m_AnimStrayRadii",
-    "m_SimdAnimStrayRadii", "m_KelagerBends", "m_CtrlSoftOffsets", "m_JiggleBones", "m_LockToParent", "m_SpringIntegrator", "m_SimdSpringIntegrator",
+    "m_NodeBases",
+    "m_SimdNodeBases",
+    "m_Quads",
+    "m_SimdQuads",
+    "m_Tris",
+    "m_SimdTris",
+    "m_SimdRods",
+    "m_SimdRodsAnim",
+    "m_Rods",
+    "m_Twists",
+    "m_HingeLimits",
+    "m_AxialEdges",
+    "m_CtrlOffsets",
+    "m_CollisionPlanes",
+    "m_TaperedCapsuleRigids",
+    "m_SphereRigids",
+    "m_BoxRigids",
+    "m_FitMatrices",
+    "m_FitWeights",
+    "m_ReverseOffsets",
+    "m_AnimStrayRadii",
+    "m_SimdAnimStrayRadii",
+    "m_KelagerBends",
+    "m_CtrlSoftOffsets",
+    "m_JiggleBones",
+    "m_LockToParent",
+    "m_SpringIntegrator",
+    "m_SimdSpringIntegrator",
 ];
-const NODE_KEYS: &[&str] = &["nNode", "nNodeX0", "nNodeX1", "nNodeY0", "nNodeY1", "nCtrlParent", "nCtrlChild", "nChildNode", "nBoneCtrl", "nTargetNode", "nNodeOrient", "nNodeEnd", "m_nNode"];
+const NODE_KEYS: &[&str] = &[
+    "nNode",
+    "nNodeX0",
+    "nNodeX1",
+    "nNodeY0",
+    "nNodeY1",
+    "nCtrlParent",
+    "nCtrlChild",
+    "nChildNode",
+    "nBoneCtrl",
+    "nTargetNode",
+    "nNodeOrient",
+    "nNodeEnd",
+    "m_nNode",
+];
 /// Plain arrays of node indices.
 const NODE_INDEX: &[&str] = &["m_FreeNodes", "m_WorldCollisionNodes", "m_LockToGoal"];
 /// One entry per node / per simulated node.
-const PER_NODE: &[&str] = &["m_CtrlHash", "m_CtrlName", "m_InitPose", "m_NodeIntegrator", "m_NodeInvMasses", "m_SkelParents", "m_LocalRotation", "m_LocalForce"];
+const PER_NODE: &[&str] =
+    &["m_CtrlHash", "m_CtrlName", "m_InitPose", "m_NodeIntegrator", "m_NodeInvMasses", "m_SkelParents", "m_LocalRotation", "m_LocalForce"];
 const PER_DYN: &[&str] = &["m_NodeCollisionRadii", "m_DynNodeFriction", "m_DynNodeVertexSet", "m_DynNodeWindBases"];
 /// Handled one by one, or without node numbers in them.
 const OTHER: &[&str] = &[
-    "m_Ropes", "m_TreeParents", "m_TreeCollisionMasks", "m_TreeChildren", "m_SourceElems", "m_VertexSetNames", "m_VertexMaps", "m_VertexMapValues", "m_Effects",
-    "m_RigidColliderPriorities", "m_WorldCollisionParams",
+    "m_Ropes",
+    "m_TreeParents",
+    "m_TreeCollisionMasks",
+    "m_TreeChildren",
+    "m_SourceElems",
+    "m_VertexSetNames",
+    "m_VertexMaps",
+    "m_VertexMapValues",
+    "m_Effects",
+    "m_RigidColliderPriorities",
+    "m_WorldCollisionParams",
 ];
 
 fn remap(v: &mut Value, map: &[usize]) {
@@ -404,7 +453,11 @@ struct NewNode {
 /// Bones that must never be simulated: the camera, what aims, weapons and IK helpers.
 fn off_limits(b: &str) -> bool {
     let b = b.to_lowercase();
-    b.starts_with("cam_") || b.ends_with("_cam") || b == "cam" || b.starts_with("root") || b.starts_with("ik_")
+    b.starts_with("cam_")
+        || b.ends_with("_cam")
+        || b == "cam"
+        || b.starts_with("root")
+        || b.starts_with("ik_")
         || ["camera", "aim", "eye_target", "iktarget", "_offset", "weapon", "muzzle", "attach"].iter().any(|x| b.contains(x))
 }
 
@@ -676,8 +729,12 @@ fn merge(fe: &mut Value, phys: &Value, sk: &Skeleton, chains: &[AddChain], body:
         arr(fe, "m_InitPose")?[i] = fs(&[p[0], p[1], p[2], 1.0, q[0], q[1], q[2], q[3]]);
         arr(fe, "m_SkelParents")?[i] = Value::Int(parent);
         arr(fe, "m_NodeInvMasses")?[i] = f(0.0);
-        arr(fe, "m_NodeIntegrator")?[i] =
-            obj(vec![("flPointDamping", f(0.0)), ("flAnimationForceAttraction", f(force)), ("flAnimationVertexAttraction", f(vertex)), ("flGravity", f(360.0 * gravity))]);
+        arr(fe, "m_NodeIntegrator")?[i] = obj(vec![
+            ("flPointDamping", f(0.0)),
+            ("flAnimationForceAttraction", f(force)),
+            ("flAnimationVertexAttraction", f(vertex)),
+            ("flGravity", f(360.0 * gravity)),
+        ]);
         Ok(())
     };
     for b in &new_body {
@@ -722,7 +779,13 @@ fn merge(fe: &mut Value, phys: &Value, sk: &Skeleton, chains: &[AddChain], body:
     }
     let w0 = |r: &Rod| if r.a < s1 { 0.0 } else { 0.5 };
     for r in &rods {
-        arr(fe, "m_Rods")?.push(obj(vec![("nNode", us(&[r.a, r.b])), ("flMaxDist", f(r.len)), ("flMinDist", f(r.len)), ("flWeight0", f(w0(r))), ("flRelaxationFactor", f(r.relax))]));
+        arr(fe, "m_Rods")?.push(obj(vec![
+            ("nNode", us(&[r.a, r.b])),
+            ("flMaxDist", f(r.len)),
+            ("flMinDist", f(r.len)),
+            ("flWeight0", f(w0(r))),
+            ("flRelaxationFactor", f(r.relax)),
+        ]));
     }
     // Bare chains use ordered swing/twist pairs. The shared top is fixed in
     // position but can turn toward the average of its branches.
@@ -738,10 +801,7 @@ fn merge(fe: &mut Value, phys: &Value, sk: &Skeleton, chains: &[AddChain], body:
             let (a, b) = (place[&pair[0]], place[&pair[1]]);
             let count = branches.entry(a).or_insert(usize::from(i > 0));
             *count += 1;
-            let make = |o, e, twist, swing| obj(vec![
-                ("nNodeOrient", u(o)), ("nNodeEnd", u(e)),
-                ("flTwistRelax", f(twist)), ("flSwingRelax", f(swing)),
-            ]);
+            let make = |o, e, twist, swing| obj(vec![("nNodeOrient", u(o)), ("nNodeEnd", u(e)), ("flTwistRelax", f(twist)), ("flSwingRelax", f(swing))]);
             twists.push(make(a, b, if i == 0 { 0.0 } else { 0.382 * relax }, 1.0 / *count as f64));
             twists.push(make(b, a, 0.618 * relax, if i + 2 == c.bones.len() { 1.0 } else { 0.0 }));
         }
@@ -856,12 +916,28 @@ fn merge(fe: &mut Value, phys: &Value, sk: &Skeleton, chains: &[AddChain], body:
             j.push((k, f(far)));
         }
         for z in [
-            "m_flMinYaw", "m_flMaxYaw", "m_flYawFriction", "m_flYawBounce", "m_flMinPitch", "m_flMaxPitch", "m_flPitchFriction", "m_flPitchBounce", "m_flBaseMass", "m_flBaseLeftFriction",
-            "m_flBaseUpFriction", "m_flBaseForwardFriction",
+            "m_flMinYaw",
+            "m_flMaxYaw",
+            "m_flYawFriction",
+            "m_flYawBounce",
+            "m_flMinPitch",
+            "m_flMaxPitch",
+            "m_flPitchFriction",
+            "m_flPitchBounce",
+            "m_flBaseMass",
+            "m_flBaseLeftFriction",
+            "m_flBaseUpFriction",
+            "m_flBaseForwardFriction",
         ] {
             j.push((z, f(0.0)));
         }
-        j.extend([("m_flRadius0", f(1.0)), ("m_flRadius1", f(1.0)), ("m_vPoint0", fs(&[0.0, 0.0, 0.0])), ("m_vPoint1", fs(&[JIGGLE_LEN, 0.0, 0.0])), ("m_nCollisionMask", u(0))]);
+        j.extend([
+            ("m_flRadius0", f(1.0)),
+            ("m_flRadius1", f(1.0)),
+            ("m_vPoint0", fs(&[0.0, 0.0, 0.0])),
+            ("m_vPoint1", fs(&[JIGGLE_LEN, 0.0, 0.0])),
+            ("m_nCollisionMask", u(0)),
+        ]);
         arr(fe, "m_JiggleBones")?.push(obj(vec![("m_nNode", u(place[&c.bones[0]])), ("m_nJiggleParent", Value::UInt(0xFFFF_FFFF)), ("m_jiggleBone", obj(j))]));
     }
 
@@ -871,7 +947,13 @@ fn merge(fe: &mut Value, phys: &Value, sk: &Skeleton, chains: &[AddChain], body:
     for b in &body {
         for s in &shapes[*b] {
             let (key, sphere) = if s.len() == 2 { (RIGIDS[0], Value::Array(s.iter().map(|p| fs(p)).collect())) } else { (RIGIDS[1], fs(&s[0])) };
-            arr(fe, key)?.push(obj(vec![("vSphere", sphere), ("nNode", u(place[b.as_str()])), ("nCollisionMask", u(15)), ("nVertexMapIndex", u(65535)), ("nFlags", u(0))]));
+            arr(fe, key)?.push(obj(vec![
+                ("vSphere", sphere),
+                ("nNode", u(place[b.as_str()])),
+                ("nCollisionMask", u(15)),
+                ("nVertexMapIndex", u(65535)),
+                ("nFlags", u(0)),
+            ]));
         }
     }
     let after = totals(fe);
@@ -1162,10 +1244,10 @@ fn extras(bytes: &[u8]) -> (usize, Vec<Jiggle>) {
 
 pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
     let Some(fe) = fe_value(bytes) else { return Default::default() };
-    let twists = list(&fe, "m_Twists").iter().filter_map(|t| {
-        Some((num(t, "nNodeOrient"), num(t, "nNodeEnd"),
-              float(get(t, "flTwistRelax")?), float(get(t, "flSwingRelax")?)))
-    }).collect();
+    let twists = list(&fe, "m_Twists")
+        .iter()
+        .filter_map(|t| Some((num(t, "nNodeOrient"), num(t, "nNodeEnd"), float(get(t, "flTwistRelax")?), float(get(t, "flSwingRelax")?))))
+        .collect();
     let jiggles = list(&fe, "m_JiggleBones")
         .iter()
         .filter_map(|j| {
@@ -1189,10 +1271,7 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
                     [g("m_flBaseMinUp"), g("m_flBaseMaxUp")],
                 ],
                 // Blender's paired yaw/pitch limits compile to flags 61 vs 49 without them.
-                swing_limits: (flags & 12 == 12).then(|| [
-                    [g("m_flMinYaw"), g("m_flMaxYaw")],
-                    [g("m_flMinPitch"), g("m_flMaxPitch")],
-                ]),
+                swing_limits: (flags & 12 == 12).then(|| [[g("m_flMinYaw"), g("m_flMaxYaw")], [g("m_flMinPitch"), g("m_flMaxPitch")]]),
             })
         })
         .collect();
@@ -1365,7 +1444,17 @@ fn add_hips(fe: &mut Value, bytes: &[u8]) -> R<()> {
 /// swing too. Returns the node's new number.
 fn unfreeze(fe: &mut Value, sk: &Skeleton, i: usize, parent: usize) -> R<()> {
     let (n, s) = (num(fe, "m_nNodeCount"), num(fe, "m_nStaticNodes"));
-    let map: Vec<usize> = (0..n).map(|j| if j == i { s - 1 } else if j > i && j < s { j - 1 } else { j }).collect();
+    let map: Vec<usize> = (0..n)
+        .map(|j| {
+            if j == i {
+                s - 1
+            } else if j > i && j < s {
+                j - 1
+            } else {
+                j
+            }
+        })
+        .collect();
     renumber(fe, &map, s, n, s - 1)?;
     let ropes = num(fe, "m_nRopeCount");
     for x in arr(fe, "m_Ropes")?.iter_mut().skip(ropes) {
@@ -1395,7 +1484,13 @@ fn unfreeze(fe: &mut Value, sk: &Skeleton, i: usize, parent: usize) -> R<()> {
     arr(fe, "m_NodeInvMasses")?[me] = f(1.0 / (8.0 * len));
     arr(fe, "m_SkelParents")?[me] = Value::Int(up as i64);
     let w = 0.5;
-    arr(fe, "m_Rods")?.push(obj(vec![("nNode", us(&[me, up])), ("flMaxDist", f(len)), ("flMinDist", f(len)), ("flWeight0", f(w)), ("flRelaxationFactor", f(1.0))]));
+    arr(fe, "m_Rods")?.push(obj(vec![
+        ("nNode", us(&[me, up])),
+        ("flMaxDist", f(len)),
+        ("flMinDist", f(len)),
+        ("flWeight0", f(w)),
+        ("flRelaxationFactor", f(1.0)),
+    ]));
     let four = |x: f64| fs(&[x; 4]);
     arr(fe, "m_SimdRods")?.push(obj(vec![
         ("nNode", Value::Array(vec![us(&[me; 4]), us(&[up; 4])])),
@@ -1467,17 +1562,23 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
         }
         n
     };
-    let below = |i: usize| (s..all.len()).filter(|&j| {
-        let (mut k, mut n) = (j, 0);
-        while k != i && n < 64 {
-            n += 1;
-            match up.get(k).and_then(|&p| usize::try_from(p).ok()) {
-                Some(p) => k = p,
-                None => return false,
-            }
-        }
-        k == i
-    }).map(depth).max().unwrap_or(1);
+    let below = |i: usize| {
+        (s..all.len())
+            .filter(|&j| {
+                let (mut k, mut n) = (j, 0);
+                while k != i && n < 64 {
+                    n += 1;
+                    match up.get(k).and_then(|&p| usize::try_from(p).ok()) {
+                        Some(p) => k = p,
+                        None => return false,
+                    }
+                }
+                k == i
+            })
+            .map(depth)
+            .max()
+            .unwrap_or(1)
+    };
     let l = amount.clamp(0.0, 1.0);
     let mut masks: Vec<usize> = Vec::new();
     for i in s..all.len() {
@@ -1566,13 +1667,21 @@ pub fn leashes(bytes: &[u8]) -> Vec<(Vec<kv3::Seg>, usize, f64)> {
     let mut out = vec![];
     for (i, e) in list(&fe, "m_AnimStrayRadii").iter().enumerate() {
         if let Some(n) = list(e, "nNode").first().and_then(int) {
-            out.push((vec![key("m_pFeModel"), key("m_AnimStrayRadii"), kv3::Seg::Index(i), key("flMaxDist")], n as usize, get(e, "flMaxDist").map_or(0.0, float)));
+            out.push((
+                vec![key("m_pFeModel"), key("m_AnimStrayRadii"), kv3::Seg::Index(i), key("flMaxDist")],
+                n as usize,
+                get(e, "flMaxDist").map_or(0.0, float),
+            ));
         }
     }
     for (i, e) in list(&fe, "m_SimdAnimStrayRadii").iter().enumerate() {
         if let Some(Value::Array(a)) = list(e, "nNode").first() {
             for (k, (n, d)) in a.iter().zip(floats(get(e, "flMaxDist").unwrap_or(&Value::Null))).enumerate() {
-                out.push((vec![key("m_pFeModel"), key("m_SimdAnimStrayRadii"), kv3::Seg::Index(i), key("flMaxDist"), kv3::Seg::Index(k)], int(n).unwrap_or(-1) as usize, d));
+                out.push((
+                    vec![key("m_pFeModel"), key("m_SimdAnimStrayRadii"), kv3::Seg::Index(i), key("flMaxDist"), kv3::Seg::Index(k)],
+                    int(n).unwrap_or(-1) as usize,
+                    d,
+                ));
             }
         }
     }

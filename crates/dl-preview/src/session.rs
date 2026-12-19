@@ -10,9 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use morphic::model::{
-    decode_nm_clip, decode_nm_skeleton, nm_clip_to_clip, Clip, Model, NmClip, NmSkeleton, Skeleton,
-};
+use morphic::model::{decode_nm_clip, decode_nm_skeleton, nm_clip_to_clip, Clip, Model, NmClip, NmSkeleton, Skeleton};
 use serde::{Deserialize, Serialize};
 
 use crate::{clip_motion, glb_from_model, model_stats, FileResolver, ModelStats, PreviewError};
@@ -139,17 +137,9 @@ fn nm_preview(nm: &NmClip, skel: &NmSkeleton, skeleton: &Skeleton, name: &str) -
 /// node names match the model GLB, which is how the viewer attaches it.
 fn clip_to_glb(skeleton: &Skeleton, clip: Clip) -> Result<Vec<u8>, PreviewError> {
     if clip.tracks.is_empty() {
-        return Err(PreviewError::Decode(format!(
-            "clip {} animates none of this model's bones",
-            clip.name
-        )));
+        return Err(PreviewError::Decode(format!("clip {} animates none of this model's bones", clip.name)));
     }
-    let holder = Model {
-        skeleton: skeleton.clone(),
-        meshes: Vec::new(),
-        animations: vec![clip],
-        cloth: None,
-    };
+    let holder = Model { skeleton: skeleton.clone(), meshes: Vec::new(), animations: vec![clip], cloth: None };
     morphic::model::to_glb(&holder).map_err(|e| PreviewError::Decode(e.to_string()))
 }
 
@@ -170,13 +160,8 @@ fn embedded_info(index: usize, c: &Clip) -> ClipInfo {
 
 impl ModelSession {
     /// Decode a `.vmdl_c` and find its clips. `model_path` is its path inside the game.
-    pub fn open(
-        vmdl_c: &[u8],
-        model_path: &str,
-        src: &dyn ResourceSource,
-    ) -> Result<Self, PreviewError> {
-        let model =
-            morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
+    pub fn open(vmdl_c: &[u8], model_path: &str, src: &dyn ResourceSource) -> Result<Self, PreviewError> {
+        let model = morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
         let names: Vec<String> = model.skeleton.bones.iter().map(|b| b.name.clone()).collect();
         let mut session = Self::from_model(model, model_path, src);
         session.constraints = crate::constraints::model_constraints(vmdl_c, &names);
@@ -203,16 +188,7 @@ impl ModelSession {
         loose.sort_by(|a, b| a.name.cmp(&b.name));
 
         let stats = model_stats(&model, embedded.len() + loose.len());
-        Self {
-            model,
-            embedded,
-            movement: Default::default(),
-            loose,
-            model_dir: dir.to_string(),
-            model_stem: stem.to_string(),
-            stats,
-            constraints: Vec::new(),
-        }
+        Self { model, embedded, movement: Default::default(), loose, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
     }
 
     pub fn stats(&self) -> &ModelStats {
@@ -222,8 +198,7 @@ impl ModelSession {
     /// Every playable clip: embedded ones first, then loose ones by name.
     pub fn clips(&self) -> Vec<ClipInfo> {
         let n = self.embedded.len();
-        let mut out: Vec<ClipInfo> =
-            self.embedded.iter().enumerate().map(|(i, c)| embedded_info(i, c)).collect();
+        let mut out: Vec<ClipInfo> = self.embedded.iter().enumerate().map(|(i, c)| embedded_info(i, c)).collect();
         out.extend(self.loose.iter().enumerate().map(|(i, l)| ClipInfo {
             index: n + i,
             name: l.name.clone(),
@@ -239,11 +214,7 @@ impl ModelSession {
     }
 
     /// The textured mesh in bind pose (no clips).
-    pub fn glb(
-        &self,
-        src: &dyn ResourceSource,
-        max_texture_edge: u32,
-    ) -> Result<Vec<u8>, PreviewError> {
+    pub fn glb(&self, src: &dyn ResourceSource, max_texture_edge: u32) -> Result<Vec<u8>, PreviewError> {
         Ok(glb_from_model(self.model.clone(), src, max_texture_edge)?.glb)
     }
 
@@ -254,21 +225,12 @@ impl ModelSession {
             let motion = clip_motion::samples(&self.movement, c);
             (c.clone(), false, ClipKind::Embedded, motion)
         } else {
-            let l = self
-                .loose
-                .get(index.wrapping_sub(n))
-                .ok_or_else(|| PreviewError::Decode(format!("no clip number {index}")))?;
-            let bytes = src
-                .resolve(&l.path)
-                .ok_or_else(|| PreviewError::Decode(format!("clip file not found: {}", l.path)))?;
-            let nm = decode_nm_clip(&bytes)
-                .map_err(|e| PreviewError::Decode(format!("clip {}: {e}", l.name)))?;
+            let l = self.loose.get(index.wrapping_sub(n)).ok_or_else(|| PreviewError::Decode(format!("no clip number {index}")))?;
+            let bytes = src.resolve(&l.path).ok_or_else(|| PreviewError::Decode(format!("clip file not found: {}", l.path)))?;
+            let nm = decode_nm_clip(&bytes).map_err(|e| PreviewError::Decode(format!("clip {}: {e}", l.name)))?;
             let skel_path = nm_skeleton_path(&nm.skeleton_ref, &self.model_dir, &self.model_stem);
-            let skel_bytes = src.resolve(&skel_path).ok_or_else(|| {
-                PreviewError::Decode(format!("animation skeleton not found: {skel_path}"))
-            })?;
-            let skel = decode_nm_skeleton(&skel_bytes)
-                .map_err(|e| PreviewError::Decode(format!("skeleton {skel_path}: {e}")))?;
+            let skel_bytes = src.resolve(&skel_path).ok_or_else(|| PreviewError::Decode(format!("animation skeleton not found: {skel_path}")))?;
+            let skel = decode_nm_skeleton(&skel_bytes).map_err(|e| PreviewError::Decode(format!("skeleton {skel_path}: {e}")))?;
             let (clip, additive) = nm_preview(&nm, &skel, &self.model.skeleton, &l.name);
             let motion = clip_motion::loose(&bytes, clip.frame_count).unwrap_or_default();
             (clip, additive, ClipKind::Loose, motion)
@@ -292,13 +254,7 @@ impl ModelSession {
 
     /// Materials the model uses, with their shader, feature flags and textures.
     pub fn materials(&self, src: &dyn ResourceSource) -> Vec<MaterialInfo> {
-        let paths: BTreeSet<&str> = self
-            .model
-            .meshes
-            .iter()
-            .flat_map(|m| &m.primitives)
-            .map(|p| p.material.as_str())
-            .collect();
+        let paths: BTreeSet<&str> = self.model.meshes.iter().flat_map(|m| &m.primitives).map(|p| p.material.as_str()).collect();
 
         paths
             .into_iter()
@@ -311,43 +267,21 @@ impl ModelSession {
                         file,
                         found: true,
                         shader: m.shader_name.clone(),
-                        features: m
-                            .int_params
-                            .iter()
-                            .filter(|(k, v)| k.starts_with("F_") && **v != 0)
-                            .map(|(k, _)| k.clone())
-                            .collect(),
+                        features: m.int_params.iter().filter(|(k, v)| k.starts_with("F_") && **v != 0).map(|(k, _)| k.clone()).collect(),
                         textures: m
                             .texture_params
                             .iter()
-                            .map(|(slot, p)| TextureRef {
-                                slot: slot.clone(),
-                                path: p.clone(),
-                                file: compiled(p),
-                                found: src.contains(&compiled(p)),
-                            })
+                            .map(|(slot, p)| TextureRef { slot: slot.clone(), path: p.clone(), file: compiled(p), found: src.contains(&compiled(p)) })
                             .collect(),
                     },
-                    None => MaterialInfo {
-                        path: path.to_string(),
-                        file,
-                        found: false,
-                        shader: String::new(),
-                        features: Vec::new(),
-                        textures: Vec::new(),
-                    },
+                    None => MaterialInfo { path: path.to_string(), file, found: false, shader: String::new(), features: Vec::new(), textures: Vec::new() },
                 }
             })
             .collect()
     }
 
     pub fn summary(&self, src: &dyn ResourceSource) -> SessionSummary {
-        SessionSummary {
-            stats: self.stats.clone(),
-            clips: self.clips(),
-            materials: self.materials(src),
-            constraints: self.constraints.clone(),
-        }
+        SessionSummary { stats: self.stats.clone(), clips: self.clips(), materials: self.materials(src), constraints: self.constraints.clone() }
     }
 }
 
@@ -376,11 +310,7 @@ mod tests {
     }
     impl ResourceSource for Listing {
         fn list_files(&self, dir: &str, suffix: &str) -> Vec<String> {
-            self.0
-                .iter()
-                .filter(|p| p.starts_with(dir) && p.ends_with(suffix))
-                .map(|p| (*p).to_string())
-                .collect()
+            self.0.iter().filter(|p| p.starts_with(dir) && p.ends_with(suffix)).map(|p| (*p).to_string()).collect()
         }
         fn contains(&self, _: &str) -> bool {
             false
@@ -398,9 +328,7 @@ mod tests {
     /// Root bone bobs up and spins one full turn over `frames` frames.
     pub(crate) fn bob_and_spin(name: &str, frames: usize, fps: f32) -> Clip {
         let t = |i: usize| i as f32 / (frames - 1) as f32;
-        let translations = (0..frames)
-            .map(|i| Vec3 { x: 0.0, y: 0.0, z: 25.0 * (t(i) * std::f32::consts::TAU).sin() })
-            .collect();
+        let translations = (0..frames).map(|i| Vec3 { x: 0.0, y: 0.0, z: 25.0 * (t(i) * std::f32::consts::TAU).sin() }).collect();
         let rotations = (0..frames)
             .map(|i| {
                 let a = t(i) * std::f32::consts::TAU;
@@ -412,12 +340,7 @@ mod tests {
             fps,
             frame_count: frames,
             looping: true,
-            tracks: vec![BoneTrack {
-                bone: 0,
-                translations: Some(translations),
-                rotations: Some(rotations),
-                scales: None,
-            }],
+            tracks: vec![BoneTrack { bone: 0, translations: Some(translations), rotations: Some(rotations), scales: None }],
         }
     }
 
@@ -434,24 +357,12 @@ mod tests {
 
     #[test]
     fn clips_list_embedded_then_loose_by_name() {
-        let src = Listing(vec![
-            "models/h/clips/walk.vnmclip_c",
-            "models/h/clips/idle.vnmclip_c",
-            "models/h/clips/readme.txt",
-            "models/other/clips/nope.vnmclip_c",
-        ]);
+        let src =
+            Listing(vec!["models/h/clips/walk.vnmclip_c", "models/h/clips/idle.vnmclip_c", "models/h/clips/readme.txt", "models/other/clips/nope.vnmclip_c"]);
         let s = ModelSession::from_model(animated_sphere(), "models/h/h.vmdl_c", &src);
         let clips = s.clips();
         let names: Vec<_> = clips.iter().map(|c| (c.index, c.name.as_str(), c.kind)).collect();
-        assert_eq!(
-            names,
-            vec![
-                (0, "bob", ClipKind::Embedded),
-                (1, "spin", ClipKind::Embedded),
-                (2, "idle", ClipKind::Loose),
-                (3, "walk", ClipKind::Loose),
-            ]
-        );
+        assert_eq!(names, vec![(0, "bob", ClipKind::Embedded), (1, "spin", ClipKind::Embedded), (2, "idle", ClipKind::Loose), (3, "walk", ClipKind::Loose),]);
         assert_eq!(s.stats().clips, 4);
         assert_eq!(clips[0].duration, Some(1.0)); // 30 intervals at 30 fps
         assert_eq!(clips[2].duration, None); // unknown until played
@@ -478,10 +389,7 @@ mod tests {
     fn movement_is_separate_from_root_bone_channels_and_only_sent_on_playback() {
         let mut s = ModelSession::from_model(animated_sphere(), "models/h/h.vmdl_c", &Fixtures);
         let original = s.clip_glb(0, &Fixtures).unwrap();
-        s.movement.insert("bob".to_owned(), vec![
-            (10, [5.0, 0.0, 0.0, 0.0]),
-            (30, [25.0, 4.0, 0.0, 1.0]),
-        ]);
+        s.movement.insert("bob".to_owned(), vec![(10, [5.0, 0.0, 0.0, 0.0]), (30, [25.0, 4.0, 0.0, 1.0])]);
         assert!(serde_json::to_value(s.clips()).unwrap()[0].get("root_motion").is_none());
         let played = s.clip_glb(0, &Fixtures).unwrap();
         assert_eq!(original.glb, played.glb);

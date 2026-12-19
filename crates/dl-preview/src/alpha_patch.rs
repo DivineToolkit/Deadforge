@@ -81,15 +81,7 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8]) -> Result<AlphaPatch, PreviewError
     if crate::texture_fix::mark_mips_raw(&mut out) == crate::texture_fix::MipTable::Unexpected {
         return Err(PreviewError::Png("could not update the texture's mip size table".into()));
     }
-    Ok(AlphaPatch {
-        vtex_c: out,
-        width: aw,
-        height: ah,
-        png_width: pw,
-        png_height: ph,
-        transparent: clear as f32 / (aw * ah) as f32,
-        alpha,
-    })
+    Ok(AlphaPatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, transparent: clear as f32 / (aw * ah) as f32, alpha })
 }
 
 /// The rebuilt texture after [`replace_image`].

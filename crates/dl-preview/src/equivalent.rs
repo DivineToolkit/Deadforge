@@ -10,9 +10,7 @@ pub fn same_ui_image(a: &[u8], b: &[u8]) -> bool {
 fn normalized(bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
     let info = morphic::inspect(bytes).ok()?;
     if info.depth != 1
-        || info
-            .flags
-            .intersects(TextureFlags::CUBE_TEXTURE | TextureFlags::VOLUME_TEXTURE)
+        || info.flags.intersects(TextureFlags::CUBE_TEXTURE | TextureFlags::VOLUME_TEXTURE)
         || !(1..=15).contains(&info.mip_count)
         || u32::from(info.width) * u32::from(info.height) > 4096 * 4096
     {
@@ -51,10 +49,7 @@ fn compare(a: &[u8], b: &[u8]) -> Option<bool> {
         return Some(false);
     }
     for mip in 0..morphic::inspect(&a).ok()?.mip_count {
-        let options = morphic::DecodeOptions {
-            mip,
-            ..Default::default()
-        };
+        let options = morphic::DecodeOptions { mip, ..Default::default() };
         let l = morphic::decode_at(&a, &options).ok()?;
         let r = morphic::decode_at(&b, &options).ok()?;
         if l.width != r.width || l.height != r.height || l.width == 0 || l.height == 0 {
@@ -80,9 +75,7 @@ mod tests {
         let mut pixels = vec![255; 32 * 32 * 4];
         pixels[3] = pixel;
         let mut png = Vec::new();
-        PngEncoder::new_with_quality(&mut png, compression, FilterType::NoFilter)
-            .write_image(&pixels, 32, 32, image::ExtendedColorType::Rgba8)
-            .unwrap();
+        PngEncoder::new_with_quality(&mut png, compression, FilterType::NoFilter).write_image(&pixels, 32, 32, image::ExtendedColorType::Rgba8).unwrap();
         morphic::encode_vtex_png_rgba8888_from_png(&png, TextureFlags::empty()).unwrap()
     }
 
@@ -92,10 +85,7 @@ mod tests {
         let repacked = image_bytes(255, CompressionType::Best);
         assert_ne!(stock, repacked);
         assert!(same_ui_image(&stock, &repacked));
-        assert!(!same_ui_image(
-            &stock,
-            &image_bytes(254, CompressionType::Best)
-        ));
+        assert!(!same_ui_image(&stock, &image_bytes(254, CompressionType::Best)));
         assert!(!same_ui_image(&stock, &repacked[..20]));
     }
 }

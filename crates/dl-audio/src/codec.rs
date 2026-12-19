@@ -4,8 +4,7 @@ use crate::{resample, AudioError, Pcm};
 use std::io::Cursor;
 
 use symphonia::core::{
-    audio::SampleBuffer, codecs::DecoderOptions, errors::Error as SymErr, formats::FormatOptions,
-    io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
+    audio::SampleBuffer, codecs::DecoderOptions, errors::Error as SymErr, formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint,
 };
 
 fn dec_err(m: impl std::fmt::Display) -> AudioError {
@@ -22,13 +21,8 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, AudioError> {
         .format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default())
         .map_err(|_| dec_err("not a supported audio file (MP3, WAV, OGG, FLAC, M4A)"))?;
     let mut format = probed.format;
-    let track = format
-        .default_track()
-        .ok_or_else(|| dec_err("no audio track"))?
-        .clone();
-    let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
-        .map_err(dec_err)?;
+    let track = format.default_track().ok_or_else(|| dec_err("no audio track"))?.clone();
+    let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(dec_err)?;
 
     let mut rate = track.codec_params.sample_rate.unwrap_or(0);
     let mut data: Vec<Vec<f32>> = Vec::new();

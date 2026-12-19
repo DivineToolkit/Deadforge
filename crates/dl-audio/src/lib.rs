@@ -69,22 +69,44 @@ fn bad<T>(m: impl Into<String>) -> Result<T, AudioError> {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
     /// Keep only `start..end`.
-    Trim { start: f64, end: f64 },
+    Trim {
+        start: f64,
+        end: f64,
+    },
     /// Remove `start..end` and join what is left.
-    Cut { start: f64, end: f64 },
-    Gain { db: f64 },
+    Cut {
+        start: f64,
+        end: f64,
+    },
+    Gain {
+        db: f64,
+    },
     /// Scale so the loudest sample sits at `peak_db` (for example -1).
-    Normalize { peak_db: f64 },
-    FadeIn { secs: f64 },
-    FadeOut { secs: f64 },
+    Normalize {
+        peak_db: f64,
+    },
+    FadeIn {
+        secs: f64,
+    },
+    FadeOut {
+        secs: f64,
+    },
     Reverse,
     /// Tape-style: 2.0 is twice as fast and an octave up. Pitch moves with speed.
-    Speed { factor: f64 },
-    Echo { delay_ms: f64, feedback: f64, mix: f64 },
+    Speed {
+        factor: f64,
+    },
+    Echo {
+        delay_ms: f64,
+        feedback: f64,
+        mix: f64,
+    },
     /// Walkie-talkie: band-limit to roughly 400 Hz to 3.4 kHz and add light distortion.
     Radio,
     /// Drop quiet audio at the start and end.
-    TrimSilence { threshold_db: f64 },
+    TrimSilence {
+        threshold_db: f64,
+    },
     /// Mix all channels down to one.
     Mono,
 }
@@ -194,11 +216,7 @@ pub fn apply(pcm: &mut Pcm, op: &Op) -> Result<(), AudioError> {
                 return bad("echo feedback must be 0 to 0.95 and mix 0 to 1");
             }
             let d = ((delay_ms / 1000.0) * pcm.rate as f64).round().max(1.0) as usize;
-            let reps = if feedback <= 0.0 {
-                1
-            } else {
-                (0.001f64.ln() / feedback.ln()).ceil().clamp(1.0, 8.0) as usize
-            };
+            let reps = if feedback <= 0.0 { 1 } else { (0.001f64.ln() / feedback.ln()).ceil().clamp(1.0, 8.0) as usize };
             let (fb, mx) = (feedback as f32, mix as f32);
             for c in &mut pcm.data {
                 let n = c.len() + d * reps;
@@ -218,12 +236,8 @@ pub fn apply(pcm: &mut Pcm, op: &Op) -> Result<(), AudioError> {
             let before = pcm.peak();
             let hi = (pcm.rate as f64 * 0.45).min(3400.0);
             for c in &mut pcm.data {
-                let mut stages = [
-                    Biquad::highpass(pcm.rate, 400.0),
-                    Biquad::highpass(pcm.rate, 400.0),
-                    Biquad::lowpass(pcm.rate, hi),
-                    Biquad::lowpass(pcm.rate, hi),
-                ];
+                let mut stages =
+                    [Biquad::highpass(pcm.rate, 400.0), Biquad::highpass(pcm.rate, 400.0), Biquad::lowpass(pcm.rate, hi), Biquad::lowpass(pcm.rate, hi)];
                 for s in c.iter_mut() {
                     let mut v = *s as f64;
                     for st in &mut stages {
@@ -266,9 +280,7 @@ pub fn apply(pcm: &mut Pcm, op: &Op) -> Result<(), AudioError> {
             let n = pcm.channels();
             if n > 1 {
                 let len = pcm.len();
-                let mixed: Vec<f32> = (0..len)
-                    .map(|i| pcm.data.iter().map(|c| c[i]).sum::<f32>() / n as f32)
-                    .collect();
+                let mixed: Vec<f32> = (0..len).map(|i| pcm.data.iter().map(|c| c[i]).sum::<f32>() / n as f32).collect();
                 pcm.data = vec![mixed];
             }
         }
@@ -285,10 +297,7 @@ pub fn split(pcm: &Pcm, at: f64) -> Result<(Pcm, Pcm), AudioError> {
     if i == 0 || i >= pcm.len() {
         return bad("the split point must be inside the clip");
     }
-    let part = |a: usize, b: usize| Pcm {
-        rate: pcm.rate,
-        data: pcm.data.iter().map(|c| c[a..b].to_vec()).collect(),
-    };
+    let part = |a: usize, b: usize| Pcm { rate: pcm.rate, data: pcm.data.iter().map(|c| c[a..b].to_vec()).collect() };
     Ok((part(0, i), part(i, pcm.len())))
 }
 
@@ -303,10 +312,7 @@ pub fn peaks(pcm: &Pcm, n: usize) -> Vec<f32> {
         .map(|k| {
             let a = (k * len / n).min(len - 1);
             let b = ((k + 1) * len / n).max(a + 1).min(len);
-            pcm.data
-                .iter()
-                .flat_map(|c| c[a..b].iter())
-                .fold(0.0f32, |m, s| m.max(s.abs()))
+            pcm.data.iter().flat_map(|c| c[a..b].iter()).fold(0.0f32, |m, s| m.max(s.abs()))
         })
         .collect()
 }
@@ -317,10 +323,7 @@ pub fn resample(pcm: &Pcm, to: u32) -> Pcm {
         return pcm.clone();
     }
     let factor = pcm.rate as f64 / to as f64; // source samples per output sample
-    Pcm {
-        rate: to,
-        data: pcm.data.iter().map(|c| change_speed(c, factor)).collect(),
-    }
+    Pcm { rate: to, data: pcm.data.iter().map(|c| change_speed(c, factor)).collect() }
 }
 
 /// Read samples `factor` times faster (output is `len / factor` long).
@@ -355,20 +358,8 @@ impl Biquad {
         let (sin, cos) = w0.sin_cos();
         let alpha = sin / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
         let a0 = 1.0 + alpha;
-        let (b0, b1) = if high {
-            ((1.0 + cos) / 2.0, -(1.0 + cos))
-        } else {
-            ((1.0 - cos) / 2.0, 1.0 - cos)
-        };
-        Biquad {
-            b0: b0 / a0,
-            b1: b1 / a0,
-            b2: b0 / a0,
-            a1: -2.0 * cos / a0,
-            a2: (1.0 - alpha) / a0,
-            z1: 0.0,
-            z2: 0.0,
-        }
+        let (b0, b1) = if high { ((1.0 + cos) / 2.0, -(1.0 + cos)) } else { ((1.0 - cos) / 2.0, 1.0 - cos) };
+        Biquad { b0: b0 / a0, b1: b1 / a0, b2: b0 / a0, a1: -2.0 * cos / a0, a2: (1.0 - alpha) / a0, z1: 0.0, z2: 0.0 }
     }
     fn highpass(rate: u32, f: f64) -> Self {
         Self::new(rate, f, true)
@@ -390,9 +381,7 @@ mod tests {
 
     fn tone(rate: u32, secs: f64, hz: f32, amp: f32) -> Pcm {
         let n = (rate as f64 * secs) as usize;
-        let d = (0..n)
-            .map(|i| amp * (2.0 * std::f32::consts::PI * hz * i as f32 / rate as f32).sin())
-            .collect();
+        let d = (0..n).map(|i| amp * (2.0 * std::f32::consts::PI * hz * i as f32 / rate as f32).sin()).collect();
         Pcm { rate, data: vec![d] }
     }
 
@@ -475,8 +464,7 @@ mod tests {
     #[test]
     fn radio_cuts_lows_and_highs_but_keeps_the_voice_band() {
         let rate = 16000;
-        let (mut low, mut mid, mut high) =
-            (tone(rate, 0.5, 60.0, 0.4), tone(rate, 0.5, 1000.0, 0.4), tone(rate, 0.5, 7000.0, 0.4));
+        let (mut low, mut mid, mut high) = (tone(rate, 0.5, 60.0, 0.4), tone(rate, 0.5, 1000.0, 0.4), tone(rate, 0.5, 7000.0, 0.4));
         for p in [&mut low, &mut mid, &mut high] {
             apply(p, &Op::Radio).unwrap();
         }
@@ -518,11 +506,7 @@ mod tests {
 
     #[test]
     fn ops_round_trip_as_json() {
-        let ops = vec![
-            Op::Trim { start: 0.2, end: 1.5 },
-            Op::Reverse,
-            Op::Echo { delay_ms: 200.0, feedback: 0.4, mix: 0.5 },
-        ];
+        let ops = vec![Op::Trim { start: 0.2, end: 1.5 }, Op::Reverse, Op::Echo { delay_ms: 200.0, feedback: 0.4, mix: 0.5 }];
         let s = serde_json::to_string(&ops).unwrap();
         assert!(s.contains(r#""op":"trim""#) && s.contains(r#""op":"reverse""#));
         assert_eq!(serde_json::from_str::<Vec<Op>>(&s).unwrap(), ops);

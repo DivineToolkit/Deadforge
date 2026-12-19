@@ -162,13 +162,13 @@ fn read_at(f: &File, at: u64, n: usize) -> Option<Vec<u8>> {
 #[cfg(windows)]
 fn lock(dir: &Path) -> Result<File, String> {
     use std::os::windows::fs::OpenOptionsExt;
-    File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .share_mode(0)
-        .open(dir.join("in_use"))
-        .map_err(|e| if e.raw_os_error() == Some(32) { "another Deadforge window is already doing this".into() } else { format!("{}: {e}", dir.display()) })
+    File::options().create(true).truncate(false).write(true).share_mode(0).open(dir.join("in_use")).map_err(|e| {
+        if e.raw_os_error() == Some(32) {
+            "another Deadforge window is already doing this".into()
+        } else {
+            format!("{}: {e}", dir.display())
+        }
+    })
 }
 
 /// Let everything else on the computer go first.
@@ -209,7 +209,8 @@ fn cut_head<T: serde::de::DeserializeOwned>(b: &[u8]) -> Option<(T, &[u8])> {
 impl Cache {
     fn config(&self) -> Config {
         let mut c = self.config.lock().unwrap();
-        c.get_or_insert_with(|| std::fs::read(home("APPDATA").join("cache.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()).clone()
+        c.get_or_insert_with(|| std::fs::read(home("APPDATA").join("cache.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+            .clone()
     }
     fn set_config(&self, f: impl FnOnce(&mut Config)) -> Result<(), String> {
         let mut c = self.config();
@@ -417,7 +418,12 @@ impl Cache {
     /// Make everything that is missing. Returns once it is done or stopped.
     fn fill(&self, l: &Arc<Layers>, all: bool, progress: &(dyn Fn() + Sync)) {
         let (pics, draw, models) = self.missing(l, all);
-        let every = l.top().entries().iter().map(|e| if e.path.ends_with(".vmdl_c") { 1 + usize::from(all) } else { usize::from(e.path.ends_with(".vtex_c") || e.path.ends_with(".vmat_c")) }).sum::<usize>();
+        let every = l
+            .top()
+            .entries()
+            .iter()
+            .map(|e| if e.path.ends_with(".vmdl_c") { 1 + usize::from(all) } else { usize::from(e.path.ends_with(".vtex_c") || e.path.ends_with(".vmat_c")) })
+            .sum::<usize>();
         self.done.store(every - (pics.len() + draw.len() + models.len()), Relaxed);
         self.total.store(every, Relaxed);
         // A model that is being made is drawn after that, from what was made: much quicker.
@@ -761,7 +767,13 @@ mod tests {
             }
         }
         off.sort_by(|a, b| b.0.total_cmp(&a.0));
-        println!("{n} pictures, quick {:.1} ms, full {:.1} ms, {} differ: {:?}", quick / n as f64 * 1e3, slow / n as f64 * 1e3, off.len(), &off[..off.len().min(8)]);
+        println!(
+            "{n} pictures, quick {:.1} ms, full {:.1} ms, {} differ: {:?}",
+            quick / n as f64 * 1e3,
+            slow / n as f64 * 1e3,
+            off.len(),
+            &off[..off.len().min(8)]
+        );
         assert!(off.len() * 50 < n, "too many look different");
     }
 
@@ -817,6 +829,11 @@ mod tests {
             assert!(glb.len() <= glb2.len() + 4096, "{p}: {} {}", glb.len(), glb2.len());
             ok += 1;
         }
-        println!("{ok} models checked, {empty} empty; made live {:.0} ms, kept {:.1} ms (slowest {:.0} ms)", live / ok as f64 * 1e3, kept / ok as f64 * 1e3, worst * 1e3);
+        println!(
+            "{ok} models checked, {empty} empty; made live {:.0} ms, kept {:.1} ms (slowest {:.0} ms)",
+            live / ok as f64 * 1e3,
+            kept / ok as f64 * 1e3,
+            worst * 1e3
+        );
     }
 }

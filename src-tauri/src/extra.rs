@@ -600,7 +600,14 @@ pub struct ExtractResult {
 /// Save models out of the game: as `.glb` (mesh, skeleton and textures, opens in Blender)
 /// and/or as the raw compiled files (the model and everything it uses).
 #[tauri::command(async)]
-pub fn extractor_export(app: tauri::AppHandle, paths: Vec<String>, out_dir: String, glb: bool, raw: bool, state: State<AppState>) -> Result<Vec<ExtractResult>, String> {
+pub fn extractor_export(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+    out_dir: String,
+    glb: bool,
+    raw: bool,
+    state: State<AppState>,
+) -> Result<Vec<ExtractResult>, String> {
     let l = extractor(&state)?;
     let out = PathBuf::from(&out_dir);
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;

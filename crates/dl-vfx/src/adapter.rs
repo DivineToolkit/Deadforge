@@ -19,11 +19,7 @@ pub fn to_json(v: &Kv) -> Value {
         }
         Kv::Array(items) => Value::Array(items.iter().map(to_json).collect()),
         Kv::String(s) => Value::String(s.clone()),
-        other => other
-            .as_f64()
-            .and_then(serde_json::Number::from_f64)
-            .map(Value::Number)
-            .unwrap_or_else(|| from_debug(other)),
+        other => other.as_f64().and_then(serde_json::Number::from_f64).map(Value::Number).unwrap_or_else(|| from_debug(other)),
     }
 }
 

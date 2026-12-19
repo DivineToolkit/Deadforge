@@ -15,7 +15,11 @@ pub fn resource_refs(bytes: &[u8]) -> Vec<String> {
     list.into_iter()
         .map(|(_, n)| {
             let n = n.replace('\\', "/").to_ascii_lowercase();
-            if n.ends_with("_c") { n } else { format!("{n}_c") }
+            if n.ends_with("_c") {
+                n
+            } else {
+                format!("{n}_c")
+            }
         })
         .collect()
 }

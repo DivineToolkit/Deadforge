@@ -146,8 +146,12 @@ fn current_model(path: &str, state: &State<AppState>) -> Result<Vec<u8>, String>
 }
 
 /// Models whose physics shows how the game stores every kind of list.
-const DONORS: &[&str] =
-    &["models/heroes_wip/geist/geist.vmdl_c", "models/heroes_wip/abrams/abrams.vmdl_c", "models/heroes_staging/haze/haze.vmdl_c", "models/heroes_staging/yamato_v2/yamato.vmdl_c"];
+const DONORS: &[&str] = &[
+    "models/heroes_wip/geist/geist.vmdl_c",
+    "models/heroes_wip/abrams/abrams.vmdl_c",
+    "models/heroes_staging/haze/haze.vmdl_c",
+    "models/heroes_staging/yamato_v2/yamato.vmdl_c",
+];
 
 /// `bytes` with the added physics of `s` (if any).
 fn with_added(bytes: Vec<u8>, s: &PhysSettings, state: &State<AppState>) -> Result<Vec<u8>, String> {
@@ -172,7 +176,8 @@ pub(crate) fn build(mut bytes: Vec<u8>, s: &PhysSettings, donors: &[Vec<u8>]) ->
 }
 
 fn fe_of(bytes: &[u8]) -> Result<FeModel, String> {
-    decode_fe_model(bytes).ok_or_else(|| "This model has no physics (no cloth, hair or jiggle simulation). Only models compiled with physics can be tuned here.".to_string())
+    decode_fe_model(bytes)
+        .ok_or_else(|| "This model has no physics (no cloth, hair or jiggle simulation). Only models compiled with physics can be tuned here.".to_string())
 }
 
 /// `earring_R_0` -> `earring_R`, `hair_a_12` -> `hair_a`.
@@ -658,7 +663,10 @@ mod tests {
         let i = g0.nodes[0];
         println!("node {} vtx {} -> {}", fe.nodes[i].name, fe.nodes[i].anim_vertex, back.nodes[i].anim_vertex);
         let j = groups.last().unwrap().nodes[0];
-        println!("node {} grav {} -> {}, r {} -> {}", fe.nodes[j].name, fe.nodes[j].gravity, back.nodes[j].gravity, fe.nodes[j].collide_radius, back.nodes[j].collide_radius);
+        println!(
+            "node {} grav {} -> {}, r {} -> {}",
+            fe.nodes[j].name, fe.nodes[j].gravity, back.nodes[j].gravity, fe.nodes[j].collide_radius, back.nodes[j].collide_radius
+        );
         println!("cap0 r {} -> {}", fe.capsules[0].sphere0[3], back.capsules[0].sphere0[3]);
         assert_eq!(back.nodes.len(), fe.nodes.len());
         // the rest of the model is untouched
@@ -690,7 +698,9 @@ mod tests {
         let mut n = 0;
         for c in &sum.clips {
             let l = c.name.to_lowercase();
-            if (n < 12 || l == "primary_run_n" || l == "run_n") && (l.ends_with("run_n") || l.contains("run") || l.contains("walk") || l.contains("idle") || l.contains("jump")) {
+            if (n < 12 || l == "primary_run_n" || l == "run_n")
+                && (l.ends_with("run_n") || l.contains("run") || l.contains("walk") || l.contains("idle") || l.contains("jump"))
+            {
                 if l.contains("aim") {
                     continue;
                 }

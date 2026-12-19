@@ -10,7 +10,7 @@ mod adapter;
 pub mod anim;
 pub mod heat;
 pub mod model_swap;
-pub use adapter::{raw_json, hide_vpcf, recolor_vpcf, scan_vpcf, to_json, Patched};
+pub use adapter::{hide_vpcf, raw_json, recolor_vpcf, scan_vpcf, to_json, Patched};
 
 /// How a color is stored in the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,13 +100,7 @@ fn walk(v: &Value, path: String, class: Option<&str>, out: &mut Vec<Slot>) {
                 let p = format!("{path}/{}", k.replace('~', "~0").replace('/', "~1"));
                 if is_color_key(k) {
                     if let Some((rgb, scale)) = read_color(child) {
-                        out.push(Slot {
-                            path: p,
-                            class: here.map(str::to_owned),
-                            field: k.clone(),
-                            rgb,
-                            scale,
-                        });
+                        out.push(Slot { path: p, class: here.map(str::to_owned), field: k.clone(), rgb, scale });
                         continue;
                     }
                 }

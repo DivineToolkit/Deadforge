@@ -216,9 +216,27 @@ pub fn model_thumb_glb(path: String, state: State<AppState>) -> Result<tauri::ip
 
 /// Not worth showing: maps of a material that aren't its colors.
 fn dull(p: &str) -> bool {
-    ["normal", "_rough", "_ao_", "_mask", "metal", "_orm", "_height", "_trans", "_selfillum", "_vmorf", "cubemap", "lightmap", "_noise", "_tint", "/default/", "/dev/", "vtex_test"]
-        .iter()
-        .any(|x| p.contains(x))
+    [
+        "normal",
+        "_rough",
+        "_ao_",
+        "_mask",
+        "metal",
+        "_orm",
+        "_height",
+        "_trans",
+        "_selfillum",
+        "_vmorf",
+        "cubemap",
+        "lightmap",
+        "_noise",
+        "_tint",
+        "/default/",
+        "/dev/",
+        "vtex_test",
+    ]
+    .iter()
+    .any(|x| p.contains(x))
 }
 
 /// For each folder in `dir`, a few files to picture it with: its main model, else pictures.

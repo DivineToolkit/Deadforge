@@ -3,10 +3,15 @@ use super::*;
 const GAME: &str = "C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk";
 
 fn donors(v: &dl_vpk::VpkArchive) -> Vec<Vec<u8>> {
-    ["models/heroes_wip/geist/geist.vmdl_c", "models/heroes_wip/abrams/abrams.vmdl_c", "models/heroes_staging/haze/haze.vmdl_c", "models/heroes_staging/yamato_v2/yamato.vmdl_c"]
-        .iter()
-        .filter_map(|p| v.read(v.get(p)?).ok())
-        .collect()
+    [
+        "models/heroes_wip/geist/geist.vmdl_c",
+        "models/heroes_wip/abrams/abrams.vmdl_c",
+        "models/heroes_staging/haze/haze.vmdl_c",
+        "models/heroes_staging/yamato_v2/yamato.vmdl_c",
+    ]
+    .iter()
+    .filter_map(|p| v.read(v.get(p)?).ok())
+    .collect()
 }
 fn chain(b: &[&str]) -> AddChain {
     serde_json::from_value(serde_json::json!({ "bones": b })).unwrap()
@@ -22,13 +27,16 @@ fn chain_collision_mask() {
     let v = dl_vpk::VpkArchive::open(GAME).unwrap();
     let b = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
     let bones = offer(&b).unwrap().bones;
-    let tip = bones.iter().find(|x| {
-        if x.body || x.cloth.is_some() || x.parent < 0 {
-            return false;
-        }
-        let parent = &bones[x.parent as usize];
-        !parent.body && parent.cloth.is_none() && parent.pos != x.pos
-    }).unwrap();
+    let tip = bones
+        .iter()
+        .find(|x| {
+            if x.body || x.cloth.is_some() || x.parent < 0 {
+                return false;
+            }
+            let parent = &bones[x.parent as usize];
+            !parent.body && parent.cloth.is_none() && parent.pos != x.pos
+        })
+        .unwrap();
     c.bones = vec![bones[tip.parent as usize].name.clone(), tip.name.clone()];
     let don = donors(&v);
     for (enabled, mask) in [(true, 15), (false, 0)] {
@@ -253,7 +261,11 @@ fn survey_hair_skirt() {
         }
         let Some(fe) = v.read(e).ok().and_then(|b| morphic::model::decode_fe_model(&b)) else { continue };
         for kind in ["hair", "skirt", "coat", "cape", "dress", "tail", "robe", "cloak", "scarf", "jacket"] {
-            let ix: Vec<usize> = (0..fe.nodes.len()).filter(|&i| (std::env::var("DF_SURVEY").unwrap() == "cc") == fe.nodes[i].name.starts_with('$') && fe.nodes[i].name.to_lowercase().contains(kind)).collect();
+            let ix: Vec<usize> = (0..fe.nodes.len())
+                .filter(|&i| {
+                    (std::env::var("DF_SURVEY").unwrap() == "cc") == fe.nodes[i].name.starts_with('$') && fe.nodes[i].name.to_lowercase().contains(kind)
+                })
+                .collect();
             let dy: Vec<usize> = ix.iter().copied().filter(|&i| !fe.nodes[i].is_pinned()).collect();
             if dy.is_empty() {
                 continue;
@@ -261,8 +273,29 @@ fn survey_hair_skirt() {
             println!("## {} {kind} pinned {} moving {}", p[2], ix.len() - dy.len(), dy.len());
             for &i in &ix {
                 let n = &fe.nodes[i];
-                let links: Vec<String> = fe.rods.iter().filter(|r| r.a == i || r.b == i).map(|r| { let o = if r.a == i { r.b } else { r.a }; format!("{}({:.2},{:.1}-{:.1})", fe.nodes[o].name, r.relax, r.min, r.max) }).collect();
-                println!("{}{} s{:.2} v{:.4} g{:.2} d{:.2} r{:.1} f{:.2} m{:x} z{:.0} | {}", n.name, if n.is_pinned() { "*" } else { "" }, n.anim_force.cbrt(), n.anim_vertex, n.gravity / 360.0, n.damping, n.collide_radius, n.friction, n.collision_mask, n.init_pos[2], links.join(" "));
+                let links: Vec<String> = fe
+                    .rods
+                    .iter()
+                    .filter(|r| r.a == i || r.b == i)
+                    .map(|r| {
+                        let o = if r.a == i { r.b } else { r.a };
+                        format!("{}({:.2},{:.1}-{:.1})", fe.nodes[o].name, r.relax, r.min, r.max)
+                    })
+                    .collect();
+                println!(
+                    "{}{} s{:.2} v{:.4} g{:.2} d{:.2} r{:.1} f{:.2} m{:x} z{:.0} | {}",
+                    n.name,
+                    if n.is_pinned() { "*" } else { "" },
+                    n.anim_force.cbrt(),
+                    n.anim_vertex,
+                    n.gravity / 360.0,
+                    n.damping,
+                    n.collide_radius,
+                    n.friction,
+                    n.collision_mask,
+                    n.init_pos[2],
+                    links.join(" ")
+                );
             }
         }
     }
@@ -280,7 +313,11 @@ fn dump_priest_skirt() {
         let fe = &fe_value(&b).unwrap();
         if let Value::Object(o) = fe {
             for (k, x) in o.iter() {
-                if let Value::Array(a) = x { if !a.is_empty() { println!("{k} {}", a.len()) } }
+                if let Value::Array(a) = x {
+                    if !a.is_empty() {
+                        println!("{k} {}", a.len())
+                    }
+                }
             }
         }
         for k in ["m_SimdRodsAnim", "m_RodsAnim", "m_Ropes", "m_Rods"] {
@@ -299,13 +336,25 @@ fn inspect_paks() {
         let v = dl_vpk::VpkArchive::open(p).unwrap();
         println!("#### {p}");
         for e in v.entries() {
-            let b = match v.read(e) { Ok(b) => b, Err(x) => { println!("  {} UNREADABLE {x}", e.path); continue } };
+            let b = match v.read(e) {
+                Ok(b) => b,
+                Err(x) => {
+                    println!("  {} UNREADABLE {x}", e.path);
+                    continue;
+                }
+            };
             println!("  {} {}", e.path, b.len());
             if e.path.ends_with("vmdl_c") {
                 let r = Resource::parse(&b).unwrap();
                 println!("     head {:02x?} size field {}", &b[..16], u32::from_le_bytes(b[..4].try_into().unwrap()));
-                for x in r.blocks() { println!("     {:?} {} {}", String::from_utf8_lossy(&x.kind), x.offset, x.size); }
-                std::fs::write(format!("{}/{}_{}", std::env::var("DF_OUT").unwrap(), p.rsplit(['/', '\\']).next().unwrap(), e.path.rsplit('/').next().unwrap()), &b).unwrap();
+                for x in r.blocks() {
+                    println!("     {:?} {} {}", String::from_utf8_lossy(&x.kind), x.offset, x.size);
+                }
+                std::fs::write(
+                    format!("{}/{}_{}", std::env::var("DF_OUT").unwrap(), p.rsplit(['/', '\\']).next().unwrap(), e.path.rsplit('/').next().unwrap()),
+                    &b,
+                )
+                .unwrap();
             }
         }
     }
@@ -317,29 +366,59 @@ fn diff_models() {
     let Ok(x) = std::env::var("DF_DIFF") else { return };
     let (a, b) = x.split_once(';').unwrap();
     let (a, b) = (std::fs::read(a).unwrap(), std::fs::read(b).unwrap());
-    fn short(v: &Value) -> String { let s = format!("{v:?}"); s.chars().take(160).collect() }
+    fn short(v: &Value) -> String {
+        let s = format!("{v:?}");
+        s.chars().take(160).collect()
+    }
     fn walk(p: &str, a: &Value, b: &Value, n: &mut usize) {
-        if *n > 150 || format!("{a:?}") == format!("{b:?}") { return }
+        if *n > 150 || format!("{a:?}") == format!("{b:?}") {
+            return;
+        }
         match (a, b) {
             (Value::Object(x), Value::Object(y)) => {
-                for (k, v) in x.iter() { match get(b, k) { Some(w) => walk(&format!("{p}.{k}"), v, w, n), None => println!("- {p}.{k}") } }
-                for (k, _) in y.iter() { if get(a, k).is_none() { println!("+ {p}.{k}") } }
+                for (k, v) in x.iter() {
+                    match get(b, k) {
+                        Some(w) => walk(&format!("{p}.{k}"), v, w, n),
+                        None => println!("- {p}.{k}"),
+                    }
+                }
+                for (k, _) in y.iter() {
+                    if get(a, k).is_none() {
+                        println!("+ {p}.{k}")
+                    }
+                }
             }
             (Value::Array(x), Value::Array(y)) => {
-                println!("{p}: [{}] -> [{}]  {} => {}", x.len(), y.len(), short(&x[0.min(x.len()-1)..1.min(x.len())].first().cloned().unwrap_or(Value::Null)), short(y.first().unwrap_or(&Value::Null))); *n += 1;
+                println!(
+                    "{p}: [{}] -> [{}]  {} => {}",
+                    x.len(),
+                    y.len(),
+                    short(&x[0.min(x.len() - 1)..1.min(x.len())].first().cloned().unwrap_or(Value::Null)),
+                    short(y.first().unwrap_or(&Value::Null))
+                );
+                *n += 1;
             }
-            _ => { println!("{p}: {} -> {}", short(a), short(b)); *n += 1 }
+            _ => {
+                println!("{p}: {} -> {}", short(a), short(b));
+                *n += 1
+            }
         }
     }
     let (ra, rb) = (Resource::parse(&a).unwrap(), Resource::parse(&b).unwrap());
     for k in [b"PHYS", b"CTRL", b"RED2"] {
         println!("== {}", String::from_utf8_lossy(k));
-        for (n, r) in [("a", &ra), ("b", &rb)] { let d = r.find_block(*k).unwrap(); println!("{n} head {:02x?}", &d[..120]); }
+        for (n, r) in [("a", &ra), ("b", &rb)] {
+            let d = r.find_block(*k).unwrap();
+            println!("{n} head {:02x?}", &d[..120]);
+        }
         let (x, y) = (kv3::decode(ra.find_block(*k).unwrap()).unwrap(), kv3::decode(rb.find_block(*k).unwrap()).unwrap());
         walk("", &x, &y, &mut 0);
     }
     println!("== DATA");
-    for (n, r) in [("a", &ra), ("b", &rb)] { let d = r.data_block().unwrap(); println!("{n} head {:02x?}", &d[..120]); }
+    for (n, r) in [("a", &ra), ("b", &rb)] {
+        let d = r.data_block().unwrap();
+        println!("{n} head {:02x?}", &d[..120]);
+    }
     walk("", &kv3::decode(ra.data_block().unwrap()).unwrap(), &kv3::decode(rb.data_block().unwrap()).unwrap(), &mut 0);
     let names = |v: &[u8]| list(&fe_value(v).unwrap(), "m_CtrlName").iter().map(|x| text(x).to_string()).collect::<Vec<_>>();
     let (x, y) = (names(&a), names(&b));
@@ -371,7 +450,10 @@ fn write_steps() {
         println!("{n} {:?}", ints(rr.find_block(*b"PHYS").unwrap()));
         std::fs::write(format!("{out}/h_{n}.vmdl_c"), &r).unwrap();
     }
-    let (pt, sk) = crate::physics::patch(phys, &[(vec![kv3::Seg::Key("m_pFeModel".into()), kv3::Seg::Key("m_NodeIntegrator".into()), kv3::Seg::Index(40), kv3::Seg::Key("flGravity".into())], 300.0)]);
+    let (pt, sk) = crate::physics::patch(
+        phys,
+        &[(vec![kv3::Seg::Key("m_pFeModel".into()), kv3::Seg::Key("m_NodeIntegrator".into()), kv3::Seg::Index(40), kv3::Seg::Key("flGravity".into())], 300.0)],
+    );
     println!("patch skipped {sk} {:?}", ints(&pt));
     std::fs::write(format!("{out}/h_patch.vmdl_c"), res.rebuild_with_block(idx, &pt).unwrap()).unwrap();
 }
@@ -383,19 +465,31 @@ fn list_forms() {
     let (g, p) = x.split_once(';').unwrap();
     let out = std::env::var("DF_OUT").unwrap();
     let ints = |d: &[u8]| (5..30).map(|i| u32::from_le_bytes(d[i * 4..i * 4 + 4].try_into().unwrap())).collect::<Vec<_>>();
-    let load = |p: &str| { let b = std::fs::read(p).unwrap(); let r = Resource::parse(&b).unwrap(); kv3::decode_lossless(r.find_block(*b"PHYS").unwrap()).unwrap() };
+    let load = |p: &str| {
+        let b = std::fs::read(p).unwrap();
+        let r = Resource::parse(&b).unwrap();
+        kv3::decode_lossless(r.find_block(*b"PHYS").unwrap()).unwrap()
+    };
     let (a, b) = (load(g), load(p));
     let raw = std::fs::read(p).unwrap();
     let res = Resource::parse(&raw).unwrap();
     let again = encode(&b.to_value(), &b).unwrap();
     println!("file  {:?}\nagain {:?}", ints(res.find_block(*b"PHYS").unwrap()), ints(&again));
     std::fs::write(format!("{out}/h_again.vmdl_c"), rebuild(&res, &raw, vec![(*b"PHYS", again)]).unwrap()).unwrap();
-    fn form(n: &Node) -> String { match &n.val { Val::Typed { sub, items, .. } => format!("tag {} sub {sub} len {}", n.tag, items.len()), Val::Array(i) => format!("tag {} len {}", n.tag, i.len()), _ => format!("tag {}", n.tag) } }
+    fn form(n: &Node) -> String {
+        match &n.val {
+            Val::Typed { sub, items, .. } => format!("tag {} sub {sub} len {}", n.tag, items.len()),
+            Val::Array(i) => format!("tag {} len {}", n.tag, i.len()),
+            _ => format!("tag {}", n.tag),
+        }
+    }
     let Val::Object(fa) = &a.root.get("m_pFeModel").unwrap().val else { panic!() };
     let Val::Object(fb) = &b.root.get("m_pFeModel").unwrap().val else { panic!() };
     for (k, n) in fb.iter() {
         let o = fa.iter().find(|x| x.0 == *k).map(|x| form(&x.1)).unwrap_or_default();
-        if o != form(n) { println!("{k}: {o} -> {}", form(n)); }
+        if o != form(n) {
+            println!("{k}: {o} -> {}", form(n));
+        }
     }
 }
 
@@ -405,15 +499,21 @@ fn fix_pak() {
     let Ok(x) = std::env::var("DF_FIX") else { return };
     let (i, o) = x.split_once(';').unwrap();
     let v = dl_vpk::VpkArchive::open(i).unwrap();
-    let files: Vec<(String, Vec<u8>)> = v.entries().iter().map(|e| {
-        let b = v.read_verified(e).unwrap();
-        let h = if e.path.ends_with(".vmdl_c") { heal(&b) } else { None };
-        println!("{} {}", e.path, if h.is_some() { "REPAIRED" } else { "same" });
-        (e.path.clone(), h.unwrap_or(b))
-    }).collect();
+    let files: Vec<(String, Vec<u8>)> = v
+        .entries()
+        .iter()
+        .map(|e| {
+            let b = v.read_verified(e).unwrap();
+            let h = if e.path.ends_with(".vmdl_c") { heal(&b) } else { None };
+            println!("{} {}", e.path, if h.is_some() { "REPAIRED" } else { "same" });
+            (e.path.clone(), h.unwrap_or(b))
+        })
+        .collect();
     dl_vpk::write_vpk(o, &files).unwrap();
     let c = dl_vpk::VpkArchive::open(o).unwrap();
-    for e in c.entries() { c.read_verified(e).unwrap(); }
+    for e in c.entries() {
+        c.read_verified(e).unwrap();
+    }
     assert_eq!(c.entries().len(), v.entries().len());
 }
 
@@ -424,16 +524,56 @@ fn dump_fe() {
     let b = std::fs::read(p).unwrap();
     let fe = morphic::model::decode_fe_model(&b).unwrap();
     for (i, n) in fe.nodes.iter().enumerate() {
-        if n.name.starts_with('$') { continue }
-        let links: Vec<String> = fe.rods.iter().filter(|r| r.b == i || r.a == i).map(|r| format!("{}({:.2},{:.1}-{:.1})", fe.nodes[if r.a == i { r.b } else { r.a }].name, r.relax, r.min, r.max)).collect();
-        println!("{i} {}{} im{:.4} s{:.2} v{:.3} g{:.2} d{:.2} r{:.1} f{:.2} m{:x} ({:.0},{:.0},{:.0}) | {}", n.name, if n.is_pinned() { "*" } else { "" }, n.inv_mass, n.anim_force.cbrt(), n.anim_vertex, n.gravity / 360.0, n.damping, n.collide_radius, n.friction, n.collision_mask, n.init_pos[0], n.init_pos[1], n.init_pos[2], if links.len() > 8 { format!("{} rods", links.len()) } else { links.join(" ") });
+        if n.name.starts_with('$') {
+            continue;
+        }
+        let links: Vec<String> = fe
+            .rods
+            .iter()
+            .filter(|r| r.b == i || r.a == i)
+            .map(|r| format!("{}({:.2},{:.1}-{:.1})", fe.nodes[if r.a == i { r.b } else { r.a }].name, r.relax, r.min, r.max))
+            .collect();
+        println!(
+            "{i} {}{} im{:.4} s{:.2} v{:.3} g{:.2} d{:.2} r{:.1} f{:.2} m{:x} ({:.0},{:.0},{:.0}) | {}",
+            n.name,
+            if n.is_pinned() { "*" } else { "" },
+            n.inv_mass,
+            n.anim_force.cbrt(),
+            n.anim_vertex,
+            n.gravity / 360.0,
+            n.damping,
+            n.collide_radius,
+            n.friction,
+            n.collision_mask,
+            n.init_pos[0],
+            n.init_pos[1],
+            n.init_pos[2],
+            if links.len() > 8 { format!("{} rods", links.len()) } else { links.join(" ") }
+        );
     }
     let v = fe_value(&b).unwrap();
-    for k in RIGIDS { for c in list(&v, k) { println!("{k} {} {:?}", text(&list(&v, "m_CtrlName")[num(c, "nNode")]), c); } }
+    for k in RIGIDS {
+        for c in list(&v, k) {
+            println!("{k} {} {:?}", text(&list(&v, "m_CtrlName")[num(c, "nNode")]), c);
+        }
+    }
     let r = Resource::parse(&b).unwrap();
     let phys = kv3::decode(r.find_block(*b"PHYS").unwrap()).unwrap();
-    for (k, s) in body_shapes(&phys) { println!("BODY {k} {s:?} at {:?}", pose(&decode_skeleton(&b).unwrap(), &k).map(|p| p.0)); }
-    if let Value::Object(m) = &v { for (k, x) in m { if let Value::Array(a) = x { if !a.is_empty() { print!("{k}:{} ", a.len()) } } else { print!("{k}={x:?} ") } } println!(); }
+    for (k, s) in body_shapes(&phys) {
+        println!("BODY {k} {s:?} at {:?}", pose(&decode_skeleton(&b).unwrap(), &k).map(|p| p.0));
+    }
+    if let Value::Object(m) = &v {
+        for (k, x) in m {
+            if let Value::Array(a) = x {
+                if !a.is_empty() {
+                    print!("{k}:{} ", a.len())
+                }
+            } else {
+                print!("{k}={x:?} ")
+            }
+        }
+        println!();
+    }
 }
 
 /// DF_VERTS="in.vmdl_c;out.csv": the mesh's points with their strongest bone.
@@ -452,7 +592,17 @@ fn dump_verts() {
                 let (Some(j), Some(w)) = (vb.joints.get(v), vb.weights.get(v)) else { continue };
                 let mut b: Vec<(f32, &str)> = (0..4).map(|k| (w[k], m.skeleton.bones.get(j[k] as usize).map_or("?", |b| b.name.as_str()))).collect();
                 b.sort_by(|a, b| b.0.total_cmp(&a.0));
-                out += &format!("{mi},{},{},{},{},{},{:.2},{},{:.2}\n", pr.material.rsplit('/').next().unwrap(), vb.positions[v][0], vb.positions[v][1], vb.positions[v][2], b[0].1, b[0].0, b[1].1, b[1].0);
+                out += &format!(
+                    "{mi},{},{},{},{},{},{:.2},{},{:.2}\n",
+                    pr.material.rsplit('/').next().unwrap(),
+                    vb.positions[v][0],
+                    vb.positions[v][1],
+                    vb.positions[v][2],
+                    b[0].1,
+                    b[0].0,
+                    b[1].1,
+                    b[1].0
+                );
             }
         }
     }
@@ -468,16 +618,33 @@ fn raw_nodes() {
     let fe = fe_value(&b).unwrap();
     let names: Vec<String> = list(&fe, "m_CtrlName").iter().map(|n| text(n).to_string()).collect();
     let sk = decode_skeleton(&b).unwrap();
-    for b in sk.bones.iter().filter(|b| b.name.contains(part)) { println!("BONE {} <- {:?} flags {:x}", b.name, b.parent.map(|p| &sk.bones[p].name), b.flags); }
-    for (i, n) in names.iter().enumerate().filter(|x| x.1.contains(part)) { println!("NODE {i} {n} parent {:?}", list(&fe, "m_SkelParents")[i]); }
+    for b in sk.bones.iter().filter(|b| b.name.contains(part)) {
+        println!("BONE {} <- {:?} flags {:x}", b.name, b.parent.map(|p| &sk.bones[p].name), b.flags);
+    }
+    for (i, n) in names.iter().enumerate().filter(|x| x.1.contains(part)) {
+        println!("NODE {i} {n} parent {:?}", list(&fe, "m_SkelParents")[i]);
+    }
     for k in NODE_LISTS.iter().filter(|k| **k != "m_Rods" && !k.contains("Simd")) {
         for e in list(&fe, k) {
             let mut hit = vec![];
-            if let Value::Object(m) = e { for (q, v) in m { if NODE_KEYS.contains(&q.as_str()) {
-                let ix: Vec<i64> = match v { Value::Array(a) => a.iter().filter_map(int).collect(), v => int(v).into_iter().collect() };
-                for i in ix { if let Some(n) = names.get(i as usize) { hit.push(format!("{q}={n}")); } }
-            } } }
-            if hit.iter().any(|h| h.contains(part)) { println!("{k} {hit:?} {}", format!("{e:?}").chars().take(260).collect::<String>()); }
+            if let Value::Object(m) = e {
+                for (q, v) in m {
+                    if NODE_KEYS.contains(&q.as_str()) {
+                        let ix: Vec<i64> = match v {
+                            Value::Array(a) => a.iter().filter_map(int).collect(),
+                            v => int(v).into_iter().collect(),
+                        };
+                        for i in ix {
+                            if let Some(n) = names.get(i as usize) {
+                                hit.push(format!("{q}={n}"));
+                            }
+                        }
+                    }
+                }
+            }
+            if hit.iter().any(|h| h.contains(part)) {
+                println!("{k} {hit:?} {}", format!("{e:?}").chars().take(260).collect::<String>());
+            }
         }
     }
 }
@@ -486,8 +653,17 @@ fn raw_nodes() {
 fn stray_form() {
     let Ok(p) = std::env::var("DF_STRAY") else { return };
     let fe = fe_value(&std::fs::read(p).unwrap()).unwrap();
-    for k in ["m_SimdAnimStrayRadii", "m_Ropes", "m_LockToParent", "m_VertexMaps"] { println!("{k}: {:.900}", format!("{:?}", list(&fe, k))); }
-    let m = list(&fe, "m_TreeCollisionMasks"); println!("masks {:?}", m.iter().map(|x| int(x).unwrap()).fold(BTreeMap::new(), |mut a, x| { *a.entry(x).or_insert(0) += 1; a }));
+    for k in ["m_SimdAnimStrayRadii", "m_Ropes", "m_LockToParent", "m_VertexMaps"] {
+        println!("{k}: {:.900}", format!("{:?}", list(&fe, k)));
+    }
+    let m = list(&fe, "m_TreeCollisionMasks");
+    println!(
+        "masks {:?}",
+        m.iter().map(|x| int(x).unwrap()).fold(BTreeMap::new(), |mut a, x| {
+            *a.entry(x).or_insert(0) += 1;
+            a
+        })
+    );
     println!("root {:?} par {:?}", m.last(), list(&fe, "m_TreeParents").last());
 }
 
@@ -505,22 +681,33 @@ fn make_model() {
 /// DF_GAME=1: loosening every hero's hair and skirts reads back (DF_DUMP: written out too).
 #[test]
 fn loosen_heroes() {
-    if std::env::var("DF_GAME").is_err() { return }
+    if std::env::var("DF_GAME").is_err() {
+        return;
+    }
     let v = dl_vpk::VpkArchive::open(GAME).unwrap();
     let don = donors(&v);
     let (mut ok, mut same, mut bad) = (0, 0, 0);
     for e in v.entries().iter().filter(|e| e.path.starts_with("models/heroes") && e.path.ends_with(".vmdl_c")) {
         let Ok(b) = v.read(e) else { continue };
-        if fe_value(&b).is_none() { continue }
+        if fe_value(&b).is_none() {
+            continue;
+        }
         match loosen(&b, 0.5, &HashSet::new(), &don) {
             Ok(o) if o == b => same += 1,
             Ok(o) => {
                 ok += 1;
                 let r = Resource::parse(&o).unwrap();
                 assert!(!empty_typed(&kv3::decode_lossless(r.find_block(*b"PHYS").unwrap()).unwrap().root.val));
-                if let Ok(d) = std::env::var("DF_DUMP") { if ok % 2 == 0 { std::fs::write(format!("{d}/l_{ok}.vmdl_c"), &o).unwrap(); } }
+                if let Ok(d) = std::env::var("DF_DUMP") {
+                    if ok % 2 == 0 {
+                        std::fs::write(format!("{d}/l_{ok}.vmdl_c"), &o).unwrap();
+                    }
+                }
             }
-            Err(x) => { bad += 1; println!("{}: {x}", e.path) }
+            Err(x) => {
+                bad += 1;
+                println!("{}: {x}", e.path)
+            }
         }
     }
     println!("loosened {ok}, nothing to loosen {same}, refused {bad}");
@@ -534,13 +721,19 @@ fn pack_model() {
     let s: crate::physics::PhysSettings = serde_json::from_str(p[2]).unwrap();
     let game = dl_vpk::VpkArchive::open(GAME).unwrap();
     let v = dl_vpk::VpkArchive::open(p[0]).unwrap();
-    let files: Vec<(String, Vec<u8>)> = v.entries().iter().map(|e| {
-        let b = v.read_verified(e).unwrap();
-        (e.path.clone(), if e.path.ends_with(".vmdl_c") { crate::physics::build(b, &s, &donors(&game)).unwrap() } else { b })
-    }).collect();
+    let files: Vec<(String, Vec<u8>)> = v
+        .entries()
+        .iter()
+        .map(|e| {
+            let b = v.read_verified(e).unwrap();
+            (e.path.clone(), if e.path.ends_with(".vmdl_c") { crate::physics::build(b, &s, &donors(&game)).unwrap() } else { b })
+        })
+        .collect();
     dl_vpk::write_vpk(p[1], &files).unwrap();
     let c = dl_vpk::VpkArchive::open(p[1]).unwrap();
-    for e in c.entries() { c.read_verified(e).unwrap(); }
+    for e in c.entries() {
+        c.read_verified(e).unwrap();
+    }
     assert_eq!(c.entries().len(), v.entries().len());
 }
 
@@ -603,7 +796,17 @@ fn survey_kinds() {
             let bend: Vec<f64> = fe.rods.iter().filter(|r| c.contains(&r.a) && c.contains(&r.b) && r.relax < 0.999).map(|r| f64::from(r.relax)).collect();
             rows.entry(k).or_default().push((
                 format!("{stem}:{}", p.name),
-                [c.len() as f64, f64::from(t.anim_force).cbrt(), f64::from(p.anim_force).cbrt(), f64::from(t.anim_vertex), f64::from(p.gravity) / 360.0, f64::from(t.collide_radius), f64::from(p.collide_radius), f64::from(p.friction), if bend.is_empty() { -1.0 } else { bend.iter().sum::<f64>() / bend.len() as f64 }],
+                [
+                    c.len() as f64,
+                    f64::from(t.anim_force).cbrt(),
+                    f64::from(p.anim_force).cbrt(),
+                    f64::from(t.anim_vertex),
+                    f64::from(p.gravity) / 360.0,
+                    f64::from(t.collide_radius),
+                    f64::from(p.collide_radius),
+                    f64::from(p.friction),
+                    if bend.is_empty() { -1.0 } else { bend.iter().sum::<f64>() / bend.len() as f64 },
+                ],
             ));
         }
     }
@@ -639,7 +842,17 @@ fn jiggle_options() {
     let fe = fe_value(&out).unwrap();
     let j = &list(&fe, "m_JiggleBones")[0];
     let j = get(j, "m_jiggleBone").unwrap();
-    for (k, want) in [("m_nFlags", 113.0), ("m_flTipMass", 40.0), ("m_flYawStiffness", 60.0), ("m_flPitchStiffness", 66.0), ("m_flPitchDamping", 5.0), ("m_flBaseStiffness", 77.0), ("m_flBaseDamping", 6.0), ("m_flBaseMinLeft", -2.0), ("m_flBaseMaxUp", 2.0)] {
+    for (k, want) in [
+        ("m_nFlags", 113.0),
+        ("m_flTipMass", 40.0),
+        ("m_flYawStiffness", 60.0),
+        ("m_flPitchStiffness", 66.0),
+        ("m_flPitchDamping", 5.0),
+        ("m_flBaseStiffness", 77.0),
+        ("m_flBaseDamping", 6.0),
+        ("m_flBaseMinLeft", -2.0),
+        ("m_flBaseMaxUp", 2.0),
+    ] {
         assert!((float(get(j, k).unwrap()) - want).abs() < 1e-4, "{k}");
     }
     let (_, e) = extras(&out);

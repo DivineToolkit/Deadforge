@@ -23,12 +23,7 @@ pub fn write_vpk(output: impl AsRef<Path>, files: &[(String, Vec<u8>)]) -> Resul
         };
         let ext = if ext.is_empty() { " " } else { ext };
         let dir = if dir.is_empty() { " " } else { dir };
-        groups
-            .entry(ext.to_string())
-            .or_default()
-            .entry(dir.to_string())
-            .or_default()
-            .insert(name.to_string(), data.as_slice());
+        groups.entry(ext.to_string()).or_default().entry(dir.to_string()).or_default().insert(name.to_string(), data.as_slice());
     }
 
     let mut tree: Vec<u8> = Vec::new();
@@ -80,11 +75,8 @@ pub fn write_vpk(output: impl AsRef<Path>, files: &[(String, Vec<u8>)]) -> Resul
 
 /// `a/b/c.ext` -> (`a/b`, `c.ext`). Rejects anything that could escape the VPK root.
 fn split_path(path: &str) -> Result<(&str, &str)> {
-    let bad = path.is_empty()
-        || path.starts_with('/')
-        || path.contains('\\')
-        || path.contains(':')
-        || path.split('/').any(|s| s.is_empty() || s == "." || s == "..");
+    let bad =
+        path.is_empty() || path.starts_with('/') || path.contains('\\') || path.contains(':') || path.split('/').any(|s| s.is_empty() || s == "." || s == "..");
     if bad {
         return Err(VpkError::BadTree("bad path inside VPK"));
     }

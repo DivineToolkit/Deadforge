@@ -119,11 +119,8 @@ impl VoiceIndex {
     /// file replaces the game's file of the same path, as the game does. A file
     /// that fails to decode is skipped, not fatal.
     pub fn build(layers: &Layers) -> Result<Self, VoiceError> {
-        let mut files: Vec<&str> = layers
-            .entries()
-            .map(|(_, e)| e.path.as_str())
-            .filter(|p| p.starts_with(VO_TREE_PREFIX) && p.ends_with(".vsndevts_c"))
-            .collect();
+        let mut files: Vec<&str> =
+            layers.entries().map(|(_, e)| e.path.as_str()).filter(|p| p.starts_with(VO_TREE_PREFIX) && p.ends_with(".vsndevts_c")).collect();
         files.sort_unstable();
         if files.is_empty() {
             return Err(VoiceError(if layers.has_base() {
@@ -155,19 +152,8 @@ impl VoiceIndex {
             // Only once: a scoped copy (`only_heroes`) knows fewer heroes.
             l.sub = sub_of(&l.group, &l.topic, &heroes);
         }
-        let haystack = lines
-            .iter()
-            .map(|l| {
-                format!(
-                    "{} {} {} {}",
-                    l.event,
-                    l.label,
-                    l.hero.as_deref().unwrap_or(""),
-                    l.clips.join(" ")
-                )
-                .to_lowercase()
-            })
-            .collect();
+        let haystack =
+            lines.iter().map(|l| format!("{} {} {} {}", l.event, l.label, l.hero.as_deref().unwrap_or(""), l.clips.join(" ")).to_lowercase()).collect();
         Self { lines, haystack }
     }
 
@@ -183,19 +169,13 @@ impl VoiceIndex {
 
     /// Hero codenames that have at least one event, sorted.
     pub fn heroes(&self) -> Vec<String> {
-        let set: std::collections::BTreeSet<&str> =
-            self.lines.iter().filter_map(|l| l.hero.as_deref()).collect();
+        let set: std::collections::BTreeSet<&str> = self.lines.iter().filter_map(|l| l.hero.as_deref()).collect();
         set.into_iter().map(str::to_owned).collect()
     }
 
     /// A copy holding only the events of the given heroes.
     pub fn only_heroes(&self, heroes: &[String]) -> VoiceIndex {
-        let lines = self
-            .lines
-            .iter()
-            .filter(|l| l.hero.as_ref().is_some_and(|h| heroes.contains(h)))
-            .cloned()
-            .collect();
+        let lines = self.lines.iter().filter(|l| l.hero.as_ref().is_some_and(|h| heroes.contains(h))).cloned().collect();
         Self::from_lines(lines)
     }
 
@@ -221,12 +201,7 @@ impl VoiceIndex {
     /// Lines matching the filter, in index order.
     pub fn search<'a>(&'a self, f: &VoiceFilter) -> impl Iterator<Item = &'a VoiceLine> + 'a {
         // `-word` leaves out lines that have the word; other words must all be there.
-        let (not, words): (Vec<String>, Vec<String>) = f
-            .text
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .filter(|w| w != "-")
-            .partition(|w| w.starts_with('-'));
+        let (not, words): (Vec<String>, Vec<String>) = f.text.split_whitespace().map(str::to_lowercase).filter(|w| w != "-").partition(|w| w.starts_with('-'));
         let not: Vec<String> = not.into_iter().map(|w| w[1..].to_string()).collect();
         let f = f.clone();
         self.lines.iter().zip(self.haystack.iter()).filter_map(move |(l, hay)| {
@@ -306,12 +281,7 @@ impl VoiceIndex {
         type Topics<'a> = BTreeMap<&'a str, usize>;
         let mut m: BTreeMap<&str, BTreeMap<&str, Topics>> = BTreeMap::new();
         for l in self.search(f) {
-            *m.entry(l.group.as_str())
-                .or_default()
-                .entry(l.sub.as_str())
-                .or_default()
-                .entry(l.topic.as_str())
-                .or_default() += 1;
+            *m.entry(l.group.as_str()).or_default().entry(l.sub.as_str()).or_default().entry(l.topic.as_str()).or_default() += 1;
         }
         let total = |subs: &BTreeMap<&str, Topics>| subs.values().flat_map(|t| t.values()).sum::<usize>();
         let groups = order_groups(m.iter().map(|(g, s)| Facet { id: g.to_string(), count: total(s) }).collect());
@@ -340,8 +310,7 @@ impl VoiceIndex {
 
     /// Every clip of every line that passes `f` (deduplicated, sorted).
     pub fn clips_matching(&self, f: &VoiceFilter) -> Vec<String> {
-        let set: std::collections::BTreeSet<&str> =
-            self.search(f).flat_map(|l| l.clips.iter().map(String::as_str)).collect();
+        let set: std::collections::BTreeSet<&str> = self.search(f).flat_map(|l| l.clips.iter().map(String::as_str)).collect();
         set.into_iter().map(str::to_owned).collect()
     }
 }
@@ -378,15 +347,18 @@ pub fn group_of(label: &str, category: &str) -> String {
 /// The label without standalone numbers: `use power1 09 ability` -> `use power1 ability`.
 /// Pings also lose the `ping` word around them: `ping careful haze ping` -> `careful haze`.
 pub fn topic_of(label: &str) -> String {
-    let mut t: Vec<&str> =
-        label.split_whitespace().filter(|w| !w.bytes().all(|b| b.is_ascii_digit())).collect();
+    let mut t: Vec<&str> = label.split_whitespace().filter(|w| !w.bytes().all(|b| b.is_ascii_digit())).collect();
     if t.first() == Some(&"ping") && t.len() > 1 {
         t.remove(0);
         if t.last() == Some(&"ping") && t.len() > 1 {
             t.pop();
         }
     }
-    if t.is_empty() { label.to_string() } else { t.join(" ") }
+    if t.is_empty() {
+        label.to_string()
+    } else {
+        t.join(" ")
+    }
 }
 
 /// Subtree of a line inside its group (pings only; empty for the rest).
@@ -412,9 +384,7 @@ pub fn sub_of(group: &str, topic: &str, heroes: &[String]) -> String {
         .any(|p| topic == *p || starts(p))
     {
         "chat"
-    } else if names_hero
-        || ["careful", "see", "missing", "dead", "flying", "enemy", "behind", "danger", "watch"].iter().any(|x| has(x))
-    {
+    } else if names_hero || ["careful", "see", "missing", "dead", "flying", "enemy", "behind", "danger", "watch"].iter().any(|x| has(x)) {
         "enemies"
     } else {
         "commands"
@@ -554,7 +524,11 @@ fn origin_of(file_origin: Origin, clips: &[String], layers: &Layers) -> Origin {
 
 /// `sounds/vo/x.vsnd` -> `sounds/vo/x.vsnd_c`.
 fn compiled_clip(p: &str) -> String {
-    if p.ends_with("_c") { p.to_string() } else { format!("{p}_c") }
+    if p.ends_with("_c") {
+        p.to_string()
+    } else {
+        format!("{p}_c")
+    }
 }
 
 fn hero_from_vo_entry(entry: &str) -> Option<String> {
@@ -693,11 +667,7 @@ mod tests {
     fn origin_filter_and_facets() {
         let mut modded = line("a_self_death_01", "a", Some(1.0), &[]);
         modded.origin = "mod".into();
-        let idx = VoiceIndex::from_lines(vec![
-            modded,
-            line("a_self_death_02", "a", Some(1.0), &[]),
-            line("b_self_death_01", "b", Some(1.0), &[]),
-        ]);
+        let idx = VoiceIndex::from_lines(vec![modded, line("a_self_death_02", "a", Some(1.0), &[]), line("b_self_death_01", "b", Some(1.0), &[])]);
         let n = |o: Option<&str>| idx.search(&VoiceFilter { origin: o.map(str::to_string), ..Default::default() }).count();
         assert_eq!(n(None), 3);
         assert_eq!(n(Some("mod")), 1);
@@ -836,9 +806,7 @@ mod tests {
 
     #[test]
     fn spreading_files_is_even_and_avoids_repeats() {
-        let lines: Vec<Vec<String>> = (0..30)
-            .map(|i| (0..3).map(|t| format!("l{i}_t{t}")).collect())
-            .collect();
+        let lines: Vec<Vec<String>> = (0..30).map(|i| (0..3).map(|t| format!("l{i}_t{t}")).collect()).collect();
         for seed in [1u64, 42, 999] {
             let out = spread_files(&lines, 4, seed);
             assert_eq!(out.len(), 90);

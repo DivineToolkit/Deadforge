@@ -156,12 +156,7 @@ pub fn select_text(code: String, state: State<AppState>) -> Result<HeroText, Str
     let now = path.and_then(|p| edited_text(&state, p)).or_else(|| base.clone());
     let value = |t: &Option<String>| t.as_ref().and_then(|t| token_value(t, &token).map(str::to_string));
     let edits = state.tex_edits.lock().unwrap();
-    Ok(HeroText {
-        title,
-        name_edited: value(&now) != value(&base),
-        name: value(&now),
-        title_edited: h.titles.iter().any(|t| edits.contains_key(t)),
-    })
+    Ok(HeroText { title, name_edited: value(&now) != value(&base), name: value(&now), title_edited: h.titles.iter().any(|t| edits.contains_key(t)) })
 }
 
 // ---- The title ------------------------------------------------------------------------------
@@ -261,7 +256,9 @@ fn paths(g: &usvg::Group, opacity: f32, page: usvg::Rect, out: &mut String) -> R
     }
     // Drawing programs like to clip everything to the page, which cuts nothing off.
     if let Some(c) = g.clip_path() {
-        let inside = |a: usvg::Rect, b: usvg::Rect| a.left() >= b.left() - 1.0 && a.top() >= b.top() - 1.0 && a.right() <= b.right() + 1.0 && a.bottom() <= b.bottom() + 1.0;
+        let inside = |a: usvg::Rect, b: usvg::Rect| {
+            a.left() >= b.left() - 1.0 && a.top() >= b.top() - 1.0 && a.right() <= b.right() + 1.0 && a.bottom() <= b.bottom() + 1.0
+        };
         let harmless = c.clip_path().is_none() && clip_box(c).zip(g.abs_bounding_box()).is_some_and(|(b, all)| inside(page, b) || inside(all, b));
         if !harmless {
             return Err("it uses a clipping shape: cut the shapes themselves first".into());
@@ -506,7 +503,11 @@ pub fn title_draw(text: String, font: String, index: u32, color: String, spacing
 /// The folder of the game's loose text files.
 fn citadel(l: &Layers) -> Option<PathBuf> {
     let of = |v: &VpkArchive| v.dir_path().parent().map(Path::to_path_buf);
-    if l.opened_game() { of(l.top()) } else { l.base().and_then(of) }
+    if l.opened_game() {
+        of(l.top())
+    } else {
+        l.base().and_then(of)
+    }
 }
 
 /// The name file of every language, as the game names them.
@@ -592,13 +593,20 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
             edits.insert(path, TexEdit { bytes: new.into_bytes(), transparent: 0.0 });
         }
     }
-    if found { Ok(()) } else { Err("the game's name files were not found: link the game VPK first".into()) }
+    if found {
+        Ok(())
+    } else {
+        Err("the game's name files were not found: link the game VPK first".into())
+    }
 }
 
 /// How many changes `paths` are to a person: a rename is one, though it is a file per language,
 /// and so is a title, though it is two files.
 pub fn edit_count<'a>(paths: impl Iterator<Item = &'a String>) -> usize {
-    paths.map(|p| if p.starts_with(NAMES) { NAMES } else { p.strip_suffix("_localized.vsvg_c").or(p.strip_suffix(".vsvg_c")).unwrap_or(p) }).collect::<BTreeSet<_>>().len()
+    paths
+        .map(|p| if p.starts_with(NAMES) { NAMES } else { p.strip_suffix("_localized.vsvg_c").or(p.strip_suffix(".vsvg_c")).unwrap_or(p) })
+        .collect::<BTreeSet<_>>()
+        .len()
 }
 
 #[cfg(test)]

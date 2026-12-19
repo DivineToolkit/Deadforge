@@ -12,8 +12,8 @@ use std::path::{Component, Path, PathBuf};
 
 mod layers;
 mod writer;
+pub use layers::{guess_game_vpk, LayeredListing, Layers, Origin};
 pub use writer::write_vpk;
-pub use layers::{guess_game_vpk, Layers, LayeredListing, Origin};
 
 pub const VPK_SIGNATURE: u32 = 0x55AA_1234;
 /// `archive_index` value meaning "data lives in the dir file after the tree".
@@ -44,10 +44,7 @@ impl fmt::Display for VpkError {
                 write!(f, "dir file must be named *_dir.vpk: {}", p.display())
             }
             VpkError::MissingArchive(p) => write!(f, "data archive not found: {}", p.display()),
-            VpkError::CrcMismatch { path, expected, actual } => write!(
-                f,
-                "crc mismatch for {path}: expected {expected:#010x}, got {actual:#010x}"
-            ),
+            VpkError::CrcMismatch { path, expected, actual } => write!(f, "crc mismatch for {path}: expected {expected:#010x}, got {actual:#010x}"),
         }
     }
 }
@@ -166,14 +163,7 @@ impl VpkArchive {
             index.entry(e.path.clone()).or_insert(i);
         }
 
-        Ok(Self {
-            dir_path,
-            file: std::sync::Mutex::new(f),
-            version,
-            data_offset: header_size + tree_size,
-            entries,
-            index,
-        })
+        Ok(Self { dir_path, file: std::sync::Mutex::new(f), version, data_offset: header_size + tree_size, entries, index })
     }
 
     pub fn version(&self) -> u32 {
@@ -195,9 +185,7 @@ impl VpkArchive {
     /// Case-insensitive substring search over entry paths.
     pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = &'a VpkEntry> + 'a {
         let q = query.to_lowercase();
-        self.entries
-            .iter()
-            .filter(move |e| q.is_empty() || e.path.to_lowercase().contains(&q))
+        self.entries.iter().filter(move |e| q.is_empty() || e.path.to_lowercase().contains(&q))
     }
 
     /// List one folder level. `dir` is `""` for the root, else e.g. `"sounds/vo"`
@@ -215,25 +203,13 @@ impl VpkArchive {
             }
         }
         files.sort_by(|a, b| a.path.cmp(&b.path));
-        DirListing {
-            folders: folders
-                .into_iter()
-                .map(|(name, file_count)| FolderInfo { name: name.to_string(), file_count })
-                .collect(),
-            files,
-        }
+        DirListing { folders: folders.into_iter().map(|(name, file_count)| FolderInfo { name: name.to_string(), file_count }).collect(), files }
     }
 
     /// Path of numbered data archive `index`, derived from the dir file name.
     pub fn archive_path(&self, index: u16) -> Result<PathBuf> {
-        let name = self
-            .dir_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or_else(|| VpkError::BadDirName(self.dir_path.clone()))?;
-        let stem = name
-            .strip_suffix("_dir.vpk")
-            .ok_or_else(|| VpkError::BadDirName(self.dir_path.clone()))?;
+        let name = self.dir_path.file_name().and_then(|n| n.to_str()).ok_or_else(|| VpkError::BadDirName(self.dir_path.clone()))?;
+        let stem = name.strip_suffix("_dir.vpk").ok_or_else(|| VpkError::BadDirName(self.dir_path.clone()))?;
         Ok(self.dir_path.with_file_name(format!("{stem}_{index:03}.vpk")))
     }
 
@@ -251,13 +227,8 @@ impl VpkArchive {
                 return Ok(out);
             }
             let path = self.archive_path(entry.archive_index)?;
-            let mut f = File::open(&path).map_err(|e| {
-                if e.kind() == io::ErrorKind::NotFound {
-                    VpkError::MissingArchive(path.clone())
-                } else {
-                    VpkError::Io(e)
-                }
-            })?;
+            let mut f =
+                File::open(&path).map_err(|e| if e.kind() == io::ErrorKind::NotFound { VpkError::MissingArchive(path.clone()) } else { VpkError::Io(e) })?;
             f.seek(SeekFrom::Start(entry.offset as u64))?;
             let start = out.len();
             out.resize(start + entry.length as usize, 0);
@@ -271,11 +242,7 @@ impl VpkArchive {
         let data = self.read(entry)?;
         let actual = crc32(&data);
         if actual != entry.crc {
-            return Err(VpkError::CrcMismatch {
-                path: entry.path.clone(),
-                expected: entry.crc,
-                actual,
-            });
+            return Err(VpkError::CrcMismatch { path: entry.path.clone(), expected: entry.crc, actual });
         }
         Ok(data)
     }
@@ -283,9 +250,7 @@ impl VpkArchive {
     /// Extract one entry under `out_dir`, keeping its folder structure.
     /// Returns the written path. Refuses paths that would escape `out_dir`.
     pub fn extract(&self, entry: &VpkEntry, out_dir: impl AsRef<Path>) -> Result<PathBuf> {
-        let rel = entry
-            .safe_relative_path()
-            .ok_or(VpkError::BadTree("entry path escapes output directory"))?;
+        let rel = entry.safe_relative_path().ok_or(VpkError::BadTree("entry path escapes output directory"))?;
         let dest = out_dir.as_ref().join(rel);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)?;
@@ -296,13 +261,7 @@ impl VpkArchive {
 }
 
 fn read_exact_or_truncated(r: &mut impl Read, buf: &mut [u8]) -> Result<()> {
-    r.read_exact(buf).map_err(|e| {
-        if e.kind() == io::ErrorKind::UnexpectedEof {
-            VpkError::Truncated
-        } else {
-            VpkError::Io(e)
-        }
-    })
+    r.read_exact(buf).map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { VpkError::Truncated } else { VpkError::Io(e) })
 }
 
 struct Cursor<'a> {
@@ -325,12 +284,8 @@ impl<'a> Cursor<'a> {
     }
     fn cstr(&mut self) -> Result<&'a str> {
         let rest = &self.buf[self.pos.min(self.buf.len())..];
-        let len = rest
-            .iter()
-            .position(|&b| b == 0)
-            .ok_or(VpkError::BadTree("unterminated string"))?;
-        let s = std::str::from_utf8(&rest[..len])
-            .map_err(|_| VpkError::BadTree("non-utf8 string"))?;
+        let len = rest.iter().position(|&b| b == 0).ok_or(VpkError::BadTree("unterminated string"))?;
+        let s = std::str::from_utf8(&rest[..len]).map_err(|_| VpkError::BadTree("non-utf8 string"))?;
         self.pos += len + 1;
         Ok(s)
     }
@@ -552,13 +507,7 @@ mod tests {
         let vpk = VpkArchive::open(build(&dir, &sample(), 2)).unwrap();
 
         let root = vpk.read_dir("");
-        assert_eq!(
-            root.folders,
-            vec![
-                FolderInfo { name: "particles".into(), file_count: 1 },
-                FolderInfo { name: "sounds".into(), file_count: 2 },
-            ]
-        );
+        assert_eq!(root.folders, vec![FolderInfo { name: "particles".into(), file_count: 1 }, FolderInfo { name: "sounds".into(), file_count: 2 },]);
         assert_eq!(root.files.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["readme"]);
 
         let vo = vpk.read_dir("sounds/vo/");
@@ -567,10 +516,7 @@ mod tests {
 
         let abrams = vpk.read_dir("/sounds/vo/abrams");
         assert!(abrams.folders.is_empty());
-        assert_eq!(
-            abrams.files.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
-            ["sounds/vo/abrams/bye.vsnd_c", "sounds/vo/abrams/hello.vsnd_c"]
-        );
+        assert_eq!(abrams.files.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["sounds/vo/abrams/bye.vsnd_c", "sounds/vo/abrams/hello.vsnd_c"]);
 
         // a folder name that is only a prefix of another must not match
         assert!(vpk.read_dir("sound").folders.is_empty());
@@ -641,16 +587,17 @@ mod tests {
         let (gd, md) = (root.join("game"), root.join("mod"));
         std::fs::create_dir_all(&gd).unwrap();
         std::fs::create_dir_all(&md).unwrap();
-        let g = build(&gd, &[
-            tf("models/hero.vmdl_c", b"GAME-MODEL"),
-            tf("sounds/vo/a.vsnd_c", b"GAME-A"),
-            tf("sounds/vo/b.vsnd_c", b"GAME-B"),
-            tf("particles/p.vpcf_c", b"GAME-P"),
-        ], 2);
-        let m = build(&md, &[
-            tf("models/hero.vmdl_c", b"MOD-MODEL"),
-            tf("sounds/vo/a.vsnd_c", b"MOD-A"),
-        ], 2);
+        let g = build(
+            &gd,
+            &[
+                tf("models/hero.vmdl_c", b"GAME-MODEL"),
+                tf("sounds/vo/a.vsnd_c", b"GAME-A"),
+                tf("sounds/vo/b.vsnd_c", b"GAME-B"),
+                tf("particles/p.vpcf_c", b"GAME-P"),
+            ],
+            2,
+        );
+        let m = build(&md, &[tf("models/hero.vmdl_c", b"MOD-MODEL"), tf("sounds/vo/a.vsnd_c", b"MOD-A")], 2);
         (Layers::new(VpkArchive::open(&m).unwrap(), Some(VpkArchive::open(&g).unwrap())), root, g)
     }
 
@@ -716,11 +663,14 @@ mod tests {
             .unwrap();
         let mut asked = asked.into_inner();
         asked.sort();
-        assert_eq!(asked, vec![
-            ("models/hero.vmdl_c".to_owned(), b"MOD-MODEL".to_vec(), false),
-            ("particles/p.vpcf_c".to_owned(), b"EDIT-P".to_vec(), true),
-            ("sounds/vo/a.vsnd_c".to_owned(), b"MOD-A".to_vec(), false),
-        ]);
+        assert_eq!(
+            asked,
+            vec![
+                ("models/hero.vmdl_c".to_owned(), b"MOD-MODEL".to_vec(), false),
+                ("particles/p.vpcf_c".to_owned(), b"EDIT-P".to_vec(), true),
+                ("sounds/vo/a.vsnd_c".to_owned(), b"MOD-A".to_vec(), false),
+            ]
+        );
         let mut paths: Vec<_> = files.iter().map(|f| f.0.as_str()).collect();
         paths.sort();
         assert_eq!((paths, count), (vec!["custom/new.vsnd_c", "models/hero.vmdl_c", "particles/p.vpcf_c"], 2));
@@ -753,10 +703,7 @@ mod tests {
         assert_eq!(names, vec![("models", 1), ("particles", 1), ("sounds", 2)]);
         let vo = l.read_dir("sounds/vo");
         let rows: Vec<_> = vo.files.iter().map(|(o, e)| (*o, e.path.as_str())).collect();
-        assert_eq!(rows, vec![
-            (Origin::Mod, "sounds/vo/a.vsnd_c"),
-            (Origin::Game, "sounds/vo/b.vsnd_c"),
-        ]);
+        assert_eq!(rows, vec![(Origin::Mod, "sounds/vo/a.vsnd_c"), (Origin::Game, "sounds/vo/b.vsnd_c"),]);
         std::fs::remove_dir_all(root).ok();
     }
 
