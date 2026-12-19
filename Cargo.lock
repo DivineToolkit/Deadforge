@@ -3038,6 +3038,7 @@ dependencies = [
 name = "s2-vpk"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "foldhash",
  "hashbrown 0.17.2",
  "memchr",
