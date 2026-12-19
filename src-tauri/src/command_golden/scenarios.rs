@@ -114,4 +114,8 @@ pub fn all(c: &Ctx) {
     super::s_cover_edits::s17_edits_on_one_file(c);
     super::s_cover_looks::s18_palette_and_title(c);
     super::s_cover_looks::s19_physics_page_chain(c);
+    super::s_cover_files::s20_files_out(c);
+    super::s_cover_voice::s21_voice_drops(c);
+    super::s_cover_voice::s22_sound_names(c);
+    super::s_cover_files::s23_restart_load(c);
 }
