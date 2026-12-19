@@ -5,6 +5,7 @@
 mod harness;
 mod inputs;
 mod normalise;
+mod perf;
 mod record;
 mod s_anim;
 mod s_cache;

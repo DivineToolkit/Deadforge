@@ -66,6 +66,20 @@ impl Harness {
     pub fn take_events(&self) -> Vec<(String, Value)> {
         std::mem::take(&mut *self.events.lock().unwrap())
     }
+
+    /// The size of the reply as the page receives it: JSON text, or the bytes.
+    pub fn reply_len(&self, cmd: &str, args: Value) -> usize {
+        match invoke(&self.window, cmd, InvokeBody::Json(args), &[]) {
+            Ok(InvokeResponseBody::Json(s)) => s.len(),
+            Ok(InvokeResponseBody::Raw(b)) => b.len(),
+            Err(e) => panic!("{cmd}: {e}"),
+        }
+    }
+
+    /// The window, to call from other threads (the app itself stays on this one).
+    pub fn window(&self) -> WebviewWindow<MockRuntime> {
+        self.window.clone()
+    }
 }
 
 fn reply(r: Result<InvokeResponseBody, Value>) -> Reply {
