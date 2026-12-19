@@ -676,6 +676,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "df-golden"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "morphic",
+ "s2-vpk",
+]
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,14 @@
+[package]
+name = "df-golden"
+description = "Manifest and comparison of recorded Deadforge outputs"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+crc32fast.workspace = true
+morphic.workspace = true
+s2-vpk.workspace = true
+
+[lints]
+workspace = true

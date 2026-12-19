@@ -1,0 +1,70 @@
+//! `df-golden manifest <run>` writes `<run>/manifest.txt`.
+//! `df-golden compare <old run> <new run>` exits 1 if any file is different.
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use df_golden::{compare_runs, manifest, manifest_text, Verdict};
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["manifest", run] => write_manifest(Path::new(run)),
+        ["compare", old, new] => compare(Path::new(old), Path::new(new)),
+        _ => {
+            eprintln!("usage: df-golden manifest <run> | df-golden compare <old run> <new run>");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn write_manifest(run: &Path) -> ExitCode {
+    match manifest(run) {
+        Ok(m) => {
+            let text = manifest_text(&m);
+            print!("{text}");
+            println!("{} files, {} bytes", m.len(), m.iter().map(|e| e.size).sum::<u64>());
+            match std::fs::write(run.join("manifest.txt"), text) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{}: {e}", run.display());
+                    ExitCode::from(2)
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("{}: {e}", run.display());
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn compare(old: &Path, new: &Path) -> ExitCode {
+    let results = match compare_runs(old, new) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let (mut same, mut equiv, mut diff) = (0, 0, 0);
+    for (path, v) in &results {
+        match v {
+            Verdict::Identical => same += 1,
+            Verdict::Equivalent => {
+                equiv += 1;
+                println!("equivalent {path}");
+            }
+            Verdict::Different(why) => {
+                diff += 1;
+                println!("DIFFERENT  {path}: {why}");
+            }
+        }
+    }
+    println!("{same} identical, {equiv} equivalent, {diff} different");
+    if diff == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

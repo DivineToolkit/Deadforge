@@ -1,0 +1,285 @@
+//! Recorded workflow outputs: a manifest of one run, and a file-by-file comparison of two runs.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use morphic::resource::Resource;
+use s2_vpk::VpkArchive;
+
+/// Files of a run the comparison does not look at.
+const SKIP: &[&str] = &["manifest.txt"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Identical,
+    /// Same blocks and same KV3 values; only KV3 version, compression or padding differ.
+    Equivalent,
+    Different(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub path: String,
+    pub size: u64,
+    pub crc: u32,
+}
+
+/// Every file under `run`, `/`-separated relative paths, sorted.
+pub fn manifest(run: &Path) -> std::io::Result<Vec<Entry>> {
+    let mut out = Vec::new();
+    walk(run, run, &mut out)?;
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<Entry>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let p = e?.path();
+        if p.is_dir() {
+            walk(root, &p, out)?;
+            continue;
+        }
+        let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+        if SKIP.contains(&rel.as_str()) {
+            continue;
+        }
+        let bytes = std::fs::read(&p)?;
+        out.push(Entry { path: rel, size: bytes.len() as u64, crc: crc32fast::hash(&bytes) });
+    }
+    Ok(())
+}
+
+pub fn manifest_text(entries: &[Entry]) -> String {
+    entries.iter().map(|e| format!("{:08x} {:>12} {}\n", e.crc, e.size, e.path)).collect()
+}
+
+/// One file of the old run against the same file of the new run.
+pub fn classify(old: &[u8], new: &[u8]) -> Verdict {
+    if old == new {
+        return Verdict::Identical;
+    }
+    match equivalent(old, new) {
+        Ok(()) => Verdict::Equivalent,
+        Err(why) => Verdict::Different(why),
+    }
+}
+
+fn is_kv3(block: &[u8]) -> bool {
+    block.len() >= 4 && block[1..4] == [0x33, 0x56, 0x4B]
+}
+
+fn fourcc(kind: [u8; 4]) -> String {
+    String::from_utf8_lossy(&kind).into_owned()
+}
+
+// Bytes after the last block, without trailing zero padding.
+fn tail<'a>(bytes: &'a [u8], r: &Resource) -> &'a [u8] {
+    let end = r.blocks().iter().map(|b| b.offset as usize + b.size as usize).max().unwrap_or(16).min(bytes.len());
+    let t = &bytes[end..];
+    &t[..t.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1)]
+}
+
+fn equivalent(old: &[u8], new: &[u8]) -> Result<(), String> {
+    let (Ok(a), Ok(b)) = (Resource::parse(old), Resource::parse(new)) else {
+        return Err("bytes differ (not a resource file)".into());
+    };
+    if old.get(4..8) != new.get(4..8) {
+        return Err("header versions differ".into());
+    }
+    let kinds = |r: &Resource| r.blocks().iter().map(|b| fourcc(b.kind)).collect::<Vec<_>>();
+    if kinds(&a) != kinds(&b) {
+        return Err(format!("block lists differ: {:?} vs {:?}", kinds(&a), kinds(&b)));
+    }
+    for (i, info) in a.blocks().iter().enumerate() {
+        let (Some(x), Some(y)) = (a.get_block_by_index(i), b.get_block_by_index(i)) else {
+            return Err(format!("block {i} is out of range"));
+        };
+        if x == y {
+            continue;
+        }
+        let kind = fourcc(info.kind);
+        if !(is_kv3(x) && is_kv3(y)) {
+            return Err(format!("block {i} {kind}: bytes differ"));
+        }
+        match (morphic::kv3::decode(x), morphic::kv3::decode(y)) {
+            (Ok(v), Ok(w)) if v == w => {}
+            (Ok(_), Ok(_)) => return Err(format!("block {i} {kind}: KV3 values differ")),
+            _ => return Err(format!("block {i} {kind}: KV3 does not decode")),
+        }
+    }
+    if tail(old, &a) != tail(new, &b) {
+        return Err("bytes after the last block differ".into());
+    }
+    Ok(())
+}
+
+/// Entry by entry; an entry on one side only is different.
+pub fn compare_vpk(old: &Path, new: &Path) -> Result<Vec<(String, Verdict)>, String> {
+    let open = |p: &Path| VpkArchive::open(p).map_err(|e| format!("{}: {e}", p.display()));
+    let (a, b) = (open(old)?, open(new)?);
+    let paths: BTreeSet<&str> = a.entries().iter().chain(b.entries()).map(|e| e.path.as_str()).collect();
+    let mut out = Vec::new();
+    for p in paths {
+        let verdict = match (a.get(p), b.get(p)) {
+            (Some(x), Some(y)) => match (a.read(x), b.read(y)) {
+                (Ok(x), Ok(y)) => classify(&x, &y),
+                (Err(e), _) | (_, Err(e)) => Verdict::Different(format!("unreadable: {e}")),
+            },
+            (Some(_), None) => Verdict::Different("missing in new run".into()),
+            (None, _) => Verdict::Different("only in new run".into()),
+        };
+        out.push((p.to_string(), verdict));
+    }
+    Ok(out)
+}
+
+/// File by file; `*_dir.vpk` files are compared entry by entry as `<file>!<entry>`.
+pub fn compare_runs(old: &Path, new: &Path) -> std::io::Result<Vec<(String, Verdict)>> {
+    let a: BTreeSet<String> = manifest(old)?.into_iter().map(|e| e.path).collect();
+    let b: BTreeSet<String> = manifest(new)?.into_iter().map(|e| e.path).collect();
+    let mut out = Vec::new();
+    for p in a.union(&b) {
+        match (a.contains(p), b.contains(p)) {
+            (true, false) => out.push((p.clone(), Verdict::Different("missing in new run".into()))),
+            (false, _) => out.push((p.clone(), Verdict::Different("only in new run".into()))),
+            (true, true) if p.ends_with("_dir.vpk") => match compare_vpk(&old.join(p), &new.join(p)) {
+                Ok(v) => out.extend(v.into_iter().map(|(e, v)| (format!("{p}!{e}"), v))),
+                Err(e) => out.push((p.clone(), Verdict::Different(e))),
+            },
+            (true, true) => out.push((p.clone(), classify(&std::fs::read(old.join(p))?, &std::fs::read(new.join(p))?))),
+        }
+    }
+    Ok(out)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use morphic::kv3::{self, Format, Value};
+
+    // A resource file: header, block table, blocks 16-aligned, then `pad` zero bytes.
+    fn resource(blocks: &[(&[u8; 4], &[u8])], pad: usize) -> Vec<u8> {
+        let mut body = Vec::new();
+        let mut table = Vec::new();
+        let start = (16 + blocks.len() * 12).next_multiple_of(16);
+        for (i, (kind, data)) in blocks.iter().enumerate() {
+            let at = start + body.len();
+            table.extend_from_slice(*kind);
+            table.extend_from_slice(&((at - (16 + i * 12 + 4)) as u32).to_le_bytes());
+            table.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            body.extend_from_slice(data);
+            body.resize(body.len().next_multiple_of(16), 0);
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&12u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&8u32.to_le_bytes());
+        out.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
+        out.extend_from_slice(&table);
+        out.resize(start, 0);
+        out.extend_from_slice(&body);
+        out.resize(out.len() + pad, 0);
+        let len = (out.len() as u32).to_le_bytes();
+        out[..4].copy_from_slice(&len);
+        out
+    }
+
+    fn value(x: i64) -> Value {
+        Value::Object(vec![("m_name".into(), Value::String("fire".into())), ("m_nCount".into(), Value::Int(x))])
+    }
+
+    fn v4(x: i64) -> Vec<u8> {
+        kv3::encode(&value(x), &Format([7; 16]))
+    }
+
+    fn v5(x: i64) -> Vec<u8> {
+        kv3::encode_v5(&kv3::decode_lossless(&v4(x)).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn same_bytes_are_identical() {
+        let f = resource(&[(b"RED2", b"meta"), (b"DATA", &v4(3))], 0);
+        assert_eq!(classify(&f, &f), Verdict::Identical);
+        assert_eq!(classify(b"text", b"text"), Verdict::Identical);
+    }
+
+    #[test]
+    fn kv3_version_compression_and_padding_are_equivalent() {
+        assert_ne!(v4(3), v5(3));
+        let old = resource(&[(b"RED2", b"meta"), (b"DATA", &v4(3))], 0);
+        assert_eq!(classify(&old, &resource(&[(b"RED2", b"meta"), (b"DATA", &v5(3))], 0)), Verdict::Equivalent);
+        assert_eq!(classify(&old, &resource(&[(b"RED2", b"meta"), (b"DATA", &v4(3))], 16)), Verdict::Equivalent);
+    }
+
+    #[test]
+    fn changed_values_blocks_and_text_are_different() {
+        let old = resource(&[(b"RED2", b"meta"), (b"DATA", &v4(3))], 0);
+        let diff = |new: &[u8]| matches!(classify(&old, new), Verdict::Different(_));
+        assert!(diff(&resource(&[(b"RED2", b"meta"), (b"DATA", &v5(4))], 0)));
+        assert!(diff(&resource(&[(b"RED2", b"mexa"), (b"DATA", &v4(3))], 0)));
+        assert!(diff(&resource(&[(b"DATA", &v4(3)), (b"RED2", b"meta")], 0)));
+        assert!(diff(&resource(&[(b"RED2", b"meta"), (b"DATA", &v4(3)), (b"CTRL", b"x")], 0)));
+        let mut tail = old.clone();
+        tail.extend_from_slice(b"pixels");
+        assert!(diff(&tail));
+        let mut version = old.clone();
+        version[6] = 2;
+        assert!(diff(&version));
+        assert_eq!(classify(b"a", b"b"), Verdict::Different("bytes differ (not a resource file)".into()));
+    }
+
+    fn tmp_dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("df-golden-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write(root: &Path, rel: &str, bytes: &[u8]) {
+        let p = root.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, bytes).unwrap();
+    }
+
+    #[test]
+    fn manifest_lists_files_with_size_and_crc() {
+        let run = tmp_dir("manifest");
+        write(&run, "recolor/particles/a.vpcf_c", b"abc");
+        write(&run, "inputs.txt", b"build 1\n");
+        write(&run, "manifest.txt", b"old");
+        let m = manifest(&run).unwrap();
+        assert_eq!(m.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["inputs.txt", "recolor/particles/a.vpcf_c"]);
+        assert_eq!((m[1].size, m[1].crc), (3, crc32fast::hash(b"abc")));
+        assert_eq!(manifest_text(&m[1..]), format!("{:08x}            3 recolor/particles/a.vpcf_c\n", crc32fast::hash(b"abc")));
+        std::fs::remove_dir_all(run).ok();
+    }
+
+    #[test]
+    fn runs_compare_file_by_file_and_vpks_entry_by_entry() {
+        let (old, new) = (tmp_dir("old"), tmp_dir("new"));
+        let f = resource(&[(b"DATA", &v4(3))], 0);
+        write(&old, "heat/p.vpcf_c", &f);
+        write(&new, "heat/p.vpcf_c", &resource(&[(b"DATA", &v5(3))], 0));
+        write(&old, "hide/q.vpcf_c", &f);
+        write(&new, "hide/r.vpcf_c", &f);
+        for (dir, data) in [(&old, v4(3)), (&new, v5(3))] {
+            std::fs::create_dir_all(dir.join("pack")).unwrap();
+            let files = vec![("particles/p.vpcf_c".to_string(), resource(&[(b"DATA", &data)], 0)), ("readme.txt".to_string(), b"same".to_vec())];
+            s2_vpk::write_vpk(dir.join("pack/pak01_dir.vpk"), &files).unwrap();
+        }
+        let got = compare_runs(&old, &new).unwrap();
+        let show: Vec<(&str, &Verdict)> = got.iter().map(|(p, v)| (p.as_str(), v)).collect();
+        assert_eq!(
+            show,
+            [
+                ("heat/p.vpcf_c", &Verdict::Equivalent),
+                ("hide/q.vpcf_c", &Verdict::Different("missing in new run".into())),
+                ("hide/r.vpcf_c", &Verdict::Different("only in new run".into())),
+                ("pack/pak01_dir.vpk!particles/p.vpcf_c", &Verdict::Equivalent),
+                ("pack/pak01_dir.vpk!readme.txt", &Verdict::Identical),
+            ]
+        );
+        std::fs::remove_dir_all(old).ok();
+        std::fs::remove_dir_all(new).ok();
+    }
+}
