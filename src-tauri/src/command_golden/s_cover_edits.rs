@@ -19,7 +19,11 @@ pub fn s15_unsaved_pack_and_test(c: &Ctx) {
     // The sidebar packs without the page's unsaved check.
     s.call("pack_vpk", pack("unsaved_changes_dir.vpk", true));
     s.call("pack_vpk", pack("unsaved_dir.vpk", false));
-    s.call("test_in_game", json!({ "name": "pak42_dir.vpk", "launch": false, "omitBundledMedia": false }));
+    // The page offers the first free slot of the addons folder.
+    let addons = s.call("game_addons", json!({}));
+    let free = addons.ok()["free"].clone();
+    pinned("free addons slot", &free, json!("pak01_dir.vpk"));
+    s.call("test_in_game", json!({ "name": free, "launch": false, "omitBundledMedia": false }));
     s.call("edit_state", json!({}));
     s.call("pack_vpk", pack("plain.vpk", false));
     s.call("pack_vpk", json!({ "output": c.inp.mod_vpk, "onlyEdits": false, "omitBundledMedia": false }));

@@ -12,6 +12,10 @@ const TOXIC: [[u8; 3]; 3] = [[235, 160, 90], [200, 240, 100], [100, 230, 110]];
 const HAZE_TITLES: [&str; 2] = ["panorama/images/heroes/hero_names/haze.vsvg_c", "panorama/images/heroes/hero_names/haze_localized.vsvg_c"];
 /// The first chain the Physics page offers on the model.
 const PAGE_CHAIN: [&str; 3] = ["rider_neck_0", "rider_head", "rider_head_end"];
+/// The body parts ticked in the added chain.
+const BODY_PARTS: [&str; 2] = ["neck_0", "spine_2"];
+/// The Physics page's first clip for the model.
+const DEFAULT_CLIP: u64 = 37;
 
 /// The page's `heatRange` by brightness over the effect's colors.
 fn bright_range(slots: &Value) -> (f64, f64) {
@@ -33,6 +37,9 @@ pub fn s18_palette_and_title(c: &Ctx) {
     let (lo, hi) = bright_range(scan.ok());
     let toxic = json!({ "mode": "palette", "colors": TOXIC, "by": "bright", "lo": lo, "hi": hi, "keepBrightness": false });
     s.edit("vfx_apply", json!({ "paths": [GLOW_PARTICLE], "recolor": toxic }));
+    // The page spans every file of the preview, child effects too, which this one-file range leaves out: fixed values as well.
+    let fixed = json!({ "mode": "palette", "colors": TOXIC, "by": "bright", "lo": 0.2, "hi": 0.8, "keepBrightness": false });
+    s.edit("vfx_apply", json!({ "paths": [GLOW_PARTICLE], "recolor": fixed }));
     s.call("vfx_edits", json!({}));
     s.call("vfx_data", json!({ "path": PICKED_PARTICLE }));
     save_then_pack(c, &mut s, "edits_dir.vpk", true, false);
@@ -82,12 +89,17 @@ pub fn s19_physics_page_chain(c: &Ctx) {
     }
     let sum = s.call("phys_clips", json!({ "path": NO_PHYSICS }));
     let first = default_clip(sum.ok()["clips"].as_array().unwrap()).unwrap()["index"].clone();
+    pinned("default clip", &first, json!(DEFAULT_CLIP));
+    for part in BODY_PARTS {
+        let found = offer.ok()["body"].as_array().unwrap().iter().any(|b| b["bone"] == part && b["used"] == false);
+        assert!(found, "body part {part} is not an unused entry of the phys_bones reply");
+    }
     s.call("phys_clip_glb", json!({ "path": NO_PHYSICS, "index": first }));
     let settings = |body: Value| json!({ "groups": {}, "colliders": {}, "added": [new_chain(&PAGE_CHAIN)], "added_body": body, "loose": 0 });
     // Added as offered, then with two body parts ticked.
     s.call("phys_preview", json!({ "path": NO_PHYSICS, "settings": settings(json!([])) }));
-    s.call("phys_preview", json!({ "path": NO_PHYSICS, "settings": settings(json!(["neck_0", "spine_2"])) }));
-    s.edit("phys_apply", json!({ "path": NO_PHYSICS, "settings": settings(json!(["neck_0", "spine_2"])) }));
+    s.call("phys_preview", json!({ "path": NO_PHYSICS, "settings": settings(json!(BODY_PARTS)) }));
+    s.edit("phys_apply", json!({ "path": NO_PHYSICS, "settings": settings(json!(BODY_PARTS)) }));
     s.call("phys_read", json!({ "path": NO_PHYSICS }));
     save_then_pack(c, &mut s, "edits_dir.vpk", true, false);
     s.edit("phys_revert", json!({ "path": NO_PHYSICS }));

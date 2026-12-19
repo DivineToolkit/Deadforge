@@ -87,6 +87,8 @@ fn record_command_outputs() {
         std::fs::create_dir_all(&out).unwrap();
         let c = scenarios::Ctx { h: &h, norm: &norm, sb: &sb, inp: &inp, out: out.clone() };
         scenarios::all(&c);
+        let left = h.take_events();
+        assert!(left.is_empty(), "events were left in the first app after the last scenario: {left:?}");
         let ffmpeg = if inputs::has_ffmpeg() { "found" } else { "not found" };
         let notes = format!("build {:?}\nffmpeg {ffmpeg}\n{}", corpus.install().build_id(), inp.describe(&norm));
         std::fs::write(out.join("inputs.txt"), notes).unwrap();

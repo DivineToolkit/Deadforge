@@ -33,11 +33,6 @@ pub fn s21_voice_drops(c: &Ctx) {
     s.edit("voice_replace", json!({ "clips": [VOICE_LINES[1]], "audioPath": c.sb.out().join("missing.mp3") }));
     s.call("voice_audio", json!({ "clip": "sounds/vo/haze/haze_not_a_line_01.vsnd_c" }));
     let wav = stage(&mut s, &c.inp.wav, "wav");
-    if has_ffmpeg() {
-        s.skipped("voice_replace_wav", "ffmpeg is on PATH: the WAV is converted, not refused");
-    } else {
-        s.edit("voice_replace", json!({ "clips": [VOICE_LINES[2]], "audioPath": wav }));
-    }
     // The page refuses to pack while unsaved; the user saves, then packs again.
     s.call("edit_state", json!({}));
     s.call("edits_save", json!({}));
@@ -46,6 +41,12 @@ pub fn s21_voice_drops(c: &Ctx) {
     // Reset on a line puts back each of its takes (every line has one today).
     s.edit("voice_revert", json!({ "clip": VOICE_LINES[0] }));
     s.call("voice_edits", json!({}));
+    // Last, so a skip marker never shifts the numbering of the steps before it.
+    if has_ffmpeg() {
+        s.skipped("voice_replace_wav", "ffmpeg is on PATH: the WAV is converted, not refused");
+    } else {
+        s.edit("voice_replace", json!({ "clips": [VOICE_LINES[2]], "audioPath": wav }));
+    }
     c.done(s);
 }
 

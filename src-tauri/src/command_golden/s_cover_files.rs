@@ -45,6 +45,8 @@ pub fn s23_restart_load(c: &Ctx) {
     s.edit("voice_mute_clips", json!({ "clips": ["sounds/vo/haze/emote/haze_effort_dash_01.vsnd_c"], "mute": true }));
     s.edit("texture_alpha", json!({ "path": HUD_IMAGE, "pngPath": c.inp.png, "outline": true }));
     s.call("edits_save", json!({}));
+    let left = s.h.take_events();
+    assert!(left.is_empty(), "scenario 23: the first app has events waiting before the restart: {left:?}");
     // The app started again: new state, same saves folder.
     fresh = Harness::new();
     s.h = &fresh;
@@ -58,10 +60,10 @@ pub fn s23_restart_load(c: &Ctx) {
     s.call("voice_edits", json!({}));
     s.call("texture_edits", json!({}));
     s.call("edited_paths", json!({}));
-    // A damaged save, put back afterwards so it is kept whole.
+    // A damaged save (fixed text, so no path or length reaches the error), put back afterwards so it is kept whole.
     let manifest = std::fs::read_dir(c.sb.root.join("appdata").join("Deadforge").join("saves")).unwrap().next().unwrap().unwrap().path().join("manifest.json");
     let whole = std::fs::read(&manifest).unwrap();
-    std::fs::write(&manifest, &whole[..whole.len() / 2]).unwrap();
+    std::fs::write(&manifest, r#"{"vpk": "#).unwrap();
     s.call("edits_load", json!({}));
     std::fs::write(&manifest, &whole).unwrap();
     s.call("edit_state", json!({}));
