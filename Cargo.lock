@@ -768,6 +768,7 @@ name = "dl-vfx"
 version = "0.2.0"
 dependencies = [
  "morphic",
+ "s2-testkit",
  "s2-vpk",
  "serde",
  "serde_json",
