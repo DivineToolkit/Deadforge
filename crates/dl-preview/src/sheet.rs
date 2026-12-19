@@ -15,8 +15,8 @@ const EXTRA_DATA_SHEET: u32 = 2;
 
 /// The sprite sheet of a `.vtex_c`, or `None` when it has none (or it cannot be read).
 pub fn sprite_sheet(vtex_c: &[u8]) -> Option<Vec<SheetSequence>> {
-    let res = morphic::resource::Resource::parse(vtex_c).ok()?;
-    let data = res.data_block().ok()?;
+    let res = s2_resource::Resource::parse(vtex_c).ok()?;
+    let data = res.data().ok()?;
     let u32_at = |o: usize| data.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let f32_at = |o: usize| u32_at(o).map(f32::from_bits);
     let extra_offset = u32_at(32)? as usize;

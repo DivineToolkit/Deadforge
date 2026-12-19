@@ -1,4 +1,5 @@
-use morphic::{resource::Resource, ImageData, TextureFlags};
+use morphic::{ImageData, TextureFlags};
+use s2_resource::Resource;
 use std::borrow::Cow;
 
 /// Compare every mip at its native resolution, including alpha. Never use a
@@ -17,7 +18,7 @@ fn normalized(bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
         return None;
     }
     let resource = Resource::parse(bytes).ok()?;
-    let data = resource.data_block().ok()?;
+    let data = resource.data().ok()?;
     let word = |i| Some(u32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?) as usize);
     let table = 32 + word(32)?;
     let count = word(36)?;
@@ -41,8 +42,8 @@ fn compare(a: &[u8], b: &[u8]) -> Option<bool> {
     let b = normalized(b)?;
     let x = Resource::parse(&a).ok()?;
     let y = Resource::parse(&b).ok()?;
-    let left = x.data_block().ok()?;
-    let right = y.data_block().ok()?;
+    let left = x.data().ok()?;
+    let right = y.data().ok()?;
     // Only the storage format byte may differ. This also protects sprite
     // sequences, dimensions, sampling flags and other texture extra data.
     if left.get(..26)? != right.get(..26)? || left.get(27..)? != right.get(27..)? {

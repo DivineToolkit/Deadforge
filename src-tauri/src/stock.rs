@@ -1,4 +1,5 @@
-use morphic::{resource::Resource, VsndAudio};
+use morphic::VsndAudio;
+use s2_resource::{FourCC, Resource};
 use s2_vpk::{VpkArchive, VpkEntry};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -38,19 +39,19 @@ fn equivalent(a: &[u8], b: &[u8], kind: Kind) -> Option<bool> {
     // including voice DATA and any references used at runtime.
     // Only an image or a voice clip has a payload that may be encoded differently.
     let payload = match kind {
-        Kind::Image => Some(*b"DATA"),
-        Kind::Voice => Some(*b"CTRL"),
+        Kind::Image => Some(FourCC::DATA),
+        Kind::Voice => Some(FourCC::CTRL),
         Kind::Style => None,
     };
-    let count = |r: &Resource| r.blocks().iter().filter(|v| v.kind == payload.unwrap_or(*b"DATA")).count();
-    let other = |kind: [u8; 4]| Some(kind) != payload && kind != *b"RED2" && kind != *b"REDI" && (kind != *b"SrMa" || payload.is_some());
+    let count = |r: &Resource| r.blocks().iter().filter(|v| v.kind == payload.unwrap_or(FourCC::DATA)).count();
+    let other = |kind: FourCC| Some(kind) != payload && kind != FourCC::RED2 && kind != FourCC::REDI && (kind != FourCC::SRMA || payload.is_some());
     if a.get(4..8)? != b.get(4..8)? || count(&x) != 1 || count(&y) != 1 {
         return Some(false);
     }
     let mut right = y.blocks().iter().enumerate().filter(|(_, v)| other(v.kind));
     for (i, block) in x.blocks().iter().enumerate().filter(|(_, v)| other(v.kind)) {
         let (j, second) = right.next()?;
-        if block.kind != second.kind || x.get_block_by_index(i)? != y.get_block_by_index(j)? {
+        if block.kind != second.kind || x.block(i)? != y.block(j)? {
             return Some(false);
         }
     }
@@ -62,7 +63,7 @@ fn equivalent(a: &[u8], b: &[u8], kind: Kind) -> Option<bool> {
         return Some(dl_preview::same_ui_image(a, b));
     }
     // Preserve loop points, envelopes, timing, channels and other playback settings.
-    if morphic::kv3::decode(x.find_block(payload)?).ok()? != morphic::kv3::decode(y.find_block(payload)?).ok()? {
+    if morphic::kv3::decode(x.find(payload)?.1).ok()? != morphic::kv3::decode(y.find(payload)?.1).ok()? {
         return Some(false);
     }
     Some(match (morphic::extract_vsnd_audio(a).ok()?, morphic::extract_vsnd_audio(b).ok()?) {
@@ -79,25 +80,14 @@ mod tests {
     use s2_vpk::{write_vpk, Layers};
     use std::collections::BTreeMap;
 
-    /// A resource file: the header, the block table, the blocks, then `tail`.
+    /// A resource file: the blocks, then `tail`.
     fn resource(blocks: &[([u8; 4], &[u8])], tail: &[u8]) -> Vec<u8> {
-        let mut table = Vec::new();
-        let mut body = Vec::new();
-        let start = 16 + blocks.len() * 12;
-        for (i, (kind, data)) in blocks.iter().enumerate() {
-            let field = 16 + i * 12 + 4; // offsets count from their own field
-            table.extend_from_slice(kind);
-            table.extend_from_slice(&((start + body.len() - field) as u32).to_le_bytes());
-            table.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            body.extend_from_slice(data);
+        let mut out = s2_resource::ResourceBuf::new(0);
+        for (kind, data) in blocks {
+            out.push(FourCC(*kind), *data).unwrap();
         }
-        let mut out = ((start + body.len()) as u32).to_le_bytes().to_vec();
-        out.extend_from_slice(&12u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&8u32.to_le_bytes());
-        out.extend_from_slice(&(blocks.len() as u32).to_le_bytes());
-        out.extend([table, body, tail.to_vec()].concat());
-        out
+        out.set_tail(tail);
+        out.encode()
     }
 
     /// Two MPEG1 Layer III frames; `byte` is inside the audio data.

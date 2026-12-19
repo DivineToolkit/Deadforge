@@ -1,6 +1,6 @@
 //! Census of the installed game's resource files, read through the decoders Deadforge uses today.
 
-use morphic::resource::Resource;
+use s2_resource::Resource;
 use s2_testkit::{Corpus, Filter, Report};
 
 // These kinds, every 10th file, at most 300 per kind.
@@ -38,7 +38,7 @@ fn kv3_version_census() {
     c.for_each(&sample(), |item| {
         let Ok(res) = Resource::parse(item.bytes) else { return };
         for (i, info) in res.blocks().iter().enumerate() {
-            let Some(block) = res.get_block_by_index(i) else { continue };
+            let Some(block) = res.block(i) else { continue };
             // Binary KV3 starts with `vv 33 56 4B`, vv = version.
             if block.len() < 24 || block[1..4] != [0x33, 0x56, 0x4B] {
                 continue;
@@ -49,7 +49,7 @@ fn kv3_version_census() {
                 2 => "zstd",
                 _ => "other",
             };
-            let kind = String::from_utf8_lossy(&info.kind).into_owned();
+            let kind = info.kind;
             let group = format!("{}/{kind}/v{}/{method}", item.extension, block[0]);
             match morphic::kv3::decode(block) {
                 Ok(_) => r.pass(&group),

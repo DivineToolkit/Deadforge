@@ -3,7 +3,7 @@
 
 use morphic::kv3::{self, Value};
 use morphic::model::{Clip, Quat, Skeleton};
-use morphic::resource::Resource;
+use s2_resource::{FourCC, Resource};
 use std::collections::HashMap;
 
 /// NM additive channels are local deltas. For standalone preview, compose them
@@ -46,7 +46,7 @@ fn number(field: &Value) -> Option<f32> {
 /// Embedded ANIM clips describe motion by endpoints. Keep those sparse until playback.
 pub fn embedded(bytes: &[u8]) -> Option<Movements> {
     let resource = Resource::parse(bytes).ok()?;
-    let anim = kv3::decode(resource.find_block(*b"ANIM")?).ok()?;
+    let anim = kv3::decode(resource.find(FourCC::ANIM)?.1).ok()?;
     let mut result = Movements::new();
     for entry in anim.get("m_animArray")?.as_array()? {
         let Some(name) = entry.get("m_name").and_then(Value::as_str) else {

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use morphic::kv3::{self, Value};
-use morphic::resource::Resource;
+use s2_resource::{FourCC, Resource};
 use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
 use tauri::State;
@@ -48,7 +48,7 @@ fn game_path(link: &str) -> Option<String> {
 fn vdata(l: &Layers, path: &str) -> Result<Value, String> {
     let b = l.read(path).map_err(|e| format!("{path}: {e}"))?;
     let r = Resource::parse(&b).map_err(|e| format!("{path}: {e}"))?;
-    kv3::decode(r.data_block().map_err(|e| e.to_string())?).map_err(|e| format!("{path}: {e}"))
+    kv3::decode(r.data().map_err(|e| e.to_string())?).map_err(|e| format!("{path}: {e}"))
 }
 
 /// The first text under `key`, at any depth.
@@ -164,20 +164,16 @@ pub fn select_text(code: String, state: State<AppState>) -> Result<HeroText, Str
 /// A title file's DATA is the SVG's CRC-32, two zero bytes, then the SVG as text.
 fn title_svg(file: &[u8]) -> Option<String> {
     let r = Resource::parse(file).ok()?;
-    String::from_utf8(r.data_block().ok()?.get(6..)?.to_vec()).ok()
+    String::from_utf8(r.data().ok()?.get(6..)?.to_vec()).ok()
 }
 
 pub(crate) fn title_file(donor: &[u8], svg: &str) -> Result<Vec<u8>, String> {
     let mut data = crc32fast::hash(svg.as_bytes()).to_le_bytes().to_vec();
     data.extend_from_slice(&[0, 0]);
     data.extend_from_slice(svg.as_bytes());
-    let mut out = Resource::parse(donor).and_then(|r| r.rebuild_with_data(&data)).map_err(|e| e.to_string())?;
-    // The game's files stop where the last block does.
-    let end = Resource::parse(&out).map_err(|e| e.to_string())?.blocks().iter().map(|b| (b.offset + b.size) as usize).max().unwrap_or(out.len());
-    out.truncate(end);
-    let size = (end as u32).to_le_bytes();
-    out[..4].copy_from_slice(&size);
-    Ok(out)
+    let mut out = Resource::parse(donor).map_err(|e| e.to_string())?.to_buf();
+    out.replace_kind(FourCC::DATA, data).map_err(|e| e.to_string())?;
+    Ok(out.encode())
 }
 
 /// Writes a path the way the game's own files do: `M`, `L`, `C` and `Z` only. The game draws `Q`
