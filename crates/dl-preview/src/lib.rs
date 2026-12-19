@@ -343,22 +343,36 @@ pub(crate) mod tests {
 
     use morphic::model::{Bone, Mat4, MeshPart, Primitive, Quat, Skeleton, Vec3, VertexBuffer};
 
-    pub(crate) const FIXTURE_NM: &[u8] = include_bytes!("../tests/fixtures/yamato_reload_idle_quick.vnmclip_c");
-    const FIXTURE_VMAT: &[u8] = include_bytes!("../tests/fixtures/vindicta_headv2.vmat_c");
-    const FIXTURE_VTEX: &[u8] = include_bytes!("../tests/fixtures/generic_sleep_icon.vtex_c");
+    // A pbr.vfx material whose textures resolve through `Fixtures`.
+    fn fixture_vmat() -> Vec<u8> {
+        let params = morphic::PbrVmatParams {
+            material_name: "test/sphere.vmat".into(),
+            color_texture: "test/sphere_color.vtex".into(),
+            representative_width: 128,
+            representative_height: 64,
+        };
+        morphic::encode_pbr_vmat_c(&params).expect("encode vmat")
+    }
 
-    /// Any `.vmat_c` -> the real material fixture, any `.vtex_c` -> the real BC7 fixture.
+    /// Any `.vmat_c` -> a built material, any `.vtex_c` -> a built 128x64 texture.
     pub(crate) struct Fixtures;
     impl FileResolver for Fixtures {
         fn resolve(&self, path: &str) -> Option<Vec<u8>> {
             if path.ends_with(".vmat_c") {
-                Some(FIXTURE_VMAT.to_vec())
+                Some(fixture_vmat())
             } else if path.ends_with(".vtex_c") {
-                Some(FIXTURE_VTEX.to_vec())
+                Some(make_vtex(128, 64))
             } else {
                 None
             }
         }
+    }
+
+    // A file from the installed game; `None` skips the test.
+    pub(crate) fn game_file(path: &str) -> Option<Vec<u8>> {
+        let corpus = s2_testkit::Corpus::open()?;
+        let vpk = s2_vpk::VpkArchive::open(corpus.install().game_vpk()).ok()?;
+        vpk.read(vpk.get(path)?).ok()
     }
     pub(crate) struct Nothing;
     impl FileResolver for Nothing {
@@ -433,9 +447,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn real_bc7_fixture_decodes_to_png() {
-        // Real game data, not something we encoded ourselves.
-        let p = texture_to_png(FIXTURE_VTEX, 2048).unwrap();
+    #[ignore = "reads the installed game"]
+    fn real_bc7_texture_decodes_to_png() {
+        let Some(vtex) = game_file("materials/particle/generic/generic_sleep_icon.vtex_c") else { return };
+        let p = texture_to_png(&vtex, 2048).unwrap();
         assert_eq!((p.width, p.height), (128, 64));
         let img = image::load_from_memory(&p.png).unwrap().to_rgba8();
         let distinct: HashSet<[u8; 4]> = img.pixels().map(|p| p.0).collect();

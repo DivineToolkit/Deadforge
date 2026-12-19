@@ -288,7 +288,7 @@ impl ModelSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::{sphere_model, Fixtures, Nothing, FIXTURE_NM};
+    use crate::tests::{game_file, sphere_model, Fixtures, Nothing};
     use morphic::model::{BoneTrack, Quat, Vec3};
     use std::collections::BTreeSet as Set;
 
@@ -449,10 +449,14 @@ mod tests {
         assert!(e.contains("not found"), "{e}");
     }
 
+    const GAME_CLIP: &str = "models/heroes_wip/yamato/clips/reload_idle_quick.vnmclip_c";
+
     #[test]
+    #[ignore = "reads the installed game"]
     fn real_loose_clip_decodes_and_maps_onto_a_skeleton() {
         use morphic::model::{Bone, Mat4};
-        let nm = decode_nm_clip(FIXTURE_NM).expect("real NM clip decodes");
+        let Some(bytes) = game_file(GAME_CLIP) else { return };
+        let nm = decode_nm_clip(&bytes).expect("real NM clip decodes");
         let n = nm.tracks.len();
         assert!(n > 0 && nm.frame_count > 1 && nm.duration > 0.0, "{n} tracks");
 
@@ -484,8 +488,10 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "reads the installed game"]
     fn clip_that_matches_no_bones_is_reported() {
         use morphic::model::{Bone, Mat4};
+        let Some(bytes) = game_file(GAME_CLIP) else { return };
         let nm_skel = NmSkeleton { bone_names: vec!["no_such_bone".into(); 400] };
         let skeleton = Skeleton {
             bones: vec![Bone {
@@ -499,7 +505,7 @@ mod tests {
                 inverse_bind: Mat4::IDENTITY,
             }],
         };
-        let (clip, _) = nm_preview(&decode_nm_clip(FIXTURE_NM).unwrap(), &nm_skel, &skeleton, "x");
+        let (clip, _) = nm_preview(&decode_nm_clip(&bytes).unwrap(), &nm_skel, &skeleton, "x");
         let e = clip_to_glb(&skeleton, clip).unwrap_err().to_string();
         assert!(e.contains("none of this model's bones"), "{e}");
     }

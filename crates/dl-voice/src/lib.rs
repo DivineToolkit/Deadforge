@@ -601,7 +601,40 @@ pub fn clip_mp3(vsnd_c: &[u8]) -> Result<Vec<u8>, VoiceError> {
 mod tests {
     use super::*;
 
-    const GIGAWATT: &[u8] = include_bytes!("../tests/fixtures/gigawatt.vsndevts_c");
+    use morphic::kv3::{encode, Format};
+
+    // A compiled soundevents file: header, one DATA block, the KV3 events.
+    fn soundevents(events: Vec<(String, Value)>) -> Vec<u8> {
+        let data = encode(&Value::Object(events), &Format([0; 16]));
+        let mut out = ((28 + data.len()) as u32).to_le_bytes().to_vec();
+        out.extend_from_slice(&12u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&8u32.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(b"DATA");
+        out.extend_from_slice(&8u32.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(&data);
+        out
+    }
+
+    fn event(context: Option<&str>, files: &[&str]) -> Value {
+        let mut fields = vec![
+            ("vsnd_files".to_string(), Value::Array(files.iter().map(|f| Value::String((*f).into())).collect())),
+            ("vsnd_duration".to_string(), Value::Double(1.5)),
+        ];
+        if let Some(c) = context {
+            fields.push(("context_name".to_string(), Value::String(c.into())));
+        }
+        Value::Object(fields)
+    }
+
+    // A file from the installed game; `None` skips the test.
+    fn game_file(path: &str) -> Option<Vec<u8>> {
+        let corpus = s2_testkit::Corpus::open()?;
+        let vpk = s2_vpk::VpkArchive::open(corpus.install().game_vpk()).ok()?;
+        vpk.read(vpk.get(path)?).ok()
+    }
 
     fn line(event: &str, hero: &str, dur: Option<f64>, clips: &[&str]) -> VoiceLine {
         let label = pretty_label(event, Some(hero));
@@ -719,11 +752,36 @@ mod tests {
     }
 
     #[test]
-    fn real_soundevents_fixture_decodes() {
-        let lines = lines_from_soundevents(GIGAWATT, "soundevents/vo/generated_vo_hero_gigawatt.vsndevts_c");
-        assert!(!lines.is_empty(), "fixture should hold events");
+    fn soundevents_become_lines() {
+        let bytes = soundevents(vec![
+            ("base".into(), event(None, &[])),
+            ("gigawatt_kill_anyhero_01".into(), event(Some("hero_gigawatt"), &["sounds/vo/gigawatt/kill_01.vsnd", "sounds/vo/gigawatt/kill_01b.vsnd"])),
+            ("gigawatt_select_01".into(), event(None, &["sounds/vo/gigawatt/select_01.vsnd_c"])),
+        ]);
+        let lines = lines_from_soundevents(&bytes, "soundevents/vo/generated_vo_hero_gigawatt.vsndevts_c");
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].event, "gigawatt_kill_anyhero_01");
+        assert_eq!(lines[0].hero.as_deref(), Some("gigawatt"));
+        assert_eq!(lines[0].clips, ["sounds/vo/gigawatt/kill_01.vsnd_c", "sounds/vo/gigawatt/kill_01b.vsnd_c"]);
+        assert_eq!(lines[0].duration, Some(1.5));
+        assert_eq!(lines[1].hero.as_deref(), Some("gigawatt"));
+        assert_eq!(lines[1].clips, ["sounds/vo/gigawatt/select_01.vsnd_c"]);
+    }
+
+    #[test]
+    fn garbage_soundevents_give_no_lines() {
+        assert!(lines_from_soundevents(&[0u8; 40], "soundevents/vo/x.vsndevts_c").is_empty());
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn real_soundevents_decode() {
+        let path = "soundevents/vo/generated_vo_hero_gigawatt.vsndevts_c";
+        let Some(bytes) = game_file(path) else { return };
+        let lines = lines_from_soundevents(&bytes, path);
+        assert!(!lines.is_empty());
         assert!(lines.iter().all(|l| l.event != "base"));
-        assert!(lines.iter().any(|l| !l.clips.is_empty()), "some event has clips");
+        assert!(lines.iter().any(|l| !l.clips.is_empty()));
         assert!(lines.iter().flat_map(|l| &l.clips).all(|c| c.ends_with(".vsnd_c")));
     }
 

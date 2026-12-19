@@ -9,5 +9,8 @@ morphic.workspace = true
 s2-vpk.workspace = true
 serde.workspace = true
 
+[dev-dependencies]
+s2-testkit.workspace = true
+
 [lints]
 workspace = true

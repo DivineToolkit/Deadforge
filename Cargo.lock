@@ -757,6 +757,8 @@ dependencies = [
  "image",
  "lz4_flex",
  "morphic",
+ "s2-testkit",
+ "s2-vpk",
  "serde",
  "serde_json",
 ]
@@ -776,6 +778,7 @@ name = "dl-voice"
 version = "0.2.0"
 dependencies = [
  "morphic",
+ "s2-testkit",
  "s2-vpk",
  "serde",
 ]
@@ -3010,6 +3013,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
 dependencies = [
  "twox-hash",
+]
+
+[[package]]
+name = "s2-testkit"
+version = "0.1.0"
+dependencies = [
+ "dl-game",
+ "s2-vpk",
 ]
 
 [[package]]
