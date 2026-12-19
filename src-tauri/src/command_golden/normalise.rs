@@ -9,7 +9,11 @@ pub struct Normaliser {
 
 impl Normaliser {
     pub fn new(places: &[(&std::path::Path, &'static str)]) -> Normaliser {
-        let mut v: Vec<(String, &'static str)> = places.iter().map(|(p, n)| (p.display().to_string().replace('\\', "/").to_ascii_lowercase(), *n)).collect();
+        let mut v: Vec<(String, &'static str)> = places
+            .iter()
+            .map(|(p, n)| (p.display().to_string().replace('\\', "/").to_ascii_lowercase().trim_end_matches('/').to_string(), *n))
+            .filter(|(p, _)| !p.is_empty())
+            .collect();
         // Longest first, so a folder inside another gets its own name.
         v.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
         Normaliser { places: v }
@@ -22,8 +26,9 @@ impl Normaliser {
         let lower = flat.to_ascii_lowercase();
         for (p, name) in &self.places {
             if let Some(i) = lower.match_indices(p.as_str()).map(|(i, _)| i).find(|&i| ends_a_component(&lower[i + p.len()..])) {
+                let head = self.text(&flat[..i]);
                 let rest = self.text(&flat[i + p.len()..]);
-                return temp_names(&format!("{}{name}{rest}", &flat[..i]));
+                return temp_names(&format!("{head}{name}{rest}"));
             }
         }
         s.to_string()
@@ -130,4 +135,17 @@ fn a_place_matches_only_whole_path_components() {
 fn keys_that_normalise_alike_are_refused() {
     let n = Normaliser::new(&[(std::path::Path::new(r"C:\box"), "<sandbox>")]);
     n.value(&serde_json::json!({ r"C:\box\a": 1, "<sandbox>/a": 2 }), &mut Vec::new());
+}
+
+#[test]
+fn text_before_a_match_is_normalised_too() {
+    let n = Normaliser::new(&[(std::path::Path::new("c:/box"), "<sandbox>"), (std::path::Path::new("c:/box/game"), "<game>")]);
+    assert_eq!(n.text(r"C:\box\x and C:\box\game\y"), "<sandbox>/x and <game>/y");
+}
+
+#[test]
+fn trailing_separators_and_empty_places_are_ignored() {
+    let n = Normaliser::new(&[(std::path::Path::new(r"C:\box\"), "<sandbox>"), (std::path::Path::new(""), "<empty>")]);
+    assert_eq!(n.text(r"C:\box\x"), "<sandbox>/x");
+    assert_eq!(n.text("plain"), "plain");
 }
