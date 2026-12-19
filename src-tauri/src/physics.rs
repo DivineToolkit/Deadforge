@@ -525,6 +525,8 @@ fn leash_plan(leashes: &[(Path, usize, f64)], groups: &[PhysGroup], s: &PhysSett
 /// Patch every edit that can be patched; returns the block and how many had to be left out
 /// (a path the block does not have, or a fraction for a whole-number field).
 pub(crate) fn patch(block: &[u8], edits: &[(Path, f64)]) -> Result<(Vec<u8>, usize), String> {
+    let mended = phys_add::mended(block)?;
+    let block = mended.as_deref().unwrap_or(block);
     let edits: Vec<(Path, Number)> = edits.iter().map(|(p, v)| (p.clone(), Number::Double(*v))).collect();
     let p = s2_kv3::patch::set_numbers(block, &edits).map_err(|e| e.to_string())?;
     Ok((p.bytes, p.skipped.len()))

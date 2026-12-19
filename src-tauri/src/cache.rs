@@ -375,7 +375,7 @@ impl Cache {
     fn make_model(&self, l: &Arc<Layers>, path: &str) -> Result<(), String> {
         let src = Recorder::new(l);
         let made = (|| {
-            let s = ModelSession::open(&src.resolve(path)?, path, &src).ok()?;
+            let s = ModelSession::open_with(&src.resolve(path)?, path, &src, Some(dl_vfx::PARALLEL_MAX_HEAP)).ok()?;
             let glb = s.glb(&src, 1024).ok()?;
             with_head(&s.summary(&src), &glb_pack::split(&glb, |p| self.put_picture(p))?)
         })();

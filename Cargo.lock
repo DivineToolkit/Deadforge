@@ -796,6 +796,7 @@ dependencies = [
 name = "dl-preview"
 version = "0.2.0"
 dependencies = [
+ "dl-vfx",
  "gltf",
  "half",
  "image",
@@ -826,6 +827,7 @@ dependencies = [
 name = "dl-voice"
 version = "0.2.0"
 dependencies = [
+ "dl-vfx",
  "morphic",
  "s2-kv3",
  "s2-resource",

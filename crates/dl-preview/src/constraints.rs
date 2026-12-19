@@ -104,7 +104,12 @@ pub fn parse_constraints(kv_text: &str, bone_names: &[String]) -> Vec<BoneConstr
 
 /// The constraints of a `.vmdl_c` (empty when it has none or its data cannot be read).
 pub fn model_constraints(vmdl_c: &[u8], bone_names: &[String]) -> Vec<BoneConstraint> {
-    let Some(root) = s2_resource::Resource::parse(vmdl_c).ok().and_then(|r| s2_kv3::decode(r.data().ok()?).ok()).map(|d| d.to_value()) else {
+    model_constraints_with(vmdl_c, bone_names, None)
+}
+
+/// Like `model_constraints`, with a decode heap limit for callers that read many models at once.
+pub fn model_constraints_with(vmdl_c: &[u8], bone_names: &[String], max_heap: Option<u64>) -> Vec<BoneConstraint> {
+    let Some(root) = dl_vfx::data_document_with(vmdl_c, dl_vfx::lenient(max_heap)).ok().map(|d| d.to_value()) else {
         return Vec::new();
     };
     let Some(text) = root.get("m_modelInfo").and_then(|m| m.get("m_keyValueText")).and_then(|t| t.as_str()) else {
@@ -134,5 +139,21 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert_eq!((c[0].kind.as_str(), c[0].slave.as_str(), c[0].target.as_str()), ("orient", "pelvis_fit", "pelvis"));
         assert_eq!(c[0].q_offset, [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_model_with_an_empty_typed_list_still_gives_its_constraints() {
+        let text = r#"{ BoneConstraintList = [ { _class = "COrientConstraint" m_slaves = [ { m_nBoneHash = 1538437714 } ]
+            m_targets = [ { m_qOffset = [ 0.0, 0.0, 0.0, 1.0 ] m_vOffset = [ 0.0, 0.0, 0.0 ] m_nBoneHash = 162587645 } ] } ] }"#;
+        let info =
+            s2_kv3::Value::Object(vec![("m_modelInfo".into(), s2_kv3::Value::Object(vec![("m_keyValueText".into(), s2_kv3::Value::String(text.into()))]))]);
+        let data = crate::empty_typed::block(|n| crate::empty_typed::document(&info, n));
+        let mut model = s2_resource::ResourceBuf::new(0);
+        model.push(s2_resource::FourCC::DATA, data).unwrap();
+        let names = vec!["pelvis".to_string(), "pelvis_fit".to_string()];
+        let c = model_constraints(&model.encode(), &names);
+        assert_eq!(c.iter().map(|c| c.slave.as_str()).collect::<Vec<_>>(), ["pelvis_fit"]);
+        // A heap limit too small for the block gives none.
+        assert!(model_constraints_with(&model.encode(), &names, Some(1)).is_empty());
     }
 }

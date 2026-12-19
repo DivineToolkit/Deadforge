@@ -139,7 +139,7 @@ fn repoint_refs(bytes: &[u8], map: &[(String, String)]) -> Result<Vec<u8>, Strin
         doc.set_str(path, new).map_err(e)?;
     }
     let mut buf = res.to_buf();
-    buf.replace(data_at, doc.encode().map_err(e)?).map_err(e)?;
+    buf.replace(data_at, crate::encode_kept(&doc, None)?).map_err(e)?;
     if let Some((at, block)) = res.find(FourCC::RERL) {
         let mut refs = rerl::read(block).map_err(e)?;
         for (old, new) in &pairs {
@@ -669,7 +669,7 @@ fn camera_points(vmdl_c: &[u8]) -> Result<Vec<(usize, usize, String, [f32; 3])>,
             continue;
         }
         let Some(bytes) = res.block(bi) else { continue };
-        let Ok(v) = s2_kv3::decode(bytes).map(|d| d.to_value()) else { continue };
+        let Ok(v) = s2_kv3::decode_with(bytes, crate::lenient(None)).map(|d| d.to_value()) else { continue };
         let Some(Kv::Array(list)) = v.get("m_attachments") else { continue };
         for (ai, a) in list.iter().enumerate() {
             let Some(v) = a.get("value") else { continue };
@@ -849,6 +849,31 @@ mod tests {
         let fixed = restore_menu_cameras(&moved, &game).unwrap().unwrap();
         assert_eq!(camera_points(&fixed).unwrap(), camera_points(&game).unwrap());
         assert_eq!(s2_kv3::decode(Resource::parse(&fixed).unwrap().data().unwrap()).unwrap().header.compression, lz4);
+    }
+
+    #[test]
+    fn menu_cameras_are_found_in_a_model_with_an_empty_typed_list() {
+        let block = |items: usize| {
+            let offsets = Value::Array(vec![Value::Array(vec![Value::Double(1.5), Value::Double(2.0), Value::Double(3.0)])]);
+            let camera = Value::Object(vec![("m_name".into(), Value::String("near_cam".into())), ("m_vInfluenceOffsets".into(), offsets)]);
+            let v = Value::Object(vec![("m_attachments".into(), Value::Array(vec![Value::Object(vec![("value".into(), camera)])]))]);
+            let mut root = Node::from_value(&v, Version::V4).unwrap();
+            if let s2_kv3::Val::Object(m) = &mut root.value {
+                let list = s2_kv3::Typed { elem: s2_kv3::WireType::True, flag: None, items: vec![s2_kv3::Val::None; items] };
+                m.push(("m_extra".into(), Node::new(s2_kv3::WireType::ArrayTypedByteLength, s2_kv3::Val::Typed(list))));
+            }
+            let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+            Document::new(header, root).encode().unwrap()
+        };
+        // The count is the only byte that differs between one item and two: zero it.
+        let (one, two) = (block(1), block(2));
+        let at = (0..one.len()).find(|&i| one[i] != two[i]).unwrap();
+        let mut empty = one;
+        empty[at] = 0;
+        assert!(s2_kv3::decode(&empty).is_err());
+        let mut model = ResourceBuf::new(0);
+        model.push(FourCC::DATA, empty).unwrap();
+        assert_eq!(camera_points(&model.encode()).unwrap(), [(0, 0, "near_cam".to_string(), [1.5, 2.0, 3.0])]);
     }
 
     #[test]

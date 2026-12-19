@@ -499,3 +499,34 @@ pub(crate) mod tests {
         std::fs::write(dir.join("sphere_plain.glb"), &plain.glb).unwrap();
     }
 }
+
+/// Test support: a KV3 block with an empty typed list, as older tools wrote them.
+#[cfg(test)]
+pub(crate) mod empty_typed {
+    use s2_kv3::{Typed, Val, Value, Version, WireType};
+
+    /// A typed list of `n` items, to be put in a document next to the real content.
+    pub fn list(n: usize) -> s2_kv3::Node {
+        s2_kv3::Node::new(WireType::ArrayTypedByteLength, Val::Typed(Typed { elem: WireType::True, flag: None, items: vec![Val::None; n] }))
+    }
+
+    /// The block `build(1)` makes with its list emptied: the count is the only byte that differs from `build(2)`.
+    pub fn block(build: impl Fn(usize) -> Vec<u8>) -> Vec<u8> {
+        let (one, two) = (build(1), build(2));
+        let at = (0..one.len()).find(|&i| one[i] != two[i]).expect("the two blocks differ");
+        let mut empty = one;
+        empty[at] = 0;
+        assert!(s2_kv3::decode(&empty).is_err(), "the default reader refuses it");
+        empty
+    }
+
+    /// `v` as an uncompressed v4 block with a typed list of `n` items added to its root object.
+    pub fn document(v: &Value, n: usize) -> Vec<u8> {
+        let header = s2_kv3::Header { version: Version::V4, format: s2_kv3::Guid::GENERIC, compression: s2_kv3::Compression::None, dict_id: 0 };
+        let mut root = s2_kv3::Node::from_value(v, Version::V4).unwrap();
+        if let Val::Object(m) = &mut root.value {
+            m.push(("m_extra".into(), list(n)));
+        }
+        s2_kv3::Document::new(header, root).encode().unwrap()
+    }
+}

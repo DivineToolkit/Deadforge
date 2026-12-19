@@ -10,7 +10,9 @@ mod adapter;
 pub mod anim;
 pub mod heat;
 pub mod model_swap;
-pub use adapter::{data_document, data_json, encode_kept, hide_vpcf, raw_json, recolor_vpcf, scan_vpcf, to_json, Patched, PARALLEL_MAX_HEAP};
+pub use adapter::{
+    data_document, data_document_with, data_json, encode_kept, hide_vpcf, lenient, raw_json, recolor_vpcf, scan_vpcf, to_json, Patched, PARALLEL_MAX_HEAP,
+};
 
 /// How a color is stored in the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

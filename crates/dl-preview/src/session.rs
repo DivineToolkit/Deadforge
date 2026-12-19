@@ -161,12 +161,17 @@ fn embedded_info(index: usize, c: &Clip) -> ClipInfo {
 impl ModelSession {
     /// Decode a `.vmdl_c` and find its clips. `model_path` is its path inside the game.
     pub fn open(vmdl_c: &[u8], model_path: &str, src: &dyn ResourceSource) -> Result<Self, PreviewError> {
+        Self::open_with(vmdl_c, model_path, src, None)
+    }
+
+    /// Like `open`, with a KV3 decode heap limit for callers that open many models at once.
+    pub fn open_with(vmdl_c: &[u8], model_path: &str, src: &dyn ResourceSource, max_heap: Option<u64>) -> Result<Self, PreviewError> {
         let model = morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
         let names: Vec<String> = model.skeleton.bones.iter().map(|b| b.name.clone()).collect();
         let mut session = Self::from_model(model, model_path, src);
-        session.constraints = crate::constraints::model_constraints(vmdl_c, &names);
+        session.constraints = crate::constraints::model_constraints_with(vmdl_c, &names, max_heap);
         if !session.embedded.is_empty() {
-            session.movement = clip_motion::embedded(vmdl_c).unwrap_or_default();
+            session.movement = clip_motion::embedded(vmdl_c, max_heap).unwrap_or_default();
         }
         Ok(session)
     }

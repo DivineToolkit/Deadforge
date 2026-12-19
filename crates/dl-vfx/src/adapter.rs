@@ -11,11 +11,21 @@ use serde_json::{Map, Value};
 /// A heap limit for decodes that run on many threads at once (the largest block in the game needs 65.9 MiB).
 pub const PARALLEL_MAX_HEAP: u64 = 96 << 20;
 
-/// The KV3 document in the DATA block of a compiled file; `max_heap` overrides the default decode limit.
-pub fn data_document(bytes: &[u8], max_heap: Option<u64>) -> Result<Document, String> {
+/// Decode options for files that are only read: empty typed lists, which older tools wrote and the game refuses, are accepted.
+pub fn lenient(max_heap: Option<u64>) -> s2_kv3::DecodeOptions {
+    s2_kv3::DecodeOptions { max_heap_bytes: max_heap, keep_empty_typed: true }
+}
+
+/// The KV3 document in the DATA block of a compiled file.
+pub fn data_document_with(bytes: &[u8], options: s2_kv3::DecodeOptions) -> Result<Document, String> {
     let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
     let data = res.data().map_err(|e| e.to_string())?;
-    s2_kv3::decode_with(data, s2_kv3::DecodeOptions { max_heap_bytes: max_heap, ..Default::default() }).map_err(|e| e.to_string())
+    s2_kv3::decode_with(data, options).map_err(|e| e.to_string())
+}
+
+/// The DATA document with the engine's checks; `max_heap` overrides the default decode limit.
+pub fn data_document(bytes: &[u8], max_heap: Option<u64>) -> Result<Document, String> {
+    data_document_with(bytes, s2_kv3::DecodeOptions { max_heap_bytes: max_heap, ..Default::default() })
 }
 
 /// The block in its own version (v5 when a node taken from a v5 file cannot be written in v4) and

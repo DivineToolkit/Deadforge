@@ -44,9 +44,9 @@ fn number(field: &Value) -> Option<f32> {
 }
 
 /// Embedded ANIM clips describe motion by endpoints. Keep those sparse until playback.
-pub fn embedded(bytes: &[u8]) -> Option<Movements> {
+pub fn embedded(bytes: &[u8], max_heap: Option<u64>) -> Option<Movements> {
     let resource = Resource::parse(bytes).ok()?;
-    let anim = s2_kv3::decode(resource.find(FourCC::ANIM)?.1).ok()?.to_value();
+    let anim = s2_kv3::decode_with(resource.find(FourCC::ANIM)?.1, dl_vfx::lenient(max_heap)).ok()?.to_value();
     let mut result = Movements::new();
     for entry in anim.get("m_animArray")?.as_array()? {
         let Some(name) = entry.get("m_name").and_then(Value::as_str) else {
@@ -104,7 +104,7 @@ pub fn samples(movements: &Movements, clip: &Clip) -> Vec<Sample> {
 /// NM stores one transform per frame in [position, scale, quaternion] order.
 /// Unwrap yaw so interpolation through 180 degrees takes the short path.
 pub fn loose(bytes: &[u8], frames: usize) -> Option<Vec<Sample>> {
-    let kv = s2_kv3::decode(Resource::parse(bytes).ok()?.data().ok()?).ok()?.to_value();
+    let kv = dl_vfx::data_document_with(bytes, dl_vfx::lenient(None)).ok()?.to_value();
     let transforms = kv.get("m_rootMotion")?.get("m_transforms")?.as_array()?;
     transform_samples(transforms, frames)
 }
@@ -161,7 +161,30 @@ mod tests {
         let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
         let mut file = s2_resource::ResourceBuf::new(0);
         file.push(FourCC::ANIM, Document::new(header, Node::from_value(&anim, Version::V5).unwrap()).encode().unwrap()).unwrap();
-        let m = embedded(&file.encode()).unwrap();
+        let m = embedded(&file.encode(), None).unwrap();
         assert_eq!(m["run"], [(10, [4.0, 2.0, 0.0, 90f32.to_radians()])]);
+    }
+
+    #[test]
+    fn embedded_motion_is_read_from_a_block_with_an_empty_typed_list() {
+        let segment = Value::Object(vec![
+            ("endframe".into(), Value::UInt(10)),
+            ("position".into(), Value::Array(vec![Value::Double(4.0), Value::Double(2.0)])),
+            ("angle".into(), Value::Double(90.0)),
+        ]);
+        let entry = Value::Object(vec![("m_name".into(), Value::String("run".into())), ("m_movementArray".into(), Value::Array(vec![segment]))]);
+        let anim = Value::Object(vec![("m_animArray".into(), Value::Array(vec![entry]))]);
+        let mut file = s2_resource::ResourceBuf::new(0);
+        file.push(FourCC::ANIM, crate::empty_typed::block(|n| crate::empty_typed::document(&anim, n))).unwrap();
+        assert_eq!(embedded(&file.encode(), None).unwrap()["run"], [(10, [4.0, 2.0, 0.0, 90f32.to_radians()])]);
+    }
+
+    #[test]
+    fn loose_motion_is_read_from_a_block_with_an_empty_typed_list() {
+        let transform = Value::Array([1.0, 2.0, 3.0, 1.0, 0.0, 0.0, 0.0, 1.0].into_iter().map(Value::Double).collect());
+        let motion = Value::Object(vec![("m_rootMotion".into(), Value::Object(vec![("m_transforms".into(), Value::Array(vec![transform; 2]))]))]);
+        let mut clip = s2_resource::ResourceBuf::new(0);
+        clip.push(FourCC::DATA, crate::empty_typed::block(|n| crate::empty_typed::document(&motion, n))).unwrap();
+        assert_eq!(loose(&clip.encode(), 2).unwrap()[0][..3], [1.0, 2.0, 3.0]);
     }
 }

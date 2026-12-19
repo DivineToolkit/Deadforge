@@ -472,7 +472,7 @@ pub fn detect_heroes<'a>(paths: impl Iterator<Item = &'a str>, known: &[String])
 
 /// Events of one `.vsndevts_c` file.
 pub fn lines_from_soundevents(bytes: &[u8], source: &str) -> Vec<VoiceLine> {
-    let Some(root) = s2_resource::Resource::parse(bytes).ok().and_then(|r| s2_kv3::decode(r.data().ok()?).ok()).map(|d| d.to_value()) else {
+    let Some(root) = dl_vfx::data_document_with(bytes, dl_vfx::lenient(None)).ok().map(|d| d.to_value()) else {
         return Vec::new();
     };
     let Value::Object(pairs) = &root else { return Vec::new() };
@@ -604,10 +604,19 @@ mod tests {
 
     use s2_kv3::{Compression, Document, Guid, Header, Node, Version};
 
-    // A compiled soundevents file: header, one DATA block, the KV3 events.
-    fn soundevents(events: Vec<(String, Value)>) -> Vec<u8> {
+    // The DATA block of a soundevents file; `typed` adds a typed list of that many items.
+    fn data_block(events: Vec<(String, Value)>, typed: Option<usize>) -> Vec<u8> {
         let header = Header { version: Version::V4, format: Guid([0; 16]), compression: Compression::None, dict_id: 0 };
-        let data = Document::new(header, Node::from_value(&Value::Object(events), Version::V4).unwrap()).encode().unwrap();
+        let mut root = Node::from_value(&Value::Object(events), Version::V4).unwrap();
+        if let (Some(items), s2_kv3::Val::Object(m)) = (typed, &mut root.value) {
+            let list = s2_kv3::Typed { elem: s2_kv3::WireType::True, flag: None, items: vec![s2_kv3::Val::None; items] };
+            m.push(("m_extra".into(), Node::new(s2_kv3::WireType::ArrayTypedByteLength, s2_kv3::Val::Typed(list))));
+        }
+        Document::new(header, root).encode().unwrap()
+    }
+
+    // A compiled soundevents file: header, one DATA block.
+    fn compiled(data: Vec<u8>) -> Vec<u8> {
         let mut out = ((28 + data.len()) as u32).to_le_bytes().to_vec();
         out.extend_from_slice(&12u16.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
@@ -618,6 +627,10 @@ mod tests {
         out.extend_from_slice(&(data.len() as u32).to_le_bytes());
         out.extend_from_slice(&data);
         out
+    }
+
+    fn soundevents(events: Vec<(String, Value)>) -> Vec<u8> {
+        compiled(data_block(events, None))
     }
 
     fn event(context: Option<&str>, files: &[&str]) -> Value {
@@ -770,6 +783,20 @@ mod tests {
         assert_eq!(lines[0].duration, Some(1.5));
         assert_eq!(lines[1].hero.as_deref(), Some("gigawatt"));
         assert_eq!(lines[1].clips, ["sounds/vo/gigawatt/select_01.vsnd_c"]);
+    }
+
+    #[test]
+    fn a_soundevents_file_with_an_empty_typed_list_still_gives_its_lines() {
+        let events = || vec![("gigawatt_select_01".to_string(), event(None, &["sounds/vo/gigawatt/select_01.vsnd_c"]))];
+        // The count is the only byte that differs between one item and two: zero it.
+        let (one, two) = (data_block(events(), Some(1)), data_block(events(), Some(2)));
+        let at = (0..one.len()).find(|&i| one[i] != two[i]).unwrap();
+        let mut empty = one;
+        empty[at] = 0;
+        assert!(s2_kv3::decode(&empty).is_err());
+        let lines = lines_from_soundevents(&compiled(empty), "soundevents/vo/generated_vo_hero_gigawatt.vsndevts_c");
+        let select = lines.iter().find(|l| l.event == "gigawatt_select_01").unwrap();
+        assert_eq!(select.clips, ["sounds/vo/gigawatt/select_01.vsnd_c"]);
     }
 
     #[test]
