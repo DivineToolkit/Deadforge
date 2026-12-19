@@ -1,0 +1,95 @@
+//! Scenario 15 (packs and test-in-game as the page sends them, refusals), 16 (undo and redo) and 17 (edits on one file).
+
+use serde_json::json;
+
+use super::inputs::{pinned, HERO_MODEL, HUD_IMAGE, PICKED_PARTICLE, SWAP_SOURCE};
+use super::s_anim::{menu_slot, HERO_SKELETON};
+use super::s_edits::shift;
+use super::s_install::pin_times;
+use super::scenarios::{open, particle, save_then_pack, tuned, Ctx};
+
+pub fn s15_unsaved_pack_and_test(c: &Ctx) {
+    let mut s = c.scenario("15_unsaved_pack_and_refusals");
+    open(c, &mut s);
+    let pack = |name: &str, only_edits: bool| json!({ "output": c.sb.out().join(name), "onlyEdits": only_edits, "omitBundledMedia": false });
+    s.call("pack_vpk", pack("nothing_changes_dir.vpk", true));
+    let p = particle(&mut s);
+    s.edit("vfx_apply", json!({ "paths": [p], "recolor": shift() }));
+    s.call("edit_state", json!({}));
+    // The sidebar packs without the page's unsaved check.
+    s.call("pack_vpk", pack("unsaved_changes_dir.vpk", true));
+    s.call("pack_vpk", pack("unsaved_dir.vpk", false));
+    s.call("test_in_game", json!({ "name": "pak42_dir.vpk", "launch": false, "omitBundledMedia": false }));
+    s.call("edit_state", json!({}));
+    s.call("pack_vpk", pack("plain.vpk", false));
+    s.call("pack_vpk", json!({ "output": c.inp.mod_vpk, "onlyEdits": false, "omitBundledMedia": false }));
+    s.call("edits_save", json!({}));
+    s.call("export_dmm", json!({ "output": c.sb.out().join("my_mod.zip"), "pakName": null, "omitBundledMedia": false }));
+    // The Voicelines page leaves `omitBundledMedia` out.
+    s.call("edit_state", json!({}));
+    s.call("pack_vpk", json!({ "output": c.sb.out().join("voice_dir.vpk"), "onlyEdits": true }));
+    pin_times(&c.sb.addons());
+    s.call("game_addons", json!({}));
+    c.done(s);
+}
+
+pub fn s16_undo_every_kind(c: &Ctx) {
+    let mut s = c.scenario("16_undo_every_kind");
+    open(c, &mut s);
+    s.call("undo", json!({}));
+    s.call("redo", json!({}));
+    s.call("edit_state", json!({}));
+    // A refused edit on a clean mod: the checkpoint is discarded.
+    s.edit("hero_name_set", json!({ "code": "haze", "name": "a\"b" }));
+    s.call("edit_state", json!({}));
+    // A swap drops the physics of its target; undo brings both back in turn.
+    let settings = tuned(&mut s, HERO_MODEL);
+    s.edit("phys_apply", json!({ "path": HERO_MODEL, "settings": settings }));
+    s.edit("model_replace", json!({ "target": HERO_MODEL, "source": c.inp.source_vpk, "model": SWAP_SOURCE }));
+    s.call("phys_edits", json!({}));
+    s.call("model_edits", json!({}));
+    s.call("undo", json!({}));
+    s.call("phys_edits", json!({}));
+    s.call("model_edits", json!({}));
+    s.call("undo", json!({}));
+    s.call("phys_edits", json!({}));
+    let heroes = s.call("anim_heroes", json!({}));
+    let skel = heroes.ok().as_array().unwrap().iter().find(|h| h["variation"] == "haze").unwrap()["skeleton"].clone();
+    pinned("hero skeleton", &skel, json!(HERO_SKELETON));
+    let (ui, slot, clip) = menu_slot(&mut s);
+    s.edit("anim_swap", json!({ "graph": ui, "original": slot["clip"], "new": clip["clip"], "embedded": null, "skeleton": skel }));
+    s.edit("anim_soften", json!({ "skeleton": skel, "clip": clip["clip"], "on": true, "embedded": clip["embedded"] }));
+    s.call("edited_paths", json!({}));
+    s.call("undo", json!({}));
+    s.call("edited_paths", json!({}));
+    s.call("undo", json!({}));
+    s.call("edited_paths", json!({}));
+    s.call("redo", json!({}));
+    s.call("edited_paths", json!({}));
+    // A new edit drops what could be redone.
+    s.call("undo", json!({}));
+    s.edit("vfx_apply", json!({ "paths": [PICKED_PARTICLE], "recolor": shift() }));
+    s.call("redo", json!({}));
+    s.call("edit_state", json!({}));
+    c.done(s);
+}
+
+pub fn s17_edits_on_one_file(c: &Ctx) {
+    let mut s = c.scenario("17_edits_on_one_file");
+    open(c, &mut s);
+    s.edit("texture_image", json!({ "path": HUD_IMAGE, "pngPath": c.inp.png }));
+    s.edit("texture_alpha", json!({ "path": HUD_IMAGE, "pngPath": c.inp.png, "outline": true }));
+    s.call("texture_edits", json!({}));
+    s.edit("vfx_hide", json!({ "paths": [PICKED_PARTICLE] }));
+    s.edit("vfx_apply", json!({ "paths": [PICKED_PARTICLE], "recolor": shift() }));
+    s.call("vfx_edits", json!({}));
+    let settings = tuned(&mut s, HERO_MODEL);
+    s.edit("phys_apply", json!({ "path": HERO_MODEL, "settings": settings }));
+    s.call("phys_edits", json!({}));
+    s.edit("phys_revert", json!({ "path": HERO_MODEL }));
+    s.call("phys_edits", json!({}));
+    s.call("phys_read", json!({ "path": HERO_MODEL }));
+    s.call("edited_paths", json!({}));
+    save_then_pack(c, &mut s, "edits_dir.vpk", true, false);
+    c.done(s);
+}

@@ -29,7 +29,7 @@ pub fn s08_dmm_and_test(c: &Ctx) {
 }
 
 /// Fixed change times, one second apart in name order, so lists sorted by time are stable.
-fn pin_times(dir: &Path) {
+pub fn pin_times(dir: &Path) {
     let mut files: Vec<PathBuf> = Vec::new();
     collect(dir, &mut files);
     files.sort();

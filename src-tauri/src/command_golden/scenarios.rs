@@ -109,4 +109,7 @@ pub fn all(c: &Ctx) {
     super::s_select::s12_physics_add(c);
     super::s_select::s13_undo_save_load(c);
     super::s_cache::s14_game_cache(c);
+    super::s_cover_edits::s15_unsaved_pack_and_test(c);
+    super::s_cover_edits::s16_undo_every_kind(c);
+    super::s_cover_edits::s17_edits_on_one_file(c);
 }
