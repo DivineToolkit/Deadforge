@@ -1,0 +1,101 @@
+//! Replies made comparable: sorted keys, placeholders for machine paths, data URLs as files.
+
+use serde_json::{Map, Value};
+
+/// Absolute folders and the placeholder each becomes.
+pub struct Normaliser {
+    places: Vec<(String, &'static str)>,
+}
+
+impl Normaliser {
+    pub fn new(places: &[(&std::path::Path, &'static str)]) -> Normaliser {
+        let mut v: Vec<(String, &'static str)> = places.iter().map(|(p, n)| (p.display().to_string().replace('\\', "/").to_ascii_lowercase(), *n)).collect();
+        // Longest first, so a folder inside another gets its own name.
+        v.sort_by_key(|(p, _)| std::cmp::Reverse(p.len()));
+        Normaliser { places: v }
+    }
+
+    /// A string with each known folder replaced and its separators made `/`.
+    pub fn text(&self, s: &str) -> String {
+        let s = s.strip_prefix(r"\\?\").unwrap_or(s);
+        let flat = s.replace('\\', "/");
+        let lower = flat.to_ascii_lowercase();
+        for (p, name) in &self.places {
+            if let Some(i) = lower.find(p.as_str()) {
+                let rest = self.text(&flat[i + p.len()..]);
+                return temp_names(&format!("{}{name}{rest}", &flat[..i]));
+            }
+        }
+        s.to_string()
+    }
+
+    /// `v` with sorted keys and placeholders; data URLs go to `side` and leave their index.
+    pub fn value(&self, v: &Value, side: &mut Vec<Vec<u8>>) -> Value {
+        match v {
+            Value::String(s) => match data_url(s) {
+                Some(bytes) => {
+                    side.push(bytes);
+                    Value::String(format!("data-url #{}", side.len()))
+                }
+                None => Value::String(self.text(s)),
+            },
+            Value::Array(a) => Value::Array(a.iter().map(|x| self.value(x, side)).collect()),
+            Value::Object(m) => {
+                let mut keys: Vec<&String> = m.keys().collect();
+                keys.sort();
+                let mut out = Map::new();
+                for k in keys {
+                    out.insert(self.text(k), self.value(&m[k], side));
+                }
+                Value::Object(out)
+            }
+            other => other.clone(),
+        }
+    }
+}
+
+/// Names the app makes from the clock: `drop-<nanos>.ext`.
+fn temp_names(s: &str) -> String {
+    let Some(i) = s.find("drop-") else { return s.to_string() };
+    let digits = s[i + 5..].chars().take_while(char::is_ascii_digit).count();
+    if digits == 0 {
+        return s.to_string();
+    }
+    format!("{}drop-<n>{}", &s[..i], &s[i + 5 + digits..])
+}
+
+fn data_url(s: &str) -> Option<Vec<u8>> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let rest = s.strip_prefix("data:")?;
+    let (_, b64) = rest.split_once(";base64,")?;
+    STANDARD.decode(b64).ok()
+}
+
+/// Pretty JSON with a final newline.
+pub fn to_text(v: &Value) -> String {
+    let mut s = serde_json::to_string_pretty(v).unwrap();
+    s.push('\n');
+    s
+}
+
+#[test]
+fn paths_become_placeholders_with_forward_slashes() {
+    let n = Normaliser::new(&[(std::path::Path::new(r"C:\Temp\box"), "<sandbox>"), (std::path::Path::new(r"D:\Steam\Deadlock"), "<game>")]);
+    assert_eq!(n.text(r"C:\Temp\box\out\pak01_dir.vpk"), "<sandbox>/out/pak01_dir.vpk");
+    assert_eq!(n.text(r"\\?\c:\temp\BOX\out"), "<sandbox>/out");
+    assert_eq!(n.text(r"game VPK d:/steam/deadlock/game/citadel/pak01_dir.vpk: not found"), "game VPK <game>/game/citadel/pak01_dir.vpk: not found");
+    assert_eq!(n.text(r"C:\Temp\box\temp\deadlock-tool-drops\drop-1734567890123.wav"), "<sandbox>/temp/deadlock-tool-drops/drop-<n>.wav");
+    assert_eq!(n.text("models/heroes/haze.vmdl_c"), "models/heroes/haze.vmdl_c");
+    assert_eq!(n.text(r"C:\Other\x"), r"C:\Other\x");
+}
+
+#[test]
+fn values_get_sorted_keys_and_data_urls_move_aside() {
+    let n = Normaliser::new(&[(std::path::Path::new(r"C:\box"), "<sandbox>")]);
+    let v = serde_json::json!({ "z": 1, "a": [r"C:\box\a", "data:image/png;base64,AAEC"], "m": { "y": true, "b": null } });
+    let mut side = Vec::new();
+    let got = n.value(&v, &mut side);
+    assert_eq!(serde_json::to_string(&got).unwrap(), r#"{"a":["<sandbox>/a","data-url #1"],"m":{"b":null,"y":true},"z":1}"#);
+    assert_eq!(side, [vec![0u8, 1, 2]]);
+    assert_eq!(to_text(&serde_json::json!({ "a": 1 })), "{\n  \"a\": 1\n}\n");
+}
