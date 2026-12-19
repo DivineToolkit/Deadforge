@@ -1119,7 +1119,7 @@ fn voice_replace_spread(
         let m = dl_voice::load_as_mp3(std::path::Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
         mp3s.push(m);
     }
-    let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+    let seed = spread_seed();
     let plan = dl_voice::spread_files(&lines, mp3s.len(), seed);
     if plan.is_empty() {
         return Err("those lines have no clips".into());
@@ -1142,6 +1142,22 @@ fn voice_replace_spread(
         edits.insert(clip, b);
     }
     Ok(SpreadInfo { clips: n, files: mp3s.len(), max_uses: uses.into_iter().max().unwrap_or(0) })
+}
+
+/// Values the command recorder fixes; never set outside its tests.
+#[cfg(test)]
+mod seams {
+    pub static SPREAD_SEED: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+    pub static ADDONS: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+}
+
+/// The shuffle seed of `voice_replace_spread`: the clock.
+fn spread_seed() -> u64 {
+    #[cfg(test)]
+    if let Some(s) = seams::SPREAD_SEED.lock().ok().and_then(|g| *g) {
+        return s;
+    }
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
 }
 
 /// The lines that pass the filter, as groups (power1, power2, ..., kill, ...) and topics.
@@ -2092,6 +2108,10 @@ struct AddonsInfo {
 }
 
 fn addons_dir(layers: &Layers) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(d) = seams::ADDONS.lock().ok().and_then(|g| g.clone()) {
+        return Some(d);
+    }
     // The game VPK lives in game/citadel; the opened mod may already sit in game/citadel/addons.
     let from_base = layers.base().and_then(|b| b.dir_path().parent()).map(|d| d.join("addons"));
     let from_top =
@@ -2781,5 +2801,33 @@ mod material_tests {
         assert_eq!(super::material_texture(&m, "g_tNprOutlineMask").as_deref(), Some("materials/o.vtex_c"));
         assert_eq!(super::material_picture_textures(&m), ["materials/c.vtex_c"]);
         assert_eq!(super::material_json(&m).and_then(|v| v["m_textureParams"].as_array().map(|a| a.len())), Some(3));
+    }
+}
+
+#[cfg(test)]
+mod seam_tests {
+    #[test]
+    fn the_spread_seed_is_the_clock_unless_a_recording_fixes_it() {
+        assert!(super::spread_seed() > 1_700_000_000_000_000_000);
+        *super::seams::SPREAD_SEED.lock().unwrap() = Some(7);
+        assert_eq!(super::spread_seed(), 7);
+        *super::seams::SPREAD_SEED.lock().unwrap() = None;
+        assert!(super::spread_seed() > 1_700_000_000_000_000_000);
+    }
+
+    #[test]
+    fn test_in_game_uses_the_recording_folder_only_when_one_is_set() {
+        let d = std::env::temp_dir().join(format!("df-addons-seam-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("addons")).unwrap();
+        let mod_vpk = d.join("addons").join("pak01_dir.vpk");
+        s2_vpk::write_vpk(&mod_vpk, &[("a.txt".to_string(), b"a".to_vec())]).unwrap();
+        let layers = s2_vpk::Layers::new(s2_vpk::VpkArchive::open(&mod_vpk).unwrap(), None);
+        assert_eq!(super::addons_dir(&layers), Some(d.join("addons")));
+        *super::seams::ADDONS.lock().unwrap() = Some(d.join("elsewhere"));
+        assert_eq!(super::addons_dir(&layers), Some(d.join("elsewhere")));
+        *super::seams::ADDONS.lock().unwrap() = None;
+        assert_eq!(super::addons_dir(&layers), Some(d.join("addons")));
+        drop(layers);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
