@@ -236,7 +236,7 @@ mod tests {
             let b = v.read(e).unwrap();
             let root = morphic::decode_kv3_resource(&b).unwrap();
             // Re-encoding an untouched file keeps every node's wire shape (tags, flags, framing).
-            let re = crate::anim::encode_like(&b, &root).unwrap();
+            let re = crate::anim::encode_like(&b, &crate::data_document(&b, None).unwrap().to_value()).unwrap();
             let doc = |x: &[u8]| morphic::kv3::decode_lossless(s2_resource::Resource::parse(x).unwrap().data().unwrap()).unwrap();
             let (d0, d1) = (doc(&b), doc(&re));
             if d0.root == d1.root {

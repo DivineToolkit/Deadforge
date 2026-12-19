@@ -67,40 +67,37 @@ pub fn graph_info(bytes: &[u8]) -> Result<GraphInfo, String> {
 
 /// Write `tree` as the DATA block of `original`, shaped like the original's, and lay the file out Valve's way.
 pub(crate) fn encode_like(original: &[u8], tree: &Kv) -> Result<Vec<u8>, String> {
+    let shape = crate::data_document(original, None)?;
+    write_data(original, &s2_kv3::Document::from_value_like(tree, &shape).map_err(|e| e.to_string())?)
+}
+
+/// `original` with `doc` as its DATA block, laid out Valve's way.
+fn write_data(original: &[u8], doc: &s2_kv3::Document) -> Result<Vec<u8>, String> {
     let res = s2_resource::Resource::parse(original).map_err(|e| e.to_string())?;
-    let shape = morphic::kv3::decode_lossless(res.data().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let data = morphic::kv3::encode_v5_like(tree, &shape).map_err(|e| e.to_string())?;
     let mut buf = res.to_buf();
-    buf.replace_kind(s2_resource::FourCC::DATA, data).map_err(|e| e.to_string())?;
+    buf.replace_kind(s2_resource::FourCC::DATA, crate::adapter::encode_kept(doc, None)?).map_err(|e| e.to_string())?;
     Ok(buf.encode())
 }
 
 /// Make every node that plays data slot `slot` loop (or play once and hold the last frame).
 pub fn set_slot_looping(bytes: &[u8], slot: usize, on: bool) -> Result<Vec<u8>, String> {
-    let mut tree = morphic::decode_kv3_resource(bytes).map_err(|e| e.to_string())?;
-    let Some(Kv::Array(nodes)) = obj_get_mut(&mut tree, "m_nodes") else {
+    let mut doc = crate::data_document(bytes, None)?;
+    let nodes = s2_kv3::Path::root().key("m_nodes");
+    let Some(list) = doc.get(&nodes).filter(|n| matches!(n.value, s2_kv3::Val::Array(_) | s2_kv3::Val::Typed(_))) else {
         return Err("graph has no nodes".into());
     };
-    let mut hit = 0;
-    for n in nodes.iter_mut() {
-        let idx = match obj_get_mut(n, "m_nDataSlotIdx") {
-            Some(Kv::Int(i)) => *i as f64,
-            Some(Kv::UInt(i)) => *i as f64,
-            Some(Kv::Double(d)) => *d,
-            _ => continue,
-        };
-        if idx < 0.0 || idx as usize != slot {
-            continue;
-        }
-        if let Some(x) = obj_get_mut(n, "m_bAllowLooping") {
-            *x = Kv::Bool(on);
-            hit += 1;
-        }
-    }
-    if hit == 0 {
+    let plays =
+        |n: &s2_kv3::NodeRef| n.members().find(|(k, _)| *k == "m_nDataSlotIdx").and_then(|(_, x)| x.as_f64()).is_some_and(|i| i >= 0.0 && i as usize == slot);
+    let has = |n: &s2_kv3::NodeRef| n.members().any(|(k, _)| k == "m_bAllowLooping");
+    let hits: Vec<s2_kv3::Path> =
+        list.items().enumerate().filter(|(_, n)| plays(n) && has(n)).map(|(i, _)| nodes.clone().index(i).key("m_bAllowLooping")).collect();
+    if hits.is_empty() {
         return Err("no clip node plays that slot".into());
     }
-    encode_like(bytes, &tree)
+    for p in &hits {
+        doc.set_value(p, &Kv::Bool(on)).map_err(|e| e.to_string())?;
+    }
+    write_data(bytes, &doc)
 }
 
 /// Point clips of a graph at others: `(old, new)` clip names as the graph stores them
@@ -122,8 +119,8 @@ fn repoint_refs(bytes: &[u8], map: &[(String, String)]) -> Result<Vec<u8>, Strin
     }
     let res = s2_resource::Resource::parse(bytes).map_err(e)?;
     let (data_at, data) = res.find(FourCC::DATA).ok_or("resource has no DATA block")?;
-    let mut fields = Vec::new();
-    string_fields(&morphic::kv3::decode(data).map_err(e)?, &mut Vec::new(), &mut fields);
+    let mut doc = s2_kv3::decode(data).map_err(e)?;
+    let fields: Vec<(s2_kv3::Path, String)> = doc.leaves().filter_map(|(path, n)| Some((path, n.as_str()?.to_owned()))).collect();
     let pairs: Vec<(String, String)> = map.iter().map(|(old, new)| (old.to_ascii_lowercase(), new.to_ascii_lowercase())).collect();
     let mut after: Vec<&str> = fields.iter().map(|(_, value)| value.as_str()).collect();
     let mut edits = Vec::new();
@@ -139,8 +136,11 @@ fn repoint_refs(bytes: &[u8], map: &[(String, String)]) -> Result<Vec<u8>, Strin
             return Err(format!("resource reference not found in DATA: {old}"));
         }
     }
+    for (path, new) in &edits {
+        doc.set_str(path, new).map_err(e)?;
+    }
     let mut buf = res.to_buf();
-    buf.replace(data_at, morphic::kv3::set_strings_adding(data, &edits).map_err(e)?).map_err(e)?;
+    buf.replace(data_at, doc.encode().map_err(e)?).map_err(e)?;
     if let Some((at, block)) = res.find(FourCC::RERL) {
         let mut refs = rerl::read(block).map_err(e)?;
         for (old, new) in &pairs {
@@ -149,29 +149,6 @@ fn repoint_refs(bytes: &[u8], map: &[(String, String)]) -> Result<Vec<u8>, Strin
         buf.replace(at, rerl::write(&refs)).map_err(e)?;
     }
     Ok(buf.encode())
-}
-
-// Every string value under `value`, with its path.
-fn string_fields(value: &morphic::kv3::Value, path: &mut Vec<morphic::kv3::Seg>, out: &mut Vec<(Vec<morphic::kv3::Seg>, String)>) {
-    use morphic::kv3::{Seg, Value};
-    match value {
-        Value::String(s) => out.push((path.clone(), s.clone())),
-        Value::Array(items) => {
-            for (i, item) in items.iter().enumerate() {
-                path.push(Seg::Index(i));
-                string_fields(item, path, out);
-                path.pop();
-            }
-        }
-        Value::Object(members) => {
-            for (key, member) in members {
-                path.push(Seg::Key(key.clone()));
-                string_fields(member, path, out);
-                path.pop();
-            }
-        }
-        _ => {}
-    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -307,8 +284,8 @@ pub fn soften_neck(clip_bytes: &[u8], skel: &NmSkeleton, rest: &HashMap<String, 
 
 // ---- Writing clips ---------------------------------------------------------------------------
 
-use morphic::kv3::Value as Kv;
 use morphic::model::{encode_compressed_pose, QuantRange};
+use s2_kv3::Value as Kv;
 
 fn set_num(slot: &mut Kv, v: f64) {
     *slot = match slot {
@@ -412,7 +389,7 @@ pub fn write_clip(template: &[u8], clip: &NmClip, new_clip: bool) -> Result<Vec<
         t.settings.scale_static = t.scales.is_none();
     }
     let (blob, offsets) = encode_compressed_pose(&work);
-    let mut tree = morphic::decode_kv3_resource(template).map_err(|e| e.to_string())?;
+    let mut tree = crate::data_document(template, None)?.to_value();
     if let Some(x) = obj_get_mut(&mut tree, "m_nNumFrames") {
         set_num(x, work.frame_count as f64);
     }
@@ -420,7 +397,7 @@ pub fn write_clip(template: &[u8], clip: &NmClip, new_clip: bool) -> Result<Vec<
         set_num(x, work.duration as f64);
     }
     if let Some(x) = obj_get_mut(&mut tree, "m_compressedPoseData") {
-        *x = Kv::Binary(blob);
+        *x = Kv::Blob(blob);
     }
     if let Some(Kv::Array(a)) = obj_get_mut(&mut tree, "m_compressedPoseOffsets") {
         let proto = a.first().cloned().unwrap_or(Kv::UInt(0));
@@ -693,7 +670,7 @@ fn camera_points(vmdl_c: &[u8]) -> Result<Vec<(usize, usize, String, [f32; 3])>,
             continue;
         }
         let Some(bytes) = res.block(bi) else { continue };
-        let Ok(v) = morphic::kv3::decode(bytes) else { continue };
+        let Ok(v) = s2_kv3::decode(bytes).map(|d| d.to_value()) else { continue };
         let Some(Kv::Array(list)) = v.get("m_attachments") else { continue };
         for (ai, a) in list.iter().enumerate() {
             let Some(v) = a.get("value") else { continue };
@@ -714,24 +691,17 @@ fn camera_points(vmdl_c: &[u8]) -> Result<Vec<(usize, usize, String, [f32; 3])>,
 /// Put a mod model's menu camera points back where the game's model has them (an earlier
 /// Deadforge build could move them). `None` when they already match.
 pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    use morphic::kv3::Seg;
+    use s2_kv3::{Number, Path};
     let game = camera_points(game_vmdl)?;
     let mine = camera_points(mod_vmdl)?;
     let res = s2_resource::Resource::parse(mod_vmdl).map_err(|e| e.to_string())?;
-    let mut per_block: std::collections::BTreeMap<usize, Vec<(Vec<Seg>, f64)>> = Default::default();
+    let mut per_block: std::collections::BTreeMap<usize, Vec<(Path, Number)>> = Default::default();
     for (bi, ai, name, off) in &mine {
         let Some(want) = game.iter().find(|g| &g.2 == name).map(|g| g.3) else { continue };
         for axis in 0..3 {
             if (off[axis] - want[axis]).abs() > 1e-3 {
-                let path = vec![
-                    Seg::Key("m_attachments".into()),
-                    Seg::Index(*ai),
-                    Seg::Key("value".into()),
-                    Seg::Key("m_vInfluenceOffsets".into()),
-                    Seg::Index(0),
-                    Seg::Index(axis),
-                ];
-                per_block.entry(*bi).or_default().push((path, want[axis] as f64));
+                let path = Path::root().key("m_attachments").index(*ai).key("value").key("m_vInfluenceOffsets").index(0).index(axis);
+                per_block.entry(*bi).or_default().push((path, Number::Double(want[axis].into())));
             }
         }
     }
@@ -741,8 +711,11 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<
     let mut buf = res.to_buf();
     for (bi, edits) in &per_block {
         let bytes = res.block(*bi).ok_or("missing block")?;
-        let patched = morphic::kv3::set_reals(bytes, edits).map_err(|e| format!("camera points: {e}"))?;
-        buf.replace(*bi, patched).map_err(|e| e.to_string())?;
+        let patched = s2_kv3::patch::set_numbers(bytes, edits).map_err(|e| format!("camera points: {e}"))?;
+        if let Some((path, why)) = patched.skipped.first() {
+            return Err(format!("camera points: {path}: {why:?}"));
+        }
+        buf.replace(*bi, patched.bytes).map_err(|e| e.to_string())?;
     }
     Ok(Some(buf.encode()))
 }
@@ -750,8 +723,18 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use morphic::kv3::{self, Format, Value};
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
     use s2_resource::{rerl, FourCC, Resource, ResourceBuf};
+
+    // An uncompressed v4 block holding `v`.
+    fn kv3(v: &Value) -> Vec<u8> {
+        let header = Header { version: Version::V4, format: Guid([7; 16]), compression: Compression::None, dict_id: 0 };
+        Document::new(header, Node::from_value(v, Version::V4).unwrap()).encode().unwrap()
+    }
+
+    fn value_of(block: &[u8]) -> Value {
+        s2_kv3::decode(block).unwrap().to_value()
+    }
 
     fn clips(names: &[&str]) -> Value {
         Value::Object(vec![("m_resources".into(), Value::Array(names.iter().map(|n| Value::String(n.to_string())).collect()))])
@@ -761,7 +744,7 @@ mod tests {
         let mut graph = ResourceBuf::new(0);
         graph.push(FourCC::RERL, rerl::write(&names.iter().map(|n| rerl::ExtRef::named(n)).collect::<Vec<_>>())).unwrap();
         graph.push(FourCC::RED2, *b"red2").unwrap();
-        graph.push(FourCC::DATA, kv3::encode(&clips(names), &Format([7; 16]))).unwrap();
+        graph.push(FourCC::DATA, kv3(&clips(names))).unwrap();
         graph.encode()
     }
 
@@ -771,13 +754,13 @@ mod tests {
         let r = Resource::parse(&out).unwrap();
         assert_eq!(r.blocks()[0].offset, Some(52));
         assert_eq!(rerl::read(r.block(0).unwrap()).unwrap(), [rerl::ExtRef::named("models/b.vnmclip")]);
-        assert_eq!(kv3::decode(r.data().unwrap()).unwrap(), clips(&["models/b.vnmclip"]));
+        assert_eq!(value_of(r.data().unwrap()), clips(&["models/b.vnmclip"]));
     }
 
     #[test]
     fn swapping_a_clip_the_graph_does_not_name_is_an_error() {
         let mut graph = ResourceBuf::new(0);
-        graph.push(FourCC::DATA, kv3::encode(&clips(&["models/a.vnmclip"]), &Format([7; 16]))).unwrap();
+        graph.push(FourCC::DATA, kv3(&clips(&["models/a.vnmclip"]))).unwrap();
         let err = swap_clips(&graph.encode(), &[("models/x.vnmclip".into(), "models/b.vnmclip".into())]).unwrap_err();
         assert_eq!(err, "resource reference not found in DATA: models/x.vnmclip");
     }
@@ -790,7 +773,7 @@ mod tests {
             let r = Resource::parse(&out).unwrap();
             let list = rerl::read(r.block(0).unwrap()).unwrap();
             assert_eq!(list, [rerl::ExtRef::named("models/a.vnmclip"), rerl::ExtRef::named("models/c.vnmclip")], "{new}");
-            assert_eq!(kv3::decode(r.data().unwrap()).unwrap(), clips(&["models/a.vnmclip", "models/c.vnmclip"]));
+            assert_eq!(value_of(r.data().unwrap()), clips(&["models/a.vnmclip", "models/c.vnmclip"]));
         }
         let out = swap_clips(&bytes, &[("models/a.vnmclip".into(), "Models/A.vnmclip".into())]).unwrap();
         assert_eq!(out, bytes);
@@ -806,7 +789,7 @@ mod tests {
         let mut graph = ResourceBuf::new(0);
         graph.push(FourCC::RERL, rerl::write(&names.iter().map(|n| rerl::ExtRef::named(n)).collect::<Vec<_>>())).unwrap();
         graph.push(FourCC::RED2, *b"red2").unwrap();
-        graph.push(FourCC::DATA, kv3::encode(&doc, &Format([7; 16]))).unwrap();
+        graph.push(FourCC::DATA, kv3(&doc)).unwrap();
         graph.encode()
     }
 
@@ -829,11 +812,52 @@ mod tests {
     }
 
     #[test]
+    fn swapping_and_looping_keep_the_version_and_compression() {
+        let lz4 = Compression::Lz4 { frame_size: 16384 };
+        let node = Value::Object(vec![("m_nDataSlotIdx".into(), Value::Int(0)), ("m_bAllowLooping".into(), Value::Bool(false))]);
+        let v = Value::Object(vec![
+            ("m_resources".into(), Value::Array(vec![Value::String("models/a.vnmclip".into())])),
+            ("m_nodes".into(), Value::Array(vec![node])),
+        ]);
+        let header = Header { version: Version::V4, format: Guid([7; 16]), compression: lz4, dict_id: 0 };
+        let mut graph = ResourceBuf::new(0);
+        graph.push(FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V4).unwrap()).encode().unwrap()).unwrap();
+        let swapped = swap_clips(&graph.encode(), &[("models/a.vnmclip".into(), "models/b.vnmclip".into())]).unwrap();
+        let looped = set_slot_looping(&swapped, 0, true).unwrap();
+        for f in [&swapped, &looped] {
+            let d = s2_kv3::decode(Resource::parse(f).unwrap().data().unwrap()).unwrap();
+            assert_eq!((d.header.version, d.header.compression), (Version::V4, lz4));
+        }
+        let v = value_of(Resource::parse(&looped).unwrap().data().unwrap());
+        assert_eq!(v.get("m_resources"), Some(&Value::Array(vec![Value::String("models/b.vnmclip".into())])));
+        assert_eq!(v.get("m_nodes").and_then(Value::as_array).and_then(|n| n[0].get("m_bAllowLooping")), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn menu_cameras_go_back_where_the_game_has_them() {
+        let lz4 = Compression::Lz4 { frame_size: 16384 };
+        let model = |x: f64| {
+            let offsets = Value::Array(vec![Value::Array(vec![Value::Double(x), Value::Double(2.0), Value::Double(3.0)])]);
+            let camera = Value::Object(vec![("m_name".into(), Value::String("near_cam".into())), ("m_vInfluenceOffsets".into(), offsets)]);
+            let v = Value::Object(vec![("m_attachments".into(), Value::Array(vec![Value::Object(vec![("value".into(), camera)])]))]);
+            let header = Header { version: Version::V5, format: Guid::GENERIC, compression: lz4, dict_id: 0 };
+            let mut buf = ResourceBuf::new(0);
+            buf.push(FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap()).unwrap();
+            buf.encode()
+        };
+        let (game, moved) = (model(1.5), model(9.0));
+        assert_eq!(restore_menu_cameras(&game, &game).unwrap(), None);
+        let fixed = restore_menu_cameras(&moved, &game).unwrap().unwrap();
+        assert_eq!(camera_points(&fixed).unwrap(), camera_points(&game).unwrap());
+        assert_eq!(s2_kv3::decode(Resource::parse(&fixed).unwrap().data().unwrap()).unwrap().header.compression, lz4);
+    }
+
+    #[test]
     fn looping_writes_the_same_data_block_as_encoding_like_the_original() {
         let bytes = looping_graph(&["models/a.vnmclip", "models/c.vnmclip"]);
         let out = set_slot_looping(&bytes, 1, true).unwrap();
-        let template = kv3::decode_lossless(Resource::parse(&bytes).unwrap().data().unwrap()).unwrap();
-        let tree = morphic::decode_kv3_resource(&out).unwrap();
-        assert_eq!(Resource::parse(&out).unwrap().data().unwrap(), kv3::encode_v5_like(&tree, &template).unwrap());
+        let template = s2_kv3::decode(Resource::parse(&bytes).unwrap().data().unwrap()).unwrap();
+        let tree = value_of(Resource::parse(&out).unwrap().data().unwrap());
+        assert_eq!(Resource::parse(&out).unwrap().data().unwrap(), Document::from_value_like(&tree, &template).unwrap().encode().unwrap());
     }
 }

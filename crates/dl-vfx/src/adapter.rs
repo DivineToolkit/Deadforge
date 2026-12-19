@@ -8,6 +8,23 @@ use crate::{scan, Slot};
 use morphic::kv3::Value as Kv;
 use serde_json::{Map, Value};
 
+/// The KV3 document in the DATA block of a compiled file; `max_heap` overrides the default decode limit.
+pub fn data_document(bytes: &[u8], max_heap: Option<u64>) -> Result<s2_kv3::Document, String> {
+    let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
+    let data = res.data().map_err(|e| e.to_string())?;
+    s2_kv3::decode_with(data, s2_kv3::DecodeOptions { max_heap_bytes: max_heap, ..Default::default() }).map_err(|e| e.to_string())
+}
+
+/// The block in its own version (v5 when a node taken from a v5 file cannot be written in v4) and
+/// in its own compression unless `compression` is given.
+pub fn encode_kept(doc: &s2_kv3::Document, compression: Option<s2_kv3::Compression>) -> Result<Vec<u8>, String> {
+    match doc.encode_with(s2_kv3::EncodeOptions { version: None, compression }) {
+        Err(s2_kv3::Error::NotInVersion { .. }) => doc.encode_with(s2_kv3::EncodeOptions { version: Some(s2_kv3::Version::V5), compression }),
+        other => other,
+    }
+    .map_err(|e| e.to_string())
+}
+
 pub fn to_json(v: &Kv) -> Value {
     match v {
         Kv::Object(pairs) => {
