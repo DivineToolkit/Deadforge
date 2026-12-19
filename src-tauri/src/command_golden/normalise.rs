@@ -21,7 +21,7 @@ impl Normaliser {
         let flat = s.replace('\\', "/");
         let lower = flat.to_ascii_lowercase();
         for (p, name) in &self.places {
-            if let Some(i) = lower.find(p.as_str()) {
+            if let Some(i) = lower.match_indices(p.as_str()).map(|(i, _)| i).find(|&i| ends_a_component(&lower[i + p.len()..])) {
                 let rest = self.text(&flat[i + p.len()..]);
                 return temp_names(&format!("{}{name}{rest}", &flat[..i]));
             }
@@ -45,12 +45,24 @@ impl Normaliser {
                 keys.sort();
                 let mut out = Map::new();
                 for k in keys {
-                    out.insert(self.text(k), self.value(&m[k], side));
+                    let name = self.text(k);
+                    let v = self.value(&m[k], side);
+                    assert!(out.insert(name.clone(), v).is_none(), "two keys give the same key {name:?}");
                 }
                 Value::Object(out)
             }
             other => other.clone(),
         }
+    }
+}
+
+/// True when `rest` cannot continue a file name component.
+fn ends_a_component(rest: &str) -> bool {
+    let mut c = rest.chars();
+    match c.next() {
+        None => true,
+        Some('.') => !c.next().is_some_and(char::is_alphanumeric),
+        Some(x) => !(x.is_alphanumeric() || x == '_' || x == '-'),
     }
 }
 
@@ -98,4 +110,24 @@ fn values_get_sorted_keys_and_data_urls_move_aside() {
     assert_eq!(serde_json::to_string(&got).unwrap(), r#"{"a":["<sandbox>/a","data-url #1"],"m":{"b":null,"y":true},"z":1}"#);
     assert_eq!(side, [vec![0u8, 1, 2]]);
     assert_eq!(to_text(&serde_json::json!({ "a": 1 })), "{\n  \"a\": 1\n}\n");
+}
+
+#[test]
+fn a_place_matches_only_whole_path_components() {
+    let n = Normaliser::new(&[(std::path::Path::new("c:/box"), "<sandbox>")]);
+    assert_eq!(n.text(r"C:\box2\x"), "C:\\box2\\x");
+    assert_eq!(n.text(r"C:\box-old\x"), "C:\\box-old\\x");
+    assert_eq!(n.text(r"C:\box.bak"), "C:\\box.bak");
+    assert_eq!(n.text(r"C:\box\x"), "<sandbox>/x");
+    assert_eq!(n.text(r"C:\box"), "<sandbox>");
+    assert_eq!(n.text(r"cannot open C:\box\x.vpk: not found"), "cannot open <sandbox>/x.vpk: not found");
+    assert_eq!(n.text(r#"path "C:\box" missing"#), r#"path "<sandbox>" missing"#);
+    assert_eq!(n.text(r"C:\box2 and C:\box\y"), "C:/box2 and <sandbox>/y");
+}
+
+#[test]
+#[should_panic(expected = "same key")]
+fn keys_that_normalise_alike_are_refused() {
+    let n = Normaliser::new(&[(std::path::Path::new(r"C:\box"), "<sandbox>")]);
+    n.value(&serde_json::json!({ r"C:\box\a": 1, "<sandbox>/a": 2 }), &mut Vec::new());
 }
