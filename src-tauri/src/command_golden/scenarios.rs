@@ -50,6 +50,20 @@ pub fn particle(s: &mut Scenario) -> String {
     files.iter().find(|f| f["colors"].as_u64().is_some_and(|n| n > 0)).map(|f| f["path"].as_str().unwrap().to_string()).unwrap()
 }
 
+/// Every physics group of a model, stiffer and heavier.
+pub fn tuned(s: &mut Scenario, path: &str) -> Value {
+    let info = s.call("phys_read", json!({ "path": path }));
+    let groups: serde_json::Map<String, Value> = info.ok()["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| {
+            (g["id"].as_str().unwrap().to_string(), json!({ "on": true, "stiffness": 0.5, "gravity": 2.0, "radius": 1.5, "weight": 1.0, "friction": 1.0 }))
+        })
+        .collect();
+    json!({ "groups": groups, "colliders": {}, "added": [], "added_body": [], "loose": 0.0 })
+}
+
 pub fn s01_open(c: &Ctx) {
     let mut s = c.scenario("01_open_search_list");
     open(c, &mut s);
@@ -81,5 +95,7 @@ pub fn s01_open(c: &Ctx) {
 pub fn all(c: &Ctx) {
     s01_open(c);
     super::s_voice::s02_voice(c);
+    super::s_anim::s03_animation(c);
+    super::s_anim::s07_menu_cameras(c);
     super::s_voice::s10_sounds(c);
 }
