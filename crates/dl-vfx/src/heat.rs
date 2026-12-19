@@ -139,8 +139,8 @@ impl Template {
         let op = find_template(&root)?;
         let Some(Kv::Array(ops)) = get(&root, "m_Operators") else { return None };
         let i = ops.iter().position(|o| *o == op)?;
-        let res = morphic::resource::Resource::parse(bytes).ok()?;
-        let mut doc = morphic::kv3::decode_lossless(res.data_block().ok()?).ok()?;
+        let res = s2_resource::Resource::parse(bytes).ok()?;
+        let mut doc = morphic::kv3::decode_lossless(res.data().ok()?).ok()?;
         let n = ops_node(&mut doc)?;
         let node = match &n.val {
             morphic::kv3::Val::Array(a) => a.get(i)?.clone(),
@@ -176,8 +176,8 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop], tpl: &Template) -> Result<(Vec<u8
         changed += 1;
     }
     let added = changed == 0;
-    let res = morphic::resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
-    let mut shape = morphic::kv3::decode_lossless(res.data_block().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
+    let mut shape = morphic::kv3::decode_lossless(res.data().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     if added {
         let mut op = tpl.op.clone();
         set_stops(&mut op, &stops, &stop_like)?;
@@ -192,7 +192,9 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop], tpl: &Template) -> Result<(Vec<u8
         }
     }
     let data = morphic::kv3::encode_v5_like(&root, &shape).map_err(|e| e.to_string())?;
-    let out = res.rebuild_with_data(&data).map_err(|e| e.to_string())?;
+    let mut buf = res.to_buf();
+    buf.replace_kind(s2_resource::FourCC::DATA, data).map_err(|e| e.to_string())?;
+    let out = buf.encode();
     // Must read back, with the new colors in it.
     let back = morphic::decode_kv3_resource(&out).map_err(|e| format!("the new file does not read back: {e}"))?;
     let Some(Kv::Array(bops)) = get(&back, "m_Operators") else { return Err("the new file lost its operators".into()) };
@@ -235,7 +237,7 @@ mod tests {
             let root = morphic::decode_kv3_resource(&b).unwrap();
             // Re-encoding an untouched file keeps every node's wire shape (tags, flags, framing).
             let re = morphic::encode_kv3_resource_like(&b, &root).unwrap();
-            let doc = |x: &[u8]| morphic::kv3::decode_lossless(morphic::resource::Resource::parse(x).unwrap().data_block().unwrap()).unwrap();
+            let doc = |x: &[u8]| morphic::kv3::decode_lossless(s2_resource::Resource::parse(x).unwrap().data().unwrap()).unwrap();
             let (d0, d1) = (doc(&b), doc(&re));
             if d0.root == d1.root {
                 same += 1;
@@ -282,7 +284,7 @@ mod tests {
                 _ => out.push('#'),
             }
         }
-        let doc = |x: &[u8]| morphic::kv3::decode_lossless(morphic::resource::Resource::parse(x).unwrap().data_block().unwrap()).unwrap();
+        let doc = |x: &[u8]| morphic::kv3::decode_lossless(s2_resource::Resource::parse(x).unwrap().data().unwrap()).unwrap();
         let last_op = |d: &morphic::kv3::Document, pick: &dyn Fn(usize) -> bool| -> String {
             let morphic::kv3::Val::Object(kv) = &d.root.val else { panic!() };
             let ops = &kv.iter().find(|(k, _)| k == "m_Operators").unwrap().1;

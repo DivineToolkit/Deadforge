@@ -98,8 +98,8 @@ enum Edit {
 }
 
 fn apply(bytes: &[u8], edits: &[Edit]) -> Result<Vec<u8>, String> {
-    let res = morphic::resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
-    let mut data = res.data_block().map_err(|e| e.to_string())?.to_vec();
+    let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
+    let mut data = res.data().map_err(|e| e.to_string())?.to_vec();
     let ints: Vec<_> = edits.iter().filter_map(|e| if let Edit::Int(p, v) = e { Some((p.clone(), *v)) } else { None }).collect();
     let reals: Vec<_> = edits.iter().filter_map(|e| if let Edit::Real(p, v) = e { Some((p.clone(), *v)) } else { None }).collect();
     if !ints.is_empty() {
@@ -108,7 +108,9 @@ fn apply(bytes: &[u8], edits: &[Edit]) -> Result<Vec<u8>, String> {
     if !reals.is_empty() {
         data = morphic::kv3::set_reals(&data, &reals).map_err(|e| e.to_string())?;
     }
-    res.rebuild_with_data(&data).map_err(|e| e.to_string())
+    let mut out = res.to_buf();
+    out.replace_kind(s2_resource::FourCC::DATA, data).map_err(|e| e.to_string())?;
+    Ok(out.encode())
 }
 
 /// Recolor a compiled particle file (`.vpcf_c`) in place: every color the scan finds goes
