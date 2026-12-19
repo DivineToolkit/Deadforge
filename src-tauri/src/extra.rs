@@ -135,7 +135,7 @@ pub fn undo_discard(state: State<AppState>) {
 
 /// Put the edits back to the last checkpoint. Returns what was undone.
 #[tauri::command]
-pub fn undo(app: tauri::AppHandle, state: State<AppState>) -> Option<String> {
+pub fn undo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
     let (label, snap) = state.history.undo.lock().unwrap().pop()?;
     let now = snapshot(&state);
     state.history.redo.lock().unwrap().push((label.clone(), now));
@@ -147,7 +147,7 @@ pub fn undo(app: tauri::AppHandle, state: State<AppState>) -> Option<String> {
 
 /// Do the last undone change again. Returns what it was.
 #[tauri::command]
-pub fn redo(app: tauri::AppHandle, state: State<AppState>) -> Option<String> {
+pub fn redo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
     let (label, snap) = state.history.redo.lock().unwrap().pop()?;
     let now = snapshot(&state);
     state.history.undo.lock().unwrap().push((label.clone(), now));
@@ -263,7 +263,7 @@ pub fn edits_save(state: State<AppState>) -> Result<EditState, String> {
 
 /// Bring back the edits saved for the opened VPK (they replace the current ones).
 #[tauri::command(async)]
-pub fn edits_load(app: tauri::AppHandle, state: State<AppState>) -> Result<EditState, String> {
+pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<EditState, String> {
     let layers = open_archive(&state)?;
     let dir = save_dir_for(layers.top().dir_path());
     let m: Manifest = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).map_err(|_| "nothing saved for this VPK")?)
@@ -600,8 +600,8 @@ pub struct ExtractResult {
 /// Save models out of the game: as `.glb` (mesh, skeleton and textures, opens in Blender)
 /// and/or as the raw compiled files (the model and everything it uses).
 #[tauri::command(async)]
-pub fn extractor_export(
-    app: tauri::AppHandle,
+pub fn extractor_export<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     paths: Vec<String>,
     out_dir: String,
     glb: bool,

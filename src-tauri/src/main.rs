@@ -4,6 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 mod cache;
+#[cfg(test)]
+mod command_golden;
 mod extra;
 #[cfg(test)]
 mod golden;
@@ -379,7 +381,13 @@ struct TexAlpha {
 /// colors. The rebuilt file is kept until packed, like the other edits, and shows right away in
 /// the previews and the model viewer.
 #[tauri::command(async)]
-fn texture_alpha(app: tauri::AppHandle, path: String, png_path: String, outline: Option<bool>, state: State<AppState>) -> Result<TexAlpha, String> {
+fn texture_alpha<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    path: String,
+    png_path: String,
+    outline: Option<bool>,
+    state: State<AppState>,
+) -> Result<TexAlpha, String> {
     let vpk = open_archive(&state)?;
     let mut outline_path = None;
     let texture = if path.ends_with(".vmat_c") {
@@ -433,7 +441,13 @@ struct TexImage {
 /// current edit, so an alpha patched in earlier stays when the new image is opaque, unless
 /// `keep_shape` is false.
 #[tauri::command(async)]
-fn texture_image(app: tauri::AppHandle, path: String, png_path: String, keep_shape: Option<bool>, state: State<AppState>) -> Result<TexImage, String> {
+fn texture_image<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    path: String,
+    png_path: String,
+    keep_shape: Option<bool>,
+    state: State<AppState>,
+) -> Result<TexImage, String> {
     let vpk = open_archive(&state)?;
     let (texture, extra) = if path.ends_with(".vmat_c") {
         let m = read_base(&vpk, &path, &state)?;
@@ -488,7 +502,7 @@ fn texture_edits(state: State<AppState>) -> Vec<TexEditInfo> {
 
 /// Drop patched textures (`None` = all of them).
 #[tauri::command]
-fn texture_revert(app: tauri::AppHandle, paths: Option<Vec<String>>, state: State<AppState>) {
+fn texture_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, paths: Option<Vec<String>>, state: State<AppState>) {
     {
         let mut edits = state.tex_edits.lock().unwrap();
         match paths {
@@ -646,7 +660,7 @@ fn vpk_overview(state: State<AppState>) -> Result<VpkOverview, String> {
 /// Build a model in the background so the viewer can show it at once later. Also gets the
 /// (hidden) viewer window ready, so opening it doesn't wait for a new window either.
 #[tauri::command(async)]
-fn model_prepare(app: tauri::AppHandle, path: String, state: State<AppState>) {
+fn model_prepare<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String, state: State<AppState>) {
     ensure_viewer_window(&app, false);
     if cached(&state, &path).is_some() || !state.preview_building.lock().unwrap().insert(path.clone()) {
         return;
@@ -695,7 +709,7 @@ fn model_clip_glb(index: usize, state: State<AppState>) -> Result<tauri::ipc::Re
 /// Show a model in the viewer window, creating the window the first time.
 /// `async` because creating a window from a sync command can deadlock on Windows.
 #[tauri::command(async)]
-fn open_viewer_window(app: tauri::AppHandle, path: String, clip: Option<String>, state: State<AppState>) -> Result<(), String> {
+fn open_viewer_window<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String, clip: Option<String>, state: State<AppState>) -> Result<(), String> {
     let same = state.viewer_target.lock().unwrap().as_deref() == Some(path.as_str());
     *state.viewer_target.lock().unwrap() = Some(path.clone());
     let has_clip = clip.is_some();
@@ -719,7 +733,7 @@ fn open_viewer_window(app: tauri::AppHandle, path: String, clip: Option<String>,
 }
 
 /// Create the viewer window if it isn't there yet (`visible` false keeps it hidden, ready).
-fn ensure_viewer_window(app: &tauri::AppHandle, visible: bool) {
+fn ensure_viewer_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visible: bool) {
     if app.get_webview_window("viewer").is_some() {
         return;
     }
@@ -2441,7 +2455,13 @@ fn model_info(target: &str, e: &ModelEdit) -> ModelEditInfo {
 /// mesh, material and texture it needs that the source has. Kept until packed, like the other
 /// edits, and shown by the model viewer.
 #[tauri::command(async)]
-fn model_replace(app: tauri::AppHandle, target: String, source: String, model: Option<String>, state: State<AppState>) -> Result<ModelEditInfo, String> {
+fn model_replace<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    target: String,
+    source: String,
+    model: Option<String>,
+    state: State<AppState>,
+) -> Result<ModelEditInfo, String> {
     let vpk = open_archive(&state)?;
     if !target.ends_with(".vmdl_c") {
         return Err("only models (.vmdl_c) can be replaced here".into());
@@ -2485,7 +2505,7 @@ fn model_edits(state: State<AppState>) -> Vec<ModelEditInfo> {
 
 /// Undo model replacements (`None` = all of them).
 #[tauri::command]
-fn model_revert(app: tauri::AppHandle, targets: Option<Vec<String>>, state: State<AppState>) {
+fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec<String>>, state: State<AppState>) {
     {
         let mut m = state.model_edits.lock().unwrap();
         match targets {
@@ -2519,7 +2539,7 @@ fn vpk_signature(dir: &std::path::Path) -> Option<Vec<(u64, std::time::SystemTim
 
 /// Watch the opened VPK on disk: when another program rewrites it (a Blender build, a pack),
 /// read it again, keep your edits, and tell the windows (the model viewer reloads itself).
-fn watch_opened_vpk(app: tauri::AppHandle) {
+fn watch_opened_vpk<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
     let mut last: Option<(std::path::PathBuf, Vec<(u64, std::time::SystemTime)>)> = None;
     let mut pending: Option<Vec<(u64, std::time::SystemTime)>> = None;
     loop {
@@ -2565,8 +2585,9 @@ fn watch_opened_vpk(app: tauri::AppHandle) {
     }
 }
 
-fn main() {
-    tauri::Builder::default()
+/// The app as it runs: plugins, state, watcher, every command and the window rules.
+fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .setup(|app| {
@@ -2723,8 +2744,10 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Deadforge");
+}
+
+fn main() {
+    app(tauri::Builder::default()).run(tauri::generate_context!()).expect("error while running Deadforge");
 }
 
 #[cfg(test)]

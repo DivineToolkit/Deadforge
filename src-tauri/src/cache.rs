@@ -516,7 +516,7 @@ pub fn cache_info(state: State<AppState>) -> CacheInfo {
 /// Choose what to keep (`off`, `pictures` or `all`; nothing = as chosen before) and make what is
 /// missing in the background. Sends `game-cache` with a [`CacheInfo`] as it goes.
 #[tauri::command(async)]
-pub fn cache_start(app: tauri::AppHandle, mode: Option<String>, state: State<AppState>) -> Result<CacheInfo, String> {
+pub fn cache_start<R: tauri::Runtime>(app: tauri::AppHandle<R>, mode: Option<String>, state: State<AppState>) -> Result<CacheInfo, String> {
     let c = state.cache.clone();
     if let Some(m) = mode {
         if !["off", "pictures", "all"].contains(&m.as_str()) {
