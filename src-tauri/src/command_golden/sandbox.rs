@@ -63,9 +63,16 @@ impl Sandbox {
         }
     }
 
-    /// The folders whose files a scenario's recording keeps.
-    pub fn written(&self) -> [PathBuf; 4] {
-        [self.root.join("appdata"), self.root.join("localappdata"), self.addons(), self.out()]
+    /// The folders whose files a scenario's recording keeps, with the drop folder once something was staged.
+    pub fn written(&self) -> Vec<PathBuf> {
+        let mut out = vec![self.root.join("appdata"), self.root.join("localappdata"), self.addons(), self.out()];
+        out.extend(Some(self.drops()).filter(|d| d.is_dir()));
+        out
+    }
+
+    /// Where `voice_stage_file` puts dropped files.
+    pub fn drops(&self) -> PathBuf {
+        self.root.join("temp").join("deadlock-tool-drops")
     }
 }
 
@@ -175,7 +182,9 @@ fn the_sandbox_moves_the_app_folders_and_puts_them_back() {
         assert_eq!(std::env::var_os("LOCALAPPDATA"), Some(root.join("localappdata").into_os_string()));
         assert_eq!(std::env::var_os("DEADFORGE_CACHE"), None);
         assert_eq!(*crate::seams::ADDONS.lock().unwrap(), Some(sb.addons()));
-        assert!(sb.written().iter().all(|d| d.is_dir()) && sb.inputs().is_dir());
+        assert!(sb.written().iter().all(|d| d.is_dir()) && sb.written().len() == 4 && sb.inputs().is_dir());
+        std::fs::create_dir_all(sb.drops()).unwrap();
+        assert_eq!(sb.written().last(), Some(&root.join("temp").join("deadlock-tool-drops")));
         std::fs::write(sb.out().join("x.txt"), b"x").unwrap();
         sb.reset();
         assert!(!sb.out().join("x.txt").exists() && sb.out().is_dir());

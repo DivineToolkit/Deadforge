@@ -220,8 +220,14 @@ fn copy_tree(root: &Path, dir: &Path, to: &Path, norm: &Normaliser, seen: &mut H
     let rd = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()));
     let mut items: Vec<_> = rd.map(|e| e.unwrap_or_else(|e| panic!("cannot read an entry of {}: {e}", dir.display())).path()).collect();
     items.sort();
+    let mut drops = 0;
     for p in items {
-        let rel: Vec<String> = p.strip_prefix(root).unwrap().components().map(|c| stable_name(&c.as_os_str().to_string_lossy())).collect();
+        let mut rel: Vec<String> = p.strip_prefix(root).unwrap().components().map(|c| stable_name(&c.as_os_str().to_string_lossy())).collect();
+        if let Some(ext) = rel.last().and_then(|n| drop_ext(n)) {
+            // Clock-named, so numbered in the order they were staged.
+            drops += 1;
+            *rel.last_mut().unwrap() = format!("drop-{drops}{ext}");
+        }
         let dest = rel.iter().fold(to.to_path_buf(), |d, c| d.join(c));
         if let Some(other) = seen.insert(dest.clone(), p.clone()) {
             panic!("{} and {} would both be kept as {}", other.display(), p.display(), dest.display());
@@ -247,6 +253,31 @@ fn stable_name(c: &str) -> String {
         Some((stem, h)) if h.len() == 16 && h.chars().all(|x| x.is_ascii_hexdigit()) => format!("{stem}_HASH"),
         _ => c.to_string(),
     }
+}
+
+/// The extension of a staged file `drop-<nanos>.ext` (with its dot), if `c` is one.
+fn drop_ext(c: &str) -> Option<&str> {
+    let rest = c.strip_prefix("drop-")?;
+    let digits = rest.chars().take_while(char::is_ascii_digit).count();
+    (digits > 0 && (rest.len() == digits || rest[digits..].starts_with('.'))).then(|| &rest[digits..])
+}
+
+#[test]
+fn staged_files_are_numbered_in_order() {
+    let dir = scratch("drops");
+    let d = dir.join("temp").join("deadlock-tool-drops");
+    std::fs::create_dir_all(&d).unwrap();
+    for n in ["drop-1734567890123456789.mp3", "drop-1734567890123456700.wav", "dropped.txt"] {
+        std::fs::write(d.join(n), n).unwrap();
+    }
+    copy_tree(&dir, &dir.join("temp"), &dir.join("to"), &Normaliser::new(&[]), &mut HashMap::new());
+    let kept = dir.join("to").join("temp").join("deadlock-tool-drops");
+    assert_eq!(std::fs::read_to_string(kept.join("drop-1.wav")).unwrap(), "drop-1734567890123456700.wav");
+    assert_eq!(std::fs::read_to_string(kept.join("drop-2.mp3")).unwrap(), "drop-1734567890123456789.mp3");
+    assert!(kept.join("dropped.txt").is_file());
+    assert_eq!(drop_ext("drop-12"), Some(""));
+    assert_eq!(drop_ext("drop-x.wav"), None);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
