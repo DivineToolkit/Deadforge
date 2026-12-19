@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use morphic::kv3::Seg;
 use morphic::model::{decode_fe_model, FeModel};
-use morphic::resource::Resource;
+use s2_resource::{FourCC, Resource};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -582,14 +582,15 @@ pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) 
         return Ok(None);
     }
     let res = Resource::parse(&bytes).map_err(|e| e.to_string())?;
-    let idx = res.blocks().iter().position(|b| b.kind == *b"PHYS").ok_or("model has no PHYS block")?;
-    let block = res.find_block(*b"PHYS").ok_or("model has no PHYS block")?;
+    let (idx, block) = res.find(FourCC::PHYS).ok_or("model has no PHYS block")?;
     let (new_block, skipped) = patch(block, &edits);
     let changed = edits.len() - skipped;
     if changed == 0 && !added {
         return Err("None of these values can change in this model (they are stored as fixed constants).".into());
     }
-    let out = res.rebuild_with_block(idx, &new_block).map_err(|e| e.to_string())?;
+    let mut buf = res.to_buf();
+    buf.replace(idx, new_block).map_err(|e| e.to_string())?;
+    let out = buf.encode();
     // Must read back with the same layout.
     let back = decode_fe_model(&out).ok_or("tuned model does not read back")?;
     if back.nodes.len() != fe.nodes.len() || back.rods.len() != fe.rods.len() {
@@ -684,11 +685,13 @@ mod tests {
         s.colliders.insert("cap:0".into(), 1.3);
         let edits = plan(&fe, &groups, &s);
         let res = Resource::parse(&bytes).unwrap();
-        let idx = res.blocks().iter().position(|b| b.kind == *b"PHYS").unwrap();
+        let (idx, block) = res.find(FourCC::PHYS).unwrap();
         let t = std::time::Instant::now();
-        let (nb, skipped) = patch(res.find_block(*b"PHYS").unwrap(), &edits);
+        let (nb, skipped) = patch(block, &edits);
         println!("edits {} skipped {} in {:?}", edits.len(), skipped, t.elapsed());
-        let out = res.rebuild_with_block(idx, &nb).unwrap();
+        let mut buf = res.to_buf();
+        buf.replace(idx, nb).unwrap();
+        let out = buf.encode();
         let back = decode_fe_model(&out).unwrap();
         let g0 = &groups[0];
         let i = g0.nodes[0];

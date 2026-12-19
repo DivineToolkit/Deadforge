@@ -616,13 +616,13 @@ fn kv_f32s(v: Option<&Kv>) -> Option<Vec<f32>> {
 
 /// Menu camera attachments in a model: (block index, attachment index, name, offset).
 fn camera_points(vmdl_c: &[u8]) -> Result<Vec<(usize, usize, String, [f32; 3])>, String> {
-    let res = morphic::resource::Resource::parse(vmdl_c).map_err(|e| e.to_string())?;
+    let res = s2_resource::Resource::parse(vmdl_c).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for (bi, b) in res.blocks().iter().enumerate() {
-        if &b.kind != b"MDAT" && &b.kind != b"DATA" {
+        if b.kind != s2_resource::FourCC::MDAT && b.kind != s2_resource::FourCC::DATA {
             continue;
         }
-        let Some(bytes) = res.get_block_by_index(bi) else { continue };
+        let Some(bytes) = res.block(bi) else { continue };
         let Ok(v) = morphic::kv3::decode(bytes) else { continue };
         let Some(Kv::Array(list)) = v.get("m_attachments") else { continue };
         for (ai, a) in list.iter().enumerate() {
@@ -647,7 +647,7 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<
     use morphic::kv3::Seg;
     let game = camera_points(game_vmdl)?;
     let mine = camera_points(mod_vmdl)?;
-    let res = morphic::resource::Resource::parse(mod_vmdl).map_err(|e| e.to_string())?;
+    let res = s2_resource::Resource::parse(mod_vmdl).map_err(|e| e.to_string())?;
     let mut per_block: std::collections::BTreeMap<usize, Vec<(Vec<Seg>, f64)>> = Default::default();
     for (bi, ai, name, off) in &mine {
         let Some(want) = game.iter().find(|g| &g.2 == name).map(|g| g.3) else { continue };
@@ -668,11 +668,11 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<
     if per_block.is_empty() {
         return Ok(None);
     }
-    let mut blocks = Vec::new();
+    let mut buf = res.to_buf();
     for (bi, edits) in &per_block {
-        let bytes = res.get_block_by_index(*bi).ok_or("missing block")?;
-        blocks.push((*bi, morphic::kv3::set_reals(bytes, edits).map_err(|e| format!("camera points: {e}"))?));
+        let bytes = res.block(*bi).ok_or("missing block")?;
+        let patched = morphic::kv3::set_reals(bytes, edits).map_err(|e| format!("camera points: {e}"))?;
+        buf.replace(*bi, patched).map_err(|e| e.to_string())?;
     }
-    let refs: Vec<(usize, &[u8])> = blocks.iter().map(|(i, b)| (*i, b.as_slice())).collect();
-    res.rebuild_with_blocks(&refs).map(Some).map_err(|e| e.to_string())
+    Ok(Some(buf.encode()))
 }

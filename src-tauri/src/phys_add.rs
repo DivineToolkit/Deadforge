@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use morphic::kv3::{self, Document, Node, Val, Value};
 use morphic::model::{decode_fe_model, decode_skeleton, Skeleton};
-use morphic::resource::Resource;
+use s2_resource::{FourCC, Resource};
 use serde::{Deserialize, Serialize};
 
 /// Bones to make move. Two or more: a chain, its first bone is held by the body and turns with
@@ -1071,35 +1071,16 @@ fn flag_bones(data: &[u8], bones: &[(String, bool)]) -> R<Vec<u8>> {
 }
 
 /// The model file with these blocks replaced, or added at the end.
-fn rebuild(res: &Resource, bytes: &[u8], put: Vec<([u8; 4], Vec<u8>)>) -> R<Vec<u8>> {
-    let mut blocks: Vec<([u8; 4], Vec<u8>)> = Vec::new();
-    for b in res.blocks() {
-        let s = b.offset as usize;
-        blocks.push((b.kind, bytes.get(s..s + b.size as usize).ok_or("bad block")?.to_vec()));
-    }
+fn rebuild(res: &Resource, put: Vec<(FourCC, Vec<u8>)>) -> R<Vec<u8>> {
+    let mut buf = res.to_buf();
     for (kind, data) in put {
-        match blocks.iter_mut().find(|b| b.0 == kind) {
-            Some(b) => b.1 = data,
-            None => blocks.push((kind, data)),
+        match buf.find(kind) {
+            Some(i) => buf.replace(i, data),
+            None => buf.push(kind, data).map(|_| ()),
         }
+        .map_err(|e| e.to_string())?;
     }
-    let up = |x: usize| x.div_ceil(16) * 16;
-    let mut out = vec![0u8; up(16 + blocks.len() * 12)];
-    out[4..8].copy_from_slice(&bytes[4..8]);
-    out[8..12].copy_from_slice(&8u32.to_le_bytes());
-    out[12..16].copy_from_slice(&(blocks.len() as u32).to_le_bytes());
-    for (i, (kind, data)) in blocks.iter().enumerate() {
-        let e = 16 + i * 12;
-        let rel = out.len() - (e + 4);
-        out[e..e + 4].copy_from_slice(kind);
-        out[e + 4..e + 8].copy_from_slice(&(rel as u32).to_le_bytes());
-        out[e + 8..e + 12].copy_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(data);
-        out.resize(up(out.len()), 0);
-    }
-    let n = out.len() as u32;
-    out[..4].copy_from_slice(&n.to_le_bytes());
-    Ok(out)
+    Ok(buf.encode())
 }
 
 /// Write a block in the number formats of `like`. Empty lists are always written plain: the game
@@ -1131,11 +1112,11 @@ fn plain_empty_in(v: &mut Val) {
 /// this app wrote (the game shows ERROR instead of such a model).
 pub fn heal(bytes: &[u8]) -> Option<Vec<u8>> {
     let res = Resource::parse(bytes).ok()?;
-    let doc = kv3::decode_lossless(res.find_block(*b"PHYS")?).ok()?;
+    let doc = kv3::decode_lossless(res.find(FourCC::PHYS)?.1).ok()?;
     if !empty_typed(&doc.root.val) {
         return None;
     }
-    rebuild(&res, bytes, vec![(*b"PHYS", encode(&doc.to_value(), &doc).ok()?)]).ok()
+    rebuild(&res, vec![(FourCC::PHYS, encode(&doc.to_value(), &doc).ok()?)]).ok()
 }
 
 /// An empty list stored as a typed one: the game rejects the whole block.
@@ -1158,11 +1139,11 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     let sk = decode_skeleton(bytes).map_err(e)?;
     let donors: Vec<Document> = donors
         .iter()
-        .filter_map(|d| kv3::decode_lossless(Resource::parse(d).ok()?.find_block(*b"PHYS")?).ok())
+        .filter_map(|d| kv3::decode_lossless(Resource::parse(d).ok()?.find(FourCC::PHYS)?.1).ok())
         .filter(|d| d.root.get("m_pFeModel").is_some_and(|f| matches!(f.val, Val::Object(_))))
         .collect();
     let donor = donors.first().ok_or("the game's own models are needed to add physics: set the Deadlock folder first")?;
-    let own = res.find_block(*b"PHYS");
+    let own = res.find(FourCC::PHYS).map(|(_, b)| b);
     let (mut phys, mut doc) = match own {
         Some(b) => {
             let d = kv3::decode_lossless(b).map_err(e)?;
@@ -1192,14 +1173,14 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     if kv3::decode(&block).map_err(e)?.get("m_pFeModel").map(|f| list(f, "m_CtrlName").len()) != Some(nodes) {
         return Err("the new physics does not read back".into());
     }
-    let mut put = vec![(*b"PHYS", block), (*b"DATA", flag_bones(res.data_block().map_err(e)?, &flags)?)];
+    let mut put = vec![(FourCC::PHYS, block), (FourCC::DATA, flag_bones(res.data().map_err(e)?, &flags)?)];
     if own.is_none() {
-        let d = kv3::decode_lossless(res.find_block(*b"CTRL").ok_or("this model can't take physics (no control block)")?).map_err(e)?;
+        let d = kv3::decode_lossless(res.find(FourCC::CTRL).map(|(_, b)| b).ok_or("this model can't take physics (no control block)")?).map_err(e)?;
         let mut v = d.to_value();
         *slot(&mut v, "embedded_physics")? = obj(vec![("phys_data_block", u(res.blocks().len()))]);
-        put.push((*b"CTRL", encode(&v, &d)?));
+        put.push((FourCC::CTRL, encode(&v, &d)?));
     }
-    let out = rebuild(&res, bytes, put)?;
+    let out = rebuild(&res, put)?;
     // Must read back as built.
     let back = decode_fe_model(&out).ok_or("the model does not read back with its new physics")?;
     if back.nodes.len() != nodes || back.rods.len() != rods {
@@ -1211,7 +1192,7 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
 
 fn fe_value(bytes: &[u8]) -> Option<Value> {
     let res = Resource::parse(bytes).ok()?;
-    kv3::decode(res.find_block(*b"PHYS")?).ok()?.get("m_pFeModel").cloned()
+    kv3::decode(res.find(FourCC::PHYS)?.1).ok()?.get("m_pFeModel").cloned()
 }
 
 /// A jiggle bone, for the preview.
@@ -1282,7 +1263,7 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
 pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     let res = Resource::parse(bytes).map_err(|e| e.to_string())?;
     let sk = decode_skeleton(bytes).map_err(|e| e.to_string())?;
-    let phys = res.find_block(*b"PHYS").and_then(|b| kv3::decode(b).ok()).unwrap_or(Value::Null);
+    let phys = res.find(FourCC::PHYS).map(|(_, b)| b).and_then(|b| kv3::decode(b).ok()).unwrap_or(Value::Null);
     let mut parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
     // Hero swaps can skin the torso to constrained copies absent from PHYS.
     // Keep these as animation anchors when suggesting new chains.
@@ -1519,7 +1500,7 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
     let e = |e: &dyn std::fmt::Display| e.to_string();
     let res = Resource::parse(bytes).map_err(|x| e(&x))?;
     let sk = decode_skeleton(bytes).map_err(|x| e(&x))?;
-    let mut doc = kv3::decode_lossless(res.find_block(*b"PHYS").ok_or("this model has no physics")?).map_err(|x| e(&x))?;
+    let mut doc = kv3::decode_lossless(res.find(FourCC::PHYS).map(|(_, b)| b).ok_or("this model has no physics")?).map_err(|x| e(&x))?;
     let mut phys = doc.to_value();
     let mut fe = match get(&phys, "m_pFeModel") {
         Some(x @ Value::Object(_)) => x.clone(),
@@ -1651,9 +1632,9 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
     }
     let nodes = all.len();
     *slot(&mut phys, "m_pFeModel")? = fe;
-    let donors: Vec<Document> = donors.iter().filter_map(|d| kv3::decode_lossless(Resource::parse(d).ok()?.find_block(*b"PHYS")?).ok()).collect();
+    let donors: Vec<Document> = donors.iter().filter_map(|d| kv3::decode_lossless(Resource::parse(d).ok()?.find(FourCC::PHYS)?.1).ok()).collect();
     shape_from(&mut doc, &donors);
-    let out = rebuild(&res, bytes, vec![(*b"PHYS", encode(&phys, &doc)?)])?;
+    let out = rebuild(&res, vec![(FourCC::PHYS, encode(&phys, &doc)?)])?;
     match decode_fe_model(&out) {
         Some(b) if b.nodes.len() == nodes => Ok(out),
         _ => Err("the model does not read back with its loosened physics".into()),
