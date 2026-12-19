@@ -1196,13 +1196,17 @@ fn write_pack(
     if files.is_empty() {
         return Err("Nothing to pack. No new files or changes from the game defaults.".into());
     }
+    for (p, _) in files.iter_mut() {
+        *p = packing::game_path(p);
+    }
     // Physics written by an older version the game can't load: repaired on the way out.
     for (_, b) in files.iter_mut().filter(|(p, _)| p.ends_with(".vmdl_c")) {
         if let Some(h) = phys_add::heal(b) {
             *b = h;
         }
     }
-    let count = files.len();
+    // Paths that differ only by case are one file; the last copy wins.
+    let count = files.iter().map(|(p, _)| p.as_str()).collect::<std::collections::HashSet<_>>().len();
     let name = out.file_name().and_then(|n| n.to_str()).ok_or("bad file name")?;
     let tmp = out.with_file_name(format!("{}.writing_dir.vpk", name.trim_end_matches("_dir.vpk")));
     write_vpk(&tmp, &files).map_err(|e| e.to_string())?;

@@ -16,6 +16,11 @@ pub struct VpkOut {
     bytes: u64,
 }
 
+/// The game looks files up by lowercase path, so every archive is written with these.
+pub(crate) fn game_path(path: &str) -> String {
+    path.to_ascii_lowercase()
+}
+
 /// Write `files` one at a time beside `output`, read it back, then move it into place.
 fn write_checked(output: &str, files: impl IntoIterator<Item = Result<(String, Vec<u8>), String>>) -> Result<VpkOut, String> {
     let mut files = files.into_iter().peekable();
@@ -33,8 +38,7 @@ fn write_checked(output: &str, files: impl IntoIterator<Item = Result<(String, V
         let mut seen = std::collections::HashSet::new();
         for file in files {
             let (path, bytes) = file?;
-            // The game looks files up by lowercase path.
-            let path = path.to_ascii_lowercase();
+            let path = game_path(&path);
             w.add(&path, &bytes).map_err(|e| e.to_string())?;
             seen.insert(path);
         }
@@ -389,6 +393,54 @@ mod tests {
         assert_eq!(e.path(), "models/a/b.vmdl_c");
         assert_eq!(v.read(e).unwrap(), vec![7u8, 8, 9]);
         drop(v);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn write_pack_lowercases_paths() {
+        let d = std::env::temp_dir().join(format!("df_packing_pack_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let seed = d.join("pak01_dir.vpk");
+        s2_vpk::write_vpk(&seed, &[("a/seed.txt".to_string(), vec![0u8])]).unwrap();
+        let layers = s2_vpk::Layers::new(VpkArchive::open(&seed).unwrap(), None);
+        let edits = BTreeMap::from([("Models/A/B.vmdl_c".to_string(), vec![7u8, 8, 9])]);
+        let out = d.join("pak02_dir.vpk");
+        let (count, _, _) = crate::write_pack(&out, &layers, edits, true, false).unwrap();
+        assert_eq!(count, 1);
+        let v = VpkArchive::open(&out).unwrap();
+        assert_eq!(v.entries().len(), 1);
+        let e = v.entries().iter().next().unwrap();
+        assert_eq!(e.path(), "models/a/b.vmdl_c");
+        assert_eq!(v.read(e).unwrap(), vec![7u8, 8, 9]);
+        drop((v, layers));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn paths_differing_by_case_merge_and_the_later_wins() {
+        let d = std::env::temp_dir().join(format!("df_packing_merge_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        // write_checked: the later file wins and the count is the archive's.
+        let out = d.join("pak03_dir.vpk");
+        let files = [Ok(("Models/X.vmdl_c".to_string(), vec![1u8])), Ok(("models/x.vmdl_c".to_string(), vec![2u8]))];
+        let o = write_checked(&out.display().to_string(), files).unwrap();
+        assert_eq!(o.files, 1);
+        let v = VpkArchive::open(&out).unwrap();
+        assert_eq!(v.entries().len(), 1);
+        assert_eq!(v.read(v.entries().iter().next().unwrap()).unwrap(), vec![2u8]);
+        drop(v);
+        // write_pack: edits come in sorted order, so "Models" precedes "models".
+        let seed = d.join("pak01_dir.vpk");
+        s2_vpk::write_vpk(&seed, &[("a/seed.txt".to_string(), vec![0u8])]).unwrap();
+        let layers = s2_vpk::Layers::new(VpkArchive::open(&seed).unwrap(), None);
+        let edits = BTreeMap::from([("Models/X.vmdl_c".to_string(), vec![1u8]), ("models/x.vmdl_c".to_string(), vec![2u8])]);
+        let out = d.join("pak04_dir.vpk");
+        let (count, _, _) = crate::write_pack(&out, &layers, edits, true, false).unwrap();
+        let v = VpkArchive::open(&out).unwrap();
+        assert_eq!(count, v.entries().len());
+        assert_eq!(count, 1);
+        assert_eq!(v.read(v.entries().iter().next().unwrap()).unwrap(), vec![2u8]);
+        drop((v, layers));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
