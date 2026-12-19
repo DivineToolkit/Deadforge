@@ -1179,6 +1179,12 @@ fn all_edits(state: &State<AppState>) -> std::collections::BTreeMap<String, Vec<
     edits
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Makes the read-back check of `write_pack` fail on this thread.
+    static FAIL_READBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Write `out` from the opened VPK's files plus the edits (edits win), or just the edits,
 /// then read it back: a pack that does not open or fails its checksums is worse than none.
 /// The file is written next to `out` first and moved into place at the end.
@@ -1190,6 +1196,8 @@ fn write_pack(
     only_edits: bool,
     omit_bundled_media: bool,
 ) -> Result<(usize, usize, u64), String> {
+    // Edits are compared with the game's lowercase paths; spellings that differ by case merge here.
+    let edits: std::collections::BTreeMap<String, Vec<u8>> = edits.into_iter().map(|(p, b)| (packing::game_path(&p), b)).collect();
     let (mut files, edited) = layers
         .mod_files_with(edits, only_edits, |game, entry, data, edited| stock::skip(game, entry, data, omit_bundled_media && !edited))
         .map_err(|e| e.to_string())?;
@@ -1210,15 +1218,23 @@ fn write_pack(
     let name = out.file_name().and_then(|n| n.to_str()).ok_or("bad file name")?;
     let tmp = out.with_file_name(format!("{}.writing_dir.vpk", name.trim_end_matches("_dir.vpk")));
     write_vpk(&tmp, &files).map_err(|e| e.to_string())?;
-    let check = VpkArchive::open(&tmp).map_err(|e| format!("packed file does not open: {e}"))?;
-    for e in check.entries() {
-        check.read_verified(e).map_err(|err| format!("packed file failed its check: {err}"))?;
-    }
-    drop(check);
-    std::fs::rename(&tmp, out).map_err(|e| {
+    // Every failure from here on leaves neither the temporary file nor a changed target.
+    let checked = (|| {
+        let check = VpkArchive::open(&tmp).map_err(|e| format!("packed file does not open: {e}"))?;
+        #[cfg(test)]
+        if FAIL_READBACK.with(std::cell::Cell::get) {
+            return Err("forced read-back failure".to_string());
+        }
+        for e in check.entries() {
+            check.read_verified(e).map_err(|err| format!("packed file failed its check: {err}"))?;
+        }
+        drop(check);
+        std::fs::rename(&tmp, out).map_err(|e| format!("{}: {e}", out.display()))
+    })();
+    if let Err(e) = checked {
         let _ = std::fs::remove_file(&tmp);
-        format!("{}: {e}", out.display())
-    })?;
+        return Err(e);
+    }
     let bytes = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
     Ok((count, edited, bytes))
 }

@@ -443,4 +443,54 @@ mod tests {
         drop((v, layers));
         std::fs::remove_dir_all(&d).unwrap();
     }
+
+    fn leftovers(d: &Path) -> Vec<String> {
+        let names = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned());
+        names.filter(|n| n.ends_with(".writing_dir.vpk")).collect()
+    }
+
+    #[test]
+    fn failed_read_back_removes_the_temporary_file_and_keeps_the_target() {
+        let d = std::env::temp_dir().join(format!("df_packing_fail_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let seed = d.join("pak01_dir.vpk");
+        s2_vpk::write_vpk(&seed, &[("a/seed.txt".to_string(), vec![0u8])]).unwrap();
+        let layers = s2_vpk::Layers::new(VpkArchive::open(&seed).unwrap(), None);
+        let out = d.join("pak05_dir.vpk");
+        std::fs::write(&out, b"old pack").unwrap();
+        crate::FAIL_READBACK.with(|f| f.set(true));
+        let r = crate::write_pack(&out, &layers, BTreeMap::from([("a/b.txt".to_string(), vec![1u8])]), true, false);
+        crate::FAIL_READBACK.with(|f| f.set(false));
+        assert!(r.is_err());
+        assert!(leftovers(&d).is_empty(), "{:?}", leftovers(&d));
+        assert_eq!(std::fs::read(&out).unwrap(), b"old pack");
+        drop(layers);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn uppercase_edit_identical_to_the_game_is_skipped_like_a_lowercase_one() {
+        let d = std::env::temp_dir().join(format!("df_packing_stock_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (game, top) = (d.join("pak01_dir.vpk"), d.join("mod_dir.vpk"));
+        let files = [("models/x.vmdl_c", vec![1u8, 2]), ("models/y.vmdl_c", vec![3u8]), ("models/z.vmdl_c", vec![4u8])];
+        s2_vpk::write_vpk(&game, &files.map(|(p, b)| (p.to_string(), b))).unwrap();
+        s2_vpk::write_vpk(&top, &[("a/mod.txt".to_string(), vec![0u8])]).unwrap();
+        let layers = s2_vpk::Layers::new(VpkArchive::open(&top).unwrap(), Some(VpkArchive::open(&game).unwrap()));
+        let edits = BTreeMap::from([
+            ("Models/X.vmdl_c".to_string(), vec![1u8, 2]),
+            ("Models/Y.vmdl_c".to_string(), vec![9u8]),
+            ("Models/Z.vmdl_c".to_string(), vec![8u8]),
+            ("models/z.vmdl_c".to_string(), vec![7u8]),
+        ]);
+        let out = d.join("pak06_dir.vpk");
+        let (count, edited, _) = crate::write_pack(&out, &layers, edits, true, false).unwrap();
+        let v = VpkArchive::open(&out).unwrap();
+        let mut got: Vec<_> = v.entries().iter().map(|e| (e.path().to_owned(), v.read(e).unwrap())).collect();
+        got.sort();
+        assert_eq!(got, [("models/y.vmdl_c".to_string(), vec![9u8]), ("models/z.vmdl_c".to_string(), vec![7u8])]);
+        assert_eq!((count, edited), (2, 2));
+        drop((v, layers));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }
