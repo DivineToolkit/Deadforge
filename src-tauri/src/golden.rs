@@ -2,7 +2,7 @@
 //! `DEADFORGE_GOLDEN_DIR=<dir> DEADFORGE_GOLDEN_LABEL=<label> cargo test -p deadlock-tool golden -- --ignored`
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use s2_vpk::{Layers, VpkArchive};
 
@@ -24,6 +24,7 @@ struct Run {
     root: PathBuf,
     edits: BTreeMap<String, Vec<u8>>,
     notes: Vec<String>,
+    counts: BTreeMap<String, usize>,
 }
 
 impl Run {
@@ -31,7 +32,18 @@ impl Run {
         let file = self.root.join(workflow).join(path);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, &bytes).unwrap();
+        *self.counts.entry(workflow.to_string()).or_default() += 1;
         self.edits.insert(path.to_string(), bytes);
+    }
+
+    // Records an output without adding it to the pack.
+    fn put_aside(&mut self, workflow: &str, path: &str, bytes: Vec<u8>) {
+        let before = self.edits.get(path).cloned();
+        self.put(workflow, path, bytes);
+        match before {
+            Some(b) => self.edits.insert(path.to_string(), b),
+            None => self.edits.remove(path),
+        };
     }
 
     fn note(&mut self, line: String) {
@@ -61,13 +73,25 @@ fn particles(game: &VpkArchive, run: &mut Run) {
         dl_vfx::heat::Stop { pos: 0.5, rgb: [255, 128, 0] },
         dl_vfx::heat::Stop { pos: 1.0, rgb: [128, 0, 0] },
     ];
+    // The same argument shapes the page sends to `vfx_apply`.
+    let recolors: Vec<(&str, RecolorArg)> = [
+        ("recolor_shift", serde_json::json!({ "mode": "shift", "t": { "hue": 120.0, "sat": 1.2, "val": 0.9 } })),
+        ("recolor_pick", serde_json::json!({ "mode": "pick", "color": [40, 160, 255], "keepBrightness": true })),
+        ("recolor_palette", serde_json::json!({ "mode": "palette", "colors": [[255, 240, 200], [255, 120, 0], [120, 0, 0]], "by": "warm", "lo": 0.0, "hi": 1.0, "keepBrightness": false })),
+    ]
+    .into_iter()
+    .map(|(w, v)| (w, serde_json::from_value(v).expect("recolor argument")))
+    .collect();
     for p in sorted(game, PARTICLES, ".vpcf_c").into_iter().take(8) {
         let b = read(game, &p);
         run.note(format!("particle {p}"));
-        match dl_vfx::recolor_vpcf(&b, |[r, g, b]| [b, r, g]) {
-            Ok(x) if x.changed > 0 => run.put("recolor", &p, x.bytes),
-            Ok(_) => run.note("  recolor: no colors".into()),
-            Err(e) => run.note(format!("  recolor: {e}")),
+        for (i, (workflow, arg)) in recolors.iter().enumerate() {
+            match dl_vfx::recolor_vpcf(&b, |c| arg.apply(c)) {
+                Ok(x) if x.changed > 0 && i == 0 => run.put(workflow, &p, x.bytes),
+                Ok(x) if x.changed > 0 => run.put_aside(workflow, &p, x.bytes),
+                Ok(_) => run.note(format!("  {workflow}: no colors")),
+                Err(e) => run.note(format!("  {workflow}: {e}")),
+            }
         }
         match dl_vfx::heat::heat_vpcf(&b, &stops, &tpl) {
             Ok((bytes, _)) => run.put("heat", &p, bytes),
@@ -97,13 +121,29 @@ fn textures(layers: &Layers, run: &mut Run) {
     if let Some(op) = material_texture(&m, "g_tNprOutlineMask").filter(|p| !p.starts_with("materials/default/")) {
         run.put("texture_alpha", &op, dl_preview::outline_mask(&layers.read(&op).unwrap(), &p.alpha).unwrap());
     }
-    run.put("texture_alpha", &color, p.vtex_c);
+    run.put("texture_alpha", &color, p.vtex_c.clone());
     let mut all = material_picture_textures(&m);
     let main = all.remove(0);
     run.put("texture_image", &main, dl_preview::replace_image_shaped(&layers.read(&main).unwrap(), &png, true).unwrap().vtex_c);
     for t in all {
         run.put("texture_image", &t, dl_preview::replace_image(&layers.read(&t).unwrap(), &png).unwrap().vtex_c);
     }
+    // `texture_image` reads through the edit-aware read, so the image lands on the alpha patch.
+    let patched = if main == color { p.vtex_c.clone() } else { layers.read(&main).unwrap() };
+    run.put_aside("texture_stacked", &main, dl_preview::replace_image_shaped(&patched, &png, true).unwrap().vtex_c);
+    run.put_aside("texture_noshape", &main, dl_preview::replace_image_shaped(&patched, &png, false).unwrap().vtex_c);
+}
+
+// A UI image replaced by its own path, as the hero and HUD image pages do.
+fn ui_image(game: &VpkArchive, layers: &Layers, run: &mut Run) {
+    let png = png();
+    for path in sorted(game, "panorama/images/hud/", ".vtex_c") {
+        let Ok(x) = dl_preview::replace_image_shaped(&layers.read(&path).unwrap(), &png, true) else { continue };
+        run.note(format!("ui image {path}"));
+        run.put("texture_direct", &path, x.vtex_c);
+        return;
+    }
+    panic!("no UI image could be replaced");
 }
 
 fn model_swap(game: &VpkArchive, layers: &Layers, run: &mut Run) {
@@ -194,11 +234,64 @@ fn hero_select(layers: &Layers, run: &mut Run) {
     }
 }
 
-fn pack(layers: &Layers, run: &mut Run) {
+fn pack(game_path: &Path, layers: &Layers, run: &mut Run) {
     let file = run.root.join("pack").join("pak01_dir.vpk");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let mod_layer = mod_layer_files(layers, &run.edits);
     let (files, edited, _) = write_pack(&file, layers, std::mem::take(&mut run.edits), true, false).unwrap();
     run.note(format!("pack: {files} files, {edited} edited"));
+    pack_full(game_path, mod_layer, run);
+}
+
+// Recorded outputs plus a few unmodified game files, as a mod someone made on top of the game.
+fn mod_layer_files(layers: &Layers, edits: &BTreeMap<String, Vec<u8>>) -> Vec<(String, Vec<u8>)> {
+    let game = layers.top();
+    let mut files: BTreeMap<String, Vec<u8>> = edits.clone();
+    for (prefix, suffix) in [(PARTICLES, ".vpcf_c"), ("panorama/images/", ".vtex_c"), ("sounds/vo/", ".vsnd_c")] {
+        for p in sorted(game, prefix, suffix).into_iter().rev().take(3) {
+            files.entry(p.clone()).or_insert_with(|| read(game, &p));
+        }
+    }
+    files.into_iter().collect()
+}
+
+// The pack of a mod layer over the game, with the stock-skip and bundled-media rules on.
+fn pack_full(game_path: &Path, files: Vec<(String, Vec<u8>)>, run: &mut Run) {
+    let tmp = std::env::temp_dir().join(format!("deadforge-golden-mod-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let mod_vpk = tmp.join("pak99_dir.vpk");
+    s2_vpk::write_vpk(&mod_vpk, &files).unwrap();
+    let layers = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), Some(VpkArchive::open(game_path).unwrap()));
+    let file = run.root.join("pack_full").join("pak01_dir.vpk");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let result = write_pack(&file, &layers, BTreeMap::new(), false, true);
+    drop(layers);
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (kept, _, _) = result.unwrap();
+    run.note(format!("pack_full: {} files given, {kept} kept", files.len()));
+}
+
+// The folder a run is written to: always a named subfolder of the golden directory.
+fn run_root(dir: &Path, label: Option<&str>) -> Result<PathBuf, String> {
+    let label = label.map(str::trim).filter(|l| !l.is_empty()).unwrap_or("baseline");
+    let mut parts = Path::new(label).components();
+    match (parts.next(), parts.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(dir.join(label)),
+        _ => Err(format!("label {label:?} must be a single folder name")),
+    }
+}
+
+#[test]
+fn run_root_is_always_a_subfolder() {
+    let dir = Path::new("golden");
+    for unset in [None, Some(""), Some("   ")] {
+        assert_eq!(run_root(dir, unset).unwrap(), dir.join("baseline"));
+    }
+    assert_eq!(run_root(dir, Some(" check ")).unwrap(), dir.join("check"));
+    for bad in [".", "..", "a/b", "a\\b", "/abs", "C:\\x"] {
+        assert!(run_root(dir, Some(bad)).is_err(), "{bad}");
+    }
 }
 
 #[test]
@@ -209,20 +302,23 @@ fn record_golden_outputs() {
         return;
     };
     let Some(corpus) = s2_testkit::Corpus::open() else { return };
-    let label = std::env::var("DEADFORGE_GOLDEN_LABEL").unwrap_or_else(|_| "baseline".into());
-    let root = PathBuf::from(dir).join(label);
+    let label = std::env::var("DEADFORGE_GOLDEN_LABEL").ok();
+    let root = run_root(Path::new(&dir), label.as_deref()).unwrap();
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let game = VpkArchive::open(corpus.install().game_vpk()).unwrap();
     let layers = Layers::new(VpkArchive::open(corpus.install().game_vpk()).unwrap(), None);
-    let mut run = Run { root: root.clone(), edits: BTreeMap::new(), notes: vec![format!("build {:?}", corpus.install().build_id())] };
+    let mut run = Run { root: root.clone(), edits: BTreeMap::new(), notes: vec![format!("build {:?}", corpus.install().build_id())], counts: BTreeMap::new() };
     particles(&game, &mut run);
     textures(&layers, &mut run);
+    ui_image(&game, &layers, &mut run);
     model_swap(&game, &layers, &mut run);
     voice(&game, &mut run);
     animation(&layers, &mut run);
     physics(&game, &mut run);
     hero_select(&layers, &mut run);
-    pack(&layers, &mut run);
+    pack(&corpus.install().game_vpk(), &layers, &mut run);
+    let counts: Vec<String> = run.counts.iter().map(|(w, n)| format!("files {w}: {n}")).collect();
+    run.notes.extend(counts);
     std::fs::write(root.join("inputs.txt"), run.notes.join("\n") + "\n").unwrap();
 }
