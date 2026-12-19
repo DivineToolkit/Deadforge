@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 
 mod cache;
 mod extra;
+#[cfg(test)]
+mod golden;
 
 mod packing;
 mod phys_add;

@@ -635,6 +635,7 @@ dependencies = [
  "dl-voice",
  "image",
  "morphic",
+ "s2-testkit",
  "s2-vpk",
  "serde",
  "serde_json",

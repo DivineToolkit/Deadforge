@@ -24,6 +24,7 @@ usvg.workspace = true
 
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }
+s2-testkit.workspace = true
 
 [lints]
 workspace = true
