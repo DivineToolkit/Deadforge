@@ -211,7 +211,7 @@ mod tests {
     fn heat_on_game_effects() {
         let Ok(game) = std::env::var("DF_GAME_VPK") else { return };
         let v = s2_vpk::VpkArchive::open(&game).unwrap();
-        let read = |p: &str| v.read(v.entries().iter().find(|e| e.path == p).unwrap()).unwrap();
+        let read = |p: &str| v.read(v.entries().iter().find(|e| e.path() == p).unwrap()).unwrap();
         let tpl_file = read("particles/abilities/abrams/abrams_anim_leap_inair_sphere.vpcf_c");
         let tpl = Template::from_file(&tpl_file).expect("template");
         // Re-encoding an untouched file gives the same bytes back.
@@ -224,7 +224,7 @@ mod tests {
         let mut tried = 0;
         let (mut ok, mut same) = (0, 0);
         for e in v.entries() {
-            if !e.path.starts_with("particles/abilities/") || !e.path.ends_with(".vpcf_c") {
+            if !e.path().starts_with("particles/abilities/") || !e.path().ends_with(".vpcf_c") {
                 continue;
             }
             tried += 1;
@@ -240,7 +240,7 @@ mod tests {
             if d0.root == d1.root {
                 same += 1;
             } else if same < 3 {
-                println!("{}: wire shape differs after re-encode", e.path);
+                println!("{}: wire shape differs after re-encode", e.path());
             }
             match heat_vpcf(&b, &stops, &tpl) {
                 Ok((out, _)) => {
@@ -249,10 +249,10 @@ mod tests {
                     let back = morphic::decode_kv3_resource(&out).unwrap();
                     let (a, z) = (crate::to_json(&root), crate::to_json(&back));
                     for k in ["m_Initializers", "m_Renderers", "m_Emitters", "m_Children", "m_nMaxParticles"] {
-                        assert_eq!(a.get(k), z.get(k), "{} {k}", e.path);
+                        assert_eq!(a.get(k), z.get(k), "{} {k}", e.path());
                     }
                 }
-                Err(err) => println!("{}: {err}", e.path),
+                Err(err) => println!("{}: {err}", e.path()),
             }
         }
         // The added operator has the same wire shape as the game's own (stops aside).
@@ -306,7 +306,7 @@ mod tests {
         let Kv::Array(tops) = get(&tpl_root, "m_Operators").unwrap() else { panic!() };
         let ti = tops.iter().position(|o| is_age_gradient_op(o)).unwrap();
         let want = last_op(&doc(&tpl_file), &|i| i == ti);
-        let plain = v.read(v.entries().iter().find(|e| e.path == "particles/abilities/aoe_silence_cast.vpcf_c").unwrap()).unwrap();
+        let plain = v.read(v.entries().iter().find(|e| e.path() == "particles/abilities/aoe_silence_cast.vpcf_c").unwrap()).unwrap();
         let (out, added) = heat_vpcf(&plain, &stops, &tpl).unwrap();
         assert!(added);
         let got = last_op(&doc(&out), &|_| true);

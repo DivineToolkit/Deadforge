@@ -69,7 +69,7 @@ fn background(styles: &str, code: &str) -> Option<String> {
 fn heroes(l: &Layers) -> Result<Vec<Hero>, String> {
     let all = vdata(l, "scripts/heroes.vdata_c")?;
     let abilities = vdata(l, "scripts/abilities.vdata_c").ok();
-    let styles = l.search("/hero_background_default.vcss_c").next().and_then(|(_, e)| l.read(&e.path).ok()).unwrap_or_default();
+    let styles = l.search("/hero_background_default.vcss_c").next().and_then(|(_, e)| l.read(e.path()).ok()).unwrap_or_default();
     let styles = String::from_utf8_lossy(&styles);
     let mut out = Vec::new();
     for (key, h) in all.as_object().unwrap_or_default() {
@@ -108,7 +108,7 @@ fn heroes(l: &Layers) -> Result<Vec<Hero>, String> {
         let in_mod = !l.opened_game()
             && (titles.iter().any(|t| own(t))
                 || pictures.iter().any(|p| own(&p.path))
-                || folder.is_some_and(|d| l.top().entries().iter().any(|e| e.path.starts_with(&d))));
+                || folder.is_some_and(|d| l.top().entries().iter().any(|e| e.path().starts_with(&d))));
         out.push(Hero { code: code.into(), in_mod, titles, pictures });
     }
     Ok(out)
@@ -512,7 +512,7 @@ fn citadel(l: &Layers) -> Option<PathBuf> {
 
 /// The name file of every language, as the game names them.
 pub(crate) fn name_files(l: &Layers) -> Vec<String> {
-    let mut out: BTreeSet<String> = l.search(NAMES).map(|(_, e)| e.path.clone()).filter(|p| p.ends_with(".txt")).collect();
+    let mut out: BTreeSet<String> = l.search(NAMES).map(|(_, e)| e.path().to_owned()).filter(|p| p.ends_with(".txt")).collect();
     if let Some(d) = citadel(l).and_then(|c| std::fs::read_dir(c.join(NAMES)).ok()) {
         out.extend(d.flatten().map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".txt")).map(|n| format!("{NAMES}{n}")));
     }

@@ -161,7 +161,7 @@ impl Summary {
 pub fn compare_vpk(old: &Path, new: &Path) -> Result<Vec<(String, Verdict)>, String> {
     let open = |p: &Path| VpkArchive::open(p).map_err(|e| format!("{}: {e}", p.display()));
     let (a, b) = (open(old)?, open(new)?);
-    let paths: BTreeSet<&str> = a.entries().iter().chain(b.entries()).map(|e| e.path.as_str()).collect();
+    let paths: BTreeSet<&str> = a.entries().iter().chain(b.entries()).map(|e| e.path()).collect();
     let mut out = Vec::new();
     for p in paths {
         let verdict = match (a.get(p), b.get(p)) {

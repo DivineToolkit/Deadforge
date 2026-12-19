@@ -404,7 +404,7 @@ pub struct PhysModel {
 pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>, String> {
     let layers = open_archive(&state)?;
     let mut paths: Vec<(String, &'static str)> =
-        layers.top().entries().iter().map(|e| e.path.clone()).filter(|p| p.ends_with(".vmdl_c")).map(|p| (p, "mod")).collect();
+        layers.top().entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vmdl_c")).map(|p| (p, "mod")).collect();
     for e in state.model_edits.lock().unwrap().keys() {
         if !paths.iter().any(|(p, _)| p == e) {
             paths.push((e.clone(), "mod"));
@@ -413,14 +413,14 @@ pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>,
     if game {
         if let Some(base) = layers.base() {
             for e in base.entries() {
-                let p = &e.path;
+                let p = e.path();
                 if !p.starts_with("models/heroes") || !p.ends_with(".vmdl_c") || paths.iter().any(|(q, _)| q == p) {
                     continue;
                 }
                 // `models/heroes_wip/geist/geist.vmdl_c`: the hero's main model only.
                 let parts: Vec<&str> = p.split('/').collect();
                 if parts.len() == 4 && parts[3].strip_suffix(".vmdl_c") == Some(parts[2]) {
-                    paths.push((p.clone(), "game"));
+                    paths.push((p.to_owned(), "game"));
                 }
             }
         }

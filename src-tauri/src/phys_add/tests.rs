@@ -121,7 +121,7 @@ fn every_hero() {
     let don = donors(&v);
     let (mut ok, mut none, mut bad) = (0, 0, 0);
     for e in v.entries() {
-        if !e.path.starts_with("models/heroes") || !e.path.ends_with(".vmdl_c") {
+        if !e.path().starts_with("models/heroes") || !e.path().ends_with(".vmdl_c") {
             continue;
         }
         let Ok(b) = v.read(e) else { continue };
@@ -152,7 +152,7 @@ fn every_hero() {
                 ok += 1;
                 let block = Resource::parse(&out).unwrap();
                 let doc = kv3::decode_lossless(block.find_block(*b"PHYS").unwrap()).unwrap();
-                assert!(!empty_typed(&doc.root.val), "{}: an empty typed list, which the game refuses", e.path);
+                assert!(!empty_typed(&doc.root.val), "{}: an empty typed list, which the game refuses", e.path());
                 // DF_DUMP=<dir>: every few models (and all that had no physics), for Valve's own reader.
                 if let Ok(d) = std::env::var("DF_DUMP") {
                     let fresh = Resource::parse(&b).unwrap().find_block(*b"PHYS").is_none() || morphic::model::decode_fe_model(&b).is_none();
@@ -160,12 +160,12 @@ fn every_hero() {
                         std::fs::write(format!("{d}/v_{}{ok}.vmdl_c", if fresh { "f" } else { "o" }), &out).unwrap();
                     }
                 }
-                same_links(&b, &out, &e.path);
-                assert!(morphic::model::decode(&out).is_ok() == morphic::model::decode(&b).is_ok(), "{}", e.path);
+                same_links(&b, &out, e.path());
+                assert!(morphic::model::decode(&out).is_ok() == morphic::model::decode(&b).is_ok(), "{}", e.path());
             }
             Err(x) => {
                 bad += 1;
-                println!("{}: {x}", e.path);
+                println!("{}: {x}", e.path());
             }
         }
     }
@@ -237,13 +237,13 @@ fn list_free() {
     }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     for e in v.entries() {
-        let p: Vec<&str> = e.path.split('/').collect();
-        if !e.path.starts_with("models/heroes") || p.len() != 4 || p[3].strip_suffix(".vmdl_c") != Some(p[2]) {
+        let p: Vec<&str> = e.path().split('/').collect();
+        if !e.path().starts_with("models/heroes") || p.len() != 4 || p[3].strip_suffix(".vmdl_c") != Some(p[2]) {
             continue;
         }
         let Some(o) = v.read(e).ok().and_then(|b| offer(&b).ok()) else { continue };
         let free: Vec<&str> = o.bones.iter().filter(|b| b.cloth.is_none() && !b.body).map(|b| b.name.as_str()).collect();
-        println!("{} body {}: {}", e.path, o.body.len(), free.join(" "));
+        println!("{} body {}: {}", e.path(), o.body.len(), free.join(" "));
     }
 }
 
@@ -255,8 +255,8 @@ fn survey_hair_skirt() {
     }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     for e in v.entries() {
-        let p: Vec<&str> = e.path.split('/').collect();
-        if !e.path.starts_with("models/heroes") || p.len() != 4 || p[3].strip_suffix(".vmdl_c") != Some(p[2]) {
+        let p: Vec<&str> = e.path().split('/').collect();
+        if !e.path().starts_with("models/heroes") || p.len() != 4 || p[3].strip_suffix(".vmdl_c") != Some(p[2]) {
             continue;
         }
         let Some(fe) = v.read(e).ok().and_then(|b| morphic::model::decode_fe_model(&b)) else { continue };
@@ -308,7 +308,7 @@ fn dump_priest_skirt() {
         return;
     }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
-    for e in v.entries().iter().filter(|e| e.path.ends_with("/priest/priest.vmdl_c")) {
+    for e in v.entries().iter().filter(|e| e.path().ends_with("/priest/priest.vmdl_c")) {
         let b = v.read(e).unwrap();
         let fe = &fe_value(&b).unwrap();
         if let Value::Object(o) = fe {
@@ -339,19 +339,19 @@ fn inspect_paks() {
             let b = match v.read(e) {
                 Ok(b) => b,
                 Err(x) => {
-                    println!("  {} UNREADABLE {x}", e.path);
+                    println!("  {} UNREADABLE {x}", e.path());
                     continue;
                 }
             };
-            println!("  {} {}", e.path, b.len());
-            if e.path.ends_with("vmdl_c") {
+            println!("  {} {}", e.path(), b.len());
+            if e.path().ends_with("vmdl_c") {
                 let r = Resource::parse(&b).unwrap();
                 println!("     head {:02x?} size field {}", &b[..16], u32::from_le_bytes(b[..4].try_into().unwrap()));
                 for x in r.blocks() {
                     println!("     {:?} {} {}", String::from_utf8_lossy(&x.kind), x.offset, x.size);
                 }
                 std::fs::write(
-                    format!("{}/{}_{}", std::env::var("DF_OUT").unwrap(), p.rsplit(['/', '\\']).next().unwrap(), e.path.rsplit('/').next().unwrap()),
+                    format!("{}/{}_{}", std::env::var("DF_OUT").unwrap(), p.rsplit(['/', '\\']).next().unwrap(), e.path().rsplit('/').next().unwrap()),
                     &b,
                 )
                 .unwrap();
@@ -504,9 +504,9 @@ fn fix_pak() {
         .iter()
         .map(|e| {
             let b = v.read_verified(e).unwrap();
-            let h = if e.path.ends_with(".vmdl_c") { heal(&b) } else { None };
-            println!("{} {}", e.path, if h.is_some() { "REPAIRED" } else { "same" });
-            (e.path.clone(), h.unwrap_or(b))
+            let h = if e.path().ends_with(".vmdl_c") { heal(&b) } else { None };
+            println!("{} {}", e.path(), if h.is_some() { "REPAIRED" } else { "same" });
+            (e.path().to_owned(), h.unwrap_or(b))
         })
         .collect();
     s2_vpk::write_vpk(o, &files).unwrap();
@@ -687,7 +687,7 @@ fn loosen_heroes() {
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let don = donors(&v);
     let (mut ok, mut same, mut bad) = (0, 0, 0);
-    for e in v.entries().iter().filter(|e| e.path.starts_with("models/heroes") && e.path.ends_with(".vmdl_c")) {
+    for e in v.entries().iter().filter(|e| e.path().starts_with("models/heroes") && e.path().ends_with(".vmdl_c")) {
         let Ok(b) = v.read(e) else { continue };
         if fe_value(&b).is_none() {
             continue;
@@ -706,7 +706,7 @@ fn loosen_heroes() {
             }
             Err(x) => {
                 bad += 1;
-                println!("{}: {x}", e.path)
+                println!("{}: {x}", e.path())
             }
         }
     }
@@ -726,7 +726,7 @@ fn pack_model() {
         .iter()
         .map(|e| {
             let b = v.read_verified(e).unwrap();
-            (e.path.clone(), if e.path.ends_with(".vmdl_c") { crate::physics::build(b, &s, &donors(&game)).unwrap() } else { b })
+            (e.path().to_owned(), if e.path().ends_with(".vmdl_c") { crate::physics::build(b, &s, &donors(&game)).unwrap() } else { b })
         })
         .collect();
     s2_vpk::write_vpk(p[1], &files).unwrap();
@@ -767,12 +767,12 @@ fn survey_kinds() {
     let mut seen = HashSet::new();
     let mut jig = 0;
     for e in v.entries() {
-        if !e.path.starts_with("models/") || !e.path.ends_with(".vmdl_c") {
+        if !e.path().starts_with("models/") || !e.path().ends_with(".vmdl_c") {
             continue;
         }
         let Ok(b) = v.read(e) else { continue };
         let Some(fe) = morphic::model::decode_fe_model(&b) else { continue };
-        let stem = e.path.rsplit('/').next().unwrap().to_string();
+        let stem = e.path().rsplit('/').next().unwrap().to_string();
         if !seen.insert(stem.clone()) {
             continue;
         }

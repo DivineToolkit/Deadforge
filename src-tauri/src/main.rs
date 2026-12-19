@@ -164,7 +164,7 @@ fn read_base(vpk: &Layers, path: &str, state: &State<AppState>) -> Result<Vec<u8
 
 impl dl_preview::ResourceSource for VpkResolver {
     fn list_files(&self, dir: &str, suffix: &str) -> Vec<String> {
-        let mut out: Vec<String> = self.0.read_dir(dir).files.iter().filter(|(_, e)| e.path.ends_with(suffix)).map(|(_, e)| e.path.clone()).collect();
+        let mut out: Vec<String> = self.0.read_dir(dir).files.iter().filter(|(_, e)| e.path().ends_with(suffix)).map(|(_, e)| e.path().to_owned()).collect();
         // Files a replaced model brought along live only in the edits.
         let prefix = format!("{}/", dir.trim_end_matches('/'));
         for k in self.1.keys() {
@@ -196,8 +196,8 @@ struct EntryInfo {
     origin: String,
 }
 
-fn entry_info(origin: Origin, e: &VpkEntry) -> EntryInfo {
-    EntryInfo { path: e.path.clone(), size: e.size(), ext: e.extension().to_string(), origin: origin.as_str().to_string() }
+fn entry_info(origin: Origin, e: VpkEntry<'_>) -> EntryInfo {
+    EntryInfo { path: e.path().to_owned(), size: e.size(), ext: e.extension().to_string(), origin: origin.as_str().to_string() }
 }
 
 /// What is stacked: the opened VPK and the game VPK under it.
@@ -620,16 +620,16 @@ fn vpk_overview(state: State<AppState>) -> Result<VpkOverview, String> {
         let size = e.size();
         files += 1;
         bytes += size;
-        let ext = e.path.rsplit_once('.').map(|x| x.1.to_string()).unwrap_or_default();
+        let ext = e.path().rsplit_once('.').map(|x| x.1.to_string()).unwrap_or_default();
         let k = kinds.entry(ext).or_default();
         k.0 += 1;
         k.1 += size;
-        let top: Vec<&str> = e.path.splitn(3, '/').collect();
+        let top: Vec<&str> = e.path().splitn(3, '/').collect();
         let f = if top.len() > 2 { format!("{}/{}", top[0], top[1]) } else { top[0].to_string() };
         let fo = folders.entry(f).or_default();
         fo.0 += 1;
         fo.1 += size;
-        all.push((e.path.clone(), size));
+        all.push((e.path().to_owned(), size));
     }
     all.sort_by(|a, b| b.1.cmp(&a.1));
     all.truncate(8);
@@ -840,7 +840,7 @@ fn voice_info(state: &State<AppState>) -> Result<VoiceInfo, String> {
     let full = state.voice_full.lock().unwrap().clone().ok_or("voicelines not loaded")?;
     let vpk = open_archive(state)?;
     let heroes = full.heroes();
-    let detected = if vpk.has_base() { dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path.as_str()), &heroes) } else { Vec::new() };
+    let detected = if vpk.has_base() { dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path()), &heroes) } else { Vec::new() };
     let scope = if vpk.has_base() { Some(state.voice_scope.lock().unwrap().clone().unwrap_or(detected.clone())) } else { None };
     Ok(VoiceInfo { facets: idx.facets(), all_heroes: full.facets().heroes, scope, detected })
 }
@@ -854,7 +854,7 @@ fn voice_open(state: State<AppState>) -> Result<VoiceInfo, String> {
         let full = Arc::new(VoiceIndex::build(&vpk).map_err(|e| e.to_string())?);
         let scoped = if vpk.has_base() {
             let heroes = full.heroes();
-            let det = dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path.as_str()), &heroes);
+            let det = dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path()), &heroes);
             *state.voice_scope.lock().unwrap() = None;
             Arc::new(full.only_heroes(&det))
         } else {
@@ -1400,22 +1400,22 @@ fn hero_of(path: &str, heroes: &[String]) -> Option<String> {
 fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppState>) -> Result<VfxList, String> {
     let layers = open_archive(&state)?;
     let known = known_heroes(&state, &layers);
-    let detected = dl_voice::detect_heroes(layers.top().entries().iter().map(|e| e.path.as_str()), &known);
+    let detected = dl_voice::detect_heroes(layers.top().entries().iter().map(|e| e.path()), &known);
     let heroes: Vec<String> = match heroes {
         Some(h) => h.into_iter().filter(|x| known.contains(x)).collect(),
         None => detected.clone(),
     };
     let mut files: Vec<VfxFile> = layers
         .search(".vpcf_c")
-        .filter(|(_, e)| e.path.ends_with(".vpcf_c"))
+        .filter(|(_, e)| e.path().ends_with(".vpcf_c"))
         .filter_map(|(origin, e)| {
             let mine = matches!(origin, Origin::Mod);
-            let hero = hero_of(&e.path, &heroes);
+            let hero = hero_of(e.path(), &heroes);
             if !mine && !(include_game && hero.is_some()) {
                 return None;
             }
             let (colors, error) = if mine {
-                match layers.read(&e.path) {
+                match layers.read(e.path()) {
                     Ok(bytes) => match dl_vfx::scan_vpcf(&bytes) {
                         Ok(slots) => (Some(slots.len()), None),
                         Err(err) => (None, Some(err)),
@@ -1425,7 +1425,7 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
             } else {
                 (None, None)
             };
-            Some(VfxFile { path: e.path.clone(), size: e.size(), origin: origin.as_str().to_string(), hero, colors, error })
+            Some(VfxFile { path: e.path().to_owned(), size: e.size(), origin: origin.as_str().to_string(), hero, colors, error })
         })
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1526,9 +1526,9 @@ fn heat_template(layers: &Layers) -> Result<&'static dl_vfx::heat::Template, Str
     }
     let base = layers.base().ok_or("link the game's VPK first (the colors are copied from the game's own effects)")?;
     let known = "particles/abilities/abrams/abrams_anim_leap_inair_sphere.vpcf_c";
-    let mut found = base.entries().iter().find(|e| e.path == known).and_then(|e| base.read(e).ok()).and_then(|b| dl_vfx::heat::Template::from_file(&b));
+    let mut found = base.entries().iter().find(|e| e.path() == known).and_then(|e| base.read(e).ok()).and_then(|b| dl_vfx::heat::Template::from_file(&b));
     if found.is_none() {
-        for e in base.entries().iter().filter(|e| e.path.starts_with("particles/abilities/") && e.path.ends_with(".vpcf_c")).take(3000) {
+        for e in base.entries().iter().filter(|e| e.path().starts_with("particles/abilities/") && e.path().ends_with(".vpcf_c")).take(3000) {
             if let Some(t) = base.read(e).ok().and_then(|b| dl_vfx::heat::Template::from_file(&b)) {
                 found = Some(t);
                 break;
@@ -1643,14 +1643,14 @@ fn anim_heroes(state: State<AppState>) -> Result<Vec<AnimHero>, String> {
     let layers = open_archive(&state)?;
     let mut out = Vec::new();
     for (_, e) in layers.entries() {
-        let p = &e.path;
+        let p = e.path();
         if !(p.starts_with("animgraphs/animgraph2/hero/hero.vnmgraph+") && p.ends_with(".vnmgraph_c")) {
             continue;
         }
         let Ok(b) = layers.read(p) else { continue };
         let Some((skeleton, variation)) = dl_vfx::anim::graph_skeleton(&b) else { continue };
         let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).filter(|m| layers.contains(m));
-        let in_mod = model.as_ref().map(|m| layers.top().entries().iter().any(|x| &x.path == m)).unwrap_or(false);
+        let in_mod = model.as_ref().map(|m| layers.top().entries().iter().any(|x| x.path() == m)).unwrap_or(false);
         if let (true, Some(m)) = (in_mod, &model) {
             repair_menu_cameras(&layers, &state, m);
         }
@@ -1678,7 +1678,7 @@ fn anim_graphs(variation: String, state: State<AppState>) -> Result<Vec<AnimGrap
     let prefixed = format!(".vnmgraph+{variation}_");
     let mut out: Vec<AnimGraphRow> = layers
         .entries()
-        .map(|(_, e)| e.path.clone())
+        .map(|(_, e)| e.path().to_owned())
         .filter(|p| p.starts_with(HERO_GRAPH_DIR) && p.ends_with(".vnmgraph_c") && (p.ends_with(&exact) || p.contains(&prefixed)))
         .map(|p| {
             let file = p.rsplit('/').next().unwrap_or(&p);
@@ -1751,7 +1751,7 @@ fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>,
     let soft = state.soft_clips.lock().unwrap().clone();
     let mut out = Vec::new();
     for (_, e) in listing.files.iter() {
-        let p = &e.path;
+        let p = e.path();
         // `x.vnmclip+non_additive.vnmclip_c` are compiler by-products of additive clips.
         if !p.ends_with(".vnmclip_c") || p.contains(".vnmclip+") {
             continue;
@@ -1811,7 +1811,7 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
         let listing = layers.read_dir(&format!("{dir}/clips"));
         let placed = state.clip_templates.lock().unwrap().get(&path).cloned();
         let template_path = placed
-            .or_else(|| listing.files.iter().map(|(_, e)| e.path.clone()).find(|p| p.ends_with(".vnmclip_c") && !p.contains(".vnmclip+")))
+            .or_else(|| listing.files.iter().map(|(_, e)| e.path().to_owned()).find(|p| p.ends_with(".vnmclip_c") && !p.contains(".vnmclip+")))
             .ok_or("this hero has no clip files to start from")?;
         let template = layers.read(&template_path).map_err(|e| e.to_string())?;
         let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).ok_or("unexpected skeleton path")?;
@@ -2362,7 +2362,7 @@ impl ModelSource {
 
     fn models(&self) -> Vec<String> {
         match self {
-            ModelSource::Vpk(v) => v.entries().iter().filter(|e| e.path.ends_with(".vmdl_c")).map(|e| e.path.clone()).collect(),
+            ModelSource::Vpk(v) => v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")).map(|e| e.path().to_owned()).collect(),
             ModelSource::Loose { model, .. } => vec![model.clone()],
         }
     }

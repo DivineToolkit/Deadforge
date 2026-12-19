@@ -536,8 +536,8 @@ pub fn image_list(prefix: String, state: State<AppState>) -> Result<Vec<ImageEnt
     let mut out = Vec::new();
     let mut add = |v: &VpkArchive, origin: &str| {
         for e in v.entries() {
-            if e.path.starts_with(&prefix) && e.path.ends_with(".vtex_c") && seen.insert(e.path.clone()) {
-                out.push(ImageEntry { path: e.path.clone(), size: e.size(), origin: origin.into(), edited: edited.contains_key(&e.path) });
+            if e.path().starts_with(&prefix) && e.path().ends_with(".vtex_c") && seen.insert(e.path().to_owned()) {
+                out.push(ImageEntry { path: e.path().to_owned(), size: e.size(), origin: origin.into(), edited: edited.contains_key(e.path()) });
             }
         }
     };
@@ -569,7 +569,7 @@ pub fn extractor_open(path: Option<String>, state: State<AppState>) -> Result<Ex
         None => game_pak().ok_or("Deadlock was not found: pick its game/citadel/pak01_dir.vpk")?,
     };
     let v = VpkArchive::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-    let models = v.entries().iter().filter(|e| e.path.ends_with(".vmdl_c")).count();
+    let models = v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")).count();
     *state.history.extractor.lock().unwrap() = Some(Arc::new(Layers::new(v, None)));
     Ok(ExtractorInfo { path: p.display().to_string(), models })
 }
@@ -584,7 +584,7 @@ pub struct ModelEntry {
 pub fn extractor_models(state: State<AppState>) -> Result<Vec<ModelEntry>, String> {
     let l = extractor(&state)?;
     let mut out: Vec<ModelEntry> =
-        l.top().entries().iter().filter(|e| e.path.ends_with(".vmdl_c")).map(|e| ModelEntry { path: e.path.clone(), size: e.size() }).collect();
+        l.top().entries().iter().filter(|e| e.path().ends_with(".vmdl_c")).map(|e| ModelEntry { path: e.path().to_owned(), size: e.size() }).collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
 }

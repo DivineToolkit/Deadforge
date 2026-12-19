@@ -104,7 +104,7 @@ fn listed(mut names: Vec<String>) -> u32 {
 fn checksum(l: &Arc<Layers>, path: &str) -> u32 {
     match path.strip_prefix("L:").and_then(|p| p.split_once('|')) {
         Some((dir, suffix)) => listed(VpkResolver(l.clone(), BTreeMap::new()).list_files(dir, suffix)),
-        None => l.get(path).map_or(0, |(_, e)| e.crc.max(1)),
+        None => l.get(path).map_or(0, |(_, e)| e.crc().max(1)),
     }
 }
 
@@ -393,17 +393,17 @@ impl Cache {
         let none = |_: &str| false;
         let (mut pics, mut draw, mut models) = (vec![], vec![], vec![]);
         for e in l.top().entries() {
-            let p = &e.path;
+            let p = e.path();
             if p.ends_with(".vtex_c") || p.ends_with(".vmat_c") {
                 if self.fresh(&format!("t:{p}"), l, &none).is_none() {
-                    pics.push(p.clone());
+                    pics.push(p.to_owned());
                 }
             } else if p.ends_with(".vmdl_c") {
                 if self.fresh(&format!("d:{p}"), l, &none).is_none() {
-                    draw.push(p.clone());
+                    draw.push(p.to_owned());
                 }
                 if all && self.fresh(&format!("m:{p}"), l, &none).is_none() {
-                    models.push(p.clone());
+                    models.push(p.to_owned());
                 }
             }
         }
@@ -418,12 +418,18 @@ impl Cache {
     /// Make everything that is missing. Returns once it is done or stopped.
     fn fill(&self, l: &Arc<Layers>, all: bool, progress: &(dyn Fn() + Sync)) {
         let (pics, draw, models) = self.missing(l, all);
-        let every = l
-            .top()
-            .entries()
-            .iter()
-            .map(|e| if e.path.ends_with(".vmdl_c") { 1 + usize::from(all) } else { usize::from(e.path.ends_with(".vtex_c") || e.path.ends_with(".vmat_c")) })
-            .sum::<usize>();
+        let every =
+            l.top()
+                .entries()
+                .iter()
+                .map(|e| {
+                    if e.path().ends_with(".vmdl_c") {
+                        1 + usize::from(all)
+                    } else {
+                        usize::from(e.path().ends_with(".vtex_c") || e.path().ends_with(".vmat_c"))
+                    }
+                })
+                .sum::<usize>();
         self.done.store(every - (pics.len() + draw.len() + models.len()), Relaxed);
         self.total.store(every, Relaxed);
         // A model that is being made is drawn after that, from what was made: much quicker.
@@ -746,7 +752,7 @@ mod tests {
         let v = VpkArchive::open(super::super::extra::game_pak().unwrap()).unwrap();
         let l = Arc::new(Layers::new(v, None));
         let (mut quick, mut slow, mut n, mut off) = (0f64, 0f64, 0, vec![]);
-        for p in l.top().entries().iter().map(|e| &e.path).filter(|p| p.ends_with(".vtex_c")).step_by(61) {
+        for p in l.top().entries().iter().map(|e| e.path()).filter(|p| p.ends_with(".vtex_c")).step_by(61) {
             let b = l.read(p).unwrap();
             let t = Instant::now();
             let a = dl_preview::texture_small(&b, 256, opaque(p));
@@ -763,7 +769,7 @@ mod tests {
                     std::fs::write(dir.join(format!("{}_quick.png", off.len())), &a.png).unwrap();
                     std::fs::write(dir.join(format!("{}_full.png", off.len())), &z.png).unwrap();
                 }
-                off.push((d, p.clone()));
+                off.push((d, p.to_owned()));
             }
         }
         off.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -808,7 +814,7 @@ mod tests {
             println!("{what}: {:.2} GB in {:?}", (end - from) as f64 / 1e9, t.elapsed());
         }
         let (mut ok, mut empty, mut live, mut kept, mut worst) = (0, 0, 0f64, 0f64, 0f64);
-        for p in l.top().entries().iter().map(|e| &e.path).filter(|p| p.ends_with(".vmdl_c")).step_by(97) {
+        for p in l.top().entries().iter().map(|e| e.path()).filter(|p| p.ends_with(".vmdl_c")).step_by(97) {
             if c.fresh(&format!("m:{p}"), &l, &|_| false).is_none() {
                 continue;
             }

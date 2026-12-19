@@ -35,7 +35,7 @@ fn write_checked(output: &str, files: &[(String, Vec<u8>)]) -> Result<VpkOut, St
             return Err(format!("the VPK holds {} of {} files", back.entries().len(), files.len()));
         }
         for e in back.entries() {
-            back.read(e).map_err(|x| format!("{}: {x}", e.path))?;
+            back.read(e).map_err(|x| format!("{}: {x}", e.path()))?;
         }
         drop(back);
         std::fs::rename(&tmp, out).map_err(|e| format!("{output}: {e}"))
@@ -67,10 +67,10 @@ pub fn extract_vpk(paths: Vec<String>, folders: Vec<String>, game: Option<bool>,
     let mut want: BTreeMap<String, ()> = paths.into_iter().map(|p| (p, ())).collect();
     for f in &folders {
         let pre = if f.is_empty() { String::new() } else { format!("{}/", f.trim_matches('/')) };
-        want.extend(l.top().entries().iter().filter(|e| e.path.starts_with(&pre)).map(|e| (e.path.clone(), ())));
+        want.extend(l.top().entries().iter().filter(|e| e.path().starts_with(&pre)).map(|e| (e.path().to_owned(), ())));
         want.extend(edits.keys().filter(|p| p.starts_with(&pre)).map(|p| (p.clone(), ())));
         if game == Some(true) {
-            want.extend(l.entries().filter(|(_, e)| e.path.starts_with(&pre)).map(|(_, e)| (e.path.clone(), ())));
+            want.extend(l.entries().filter(|(_, e)| e.path().starts_with(&pre)).map(|(_, e)| (e.path().to_owned(), ())));
         }
     }
     let mut files = Vec::with_capacity(want.len());
@@ -95,9 +95,9 @@ pub fn extract_folder(dir: String, out_dir: String, game: Option<bool>, state: S
     let l = open_archive(&state)?;
     let pre = if dir.is_empty() { String::new() } else { format!("{}/", dir.trim_matches('/')) };
     let list: Vec<String> = if game == Some(true) {
-        l.entries().filter(|(_, e)| e.path.starts_with(&pre)).map(|(_, e)| e.path.clone()).collect()
+        l.entries().filter(|(_, e)| e.path().starts_with(&pre)).map(|(_, e)| e.path().to_owned()).collect()
     } else {
-        l.top().entries().iter().filter(|e| e.path.starts_with(&pre)).map(|e| e.path.clone()).collect()
+        l.top().entries().iter().filter(|e| e.path().starts_with(&pre)).map(|e| e.path().to_owned()).collect()
     };
     for p in &list {
         l.extract(p, &out_dir).map_err(|e| format!("{p}: {e}"))?;
@@ -140,7 +140,7 @@ pub fn library_extract(dir: String, id: String, out_dir: String, name: String) -
     }
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     for e in v.entries() {
-        v.extract(e, &out).map_err(|x| format!("{}: {x}", e.path))?;
+        v.extract(e, &out).map_err(|x| format!("{}: {x}", e.path()))?;
     }
     Ok(FilesOut { path: out.display().to_string(), files: v.entries().len() })
 }
@@ -154,7 +154,7 @@ pub fn library_vpk(dir: String, id: String, output: String) -> Result<VpkOut, St
     }
     let v = VpkArchive::open(&src).map_err(|e| e.to_string())?;
     let files: Vec<(String, Vec<u8>)> =
-        v.entries().iter().map(|e| v.read(e).map(|b| (e.path.clone(), b)).map_err(|x| format!("{}: {x}", e.path))).collect::<Result<_, _>>()?;
+        v.entries().iter().map(|e| v.read(e).map(|b| (e.path().to_owned(), b)).map_err(|x| format!("{}: {x}", e.path()))).collect::<Result<_, _>>()?;
     write_checked(&output, &files)
 }
 
@@ -278,11 +278,11 @@ pub fn dir_samples(dir: String, game: Option<bool>, state: State<AppState>) -> R
         }
     };
     for e in l.top().entries() {
-        see(&e.path, e.size() as u64);
+        see(e.path(), e.size() as u64);
     }
     if game == Some(true) {
         for (_, e) in l.entries() {
-            see(&e.path, e.size() as u64);
+            see(e.path(), e.size() as u64);
         }
     }
     let mut out: HashMap<String, Vec<String>> = out.into_iter().map(|(k, v)| (k, v.into_iter().map(|x| x.1).collect())).collect();

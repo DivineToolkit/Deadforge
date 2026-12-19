@@ -9,8 +9,8 @@ enum Kind {
 }
 
 /// Called only for a file with a counterpart at the same game path.
-pub fn skip(game: &VpkArchive, entry: &VpkEntry, data: &[u8], omit_bundled: bool) -> bool {
-    let path = &entry.path;
+pub fn skip(game: &VpkArchive, entry: VpkEntry<'_>, data: &[u8], omit_bundled: bool) -> bool {
+    let path = entry.path();
     let voice = path.starts_with("sounds/vo/") && path.ends_with(".vsnd_c");
     let kind = if path.starts_with("panorama/images/") && path.ends_with(".vtex_c") {
         Some(Kind::Image)
@@ -201,7 +201,7 @@ mod tests {
         let out = root.join("out_dir.vpk");
         super::super::write_pack(&out, &Layers::new(top, Some(game)), edits, false, omit).unwrap();
         let back = VpkArchive::open(&out).unwrap();
-        let mut files: Vec<_> = back.entries().iter().map(|e| (e.path.clone(), back.read_verified(e).unwrap())).collect();
+        let mut files: Vec<_> = back.entries().iter().map(|e| (e.path().to_owned(), back.read_verified(e).unwrap())).collect();
         files.sort();
         drop(back);
         std::fs::remove_dir_all(&root).ok();

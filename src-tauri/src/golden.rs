@@ -58,7 +58,7 @@ fn read(v: &VpkArchive, path: &str) -> Vec<u8> {
 }
 
 fn sorted(v: &VpkArchive, prefix: &str, suffix: &str) -> Vec<String> {
-    let mut out: Vec<String> = v.entries().iter().map(|e| e.path.clone()).filter(|p| p.starts_with(prefix) && p.ends_with(suffix)).collect();
+    let mut out: Vec<String> = v.entries().iter().map(|e| e.path().to_owned()).filter(|p| p.starts_with(prefix) && p.ends_with(suffix)).collect();
     out.sort_unstable();
     out
 }

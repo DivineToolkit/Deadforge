@@ -119,8 +119,7 @@ impl VoiceIndex {
     /// file replaces the game's file of the same path, as the game does. A file
     /// that fails to decode is skipped, not fatal.
     pub fn build(layers: &Layers) -> Result<Self, VoiceError> {
-        let mut files: Vec<&str> =
-            layers.entries().map(|(_, e)| e.path.as_str()).filter(|p| p.starts_with(VO_TREE_PREFIX) && p.ends_with(".vsndevts_c")).collect();
+        let mut files: Vec<&str> = layers.entries().map(|(_, e)| e.path()).filter(|p| p.starts_with(VO_TREE_PREFIX) && p.ends_with(".vsndevts_c")).collect();
         files.sort_unstable();
         if files.is_empty() {
             return Err(VoiceError(if layers.has_base() {
