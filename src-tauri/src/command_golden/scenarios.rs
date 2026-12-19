@@ -100,5 +100,7 @@ pub fn all(c: &Ctx) {
     super::s_edits::s05_merge(c);
     super::s_edits::s06_model_revert(c);
     super::s_anim::s07_menu_cameras(c);
+    super::s_install::s08_dmm_and_test(c);
+    super::s_install::s09_extractor_library(c);
     super::s_voice::s10_sounds(c);
 }
