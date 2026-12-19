@@ -707,6 +707,7 @@ dependencies = [
  "s2-kv3",
  "s2-resource",
  "s2-vpk",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,20 +1,25 @@
 //! `df-golden manifest <run>` writes `<run>/manifest.txt`.
-//! `df-golden compare [--values] <old run> <new run>` exits 1 if any file is different;
-//! `--values` lets KV3 number widths, constants and array kinds differ.
+//! `df-golden compare [--values] [--covered] <old run> <new run>` exits 1 if any file is different;
+//! `--values` lets KV3 number widths, constants and array kinds differ; `--covered` compares only
+//! the files the old run has and counts the rest.
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use df_golden::{compare_runs, manifest, manifest_text, Rule, Summary, Verdict};
+use df_golden::{compare_covered, compare_runs, manifest, manifest_text, Rule, Summary, Verdict};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
         ["manifest", run] => write_manifest(Path::new(run)),
-        ["compare", old, new] => compare(Path::new(old), Path::new(new), Rule::Strict),
-        ["compare", "--values", old, new] => compare(Path::new(old), Path::new(new), Rule::Values),
+        ["compare", rest @ ..] if rest.len() >= 2 && rest[..rest.len() - 2].iter().all(|f| ["--values", "--covered"].contains(f)) => {
+            let (flags, runs) = rest.split_at(rest.len() - 2);
+            let rule = if flags.contains(&"--values") { Rule::Values } else { Rule::Strict };
+            compare(Path::new(runs[0]), Path::new(runs[1]), rule, flags.contains(&"--covered"))
+        }
         _ => {
-            eprintln!("usage: df-golden manifest <run> | df-golden compare [--values] <old run> <new run>");
+            eprintln!("usage: df-golden manifest <run> | df-golden compare [--values] [--covered] <old run> <new run>");
             ExitCode::from(2)
         }
     }
@@ -41,9 +46,10 @@ fn write_manifest(run: &Path) -> ExitCode {
     }
 }
 
-fn compare(old: &Path, new: &Path, rule: Rule) -> ExitCode {
-    let results = match compare_runs(old, new, rule) {
-        Ok(r) => r,
+fn compare(old: &Path, new: &Path, rule: Rule, covered: bool) -> ExitCode {
+    let run = if covered { compare_covered(old, new, rule) } else { compare_runs(old, new, rule).map(|r| (r, 0)) };
+    let (results, extra) = match run {
+        Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
@@ -55,9 +61,14 @@ fn compare(old: &Path, new: &Path, rule: Rule) -> ExitCode {
             Verdict::Identical => {}
             Verdict::Equivalent => println!("equivalent {path}"),
             Verdict::Different(why) => println!("DIFFERENT  {path}: {why}"),
+            Verdict::Skipped(why) => println!("skipped    {path}: {why}"),
         }
     }
-    println!("{} identical, {} equivalent, {} different", summary.identical, summary.equivalent, summary.different);
+    let skipped = if summary.skipped > 0 { format!(", {} skipped", summary.skipped) } else { String::new() };
+    println!("{} identical, {} equivalent, {} different{skipped}", summary.identical, summary.equivalent, summary.different);
+    if covered {
+        println!("{extra} files only in the new run, not compared");
+    }
     if results.is_empty() {
         eprintln!("no files were compared; check the run folders");
     }

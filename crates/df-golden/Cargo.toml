@@ -10,6 +10,7 @@ crc32fast.workspace = true
 s2-kv3.workspace = true
 s2-resource.workspace = true
 s2-vpk.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

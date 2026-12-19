@@ -16,6 +16,8 @@ pub enum Verdict {
     /// Same blocks and the same KV3 content; only KV3 version, compression, string order or padding differ.
     Equivalent,
     Different(String),
+    /// Both runs left this step out, for the reason the marker gives.
+    Skipped(String),
 }
 
 /// What two KV3 blocks with different bytes must share to be equivalent.
@@ -184,6 +186,7 @@ pub struct Summary {
     pub identical: usize,
     pub equivalent: usize,
     pub different: usize,
+    pub skipped: usize,
 }
 
 impl Summary {
@@ -194,6 +197,7 @@ impl Summary {
                 Verdict::Identical => s.identical += 1,
                 Verdict::Equivalent => s.equivalent += 1,
                 Verdict::Different(_) => s.different += 1,
+                Verdict::Skipped(_) => s.skipped += 1,
             }
         }
         s
@@ -227,22 +231,90 @@ pub fn compare_vpk(old: &Path, new: &Path, rule: Rule) -> Result<Vec<(String, Ve
 
 /// File by file; `*_dir.vpk` files are compared entry by entry as `<file>!<entry>`.
 pub fn compare_runs(old: &Path, new: &Path, rule: Rule) -> std::io::Result<Vec<(String, Verdict)>> {
+    compare_in(old, new, rule, false).map(|(v, _)| v)
+}
+
+/// Only the files the old run has; also returns how many files only the new run has.
+pub fn compare_covered(old: &Path, new: &Path, rule: Rule) -> std::io::Result<(Vec<(String, Verdict)>, usize)> {
+    compare_in(old, new, rule, true)
+}
+
+fn compare_in(old: &Path, new: &Path, rule: Rule, covered: bool) -> std::io::Result<(Vec<(String, Verdict)>, usize)> {
     let a: BTreeSet<String> = manifest(old)?.into_iter().map(|e| e.path).collect();
     let b: BTreeSet<String> = manifest(new)?.into_iter().map(|e| e.path).collect();
+    let extra = b.difference(&a).count();
     let mut out = Vec::new();
     for p in a.union(&b) {
         match (a.contains(p), b.contains(p)) {
             (true, false) => out.push((p.clone(), Verdict::Different("missing in new run".into()))),
+            (false, _) if covered => {}
             (false, _) => out.push((p.clone(), Verdict::Different("only in new run".into()))),
             (true, true) if p.ends_with("_dir.vpk") => match compare_vpk(&old.join(p), &new.join(p), rule) {
                 Ok(v) => out.extend(v.into_iter().map(|(e, v)| (format!("{p}!{e}"), v))),
                 Err(e) => out.push((p.clone(), Verdict::Different(e))),
             },
-            (true, true) => out.push((p.clone(), classify_with(&std::fs::read(old.join(p))?, &std::fs::read(new.join(p))?, rule))),
+            (true, true) => {
+                let (x, y) = (std::fs::read(old.join(p))?, std::fs::read(new.join(p))?);
+                let v = if p.ends_with(".skipped") {
+                    classify_skipped(&x, &y)
+                } else if p.ends_with(".json") {
+                    classify_json(&x, &y)
+                } else {
+                    classify_with(&x, &y, rule)
+                };
+                out.push((p.clone(), v));
+            }
         }
     }
-    Ok(out)
+    Ok((out, extra))
 }
+
+/// A step both runs left out: skipped when they give the same reason.
+pub fn classify_skipped(old: &[u8], new: &[u8]) -> Verdict {
+    if old == new {
+        Verdict::Skipped(String::from_utf8_lossy(old).trim().to_string())
+    } else {
+        Verdict::Different("skipped for another reason".into())
+    }
+}
+
+/// Recorded replies: equal text, else the first place the values part.
+pub fn classify_json(old: &[u8], new: &[u8]) -> Verdict {
+    if old == new {
+        return Verdict::Identical;
+    }
+    let (Ok(a), Ok(b)) = (serde_json::from_slice::<serde_json::Value>(old), serde_json::from_slice::<serde_json::Value>(new)) else {
+        return Verdict::Different("bytes differ (not JSON)".into());
+    };
+    match first_difference(&a, &b, String::new()) {
+        Some(at) => Verdict::Different(format!("JSON differs at {}", if at.is_empty() { "/" } else { &at })),
+        None => Verdict::Different("JSON text differs, values equal".into()),
+    }
+}
+
+// The JSON pointer of the first value that differs.
+fn first_difference(a: &serde_json::Value, b: &serde_json::Value, at: String) -> Option<String> {
+    use serde_json::Value as J;
+    match (a, b) {
+        (J::Object(x), J::Object(y)) => {
+            let keys: BTreeSet<&String> = x.keys().chain(y.keys()).collect();
+            keys.into_iter().find_map(|k| match (x.get(k), y.get(k)) {
+                (Some(p), Some(q)) => first_difference(p, q, format!("{at}/{k}")),
+                _ => Some(format!("{at}/{k}")),
+            })
+        }
+        (J::Array(x), J::Array(y)) => {
+            let n = x.len().max(y.len());
+            (0..n).find_map(|i| match (x.get(i), y.get(i)) {
+                (Some(p), Some(q)) => first_difference(p, q, format!("{at}/{i}")),
+                _ => Some(format!("{at}/{i}")),
+            })
+        }
+        _ if a == b => None,
+        _ => Some(at),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,6 +575,67 @@ mod tests {
         assert_eq!((m[1].size, m[1].crc), (3, crc32fast::hash(b"abc")));
         assert_eq!(manifest_text(&m[1..]), format!("{:08x}            3 recolor/particles/a.vpcf_c\n", crc32fast::hash(b"abc")));
         std::fs::remove_dir_all(run).ok();
+    }
+
+    #[test]
+    fn json_replies_name_the_first_difference() {
+        let a = br#"{"ok":{"rows":[{"size":1},{"size":2}]}}"#;
+        assert_eq!(classify_json(a, a), Verdict::Identical);
+        let b = br#"{"ok":{"rows":[{"size":1},{"size":3}]}}"#;
+        assert_eq!(classify_json(a, b), Verdict::Different("JSON differs at /ok/rows/1/size".into()));
+        let c = br#"{"ok":{"rows":[{"size":1}]}}"#;
+        assert_eq!(classify_json(a, c), Verdict::Different("JSON differs at /ok/rows/1".into()));
+        let d = br#"{"err":"no VPK open"}"#;
+        assert_eq!(classify_json(a, d), Verdict::Different("JSON differs at /err".into()));
+        let spaced = br#"{ "ok": { "rows": [ { "size": 1 }, { "size": 2 } ] } }"#;
+        assert_eq!(classify_json(a, spaced), Verdict::Different("JSON text differs, values equal".into()));
+        assert_eq!(classify_json(a, b"not json"), Verdict::Different("bytes differ (not JSON)".into()));
+    }
+
+    #[test]
+    fn skipped_markers_are_listed_not_passed() {
+        let (old, new) = (tmp_dir("skip-old"), tmp_dir("skip-new"));
+        write(&old, "02_voice/008_voice_replace_wav.skipped", b"ffmpeg is not on PATH\n");
+        write(&new, "02_voice/008_voice_replace_wav.skipped", b"ffmpeg is not on PATH\n");
+        write(&old, "02_voice/009_x.skipped", b"one\n");
+        write(&new, "02_voice/009_x.skipped", b"two\n");
+        write(&old, "02_voice/010_voice_replace.json", b"{}");
+        write(&new, "02_voice/010_voice_replace_wav.skipped", b"ffmpeg is not on PATH\n");
+        let got = compare_runs(&old, &new, Rule::Strict).unwrap();
+        let show: Vec<(&str, &Verdict)> = got.iter().map(|(p, v)| (p.as_str(), v)).collect();
+        assert_eq!(
+            show,
+            [
+                ("02_voice/008_voice_replace_wav.skipped", &Verdict::Skipped("ffmpeg is not on PATH".into())),
+                ("02_voice/009_x.skipped", &Verdict::Different("skipped for another reason".into())),
+                ("02_voice/010_voice_replace.json", &Verdict::Different("missing in new run".into())),
+                ("02_voice/010_voice_replace_wav.skipped", &Verdict::Different("only in new run".into())),
+            ]
+        );
+        let s = Summary::of(&got);
+        assert_eq!((s.identical, s.different, s.skipped), (0, 3, 1));
+        assert!(!s.passed());
+        assert!(!Summary::of(&got[..1]).passed());
+        std::fs::remove_dir_all(old).ok();
+        std::fs::remove_dir_all(new).ok();
+    }
+
+    #[test]
+    fn a_scenario_on_one_side_only_is_different_unless_only_covered_files_count() {
+        let (old, new) = (tmp_dir("cov-old"), tmp_dir("cov-new"));
+        write(&old, "heat/p.vpcf_c", b"same");
+        write(&new, "heat/p.vpcf_c", b"same");
+        write(&new, "commands/01_open/001_open_vpk.json", b"{}");
+        write(&new, "commands/inputs.txt", b"build 1\n");
+        let all = compare_runs(&old, &new, Rule::Strict).unwrap();
+        assert_eq!(Summary::of(&all).different, 2);
+        let (covered, extra) = compare_covered(&old, &new, Rule::Strict).unwrap();
+        assert_eq!(covered, [("heat/p.vpcf_c".to_string(), Verdict::Identical)]);
+        assert_eq!(extra, 2);
+        let (gone, _) = compare_covered(&new, &old, Rule::Strict).unwrap();
+        assert_eq!(Summary::of(&gone).different, 2);
+        std::fs::remove_dir_all(old).ok();
+        std::fs::remove_dir_all(new).ok();
     }
 
     #[test]
