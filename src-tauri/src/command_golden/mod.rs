@@ -12,9 +12,16 @@ mod scenarios;
 
 use std::path::{Path, PathBuf};
 
-// `<dir>/<label>/commands`, refusing a missing or nested label and an existing recording.
+/// Recordings that other tasks compare against: never added to.
+const PROTECTED: [&str; 3] = ["baseline", "baseline-p3", "baseline-p4"];
+
+// `<dir>/<label>/commands`, refusing a missing, nested or protected label and an existing recording.
 fn commands_root(dir: &Path, label: Option<&str>) -> Result<PathBuf, String> {
     let label = label.map(str::trim).filter(|l| !l.is_empty()).ok_or("set DEADFORGE_GOLDEN_LABEL to name this run")?;
+    let plain = label.trim_end_matches(['.', ' ']);
+    if PROTECTED.iter().any(|p| p.eq_ignore_ascii_case(plain)) {
+        return Err(format!("label {label:?} is a protected baseline: pick a new label"));
+    }
     let mut parts = Path::new(label).components();
     let root = match (parts.next(), parts.next()) {
         (Some(std::path::Component::Normal(_)), None) => dir.join(label).join("commands"),
@@ -40,6 +47,10 @@ fn commands_root_is_new_and_named() {
         assert!(commands_root(&dir, Some(bad)).is_err(), "{bad}");
     }
     assert!(commands_root(&dir, Some("taken")).unwrap_err().contains("remove"));
+    for protected in ["baseline", "baseline-p3", "baseline-p4", " Baseline-P4 ", "baseline-p4."] {
+        assert!(commands_root(&dir, Some(protected)).unwrap_err().contains("protected baseline"), "{protected}");
+    }
+    assert!(commands_root(&dir, Some("baseline-p5")).is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -52,21 +63,29 @@ fn record_command_outputs() {
     };
     let label = std::env::var("DEADFORGE_GOLDEN_LABEL").ok();
     let out = commands_root(Path::new(&dir), label.as_deref()).unwrap_or_else(|e| panic!("{e}"));
-    let Some(corpus) = s2_testkit::Corpus::open() else { return };
+    let Some(corpus) = s2_testkit::Corpus::open() else { panic!("the game install was not found: the recorder needs it") };
     assert!(!crate::deadlock_running(), "close Deadlock first: the library commands refuse to run while it is open");
     let real = sandbox::real_places(corpus.install().root());
     let before = sandbox::Listing::of(&real);
-    let sb = sandbox::Sandbox::new(std::env::temp_dir().join("deadforge-command-golden"));
-    let inp = inputs::make(&corpus.install().game_vpk(), &sb.inputs());
-    let norm = normalise::Normaliser::new(&[(sb.root.as_path(), "<sandbox>"), (corpus.install().root(), "<game>")]);
-    let h = harness::Harness::new();
-    std::fs::create_dir_all(&out).unwrap();
-    let c = scenarios::Ctx { h: &h, norm: &norm, sb: &sb, inp: &inp, out: out.clone() };
-    scenarios::all(&c);
-    let ffmpeg = if inputs::has_ffmpeg() { "found" } else { "not found" };
-    let notes = format!("build {:?}\nffmpeg {ffmpeg}\n{}", corpus.install().build_id(), inp.describe(&norm));
-    std::fs::write(out.join("inputs.txt"), notes).unwrap();
+    let sb = sandbox::Sandbox::new(std::env::temp_dir().join(format!("deadforge-command-golden-{}", std::process::id())));
+    let sandbox_root = sb.root.clone();
+    // The app, harness and context are gone when this ends, before the sandbox is.
+    let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let inp = inputs::make(&corpus.install().game_vpk(), &sb.inputs());
+        let norm = normalise::Normaliser::new(&[(sb.root.as_path(), "<sandbox>"), (corpus.install().root(), "<game>")]);
+        let h = harness::Harness::new();
+        std::fs::create_dir_all(&out).unwrap();
+        let c = scenarios::Ctx { h: &h, norm: &norm, sb: &sb, inp: &inp, out: out.clone() };
+        scenarios::all(&c);
+        let ffmpeg = if inputs::has_ffmpeg() { "found" } else { "not found" };
+        let notes = format!("build {:?}\nffmpeg {ffmpeg}\n{}", corpus.install().build_id(), inp.describe(&norm));
+        std::fs::write(out.join("inputs.txt"), notes).unwrap();
+    }));
     drop(sb);
     let changed = sandbox::Listing::of(&real).changes(&before);
     assert!(changed.is_empty(), "written outside the sandbox: {changed:#?}");
+    if let Err(panic) = run {
+        std::panic::resume_unwind(panic);
+    }
+    let _ = std::fs::remove_dir_all(&sandbox_root);
 }

@@ -1,5 +1,6 @@
 //! One scenario's recording: each call as a numbered file, then the files it wrote.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -49,13 +50,16 @@ pub struct Scenario<'a> {
     mask: &'static [&'static str],
     /// Events kept for one `events.json` instead of per call, when they arrive on their own time.
     held: Option<Vec<Value>>,
+    /// Set once `finish` has run, so ending twice checks once.
+    ended: bool,
 }
 
 impl<'a> Scenario<'a> {
     pub fn new(h: &'a Harness, norm: &'a Normaliser, dir: PathBuf) -> Scenario<'a> {
         std::fs::create_dir_all(&dir).unwrap();
-        h.take_events();
-        Scenario { h, norm, dir, seq: 0, mask: &[], held: None }
+        let left = h.take_events();
+        assert!(left.is_empty(), "scenario {}: events were left over before it started: {left:?}", name_of(&dir));
+        Scenario { h, norm, dir, seq: 0, mask: &[], held: None, ended: false }
     }
 
     /// For work that runs on its own threads: `mask` keys hidden, events gathered by `close`.
@@ -91,13 +95,27 @@ impl<'a> Scenario<'a> {
         }
     }
 
-    /// Writes the gathered events of a volatile scenario.
-    pub fn close(mut self) {
-        let rest = self.h.take_events();
-        self.hold(rest);
-        if let Some(h) = self.held.take() {
-            std::fs::write(self.dir.join("events.json"), to_text(&Value::Array(h))).unwrap();
+    /// Ends the scenario: a volatile one writes its events, any other must have none left.
+    pub fn finish(&mut self) {
+        if self.ended {
+            return;
         }
+        self.ended = true;
+        if self.held.is_some() {
+            let rest = self.h.take_events();
+            self.hold(rest);
+            if let Some(h) = self.held.take() {
+                std::fs::write(self.dir.join("events.json"), to_text(&Value::Array(h))).unwrap();
+            }
+        } else {
+            let left = self.h.take_events();
+            assert!(left.is_empty(), "scenario {}: events arrived after its last reply: {left:?}", name_of(&self.dir));
+        }
+    }
+
+    /// Ends the scenario (see `finish`).
+    pub fn close(mut self) {
+        self.finish();
     }
 
     /// A call, recorded.
@@ -167,10 +185,23 @@ impl<'a> Scenario<'a> {
 
     /// Copies what the scenario wrote into `files/`, JSON normalised, save folder names made stable.
     pub fn keep_written(&self, root: &Path, places: &[PathBuf]) {
+        let mut seen = HashMap::new();
         for p in places {
-            copy_tree(root, p, &self.dir.join("files"), self.norm);
+            copy_tree(root, p, &self.dir.join("files"), self.norm, &mut seen);
         }
     }
+}
+
+impl Drop for Scenario<'_> {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.finish();
+        }
+    }
+}
+
+fn name_of(dir: &Path) -> String {
+    dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 /// `v` with the values of `keys` replaced, at any depth.
@@ -184,19 +215,23 @@ fn masked(v: &Value, keys: &[&str]) -> Value {
     }
 }
 
-fn copy_tree(root: &Path, dir: &Path, to: &Path, norm: &Normaliser) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut items: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+// `seen` maps each target to the source it came from, so two sources never share one.
+fn copy_tree(root: &Path, dir: &Path, to: &Path, norm: &Normaliser, seen: &mut HashMap<PathBuf, PathBuf>) {
+    let rd = std::fs::read_dir(dir).unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()));
+    let mut items: Vec<_> = rd.map(|e| e.unwrap_or_else(|e| panic!("cannot read an entry of {}: {e}", dir.display())).path()).collect();
     items.sort();
     for p in items {
-        if p.is_dir() {
-            copy_tree(root, &p, to, norm);
-            continue;
-        }
         let rel: Vec<String> = p.strip_prefix(root).unwrap().components().map(|c| stable_name(&c.as_os_str().to_string_lossy())).collect();
         let dest = rel.iter().fold(to.to_path_buf(), |d, c| d.join(c));
+        if let Some(other) = seen.insert(dest.clone(), p.clone()) {
+            panic!("{} and {} would both be kept as {}", other.display(), p.display(), dest.display());
+        }
+        if p.is_dir() {
+            copy_tree(root, &p, to, norm, seen);
+            continue;
+        }
         std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
-        let bytes = std::fs::read(&p).unwrap();
+        let bytes = std::fs::read(&p).unwrap_or_else(|e| panic!("cannot read {}: {e}", p.display()));
         if p.extension().is_some_and(|e| e == "json") {
             let v: Value = serde_json::from_slice(&bytes).unwrap();
             std::fs::write(dest, to_text(&norm.value(&v, &mut Vec::new()))).unwrap();
@@ -282,5 +317,64 @@ fn a_volatile_recording_masks_keys_and_gathers_events_once() {
     assert_eq!(read_json(&dir, "001_edit_state.json")["ok"]["dirty"], "<varies>");
     assert_eq!(read_json(&dir, "002_texture_revert.json").get("events"), None);
     assert_eq!(read_json(&dir, "events.json"), json!([{ "event": "textures-changed", "payload": null }]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[should_panic(expected = "events were left over before it started: [(\"textures-changed\"")]
+fn a_scenario_refuses_to_start_with_events_waiting() {
+    let h = Harness::new();
+    let norm = Normaliser::new(&[]);
+    h.call("texture_revert", json!({ "paths": null }));
+    Scenario::new(&h, &norm, scratch("leftover-start"));
+}
+
+#[test]
+#[should_panic(expected = "scenario leftover-end: events arrived after its last reply")]
+fn a_scenario_refuses_to_end_with_events_waiting() {
+    let h = Harness::new();
+    let norm = Normaliser::new(&[]);
+    let mut s = Scenario::new(&h, &norm, scratch("leftover-end").join("leftover-end"));
+    h.call("texture_revert", json!({ "paths": null }));
+    s.finish();
+}
+
+#[test]
+fn a_volatile_scenario_writes_its_events_however_it_ends() {
+    let dir = scratch("volatile-end");
+    let h = Harness::new();
+    let norm = Normaliser::new(&[]);
+    {
+        let mut s = Scenario::new(&h, &norm, dir.join("a")).volatile(&[]);
+        h.call("texture_revert", json!({ "paths": null }));
+        s.finish();
+    }
+    assert_eq!(read_json(&dir.join("a"), "events.json"), json!([{ "event": "textures-changed", "payload": null }]));
+    {
+        let mut s = Scenario::new(&h, &norm, dir.join("b")).volatile(&[]);
+        h.call("texture_revert", json!({ "paths": null }));
+        s.call("edit_state", json!({}));
+    }
+    assert_eq!(read_json(&dir.join("b"), "events.json"), json!([{ "event": "textures-changed", "payload": null }]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[should_panic(expected = "cannot read")]
+fn copy_tree_names_a_folder_it_cannot_read() {
+    let dir = scratch("copy-missing");
+    copy_tree(&dir, &dir.join("nope"), &dir.join("to"), &Normaliser::new(&[]), &mut HashMap::new());
+}
+
+#[test]
+fn copy_tree_refuses_two_save_folders_with_one_target() {
+    let dir = scratch("copy-clash");
+    for hash in ["0123456789abcdef", "fedcba9876543210"] {
+        std::fs::create_dir_all(dir.join("saves").join(format!("pak_{hash}"))).unwrap();
+        std::fs::write(dir.join("saves").join(format!("pak_{hash}")).join("x.bin"), [1]).unwrap();
+    }
+    let r = std::panic::catch_unwind(|| copy_tree(&dir, &dir.join("saves"), &dir.join("to"), &Normaliser::new(&[]), &mut HashMap::new()));
+    let msg = *r.unwrap_err().downcast::<String>().unwrap();
+    assert!(msg.contains("pak_0123456789abcdef") && msg.contains("pak_fedcba9876543210") && msg.contains("pak_HASH"), "{msg}");
     let _ = std::fs::remove_dir_all(&dir);
 }

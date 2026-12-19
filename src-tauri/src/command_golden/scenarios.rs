@@ -24,7 +24,8 @@ impl Ctx<'_> {
     }
 
     /// Keeps what a scenario wrote, then empties the sandbox for the next one.
-    pub fn done(&self, s: Scenario<'_>) {
+    pub fn done(&self, mut s: Scenario<'_>) {
+        s.finish();
         s.keep_written(&self.sb.root, &self.sb.written());
         self.sb.reset();
     }
