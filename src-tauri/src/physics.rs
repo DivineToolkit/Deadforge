@@ -153,15 +153,18 @@ const DONORS: &[&str] = &[
     "models/heroes_staging/yamato_v2/yamato.vmdl_c",
 ];
 
+/// The donor models found in `archive`.
+pub(crate) fn donor_models(archive: &s2_vpk::VpkArchive) -> Vec<Vec<u8>> {
+    DONORS.iter().filter_map(|p| archive.get(p).and_then(|e| archive.read(e).ok())).collect()
+}
+
 /// `bytes` with the added physics of `s` (if any).
 fn with_added(bytes: Vec<u8>, s: &PhysSettings, state: &State<AppState>) -> Result<Vec<u8>, String> {
     if !s.builds() {
         return Ok(bytes);
     }
     let layers = open_archive(state)?;
-    let base = layers.base().unwrap_or(layers.top());
-    let donors: Vec<Vec<u8>> = DONORS.iter().filter_map(|p| base.get(p).and_then(|e| base.read(e).ok())).collect();
-    build(bytes, s, &donors)
+    build(bytes, s, &donor_models(layers.base().unwrap_or(layers.top())))
 }
 
 pub(crate) fn build(mut bytes: Vec<u8>, s: &PhysSettings, donors: &[Vec<u8>]) -> Result<Vec<u8>, String> {
@@ -559,30 +562,24 @@ pub struct PhysApplied {
     skipped: usize,
 }
 
-/// Write the tuned physics into the model (kept as an edit until packed). Settings at their
-/// defaults remove the edit.
-#[tauri::command(async)]
-pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) -> Result<PhysApplied, String> {
+/// The model `phys_apply` keeps for `bytes` and `settings`; `None` drops the edit.
+pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) -> Result<Option<(Vec<u8>, PhysApplied)>, String> {
     let added = settings.builds();
-    let mut bytes = current_model(&path, &state)?;
     if !added && decode_fe_model(&bytes).is_none() {
         // Physics was added to a model without any, and taken off again.
-        state.phys_edits.lock().unwrap().remove(&path);
-        return Ok(PhysApplied { changed: 0, skipped: 0 });
+        return Ok(None);
     }
-    bytes = with_added(bytes, &settings, &state)?;
+    let bytes = if added { build(bytes, settings, donors)? } else { bytes };
     let fe = fe_of(&bytes)?;
     let groups = groups_of(&fe);
-    let mut edits = plan(&fe, &groups, &settings);
-    edits.extend(leash_plan(&phys_add::leashes(&bytes), &groups, &settings));
+    let mut edits = plan(&fe, &groups, settings);
+    edits.extend(leash_plan(&phys_add::leashes(&bytes), &groups, settings));
     if edits.is_empty() {
         if added {
             let n = settings.added.iter().map(|c| c.bones.len()).sum::<usize>().max(1);
-            state.phys_edits.lock().unwrap().insert(path, PhysEdit { bytes, settings, skipped: 0 });
-            return Ok(PhysApplied { changed: n, skipped: 0 });
+            return Ok(Some((bytes, PhysApplied { changed: n, skipped: 0 })));
         }
-        state.phys_edits.lock().unwrap().remove(&path);
-        return Ok(PhysApplied { changed: 0, skipped: 0 });
+        return Ok(None);
     }
     let res = Resource::parse(&bytes).map_err(|e| e.to_string())?;
     let idx = res.blocks().iter().position(|b| b.kind == *b"PHYS").ok_or("model has no PHYS block")?;
@@ -598,8 +595,37 @@ pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) 
     if back.nodes.len() != fe.nodes.len() || back.rods.len() != fe.rods.len() {
         return Err("tuned model does not read back the same".into());
     }
-    state.phys_edits.lock().unwrap().insert(path, PhysEdit { bytes: out, settings, skipped });
-    Ok(PhysApplied { changed, skipped })
+    Ok(Some((out, PhysApplied { changed, skipped })))
+}
+
+/// Write the tuned physics into the model (kept as an edit until packed). Settings at their
+/// defaults remove the edit.
+#[tauri::command(async)]
+pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) -> Result<PhysApplied, String> {
+    let bytes = current_model(&path, &state)?;
+    let donors = if settings.builds() {
+        let layers = open_archive(&state)?;
+        donor_models(layers.base().unwrap_or(layers.top()))
+    } else {
+        Vec::new()
+    };
+    match tune(bytes, &settings, &donors)? {
+        Some((bytes, applied)) => {
+            let skipped = applied.skipped;
+            state.phys_edits.lock().unwrap().insert(path, PhysEdit { bytes, settings, skipped });
+            Ok(applied)
+        }
+        None => {
+            state.phys_edits.lock().unwrap().remove(&path);
+            Ok(PhysApplied { changed: 0, skipped: 0 })
+        }
+    }
+}
+
+/// Ids of the physics groups of a model, for tests that tune every group.
+#[cfg(test)]
+pub(crate) fn group_ids(bytes: &[u8]) -> Result<Vec<String>, String> {
+    Ok(groups_of(&fe_of(bytes)?).into_iter().map(|g| g.id).collect())
 }
 
 #[tauri::command]
@@ -635,6 +661,11 @@ pub fn phys_clip_glb(path: String, index: usize, state: State<AppState>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tune_without_physics_is_no_edit() {
+        assert!(matches!(tune(vec![0u8; 64], &PhysSettings::default(), &[]), Ok(None)));
+        assert!(group_ids(&[0u8; 64]).is_err());
+    }
     /// Set DF_PHYS_MODEL to a .vmdl_c with cloth to run.
     #[test]
     fn tune_real_model() {

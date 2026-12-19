@@ -167,7 +167,7 @@ fn title_svg(file: &[u8]) -> Option<String> {
     String::from_utf8(r.data_block().ok()?.get(6..)?.to_vec()).ok()
 }
 
-fn title_file(donor: &[u8], svg: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn title_file(donor: &[u8], svg: &str) -> Result<Vec<u8>, String> {
     let mut data = crc32fast::hash(svg.as_bytes()).to_le_bytes().to_vec();
     data.extend_from_slice(&[0, 0]);
     data.extend_from_slice(svg.as_bytes());
@@ -220,7 +220,7 @@ impl Plain {
 
 /// `svg` redrawn as plain filled paths, like the game's titles: shapes, strokes, styles and
 /// transforms are worked into the paths.
-fn plain_svg(svg: &str) -> Result<String, String> {
+pub(crate) fn plain_svg(svg: &str) -> Result<String, String> {
     let svg = clean_svg(svg)?;
     let tree = usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default()).map_err(|e| format!("can't read that SVG: {e}"))?;
     let (w, h) = (tree.size().width(), tree.size().height());
@@ -511,7 +511,7 @@ fn citadel(l: &Layers) -> Option<PathBuf> {
 }
 
 /// The name file of every language, as the game names them.
-fn name_files(l: &Layers) -> Vec<String> {
+pub(crate) fn name_files(l: &Layers) -> Vec<String> {
     let mut out: BTreeSet<String> = l.search(NAMES).map(|(_, e)| e.path.clone()).filter(|p| p.ends_with(".txt")).collect();
     if let Some(d) = citadel(l).and_then(|c| std::fs::read_dir(c.join(NAMES)).ok()) {
         out.extend(d.flatten().map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".txt")).map(|n| format!("{NAMES}{n}")));
@@ -520,7 +520,7 @@ fn name_files(l: &Layers) -> Vec<String> {
 }
 
 /// A name file without edits: the mod's, else the game's loose one.
-fn name_text(l: &Layers, path: &str) -> Option<String> {
+pub(crate) fn name_text(l: &Layers, path: &str) -> Option<String> {
     let b = l.read(path).ok().or_else(|| std::fs::read(citadel(l)?.join(path)).ok())?;
     String::from_utf8(b).ok()
 }
@@ -557,7 +557,7 @@ fn grammar(value: &str) -> &str {
 }
 
 /// `text` with the hero called `name`; without a name, called what `base` says.
-fn renamed(text: &str, base: &str, code: &str, name: Option<&str>) -> String {
+pub(crate) fn renamed(text: &str, base: &str, code: &str, name: Option<&str>) -> String {
     let mut out = text.to_string();
     for token in ["", "_search", "_sort"].map(|s| format!("hero_{code}{s}:n")) {
         let Some(r) = token_span(&out, &token) else { continue };
