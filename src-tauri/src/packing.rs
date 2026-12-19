@@ -3,7 +3,7 @@
 
 use super::{all_edits, cached, is_same_file, open_archive, read_edited, resolver, AppState};
 use dl_preview::ModelSession;
-use s2_vpk::VpkArchive;
+use s2_vpk::{VpkArchive, VpkWriter};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -16,10 +16,10 @@ pub struct VpkOut {
     bytes: u64,
 }
 
-/// Write `files` as `output`, next to it first so a failure leaves nothing half done, and read
-/// it back.
-fn write_checked(output: &str, files: &[(String, Vec<u8>)]) -> Result<VpkOut, String> {
-    if files.is_empty() {
+/// Write `files` one at a time beside `output`, read it back, then move it into place.
+fn write_checked(output: &str, files: impl IntoIterator<Item = Result<(String, Vec<u8>), String>>) -> Result<VpkOut, String> {
+    let mut files = files.into_iter().peekable();
+    if files.peek().is_none() {
         return Err("there is nothing to put in the VPK".into());
     }
     if !output.to_lowercase().ends_with(".vpk") {
@@ -29,24 +29,34 @@ fn write_checked(output: &str, files: &[(String, Vec<u8>)]) -> Result<VpkOut, St
     // The archive reader wants the name a VPK of its own has.
     let tmp = out.with_file_name(format!("deadforge_writing_{}_dir.vpk", std::process::id()));
     let r = (|| {
-        s2_vpk::write_vpk(&tmp, files).map_err(|e| e.to_string())?;
+        let mut w = VpkWriter::create(&tmp).map_err(|e| e.to_string())?;
+        let mut seen = std::collections::HashSet::new();
+        for file in files {
+            let (path, bytes) = file?;
+            // The game looks files up by lowercase path.
+            let path = path.to_ascii_lowercase();
+            w.add(&path, &bytes).map_err(|e| e.to_string())?;
+            seen.insert(path);
+        }
+        let added = seen.len();
+        w.finish().map_err(|e| e.to_string())?;
         let back = VpkArchive::open(&tmp).map_err(|e| format!("the VPK does not read back: {e}"))?;
-        if back.entries().len() != files.len() {
-            return Err(format!("the VPK holds {} of {} files", back.entries().len(), files.len()));
+        if back.entries().len() != added {
+            return Err(format!("the VPK holds {} of {} files", back.entries().len(), added));
         }
         for e in back.entries() {
             back.read(e).map_err(|x| format!("{}: {x}", e.path()))?;
         }
         drop(back);
-        std::fs::rename(&tmp, out).map_err(|e| format!("{output}: {e}"))
+        std::fs::rename(&tmp, out).map_err(|e| format!("{output}: {e}"))?;
+        Ok(added)
     })();
     if r.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
-    r?;
-    Ok(VpkOut { path: output.into(), files: files.len(), bytes: std::fs::metadata(out).map(|m| m.len()).unwrap_or(0) })
+    let files = r?;
+    Ok(VpkOut { path: output.into(), files, bytes: std::fs::metadata(out).map(|m| m.len()).unwrap_or(0) })
 }
-
 fn not_opened(output: &str, state: &State<AppState>) -> Result<(), String> {
     if let Ok(l) = open_archive(state) {
         let out = Path::new(output);
@@ -73,20 +83,19 @@ pub fn extract_vpk(paths: Vec<String>, folders: Vec<String>, game: Option<bool>,
             want.extend(l.entries().filter(|(_, e)| e.path().starts_with(&pre)).map(|(_, e)| (e.path().to_owned(), ())));
         }
     }
-    let mut files = Vec::with_capacity(want.len());
     let mut total = 0usize;
-    for p in want.into_keys() {
+    let files = want.into_keys().map(|p| {
         let b = match edits.get(&p) {
             Some(b) => b.clone(),
             None => l.read(&p).map_err(|e| format!("{p}: {e}"))?,
         };
         total += b.len();
         if total > 3_500_000_000 {
-            return Err("that is more than 3.5 GB: pick less".into());
+            return Err("that is more than 3.5 GB: pick less".to_string());
         }
-        files.push((p, b));
-    }
-    write_checked(&output, &files)
+        Ok((p, b))
+    });
+    write_checked(&output, files)
 }
 
 /// Every file under some folders, on disk.
@@ -153,9 +162,8 @@ pub fn library_vpk(dir: String, id: String, output: String) -> Result<VpkOut, St
         return Err("pick another file than the mod itself".into());
     }
     let v = VpkArchive::open(&src).map_err(|e| e.to_string())?;
-    let files: Vec<(String, Vec<u8>)> =
-        v.entries().iter().map(|e| v.read(e).map(|b| (e.path().to_owned(), b)).map_err(|x| format!("{}: {x}", e.path()))).collect::<Result<_, _>>()?;
-    write_checked(&output, &files)
+    let files = v.entries().iter().map(|e| v.read(e).map(|b| (e.path().to_owned(), b)).map_err(|x| format!("{}: {x}", e.path())));
+    write_checked(&output, files)
 }
 
 #[tauri::command]
@@ -196,7 +204,7 @@ pub fn extractor_vpk(paths: Vec<String>, output: String, state: State<AppState>)
     for p in &paths {
         files.extend(dl_vfx::model_swap::gather(p, p, |x| l.read(x).ok()).map_err(|e| format!("{p}: {e}"))?.files);
     }
-    write_checked(&output, &files.into_iter().collect::<Vec<_>>())
+    write_checked(&output, files.into_iter().map(Ok))
 }
 
 // ---- Thumbnails -----------------------------------------------------------------------------
@@ -352,7 +360,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let dir = d.display().to_string();
         let files = vec![("models/a/b.vmdl_c".to_string(), vec![1u8; 5000]), ("sounds/x.vsnd_c".to_string(), vec![2, 3])];
-        let o = write_checked(&format!("{dir}/pak07_dir.vpk"), &files).unwrap();
+        let o = write_checked(&format!("{dir}/pak07_dir.vpk"), files.into_iter().map(Ok)).unwrap();
         assert_eq!(o.files, 2);
         // A mod of the library: as one VPK, and as files.
         let c = library_vpk(dir.clone(), "pak07_dir.vpk".into(), format!("{dir}/copy.vpk")).unwrap();
@@ -364,7 +372,23 @@ mod tests {
         assert!(library_extract(dir.clone(), "../pak07_dir.vpk".into(), dir.clone(), "x".into()).is_err());
         assert!(library_vpk(dir.clone(), "pak07_dir.vpk".into(), format!("{dir}/pak07_dir.vpk")).is_err());
         assert!(open_link("https://example.com".into()).is_err());
-        assert!(write_checked(&format!("{dir}/none.vpk"), &[]).is_err());
+        assert!(write_checked(&format!("{dir}/none.vpk"), std::iter::empty()).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn uppercase_paths_are_written_lowercase() {
+        let d = std::env::temp_dir().join(format!("df_packing_case_{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let out = d.join("pak08_dir.vpk");
+        let o = write_checked(&out.display().to_string(), [Ok(("Models/A/B.vmdl_c".to_string(), vec![7u8, 8, 9]))]).unwrap();
+        assert_eq!(o.files, 1);
+        let v = VpkArchive::open(&out).unwrap();
+        assert_eq!(v.entries().len(), 1);
+        let e = v.entries().iter().next().unwrap();
+        assert_eq!(e.path(), "models/a/b.vmdl_c");
+        assert_eq!(v.read(e).unwrap(), vec![7u8, 8, 9]);
+        drop(v);
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
