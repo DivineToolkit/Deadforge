@@ -10,6 +10,7 @@ mod record;
 mod s_anim;
 mod s_cache;
 mod s_cover_edits;
+mod s_cover_looks;
 mod s_edits;
 mod s_install;
 mod s_select;

@@ -112,4 +112,6 @@ pub fn all(c: &Ctx) {
     super::s_cover_edits::s15_unsaved_pack_and_test(c);
     super::s_cover_edits::s16_undo_every_kind(c);
     super::s_cover_edits::s17_edits_on_one_file(c);
+    super::s_cover_looks::s18_palette_and_title(c);
+    super::s_cover_looks::s19_physics_page_chain(c);
 }

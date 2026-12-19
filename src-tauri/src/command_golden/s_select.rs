@@ -7,8 +7,8 @@ use super::s_anim::menu_slot;
 use super::s_edits::shift;
 use super::scenarios::{open, particle, save_then_pack, Ctx};
 
-const NO_PHYSICS: &str = "models/heroes_staging/digger/digger.vmdl_c";
-const TITLE_SVG: &str =
+pub const NO_PHYSICS: &str = "models/heroes_staging/digger/digger.vmdl_c";
+pub const TITLE_SVG: &str =
     r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50" viewBox="0 0 200 50"><path d="M0 0 L200 0 L200 50 Z" fill="#ffffff"/></svg>"##;
 
 pub fn s11_hero_select(c: &Ctx) {
