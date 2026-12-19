@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use s2_resource::Resource;
+use s2_resource::{rerl, FourCC, Resource};
 use s2_vpk::VpkArchive;
 
 /// Files of a run the comparison does not look at.
@@ -101,6 +101,13 @@ fn equivalent(old: &[u8], new: &[u8]) -> Result<(), String> {
             continue;
         }
         let kind = info.kind;
+        // A list keeps its entries on an 8-byte file boundary, so moving the block can move them.
+        if kind == FourCC::RERL {
+            match (rerl::read(x), rerl::read(y)) {
+                (Ok(l), Ok(r)) if l == r => continue,
+                _ => return Err(format!("block {i} RERL: references differ")),
+            }
+        }
         if !(is_kv3(x) && is_kv3(y)) {
             return Err(format!("block {i} {kind}: bytes differ"));
         }
@@ -264,6 +271,38 @@ mod tests {
         version[6] = 2;
         assert!(diff(&version));
         assert_eq!(classify(b"a", b"b"), Verdict::Different("bytes differ (not a resource file)".into()));
+    }
+
+    // The same list with its entries at 12 instead of 8, as at a block start off an 8-byte boundary.
+    fn at_12(list: &[u8]) -> Vec<u8> {
+        [&12u32.to_le_bytes()[..], &list[4..8], &[0; 4], &list[8..]].concat()
+    }
+
+    #[test]
+    fn reference_lists_compare_by_their_entries() {
+        use s2_resource::rerl::{write, ExtRef};
+        let list = write(&[ExtRef::named("materials/a.vmat")]);
+        let other = write(&[ExtRef::named("materials/b.vmat")]);
+        let old = resource(&[(b"RERL", &list), (b"DATA", &v4(3))], 0);
+        assert_eq!(classify(&old, &resource(&[(b"RERL", &at_12(&list)), (b"DATA", &v4(3))], 0)), Verdict::Equivalent);
+        let changed = classify(&old, &resource(&[(b"RERL", &other), (b"DATA", &v4(3))], 0));
+        assert_eq!(changed, Verdict::Different("block 0 RERL: references differ".into()));
+    }
+
+    #[test]
+    fn reference_lists_must_match_in_order_ids_and_readability() {
+        use s2_resource::rerl::{write, ExtRef};
+        let (a, b) = (ExtRef::named("materials/a.vmat"), ExtRef::named("materials/b.vmat"));
+        let file = |list: &[u8]| resource(&[(b"RERL", list), (b"DATA", &v4(3))], 0);
+        let differs = |x: &[u8], y: &[u8]| classify(&file(x), &file(y)) == Verdict::Different("block 0 RERL: references differ".into());
+        let ab = write(&[a.clone(), b.clone()]);
+        assert!(differs(&ab, &write(&[b.clone(), a.clone()])));
+        assert!(differs(&ab, &write(&[a.clone()])));
+        assert!(differs(&ab, &write(&[a.clone(), ExtRef { id: b.id ^ 1, name: b.name.clone() }])));
+        assert!(differs(&ab, &[1, 2, 3]));
+        assert!(differs(&[1, 2, 3], &ab));
+        assert_eq!(classify(&file(&ab), &file(&ab)), Verdict::Identical);
+        assert_eq!(classify(&file(&ab), &file(&at_12(&ab))), Verdict::Equivalent);
     }
 
     fn flagged_doc(flagged: bool, guid: u8) -> Vec<u8> {
