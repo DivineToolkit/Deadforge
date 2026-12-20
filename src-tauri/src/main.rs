@@ -2025,6 +2025,7 @@ fn anim_revert(graph: Option<String>, state: State<AppState>) {
             state.soft_clips.lock().unwrap().clear();
             state.clip_templates.lock().unwrap().clear();
             state.placed_clips.lock().unwrap().clear();
+            held(&state.preview_cache).clear();
         }
     }
 }
