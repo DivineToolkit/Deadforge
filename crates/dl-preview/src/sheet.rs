@@ -1,6 +1,6 @@
 //! Sprite sheets: the frame rectangles a particle texture is cut into.
 //!
-//! A `.vtex_c` can carry a SHEET extra-data block (VRF `VTexExtraData.SHEET`).
+//! A `.vtex_c` can carry an extra-data block of kind SHEET.
 //! Particles pick a sequence (`C_INIT_RandomSequence`) and play its frames, so
 //! a preview that draws the whole texture shows a grid of tiny pictures instead.
 

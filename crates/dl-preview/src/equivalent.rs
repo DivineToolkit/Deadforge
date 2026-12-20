@@ -78,6 +78,24 @@ mod tests {
     }
 
     #[test]
+    fn a_fill_size_a_sheet_or_another_mip_count_makes_textures_different() {
+        let px = [7u8; 64 + 16 + 4];
+        let tex = |mips: u8, extra: &[(u32, &[u8])]| crate::tests::vtex(4, 0, (4, 4), mips, extra, &px[..[64, 80, 84][usize::from(mips) - 1]]);
+        let fill = |w: u8, h: u8| [&[0, 0, w, 0, h, 0][..], &[0; 122]].concat();
+        let sheet = |fps: u8| [&[1, 0, 0, 0][..], &[fps; 20]].concat();
+        let plain = tex(1, &[]);
+        assert!(same_ui_image(&plain, &tex(1, &[])));
+        assert!(!same_ui_image(&plain, &tex(1, &[(3, &fill(4, 4))])));
+        assert!(!same_ui_image(&tex(1, &[(3, &fill(4, 4))]), &tex(1, &[(3, &fill(3, 4))])));
+        assert!(same_ui_image(&tex(1, &[(3, &fill(3, 4))]), &tex(1, &[(3, &fill(3, 4))])));
+        assert!(same_ui_image(&tex(1, &[(2, &sheet(1))]), &tex(1, &[(2, &sheet(1))])));
+        assert!(!same_ui_image(&tex(1, &[(2, &sheet(1))]), &tex(1, &[(2, &sheet(2))])));
+        assert!(same_ui_image(&tex(3, &[]), &tex(3, &[])));
+        assert!(!same_ui_image(&plain, &tex(2, &[])));
+        assert!(!same_ui_image(&tex(2, &[]), &tex(3, &[])));
+    }
+
+    #[test]
     fn png_encoding_can_change_but_a_single_alpha_value_matters() {
         let stock = image_bytes(255, CompressionType::Fast);
         let repacked = image_bytes(255, CompressionType::Best);
