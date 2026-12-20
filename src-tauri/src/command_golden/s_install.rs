@@ -1,4 +1,4 @@
-//! Scenario 8 (DMM export, test in game into the sandbox) and scenario 9 (extractor and library).
+//! Scenario 8 (mod zip export, test in game into the sandbox) and scenario 9 (extractor and library).
 
 use std::path::{Path, PathBuf};
 

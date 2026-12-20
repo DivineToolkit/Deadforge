@@ -599,7 +599,7 @@ pub struct ExtractResult {
     error: Option<String>,
 }
 
-/// Save models out of the game: as `.glb` (mesh, skeleton and textures, opens in Blender)
+/// Save models out of the game: as `.glb` (mesh, skeleton and textures, for 3D programs)
 /// and/or as the raw compiled files (the model and everything it uses).
 #[tauri::command(async)]
 pub fn extractor_export<R: tauri::Runtime>(

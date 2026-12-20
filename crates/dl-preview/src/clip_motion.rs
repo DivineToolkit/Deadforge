@@ -7,7 +7,7 @@ use s2_resource::{FourCC, Resource};
 use std::collections::HashMap;
 
 /// NM additive channels are local deltas. For standalone preview, compose them
-/// over the model's rest transform, as in the Blender importer's composed GLB.
+/// over the model's rest transform, as a composed GLB holds them.
 pub fn compose_additive(clip: &mut Clip, skeleton: &Skeleton) {
     for track in &mut clip.tracks {
         let bone = &skeleton.bones[track.bone];

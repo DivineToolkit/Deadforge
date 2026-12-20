@@ -1257,7 +1257,7 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
                     [g("m_flBaseMinLeft"), g("m_flBaseMaxLeft")],
                     [g("m_flBaseMinUp"), g("m_flBaseMaxUp")],
                 ],
-                // Blender's paired yaw/pitch limits compile to flags 61 vs 49 without them.
+                // Paired yaw/pitch limits compile to flags 61, 49 without them.
                 swing_limits: (flags & 12 == 12).then(|| [[g("m_flMinYaw"), g("m_flMaxYaw")], [g("m_flMinPitch"), g("m_flMaxPitch")]]),
             })
         })
