@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dl_preview::ModelSession;
-use dl_workspace::Blob;
+use dl_workspace::{Blob, View};
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
@@ -621,7 +621,7 @@ pub fn extractor_export<R: tauri::Runtime>(
             let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".vmdl_c").to_string();
             if glb {
                 let bytes = l.read(path).map_err(|e| e.to_string())?;
-                let src = VpkResolver(l.clone(), BTreeMap::new());
+                let src = VpkResolver(View::new(l.clone()));
                 let s = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
                 let g = s.glb(&src, 2048).map_err(|e| e.to_string())?;
                 let f = out.join(format!("{stem}.glb"));
@@ -664,7 +664,7 @@ fn ex_prepared(state: &AppState, path: &str) -> Result<Arc<(dl_preview::SessionS
         Some(kept) => kept,
         None => {
             let bytes = l.read(path).map_err(|e| format!("{path}: {e}"))?;
-            let src = VpkResolver(l.clone(), BTreeMap::new());
+            let src = VpkResolver(View::new(l.clone()));
             let s = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
             let summary = s.summary(&src);
             let glb = s.glb(&src, 1024).map_err(|e| e.to_string())?;

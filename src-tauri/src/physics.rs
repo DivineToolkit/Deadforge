@@ -14,6 +14,7 @@ use tauri::State;
 
 use super::phys_add::{self, AddChain, AddInfo, Output};
 use super::{open_archive, AppState};
+use dl_workspace::{Kind, View};
 
 /// A tuned physics model kept until packed: the rebuilt file and the settings that made it.
 #[derive(Clone)]
@@ -135,14 +136,13 @@ pub struct PhysInfo {
     skipped: usize,
 }
 
-/// The model as the mod has it now: a replaced model's new file, else the opened VPK / game.
+/// The model physics starts from: a replaced model's new file, else the opened VPK / game.
+fn model_of(v: &View, path: &str) -> Result<Vec<u8>, String> {
+    v.upto(Kind::ModelSwap, path).map(Vec::from).map_err(|e| format!("{path}: {e}"))
+}
+
 fn current_model(path: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {
-    for e in state.model_edits.lock().unwrap().values() {
-        if let Some(b) = e.files.get(path) {
-            return Ok(b.to_vec());
-        }
-    }
-    open_archive(state)?.read(path).map_err(|e| format!("{path}: {e}"))
+    model_of(&super::view(state)?, path)
 }
 
 /// The donor models found in `archive`.
@@ -418,8 +418,9 @@ pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>,
         }
     }
     let mut out = Vec::new();
+    let v = super::view(&state)?;
     for (p, origin) in paths {
-        if let Ok(b) = current_model(&p, &state) {
+        if let Ok(b) = model_of(&v, &p) {
             // Models without physics are listed too: it can be added to their bones.
             let dynamic = decode_fe_model(&b).map_or(0, |fe| fe.nodes.iter().filter(|n| !n.is_pinned()).count());
             if dynamic > 0 || morphic::model::decode_skeleton(&b).is_ok_and(|s| s.bones.len() > 1) {
@@ -582,10 +583,12 @@ pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) 
         Some((bytes, applied)) => {
             let skipped = applied.skipped;
             state.phys_edits.lock().unwrap().insert(path, PhysEdit { bytes: bytes.into(), settings, skipped });
+            super::held(&state.preview_cache).clear();
             Ok(applied)
         }
         None => {
             state.phys_edits.lock().unwrap().remove(&path);
+            super::held(&state.preview_cache).clear();
             Ok(PhysApplied { changed: 0, skipped: 0 })
         }
     }
@@ -600,6 +603,7 @@ pub(crate) fn group_ids(bytes: &[u8]) -> Result<Vec<String>, String> {
 #[tauri::command]
 pub fn phys_revert(path: String, state: State<AppState>) {
     state.phys_edits.lock().unwrap().remove(&path);
+    super::held(&state.preview_cache).clear();
 }
 
 #[tauri::command]
@@ -617,8 +621,7 @@ pub fn phys_clips(path: String, state: State<AppState>) -> Result<dl_preview::Se
 #[tauri::command(async)]
 pub fn phys_clip_glb(path: String, index: usize, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
     let p = super::prepare(&state, &path)?;
-    let vpk = open_archive(&state)?;
-    let clip = p.session(&state)?.clip_glb(index, &super::resolver(vpk, &state)).map_err(|e| e.to_string())?;
+    let clip = p.session(&state)?.clip_glb(index, &super::VpkResolver(super::view(&state)?)).map_err(|e| e.to_string())?;
     let json = serde_json::to_vec(&clip.info).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(4 + json.len() + clip.glb.len());
     out.extend_from_slice(&(json.len() as u32).to_le_bytes());
@@ -707,7 +710,7 @@ mod tests {
         }
         std::fs::write(format!("{out}/geist_bones.json"), serde_json::to_vec(&phys_add::offer(&bytes).unwrap()).unwrap()).unwrap();
         std::fs::write(format!("{out}/geist_phys.json"), serde_json::to_vec(&read_info(path, &bytes, None)).unwrap()).unwrap();
-        let src = crate::VpkResolver(layers, Default::default());
+        let src = crate::VpkResolver(View::new(layers));
         let session = dl_preview::ModelSession::open(&bytes, path, &src).unwrap();
         std::fs::write(format!("{out}/geist.glb"), session.glb(&src, 512).unwrap()).unwrap();
         let sum = session.summary(&src);

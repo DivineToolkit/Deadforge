@@ -8,6 +8,7 @@
 use super::{material_color_texture, AppState, VpkResolver};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
+use dl_workspace::View;
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -103,7 +104,7 @@ fn listed(mut names: Vec<String>) -> u32 {
 /// The checksum of a file, or of which files a folder has (`L:dir|suffix`). 0 when not there.
 fn checksum(l: &Arc<Layers>, path: &str) -> u32 {
     match path.strip_prefix("L:").and_then(|p| p.split_once('|')) {
-        Some((dir, suffix)) => listed(VpkResolver(l.clone(), BTreeMap::new()).list_files(dir, suffix)),
+        Some((dir, suffix)) => listed(View::new(l.clone()).list_files(dir, suffix)),
         None => l.get(path).map_or(0, |(_, e)| e.crc().max(1)),
     }
 }
@@ -115,11 +116,11 @@ struct Recorder {
 }
 impl Recorder {
     fn new(l: &Arc<Layers>) -> Self {
-        Self { files: VpkResolver(l.clone(), BTreeMap::new()), seen: Default::default() }
+        Self { files: VpkResolver(View::new(l.clone())), seen: Default::default() }
     }
     fn note(&self, path: &str) {
         if !self.seen.lock().unwrap().contains_key(path) {
-            let c = checksum(&self.files.0, path);
+            let c = checksum(self.files.0.layers(), path);
             self.seen.lock().unwrap().insert(path.to_string(), c);
         }
     }
@@ -675,8 +676,8 @@ pub fn cache_model_put(path: String, picture: String, state: State<AppState>) {
 /// The kept picture of a model (a data URL, empty when it has nothing to show), if there is one.
 #[tauri::command(async)]
 pub fn model_thumb_kept(path: String, state: State<AppState>) -> Option<String> {
-    let l = super::open_archive(&state).ok()?;
-    let b = state.cache.get(&format!("d:{path}"), &l, &|p| super::edited(&state, p))?;
+    let v = super::view(&state).ok()?;
+    let b = state.cache.get(&format!("d:{path}"), v.layers(), &|p| super::edited(&v, p))?;
     String::from_utf8(b).ok()
 }
 
@@ -826,7 +827,7 @@ mod tests {
             let k = t.elapsed().as_secs_f64();
             (kept, worst) = (kept + k, worst.max(k));
             let t = Instant::now();
-            let src = VpkResolver(l.clone(), BTreeMap::new());
+            let src = VpkResolver(View::new(l.clone()));
             let s = ModelSession::open(&l.read(p).unwrap(), p, &src).unwrap();
             let (sum2, glb2) = (s.summary(&src), s.glb(&src, 1024).unwrap());
             live += t.elapsed().as_secs_f64();

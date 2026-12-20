@@ -1,8 +1,9 @@
 //! Getting things out: any files as a VPK of their own, mods of the library as files or one
 //! VPK, models with everything they use; and the cheap data behind thumbnails.
 
-use super::{all_edits, cached, is_same_file, open_archive, read_edited, resolver, AppState};
+use super::{cached, is_same_file, open_archive, view, AppState, VpkResolver};
 use dl_preview::ModelSession;
+use dl_workspace::Kind;
 use s2_vpk::{VpkArchive, VpkWriter};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -77,7 +78,8 @@ fn not_opened(output: &str, state: &State<AppState>) -> Result<(), String> {
 pub fn extract_vpk(paths: Vec<String>, folders: Vec<String>, game: Option<bool>, output: String, state: State<AppState>) -> Result<VpkOut, String> {
     let l = open_archive(&state)?;
     not_opened(&output, &state)?;
-    let edits = all_edits(&state);
+    let v = view(&state)?;
+    let edits = v.edits();
     let mut want: BTreeMap<String, ()> = paths.into_iter().map(|p| (p, ())).collect();
     for f in &folders {
         let pre = if f.is_empty() { String::new() } else { format!("{}/", f.trim_matches('/')) };
@@ -89,10 +91,7 @@ pub fn extract_vpk(paths: Vec<String>, folders: Vec<String>, game: Option<bool>,
     }
     let mut total = 0usize;
     let files = want.into_keys().map(|p| {
-        let b = match edits.get(&p) {
-            Some(b) => b.to_vec(),
-            None => l.read(&p).map_err(|e| format!("{p}: {e}"))?,
-        };
+        let b = v.current(&p).map(Vec::from).map_err(|e| format!("{p}: {e}"))?;
         total += b.len();
         if total > 3_500_000_000 {
             return Err("that is more than 3.5 GB: pick less".to_string());
@@ -121,7 +120,7 @@ pub fn extract_folder(dir: String, out_dir: String, game: Option<bool>, state: S
 /// Every changed file, for the list of what would be packed.
 #[tauri::command]
 pub fn edited_paths(state: State<AppState>) -> Vec<String> {
-    all_edits(&state).into_keys().collect()
+    view(&state).map(|v| v.edits().into_keys().collect()).unwrap_or_default()
 }
 
 fn library_pak(dir: &str, id: &str) -> Result<PathBuf, String> {
@@ -219,9 +218,9 @@ pub fn model_thumb_glb(path: String, state: State<AppState>) -> Result<tauri::ip
     if let Some(p) = cached(&state, &path) {
         return Ok(tauri::ipc::Response::new(p.glb.clone()));
     }
-    let vpk = open_archive(&state)?;
-    let bytes = read_edited(&vpk, &path, &state)?;
-    let src = resolver(vpk, &state);
+    let v = view(&state)?;
+    let bytes = v.current(&path).map_err(|e| e.to_string())?;
+    let src = VpkResolver(v);
     let s = ModelSession::open(&bytes, &path, &src).map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(s.glb(&src, 256).map_err(|e| e.to_string())?))
 }
@@ -308,8 +307,8 @@ pub fn dir_samples(dir: String, game: Option<bool>, state: State<AppState>) -> R
 #[tauri::command(async)]
 pub fn image_png(path: String, original: bool, max: Option<u32>, state: State<AppState>) -> Result<String, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
-    let vpk = super::open_archive(&state)?;
-    let bytes = if original { super::read_base(&vpk, &path, &state)? } else { super::read_edited(&vpk, &path, &state)? };
+    let v = view(&state)?;
+    let bytes = if original { v.below(Kind::Texture, &path) } else { v.current(&path) }.map_err(|e| e.to_string())?;
     let p = dl_preview::texture_to_png(&bytes, max.unwrap_or(4096)).map_err(|e| format!("{path}: {e}"))?;
     Ok(format!("data:image/png;base64,{}", STANDARD.encode(&p.png)))
 }
@@ -317,8 +316,7 @@ pub fn image_png(path: String, original: bool, max: Option<u32>, state: State<Ap
 /// Save one image as a PNG file.
 #[tauri::command(async)]
 pub fn image_save(path: String, out: String, state: State<AppState>) -> Result<(), String> {
-    let vpk = super::open_archive(&state)?;
-    let bytes = super::read_edited(&vpk, &path, &state)?;
+    let bytes = view(&state)?.current(&path).map_err(|e| e.to_string())?;
     let p = dl_preview::texture_to_png(&bytes, 8192).map_err(|e| format!("{path}: {e}"))?;
     std::fs::write(&out, p.png).map_err(|e| format!("{out}: {e}"))
 }
@@ -326,7 +324,7 @@ pub fn image_save(path: String, out: String, state: State<AppState>) -> Result<(
 /// Save images as PNG files in a folder. Returns how many were saved.
 #[tauri::command(async)]
 pub fn images_save(paths: Vec<String>, dir: String, state: State<AppState>) -> Result<usize, String> {
-    let vpk = super::open_archive(&state)?;
+    let v = view(&state)?;
     let mut used = std::collections::HashSet::new();
     let mut n = 0;
     let mut last = None;
@@ -340,7 +338,9 @@ pub fn images_save(paths: Vec<String>, dir: String, state: State<AppState>) -> R
             name = format!("{stem}_{k}");
             k += 1;
         }
-        let done = super::read_edited(&vpk, path, &state)
+        let done = v
+            .current(path)
+            .map_err(|e| e.to_string())
             .and_then(|b| dl_preview::texture_to_png(&b, 8192).map_err(|e| e.to_string()))
             .and_then(|p| std::fs::write(Path::new(&dir).join(format!("{name}.png")), p.png).map_err(|e| e.to_string()));
         match done {

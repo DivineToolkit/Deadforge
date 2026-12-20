@@ -19,7 +19,7 @@ mod stock;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::ModelSession;
 use dl_voice::{Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
-use dl_workspace::Blob;
+use dl_workspace::{Blob, Kind, View};
 use s2_vpk::{write_vpk, Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -118,68 +118,46 @@ struct VfxEdit {
     hidden: bool,
 }
 
-/// Lets the model exporter find materials and textures inside the open VPK, with the
-/// user's texture edits on top.
-struct VpkResolver(Arc<Layers>, std::collections::BTreeMap<String, Blob>);
+/// Lets the model exporter find materials and textures: the files as they are now, every edit included.
+struct VpkResolver(View);
 
 impl dl_preview::FileResolver for VpkResolver {
     fn resolve(&self, path: &str) -> Option<Vec<u8>> {
-        if let Some(b) = self.1.get(path) {
-            return Some(b.to_vec());
-        }
-        self.0.read(path).ok()
+        self.0.current(path).ok().map(Vec::from)
     }
-}
-
-fn resolver(vpk: Arc<Layers>, state: &State<AppState>) -> VpkResolver {
-    let mut edits: std::collections::BTreeMap<String, Blob> = std::collections::BTreeMap::new();
-    for e in state.model_edits.lock().unwrap().values() {
-        for (k, v) in &e.files {
-            edits.insert(k.clone(), v.clone());
-        }
-    }
-    for (k, v) in state.clip_edits.lock().unwrap().iter() {
-        edits.insert(k.clone(), v.clone());
-    }
-    for (k, v) in state.tex_edits.lock().unwrap().iter() {
-        edits.insert(k.clone(), v.bytes.clone());
-    }
-    VpkResolver(vpk, edits)
-}
-
-/// A file of the open VPK, or the user's edited version of it.
-fn read_edited(vpk: &Layers, path: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {
-    if let Some(e) = state.tex_edits.lock().unwrap().get(path) {
-        return Ok(e.bytes.to_vec());
-    }
-    read_base(vpk, path, state)
-}
-
-/// A file as the mod has it before texture edits: a replaced model's own files, else the VPK's.
-fn read_base(vpk: &Layers, path: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {
-    for e in state.model_edits.lock().unwrap().values() {
-        if let Some(b) = e.files.get(path) {
-            return Ok(b.to_vec());
-        }
-    }
-    vpk.read(path).map_err(|e| e.to_string())
 }
 
 impl dl_preview::ResourceSource for VpkResolver {
     fn list_files(&self, dir: &str, suffix: &str) -> Vec<String> {
-        let mut out: Vec<String> = self.0.read_dir(dir).files.iter().filter(|(_, e)| e.path().ends_with(suffix)).map(|(_, e)| e.path().to_owned()).collect();
-        // Files a replaced model brought along live only in the edits.
-        let prefix = format!("{}/", dir.trim_end_matches('/'));
-        for k in self.1.keys() {
-            if k.ends_with(suffix) && k.strip_prefix(&prefix).is_some_and(|r| !r.contains('/')) && !out.contains(k) {
-                out.push(k.clone());
-            }
-        }
-        out
+        self.0.list_files(dir, suffix)
     }
     fn contains(&self, path: &str) -> bool {
-        self.1.contains_key(path) || self.0.contains(path)
+        self.0.contains(path)
     }
+}
+
+/// A lock that a panic elsewhere left poisoned still holds whole maps.
+fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The bytes of every entry of one edit map, taken under its lock only.
+fn files<T>(m: &Mutex<std::collections::BTreeMap<String, T>>, bytes: impl Fn(&T) -> &Blob) -> Vec<(String, Blob)> {
+    held(m).iter().map(|(p, e)| (p.clone(), bytes(e).clone())).collect()
+}
+
+/// The opened mod over the game with every edit on top, in the order a pack applies them.
+fn view(state: &AppState) -> Result<View, String> {
+    let layers = held(&state.vpk).clone().ok_or_else(|| "no VPK open".to_string())?;
+    let models: Vec<(String, Blob)> = held(&state.model_edits).values().flat_map(|e| e.files.clone()).collect();
+    Ok(View::new(layers)
+        .with(Kind::Voice, files(&state.voice_edits, |b| b))
+        .with(Kind::Particle, files(&state.vfx_edits, |e| &e.bytes))
+        .with(Kind::ModelSwap, models)
+        .with(Kind::Texture, files(&state.tex_edits, |e| &e.bytes))
+        .with(Kind::Graph, files(&state.anim_edits, |e| &e.bytes))
+        .with(Kind::Clip, files(&state.clip_edits, |b| b))
+        .with(Kind::Physics, files(&state.phys_edits, |e| &e.bytes)))
 }
 
 fn open_session(state: &State<AppState>) -> Result<Arc<Prepared>, String> {
@@ -298,17 +276,17 @@ struct TexturePreview {
 /// `async` so decoding runs on a worker thread, not the UI thread.
 #[tauri::command(async)]
 fn preview_texture(path: String, max_dim: Option<u32>, opaque: Option<bool>, state: State<AppState>) -> Result<TexturePreview, String> {
-    let vpk = open_archive(&state)?;
+    let v = view(&state)?;
     if max_dim.is_some_and(|m| m <= 256) && opaque.unwrap_or(false) == cache::opaque(&path) {
-        if let Some((m, data_url)) = state.cache.picture(&path, &vpk, &|p| edited(&state, p)) {
+        if let Some((m, data_url)) = state.cache.picture(&path, v.layers(), &|p| edited(&v, p)) {
             return Ok(TexturePreview { width: m.0, height: m.1, source_width: m.2, source_height: m.3, data_url, sheet: m.4 });
         }
     }
-    let mut bytes = read_edited(&vpk, &path, &state)?;
+    let mut bytes = v.current(&path).map_err(|e| e.to_string())?;
     // A material (a ground decal's): show its color texture.
     if path.ends_with(".vmat_c") {
         let tex = material_color_texture(&bytes).ok_or_else(|| format!("{path}: no color texture in this material"))?;
-        bytes = read_edited(&vpk, &tex, &state).map_err(|e| format!("{tex}: {e}"))?;
+        bytes = v.current(&tex).map_err(|e| format!("{tex}: {e}"))?;
     }
     let png = if opaque == Some(true) { dl_preview::texture_to_png_opaque } else { dl_preview::texture_to_png };
     let p = png(&bytes, max_dim.unwrap_or(2048)).map_err(|e| format!("{path}: {e} ({} bytes)", bytes.len()))?;
@@ -390,10 +368,10 @@ fn texture_alpha<R: tauri::Runtime>(
     outline: Option<bool>,
     state: State<AppState>,
 ) -> Result<TexAlpha, String> {
-    let vpk = open_archive(&state)?;
+    let v = view(&state)?;
     let mut outline_path = None;
     let texture = if path.ends_with(".vmat_c") {
-        let m = read_base(&vpk, &path, &state)?;
+        let m = v.below(Kind::Texture, &path).map_err(|e| e.to_string())?;
         if outline.unwrap_or(true) {
             let d = dl_data::newest();
             outline_path = material_texture(&m, &d.keys.material.outline_mask).filter(|p| !p.starts_with(d.paths.materials.defaults.as_str()));
@@ -403,12 +381,12 @@ fn texture_alpha<R: tauri::Runtime>(
         path
     };
     // Always start from the original, so doing it again replaces the last patch.
-    let orig = read_base(&vpk, &texture, &state).map_err(|e| format!("{texture}: {e}"))?;
+    let orig = v.below(Kind::Texture, &texture).map_err(|e| format!("{texture}: {e}"))?;
     let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
     let p = dl_preview::patch_alpha(&orig, &png).map_err(|e| e.to_string())?;
     let mut outline_done = None;
     if let Some(op) = &outline_path {
-        let mask = read_base(&vpk, op, &state).map_err(|e| format!("{op}: {e}"))?;
+        let mask = v.below(Kind::Texture, op).map_err(|e| format!("{op}: {e}"))?;
         let m = dl_preview::outline_mask(&mask, &p.alpha).map_err(|e| e.to_string())?;
         state.tex_edits.lock().unwrap().insert(op.clone(), TexEdit { bytes: m.into(), transparent: 0.0 });
         outline_done = Some(op.clone());
@@ -451,9 +429,9 @@ fn texture_image<R: tauri::Runtime>(
     keep_shape: Option<bool>,
     state: State<AppState>,
 ) -> Result<TexImage, String> {
-    let vpk = open_archive(&state)?;
+    let v = view(&state)?;
     let (texture, extra) = if path.ends_with(".vmat_c") {
-        let m = read_base(&vpk, &path, &state)?;
+        let m = v.below(Kind::Texture, &path).map_err(|e| e.to_string())?;
         let mut all = material_picture_textures(&m);
         if all.is_empty() {
             return Err(format!("{path}: no color texture in this material"));
@@ -463,13 +441,13 @@ fn texture_image<R: tauri::Runtime>(
     } else {
         (path, vec![])
     };
-    let cur = read_edited(&vpk, &texture, &state).map_err(|e| format!("{texture}: {e}"))?;
+    let cur = v.upto(Kind::Texture, &texture).map_err(|e| format!("{texture}: {e}"))?;
     let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
     let p = dl_preview::replace_image_shaped(&cur, &png, keep_shape.unwrap_or(true)).map_err(|e| e.to_string())?;
     // The shader's other copies of the picture get it too, or the old one shows through in game.
     let mut also = vec![];
     for t in &extra {
-        if let Ok(b) = read_edited(&vpk, t, &state) {
+        if let Ok(b) = v.upto(Kind::Texture, t) {
             if let Ok(x) = dl_preview::replace_image(&b, &png) {
                 state.tex_edits.lock().unwrap().insert(t.clone(), TexEdit { bytes: x.vtex_c.into(), transparent: x.transparent });
                 also.push(t.clone());
@@ -533,21 +511,19 @@ impl Prepared {
         if let Some(s) = self.session.get() {
             return Ok(s.clone());
         }
-        let vpk = open_archive(state)?;
-        let bytes = read_edited(&vpk, &self.path, state)?;
-        let s = ModelSession::open(&bytes, &self.path, &resolver(vpk, state)).map_err(|e| e.to_string())?;
+        let v = view(state)?;
+        let bytes = v.current(&self.path).map_err(|e| e.to_string())?;
+        let s = ModelSession::open(&bytes, &self.path, &VpkResolver(v)).map_err(|e| e.to_string())?;
         Ok(self.session.get_or_init(|| Arc::new(s)).clone())
     }
 }
 
-/// Whether the user changed this file (or, for a folder listed as `L:dir|suffix`, one in it).
-fn edited(state: &State<AppState>, path: &str) -> bool {
-    let models = state.model_edits.lock().unwrap();
-    let clips = state.clip_edits.lock().unwrap();
-    if let Some((dir, _)) = path.strip_prefix("L:").and_then(|p| p.split_once('|')) {
-        return clips.keys().chain(models.values().flat_map(|e| e.files.keys())).any(|k| k.starts_with(dir));
+/// Whether an edit changed this file (or, for a folder listed as `L:dir|suffix`, one in it).
+fn edited(v: &View, path: &str) -> bool {
+    match path.strip_prefix("L:").and_then(|p| p.split_once('|')) {
+        Some((dir, _)) => v.edited_under(dir),
+        None => v.is_edited(path),
     }
-    clips.contains_key(path) || state.tex_edits.lock().unwrap().contains_key(path) || models.values().any(|e| e.files.contains_key(path))
 }
 
 const PREVIEW_CACHE: usize = 4;
@@ -566,13 +542,13 @@ fn prepare(state: &State<AppState>, path: &str) -> Result<Arc<Prepared>, String>
     if let Some(p) = cached(state, path) {
         return Ok(p);
     }
-    let vpk = open_archive(state)?;
-    let kept = state.cache.model(path, &vpk, &|p| edited(state, p));
+    let v = view(state)?;
+    let kept = state.cache.model(path, v.layers(), &|p| edited(&v, p));
     let p = Arc::new(if let Some((summary, glb)) = kept {
         Prepared { path: path.to_string(), session: Default::default(), summary, glb }
     } else {
-        let bytes = read_edited(&vpk, path, state)?;
-        let src = resolver(vpk, state);
+        let bytes = v.current(path).map_err(|e| e.to_string())?;
+        let src = VpkResolver(v);
         let session = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
         let summary = session.summary(&src);
         let glb = session.glb(&src, 1024).map_err(|e| e.to_string())?;
@@ -699,8 +675,8 @@ fn model_glb(state: State<AppState>) -> Result<tauri::ipc::Response, String> {
 /// then a skeleton-only `.glb` holding just that animation.
 #[tauri::command(async)]
 fn model_clip_glb(index: usize, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
-    let (vpk, session) = (open_archive(&state)?, open_session(&state)?.session(&state)?);
-    let clip = session.clip_glb(index, &resolver(vpk, &state)).map_err(|e| e.to_string())?;
+    let (v, session) = (view(&state)?, open_session(&state)?.session(&state)?);
+    let clip = session.clip_glb(index, &VpkResolver(v)).map_err(|e| e.to_string())?;
     let json = serde_json::to_vec(&clip.info).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(4 + json.len() + clip.glb.len());
     out.extend_from_slice(&(json.len() as u32).to_le_bytes());
@@ -916,19 +892,11 @@ fn voice_search(filter: VoiceFilter, offset: usize, limit: usize, state: State<A
     Ok(VoicePage { matches, rows })
 }
 
-/// The compiled clip as it stands now: the user's replacement, else the VPK's own.
-fn current_clip(clip: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {
-    if let Some(b) = state.voice_edits.lock().unwrap().get(clip) {
-        return Ok(b.to_vec());
-    }
-    open_archive(state)?.read(clip).map_err(|e| format!("{clip}: {e}"))
-}
-
 /// MP3 bytes of one clip (`.vsnd_c` path from a voice row), for an `<audio>` element.
 /// Plays the user's replacement if there is one.
 #[tauri::command(async)]
 fn voice_audio(clip: String, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
-    let bytes = current_clip(&clip, &state)?;
+    let bytes = view(&state)?.current(&clip).map_err(|e| format!("{clip}: {e}"))?;
     let mp3 = dl_voice::clip_mp3(&bytes).map_err(|e| format!("{clip}: {e}"))?;
     Ok(tauri::ipc::Response::new(mp3))
 }
@@ -951,8 +919,10 @@ fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>)
     let mp3 = dl_voice::load_as_mp3(std::path::Path::new(&audio_path)).map_err(|e| e.to_string())?;
     let mut minted = Vec::with_capacity(clips.len());
     let mut last = None;
+    let v = view(&state)?;
     for clip in clips {
-        let donor = current_clip(&clip, &state)?;
+        // The clip as it stands now is the template.
+        let donor = v.upto(Kind::Voice, &clip).map_err(|e| format!("{clip}: {e}"))?;
         let (compiled, info) = dl_voice::mint_clip(&donor, &mp3).map_err(|e| format!("{clip}: {e}"))?;
         last = Some(info);
         minted.push((clip, compiled));
@@ -1173,7 +1143,7 @@ fn voice_tree(filter: VoiceFilter, state: State<AppState>) -> Result<Vec<dl_voic
 /// Save a clip's audio (the replacement if there is one) as an `.mp3` file.
 #[tauri::command(async)]
 fn voice_save_clip(clip: String, out_path: String, state: State<AppState>) -> Result<(), String> {
-    let bytes = current_clip(&clip, &state)?;
+    let bytes = view(&state)?.current(&clip).map_err(|e| format!("{clip}: {e}"))?;
     let mp3 = dl_voice::clip_mp3(&bytes).map_err(|e| format!("{clip}: {e}"))?;
     std::fs::write(&out_path, mp3).map_err(|e| format!("{out_path}: {e}"))
 }
@@ -1184,34 +1154,6 @@ struct PackResult {
     files: usize,
     edited: usize,
     bytes: u64,
-}
-
-/// Every edit waiting to be packed: voice clips and recolored particles (path -> new file).
-fn all_edits(state: &State<AppState>) -> std::collections::BTreeMap<String, Blob> {
-    let mut edits = state.voice_edits.lock().unwrap().clone();
-    for (path, e) in state.vfx_edits.lock().unwrap().iter() {
-        edits.insert(path.clone(), e.bytes.clone());
-    }
-    // A replaced model brings its own textures; your image edits on them go on top.
-    for e in state.model_edits.lock().unwrap().values() {
-        for (path, b) in &e.files {
-            edits.insert(path.clone(), b.clone());
-        }
-    }
-    for (path, e) in state.tex_edits.lock().unwrap().iter() {
-        edits.insert(path.clone(), e.bytes.clone());
-    }
-    for (path, e) in state.anim_edits.lock().unwrap().iter() {
-        edits.insert(path.clone(), e.bytes.clone());
-    }
-    for (path, b) in state.clip_edits.lock().unwrap().iter() {
-        edits.insert(path.clone(), b.clone());
-    }
-    // Tuned physics is written on top of the model (a replaced one included).
-    for (path, e) in state.phys_edits.lock().unwrap().iter() {
-        edits.insert(path.clone(), e.bytes.clone());
-    }
-    edits
 }
 
 /// The edits as the archive writer takes them: the bytes are copied here.
@@ -1284,7 +1226,7 @@ fn write_pack(
 #[tauri::command(async)]
 fn pack_vpk(output: String, only_edits: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<PackResult, String> {
     let layers = open_archive(&state)?;
-    let edits = all_edits(&state);
+    let edits = view(&state)?.edits();
     if only_edits && edits.is_empty() {
         return Err("No edits to pack yet.".into());
     }
@@ -1369,7 +1311,7 @@ fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Opti
     if extra::is_dirty(&state) {
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
-    let edits = all_edits(&state);
+    let edits = view(&state)?.edits();
     let pak = pak_name
         .filter(|p| {
             let l = p.to_ascii_lowercase();
@@ -1604,14 +1546,15 @@ fn heat_template(layers: &Layers) -> Result<&'static dl_vfx::heat::Template, Str
 /// white-hot, yellow, orange, red...). Builds on a recolor already saved for the file.
 #[tauri::command(async)]
 fn vfx_heat(paths: Vec<String>, stops: Vec<dl_vfx::heat::Stop>, state: State<AppState>) -> Result<Vec<VfxApplied>, String> {
-    let layers = open_archive(&state)?;
-    let tpl = heat_template(&layers)?;
+    let v = view(&state)?;
+    let tpl = heat_template(v.layers())?;
     let mut out = Vec::new();
     for path in paths {
+        // On a recolor, not on a hidden effect.
         let current = state.vfx_edits.lock().unwrap().get(&path).filter(|e| !e.hidden).map(|e| e.bytes.clone());
         let res = match current {
             Some(b) => Ok(b),
-            None => layers.read(&path).map(Blob::from).map_err(|e| e.to_string()),
+            None => v.below(Kind::Particle, &path).map_err(|e| e.to_string()),
         }
         .and_then(|b| dl_vfx::heat::heat_vpcf(&b, &stops, tpl));
         match res {
@@ -1697,6 +1640,7 @@ fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) {
     let (Ok(game), Ok(mine)) = (base.read(e), layers.read(model)) else { return };
     if let Ok(Some(fixed)) = dl_vfx::anim::restore_menu_cameras(&mine, &game) {
         state.clip_edits.lock().unwrap().insert(model.to_string(), fixed.into());
+        held(&state.preview_cache).clear();
     }
 }
 
@@ -1880,7 +1824,7 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
         let template = layers.read(&template_path).map_err(|e| e.to_string())?;
         let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).ok_or("unexpected skeleton path")?;
         let vm = layers.read(&model).map_err(|e| format!("{model}: {e}"))?;
-        dl_vfx::anim::clip_from_embedded(&template, &skel, &vm, name)?
+        Blob::from(dl_vfx::anim::clip_from_embedded(&template, &skel, &vm, name)?)
     } else {
         game_clip(&layers, &path)?
     };
@@ -1889,7 +1833,7 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
     if !on {
         soft.remove(&path);
         if embedded.is_some() {
-            edits.insert(path, base.clone().into());
+            edits.insert(path, base.clone());
         } else {
             edits.remove(&path);
         }
@@ -1907,20 +1851,17 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
 
 /// A game clip as the game has it (an opened mod may hold an edited copy from an earlier
 /// build; edits always start from the game's file).
-fn game_clip(layers: &Layers, path: &str) -> Result<Vec<u8>, String> {
-    if let Some(e) = layers.base().and_then(|b| b.get(path)) {
-        return layers.base().unwrap().read(e).map_err(|e| format!("{path}: {e}"));
-    }
-    layers.read(path).map_err(|e| format!("{path}: {e}"))
+fn game_clip(layers: &Arc<Layers>, path: &str) -> Result<Blob, String> {
+    View::new(layers.clone()).game(path).map_err(|e| format!("{path}: {e}"))
 }
 
 /// Rebuild every placed copy from its source as it is now (softened or not).
-fn refresh_placed(layers: &Layers, state: &AppState) -> Result<(), String> {
+fn refresh_placed(layers: &Arc<Layers>, state: &AppState) -> Result<(), String> {
     let placed = state.placed_clips.lock().unwrap().clone();
     for (copy, (source, slot, skeleton)) in placed {
         let src = match state.clip_edits.lock().unwrap().get(&source).cloned() {
             Some(b) => b,
-            None => Blob::from(game_clip(layers, &source)?),
+            None => game_clip(layers, &source)?,
         };
         let reference = game_clip(layers, &slot)?;
         let skel = dl_vfx::anim::decode_skeleton(&layers.read(&format!("{skeleton}_c")).map_err(|e| format!("{skeleton}: {e}"))?)?;
@@ -2377,7 +2318,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         std::fs::copy(&out, &bak).map_err(|e| format!("could not keep a copy of {name}: {e}"))?;
         backup = Some(bak.display().to_string());
     }
-    let edits = all_edits(&state);
+    let edits = view(&state)?.edits();
     let (files, edited, bytes) = write_pack(&out, &layers, packed(edits), false, omit)?;
     if replacing_opened {
         // The old file is gone: read the new one, so the app keeps working on what is in the game.

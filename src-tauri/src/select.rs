@@ -12,7 +12,8 @@ use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
 use tauri::State;
 
-use super::{open_archive, read_edited, AppState, TexEdit};
+use super::{open_archive, view, AppState, TexEdit};
+use dl_workspace::{Kind, View};
 
 fn images() -> &'static str {
     dl_data::newest().paths.panorama.images.as_str()
@@ -153,16 +154,17 @@ pub struct HeroText {
 #[tauri::command(async)]
 pub fn select_text(code: String, state: State<AppState>) -> Result<HeroText, String> {
     let h = hero(&state, &code)?;
-    let l = open_archive(&state)?;
-    let title = h.titles.first().and_then(|p| read_edited(&l, p, &state).ok()).and_then(|b| title_svg(&b));
-    let files = name_files(&l);
+    let v = view(&state)?;
+    let l = v.layers();
+    let title = h.titles.first().and_then(|p| v.current(p).ok()).and_then(|b| title_svg(&b));
+    let files = name_files(l);
     let path = files.iter().find(|p| p.ends_with("_english.txt"));
     let token = format!("hero_{code}:n");
-    let base = path.and_then(|p| name_text(&l, p));
-    let now = path.and_then(|p| edited_text(&state, p)).or_else(|| base.clone());
+    let base = path.and_then(|p| name_text(l, p));
+    let now = path.and_then(|p| edited_text(&v, p)).or_else(|| base.clone());
     let value = |t: &Option<String>| t.as_ref().and_then(|t| token_value(t, &token).map(str::to_string));
-    let edits = state.tex_edits.lock().unwrap();
-    Ok(HeroText { title, name_edited: value(&now) != value(&base), name: value(&now), title_edited: h.titles.iter().any(|t| edits.contains_key(t)) })
+    let title_edited = h.titles.iter().any(|t| v.edit(Kind::Texture, t).is_some());
+    Ok(HeroText { title, name_edited: value(&now) != value(&base), name: value(&now), title_edited })
 }
 
 // ---- The title ------------------------------------------------------------------------------
@@ -530,8 +532,8 @@ pub(crate) fn name_text(l: &Layers, path: &str) -> Option<String> {
     String::from_utf8(b).ok()
 }
 
-fn edited_text(state: &State<AppState>, path: &str) -> Option<String> {
-    String::from_utf8(state.tex_edits.lock().unwrap().get(path)?.bytes.to_vec()).ok()
+fn edited_text(v: &View, path: &str) -> Option<String> {
+    String::from_utf8(v.edit(Kind::Texture, path)?.to_vec()).ok()
 }
 
 /// Where the value of `"token" "value"` is in `text`.
@@ -584,11 +586,12 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
             return Err("use a name of 1 to 40 letters, without quotes or brackets".into());
         }
     }
-    let l = open_archive(&state)?;
+    let v = view(&state)?;
+    let l = v.layers();
     let mut found = false;
-    for path in name_files(&l) {
-        let Some(base) = name_text(&l, &path) else { continue };
-        let now = edited_text(&state, &path).unwrap_or_else(|| base.clone());
+    for path in name_files(l) {
+        let Some(base) = name_text(l, &path) else { continue };
+        let now = edited_text(&v, &path).unwrap_or_else(|| base.clone());
         found |= token_span(&now, &format!("hero_{code}:n")).is_some();
         let new = renamed(&now, &base, &code, name.as_deref());
         let mut edits = state.tex_edits.lock().unwrap();
