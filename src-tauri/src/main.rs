@@ -20,7 +20,7 @@ mod stock;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::ModelSession;
 use dl_voice::{Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
-use dl_workspace::{Blob, Kind, View};
+use dl_workspace::{Blob, Kind, Shared, View};
 use s2_vpk::{write_vpk, Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -83,6 +83,39 @@ struct AppState {
     history: extra::History,
     /// Pictures and models of the game kept on disk, when the user wants that.
     cache: Arc<cache::Cache>,
+}
+
+/// Every edit of the opened mod. A clone shares every map, so an undo step costs a few pointers;
+/// a map is copied when it is first changed after a clone.
+#[derive(Clone, Default)]
+struct Edits {
+    /// Clips the user replaced: `.vsnd_c` path -> the new compiled file.
+    voice_edits: Shared<std::collections::BTreeMap<String, Blob>>,
+    /// The edits above that are silence (muted), not the user's own audio.
+    voice_muted: Shared<std::collections::BTreeSet<String>>,
+    /// Recolored particle files: `.vpcf_c` path -> the new file and how many colors changed.
+    vfx_edits: Shared<std::collections::BTreeMap<String, VfxEdit>>,
+    /// Textures given a new alpha or picture, hero titles and name files: path -> the rebuilt file
+    /// and how much of it is see-through.
+    tex_edits: Shared<std::collections::BTreeMap<String, TexEdit>>,
+    /// Animation graph variations with swapped clips: graph path -> swaps (original clip -> new
+    /// clip) and the rebuilt file.
+    anim_edits: Shared<std::collections::BTreeMap<String, AnimEdit>>,
+    /// Clips re-encoded with their neck turn spread out, placed copies and the camera repair:
+    /// path -> new file.
+    clip_edits: Shared<std::collections::BTreeMap<String, Blob>>,
+    /// Which of `clip_edits` have their neck twist softened.
+    soft_clips: Shared<std::collections::BTreeSet<String>>,
+    /// Old-format animations turned into clips: `.vnmclip_c` path -> the clip they were placed
+    /// to match (the graph slot they went into).
+    clip_templates: Shared<std::collections::BTreeMap<String, String>>,
+    /// Copies of game clips moved to where a menu slot's own clip stands: copy `.vnmclip_c`
+    /// path -> (source clip `_c` path, slot clip `_c` path, skeleton).
+    placed_clips: Shared<std::collections::BTreeMap<String, (String, String, String)>>,
+    /// Replaced models: target `.vmdl_c` path -> the new model and the files it brings along.
+    model_edits: Shared<std::collections::BTreeMap<String, ModelEdit>>,
+    /// Models with tuned physics: `.vmdl_c` path -> the rebuilt model and its settings.
+    phys_edits: Shared<std::collections::BTreeMap<String, physics::PhysEdit>>,
 }
 
 #[derive(Clone)]

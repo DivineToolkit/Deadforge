@@ -6,36 +6,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dl_preview::ModelSession;
-use dl_workspace::{Blob, View};
+use dl_workspace::{Shared, View};
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 
-use super::{open_archive, physics::PhysEdit, AnimEdit, AppState, ModelEdit, TexEdit, VfxEdit, VpkResolver};
+use super::{open_archive, physics::PhysEdit, AnimEdit, AppState, Edits, ModelEdit, TexEdit, VfxEdit, VpkResolver};
 
 // ---- Undo -----------------------------------------------------------------------------------
-
-/// Every edit map at one moment.
-#[derive(Clone, Default)]
-pub struct Snapshot {
-    voice: BTreeMap<String, Blob>,
-    muted: BTreeSet<String>,
-    vfx: BTreeMap<String, VfxEdit>,
-    tex: BTreeMap<String, TexEdit>,
-    anim: BTreeMap<String, AnimEdit>,
-    clips: BTreeMap<String, Blob>,
-    soft: BTreeSet<String>,
-    templates: BTreeMap<String, String>,
-    placed: BTreeMap<String, (String, String, String)>,
-    models: BTreeMap<String, ModelEdit>,
-    phys: BTreeMap<String, PhysEdit>,
-}
 
 /// Undo history and whether there are changes not yet saved.
 #[derive(Default)]
 pub struct History {
-    pub undo: Mutex<Vec<(String, Snapshot)>>,
-    pub redo: Mutex<Vec<(String, Snapshot)>>,
+    pub undo: Mutex<Vec<(String, Edits)>>,
+    pub redo: Mutex<Vec<(String, Edits)>>,
     pub dirty: Mutex<bool>,
     /// The game VPK opened by the model extractor (separate from the opened mod).
     pub extractor: Mutex<Option<Arc<Layers>>>,
@@ -45,34 +29,34 @@ pub struct History {
 
 const UNDO_LEVELS: usize = 30;
 
-fn snapshot(s: &AppState) -> Snapshot {
-    Snapshot {
-        voice: s.voice_edits.lock().unwrap().clone(),
-        muted: s.voice_muted.lock().unwrap().clone(),
-        vfx: s.vfx_edits.lock().unwrap().clone(),
-        tex: s.tex_edits.lock().unwrap().clone(),
-        anim: s.anim_edits.lock().unwrap().clone(),
-        clips: s.clip_edits.lock().unwrap().clone(),
-        soft: s.soft_clips.lock().unwrap().clone(),
-        templates: s.clip_templates.lock().unwrap().clone(),
-        placed: s.placed_clips.lock().unwrap().clone(),
-        models: s.model_edits.lock().unwrap().clone(),
-        phys: s.phys_edits.lock().unwrap().clone(),
+fn snapshot(s: &AppState) -> Edits {
+    Edits {
+        voice_edits: Shared::new(s.voice_edits.lock().unwrap().clone()),
+        voice_muted: Shared::new(s.voice_muted.lock().unwrap().clone()),
+        vfx_edits: Shared::new(s.vfx_edits.lock().unwrap().clone()),
+        tex_edits: Shared::new(s.tex_edits.lock().unwrap().clone()),
+        anim_edits: Shared::new(s.anim_edits.lock().unwrap().clone()),
+        clip_edits: Shared::new(s.clip_edits.lock().unwrap().clone()),
+        soft_clips: Shared::new(s.soft_clips.lock().unwrap().clone()),
+        clip_templates: Shared::new(s.clip_templates.lock().unwrap().clone()),
+        placed_clips: Shared::new(s.placed_clips.lock().unwrap().clone()),
+        model_edits: Shared::new(s.model_edits.lock().unwrap().clone()),
+        phys_edits: Shared::new(s.phys_edits.lock().unwrap().clone()),
     }
 }
 
-fn restore(s: &AppState, v: Snapshot) {
-    *s.voice_edits.lock().unwrap() = v.voice;
-    *s.voice_muted.lock().unwrap() = v.muted;
-    *s.vfx_edits.lock().unwrap() = v.vfx;
-    *s.tex_edits.lock().unwrap() = v.tex;
-    *s.anim_edits.lock().unwrap() = v.anim;
-    *s.clip_edits.lock().unwrap() = v.clips;
-    *s.soft_clips.lock().unwrap() = v.soft;
-    *s.clip_templates.lock().unwrap() = v.templates;
-    *s.placed_clips.lock().unwrap() = v.placed;
-    *s.model_edits.lock().unwrap() = v.models;
-    *s.phys_edits.lock().unwrap() = v.phys;
+fn restore(s: &AppState, v: Edits) {
+    *s.voice_edits.lock().unwrap() = (*v.voice_edits).clone();
+    *s.voice_muted.lock().unwrap() = (*v.voice_muted).clone();
+    *s.vfx_edits.lock().unwrap() = (*v.vfx_edits).clone();
+    *s.tex_edits.lock().unwrap() = (*v.tex_edits).clone();
+    *s.anim_edits.lock().unwrap() = (*v.anim_edits).clone();
+    *s.clip_edits.lock().unwrap() = (*v.clip_edits).clone();
+    *s.soft_clips.lock().unwrap() = (*v.soft_clips).clone();
+    *s.clip_templates.lock().unwrap() = (*v.clip_templates).clone();
+    *s.placed_clips.lock().unwrap() = (*v.placed_clips).clone();
+    *s.model_edits.lock().unwrap() = (*v.model_edits).clone();
+    *s.phys_edits.lock().unwrap() = (*v.phys_edits).clone();
     s.preview_cache.lock().unwrap().clear();
 }
 
@@ -223,36 +207,36 @@ pub fn edits_save(state: State<AppState>) -> Result<EditState, String> {
         Ok(name)
     };
     let mut m = Manifest { vpk: layers.top().dir_path().display().to_string(), ..Default::default() };
-    for (p, b) in &snap.voice {
+    for (p, b) in snap.voice_edits.iter() {
         m.voice.push((p.clone(), blob(b)?));
     }
-    m.muted = snap.muted.iter().cloned().collect();
-    for (p, e) in &snap.vfx {
+    m.muted = snap.voice_muted.iter().cloned().collect();
+    for (p, e) in snap.vfx_edits.iter() {
         m.vfx.push((p.clone(), blob(&e.bytes)?, e.changed, e.skipped));
         if e.hidden {
             m.vfx_hidden.push(p.clone());
         }
     }
-    for (p, e) in &snap.tex {
+    for (p, e) in snap.tex_edits.iter() {
         m.tex.push((p.clone(), blob(&e.bytes)?, e.transparent));
     }
-    for (p, e) in &snap.anim {
+    for (p, e) in snap.anim_edits.iter() {
         m.anim.push((p.clone(), blob(&e.bytes)?, e.swaps.clone(), e.loops.clone()));
     }
-    for (p, b) in &snap.clips {
+    for (p, b) in snap.clip_edits.iter() {
         m.clips.push((p.clone(), blob(b)?));
     }
-    m.soft = snap.soft.iter().cloned().collect();
-    m.templates = snap.templates.clone();
-    m.placed = snap.placed.clone();
-    for (t, e) in &snap.models {
+    m.soft = snap.soft_clips.iter().cloned().collect();
+    m.templates = (*snap.clip_templates).clone();
+    m.placed = (*snap.placed_clips).clone();
+    for (t, e) in snap.model_edits.iter() {
         let mut files = Vec::new();
         for (p, b) in &e.files {
             files.push((p.clone(), blob(b)?));
         }
         m.models.push((t.clone(), e.source.clone(), e.model.clone(), files, e.missing.clone()));
     }
-    for (p, e) in &snap.phys {
+    for (p, e) in snap.phys_edits.iter() {
         m.phys.push((p.clone(), blob(&e.bytes)?, e.settings.clone(), e.skipped));
     }
     std::fs::write(tmp.join("manifest.json"), serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
@@ -270,35 +254,35 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     let m: Manifest = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).map_err(|_| "nothing saved for this VPK")?)
         .map_err(|e| format!("the save is damaged: {e}"))?;
     let read = |b: &str| std::fs::read(dir.join(b)).map_err(|e| format!("{b}: {e}"));
-    let mut s = Snapshot::default();
+    let mut s = Edits::default();
     for (p, b) in &m.voice {
-        s.voice.insert(p.clone(), read(b)?.into());
+        s.voice_edits.insert(p.clone(), read(b)?.into());
     }
-    s.muted = m.muted.into_iter().collect();
+    *s.voice_muted = m.muted.into_iter().collect();
     for (p, b, changed, skipped) in &m.vfx {
-        s.vfx.insert(p.clone(), VfxEdit { bytes: read(b)?.into(), changed: *changed, skipped: *skipped, hidden: m.vfx_hidden.contains(p) });
+        s.vfx_edits.insert(p.clone(), VfxEdit { bytes: read(b)?.into(), changed: *changed, skipped: *skipped, hidden: m.vfx_hidden.contains(p) });
     }
     for (p, b, t) in &m.tex {
-        s.tex.insert(p.clone(), TexEdit { bytes: read(b)?.into(), transparent: *t });
+        s.tex_edits.insert(p.clone(), TexEdit { bytes: read(b)?.into(), transparent: *t });
     }
     for (p, b, swaps, loops) in &m.anim {
-        s.anim.insert(p.clone(), AnimEdit { swaps: swaps.clone(), loops: loops.clone(), bytes: read(b)?.into() });
+        s.anim_edits.insert(p.clone(), AnimEdit { swaps: swaps.clone(), loops: loops.clone(), bytes: read(b)?.into() });
     }
     for (p, b) in &m.clips {
-        s.clips.insert(p.clone(), read(b)?.into());
+        s.clip_edits.insert(p.clone(), read(b)?.into());
     }
-    s.soft = m.soft.into_iter().collect();
-    s.templates = m.templates;
-    s.placed = m.placed;
+    *s.soft_clips = m.soft.into_iter().collect();
+    *s.clip_templates = m.templates;
+    *s.placed_clips = m.placed;
     for (t, source, model, files, missing) in &m.models {
         let mut f = BTreeMap::new();
         for (p, b) in files {
             f.insert(p.clone(), read(b)?.into());
         }
-        s.models.insert(t.clone(), ModelEdit { source: source.clone(), model: model.clone(), files: f, missing: missing.clone() });
+        s.model_edits.insert(t.clone(), ModelEdit { source: source.clone(), model: model.clone(), files: f, missing: missing.clone() });
     }
     for (p, b, settings, skipped) in &m.phys {
-        s.phys.insert(p.clone(), PhysEdit { bytes: read(b)?.into(), settings: settings.clone(), skipped: *skipped });
+        s.phys_edits.insert(p.clone(), PhysEdit { bytes: read(b)?.into(), settings: settings.clone(), skipped: *skipped });
     }
     let before = snapshot(&state);
     state.history.undo.lock().unwrap().push(("load saved changes".into(), before));
