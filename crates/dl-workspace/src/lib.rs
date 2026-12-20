@@ -1,10 +1,18 @@
-//! One view of a path's bytes: the edits over the opened mod over the game. Edits apply in
-//! [`Kind`] order, the order a pack writes them, so on one path a later kind wins.
+//! The edits of an opened mod. [`View`] is one view of a path's bytes, the edits over the opened
+//! mod over the game; edits apply in [`Kind`] order, the order a pack writes them, so on one path
+//! a later kind wins. [`Shared`] lets snapshots of the edits share their maps, [`History`] keeps
+//! undo and redo over them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use s2_vpk::{Layers, VpkError};
+
+mod history;
+mod shared;
+
+pub use history::{History, LEVELS};
+pub use shared::Shared;
 
 /// File bytes, shared: a clone copies a pointer, not the bytes.
 pub type Blob = bytes::Bytes;
@@ -222,5 +230,21 @@ mod tests {
         let v = View::new(l).with(Kind::ModelSwap, [("big.bin".to_string(), big.clone())]);
         let w = v.clone();
         assert_eq!(w.current("big.bin").unwrap().as_ptr(), big.as_ptr());
+    }
+
+    #[test]
+    fn kinds_stand_in_their_order() {
+        assert!(Kind::ALL.iter().enumerate().all(|(i, k)| k.at() == i));
+    }
+
+    #[test]
+    fn voice_comes_first_and_game_ignores_edits() {
+        let (_d, l) = layers("voice");
+        let v = View::new(l).with(Kind::Voice, one("b.txt", b"voice")).with(Kind::Texture, one("m/d.txt", b"edited d"));
+        assert_eq!(v.below(Kind::Voice, "b.txt").unwrap(), "mod b");
+        assert_eq!(v.upto(Kind::Voice, "b.txt").unwrap(), "voice");
+        assert_eq!(v.below(Kind::Particle, "b.txt").unwrap(), "voice");
+        assert_eq!(v.game("m/d.txt").unwrap(), "mod d");
+        assert!(v.game("none.txt").is_err());
     }
 }
