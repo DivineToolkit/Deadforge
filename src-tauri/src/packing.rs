@@ -92,6 +92,8 @@ pub fn extract_vpk(paths: Vec<String>, folders: Vec<String>, game: Option<bool>,
     let mut total = 0usize;
     let files = want.into_keys().map(|p| {
         let b = v.current(&p).map(Vec::from).map_err(|e| format!("{p}: {e}"))?;
+        // As in a pack: a larger Panorama image gets its drawn size.
+        let b = crate::panorama::filled(&l, &game_path(&p), &b)?.unwrap_or(b);
         total += b.len();
         if total > 3_500_000_000 {
             return Err("that is more than 3.5 GB: pick less".to_string());

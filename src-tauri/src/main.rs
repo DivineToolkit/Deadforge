@@ -1196,7 +1196,7 @@ fn write_pack(
             *b = h;
         }
     }
-    panorama::fill_resized(layers, &mut files);
+    panorama::fill_resized(layers, &mut files)?;
     // Paths that differ only by case are one file; the last copy wins.
     let count = files.iter().map(|(p, _)| p.as_str()).collect::<std::collections::HashSet<_>>().len();
     let name = out.file_name().and_then(|n| n.to_str()).ok_or("bad file name")?;

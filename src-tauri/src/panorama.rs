@@ -2,33 +2,41 @@
 //! size of its own.
 
 use s2_texture::Texture;
-use s2_vpk::{Layers, VpkArchive};
+use s2_vpk::Layers;
 
-/// Gives every Panorama texture in `files` whose size differs from the game's copy a fill size of its own size:
-/// without it Panorama keeps the size the game's styles record and shows only the top-left part of a larger image.
-pub(crate) fn fill_resized(layers: &Layers, files: &mut [(String, Vec<u8>)]) {
-    let game = if layers.opened_game() { Some(layers.top()) } else { layers.base() };
-    let Some(game) = game else { return };
-    for (path, bytes) in files.iter_mut().filter(|(p, _)| p.starts_with("panorama/") && p.ends_with(".vtex_c")) {
-        if let Some(filled) = filled(game, path, bytes) {
-            *bytes = filled;
+/// Gives every Panorama texture in `files` that is larger than the game's copy on a side a fill size of its own size:
+/// without it Panorama keeps the size the game's styles record and shows only the top-left part of the image.
+pub(crate) fn fill_resized(layers: &Layers, files: &mut [(String, Vec<u8>)]) -> Result<(), String> {
+    for (path, bytes) in files.iter_mut() {
+        if let Some(f) = filled(layers, path, bytes)? {
+            *bytes = f;
         }
     }
+    Ok(())
 }
 
+/// `bytes` with the fill size it needs, `None` when it needs none; an image that needs one and cannot get it fails.
 // Inline pictures are left alone: a PNG_DXT5 one carries its own size, the others are not checked in game.
-fn filled(game: &VpkArchive, path: &str, bytes: &[u8]) -> Option<Vec<u8>> {
-    let tex = Texture::parse(bytes).ok()?;
+pub(crate) fn filled(layers: &Layers, path: &str, bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    if !(path.starts_with("panorama/") && path.ends_with(".vtex_c")) {
+        return Ok(None);
+    }
+    // Not a texture: nothing here can size it.
+    let Ok(tex) = Texture::parse(bytes) else { return Ok(None) };
     let h = tex.header();
-    if h.format.is_inline() || tex.fill_size().is_some() {
-        return None;
+    if h.format.is_inline() || matches!(tex.fill_size(), Some((w, h)) if w > 0 && h > 0) {
+        return Ok(None);
     }
-    let stock = game.get(path).and_then(|e| game.read(e).ok())?;
-    let stock = Texture::parse(&stock).ok()?;
-    if (stock.header().width, stock.header().height) == (h.width, h.height) {
-        return None;
+    let game = if layers.opened_game() { Some(layers.top()) } else { layers.base() };
+    let game = game.ok_or_else(|| format!("{path}: open the game to pack this image, its size cannot be checked against the game's without it"))?;
+    let Some(entry) = game.get(path) else { return Ok(None) };
+    let stock = game.read(entry).map_err(|e| format!("{path}: the game's copy does not read, so its size cannot be checked: {e}"))?;
+    let stock = Texture::parse(&stock).map_err(|e| format!("{path}: the game's copy does not parse, so its size cannot be checked: {e}"))?;
+    // Not larger on either side: Panorama already draws it whole at the recorded size.
+    if h.width <= stock.header().width && h.height <= stock.header().height {
+        return Ok(None);
     }
-    tex.with_fill_size(h.width, h.height).ok()
+    tex.with_fill_size(h.width, h.height).map(Some).map_err(|e| format!("{path}: the image cannot be given its size: {e}"))
 }
 
 #[cfg(test)]
@@ -38,12 +46,26 @@ mod tests {
 
     // A BGRA8888 texture of one mip and no extra data.
     fn bgra(w: u16, h: u16) -> Vec<u8> {
+        bgra_filled(w, h, None)
+    }
+
+    // The same with a fill size entry when `fill` is given.
+    fn bgra_filled(w: u16, h: u16, fill: Option<(u16, u16)>) -> Vec<u8> {
         let mut data = vec![1, 0, 0, 0];
         data.extend_from_slice(&[0; 16]);
         for v in [w, h, 1] {
             data.extend_from_slice(&v.to_le_bytes());
         }
-        data.extend_from_slice(&[28, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        data.extend_from_slice(&[28, 1, 0, 0, 0, 0]);
+        match fill {
+            None => data.extend_from_slice(&[0; 8]),
+            Some((fw, fh)) => {
+                data.extend_from_slice(&[8, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 8, 0, 0, 0, 128, 0, 0, 0, 0, 0]);
+                data.extend_from_slice(&fw.to_le_bytes());
+                data.extend_from_slice(&fh.to_le_bytes());
+                data.extend_from_slice(&[0; 122]);
+            }
+        }
         let mut buf = s2_resource::ResourceBuf::new(1);
         buf.push(s2_resource::FourCC::DATA, data).unwrap();
         buf.set_tail(vec![255; usize::from(w) * usize::from(h) * 4]);
@@ -69,12 +91,53 @@ mod tests {
         let new = "panorama/images/hud/new_psd.vtex_c";
         let mut files =
             vec![(image.to_string(), bgra(8, 6)), (same.to_string(), bgra(4, 4)), (material.to_string(), bgra(8, 8)), (new.to_string(), bgra(8, 8))];
-        fill_resized(&layers, &mut files);
+        fill_resized(&layers, &mut files).unwrap();
         // Only the Panorama image the game has at another size; the pixels stay.
         let got: Vec<_> = files.iter().map(|(_, b)| fill(b)).collect();
         assert_eq!(got, [Some((8, 6)), None, None, None]);
         assert_eq!(s2_texture::Texture::parse(&files[0].1).unwrap().pixels(), &[255; 8 * 6 * 4][..]);
         drop(layers);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn only_an_image_larger_on_a_side_gets_a_fill_size() {
+        let d = std::env::temp_dir().join(format!("df-panorama-sides-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (game, mod_vpk) = (d.join("pak01_dir.vpk"), d.join("pak02_dir.vpk"));
+        let names = ["larger", "smaller", "mixed", "filled", "zero_fill", "inline"].map(|n| format!("panorama/images/{n}_psd.vtex_c"));
+        let stock: Vec<(String, Vec<u8>)> = names.iter().map(|p| (p.clone(), bgra(4, 4))).collect();
+        s2_vpk::write_vpk(&game, &stock).unwrap();
+        s2_vpk::write_vpk(&mod_vpk, &[("readme.txt".to_string(), b"x".to_vec())]).unwrap();
+        let layers = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), Some(VpkArchive::open(&game).unwrap()));
+        let inline = s2_texture::png_texture(&s2_texture::Image::rgba8(8, 8, vec![255; 256]).unwrap(), s2_texture::Flags(0)).unwrap();
+        let new = [bgra(8, 6), bgra(2, 2), bgra(8, 2), bgra_filled(8, 8, Some((6, 6))), bgra_filled(8, 8, Some((0, 0))), inline];
+        let mut files: Vec<(String, Vec<u8>)> = names.iter().cloned().zip(new).collect();
+        fill_resized(&layers, &mut files).unwrap();
+        let got: Vec<_> = files.iter().map(|(_, b)| fill(b)).collect();
+        // Not larger on either side: it already draws whole at the recorded size. A fill of 0 is none to the engine.
+        assert_eq!(got, [Some((8, 6)), None, Some((8, 2)), Some((6, 6)), Some((8, 8)), None]);
+        drop(layers);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_image_whose_size_cannot_be_checked_fails_the_pack() {
+        let d = std::env::temp_dir().join(format!("df-panorama-fails-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (game, mod_vpk) = (d.join("pak01_dir.vpk"), d.join("pak02_dir.vpk"));
+        let image = "panorama/images/a_psd.vtex_c";
+        s2_vpk::write_vpk(&game, &[(image.to_string(), b"not a texture".to_vec())]).unwrap();
+        s2_vpk::write_vpk(&mod_vpk, &[("readme.txt".to_string(), b"x".to_vec())]).unwrap();
+        let with_game = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), Some(VpkArchive::open(&game).unwrap()));
+        let e = filled(&with_game, image, &bgra(8, 8)).unwrap_err();
+        assert!(e.starts_with("panorama/images/a_psd.vtex_c: the game's copy does not parse"), "{e}");
+        let alone = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), None);
+        let e = filled(&alone, image, &bgra(8, 8)).unwrap_err();
+        assert!(e.contains("open the game to pack this image"), "{e}");
+        // Other files need no game.
+        assert_eq!(filled(&alone, "materials/b.vtex_c", &bgra(8, 8)), Ok(None));
+        drop((with_game, alone));
         let _ = std::fs::remove_dir_all(&d);
     }
 }
