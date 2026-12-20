@@ -538,7 +538,8 @@ fn edited_bytes(v: &View, path: &str) -> Option<Vec<u8>> {
 
 /// A name file read as the game reads it, in the language its name ends in.
 fn loc_file(path: &str, bytes: &[u8]) -> Result<LocFile, String> {
-    let options = s2_loc::Options::default().with_language(s2_loc::language_of(path).unwrap_or("english"));
+    let lang = s2_loc::language_of(path).unwrap_or("english");
+    let options = s2_loc::Options::default().with_language(lang).with_symbols(s2_loc::Symbols::default().with_language(lang));
     LocFile::parse(bytes, &options).map_err(|e| format!("{path}: {e}"))
 }
 
@@ -553,20 +554,54 @@ fn grammar(value: &str) -> &str {
     end.map_or("", |i| &value[..i + 4])
 }
 
-/// `file` with the hero called `name`; without a name, or with the name `base` has, `base`'s own bytes.
-/// Refuses a file the game would ignore or die on, and an edit that adds a load error.
+/// Space-separated `aliases` with the hero's own name swapped for `name`, else `name` added at the end.
+fn search_value(aliases: &str, own: &str, name: &str) -> String {
+    let word = |w: &str| {
+        let whole = |i: usize| (i == 0 || aliases[..i].ends_with(' ')) && (aliases.len() == i + w.len() || aliases[i + w.len()..].starts_with(' '));
+        aliases.match_indices(w).map(|(i, _)| i).find(|&i| !w.is_empty() && whole(i)).map(|i| (i, w.len()))
+    };
+    // A no-break space in the name is often a plain one in the aliases.
+    match word(own).or_else(|| word(&own.replace('\u{a0}', " "))) {
+        Some((i, len)) => format!("{}{name}{}", &aliases[..i], &aliases[i + len..]),
+        None if aliases.is_empty() => name.into(),
+        None => format!("{aliases} {name}"),
+    }
+}
+
+/// `file` with the hero called `name`, else with `base`'s own bytes. Refuses a file the game dies on, and an edit that adds a load error.
 pub(crate) fn renamed(path: &str, file: &[u8], base: &[u8], code: &str, name: Option<&str>) -> Result<Vec<u8>, String> {
-    let base = loc_file(path, base)?;
-    let mut f = loc_file(path, file)?;
+    let tokens = ["", "_search", "_sort"].map(|s| format!("hero_{code}{s}"));
+    // The game reads nothing of a file it ignores: the English file names the hero there.
+    let (Ok(base), Ok(mut f)) = (loc_file(path, base), loc_file(path, file)) else { return Ok(file.to_vec()) };
+    // Any key naming the hero counts, also one past where reading stops.
+    let holds = |x: &LocFile| {
+        let text = match x.as_bytes() {
+            [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+            b => String::from_utf8_lossy(b).into_owned(),
+        }
+        .to_ascii_lowercase();
+        tokens.iter().any(|t| text.contains(&format!("\"{t}\"")) || text.contains(&format!("\"{t}:")))
+    };
+    if !holds(&base) && !holds(&f) {
+        return Ok(file.to_vec());
+    }
     if let Some(d) = base.fatal().or(f.fatal()) {
         return Err(format!("{path}: the game stops with an error on line {} of this file", d.line));
     }
-    for token in ["", "_search", "_sort"].map(|s| format!("hero_{code}{s}")) {
-        let Some(now) = token_value(&f, &token) else { continue };
-        let old = token_value(&base, &token);
-        let done = match name {
-            Some(n) if old.as_deref() != Some(&format!("{}{n}", grammar(&now))) => f.set_against(&base, &token, &format!("{}{n}", grammar(&now))),
-            _ if old.is_some() => f.restore(&base, &token),
+    let old = |t: &str| token_value(&base, t);
+    let main = old(&tokens[0]).or_else(|| token_value(&f, &tokens[0])).unwrap_or_default();
+    let own = &main[grammar(&main).len()..];
+    for (i, token) in tokens.iter().enumerate() {
+        let Some(now) = token_value(&f, token) else { continue };
+        let want = name.map(|n| {
+            let was = old(token).unwrap_or(now);
+            let mark = grammar(&was);
+            let text = if i == 1 { search_value(&was[mark.len()..], own, n) } else { n.to_string() };
+            format!("{mark}{text}")
+        });
+        let done = match want {
+            Some(w) if old(token).as_deref() != Some(&w) => f.set_against(&base, token, &w),
+            _ if old(token).is_some() => f.restore(&base, token),
             _ => continue,
         };
         done.map_err(|e| format!("{path}: the game would not read that name as meant ({e})"))?;
@@ -574,32 +609,48 @@ pub(crate) fn renamed(path: &str, file: &[u8], base: &[u8], code: &str, name: Op
     Ok(f.to_bytes())
 }
 
+/// Every name file `(path, now, base)` with the hero called `name`; `None` or the English original undoes the rename.
+pub(crate) fn renamed_all(files: &[(String, Vec<u8>, Vec<u8>)], code: &str, name: Option<&str>) -> Result<Vec<Vec<u8>>, String> {
+    let english = files.iter().find(|(p, ..)| p.ends_with("_english.txt")).and_then(|(p, _, b)| loc_file(p, b).ok());
+    let original = english.and_then(|f| token_value(&f, &format!("hero_{code}")));
+    let name = name.filter(|n| original.as_deref() != Some(*n));
+    files.iter().map(|(path, now, base)| renamed(path, now, base, code, name)).collect()
+}
+
+fn name_check(n: &str) -> Result<(), String> {
+    if n.contains("#|") {
+        return Err("leave out #| marks: each language's grammar mark is kept for you".into());
+    }
+    if n.is_empty() || n.chars().count() > 40 || n.chars().any(|c| c.is_control() || "\"\\{}".contains(c)) {
+        return Err("use a name of 1 to 40 letters, without quotes or brackets".into());
+    }
+    Ok(())
+}
+
 /// Call the hero `name` in every language (`None`: what it was).
 #[tauri::command(async)]
 pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>) -> Result<(), String> {
     let name = name.map(|n| n.trim().to_string());
     if let Some(n) = &name {
-        if n.is_empty() || n.chars().count() > 40 || n.chars().any(|c| c.is_control() || "\"\\{}".contains(c)) {
-            return Err("use a name of 1 to 40 letters, without quotes or brackets".into());
-        }
+        name_check(n)?;
     }
     let v = view(&state)?;
     let l = v.layers();
     let mut found = false;
-    let mut made = Vec::new();
+    let mut files = Vec::new();
     for path in name_files(l) {
         let Some(base) = name_bytes(l, &path) else { continue };
         let now = edited_bytes(&v, &path).unwrap_or_else(|| base.clone());
         found |= loc_file(&path, &now).is_ok_and(|f| f.get(&format!("hero_{code}")).is_some());
-        let new = renamed(&path, &now, &base, &code, name.as_deref())?;
-        made.push((path, new == base, new));
+        files.push((path, now, base));
     }
     if !found {
         return Err("the game's name files were not found: link the game VPK first".into());
     }
+    let made = renamed_all(&files, &code, name.as_deref())?;
     let mut edits = state.tex_edits.lock().unwrap();
-    for (path, same, new) in made {
-        if same {
+    for ((path, _, base), new) in files.into_iter().zip(made) {
+        if new == base {
             edits.remove(&path);
         } else {
             edits.insert(path, TexEdit { bytes: new.into(), transparent: 0.0 });
@@ -676,8 +727,16 @@ mod tests {
         let err = |path: &str, text: &[u8], name: &str| renamed(path, text, text, "bull", Some(name)).unwrap_err();
         assert!(err(EN, TEXT.as_bytes(), "#|m|#A#|f|#B").contains("LOCFAIL"), "two variants in English");
         let fatal = TEXT.replace("hero_hornet:n", "hero_hornet:N");
-        assert!(err(EN, fatal.as_bytes(), "Bob").contains("line 6"));
-        assert!(err(EN, b"lang { }", "Bob").contains("the game ignores this file"));
+        let hornet = renamed(EN, fatal.as_bytes(), fatal.as_bytes(), "hornet", Some("Bob")).unwrap_err();
+        assert!(hornet.contains("line 6"), "{hornet}");
+        assert!(err(EN, fatal.as_bytes(), "Bob").contains("line 6"), "a hero past the fatal line");
+        // A file without the hero, or one the game ignores, is left as it is.
+        let other = fatal.replace("\t\t\"hero_bull:n\" \"Abrams\"\r\n", "");
+        for bad in [other.as_bytes(), b"lang { }"] {
+            for name in [Some("Bob"), None] {
+                assert_eq!(renamed(EN, bad, bad, "bull", name).unwrap(), bad);
+            }
+        }
         let mut wide = vec![0xFF, 0xFE];
         wide.extend(TEXT.trim_start_matches('\u{feff}').encode_utf16().flat_map(u16::to_le_bytes));
         let bob = renamed(EN, &wide, &wide, "bull", Some("Bob")).unwrap();
@@ -685,6 +744,105 @@ mod tests {
         want.extend(TEXT.trim_start_matches('\u{feff}').replace("Abrams", "Bob").encode_utf16().flat_map(u16::to_le_bytes));
         assert_eq!(bob, want);
         assert_eq!(renamed(EN, &bob, &wide, "bull", None).unwrap(), wide);
+    }
+
+    fn file(lines: &[&str]) -> Vec<u8> {
+        let body: String = lines.iter().map(|l| format!("\t\t{l}\r\n")).collect();
+        format!("\u{feff}\"lang\"\r\n{{\r\n\t\"Tokens\"\r\n\t{{\r\n{body}\t}}\r\n}}\r\n").into_bytes()
+    }
+
+    /// Shaped like the game's own files: aliases in `_search`, grammar marks, a `_sort` reading of its own.
+    fn hornet_files() -> Vec<(String, Vec<u8>)> {
+        let at = |l: &str| format!("{}citadel_gc_hero_names_{l}.txt", names());
+        [
+            ("english", file(&["\"hero_hornet:n\" \"Vindicta\"", "\"hero_hornet_search:n\" \"Vindicta\"", "\"hero_hornet_sort:n\" \"Vindicta\""])),
+            (
+                "russian",
+                file(&[
+                    "\"hero_hornet:n\" \"#|f|#Виндикта\"",
+                    "\"hero_hornet_search:n\" \"#|f|#Виндикта Vindicta\"",
+                    "\"hero_hornet_sort:n\" \"#|f|#Виндикта\"",
+                ]),
+            ),
+            (
+                "ukrainian",
+                file(&[
+                    "\"hero_hornet:n\" \"#|f|#Віндікта\"",
+                    "\"hero_hornet_search:n\" \"#|f|#Віндікта Vindicta\"",
+                    "\"hero_hornet_sort:n\" \"#|f|#Виндікта\"",
+                ]),
+            ),
+            (
+                "japanese",
+                file(&[
+                    "\"hero_hornet:n\" \"ヴィンディクタ\"",
+                    "\"hero_hornet_search:n\" \"ヴィンディクタ ヴぃんでぃくた vindicta\"",
+                    "\"hero_hornet_sort:n\" \"ヴィンディクタ\"",
+                ]),
+            ),
+            ("italian", file(&["\"hero_hornet:n\" \"#|f|#Vindicta\"", "\"hero_hornet_search:n\" \"#|f|#Vendicatrice\""])),
+            ("spanish", file(&["\"hero_hornet:n\" \"#|f|#Rey\u{a0}Rata\"", "\"hero_hornet_search:n\" \"#|f|#Rey Rata\""])),
+        ]
+        .into_iter()
+        .map(|(l, b)| (at(l), b))
+        .collect()
+    }
+
+    fn rename_all(files: &[(String, Vec<u8>)], now: &[Vec<u8>], name: Option<&str>) -> Vec<Vec<u8>> {
+        let list: Vec<(String, Vec<u8>, Vec<u8>)> = files.iter().zip(now).map(|((p, b), n)| (p.clone(), n.clone(), b.clone())).collect();
+        renamed_all(&list, "hornet", name).unwrap()
+    }
+
+    #[test]
+    fn setting_the_english_name_back_drops_the_edit_everywhere() {
+        let files = hornet_files();
+        let base: Vec<Vec<u8>> = files.iter().map(|(_, b)| b.clone()).collect();
+        let golden = rename_all(&files, &base, Some("Golden"));
+        assert!(golden.iter().zip(&base).all(|(g, b)| g != b));
+        for back in [Some("Vindicta"), None] {
+            let undone = rename_all(&files, &golden, back);
+            for ((path, b), u) in files.iter().zip(&undone) {
+                assert!(u == b, "{back:?} leaves {path} edited: {}", String::from_utf8_lossy(u));
+            }
+        }
+    }
+
+    #[test]
+    fn a_rename_keeps_grammar_marks_and_the_other_search_aliases() {
+        let files = hornet_files();
+        let base: Vec<Vec<u8>> = files.iter().map(|(_, b)| b.clone()).collect();
+        let golden = rename_all(&files, &base, Some("Golden Ö"));
+        let got = |i: usize, t: &str| token_value(&loc_file(&files[i].0, &golden[i]).unwrap(), &format!("hero_hornet{t}")).unwrap();
+        let want = [
+            ["Golden Ö", "Golden Ö", "Golden Ö"],
+            ["#|f|#Golden Ö", "#|f|#Golden Ö Vindicta", "#|f|#Golden Ö"],
+            ["#|f|#Golden Ö", "#|f|#Golden Ö Vindicta", "#|f|#Golden Ö"],
+            ["Golden Ö", "Golden Ö ヴぃんでぃくた vindicta", "Golden Ö"],
+            ["#|f|#Golden Ö", "#|f|#Vendicatrice Golden Ö", ""],
+            ["#|f|#Golden Ö", "#|f|#Golden Ö", ""],
+        ];
+        for (i, w) in want.iter().enumerate() {
+            assert_eq!(got(i, ""), w[0], "{}", files[i].0);
+            assert_eq!(got(i, "_search"), w[1], "{}", files[i].0);
+            if !w[2].is_empty() {
+                assert_eq!(got(i, "_sort"), w[2], "{}", files[i].0);
+            }
+            let f = loc_file(&files[i].0, &golden[i]).unwrap();
+            assert_eq!(f.issues(), loc_file(&files[i].0, &base[i]).unwrap().issues(), "{}", files[i].0);
+        }
+    }
+
+    #[test]
+    fn grammar_marks_are_refused_in_a_typed_name() {
+        assert!(name_check("#|f|#Bob").unwrap_err().contains("grammar"));
+        assert!(name_check("Bob").is_ok());
+    }
+
+    #[test]
+    fn conditions_are_read_in_the_files_language() {
+        let ru = String::from_utf8(file(&["\"hero_bull:n\" \"#|m|#Бык\" [$RUSSIAN]"])).unwrap();
+        assert_eq!(token_value(&loc_file(RU, ru.as_bytes()).unwrap(), "hero_bull").as_deref(), Some("#|m|#Бык"));
+        assert_eq!(value(&ru, "hero_bull"), None);
     }
 
     #[test]
