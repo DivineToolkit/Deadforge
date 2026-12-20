@@ -15,7 +15,7 @@ pub(crate) fn fill_resized(layers: &Layers, files: &mut [(String, Vec<u8>)]) -> 
     Ok(())
 }
 
-/// `bytes` with the fill size it needs, `None` when it needs none; an image that needs one and cannot get it fails.
+/// `bytes` with the fill size it needs, `None` when it needs none; an image whose game copy cannot be checked gets its own size.
 // Inline pictures are left alone: a PNG_DXT5 one carries its own size, the others are not checked in game.
 pub(crate) fn filled(layers: &Layers, path: &str, bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
     if !(path.starts_with("panorama/") && path.ends_with(".vtex_c")) {
@@ -28,17 +28,19 @@ pub(crate) fn filled(layers: &Layers, path: &str, bytes: &[u8]) -> Result<Option
         return Ok(None);
     }
     let game = if layers.opened_game() { Some(layers.top()) } else { layers.base() };
-    let game = game.ok_or_else(|| format!("{path}: link the game VPK first (Browser page): this image's size must be checked against the game's"))?;
+    // The game's copy cannot be checked (no game, unreadable, unparsable): the image's own size fills it whole.
+    let own = || tex.with_fill_size(h.width, h.height).map(Some).map_err(|e| format!("{path}: the image cannot be given its size: {e}"));
+    let Some(game) = game else { return own() };
     let Some(entry) = game.get(path) else { return Ok(None) };
-    let stock = game.read(entry).map_err(|e| format!("{path}: the game's copy does not read, so its size cannot be checked: {e}"))?;
-    let stock = Texture::parse(&stock).map_err(|e| format!("{path}: the game's copy does not parse, so its size cannot be checked: {e}"))?;
+    let Ok(stock) = game.read(entry) else { return own() };
+    let Ok(stock) = Texture::parse(&stock) else { return own() };
     // Not larger on either side and the same shape: Panorama already draws it whole at the recorded size.
     let (sw, sh) = (u32::from(stock.header().width), u32::from(stock.header().height));
     let (w, hh) = (u32::from(h.width), u32::from(h.height));
     if w <= sw && hh <= sh && u64::from(w) * u64::from(sh) == u64::from(hh) * u64::from(sw) {
         return Ok(None);
     }
-    tex.with_fill_size(h.width, h.height).map(Some).map_err(|e| format!("{path}: the image cannot be given its size: {e}"))
+    own()
 }
 
 #[cfg(test)]
@@ -125,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_whose_size_cannot_be_checked_fails_the_pack() {
+    fn an_image_whose_size_cannot_be_checked_gets_a_fill_size_of_its_own() {
         let d = std::env::temp_dir().join(format!("df-panorama-fails-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let (game, mod_vpk) = (d.join("pak01_dir.vpk"), d.join("pak02_dir.vpk"));
@@ -133,11 +135,11 @@ mod tests {
         s2_vpk::write_vpk(&game, &[(image.to_string(), b"not a texture".to_vec())]).unwrap();
         s2_vpk::write_vpk(&mod_vpk, &[("readme.txt".to_string(), b"x".to_vec())]).unwrap();
         let with_game = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), Some(VpkArchive::open(&game).unwrap()));
-        let e = filled(&with_game, image, &bgra(8, 8)).unwrap_err();
-        assert!(e.starts_with("panorama/images/a_psd.vtex_c: the game's copy does not parse"), "{e}");
+        let got = filled(&with_game, image, &bgra(8, 6)).unwrap().unwrap();
+        assert_eq!(fill(&got), Some((8, 6)));
         let alone = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), None);
-        let e = filled(&alone, image, &bgra(8, 8)).unwrap_err();
-        assert!(e.contains("link the game VPK first (Browser page)"), "{e}");
+        let got = filled(&alone, image, &bgra(8, 8)).unwrap().unwrap();
+        assert_eq!(fill(&got), Some((8, 8)));
         // Other files need no game.
         assert_eq!(filled(&alone, "materials/b.vtex_c", &bgra(8, 8)), Ok(None));
         drop((with_game, alone));
