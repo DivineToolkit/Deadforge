@@ -6,8 +6,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use s2_kv1::{Document, Pair};
 use s2_kv3::Value;
+use s2_loc::LocFile;
 use s2_resource::{FourCC, Resource};
 use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
@@ -160,10 +160,10 @@ pub fn select_text(code: String, state: State<AppState>) -> Result<HeroText, Str
     let title = h.titles.first().and_then(|p| v.current(p).ok()).and_then(|b| title_svg(&b));
     let files = name_files(l);
     let path = files.iter().find(|p| p.ends_with("_english.txt"));
-    let token = format!("hero_{code}:n");
-    let base = path.and_then(|p| name_text(l, p));
-    let now = path.and_then(|p| edited_text(&v, p)).or_else(|| base.clone());
-    let value = |t: &Option<String>| t.as_ref().and_then(|t| token_value(t, &token));
+    let token = format!("hero_{code}");
+    let base = path.and_then(|p| name_bytes(l, p));
+    let now = path.and_then(|p| edited_bytes(&v, p)).or_else(|| base.clone());
+    let value = |t: &Option<Vec<u8>>| path.zip(t.as_ref()).and_then(|(p, t)| loc_file(p, t).ok()).and_then(|f| token_value(&f, &token));
     let title_edited = h.titles.iter().any(|t| v.edit(Kind::Texture, t).is_some());
     Ok(HeroText { title, name_edited: value(&now) != value(&base), name: value(&now), title_edited })
 }
@@ -528,32 +528,23 @@ pub(crate) fn name_files(l: &Layers) -> Vec<String> {
 }
 
 /// A name file without edits: the mod's, else the game's loose one.
-pub(crate) fn name_text(l: &Layers, path: &str) -> Option<String> {
-    let b = l.read(path).ok().or_else(|| std::fs::read(citadel(l)?.join(path)).ok())?;
-    String::from_utf8(b).ok()
+pub(crate) fn name_bytes(l: &Layers, path: &str) -> Option<Vec<u8>> {
+    l.read(path).ok().or_else(|| std::fs::read(citadel(l)?.join(path)).ok())
 }
 
-fn edited_text(v: &View, path: &str) -> Option<String> {
-    String::from_utf8(v.edit(Kind::Texture, path)?.to_vec()).ok()
+fn edited_bytes(v: &View, path: &str) -> Option<Vec<u8>> {
+    v.edit(Kind::Texture, path).map(|b| b.to_vec())
 }
 
-/// The `"token" "value"` pair of a name file, where the game looks it up.
-fn token_pair<'a>(doc: &'a Document, token: &str) -> Option<&'a Pair> {
-    doc.get(&["lang", "Tokens", token])
+/// A name file read as the game reads it, in the language its name ends in.
+fn loc_file(path: &str, bytes: &[u8]) -> Result<LocFile, String> {
+    let options = s2_loc::Options::default().with_language(s2_loc::language_of(path).unwrap_or("english"));
+    LocFile::parse(bytes, &options).map_err(|e| format!("{path}: {e}"))
 }
 
-/// The value of `token` in a name file, escapes applied.
-fn token_value(text: &str, token: &str) -> Option<String> {
-    let doc = Document::parse(text.as_bytes()).ok()?;
-    token_pair(&doc, token)?.text().map(std::borrow::Cow::into_owned)
-}
-
-/// The value of `token` as the file writes it, escapes kept.
-fn token_raw(doc: &Document, token: &str) -> Option<String> {
-    match token_pair(doc, token)?.value() {
-        s2_kv1::Value::Text(t) => String::from_utf8(t.inner().to_vec()).ok(),
-        s2_kv1::Value::Block(_) => None,
-    }
+/// The value the game holds for a stored name (`hero_bull`), case ignored.
+fn token_value(file: &LocFile, name: &str) -> Option<String> {
+    file.get(name).map(std::borrow::Cow::into_owned)
 }
 
 /// The grammar mark some languages put before a name: `#|m|#` in `#|m|#Абрамс`.
@@ -562,22 +553,25 @@ fn grammar(value: &str) -> &str {
     end.map_or("", |i| &value[..i + 4])
 }
 
-/// `text` with the hero called `name`; without a name, called what `base` says. Only those values change.
-pub(crate) fn renamed(text: &str, base: &str, code: &str, name: Option<&str>) -> String {
-    let Ok(mut doc) = Document::parse(text.as_bytes()) else { return text.to_string() };
-    let base = Document::parse(base.as_bytes()).ok();
-    for token in ["", "_search", "_sort"].map(|s| format!("hero_{code}{s}:n")) {
-        let Some(pair) = doc.get_mut(&["lang", "Tokens", &token]) else { continue };
-        // A value the file cannot hold leaves the token as it was.
-        let _ = match name {
-            Some(n) => {
-                let new = format!("{}{n}", grammar(&pair.text().unwrap_or_default()));
-                pair.set_text(&new)
-            }
-            None => pair.set_raw(&base.as_ref().and_then(|b| token_raw(b, &token)).unwrap_or_default()),
-        };
+/// `file` with the hero called `name`; without a name, or with the name `base` has, `base`'s own bytes.
+/// Refuses a file the game would ignore or die on, and an edit that adds a load error.
+pub(crate) fn renamed(path: &str, file: &[u8], base: &[u8], code: &str, name: Option<&str>) -> Result<Vec<u8>, String> {
+    let base = loc_file(path, base)?;
+    let mut f = loc_file(path, file)?;
+    if let Some(d) = base.fatal().or(f.fatal()) {
+        return Err(format!("{path}: the game stops with an error on line {} of this file", d.line));
     }
-    String::from_utf8(doc.to_bytes()).unwrap_or_else(|_| text.to_string())
+    for token in ["", "_search", "_sort"].map(|s| format!("hero_{code}{s}")) {
+        let Some(now) = token_value(&f, &token) else { continue };
+        let old = token_value(&base, &token);
+        let done = match name {
+            Some(n) if old.as_deref() != Some(&format!("{}{n}", grammar(&now))) => f.set_against(&base, &token, &format!("{}{n}", grammar(&now))),
+            _ if old.is_some() => f.restore(&base, &token),
+            _ => continue,
+        };
+        done.map_err(|e| format!("{path}: the game would not read that name as meant ({e})"))?;
+    }
+    Ok(f.to_bytes())
 }
 
 /// Call the hero `name` in every language (`None`: what it was).
@@ -592,23 +586,26 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
     let v = view(&state)?;
     let l = v.layers();
     let mut found = false;
+    let mut made = Vec::new();
     for path in name_files(l) {
-        let Some(base) = name_text(l, &path) else { continue };
-        let now = edited_text(&v, &path).unwrap_or_else(|| base.clone());
-        found |= token_value(&now, &format!("hero_{code}:n")).is_some();
-        let new = renamed(&now, &base, &code, name.as_deref());
-        let mut edits = state.tex_edits.lock().unwrap();
-        if new == base {
+        let Some(base) = name_bytes(l, &path) else { continue };
+        let now = edited_bytes(&v, &path).unwrap_or_else(|| base.clone());
+        found |= loc_file(&path, &now).is_ok_and(|f| f.get(&format!("hero_{code}")).is_some());
+        let new = renamed(&path, &now, &base, &code, name.as_deref())?;
+        made.push((path, new == base, new));
+    }
+    if !found {
+        return Err("the game's name files were not found: link the game VPK first".into());
+    }
+    let mut edits = state.tex_edits.lock().unwrap();
+    for (path, same, new) in made {
+        if same {
             edits.remove(&path);
         } else {
-            edits.insert(path, TexEdit { bytes: new.into_bytes().into(), transparent: 0.0 });
+            edits.insert(path, TexEdit { bytes: new.into(), transparent: 0.0 });
         }
     }
-    if found {
-        Ok(())
-    } else {
-        Err("the game's name files were not found: link the game VPK first".into())
-    }
+    Ok(())
 }
 
 /// How many changes `paths` are to a person: a rename is one, though it is a file per language,
@@ -626,29 +623,68 @@ mod tests {
 
     const TEXT: &str = "\u{feff}\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t// names\r\n\t\t\"hero_hornet:n\" \"Vindicta\"\r\n\t\t\"hero_hornet_sort:n\"\t\"Vindicta\" // \"x\"\r\n\t\t\"hero_bull:n\" \"Abrams\"\r\n\t}\r\n}\r\n";
 
+    const EN: &str = "resource/localization/citadel_gc_hero_names/citadel_gc_hero_names_english.txt";
+    const RU: &str = "resource/localization/citadel_gc_hero_names/citadel_gc_hero_names_russian.txt";
+
+    fn ren(path: &str, text: &str, base: &str, code: &str, name: Option<&str>) -> String {
+        String::from_utf8(renamed(path, text.as_bytes(), base.as_bytes(), code, name).unwrap()).unwrap()
+    }
+
+    fn value(text: &str, name: &str) -> Option<String> {
+        token_value(&loc_file(EN, text.as_bytes()).unwrap(), name)
+    }
+
     #[test]
     fn a_rename_touches_one_hero_and_can_be_taken_back() {
-        let one = renamed(TEXT, TEXT, "hornet", Some("Alexandrina é"));
+        let one = ren(EN, TEXT, TEXT, "hornet", Some("Alexandrina é"));
         assert_eq!(one, TEXT.replace("Vindicta", "Alexandrina é"));
-        let two = renamed(&one, TEXT, "bull", Some("Bob"));
-        assert_eq!(token_value(&two, "hero_bull:n").as_deref(), Some("Bob"));
-        assert_eq!(renamed(&renamed(&two, TEXT, "hornet", None), TEXT, "bull", None), TEXT);
-        assert_eq!(renamed(TEXT, TEXT, "nobody", Some("X")), TEXT);
-        assert_eq!(token_value(TEXT, "hero_horn"), None);
+        let two = ren(EN, &one, TEXT, "bull", Some("Bob"));
+        assert_eq!(value(&two, "hero_bull").as_deref(), Some("Bob"));
+        assert_eq!(ren(EN, &ren(EN, &two, TEXT, "hornet", None), TEXT, "bull", None), TEXT);
+        assert_eq!(ren(EN, TEXT, TEXT, "nobody", Some("X")), TEXT);
+        assert_eq!(value(TEXT, "hero_horn"), None);
         let marked = TEXT.replace("Abrams", "#|m|#Абрамс");
-        let bob = renamed(&marked, &marked, "bull", Some("Bob"));
-        assert_eq!(token_value(&bob, "hero_bull:n").as_deref(), Some("#|m|#Bob"));
-        assert_eq!(renamed(&bob, &marked, "bull", None), marked);
+        let bob = ren(RU, &marked, &marked, "bull", Some("Bob"));
+        assert_eq!(token_value(&loc_file(RU, bob.as_bytes()).unwrap(), "hero_bull").as_deref(), Some("#|m|#Bob"));
+        assert_eq!(ren(RU, &bob, &marked, "bull", None), marked);
     }
 
     #[test]
     fn names_are_read_and_written_as_the_game_reads_them() {
         let text = "\u{feff}\"lang\"\r\n{\r\n\t\"Language\"\t\"english\"\r\n\t\"Tokens\"\r\n\t{\r\n\t\t// \"hero_bull_search:n\" \"Fake\"\r\n\t\t\"hero_bull:n\"\r\n\t\t\t\"Ab\\\"rams\" // x\r\n\t\t\"HERO_BULL_SORT:n\" \"Abrams\"\r\n\t}\r\n}\r\n";
-        assert_eq!(token_value(text, "hero_bull:n").as_deref(), Some("Ab\"rams"));
-        assert_eq!(token_value(text, "hero_bull_search:n"), None);
-        let bob = renamed(text, text, "bull", Some("Bob"));
+        assert_eq!(value(text, "hero_bull").as_deref(), Some("Ab\"rams"));
+        assert_eq!(value(text, "hero_bull_search"), None);
+        let bob = ren(EN, text, text, "bull", Some("Bob"));
         assert_eq!(bob, text.replace("\"Ab\\\"rams\"", "\"Bob\"").replace("\" \"Abrams\"", "\" \"Bob\""));
-        assert_eq!(renamed(&bob, text, "bull", None), text);
+        assert_eq!(ren(EN, &bob, text, "bull", None), text);
+    }
+
+    #[test]
+    fn names_are_looked_up_and_edited_as_the_engine_stores_them() {
+        let text = "\u{feff}\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"HERO_BULL:n\" \"Old\"\r\n\t\t\"hero_bull:n\" \"A\\\\tb\"\r\n\t\t\"hero_bull_sort:n\" \"x\\ty\"\r\n\t}\r\n}\r\n";
+        assert_eq!(value(text, "hero_bull").as_deref(), Some("A\\tb"));
+        assert_eq!(value(text, "HERO_BULL_SORT").as_deref(), Some("x\\ty"));
+        let bob = ren(EN, text, text, "bull", Some("Bob"));
+        assert_eq!(bob, text.replace("\"A\\\\tb\"", "\"Bob\"").replace("\"x\\ty\"", "\"Bob\""));
+        assert_eq!(ren(EN, &bob, text, "bull", None), text);
+        let back = ren(EN, &bob, text, "bull", Some("A\\tb"));
+        assert!(back.contains("\"hero_bull:n\" \"A\\\\tb\""), "the original name gives the original bytes: {back}");
+    }
+
+    #[test]
+    fn files_the_game_would_not_read_as_meant_are_never_written() {
+        let err = |path: &str, text: &[u8], name: &str| renamed(path, text, text, "bull", Some(name)).unwrap_err();
+        assert!(err(EN, TEXT.as_bytes(), "#|m|#A#|f|#B").contains("LOCFAIL"), "two variants in English");
+        let fatal = TEXT.replace("hero_hornet:n", "hero_hornet:N");
+        assert!(err(EN, fatal.as_bytes(), "Bob").contains("line 6"));
+        assert!(err(EN, b"lang { }", "Bob").contains("the game ignores this file"));
+        let mut wide = vec![0xFF, 0xFE];
+        wide.extend(TEXT.trim_start_matches('\u{feff}').encode_utf16().flat_map(u16::to_le_bytes));
+        let bob = renamed(EN, &wide, &wide, "bull", Some("Bob")).unwrap();
+        let mut want = vec![0xFF, 0xFE];
+        want.extend(TEXT.trim_start_matches('\u{feff}').replace("Abrams", "Bob").encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(bob, want);
+        assert_eq!(renamed(EN, &bob, &wide, "bull", None).unwrap(), wide);
     }
 
     #[test]

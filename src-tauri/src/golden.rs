@@ -228,10 +228,11 @@ fn hero_select(layers: &Layers, run: &mut Run) {
         run.put("hero_title", t, select::title_file(&layers.read(t).unwrap(), &svg).unwrap());
     }
     for path in select::name_files(layers) {
-        let Some(base) = select::name_text(layers, &path) else { continue };
-        let new = select::renamed(&base, &base, "hornet", Some("Golden"));
-        if new != base {
-            run.put("hero_name", &path, new.into_bytes());
+        let Some(base) = select::name_bytes(layers, &path) else { continue };
+        match select::renamed(&path, &base, &base, "hornet", Some("Golden")) {
+            Ok(new) if new != base => run.put("hero_name", &path, new),
+            Ok(_) => {}
+            Err(e) => run.note(format!("hero_name: {e}")),
         }
     }
 }

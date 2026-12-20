@@ -504,17 +504,15 @@ pub fn hero_names(state: State<AppState>) -> BTreeMap<String, String> {
     std::fs::read(f).map(|b| names_in(&b)).unwrap_or_default()
 }
 
-/// Hero code names -> names, from the `Tokens` of a hero name file.
+/// Hero code names -> names: the tokens the game stores as `hero_<code>`, case ignored, the last value winning.
 fn names_in(file: &[u8]) -> BTreeMap<String, String> {
+    let Ok(f) = s2_loc::LocFile::parse(file, &s2_loc::Options::default()) else { return BTreeMap::new() };
     let mut out = BTreeMap::new();
-    let Ok(doc) = s2_kv1::Document::parse(file) else { return out };
-    let Some(tokens) = doc.get(&["lang", "Tokens"]).and_then(s2_kv1::Pair::block) else { return out };
-    for p in tokens {
-        let (k, Some(v)) = (p.key(), p.text()) else { continue };
-        if let Some(code) = k.strip_prefix("hero_").and_then(|k| k.strip_suffix(":n")) {
-            if !code.ends_with("_search") && !code.ends_with("_sort") && !v.is_empty() {
-                out.insert(code.to_ascii_lowercase(), v.into_owned());
-            }
+    for t in f.tokens() {
+        let name = t.name.to_ascii_lowercase();
+        let Some(code) = name.strip_prefix("hero_") else { continue };
+        if !code.contains(':') && !code.ends_with("_search") && !code.ends_with("_sort") && !t.value.is_empty() {
+            out.insert(code.to_string(), t.value.into_owned());
         }
     }
     out
@@ -731,5 +729,12 @@ mod tests {
         let want = BTreeMap::from([("astro".to_string(), "Holliday".to_string()), ("bull".to_string(), "Ab\"rams".to_string())]);
         assert_eq!(names_in(file.as_bytes()), want);
         assert!(names_in(b"\"lang\" {").is_empty());
+    }
+
+    #[test]
+    fn hero_names_are_the_stored_tokens_last_one_winning() {
+        let file = "\u{feff}\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"hero_astro:n\" \"Old\"\r\n\t\t\"HERO_ASTRO:n\" \"Holliday\"\r\n\t\t\"hero_bull\" \"A\\tb\"\r\n\t\t\"hero_bull:f\" \"Not a name\"\r\n\t\t\"Steam_RP_hero_bull\" \"Playing\"\r\n\t}\r\n}\r\n";
+        let want = BTreeMap::from([("astro".to_string(), "Holliday".to_string()), ("bull".to_string(), "A\\tb".to_string())]);
+        assert_eq!(names_in(file.as_bytes()), want);
     }
 }
