@@ -17,6 +17,7 @@ const SWAP_SOURCE: &str = "models/abilities/ice_dome.vmdl_c";
 const GRAPH: &str = "animgraphs/animgraph2/hero/hero_melee.vnmgraph+abrams.vnmgraph_c";
 const PHYS_MODEL: &str = "models/heroes_staging/haze/haze.vmdl_c";
 const TITLES: [&str; 2] = ["panorama/images/heroes/hero_names/abrams.vsvg_c", "panorama/images/heroes/hero_names/abrams_localized.vsvg_c"];
+const PANORAMA_IMAGE: &str = "panorama/images/seasonal/2025/hideout_label_backer_psd.vtex_c";
 const TITLE_SVG: &str =
     r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="50" viewBox="0 0 200 50"><path d="M0 0 L200 0 L200 50 Z" fill="#ffffff"/></svg>"##;
 
@@ -273,6 +274,29 @@ fn pack_full(game_path: &Path, files: Vec<(String, Vec<u8>)>, run: &mut Run) {
     run.note(format!("pack_full: {} files given, {kept} kept", files.len()));
 }
 
+// A mod holding a Panorama image at twice its size, packed over the game: the image gets a fill size of its new size.
+fn pack_panorama(game_path: &Path, run: &mut Run) {
+    let game = VpkArchive::open(game_path).unwrap();
+    let stock = read(&game, PANORAMA_IMAGE);
+    let t = s2_texture::Texture::parse(&stock).unwrap();
+    let (w, h) = (u32::from(t.header().width) * 2, u32::from(t.header().height) * 2);
+    let px: Vec<u8> = (0..w * h).flat_map(|i| [(i % w) as u8, (i / w) as u8, 128, 255]).collect();
+    let big = t.resize(&s2_texture::Image::rgba8(w, h, px).unwrap()).unwrap();
+    let tmp = std::env::temp_dir().join(format!("deadforge-golden-panorama-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let mod_vpk = tmp.join("pak98_dir.vpk");
+    s2_vpk::write_vpk(&mod_vpk, &[(PANORAMA_IMAGE.to_string(), big)]).unwrap();
+    let layers = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), Some(game));
+    let file = run.root.join("pack_panorama").join("pak01_dir.vpk");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let result = write_pack(&file, &layers, BTreeMap::new(), false, false);
+    drop(layers);
+    let _ = std::fs::remove_dir_all(&tmp);
+    let (files, _, _) = result.unwrap();
+    run.note(format!("pack_panorama: {PANORAMA_IMAGE} at {w}x{h}, {files} files"));
+}
+
 // The new folder a run is written to: a required label, never an existing recording.
 fn run_root(dir: &Path, label: Option<&str>) -> Result<PathBuf, String> {
     let label = label.map(str::trim).filter(|l| !l.is_empty()).ok_or("set DEADFORGE_GOLDEN_LABEL to name this run")?;
@@ -327,6 +351,7 @@ fn record_golden_outputs() {
     physics(&game, &mut run);
     hero_select(&layers, &mut run);
     pack(&corpus.install().game_vpk(), &layers, &mut run);
+    pack_panorama(&corpus.install().game_vpk(), &mut run);
     let counts: Vec<String> = run.counts.iter().map(|(w, n)| format!("files {w}: {n}")).collect();
     run.notes.extend(counts);
     std::fs::write(root.join("inputs.txt"), run.notes.join("\n") + "\n").unwrap();

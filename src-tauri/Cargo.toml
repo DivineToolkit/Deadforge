@@ -20,6 +20,7 @@ morphic.workspace = true
 s2-kv1.workspace = true
 s2-kv3.workspace = true
 s2-resource.workspace = true
+s2-texture.workspace = true
 dl-voice.workspace = true
 dl-workspace.workspace = true
 dl-vfx.workspace = true
@@ -30,7 +31,6 @@ usvg.workspace = true
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }
 s2-testkit.workspace = true
-s2-texture.workspace = true
 tauri = { workspace = true, features = ["test"] }
 
 [lints]
