@@ -6,7 +6,6 @@ version.workspace = true
 
 [dependencies]
 morphic.workspace = true
-dl-vfx.workspace = true
 s2-kv3.workspace = true
 s2-resource.workspace = true
 s2-vpk.workspace = true

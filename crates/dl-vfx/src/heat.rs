@@ -135,7 +135,7 @@ pub struct Template {
 impl Template {
     /// Take the first plain age-gradient color operator out of a game `.vpcf_c`.
     pub fn from_file(bytes: &[u8]) -> Option<Template> {
-        let mut doc = crate::data_document(bytes, None).ok()?;
+        let mut doc = s2_resource::kv3::data_document(bytes, Default::default()).ok()?;
         let root = doc.to_value();
         let op = find_template(&root)?;
         let Some(Kv::Array(ops)) = get(&root, "m_Operators") else { return None };
@@ -157,7 +157,7 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop], tpl: &Template) -> Result<(Vec<u8
     }
     let mut stops = stops.to_vec();
     stops.sort_by(|a, b| a.pos.total_cmp(&b.pos));
-    let mut shape = crate::data_document(bytes, None)?;
+    let mut shape = s2_resource::kv3::data_document(bytes, Default::default()).map_err(|e| e.to_string())?;
     let mut root = shape.to_value();
     let stop_like = get(get(get(&tpl.op, "m_InputValue").ok_or("bad template")?, "m_Gradient").ok_or("bad template")?, "m_Stops")
         .and_then(|s| match s {
@@ -188,13 +188,13 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop], tpl: &Template) -> Result<(Vec<u8
             _ => return Err("this effect stores its operators in a way that cannot take a new one".into()),
         }
     }
-    let data = crate::adapter::encode_kept(&Document::from_value_like(&root, &shape).map_err(|e| e.to_string())?, None)?;
+    let data = Document::from_value_like(&root, &shape).and_then(|d| d.encode_kept(None)).map_err(|e| e.to_string())?;
     let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
     let mut buf = res.to_buf();
     buf.replace_kind(s2_resource::FourCC::DATA, data).map_err(|e| e.to_string())?;
     let out = buf.encode();
     // Must read back, with the new colors in it.
-    let back = crate::data_document(&out, None).map_err(|e| format!("the new file does not read back: {e}"))?.to_value();
+    let back = s2_resource::kv3::data_document(&out, Default::default()).map_err(|e| format!("the new file does not read back: {e}"))?.to_value();
     let Some(Kv::Array(bops)) = get(&back, "m_Operators") else { return Err("the new file lost its operators".into()) };
     if !bops.iter().any(is_age_gradient_op) {
         return Err("the new file does not hold the colors".into());
@@ -232,10 +232,10 @@ mod tests {
                 break;
             }
             let b = v.read(e).unwrap();
-            let root = crate::data_document(&b, None).unwrap().to_value();
+            let root = s2_resource::kv3::data_document(&b, Default::default()).unwrap().to_value();
             // Re-encoding an untouched file keeps every node's wire shape (types, flags, framing).
             let re = crate::anim::encode_like(&b, &root).unwrap();
-            let doc = |x: &[u8]| crate::data_document(x, None).unwrap();
+            let doc = |x: &[u8]| s2_resource::kv3::data_document(x, Default::default()).unwrap();
             let (d0, d1) = (doc(&b), doc(&re));
             if d0.root == d1.root {
                 same += 1;
@@ -246,7 +246,7 @@ mod tests {
                 Ok((out, _)) => {
                     ok += 1;
                     // Everything else reads back the same.
-                    let back = crate::data_document(&out, None).unwrap().to_value();
+                    let back = s2_resource::kv3::data_document(&out, Default::default()).unwrap().to_value();
                     let (a, z) = (crate::to_json(&root), crate::to_json(&back));
                     for k in ["m_Initializers", "m_Renderers", "m_Emitters", "m_Children", "m_nMaxParticles"] {
                         assert_eq!(a.get(k), z.get(k), "{} {k}", e.path());
@@ -281,7 +281,7 @@ mod tests {
                 _ => out.push('#'),
             }
         }
-        let doc = |x: &[u8]| crate::data_document(x, None).unwrap();
+        let doc = |x: &[u8]| s2_resource::kv3::data_document(x, Default::default()).unwrap();
         let last_op = |d: &Document, pick: &dyn Fn(usize) -> bool| -> String {
             let Val::Object(kv) = &d.root.value else { panic!() };
             let ops = &kv.iter().find(|(k, _)| k == "m_Operators").unwrap().1;
@@ -300,7 +300,7 @@ mod tests {
             }
             s
         };
-        let tpl_root = crate::data_document(&tpl_file, None).unwrap().to_value();
+        let tpl_root = s2_resource::kv3::data_document(&tpl_file, Default::default()).unwrap().to_value();
         let Kv::Array(tops) = get(&tpl_root, "m_Operators").unwrap() else { panic!() };
         let ti = tops.iter().position(|o| is_age_gradient_op(o)).unwrap();
         let want = last_op(&doc(&tpl_file), &|i| i == ti);

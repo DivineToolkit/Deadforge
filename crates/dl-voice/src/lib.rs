@@ -472,7 +472,7 @@ pub fn detect_heroes<'a>(paths: impl Iterator<Item = &'a str>, known: &[String])
 
 /// Events of one `.vsndevts_c` file.
 pub fn lines_from_soundevents(bytes: &[u8], source: &str) -> Vec<VoiceLine> {
-    let Some(root) = dl_vfx::data_document_with(bytes, dl_vfx::lenient(None)).ok().map(|d| d.to_value()) else {
+    let Some(root) = s2_resource::kv3::data_document(bytes, s2_kv3::DecodeOptions::lenient(None)).ok().map(|d| d.to_value()) else {
         return Vec::new();
     };
     let Value::Object(pairs) = &root else { return Vec::new() };

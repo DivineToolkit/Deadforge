@@ -92,7 +92,7 @@ fn moved_cameras(vmdl_c: &[u8]) -> Vec<u8> {
             continue;
         }
         let Some(bytes) = res.block(bi) else { continue };
-        let Ok(v) = s2_kv3::decode_with(bytes, dl_vfx::lenient(None)).map(|d| d.to_value()) else { continue };
+        let Ok(v) = s2_kv3::decode_with(bytes, s2_kv3::DecodeOptions::lenient(None)).map(|d| d.to_value()) else { continue };
         let Some(Value::Array(list)) = v.get("m_attachments") else { continue };
         let Some((ai, x)) = list.iter().enumerate().find_map(|(ai, a)| {
             let v = a.get("value")?;
@@ -107,7 +107,7 @@ fn moved_cameras(vmdl_c: &[u8]) -> Vec<u8> {
         }) else {
             continue;
         };
-        let mended = dl_vfx::mended(bytes).unwrap();
+        let mended = s2_kv3::mended(bytes).unwrap();
         let path = KvPath::root().key("m_attachments").index(ai).key("value").key("m_vInfluenceOffsets").index(0).index(0);
         let patched = s2_kv3::patch::set_numbers(mended.as_deref().unwrap_or(bytes), &[(path, Number::Double(x + 10.0))]).unwrap();
         let mut buf = res.to_buf();

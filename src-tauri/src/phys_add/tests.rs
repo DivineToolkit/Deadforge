@@ -152,7 +152,7 @@ fn every_hero() {
                 ok += 1;
                 let block = Resource::parse(&out).unwrap();
                 let doc = s2_kv3::decode(block.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap();
-                assert!(!empty_typed(&doc.root.value), "{}: an empty typed list, which the game refuses", e.path());
+                assert!(!doc.has_empty_typed(), "{}: an empty typed list, which the game refuses", e.path());
                 // DF_DUMP=<dir>: every few models (and all that had no physics), for Valve's own reader.
                 if let Ok(d) = std::env::var("DF_DUMP") {
                     let fresh = Resource::parse(&b).unwrap().find(FourCC::PHYS).map(|(_, b)| b).is_none() || morphic::model::decode_fe_model(&b).is_none();
@@ -700,7 +700,7 @@ fn loosen_heroes() {
             Ok(o) => {
                 ok += 1;
                 let r = Resource::parse(&o).unwrap();
-                assert!(!empty_typed(&s2_kv3::decode(r.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap().root.value));
+                assert!(!s2_kv3::decode(r.find(FourCC::PHYS).map(|(_, b)| b).unwrap()).unwrap().has_empty_typed());
                 if let Ok(d) = std::env::var("DF_DUMP") {
                     if ok % 2 == 0 {
                         std::fs::write(format!("{d}/l_{ok}.vmdl_c"), &o).unwrap();

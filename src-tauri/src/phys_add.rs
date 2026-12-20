@@ -1088,7 +1088,7 @@ fn flag_bones(data: &[u8], bones: &[(String, bool)], out: Output) -> R<Vec<u8>> 
         };
         doc.set_number(&at, n).map_err(|e| e.to_string())?;
     }
-    dl_vfx::encode_kept(&doc, out.compression())
+    doc.encode_kept(out.compression()).map_err(|e| e.to_string())
 }
 
 fn phys_block<'a>(res: &Resource<'a>) -> Option<&'a [u8]> {
@@ -1113,19 +1113,19 @@ fn rebuild(res: &Resource, put: Vec<(FourCC, Vec<u8>)>) -> R<Vec<u8>> {
 fn encode(v: &Value, like: &Document, out: Output) -> R<Vec<u8>> {
     let mut doc = Document::from_value_like(v, like).map_err(|e| e.to_string())?;
     doc.normalize();
-    dl_vfx::encode_kept(&doc, out.compression())
+    doc.encode_kept(out.compression()).map_err(|e| e.to_string())
 }
 
 /// The model with its physics block rewritten, if it has the empty typed lists older versions of
 /// this app wrote (the game shows ERROR instead of such a model).
 pub fn heal(bytes: &[u8]) -> Option<Vec<u8>> {
     let res = Resource::parse(bytes).ok()?;
-    rebuild(&res, vec![(FourCC::PHYS, mended(res.find(FourCC::PHYS)?.1).ok()??)]).ok()
+    rebuild(&res, vec![(FourCC::PHYS, s2_kv3::mended(res.find(FourCC::PHYS)?.1).ok()??)]).ok()
 }
 
 /// A block as older builds of this app may have left it: empty typed lists are read, not refused.
 fn read_lenient(block: &[u8]) -> Result<Document, String> {
-    s2_kv3::decode_with(block, dl_vfx::lenient(None)).map_err(|e| e.to_string())
+    s2_kv3::decode_with(block, s2_kv3::DecodeOptions::lenient(None)).map_err(|e| e.to_string())
 }
 
 /// Every read of a model's own block goes through this: empty typed lists are made plain arrays.
@@ -1134,10 +1134,6 @@ pub(crate) fn repaired(block: &[u8]) -> Result<Document, String> {
     doc.normalize();
     Ok(doc)
 }
-
-#[cfg(test)]
-use dl_vfx::empty_typed;
-pub(crate) use dl_vfx::mended;
 
 /// Add physics to a model. `donors` are game models with physics of their own, for the number
 /// formats (and the field list when this model has no physics at all).

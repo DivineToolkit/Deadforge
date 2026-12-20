@@ -66,7 +66,7 @@ pub fn graph_info(bytes: &[u8]) -> Result<GraphInfo, String> {
 
 /// Write `tree` as the DATA block of `original`, shaped like the original's, and lay the file out Valve's way.
 pub(crate) fn encode_like(original: &[u8], tree: &Kv) -> Result<Vec<u8>, String> {
-    let shape = crate::data_document(original, None)?;
+    let shape = s2_resource::kv3::data_document(original, Default::default()).map_err(|e| e.to_string())?;
     write_data(original, &s2_kv3::Document::from_value_like(tree, &shape).map_err(|e| e.to_string())?)
 }
 
@@ -74,13 +74,13 @@ pub(crate) fn encode_like(original: &[u8], tree: &Kv) -> Result<Vec<u8>, String>
 fn write_data(original: &[u8], doc: &s2_kv3::Document) -> Result<Vec<u8>, String> {
     let res = s2_resource::Resource::parse(original).map_err(|e| e.to_string())?;
     let mut buf = res.to_buf();
-    buf.replace_kind(s2_resource::FourCC::DATA, crate::adapter::encode_kept(doc, None)?).map_err(|e| e.to_string())?;
+    buf.replace_kind(s2_resource::FourCC::DATA, doc.encode_kept(None).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok(buf.encode())
 }
 
 /// Make every node that plays data slot `slot` loop (or play once and hold the last frame).
 pub fn set_slot_looping(bytes: &[u8], slot: usize, on: bool) -> Result<Vec<u8>, String> {
-    let mut doc = crate::data_document(bytes, None)?;
+    let mut doc = s2_resource::kv3::data_document(bytes, Default::default()).map_err(|e| e.to_string())?;
     let nodes = s2_kv3::Path::root().key("m_nodes");
     let Some(list) = doc.get(&nodes).filter(|n| matches!(n.value, s2_kv3::Val::Array(_) | s2_kv3::Val::Typed(_))) else {
         return Err("graph has no nodes".into());
@@ -139,7 +139,7 @@ fn repoint_refs(bytes: &[u8], map: &[(String, String)]) -> Result<Vec<u8>, Strin
         doc.set_str(path, new).map_err(e)?;
     }
     let mut buf = res.to_buf();
-    buf.replace(data_at, crate::encode_kept(&doc, None)?).map_err(e)?;
+    buf.replace(data_at, doc.encode_kept(None).map_err(e)?).map_err(e)?;
     if let Some((at, block)) = res.find(FourCC::RERL) {
         let mut refs = rerl::read(block).map_err(e)?;
         for (old, new) in &pairs {
@@ -388,7 +388,7 @@ pub fn write_clip(template: &[u8], clip: &NmClip, new_clip: bool) -> Result<Vec<
         t.settings.scale_static = t.scales.is_none();
     }
     let (blob, offsets) = encode_compressed_pose(&work);
-    let mut tree = crate::data_document(template, None)?.to_value();
+    let mut tree = s2_resource::kv3::data_document(template, Default::default()).map_err(|e| e.to_string())?.to_value();
     if let Some(x) = obj_get_mut(&mut tree, "m_nNumFrames") {
         set_num(x, work.frame_count as f64);
     }
@@ -669,7 +669,7 @@ fn camera_points(vmdl_c: &[u8]) -> Result<Vec<(usize, usize, String, [f32; 3])>,
             continue;
         }
         let Some(bytes) = res.block(bi) else { continue };
-        let Ok(v) = s2_kv3::decode_with(bytes, crate::lenient(None)).map(|d| d.to_value()) else { continue };
+        let Ok(v) = s2_kv3::decode_with(bytes, s2_kv3::DecodeOptions::lenient(None)).map(|d| d.to_value()) else { continue };
         let Some(Kv::Array(list)) = v.get("m_attachments") else { continue };
         for (ai, a) in list.iter().enumerate() {
             let Some(v) = a.get("value") else { continue };
@@ -710,7 +710,7 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<
     let mut buf = res.to_buf();
     for (bi, edits) in &per_block {
         let bytes = res.block(*bi).ok_or("missing block")?;
-        let mended = crate::mended(bytes)?;
+        let mended = s2_kv3::mended(bytes).map_err(|e| e.to_string())?;
         let patched = s2_kv3::patch::set_numbers(mended.as_deref().unwrap_or(bytes), edits).map_err(|e| format!("camera points: {e}"))?;
         if let Some((path, why)) = patched.skipped.first() {
             return Err(format!("camera points: {path}: {why:?}"));

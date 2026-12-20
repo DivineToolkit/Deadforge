@@ -5,63 +5,16 @@
 //! a file back out.
 
 use crate::{scan, Slot};
-use s2_kv3::{patch, Document, Number, Path, Seg, Value as Kv};
+use s2_kv3::{patch, Number, Path, Seg, Value as Kv};
 use serde_json::{Map, Value};
 
 /// A heap limit for decodes that run on many threads at once (the largest block in the game needs 65.9 MiB).
 pub const PARALLEL_MAX_HEAP: u64 = 96 << 20;
 
-/// Decode options for files that are only read: empty typed lists, which older tools wrote and the game refuses, are accepted.
-pub fn lenient(max_heap: Option<u64>) -> s2_kv3::DecodeOptions {
-    s2_kv3::DecodeOptions { max_heap_bytes: max_heap, keep_empty_typed: true }
-}
-
-/// The KV3 document in the DATA block of a compiled file.
-pub fn data_document_with(bytes: &[u8], options: s2_kv3::DecodeOptions) -> Result<Document, String> {
-    let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
-    let data = res.data().map_err(|e| e.to_string())?;
-    s2_kv3::decode_with(data, options).map_err(|e| e.to_string())
-}
-
-/// The DATA document with the engine's checks; `max_heap` overrides the default decode limit.
-pub fn data_document(bytes: &[u8], max_heap: Option<u64>) -> Result<Document, String> {
-    data_document_with(bytes, s2_kv3::DecodeOptions { max_heap_bytes: max_heap, ..Default::default() })
-}
-
-/// The block in its own version (v5 when a node taken from a v5 file cannot be written in v4) and
-/// in its own compression unless `compression` is given.
-pub fn encode_kept(doc: &Document, compression: Option<s2_kv3::Compression>) -> Result<Vec<u8>, String> {
-    match doc.encode_with(s2_kv3::EncodeOptions { version: None, compression }) {
-        Err(s2_kv3::Error::NotInVersion { .. }) => doc.encode_with(s2_kv3::EncodeOptions { version: Some(s2_kv3::Version::V5), compression }),
-        other => other,
-    }
-    .map_err(|e| e.to_string())
-}
-
-/// The block written again without its empty typed lists; `None` when it has none.
-pub fn mended(block: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    let mut doc = s2_kv3::decode_with(block, lenient(None)).map_err(|e| e.to_string())?;
-    if !empty_typed(&doc.root.value) {
-        return Ok(None);
-    }
-    doc.normalize();
-    encode_kept(&doc, None).map(Some)
-}
-
-/// An empty list stored as a typed one: the game rejects the whole block.
-pub fn empty_typed(v: &s2_kv3::Val) -> bool {
-    use s2_kv3::Val;
-    match v {
-        Val::Typed(t) => t.items.is_empty() || t.items.iter().any(empty_typed),
-        Val::Array(a) => a.iter().any(|n| empty_typed(&n.value)),
-        Val::Object(m) => m.iter().any(|(_, n)| empty_typed(&n.value)),
-        _ => false,
-    }
-}
-
 /// The DATA block of a compiled file as a JSON tree.
 pub fn data_json(bytes: &[u8], max_heap: Option<u64>) -> Result<Value, String> {
-    Ok(to_json(&data_document(bytes, max_heap)?.to_value()))
+    let doc = s2_resource::kv3::data_document(bytes, s2_kv3::DecodeOptions { max_heap_bytes: max_heap, ..Default::default() }).map_err(|e| e.to_string())?;
+    Ok(to_json(&doc.to_value()))
 }
 
 pub fn to_json(v: &Kv) -> Value {
@@ -218,7 +171,7 @@ fn same_except_colors(a: &Value, b: &Value, slots: &[Slot]) -> bool {
 /// system rather than a missing file, which the game would complain about).
 /// `changed` = how many numbers were set; 0 means there was nothing to switch off.
 pub fn hide_vpcf(bytes: &[u8]) -> Result<Patched, String> {
-    let root = data_document(bytes, None)?.to_value();
+    let root = s2_resource::kv3::data_document(bytes, Default::default()).map_err(|e| e.to_string())?.to_value();
     let mut edits: Vec<(Path, Number)> = Vec::new();
     let zero = |path: Path, v: &Kv, edits: &mut Vec<(Path, Number)>| {
         let n = match v {
@@ -273,14 +226,14 @@ pub fn hide_vpcf(bytes: &[u8]) -> Result<Patched, String> {
         return Ok(Patched { bytes: bytes.to_vec(), changed: 0, skipped: 0 });
     }
     let (out, skipped) = apply(bytes, &edits)?;
-    data_document(&out, None).map_err(|e| format!("hidden file does not read back: {e}"))?;
+    s2_resource::kv3::data_document(&out, Default::default()).map_err(|e| format!("hidden file does not read back: {e}"))?;
     Ok(Patched { bytes: out, changed: edits.len() - skipped.len(), skipped: skipped.len() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use s2_kv3::{Compression, Guid, Header, Node, Typed, Val, Version, WireType};
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Typed, Val, Version, WireType};
     use s2_resource::{FourCC, ResourceBuf};
 
     const LZ4: Compression = Compression::Lz4 { frame_size: 16384 };
@@ -323,8 +276,8 @@ mod tests {
     #[test]
     fn a_heap_limit_is_passed_to_the_decoder() {
         let f = file(Version::V5, Compression::None, object(vec![("a", ints(WireType::ArrayTypedAux, &[1, 2]))]));
-        assert!(data_document(&f, None).is_ok());
-        assert!(data_document(&f, Some(16)).unwrap_err().contains("decoded heap bytes"), "the limit is not used");
+        assert!(data_json(&f, None).is_ok());
+        assert!(data_json(&f, Some(16)).unwrap_err().contains("decoded heap bytes"), "the limit is not used");
     }
 
     #[test]
@@ -333,7 +286,7 @@ mod tests {
             let f = file(version, LZ4, object(vec![("m_ConstantColor", ints(kind, &[255, 0, 0, 255]))]));
             let p = recolor_vpcf(&f, |_| [0, 0, 255]).unwrap();
             assert_eq!((p.changed, p.skipped), (1, 0));
-            let d = data_document(&p.bytes, None).unwrap();
+            let d = s2_resource::kv3::data_document(&p.bytes, Default::default()).unwrap();
             assert_eq!((d.header.version, d.header.compression), (version, LZ4));
             assert_eq!(d.to_value().get("m_ConstantColor"), Some(&Kv::Array([0, 0, 255, 255].map(Kv::Int).to_vec())));
         }
@@ -357,7 +310,7 @@ mod tests {
         ]);
         let p = hide_vpcf(&file(Version::V4, LZ4, root)).unwrap();
         assert_eq!((p.changed, p.skipped), (2, 0));
-        let d = data_document(&p.bytes, None).unwrap();
+        let d = s2_resource::kv3::data_document(&p.bytes, Default::default()).unwrap();
         assert_eq!((d.header.version, d.header.compression), (Version::V4, LZ4));
         assert_eq!(d.to_value().get("m_nInitialParticles"), Some(&Kv::Int(0)));
         assert_eq!(d.to_value().get("m_ConstantColor"), Some(&Kv::Array([255, 255, 255, 0].map(Kv::Int).to_vec())));

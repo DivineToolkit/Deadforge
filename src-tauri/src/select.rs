@@ -47,7 +47,7 @@ fn game_path(link: &str) -> Option<String> {
 
 fn vdata(l: &Layers, path: &str) -> Result<Value, String> {
     let b = l.read(path).map_err(|e| format!("{path}: {e}"))?;
-    dl_vfx::data_document(&b, None).map(|d| d.to_value()).map_err(|e| format!("{path}: {e}"))
+    s2_resource::kv3::data_document(&b, Default::default()).map(|d| d.to_value()).map_err(|e| format!("{path}: {e}"))
 }
 
 /// The first text under `key`, at any depth.

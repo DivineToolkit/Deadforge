@@ -46,7 +46,7 @@ fn number(field: &Value) -> Option<f32> {
 /// Embedded ANIM clips describe motion by endpoints. Keep those sparse until playback.
 pub fn embedded(bytes: &[u8], max_heap: Option<u64>) -> Option<Movements> {
     let resource = Resource::parse(bytes).ok()?;
-    let anim = s2_kv3::decode_with(resource.find(FourCC::ANIM)?.1, dl_vfx::lenient(max_heap)).ok()?.to_value();
+    let anim = s2_kv3::decode_with(resource.find(FourCC::ANIM)?.1, s2_kv3::DecodeOptions::lenient(max_heap)).ok()?.to_value();
     let mut result = Movements::new();
     for entry in anim.get("m_animArray")?.as_array()? {
         let Some(name) = entry.get("m_name").and_then(Value::as_str) else {
@@ -104,7 +104,7 @@ pub fn samples(movements: &Movements, clip: &Clip) -> Vec<Sample> {
 /// NM stores one transform per frame in [position, scale, quaternion] order.
 /// Unwrap yaw so interpolation through 180 degrees takes the short path.
 pub fn loose(bytes: &[u8], frames: usize) -> Option<Vec<Sample>> {
-    let kv = dl_vfx::data_document_with(bytes, dl_vfx::lenient(None)).ok()?.to_value();
+    let kv = s2_resource::kv3::data_document(bytes, s2_kv3::DecodeOptions::lenient(None)).ok()?.to_value();
     let transforms = kv.get("m_rootMotion")?.get("m_transforms")?.as_array()?;
     transform_samples(transforms, frames)
 }

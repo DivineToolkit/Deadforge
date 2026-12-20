@@ -109,7 +109,7 @@ pub fn model_constraints(vmdl_c: &[u8], bone_names: &[String]) -> Vec<BoneConstr
 
 /// Like `model_constraints`, with a decode heap limit for callers that read many models at once.
 pub fn model_constraints_with(vmdl_c: &[u8], bone_names: &[String], max_heap: Option<u64>) -> Vec<BoneConstraint> {
-    let Some(root) = dl_vfx::data_document_with(vmdl_c, dl_vfx::lenient(max_heap)).ok().map(|d| d.to_value()) else {
+    let Some(root) = s2_resource::kv3::data_document(vmdl_c, s2_kv3::DecodeOptions::lenient(max_heap)).ok().map(|d| d.to_value()) else {
         return Vec::new();
     };
     let Some(text) = root.get("m_modelInfo").and_then(|m| m.get("m_keyValueText")).and_then(|t| t.as_str()) else {
