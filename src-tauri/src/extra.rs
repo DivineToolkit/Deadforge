@@ -498,20 +498,22 @@ pub fn hero_names(state: State<AppState>) -> BTreeMap<String, String> {
         .clone()
         .and_then(|l| l.base().and_then(|b| b.dir_path().parent().map(|p| p.to_path_buf())))
         .or_else(|| game_pak().and_then(|p| p.parent().map(|p| p.to_path_buf())));
-    let mut out = BTreeMap::new();
-    let Some(c) = citadel else { return out };
+    let Some(c) = citadel else { return BTreeMap::new() };
     let l = &dl_data::newest().paths.localization;
     let f = c.join(&l.hero_names).join(&l.hero_names_english);
-    let Ok(text) = std::fs::read_to_string(f) else { return out };
-    for line in text.lines() {
-        let parts: Vec<&str> = line.split('"').collect();
-        if parts.len() < 4 {
-            continue;
-        }
-        let (k, v) = (parts[1], parts[3]);
+    std::fs::read(f).map(|b| names_in(&b)).unwrap_or_default()
+}
+
+/// Hero code names -> names, from the `Tokens` of a hero name file.
+fn names_in(file: &[u8]) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Ok(doc) = s2_kv1::Document::parse(file) else { return out };
+    let Some(tokens) = doc.get(&["lang", "Tokens"]).and_then(s2_kv1::Pair::block) else { return out };
+    for p in tokens {
+        let (k, Some(v)) = (p.key(), p.text()) else { continue };
         if let Some(code) = k.strip_prefix("hero_").and_then(|k| k.strip_suffix(":n")) {
             if !code.ends_with("_search") && !code.ends_with("_sort") && !v.is_empty() {
-                out.insert(code.to_ascii_lowercase(), v.to_string());
+                out.insert(code.to_ascii_lowercase(), v.into_owned());
             }
         }
     }
@@ -717,4 +719,17 @@ pub fn extractor_image(path: String, max: Option<u32>, state: State<AppState>) -
 /// Changes not saved yet.
 pub fn is_dirty(state: &tauri::State<crate::AppState>) -> bool {
     *state.history.dirty.lock().unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hero_names_are_the_tokens_of_the_name_file() {
+        let file = "\u{feff}\"lang\"\r\n{\r\n\t\"Language\"\t\"english\"\r\n\t\"Tokens\"\r\n\t{\r\n\t\t// \"hero_fake:n\" \"Nobody\"\r\n\t\t\"hero_Astro:n\" \"Holliday\"\r\n\t\t\"hero_astro_search:n\" \"Holliday\"\r\n\t\t\"hero_bull:n\"\r\n\t\t\t\"Ab\\\"rams\"\r\n\t\t\"hero_empty:n\" \"\"\r\n\t}\r\n}\r\n";
+        let want = BTreeMap::from([("astro".to_string(), "Holliday".to_string()), ("bull".to_string(), "Ab\"rams".to_string())]);
+        assert_eq!(names_in(file.as_bytes()), want);
+        assert!(names_in(b"\"lang\" {").is_empty());
+    }
 }
