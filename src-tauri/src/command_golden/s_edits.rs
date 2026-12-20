@@ -72,7 +72,7 @@ pub fn s06_model_revert(c: &Ctx) {
     s.call("model_edits", json!({}));
     s.call("phys_edits", json!({}));
     s.call("edited_paths", json!({}));
-    // Today's behaviour: the physics edit still holds the swapped model, and it is packed.
+    // The physics edit was built on the swapped model and goes with it: nothing is left to pack.
     save_then_pack(c, &mut s, "edits_dir.vpk", true, false);
     c.done(s);
 }

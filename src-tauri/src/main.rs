@@ -2479,18 +2479,18 @@ fn model_edits(state: State<AppState>) -> Vec<ModelEditInfo> {
     state.model_edits.lock().unwrap().iter().map(|(t, e)| model_info(t, e)).collect()
 }
 
-/// Undo model replacements (`None` = all of them).
+/// Undo model replacements (`None` = all of them), and the physics tuned on them.
 #[tauri::command]
 fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec<String>>, state: State<AppState>) {
-    {
+    let gone: Vec<String> = {
         let mut m = state.model_edits.lock().unwrap();
         match targets {
-            Some(t) => t.iter().for_each(|x| {
-                m.remove(x);
-            }),
-            None => m.clear(),
+            Some(t) => t.into_iter().filter(|x| m.remove(x).is_some()).collect(),
+            None => std::mem::take(&mut *m).into_keys().collect(),
         }
-    }
+    };
+    // Physics tuned on the swapped model goes with it, as when the model is replaced.
+    held(&state.phys_edits).retain(|p, _| !gone.contains(p));
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
 }
