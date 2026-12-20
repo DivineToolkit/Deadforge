@@ -6,6 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use s2_kv1::{Document, Pair};
 use s2_kv3::Value;
 use s2_resource::{FourCC, Resource};
 use s2_vpk::{Layers, VpkArchive};
@@ -162,7 +163,7 @@ pub fn select_text(code: String, state: State<AppState>) -> Result<HeroText, Str
     let token = format!("hero_{code}:n");
     let base = path.and_then(|p| name_text(l, p));
     let now = path.and_then(|p| edited_text(&v, p)).or_else(|| base.clone());
-    let value = |t: &Option<String>| t.as_ref().and_then(|t| token_value(t, &token).map(str::to_string));
+    let value = |t: &Option<String>| t.as_ref().and_then(|t| token_value(t, &token));
     let title_edited = h.titles.iter().any(|t| v.edit(Kind::Texture, t).is_some());
     Ok(HeroText { title, name_edited: value(&now) != value(&base), name: value(&now), title_edited })
 }
@@ -536,25 +537,23 @@ fn edited_text(v: &View, path: &str) -> Option<String> {
     String::from_utf8(v.edit(Kind::Texture, path)?.to_vec()).ok()
 }
 
-/// Where the value of `"token" "value"` is in `text`.
-fn token_span(text: &str, token: &str) -> Option<std::ops::Range<usize>> {
-    let key = format!("\"{token}\"");
-    let mut at = 0;
-    for line in text.split_inclusive('\n') {
-        let lead = line.len() - line.trim_start().len();
-        if line[lead..].get(..key.len()).is_some_and(|k| k.eq_ignore_ascii_case(&key)) {
-            let rest = lead + key.len();
-            let open = rest + line[rest..].find('"')? + 1;
-            let close = open + line[open..].find('"')?;
-            return Some(at + open..at + close);
-        }
-        at += line.len();
-    }
-    None
+/// The `"token" "value"` pair of a name file, where the game looks it up.
+fn token_pair<'a>(doc: &'a Document, token: &str) -> Option<&'a Pair> {
+    doc.get(&["lang", "Tokens", token])
 }
 
-fn token_value<'a>(text: &'a str, token: &str) -> Option<&'a str> {
-    token_span(text, token).map(|r| &text[r])
+/// The value of `token` in a name file, escapes applied.
+fn token_value(text: &str, token: &str) -> Option<String> {
+    let doc = Document::parse(text.as_bytes()).ok()?;
+    token_pair(&doc, token)?.text().map(std::borrow::Cow::into_owned)
+}
+
+/// The value of `token` as the file writes it, escapes kept.
+fn token_raw(doc: &Document, token: &str) -> Option<String> {
+    match token_pair(doc, token)?.value() {
+        s2_kv1::Value::Text(t) => String::from_utf8(t.inner().to_vec()).ok(),
+        s2_kv1::Value::Block(_) => None,
+    }
 }
 
 /// The grammar mark some languages put before a name: `#|m|#` in `#|m|#Абрамс`.
@@ -563,18 +562,22 @@ fn grammar(value: &str) -> &str {
     end.map_or("", |i| &value[..i + 4])
 }
 
-/// `text` with the hero called `name`; without a name, called what `base` says.
+/// `text` with the hero called `name`; without a name, called what `base` says. Only those values change.
 pub(crate) fn renamed(text: &str, base: &str, code: &str, name: Option<&str>) -> String {
-    let mut out = text.to_string();
+    let Ok(mut doc) = Document::parse(text.as_bytes()) else { return text.to_string() };
+    let base = Document::parse(base.as_bytes()).ok();
     for token in ["", "_search", "_sort"].map(|s| format!("hero_{code}{s}:n")) {
-        let Some(r) = token_span(&out, &token) else { continue };
-        let new = match name {
-            Some(n) => format!("{}{n}", grammar(&out[r.clone()])),
-            None => token_value(base, &token).unwrap_or_default().to_string(),
+        let Some(pair) = doc.get_mut(&["lang", "Tokens", &token]) else { continue };
+        // A value the file cannot hold leaves the token as it was.
+        let _ = match name {
+            Some(n) => {
+                let new = format!("{}{n}", grammar(&pair.text().unwrap_or_default()));
+                pair.set_text(&new)
+            }
+            None => pair.set_raw(&base.as_ref().and_then(|b| token_raw(b, &token)).unwrap_or_default()),
         };
-        out.replace_range(r, &new);
     }
-    out
+    String::from_utf8(doc.to_bytes()).unwrap_or_else(|_| text.to_string())
 }
 
 /// Call the hero `name` in every language (`None`: what it was).
@@ -592,7 +595,7 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
     for path in name_files(l) {
         let Some(base) = name_text(l, &path) else { continue };
         let now = edited_text(&v, &path).unwrap_or_else(|| base.clone());
-        found |= token_span(&now, &format!("hero_{code}:n")).is_some();
+        found |= token_value(&now, &format!("hero_{code}:n")).is_some();
         let new = renamed(&now, &base, &code, name.as_deref());
         let mut edits = state.tex_edits.lock().unwrap();
         if new == base {
@@ -621,21 +624,31 @@ pub fn edit_count<'a>(paths: impl Iterator<Item = &'a String>) -> usize {
 mod tests {
     use super::*;
 
-    const TEXT: &str = "\u{feff}\"lang\"\r\n{\r\n\t\t// names\r\n\t\t\"hero_hornet:n\" \"Vindicta\"\r\n\t\t\"hero_hornet_sort:n\"\t\"Vindicta\" // \"x\"\r\n\t\t\"hero_bull:n\" \"Abrams\"\r\n}\r\n";
+    const TEXT: &str = "\u{feff}\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t// names\r\n\t\t\"hero_hornet:n\" \"Vindicta\"\r\n\t\t\"hero_hornet_sort:n\"\t\"Vindicta\" // \"x\"\r\n\t\t\"hero_bull:n\" \"Abrams\"\r\n\t}\r\n}\r\n";
 
     #[test]
     fn a_rename_touches_one_hero_and_can_be_taken_back() {
         let one = renamed(TEXT, TEXT, "hornet", Some("Alexandrina é"));
         assert_eq!(one, TEXT.replace("Vindicta", "Alexandrina é"));
         let two = renamed(&one, TEXT, "bull", Some("Bob"));
-        assert_eq!(token_value(&two, "hero_bull:n"), Some("Bob"));
+        assert_eq!(token_value(&two, "hero_bull:n").as_deref(), Some("Bob"));
         assert_eq!(renamed(&renamed(&two, TEXT, "hornet", None), TEXT, "bull", None), TEXT);
         assert_eq!(renamed(TEXT, TEXT, "nobody", Some("X")), TEXT);
         assert_eq!(token_value(TEXT, "hero_horn"), None);
         let marked = TEXT.replace("Abrams", "#|m|#Абрамс");
         let bob = renamed(&marked, &marked, "bull", Some("Bob"));
-        assert_eq!(token_value(&bob, "hero_bull:n"), Some("#|m|#Bob"));
+        assert_eq!(token_value(&bob, "hero_bull:n").as_deref(), Some("#|m|#Bob"));
         assert_eq!(renamed(&bob, &marked, "bull", None), marked);
+    }
+
+    #[test]
+    fn names_are_read_and_written_as_the_game_reads_them() {
+        let text = "\u{feff}\"lang\"\r\n{\r\n\t\"Language\"\t\"english\"\r\n\t\"Tokens\"\r\n\t{\r\n\t\t// \"hero_bull_search:n\" \"Fake\"\r\n\t\t\"hero_bull:n\"\r\n\t\t\t\"Ab\\\"rams\" // x\r\n\t\t\"HERO_BULL_SORT:n\" \"Abrams\"\r\n\t}\r\n}\r\n";
+        assert_eq!(token_value(text, "hero_bull:n").as_deref(), Some("Ab\"rams"));
+        assert_eq!(token_value(text, "hero_bull_search:n"), None);
+        let bob = renamed(text, text, "bull", Some("Bob"));
+        assert_eq!(bob, text.replace("\"Ab\\\"rams\"", "\"Bob\"").replace("\" \"Abrams\"", "\" \"Bob\""));
+        assert_eq!(renamed(&bob, text, "bull", None), text);
     }
 
     #[test]
