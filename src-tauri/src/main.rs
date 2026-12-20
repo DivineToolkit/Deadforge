@@ -1307,6 +1307,11 @@ struct DmmExport {
 
 /// Export the mod (opened VPK + every edit) as a .zip that Deadlock Mod Manager takes with
 /// "Add Local Mod": one `pakNN_dir.vpk` inside, the way mods are shared on GameBanana.
+/// The addon name inside a mod manager zip: one the game mounts, else `pak01_dir.vpk`.
+fn dmm_pak_name(name: Option<String>) -> String {
+    name.filter(|p| is_pak_name(p)).unwrap_or_else(|| "pak01_dir.vpk".into())
+}
+
 #[tauri::command(async)]
 fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<DmmExport, String> {
     let layers = open_archive(&state)?;
@@ -1314,12 +1319,7 @@ fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Opti
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
     let edits = view(&state)?.edits();
-    let pak = pak_name
-        .filter(|p| {
-            let l = p.to_ascii_lowercase();
-            l.starts_with("pak") && l.ends_with("_dir.vpk")
-        })
-        .unwrap_or_else(|| "pak01_dir.vpk".into());
+    let pak = dmm_pak_name(pak_name);
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let tmp = tmp_dir.join(&pak);
@@ -2063,11 +2063,11 @@ struct AddonsInfo {
     model_edits: usize,
 }
 
-/// Whether a gameinfo file mounts `line` (`citadel/addons`) as a `Game` search path.
-fn mounts_addons(gameinfo: &[u8], line: &str) -> bool {
-    let Ok(doc) = s2_kv1::Document::parse(gameinfo) else { return false };
-    let paths = doc.get(&["GameInfo", "FileSystem", "SearchPaths"]).and_then(s2_kv1::Pair::block);
-    paths.is_some_and(|b| b.get_all("Game").any(|p| p.text().is_some_and(|v| v.eq_ignore_ascii_case(line))))
+/// Whether the install around `dir` (its `game/citadel/addons`) mounts it as a `GAME` search path.
+fn reads_addons(dir: &std::path::Path) -> bool {
+    let root = dir.parent().and_then(std::path::Path::parent).and_then(std::path::Path::parent);
+    let install = root.and_then(|r| dl_game::GameInstall::at(r).ok());
+    install.is_some_and(|g| g.reads_addons(&dl_game::gameinfo::Settings::default()).unwrap_or(false))
 }
 
 fn addons_dir(layers: &Layers) -> Option<std::path::PathBuf> {
@@ -2082,9 +2082,13 @@ fn addons_dir(layers: &Layers) -> Option<std::path::PathBuf> {
     from_base.filter(|d| d.is_dir()).or(from_top)
 }
 
+/// The order the game searches addon paks in: on NTFS the lower number first.
+fn in_search_order(paks: &mut [AddonPak]) {
+    paks.sort_by_key(|p| dl_game::addons::parse_slot(&p.name));
+}
+
 fn is_pak_name(n: &str) -> bool {
-    let l = n.to_ascii_lowercase();
-    l.len() == "pak00_dir.vpk".len() && l.starts_with("pak") && l.ends_with("_dir.vpk") && l[3..5].chars().all(|c| c.is_ascii_digit())
+    dl_game::addons::parse_slot(n).is_some()
 }
 
 #[derive(Serialize)]
@@ -2257,9 +2261,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
             model_edits,
         });
     };
-    let install = &dl_data::newest().paths.install;
-    let gameinfo = dir.parent().map(|c| c.join(&install.gameinfo));
-    let enabled = gameinfo.and_then(|g| std::fs::read(g).ok()).is_some_and(|b| mounts_addons(&b, &install.addons_line));
+    let enabled = reads_addons(&dir);
     let mut paks: Vec<AddonPak> = std::fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|e| e.ok())
@@ -2268,7 +2270,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
             is_pak_name(&name).then(|| AddonPak { bytes: e.metadata().map(|m| m.len()).unwrap_or(0), name })
         })
         .collect();
-    paks.sort_by(|a, b| a.name.cmp(&b.name));
+    in_search_order(&mut paks);
     let opened = paks.iter().find(|p| is_same_file(&dir.join(&p.name), layers.top().dir_path())).map(|p| p.name.clone());
     let free = (1..=99).map(|n| format!("pak{n:02}_dir.vpk")).find(|n| !paks.iter().any(|p| p.name.eq_ignore_ascii_case(n)));
     Ok(AddonsInfo {
@@ -2792,13 +2794,29 @@ mod seam_tests {
 
 #[cfg(test)]
 mod gameinfo_tests {
-    use super::mounts_addons;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     const GAMEINFO: &str = "\"GameInfo\"\r\n{\r\n\tFileSystem\r\n\t{\r\n\t\tSearchPaths\r\n\t\t{\r\n\t\t\tGame_LowViolence\tcitadel_lv\r\n\t\t\tGame\t\t\t\tCitadel/Addons\r\n\t\t\tGame\t\t\t\tcitadel\r\n\t\t}\r\n\t}\r\n}\r\n";
 
+    /// A fake install with these gameinfo files: does it read its addons folder?
+    fn mounts(gameinfo: &str, branch: Option<&str>) -> bool {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!("df-gameinfo-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+        let citadel = root.join("game").join("citadel");
+        std::fs::create_dir_all(citadel.join("addons")).unwrap();
+        std::fs::write(citadel.join("pak01_dir.vpk"), b"x").unwrap();
+        std::fs::write(citadel.join("gameinfo.gi"), gameinfo).unwrap();
+        if let Some(b) = branch {
+            std::fs::write(citadel.join("gameinfo_branchspecific.gi"), b).unwrap();
+        }
+        let got = super::reads_addons(&citadel.join("addons"));
+        let _ = std::fs::remove_dir_all(&root);
+        got
+    }
+
     #[test]
     fn the_addons_path_is_a_game_search_path() {
-        assert!(mounts_addons(GAMEINFO.as_bytes(), "citadel/addons"));
+        assert!(mounts(GAMEINFO, None));
         let off = [
             GAMEINFO.replace("\t\t\tGame\t\t\t\tCitadel/Addons", "\t\t\t// Game\t\t\t\tcitadel/addons"),
             GAMEINFO.replace("Citadel/Addons", "citadel/addons_old"),
@@ -2806,8 +2824,46 @@ mod gameinfo_tests {
             GAMEINFO.replace("\t\tSearchPaths", "\t\t// paths\\\n\t\tSearchPaths"),
         ];
         for gi in off {
-            assert!(!mounts_addons(gi.as_bytes(), "citadel/addons"), "{gi}");
+            assert!(!mounts(&gi, None), "{gi}");
         }
-        assert!(!mounts_addons(b"\"GameInfo\" {", "citadel/addons"));
+        assert!(!mounts("\"GameInfo\" {", None));
+    }
+
+    #[test]
+    fn the_addons_path_is_mounted_as_the_engine_reads_gameinfo() {
+        let on = [GAMEINFO.replace("Citadel/Addons", "citadel\\addons"), GAMEINFO.replace("Citadel/Addons", "./citadel//addons/")];
+        for gi in on {
+            assert!(mounts(&gi, None), "{gi}");
+        }
+        let off = GAMEINFO.replace("Citadel/Addons", "citadel/addons [$LINUX]");
+        assert!(!mounts(&off, None), "{off}");
+        let branch = "\"GameInfo\" { FileSystem { SearchPaths { Game citadel } } }";
+        assert!(!mounts(GAMEINFO, Some(branch)), "the branch file's search paths replace the main ones");
+    }
+
+    #[test]
+    fn addon_paks_are_listed_in_the_order_the_game_searches_them() {
+        let mut paks: Vec<super::AddonPak> =
+            ["pak10_dir.vpk", "PAK05_dir.vpk", "pak04_dir.vpk"].map(|n| super::AddonPak { name: n.into(), bytes: 0 }).into_iter().collect();
+        super::in_search_order(&mut paks);
+        assert_eq!(paks.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["pak04_dir.vpk", "PAK05_dir.vpk", "pak10_dir.vpk"]);
+    }
+
+    #[test]
+    fn a_mod_manager_zip_holds_a_pak_the_game_mounts() {
+        assert_eq!(super::dmm_pak_name(Some("pak42_dir.vpk".into())), "pak42_dir.vpk");
+        for bad in [None, Some("pak00_dir.vpk"), Some("pak123_dir.vpk"), Some("pakxx_dir.vpk")] {
+            assert_eq!(super::dmm_pak_name(bad.map(String::from)), "pak01_dir.vpk");
+        }
+    }
+
+    #[test]
+    fn only_the_paks_the_engine_mounts_are_addons() {
+        for good in ["pak01_dir.vpk", "PAK99_DIR.VPK"] {
+            assert!(super::is_pak_name(good), "{good}");
+        }
+        for bad in ["pak00_dir.vpk", "pak1_dir.vpk", "pak001_dir.vpk", "pak01_000.vpk", "pak0a_dir.vpk"] {
+            assert!(!super::is_pak_name(bad), "{bad}");
+        }
     }
 }
