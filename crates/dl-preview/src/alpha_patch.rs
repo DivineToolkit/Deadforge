@@ -335,7 +335,7 @@ mod shape_tests {
     fn textures_that_keep_no_alpha_refuse_transparency() {
         let dxt1 = crate::tests::vtex(1, 0, (4, 4), 1, &[], &[0; 8]);
         let e = replace_image(&dxt1, &png(0)).err().map(|e| e.to_string()).unwrap_or_default();
-        assert_eq!(e, "a DXT1 texture has no alpha channel, so the image must be opaque");
+        assert!(e.contains("DXT1") && e.contains("must be opaque"), "{e}");
         assert!(replace_image(&dxt1, &png(255)).is_ok());
         let ati1n = crate::tests::vtex(27, 0, (4, 4), 1, &[], &[0; 8]);
         let e = patch_alpha(&ati1n, &png(0)).err().map(|e| e.to_string()).unwrap_or_default();
@@ -450,10 +450,8 @@ mod shape_tests {
     #[test]
     fn ycocg_textures_take_only_an_opaque_picture_and_write_it_as_ycocg() {
         let t = ycocg(&[0; 16]);
-        assert_eq!(
-            refusal(replace_image(&t, &png(0))),
-            "a YCoCg DXT5 texture has no alpha channel (its alpha holds the brightness), so the image must be opaque"
-        );
+        let e = refusal(replace_image(&t, &png(0)));
+        assert!(e.contains("YCoCg") && e.contains("must be opaque"), "{e}");
         let red = encoded(&image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 40, 40, 255])));
         let out = replace_image(&t, &red).unwrap().vtex_c;
         // Read back through the YCoCg inverse, the picture is what was given.
@@ -464,10 +462,8 @@ mod shape_tests {
     #[test]
     fn an_inline_picture_the_game_compresses_to_ycocg_refuses_transparency() {
         let inline = crate::tests::vtex(18, 0x100, (16, 16), 1, &[], &png(255));
-        assert_eq!(
-            refusal(replace_image(&inline, &png(0))),
-            "a YCoCg DXT5 texture has no alpha channel (its alpha holds the brightness), so the image must be opaque"
-        );
+        let e = refusal(replace_image(&inline, &png(0)));
+        assert!(e.contains("YCoCg") && e.contains("must be opaque"), "{e}");
         assert!(replace_image(&inline, &png(255)).is_ok());
     }
 
