@@ -9,6 +9,7 @@ lz4_flex.workspace = true
 morphic.workspace = true
 s2-kv3.workspace = true
 s2-resource.workspace = true
+s2-texture.workspace = true
 image = { workspace = true, features = ["png", "jpeg"] }
 half.workspace = true
 serde.workspace = true

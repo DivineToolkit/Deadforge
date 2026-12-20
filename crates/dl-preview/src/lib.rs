@@ -21,7 +21,7 @@ use std::collections::HashSet;
 
 use image::{imageops::FilterType, ImageFormat, RgbaImage};
 use morphic::model::{GlbOptions, Model};
-use morphic::ImageData;
+use s2_texture::{Flags, Image, Pixels, Texture};
 
 /// Looks up a compiled resource (`.vmat_c`, `.vtex_c`) by its path inside the game.
 /// Implement this over your open VPK so models can find their textures.
@@ -80,19 +80,16 @@ pub fn texture_small(vtex_c: &[u8], max_dim: u32, opaque: bool) -> Result<(PngPr
     // The texture carries smaller copies of itself, which are much faster to read. One at least
     // twice as big as asked: in the smallest ones the color under see-through parts spreads out.
     let quick = || {
-        let info = morphic::inspect(vtex_c).ok()?;
-        let (w, h) = (u32::from(info.actual_width), u32::from(info.actual_height));
-        let mip = (1..info.mip_count).take_while(|m| w.max(h) >> m >= max_dim * 2).last()?;
-        let opts = morphic::DecodeOptions { mip, ..morphic::DecodeOptions::default() };
-        let img = match decode_unpacked(vtex_c, mip) {
-            Some(i) => i,
-            None if texture_fix::holds_raw_mips(vtex_c, &info) => {
-                let (w, h) = info.actual_mip_dims(mip);
-                morphic::crop_to_actual(&morphic::decode_at(vtex_c, &opts).ok()?, w, h)
-            }
-            None => return None,
-        };
-        Some((sized(&img, max_dim, opaque).ok()?, w, h))
+        let tex = Texture::parse(vtex_c).ok()?;
+        let head = tex.header();
+        // Cube maps, volumes and deep textures take the whole first mip, as before.
+        if head.flags.contains(Flags::CUBE) || head.flags.contains(Flags::VOLUME) || head.depth > 1 {
+            return None;
+        }
+        let (w, h) = tex.display_size();
+        let (w, h) = (u32::from(w), u32::from(h));
+        let mip = (1..head.mip_count).take_while(|m| w.max(h) >> m >= max_dim * 2).last()?;
+        Some((sized(&picture(&tex, mip).ok()?, max_dim, opaque).ok()?, w, h))
     };
     let (out, source_width, source_height) = match quick() {
         Some(x) => x,
@@ -114,43 +111,30 @@ pub fn picture_difference(a: &[u8], b: &[u8]) -> Option<f32> {
 
 /// The pixels, at most `max_dim` on the long side, and the size they had.
 fn texture_pixels(vtex_c: &[u8], max_dim: u32, opaque: bool) -> Result<(RgbaImage, u32, u32), PreviewError> {
-    let img = match morphic::decode(vtex_c) {
-        Ok(decoded) => {
-            let info = morphic::inspect(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-            // Non power-of-two textures are padded on disk; show only the real pixels.
-            morphic::crop_to_actual(&decoded, u32::from(info.actual_width), u32::from(info.actual_height))
-        }
-        // Many game textures keep their mips LZ4-compressed; the plain decoder
-        // cannot read those, the stored-mip reader can.
-        Err(first) => match decode_unpacked(vtex_c, 0) {
-            Some(img) => img,
-            None => match morphic::decode_stored_mips(vtex_c) {
-                Ok(mips) if !mips.is_empty() => mips.into_iter().next().expect("checked non-empty"),
-                second => {
-                    let second = second.err().map_or("no mips".to_string(), |e| e.to_string());
-                    let info = morphic::inspect(vtex_c)
-                        .map(|i| format!("{:?} {}x{} mips={} flags={:?}", i.format, i.width, i.height, i.mip_count, i.flags))
-                        .unwrap_or_else(|e| format!("header unreadable: {e}"));
-                    return Err(PreviewError::Decode(format!("{first}; fallback also failed: {second}; texture: {info}")));
-                }
-            },
-        },
-    };
+    let img = Texture::parse(vtex_c).and_then(|t| picture(&t, 0)).map_err(|e| PreviewError::Decode(e.to_string()))?;
     Ok((sized(&img, max_dim, opaque)?, img.width, img.height))
 }
 
+/// One mip of the first layer, cut to the picture's size: non power-of-two textures are padded on disk.
+fn picture(tex: &Texture<'_>, mip: u8) -> s2_texture::Result<Image> {
+    let (w, h) = tex.display_mip_size(mip);
+    tex.decode(mip, 0)?.crop(w, h)
+}
+
 /// 8-bit pixels of a decoded texture, at most `max_dim` on the long side.
-fn sized(img: &morphic::Image, max_dim: u32, opaque: bool) -> Result<RgbaImage, PreviewError> {
-    let rgba: Vec<u8> = match &img.data {
-        ImageData::Rgba8(px) => px.clone(),
+fn sized(img: &Image, max_dim: u32, opaque: bool) -> Result<RgbaImage, PreviewError> {
+    let rgba: Vec<u8> = match &img.pixels {
+        Pixels::Rgba8(px) => px.clone(),
         // HDR: clamp and gamma-encode colour so it is viewable; alpha stays linear.
-        ImageData::Rgba16F(px) => px
+        Pixels::Rgba16F(px) => px
             .chunks_exact(4)
             .flat_map(|p| {
-                let enc = |v: half::f16| (v.to_f32().clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
-                [enc(p[0]), enc(p[1]), enc(p[2]), (p[3].to_f32().clamp(0.0, 1.0) * 255.0 + 0.5) as u8]
+                let f = |v: u16| half::f16::from_bits(v).to_f32().clamp(0.0, 1.0);
+                let enc = |v: u16| (f(v).powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
+                [enc(p[0]), enc(p[1]), enc(p[2]), (f(p[3]) * 255.0 + 0.5) as u8]
             })
             .collect(),
+        _ => return Err(PreviewError::Decode("unknown pixel kind".into())),
     };
 
     let rgba = if opaque { rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2], 255]).collect() } else { rgba };
@@ -214,28 +198,14 @@ pub(crate) fn transcode_texture(bytes: &[u8], max_edge: u32) -> Option<Vec<u8>> 
         return None;
     }
     // Smallest mip index whose longer edge fits `max_edge` (0 = full size).
-    let info = morphic::inspect(bytes).ok()?;
-    let longest = u32::from(info.actual_width.max(info.actual_height)).max(1);
+    let tex = Texture::parse(bytes).ok()?;
+    let (w, h) = tex.display_size();
+    let longest = u32::from(w.max(h)).max(1);
     let mut mip = 0u8;
-    while max_edge > 0 && (longest >> mip) > max_edge && mip + 1 < info.mip_count {
+    while max_edge > 0 && (longest >> mip) > max_edge && mip + 1 < tex.header().mip_count {
         mip += 1;
     }
-    let img = decode_unpacked(bytes, mip).or_else(|| {
-        let mips = morphic::decode_stored_mips(bytes).ok()?;
-        let pick = usize::from(mip).min(mips.len().checked_sub(1)?);
-        mips.into_iter().nth(pick)
-    })?;
-    morphic::encode_vtex_png_rgba8888(&img, morphic::TextureFlags::empty()).ok()
-}
-
-/// Decode one mip of a texture with LZ4-packed mips (display crop applied).
-fn decode_unpacked(bytes: &[u8], mip: u8) -> Option<morphic::Image> {
-    let raw = texture_fix::unpack_mips(bytes)?;
-    let info = morphic::inspect(&raw).ok()?;
-    let opts = morphic::DecodeOptions { mip, ..morphic::DecodeOptions::default() };
-    let img = morphic::decode_at(&raw, &opts).ok()?;
-    let (w, h) = info.actual_mip_dims(mip);
-    Some(morphic::crop_to_actual(&img, w, h))
+    s2_texture::png_texture(&picture(&tex, mip).ok()?, Flags(0)).ok()
 }
 
 /// Wraps a resolver so every texture it hands out is one morphic can decode.
@@ -270,7 +240,6 @@ pub(crate) fn glb_from_model(mut model: Model, files: &dyn FileResolver, max_tex
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use morphic::{Image, TextureFlags};
 
     /// Make a real vtex_c from known pixels, so decode is tested end to end.
     fn make_vtex(w: u32, h: u32) -> Vec<u8> {
@@ -280,8 +249,61 @@ pub(crate) mod tests {
                 px.extend_from_slice(&[(x * 30) as u8, (y * 60) as u8, 200, 255]);
             }
         }
-        let img = Image { width: w, height: h, data: ImageData::Rgba8(px) };
-        morphic::encode_vtex_png_rgba8888(&img, TextureFlags::empty()).expect("encode vtex")
+        let img = Image::rgba8(w, h, px).expect("pixels");
+        s2_texture::png_texture(&img, Flags(0)).expect("encode vtex")
+    }
+
+    /// A texture with one DATA block: the header, the `extra` entries and their payloads, then `pixels`.
+    pub(crate) fn vtex(format: u8, flags: u16, (w, h): (u16, u16), mips: u8, extra: &[(u32, &[u8])], pixels: &[u8]) -> Vec<u8> {
+        let mut data = vec![1, 0];
+        data.extend_from_slice(&flags.to_le_bytes());
+        data.extend_from_slice(&[0; 16]);
+        for v in [w, h, 1] {
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+        data.extend_from_slice(&[format, mips, 0, 0, 0, 0]);
+        let table = if extra.is_empty() { 0u32 } else { 8 };
+        data.extend_from_slice(&table.to_le_bytes());
+        data.extend_from_slice(&(extra.len() as u32).to_le_bytes());
+        // Offsets count from their own field; the payloads follow the table.
+        let mut at = 40 + 12 * extra.len();
+        for (i, (kind, p)) in extra.iter().enumerate() {
+            data.extend_from_slice(&kind.to_le_bytes());
+            data.extend_from_slice(&((at - (44 + 12 * i)) as u32).to_le_bytes());
+            data.extend_from_slice(&(p.len() as u32).to_le_bytes());
+            at += p.len();
+        }
+        for (_, p) in extra {
+            data.extend_from_slice(p);
+        }
+        let mut buf = s2_resource::ResourceBuf::new(1);
+        buf.push(s2_resource::FourCC::DATA, data).expect("block");
+        buf.set_tail(pixels.to_vec());
+        buf.encode()
+    }
+
+    #[test]
+    fn half_float_textures_preview_and_padding_is_cut() {
+        // 2x1 RGBA16161616F: white, then half grey at half alpha.
+        let px: Vec<u8> = [0x3C00u16, 0x3C00, 0x3C00, 0x3C00, 0x3800, 0x3800, 0x3800, 0x3800].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let p = texture_to_png(&vtex(10, 0, (2, 1), 1, &[], &px), 0).unwrap();
+        let img = image::load_from_memory(&p.png).unwrap().to_rgba8();
+        assert_eq!((img.get_pixel(0, 0).0, img.get_pixel(1, 0).0), ([255, 255, 255, 255], [186, 186, 186, 128]));
+        // A 4x4 canvas holding a 3x2 picture shows only the picture.
+        let p = texture_to_png(&vtex(4, 0, (4, 4), 1, &[(3, &[0, 0, 3, 0, 2, 0])], &[9; 64]), 0).unwrap();
+        assert_eq!((p.width, p.height, p.source_width, p.source_height), (3, 2, 3, 2));
+    }
+
+    #[test]
+    fn small_pictures_come_from_a_smaller_mip() {
+        // 16x16 RGBA8888 with 3 mips, smallest first: blue 4x4, green 8x8, red 16x16.
+        let mut px = [0, 0, 255, 255].repeat(16);
+        px.extend([0, 255, 0, 255].repeat(64));
+        px.extend([255, 0, 0, 255].repeat(256));
+        let (p, jpeg) = texture_small(&vtex(4, 0, (16, 16), 3, &[], &px), 4, false).unwrap();
+        assert_eq!((p.width, p.height, p.source_width, p.source_height, jpeg), (4, 4, 16, 16, false));
+        let c = image::load_from_memory(&p.png).unwrap().to_rgba8().get_pixel(1, 1).0;
+        assert!(c[0] < 40 && c[1] > 210 && c[2] < 40, "{c:?}");
     }
 
     #[test]

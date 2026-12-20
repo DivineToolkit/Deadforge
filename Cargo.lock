@@ -800,6 +800,7 @@ dependencies = [
 name = "dl-game"
 version = "0.1.0"
 dependencies = [
+ "s2-kv1",
  "thiserror 2.0.21",
  "winreg",
 ]
@@ -816,6 +817,7 @@ dependencies = [
  "s2-kv3",
  "s2-resource",
  "s2-testkit",
+ "s2-texture",
  "s2-vpk",
  "serde",
  "serde_json",
@@ -3186,6 +3188,20 @@ version = "0.1.0"
 dependencies = [
  "dl-game",
  "s2-vpk",
+]
+
+[[package]]
+name = "s2-texture"
+version = "0.1.0"
+dependencies = [
+ "bcdec_rs",
+ "image",
+ "intel_tex_2",
+ "lz4-sys",
+ "s2-kv3",
+ "s2-resource",
+ "thiserror 2.0.21",
+ "zstd-safe",
 ]
 
 [[package]]

@@ -19,6 +19,7 @@ s2-kv1 = { path = "../DTK/deadlock-toolkit/crates/s2-kv1" }
 s2-kv3 = { path = "../DTK/deadlock-toolkit/crates/s2-kv3" }
 s2-resource = { path = "../DTK/deadlock-toolkit/crates/s2-resource", features = ["kv3"] }
 s2-testkit = { path = "../DTK/deadlock-toolkit/crates/s2-testkit" }
+s2-texture = { path = "../DTK/deadlock-toolkit/crates/s2-texture", features = ["encode"] }
 s2-vpk = { path = "../DTK/deadlock-toolkit/crates/s2-vpk" }
 
 morphic = { git = "https://github.com/Slush97/vpkmerge", rev = "df03da47af66cf914f80adfa166c61982acd78a2" }

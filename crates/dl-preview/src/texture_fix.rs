@@ -25,17 +25,6 @@ fn mip_bytes(format: TextureFormat, w: usize, h: usize) -> Option<usize> {
     })
 }
 
-/// Whether the file is big enough to hold every mip raw (a compressed one is not), so its
-/// smaller mips can be read where they should be.
-pub(crate) fn holds_raw_mips(file: &[u8], info: &morphic::TextureInfo) -> bool {
-    let (w, h) = (usize::from(info.width), usize::from(info.height));
-    if info.flags.contains(TextureFlags::CUBE_TEXTURE) || info.flags.contains(TextureFlags::VOLUME_TEXTURE) || info.depth > 1 {
-        return false;
-    }
-    let all: Option<usize> = (0..info.mip_count).map(|m| mip_bytes(info.format, (w >> m).max(1), (h >> m).max(1))).sum();
-    all.is_some_and(|n| file.len() >= n)
-}
-
 /// The same texture with every mip stored raw, or `None` if it is not an
 /// LZ4-mip texture we understand (cubemaps and volumes are left alone).
 pub(crate) fn unpack_mips(file: &[u8]) -> Option<Vec<u8>> {
