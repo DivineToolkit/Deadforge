@@ -14,8 +14,14 @@ use tauri::State;
 
 use super::{open_archive, read_edited, AppState, TexEdit};
 
-const IMAGES: &str = "panorama/images/";
-pub const NAMES: &str = "resource/localization/citadel_gc_hero_names/";
+fn images() -> &'static str {
+    dl_data::newest().paths.panorama.images.as_str()
+}
+
+/// The folder of the hero name files.
+fn names() -> &'static str {
+    dl_data::newest().paths.localization.hero_names.as_str()
+}
 
 // ---- What the game shows for a hero ---------------------------------------------------------
 
@@ -42,7 +48,7 @@ pub type Cached = Mutex<Option<(Arc<Layers>, Arc<Vec<Hero>>)>>;
 /// `file://{images}/heroes/hornet_sm.png` -> `panorama/images/heroes/hornet_sm_png.vtex_c`.
 fn game_path(link: &str) -> Option<String> {
     let (stem, ext) = link.strip_prefix("file://{images}/")?.rsplit_once('.')?;
-    Some(if ext == "svg" { format!("{IMAGES}{stem}.vsvg_c") } else { format!("{IMAGES}{stem}_{ext}.vtex_c") })
+    Some(if ext == "svg" { format!("{}{stem}.vsvg_c", images()) } else { format!("{}{stem}_{ext}.vtex_c", images()) })
 }
 
 fn vdata(l: &Layers, path: &str) -> Result<Value, String> {
@@ -66,9 +72,10 @@ fn background(styles: &str, code: &str) -> Option<String> {
 }
 
 fn heroes(l: &Layers) -> Result<Vec<Hero>, String> {
-    let all = vdata(l, "scripts/heroes.vdata_c")?;
-    let abilities = vdata(l, "scripts/abilities.vdata_c").ok();
-    let styles = l.search("/hero_background_default.vcss_c").next().and_then(|(_, e)| l.read(e.path()).ok()).unwrap_or_default();
+    let p = &dl_data::newest().paths;
+    let all = vdata(l, &p.scripts.heroes)?;
+    let abilities = vdata(l, &p.scripts.abilities).ok();
+    let styles = l.search(&format!("/{}", p.panorama.hero_background)).next().and_then(|(_, e)| l.read(e.path()).ok()).unwrap_or_default();
     let styles = String::from_utf8_lossy(&styles);
     let mut out = Vec::new();
     for (key, h) in all.as_object().unwrap_or_default() {
@@ -508,9 +515,11 @@ fn citadel(l: &Layers) -> Option<PathBuf> {
 
 /// The name file of every language, as the game names them.
 pub(crate) fn name_files(l: &Layers) -> Vec<String> {
-    let mut out: BTreeSet<String> = l.search(NAMES).map(|(_, e)| e.path().to_owned()).filter(|p| p.ends_with(".txt")).collect();
-    if let Some(d) = citadel(l).and_then(|c| std::fs::read_dir(c.join(NAMES)).ok()) {
-        out.extend(d.flatten().map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".txt")).map(|n| format!("{NAMES}{n}")));
+    let mut out: BTreeSet<String> = l.search(names()).map(|(_, e)| e.path().to_owned()).filter(|p| p.ends_with(".txt")).collect();
+    if let Some(d) = citadel(l).and_then(|c| std::fs::read_dir(c.join(names())).ok()) {
+        out.extend(
+            d.flatten().map(|e| e.file_name().to_string_lossy().to_ascii_lowercase()).filter(|n| n.ends_with(".txt")).map(|n| format!("{}{n}", names())),
+        );
     }
     out.into_iter().collect()
 }
@@ -600,7 +609,7 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
 /// and so is a title, though it is two files.
 pub fn edit_count<'a>(paths: impl Iterator<Item = &'a String>) -> usize {
     paths
-        .map(|p| if p.starts_with(NAMES) { NAMES } else { p.strip_suffix("_localized.vsvg_c").or(p.strip_suffix(".vsvg_c")).unwrap_or(p) })
+        .map(|p| if p.starts_with(names()) { names() } else { p.strip_suffix("_localized.vsvg_c").or(p.strip_suffix(".vsvg_c")).unwrap_or(p) })
         .collect::<BTreeSet<_>>()
         .len()
 }
@@ -677,7 +686,7 @@ mod tests {
 
     #[test]
     fn a_rename_and_a_title_count_once_each() {
-        let p = ["english", "german"].map(|l| format!("{NAMES}citadel_gc_hero_names_{l}.txt")).into_iter();
+        let p = ["english", "german"].map(|l| format!("{}citadel_gc_hero_names_{l}.txt", names())).into_iter();
         let p: Vec<String> = p.chain(["a/b.vsvg_c", "a/b_localized.vsvg_c", "a/c_psd.vtex_c"].map(String::from)).collect();
         assert_eq!(edit_count(p.iter()), 3);
     }

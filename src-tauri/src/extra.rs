@@ -499,7 +499,8 @@ pub fn hero_names(state: State<AppState>) -> BTreeMap<String, String> {
         .or_else(|| game_pak().and_then(|p| p.parent().map(|p| p.to_path_buf())));
     let mut out = BTreeMap::new();
     let Some(c) = citadel else { return out };
-    let f = c.join("resource/localization/citadel_gc_hero_names/citadel_gc_hero_names_english.txt");
+    let l = &dl_data::newest().paths.localization;
+    let f = c.join(&l.hero_names).join(&l.hero_names_english);
     let Ok(text) = std::fs::read_to_string(f) else { return out };
     for line in text.lines() {
         let parts: Vec<&str> = line.split('"').collect();

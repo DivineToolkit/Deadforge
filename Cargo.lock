@@ -650,6 +650,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
+ "dl-data",
  "dl-game",
  "dl-preview",
  "dl-vfx",
@@ -786,6 +787,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dl-data"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "dl-game"
 version = "0.1.0"
 dependencies = [
@@ -827,6 +836,7 @@ dependencies = [
 name = "dl-voice"
 version = "0.2.0"
 dependencies = [
+ "dl-data",
  "morphic",
  "s2-kv3",
  "s2-resource",

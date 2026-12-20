@@ -9,6 +9,7 @@ edition = "2021"
 version = "0.2.0"
 
 [workspace.dependencies]
+dl-data = { path = "../DTK/deadlock-toolkit/crates/dl-data" }
 dl-game = { path = "../DTK/deadlock-toolkit/crates/dl-game" }
 dl-preview = { path = "crates/dl-preview" }
 dl-vfx = { path = "crates/dl-vfx" }

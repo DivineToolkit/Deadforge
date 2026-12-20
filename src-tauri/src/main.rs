@@ -323,8 +323,8 @@ fn preview_texture(path: String, max_dim: Option<u32>, opaque: Option<bool>, sta
 
 /// One named texture (`g_tNprOutlineMask`, ...) of a compiled material, as a `.vtex_c` path.
 fn material_texture(vmat_c: &[u8], name: &str) -> Option<String> {
-    let v = material_json(vmat_c)?;
-    let t = v.get("m_textureParams")?.as_array()?.iter().find(|p| p.get("m_name").and_then(|n| n.as_str()) == Some(name))?.get("m_pValue")?.as_str()?;
+    let (v, k) = (material_json(vmat_c)?, &dl_data::newest().keys.material);
+    let t = v.get(&k.textures)?.as_array()?.iter().find(|p| p.get(&k.name).and_then(|n| n.as_str()) == Some(name))?.get(&k.value)?.as_str()?;
     Some(if t.ends_with("_c") { t.to_string() } else { format!("{t}_c") })
 }
 
@@ -335,10 +335,11 @@ fn material_picture_textures(vmat_c: &[u8]) -> Vec<String> {
     let Some(main) = material_color_texture(vmat_c) else { return vec![] };
     let mut out = vec![main];
     let Some(v) = material_json(vmat_c) else { return out };
-    for p in v.get("m_textureParams").and_then(|x| x.as_array()).into_iter().flatten() {
-        let name = p.get("m_name").and_then(|n| n.as_str()).unwrap_or("");
-        let Some(t) = p.get("m_pValue").and_then(|n| n.as_str()) else { continue };
-        if !(name.starts_with("g_tColor") || name == "g_tNprTransmissiveColor") || t.starts_with("materials/default/") {
+    let (k, defaults) = (&dl_data::newest().keys.material, dl_data::newest().paths.materials.defaults.as_str());
+    for p in v.get(&k.textures).and_then(|x| x.as_array()).into_iter().flatten() {
+        let name = p.get(&k.name).and_then(|n| n.as_str()).unwrap_or("");
+        let Some(t) = p.get(&k.value).and_then(|n| n.as_str()) else { continue };
+        if !(name.starts_with(k.color.as_str()) || name == k.transmissive_color) || t.starts_with(defaults) {
             continue;
         }
         let t = if t.ends_with("_c") { t.to_string() } else { format!("{t}_c") };
@@ -355,11 +356,11 @@ fn material_json(vmat_c: &[u8]) -> Option<serde_json::Value> {
 }
 
 fn material_color_texture(vmat_c: &[u8]) -> Option<String> {
-    let v = material_json(vmat_c)?;
-    let params = v.get("m_textureParams")?.as_array()?;
+    let (v, k) = (material_json(vmat_c)?, &dl_data::newest().keys.material);
+    let params = v.get(&k.textures)?.as_array()?;
     let pick =
-        params.iter().find(|p| p.get("m_name").and_then(|n| n.as_str()).map(|n| n.starts_with("g_tColor")).unwrap_or(false)).or_else(|| params.first())?;
-    let t = pick.get("m_pValue")?.as_str()?;
+        params.iter().find(|p| p.get(&k.name).and_then(|n| n.as_str()).map(|n| n.starts_with(k.color.as_str())).unwrap_or(false)).or_else(|| params.first())?;
+    let t = pick.get(&k.value)?.as_str()?;
     Some(if t.ends_with("_c") { t.to_string() } else { format!("{t}_c") })
 }
 
@@ -393,7 +394,8 @@ fn texture_alpha<R: tauri::Runtime>(
     let texture = if path.ends_with(".vmat_c") {
         let m = read_base(&vpk, &path, &state)?;
         if outline.unwrap_or(true) {
-            outline_path = material_texture(&m, "g_tNprOutlineMask").filter(|p| !p.starts_with("materials/default/"));
+            let d = dl_data::newest();
+            outline_path = material_texture(&m, &d.keys.material.outline_mask).filter(|p| !p.starts_with(d.paths.materials.defaults.as_str()));
         }
         material_color_texture(&m).ok_or_else(|| format!("{path}: no color texture in this material"))?
     } else {
@@ -1577,10 +1579,11 @@ fn heat_template(layers: &Layers) -> Result<&'static dl_vfx::heat::Template, Str
         return Ok(t);
     }
     let base = layers.base().ok_or("link the game's VPK first (the colors are copied from the game's own effects)")?;
-    let known = "particles/abilities/abrams/abrams_anim_leap_inair_sphere.vpcf_c";
-    let mut found = base.entries().iter().find(|e| e.path() == known).and_then(|e| base.read(e).ok()).and_then(|b| dl_vfx::heat::Template::from_file(&b));
+    let p = &dl_data::newest().paths.particles;
+    let mut found =
+        base.entries().iter().find(|e| e.path() == p.heat_template).and_then(|e| base.read(e).ok()).and_then(|b| dl_vfx::heat::Template::from_file(&b));
     if found.is_none() {
-        for e in base.entries().iter().filter(|e| e.path().starts_with("particles/abilities/") && e.path().ends_with(".vpcf_c")).take(3000) {
+        for e in base.entries().iter().filter(|e| e.path().starts_with(p.abilities.as_str()) && e.path().ends_with(".vpcf_c")).take(3000) {
             if let Some(t) = base.read(e).ok().and_then(|b| dl_vfx::heat::Template::from_file(&b)) {
                 found = Some(t);
                 break;
@@ -1663,8 +1666,6 @@ fn vfx_revert(paths: Option<Vec<String>>, state: State<AppState>) {
 // ---------------------------------------------------------------------------------------
 // Animations: which clip each animation graph slot plays, per hero.
 
-const HERO_GRAPH_DIR: &str = "animgraphs/animgraph2/";
-
 #[derive(Serialize)]
 struct AnimHero {
     variation: String,
@@ -1696,7 +1697,7 @@ fn anim_heroes(state: State<AppState>) -> Result<Vec<AnimHero>, String> {
     let mut out = Vec::new();
     for (_, e) in layers.entries() {
         let p = e.path();
-        if !(p.starts_with("animgraphs/animgraph2/hero/hero.vnmgraph+") && p.ends_with(".vnmgraph_c")) {
+        if !(p.starts_with(dl_data::newest().paths.animation.hero_graph.as_str()) && p.ends_with(".vnmgraph_c")) {
             continue;
         }
         let Ok(b) = layers.read(p) else { continue };
@@ -1728,10 +1729,11 @@ fn anim_graphs(variation: String, state: State<AppState>) -> Result<Vec<AnimGrap
     let edits = state.anim_edits.lock().unwrap();
     let exact = format!(".vnmgraph+{variation}.vnmgraph_c");
     let prefixed = format!(".vnmgraph+{variation}_");
+    let graphs = dl_data::newest().paths.animation.graphs.as_str();
     let mut out: Vec<AnimGraphRow> = layers
         .entries()
         .map(|(_, e)| e.path().to_owned())
-        .filter(|p| p.starts_with(HERO_GRAPH_DIR) && p.ends_with(".vnmgraph_c") && (p.ends_with(&exact) || p.contains(&prefixed)))
+        .filter(|p| p.starts_with(graphs) && p.ends_with(".vnmgraph_c") && (p.ends_with(&exact) || p.contains(&prefixed)))
         .map(|p| {
             let file = p.rsplit('/').next().unwrap_or(&p);
             let base = file.split(".vnmgraph+").next().unwrap_or(file).to_string();
@@ -1830,7 +1832,7 @@ fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>,
             let taken: std::collections::BTreeSet<String> = out.iter().map(|c| c.name.clone()).collect();
             for (name, duration) in dl_vfx::anim::embedded_names(&vm) {
                 let file = if taken.contains(&name) { format!("{name}_legacy") } else { name.clone() };
-                let path = format!("{dir}/clips/{file}.vnmclip_c");
+                let path = format!("{dir}/{}/{file}.vnmclip_c", dl_data::newest().paths.animation.clips);
                 let head_turn = edited.get(&path).and_then(|b| neck.as_ref().and_then(|(sk, rest)| dl_vfx::anim::head_turn(b, sk, rest)));
                 out.push(AnimClip {
                     clip: path.trim_end_matches("_c").to_string(),
@@ -1971,7 +1973,7 @@ fn anim_swap(
     // A game clip going into a menu slot: a copy placed where the slot's own clip stands, so
     // the menu camera frames it the same way.
     let copy_for = placed_copy_name;
-    let menu = graph.contains("hero_ui");
+    let menu = graph.contains(dl_data::newest().paths.animation.menu_graph.as_str());
     {
         let mut placed = state.placed_clips.lock().unwrap();
         let mine = copy_for(&original, "x/x");
@@ -2260,14 +2262,15 @@ fn start_game() -> Result<bool, String> {
 }
 
 fn deadlock_running() -> bool {
+    let exe = dl_data::newest().paths.install.exe.as_str();
     let mut cmd = std::process::Command::new("tasklist");
-    cmd.args(["/FI", "IMAGENAME eq deadlock.exe", "/NH"]);
+    cmd.args(["/FI", &format!("IMAGENAME eq {exe}"), "/NH"]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000); // no console window
     }
-    cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains("deadlock.exe")).unwrap_or(false)
+    cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains(exe)).unwrap_or(false)
 }
 
 #[tauri::command(async)]
@@ -2293,13 +2296,14 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
             model_edits,
         });
     };
-    let gameinfo = dir.parent().map(|c| c.join("gameinfo.gi"));
+    let install = &dl_data::newest().paths.install;
+    let gameinfo = dir.parent().map(|c| c.join(&install.gameinfo));
     let enabled = gameinfo
         .and_then(|g| std::fs::read_to_string(g).ok())
         .map(|t| {
             t.lines().any(|l| {
                 let l = l.trim().to_ascii_lowercase();
-                !l.starts_with("//") && l.contains("citadel/addons")
+                !l.starts_with("//") && l.contains(install.addons_line.as_str())
             })
         })
         .unwrap_or(false);
@@ -2505,7 +2509,8 @@ fn model_replace<R: tauri::Runtime>(
     let mut g = dl_vfx::model_swap::gather(&model, &target, |p| src.read(p))?;
     // Engine-wide default textures some builds ship: replacing them would change every
     // material in the game that falls back to them, so keep the game's own.
-    g.files.retain(|p, _| !(p.starts_with("materials/default/") && vpk.contains(p)));
+    let defaults = dl_data::newest().paths.materials.defaults.as_str();
+    g.files.retain(|p, _| !(p.starts_with(defaults) && vpk.contains(p)));
     // A file missing from the source is fine when the opened mod or the game has it.
     let missing: Vec<String> = g.missing.into_iter().filter(|p| !vpk.contains(p)).collect();
     let edit = ModelEdit { source: source.clone(), model, files: g.files, missing };

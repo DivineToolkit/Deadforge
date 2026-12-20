@@ -145,17 +145,9 @@ fn current_model(path: &str, state: &State<AppState>) -> Result<Vec<u8>, String>
     open_archive(state)?.read(path).map_err(|e| format!("{path}: {e}"))
 }
 
-/// Models whose physics shows how the game stores every kind of list.
-const DONORS: &[&str] = &[
-    "models/heroes_wip/geist/geist.vmdl_c",
-    "models/heroes_wip/abrams/abrams.vmdl_c",
-    "models/heroes_staging/haze/haze.vmdl_c",
-    "models/heroes_staging/yamato_v2/yamato.vmdl_c",
-];
-
 /// The donor models found in `archive`.
 pub(crate) fn donor_models(archive: &s2_vpk::VpkArchive) -> Vec<Vec<u8>> {
-    DONORS.iter().filter_map(|p| archive.get(p).and_then(|e| archive.read(e).ok())).collect()
+    dl_data::newest().paths.physics.donors.iter().filter_map(|p| archive.get(p).and_then(|e| archive.read(e).ok())).collect()
 }
 
 /// `bytes` with the added physics of `s` (if any), for reading only: nothing here is saved.
@@ -708,7 +700,7 @@ mod tests {
         // DF_PHYS_ADD: settings JSON with physics to add, written as added.json.
         if let Ok(j) = std::env::var("DF_PHYS_ADD") {
             let s: PhysSettings = serde_json::from_str(&j).unwrap();
-            let donors: Vec<Vec<u8>> = DONORS.iter().map(|p| layers.read(p).unwrap()).collect();
+            let donors: Vec<Vec<u8>> = dl_data::newest().paths.physics.donors.iter().map(|p| layers.read(p).unwrap()).collect();
             let b = phys_add::add(&bytes, &s.added, &s.added_body, &donors, Output::Kept).unwrap();
             std::fs::write(format!("{out}/added.json"), serde_json::to_vec(&read_info(path, &b, None)).unwrap()).unwrap();
             std::fs::write(format!("{out}/added.vmdl_c"), &b).unwrap();

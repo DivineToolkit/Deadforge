@@ -16,9 +16,6 @@ use s2_kv3::Value;
 use s2_vpk::{Layers, Origin};
 use serde::{Deserialize, Serialize};
 
-const VO_TREE_PREFIX: &str = "soundevents/vo/";
-const HERO_VO_STEM: &str = "generated_vo_hero_";
-
 /// One voice event.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VoiceLine {
@@ -119,7 +116,8 @@ impl VoiceIndex {
     /// file replaces the game's file of the same path, as the game does. A file
     /// that fails to decode is skipped, not fatal.
     pub fn build(layers: &Layers) -> Result<Self, VoiceError> {
-        let mut files: Vec<&str> = layers.entries().map(|(_, e)| e.path()).filter(|p| p.starts_with(VO_TREE_PREFIX) && p.ends_with(".vsndevts_c")).collect();
+        let events = dl_data::newest().paths.voice.events.as_str();
+        let mut files: Vec<&str> = layers.entries().map(|(_, e)| e.path()).filter(|p| p.starts_with(events) && p.ends_with(".vsndevts_c")).collect();
         files.sort_unstable();
         if files.is_empty() {
             return Err(VoiceError(if layers.has_base() {
@@ -534,7 +532,7 @@ fn compiled_clip(p: &str) -> String {
 
 fn hero_from_vo_entry(entry: &str) -> Option<String> {
     let stem = entry.rsplit('/').next()?.strip_suffix(".vsndevts_c")?;
-    stem.strip_prefix(HERO_VO_STEM).map(str::to_owned)
+    stem.strip_prefix(dl_data::newest().paths.voice.hero_events.as_str()).map(str::to_owned)
 }
 
 /// `bebop_ally_atlas_killed_in_lane_01_hero_3d` (hero `bebop`) -> `ally atlas killed in lane`.

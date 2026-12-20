@@ -13,6 +13,7 @@ tauri-plugin-dialog.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 s2-vpk.workspace = true
+dl-data.workspace = true
 dl-game.workspace = true
 dl-preview.workspace = true
 morphic.workspace = true

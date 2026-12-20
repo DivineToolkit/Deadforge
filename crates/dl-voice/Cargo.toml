@@ -5,6 +5,7 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+dl-data.workspace = true
 morphic.workspace = true
 s2-kv3.workspace = true
 s2-resource.workspace = true

@@ -11,18 +11,18 @@ enum Kind {
 
 /// Called only for a file with a counterpart at the same game path.
 pub fn skip(game: &VpkArchive, entry: VpkEntry<'_>, data: &[u8], omit_bundled: bool) -> bool {
-    let path = entry.path();
-    let voice = path.starts_with("sounds/vo/") && path.ends_with(".vsnd_c");
-    let kind = if path.starts_with("panorama/images/") && path.ends_with(".vtex_c") {
+    let (path, p) = (entry.path(), &dl_data::newest().paths);
+    let voice = path.starts_with(p.voice.sounds.as_str()) && path.ends_with(".vsnd_c");
+    let kind = if path.starts_with(p.panorama.images.as_str()) && path.ends_with(".vtex_c") {
         Some(Kind::Image)
     } else if voice {
         Some(Kind::Voice)
-    } else if path.starts_with("panorama/styles/") && path.ends_with(".vcss_c") {
+    } else if path.starts_with(p.panorama.styles.as_str()) && path.ends_with(".vcss_c") {
         Some(Kind::Style) // a style the mod changed always stays in
     } else {
         None
     };
-    if omit_bundled && (path.starts_with("panorama/images/") || voice || (path.starts_with("soundevents/vo/") && path.ends_with(".vsndevts_c"))) {
+    if omit_bundled && (path.starts_with(p.panorama.images.as_str()) || voice || (path.starts_with(p.voice.events.as_str()) && path.ends_with(".vsndevts_c"))) {
         return true;
     }
     let Some(kind) = kind else { return false };
