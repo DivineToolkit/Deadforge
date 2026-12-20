@@ -1305,13 +1305,16 @@ struct DmmExport {
     bytes: u64,
 }
 
-/// Export the mod (opened VPK + every edit) as a .zip that Deadlock Mod Manager takes with
-/// "Add Local Mod": one `pakNN_dir.vpk` inside, the way mods are shared on GameBanana.
-/// The addon name inside a mod manager zip: one the game mounts, else `pak01_dir.vpk`.
-fn dmm_pak_name(name: Option<String>) -> String {
-    name.filter(|p| is_pak_name(p)).unwrap_or_else(|| "pak01_dir.vpk".into())
+/// The addon name inside a mod zip: one the game mounts, `pak01_dir.vpk` when none is given.
+fn dmm_pak_name(name: Option<String>) -> Result<String, String> {
+    match name {
+        None => Ok("pak01_dir.vpk".into()),
+        Some(p) if is_pak_name(&p) => Ok(p),
+        Some(p) => Err(format!("{p}: the game only mounts pak01_dir.vpk to pak99_dir.vpk")),
+    }
 }
 
+/// Export the mod (opened VPK + every edit) as a .zip with one `pakNN_dir.vpk` inside, ready to share.
 #[tauri::command(async)]
 fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<DmmExport, String> {
     let layers = open_archive(&state)?;
@@ -1319,7 +1322,7 @@ fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Opti
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
     let edits = view(&state)?.edits();
-    let pak = dmm_pak_name(pak_name);
+    let pak = dmm_pak_name(pak_name)?;
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let tmp = tmp_dir.join(&pak);
@@ -2142,7 +2145,7 @@ fn library_scan(game_vpk: Option<String>, state: State<AppState>) -> Result<Libr
     Ok(LibraryInfo { dir: Some(dir.display().to_string()), paks })
 }
 
-/// Zip an installed mod (and its `_000` parts) for Deadlock Mod Manager's Add Local Mod.
+/// Zip an installed mod (and its `_000` parts), ready to share.
 #[tauri::command(async)]
 fn library_export(dir: String, id: String, output: String) -> Result<u64, String> {
     let addons = std::path::PathBuf::from(&dir);
@@ -2151,9 +2154,9 @@ fn library_export(dir: String, id: String, output: String) -> Result<u64, String
         return Err(format!("{id}: not found in the addons folder"));
     }
     let folder = file.parent().ok_or("bad path")?.to_path_buf();
-    let name = file.file_name().unwrap().to_string_lossy().to_string();
-    let num = name.get(3..5).ok_or("not a pakNN_dir.vpk")?;
-    let mut names = pak_files(&folder, num);
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let slot = dl_game::addons::parse_slot(&name).ok_or_else(|| format!("{name}: not a pakNN_dir.vpk the game mounts"))?;
+    let mut names = pak_files(&folder, &format!("{slot:02}"));
     names.sort();
     let mut files = Vec::new();
     for n in names {
@@ -2517,7 +2520,7 @@ fn vpk_signature(dir: &std::path::Path) -> Option<Vec<(u64, std::time::SystemTim
     Some(out)
 }
 
-/// Watch the opened VPK on disk: when another program rewrites it (a Blender build, a pack),
+/// Watch the opened VPK on disk: when another program rewrites it (a model build, a pack),
 /// read it again, keep your edits, and tell the windows (the model viewer reloads itself).
 fn watch_opened_vpk<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
     let mut last: Option<(std::path::PathBuf, Vec<(u64, std::time::SystemTime)>)> = None;
@@ -2851,10 +2854,24 @@ mod gameinfo_tests {
 
     #[test]
     fn a_mod_manager_zip_holds_a_pak_the_game_mounts() {
-        assert_eq!(super::dmm_pak_name(Some("pak42_dir.vpk".into())), "pak42_dir.vpk");
-        for bad in [None, Some("pak00_dir.vpk"), Some("pak123_dir.vpk"), Some("pakxx_dir.vpk")] {
-            assert_eq!(super::dmm_pak_name(bad.map(String::from)), "pak01_dir.vpk");
+        assert_eq!(super::dmm_pak_name(Some("pak42_dir.vpk".into())).unwrap(), "pak42_dir.vpk");
+        assert_eq!(super::dmm_pak_name(None).unwrap(), "pak01_dir.vpk");
+        for bad in ["pak00_dir.vpk", "pak123_dir.vpk", "pakxx_dir.vpk"] {
+            assert!(super::dmm_pak_name(Some(bad.into())).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_library_zip_is_only_made_of_a_pak_the_game_mounts() {
+        let dir = std::env::temp_dir().join(format!("deadforge-libzip-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for n in ["mod_dir.vpk", "pak00_dir.vpk"] {
+            std::fs::write(dir.join(n), b"x").unwrap();
+            let out = dir.join("out.zip");
+            let r = super::library_export(dir.display().to_string(), n.into(), out.display().to_string());
+            assert!(r.is_err(), "{n}: {r:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
