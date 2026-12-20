@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dl_preview::ModelSession;
+use dl_workspace::Blob;
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
@@ -17,12 +18,12 @@ use super::{open_archive, physics::PhysEdit, AnimEdit, AppState, ModelEdit, TexE
 /// Every edit map at one moment.
 #[derive(Clone, Default)]
 pub struct Snapshot {
-    voice: BTreeMap<String, Vec<u8>>,
+    voice: BTreeMap<String, Blob>,
     muted: BTreeSet<String>,
     vfx: BTreeMap<String, VfxEdit>,
     tex: BTreeMap<String, TexEdit>,
     anim: BTreeMap<String, AnimEdit>,
-    clips: BTreeMap<String, Vec<u8>>,
+    clips: BTreeMap<String, Blob>,
     soft: BTreeSet<String>,
     templates: BTreeMap<String, String>,
     placed: BTreeMap<String, (String, String, String)>,
@@ -271,20 +272,20 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     let read = |b: &str| std::fs::read(dir.join(b)).map_err(|e| format!("{b}: {e}"));
     let mut s = Snapshot::default();
     for (p, b) in &m.voice {
-        s.voice.insert(p.clone(), read(b)?);
+        s.voice.insert(p.clone(), read(b)?.into());
     }
     s.muted = m.muted.into_iter().collect();
     for (p, b, changed, skipped) in &m.vfx {
-        s.vfx.insert(p.clone(), VfxEdit { bytes: read(b)?, changed: *changed, skipped: *skipped, hidden: m.vfx_hidden.contains(p) });
+        s.vfx.insert(p.clone(), VfxEdit { bytes: read(b)?.into(), changed: *changed, skipped: *skipped, hidden: m.vfx_hidden.contains(p) });
     }
     for (p, b, t) in &m.tex {
-        s.tex.insert(p.clone(), TexEdit { bytes: read(b)?, transparent: *t });
+        s.tex.insert(p.clone(), TexEdit { bytes: read(b)?.into(), transparent: *t });
     }
     for (p, b, swaps, loops) in &m.anim {
-        s.anim.insert(p.clone(), AnimEdit { swaps: swaps.clone(), loops: loops.clone(), bytes: read(b)? });
+        s.anim.insert(p.clone(), AnimEdit { swaps: swaps.clone(), loops: loops.clone(), bytes: read(b)?.into() });
     }
     for (p, b) in &m.clips {
-        s.clips.insert(p.clone(), read(b)?);
+        s.clips.insert(p.clone(), read(b)?.into());
     }
     s.soft = m.soft.into_iter().collect();
     s.templates = m.templates;
@@ -292,12 +293,12 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     for (t, source, model, files, missing) in &m.models {
         let mut f = BTreeMap::new();
         for (p, b) in files {
-            f.insert(p.clone(), read(b)?);
+            f.insert(p.clone(), read(b)?.into());
         }
         s.models.insert(t.clone(), ModelEdit { source: source.clone(), model: model.clone(), files: f, missing: missing.clone() });
     }
     for (p, b, settings, skipped) in &m.phys {
-        s.phys.insert(p.clone(), PhysEdit { bytes: read(b)?, settings: settings.clone(), skipped: *skipped });
+        s.phys.insert(p.clone(), PhysEdit { bytes: read(b)?.into(), settings: settings.clone(), skipped: *skipped });
     }
     let before = snapshot(&state);
     state.history.undo.lock().unwrap().push(("load saved changes".into(), before));

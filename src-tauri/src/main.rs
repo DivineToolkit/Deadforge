@@ -19,6 +19,7 @@ mod stock;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::ModelSession;
 use dl_voice::{Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
+use dl_workspace::Blob;
 use s2_vpk::{write_vpk, Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -48,7 +49,7 @@ struct AppState {
     voice_scope: Mutex<Option<Vec<String>>>,
     /// Clips the user replaced: `.vsnd_c` path -> the new compiled file. Kept in
     /// memory until packed into a VPK.
-    voice_edits: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    voice_edits: Mutex<std::collections::BTreeMap<String, Blob>>,
     /// The edits above that are silence (muted), not the user's own audio.
     voice_muted: Mutex<std::collections::BTreeSet<String>>,
     /// Recolored particle files: `.vpcf_c` path -> the new file and how many colors changed.
@@ -64,7 +65,7 @@ struct AppState {
     /// A clip the viewer window should play once its model is loaded.
     viewer_clip: Mutex<Option<String>>,
     /// Clips re-encoded with their neck turn spread out: `.vnmclip_c` path -> new file.
-    clip_edits: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    clip_edits: Mutex<std::collections::BTreeMap<String, Blob>>,
     /// Which of `clip_edits` have their neck twist softened.
     soft_clips: Mutex<std::collections::BTreeSet<String>>,
     /// Old-format animations turned into clips: `.vnmclip_c` path -> the clip they were placed
@@ -89,7 +90,7 @@ struct ModelEdit {
     source: String,
     model: String,
     /// Path -> bytes, the new model under the target path included.
-    files: std::collections::BTreeMap<String, Vec<u8>>,
+    files: std::collections::BTreeMap<String, Blob>,
     /// Files the new model names that neither the source nor the opened mod / game has.
     missing: Vec<String>,
 }
@@ -99,18 +100,18 @@ struct AnimEdit {
     swaps: std::collections::BTreeMap<String, String>,
     /// Data slot -> loop it (true) or play once and hold (false), when the user changed it.
     loops: std::collections::BTreeMap<usize, bool>,
-    bytes: Vec<u8>,
+    bytes: Blob,
 }
 
 #[derive(Clone)]
 struct TexEdit {
-    bytes: Vec<u8>,
+    bytes: Blob,
     transparent: f32,
 }
 
 #[derive(Clone)]
 struct VfxEdit {
-    bytes: Vec<u8>,
+    bytes: Blob,
     changed: usize,
     skipped: usize,
     /// Switched off (draws nothing in game) rather than recolored.
@@ -119,19 +120,19 @@ struct VfxEdit {
 
 /// Lets the model exporter find materials and textures inside the open VPK, with the
 /// user's texture edits on top.
-struct VpkResolver(Arc<Layers>, std::collections::BTreeMap<String, Vec<u8>>);
+struct VpkResolver(Arc<Layers>, std::collections::BTreeMap<String, Blob>);
 
 impl dl_preview::FileResolver for VpkResolver {
     fn resolve(&self, path: &str) -> Option<Vec<u8>> {
         if let Some(b) = self.1.get(path) {
-            return Some(b.clone());
+            return Some(b.to_vec());
         }
         self.0.read(path).ok()
     }
 }
 
 fn resolver(vpk: Arc<Layers>, state: &State<AppState>) -> VpkResolver {
-    let mut edits: std::collections::BTreeMap<String, Vec<u8>> = std::collections::BTreeMap::new();
+    let mut edits: std::collections::BTreeMap<String, Blob> = std::collections::BTreeMap::new();
     for e in state.model_edits.lock().unwrap().values() {
         for (k, v) in &e.files {
             edits.insert(k.clone(), v.clone());
@@ -149,7 +150,7 @@ fn resolver(vpk: Arc<Layers>, state: &State<AppState>) -> VpkResolver {
 /// A file of the open VPK, or the user's edited version of it.
 fn read_edited(vpk: &Layers, path: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {
     if let Some(e) = state.tex_edits.lock().unwrap().get(path) {
-        return Ok(e.bytes.clone());
+        return Ok(e.bytes.to_vec());
     }
     read_base(vpk, path, state)
 }
@@ -158,7 +159,7 @@ fn read_edited(vpk: &Layers, path: &str, state: &State<AppState>) -> Result<Vec<
 fn read_base(vpk: &Layers, path: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {
     for e in state.model_edits.lock().unwrap().values() {
         if let Some(b) = e.files.get(path) {
-            return Ok(b.clone());
+            return Ok(b.to_vec());
         }
     }
     vpk.read(path).map_err(|e| e.to_string())
@@ -409,10 +410,10 @@ fn texture_alpha<R: tauri::Runtime>(
     if let Some(op) = &outline_path {
         let mask = read_base(&vpk, op, &state).map_err(|e| format!("{op}: {e}"))?;
         let m = dl_preview::outline_mask(&mask, &p.alpha).map_err(|e| e.to_string())?;
-        state.tex_edits.lock().unwrap().insert(op.clone(), TexEdit { bytes: m, transparent: 0.0 });
+        state.tex_edits.lock().unwrap().insert(op.clone(), TexEdit { bytes: m.into(), transparent: 0.0 });
         outline_done = Some(op.clone());
     }
-    state.tex_edits.lock().unwrap().insert(texture.clone(), TexEdit { bytes: p.vtex_c, transparent: p.transparent });
+    state.tex_edits.lock().unwrap().insert(texture.clone(), TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent });
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ()); // the viewer may not be open
     Ok(TexAlpha {
@@ -470,12 +471,12 @@ fn texture_image<R: tauri::Runtime>(
     for t in &extra {
         if let Ok(b) = read_edited(&vpk, t, &state) {
             if let Ok(x) = dl_preview::replace_image(&b, &png) {
-                state.tex_edits.lock().unwrap().insert(t.clone(), TexEdit { bytes: x.vtex_c, transparent: x.transparent });
+                state.tex_edits.lock().unwrap().insert(t.clone(), TexEdit { bytes: x.vtex_c.into(), transparent: x.transparent });
                 also.push(t.clone());
             }
         }
     }
-    state.tex_edits.lock().unwrap().insert(texture.clone(), TexEdit { bytes: p.vtex_c, transparent: p.transparent });
+    state.tex_edits.lock().unwrap().insert(texture.clone(), TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent });
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(TexImage {
@@ -918,7 +919,7 @@ fn voice_search(filter: VoiceFilter, offset: usize, limit: usize, state: State<A
 /// The compiled clip as it stands now: the user's replacement, else the VPK's own.
 fn current_clip(clip: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {
     if let Some(b) = state.voice_edits.lock().unwrap().get(clip) {
-        return Ok(b.clone());
+        return Ok(b.to_vec());
     }
     open_archive(state)?.read(clip).map_err(|e| format!("{clip}: {e}"))
 }
@@ -960,7 +961,7 @@ fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>)
     let mut muted = state.voice_muted.lock().unwrap();
     for (clip, compiled) in minted {
         muted.remove(&clip);
-        edits.insert(clip, compiled);
+        edits.insert(clip, compiled.into());
     }
     let info = last.expect("at least one clip");
     Ok(ReplaceInfo { duration: info.duration, rate: info.rate, channels: info.channels })
@@ -1016,7 +1017,7 @@ fn set_muted(clips: Vec<String>, mute: bool, state: &State<AppState>) -> Result<
     let mut muted = state.voice_muted.lock().unwrap();
     for (clip, b) in minted {
         muted.insert(clip.clone());
-        edits.insert(clip, b);
+        edits.insert(clip, b.into());
     }
     Ok(n)
 }
@@ -1141,7 +1142,7 @@ fn voice_replace_spread(
     let mut muted = state.voice_muted.lock().unwrap();
     for (clip, b) in minted {
         muted.remove(&clip);
-        edits.insert(clip, b);
+        edits.insert(clip, b.into());
     }
     Ok(SpreadInfo { clips: n, files: mp3s.len(), max_uses: uses.into_iter().max().unwrap_or(0) })
 }
@@ -1186,7 +1187,7 @@ struct PackResult {
 }
 
 /// Every edit waiting to be packed: voice clips and recolored particles (path -> new file).
-fn all_edits(state: &State<AppState>) -> std::collections::BTreeMap<String, Vec<u8>> {
+fn all_edits(state: &State<AppState>) -> std::collections::BTreeMap<String, Blob> {
     let mut edits = state.voice_edits.lock().unwrap().clone();
     for (path, e) in state.vfx_edits.lock().unwrap().iter() {
         edits.insert(path.clone(), e.bytes.clone());
@@ -1211,6 +1212,11 @@ fn all_edits(state: &State<AppState>) -> std::collections::BTreeMap<String, Vec<
         edits.insert(path.clone(), e.bytes.clone());
     }
     edits
+}
+
+/// The edits as the archive writer takes them: the bytes are copied here.
+fn packed(edits: std::collections::BTreeMap<String, Blob>) -> std::collections::BTreeMap<String, Vec<u8>> {
+    edits.into_iter().map(|(p, b)| (p, Vec::from(b))).collect()
 }
 
 #[cfg(test)]
@@ -1289,7 +1295,7 @@ fn pack_vpk(output: String, only_edits: bool, omit_bundled_media: Option<bool>, 
     if is_same_file(out, layers.top().dir_path()) || layers.base().is_some_and(|b| is_same_file(out, b.dir_path())) {
         return Err("Choose a different output file to avoid overwriting the mod or game archive.".into());
     }
-    let (files, edited, bytes) = write_pack(out, &layers, edits, only_edits, omit_bundled_media.unwrap_or(false))?;
+    let (files, edited, bytes) = write_pack(out, &layers, packed(edits), only_edits, omit_bundled_media.unwrap_or(false))?;
     Ok(PackResult { path: output, files, edited, bytes })
 }
 
@@ -1373,7 +1379,7 @@ fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Opti
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let tmp = tmp_dir.join(&pak);
-    let res = write_pack(&tmp, &layers, edits, false, omit_bundled_media.unwrap_or(false));
+    let res = write_pack(&tmp, &layers, packed(edits), false, omit_bundled_media.unwrap_or(false));
     let out = res.and_then(|(files, edited, _)| {
         let data = std::fs::read(&tmp).map_err(|e| e.to_string())?;
         let out = std::path::Path::new(&output);
@@ -1560,7 +1566,7 @@ fn vfx_apply(paths: Vec<String>, recolor: RecolorArg, state: State<AppState>) ->
             Ok(p) => {
                 let mut edits = state.vfx_edits.lock().unwrap();
                 if p.changed > 0 {
-                    edits.insert(path.clone(), VfxEdit { bytes: p.bytes, changed: p.changed, skipped: p.skipped, hidden: false });
+                    edits.insert(path.clone(), VfxEdit { bytes: p.bytes.into(), changed: p.changed, skipped: p.skipped, hidden: false });
                 } else {
                     edits.remove(&path);
                 }
@@ -1605,12 +1611,12 @@ fn vfx_heat(paths: Vec<String>, stops: Vec<dl_vfx::heat::Stop>, state: State<App
         let current = state.vfx_edits.lock().unwrap().get(&path).filter(|e| !e.hidden).map(|e| e.bytes.clone());
         let res = match current {
             Some(b) => Ok(b),
-            None => layers.read(&path).map_err(|e| e.to_string()),
+            None => layers.read(&path).map(Blob::from).map_err(|e| e.to_string()),
         }
         .and_then(|b| dl_vfx::heat::heat_vpcf(&b, &stops, tpl));
         match res {
             Ok((bytes, _)) => {
-                state.vfx_edits.lock().unwrap().insert(path.clone(), VfxEdit { bytes, changed: stops.len(), skipped: 0, hidden: false });
+                state.vfx_edits.lock().unwrap().insert(path.clone(), VfxEdit { bytes: bytes.into(), changed: stops.len(), skipped: 0, hidden: false });
                 out.push(VfxApplied { path, changed: stops.len(), skipped: 0, error: None, hidden: false });
             }
             Err(e) => out.push(VfxApplied { path, changed: 0, skipped: 0, error: Some(e), hidden: false }),
@@ -1641,7 +1647,11 @@ fn vfx_hide(paths: Vec<String>, state: State<AppState>) -> Result<Vec<VfxApplied
         match layers.read(&path).map_err(|e| e.to_string()).and_then(|b| dl_vfx::hide_vpcf(&b)) {
             Ok(p) => {
                 if p.changed > 0 {
-                    state.vfx_edits.lock().unwrap().insert(path.clone(), VfxEdit { bytes: p.bytes, changed: p.changed, skipped: p.skipped, hidden: true });
+                    state
+                        .vfx_edits
+                        .lock()
+                        .unwrap()
+                        .insert(path.clone(), VfxEdit { bytes: p.bytes.into(), changed: p.changed, skipped: p.skipped, hidden: true });
                 }
                 out.push(VfxApplied { path, changed: p.changed, skipped: p.skipped, error: None, hidden: p.changed > 0 });
             }
@@ -1686,7 +1696,7 @@ fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) {
     let Some(e) = base.get(model) else { return };
     let (Ok(game), Ok(mine)) = (base.read(e), layers.read(model)) else { return };
     if let Ok(Some(fixed)) = dl_vfx::anim::restore_menu_cameras(&mine, &game) {
-        state.clip_edits.lock().unwrap().insert(model.to_string(), fixed);
+        state.clip_edits.lock().unwrap().insert(model.to_string(), fixed.into());
     }
 }
 
@@ -1812,7 +1822,7 @@ fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>,
         }
         let Ok(original) = layers.read(p) else { continue };
         let Ok(m) = dl_vfx::anim::clip_meta(&original) else { continue };
-        let b = edited.get(p).unwrap_or(&original);
+        let b = edited.get(p).map_or(&original[..], |x| &x[..]);
         let head_turn = neck.as_ref().and_then(|(sk, rest)| dl_vfx::anim::head_turn(b, sk, rest));
         let file = p.rsplit('/').next().unwrap_or(p);
         out.push(AnimClip {
@@ -1879,7 +1889,7 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
     if !on {
         soft.remove(&path);
         if embedded.is_some() {
-            edits.insert(path, base.clone());
+            edits.insert(path, base.clone().into());
         } else {
             edits.remove(&path);
         }
@@ -1887,7 +1897,7 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
     }
     let out = dl_vfx::anim::soften_neck(&base, &skel, &rest, 0.35)?;
     let turn = dl_vfx::anim::head_turn(&out, &skel, &rest);
-    edits.insert(path.clone(), out);
+    edits.insert(path.clone(), out.into());
     soft.insert(path);
     drop(edits);
     drop(soft);
@@ -1910,14 +1920,14 @@ fn refresh_placed(layers: &Layers, state: &AppState) -> Result<(), String> {
     for (copy, (source, slot, skeleton)) in placed {
         let src = match state.clip_edits.lock().unwrap().get(&source).cloned() {
             Some(b) => b,
-            None => game_clip(layers, &source)?,
+            None => Blob::from(game_clip(layers, &source)?),
         };
         let reference = game_clip(layers, &slot)?;
         let skel = dl_vfx::anim::decode_skeleton(&layers.read(&format!("{skeleton}_c")).map_err(|e| format!("{skeleton}: {e}"))?)?;
         let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).ok_or("unexpected skeleton path")?;
         let vm = layers.read(&model).map_err(|e| format!("{model}: {e}"))?;
         let out = dl_vfx::anim::place_clip(&src, &reference, &skel, &vm)?;
-        state.clip_edits.lock().unwrap().insert(copy, out);
+        state.clip_edits.lock().unwrap().insert(copy, out.into());
     }
     Ok(())
 }
@@ -1966,7 +1976,7 @@ fn anim_swap(
                 let rest = dl_vfx::anim::rest_rotations(&vm)?;
                 clip = dl_vfx::anim::soften_neck(&clip, &skel, &rest, 0.35)?;
             }
-            state.clip_edits.lock().unwrap().insert(path.clone(), clip);
+            state.clip_edits.lock().unwrap().insert(path.clone(), clip.into());
             state.clip_templates.lock().unwrap().insert(path, template_path);
         }
     }
@@ -2038,7 +2048,7 @@ fn store_graph_edit(
     for (&slot, &on) in &loops {
         bytes = dl_vfx::anim::set_slot_looping(&bytes, slot, on)?;
     }
-    edits.insert(graph, AnimEdit { swaps, loops, bytes });
+    edits.insert(graph, AnimEdit { swaps, loops, bytes: bytes.into() });
     Ok(())
 }
 
@@ -2368,7 +2378,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         backup = Some(bak.display().to_string());
     }
     let edits = all_edits(&state);
-    let (files, edited, bytes) = write_pack(&out, &layers, edits, false, omit)?;
+    let (files, edited, bytes) = write_pack(&out, &layers, packed(edits), false, omit)?;
     if replacing_opened {
         // The old file is gone: read the new one, so the app keeps working on what is in the game.
         let top = VpkArchive::open(&out).map_err(|e| e.to_string())?;
@@ -2513,7 +2523,7 @@ fn model_replace<R: tauri::Runtime>(
     g.files.retain(|p, _| !(p.starts_with(defaults) && vpk.contains(p)));
     // A file missing from the source is fine when the opened mod or the game has it.
     let missing: Vec<String> = g.missing.into_iter().filter(|p| !vpk.contains(p)).collect();
-    let edit = ModelEdit { source: source.clone(), model, files: g.files, missing };
+    let edit = ModelEdit { source: source.clone(), model, files: g.files.into_iter().map(|(p, b)| (p, Blob::from(b))).collect(), missing };
     let info = model_info(&target, &edit);
     // Physics tuned on the old model does not fit the new one.
     state.phys_edits.lock().unwrap().remove(&target);

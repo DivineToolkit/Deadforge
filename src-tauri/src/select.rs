@@ -343,7 +343,7 @@ pub fn hero_title_set(code: String, svg: String, state: State<AppState>) -> Resu
     for p in &h.titles {
         made.push((p.clone(), title_file(&l.read(p).map_err(|e| format!("{p}: {e}"))?, &svg)?));
     }
-    state.tex_edits.lock().unwrap().extend(made.into_iter().map(|(p, bytes)| (p, TexEdit { bytes, transparent: 0.0 })));
+    state.tex_edits.lock().unwrap().extend(made.into_iter().map(|(p, bytes)| (p, TexEdit { bytes: bytes.into(), transparent: 0.0 })));
     Ok(())
 }
 
@@ -531,7 +531,7 @@ pub(crate) fn name_text(l: &Layers, path: &str) -> Option<String> {
 }
 
 fn edited_text(state: &State<AppState>, path: &str) -> Option<String> {
-    String::from_utf8(state.tex_edits.lock().unwrap().get(path)?.bytes.clone()).ok()
+    String::from_utf8(state.tex_edits.lock().unwrap().get(path)?.bytes.to_vec()).ok()
 }
 
 /// Where the value of `"token" "value"` is in `text`.
@@ -595,7 +595,7 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
         if new == base {
             edits.remove(&path);
         } else {
-            edits.insert(path, TexEdit { bytes: new.into_bytes(), transparent: 0.0 });
+            edits.insert(path, TexEdit { bytes: new.into_bytes().into(), transparent: 0.0 });
         }
     }
     if found {

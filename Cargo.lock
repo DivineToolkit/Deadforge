@@ -655,6 +655,7 @@ dependencies = [
  "dl-preview",
  "dl-vfx",
  "dl-voice",
+ "dl-workspace",
  "image",
  "morphic",
  "s2-kv3",

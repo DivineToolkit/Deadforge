@@ -90,7 +90,7 @@ pub fn extract_vpk(paths: Vec<String>, folders: Vec<String>, game: Option<bool>,
     let mut total = 0usize;
     let files = want.into_keys().map(|p| {
         let b = match edits.get(&p) {
-            Some(b) => b.clone(),
+            Some(b) => b.to_vec(),
             None => l.read(&p).map_err(|e| format!("{p}: {e}"))?,
         };
         total += b.len();

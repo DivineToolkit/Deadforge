@@ -18,7 +18,7 @@ use super::{open_archive, AppState};
 /// A tuned physics model kept until packed: the rebuilt file and the settings that made it.
 #[derive(Clone)]
 pub struct PhysEdit {
-    pub bytes: Vec<u8>,
+    pub bytes: dl_workspace::Blob,
     pub settings: PhysSettings,
     /// Values the file stores in a form that cannot change in place (left as they were).
     pub skipped: usize,
@@ -139,7 +139,7 @@ pub struct PhysInfo {
 fn current_model(path: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {
     for e in state.model_edits.lock().unwrap().values() {
         if let Some(b) = e.files.get(path) {
-            return Ok(b.clone());
+            return Ok(b.to_vec());
         }
     }
     open_archive(state)?.read(path).map_err(|e| format!("{path}: {e}"))
@@ -581,7 +581,7 @@ pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) 
     match tune(bytes, &settings, &donors)? {
         Some((bytes, applied)) => {
             let skipped = applied.skipped;
-            state.phys_edits.lock().unwrap().insert(path, PhysEdit { bytes, settings, skipped });
+            state.phys_edits.lock().unwrap().insert(path, PhysEdit { bytes: bytes.into(), settings, skipped });
             Ok(applied)
         }
         None => {
