@@ -2061,6 +2061,13 @@ struct AddonsInfo {
     model_edits: usize,
 }
 
+/// Whether a gameinfo file mounts `line` (`citadel/addons`) as a `Game` search path.
+fn mounts_addons(gameinfo: &[u8], line: &str) -> bool {
+    let Ok(doc) = s2_kv1::Document::parse(gameinfo) else { return false };
+    let paths = doc.get(&["GameInfo", "FileSystem", "SearchPaths"]).and_then(s2_kv1::Pair::block);
+    paths.is_some_and(|b| b.get_all("Game").any(|p| p.text().is_some_and(|v| v.eq_ignore_ascii_case(line))))
+}
+
 fn addons_dir(layers: &Layers) -> Option<std::path::PathBuf> {
     #[cfg(test)]
     if let Some(d) = seams::ADDONS.lock().ok().and_then(|g| g.clone()) {
@@ -2250,15 +2257,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     };
     let install = &dl_data::newest().paths.install;
     let gameinfo = dir.parent().map(|c| c.join(&install.gameinfo));
-    let enabled = gameinfo
-        .and_then(|g| std::fs::read_to_string(g).ok())
-        .map(|t| {
-            t.lines().any(|l| {
-                let l = l.trim().to_ascii_lowercase();
-                !l.starts_with("//") && l.contains(install.addons_line.as_str())
-            })
-        })
-        .unwrap_or(false);
+    let enabled = gameinfo.and_then(|g| std::fs::read(g).ok()).is_some_and(|b| mounts_addons(&b, &install.addons_line));
     let mut paks: Vec<AddonPak> = std::fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|e| e.ok())
@@ -2786,5 +2785,27 @@ mod seam_tests {
         assert_eq!(super::addons_dir(&layers), Some(d.join("addons")));
         drop(layers);
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod gameinfo_tests {
+    use super::mounts_addons;
+
+    const GAMEINFO: &str = "\"GameInfo\"\r\n{\r\n\tFileSystem\r\n\t{\r\n\t\tSearchPaths\r\n\t\t{\r\n\t\t\tGame_LowViolence\tcitadel_lv\r\n\t\t\tGame\t\t\t\tCitadel/Addons\r\n\t\t\tGame\t\t\t\tcitadel\r\n\t\t}\r\n\t}\r\n}\r\n";
+
+    #[test]
+    fn the_addons_path_is_a_game_search_path() {
+        assert!(mounts_addons(GAMEINFO.as_bytes(), "citadel/addons"));
+        let off = [
+            GAMEINFO.replace("\t\t\tGame\t\t\t\tCitadel/Addons", "\t\t\t// Game\t\t\t\tcitadel/addons"),
+            GAMEINFO.replace("Citadel/Addons", "citadel/addons_old"),
+            GAMEINFO.replace("Game\t\t\t\tCitadel", "Write\t\t\t\tCitadel"),
+            GAMEINFO.replace("\t\tSearchPaths", "\t\t// paths\\\n\t\tSearchPaths"),
+        ];
+        for gi in off {
+            assert!(!mounts_addons(gi.as_bytes(), "citadel/addons"), "{gi}");
+        }
+        assert!(!mounts_addons(b"\"GameInfo\" {", "citadel/addons"));
     }
 }
