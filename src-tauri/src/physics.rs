@@ -136,9 +136,9 @@ pub struct PhysInfo {
     skipped: usize,
 }
 
-/// The model physics starts from: a replaced model's new file, else the opened VPK / game.
+/// The model physics starts from: what the edits before physics made of it (a swap, the camera repair), else the VPK's.
 fn model_of(v: &View, path: &str) -> Result<Vec<u8>, String> {
-    v.upto(Kind::ModelSwap, path).map(Vec::from).map_err(|e| format!("{path}: {e}"))
+    v.below(Kind::Physics, path).map(Vec::from).map_err(|e| format!("{path}: {e}"))
 }
 
 fn current_model(path: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {

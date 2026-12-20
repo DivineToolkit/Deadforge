@@ -77,7 +77,7 @@ pub fn s07_menu_cameras(c: &Ctx) {
     save_then_pack(c, &mut s, "edits_dir.vpk", true, false);
     let extract = |name: &str| json!({ "paths": [HERO_MODEL], "folders": [], "game": false, "output": c.sb.out().join(name) });
     s.call("extract_vpk", extract("repaired_dir.vpk"));
-    // Today's behaviour: physics reads the model without the repair, and wins over it.
+    // Physics starts from the repaired model, so the repair stays in the physics edit.
     let settings = tuned(&mut s, HERO_MODEL);
     s.edit("phys_apply", json!({ "path": HERO_MODEL, "settings": settings }));
     s.call("extract_vpk", extract("with_physics_dir.vpk"));
