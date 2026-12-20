@@ -6,9 +6,33 @@
 //! PNG's, scaled to the texture's size, then re-encodes every mip in the original format.
 
 use image::{imageops::FilterType, GrayImage};
-use morphic::ImageData;
+use s2_texture::{Error, Format, Image, Pixels, Texture};
 
 use crate::PreviewError;
+
+/// The texture and its first layer at the stored size, as 8-bit pixels; compressed mips are read as they are.
+fn stored<'a>(vtex_c: &'a [u8], hdr: &str) -> Result<(Texture<'a>, Vec<u8>, u32, u32), PreviewError> {
+    let tex = Texture::parse(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
+    let img = tex.decode(0, 0).map_err(|e| PreviewError::Decode(e.to_string()))?;
+    match img.pixels {
+        Pixels::Rgba8(px) => Ok((tex, px, img.width, img.height)),
+        _ => Err(PreviewError::Decode(hdr.into())),
+    }
+}
+
+/// A failed write: what the game's format cannot hold as the crate says it, anything else as a failed re-encode of `text`.
+fn failed(text: &str) -> impl Fn(Error) -> PreviewError + '_ {
+    move |e| match e {
+        Error::YcocgAlpha | Error::Dxt1Alpha | Error::Volume => PreviewError::Refused(e.to_string()),
+        e => PreviewError::Png(format!("re-encoding the {text} failed: {e}")),
+    }
+}
+
+/// `image` (the stored size) written as the game reads it: an inline picture as a new inline PNG with the original's
+/// flags, any other texture with every mip of its first layer rebuilt.
+fn written(tex: &Texture<'_>, image: &Image) -> Result<Vec<u8>, PreviewError> {
+    if tex.header().format.is_inline() { tex.png_replacement(image) } else { tex.replace(0, image) }.map_err(failed("texture"))
+}
 
 /// The rebuilt texture and how much of it is now see-through.
 pub struct AlphaPatch {
@@ -27,22 +51,13 @@ pub struct AlphaPatch {
 /// (any size; it is scaled to the texture). Fails when the PNG is fully opaque, since that
 /// would change nothing.
 pub fn patch_alpha(vtex_c: &[u8], png: &[u8]) -> Result<AlphaPatch, PreviewError> {
-    // Textures with LZ4-packed mips are unpacked first; the rebuilt file stores them raw.
-    let unpacked;
-    let vtex_c = match morphic::decode(vtex_c) {
-        Ok(_) => vtex_c,
-        Err(first) => {
-            unpacked = crate::texture_fix::unpack_mips(vtex_c).ok_or_else(|| PreviewError::Decode(first.to_string()))?;
-            &unpacked[..]
-        }
-    };
-    let info = morphic::inspect(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-    let img = morphic::decode(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-    let (w, h) = (img.width, img.height);
-    let mut rgba = match img.data {
-        ImageData::Rgba8(d) => d,
-        ImageData::Rgba16F(_) => return Err(PreviewError::Decode("HDR textures cannot take a PNG alpha".into())),
-    };
+    let (tex, mut rgba, w, h) = stored(vtex_c, "HDR textures cannot take a PNG alpha")?;
+    // These keep no transparency in game: the patch would show nothing.
+    let (format, ycocg) = (tex.header().format, tex.header().format == Format::DXT5 && tex.is_ycocg());
+    if ycocg || matches!(format, Format::DXT1 | Format::ATI1N | Format::ATI2N) {
+        let what = if ycocg { "YCoCg DXT5 (its alpha holds the brightness)".to_string() } else { format.to_string() };
+        return Err(PreviewError::Refused(format!("this texture is {what}, which keeps no transparency, so it cannot take a PNG alpha")));
+    }
 
     let src = image::load_from_memory(png).map_err(|e| PreviewError::Png(format!("could not read the PNG: {e}")))?;
     if !src.color().has_alpha() {
@@ -56,8 +71,9 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8]) -> Result<AlphaPatch, PreviewError
     }
 
     // Non power-of-two textures are padded; the picture fills only the top-left part.
-    let aw = (info.actual_width as u32).clamp(1, w);
-    let ah = (info.actual_height as u32).clamp(1, h);
+    let (dw, dh) = tex.display_size();
+    let aw = u32::from(dw).clamp(1, w);
+    let ah = u32::from(dh).clamp(1, h);
     let mask = if (pw, ph) == (aw, ah) { mask } else { image::imageops::resize(&mask, aw, ah, FilterType::Triangle) };
 
     let mut clear = 0usize;
@@ -74,13 +90,8 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8]) -> Result<AlphaPatch, PreviewError
     bleed_colors(&mut rgba, w, h);
     let alpha = GrayImage::from_fn(w, h, |x, y| image::Luma([rgba[((y * w + x) * 4 + 3) as usize]]));
 
-    let mut out = morphic::replace_mip_chain(vtex_c, &morphic::Image { width: w, height: h, data: ImageData::Rgba8(rgba) })
-        .map_err(|e| PreviewError::Png(format!("re-encoding the texture failed: {e}")))?;
-    // The rebuilt mips are raw. If the file still has an LZ4 size table (from the original),
-    // point it at the raw sizes, or the game decompresses raw data and draws garbage.
-    if crate::texture_fix::mark_mips_raw(&mut out) == crate::texture_fix::MipTable::Unexpected {
-        return Err(PreviewError::Png("could not update the texture's mip size table".into()));
-    }
+    // Every mip is written raw; a compressed mip table then lists the raw sizes.
+    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?)?;
     Ok(AlphaPatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, transparent: clear as f32 / (aw * ah) as f32, alpha })
 }
 
@@ -107,28 +118,15 @@ pub fn replace_image(vtex_c: &[u8], png: &[u8]) -> Result<ImagePatch, PreviewErr
 /// [`replace_image`], where `keep_shape` says whether a picture without transparency of its own
 /// is cut to the outline the texture had.
 pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Result<ImagePatch, PreviewError> {
-    let unpacked;
-    let vtex_c = match morphic::decode(vtex_c) {
-        Ok(_) => vtex_c,
-        Err(first) => {
-            unpacked = crate::texture_fix::unpack_mips(vtex_c).ok_or_else(|| PreviewError::Decode(first.to_string()))?;
-            &unpacked[..]
-        }
-    };
-    let info = morphic::inspect(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-    let img = morphic::decode(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-    let (w, h) = (img.width, img.height);
-    let mut rgba = match img.data {
-        ImageData::Rgba8(d) => d,
-        ImageData::Rgba16F(_) => return Err(PreviewError::Decode("HDR textures cannot take a PNG".into())),
-    };
+    let (tex, mut rgba, w, h) = stored(vtex_c, "HDR textures cannot take a PNG")?;
     let src = image::load_from_memory(png).map_err(|e| PreviewError::Png(format!("could not read the image: {e}")))?;
     let has_alpha = src.color().has_alpha();
     let src = src.to_rgba8();
     let (pw, ph) = src.dimensions();
     let png_alpha = has_alpha && src.pixels().any(|p| p.0[3] < 250);
-    let aw = (info.actual_width as u32).clamp(1, w);
-    let ah = (info.actual_height as u32).clamp(1, h);
+    let (dw, dh) = tex.display_size();
+    let aw = u32::from(dw).clamp(1, w);
+    let ah = u32::from(dh).clamp(1, h);
     let src = if (pw, ph) == (aw, ah) { src } else { image::imageops::resize(&src, aw, ah, FilterType::Lanczos3) };
     let mut clear = 0usize;
     for y in 0..ah {
@@ -147,14 +145,8 @@ pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Resu
     if clear > 0 {
         bleed_colors(&mut rgba, w, h);
     }
-    let new = morphic::Image { width: w, height: h, data: ImageData::Rgba8(rgba) };
-    // A few pictures (Vindicta's small portrait) are a PNG inside, which has no mips to replace.
-    let png_inside = info.format == morphic::TextureFormat::PngRgba8888;
-    let mut out = if png_inside { morphic::encode_vtex_png_rgba8888(&new, info.flags) } else { morphic::replace_mip_chain(vtex_c, &new) }
-        .map_err(|e| PreviewError::Png(format!("re-encoding the texture failed: {e}")))?;
-    if !png_inside && crate::texture_fix::mark_mips_raw(&mut out) == crate::texture_fix::MipTable::Unexpected {
-        return Err(PreviewError::Png("could not update the texture's mip size table".into()));
-    }
+    // A few pictures (Vindicta's small portrait) are a PNG inside: they get a new inline PNG.
+    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?)?;
     Ok(ImagePatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, png_alpha, transparent: clear as f32 / (aw * ah) as f32 })
 }
 
@@ -228,20 +220,7 @@ fn bleed_colors(rgba: &mut [u8], w: u32, h: u32) {
 /// cards that is every strand, which turns the hair into a black mass. The mask keeps its old
 /// strength everywhere except within a few pixels of see-through areas, where it becomes 0.
 pub fn outline_mask(mask_vtex_c: &[u8], alpha: &GrayImage) -> Result<Vec<u8>, PreviewError> {
-    let unpacked;
-    let mask_vtex_c = match morphic::decode(mask_vtex_c) {
-        Ok(_) => mask_vtex_c,
-        Err(first) => {
-            unpacked = crate::texture_fix::unpack_mips(mask_vtex_c).ok_or_else(|| PreviewError::Decode(first.to_string()))?;
-            &unpacked[..]
-        }
-    };
-    let old = morphic::decode(mask_vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-    let (ow, oh) = (old.width, old.height);
-    let old = match old.data {
-        ImageData::Rgba8(d) => d,
-        ImageData::Rgba16F(_) => return Err(PreviewError::Decode("unexpected HDR outline mask".into())),
-    };
+    let (tex, old, ow, oh) = stored(mask_vtex_c, "unexpected HDR outline mask")?;
     let old = image::RgbaImage::from_raw(ow, oh, old).ok_or_else(|| PreviewError::Decode("outline mask size".into()))?;
 
     // At most 1024 px: plenty for a mask, and a quarter of the memory of 2048.
@@ -269,12 +248,8 @@ pub fn outline_mask(mask_vtex_c: &[u8], alpha: &GrayImage) -> Result<Vec<u8>, Pr
             out[i..i + 4].copy_from_slice(&[v, if near_clear { 0 } else { o[1] }, if near_clear { 0 } else { o[2] }, 255]);
         }
     }
-    let mut vtex = morphic::resize_mip_chain(mask_vtex_c, &morphic::Image { width: size, height: size, data: ImageData::Rgba8(out) })
-        .map_err(|e| PreviewError::Png(format!("re-encoding the outline mask failed: {e}")))?;
-    if crate::texture_fix::mark_mips_raw(&mut vtex) == crate::texture_fix::MipTable::Unexpected {
-        return Err(PreviewError::Png("could not update the outline mask's mip size table".into()));
-    }
-    Ok(vtex)
+    // The mips are written raw; a compressed mip table must have as many entries as the new chain.
+    tex.resize(&Image::rgba8(size, size, out).map_err(failed("outline mask"))?).map_err(failed("outline mask"))
 }
 
 #[cfg(test)]
@@ -286,6 +261,65 @@ mod shape_tests {
         let mut out = std::io::Cursor::new(Vec::new());
         img.write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    // A PNG of `img`.
+    fn encoded(img: &image::RgbaImage) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn an_inline_picture_keeps_its_flags_and_the_games_size_field() {
+        // A 16x16 inline PNG with the alpha bleed flag, as the game's PNG_RGBA8888 pictures are.
+        let inline = crate::tests::vtex(16, 0x88, (16, 16), 1, &[], &png(255));
+        let out = replace_image_shaped(&inline, &png(0), true).unwrap().vtex_c;
+        // The loader reads the picture from the size field on: the end of DATA, not the end of the file.
+        assert_eq!(&out[..4], &80u32.to_le_bytes());
+        let tex = s2_texture::Texture::parse(&out).unwrap();
+        assert_eq!((tex.header().flags, tex.header().format), (s2_texture::Flags(0x88), s2_texture::Format::PNG_RGBA8888));
+        let back = tex.decode(0, 0).unwrap();
+        let s2_texture::Pixels::Rgba8(px) = back.pixels else { panic!("8-bit pixels") };
+        assert_eq!((back.width, &px[..4], px[8 * 4 + 3]), (16, &[0, 0, 0, 0][..], 255));
+    }
+
+    #[test]
+    fn textures_that_keep_no_alpha_refuse_transparency() {
+        let dxt1 = crate::tests::vtex(1, 0, (4, 4), 1, &[], &[0; 8]);
+        let e = replace_image(&dxt1, &png(0)).err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(e, "a DXT1 texture has no alpha channel, so the image must be opaque");
+        assert!(replace_image(&dxt1, &png(255)).is_ok());
+        let ati1n = crate::tests::vtex(27, 0, (4, 4), 1, &[], &[0; 8]);
+        let e = patch_alpha(&ati1n, &png(0)).err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(e, "this texture is ATI1N, which keeps no transparency, so it cannot take a PNG alpha");
+    }
+
+    #[test]
+    fn zstd_mips_take_a_png_alpha() {
+        // 4x4 RGBA8888 whose one mip is a Zstd frame: 64 bytes of 0x80.
+        let frame = [0x28, 0xB5, 0x2F, 0xFD, 0x20, 64, 0x03, 0x02, 0x00, 0x80];
+        let table = [2, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0];
+        let t = crate::tests::vtex(4, 0, (4, 4), 1, &[(4, &table)], &frame);
+        let mask = encoded(&image::RgbaImage::from_fn(4, 4, |x, _| image::Rgba([0, 0, 0, if x < 2 { 0 } else { 255 }])));
+        let p = patch_alpha(&t, &mask).unwrap();
+        assert_eq!(p.transparent, 0.5);
+        let back = s2_texture::Texture::parse(&p.vtex_c).unwrap().decode(0, 0).unwrap();
+        let want: Vec<u8> = (0..16).flat_map(|i| [0x80, 0x80, 0x80, if i % 4 < 2 { 0 } else { 255 }]).collect();
+        assert_eq!(back.pixels, s2_texture::Pixels::Rgba8(want));
+    }
+
+    #[test]
+    fn a_replaced_picture_gets_its_own_thumbnail() {
+        // Opaque black 32x32 BGRA8888 with a 1,024-byte streaming thumbnail of opaque black DXT5 blocks.
+        let old = [255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].repeat(64);
+        let t = crate::tests::vtex(28, 0, (32, 32), 1, &[(1, &old)], &[0, 0, 0, 255].repeat(1024));
+        let red = encoded(&image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 0, 0, 255])));
+        let out = replace_image(&t, &red).unwrap().vtex_c;
+        let tex = s2_texture::Texture::parse(&out).unwrap();
+        let thumb = tex.extra(s2_texture::ExtraKind::FALLBACK_BITS).unwrap();
+        // A DXT5 block of opaque red: alpha 255, then the colour endpoints 0xF800.
+        assert_eq!((thumb[0], &thumb[8..10]), (255, &[0x00, 0xF8][..]));
     }
 
     #[test]

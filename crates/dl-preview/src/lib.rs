@@ -31,6 +31,8 @@ pub use morphic::model::FileResolver;
 pub enum PreviewError {
     Decode(String),
     Png(String),
+    /// The texture cannot hold what was asked in game: the text says why.
+    Refused(String),
 }
 
 impl fmt::Display for PreviewError {
@@ -38,6 +40,7 @@ impl fmt::Display for PreviewError {
         match self {
             PreviewError::Decode(e) => write!(f, "decode failed: {e}"),
             PreviewError::Png(e) => write!(f, "png encode failed: {e}"),
+            PreviewError::Refused(e) => write!(f, "{e}"),
         }
     }
 }
