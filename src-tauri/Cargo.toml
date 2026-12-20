@@ -30,6 +30,7 @@ usvg.workspace = true
 [dev-dependencies]
 image = { workspace = true, features = ["png"] }
 s2-testkit.workspace = true
+s2-texture.workspace = true
 tauri = { workspace = true, features = ["test"] }
 
 [lints]

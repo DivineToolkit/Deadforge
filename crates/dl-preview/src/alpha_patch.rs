@@ -324,7 +324,7 @@ mod shape_tests {
 
     #[test]
     fn a_solid_picture_can_drop_or_keep_the_old_outline() {
-        let old = morphic::encode_vtex_png_rgba8888_from_png(&png(0), morphic::TextureFlags::empty()).unwrap();
+        let old = s2_texture::png_texture_from(&png(0), s2_texture::Flags(0)).unwrap();
         assert_eq!(replace_image(&old, &png(255)).unwrap().transparent, 0.5);
         assert_eq!(replace_image_shaped(&old, &png(255), false).unwrap().transparent, 0.0);
         // A picture with its own outline brings it either way.

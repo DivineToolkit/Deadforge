@@ -12,7 +12,6 @@ mod equivalent;
 pub mod glb_pack;
 mod session;
 mod sheet;
-mod texture_fix;
 pub use equivalent::same_ui_image;
 pub use session::*;
 pub use sheet::{sprite_sheet, SheetSequence};

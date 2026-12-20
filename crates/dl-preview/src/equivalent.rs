@@ -1,5 +1,4 @@
-use morphic::{ImageData, TextureFlags};
-use s2_resource::Resource;
+use s2_texture::{ExtraKind, Flags, Pixels, Texture};
 use std::borrow::Cow;
 
 /// Compare every mip at its native resolution, including alpha. Never use a
@@ -9,30 +8,20 @@ pub fn same_ui_image(a: &[u8], b: &[u8]) -> bool {
 }
 
 fn normalized(bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
-    let info = morphic::inspect(bytes).ok()?;
-    if info.depth != 1
-        || info.flags.intersects(TextureFlags::CUBE_TEXTURE | TextureFlags::VOLUME_TEXTURE)
-        || !(1..=15).contains(&info.mip_count)
-        || u32::from(info.width) * u32::from(info.height) > 4096 * 4096
+    let tex = Texture::parse(bytes).ok()?;
+    let h = tex.header();
+    if h.depth != 1
+        || h.flags.contains(Flags::CUBE)
+        || h.flags.contains(Flags::VOLUME)
+        || !(1..=15).contains(&h.mip_count)
+        || u32::from(h.width) * u32::from(h.height) > 4096 * 4096
+        || h.extra.len() > 16
     {
         return None;
     }
-    let resource = Resource::parse(bytes).ok()?;
-    let data = resource.data().ok()?;
-    let word = |i| Some(u32::from_le_bytes(data.get(i..i + 4)?.try_into().ok()?) as usize);
-    let table = 32 + word(32)?;
-    let count = word(36)?;
-    if count > 16 {
-        return None;
-    }
-    for i in 0..count {
-        if word(table + i * 12)? == 4 {
-            let mut raw = crate::texture_fix::unpack_mips(bytes)?;
-            if crate::texture_fix::mark_mips_raw(&mut raw) != crate::texture_fix::MipTable::Fixed {
-                return None;
-            }
-            return Some(Cow::Owned(raw));
-        }
+    // Compressed mips are compared raw, with the table listing the raw sizes.
+    if h.find(ExtraKind::COMPRESSED_MIP_SIZE).is_some() {
+        return tex.unpacked().ok().map(Cow::Owned);
     }
     Some(Cow::Borrowed(bytes))
 }
@@ -40,24 +29,22 @@ fn normalized(bytes: &[u8]) -> Option<Cow<'_, [u8]>> {
 fn compare(a: &[u8], b: &[u8]) -> Option<bool> {
     let a = normalized(a)?;
     let b = normalized(b)?;
-    let x = Resource::parse(&a).ok()?;
-    let y = Resource::parse(&b).ok()?;
-    let left = x.data().ok()?;
-    let right = y.data().ok()?;
+    let x = Texture::parse(&a).ok()?;
+    let y = Texture::parse(&b).ok()?;
+    let (left, right) = (x.data(), y.data());
     // Only the storage format byte may differ. This also protects sprite
     // sequences, dimensions, sampling flags and other texture extra data.
     if left.get(..26)? != right.get(..26)? || left.get(27..)? != right.get(27..)? {
         return Some(false);
     }
-    for mip in 0..morphic::inspect(&a).ok()?.mip_count {
-        let options = morphic::DecodeOptions { mip, ..Default::default() };
-        let l = morphic::decode_at(&a, &options).ok()?;
-        let r = morphic::decode_at(&b, &options).ok()?;
+    for mip in 0..x.header().mip_count {
+        let l = x.decode(mip, 0).ok()?;
+        let r = y.decode(mip, 0).ok()?;
         if l.width != r.width || l.height != r.height || l.width == 0 || l.height == 0 {
             return Some(false);
         }
-        match (l.data, r.data) {
-            (ImageData::Rgba8(p), ImageData::Rgba8(q)) if p == q && !p.is_empty() => {}
+        match (l.pixels, r.pixels) {
+            (Pixels::Rgba8(p), Pixels::Rgba8(q)) if p == q && !p.is_empty() => {}
             _ => return Some(false),
         }
     }
@@ -77,7 +64,17 @@ mod tests {
         pixels[3] = pixel;
         let mut png = Vec::new();
         PngEncoder::new_with_quality(&mut png, compression, FilterType::NoFilter).write_image(&pixels, 32, 32, image::ExtendedColorType::Rgba8).unwrap();
-        morphic::encode_vtex_png_rgba8888_from_png(&png, TextureFlags::empty()).unwrap()
+        s2_texture::png_texture_from(&png, Flags(0)).unwrap()
+    }
+
+    #[test]
+    fn zstd_mips_are_compared_by_their_pixels() {
+        // 4x4 RGBA8888: one mip stored as a Zstd frame of 64 bytes of 0x80, and the same mip raw under a table that says so.
+        let frame = [0x28, 0xB5, 0x2F, 0xFD, 0x20, 64, 0x03, 0x02, 0x00, 0x80];
+        let packed = crate::tests::vtex(4, 0, (4, 4), 1, &[(4, &[2, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0])], &frame);
+        let raw = |byte| crate::tests::vtex(4, 0, (4, 4), 1, &[(4, &[2, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0, 64, 0, 0, 0])], &[byte; 64]);
+        assert!(same_ui_image(&packed, &raw(0x80)));
+        assert!(!same_ui_image(&packed, &raw(0x81)));
     }
 
     #[test]

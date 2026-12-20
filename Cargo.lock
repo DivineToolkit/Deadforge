@@ -662,6 +662,7 @@ dependencies = [
  "s2-kv3",
  "s2-resource",
  "s2-testkit",
+ "s2-texture",
  "s2-vpk",
  "serde",
  "serde_json",

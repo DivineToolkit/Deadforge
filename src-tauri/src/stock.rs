@@ -121,7 +121,7 @@ mod tests {
         let mut png = Vec::new();
         let level = if fast { CompressionType::Fast } else { CompressionType::Best };
         PngEncoder::new_with_quality(&mut png, level, FilterType::NoFilter).write_image(&pixels, 32, 32, image::ExtendedColorType::Rgba8).unwrap();
-        morphic::encode_vtex_png_rgba8888_from_png(&png, morphic::TextureFlags::empty()).unwrap()
+        s2_texture::png_texture_from(&png, s2_texture::Flags(0)).unwrap()
     }
 
     #[test]
