@@ -168,6 +168,8 @@ pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Resu
     let aw = u32::from(dw).clamp(1, w);
     let ah = u32::from(dh).clamp(1, h);
     let src = if (pw, ph) == (aw, ah) { src } else { image::imageops::resize(&src, aw, ah, FilterType::Lanczos3) };
+    // A format that keeps no alpha has no outline to keep.
+    let flat = opaque_only(&tex).is_some();
     let mut clear = 0usize;
     for y in 0..ah {
         for x in 0..aw {
@@ -177,7 +179,7 @@ pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Resu
             // A picture taken as opaque is written opaque.
             if png_alpha {
                 rgba[i + 3] = p[3];
-            } else if !keep_shape {
+            } else if !keep_shape || flat {
                 rgba[i + 3] = 255;
             }
             if rgba[i + 3] < 128 {
@@ -402,6 +404,14 @@ mod shape_tests {
                 assert_eq!(px[1], 30);
             }
         }
+    }
+
+    #[test]
+    fn an_opaque_picture_goes_through_a_format_without_alpha_even_with_the_old_outline() {
+        // A DXT1 block with a punch-through pixel: the old outline must not refuse an opaque picture.
+        let dxt1 = crate::tests::vtex(1, 0, (4, 4), 1, &[], &[0, 0, 0, 0, 255, 255, 255, 255]);
+        let p = replace_image_shaped(&dxt1, &png(255), true).unwrap();
+        assert_eq!((p.png_alpha, p.transparent), (false, 0.0));
     }
 
     #[test]

@@ -28,12 +28,14 @@ pub(crate) fn filled(layers: &Layers, path: &str, bytes: &[u8]) -> Result<Option
         return Ok(None);
     }
     let game = if layers.opened_game() { Some(layers.top()) } else { layers.base() };
-    let game = game.ok_or_else(|| format!("{path}: open the game to pack this image, its size cannot be checked against the game's without it"))?;
+    let game = game.ok_or_else(|| format!("{path}: link the game VPK first (Browser page): this image's size must be checked against the game's"))?;
     let Some(entry) = game.get(path) else { return Ok(None) };
     let stock = game.read(entry).map_err(|e| format!("{path}: the game's copy does not read, so its size cannot be checked: {e}"))?;
     let stock = Texture::parse(&stock).map_err(|e| format!("{path}: the game's copy does not parse, so its size cannot be checked: {e}"))?;
-    // Not larger on either side: Panorama already draws it whole at the recorded size.
-    if h.width <= stock.header().width && h.height <= stock.header().height {
+    // Not larger on either side and the same shape: Panorama already draws it whole at the recorded size.
+    let (sw, sh) = (u32::from(stock.header().width), u32::from(stock.header().height));
+    let (w, hh) = (u32::from(h.width), u32::from(h.height));
+    if w <= sw && hh <= sh && u64::from(w) * u64::from(sh) == u64::from(hh) * u64::from(sw) {
         return Ok(None);
     }
     tex.with_fill_size(h.width, h.height).map(Some).map_err(|e| format!("{path}: the image cannot be given its size: {e}"))
@@ -105,18 +107,19 @@ mod tests {
         let d = std::env::temp_dir().join(format!("df-panorama-sides-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let (game, mod_vpk) = (d.join("pak01_dir.vpk"), d.join("pak02_dir.vpk"));
-        let names = ["larger", "smaller", "mixed", "filled", "zero_fill", "inline"].map(|n| format!("panorama/images/{n}_psd.vtex_c"));
+        let names = ["larger", "smaller", "mixed", "filled", "zero_fill", "inline", "same", "flat", "tall"].map(|n| format!("panorama/images/{n}_psd.vtex_c"));
         let stock: Vec<(String, Vec<u8>)> = names.iter().map(|p| (p.clone(), bgra(4, 4))).collect();
         s2_vpk::write_vpk(&game, &stock).unwrap();
         s2_vpk::write_vpk(&mod_vpk, &[("readme.txt".to_string(), b"x".to_vec())]).unwrap();
         let layers = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), Some(VpkArchive::open(&game).unwrap()));
         let inline = s2_texture::png_texture(&s2_texture::Image::rgba8(8, 8, vec![255; 256]).unwrap(), s2_texture::Flags(0)).unwrap();
-        let new = [bgra(8, 6), bgra(2, 2), bgra(8, 2), bgra_filled(8, 8, Some((6, 6))), bgra_filled(8, 8, Some((0, 0))), inline];
+        let new =
+            [bgra(8, 6), bgra(2, 2), bgra(8, 2), bgra_filled(8, 8, Some((6, 6))), bgra_filled(8, 8, Some((0, 0))), inline, bgra(4, 4), bgra(4, 2), bgra(2, 3)];
         let mut files: Vec<(String, Vec<u8>)> = names.iter().cloned().zip(new).collect();
         fill_resized(&layers, &mut files).unwrap();
         let got: Vec<_> = files.iter().map(|(_, b)| fill(b)).collect();
-        // Not larger on either side: it already draws whole at the recorded size. A fill of 0 is none to the engine.
-        assert_eq!(got, [Some((8, 6)), None, Some((8, 2)), Some((6, 6)), Some((8, 8)), None]);
+        // Not larger and the same shape: it already draws whole at the recorded size; a new shape is filled. A fill of 0 is none to the engine.
+        assert_eq!(got, [Some((8, 6)), None, Some((8, 2)), Some((6, 6)), Some((8, 8)), None, None, Some((4, 2)), Some((2, 3))]);
         drop(layers);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -134,7 +137,7 @@ mod tests {
         assert!(e.starts_with("panorama/images/a_psd.vtex_c: the game's copy does not parse"), "{e}");
         let alone = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), None);
         let e = filled(&alone, image, &bgra(8, 8)).unwrap_err();
-        assert!(e.contains("open the game to pack this image"), "{e}");
+        assert!(e.contains("link the game VPK first (Browser page)"), "{e}");
         // Other files need no game.
         assert_eq!(filled(&alone, "materials/b.vtex_c", &bgra(8, 8)), Ok(None));
         drop((with_game, alone));
