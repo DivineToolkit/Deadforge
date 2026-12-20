@@ -846,6 +846,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dl-workspace"
+version = "0.2.0"
+dependencies = [
+ "bytes",
+ "s2-vpk",
+]
+
+[[package]]
 name = "dlopen2"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

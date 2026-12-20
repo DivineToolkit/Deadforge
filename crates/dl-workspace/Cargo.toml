@@ -1,0 +1,12 @@
+[package]
+name = "dl-workspace"
+description = "One view of a path's bytes: the edits over the opened mod over the game"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+bytes.workspace = true
+s2-vpk.workspace = true
+
+[lints]
+workspace = true
