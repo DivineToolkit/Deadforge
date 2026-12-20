@@ -4,7 +4,8 @@
 //! -> `vsnd_files`, `context_name`, `vsnd_duration`, ...). Each clip is a
 //! `.vsnd_c` with an MP3 appended, which a browser `<audio>` can play directly.
 //!
-//! The event layout and the label rules are read here with `s2-vpk`.
+//! The event layout and the label rules follow vpkmerge's `catalog.rs` (MIT,
+//! https://github.com/Slush97/vpkmerge), reimplemented here on `s2-vpk`.
 
 mod audio;
 pub use audio::{load_as_mp3, mint_clip, mint_silent, mp3_info, silent_mp3, Mp3Info};
