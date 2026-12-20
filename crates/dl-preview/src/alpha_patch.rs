@@ -6,17 +6,52 @@
 //! PNG's, scaled to the texture's size, then re-encodes every mip in the original format.
 
 use image::{imageops::FilterType, GrayImage};
-use s2_texture::{Error, Format, Image, Pixels, Texture};
+use s2_texture::{Error, Flags, Format, Image, Pixels, Texture};
 
 use crate::PreviewError;
 
-/// The texture and its first layer at the stored size, as 8-bit pixels; compressed mips are read as they are.
-fn stored<'a>(vtex_c: &'a [u8], hdr: &str) -> Result<(Texture<'a>, Vec<u8>, u32, u32), PreviewError> {
+/// The texture, refused on its header alone when it cannot be written.
+fn parsed<'a>(vtex_c: &'a [u8], hdr: &str) -> Result<Texture<'a>, PreviewError> {
     let tex = Texture::parse(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-    let img = tex.decode(0, 0).map_err(|e| PreviewError::Decode(e.to_string()))?;
+    let h = tex.header();
+    let refused = |t: String| Err(PreviewError::Refused(t));
+    if matches!(h.format, Format::BC6H | Format::RGBA16161616F) {
+        return Err(PreviewError::Decode(hdr.into()));
+    }
+    if h.flags.contains(Flags::VOLUME) {
+        return refused(Error::Volume.to_string());
+    }
+    if matches!(h.format, Format::JPEG_RGBA8888 | Format::JPEG_DXT5) {
+        return refused("this texture holds an inline JPEG, which cannot be replaced yet".into());
+    }
+    let writable = matches!(h.format, Format::RGBA8888 | Format::BGRA8888 | Format::DXT1 | Format::DXT5 | Format::ATI1N | Format::ATI2N | Format::BC7);
+    if !writable && !h.format.is_inline() {
+        return refused(format!("this texture is {}, a format that cannot be written", h.format));
+    }
+    Ok(tex)
+}
+
+/// The first layer of `tex` at the stored size, as 8-bit pixels; compressed mips are read as they are.
+fn stored(tex: &Texture<'_>, hdr: &str) -> Result<(Vec<u8>, u32, u32), PreviewError> {
+    let img = tex.decode(0, 0).map_err(|e| PreviewError::Decode(crate::described(tex, e)))?;
     match img.pixels {
-        Pixels::Rgba8(px) => Ok((tex, px, img.width, img.height)),
+        Pixels::Rgba8(px) => Ok((px, img.width, img.height)),
         _ => Err(PreviewError::Decode(hdr.into())),
+    }
+}
+
+/// How `tex` is named when it keeps no transparency in game, and the refusal of a picture with some.
+fn opaque_only(tex: &Texture<'_>) -> Option<(String, String)> {
+    let h = tex.header();
+    if (h.format == Format::DXT5 && tex.is_ycocg()) || (h.format.is_inline() && h.flags.contains(Flags::YCOCG_DXT5)) {
+        let name =
+            if h.format.is_inline() { format!("{} (the game makes it YCoCg DXT5)", h.format) } else { "YCoCg DXT5 (its alpha holds the brightness)".into() };
+        return Some((name, Error::YcocgAlpha.to_string()));
+    }
+    match h.format {
+        Format::DXT1 => Some((h.format.to_string(), Error::Dxt1Alpha.to_string())),
+        Format::ATI1N | Format::ATI2N => Some((h.format.to_string(), format!("an {} texture keeps no transparency, so the image must be opaque", h.format))),
+        _ => None,
     }
 }
 
@@ -51,11 +86,10 @@ pub struct AlphaPatch {
 /// (any size; it is scaled to the texture). Fails when the PNG is fully opaque, since that
 /// would change nothing.
 pub fn patch_alpha(vtex_c: &[u8], png: &[u8]) -> Result<AlphaPatch, PreviewError> {
-    let (tex, mut rgba, w, h) = stored(vtex_c, "HDR textures cannot take a PNG alpha")?;
+    let hdr = "HDR textures cannot take a PNG alpha";
+    let tex = parsed(vtex_c, hdr)?;
     // These keep no transparency in game: the patch would show nothing.
-    let (format, ycocg) = (tex.header().format, tex.header().format == Format::DXT5 && tex.is_ycocg());
-    if ycocg || matches!(format, Format::DXT1 | Format::ATI1N | Format::ATI2N) {
-        let what = if ycocg { "YCoCg DXT5 (its alpha holds the brightness)".to_string() } else { format.to_string() };
+    if let Some((what, _)) = opaque_only(&tex) {
         return Err(PreviewError::Refused(format!("this texture is {what}, which keeps no transparency, so it cannot take a PNG alpha")));
     }
 
@@ -69,6 +103,7 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8]) -> Result<AlphaPatch, PreviewError
     if mask.pixels().all(|p| p.0[0] >= 250) {
         return Err(PreviewError::Png("this PNG is fully opaque, so there is no transparency to copy".into()));
     }
+    let (mut rgba, w, h) = stored(&tex, hdr)?;
 
     // Non power-of-two textures are padded; the picture fills only the top-left part.
     let (dw, dh) = tex.display_size();
@@ -118,12 +153,17 @@ pub fn replace_image(vtex_c: &[u8], png: &[u8]) -> Result<ImagePatch, PreviewErr
 /// [`replace_image`], where `keep_shape` says whether a picture without transparency of its own
 /// is cut to the outline the texture had.
 pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Result<ImagePatch, PreviewError> {
-    let (tex, mut rgba, w, h) = stored(vtex_c, "HDR textures cannot take a PNG")?;
+    let hdr = "HDR textures cannot take a PNG";
+    let tex = parsed(vtex_c, hdr)?;
     let src = image::load_from_memory(png).map_err(|e| PreviewError::Png(format!("could not read the image: {e}")))?;
     let has_alpha = src.color().has_alpha();
     let src = src.to_rgba8();
     let (pw, ph) = src.dimensions();
     let png_alpha = has_alpha && src.pixels().any(|p| p.0[3] < 250);
+    if let Some((_, refusal)) = opaque_only(&tex).filter(|_| png_alpha) {
+        return Err(PreviewError::Refused(refusal));
+    }
+    let (mut rgba, w, h) = stored(&tex, hdr)?;
     let (dw, dh) = tex.display_size();
     let aw = u32::from(dw).clamp(1, w);
     let ah = u32::from(dh).clamp(1, h);
@@ -134,8 +174,11 @@ pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Resu
             let i = ((y * w + x) * 4) as usize;
             let p = src.get_pixel(x, y).0;
             rgba[i..i + 3].copy_from_slice(&p[..3]);
-            if png_alpha || !keep_shape {
+            // A picture taken as opaque is written opaque.
+            if png_alpha {
                 rgba[i + 3] = p[3];
+            } else if !keep_shape {
+                rgba[i + 3] = 255;
             }
             if rgba[i + 3] < 128 {
                 clear += 1;
@@ -220,7 +263,9 @@ fn bleed_colors(rgba: &mut [u8], w: u32, h: u32) {
 /// cards that is every strand, which turns the hair into a black mass. The mask keeps its old
 /// strength everywhere except within a few pixels of see-through areas, where it becomes 0.
 pub fn outline_mask(mask_vtex_c: &[u8], alpha: &GrayImage) -> Result<Vec<u8>, PreviewError> {
-    let (tex, old, ow, oh) = stored(mask_vtex_c, "unexpected HDR outline mask")?;
+    let hdr = "unexpected HDR outline mask";
+    let tex = parsed(mask_vtex_c, hdr)?;
+    let (old, ow, oh) = stored(&tex, hdr)?;
     let old = image::RgbaImage::from_raw(ow, oh, old).ok_or_else(|| PreviewError::Decode("outline mask size".into()))?;
 
     // At most 1024 px: plenty for a mask, and a quarter of the memory of 2048.
@@ -320,6 +365,109 @@ mod shape_tests {
         let thumb = tex.extra(s2_texture::ExtraKind::FALLBACK_BITS).unwrap();
         // A DXT5 block of opaque red: alpha 255, then the colour endpoints 0xF800.
         assert_eq!((thumb[0], &thumb[8..10]), (255, &[0x00, 0xF8][..]));
+    }
+
+    // The text of a refusal, or what came instead.
+    fn refusal<T>(r: Result<T, PreviewError>) -> String {
+        match r {
+            Err(PreviewError::Refused(t)) => t,
+            Err(e) => format!("not refused: {e}"),
+            Ok(_) => "not refused: written".into(),
+        }
+    }
+
+    // The first layer of mip 0 as 8-bit pixels.
+    fn pixels(vtex_c: &[u8]) -> Vec<u8> {
+        let s2_texture::Pixels::Rgba8(px) = s2_texture::Texture::parse(vtex_c).unwrap().decode(0, 0).unwrap().pixels else { panic!("8-bit pixels") };
+        px
+    }
+
+    // A 4x4 DXT5 texture the compiler marked as YCoCg.
+    fn ycocg(pixels: &[u8]) -> Vec<u8> {
+        crate::tests::vtex_after(&[(s2_resource::FourCC::REDI, b"YCoCg Conversion")], 2, 0, (4, 4), 1, &[], pixels)
+    }
+
+    #[test]
+    fn masks_refuse_a_transparent_picture_and_take_an_opaque_one_as_it_is() {
+        for (format, name, block) in [(27u8, "ATI1N", 8usize), (21, "ATI2N", 16)] {
+            let t = crate::tests::vtex(format, 0, (4, 4), 1, &[], &vec![0; block]);
+            let want = format!("an {name} texture keeps no transparency, so the image must be opaque");
+            assert_eq!(refusal(replace_image(&t, &png(0))), want);
+            assert_eq!(refusal(replace_image_shaped(&t, &png(0), false)), want);
+            let p = replace_image_shaped(&t, &png(255), false).unwrap();
+            assert_eq!((p.png_alpha, p.transparent), (false, 0.0));
+            let px = pixels(&p.vtex_c);
+            assert_eq!(px[0], 200);
+            if format == 21 {
+                assert_eq!(px[1], 30);
+            }
+        }
+    }
+
+    #[test]
+    fn a_nearly_opaque_picture_is_written_opaque() {
+        // Alpha 252 counts as opaque, so without the old outline it is written as 255.
+        let dxt1 = crate::tests::vtex(1, 0, (4, 4), 1, &[], &[0; 8]);
+        let p = replace_image_shaped(&dxt1, &png(252), false).unwrap();
+        assert_eq!((p.png_alpha, p.transparent), (false, 0.0));
+        let bgra = crate::tests::vtex(28, 0, (16, 16), 1, &[], &[0; 16 * 16 * 4]);
+        let p = replace_image_shaped(&bgra, &png(252), false).unwrap();
+        assert!(pixels(&p.vtex_c).chunks(4).all(|p| p[3] == 255));
+    }
+
+    #[test]
+    fn formats_that_cannot_be_written_are_refused_before_decoding() {
+        // No pixels follow these headers, so a decode would fail first.
+        let ati1n = crate::tests::vtex(27, 0, (4, 4), 1, &[], &[]);
+        assert_eq!(refusal(patch_alpha(&ati1n, &png(0))), "this texture is ATI1N, which keeps no transparency, so it cannot take a PNG alpha");
+        assert_eq!(refusal(replace_image(&ati1n, &png(0))), "an ATI1N texture keeps no transparency, so the image must be opaque");
+        let volume = crate::tests::vtex(28, 0x20, (4, 4), 1, &[], &[]);
+        assert_eq!(refusal(replace_image(&volume, &png(255))), "volume textures cannot be replaced layer by layer");
+        assert_eq!(refusal(patch_alpha(&volume, &png(0))), "volume textures cannot be replaced layer by layer");
+        for (format, name) in [(33u8, "R8_UNORM"), (32, "A8")] {
+            let t = crate::tests::vtex(format, 0, (4, 4), 1, &[], &[0; 16]);
+            assert_eq!(refusal(replace_image(&t, &png(255))), format!("this texture is {name}, a format that cannot be written"));
+        }
+        // The game holds no inline JPEG; one from a mod is not rewritten.
+        let jpeg = crate::tests::vtex(15, 0, (16, 16), 1, &[], &png(255));
+        assert_eq!(refusal(replace_image(&jpeg, &png(255))), "this texture holds an inline JPEG, which cannot be replaced yet");
+        assert_eq!(
+            refusal(patch_alpha(&ycocg(&[]), &png(0))),
+            "this texture is YCoCg DXT5 (its alpha holds the brightness), which keeps no transparency, so it cannot take a PNG alpha"
+        );
+    }
+
+    #[test]
+    fn ycocg_textures_take_only_an_opaque_picture_and_write_it_as_ycocg() {
+        let t = ycocg(&[0; 16]);
+        assert_eq!(
+            refusal(replace_image(&t, &png(0))),
+            "a YCoCg DXT5 texture has no alpha channel (its alpha holds the brightness), so the image must be opaque"
+        );
+        let red = encoded(&image::RgbaImage::from_pixel(4, 4, image::Rgba([200, 40, 40, 255])));
+        let out = replace_image(&t, &red).unwrap().vtex_c;
+        // Read back through the YCoCg inverse, the picture is what was given.
+        let px = pixels(&out);
+        assert!(px.chunks(4).all(|p| p[0].abs_diff(200) <= 8 && p[1].abs_diff(40) <= 8 && p[2].abs_diff(40) <= 8 && p[3] == 255), "{px:?}");
+    }
+
+    #[test]
+    fn an_inline_picture_the_game_compresses_to_ycocg_refuses_transparency() {
+        let inline = crate::tests::vtex(18, 0x100, (16, 16), 1, &[], &png(255));
+        assert_eq!(
+            refusal(replace_image(&inline, &png(0))),
+            "a YCoCg DXT5 texture has no alpha channel (its alpha holds the brightness), so the image must be opaque"
+        );
+        assert!(replace_image(&inline, &png(255)).is_ok());
+    }
+
+    #[test]
+    fn an_outline_mask_of_one_block_gets_the_whole_new_chain() {
+        let mask = crate::tests::vtex(27, 0, (4, 4), 1, &[], &[0; 8]);
+        let out = outline_mask(&mask, &GrayImage::from_pixel(64, 64, image::Luma([255]))).unwrap();
+        let tex = s2_texture::Texture::parse(&out).unwrap();
+        let h = tex.header();
+        assert_eq!((h.width, h.height, h.mip_count, h.format), (64, 64, 5, s2_texture::Format::ATI1N));
     }
 
     #[test]

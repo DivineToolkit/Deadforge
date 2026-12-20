@@ -113,8 +113,15 @@ pub fn picture_difference(a: &[u8], b: &[u8]) -> Option<f32> {
 
 /// The pixels, at most `max_dim` on the long side, and the size they had.
 fn texture_pixels(vtex_c: &[u8], max_dim: u32, opaque: bool) -> Result<(RgbaImage, u32, u32), PreviewError> {
-    let img = Texture::parse(vtex_c).and_then(|t| picture(&t, 0)).map_err(|e| PreviewError::Decode(e.to_string()))?;
+    let tex = Texture::parse(vtex_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
+    let img = picture(&tex, 0).map_err(|e| PreviewError::Decode(described(&tex, e)))?;
     Ok((sized(&img, max_dim, opaque)?, img.width, img.height))
+}
+
+/// A decode error with the texture it came from.
+pub(crate) fn described(tex: &Texture<'_>, e: s2_texture::Error) -> String {
+    let h = tex.header();
+    format!("{e} (texture: {} {}x{}, {} mips, flags 0x{:x})", h.format, h.width, h.height, h.mip_count, h.flags.0)
 }
 
 /// One mip of the first layer, cut to the picture's size: non power-of-two textures are padded on disk.
@@ -256,7 +263,20 @@ pub(crate) mod tests {
     }
 
     /// A texture with one DATA block: the header, the `extra` entries and their payloads, then `pixels`.
-    pub(crate) fn vtex(format: u8, flags: u16, (w, h): (u16, u16), mips: u8, extra: &[(u32, &[u8])], pixels: &[u8]) -> Vec<u8> {
+    pub(crate) fn vtex(format: u8, flags: u16, size: (u16, u16), mips: u8, extra: &[(u32, &[u8])], pixels: &[u8]) -> Vec<u8> {
+        vtex_after(&[], format, flags, size, mips, extra, pixels)
+    }
+
+    /// [`vtex`] with `blocks` before its DATA block.
+    pub(crate) fn vtex_after(
+        blocks: &[(s2_resource::FourCC, &[u8])],
+        format: u8,
+        flags: u16,
+        (w, h): (u16, u16),
+        mips: u8,
+        extra: &[(u32, &[u8])],
+        pixels: &[u8],
+    ) -> Vec<u8> {
         let mut data = vec![1, 0];
         data.extend_from_slice(&flags.to_le_bytes());
         data.extend_from_slice(&[0; 16]);
@@ -279,6 +299,9 @@ pub(crate) mod tests {
             data.extend_from_slice(p);
         }
         let mut buf = s2_resource::ResourceBuf::new(1);
+        for (kind, b) in blocks {
+            buf.push(*kind, b.to_vec()).expect("block");
+        }
         buf.push(s2_resource::FourCC::DATA, data).expect("block");
         buf.set_tail(pixels.to_vec());
         buf.encode()
@@ -306,6 +329,12 @@ pub(crate) mod tests {
         assert_eq!((p.width, p.height, p.source_width, p.source_height, jpeg), (4, 4, 16, 16, false));
         let c = image::load_from_memory(&p.png).unwrap().to_rgba8().get_pixel(1, 1).0;
         assert!(c[0] < 40 && c[1] > 210 && c[2] < 40, "{c:?}");
+    }
+
+    #[test]
+    fn a_failed_decode_names_the_texture() {
+        let e = texture_to_png(&vtex(28, 0x88, (4, 2), 1, &[], &[]), 0).err().map(|e| e.to_string()).unwrap_or_default();
+        assert_eq!(e, "decode failed: the mips need 32 bytes, 0 follow the DATA block (texture: BGRA8888 4x2, 1 mips, flags 0x88)");
     }
 
     #[test]
