@@ -8,7 +8,9 @@
 //! https://github.com/Slush97/vpkmerge), reimplemented here on `s2-vpk`.
 
 mod audio;
-pub use audio::{load_as_mp3, mint_clip, mint_silent, mp3_info, silent_mp3, Mp3Info};
+#[cfg(test)]
+mod testdata;
+pub use audio::{clip_mp3, load_audio, mint_clip, mint_silent, prepare, silent_mp3, Prepared};
 
 use std::collections::BTreeMap;
 
@@ -589,11 +591,6 @@ pub fn category_of(label: &str) -> &'static str {
         }
     }
     "other"
-}
-
-/// The audio of a `.vsnd_c` as MP3 bytes, ready for an `<audio>` element.
-pub fn clip_mp3(vsnd_c: &[u8]) -> Result<Vec<u8>, VoiceError> {
-    morphic::extract_vsnd_mp3(vsnd_c).map_err(|e| VoiceError(e.to_string()))
 }
 
 #[cfg(test)]

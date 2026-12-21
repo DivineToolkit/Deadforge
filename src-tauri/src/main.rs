@@ -938,7 +938,7 @@ struct ReplaceInfo {
     channels: u32,
 }
 
-/// Replace clips with the user's sound file (MP3, or anything ffmpeg reads).
+/// Replace clips with the user's sound file (MP3, WAV, OGG, FLAC or M4A).
 /// Give every take of a line to make the whole line say the new audio. Each
 /// clip being replaced is the template for its new `.vsnd_c`. All or nothing.
 #[tauri::command(async)]
@@ -946,14 +946,14 @@ fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>)
     if clips.is_empty() {
         return Err("no clip to replace".into());
     }
-    let mp3 = dl_voice::load_as_mp3(std::path::Path::new(&audio_path)).map_err(|e| e.to_string())?;
+    let audio = dl_voice::load_audio(std::path::Path::new(&audio_path)).map_err(|e| e.to_string())?;
     let mut minted = Vec::with_capacity(clips.len());
     let mut last = None;
     let v = view(&state)?;
     for clip in clips {
         // The clip as it stands now is the template.
         let donor = v.upto(Kind::Voice, &clip).map_err(|e| format!("{clip}: {e}"))?;
-        let (compiled, info) = dl_voice::mint_clip(&donor, &mp3).map_err(|e| format!("{clip}: {e}"))?;
+        let (compiled, info) = dl_voice::mint_clip(&donor, &audio).map_err(|e| format!("{clip}: {e}"))?;
         last = Some(info);
         minted.push((clip, compiled));
     }
@@ -1125,7 +1125,7 @@ fn voice_replace_spread(
     };
     let mut mp3s = Vec::with_capacity(audio_paths.len());
     for p in &audio_paths {
-        let m = dl_voice::load_as_mp3(std::path::Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
+        let m = dl_voice::load_audio(std::path::Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
         mp3s.push(m);
     }
     let seed = spread_seed();

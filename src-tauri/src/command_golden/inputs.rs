@@ -149,11 +149,6 @@ fn tone() -> Vec<u8> {
     out
 }
 
-/// Whether `ffmpeg` runs, which today's code needs for a sound that is not an MP3.
-pub fn has_ffmpeg() -> bool {
-    std::process::Command::new("ffmpeg").arg("-version").output().is_ok_and(|o| o.status.success())
-}
-
 #[test]
 fn the_tone_is_a_valid_wav() {
     let w = tone();

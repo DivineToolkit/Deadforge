@@ -864,10 +864,11 @@ dependencies = [
 name = "dl-voice"
 version = "0.2.0"
 dependencies = [
+ "dl-audio",
  "dl-data",
- "morphic",
  "s2-kv3",
  "s2-resource",
+ "s2-sound",
  "s2-testkit",
  "s2-vpk",
  "serde",
@@ -3221,6 +3222,8 @@ version = "0.1.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
+ "symphonia-bundle-mp3",
+ "symphonia-core",
  "thiserror 2.0.21",
 ]
 

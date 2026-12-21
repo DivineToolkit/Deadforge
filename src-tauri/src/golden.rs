@@ -158,9 +158,9 @@ fn model_swap(game: &VpkArchive, layers: &Layers, run: &mut Run) {
 
 fn voice(game: &VpkArchive, run: &mut Run) {
     let clips = sorted(game, "sounds/vo/", ".vsnd_c");
-    let mp3 = dl_voice::clip_mp3(&read(game, &clips[3])).unwrap();
+    let audio = dl_voice::prepare(&dl_voice::clip_mp3(&read(game, &clips[3])).unwrap()).unwrap();
     for c in &clips[..3] {
-        run.put("voice_replace", c, dl_voice::mint_clip(&read(game, c), &mp3).unwrap().0);
+        run.put("voice_replace", c, dl_voice::mint_clip(&read(game, c), &audio).unwrap().0);
     }
     run.put("voice_mute", &clips[4], dl_voice::mint_silent(&read(game, &clips[4])).unwrap());
 }

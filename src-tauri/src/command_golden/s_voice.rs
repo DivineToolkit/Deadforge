@@ -2,7 +2,7 @@
 
 use serde_json::{json, Value};
 
-use super::inputs::{has_ffmpeg, pinned, VOICE_LINES};
+use super::inputs::{pinned, VOICE_LINES};
 use super::scenarios::{open, save_then_pack, Ctx};
 
 const SPREAD_SEED: u64 = 7;
@@ -31,7 +31,7 @@ pub fn s02_voice(c: &Ctx) {
     s.call("voice_save_clip", json!({ "clip": rows[2]["clips"][0], "outPath": mp3b }));
     std::fs::copy(&mp3, c.sb.inputs().join("clip.mp3")).unwrap();
     s.call("voice_audio", json!({ "clip": first }));
-    // A dropped WAV is staged here; its ffmpeg step is last, so a skip marker never shifts the numbering.
+    // A dropped WAV is staged here and used last.
     let staged = s.call_bytes("voice_stage_file", std::fs::read(&c.inp.wav).unwrap(), &[("x-ext", "wav")]);
     s.edit("voice_replace", json!({ "clips": line, "audioPath": mp3 }));
     s.call("voice_audio", json!({ "clip": first }));
@@ -49,12 +49,7 @@ pub fn s02_voice(c: &Ctx) {
     s.edit("voice_revert", json!({ "clip": first }));
     s.call("voice_edits", json!({}));
     save_then_pack(c, &mut s, "edits_dir.vpk", true, false);
-    // Last, so a machine with ffmpeg renumbers nothing before it.
-    if has_ffmpeg() {
-        s.edit("voice_replace", json!({ "clips": line, "audioPath": staged.ok() }));
-    } else {
-        s.skipped("voice_replace_wav", "ffmpeg is not on PATH: today's code needs it for a WAV");
-    }
+    s.edit("voice_replace", json!({ "clips": line, "audioPath": staged.ok() }));
     c.done(s);
 }
 

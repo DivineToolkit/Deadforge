@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use super::inputs::{has_ffmpeg, VOICE_LINES};
+use super::inputs::VOICE_LINES;
 use super::record::Scenario;
 use super::scenarios::{open, Ctx};
 
@@ -41,12 +41,7 @@ pub fn s21_voice_drops(c: &Ctx) {
     // Reset on a line puts back each of its takes (every line has one today).
     s.edit("voice_revert", json!({ "clip": VOICE_LINES[0] }));
     s.call("voice_edits", json!({}));
-    // Last, so a skip marker never shifts the numbering of the steps before it.
-    if has_ffmpeg() {
-        s.skipped("voice_replace_wav", "ffmpeg is on PATH: the WAV is converted, not refused");
-    } else {
-        s.edit("voice_replace", json!({ "clips": [VOICE_LINES[2]], "audioPath": wav }));
-    }
+    s.edit("voice_replace", json!({ "clips": [VOICE_LINES[2]], "audioPath": wav }));
     c.done(s);
 }
 

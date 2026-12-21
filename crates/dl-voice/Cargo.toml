@@ -5,10 +5,11 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+dl-audio.workspace = true
 dl-data.workspace = true
-morphic.workspace = true
 s2-kv3.workspace = true
 s2-resource.workspace = true
+s2-sound = { workspace = true, features = ["decode"] }
 s2-vpk.workspace = true
 serde.workspace = true
 

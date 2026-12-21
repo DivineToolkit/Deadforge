@@ -1,143 +1,55 @@
-//! Replacement audio: read a user's sound file, make it an MP3 the game can
-//! stream, and mint a `.vsnd_c` from it by patching the clip being replaced.
+//! Replacement audio: the user's sound as a stream the game plays, and a `.vsnd_c` made from the
+//! clip it replaces, with every header field the sound compiler derives from the stream.
 
 use std::path::Path;
-use std::process::Command;
+
+use s2_sound::{mp3, stream_fields, EnvelopeFrom, Format, Loop, Replace, Sound, SoundInfo, Stream};
 
 use crate::VoiceError;
 
-/// What we need to know about an MP3 stream.
+/// Audio ready to go into a clip.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Mp3Info {
-    pub rate: u32,
-    pub channels: u32,
-    /// Total PCM samples (per channel).
-    pub samples: u32,
-    pub duration: f64,
-    /// Byte range of the audio frames: tags before and after are dropped.
-    pub start: usize,
-    pub end: usize,
+pub struct Prepared {
+    pub mp3: Vec<u8>,
+    /// What the stream was encoded from (interleaved, at its rate); `None` when the stream is the user's own.
+    pub samples: Option<Vec<f32>>,
 }
 
-struct Frame {
-    len: usize,
-    rate: u32,
-    channels: u32,
-    samples: u32,
+fn err(e: impl std::fmt::Display) -> VoiceError {
+    VoiceError(e.to_string())
 }
 
-const BITRATES_V1: [u32; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
-const BITRATES_V2: [u32; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
-
-/// Parse an MPEG audio Layer III frame header at the start of `d`.
-fn frame_at(d: &[u8]) -> Option<Frame> {
-    let h = d.get(..4)?;
-    if h[0] != 0xFF || h[1] & 0xE0 != 0xE0 {
-        return None;
-    }
-    let version = (h[1] >> 3) & 3; // 0 = 2.5, 2 = 2, 3 = 1
-    if version == 1 || (h[1] >> 1) & 3 != 1 {
-        return None; // reserved version, or not Layer III
-    }
-    let br_idx = (h[2] >> 4) as usize;
-    let sr_idx = ((h[2] >> 2) & 3) as usize;
-    if br_idx == 0 || br_idx == 15 || sr_idx == 3 {
-        return None; // free-format / bad bitrate, bad sample rate
-    }
-    let v1 = version == 3;
-    let rate = match (version, sr_idx) {
-        (3, i) => [44100, 48000, 32000][i],
-        (2, i) => [22050, 24000, 16000][i],
-        (_, i) => [11025, 12000, 8000][i],
-    };
-    let kbps = if v1 { BITRATES_V1[br_idx] } else { BITRATES_V2[br_idx] };
-    let pad = ((h[2] >> 1) & 1) as u32;
-    let samples = if v1 { 1152 } else { 576 };
-    let len = (samples / 8 * kbps * 1000 / rate + pad) as usize;
-    Some(Frame { len, rate, channels: if (h[3] >> 6) & 3 == 3 { 1 } else { 2 }, samples })
+/// 44.1 kHz Layer III frames and nothing else, with a LAME tag that gives the gapless length.
+fn game_ready(b: &[u8]) -> bool {
+    stream_fields(Stream::Mp3(b)).is_ok_and(|f| f.rate == dl_audio::GAME_RATE) && mp3::scan(b).ok().and_then(|l| l.tag).and_then(|t| t.lame).is_some()
 }
 
-/// Skip a leading ID3v2 tag.
-fn skip_id3(d: &[u8]) -> usize {
-    if d.len() >= 10 && &d[..3] == b"ID3" {
-        let size = d[6..10].iter().fold(0usize, |a, &b| (a << 7) | (b & 0x7F) as usize);
-        let footer = if d[5] & 0x10 != 0 { 10 } else { 0 };
-        return (10 + size + footer).min(d.len());
+/// The user's sound as the game's voice lines are: an MP3 already in that shape is kept byte for byte,
+/// anything else (WAV, OGG, FLAC, M4A, other MP3s) is decoded and encoded again.
+pub fn prepare(bytes: &[u8]) -> Result<Prepared, VoiceError> {
+    let trimmed = mp3::trim_tags(bytes);
+    if game_ready(trimmed) {
+        return Ok(Prepared { mp3: trimmed.to_vec(), samples: None });
     }
-    0
+    let encoded = dl_audio::encode_mp3(&dl_audio::decode(bytes).map_err(err)?).map_err(err)?;
+    Ok(Prepared { mp3: encoded.mp3, samples: Some(encoded.samples) })
 }
 
-/// Walk the frames of an MP3. Fails when `d` is not MP3 (needs two frames in a
-/// row, or one frame that ends the stream, so random bytes do not pass).
-pub fn mp3_info(d: &[u8]) -> Result<Mp3Info, VoiceError> {
-    let not = || VoiceError("not an MP3 stream".into());
-    let mut pos = skip_id3(d);
-    // find the first real frame
-    let first = loop {
-        let Some(off) = d.get(pos..).and_then(|s| s.iter().position(|&b| b == 0xFF)) else { return Err(not()) };
-        pos += off;
-        if let Some(f) = frame_at(&d[pos..]) {
-            let next = pos + f.len;
-            if f.len > 4 && (frame_at(d.get(next..).unwrap_or(&[])).is_some() || next >= d.len().saturating_sub(128)) {
-                break f;
-            }
-        }
-        pos += 1;
-    };
-    let start = pos;
-    let (mut samples, mut end) = (0u64, pos);
-    while let Some(f) = d.get(end..).and_then(frame_at) {
-        if f.len == 0 || end + f.len > d.len() {
-            break;
-        }
-        samples += f.samples as u64;
-        end += f.len;
-    }
-    if samples == 0 {
-        return Err(not());
-    }
-    let samples = u32::try_from(samples).unwrap_or(u32::MAX);
-    Ok(Mp3Info { rate: first.rate, channels: first.channels, samples, duration: samples as f64 / first.rate as f64, start, end })
-}
-
-/// The user's file as clean MP3 bytes. An MP3 is used as is (tags trimmed);
-/// anything else (WAV, OGG, FLAC, M4A, ...) goes through `ffmpeg`, which must be on PATH.
-pub fn load_as_mp3(path: &Path) -> Result<Vec<u8>, VoiceError> {
+/// [`prepare`] for a file on disk.
+pub fn load_audio(path: &Path) -> Result<Prepared, VoiceError> {
     let bytes = std::fs::read(path).map_err(|e| VoiceError(format!("{}: {e}", path.display())))?;
-    if let Ok(i) = mp3_info(&bytes) {
-        return Ok(bytes[i.start..i.end].to_vec());
-    }
-    let tmp = std::env::temp_dir().join(format!("dl-voice-{}-{}.mp3", std::process::id(), nanos()));
-    let out = Command::new("ffmpeg")
-        .args(["-y", "-loglevel", "error", "-i"])
-        .arg(path)
-        .args(["-vn", "-map_metadata", "-1", "-codec:a", "libmp3lame", "-q:a", "2", "-ar", "44100"])
-        .arg(&tmp)
-        .output()
-        .map_err(|_| VoiceError("this is not an MP3 and ffmpeg was not found on PATH. Use an MP3, or install ffmpeg.".into()))?;
-    if !out.status.success() {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(VoiceError(format!("ffmpeg could not read the file: {}", String::from_utf8_lossy(&out.stderr).trim())));
-    }
-    let converted = std::fs::read(&tmp).map_err(|e| VoiceError(e.to_string()));
-    let _ = std::fs::remove_file(&tmp);
-    let converted = converted?;
-    let i = mp3_info(&converted)?;
-    Ok(converted[i.start..i.end].to_vec())
+    prepare(&bytes)
 }
 
-fn nanos() -> u128 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
-}
-
-/// Mint a new `.vsnd_c` for the clip `donor` from `mp3`. The donor keeps its
-/// dependency info and loop flag; rate, channels, length and size are rewritten.
-pub fn mint_clip(donor: &[u8], mp3: &[u8]) -> Result<(Vec<u8>, Mp3Info), VoiceError> {
-    let info = mp3_info(mp3)?;
-    let looped = morphic::sound::vsnd_looped(donor).unwrap_or(false);
-    let params = morphic::VsndParams { rate: info.rate, channels: info.channels, sample_count: info.samples, duration: info.duration, looped };
-    let out = morphic::encode_vsnd_c(donor, mp3, &params).map_err(|e| VoiceError(format!("the clip being replaced cannot be used as a template: {e}")))?;
-    Ok((out, info))
+/// A new `.vsnd_c` for the clip `donor`, playing `audio`. A looping donor loops the whole new audio.
+pub fn mint_clip(donor: &[u8], audio: &Prepared) -> Result<(Vec<u8>, SoundInfo), VoiceError> {
+    let template = |e: s2_sound::Error| VoiceError(format!("the clip being replaced cannot be used as a template: {e}"));
+    let mut sound = Sound::parse(donor).map_err(template)?;
+    let loops = if sound.info().map_err(template)?.loops() { Loop::Whole } else { Loop::OneShot };
+    let envelope = audio.samples.as_deref().map_or(EnvelopeFrom::Auto, EnvelopeFrom::Samples);
+    sound.replace_stream(Stream::Mp3(&audio.mp3), &Replace::new(loops).with_envelope(envelope)).map_err(err)?;
+    let info = sound.info().map_err(err)?;
+    Ok((sound.to_bytes().map_err(err)?, info))
 }
 
 /// About `seconds` of digital silence as MP3 (MPEG-1 Layer III, 44.1 kHz,
@@ -158,92 +70,92 @@ pub fn silent_mp3(seconds: f64) -> Vec<u8> {
 
 /// A silent version of the clip `donor` (half a second), for muting a line.
 pub fn mint_silent(donor: &[u8]) -> Result<Vec<u8>, VoiceError> {
-    mint_clip(donor, &silent_mp3(0.5)).map(|(b, _)| b)
+    mint_clip(donor, &Prepared { mp3: silent_mp3(0.5), samples: None }).map(|(b, _)| b)
+}
+
+/// The audio of a `.vsnd_c` as MP3 bytes, ready for an `<audio>` element: the stream the engine reads.
+pub fn clip_mp3(vsnd_c: &[u8]) -> Result<Vec<u8>, VoiceError> {
+    let sound = Sound::parse(vsnd_c).map_err(err)?;
+    match sound.info().map_err(err)?.format {
+        Format::Mp3 => Ok(sound.stream().to_vec()),
+        f => Err(VoiceError(format!("the clip holds {} audio, not MP3", f.name()))),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testdata::{clip, wav};
+    use s2_kv3::{Path, WireType};
 
-    /// MPEG1 Layer III, 128 kbps, 44100 Hz, stereo: 417-byte frames.
-    fn frame() -> Vec<u8> {
-        let mut f = vec![0xFF, 0xFB, 0x90, 0x00];
-        f.resize(417, 0);
-        f
+    fn wire(sound: &Sound, key: &str) -> WireType {
+        sound.ctrl().get(&Path::root().key("m_vSound").key(key)).unwrap().ty
     }
 
     #[test]
-    fn counts_frames_and_trims_tags() {
-        let mut d = b"ID3\x03\x00\x00\x00\x00\x00\x05hello".to_vec(); // 10-byte header + 5 bytes
-        let start = d.len();
-        for _ in 0..10 {
-            d.extend(frame());
-        }
-        let end = d.len();
-        d.extend_from_slice(&[b'T', b'A', b'G']);
-        d.resize(d.len() + 125, 0);
-        let i = mp3_info(&d).unwrap();
-        assert_eq!((i.rate, i.channels, i.samples), (44100, 2, 11520));
-        assert_eq!((i.start, i.end), (start, end));
-        assert!((i.duration - 11520.0 / 44100.0).abs() < 1e-9);
+    fn a_wav_becomes_a_clip_with_the_compilers_header() {
+        // A looping mono donor given half a second of stereo.
+        let audio = prepare(&wav(44100, 2, 22050)).unwrap();
+        let (bytes, info) = mint_clip(&clip(1, 1000, 10), &audio).unwrap();
+        let sound = Sound::parse(&bytes).unwrap();
+        assert_eq!(sound.to_bytes().unwrap(), bytes);
+        assert_eq!(sound.stream(), &audio.mp3[..]);
+        assert!(sound.check_stream().unwrap().issues.is_empty());
+        assert_eq!((info.format, info.rate, info.channels, info.sample_count), (Format::Mp3, 44100, 2, 22050));
+        assert_eq!(info.duration, f64::from((22050.0f64 / 44100.0) as f32));
+        assert_eq!(wire(&sound, "m_nChannels"), WireType::UInt32);
+        assert_eq!((info.loop_start, info.loop_end), (0, 0));
+        let e = sound.envelope().unwrap().unwrap();
+        assert_eq!(e.points.len(), 22050 / 2205);
+        assert!(e.points.iter().any(|p| p.y > 0.0));
+    }
+
+    #[test]
+    fn a_one_shot_stays_one_and_mono_is_stored_as_the_game_stores_it() {
+        let audio = prepare(&wav(48000, 1, 4800)).unwrap();
+        let (bytes, info) = mint_clip(&clip(2, 1000, -1), &audio).unwrap();
+        assert_eq!((info.channels, info.sample_count, info.loop_start, info.loop_end), (1, 4410, -1, 0));
+        assert_eq!(wire(&Sound::parse(&bytes).unwrap(), "m_nChannels"), WireType::Int64One);
+    }
+
+    #[test]
+    fn a_game_ready_mp3_is_kept_byte_for_byte() {
+        let mp3 = dl_audio::encode_mp3(&dl_audio::decode(&wav(44100, 1, 4410)).unwrap()).unwrap().mp3;
+        let mut tagged = b"ID3\x03\x00\x00\x00\x00\x00\x05hello".to_vec();
+        tagged.extend(&mp3);
+        let p = prepare(&tagged).unwrap();
+        assert_eq!((p.mp3.as_slice(), p.samples.as_ref()), (&mp3[..], None));
+        let (bytes, info) = mint_clip(&clip(1, 100, -1), &p).unwrap();
+        assert_eq!(info.sample_count, 4410);
+        assert_eq!(Sound::parse(&bytes).unwrap().envelope().unwrap().unwrap().points.len(), 2);
+        // Bytes before the first frame are not the game's shape: decoded and encoded again.
+        let mut junk = vec![0xFF, 0, 1, 2];
+        junk.extend(&mp3);
+        let p = prepare(&junk).unwrap();
+        assert!(p.samples.is_some() && p.mp3 != mp3);
+    }
+
+    #[test]
+    fn a_muted_clip_counts_every_frame_of_its_silence() {
+        let bytes = mint_silent(&clip(1, 1000, -1)).unwrap();
+        let info = Sound::parse(&bytes).unwrap().info().unwrap();
+        assert_eq!((info.format, info.sample_count, info.loop_start), (Format::Mp3, 20 * 1152, -1));
+        assert_eq!(clip_mp3(&bytes).unwrap(), silent_mp3(0.5));
     }
 
     #[test]
     fn silence_is_a_valid_mp3() {
-        let m = silent_mp3(0.5);
-        let i = mp3_info(&m).unwrap();
-        assert_eq!((i.rate, i.channels, i.start, i.end), (44100, 1, 0, m.len()));
-        assert!(i.duration >= 0.5 && i.duration < 0.55, "{}", i.duration);
-        assert_eq!(mp3_info(&silent_mp3(0.0)).unwrap().samples, 1152);
+        let l = mp3::scan(&silent_mp3(0.5)).unwrap();
+        assert_eq!((l.first.rate, l.first.channels, l.frames, l.trailing, l.tag), (44100, 1, 20, 0, None));
+        assert_eq!(mp3::scan(&silent_mp3(0.0)).unwrap().frames, 1);
     }
 
     #[test]
-    fn rejects_non_mp3() {
-        assert!(mp3_info(&[0u8; 4000]).is_err());
-        assert!(mp3_info(&[0xFF, 0xFF, 0x00, 0x00, 1, 2, 3]).is_err());
-        assert!(mp3_info(b"RIFF....WAVEfmt ").is_err());
-        assert!(mp3_info(&[]).is_err());
-    }
-
-    #[test]
-    fn mpeg2_and_mono() {
-        // MPEG2 L3, 64 kbps (idx 8), 22050 Hz, mono: 72*64000/22050 = 208 bytes, 576 samples
-        let mut f = vec![0xFF, 0xF3, 0x80, 0xC0];
-        f.resize(208, 0);
-        let d = [f.clone(), f.clone(), f].concat();
-        let i = mp3_info(&d).unwrap();
-        assert_eq!((i.rate, i.channels, i.samples), (22050, 1, 1728));
-    }
-
-    #[test]
-    fn ffmpeg_converts_a_wav() {
-        if Command::new("ffmpeg").arg("-version").output().is_err() {
-            return; // optional tool
-        }
-        let dir = std::env::temp_dir().join(format!("dl-voice-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let wav = dir.join("tone.wav");
-        // 0.5 s of 8 kHz mono silence as PCM16 WAV
-        let pcm = vec![0u8; 8000];
-        let mut w = b"RIFF".to_vec();
-        w.extend((36 + pcm.len() as u32).to_le_bytes());
-        w.extend(b"WAVEfmt ");
-        w.extend(16u32.to_le_bytes());
-        w.extend(1u16.to_le_bytes());
-        w.extend(1u16.to_le_bytes());
-        w.extend(8000u32.to_le_bytes());
-        w.extend(16000u32.to_le_bytes());
-        w.extend(2u16.to_le_bytes());
-        w.extend(16u16.to_le_bytes());
-        w.extend(b"data");
-        w.extend((pcm.len() as u32).to_le_bytes());
-        w.extend(pcm);
-        std::fs::write(&wav, w).unwrap();
-        let mp3 = load_as_mp3(&wav).unwrap();
-        let i = mp3_info(&mp3).unwrap();
-        assert_eq!(i.rate, 44100);
-        assert!((i.duration - 0.5).abs() < 0.1, "{}", i.duration);
-        assert!(load_as_mp3(&dir.join("missing.wav")).is_err());
-        std::fs::remove_dir_all(dir).ok();
+    fn what_cannot_be_read_is_refused() {
+        assert!(prepare(b"RIFF....WAVEfmt ").is_err());
+        assert!(prepare(&[]).is_err());
+        let audio = prepare(&wav(44100, 1, 100)).unwrap();
+        assert!(mint_clip(&[1, 2, 3], &audio).unwrap_err().0.starts_with("the clip being replaced cannot be used as a template"));
+        assert_eq!(clip_mp3(&clip(1, 10, -1)).unwrap_err().0, "the clip holds PCM16 audio, not MP3");
     }
 }
