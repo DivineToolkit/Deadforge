@@ -1,4 +1,5 @@
-//! Scenario 15 (packs and test-in-game as the page sends them, refusals), 16 (undo and redo) and 17 (edits on one file).
+//! Scenario 15 (packs and test-in-game as the page sends them, refusals), 16 (undo and redo), 17 (edits on one file)
+//! and 24 (edits built on other edits).
 
 use serde_json::json;
 
@@ -95,5 +96,38 @@ pub fn s17_edits_on_one_file(c: &Ctx) {
     s.call("phys_read", json!({ "path": HERO_MODEL }));
     s.call("edited_paths", json!({}));
     save_then_pack(c, &mut s, "edits_dir.vpk", true, false);
+    c.done(s);
+}
+
+pub fn s24_dependents(c: &Ctx) {
+    let mut s = c.scenario("24_dependents");
+    open(c, &mut s);
+    let swap = json!({ "target": HERO_MODEL, "source": c.inp.source_vpk, "model": SWAP_SOURCE });
+    let extract = |name: &str| json!({ "paths": [HERO_MODEL], "folders": [], "game": false, "output": c.sb.out().join(name) });
+    // A picture and physics made on a swapped model, then the swap reverted.
+    s.edit("model_replace", swap.clone());
+    s.edit("texture_image", json!({ "path": c.inp.swap_material, "pngPath": c.inp.png }));
+    let settings = tuned(&mut s, HERO_MODEL);
+    s.edit("phys_apply", json!({ "path": HERO_MODEL, "settings": settings }));
+    s.call("edited_paths", json!({}));
+    s.edit("model_revert", json!({ "targets": [HERO_MODEL] }));
+    s.call("texture_edits", json!({}));
+    s.call("phys_edits", json!({}));
+    s.call("edited_paths", json!({}));
+    // Physics made before the camera repair; then the repair; then the repair reverted.
+    let settings = tuned(&mut s, HERO_MODEL);
+    s.edit("phys_apply", json!({ "path": HERO_MODEL, "settings": settings }));
+    s.call("extract_vpk", extract("physics_dir.vpk"));
+    s.call("anim_heroes", json!({}));
+    s.call("extract_vpk", extract("repaired_dir.vpk"));
+    s.edit("anim_revert", json!({ "graph": null }));
+    s.call("phys_edits", json!({}));
+    s.call("extract_vpk", extract("reverted_dir.vpk"));
+    // The repair again, then a swap of the repaired model, then the hero list once more.
+    s.call("anim_heroes", json!({}));
+    s.edit("model_replace", swap);
+    s.call("anim_heroes", json!({}));
+    s.call("edited_paths", json!({}));
+    s.call("extract_vpk", extract("swapped_dir.vpk"));
     c.done(s);
 }
