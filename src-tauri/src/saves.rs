@@ -50,7 +50,6 @@ struct Entry {
 #[serde(tag = "kind", content = "edit", rename_all = "snake_case")]
 enum Saved {
     Voice { path: String, muted: bool },
-    VoiceEvents { path: String },
     Particle { path: String, changed: usize, skipped: usize, hidden: bool },
     ModelSwap { target: String, source: String, model: String, missing: Vec<String> },
     Texture { path: String, transparent: f32 },
@@ -152,9 +151,6 @@ fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, belo
     for p in voice {
         add(Kind::Voice, Saved::Voice { path: p.clone(), muted: e.voice_muted.contains(p) }, e.voice_edits.get_key_value(p).into_iter().collect())?;
     }
-    for (p, b) in e.voice_events.iter() {
-        add(Kind::Voice, Saved::VoiceEvents { path: p.clone() }, vec![(p, b)])?;
-    }
     for (p, x) in e.vfx_edits.iter() {
         add(Kind::Particle, Saved::Particle { path: p.clone(), changed: x.changed, skipped: x.skipped, hidden: x.hidden }, vec![(p, &x.bytes)])?;
     }
@@ -203,10 +199,6 @@ fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, Strin
                 if muted {
                     e.voice_muted.insert(path);
                 }
-            }
-            Saved::VoiceEvents { path } => {
-                let bytes = blob(one(&path)?)?;
-                e.voice_events.insert(path, bytes);
             }
             Saved::Particle { path, changed, skipped, hidden } => {
                 let bytes = blob(one(&path)?)?;
@@ -276,7 +268,7 @@ mod tests {
     }
 
     /// An edit of every kind, with what a map may also hold: a muted path without its file, a clip
-    /// that is only a template, two paths with the same bytes.
+    /// that is only a template, two paths with the same bytes, a rebuilt events file (not saved).
     fn every_kind() -> Edits {
         let mut e = Edits::default();
         e.voice_edits.insert("sounds/a.vsnd_c".into(), b("voice a"));
@@ -318,10 +310,10 @@ mod tests {
         let m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         assert_eq!((&m["format"], &m["game_build"], &m["vpk"]), (&json!(2), &json!(27334807), &json!("C:/mods/pak99_dir.vpk")));
         let kinds: Vec<&str> = m["edits"].as_array().unwrap().iter().map(|x| x["kind"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["voice", "voice", "voice", "voice_events", "particle", "model_swap", "texture", "graph", "clip", "clip", "physics"]);
-        assert_eq!(back.voice_events["soundevents/vo/a.vsndevts_c"], b("events"));
-        assert_eq!(blobs(&dir).len(), 9, "one blob per content");
-        assert_eq!(names.0.len(), 10, "one name per blob the edits hold");
+        assert_eq!(kinds, ["voice", "voice", "voice", "particle", "model_swap", "texture", "graph", "clip", "clip", "physics"]);
+        assert!(back.voice_events.is_empty());
+        assert_eq!(blobs(&dir).len(), 8, "one blob per content");
+        assert_eq!(names.0.len(), 9, "one name per blob the edits hold");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -337,7 +329,7 @@ mod tests {
         let first = std::fs::metadata(&graph).unwrap().modified().unwrap();
         e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("new picture"), transparent: 0.0 });
         write(&dir, "v", None, &e, &none, &mut names).unwrap();
-        let mut want: Vec<String> = ["voice a", "silence", "events", "recolored", "model", "shared", "graph", "clip", "physics", "new picture"]
+        let mut want: Vec<String> = ["voice a", "silence", "recolored", "model", "shared", "graph", "clip", "physics", "new picture"]
             .iter()
             .map(|s| format!("{}.bin", BlobStore::name(s.as_bytes())))
             .collect();
@@ -356,7 +348,7 @@ mod tests {
         let graph = BlobStore::name(b"graph");
         std::fs::write(dir.join("blobs").join(format!("{graph}.bin")), b"grapH").unwrap();
         assert_eq!(read(&dir).err().unwrap(), format!("blobs/{graph}.bin: the bytes do not match the name: the blob is damaged"));
-        for (at, want) in [(3, "edit 4 has no blob for soundevents/vo/a.vsndevts_c"), (4, "edit 5 has no blob for particles/p.vpcf_c")] {
+        for (at, want) in [(3, "edit 4 has no blob for particles/p.vpcf_c"), (5, "edit 6 has no blob for panorama/i.vtex_c")] {
             let mut m: Value = serde_json::from_slice(&text).unwrap();
             m["edits"][at]["out"] = json!({});
             std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();

@@ -963,6 +963,16 @@ fn sync_voice_events(e: &mut Edits, layers: &Layers, map: &EventsMap, clips: &st
     Ok(())
 }
 
+/// The edits saved in `dir`, with the events files of their clips rebuilt from the files under them now.
+fn load_saved(dir: &std::path::Path, layers: &Layers, map: impl FnOnce() -> Arc<EventsMap>) -> Result<Edits, String> {
+    let mut e = saves::read(dir)?;
+    let clips: std::collections::BTreeSet<String> = e.voice_edits.keys().cloned().collect();
+    if !clips.is_empty() {
+        sync_voice_events(&mut e, layers, &map(), &clips)?;
+    }
+    Ok(e)
+}
+
 /// Changes the voice edits with `change` and rebuilds the event files of `clips`, in one step under the store's lock;
 /// when a rebuild fails nothing is kept.
 fn write_voice<R>(state: &AppState, layers: &Layers, clips: &std::collections::BTreeSet<String>, change: impl FnOnce(&mut Edits) -> R) -> Result<R, String> {
@@ -3119,8 +3129,8 @@ mod gameinfo_tests {
 #[cfg(test)]
 mod store_tests {
     use super::{
-        drop_built_on, physics::PhysEdit, resync_dropped, sync_voice_events, view_of, AnimEdit, Blob, Edits, EventsMap, Kind, Layers, TexEdit, VfxEdit,
-        VpkArchive,
+        drop_built_on, load_saved, physics::PhysEdit, resync_dropped, sync_voice_events, view_of, AnimEdit, Blob, Edits, EventsMap, Kind, Layers, TexEdit,
+        VfxEdit, VpkArchive,
     };
     use dl_voice::testdata::{clip, events};
     use s2_kv3::Value;
@@ -3133,9 +3143,13 @@ mod store_tests {
 
     /// An events file with a line for `A` (1 s) and one for `B` (2 s).
     fn hero_events() -> Vec<u8> {
+        hero_events_with(2.0)
+    }
+
+    fn hero_events_with(b: f64) -> Vec<u8> {
         let line =
             |clip: &str, secs: f64| Value::Object(vec![("vsnd_files".into(), Value::String(clip.into())), ("vsnd_duration".into(), Value::Double(secs))]);
-        events(vec![("a_line", line("sounds/vo/a/a_01.vsnd", 1.0)), ("b_line", line("sounds/vo/a/b_01.vsnd", 2.0))])
+        events(vec![("a_line", line("sounds/vo/a/a_01.vsnd", 1.0)), ("b_line", line("sounds/vo/a/b_01.vsnd", b))])
     }
 
     struct Game(std::path::PathBuf);
@@ -3305,6 +3319,22 @@ mod store_tests {
         e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
         let err = sync_voice_events(&mut e, &layers, &map, &[A.to_string()].into()).unwrap_err();
         assert!(err.starts_with(OTHER), "{err}");
+    }
+
+    #[test]
+    fn a_loaded_save_rebuilds_its_events_files_from_the_game_under_it() {
+        let (_old, layers, map) = voice_game("save-old", &hero_events());
+        let mut e = Edits::default();
+        e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
+        sync_voice_events(&mut e, &layers, &map, &[A.to_string()].into()).unwrap();
+        let dir = std::env::temp_dir().join(format!("df-voice-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        super::saves::write(&dir, "v", None, &e, &|_, _| None, &mut Default::default()).unwrap();
+        // The game changed an event no edit touches.
+        let (_new, layers, map) = voice_game("save-new", &hero_events_with(3.0));
+        let back = load_saved(&dir, &layers, || Arc::new(map)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(durations(&back.voice_events[EVENTS]), [("a_line".to_string(), Some(0.5)), ("b_line".to_string(), Some(3.0))]);
     }
 
     #[test]

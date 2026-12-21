@@ -11,7 +11,7 @@ use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
 use tauri::{Emitter, State};
 
-use super::{held, open_archive, saves, view_of, AppState, Edits, VpkResolver};
+use super::{events_map, held, load_saved, open_archive, saves, view_of, AppState, Edits, VpkResolver};
 
 // ---- Undo -----------------------------------------------------------------------------------
 
@@ -152,7 +152,7 @@ pub fn edits_save(state: State<AppState>) -> Result<EditState, String> {
 #[tauri::command(async)]
 pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<EditState, String> {
     let layers = open_archive(&state)?;
-    let s = saves::read(&save_dir_for(layers.top().dir_path()))?;
+    let s = load_saved(&save_dir_for(layers.top().dir_path()), &layers, || events_map(&state, &layers))?;
     let before = state.edits();
     {
         let mut h = held(&state.history.steps);
