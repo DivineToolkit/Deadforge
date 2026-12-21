@@ -9,8 +9,8 @@ pub mod anim;
 pub mod heat;
 pub mod model_swap;
 mod particle;
-pub use adapter::{data_json, hide_vpcf, raw_json, to_json, PARALLEL_MAX_HEAP};
-pub use particle::{recolor_vpcf, scan_vpcf, Patched};
+pub use adapter::{data_json, raw_json, to_json, PARALLEL_MAX_HEAP};
+pub use particle::{hide_vpcf, recolor_vpcf, scan_vpcf, Patched};
 
 /// How a color is stored in the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

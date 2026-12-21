@@ -1,9 +1,9 @@
 //! Particle files read, edited and written through `s2-particle`, as the engine loads them.
 
 use s2_kv3::{Path, Seg};
-use s2_particle::typed::{Color, ColorSite, ColorValue};
+use s2_particle::typed::{Color, ColorSite, ColorValue, Value};
 use s2_particle::validate::validate;
-use s2_particle::ParticleFile;
+use s2_particle::{List, ParticleFile};
 
 use crate::{Scale, Slot};
 
@@ -87,6 +87,33 @@ pub fn recolor_vpcf(bytes: &[u8], f: impl Fn([u8; 3]) -> [u8; 3]) -> Result<Patc
         return Ok(Patched { bytes: bytes.to_vec(), changed, skipped });
     }
     Ok(Patched { bytes: write_checked(&before, &file)?, changed, skipped })
+}
+
+/// Make a system draw nothing: its emitters, its initial particles and its child systems are removed, as without
+/// them the engine makes no particle. `changed` counts what was removed; 0 means it drew nothing already.
+pub fn hide_vpcf(bytes: &[u8]) -> Result<Patched, String> {
+    let before = open(bytes)?;
+    let system = before.system();
+    let emitters = system.functions(List::Emitters).len();
+    let children = system.children().len();
+    let typed = system.typed().map_err(|e| e.to_string())?;
+    let initial = typed.effective("m_nInitialParticles").map_err(|e| e.to_string())?.value() != Some(&Value::Int(0));
+    let changed = emitters + children + usize::from(initial);
+    if changed == 0 {
+        return Ok(Patched { bytes: bytes.to_vec(), changed, skipped: 0 });
+    }
+    let mut file = before.clone();
+    for i in (0..emitters).rev() {
+        file.remove_function(List::Emitters, i).map_err(|e| e.to_string())?;
+    }
+    let mut d = file.definition_mut().map_err(|e| e.to_string())?;
+    if initial {
+        d.set("m_nInitialParticles", &Value::Int(0)).map_err(|e| e.to_string())?;
+    }
+    if children > 0 {
+        d.reset("m_Children").map_err(|e| e.to_string())?;
+    }
+    Ok(Patched { bytes: write_checked(&before, &file)?, changed, skipped: 0 })
 }
 
 #[cfg(test)]

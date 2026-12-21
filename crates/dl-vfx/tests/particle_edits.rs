@@ -1,8 +1,8 @@
 //! Particle edits on small hand-made files, checked as the engine reads them.
 
-use s2_kv3::{Compression, Document, Header, Node, Val, Version, WireType};
-use s2_particle::typed::{Color, ColorValue};
-use s2_particle::{Format, ParticleFile};
+use s2_kv3::{Compression, Document, Flag, Header, Node, Val, Version, WireType};
+use s2_particle::typed::{Color, ColorValue, Value};
+use s2_particle::{Format, List, ParticleFile};
 use s2_resource::{FourCC, ResourceBuf};
 
 fn s(v: &str) -> Node {
@@ -98,4 +98,47 @@ fn a_recolor_is_written_converted_to_the_current_format() {
         ColorValue::Unit([0.3, 1.0, 0.25]),
     ];
     assert_eq!(got, want);
+}
+
+fn res(v: &str) -> Node {
+    Node { ty: WireType::String, flag: Some(Flag::Resource), value: Val::String(v.into()) }
+}
+
+// Initial particles, an emitter whose rate comes from a control point, one with a bare count, and a child system.
+fn busy(n: u8) -> Vec<u8> {
+    let rate = obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(1)), ("m_nVectorComponent", int(0))]);
+    file(
+        n,
+        vec![
+            ("m_nBehaviorVersion", int(12)),
+            ("m_nInitialParticles", int(5)),
+            (
+                "m_Emitters",
+                list(vec![
+                    class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", rate)]),
+                    class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", int(10))]),
+                ]),
+            ),
+            ("m_Renderers", list(vec![class("C_OP_RenderSprites", vec![])])),
+            ("m_Children", list(vec![obj(vec![("m_ChildRef", res("particles/x/child.vpcf"))])])),
+        ],
+    )
+}
+
+#[test]
+fn a_hidden_effect_makes_no_particle_and_no_child() {
+    let p = dl_vfx::hide_vpcf(&busy(61)).unwrap();
+    assert_eq!((p.changed, p.skipped), (4, 0));
+    let f = ParticleFile::read(&p.bytes).unwrap();
+    assert_eq!(f.format(), Format::CURRENT);
+    let s = f.system();
+    assert_eq!((s.functions(List::Emitters).len(), s.children().len(), s.functions(List::Renderers).len()), (0, 0, 1));
+    assert_eq!(s.typed().unwrap().effective("m_nInitialParticles").unwrap().value(), Some(&Value::Int(0)));
+}
+
+#[test]
+fn an_effect_that_makes_nothing_is_left_as_it_is() {
+    let f = file(66, vec![("m_Renderers", list(vec![class("C_OP_RenderSprites", vec![])]))]);
+    let p = dl_vfx::hide_vpcf(&f).unwrap();
+    assert_eq!((p.changed, p.bytes), (0, f));
 }
