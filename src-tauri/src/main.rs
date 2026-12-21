@@ -1631,34 +1631,11 @@ fn vfx_apply(paths: Vec<String>, recolor: RecolorArg, state: State<AppState>) ->
     Ok(out)
 }
 
-/// The game's own "color over life" operator, copied from one of its effects (found once).
-fn heat_template(layers: &Layers) -> Result<&'static dl_vfx::heat::Template, String> {
-    static T: std::sync::OnceLock<dl_vfx::heat::Template> = std::sync::OnceLock::new();
-    if let Some(t) = T.get() {
-        return Ok(t);
-    }
-    let base = layers.base().ok_or("link the game's VPK first (the colors are copied from the game's own effects)")?;
-    let p = &dl_data::newest().paths.particles;
-    let mut found =
-        base.entries().iter().find(|e| e.path() == p.heat_template).and_then(|e| base.read(e).ok()).and_then(|b| dl_vfx::heat::Template::from_file(&b));
-    if found.is_none() {
-        for e in base.entries().iter().filter(|e| e.path().starts_with(p.abilities.as_str()) && e.path().ends_with(".vpcf_c")).take(3000) {
-            if let Some(t) = base.read(e).ok().and_then(|b| dl_vfx::heat::Template::from_file(&b)) {
-                found = Some(t);
-                break;
-            }
-        }
-    }
-    let t = found.ok_or("could not find the game's color-over-life operator to copy")?;
-    Ok(T.get_or_init(|| t))
-}
-
 /// Give these particle files a color that changes over each particle's life ("temperature":
 /// white-hot, yellow, orange, red...). Builds on a recolor already saved for the file.
 #[tauri::command(async)]
 fn vfx_heat(paths: Vec<String>, stops: Vec<dl_vfx::heat::Stop>, state: State<AppState>) -> Result<Vec<VfxApplied>, String> {
     let v = view(&state)?;
-    let tpl = heat_template(v.layers())?;
     let mut out = Vec::new();
     for path in paths {
         // On a recolor, not on a hidden effect.
@@ -1667,7 +1644,7 @@ fn vfx_heat(paths: Vec<String>, stops: Vec<dl_vfx::heat::Stop>, state: State<App
             Some(b) => Ok(b),
             None => v.below(Kind::Particle, &path).map_err(|e| e.to_string()),
         }
-        .and_then(|b| dl_vfx::heat::heat_vpcf(&b, &stops, tpl));
+        .and_then(|b| dl_vfx::heat::heat_vpcf(&b, &stops));
         match res {
             Ok((bytes, _)) => {
                 held(&state.store).vfx_edits.insert(path.clone(), VfxEdit { bytes: bytes.into(), changed: stops.len(), skipped: 0, hidden: false });

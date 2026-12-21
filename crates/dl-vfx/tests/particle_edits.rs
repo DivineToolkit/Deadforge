@@ -1,7 +1,8 @@
 //! Particle edits on small hand-made files, checked as the engine reads them.
 
+use dl_vfx::heat::{heat_vpcf, Stop};
 use s2_kv3::{Compression, Document, Flag, Header, Node, Val, Version, WireType};
-use s2_particle::typed::{Color, ColorValue, Value};
+use s2_particle::typed::{Color, ColorValue, FloatSource, GradientStop, Value, VecInput};
 use s2_particle::{Format, List, ParticleFile};
 use s2_resource::{FourCC, ResourceBuf};
 
@@ -141,4 +142,57 @@ fn an_effect_that_makes_nothing_is_left_as_it_is() {
     let f = file(66, vec![("m_Renderers", list(vec![class("C_OP_RenderSprites", vec![])]))]);
     let p = dl_vfx::hide_vpcf(&f).unwrap();
     assert_eq!((p.changed, p.bytes), (0, f));
+}
+
+fn dbl(v: f64) -> Node {
+    Node::new(WireType::Double, Val::Double(v))
+}
+
+fn with_operators(n: u8, operators: Vec<Node>) -> Vec<u8> {
+    file(n, vec![("m_nBehaviorVersion", int(12)), ("m_Emitters", list(vec![class("C_OP_InstantaneousEmitter", vec![])])), ("m_Operators", list(operators))])
+}
+
+fn stops() -> [Stop; 2] {
+    [Stop { pos: 1.0, rgb: [128, 0, 0] }, Stop { pos: 0.0, rgb: [255, 255, 255] }]
+}
+
+// The gradient and range the last operator writes the tint from, when it reads the particle's age.
+fn age_gradient(bytes: &[u8]) -> (usize, [f64; 2], Vec<GradientStop>) {
+    let f = ParticleFile::read(bytes).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(f.format(), Format::CURRENT);
+    let ops = f.system().functions(List::Operators);
+    let Some(op) = ops.last().and_then(|e| e.function()) else { panic!("no operator") };
+    let o = op.typed().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(o.class().name, "C_OP_SetVec");
+    let Ok(Some(Value::VecInput(VecInput::Gradient { input, range, gradient }))) = o.get("m_InputValue") else { panic!("no gradient") };
+    assert!(matches!(input.source, FloatSource::Other(e) if e.name == Some("PF_TYPE_PARTICLE_AGE_NORMALIZED")));
+    (ops.len(), range, gradient.stops)
+}
+
+#[test]
+fn heat_adds_the_colour_over_life_operator() {
+    let (bytes, added) = heat_vpcf(&with_operators(61, vec![class("C_OP_Decay", vec![])]), &stops()).unwrap();
+    assert!(added);
+    let want = vec![GradientStop { position: 0.0, color: Color::rgb(255, 255, 255) }, GradientStop { position: 1.0, color: Color::rgb(128, 0, 0) }];
+    assert_eq!(age_gradient(&bytes), (2, [0.0, 1.0], want));
+}
+
+#[test]
+fn heat_replaces_the_stops_of_an_existing_operator() {
+    let input = obj(vec![
+        ("m_nType", s("PVEC_TYPE_FLOAT_INTERP_GRADIENT")),
+        ("m_FloatInterp", obj(vec![("m_nType", s("PF_TYPE_PARTICLE_AGE_NORMALIZED"))])),
+        ("m_flInterpInput1", dbl(0.5)),
+        ("m_Gradient", obj(vec![("m_Stops", list(vec![]))])),
+    ]);
+    let (bytes, added) = heat_vpcf(&with_operators(66, vec![class("C_OP_SetVec", vec![("m_InputValue", input)])]), &stops()).unwrap();
+    assert!(!added);
+    let (n, range, got) = age_gradient(&bytes);
+    assert_eq!((n, range, got.len()), (1, [0.0, 0.5], 2));
+}
+
+#[test]
+fn heat_needs_an_operator_list() {
+    let err = heat_vpcf(&file(66, vec![("m_nBehaviorVersion", int(12))]), &stops()).unwrap_err();
+    assert_eq!(err, "this part of the effect has no operators to add colors to");
 }

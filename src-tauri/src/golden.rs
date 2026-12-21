@@ -10,7 +10,6 @@ use s2_vpk::{Layers, VpkArchive};
 use super::*;
 
 const PARTICLES: &str = "particles/abilities/abrams/";
-const HEAT_TEMPLATE: &str = "particles/abilities/abrams/abrams_anim_leap_inair_sphere.vpcf_c";
 const MATERIAL: &str = "models/heroes_staging/hornet_v3/materials/vindicta_headv2.vmat_c";
 const SWAP_TARGET: &str = "models/heroes_staging/haze/haze.vmdl_c";
 const SWAP_SOURCE: &str = "models/abilities/ice_dome.vmdl_c";
@@ -69,7 +68,6 @@ fn compiled(p: &str) -> String {
 }
 
 fn particles(game: &VpkArchive, run: &mut Run) {
-    let tpl = dl_vfx::heat::Template::from_file(&read(game, HEAT_TEMPLATE)).expect("heat template");
     let stops = [
         dl_vfx::heat::Stop { pos: 0.0, rgb: [255, 255, 255] },
         dl_vfx::heat::Stop { pos: 0.5, rgb: [255, 128, 0] },
@@ -95,7 +93,7 @@ fn particles(game: &VpkArchive, run: &mut Run) {
                 Err(e) => run.note(format!("  {workflow}: {e}")),
             }
         }
-        match dl_vfx::heat::heat_vpcf(&b, &stops, &tpl) {
+        match dl_vfx::heat::heat_vpcf(&b, &stops) {
             Ok((bytes, _)) => run.put("heat", &p, bytes),
             Err(e) => run.note(format!("  heat: {e}")),
         }
