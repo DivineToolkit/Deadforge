@@ -1664,7 +1664,9 @@ struct AnimHero {
 /// An earlier build could move the menu camera points in a hero's model; put them back to the
 /// game's own values so packs made from such a mod frame the hero as the game does.
 fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) {
-    if state.edits().clip_edits.contains_key(model) {
+    // A swapped model is packed as the swap brought it.
+    let e = state.edits();
+    if e.clip_edits.contains_key(model) || e.model_edits.contains_key(model) {
         return;
     }
     let Some(base) = layers.base() else { return };
@@ -2457,6 +2459,44 @@ struct ModelEditInfo {
     missing: Vec<String>,
 }
 
+/// An edit dropped because the file it was made on was swapped or the swap reverted.
+#[derive(Serialize)]
+struct Dropped {
+    /// `texture`, `clip` or `physics`.
+    kind: &'static str,
+    path: String,
+}
+
+/// What `model_replace` did: the swap, and the edits made on the files it replaced.
+#[derive(Serialize)]
+struct ModelReplaced {
+    #[serde(flatten)]
+    info: ModelEditInfo,
+    dropped: Vec<Dropped>,
+}
+
+/// Drops the pictures, repairs and physics made on `paths`, the files a swap brings or brought:
+/// they were built on those files. Returns them in pack order.
+fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>) -> Vec<Dropped> {
+    fn take<T: Clone>(
+        m: &mut Shared<std::collections::BTreeMap<String, T>>,
+        paths: &std::collections::BTreeSet<String>,
+        kind: &'static str,
+        out: &mut Vec<Dropped>,
+    ) {
+        let hit: Vec<String> = m.keys().filter(|p| paths.contains(*p)).cloned().collect();
+        for path in hit {
+            m.remove(&path);
+            out.push(Dropped { kind, path });
+        }
+    }
+    let mut out = Vec::new();
+    take(&mut e.tex_edits, paths, "texture", &mut out);
+    take(&mut e.clip_edits, paths, "clip", &mut out);
+    take(&mut e.phys_edits, paths, "physics", &mut out);
+    out
+}
+
 fn model_info(target: &str, e: &ModelEdit) -> ModelEditInfo {
     ModelEditInfo {
         target: target.to_string(),
@@ -2478,7 +2518,7 @@ fn model_replace<R: tauri::Runtime>(
     source: String,
     model: Option<String>,
     state: State<AppState>,
-) -> Result<ModelEditInfo, String> {
+) -> Result<ModelReplaced, String> {
     let vpk = open_archive(&state)?;
     if !target.ends_with(".vmdl_c") {
         return Err("only models (.vmdl_c) can be replaced here".into());
@@ -2508,15 +2548,21 @@ fn model_replace<R: tauri::Runtime>(
     let missing: Vec<String> = g.missing.into_iter().filter(|p| !vpk.contains(p)).collect();
     let edit = ModelEdit { source: source.clone(), model, files: g.files.into_iter().map(|(p, b)| (p, Blob::from(b))).collect(), missing };
     let info = model_info(&target, &edit);
-    // Physics tuned on the old model does not fit the new one.
-    {
+    // What was made on the old model or on the files this swap brings does not fit it.
+    let dropped = {
         let mut g = held(&state.store);
-        g.phys_edits.remove(&target);
+        let mut paths: std::collections::BTreeSet<String> = edit.files.keys().cloned().collect();
+        paths.insert(target.clone());
+        if let Some(old) = g.model_edits.get(&target) {
+            paths.extend(old.files.keys().cloned());
+        }
+        let dropped = drop_built_on(&mut g, &paths);
         g.model_edits.insert(target, edit);
-    }
+        dropped
+    };
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
-    Ok(info)
+    Ok(ModelReplaced { info, dropped })
 }
 
 #[tauri::command]
@@ -2524,24 +2570,22 @@ fn model_edits(state: State<AppState>) -> Vec<ModelEditInfo> {
     state.edits().model_edits.iter().map(|(t, e)| model_info(t, e)).collect()
 }
 
-/// Undo model replacements (`None` = all of them), and the physics tuned on them.
+/// Undo model replacements (`None` = all of them), with the edits made on the files they
+/// brought. Returns those edits.
 #[tauri::command]
-fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec<String>>, state: State<AppState>) {
-    {
+fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec<String>>, state: State<AppState>) -> Vec<Dropped> {
+    let dropped = {
         let mut g = held(&state.store);
-        let gone: Vec<String> = match targets {
-            Some(t) => t.into_iter().filter(|x| g.model_edits.remove(x).is_some()).collect(),
-            None => {
-                let all = g.model_edits.keys().cloned().collect();
-                g.model_edits = Shared::default();
-                all
-            }
+        let gone: Vec<(String, ModelEdit)> = match targets {
+            Some(t) => t.into_iter().filter_map(|x| g.model_edits.remove(&x).map(|e| (x, e))).collect(),
+            None => std::mem::take(&mut g.model_edits).iter().map(|(t, e)| (t.clone(), e.clone())).collect(),
         };
-        // Physics tuned on the swapped model goes with it, as when the model is replaced.
-        g.phys_edits.retain(|p, _| !gone.contains(p));
-    }
+        let paths = gone.iter().flat_map(|(t, e)| std::iter::once(t.clone()).chain(e.files.keys().cloned())).collect();
+        drop_built_on(&mut g, &paths)
+    };
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
+    dropped
 }
 
 /// Size and change time of a VPK set (the dir file and its numbered archives).
@@ -2924,5 +2968,47 @@ mod gameinfo_tests {
         for bad in ["pak00_dir.vpk", "pak1_dir.vpk", "pak001_dir.vpk", "pak01_000.vpk", "pak0a_dir.vpk"] {
             assert!(!super::is_pak_name(bad), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod store_tests {
+    use super::{drop_built_on, physics::PhysEdit, Blob, Edits, TexEdit};
+
+    fn tex() -> TexEdit {
+        TexEdit { bytes: Blob::from_static(b"t"), transparent: 0.0 }
+    }
+
+    fn phys() -> PhysEdit {
+        PhysEdit { bytes: Blob::from_static(b"p"), settings: Default::default(), skipped: 0 }
+    }
+
+    #[test]
+    fn edits_built_on_a_swapped_file_go_with_it() {
+        let mut e = Edits::default();
+        e.tex_edits.insert("m/a.vtex_c".into(), tex());
+        e.tex_edits.insert("m/b.vtex_c".into(), tex());
+        e.clip_edits.insert("m/x.vmdl_c".into(), Blob::from_static(b"c"));
+        e.clip_edits.insert("m/c.vnmclip_c".into(), Blob::from_static(b"c"));
+        e.phys_edits.insert("m/x.vmdl_c".into(), phys());
+        e.phys_edits.insert("m/y.vmdl_c".into(), phys());
+        let kept = e.clone();
+        let paths = ["m/a.vtex_c", "m/x.vmdl_c"].map(String::from).into();
+        let dropped = drop_built_on(&mut e, &paths);
+        let gone: Vec<(&str, &str)> = dropped.iter().map(|d| (d.kind, d.path.as_str())).collect();
+        assert_eq!(gone, [("texture", "m/a.vtex_c"), ("clip", "m/x.vmdl_c"), ("physics", "m/x.vmdl_c")]);
+        assert_eq!(e.tex_edits.keys().collect::<Vec<_>>(), ["m/b.vtex_c"]);
+        assert_eq!(e.clip_edits.keys().collect::<Vec<_>>(), ["m/c.vnmclip_c"]);
+        assert_eq!(e.phys_edits.keys().collect::<Vec<_>>(), ["m/y.vmdl_c"]);
+        assert_eq!((kept.tex_edits.len(), kept.clip_edits.len(), kept.phys_edits.len()), (2, 2, 2));
+    }
+
+    #[test]
+    fn nothing_built_on_them_changes_nothing() {
+        let mut e = Edits::default();
+        e.phys_edits.insert("m/y.vmdl_c".into(), phys());
+        let kept = e.clone();
+        assert!(drop_built_on(&mut e, &["m/a.vtex_c".to_string()].into()).is_empty());
+        assert!(dl_workspace::Shared::ptr_eq(&e.phys_edits, &kept.phys_edits));
     }
 }
