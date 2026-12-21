@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use s2_kv3::Value;
 use s2_loc::LocFile;
 use s2_panorama::link::{game_file, resolve, style_urls, NamedPaths};
-use s2_panorama::style::Sheet;
+use s2_panorama::style::{ItemKind, Sheet};
 use s2_resource::{FourCC, Resource};
 use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
@@ -65,9 +65,15 @@ fn find<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     None
 }
 
-/// The picture the `background-image` of `.hero_x #CustomHeroBackground #HeroBackground` names.
+/// The picture the `background-image` of `.hero_x #CustomHeroBackground #HeroBackground` names; the last one wins, as in the cascade.
 fn background(styles: &Sheet<'_>, code: &str) -> Option<String> {
-    let d = styles.find(&format!(".hero_{code} #CustomHeroBackground #HeroBackground"), "background-image")?;
+    let selector = format!(".hero_{code} #CustomHeroBackground #HeroBackground");
+    let (_, _, d) = styles
+        .declarations()
+        .filter(|(i, b, d)| {
+            styles.items()[*i].kind == ItemKind::Rule && styles.get(&b.selector) == selector && styles.get(&d.name).eq_ignore_ascii_case("background-image")
+        })
+        .last()?;
     style_urls(styles.get(&d.value)).first().and_then(|u| game_path(u.text))
 }
 
@@ -904,6 +910,15 @@ mod tests {
         let styles = Sheet::scan(css).unwrap();
         assert_eq!(background(&styles, "haze").as_deref(), Some("panorama/images/heroes/backgrounds/haze_bg_psd.vtex_c"));
         assert_eq!(background(&styles, "bull"), None);
+    }
+
+    #[test]
+    fn a_later_background_wins() {
+        let rule = |p: &str| format!(".hero_haze #CustomHeroBackground #HeroBackground {{background-image: url(\"s2r://panorama/images/{p}_psd.vtex\");}}");
+        let css = format!("{}.other {{background-image: url(\"s2r://panorama/images/x_psd.vtex\");}}{}", rule("a"), rule("b"));
+        assert_eq!(background(&Sheet::scan(&css).unwrap(), "haze").as_deref(), Some("panorama/images/b_psd.vtex_c"));
+        let twice = ".hero_haze #CustomHeroBackground #HeroBackground {background-image: url(\"s2r://panorama/images/a_psd.vtex\");background-image: url(\"s2r://panorama/images/c_psd.vtex\");}";
+        assert_eq!(background(&Sheet::scan(twice).unwrap(), "haze").as_deref(), Some("panorama/images/c_psd.vtex_c"));
     }
 
     #[test]
