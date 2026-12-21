@@ -196,3 +196,11 @@ fn heat_needs_an_operator_list() {
     let err = heat_vpcf(&file(66, vec![("m_nBehaviorVersion", int(12))]), &stops()).unwrap_err();
     assert_eq!(err, "this part of the effect has no operators to add colors to");
 }
+
+#[test]
+fn a_file_the_game_refuses_whole_is_not_edited() {
+    let f = file(66, vec![("m_nBehaviorVersion", int(12)), ("m_Operators", list(vec![class("C_OP_NotAClass", vec![])]))]);
+    let err = dl_vfx::scan_vpcf(&f).unwrap_err();
+    assert!(err.starts_with("the game refuses this file: error: m_Operators[0]: "), "{err}");
+    assert!(dl_vfx::hide_vpcf(&f).unwrap_err().starts_with("the game refuses this file: "));
+}

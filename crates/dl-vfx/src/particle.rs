@@ -2,7 +2,7 @@
 
 use s2_kv3::{Path, Seg};
 use s2_particle::typed::{Color, ColorSite, ColorValue, Value};
-use s2_particle::validate::validate;
+use s2_particle::validate::{validate, Rule};
 use s2_particle::{List, ParticleFile};
 
 use crate::{Scale, Slot};
@@ -19,10 +19,17 @@ pub struct Patched {
     pub skipped: usize,
 }
 
-/// The file as the engine holds it once loaded: an older format converted to the current one.
+/// What makes the engine refuse a whole file once it is converted.
+const WHOLE: [Rule; 3] = [Rule::UnknownClass, Rule::Unflagged, Rule::TooDeep];
+
+/// The file as the engine holds it once loaded: an older format converted to the current one. Refused when the
+/// engine refuses the whole file, as an edit of it would not show.
 pub fn open(bytes: &[u8]) -> Result<ParticleFile, String> {
     let mut f = ParticleFile::read(bytes).map_err(|e| e.to_string())?;
     f.upgrade().map_err(|e| e.to_string())?;
+    if let Some(p) = validate(&f, None).errors().find(|p| WHOLE.contains(&p.rule)) {
+        return Err(format!("the game refuses this file: {p}"));
+    }
     Ok(f)
 }
 
