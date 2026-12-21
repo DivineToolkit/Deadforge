@@ -79,6 +79,7 @@ pub fn events(events: Vec<(&str, Value)>) -> Vec<u8> {
 }
 
 /// Half a second of a mono tone as MP3 at `rate`: VBR or constant bitrate, with or without the tag frame.
+#[cfg(test)]
 pub fn mp3(rate: u32, constant: bool, tag: bool) -> Vec<u8> {
     use mp3lame_encoder::{Bitrate, Builder, FlushGap, MonoPcm, VbrMode};
     let pcm: Vec<f32> = (0..rate / 2).map(|i| 0.3 * (i as f32 * 0.05).sin()).collect();

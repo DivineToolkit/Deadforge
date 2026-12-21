@@ -11,6 +11,10 @@ mod audio;
 mod events;
 #[cfg(test)]
 mod testdata;
+/// Game files made by hand, for the tests of the crates that use this one.
+#[cfg(all(feature = "testdata", not(test)))]
+#[expect(clippy::unwrap_used, reason = "hand-made test files")]
+pub mod testdata;
 pub use audio::{clip_mp3, load_audio, mint_clip, mint_silent, prepare, silent_mp3, Prepared};
 pub use events::update_durations;
 

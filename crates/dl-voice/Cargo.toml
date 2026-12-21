@@ -17,5 +17,9 @@ serde.workspace = true
 mp3lame-encoder.workspace = true
 s2-testkit.workspace = true
 
+[features]
+# Game files made by hand, for the tests of the crates that use this one.
+testdata = []
+
 [lints]
 workspace = true

@@ -156,13 +156,24 @@ fn model_swap(game: &VpkArchive, layers: &Layers, run: &mut Run) {
     }
 }
 
-fn voice(game: &VpkArchive, run: &mut Run) {
+fn voice(game: &VpkArchive, layers: &Layers, run: &mut Run) {
     let clips = sorted(game, "sounds/vo/", ".vsnd_c");
     let audio = dl_voice::prepare(&dl_voice::clip_mp3(&read(game, &clips[3])).unwrap()).unwrap();
+    let mut e = Edits::default();
     for c in &clips[..3] {
-        run.put("voice_replace", c, dl_voice::mint_clip(&read(game, c), &audio).unwrap().0);
+        let b = dl_voice::mint_clip(&read(game, c), &audio).unwrap().0;
+        e.voice_edits.insert(c.clone(), Blob::from(b.clone()));
+        run.put("voice_replace", c, b);
     }
-    run.put("voice_mute", &clips[4], dl_voice::mint_silent(&read(game, &clips[4])).unwrap());
+    let silent = dl_voice::mint_silent(&read(game, &clips[4])).unwrap();
+    e.voice_edits.insert(clips[4].clone(), Blob::from(silent.clone()));
+    run.put("voice_mute", &clips[4], silent);
+    // The event files that play them, as a voice edit in the app rebuilds them.
+    let edited = e.voice_edits.keys().cloned().collect();
+    sync_voice_events(&mut e, layers, &VoiceIndex::build(layers).unwrap(), &edited).unwrap();
+    for (p, b) in e.voice_events.iter() {
+        run.put("voice_events", p, b.to_vec());
+    }
 }
 
 fn animation(layers: &Layers, run: &mut Run) {
@@ -347,7 +358,7 @@ fn record_golden_outputs() {
     textures(&layers, &mut run);
     ui_image(&game, &layers, &mut run);
     model_swap(&game, &layers, &mut run);
-    voice(&game, &mut run);
+    voice(&game, &layers, &mut run);
     animation(&layers, &mut run);
     physics(&game, &mut run);
     hero_select(&layers, &mut run);
