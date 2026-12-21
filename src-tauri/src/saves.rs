@@ -90,6 +90,7 @@ pub fn write(
         below,
     )?;
     let m = Save { format: FORMAT, app: env!("CARGO_PKG_VERSION").to_string(), game_build, vpk: vpk.to_string(), edits };
+    unreadable(&m)?;
     let text = serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?;
     let tmp = dir.join("manifest.json.writing");
     let mut f = std::fs::File::create(&tmp).map_err(err)?;
@@ -99,6 +100,18 @@ pub fn write(
     // Blobs no edit uses now, left by an earlier save.
     let _ = store.keep_only(&now.values().map(|(_, n)| n.clone()).collect());
     names.0 = now;
+    Ok(())
+}
+
+/// Refuses an edit that would be written and could not be read back (a number that is not finite).
+fn unreadable(m: &Save) -> Result<(), String> {
+    let v = serde_json::to_value(m).map_err(|e| e.to_string())?;
+    for x in v["edits"].as_array().into_iter().flatten() {
+        if let Err(e) = serde_json::from_value::<Entry>(x.clone()) {
+            let at = x["edit"]["path"].as_str().or_else(|| x["edit"]["target"].as_str()).unwrap_or("?");
+            return Err(format!("cannot save {} edit of {at}: {e}", x["kind"].as_str().unwrap_or("?")));
+        }
+    }
     Ok(())
 }
 
@@ -353,6 +366,22 @@ mod tests {
             assert_eq!(digest(&read(&dir).unwrap()), digest(&e), "cut to {cut}");
             assert_eq!(read(&dir).unwrap().anim_edits["models/g.vnmgraph_c"].bytes, b("graph"));
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_number_that_is_not_finite_is_refused_and_the_old_save_stays() {
+        let dir = scratch("nan");
+        let mut e = every_kind();
+        write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap();
+        e.phys_edits.get_mut("models/t.vmdl_c").unwrap().settings.loose = f64::NAN;
+        let err = write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap_err();
+        assert!(err.starts_with("cannot save physics edit of models/t.vmdl_c"), "{err}");
+        e.phys_edits.get_mut("models/t.vmdl_c").unwrap().settings.loose = 0.25;
+        assert_eq!(digest(&read(&dir).unwrap()), digest(&e));
+        e.tex_edits.get_mut("panorama/i.vtex_c").unwrap().transparent = f32::INFINITY;
+        let err = write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap_err();
+        assert!(err.starts_with("cannot save texture edit of panorama/i.vtex_c"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
