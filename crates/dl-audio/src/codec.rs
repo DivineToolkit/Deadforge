@@ -1,6 +1,6 @@
 //! Decode (symphonia) and MP3 encode (LAME) in the shape of the game's voice lines.
 
-use crate::{check_length, check_rate, resample, AudioError, Pcm};
+use crate::{check_length, check_rate, finite, resample, AudioError, Pcm};
 #[cfg(test)]
 use crate::{MAX_RATE, MAX_SECONDS, MIN_RATE};
 use std::io::Cursor;
@@ -108,7 +108,7 @@ fn decode_any(bytes: &[u8]) -> Result<Pcm, AudioError> {
         sb.copy_interleaved_ref(buf);
         for frame in sb.samples().chunks_exact(ch) {
             for (c, s) in data.iter_mut().zip(frame) {
-                c.push(*s);
+                c.push(finite(*s));
             }
         }
         check_length(data[0].len(), rate)?;
@@ -149,7 +149,7 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
         owned = resample(pcm, GAME_RATE)?;
         &owned
     };
-    let chans: Vec<Vec<f32>> = pcm.data.iter().take(2).map(|c| c.iter().map(|s| s.clamp(-1.0, 1.0)).collect()).collect();
+    let chans: Vec<Vec<f32>> = pcm.data.iter().take(2).map(|c| c.iter().map(|s| finite(*s).clamp(-1.0, 1.0)).collect()).collect();
     let stereo = chans.len() == 2;
 
     let mut b = Builder::new().ok_or_else(|| AudioError::Encode("LAME did not start".into()))?;
@@ -237,8 +237,30 @@ mod tests {
         w
     }
 
+    fn wav_f32(rate: u32, samples: &[f32]) -> Vec<u8> {
+        let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        wav_raw(3, 1, rate, 32, &data, data.len() as u32)
+    }
+
     fn pcm16(n: usize, ch: u16) -> Vec<u8> {
         (0..n * ch as usize).flat_map(|i| (((i as f32 * 0.1).sin() * 8000.0) as i16).to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn samples_that_are_not_numbers_become_silence() {
+        let mut s: Vec<f32> = (0..4410).map(|i| 0.3 * (i as f32 * 0.05).sin()).collect();
+        s[100..103].copy_from_slice(&[f32::NAN, f32::INFINITY, f32::NEG_INFINITY]);
+        let p = decode(&wav_f32(44100, &s)).unwrap();
+        assert_eq!(&p.data[0][100..103], &[0.0, 0.0, 0.0]);
+        assert!(p.data[0].iter().all(|x| x.is_finite()));
+        assert!(encode_mp3(&p).unwrap().samples.iter().all(|x| x.is_finite()));
+        // Straight to the encoder, through the resampler and not.
+        for rate in [44100, 48000] {
+            let e = encode_mp3(&Pcm { rate, data: vec![s.clone(), vec![f32::NAN; s.len()]] }).unwrap();
+            assert!(e.samples.iter().all(|x| x.is_finite()) && e.channels == 2, "{rate}");
+        }
+        let r = resample(&Pcm { rate: 48000, data: vec![s.clone()] }, GAME_RATE).unwrap();
+        assert!(r.data[0].iter().all(|x| x.is_finite()));
     }
 
     #[test]

@@ -16,6 +16,15 @@ pub const MAX_RATE: u32 = 384_000;
 /// Longest audio decoded or encoded; the game's longest sound is under five minutes.
 pub const MAX_SECONDS: u32 = 600;
 
+/// A sample that is not a number (NaN, infinity) as silence: the encoder cannot take one.
+pub(crate) fn finite(s: f32) -> f32 {
+    if s.is_finite() {
+        s
+    } else {
+        0.0
+    }
+}
+
 pub(crate) fn check_rate(rate: u32) -> Result<(), AudioError> {
     if !(MIN_RATE..=MAX_RATE).contains(&rate) {
         return bad(format!("sample rate {rate} Hz: audio files are {MIN_RATE} to {MAX_RATE} Hz"));
@@ -358,7 +367,7 @@ fn change_speed(c: &[f32], factor: f64) -> Vec<f32> {
             let pos = i as f64 * factor;
             let j = (pos.floor() as usize).min(last);
             let t = (pos - j as f64) as f32;
-            let (a, b) = (c[j], c[(j + 1).min(last)]);
+            let (a, b) = (finite(c[j]), finite(c[(j + 1).min(last)]));
             a + (b - a) * t
         })
         .collect()
