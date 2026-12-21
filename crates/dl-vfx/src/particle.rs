@@ -1,5 +1,7 @@
 //! Particle files read, edited and written through `s2-particle`, as the engine loads them.
 
+use std::collections::HashSet;
+
 use s2_kv3::{Path, Seg};
 use s2_particle::typed::{Color, ColorSite, ColorValue, Value};
 use s2_particle::validate::{validate, Rule};
@@ -36,7 +38,8 @@ pub fn open(bytes: &[u8]) -> Result<ParticleFile, String> {
 /// The edited file, refused when the engine would refuse or drop something it took before the edit.
 pub fn write_checked(before: &ParticleFile, edited: &ParticleFile) -> Result<Vec<u8>, String> {
     let old = validate(before, None);
-    if let Some(p) = validate(edited, None).errors().find(|p| !old.errors().any(|o| o == *p)) {
+    let old: HashSet<_> = old.errors().map(|p| (p.severity, p.rule, &p.path, p.message.as_str())).collect();
+    if let Some(p) = validate(edited, None).errors().find(|p| !old.contains(&(p.severity, p.rule, &p.path, p.message.as_str()))) {
         return Err(format!("the game would not take this edit: {p}"));
     }
     edited.write().map_err(|e| e.to_string())

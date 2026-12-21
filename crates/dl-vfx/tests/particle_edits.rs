@@ -204,3 +204,17 @@ fn a_file_the_game_refuses_whole_is_not_edited() {
     assert!(err.starts_with("the game refuses this file: error: m_Operators[0]: "), "{err}");
     assert!(dl_vfx::hide_vpcf(&f).unwrap_err().starts_with("the game refuses this file: "));
 }
+
+#[test]
+fn an_edit_of_a_file_with_many_problems_stays_linear() {
+    let op = || class("C_OP_Decay", vec![("m_bDisableOperator", s("maybe")), ("m_flOpStrength", s("x"))]);
+    let f =
+        file(66, vec![("m_nBehaviorVersion", int(12)), ("m_ConstantColor", ints(&[255, 0, 0])), ("m_Operators", list((0..128_000).map(|_| op()).collect()))]);
+    let problems = s2_particle::validate::validate(&ParticleFile::read(&f).unwrap(), None).errors().count();
+    assert!(problems >= 128_000, "{problems}");
+    // Linear takes a few seconds; comparing every pair takes many minutes.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(dl_vfx::recolor_vpcf(&f, |c| [c[1], c[0], c[2]]).map(|p| p.changed)));
+    let got = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|e| panic!("no edit within 60 s: {e}"));
+    assert_eq!(got, Ok(1));
+}
