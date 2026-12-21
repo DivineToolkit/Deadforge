@@ -50,6 +50,7 @@ struct Entry {
 #[serde(tag = "kind", content = "edit", rename_all = "snake_case")]
 enum Saved {
     Voice { path: String, muted: bool },
+    VoiceEvents { path: String },
     Particle { path: String, changed: usize, skipped: usize, hidden: bool },
     ModelSwap { target: String, source: String, model: String, missing: Vec<String> },
     Texture { path: String, transparent: f32 },
@@ -151,6 +152,9 @@ fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, belo
     for p in voice {
         add(Kind::Voice, Saved::Voice { path: p.clone(), muted: e.voice_muted.contains(p) }, e.voice_edits.get_key_value(p).into_iter().collect())?;
     }
+    for (p, b) in e.voice_events.iter() {
+        add(Kind::Voice, Saved::VoiceEvents { path: p.clone() }, vec![(p, b)])?;
+    }
     for (p, x) in e.vfx_edits.iter() {
         add(Kind::Particle, Saved::Particle { path: p.clone(), changed: x.changed, skipped: x.skipped, hidden: x.hidden }, vec![(p, &x.bytes)])?;
     }
@@ -199,6 +203,10 @@ fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, Strin
                 if muted {
                     e.voice_muted.insert(path);
                 }
+            }
+            Saved::VoiceEvents { path } => {
+                let bytes = blob(one(&path)?)?;
+                e.voice_events.insert(path, bytes);
             }
             Saved::Particle { path, changed, skipped, hidden } => {
                 let bytes = blob(one(&path)?)?;
@@ -275,6 +283,7 @@ mod tests {
         e.voice_edits.insert("sounds/b.vsnd_c".into(), b("silence"));
         e.voice_muted.insert("sounds/b.vsnd_c".into());
         e.voice_muted.insert("sounds/c.vsnd_c".into());
+        e.voice_events.insert("soundevents/vo/a.vsndevts_c".into(), b("events"));
         e.vfx_edits.insert("particles/p.vpcf_c".into(), VfxEdit { bytes: b("recolored"), changed: 3, skipped: 1, hidden: true });
         let files = BTreeMap::from([("models/t.vmdl_c".to_string(), b("model")), ("models/m.vtex_c".to_string(), b("shared"))]);
         let swap = ModelEdit { source: "C:/src_dir.vpk".into(), model: "models/s.vmdl_c".into(), files, missing: vec!["models/gone.vmat_c".into()] };
@@ -309,9 +318,10 @@ mod tests {
         let m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         assert_eq!((&m["format"], &m["game_build"], &m["vpk"]), (&json!(2), &json!(27334807), &json!("C:/mods/pak99_dir.vpk")));
         let kinds: Vec<&str> = m["edits"].as_array().unwrap().iter().map(|x| x["kind"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["voice", "voice", "voice", "particle", "model_swap", "texture", "graph", "clip", "clip", "physics"]);
-        assert_eq!(blobs(&dir).len(), 8, "one blob per content");
-        assert_eq!(names.0.len(), 9, "one name per blob the edits hold");
+        assert_eq!(kinds, ["voice", "voice", "voice", "voice_events", "particle", "model_swap", "texture", "graph", "clip", "clip", "physics"]);
+        assert_eq!(back.voice_events["soundevents/vo/a.vsndevts_c"], b("events"));
+        assert_eq!(blobs(&dir).len(), 9, "one blob per content");
+        assert_eq!(names.0.len(), 10, "one name per blob the edits hold");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -327,7 +337,7 @@ mod tests {
         let first = std::fs::metadata(&graph).unwrap().modified().unwrap();
         e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("new picture"), transparent: 0.0 });
         write(&dir, "v", None, &e, &none, &mut names).unwrap();
-        let mut want: Vec<String> = ["voice a", "silence", "recolored", "model", "shared", "graph", "clip", "physics", "new picture"]
+        let mut want: Vec<String> = ["voice a", "silence", "events", "recolored", "model", "shared", "graph", "clip", "physics", "new picture"]
             .iter()
             .map(|s| format!("{}.bin", BlobStore::name(s.as_bytes())))
             .collect();
@@ -346,10 +356,12 @@ mod tests {
         let graph = BlobStore::name(b"graph");
         std::fs::write(dir.join("blobs").join(format!("{graph}.bin")), b"grapH").unwrap();
         assert_eq!(read(&dir).err().unwrap(), format!("blobs/{graph}.bin: the bytes do not match the name: the blob is damaged"));
-        let mut m: Value = serde_json::from_slice(&text).unwrap();
-        m["edits"][3]["out"] = json!({});
-        std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();
-        assert_eq!(read(&dir).err().unwrap(), "the save is damaged: edit 4 has no blob for particles/p.vpcf_c");
+        for (at, want) in [(3, "edit 4 has no blob for soundevents/vo/a.vsndevts_c"), (4, "edit 5 has no blob for particles/p.vpcf_c")] {
+            let mut m: Value = serde_json::from_slice(&text).unwrap();
+            m["edits"][at]["out"] = json!({});
+            std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+            assert_eq!(read(&dir).err().unwrap(), format!("the save is damaged: {want}"));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
