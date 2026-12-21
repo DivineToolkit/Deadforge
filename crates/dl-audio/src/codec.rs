@@ -131,55 +131,93 @@ fn decode_any(bytes: &[u8]) -> Result<Pcm, AudioError> {
     Ok(Pcm { rate, data })
 }
 
-/// The rate of every voice line the game ships.
+/// The highest rate the sound compiler encodes, and the rate of every voice line the game ships.
 pub const GAME_RATE: u32 = 44100;
+
+/// Rates an MP3 frame carries, up to [`GAME_RATE`].
+const MP3_RATES: [u32; 8] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100];
+
+/// The compiler does not clip; past +18 dB the encoder's own asserts can stop the process.
+const HEADROOM: f32 = 8.0;
 
 /// An MP3 and the samples it was made from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Encoded {
     pub mp3: Vec<u8>,
-    /// What was encoded: channels interleaved, at [`GAME_RATE`], clipped to full scale.
+    /// What was encoded: channels interleaved, at the stream's rate.
     pub samples: Vec<f32>,
     pub channels: u32,
 }
 
-/// Encode as the game's voice lines are: VBR MP3 at 44.1 kHz, mono or stereo (more than two channels keep
-/// the first two), with a LAME tag frame that gives the gapless length. Samples past full scale are clipped.
+/// The rate the compiler encodes a source at: its own, at most [`GAME_RATE`]; a rate MP3 cannot carry becomes
+/// [`GAME_RATE`] (the compiler refuses it).
+fn encode_rate(rate: u32) -> u32 {
+    let r = rate.min(GAME_RATE);
+    if MP3_RATES.contains(&r) {
+        r
+    } else {
+        GAME_RATE
+    }
+}
+
+/// Encode as the sound compiler encodes a voice line: VBR MP3 at quality 5 with a 128 kbps minimum and a 320 kbps
+/// maximum, mono or joint stereo (more than two channels keep the first two), at the source's rate up to 44.1 kHz,
+/// with a LAME tag frame that gives the gapless length.
 pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
-    use mp3lame_encoder::{Builder, DualPcm, FlushGap, MonoPcm, Quality, VbrMode};
+    use mp3lame_encoder::{ffi, Bitrate, Builder, DualPcm, FlushGap, Mode, MonoPcm, Quality, VbrMode};
 
     if pcm.is_empty() || pcm.channels() == 0 {
         return Err(AudioError::Invalid("nothing to encode".into()));
     }
     check_rate(pcm.rate)?;
     check_length(pcm.len(), pcm.rate)?;
+    let rate = encode_rate(pcm.rate);
     let owned;
-    let pcm = if pcm.rate == GAME_RATE {
+    let pcm = if pcm.rate == rate {
         pcm
     } else {
-        owned = resample(pcm, GAME_RATE)?;
+        owned = resample(pcm, rate)?;
         &owned
     };
-    let chans: Vec<Vec<f32>> = pcm.data.iter().take(2).map(|c| c.iter().map(|s| finite(*s).clamp(-1.0, 1.0)).collect()).collect();
+    let chans: Vec<Vec<f32>> = pcm.data.iter().take(2).map(|c| c.iter().map(|s| finite(*s).clamp(-HEADROOM, HEADROOM)).collect()).collect();
     let stereo = chans.len() == 2;
 
     let mut b = Builder::new().ok_or_else(|| AudioError::Encode("the encoder did not start".into()))?;
     b.set_num_channels(if stereo { 2 } else { 1 }).map_err(enc_err)?;
-    b.set_sample_rate(GAME_RATE).map_err(enc_err)?;
+    b.set_sample_rate(rate).map_err(enc_err)?;
+    b.set_output_sample_rate(std::num::NonZeroU32::new(rate)).map_err(enc_err)?;
+    b.set_mode(if stereo { Mode::JointStereo } else { Mode::Mono }).map_err(enc_err)?;
     b.set_vbr_mode(VbrMode::Mtrh).map_err(enc_err)?;
-    b.set_vbr_quality(Quality::NearBest).map_err(enc_err)?;
-    b.set_quality(Quality::NearBest).map_err(enc_err)?;
+    b.set_vbr_quality(Quality::Good).map_err(enc_err)?;
+    b.set_brate(Bitrate::Kbps128).map_err(enc_err)?;
     b.set_to_write_vbr_tag(true).map_err(enc_err)?;
+    // SAFETY: the builder's own settings, set before it is built; each call only stores a value.
+    let set = unsafe {
+        let lame = b.as_ptr();
+        [
+            ffi::lame_set_VBR_min_bitrate_kbps(lame, 128),
+            ffi::lame_set_VBR_max_bitrate_kbps(lame, 320),
+            ffi::lame_set_original(lame, 1),
+            ffi::lame_set_error_protection(lame, 0),
+            ffi::lame_set_extension(lame, 0),
+            ffi::lame_set_strict_ISO(lame, 0),
+        ]
+    };
+    if let Some(code) = set.into_iter().find(|c| *c < 0) {
+        return Err(AudioError::Encode(format!("the encoder refused a setting ({code})")));
+    }
     let mut enc = b.build().map_err(enc_err)?;
+    // The compiler feeds full scale as 32768, this input as 32767.
+    let fed: Vec<Vec<f32>> = chans.iter().map(|c| c.iter().map(|s| s * (32768.0 / 32767.0)).collect()).collect();
 
     let n = pcm.len();
     let mut out: Vec<u8> = Vec::new();
     // The encoder writes into spare capacity, so reserve what it says it may need.
     out.reserve(mp3lame_encoder::max_required_buffer_size(n));
     let written = if stereo {
-        enc.encode(DualPcm { left: &chans[0], right: &chans[1] }, out.spare_capacity_mut())
+        enc.encode(DualPcm { left: &fed[0], right: &fed[1] }, out.spare_capacity_mut())
     } else {
-        enc.encode(MonoPcm(&chans[0]), out.spare_capacity_mut())
+        enc.encode(MonoPcm(&fed[0]), out.spare_capacity_mut())
     }
     .map_err(enc_err)?;
     // SAFETY: the encoder reports how many bytes of the spare capacity it initialised.
@@ -343,13 +381,13 @@ mod tests {
     }
 
     #[test]
-    fn mp3_round_trip_keeps_channels_and_length_at_the_games_rate() {
+    fn mp3_round_trip_keeps_channels_and_length_at_most_at_the_games_rate() {
         for (rate, ch) in [(44100u32, 1usize), (48000, 2), (22050, 1)] {
             let p = tone(rate, ch, 0.7);
             let mp3 = encode_mp3(&p).unwrap().mp3;
             assert!(mp3.len() > 500);
             let back = decode(&mp3).unwrap();
-            assert_eq!((back.rate, back.channels()), (44100, ch));
+            assert_eq!((back.rate, back.channels()), (rate.min(44100), ch));
             assert!((back.duration() - 0.7).abs() < 0.15, "{rate}: {}", back.duration());
         }
     }
@@ -362,9 +400,58 @@ mod tests {
             let tag = l.tag.clone().unwrap();
             let lame = tag.lame.clone().unwrap();
             assert!(tag.vbr && lame.crc_ok && l.uniform && l.trailing == 0, "{rate}");
-            assert_eq!((l.first.rate, l.first.channels as usize, lame.delay, e.channels as usize), (44100, ch, 576, ch));
+            assert_eq!((l.first.rate, l.first.channels as usize, lame.delay, e.channels as usize), (rate.min(44100), ch, 576, ch));
             assert_eq!(tag.frames, Some(l.audio_frames()));
             assert_eq!(e.samples.len() as u64, l.gapless_samples() * ch as u64, "{rate}");
+        }
+    }
+
+    /// The tag frame's VBR method, quality, low-pass (Hz), minimum bitrate, stereo mode, source rate and preset.
+    type Tag = (u8, u32, u32, u8, u8, u8, u16);
+
+    /// What the compiler's settings decide, read from a stream: the tag; whether every frame has the compiler's header
+    /// flags (no CRC, not private, not copyrighted, original, no emphasis); and whether every audio frame keeps the
+    /// 128 kbps minimum but for silence (32 kbps).
+    fn compiled_as(mp3: &[u8]) -> (Tag, bool, bool) {
+        use s2_sound::mp3::FrameHeader;
+        let first = FrameHeader::parse(mp3).unwrap();
+        let frame = &mp3[..first.len];
+        let at = frame.windows(4).position(|w| w == b"Xing").unwrap();
+        let flags = u32::from_be_bytes(frame[at + 4..at + 8].try_into().unwrap());
+        assert_eq!(flags & 15, 15);
+        let quality = u32::from_be_bytes(frame[at + 116..at + 120].try_into().unwrap());
+        let l = &frame[at + 120..at + 156];
+        let tag = (l[9] & 15, quality, u32::from(l[10]) * 100, l[20], (l[24] >> 2) & 7, l[24] >> 6, u16::from_be_bytes([l[26], l[27]]) & 0x7ff);
+        let (mut at, mut flags, mut floor) = (0, true, true);
+        while let Some(h) = mp3.get(at..).and_then(FrameHeader::parse) {
+            flags &= !h.crc && mp3[at + 2] & 1 == 0 && mp3[at + 3] & 15 == 4;
+            floor &= at == 0 || h.bitrate == 32 || h.bitrate >= 128;
+            at += h.len;
+        }
+        (tag, flags, floor)
+    }
+
+    #[test]
+    fn the_mp3_is_encoded_as_the_compiler_encodes_a_voice_line() {
+        // Read from the game's voice lines: VBR method 4, quality 50, 17 kHz low-pass, 128 kbps minimum, mono 0 or
+        // joint stereo 3, source 44.1 kHz (1), preset 450.
+        for (ch, mode) in [(1usize, 0u8), (2, 3)] {
+            let e = encode_mp3(&tone(48000, ch, 0.7)).unwrap();
+            assert_eq!(compiled_as(&e.mp3), ((4, 50, 17000, 128, mode, 1, 450), true, true), "{ch} channels");
+        }
+        // The compiler encodes a source at its own rate up to 44.1 kHz.
+        let e = encode_mp3(&tone(22050, 1, 0.7)).unwrap();
+        let l = s2_sound::mp3::scan(&e.mp3).unwrap();
+        assert_eq!((l.first.rate, e.samples.len() as u64), (22050, l.gapless_samples()));
+    }
+
+    #[test]
+    fn a_sample_past_full_scale_is_kept_and_a_huge_one_does_not_stop_the_encoder() {
+        let s: Vec<f32> = (0..4410).map(|i| if i % 7 == 0 { 1.5 } else { 0.1 }).collect();
+        assert_eq!(encode_mp3(&Pcm { rate: 44100, data: vec![s] }).unwrap().samples[0], 1.5);
+        for v in [1e10, f32::MAX, -f32::MAX] {
+            let s: Vec<f32> = (0..4410).map(|i| if i % 7 == 0 { v } else { 0.1 }).collect();
+            assert!(encode_mp3(&Pcm { rate: 44100, data: vec![s.clone(), s] }).is_ok(), "{v}");
         }
     }
 
