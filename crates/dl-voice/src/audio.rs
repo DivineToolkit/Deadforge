@@ -163,6 +163,27 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_with_padding_before_its_stream_previews_replaces_and_mutes() {
+        // The previous build's layout: the stream after padding, where the size field points.
+        let (good, _) = mint_clip(&clip(1, 1000, -1), &prepare(&wav(44100, 1, 4410)).unwrap()).unwrap();
+        let end = u32::from_le_bytes([good[0], good[1], good[2], good[3]]);
+        let mut old = good[..end as usize].to_vec();
+        old.extend([0; 4]);
+        old.extend(&good[end as usize..]);
+        old[..4].copy_from_slice(&(end + 4).to_le_bytes());
+        assert_eq!(Sound::parse(&old).unwrap().stream_offset(), Some((end + 4, end as usize)));
+        assert_eq!(clip_mp3(&old).unwrap(), clip_mp3(&good).unwrap());
+        // What is written from it has the stream where the blocks end.
+        let audio = prepare(&wav(48000, 2, 9600)).unwrap();
+        let (replaced, info) = mint_clip(&old, &audio).unwrap();
+        assert_eq!(replaced, mint_clip(&good, &audio).unwrap().0);
+        assert_eq!((Sound::parse(&replaced).unwrap().stream_offset(), info.channels), (None, 2));
+        let muted = mint_silent(&old).unwrap();
+        assert_eq!(muted, mint_silent(&good).unwrap());
+        assert_eq!(Sound::parse(&muted).unwrap().stream_offset(), None);
+    }
+
+    #[test]
     fn a_muted_clip_counts_every_frame_of_its_silence() {
         let bytes = mint_silent(&clip(1, 1000, -1)).unwrap();
         let info = Sound::parse(&bytes).unwrap().info().unwrap();
