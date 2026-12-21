@@ -1,10 +1,70 @@
 //! `vsnd_duration` of the events that play edited clips, set as the sound compiler sets it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use s2_sound::{Sound, SoundEvents};
+use s2_vpk::Layers;
 
 use crate::{compiled_clip, VoiceError};
+
+/// Which events files name each clip, over every `.vsndevts_c` of the merged view (mod over game).
+#[derive(Debug, Default)]
+pub struct EventsMap {
+    files: Vec<String>,
+    by_clip: BTreeMap<String, Vec<usize>>,
+    /// Files that could not be read or parsed, with why.
+    unreadable: Vec<(String, String)>,
+}
+
+impl EventsMap {
+    pub fn build(layers: &Layers) -> Self {
+        let mut paths: Vec<&str> = layers.entries().map(|(_, e)| e.path()).filter(|p| p.ends_with(".vsndevts_c")).collect();
+        paths.sort_unstable();
+        let mut map = Self::default();
+        for p in paths {
+            map.add(p, layers.read(p).map_err(|e| e.to_string()));
+        }
+        map
+    }
+
+    /// Adds one events file, or why it could not be read.
+    pub fn add(&mut self, path: &str, bytes: Result<Vec<u8>, String>) {
+        let file = match bytes.and_then(|b| SoundEvents::parse(&b).map_err(|e| format!("cannot update its durations: {e}"))) {
+            Ok(f) => f,
+            Err(e) => {
+                self.unreadable.push((path.to_string(), e));
+                return;
+            }
+        };
+        let at = self.files.len();
+        self.files.push(path.to_string());
+        for c in file.events().flat_map(|e| e.vsnd_files()).map(compiled_clip) {
+            let list = self.by_clip.entry(c).or_default();
+            if list.last() != Some(&at) {
+                list.push(at);
+            }
+        }
+    }
+
+    /// The events files that name any of `clips`; a file that could not be read refuses, as it may name one.
+    pub fn files_naming(&self, clips: &BTreeSet<String>) -> Result<BTreeSet<&str>, VoiceError> {
+        if clips.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        if let Some((file, e)) = self.unreadable.first() {
+            return Err(VoiceError(format!("{file}: {e}")));
+        }
+        Ok(clips.iter().filter_map(|c| self.by_clip.get(c)).flatten().map(|&i| self.files[i].as_str()).collect())
+    }
+
+    pub fn files(&self) -> &[String] {
+        &self.files
+    }
+
+    pub fn clips(&self) -> usize {
+        self.by_clip.len()
+    }
+}
 
 /// `events` (a `.vsndevts_c`) with `vsnd_duration` of every event that names a clip in `edited` set to the
 /// length of its longest clip; `None` when no byte changes. `read` gives the clips that are not edited.

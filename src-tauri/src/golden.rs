@@ -170,7 +170,7 @@ fn voice(game: &VpkArchive, layers: &Layers, run: &mut Run) {
     run.put("voice_mute", &clips[4], silent);
     // The event files that play them, as a voice edit in the app rebuilds them.
     let edited = e.voice_edits.keys().cloned().collect();
-    sync_voice_events(&mut e, layers, &VoiceIndex::build(layers).unwrap(), &edited).unwrap();
+    sync_voice_events(&mut e, layers, &dl_voice::EventsMap::build(layers), &edited).unwrap();
     for (p, b) in e.voice_events.iter() {
         run.put("voice_events", p, b.to_vec());
     }

@@ -16,7 +16,7 @@ mod testdata;
 #[expect(clippy::unwrap_used, reason = "hand-made test files")]
 pub mod testdata;
 pub use audio::{clip_mp3, load_audio, mint_clip, mint_silent, prepare, silent_mp3, Prepared};
-pub use events::update_durations;
+pub use events::{update_durations, EventsMap};
 
 use std::collections::BTreeMap;
 
@@ -815,6 +815,63 @@ mod tests {
         assert!(lines.iter().all(|l| l.event != "base"));
         assert!(lines.iter().any(|l| !l.clips.is_empty()));
         assert!(lines.iter().flat_map(|l| &l.clips).all(|c| c.ends_with(".vsnd_c")));
+    }
+
+    #[test]
+    #[ignore = "reads the installed game; run with --release"]
+    fn edits_reach_every_events_file_and_leave_other_events_alone() {
+        use s2_sound::{Sound, SoundEvents};
+        use std::collections::BTreeSet;
+        let Some(corpus) = s2_testkit::Corpus::open() else { return };
+        let layers = Layers::new(s2_vpk::VpkArchive::open(corpus.install().game_vpk()).unwrap(), None);
+        let t = std::time::Instant::now();
+        let map = EventsMap::build(&layers);
+        eprintln!("events map: {} files, {} clips, {:?}", map.files().len(), map.clips(), t.elapsed());
+        let editable: BTreeSet<String> = VoiceIndex::build(&layers).unwrap().lines().iter().flat_map(|l| l.clips.iter().cloned()).collect();
+        let naming = map.files_naming(&editable).unwrap();
+        let haze = BTreeSet::from(["sounds/vo/haze/haze_kill_anyhero_07.vsnd_c".to_string()]);
+        assert!(map.files_naming(&haze).unwrap().contains("soundevents/hero/haze.vsndevts_c"));
+        let read = |p: &str| layers.read(p).ok();
+        let length = |b: &[u8]| Sound::parse(b).unwrap().info().unwrap().duration;
+        // With no edit every file comes back byte for byte.
+        let none: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        for f in &naming {
+            assert_eq!(update_durations(&layers.read(f).unwrap(), &none, &read).unwrap(), None, "{f}");
+        }
+        let outside: Vec<&str> = naming.iter().copied().filter(|f| !f.starts_with("soundevents/vo/")).collect();
+        eprintln!("{} files name an editable clip, {} outside soundevents/vo/", naming.len(), outside.len());
+        assert!(!outside.is_empty());
+        let donor = layers.read("sounds/vo/haze/haze_kill_anyhero_07.vsnd_c").unwrap();
+        let (mut checked, mut changed) = (0, 0);
+        for f in outside {
+            let events = SoundEvents::parse(&layers.read(f).unwrap()).unwrap();
+            let Some(x) = events.events().flat_map(|e| e.vsnd_files()).map(compiled_clip).find(|c| editable.contains(c)) else { continue };
+            let edited = BTreeMap::from([(x.clone(), donor.clone())]);
+            for g in map.files_naming(&BTreeSet::from([x.clone()])).unwrap() {
+                let original = layers.read(g).unwrap();
+                let rebuilt = update_durations(&original, &edited, &read).unwrap().unwrap_or_else(|| original.clone());
+                let (before, after) = (SoundEvents::parse(&original).unwrap(), SoundEvents::parse(&rebuilt).unwrap());
+                assert_eq!(before.events().map(|e| e.name).collect::<Vec<_>>(), after.events().map(|e| e.name).collect::<Vec<_>>(), "{g}");
+                for (b, a) in before.events().zip(after.events()) {
+                    let clips: Vec<String> = b.vsnd_files().into_iter().map(compiled_clip).collect();
+                    if !clips.contains(&x) {
+                        assert_eq!(format!("{:?}", b.fields), format!("{:?}", a.fields), "{g} {}", b.name);
+                        continue;
+                    }
+                    let longest =
+                        clips.iter().filter_map(|c| if *c == x { Some(length(&donor)) } else { read(c).map(|bytes| length(&bytes)) }).fold(0.0f64, f64::max);
+                    if before.auto_duration() && longest > 0.0 {
+                        assert_eq!(a.vsnd_duration(), Some(f64::from(longest as f32)), "{g} {}", b.name);
+                        changed += usize::from(a.vsnd_duration() != b.vsnd_duration());
+                    } else {
+                        assert_eq!(a.vsnd_duration(), b.vsnd_duration(), "{g} {}", b.name);
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        eprintln!("{checked} events checked, {changed} took a new length");
+        assert!(changed > 0);
     }
 
     #[test]

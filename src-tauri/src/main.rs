@@ -20,7 +20,7 @@ mod stock;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::ModelSession;
-use dl_voice::{Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
+use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
 use s2_vpk::{write_vpk, Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
@@ -47,6 +47,8 @@ struct AppState {
     voice: Mutex<Option<Arc<VoiceIndex>>>,
     /// Every hero's events (before narrowing to the mod's heroes).
     voice_full: Mutex<Option<Arc<VoiceIndex>>>,
+    /// Which events files name each clip (built on the first voice edit).
+    voice_events_map: Mutex<Option<Arc<EventsMap>>>,
     /// Heroes the user chose for the voice list (`None` = use the detected ones).
     voice_scope: Mutex<Option<Vec<String>>>,
     /// Every edit of the opened mod, kept in memory until packed. One lock, so a snapshot of the
@@ -784,6 +786,7 @@ fn viewer_target(state: State<AppState>) -> Option<String> {
 fn clear_voice(state: &State<AppState>) {
     *state.voice.lock().unwrap() = None;
     *state.voice_full.lock().unwrap() = None;
+    *held(&state.voice_events_map) = None;
     *state.voice_scope.lock().unwrap() = None;
 }
 
@@ -935,28 +938,16 @@ fn voice_audio(clip: String, state: State<AppState>) -> Result<tauri::ipc::Respo
     Ok(tauri::ipc::Response::new(mp3))
 }
 
-/// Every hero's voice lines, to find the event files that name a clip; built here when the page has not built them.
-fn full_voice_index(state: &AppState, layers: &Layers) -> Arc<VoiceIndex> {
-    if let Some(full) = held(&state.voice_full).clone() {
-        return full;
-    }
-    match VoiceIndex::build(layers) {
-        Ok(full) => {
-            let full = Arc::new(full);
-            *held(&state.voice_full) = Some(full.clone());
-            full
-        }
-        // No voice events anywhere: no event plays an edited clip.
-        Err(_) => Arc::new(VoiceIndex::from_lines(Vec::new())),
-    }
+/// Which events files name each clip, built once per opened VPK.
+fn events_map(state: &AppState, layers: &Layers) -> Arc<EventsMap> {
+    let mut g = held(&state.voice_events_map);
+    g.get_or_insert_with(|| Arc::new(EventsMap::build(layers))).clone()
 }
 
 /// Rebuilds the sound event files that name any of `clips` from their original bytes with every voice edit in `e`,
 /// so each event's `vsnd_duration` is its clips' length; a file that comes out unchanged is not kept.
-fn sync_voice_events(e: &mut Edits, layers: &Layers, index: &VoiceIndex, clips: &std::collections::BTreeSet<String>) -> Result<(), String> {
-    let files: std::collections::BTreeSet<&str> =
-        index.lines().iter().filter(|l| l.clips.iter().any(|c| clips.contains(c))).map(|l| l.source.as_str()).collect();
-    for file in files {
+fn sync_voice_events(e: &mut Edits, layers: &Layers, map: &EventsMap, clips: &std::collections::BTreeSet<String>) -> Result<(), String> {
+    for file in map.files_naming(clips).map_err(|err| err.to_string())? {
         let original = layers.read(file).map_err(|err| format!("{file}: {err}"))?;
         let rebuilt = dl_voice::update_durations(&original, &*e.voice_edits, &|p| layers.read(p).ok()).map_err(|err| format!("{file}: {err}"))?;
         match rebuilt {
@@ -975,11 +966,11 @@ fn sync_voice_events(e: &mut Edits, layers: &Layers, index: &VoiceIndex, clips: 
 /// Changes the voice edits with `change` and rebuilds the event files of `clips`, in one step under the store's lock;
 /// when a rebuild fails nothing is kept.
 fn write_voice<R>(state: &AppState, layers: &Layers, clips: &std::collections::BTreeSet<String>, change: impl FnOnce(&mut Edits) -> R) -> Result<R, String> {
-    let index = full_voice_index(state, layers);
+    let map = events_map(state, layers);
     let mut g = held(&state.store);
     let mut next = g.clone();
     let out = change(&mut next);
-    sync_voice_events(&mut next, layers, &index, clips)?;
+    sync_voice_events(&mut next, layers, &map, clips)?;
     *g = next;
     Ok(out)
 }
@@ -2622,21 +2613,21 @@ fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>, brin
     out
 }
 
-/// The VPK and the voice index when voice edits exist, which a swap may drop; `None` spares building the index.
-fn voice_if_edited(state: &AppState) -> Option<(Arc<Layers>, Arc<VoiceIndex>)> {
+/// The VPK and the events map when voice edits exist, which a swap may drop; `None` spares building the map.
+fn voice_if_edited(state: &AppState) -> Option<(Arc<Layers>, Arc<EventsMap>)> {
     if state.edits().voice_edits.is_empty() {
         return None;
     }
     let layers = held(&state.vpk).clone()?;
-    let index = full_voice_index(state, &layers);
-    Some((layers, index))
+    let map = events_map(state, &layers);
+    Some((layers, map))
 }
 
 /// Rebuilds the sound event files of the voice edits in `dropped`.
-fn resync_dropped(e: &mut Edits, voice: Option<&(Arc<Layers>, Arc<VoiceIndex>)>, dropped: &[Dropped]) -> Result<(), String> {
+fn resync_dropped(e: &mut Edits, voice: Option<&(Arc<Layers>, Arc<EventsMap>)>, dropped: &[Dropped]) -> Result<(), String> {
     let clips: std::collections::BTreeSet<String> = dropped.iter().filter(|d| d.kind == "voice").map(|d| d.path.clone()).collect();
     match voice {
-        Some((layers, index)) if !clips.is_empty() => sync_voice_events(e, layers, index, &clips),
+        Some((layers, map)) if !clips.is_empty() => sync_voice_events(e, layers, map, &clips),
         _ => Ok(()),
     }
 }
@@ -3128,7 +3119,7 @@ mod gameinfo_tests {
 #[cfg(test)]
 mod store_tests {
     use super::{
-        drop_built_on, physics::PhysEdit, resync_dropped, sync_voice_events, view_of, AnimEdit, Blob, Edits, Kind, Layers, TexEdit, VfxEdit, VoiceIndex,
+        drop_built_on, physics::PhysEdit, resync_dropped, sync_voice_events, view_of, AnimEdit, Blob, Edits, EventsMap, Kind, Layers, TexEdit, VfxEdit,
         VpkArchive,
     };
     use dl_voice::testdata::{clip, events};
@@ -3155,15 +3146,23 @@ mod store_tests {
         }
     }
 
-    /// A game holding `stored` as the events file and the clips `A` and `B`, and the voice index of `listed`.
-    fn voice_game(tag: &str, listed: &[u8], stored: &[u8]) -> (Game, Arc<Layers>, VoiceIndex) {
+    /// A game holding `extra` besides the clips `A` and `B`.
+    fn game_with(tag: &str, extra: Vec<(String, Vec<u8>)>) -> (Game, Arc<Layers>) {
         let dir = Game(std::env::temp_dir().join(format!("df-voice-events-{}-{tag}", std::process::id())));
         std::fs::create_dir_all(&dir.0).unwrap();
         let vpk = dir.0.join("pak01_dir.vpk");
-        let files = vec![(EVENTS.to_string(), stored.to_vec()), (A.to_string(), clip(1, 44100, -1)), (B.to_string(), clip(1, 88200, -1))];
+        let mut files = vec![(A.to_string(), clip(1, 44100, -1)), (B.to_string(), clip(1, 88200, -1))];
+        files.extend(extra);
         s2_vpk::write_vpk(&vpk, &files).unwrap();
         let layers = Arc::new(Layers::new(VpkArchive::open(&vpk).unwrap(), None));
-        (dir, layers, VoiceIndex::from_lines(dl_voice::lines_from_soundevents(listed, EVENTS)))
+        (dir, layers)
+    }
+
+    /// A game holding `stored` as the events file and the clips `A` and `B`, and its events map.
+    fn voice_game(tag: &str, stored: &[u8]) -> (Game, Arc<Layers>, EventsMap) {
+        let (dir, layers) = game_with(tag, vec![(EVENTS.to_string(), stored.to_vec())]);
+        let map = EventsMap::build(&layers);
+        (dir, layers, map)
     }
 
     fn durations(file: &[u8]) -> Vec<(String, Option<f64>)> {
@@ -3256,7 +3255,7 @@ mod store_tests {
     #[test]
     fn voice_events_follow_replace_mute_and_revert() {
         let file = hero_events();
-        let (_game, layers, index) = voice_game("follow", &file, &file);
+        let (_game, layers, index) = voice_game("follow", &file);
         let both: BTreeSet<String> = [A, B].map(String::from).into();
         let mut e = Edits::default();
         e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
@@ -3276,7 +3275,7 @@ mod store_tests {
     #[test]
     fn an_events_file_that_cannot_be_read_refuses_the_edit() {
         let file = hero_events();
-        let (_game, layers, index) = voice_game("damaged", &file, &file[..40]);
+        let (_game, layers, index) = voice_game("damaged", &file[..40]);
         let mut e = Edits::default();
         e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
         let err = sync_voice_events(&mut e, &layers, &index, &[A.to_string()].into()).unwrap_err();
@@ -3284,10 +3283,34 @@ mod store_tests {
         assert!(e.voice_events.is_empty());
     }
 
+    const OTHER: &str = "soundevents/hero/a.vsndevts_c";
+
+    #[test]
+    fn events_files_outside_the_voice_folder_follow_an_edit() {
+        let (_game, layers) = game_with("outside", vec![(EVENTS.to_string(), hero_events()), (OTHER.to_string(), hero_events())]);
+        let map = EventsMap::build(&layers);
+        let mut e = Edits::default();
+        e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
+        sync_voice_events(&mut e, &layers, &map, &[A.to_string()].into()).unwrap();
+        assert_eq!(e.voice_events.keys().collect::<Vec<_>>(), [OTHER, EVENTS]);
+        assert_eq!(durations(&e.voice_events[OTHER]), [("a_line".to_string(), Some(0.5)), ("b_line".to_string(), Some(2.0))]);
+    }
+
+    #[test]
+    fn an_unreadable_events_file_anywhere_refuses_the_edit() {
+        let file = hero_events();
+        let (_game, layers) = game_with("outside-damaged", vec![(EVENTS.to_string(), file.clone()), (OTHER.to_string(), file[..40].to_vec())]);
+        let map = EventsMap::build(&layers);
+        let mut e = Edits::default();
+        e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
+        let err = sync_voice_events(&mut e, &layers, &map, &[A.to_string()].into()).unwrap_err();
+        assert!(err.starts_with(OTHER), "{err}");
+    }
+
     #[test]
     fn view_packs_events_with_clips() {
         let file = hero_events();
-        let (_game, layers, _) = voice_game("view", &file, &file);
+        let (_game, layers, _) = voice_game("view", &file);
         let mut e = Edits::default();
         e.voice_edits.insert(A.into(), Blob::from_static(b"clip"));
         let kept = e.clone();
@@ -3301,7 +3324,7 @@ mod store_tests {
     #[test]
     fn a_swap_that_brings_an_edited_clip_puts_its_events_file_back() {
         let file = hero_events();
-        let (_game, layers, index) = voice_game("swap", &file, &file);
+        let (_game, layers, index) = voice_game("swap", &file);
         let voice = (layers, Arc::new(index));
         let mut e = Edits::default();
         e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
