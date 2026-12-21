@@ -18,16 +18,13 @@ use super::{held, open_archive, physics::PhysEdit, AnimEdit, AppState, Edits, Mo
 /// Undo history and whether there are changes not yet saved.
 #[derive(Default)]
 pub struct History {
-    pub undo: Mutex<Vec<(String, Edits)>>,
-    pub redo: Mutex<Vec<(String, Edits)>>,
-    pub dirty: Mutex<bool>,
+    /// Undo and redo steps (30 kept) and the unsaved mark.
+    pub steps: Mutex<dl_workspace::History<Edits>>,
     /// The game VPK opened by the model extractor (separate from the opened mod).
     pub extractor: Mutex<Option<Arc<Layers>>>,
     /// Extractor previews built lately (path, details, mesh), newest last.
     pub ex_cache: Mutex<Vec<(String, Arc<(dl_preview::SessionSummary, Vec<u8>)>)>>,
 }
-
-const UNDO_LEVELS: usize = 30;
 
 fn restore(s: &AppState, v: Edits) {
     *held(&s.store) = v;
@@ -60,13 +57,11 @@ pub struct EditState {
 
 pub fn edit_state_of(s: &AppState) -> EditState {
     let saved = s.vpk.lock().unwrap().clone().map(|l| save_dir_for(l.top().dir_path()).join("manifest.json").is_file()).unwrap_or(false);
-    EditState {
-        edits: count(s),
-        dirty: *s.history.dirty.lock().unwrap(),
-        undo: s.history.undo.lock().unwrap().last().map(|(l, _)| l.clone()),
-        redo: s.history.redo.lock().unwrap().last().map(|(l, _)| l.clone()),
-        saved,
-    }
+    let (dirty, undo, redo) = {
+        let h = held(&s.history.steps);
+        (h.dirty(), h.next_undo().map(str::to_string), h.next_redo().map(str::to_string))
+    };
+    EditState { edits: count(s), dirty, undo, redo, saved }
 }
 
 #[tauri::command]
@@ -77,30 +72,22 @@ pub fn edit_state(state: State<AppState>) -> EditState {
 /// Called by the UI right before an edit: remembers the edits as they are now.
 #[tauri::command]
 pub fn undo_checkpoint(label: String, state: State<AppState>) {
-    let snap = state.edits();
-    let mut u = state.history.undo.lock().unwrap();
-    u.push((label, snap));
-    if u.len() > UNDO_LEVELS {
-        u.remove(0);
-    }
-    state.history.redo.lock().unwrap().clear();
-    *state.history.dirty.lock().unwrap() = true;
+    let now = state.edits();
+    held(&state.history.steps).checkpoint(label, now);
 }
 
-/// The edit after the last checkpoint failed: forget that checkpoint.
+/// The edit after the last checkpoint failed: forget that checkpoint, and the unsaved mark it set.
 #[tauri::command]
 pub fn undo_discard(state: State<AppState>) {
-    state.history.undo.lock().unwrap().pop();
+    held(&state.history.steps).discard();
 }
 
 /// Put the edits back to the last checkpoint. Returns what was undone.
 #[tauri::command]
 pub fn undo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
-    let (label, snap) = state.history.undo.lock().unwrap().pop()?;
     let now = state.edits();
-    state.history.redo.lock().unwrap().push((label.clone(), now));
+    let (label, snap) = held(&state.history.steps).undo(now)?;
     restore(&state, snap);
-    *state.history.dirty.lock().unwrap() = true;
     let _ = app.emit_to("viewer", "textures-changed", ());
     Some(label)
 }
@@ -108,19 +95,15 @@ pub fn undo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>)
 /// Do the last undone change again. Returns what it was.
 #[tauri::command]
 pub fn redo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
-    let (label, snap) = state.history.redo.lock().unwrap().pop()?;
     let now = state.edits();
-    state.history.undo.lock().unwrap().push((label.clone(), now));
+    let (label, snap) = held(&state.history.steps).redo(now)?;
     restore(&state, snap);
-    *state.history.dirty.lock().unwrap() = true;
     let _ = app.emit_to("viewer", "textures-changed", ());
     Some(label)
 }
 
 pub fn clear_history(s: &AppState) {
-    s.history.undo.lock().unwrap().clear();
-    s.history.redo.lock().unwrap().clear();
-    *s.history.dirty.lock().unwrap() = false;
+    held(&s.history.steps).clear();
 }
 
 // ---- Save / load ----------------------------------------------------------------------------
@@ -217,7 +200,7 @@ pub fn edits_save(state: State<AppState>) -> Result<EditState, String> {
     std::fs::write(tmp.join("manifest.json"), serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::rename(&tmp, &dir).map_err(|e| e.to_string())?;
-    *state.history.dirty.lock().unwrap() = false;
+    held(&state.history.steps).saved();
     Ok(edit_state_of(&state))
 }
 
@@ -260,9 +243,12 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
         s.phys_edits.insert(p.clone(), PhysEdit { bytes: read(b)?.into(), settings: settings.clone(), skipped: *skipped });
     }
     let before = state.edits();
-    state.history.undo.lock().unwrap().push(("load saved changes".into(), before));
+    {
+        let mut h = held(&state.history.steps);
+        h.push("load saved changes".into(), before);
+        h.saved();
+    }
     restore(&state, s);
-    *state.history.dirty.lock().unwrap() = false;
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(edit_state_of(&state))
 }
@@ -675,7 +661,7 @@ pub fn extractor_image(path: String, max: Option<u32>, state: State<AppState>) -
 
 /// Changes not saved yet.
 pub fn is_dirty(state: &tauri::State<crate::AppState>) -> bool {
-    *state.history.dirty.lock().unwrap()
+    held(&state.history.steps).dirty()
 }
 
 #[cfg(test)]
