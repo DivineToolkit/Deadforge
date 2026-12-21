@@ -938,6 +938,7 @@ function AlphaCard({
 }
 
 type ModelEditInfo = { target: string; source: string; model: string; files: number; bytes: number; missing: string[] };
+type ModelReplaced = ModelEditInfo & { dropped: { kind: string; path: string }[] };
 
 /** Put another model (from a VPK, or a compiled .vmdl_c on disk) in place of this one. */
 function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (texture: string, outline: string | null) => void }) {
@@ -945,8 +946,10 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
   const [choices, setChoices] = useState<{ source: string; models: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [note, setNote] = useState("");
   const [showMissing, setShowMissing] = useState(false);
   useEffect(() => {
+    setNote("");
     invoke<ModelEditInfo[]>("model_edits")
       .then((l) => setEdit(l.find((e) => e.target === file.path) ?? null))
       .catch(() => {});
@@ -955,7 +958,13 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
     setBusy(true);
     setErr("");
     try {
-      const r = await invoke<ModelEditInfo>("model_replace", { target: file.path, source, model: model ?? null });
+      const r = await invoke<ModelReplaced>("model_replace", { target: file.path, source, model: model ?? null });
+      const older = r.dropped.filter((d) => d.kind === "model").map((d) => baseName(d.path));
+      setNote(
+        older.length
+          ? `The earlier swap of ${older.join(", ")} brought some of the same files, so it was removed with the edits made on it. Undo brings it back.`
+          : "",
+      );
       setEdit(r);
       setChoices(null);
       onChanged("", null);
@@ -1050,6 +1059,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
           <GameTest refresh={edit.files + edit.bytes} bare />
         </div>
       )}
+      {note && <p className="status small">{note}</p>}
       {err && <p className="status small">{err}</p>}
     </div>
   );
