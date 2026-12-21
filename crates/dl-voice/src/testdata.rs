@@ -70,6 +70,14 @@ pub fn clip(channels: u64, count: u64, loop_start: i64) -> Vec<u8> {
     buf.encode()
 }
 
+/// A sound event file holding `events` (name, fields).
+pub fn events(events: Vec<(&str, Value)>) -> Vec<u8> {
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::RED2, kv3(&obj(vec![("m_InputDependencies", Value::Array(vec![]))]))).unwrap();
+    buf.push(FourCC::DATA, kv3(&obj(events))).unwrap();
+    buf.encode()
+}
+
 /// `frames` of a 16-bit tone as a WAV file.
 pub fn wav(rate: u32, channels: u16, frames: u32) -> Vec<u8> {
     let samples: Vec<i16> = (0..frames * u32::from(channels)).map(|i| ((i as f32 * 0.05).sin() * 12000.0) as i16).collect();

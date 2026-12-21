@@ -8,9 +8,11 @@
 //! https://github.com/Slush97/vpkmerge), reimplemented here on `s2-vpk`.
 
 mod audio;
+mod events;
 #[cfg(test)]
 mod testdata;
 pub use audio::{clip_mp3, load_audio, mint_clip, mint_silent, prepare, silent_mp3, Prepared};
+pub use events::update_durations;
 
 use std::collections::BTreeMap;
 
