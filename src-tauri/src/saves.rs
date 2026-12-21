@@ -341,6 +341,22 @@ mod tests {
     }
 
     #[test]
+    fn a_save_replaces_a_truncated_blob() {
+        let dir = scratch("truncated");
+        let e = every_kind();
+        let mut names = Names::default();
+        write(&dir, "v", None, &e, &none, &mut names).unwrap();
+        for cut in [2, 0] {
+            let file = dir.join("blobs").join(format!("{}.bin", BlobStore::name(b"graph")));
+            std::fs::write(&file, &b"graph"[..cut]).unwrap();
+            write(&dir, "v", None, &e, &none, &mut names).unwrap();
+            assert_eq!(digest(&read(&dir).unwrap()), digest(&e), "cut to {cut}");
+            assert_eq!(read(&dir).unwrap().anim_edits["models/g.vnmgraph_c"].bytes, b("graph"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_missing_damaged_or_other_format_save_is_refused() {
         let dir = scratch("refused");
         assert_eq!(read(&dir).err().unwrap(), "nothing saved for this VPK");

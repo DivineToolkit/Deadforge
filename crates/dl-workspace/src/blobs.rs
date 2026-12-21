@@ -31,12 +31,12 @@ impl BlobStore {
         Ok(name)
     }
 
-    /// Stores `bytes` as `name`, which the caller knows is their name, unless that blob is there.
-    /// A new blob is written under a temporary name, flushed, then renamed, so a crash never
+    /// Stores `bytes` as `name`, which the caller knows is their name, unless that blob is there
+    /// with their length. A new blob is written under a temporary name, flushed, then renamed, so a crash never
     /// leaves part of one under a name.
     pub fn put_as(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let path = self.path(name);
-        if !path.is_file() {
+        if std::fs::metadata(&path).map_or(true, |m| !m.is_file() || m.len() != bytes.len() as u64) {
             let tmp = self.dir.join(format!("{name}.tmp"));
             let mut f = std::fs::File::create(&tmp)?;
             f.write_all(bytes)?;
@@ -121,6 +121,27 @@ mod tests {
         }
         assert_eq!(s.get(&BlobStore::name(b"none")).unwrap_err().kind(), io::ErrorKind::NotFound);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn rewritten_after_cut(tag: &str, cut: usize) {
+        let d = scratch(tag);
+        let s = BlobStore::new(&d);
+        let a = s.put(b"abcdef").unwrap();
+        std::fs::write(d.join(format!("{a}.bin")), &b"abcdef"[..cut]).unwrap();
+        s.put_as(&a, b"abcdef").unwrap();
+        assert_eq!(&s.get(&a).unwrap()[..], b"abcdef");
+        assert_eq!(files(&d), [format!("{a}.bin")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_truncated_blob_is_written_again() {
+        rewritten_after_cut("cut", 3);
+    }
+
+    #[test]
+    fn an_empty_blob_is_written_again() {
+        rewritten_after_cut("empty", 0);
     }
 
     #[test]
