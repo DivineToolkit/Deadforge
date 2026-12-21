@@ -984,7 +984,13 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
     }
   }
   async function undo() {
-    await invoke("model_revert", { targets: [file.path] }).catch(() => {});
+    setErr("");
+    try {
+      await invoke("model_revert", { targets: [file.path] });
+    } catch (e) {
+      setErr(String(e));
+      return;
+    }
     setEdit(null);
     onChanged("", null);
   }

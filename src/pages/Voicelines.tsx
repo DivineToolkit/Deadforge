@@ -157,7 +157,14 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   }
 
   async function revertClips(clips: string[]) {
-    for (const clip of clips) await invoke("voice_revert", { clip });
+    try {
+      for (const clip of clips) await invoke("voice_revert", { clip });
+    } catch (e) {
+      fail(e);
+      // The clips before the failed one are reverted.
+      await refreshEdits().catch(() => {});
+      return;
+    }
     setEdited((s) => {
       const n = new Map(s);
       clips.forEach((c) => n.delete(c));
