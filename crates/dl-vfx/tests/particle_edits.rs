@@ -199,10 +199,52 @@ fn heat_needs_an_operator_list() {
 
 #[test]
 fn a_file_the_game_refuses_whole_is_not_edited() {
-    let f = file(66, vec![("m_nBehaviorVersion", int(12)), ("m_Operators", list(vec![class("C_OP_NotAClass", vec![])]))]);
+    let f = file(66, vec![("m_nBehaviorVersion", int(12)), ("m_Operators", list(vec![class("CParticleFunctionOperator", vec![])]))]);
     let err = dl_vfx::scan_vpcf(&f).unwrap_err();
     assert!(err.starts_with("the game refuses this file: error: m_Operators[0]: "), "{err}");
     assert!(dl_vfx::hide_vpcf(&f).unwrap_err().starts_with("the game refuses this file: "));
+}
+
+#[test]
+fn a_class_the_app_does_not_know_is_named_and_nothing_is_written() {
+    let f = file(66, vec![("m_nBehaviorVersion", int(12)), ("m_Operators", list(vec![class("C_OP_NotAClass", vec![])]))]);
+    let want =
+        "m_Operators[0]: C_OP_NotAClass is a particle class this version of the app does not know (the game may be newer than the app); the file is not edited";
+    assert_eq!(dl_vfx::scan_vpcf(&f).unwrap_err(), want);
+    assert_eq!(dl_vfx::hide_vpcf(&f).unwrap_err(), want);
+    assert_eq!(dl_vfx::recolor_vpcf(&f, |c| c).unwrap_err(), want);
+}
+
+#[test]
+fn hide_overwrites_initial_particles_it_cannot_read() {
+    let f =
+        file(66, vec![("m_nBehaviorVersion", int(12)), ("m_nInitialParticles", s("five")), ("m_Renderers", list(vec![class("C_OP_RenderSprites", vec![])]))]);
+    let p = dl_vfx::hide_vpcf(&f).unwrap();
+    assert_eq!(p.changed, 1);
+    let f = ParticleFile::read(&p.bytes).unwrap();
+    assert_eq!(f.system().typed().unwrap().effective("m_nInitialParticles").unwrap().value(), Some(&Value::Int(0)));
+}
+
+fn local_speed(json: &str) -> serde_json::Value {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_else(|e| panic!("{e}"));
+    v["m_Initializers"][0]["m_LocalCoordinateSystemSpeedMin"].clone()
+}
+
+#[test]
+fn the_preview_shows_an_older_file_as_converted_before_and_after_an_edit() {
+    let speed = obj(vec![("m_nType", s("PVEC_TYPE_LITERAL")), ("m_vLiteralValue", dbls(&[0.0, 50.0, 0.0]))]);
+    let f = file(
+        61,
+        vec![
+            ("m_nBehaviorVersion", int(12)),
+            ("m_ConstantColor", ints(&[255, 0, 0])),
+            ("m_Initializers", list(vec![class("C_INIT_CreateWithinSphereTransform", vec![("m_LocalCoordinateSystemSpeedMin", speed)])])),
+        ],
+    );
+    let edited = dl_vfx::recolor_vpcf(&f, |c| [c[1], c[0], c[2]]).unwrap().bytes;
+    let (before, after) = (local_speed(&dl_vfx::preview_json(&f).unwrap()), local_speed(&dl_vfx::preview_json(&edited).unwrap()));
+    assert_eq!(before, after);
+    assert_eq!(after["m_vLiteralValue"][1], -50.0);
 }
 
 #[test]

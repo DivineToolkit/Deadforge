@@ -1,10 +1,4 @@
-//! "Temperature" colours: every particle of an effect gets a colour that changes over its life
-//! (white-hot, then yellow, orange, red, dark), the way the game's own effects do it.
-//!
-//! The game does this with one operator: `C_OP_SetVec` writing the tint from a gradient
-//! (`PVEC_TYPE_FLOAT_INTERP_GRADIENT`) read at the particle's normalized age. An effect that has
-//! such an operator gets its stops replaced; one that has none gets one added at the end of its
-//! operators, so it decides the final colour.
+//! Colour over a particle's life, through the game's `C_OP_SetVec` tint gradient over normalized age.
 
 use s2_particle::typed::{Color, EnumValue, FloatInput, FloatMap, FloatSource, Gradient, GradientStop, Value, ValueError, VecInput, TINT_RGB};
 use s2_particle::{Function, List};
@@ -37,8 +31,7 @@ fn age_gradient(f: Function<'_>) -> Option<(FloatInput, [f64; 2])> {
     }
 }
 
-/// Give the particles of `bytes` (a `.vpcf_c`) a color over their life from `stops`.
-/// Returns the new file and whether an operator was added (false = an existing one changed).
+/// Colour over life from `stops`; returns the file and whether an operator was added.
 pub fn heat_vpcf(bytes: &[u8], stops: &[Stop]) -> Result<(Vec<u8>, bool), String> {
     if stops.len() < 2 {
         return Err("pick at least two colors".into());

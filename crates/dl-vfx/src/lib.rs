@@ -1,6 +1,4 @@
 //! Particle effects: colour maths, and the edits made through `s2-particle`.
-//!
-//! The JSON tree of `data_json` is for reading only (the page and its preview).
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +8,7 @@ pub mod heat;
 pub mod model_swap;
 mod particle;
 pub use adapter::{data_json, raw_json, to_json, PARALLEL_MAX_HEAP};
-pub use particle::{hide_vpcf, recolor_vpcf, scan_vpcf, Patched};
+pub use particle::{hide_vpcf, preview_json, recolor_vpcf, scan_vpcf, Patched};
 
 /// How a color is stored in the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

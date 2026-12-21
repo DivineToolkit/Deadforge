@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use s2_kv3::{Path, Seg};
+use s2_particle::schema::schema;
 use s2_particle::typed::{Color, ColorSite, ColorValue, Value};
 use s2_particle::validate::{validate, Rule};
 use s2_particle::{List, ParticleFile};
@@ -24,12 +25,19 @@ pub struct Patched {
 /// What makes the engine refuse a whole file once it is converted.
 const WHOLE: [Rule; 3] = [Rule::UnknownClass, Rule::Unflagged, Rule::TooDeep];
 
-/// The file as the engine holds it once loaded: an older format converted to the current one. Refused when the
-/// engine refuses the whole file, as an edit of it would not show.
+/// The file converted as the engine loads it; refused when the engine would refuse it whole.
 pub fn open(bytes: &[u8]) -> Result<ParticleFile, String> {
     let mut f = ParticleFile::read(bytes).map_err(|e| e.to_string())?;
     f.upgrade().map_err(|e| e.to_string())?;
     if let Some(p) = validate(&f, None).errors().find(|p| WHOLE.contains(&p.rule)) {
+        let unknown = f.system().all_functions().into_iter().find(|x| x.path() == p.path && schema().class(x.class()).is_none());
+        if let Some(x) = unknown {
+            let class = x.class();
+            return Err(format!(
+                "{}: {class} is a particle class this version of the app does not know (the game may be newer than the app); the file is not edited",
+                p.path
+            ));
+        }
         return Err(format!("the game refuses this file: {p}"));
     }
     Ok(f)
@@ -67,14 +75,21 @@ fn slot(s: &ColorSite) -> Option<Slot> {
     Some(Slot { path: pointer(&s.path), class: Some(s.class.to_owned()), field: s.field.to_owned(), rgb, scale })
 }
 
+/// The data as JSON text for the preview, converted as the engine holds it when it converts.
+pub fn preview_json(bytes: &[u8]) -> Result<String, String> {
+    let Some(f) = ParticleFile::read(bytes).ok().and_then(|mut f| f.upgrade().ok().map(|_| f)) else {
+        return crate::raw_json(bytes, usize::MAX);
+    };
+    serde_json::to_string_pretty(&crate::to_json(&f.document().to_value())).map_err(|e| e.to_string())
+}
+
 /// Every colour the system draws with, found by the engine's schema.
 pub fn scan_vpcf(bytes: &[u8]) -> Result<Vec<Slot>, String> {
     let f = open(bytes)?;
     Ok(f.system().colors().map_err(|e| e.to_string())?.iter().filter_map(slot).collect())
 }
 
-/// Recolour a compiled particle file: every colour the scan finds goes through `f`. Alpha is kept; a unit colour
-/// keeps the channels `f` leaves as they were.
+/// Every colour the scan finds goes through `f`; alpha and unchanged unit channels are kept.
 pub fn recolor_vpcf(bytes: &[u8], f: impl Fn([u8; 3]) -> [u8; 3]) -> Result<Patched, String> {
     let before = open(bytes)?;
     let sites = before.system().colors().map_err(|e| e.to_string())?;
@@ -101,15 +116,15 @@ pub fn recolor_vpcf(bytes: &[u8], f: impl Fn([u8; 3]) -> [u8; 3]) -> Result<Patc
     Ok(Patched { bytes: write_checked(&before, &file)?, changed, skipped })
 }
 
-/// Make a system draw nothing: its emitters, its initial particles and its child systems are removed, as without
-/// them the engine makes no particle. `changed` counts what was removed; 0 means it drew nothing already.
+/// Removes emitters, initial particles and children; `changed` 0 means it drew nothing already.
 pub fn hide_vpcf(bytes: &[u8]) -> Result<Patched, String> {
     let before = open(bytes)?;
     let system = before.system();
     let emitters = system.functions(List::Emitters).len();
     let children = system.children().len();
     let typed = system.typed().map_err(|e| e.to_string())?;
-    let initial = typed.effective("m_nInitialParticles").map_err(|e| e.to_string())?.value() != Some(&Value::Int(0));
+    // A value the engine misreads is overwritten too.
+    let initial = typed.effective("m_nInitialParticles").map_or(true, |e| e.value() != Some(&Value::Int(0)));
     let changed = emitters + children + usize::from(initial);
     if changed == 0 {
         return Ok(Patched { bytes: bytes.to_vec(), changed, skipped: 0 });

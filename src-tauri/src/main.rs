@@ -1548,7 +1548,7 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
 #[tauri::command(async)]
 fn vfx_data(path: String, state: State<AppState>) -> Result<String, String> {
     let bytes = open_archive(&state)?.read(&path).map_err(|e| format!("{path}: {e}"))?;
-    dl_vfx::raw_json(&bytes, usize::MAX).map_err(|e| format!("{path}: {e}"))
+    dl_vfx::preview_json(&bytes).map_err(|e| format!("{path}: {e}"))
 }
 
 /// The recolor the page shows (same shape as `Recolor` in src/vfx/color.ts).
