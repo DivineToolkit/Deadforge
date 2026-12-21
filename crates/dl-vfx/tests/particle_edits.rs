@@ -1,0 +1,101 @@
+//! Particle edits on small hand-made files, checked as the engine reads them.
+
+use s2_kv3::{Compression, Document, Header, Node, Val, Version, WireType};
+use s2_particle::typed::{Color, ColorValue};
+use s2_particle::{Format, ParticleFile};
+use s2_resource::{FourCC, ResourceBuf};
+
+fn s(v: &str) -> Node {
+    Node::new(WireType::String, Val::String(v.into()))
+}
+
+fn int(v: i64) -> Node {
+    Node::new(WireType::Int32, Val::Int(v))
+}
+
+fn list(items: Vec<Node>) -> Node {
+    Node::new(WireType::Array, Val::Array(items))
+}
+
+fn ints(v: &[i64]) -> Node {
+    list(v.iter().map(|i| int(*i)).collect())
+}
+
+fn dbls(v: &[f64]) -> Node {
+    list(v.iter().map(|d| Node::new(WireType::Double, Val::Double(*d))).collect())
+}
+
+fn obj(members: Vec<(&str, Node)>) -> Node {
+    Node::new(WireType::Object, Val::Object(members.into_iter().map(|(k, n)| (k.to_owned(), n)).collect()))
+}
+
+fn class(name: &str, mut members: Vec<(&str, Node)>) -> Node {
+    members.insert(0, ("_class", s(name)));
+    obj(members)
+}
+
+// A compiled particle file of format `vpcf<n>` whose definition holds `members`.
+fn file(n: u8, members: Vec<(&str, Node)>) -> Vec<u8> {
+    let Some(format) = Format::Vpcf(n).guid() else { panic!("no vpcf{n}") };
+    let header = Header { version: Version::V5, format, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    let data = Document::new(header, class("CParticleSystemDefinition", members)).encode().unwrap_or_else(|e| panic!("{e}"));
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::DATA, data).unwrap_or_else(|e| panic!("{e}"));
+    buf.encode()
+}
+
+// Black in a colour field, a random colour, a tint written from a bare vector, and a literal colour the engine never reads.
+fn colourful(n: u8) -> Vec<u8> {
+    file(
+        n,
+        vec![
+            ("m_nBehaviorVersion", int(12)),
+            ("m_ConstantColor", ints(&[0, 0, 0])),
+            ("m_Initializers", list(vec![class("C_INIT_RandomColor", vec![("m_ColorMin", ints(&[255, 0, 0])), ("m_ColorMax", ints(&[200, 20, 20]))])])),
+            (
+                "m_Operators",
+                list(vec![
+                    class("C_OP_SetVec", vec![("m_InputValue", dbls(&[0.3, 0.5, 0.25]))]),
+                    class(
+                        "C_OP_SetVec",
+                        vec![
+                            (
+                                "m_InputValue",
+                                obj(vec![
+                                    ("m_nType", s("PVEC_TYPE_LITERAL")),
+                                    ("m_vLiteralValue", dbls(&[1.0, 1.0, 1.0])),
+                                    ("m_LiteralColor", ints(&[9, 9, 9])),
+                                ]),
+                            ),
+                            ("m_nOutputField", int(3)),
+                        ],
+                    ),
+                ]),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn colours_are_found_by_their_schema_type() {
+    let slots = dl_vfx::scan_vpcf(&colourful(61)).unwrap();
+    let paths: Vec<&str> = slots.iter().map(|s| s.path.as_str()).collect();
+    assert_eq!(paths, ["/m_ConstantColor", "/m_Initializers/0/m_ColorMin", "/m_Initializers/0/m_ColorMax", "/m_Operators/0/m_InputValue"]);
+    assert_eq!((slots[3].rgb, slots[3].scale), ([77, 128, 64], dl_vfx::Scale::Unit));
+}
+
+#[test]
+fn a_recolor_is_written_converted_to_the_current_format() {
+    let p = dl_vfx::recolor_vpcf(&colourful(61), |c| [c[0], 255, c[2]]).unwrap();
+    assert_eq!((p.changed, p.skipped), (4, 0));
+    let f = ParticleFile::read(&p.bytes).unwrap();
+    assert_eq!(f.format(), Format::CURRENT);
+    let got: Vec<ColorValue> = f.system().colors().unwrap().into_iter().map(|c| c.value).collect();
+    let want = [
+        ColorValue::Bytes(Color::rgb(0, 255, 0)),
+        ColorValue::Bytes(Color::rgb(255, 255, 0)),
+        ColorValue::Bytes(Color::rgb(200, 255, 20)),
+        ColorValue::Unit([0.3, 1.0, 0.25]),
+    ];
+    assert_eq!(got, want);
+}

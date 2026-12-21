@@ -4,7 +4,7 @@
 //! and the color scan have always read. This tree is for reading only; it is NOT enough to write
 //! a file back out.
 
-use crate::{scan, Slot};
+use crate::Patched;
 use s2_kv3::{patch, Number, Path, Seg, Value as Kv};
 use serde_json::{Map, Value};
 
@@ -33,11 +33,6 @@ pub fn to_json(v: &Kv) -> Value {
     }
 }
 
-/// Colors found in a compiled particle file (`.vpcf_c`).
-pub fn scan_vpcf(bytes: &[u8]) -> Result<Vec<Slot>, String> {
-    Ok(scan(&data_json(bytes, None)?))
-}
-
 /// The whole particle file as pretty JSON text (cut at `max` bytes), for looking at what is
 /// really in it when the color scan finds nothing.
 pub fn raw_json(bytes: &[u8], max: usize) -> Result<String, String> {
@@ -53,34 +48,6 @@ pub fn raw_json(bytes: &[u8], max: usize) -> Result<String, String> {
     Ok(text)
 }
 
-/// What happened when recoloring one compiled particle file.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct Patched {
-    /// The new file (the original bytes when nothing changed).
-    #[serde(skip)]
-    pub bytes: Vec<u8>,
-    /// Colors that now have their new value.
-    pub changed: usize,
-    /// Colors that could not be written (a fraction into a whole-number field); they keep their old value.
-    pub skipped: usize,
-}
-
-fn path_of(pointer: &str) -> Path {
-    Path(
-        pointer
-            .split('/')
-            .skip(1)
-            .map(|s| {
-                let k = s.replace("~1", "/").replace("~0", "~");
-                match k.parse::<usize>() {
-                    Ok(i) => Seg::Index(i),
-                    Err(_) => Seg::Key(k),
-                }
-            })
-            .collect(),
-    )
-}
-
 /// The file with these numbers written into its DATA block, and the edits that could not be made.
 fn apply(bytes: &[u8], edits: &[(Path, Number)]) -> Result<(Vec<u8>, Vec<Path>), String> {
     let res = s2_resource::Resource::parse(bytes).map_err(|e| e.to_string())?;
@@ -88,81 +55,6 @@ fn apply(bytes: &[u8], edits: &[(Path, Number)]) -> Result<(Vec<u8>, Vec<Path>),
     let mut out = res.to_buf();
     out.replace_kind(s2_resource::FourCC::DATA, p.bytes).map_err(|e| e.to_string())?;
     Ok((out.encode(), p.skipped.into_iter().map(|(path, _)| path).collect()))
-}
-
-/// Writes every group that can be written whole; returns the file and how many groups were written.
-fn apply_groups(bytes: &[u8], mut groups: Vec<Vec<(Path, Number)>>) -> Result<(Vec<u8>, usize), String> {
-    loop {
-        let all: Vec<(Path, Number)> = groups.iter().flatten().cloned().collect();
-        let (out, skipped) = apply(bytes, &all)?;
-        if skipped.is_empty() {
-            return Ok((out, groups.len()));
-        }
-        groups.retain(|g| !g.iter().any(|(p, _)| skipped.contains(p)));
-        if groups.is_empty() {
-            return Ok((bytes.to_vec(), 0));
-        }
-    }
-}
-
-/// Recolor a compiled particle file (`.vpcf_c`) in place: every color the scan finds goes
-/// through `f`. Only the color numbers change; every other node of the particle data (value
-/// flags, typed arrays, resource references) stays as it was, which the game's particle
-/// loader needs. Alpha is never touched. The result is checked by reading it back.
-pub fn recolor_vpcf(bytes: &[u8], f: impl Fn([u8; 3]) -> [u8; 3]) -> Result<Patched, String> {
-    let before = data_json(bytes, None)?;
-    let slots = scan(&before);
-    // Each color is a group of channel edits; a group is written whole or not at all.
-    let mut groups: Vec<Vec<(Path, Number)>> = Vec::new();
-    for s in &slots {
-        let new = f(s.rgb);
-        if new == s.rgb {
-            continue;
-        }
-        let base = path_of(&s.path);
-        let mut g = Vec::new();
-        for i in 0..3 {
-            if new[i] == s.rgb[i] {
-                continue;
-            }
-            g.push((
-                base.clone().index(i),
-                match s.scale {
-                    crate::Scale::Bytes => Number::Int(new[i].into()),
-                    crate::Scale::Unit => Number::Double(f64::from(new[i]) / 255.0),
-                },
-            ));
-        }
-        groups.push(g);
-    }
-    if groups.is_empty() {
-        return Ok(Patched { bytes: bytes.to_vec(), changed: 0, skipped: 0 });
-    }
-    let total = groups.len();
-    let (out, changed) = apply_groups(bytes, groups)?;
-    // Read it back: it must still decode, and nothing but colors may have moved.
-    let after = data_json(&out, None).map_err(|e| format!("recolored file does not read back: {e}"))?;
-    if !same_except_colors(&before, &after, &slots) {
-        return Err("recolored file changed more than its colors; not saved".into());
-    }
-    Ok(Patched { bytes: out, changed, skipped: total - changed })
-}
-
-/// The two trees are equal, apart from the numbers inside color arrays.
-fn same_except_colors(a: &Value, b: &Value, slots: &[Slot]) -> bool {
-    let blank = |v: &mut Value| {
-        for s in slots {
-            if let Some(Value::Array(arr)) = v.pointer_mut(&s.path) {
-                for x in arr.iter_mut().take(3) {
-                    *x = Value::Null;
-                }
-            }
-        }
-    };
-    let (mut a, mut b) = (a.clone(), b.clone());
-    blank(&mut a);
-    blank(&mut b);
-    a == b
 }
 
 /// Make a compiled particle system draw nothing: its emitters emit no particles (counts and
@@ -278,28 +170,6 @@ mod tests {
         let f = file(Version::V5, Compression::None, object(vec![("a", ints(WireType::ArrayTypedAux, &[1, 2]))]));
         assert!(data_json(&f, None).is_ok());
         assert!(data_json(&f, Some(16)).unwrap_err().contains("decoded heap bytes"), "the limit is not used");
-    }
-
-    #[test]
-    fn recolor_keeps_the_version_and_compression() {
-        for (version, kind) in [(Version::V4, WireType::ArrayTypedByteLength), (Version::V5, WireType::ArrayTypedAux)] {
-            let f = file(version, LZ4, object(vec![("m_ConstantColor", ints(kind, &[255, 0, 0, 255]))]));
-            let p = recolor_vpcf(&f, |_| [0, 0, 255]).unwrap();
-            assert_eq!((p.changed, p.skipped), (1, 0));
-            let d = s2_resource::kv3::data_document(&p.bytes, Default::default()).unwrap();
-            assert_eq!((d.header.version, d.header.compression), (version, LZ4));
-            assert_eq!(d.to_value().get("m_ConstantColor"), Some(&Kv::Array([0, 0, 255, 255].map(Kv::Int).to_vec())));
-        }
-    }
-
-    #[test]
-    fn a_color_with_a_fraction_for_a_whole_number_is_skipped_whole() {
-        // A unit color [1, 0.5, 0] whose first channel is stored as the whole-number constant 1.
-        let channels = vec![Node::new(WireType::Int64One, Val::None), Node::new(WireType::Double, Val::Double(0.5)), Node::new(WireType::Int64Zero, Val::None)];
-        let f = file(Version::V5, Compression::None, object(vec![("m_ColorMin", Node::new(WireType::Array, Val::Array(channels)))]));
-        let p = recolor_vpcf(&f, |_| [128, 0, 0]).unwrap();
-        assert_eq!((p.changed, p.skipped), (0, 1));
-        assert_eq!(p.bytes, f);
     }
 
     #[test]

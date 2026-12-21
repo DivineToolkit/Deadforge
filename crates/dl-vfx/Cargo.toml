@@ -9,6 +9,7 @@ serde.workspace = true
 serde_json.workspace = true
 morphic.workspace = true
 s2-kv3.workspace = true
+s2-particle.workspace = true
 s2-resource.workspace = true
 
 [dev-dependencies]

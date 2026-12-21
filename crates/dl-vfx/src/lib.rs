@@ -1,16 +1,16 @@
-//! Particle recolor core.
+//! Particle effects: colour maths, and the edits made through `s2-particle`.
 //!
-//! Works on a `serde_json::Value` tree (KV3 is JSON-like). A thin adapter turns the KV3 value
-//! into this tree. Nothing here touches files.
+//! The JSON tree of `data_json` is for reading only (the page and its preview).
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 mod adapter;
 pub mod anim;
 pub mod heat;
 pub mod model_swap;
-pub use adapter::{data_json, hide_vpcf, raw_json, recolor_vpcf, scan_vpcf, to_json, Patched, PARALLEL_MAX_HEAP};
+mod particle;
+pub use adapter::{data_json, hide_vpcf, raw_json, to_json, PARALLEL_MAX_HEAP};
+pub use particle::{recolor_vpcf, scan_vpcf, Patched};
 
 /// How a color is stored in the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,7 +27,7 @@ pub enum Scale {
 pub struct Slot {
     /// JSON pointer to the array, for example `/m_Initializers/3/m_ColorMin`.
     pub path: String,
-    /// Nearest `_class` above it, for example `C_INIT_RandomColor`.
+    /// Class of the object the colour is set on, for example `C_INIT_RandomColor`.
     pub class: Option<String>,
     /// Name of the field, for example `m_ColorMin`.
     pub field: String,
@@ -52,67 +52,6 @@ pub struct Tweak {
 impl Default for Tweak {
     fn default() -> Self {
         Tweak { hue_shift: 0.0, saturation: 1.0, brightness: 1.0, tint: None }
-    }
-}
-
-const WORDS: [&str; 2] = ["color", "tint"];
-// Fields that hold a color name but are not a color value.
-const SKIP: [&str; 4] = ["scale", "bias", "blend", "bits"];
-
-fn is_color_key(k: &str) -> bool {
-    let l = k.to_ascii_lowercase();
-    WORDS.iter().any(|w| l.contains(w)) && !SKIP.iter().any(|w| l.contains(w))
-}
-
-/// `[r,g,b]` or `[r,g,b,a]` of numbers that look like a color, and how they are stored.
-fn read_color(v: &Value) -> Option<([u8; 3], Scale)> {
-    let a = v.as_array()?;
-    if a.len() != 3 && a.len() != 4 {
-        return None;
-    }
-    let n: Vec<f64> = a.iter().map(Value::as_f64).collect::<Option<_>>()?;
-    if n.iter().any(|x| !x.is_finite() || *x < 0.0) {
-        return None;
-    }
-    let all_whole = n.iter().all(|x| x.fract() == 0.0);
-    if all_whole && n.iter().all(|x| *x <= 255.0) && n.iter().any(|x| *x > 1.0) {
-        return Some(([n[0] as u8, n[1] as u8, n[2] as u8], Scale::Bytes));
-    }
-    if n.iter().all(|x| *x <= 1.0) && !all_whole {
-        let b = |x: f64| (x * 255.0).round() as u8;
-        return Some(([b(n[0]), b(n[1]), b(n[2])], Scale::Unit));
-    }
-    None
-}
-
-/// Every color-looking array under a color-named field.
-pub fn scan(root: &Value) -> Vec<Slot> {
-    let mut out = Vec::new();
-    walk(root, String::new(), None, &mut out);
-    out
-}
-
-fn walk(v: &Value, path: String, class: Option<&str>, out: &mut Vec<Slot>) {
-    match v {
-        Value::Object(m) => {
-            let here = m.get("_class").and_then(Value::as_str).or(class);
-            for (k, child) in m {
-                let p = format!("{path}/{}", k.replace('~', "~0").replace('/', "~1"));
-                if is_color_key(k) {
-                    if let Some((rgb, scale)) = read_color(child) {
-                        out.push(Slot { path: p, class: here.map(str::to_owned), field: k.clone(), rgb, scale });
-                        continue;
-                    }
-                }
-                walk(child, p, here, out);
-            }
-        }
-        Value::Array(a) => {
-            for (i, child) in a.iter().enumerate() {
-                walk(child, format!("{path}/{i}"), class, out);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -163,104 +102,9 @@ pub fn tweak_rgb(rgb: [u8; 3], t: &Tweak) -> [u8; 3] {
     }
 }
 
-fn write_color(arr: &mut [Value], rgb: [u8; 3], scale: Scale) {
-    for (i, c) in rgb.iter().enumerate() {
-        arr[i] = match scale {
-            Scale::Bytes => Value::from(*c as u64),
-            Scale::Unit => Value::from((*c as f64 / 255.0 * 1e6).round() / 1e6),
-        };
-    }
-}
-
-/// Recolor in place. `only` limits it to those slot paths (None = every slot found).
-/// Alpha (the fourth number) is never touched. Returns how many colors changed.
-pub fn recolor(root: &mut Value, t: &Tweak, only: Option<&[String]>) -> usize {
-    let mut changed = 0;
-    for slot in scan(root) {
-        if let Some(list) = only {
-            if !list.contains(&slot.path) {
-                continue;
-            }
-        }
-        let new = tweak_rgb(slot.rgb, t);
-        if new == slot.rgb {
-            continue;
-        }
-        if let Some(Value::Array(a)) = root.pointer_mut(&slot.path) {
-            write_color(a, new, slot.scale);
-            changed += 1;
-        }
-    }
-    changed
-}
-
-/// Set every chosen color to exactly this one (keeps each color's brightness shape if `keep_value`).
-pub fn set_color(root: &mut Value, to: [u8; 3], keep_value: bool, only: Option<&[String]>) -> usize {
-    let mut changed = 0;
-    let (th, ts, tv) = rgb_to_hsv(to);
-    for slot in scan(root) {
-        if let Some(list) = only {
-            if !list.contains(&slot.path) {
-                continue;
-            }
-        }
-        let new = if keep_value {
-            let (_, _, v) = rgb_to_hsv(slot.rgb);
-            hsv_to_rgb(th, ts, v)
-        } else {
-            let _ = tv;
-            to
-        };
-        if new == slot.rgb {
-            continue;
-        }
-        if let Some(Value::Array(a)) = root.pointer_mut(&slot.path) {
-            write_color(a, new, slot.scale);
-            changed += 1;
-        }
-    }
-    changed
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
-
-    fn sample() -> Value {
-        json!({
-            "m_Renderers": [{ "_class": "C_OP_RenderSprites", "m_flOverbrightFactor": 2.0 }],
-            "m_Initializers": [
-                { "_class": "C_INIT_RandomColor", "m_ColorMin": [255, 0, 0, 255], "m_ColorMax": [200, 20, 20, 255] },
-                { "_class": "C_INIT_RandomLifeTime", "m_fLifetimeMin": 1.0 }
-            ],
-            "m_Operators": [
-                { "_class": "C_OP_ColorInterpolate", "m_ColorFade": [255, 128, 0], "m_flFadeStartTime": 0.5 },
-                { "_class": "C_OP_Other", "m_flColorScale": [2, 3, 4] },
-                { "_class": "C_OP_Unit", "m_vTint": [1.0, 0.5, 0.25] }
-            ],
-            "m_ConstantColor": [10, 20, 30, 255]
-        })
-    }
-
-    #[test]
-    fn scan_finds_colors_and_their_class() {
-        let s = scan(&sample());
-        let paths: Vec<_> = s.iter().map(|x| x.path.as_str()).collect();
-        assert!(paths.contains(&"/m_Initializers/0/m_ColorMin"));
-        assert!(paths.contains(&"/m_Initializers/0/m_ColorMax"));
-        assert!(paths.contains(&"/m_Operators/0/m_ColorFade"));
-        assert!(paths.contains(&"/m_ConstantColor"));
-        assert!(paths.contains(&"/m_Operators/2/m_vTint"));
-        assert!(!paths.iter().any(|p| p.contains("ColorScale")), "scale is not a color");
-        assert!(!paths.iter().any(|p| p.contains("Lifetime")));
-        let min = s.iter().find(|x| x.field == "m_ColorMin").unwrap();
-        assert_eq!(min.class.as_deref(), Some("C_INIT_RandomColor"));
-        assert_eq!(min.rgb, [255, 0, 0]);
-        assert_eq!(min.scale, Scale::Bytes);
-        let unit = s.iter().find(|x| x.field == "m_vTint").unwrap();
-        assert_eq!((unit.scale, unit.rgb), (Scale::Unit, [255, 128, 64]));
-    }
 
     #[test]
     fn hsv_round_trip() {
@@ -287,43 +131,6 @@ mod tests {
         assert_eq!(tweak_rgb([200, 100, 0], &dark), [100, 50, 0]);
         let tint = Tweak { tint: Some([0.0, 0.0, 255.0, 1.0]), ..Tweak::default() };
         assert_eq!(tweak_rgb([255, 0, 0], &tint), [0, 0, 255]);
-    }
-
-    #[test]
-    fn recolor_changes_only_colors_and_keeps_alpha() {
-        let mut v = sample();
-        let n = recolor(&mut v, &Tweak { hue_shift: 120.0, ..Tweak::default() }, None);
-        assert!(n >= 4);
-        assert_eq!(v["m_Initializers"][0]["m_ColorMin"], json!([0, 255, 0, 255]));
-        assert_eq!(v["m_Initializers"][1]["m_fLifetimeMin"], json!(1.0));
-        assert_eq!(v["m_Operators"][1]["m_flColorScale"], json!([2, 3, 4]));
-        assert_eq!(v["m_ConstantColor"][3], json!(255));
-    }
-
-    #[test]
-    fn recolor_can_be_limited_to_chosen_slots() {
-        let mut v = sample();
-        let only = vec!["/m_ConstantColor".to_string()];
-        let n = recolor(&mut v, &Tweak { hue_shift: 120.0, ..Tweak::default() }, Some(&only));
-        assert_eq!(n, 1);
-        assert_eq!(v["m_Initializers"][0]["m_ColorMin"], json!([255, 0, 0, 255]));
-    }
-
-    #[test]
-    fn unit_colors_stay_fractions() {
-        let mut v = sample();
-        recolor(&mut v, &Tweak { hue_shift: 120.0, ..Tweak::default() }, None);
-        let a = v["m_Operators"][2]["m_vTint"].as_array().unwrap();
-        assert!(a.iter().all(|x| x.as_f64().unwrap() <= 1.0));
-    }
-
-    #[test]
-    fn set_color_keeps_brightness_when_asked() {
-        let mut v = sample();
-        set_color(&mut v, [0, 0, 255], true, None);
-        let c = &v["m_ConstantColor"];
-        assert_eq!(c[0], json!(0));
-        assert_eq!(c[2], json!(30), "dim stays dim");
     }
 }
 
