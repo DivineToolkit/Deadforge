@@ -386,6 +386,37 @@ mod tests {
     }
 
     #[test]
+    fn a_manifest_write_that_fails_leaves_the_old_save_loadable() {
+        let dir = scratch("failed-manifest");
+        let mut e = every_kind();
+        write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap();
+        let before = digest(&e);
+        // The temporary manifest cannot be created: a folder holds its name.
+        std::fs::create_dir(dir.join("manifest.json.writing")).unwrap();
+        e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("new picture"), transparent: 0.0 });
+        assert!(write(&dir, "v", None, &e, &none, &mut Names::default()).is_err());
+        assert_eq!(digest(&read(&dir).unwrap()), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn blobs_are_cleaned_up_only_after_the_new_manifest_is_in_place() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = scratch("late-cleanup");
+        let mut e = every_kind();
+        write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap();
+        let before = digest(&e);
+        e.anim_edits.get_mut("models/g.vnmgraph_c").unwrap().bytes = b("a new graph");
+        // A reader that does not share deletes makes the rename over the old manifest fail.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("manifest.json")).unwrap();
+        assert!(write(&dir, "v", None, &e, &none, &mut Names::default()).is_err());
+        drop(held);
+        assert_eq!(digest(&read(&dir).unwrap()), before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_missing_damaged_or_other_format_save_is_refused() {
         let dir = scratch("refused");
         assert_eq!(read(&dir).err().unwrap(), "nothing saved for this VPK");
