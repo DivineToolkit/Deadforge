@@ -2,7 +2,7 @@
 //! Heavy lifting is done by `morphic` (MIT, from the vpkmerge project).
 
 pub mod constraints;
-pub use alpha_patch::{outline_mask, patch_alpha, replace_image, replace_image_shaped, AlphaPatch, ImagePatch};
+pub use alpha_patch::{color_mip_filters, outline_mask, patch_alpha, replace_image, replace_image_shaped, AlphaPatch, ImagePatch};
 use std::fmt;
 use std::io::Cursor;
 

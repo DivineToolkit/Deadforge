@@ -415,20 +415,24 @@ fn texture_alpha<R: tauri::Runtime>(
 ) -> Result<TexAlpha, String> {
     let v = view(&state)?;
     let mut outline_path = None;
+    let mut material = None;
     let texture = if path.ends_with(".vmat_c") {
         let m = v.below(Kind::Texture, &path).map_err(|e| e.to_string())?;
         if outline.unwrap_or(true) {
             let d = dl_data::newest();
             outline_path = material_texture(&m, &d.keys.material.outline_mask).filter(|p| !p.starts_with(d.paths.materials.defaults.as_str()));
         }
-        material_color_texture(&m).ok_or_else(|| format!("{path}: no color texture in this material"))?
+        let t = material_color_texture(&m).ok_or_else(|| format!("{path}: no color texture in this material"))?;
+        material = Some(m);
+        t
     } else {
         path
     };
     // Always start from the original, so doing it again replaces the last patch.
     let orig = v.below(Kind::Texture, &texture).map_err(|e| format!("{texture}: {e}"))?;
     let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
-    let p = dl_preview::patch_alpha(&orig, &png).map_err(|e| e.to_string())?;
+    let filters = material.as_deref().and_then(|m| dl_preview::color_mip_filters(m, &texture));
+    let p = dl_preview::patch_alpha(&orig, &png, filters).map_err(|e| e.to_string())?;
     let mut outline_done = None;
     if let Some(op) = &outline_path {
         let mask = v.below(Kind::Texture, op).map_err(|e| format!("{op}: {e}"))?;

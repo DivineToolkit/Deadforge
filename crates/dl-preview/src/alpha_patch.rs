@@ -6,7 +6,7 @@
 //! PNG's, scaled to the texture's size, then re-encodes every mip in the original format.
 
 use image::{imageops::FilterType, GrayImage};
-use s2_texture::{Error, Flags, Format, Image, Pixels, Texture};
+use s2_texture::{Error, Flags, Format, Image, MipFilters, Pixels, Texture};
 
 use crate::PreviewError;
 
@@ -64,9 +64,29 @@ fn failed(text: &str) -> impl Fn(Error) -> PreviewError + '_ {
 }
 
 /// `image` (the stored size) written as the game reads it: an inline picture as a new inline PNG with the original's
-/// flags, any other texture with every mip of its first layer rebuilt.
-fn written(tex: &Texture<'_>, image: &Image) -> Result<Vec<u8>, PreviewError> {
-    if tex.header().format.is_inline() { tex.png_replacement(image) } else { tex.replace(0, image) }.map_err(failed("texture"))
+/// flags, any other texture with every mip of its first layer rebuilt, with `filters` when given.
+fn written(tex: &Texture<'_>, image: &Image, filters: Option<MipFilters>) -> Result<Vec<u8>, PreviewError> {
+    let h = tex.header();
+    // The compiler refuses other filters on a side that is not a power of two.
+    let filters = filters.filter(|f| f.is_box() || (h.width.is_power_of_two() && h.height.is_power_of_two()));
+    match filters {
+        _ if h.format.is_inline() => tex.png_replacement(image),
+        Some(f) => tex.replace_filtered(0, image, f),
+        None => tex.replace(0, image),
+    }
+    .map_err(failed("texture"))
+}
+
+/// The mip filters the compiler gives `texture` as the colour texture of `vmat_c`, from what its alpha means there;
+/// `None` when the material is not read, its shader not covered, or `texture` is not its colour texture.
+pub fn color_mip_filters(vmat_c: &[u8], texture: &str) -> Option<MipFilters> {
+    let m = s2_material::Material::parse(vmat_c).ok()?;
+    let c = s2_material::alpha::color_alpha(&m)?;
+    let named = c.texture?;
+    if !texture.strip_suffix("_c").unwrap_or(texture).eq_ignore_ascii_case(named) {
+        return None;
+    }
+    c.packing?.texture_filters()
 }
 
 /// The rebuilt texture and how much of it is now see-through.
@@ -83,9 +103,9 @@ pub struct AlphaPatch {
 }
 
 /// `vtex_c`: the compiled texture. `png`: an image whose alpha channel is the wanted mask
-/// (any size; it is scaled to the texture). Fails when the PNG is fully opaque, since that
-/// would change nothing.
-pub fn patch_alpha(vtex_c: &[u8], png: &[u8]) -> Result<AlphaPatch, PreviewError> {
+/// (any size; it is scaled to the texture). `filters`: the mips its material asks for, else its own.
+/// Fails when the PNG is fully opaque, since that would change nothing.
+pub fn patch_alpha(vtex_c: &[u8], png: &[u8], filters: Option<MipFilters>) -> Result<AlphaPatch, PreviewError> {
     let hdr = "HDR textures cannot take a PNG alpha";
     let tex = parsed(vtex_c, hdr)?;
     // These keep no transparency in game: the patch would show nothing.
@@ -126,7 +146,7 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8]) -> Result<AlphaPatch, PreviewError
     let alpha = GrayImage::from_fn(w, h, |x, y| image::Luma([rgba[((y * w + x) * 4 + 3) as usize]]));
 
     // Every mip is written raw; a compressed mip table then lists the raw sizes.
-    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?)?;
+    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?, filters)?;
     Ok(AlphaPatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, transparent: clear as f32 / (aw * ah) as f32, alpha })
 }
 
@@ -191,7 +211,7 @@ pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Resu
         bleed_colors(&mut rgba, w, h);
     }
     // A few pictures (Vindicta's small portrait) are a PNG inside: they get a new inline PNG.
-    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?)?;
+    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?, None)?;
     Ok(ImagePatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, png_alpha, transparent: clear as f32 / (aw * ah) as f32 })
 }
 
@@ -338,7 +358,7 @@ mod shape_tests {
         assert!(e.contains("DXT1") && e.contains("must be opaque"), "{e}");
         assert!(replace_image(&dxt1, &png(255)).is_ok());
         let ati1n = crate::tests::vtex(27, 0, (4, 4), 1, &[], &[0; 8]);
-        let e = patch_alpha(&ati1n, &png(0)).err().map(|e| e.to_string()).unwrap_or_default();
+        let e = patch_alpha(&ati1n, &png(0), None).err().map(|e| e.to_string()).unwrap_or_default();
         assert_eq!(e, "this texture is ATI1N, which keeps no transparency, so it cannot take a PNG alpha");
     }
 
@@ -349,7 +369,7 @@ mod shape_tests {
         let table = [2, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0];
         let t = crate::tests::vtex(4, 0, (4, 4), 1, &[(4, &table)], &frame);
         let mask = encoded(&image::RgbaImage::from_fn(4, 4, |x, _| image::Rgba([0, 0, 0, if x < 2 { 0 } else { 255 }])));
-        let p = patch_alpha(&t, &mask).unwrap();
+        let p = patch_alpha(&t, &mask, None).unwrap();
         assert_eq!(p.transparent, 0.5);
         let back = s2_texture::Texture::parse(&p.vtex_c).unwrap().decode(0, 0).unwrap();
         let want: Vec<u8> = (0..16).flat_map(|i| [0x80, 0x80, 0x80, if i % 4 < 2 { 0 } else { 255 }]).collect();
@@ -429,11 +449,11 @@ mod shape_tests {
     fn formats_that_cannot_be_written_are_refused_before_decoding() {
         // No pixels follow these headers, so a decode would fail first.
         let ati1n = crate::tests::vtex(27, 0, (4, 4), 1, &[], &[]);
-        assert_eq!(refusal(patch_alpha(&ati1n, &png(0))), "this texture is ATI1N, which keeps no transparency, so it cannot take a PNG alpha");
+        assert_eq!(refusal(patch_alpha(&ati1n, &png(0), None)), "this texture is ATI1N, which keeps no transparency, so it cannot take a PNG alpha");
         assert_eq!(refusal(replace_image(&ati1n, &png(0))), "an ATI1N texture keeps no transparency, so the image must be opaque");
         let volume = crate::tests::vtex(28, 0x20, (4, 4), 1, &[], &[]);
         assert_eq!(refusal(replace_image(&volume, &png(255))), "volume textures cannot be replaced layer by layer");
-        assert_eq!(refusal(patch_alpha(&volume, &png(0))), "volume textures cannot be replaced layer by layer");
+        assert_eq!(refusal(patch_alpha(&volume, &png(0), None)), "volume textures cannot be replaced layer by layer");
         for (format, name) in [(33u8, "R8_UNORM"), (32, "A8")] {
             let t = crate::tests::vtex(format, 0, (4, 4), 1, &[], &[0; 16]);
             assert_eq!(refusal(replace_image(&t, &png(255))), format!("this texture is {name}, a format that cannot be written"));
@@ -442,7 +462,7 @@ mod shape_tests {
         let jpeg = crate::tests::vtex(15, 0, (16, 16), 1, &[], &png(255));
         assert_eq!(refusal(replace_image(&jpeg, &png(255))), "this texture holds an inline JPEG, which cannot be replaced yet");
         assert_eq!(
-            refusal(patch_alpha(&ycocg(&[]), &png(0))),
+            refusal(patch_alpha(&ycocg(&[]), &png(0), None)),
             "this texture is YCoCg DXT5 (its alpha holds the brightness), which keeps no transparency, so it cannot take a PNG alpha"
         );
     }
@@ -483,5 +503,87 @@ mod shape_tests {
         assert_eq!(replace_image_shaped(&old, &png(255), false).unwrap().transparent, 0.0);
         // A picture with its own outline brings it either way.
         assert_eq!(replace_image(&old, &png(0)).unwrap().transparent, 0.5);
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
+    use s2_texture::MipFilters;
+
+    fn kv3(v: Value) -> Vec<u8> {
+        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+        Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap()
+    }
+
+    fn item(name: &str, key: &str, v: Value) -> Value {
+        Value::Object(vec![("m_name".into(), Value::String(name.into())), (key.into(), v)])
+    }
+
+    // A pbr material with these features naming `m/a.vtex` as its colour texture.
+    fn material(features: &[(&str, i64)]) -> Vec<u8> {
+        let v = Value::Object(vec![
+            ("m_materialName".into(), Value::String("m/a.vmat".into())),
+            ("m_shaderName".into(), Value::String("pbr.vfx".into())),
+            ("m_intParams".into(), Value::Array(features.iter().map(|(n, v)| item(n, "m_nValue", Value::Int(*v))).collect())),
+            ("m_textureParams".into(), Value::Array(vec![item("g_tColor", "m_pValue", Value::String("m/a.vtex".into()))])),
+        ]);
+        let mut buf = s2_resource::ResourceBuf::new(1);
+        buf.push(s2_resource::FourCC::DATA, kv3(v)).unwrap();
+        buf.encode()
+    }
+
+    // A BGRA8888 texture of `w` x `h` with every mip, whose edit info names `Mip Box`.
+    fn texture(w: u16, h: u16) -> Vec<u8> {
+        let dep = Value::Object(vec![
+            ("m_String".into(), Value::String("Texture Compiler Version Mip Box".into())),
+            ("m_CompilerIdentifier".into(), Value::String("CompileTexture".into())),
+            ("m_nFingerprint".into(), Value::Int(1)),
+            ("m_nUserData".into(), Value::Int(0)),
+        ]);
+        let red2 = kv3(Value::Object(vec![("m_SpecialDependencies".into(), Value::Array(vec![dep]))]));
+        let (mut sizes, mut s) = (vec![], (u32::from(w), u32::from(h)));
+        loop {
+            sizes.push(s);
+            if s == (1, 1) {
+                break;
+            }
+            s = ((s.0 / 2).max(1), (s.1 / 2).max(1));
+        }
+        let bytes: u32 = sizes.iter().map(|(a, b)| a * b * 4).sum();
+        crate::tests::vtex_after(&[(s2_resource::FourCC::RED2, &red2)], 28, 0, (w, h), sizes.len() as u8, &[], &vec![255; bytes as usize])
+    }
+
+    fn half_clear(w: u32, h: u32) -> Vec<u8> {
+        let img = image::RgbaImage::from_fn(w, h, |x, _| image::Rgba([90, 160, 40, if x < w / 2 { 0 } else { 255 }]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn filters(vtex_c: &[u8]) -> MipFilters {
+        Texture::parse(vtex_c).unwrap().mip_filters()
+    }
+
+    #[test]
+    fn a_colour_texture_takes_the_mip_filters_its_material_gives_its_alpha() {
+        assert_eq!(color_mip_filters(&material(&[("F_ALPHA_TEST", 1)]), "m/a.vtex_c"), Some(MipFilters::ALPHA_TEST));
+        assert_eq!(color_mip_filters(&material(&[("F_TRANSLUCENT", 1)]), "M/A.vtex_c"), Some(MipFilters::TRANSLUCENT));
+        assert_eq!(color_mip_filters(&material(&[]), "m/a.vtex_c"), Some(MipFilters::BOX));
+        assert_eq!(color_mip_filters(&material(&[("F_ALPHA_TEST", 1)]), "m/other.vtex_c"), None);
+        assert_eq!(color_mip_filters(&material(&[("F_ALPHA_TEST", 1), ("F_TRANSLUCENT", 1)]), "m/a.vtex_c"), None);
+        assert_eq!(color_mip_filters(b"not a material", "m/a.vtex_c"), None);
+    }
+
+    #[test]
+    fn an_alpha_patch_builds_and_names_the_filters_it_is_given() {
+        let t = texture(16, 16);
+        assert_eq!(filters(&patch_alpha(&t, &half_clear(16, 16), None).unwrap().vtex_c), MipFilters::BOX);
+        assert_eq!(filters(&patch_alpha(&t, &half_clear(16, 16), Some(MipFilters::ALPHA_TEST)).unwrap().vtex_c), MipFilters::ALPHA_TEST);
+        assert_eq!(filters(&patch_alpha(&t, &half_clear(16, 16), Some(MipFilters::TRANSLUCENT)).unwrap().vtex_c), MipFilters::TRANSLUCENT);
+        // The compiler filters only power-of-two sides that way; others keep the texture's own filters.
+        let t = texture(12, 16);
+        assert_eq!(filters(&patch_alpha(&t, &half_clear(12, 16), Some(MipFilters::ALPHA_TEST)).unwrap().vtex_c), MipFilters::BOX);
     }
 }

@@ -117,7 +117,7 @@ fn textures(layers: &Layers, run: &mut Run) {
     let m = layers.read(MATERIAL).unwrap();
     let png = png();
     let color = material_color_texture(&m).expect("color texture");
-    let p = dl_preview::patch_alpha(&layers.read(&color).unwrap(), &png).unwrap();
+    let p = dl_preview::patch_alpha(&layers.read(&color).unwrap(), &png, dl_preview::color_mip_filters(&m, &color)).unwrap();
     if let Some(op) = material_texture(&m, "g_tNprOutlineMask").filter(|p| !p.starts_with("materials/default/")) {
         run.put("texture_alpha", &op, dl_preview::outline_mask(&layers.read(&op).unwrap(), &p.alpha).unwrap());
     }

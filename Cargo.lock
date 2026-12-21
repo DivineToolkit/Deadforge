@@ -841,6 +841,7 @@ dependencies = [
  "lz4_flex",
  "morphic",
  "s2-kv3",
+ "s2-material",
  "s2-resource",
  "s2-testkit",
  "s2-texture",
@@ -3209,6 +3210,16 @@ name = "s2-loc"
 version = "0.1.0"
 dependencies = [
  "s2-kv1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "s2-material"
+version = "0.1.0"
+dependencies = [
+ "s2-kv3",
+ "s2-resource",
+ "s2-texture",
  "thiserror 2.0.21",
 ]
 
