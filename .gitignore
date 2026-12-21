@@ -14,3 +14,4 @@ my-logo.png
 # Game files used by tests (not redistributed). Put your own copies here to run the tests.
 crates/*/tests/fixtures/*_c
 .superpowers/
+docs/
