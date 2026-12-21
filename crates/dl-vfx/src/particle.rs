@@ -55,12 +55,14 @@ fn pointer(path: &Path) -> String {
         .collect()
 }
 
-// A unit colour outside 0..=1 scales brightness; it is left alone.
+// Left alone: a unit colour outside 0..=1 (a brightness scale), and numbers all whole and none above 1 (never a colour here).
 fn slot(s: &ColorSite) -> Option<Slot> {
     let (rgb, scale) = match s.value {
-        ColorValue::Bytes(c) => (c.rgb, Scale::Bytes),
-        ColorValue::Unit(v) if v.iter().all(|x| (0.0..=1.0).contains(x)) => (v.map(|x| (x * 255.0).round() as u8), Scale::Unit),
-        ColorValue::Unit(_) => return None,
+        ColorValue::Bytes(c) if c.rgb.iter().chain(&c.alpha).any(|x| *x > 1) => (c.rgb, Scale::Bytes),
+        ColorValue::Unit(v) if v.iter().all(|x| (0.0..=1.0).contains(x)) && v.iter().any(|x| x.fract() != 0.0) => {
+            (v.map(|x| (x * 255.0).round() as u8), Scale::Unit)
+        }
+        _ => return None,
     };
     Some(Slot { path: pointer(&s.path), class: Some(s.class.to_owned()), field: s.field.to_owned(), rgb, scale })
 }

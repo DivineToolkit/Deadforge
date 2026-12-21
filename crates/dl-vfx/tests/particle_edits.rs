@@ -45,7 +45,7 @@ fn file(n: u8, members: Vec<(&str, Node)>) -> Vec<u8> {
     buf.encode()
 }
 
-// Black in a colour field, a random colour, a tint written from a bare vector, and a literal colour the engine never reads.
+// Black in a colour field (left alone), a random colour, a tint written from a bare vector, and a literal colour the engine never reads.
 fn colourful(n: u8) -> Vec<u8> {
     file(
         n,
@@ -81,19 +81,19 @@ fn colourful(n: u8) -> Vec<u8> {
 fn colours_are_found_by_their_schema_type() {
     let slots = dl_vfx::scan_vpcf(&colourful(61)).unwrap();
     let paths: Vec<&str> = slots.iter().map(|s| s.path.as_str()).collect();
-    assert_eq!(paths, ["/m_ConstantColor", "/m_Initializers/0/m_ColorMin", "/m_Initializers/0/m_ColorMax", "/m_Operators/0/m_InputValue"]);
-    assert_eq!((slots[3].rgb, slots[3].scale), ([77, 128, 64], dl_vfx::Scale::Unit));
+    assert_eq!(paths, ["/m_Initializers/0/m_ColorMin", "/m_Initializers/0/m_ColorMax", "/m_Operators/0/m_InputValue"]);
+    assert_eq!((slots[2].rgb, slots[2].scale), ([77, 128, 64], dl_vfx::Scale::Unit));
 }
 
 #[test]
 fn a_recolor_is_written_converted_to_the_current_format() {
     let p = dl_vfx::recolor_vpcf(&colourful(61), |c| [c[0], 255, c[2]]).unwrap();
-    assert_eq!((p.changed, p.skipped), (4, 0));
+    assert_eq!((p.changed, p.skipped), (3, 0));
     let f = ParticleFile::read(&p.bytes).unwrap();
     assert_eq!(f.format(), Format::CURRENT);
     let got: Vec<ColorValue> = f.system().colors().unwrap().into_iter().map(|c| c.value).collect();
     let want = [
-        ColorValue::Bytes(Color::rgb(0, 255, 0)),
+        ColorValue::Bytes(Color::rgb(0, 0, 0)),
         ColorValue::Bytes(Color::rgb(255, 255, 0)),
         ColorValue::Bytes(Color::rgb(200, 255, 20)),
         ColorValue::Unit([0.3, 1.0, 0.25]),
@@ -217,4 +217,32 @@ fn an_edit_of_a_file_with_many_problems_stays_linear() {
     std::thread::spawn(move || tx.send(dl_vfx::recolor_vpcf(&f, |c| [c[1], c[0], c[2]]).map(|p| p.changed)));
     let got = rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap_or_else(|e| panic!("no edit within 60 s: {e}"));
     assert_eq!(got, Ok(1));
+}
+
+// As before the crate: stored numbers all whole and none above 1 are not a colour; black with alpha 255 is.
+#[test]
+fn black_with_no_channel_above_one_is_not_a_colour() {
+    let f = file(
+        66,
+        vec![
+            ("m_nBehaviorVersion", int(12)),
+            ("m_ConstantColor", ints(&[0, 0, 0])),
+            ("m_Initializers", list(vec![class("C_INIT_RandomColor", vec![("m_ColorMin", ints(&[0, 0, 0, 0])), ("m_ColorMax", ints(&[0, 0, 0, 255]))])])),
+            (
+                "m_Operators",
+                list(vec![
+                    class("C_OP_SetVec", vec![("m_InputValue", dbls(&[0.0, 0.0, 0.0]))]),
+                    class("C_OP_SetVec", vec![("m_InputValue", dbls(&[1.0, 0.0, 0.5]))]),
+                ]),
+            ),
+        ],
+    );
+    let paths: Vec<String> = dl_vfx::scan_vpcf(&f).unwrap().into_iter().map(|s| s.path).collect();
+    assert_eq!(paths, ["/m_Initializers/0/m_ColorMax", "/m_Operators/1/m_InputValue"]);
+    let p = dl_vfx::recolor_vpcf(&f, |_| [255, 120, 0]).unwrap();
+    assert_eq!(p.changed, 2);
+    let got: Vec<ColorValue> = ParticleFile::read(&p.bytes).unwrap().system().colors().unwrap().into_iter().map(|c| c.value).collect();
+    let orange = ColorValue::Bytes(Color { rgb: [255, 120, 0], alpha: Some(255) });
+    let black = |alpha| ColorValue::Bytes(Color { rgb: [0, 0, 0], alpha });
+    assert_eq!(got, [black(None), black(Some(0)), orange, ColorValue::Unit([0.0; 3]), ColorValue::Unit([1.0, 120.0 / 255.0, 0.0])]);
 }
