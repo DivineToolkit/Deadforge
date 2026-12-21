@@ -1661,6 +1661,22 @@ struct AnimHero {
     in_mod: bool,
 }
 
+/// Physics on `models` tuned again with its own settings after an edit below it changed (the
+/// camera repair added or reverted); dropped when it no longer applies.
+fn retune_physics(state: &AppState, models: &[String]) {
+    let Ok(v) = view(state) else { return };
+    let e = state.edits();
+    for m in models {
+        let Some(p) = e.phys_edits.get(m) else { continue };
+        let redone = physics::retune(&v, m, &p.settings);
+        let mut g = held(&state.store);
+        match redone {
+            Ok(Some(x)) => g.phys_edits.insert(m.clone(), x),
+            _ => g.phys_edits.remove(m),
+        };
+    }
+}
+
 /// An earlier build could move the menu camera points in a hero's model; put them back to the
 /// game's own values so packs made from such a mod frame the hero as the game does.
 fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) {
@@ -1674,6 +1690,7 @@ fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) {
     let (Ok(game), Ok(mine)) = (base.read(e), layers.read(model)) else { return };
     if let Ok(Some(fixed)) = dl_vfx::anim::restore_menu_cameras(&mine, &game) {
         held(&state.store).clip_edits.insert(model.to_string(), fixed.into());
+        retune_physics(state, &[model.to_string()]);
         held(&state.preview_cache).clear();
     }
 }
@@ -2060,12 +2077,15 @@ fn anim_revert(graph: Option<String>, state: State<AppState>) {
             g.anim_edits.remove(&x);
         }
         None => {
+            let repaired: Vec<String> = g.clip_edits.keys().filter(|p| p.ends_with(".vmdl_c")).cloned().collect();
             g.anim_edits.clear();
             g.clip_edits.clear();
             g.soft_clips.clear();
             g.clip_templates.clear();
             g.placed_clips.clear();
             drop(g);
+            // Physics built on a repaired model follows it back.
+            retune_physics(&state, &repaired);
             held(&state.preview_cache).clear();
         }
     }
