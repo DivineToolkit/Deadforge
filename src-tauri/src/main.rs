@@ -14,6 +14,7 @@ mod packing;
 mod panorama;
 mod phys_add;
 mod physics;
+mod saves;
 mod select;
 mod stock;
 

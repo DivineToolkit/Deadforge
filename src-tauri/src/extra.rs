@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dl_preview::ModelSession;
-use dl_workspace::View;
+use dl_workspace::{Kind, View};
 use s2_vpk::{Layers, VpkArchive};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{Emitter, State};
 
-use super::{held, open_archive, physics::PhysEdit, AnimEdit, AppState, Edits, ModelEdit, TexEdit, VfxEdit, VpkResolver};
+use super::{held, open_archive, saves, view_of, AppState, Edits, VpkResolver};
 
 // ---- Undo -----------------------------------------------------------------------------------
 
@@ -20,6 +20,8 @@ use super::{held, open_archive, physics::PhysEdit, AnimEdit, AppState, Edits, Mo
 pub struct History {
     /// Undo and redo steps (30 kept) and the unsaved mark.
     pub steps: Mutex<dl_workspace::History<Edits>>,
+    /// The blob names of the last save, so a blob saved before is not hashed again.
+    pub names: Mutex<saves::Names>,
     /// The game VPK opened by the model extractor (separate from the opened mod).
     pub extractor: Mutex<Option<Arc<Layers>>>,
     /// Extractor previews built lately (path, details, mesh), newest last.
@@ -132,80 +134,16 @@ fn save_dir_for(vpk: &Path) -> PathBuf {
     data_root().join("saves").join(format!("{stem}_{h:016x}"))
 }
 
-#[derive(Serialize, Deserialize, Default)]
-struct Manifest {
-    vpk: String,
-    voice: Vec<(String, String)>,
-    muted: Vec<String>,
-    vfx: Vec<(String, String, usize, usize)>,
-    tex: Vec<(String, String, f32)>,
-    anim: Vec<(String, String, BTreeMap<String, String>, BTreeMap<usize, bool>)>,
-    clips: Vec<(String, String)>,
-    soft: Vec<String>,
-    templates: BTreeMap<String, String>,
-    placed: BTreeMap<String, (String, String, String)>,
-    /// target, source, model, files (path, blob), missing
-    models: Vec<(String, String, String, Vec<(String, String)>, Vec<String>)>,
-    /// Effects switched off (not recolored).
-    #[serde(default)]
-    vfx_hidden: Vec<String>,
-    /// Tuned physics: model path, blob, settings, values left as they were.
-    #[serde(default)]
-    phys: Vec<(String, String, super::physics::PhysSettings, usize)>,
-}
-
 /// Write every edit of the opened VPK to disk, so nothing is lost and it can be applied later.
 #[tauri::command(async)]
 pub fn edits_save(state: State<AppState>) -> Result<EditState, String> {
     let layers = open_archive(&state)?;
     let dir = save_dir_for(layers.top().dir_path());
-    let tmp = dir.with_extension("writing");
-    let _ = std::fs::remove_dir_all(&tmp);
-    std::fs::create_dir_all(tmp.join("blobs")).map_err(|e| e.to_string())?;
     let snap = state.edits();
-    let mut n = 0usize;
-    let mut blob = |bytes: &[u8]| -> Result<String, String> {
-        n += 1;
-        let name = format!("blobs/{n}.bin");
-        std::fs::write(tmp.join(&name), bytes).map_err(|e| e.to_string())?;
-        Ok(name)
-    };
-    let mut m = Manifest { vpk: layers.top().dir_path().display().to_string(), ..Default::default() };
-    for (p, b) in snap.voice_edits.iter() {
-        m.voice.push((p.clone(), blob(b)?));
-    }
-    m.muted = snap.voice_muted.iter().cloned().collect();
-    for (p, e) in snap.vfx_edits.iter() {
-        m.vfx.push((p.clone(), blob(&e.bytes)?, e.changed, e.skipped));
-        if e.hidden {
-            m.vfx_hidden.push(p.clone());
-        }
-    }
-    for (p, e) in snap.tex_edits.iter() {
-        m.tex.push((p.clone(), blob(&e.bytes)?, e.transparent));
-    }
-    for (p, e) in snap.anim_edits.iter() {
-        m.anim.push((p.clone(), blob(&e.bytes)?, e.swaps.clone(), e.loops.clone()));
-    }
-    for (p, b) in snap.clip_edits.iter() {
-        m.clips.push((p.clone(), blob(b)?));
-    }
-    m.soft = snap.soft_clips.iter().cloned().collect();
-    m.templates = (*snap.clip_templates).clone();
-    m.placed = (*snap.placed_clips).clone();
-    for (t, e) in snap.model_edits.iter() {
-        let mut files = Vec::new();
-        for (p, b) in &e.files {
-            files.push((p.clone(), blob(b)?));
-        }
-        m.models.push((t.clone(), e.source.clone(), e.model.clone(), files, e.missing.clone()));
-    }
-    for (p, e) in snap.phys_edits.iter() {
-        m.phys.push((p.clone(), blob(&e.bytes)?, e.settings.clone(), e.skipped));
-    }
-    std::fs::write(tmp.join("manifest.json"), serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::rename(&tmp, &dir).map_err(|e| e.to_string())?;
+    let v = view_of(layers.clone(), &snap);
+    let below = |k: Kind, p: &str| v.below(k, p).ok().map(|b| (crc32fast::hash(&b), b.len()));
+    let vpk = layers.top().dir_path().display().to_string();
+    saves::write(&dir, &vpk, saves::game_build(&layers), &snap, &below, &mut held(&state.history.names))?;
     held(&state.history.steps).saved();
     Ok(edit_state_of(&state))
 }
@@ -214,40 +152,7 @@ pub fn edits_save(state: State<AppState>) -> Result<EditState, String> {
 #[tauri::command(async)]
 pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<EditState, String> {
     let layers = open_archive(&state)?;
-    let dir = save_dir_for(layers.top().dir_path());
-    let m: Manifest = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).map_err(|_| "nothing saved for this VPK")?)
-        .map_err(|e| format!("the save is damaged: {e}"))?;
-    let read = |b: &str| std::fs::read(dir.join(b)).map_err(|e| format!("{b}: {e}"));
-    let mut s = Edits::default();
-    for (p, b) in &m.voice {
-        s.voice_edits.insert(p.clone(), read(b)?.into());
-    }
-    *s.voice_muted = m.muted.into_iter().collect();
-    for (p, b, changed, skipped) in &m.vfx {
-        s.vfx_edits.insert(p.clone(), VfxEdit { bytes: read(b)?.into(), changed: *changed, skipped: *skipped, hidden: m.vfx_hidden.contains(p) });
-    }
-    for (p, b, t) in &m.tex {
-        s.tex_edits.insert(p.clone(), TexEdit { bytes: read(b)?.into(), transparent: *t });
-    }
-    for (p, b, swaps, loops) in &m.anim {
-        s.anim_edits.insert(p.clone(), AnimEdit { swaps: swaps.clone(), loops: loops.clone(), bytes: read(b)?.into() });
-    }
-    for (p, b) in &m.clips {
-        s.clip_edits.insert(p.clone(), read(b)?.into());
-    }
-    *s.soft_clips = m.soft.into_iter().collect();
-    *s.clip_templates = m.templates;
-    *s.placed_clips = m.placed;
-    for (t, source, model, files, missing) in &m.models {
-        let mut f = BTreeMap::new();
-        for (p, b) in files {
-            f.insert(p.clone(), read(b)?.into());
-        }
-        s.model_edits.insert(t.clone(), ModelEdit { source: source.clone(), model: model.clone(), files: f, missing: missing.clone() });
-    }
-    for (p, b, settings, skipped) in &m.phys {
-        s.phys_edits.insert(p.clone(), PhysEdit { bytes: read(b)?.into(), settings: settings.clone(), skipped: *skipped });
-    }
+    let s = saves::read(&save_dir_for(layers.top().dir_path()))?;
     let before = state.edits();
     {
         let mut h = held(&state.history.steps);

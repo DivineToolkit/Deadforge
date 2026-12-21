@@ -1,0 +1,359 @@
+//! Saved edits: one entry per edit with the fields it keeps, the blob of each path it writes,
+//! named by its content, and what each of those paths held below it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::path::Path;
+
+use dl_workspace::{Blob, BlobStore, Kind};
+use s2_vpk::Layers;
+use serde::{Deserialize, Serialize};
+
+use super::physics::{PhysEdit, PhysSettings};
+use super::{AnimEdit, Edits, ModelEdit, TexEdit, VfxEdit};
+
+/// The format this build writes and reads.
+pub const FORMAT: u64 = 2;
+
+/// CRC-32 and length of a path's bytes.
+pub type Fingerprint = (u32, usize);
+
+/// The blobs of the last save with their names, by where their bytes are. A blob kept here keeps
+/// its bytes, so the same address and length are the same bytes and are not hashed again.
+#[derive(Default)]
+pub struct Names(BTreeMap<(usize, usize), (Blob, String)>);
+
+#[derive(Serialize, Deserialize)]
+struct Save {
+    format: u64,
+    /// The app version that wrote it.
+    app: String,
+    /// The game build it was made on, when the game was found.
+    game_build: Option<u64>,
+    vpk: String,
+    edits: Vec<Entry>,
+}
+
+/// One edit: its kind and fields, the blob of each path it writes, and the fingerprint of what
+/// each of those paths held below it when it was saved.
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    id: u64,
+    #[serde(flatten)]
+    edit: Saved,
+    out: BTreeMap<String, String>,
+    input: BTreeMap<String, Fingerprint>,
+}
+
+/// What each kind of edit keeps besides its bytes.
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", content = "edit", rename_all = "snake_case")]
+enum Saved {
+    Voice { path: String, muted: bool },
+    Particle { path: String, changed: usize, skipped: usize, hidden: bool },
+    ModelSwap { target: String, source: String, model: String, missing: Vec<String> },
+    Texture { path: String, transparent: f32 },
+    Graph { path: String, swaps: BTreeMap<String, String>, loops: Vec<(usize, bool)> },
+    Clip { path: String, soft: bool, template: Option<String>, placed: Option<(String, String, String)> },
+    Physics { path: String, settings: PhysSettings, skipped: usize },
+}
+
+/// The build of the game under `layers`, when it is an install Steam keeps.
+pub fn game_build(layers: &Layers) -> Option<u64> {
+    let root = layers.base()?.dir_path().ancestors().nth(3)?;
+    dl_game::GameInstall::at(root).ok()?.build_id()
+}
+
+/// Writes `e` into `dir`: the blobs not there yet, then the manifest in one rename, then the
+/// blobs it no longer names. `below` gives what a path holds under a kind.
+pub fn write(
+    dir: &Path,
+    vpk: &str,
+    game_build: Option<u64>,
+    e: &Edits,
+    below: &dyn Fn(Kind, &str) -> Option<Fingerprint>,
+    names: &mut Names,
+) -> Result<(), String> {
+    let err = |e: std::io::Error| e.to_string();
+    let store = BlobStore::new(dir.join("blobs"));
+    std::fs::create_dir_all(dir.join("blobs")).map_err(err)?;
+    let mut now = BTreeMap::new();
+    let edits = entries(
+        e,
+        &mut |b| {
+            let at = (b.as_ptr() as usize, b.len());
+            let n = names.0.get(&at).map_or_else(|| BlobStore::name(b), |(_, n)| n.clone());
+            store.put_as(&n, b).map_err(err)?;
+            now.insert(at, (b.clone(), n.clone()));
+            Ok(n)
+        },
+        below,
+    )?;
+    let m = Save { format: FORMAT, app: env!("CARGO_PKG_VERSION").to_string(), game_build, vpk: vpk.to_string(), edits };
+    let text = serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?;
+    let tmp = dir.join("manifest.json.writing");
+    let mut f = std::fs::File::create(&tmp).map_err(err)?;
+    f.write_all(&text).and_then(|()| f.sync_all()).map_err(err)?;
+    drop(f);
+    std::fs::rename(&tmp, dir.join("manifest.json")).map_err(err)?;
+    // Blobs no edit uses now, left by an earlier save.
+    let _ = store.keep_only(&now.values().map(|(_, n)| n.clone()).collect());
+    names.0 = now;
+    Ok(())
+}
+
+/// The edits saved in `dir`.
+pub fn read(dir: &Path) -> Result<Edits, String> {
+    let bytes = std::fs::read(dir.join("manifest.json")).map_err(|_| "nothing saved for this VPK")?;
+    #[derive(Deserialize)]
+    struct Head {
+        format: Option<u64>,
+    }
+    if let Some(f) = serde_json::from_slice::<Head>(&bytes).ok().and_then(|h| h.format).filter(|f| *f != FORMAT) {
+        return Err(format!("this save is format {f}, and this Deadforge reads format {FORMAT}"));
+    }
+    let m: Save = serde_json::from_slice(&bytes).map_err(|e| format!("the save is damaged: {e}"))?;
+    let store = BlobStore::new(dir.join("blobs"));
+    edits_of(m.edits, &mut |n| store.get(n).map_err(|e| format!("blobs/{n}.bin: {e}")))
+}
+
+/// `e` as entries, in the order a pack applies them; `put` stores a blob and names it.
+fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, below: &dyn Fn(Kind, &str) -> Option<Fingerprint>) -> Result<Vec<Entry>, String> {
+    let mut list = Vec::new();
+    let mut add = |kind: Kind, edit: Saved, files: Vec<(&String, &Blob)>| -> Result<(), String> {
+        let (mut out, mut input) = (BTreeMap::new(), BTreeMap::new());
+        for (p, b) in files {
+            out.insert(p.clone(), put(b)?);
+            // A swap's bytes come from a file outside the mod: what lies below is not its input.
+            let under = if kind == Kind::ModelSwap { None } else { below(kind, p) };
+            if let Some(f) = under {
+                input.insert(p.clone(), f);
+            }
+        }
+        let id = list.len() as u64 + 1;
+        list.push(Entry { id, edit, out, input });
+        Ok(())
+    };
+    let voice: BTreeSet<&String> = e.voice_edits.keys().chain(e.voice_muted.iter()).collect();
+    for p in voice {
+        add(Kind::Voice, Saved::Voice { path: p.clone(), muted: e.voice_muted.contains(p) }, e.voice_edits.get_key_value(p).into_iter().collect())?;
+    }
+    for (p, x) in e.vfx_edits.iter() {
+        add(Kind::Particle, Saved::Particle { path: p.clone(), changed: x.changed, skipped: x.skipped, hidden: x.hidden }, vec![(p, &x.bytes)])?;
+    }
+    for (t, x) in e.model_edits.iter() {
+        let swap = Saved::ModelSwap { target: t.clone(), source: x.source.clone(), model: x.model.clone(), missing: x.missing.clone() };
+        add(Kind::ModelSwap, swap, x.files.iter().collect())?;
+    }
+    for (p, x) in e.tex_edits.iter() {
+        add(Kind::Texture, Saved::Texture { path: p.clone(), transparent: x.transparent }, vec![(p, &x.bytes)])?;
+    }
+    for (p, x) in e.anim_edits.iter() {
+        let graph = Saved::Graph { path: p.clone(), swaps: x.swaps.clone(), loops: x.loops.iter().map(|(k, v)| (*k, *v)).collect() };
+        add(Kind::Graph, graph, vec![(p, &x.bytes)])?;
+    }
+    let clips: BTreeSet<&String> = e.clip_edits.keys().chain(e.soft_clips.iter()).chain(e.clip_templates.keys()).chain(e.placed_clips.keys()).collect();
+    for p in clips {
+        let clip =
+            Saved::Clip { path: p.clone(), soft: e.soft_clips.contains(p), template: e.clip_templates.get(p).cloned(), placed: e.placed_clips.get(p).cloned() };
+        add(Kind::Clip, clip, e.clip_edits.get_key_value(p).into_iter().collect())?;
+    }
+    for (p, x) in e.phys_edits.iter() {
+        add(Kind::Physics, Saved::Physics { path: p.clone(), settings: x.settings.clone(), skipped: x.skipped }, vec![(p, &x.bytes)])?;
+    }
+    Ok(list)
+}
+
+/// The edits `entries` describe; `get` reads a blob by name, once per name.
+fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, String>) -> Result<Edits, String> {
+    let mut seen: BTreeMap<String, Blob> = BTreeMap::new();
+    let mut blob = |n: &String| -> Result<Blob, String> {
+        if let Some(b) = seen.get(n) {
+            return Ok(b.clone());
+        }
+        let b = get(n)?;
+        seen.insert(n.clone(), b.clone());
+        Ok(b)
+    };
+    let mut e = Edits::default();
+    for x in entries {
+        let one = |path: &str| x.out.get(path).ok_or_else(|| format!("the save is damaged: edit {} has no blob for {path}", x.id));
+        match x.edit {
+            Saved::Voice { path, muted } => {
+                if let Some(n) = x.out.get(&path) {
+                    e.voice_edits.insert(path.clone(), blob(n)?);
+                }
+                if muted {
+                    e.voice_muted.insert(path);
+                }
+            }
+            Saved::Particle { path, changed, skipped, hidden } => {
+                let bytes = blob(one(&path)?)?;
+                e.vfx_edits.insert(path, VfxEdit { bytes, changed, skipped, hidden });
+            }
+            Saved::ModelSwap { target, source, model, missing } => {
+                let mut files = BTreeMap::new();
+                for (p, n) in &x.out {
+                    files.insert(p.clone(), blob(n)?);
+                }
+                e.model_edits.insert(target, ModelEdit { source, model, files, missing });
+            }
+            Saved::Texture { path, transparent } => {
+                let bytes = blob(one(&path)?)?;
+                e.tex_edits.insert(path, TexEdit { bytes, transparent });
+            }
+            Saved::Graph { path, swaps, loops } => {
+                let bytes = blob(one(&path)?)?;
+                e.anim_edits.insert(path, AnimEdit { swaps, loops: loops.into_iter().collect(), bytes });
+            }
+            Saved::Clip { path, soft, template, placed } => {
+                if let Some(n) = x.out.get(&path) {
+                    e.clip_edits.insert(path.clone(), blob(n)?);
+                }
+                if soft {
+                    e.soft_clips.insert(path.clone());
+                }
+                if let Some(t) = template {
+                    e.clip_templates.insert(path.clone(), t);
+                }
+                if let Some(p) = placed {
+                    e.placed_clips.insert(path, p);
+                }
+            }
+            Saved::Physics { path, settings, skipped } => {
+                let bytes = blob(one(&path)?)?;
+                e.phys_edits.insert(path, PhysEdit { bytes, settings, skipped });
+            }
+        }
+    }
+    Ok(e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("df-saves-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Every field of every edit, each blob by its name.
+    fn digest(e: &Edits) -> Value {
+        serde_json::to_value(entries(e, &mut |b| Ok(BlobStore::name(b)), &|_, _| None).unwrap()).unwrap()
+    }
+
+    fn b(s: &str) -> Blob {
+        Blob::from(s.as_bytes().to_vec())
+    }
+
+    fn none(_: Kind, _: &str) -> Option<Fingerprint> {
+        None
+    }
+
+    /// An edit of every kind, with what a map may also hold: a muted path without its file, a clip
+    /// that is only a template, two paths with the same bytes.
+    fn every_kind() -> Edits {
+        let mut e = Edits::default();
+        e.voice_edits.insert("sounds/a.vsnd_c".into(), b("voice a"));
+        e.voice_edits.insert("sounds/b.vsnd_c".into(), b("silence"));
+        e.voice_muted.insert("sounds/b.vsnd_c".into());
+        e.voice_muted.insert("sounds/c.vsnd_c".into());
+        e.vfx_edits.insert("particles/p.vpcf_c".into(), VfxEdit { bytes: b("recolored"), changed: 3, skipped: 1, hidden: true });
+        let files = BTreeMap::from([("models/t.vmdl_c".to_string(), b("model")), ("models/m.vtex_c".to_string(), b("shared"))]);
+        let swap = ModelEdit { source: "C:/src_dir.vpk".into(), model: "models/s.vmdl_c".into(), files, missing: vec!["models/gone.vmat_c".into()] };
+        e.model_edits.insert("models/t.vmdl_c".into(), swap);
+        e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("shared"), transparent: 0.3 });
+        let swaps = BTreeMap::from([("x".to_string(), "y".to_string())]);
+        e.anim_edits.insert("models/g.vnmgraph_c".into(), AnimEdit { swaps, loops: BTreeMap::from([(2, true), (5, false)]), bytes: b("graph") });
+        e.clip_edits.insert("models/c.vnmclip_c".into(), b("clip"));
+        e.soft_clips.insert("models/c.vnmclip_c".into());
+        e.clip_templates.insert("models/t.vnmclip_c".into(), "models/slot.vnmclip_c".into());
+        e.placed_clips.insert("models/c.vnmclip_c".into(), ("a".into(), "b".into(), "skel".into()));
+        let settings = PhysSettings { loose: 0.25, ..Default::default() };
+        e.phys_edits.insert("models/t.vmdl_c".into(), PhysEdit { bytes: b("physics"), settings, skipped: 2 });
+        e
+    }
+
+    fn blobs(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir.join("blobs")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn every_kind_comes_back_as_it_was() {
+        let dir = scratch("every-kind");
+        let e = every_kind();
+        let mut names = Names::default();
+        write(&dir, "C:/mods/pak99_dir.vpk", Some(27334807), &e, &none, &mut names).unwrap();
+        let back = read(&dir).unwrap();
+        assert_eq!(digest(&back), digest(&e));
+        assert_eq!(back.tex_edits["panorama/i.vtex_c"].bytes, b("shared"));
+        let m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!((&m["format"], &m["game_build"], &m["vpk"]), (&json!(2), &json!(27334807), &json!("C:/mods/pak99_dir.vpk")));
+        let kinds: Vec<&str> = m["edits"].as_array().unwrap().iter().map(|x| x["kind"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["voice", "voice", "voice", "particle", "model_swap", "texture", "graph", "clip", "clip", "physics"]);
+        assert_eq!(blobs(&dir).len(), 8, "one blob per content");
+        assert_eq!(names.0.len(), 9, "one name per blob the edits hold");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_writes_only_new_blobs_and_removes_the_rest() {
+        let dir = scratch("again");
+        std::fs::create_dir_all(dir.join("blobs")).unwrap();
+        std::fs::write(dir.join("blobs").join("1.bin"), b"left by an older save").unwrap();
+        let mut e = every_kind();
+        let mut names = Names::default();
+        write(&dir, "v", None, &e, &none, &mut names).unwrap();
+        let graph = dir.join("blobs").join(format!("{}.bin", BlobStore::name(b"graph")));
+        let first = std::fs::metadata(&graph).unwrap().modified().unwrap();
+        e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("new picture"), transparent: 0.0 });
+        write(&dir, "v", None, &e, &none, &mut names).unwrap();
+        let mut want: Vec<String> = ["voice a", "silence", "recolored", "model", "shared", "graph", "clip", "physics", "new picture"]
+            .iter()
+            .map(|s| format!("{}.bin", BlobStore::name(s.as_bytes())))
+            .collect();
+        want.sort();
+        assert_eq!(blobs(&dir), want);
+        assert_eq!(std::fs::metadata(&graph).unwrap().modified().unwrap(), first, "a blob already there is not written again");
+        assert!(!dir.join("manifest.json.writing").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_blob_or_entry_is_refused() {
+        let dir = scratch("damaged");
+        write(&dir, "v", None, &every_kind(), &none, &mut Names::default()).unwrap();
+        let text = std::fs::read(dir.join("manifest.json")).unwrap();
+        let graph = BlobStore::name(b"graph");
+        std::fs::write(dir.join("blobs").join(format!("{graph}.bin")), b"grapH").unwrap();
+        assert_eq!(read(&dir).err().unwrap(), format!("blobs/{graph}.bin: the bytes do not match the name: the blob is damaged"));
+        let mut m: Value = serde_json::from_slice(&text).unwrap();
+        m["edits"][3]["out"] = json!({});
+        std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(read(&dir).err().unwrap(), "the save is damaged: edit 4 has no blob for particles/p.vpcf_c");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_damaged_or_other_format_save_is_refused() {
+        let dir = scratch("refused");
+        assert_eq!(read(&dir).err().unwrap(), "nothing saved for this VPK");
+        let refused = |text: &str| {
+            std::fs::write(dir.join("manifest.json"), text).unwrap();
+            read(&dir).err().unwrap()
+        };
+        assert_eq!(refused(r#"{"vpk": "#), "the save is damaged: EOF while parsing a value at line 1 column 8");
+        assert_eq!(refused(r#"{"format": 3, "edits": []}"#), "this save is format 3, and this Deadforge reads format 2");
+        let older = refused(r#"{"vpk": "x", "voice": []}"#);
+        assert!(older.starts_with("the save is damaged: missing field `format`"), "{older}");
+        let short = refused(r#"{"format": 2, "edits": []}"#);
+        assert!(short.starts_with("the save is damaged: missing field `app`"), "{short}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
