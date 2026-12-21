@@ -60,6 +60,17 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, AudioError> {
     contained(|| decode_any(bytes))
 }
 
+/// Whether the decoder reads `bytes` as MP3.
+pub fn is_mp3(bytes: &[u8]) -> bool {
+    use symphonia::core::codecs::CODEC_TYPE_MP3;
+    let probe = || {
+        let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
+        let probed = symphonia::default::get_probe().format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default()).ok()?;
+        probed.format.default_track().map(|t| t.codec_params.codec == CODEC_TYPE_MP3)
+    };
+    check_wav(bytes).is_ok() && std::panic::catch_unwind(probe).ok().flatten().unwrap_or(false)
+}
+
 fn decode_any(bytes: &[u8]) -> Result<Pcm, AudioError> {
     let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
     let probed = symphonia::default::get_probe()

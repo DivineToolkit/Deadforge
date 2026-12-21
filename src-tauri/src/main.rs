@@ -936,6 +936,9 @@ struct ReplaceInfo {
     duration: f64,
     rate: u32,
     channels: u32,
+    /// The user's MP3 was not in the game's shape and was encoded again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    reencoded: bool,
 }
 
 /// Replace clips with the user's sound file (MP3, WAV, OGG, FLAC or M4A).
@@ -965,7 +968,7 @@ fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>)
         edits.insert(clip, compiled.into());
     }
     let info = last.expect("at least one clip");
-    Ok(ReplaceInfo { duration: info.duration, rate: info.rate, channels: info.channels })
+    Ok(ReplaceInfo { duration: info.duration, rate: info.rate, channels: info.channels, reencoded: audio.reencoded })
 }
 
 /// Undo a replacement or a mute.
@@ -1099,6 +1102,13 @@ struct SpreadInfo {
     files: usize,
     /// Most times one file was used.
     max_uses: usize,
+    /// How many of the user's MP3s were not in the game's shape and were encoded again.
+    #[serde(skip_serializing_if = "is_zero")]
+    reencoded: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Replace many clips from several sound files at once: the files are dealt out
@@ -1151,7 +1161,8 @@ fn voice_replace_spread(
         muted.remove(&clip);
         edits.insert(clip, b.into());
     }
-    Ok(SpreadInfo { clips: n, files: mp3s.len(), max_uses: uses.into_iter().max().unwrap_or(0) })
+    let reencoded = mp3s.iter().filter(|m| m.reencoded).count();
+    Ok(SpreadInfo { clips: n, files: mp3s.len(), max_uses: uses.into_iter().max().unwrap_or(0), reencoded })
 }
 
 /// Values the command recorder fixes; never set outside its tests.

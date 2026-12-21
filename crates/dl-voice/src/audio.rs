@@ -13,15 +13,18 @@ pub struct Prepared {
     pub mp3: Vec<u8>,
     /// What the stream was encoded from (interleaved, at its rate); `None` when the stream is the user's own.
     pub samples: Option<Vec<f32>>,
+    /// The user's file was an MP3 and is not kept as it is: decoded and encoded again.
+    pub reencoded: bool,
 }
 
 fn err(e: impl std::fmt::Display) -> VoiceError {
     VoiceError(e.to_string())
 }
 
-/// 44.1 kHz Layer III frames and nothing else, with a LAME tag that gives the gapless length.
+/// 44.1 kHz Layer III frames and nothing else, with a VBR (`Xing`) tag frame and a LAME tag that gives the gapless length.
 fn game_ready(b: &[u8]) -> bool {
-    stream_fields(Stream::Mp3(b)).is_ok_and(|f| f.rate == dl_audio::GAME_RATE) && mp3::scan(b).ok().and_then(|l| l.tag).and_then(|t| t.lame).is_some()
+    stream_fields(Stream::Mp3(b)).is_ok_and(|f| f.rate == dl_audio::GAME_RATE)
+        && mp3::scan(b).ok().and_then(|l| l.tag).is_some_and(|t| t.vbr && t.lame.is_some())
 }
 
 /// The user's sound as the game's voice lines are: an MP3 already in that shape is kept byte for byte,
@@ -29,10 +32,10 @@ fn game_ready(b: &[u8]) -> bool {
 pub fn prepare(bytes: &[u8]) -> Result<Prepared, VoiceError> {
     let trimmed = mp3::trim_tags(bytes);
     if game_ready(trimmed) {
-        return Ok(Prepared { mp3: trimmed.to_vec(), samples: None });
+        return Ok(Prepared { mp3: trimmed.to_vec(), samples: None, reencoded: false });
     }
     let encoded = dl_audio::encode_mp3(&dl_audio::decode(bytes).map_err(err)?).map_err(err)?;
-    Ok(Prepared { mp3: encoded.mp3, samples: Some(encoded.samples) })
+    Ok(Prepared { mp3: encoded.mp3, samples: Some(encoded.samples), reencoded: dl_audio::is_mp3(bytes) })
 }
 
 /// [`prepare`] for a file on disk.
@@ -70,7 +73,7 @@ pub fn silent_mp3(seconds: f64) -> Vec<u8> {
 
 /// A silent version of the clip `donor` (half a second), for muting a line.
 pub fn mint_silent(donor: &[u8]) -> Result<Vec<u8>, VoiceError> {
-    mint_clip(donor, &Prepared { mp3: silent_mp3(0.5), samples: None }).map(|(b, _)| b)
+    mint_clip(donor, &Prepared { mp3: silent_mp3(0.5), samples: None, reencoded: false }).map(|(b, _)| b)
 }
 
 /// The audio of a `.vsnd_c` as MP3 bytes, ready for an `<audio>` element: the stream the engine reads.
@@ -132,7 +135,8 @@ mod tests {
         let mut junk = vec![0xFF, 0, 1, 2];
         junk.extend(&mp3);
         let p = prepare(&junk).unwrap();
-        assert!(p.samples.is_some() && p.mp3 != mp3);
+        assert!(p.samples.is_some() && p.mp3 != mp3 && p.reencoded);
+        assert!(!prepare(&wav(44100, 1, 4410)).unwrap().reencoded);
     }
 
     #[test]
@@ -140,16 +144,19 @@ mod tests {
         let kept = mp3(44100, false, true);
         let l = mp3::scan(&kept).unwrap();
         assert!(l.tag.as_ref().is_some_and(|t| t.vbr && t.lame.is_some()));
-        assert_eq!(prepare(&kept).unwrap(), Prepared { mp3: kept.clone(), samples: None });
+        assert_eq!(prepare(&kept).unwrap(), Prepared { mp3: kept.clone(), samples: None, reencoded: false });
         // No tag frame: no gapless length.
         let untagged = mp3(44100, false, false);
         assert!(mp3::scan(&untagged).unwrap().tag.is_none() && stream_fields(Stream::Mp3(&untagged)).is_ok());
         // 48 kHz: the game's clips are all 44.1 kHz.
         let high = mp3(48000, false, true);
         assert!(stream_fields(Stream::Mp3(&high)).is_ok_and(|f| f.rate == 48000));
-        for (name, input) in [("untagged", untagged), ("48 kHz", high)] {
+        // Constant bitrate, an `Info` tag: no game clip has that shape.
+        let constant = mp3(44100, true, true);
+        assert!(mp3::scan(&constant).unwrap().tag.is_some_and(|t| !t.vbr && t.lame.is_some()));
+        for (name, input) in [("untagged", untagged), ("48 kHz", high), ("constant", constant)] {
             let p = prepare(&input).unwrap();
-            assert!(p.samples.is_some() && p.mp3 != input, "{name}");
+            assert!(p.samples.is_some() && p.mp3 != input && p.reencoded, "{name}");
             assert_eq!(stream_fields(Stream::Mp3(&p.mp3)).unwrap().rate, 44100, "{name}");
             assert!(mp3::scan(&p.mp3).unwrap().tag.is_some_and(|t| t.vbr && t.lame.is_some_and(|l| l.crc_ok)), "{name}");
         }
