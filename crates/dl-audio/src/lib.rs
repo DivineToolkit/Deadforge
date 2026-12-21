@@ -10,6 +10,26 @@ use std::fmt;
 mod codec;
 pub use codec::{decode, encode_mp3, Encoded, GAME_RATE};
 
+/// Sample rates read or resampled: the lowest MP3 rate to the highest common studio rate.
+pub const MIN_RATE: u32 = 8_000;
+pub const MAX_RATE: u32 = 384_000;
+/// Longest audio decoded or encoded; the game's longest sound is under five minutes.
+pub const MAX_SECONDS: u32 = 600;
+
+pub(crate) fn check_rate(rate: u32) -> Result<(), AudioError> {
+    if !(MIN_RATE..=MAX_RATE).contains(&rate) {
+        return bad(format!("sample rate {rate} Hz: audio files are {MIN_RATE} to {MAX_RATE} Hz"));
+    }
+    Ok(())
+}
+
+pub(crate) fn check_length(frames: usize, rate: u32) -> Result<(), AudioError> {
+    if frames as u64 > u64::from(rate) * u64::from(MAX_SECONDS) {
+        return bad(format!("the audio is longer than {} minutes, the longest allowed", MAX_SECONDS / 60));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pcm {
     pub rate: u32,
@@ -318,12 +338,15 @@ pub fn peaks(pcm: &Pcm, n: usize) -> Vec<f32> {
 }
 
 /// Linear-interpolation resample to a new rate (keeps duration and pitch).
-pub fn resample(pcm: &Pcm, to: u32) -> Pcm {
-    if to == pcm.rate || pcm.is_empty() || to == 0 {
-        return pcm.clone();
+pub fn resample(pcm: &Pcm, to: u32) -> Result<Pcm, AudioError> {
+    check_rate(pcm.rate)?;
+    check_rate(to)?;
+    check_length(pcm.len(), pcm.rate)?;
+    if to == pcm.rate || pcm.is_empty() {
+        return Ok(pcm.clone());
     }
     let factor = pcm.rate as f64 / to as f64; // source samples per output sample
-    Pcm { rate: to, data: pcm.data.iter().map(|c| change_speed(c, factor)).collect() }
+    Ok(Pcm { rate: to, data: pcm.data.iter().map(|c| change_speed(c, factor)).collect() })
 }
 
 /// Read samples `factor` times faster (output is `len / factor` long).

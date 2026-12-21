@@ -1,6 +1,8 @@
 //! Decode (symphonia) and MP3 encode (LAME) in the shape of the game's voice lines.
 
-use crate::{resample, AudioError, Pcm};
+use crate::{check_length, check_rate, resample, AudioError, Pcm};
+#[cfg(test)]
+use crate::{MAX_RATE, MAX_SECONDS, MIN_RATE};
 use std::io::Cursor;
 
 use symphonia::core::{
@@ -14,14 +16,60 @@ fn enc_err(m: impl std::fmt::Debug) -> AudioError {
     AudioError::Encode(format!("{m:?}"))
 }
 
+/// A panic in the decoder becomes an error.
+fn contained(f: impl FnOnce() -> Result<Pcm, AudioError>) -> Result<Pcm, AudioError> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err(dec_err("the decoder failed on this file")))
+}
+
+fn word(b: &[u8], at: usize) -> Option<u32> {
+    b.get(at..at + 4).map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+}
+
+/// The WAV header fields the decoder trusts: channels, rate and the data size.
+fn check_wav(b: &[u8]) -> Result<(), AudioError> {
+    if b.get(..4) != Some(b"RIFF") || b.get(8..12) != Some(b"WAVE") {
+        return Ok(());
+    }
+    let mut at = 12;
+    while let (Some(id), Some(size)) = (b.get(at..at + 4), word(b, at + 4)) {
+        let body = at + 8;
+        match id {
+            b"fmt " => {
+                let channels = b.get(body + 2..body + 4).map_or(0, |c| u16::from_le_bytes([c[0], c[1]]));
+                if channels == 0 {
+                    return Err(dec_err("the file has no channels"));
+                }
+                check_rate(word(b, body + 4).unwrap_or(0))?;
+            }
+            b"data" => {
+                if size as usize > b.len() - body {
+                    return Err(dec_err(format!("the file is cut short: its audio data claims {size} bytes, {} are there", b.len() - body)));
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        at = body + size as usize + (size as usize & 1);
+    }
+    Ok(())
+}
+
 /// Decode MP3, WAV, OGG, FLAC or M4A bytes. The format is detected from the content.
 pub fn decode(bytes: &[u8]) -> Result<Pcm, AudioError> {
+    check_wav(bytes)?;
+    contained(|| decode_any(bytes))
+}
+
+fn decode_any(bytes: &[u8]) -> Result<Pcm, AudioError> {
     let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
     let probed = symphonia::default::get_probe()
         .format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default())
         .map_err(|_| dec_err("not a supported audio file (MP3, WAV, OGG, FLAC, M4A)"))?;
     let mut format = probed.format;
     let track = format.default_track().ok_or_else(|| dec_err("no audio track"))?.clone();
+    if let Some(rate) = track.codec_params.sample_rate {
+        check_rate(rate)?;
+    }
     let mut decoder = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default()).map_err(dec_err)?;
 
     let mut rate = track.codec_params.sample_rate.unwrap_or(0);
@@ -45,7 +93,11 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, AudioError> {
         };
         let spec = *buf.spec();
         rate = spec.rate;
+        check_rate(rate)?;
         let ch = spec.channels.count();
+        if ch == 0 {
+            return Err(dec_err("the file has no channels"));
+        }
         if data.is_empty() {
             data = vec![Vec::new(); ch];
         }
@@ -59,6 +111,7 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, AudioError> {
                 c.push(*s);
             }
         }
+        check_length(data[0].len(), rate)?;
     }
 
     if rate == 0 || data.is_empty() || data[0].is_empty() {
@@ -87,11 +140,13 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
     if pcm.is_empty() || pcm.channels() == 0 {
         return Err(AudioError::Invalid("nothing to encode".into()));
     }
+    check_rate(pcm.rate)?;
+    check_length(pcm.len(), pcm.rate)?;
     let owned;
     let pcm = if pcm.rate == GAME_RATE {
         pcm
     } else {
-        owned = resample(pcm, GAME_RATE);
+        owned = resample(pcm, GAME_RATE)?;
         &owned
     };
     let chans: Vec<Vec<f32>> = pcm.data.iter().take(2).map(|c| c.iter().map(|s| s.clamp(-1.0, 1.0)).collect()).collect();
@@ -161,6 +216,83 @@ mod tests {
             w.extend(s.to_le_bytes());
         }
         w
+    }
+
+    /// A WAV of format `tag` (1 PCM, 3 float) whose data size field says `declared`.
+    fn wav_raw(tag: u16, ch: u16, rate: u32, bits: u16, data: &[u8], declared: u32) -> Vec<u8> {
+        let mut w = Vec::new();
+        w.extend(b"RIFF");
+        w.extend((36 + data.len() as u32).to_le_bytes());
+        w.extend(b"WAVEfmt ");
+        w.extend(16u32.to_le_bytes());
+        w.extend(tag.to_le_bytes());
+        w.extend(ch.to_le_bytes());
+        w.extend(rate.to_le_bytes());
+        w.extend(rate.wrapping_mul(u32::from(ch) * u32::from(bits / 8)).to_le_bytes());
+        w.extend((ch * bits / 8).to_le_bytes());
+        w.extend(bits.to_le_bytes());
+        w.extend(b"data");
+        w.extend(declared.to_le_bytes());
+        w.extend(data);
+        w
+    }
+
+    fn pcm16(n: usize, ch: u16) -> Vec<u8> {
+        (0..n * ch as usize).flat_map(|i| (((i as f32 * 0.1).sin() * 8000.0) as i16).to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn a_rate_no_audio_file_has_is_refused_before_decoding() {
+        for rate in [0, 1, 4410, 1_000_000, u32::MAX] {
+            let e = decode(&wav_raw(1, 1, rate, 16, &pcm16(4410, 1), 8820)).unwrap_err().to_string();
+            assert!(e.contains("sample rate"), "{rate}: {e}");
+        }
+        for rate in [MIN_RATE, MAX_RATE] {
+            assert_eq!(decode(&wav_raw(1, 1, rate, 16, &pcm16(4410, 1), 8820)).unwrap().rate, rate);
+        }
+        let low = Pcm { rate: 1, data: vec![vec![0.1; 4410]] };
+        assert!(resample(&low, GAME_RATE).is_err() && encode_mp3(&low).is_err());
+        assert!(resample(&Pcm { rate: 48000, data: vec![vec![0.1; 10]] }, 0).is_err());
+    }
+
+    #[test]
+    fn no_channels_or_no_frames_is_refused() {
+        assert!(decode(&wav_raw(1, 0, 44100, 16, &pcm16(100, 1), 200)).unwrap_err().to_string().contains("channels"));
+        assert!(decode(&wav_raw(1, 1, 44100, 16, &[], 0)).unwrap_err().to_string().contains("no audio"));
+        assert!(encode_mp3(&Pcm { rate: 44100, data: vec![] }).is_err());
+    }
+
+    #[test]
+    fn more_than_two_channels_keep_the_first_two() {
+        let p = decode(&wav_raw(1, 6, 48000, 16, &pcm16(4800, 6), 4800 * 12)).unwrap();
+        assert_eq!((p.channels(), p.len()), (6, 4800));
+        assert_eq!(encode_mp3(&p).unwrap().channels, 2);
+    }
+
+    #[test]
+    fn a_declared_length_past_the_data_is_refused() {
+        for declared in [8822, 1 << 30, u32::MAX] {
+            let e = decode(&wav_raw(1, 1, 44100, 16, &pcm16(4410, 1), declared)).unwrap_err().to_string();
+            assert!(e.contains("cut short"), "{declared}: {e}");
+        }
+        assert_eq!(decode(&wav_raw(1, 1, 44100, 16, &pcm16(4410, 1), 8820)).unwrap().len(), 4410);
+    }
+
+    #[test]
+    fn audio_longer_than_the_limit_is_refused() {
+        let n = MIN_RATE as usize * (MAX_SECONDS as usize + 1);
+        let e = decode(&wav_raw(1, 1, MIN_RATE, 8, &vec![128u8; n], n as u32)).unwrap_err().to_string();
+        assert!(e.contains("minutes"), "{e}");
+        let long = Pcm { rate: MIN_RATE, data: vec![vec![0.0; n]] };
+        assert!(encode_mp3(&long).unwrap_err().to_string().contains("minutes"));
+        let at_limit = MIN_RATE as usize * MAX_SECONDS as usize;
+        assert!(decode(&wav_raw(1, 1, MIN_RATE, 8, &vec![128u8; at_limit], at_limit as u32)).is_ok());
+    }
+
+    #[test]
+    fn a_panic_in_the_decoder_is_an_error() {
+        let e = contained(|| -> Result<Pcm, AudioError> { panic!("inside") }).unwrap_err();
+        assert!(e.to_string().contains("could not read"), "{e}");
     }
 
     #[test]
