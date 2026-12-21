@@ -1,5 +1,5 @@
-use morphic::VsndAudio;
 use s2_resource::{FourCC, Resource};
+use s2_sound::Sound;
 use s2_vpk::{VpkArchive, VpkEntry};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -66,11 +66,8 @@ fn equivalent(a: &[u8], b: &[u8], kind: Kind) -> Option<bool> {
     if s2_kv3::decode(x.find(payload)?.1).ok()?.to_value() != s2_kv3::decode(y.find(payload)?.1).ok()?.to_value() {
         return Some(false);
     }
-    Some(match (morphic::extract_vsnd_audio(a).ok()?, morphic::extract_vsnd_audio(b).ok()?) {
-        (VsndAudio::Mp3(l), VsndAudio::Mp3(r)) => l == r,
-        (VsndAudio::WavPcm16 { wav: l, .. }, VsndAudio::WavPcm16 { wav: r, .. }) => l == r,
-        _ => false,
-    })
+    // The stream from the size field on, as the engine reads it.
+    Some(Sound::parse(a).ok()?.stream() == Sound::parse(b).ok()?.stream())
 }
 
 #[cfg(test)]
@@ -80,9 +77,9 @@ mod tests {
     use s2_vpk::{write_vpk, Layers};
     use std::collections::BTreeMap;
 
-    /// A resource file: the blocks, then `tail`.
+    /// A resource file of the version sounds have: the blocks, then `tail`.
     fn resource(blocks: &[([u8; 4], &[u8])], tail: &[u8]) -> Vec<u8> {
-        let mut out = s2_resource::ResourceBuf::new(0);
+        let mut out = s2_resource::ResourceBuf::new(5);
         for (kind, data) in blocks {
             out.push(FourCC(*kind), *data).unwrap();
         }
@@ -135,6 +132,16 @@ mod tests {
         // Not something we can decode: never called equal.
         assert_ne!(same(&clip(b"valve", b"x", -1, b"not an mp3")), Some(true));
         assert_ne!(same(&stock[..40]), Some(true));
+    }
+
+    #[test]
+    fn a_clip_whose_stream_is_not_at_the_size_field_is_not_stock() {
+        let stock = clip(b"valve", b"x", -1, &mp3(0));
+        // The same blocks and settings with bytes before the stream: the engine plays them too.
+        let mut moved = stock.clone();
+        let at = stock.len() - mp3(0).len();
+        moved.splice(at..at, [0u8; 7]);
+        assert_eq!(equivalent(&stock, &moved, Kind::Voice), Some(false));
     }
 
     const CARD: &str = "panorama/images/heroes/nurse_card_psd.vtex_c";

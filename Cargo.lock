@@ -684,6 +684,7 @@ dependencies = [
  "s2-loc",
  "s2-panorama",
  "s2-resource",
+ "s2-sound",
  "s2-testkit",
  "s2-texture",
  "s2-vpk",
