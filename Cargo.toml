@@ -18,6 +18,7 @@ dl-voice = { path = "crates/dl-voice" }
 dl-workspace = { path = "crates/dl-workspace" }
 s2-kv3 = { path = "../DTK/deadlock-toolkit/crates/s2-kv3" }
 s2-loc = { path = "../DTK/deadlock-toolkit/crates/s2-loc" }
+s2-panorama = { path = "../DTK/deadlock-toolkit/crates/s2-panorama" }
 s2-resource = { path = "../DTK/deadlock-toolkit/crates/s2-resource", features = ["kv3"] }
 s2-sound = { path = "../DTK/deadlock-toolkit/crates/s2-sound" }
 s2-testkit = { path = "../DTK/deadlock-toolkit/crates/s2-testkit" }

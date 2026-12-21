@@ -170,17 +170,16 @@ pub fn select_text(code: String, state: State<AppState>) -> Result<HeroText, Str
 
 // ---- The title ------------------------------------------------------------------------------
 
-/// A title file's DATA is the SVG's CRC-32, two zero bytes, then the SVG as text.
+/// A title file's SVG, read as the engine reads a vector image: past its image table.
 fn title_svg(file: &[u8]) -> Option<String> {
-    let r = Resource::parse(file).ok()?;
-    String::from_utf8(r.data().ok()?.get(6..)?.to_vec()).ok()
+    s2_panorama::File::parse(file, s2_panorama::Kind::VectorImage).ok()?.svg().ok().map(str::to_owned)
 }
 
+/// The donor with its DATA made new for `svg`; the engine reads nothing else of a vector image.
 pub(crate) fn title_file(donor: &[u8], svg: &str) -> Result<Vec<u8>, String> {
-    let mut data = crc32fast::hash(svg.as_bytes()).to_le_bytes().to_vec();
-    data.extend_from_slice(&[0, 0]);
-    data.extend_from_slice(svg.as_bytes());
-    let mut out = Resource::parse(donor).map_err(|e| e.to_string())?.to_buf();
+    let r = Resource::parse(donor).map_err(|e| e.to_string())?;
+    let data = s2_panorama::Data::vector_image(svg, r.version()).to_bytes();
+    let mut out = r.to_buf();
     out.replace_kind(FourCC::DATA, data).map_err(|e| e.to_string())?;
     out.set_tail(Vec::new());
     Ok(out.encode())
@@ -912,6 +911,24 @@ mod tests {
         assert!(draw_text(&font, 0, "", "#ffffff", 0.0).is_err());
         assert!(draw_text(&font, 0, "\u{e000}", "#ffffff", 0.0).is_err());
         assert!(draw_text(&font, 0, "Bob", "red\"/>", 0.0).is_err());
+    }
+
+    #[test]
+    fn a_title_is_read_past_the_image_table() {
+        let mut data = 0u32.to_le_bytes().to_vec();
+        data.extend_from_slice(&1u16.to_le_bytes());
+        data.extend_from_slice(b"a.vsvg\0");
+        data.extend_from_slice(&[0; 4]);
+        data.extend_from_slice(b"<svg/>");
+        let mut donor = s2_resource::ResourceBuf::new(2);
+        donor.push(FourCC::DATA, data).unwrap();
+        let donor = donor.encode();
+        assert_eq!(title_svg(&donor).as_deref(), Some("<svg/>"));
+        let out = title_file(&donor, "<svg/>").unwrap();
+        let mut want = crc32fast::hash(b"<svg/>").to_le_bytes().to_vec();
+        want.extend_from_slice(&[0, 0]);
+        want.extend_from_slice(b"<svg/>");
+        assert_eq!(Resource::parse(&out).unwrap().data().unwrap(), &want[..]);
     }
 
     #[test]

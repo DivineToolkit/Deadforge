@@ -682,6 +682,7 @@ dependencies = [
  "morphic",
  "s2-kv3",
  "s2-loc",
+ "s2-panorama",
  "s2-resource",
  "s2-testkit",
  "s2-texture",
@@ -3205,6 +3206,16 @@ name = "s2-loc"
 version = "0.1.0"
 dependencies = [
  "s2-kv1",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "s2-panorama"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "s2-kv1",
+ "s2-resource",
  "thiserror 2.0.21",
 ]
 
