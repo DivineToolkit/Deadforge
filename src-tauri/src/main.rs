@@ -100,6 +100,23 @@ struct Edits {
     phys_edits: Shared<std::collections::BTreeMap<String, physics::PhysEdit>>,
 }
 
+impl Edits {
+    /// Every map is the very one `other` holds, so nothing was written between the two.
+    fn same_as(&self, other: &Edits) -> bool {
+        Shared::ptr_eq(&self.voice_edits, &other.voice_edits)
+            && Shared::ptr_eq(&self.voice_muted, &other.voice_muted)
+            && Shared::ptr_eq(&self.vfx_edits, &other.vfx_edits)
+            && Shared::ptr_eq(&self.tex_edits, &other.tex_edits)
+            && Shared::ptr_eq(&self.anim_edits, &other.anim_edits)
+            && Shared::ptr_eq(&self.clip_edits, &other.clip_edits)
+            && Shared::ptr_eq(&self.soft_clips, &other.soft_clips)
+            && Shared::ptr_eq(&self.clip_templates, &other.clip_templates)
+            && Shared::ptr_eq(&self.placed_clips, &other.placed_clips)
+            && Shared::ptr_eq(&self.model_edits, &other.model_edits)
+            && Shared::ptr_eq(&self.phys_edits, &other.phys_edits)
+    }
+}
+
 #[derive(Clone)]
 struct ModelEdit {
     /// Where the new model came from (a VPK or a `.vmdl_c` on disk) and its path there.
@@ -2514,7 +2531,11 @@ fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec
         let mut g = held(&state.store);
         let gone: Vec<String> = match targets {
             Some(t) => t.into_iter().filter(|x| g.model_edits.remove(x).is_some()).collect(),
-            None => std::mem::take(&mut *g.model_edits).into_keys().collect(),
+            None => {
+                let all = g.model_edits.keys().cloned().collect();
+                g.model_edits = Shared::default();
+                all
+            }
         };
         // Physics tuned on the swapped model goes with it, as when the model is replaced.
         g.phys_edits.retain(|p, _| !gone.contains(p));

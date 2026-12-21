@@ -79,7 +79,13 @@ pub fn undo_checkpoint(label: String, state: State<AppState>) {
 /// The edit after the last checkpoint failed: forget that checkpoint, and the unsaved mark it set.
 #[tauri::command]
 pub fn undo_discard(state: State<AppState>) {
-    held(&state.history.steps).discard();
+    discard_checkpoint(&state);
+}
+
+/// Puts the unsaved mark back only when the store is still the one the checkpoint saw.
+fn discard_checkpoint(s: &AppState) {
+    let now = s.edits();
+    held(&s.history.steps).discard(|then| now.same_as(then));
 }
 
 /// Put the edits back to the last checkpoint. Returns what was undone.
@@ -681,5 +687,27 @@ mod tests {
         let file = "\u{feff}\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"hero_astro:n\" \"Old\"\r\n\t\t\"HERO_ASTRO:n\" \"Holliday\"\r\n\t\t\"hero_bull\" \"A\\tb\"\r\n\t\t\"hero_bull:f\" \"Not a name\"\r\n\t\t\"Steam_RP_hero_bull\" \"Playing\"\r\n\t}\r\n}\r\n";
         let want = BTreeMap::from([("astro".to_string(), "Holliday".to_string()), ("bull".to_string(), "A\\tb".to_string())]);
         assert_eq!(names_in(file.as_bytes()), want);
+    }
+
+    fn checkpoint(s: &AppState, label: &str) {
+        let now = s.edits();
+        held(&s.history.steps).checkpoint(label.into(), now);
+    }
+
+    #[test]
+    fn a_refused_edit_that_wrote_nothing_leaves_the_mod_clean() {
+        let s = AppState::default();
+        checkpoint(&s, "refused");
+        discard_checkpoint(&s);
+        assert!(!held(&s.history.steps).dirty());
+    }
+
+    #[test]
+    fn a_partial_write_before_a_failure_keeps_the_unsaved_mark() {
+        let s = AppState::default();
+        checkpoint(&s, "swap");
+        held(&s.store).voice_edits.insert("sounds/a.vsnd_c".into(), vec![1u8].into());
+        discard_checkpoint(&s);
+        assert!(held(&s.history.steps).dirty());
     }
 }

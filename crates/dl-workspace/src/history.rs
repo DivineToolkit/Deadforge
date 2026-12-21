@@ -12,8 +12,8 @@ pub struct History<S> {
     undo: VecDeque<(String, S)>,
     redo: Vec<(String, S)>,
     dirty: bool,
-    /// `dirty` from before the last checkpoint, while that checkpoint can still be discarded.
-    before: Option<bool>,
+    /// `dirty` and the redo steps from before the last checkpoint, while it can still be discarded.
+    before: Option<(bool, Vec<(String, S)>)>,
     levels: usize,
 }
 
@@ -31,20 +31,20 @@ impl<S> History<S> {
 
     /// Before an edit: remembers `now` under `label`, forgets what could be redone.
     pub fn checkpoint(&mut self, label: String, now: S) {
-        self.before = Some(self.dirty);
+        self.before = Some((self.dirty, std::mem::take(&mut self.redo)));
         self.undo.push_back((label, now));
-        while self.undo.len() > self.levels {
-            self.undo.pop_front();
-        }
-        self.redo.clear();
+        self.trim();
         self.dirty = true;
     }
 
-    /// The edit after the last checkpoint failed: forget the checkpoint, and the unsaved mark it set.
-    pub fn discard(&mut self) {
-        if self.undo.pop_back().is_some() {
-            if let Some(d) = self.before.take() {
-                self.dirty = d;
+    /// The edit after the last checkpoint failed: forget the checkpoint. When `unchanged(snapshot)`
+    /// says nothing was written since, the unsaved mark and the redo steps come back too.
+    pub fn discard(&mut self, unchanged: impl FnOnce(&S) -> bool) {
+        let Some((_, then)) = self.undo.pop_back() else { return };
+        if let Some((dirty, redo)) = self.before.take() {
+            if unchanged(&then) {
+                self.dirty = dirty;
+                self.redo = redo;
             }
         }
     }
@@ -68,6 +68,7 @@ impl<S> History<S> {
     /// An undo step that is not an edit (loading a save): what could be redone stays.
     pub fn push(&mut self, label: String, now: S) {
         self.undo.push_back((label, now));
+        self.trim();
         self.before = None;
     }
 
@@ -94,6 +95,12 @@ impl<S> History<S> {
 
     pub fn next_redo(&self) -> Option<&str> {
         self.redo.last().map(|(l, _)| l.as_str())
+    }
+
+    fn trim(&mut self) {
+        while self.undo.len() > self.levels {
+            self.undo.pop_front();
+        }
     }
 
     fn changed(&mut self) {
@@ -146,13 +153,24 @@ mod tests {
     fn discarding_puts_back_the_unsaved_mark() {
         let mut h = History::new(30);
         h.checkpoint("refused".into(), 0);
-        h.discard();
+        h.discard(|_| true);
         assert_eq!(labels(&h), (None, None, false));
         h.checkpoint("kept".into(), 0);
         h.checkpoint("refused".into(), 1);
-        h.discard();
+        h.discard(|_| true);
         assert_eq!(labels(&h), (Some("kept"), None, true));
-        h.discard();
+        h.discard(|_| true);
+        assert_eq!(labels(&h), (None, None, true));
+    }
+
+    #[test]
+    fn discarding_after_a_write_keeps_the_mark_and_the_redo_loss() {
+        let mut h = History::new(30);
+        h.checkpoint("one".into(), 0);
+        h.undo(1);
+        h.saved();
+        h.checkpoint("partly done".into(), 0);
+        h.discard(|_| false);
         assert_eq!(labels(&h), (None, None, true));
     }
 
@@ -167,5 +185,43 @@ mod tests {
         h.clear();
         assert_eq!(labels(&h), (None, None, false));
         assert_eq!(History::<u32>::default().levels, LEVELS);
+    }
+
+    #[test]
+    fn discarding_after_an_undo_and_redo_keeps_the_mark() {
+        let mut h = History::new(30);
+        h.checkpoint("one".into(), 0);
+        h.undo(1);
+        h.redo(0);
+        h.discard(|_| true);
+        assert_eq!(labels(&h), (None, None, true));
+    }
+
+    #[test]
+    fn discarding_with_nothing_to_undo_changes_nothing() {
+        let mut h = History::<u32>::new(30);
+        h.discard(|_| true);
+        assert_eq!(labels(&h), (None, None, false));
+    }
+
+    #[test]
+    fn a_refused_edit_keeps_what_could_be_redone() {
+        let mut h = History::new(30);
+        h.checkpoint("one".into(), 0);
+        h.undo(1);
+        h.checkpoint("refused".into(), 0);
+        h.discard(|_| true);
+        assert_eq!(labels(&h), (None, Some("one"), true));
+    }
+
+    #[test]
+    fn loading_keeps_only_the_last_levels() {
+        let mut h = History::new(2);
+        for i in 0..4 {
+            h.push(format!("load {i}"), i);
+        }
+        assert_eq!(h.undo(9), Some(("load 3".to_string(), 3)));
+        assert_eq!(h.undo(9), Some(("load 2".to_string(), 2)));
+        assert_eq!(h.undo(9), None);
     }
 }
