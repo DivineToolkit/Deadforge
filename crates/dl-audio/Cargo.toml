@@ -11,6 +11,7 @@ symphonia = { workspace = true, features = ["mp3", "wav", "ogg", "vorbis", "flac
 mp3lame-encoder.workspace = true
 
 [dev-dependencies]
+s2-sound.workspace = true
 serde_json.workspace = true
 
 [lints]

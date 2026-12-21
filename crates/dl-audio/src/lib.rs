@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 mod codec;
-pub use codec::{decode, encode_mp3};
+pub use codec::{decode, encode_mp3, Encoded, GAME_RATE};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pcm {

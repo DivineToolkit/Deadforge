@@ -1,4 +1,4 @@
-//! Decode (symphonia) and MP3 encode (LAME).
+//! Decode (symphonia) and MP3 encode (LAME) in the shape of the game's voice lines.
 
 use crate::{resample, AudioError, Pcm};
 use std::io::Cursor;
@@ -67,35 +67,43 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, AudioError> {
     Ok(Pcm { rate, data })
 }
 
-const MP3_RATES: [u32; 9] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000];
+/// The rate of every voice line the game ships.
+pub const GAME_RATE: u32 = 44100;
 
-fn to_i16(c: &[f32]) -> Vec<i16> {
-    c.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).collect()
+/// An MP3 and the samples it was made from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Encoded {
+    pub mp3: Vec<u8>,
+    /// What was encoded: channels interleaved, at [`GAME_RATE`], clipped to full scale.
+    pub samples: Vec<f32>,
+    pub channels: u32,
 }
 
-/// Encode as 128 kbps MP3 (mono stays mono; more than two channels keeps the first two).
-/// A sample rate MP3 cannot carry is resampled to 44.1 kHz first. Samples past full scale
-/// are clipped, so normalize or lower the gain first if an edit pushed the level up.
-pub fn encode_mp3(pcm: &Pcm) -> Result<Vec<u8>, AudioError> {
-    use mp3lame_encoder::{Bitrate, Builder, DualPcm, FlushNoGap, MonoPcm, Quality};
+/// Encode as the game's voice lines are: VBR MP3 at 44.1 kHz, mono or stereo (more than two channels keep
+/// the first two), with a LAME tag frame that gives the gapless length. Samples past full scale are clipped.
+pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
+    use mp3lame_encoder::{Builder, DualPcm, FlushGap, MonoPcm, Quality, VbrMode};
 
     if pcm.is_empty() || pcm.channels() == 0 {
         return Err(AudioError::Invalid("nothing to encode".into()));
     }
     let owned;
-    let pcm = if MP3_RATES.contains(&pcm.rate) {
+    let pcm = if pcm.rate == GAME_RATE {
         pcm
     } else {
-        owned = resample(pcm, 44100);
+        owned = resample(pcm, GAME_RATE);
         &owned
     };
-    let stereo = pcm.channels() >= 2;
+    let chans: Vec<Vec<f32>> = pcm.data.iter().take(2).map(|c| c.iter().map(|s| s.clamp(-1.0, 1.0)).collect()).collect();
+    let stereo = chans.len() == 2;
 
     let mut b = Builder::new().ok_or_else(|| AudioError::Encode("LAME did not start".into()))?;
     b.set_num_channels(if stereo { 2 } else { 1 }).map_err(enc_err)?;
-    b.set_sample_rate(pcm.rate).map_err(enc_err)?;
-    b.set_brate(Bitrate::Kbps128).map_err(enc_err)?;
-    b.set_quality(Quality::Best).map_err(enc_err)?;
+    b.set_sample_rate(GAME_RATE).map_err(enc_err)?;
+    b.set_vbr_mode(VbrMode::Mtrh).map_err(enc_err)?;
+    b.set_vbr_quality(Quality::NearBest).map_err(enc_err)?;
+    b.set_quality(Quality::NearBest).map_err(enc_err)?;
+    b.set_to_write_vbr_tag(true).map_err(enc_err)?;
     let mut enc = b.build().map_err(enc_err)?;
 
     let n = pcm.len();
@@ -103,20 +111,24 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Vec<u8>, AudioError> {
     // The encoder writes into spare capacity, so reserve what LAME says it may need.
     out.reserve(mp3lame_encoder::max_required_buffer_size(n));
     let written = if stereo {
-        let (l, r) = (to_i16(&pcm.data[0]), to_i16(&pcm.data[1]));
-        enc.encode(DualPcm { left: &l, right: &r }, out.spare_capacity_mut())
+        enc.encode(DualPcm { left: &chans[0], right: &chans[1] }, out.spare_capacity_mut())
     } else {
-        let m = to_i16(&pcm.data[0]);
-        enc.encode(MonoPcm(&m), out.spare_capacity_mut())
+        enc.encode(MonoPcm(&chans[0]), out.spare_capacity_mut())
     }
     .map_err(enc_err)?;
     // SAFETY: the encoder reports how many bytes of the spare capacity it initialised.
     unsafe { out.set_len(out.len() + written) };
 
     out.reserve(7200); // LAME's documented minimum for the final flush
-    let written = enc.flush::<FlushNoGap>(out.spare_capacity_mut()).map_err(enc_err)?;
+    let written = enc.flush::<FlushGap>(out.spare_capacity_mut()).map_err(enc_err)?;
     unsafe { out.set_len(out.len() + written) };
-    Ok(out)
+
+    // The first frame was written empty; the tag that fills it is known only after the flush.
+    let mut tag = Vec::with_capacity(enc.lame_tag_size());
+    let len = enc.lame_tag_encode_to_vec(&mut tag).ok_or_else(|| AudioError::Encode("LAME wrote no tag frame".into()))?.get();
+    out.get_mut(..len).ok_or_else(|| AudioError::Encode("the tag frame is longer than the stream".into()))?.copy_from_slice(&tag);
+    let samples = if stereo { chans[0].iter().zip(&chans[1]).flat_map(|(l, r)| [*l, *r]).collect() } else { chans[0].clone() };
+    Ok(Encoded { mp3: out, samples, channels: chans.len() as u32 })
 }
 
 #[cfg(test)]
@@ -166,20 +178,34 @@ mod tests {
     }
 
     #[test]
-    fn mp3_round_trip_keeps_rate_channels_and_length() {
+    fn mp3_round_trip_keeps_channels_and_length_at_the_games_rate() {
         for (rate, ch) in [(44100u32, 1usize), (48000, 2), (22050, 1)] {
             let p = tone(rate, ch, 0.7);
-            let mp3 = encode_mp3(&p).unwrap();
+            let mp3 = encode_mp3(&p).unwrap().mp3;
             assert!(mp3.len() > 500);
             let back = decode(&mp3).unwrap();
-            assert_eq!((back.rate, back.channels()), (rate, ch));
+            assert_eq!((back.rate, back.channels()), (44100, ch));
             assert!((back.duration() - 0.7).abs() < 0.15, "{rate}: {}", back.duration());
         }
     }
 
     #[test]
+    fn the_mp3_has_the_shape_of_the_games() {
+        for (rate, ch) in [(44100u32, 1usize), (48000, 2), (22050, 1)] {
+            let e = encode_mp3(&tone(rate, ch, 0.7)).unwrap();
+            let l = s2_sound::mp3::scan(&e.mp3).unwrap();
+            let tag = l.tag.clone().unwrap();
+            let lame = tag.lame.clone().unwrap();
+            assert!(tag.vbr && lame.crc_ok && l.uniform && l.trailing == 0, "{rate}");
+            assert_eq!((l.first.rate, l.first.channels as usize, lame.delay, e.channels as usize), (44100, ch, 576, ch));
+            assert_eq!(tag.frames, Some(l.audio_frames()));
+            assert_eq!(e.samples.len() as u64, l.gapless_samples() * ch as u64, "{rate}");
+        }
+    }
+
+    #[test]
     fn odd_sample_rate_is_resampled_for_mp3() {
-        let mp3 = encode_mp3(&tone(10000, 1, 0.5)).unwrap();
+        let mp3 = encode_mp3(&tone(10000, 1, 0.5)).unwrap().mp3;
         let back = decode(&mp3).unwrap();
         assert_eq!(back.rate, 44100);
         assert!((back.duration() - 0.5).abs() < 0.15);
@@ -199,7 +225,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let back = decode(&encode_mp3(&p).unwrap()).unwrap();
+        let back = decode(&encode_mp3(&p).unwrap().mp3).unwrap();
         assert!(back.duration() > 0.8);
     }
 }

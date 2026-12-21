@@ -806,6 +806,7 @@ name = "dl-audio"
 version = "0.2.0"
 dependencies = [
  "mp3lame-encoder",
+ "s2-sound",
  "serde",
  "serde_json",
  "symphonia",
@@ -3211,6 +3212,15 @@ name = "s2-resource"
 version = "0.1.0"
 dependencies = [
  "s2-kv3",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "s2-sound"
+version = "0.1.0"
+dependencies = [
+ "s2-kv3",
+ "s2-resource",
  "thiserror 2.0.21",
 ]
 
