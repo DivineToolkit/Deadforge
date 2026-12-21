@@ -2482,7 +2482,7 @@ struct ModelEditInfo {
 /// An edit dropped because the file it was made on was swapped or the swap reverted.
 #[derive(Serialize)]
 struct Dropped {
-    /// `texture`, `graph`, `clip` or `physics`.
+    /// `voice`, `particle`, `texture`, `graph`, `clip` or `physics`.
     kind: &'static str,
     path: String,
 }
@@ -2496,8 +2496,9 @@ struct ModelReplaced {
 }
 
 /// Drops the pictures, graphs, clips, repairs and physics made on `paths`, the files a swap
-/// brings or brought: they were built on those files. Returns them in pack order.
-fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>) -> Vec<Dropped> {
+/// brings or brought, and the voice and particle edits the new swap hides under `brings`.
+/// Returns them in pack order.
+fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>, brings: &std::collections::BTreeSet<String>) -> Vec<Dropped> {
     fn take<T: Clone>(
         m: &mut Shared<std::collections::BTreeMap<String, T>>,
         paths: &std::collections::BTreeSet<String>,
@@ -2511,6 +2512,17 @@ fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>) -> V
         }
     }
     let mut out = Vec::new();
+    let voice: std::collections::BTreeSet<String> = e.voice_edits.keys().chain(e.voice_muted.iter()).filter(|p| brings.contains(*p)).cloned().collect();
+    for path in voice {
+        if e.voice_edits.contains_key(&path) {
+            e.voice_edits.remove(&path);
+        }
+        if e.voice_muted.contains(&path) {
+            e.voice_muted.remove(&path);
+        }
+        out.push(Dropped { kind: "voice", path });
+    }
+    take(&mut e.vfx_edits, brings, "particle", &mut out);
     take(&mut e.tex_edits, paths, "texture", &mut out);
     take(&mut e.anim_edits, paths, "graph", &mut out);
     // A clip goes with its soft, template and placed entries.
@@ -2601,7 +2613,8 @@ fn model_replace<R: tauri::Runtime>(
         if let Some(old) = g.model_edits.get(&target) {
             paths.extend(old.files.keys().cloned());
         }
-        let dropped = drop_built_on(&mut g, &paths);
+        let brings = edit.files.keys().cloned().collect();
+        let dropped = drop_built_on(&mut g, &paths, &brings);
         g.model_edits.insert(target, edit);
         dropped
     };
@@ -2626,7 +2639,7 @@ fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec
             None => std::mem::take(&mut g.model_edits).iter().map(|(t, e)| (t.clone(), e.clone())).collect(),
         };
         let paths = gone.iter().flat_map(|(t, e)| std::iter::once(t.clone()).chain(e.files.keys().cloned())).collect();
-        drop_built_on(&mut g, &paths)
+        drop_built_on(&mut g, &paths, &Default::default())
     };
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
@@ -3018,7 +3031,7 @@ mod gameinfo_tests {
 
 #[cfg(test)]
 mod store_tests {
-    use super::{drop_built_on, physics::PhysEdit, AnimEdit, Blob, Edits, TexEdit};
+    use super::{drop_built_on, physics::PhysEdit, AnimEdit, Blob, Edits, TexEdit, VfxEdit};
 
     fn tex() -> TexEdit {
         TexEdit { bytes: Blob::from_static(b"t"), transparent: 0.0 }
@@ -3039,7 +3052,7 @@ mod store_tests {
         e.phys_edits.insert("m/y.vmdl_c".into(), phys());
         let kept = e.clone();
         let paths = ["m/a.vtex_c", "m/x.vmdl_c"].map(String::from).into();
-        let dropped = drop_built_on(&mut e, &paths);
+        let dropped = drop_built_on(&mut e, &paths, &Default::default());
         let gone: Vec<(&str, &str)> = dropped.iter().map(|d| (d.kind, d.path.as_str())).collect();
         assert_eq!(gone, [("texture", "m/a.vtex_c"), ("clip", "m/x.vmdl_c"), ("physics", "m/x.vmdl_c")]);
         assert_eq!(e.tex_edits.keys().collect::<Vec<_>>(), ["m/b.vtex_c"]);
@@ -3062,7 +3075,7 @@ mod store_tests {
         e.placed_clips.insert("m/c.vnmclip_c".into(), ("a".into(), "b".into(), "skel".into()));
         e.placed_clips.insert("m/p.vnmclip_c".into(), ("a".into(), "b".into(), "skel".into()));
         let paths = ["m/g.vnmgraph_c", "m/c.vnmclip_c", "m/p.vnmclip_c"].map(String::from).into();
-        let dropped = drop_built_on(&mut e, &paths);
+        let dropped = drop_built_on(&mut e, &paths, &Default::default());
         let gone: Vec<(&str, &str)> = dropped.iter().map(|d| (d.kind, d.path.as_str())).collect();
         assert_eq!(gone, [("graph", "m/g.vnmgraph_c"), ("clip", "m/c.vnmclip_c"), ("clip", "m/p.vnmclip_c")]);
         assert_eq!(e.anim_edits.keys().collect::<Vec<_>>(), ["m/h.vnmgraph_c"]);
@@ -3073,11 +3086,33 @@ mod store_tests {
     }
 
     #[test]
+    fn voice_and_particles_go_where_the_new_swap_brings_a_file() {
+        let mut e = Edits::default();
+        e.voice_edits.insert("s/a.vsnd_c".into(), Blob::from_static(b"v"));
+        e.voice_edits.insert("s/c.vsnd_c".into(), Blob::from_static(b"v"));
+        e.voice_muted.insert("s/a.vsnd_c".into());
+        e.voice_muted.insert("s/b.vsnd_c".into());
+        e.vfx_edits.insert("p/a.vpcf_c".into(), VfxEdit { bytes: Blob::from_static(b"f"), changed: 1, skipped: 0, hidden: false });
+        e.vfx_edits.insert("p/b.vpcf_c".into(), VfxEdit { bytes: Blob::from_static(b"f"), changed: 1, skipped: 0, hidden: false });
+        let paths: std::collections::BTreeSet<String> = ["s/a.vsnd_c", "s/b.vsnd_c", "p/a.vpcf_c"].map(String::from).into();
+        // A revert unhides them.
+        let kept = e.clone();
+        assert!(drop_built_on(&mut e, &paths, &Default::default()).is_empty());
+        assert!(e.same_as(&kept));
+        let dropped = drop_built_on(&mut e, &paths, &paths);
+        let gone: Vec<(&str, &str)> = dropped.iter().map(|d| (d.kind, d.path.as_str())).collect();
+        assert_eq!(gone, [("voice", "s/a.vsnd_c"), ("voice", "s/b.vsnd_c"), ("particle", "p/a.vpcf_c")]);
+        assert_eq!(e.voice_edits.keys().collect::<Vec<_>>(), ["s/c.vsnd_c"]);
+        assert!(e.voice_muted.is_empty());
+        assert_eq!(e.vfx_edits.keys().collect::<Vec<_>>(), ["p/b.vpcf_c"]);
+    }
+
+    #[test]
     fn nothing_built_on_them_changes_nothing() {
         let mut e = Edits::default();
         e.phys_edits.insert("m/y.vmdl_c".into(), phys());
         let kept = e.clone();
-        assert!(drop_built_on(&mut e, &["m/a.vtex_c".to_string()].into()).is_empty());
+        assert!(drop_built_on(&mut e, &["m/a.vtex_c".to_string()].into(), &Default::default()).is_empty());
         assert!(dl_workspace::Shared::ptr_eq(&e.phys_edits, &kept.phys_edits));
     }
 }
