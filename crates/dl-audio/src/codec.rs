@@ -1,4 +1,4 @@
-//! Decode (symphonia) and MP3 encode (LAME) in the shape of the game's voice lines.
+//! Decode, and MP3 encode in the shape of the game's voice lines.
 
 use crate::{check_length, check_rate, finite, resample, AudioError, Pcm};
 #[cfg(test)]
@@ -163,7 +163,7 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
     let chans: Vec<Vec<f32>> = pcm.data.iter().take(2).map(|c| c.iter().map(|s| finite(*s).clamp(-1.0, 1.0)).collect()).collect();
     let stereo = chans.len() == 2;
 
-    let mut b = Builder::new().ok_or_else(|| AudioError::Encode("LAME did not start".into()))?;
+    let mut b = Builder::new().ok_or_else(|| AudioError::Encode("the encoder did not start".into()))?;
     b.set_num_channels(if stereo { 2 } else { 1 }).map_err(enc_err)?;
     b.set_sample_rate(GAME_RATE).map_err(enc_err)?;
     b.set_vbr_mode(VbrMode::Mtrh).map_err(enc_err)?;
@@ -174,7 +174,7 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
 
     let n = pcm.len();
     let mut out: Vec<u8> = Vec::new();
-    // The encoder writes into spare capacity, so reserve what LAME says it may need.
+    // The encoder writes into spare capacity, so reserve what it says it may need.
     out.reserve(mp3lame_encoder::max_required_buffer_size(n));
     let written = if stereo {
         enc.encode(DualPcm { left: &chans[0], right: &chans[1] }, out.spare_capacity_mut())
@@ -185,13 +185,13 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
     // SAFETY: the encoder reports how many bytes of the spare capacity it initialised.
     unsafe { out.set_len(out.len() + written) };
 
-    out.reserve(7200); // LAME's documented minimum for the final flush
+    out.reserve(7200); // the encoder's documented minimum for the final flush
     let written = enc.flush::<FlushGap>(out.spare_capacity_mut()).map_err(enc_err)?;
     unsafe { out.set_len(out.len() + written) };
 
     // The first frame was written empty; the tag that fills it is known only after the flush.
     let mut tag = Vec::with_capacity(enc.lame_tag_size());
-    let len = enc.lame_tag_encode_to_vec(&mut tag).ok_or_else(|| AudioError::Encode("LAME wrote no tag frame".into()))?.get();
+    let len = enc.lame_tag_encode_to_vec(&mut tag).ok_or_else(|| AudioError::Encode("the encoder wrote no tag frame".into()))?.get();
     out.get_mut(..len).ok_or_else(|| AudioError::Encode("the tag frame is longer than the stream".into()))?.copy_from_slice(&tag);
     let samples = if stereo { chans[0].iter().zip(&chans[1]).flat_map(|(l, r)| [*l, *r]).collect() } else { chans[0].clone() };
     Ok(Encoded { mp3: out, samples, channels: chans.len() as u32 })
