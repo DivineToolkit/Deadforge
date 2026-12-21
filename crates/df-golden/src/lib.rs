@@ -595,18 +595,18 @@ mod tests {
     #[test]
     fn skipped_markers_are_listed_not_passed() {
         let (old, new) = (tmp_dir("skip-old"), tmp_dir("skip-new"));
-        write(&old, "02_voice/008_voice_replace_wav.skipped", b"ffmpeg is not on PATH\n");
-        write(&new, "02_voice/008_voice_replace_wav.skipped", b"ffmpeg is not on PATH\n");
+        write(&old, "02_voice/008_voice_replace_wav.skipped", b"the input is missing\n");
+        write(&new, "02_voice/008_voice_replace_wav.skipped", b"the input is missing\n");
         write(&old, "02_voice/009_x.skipped", b"one\n");
         write(&new, "02_voice/009_x.skipped", b"two\n");
         write(&old, "02_voice/010_voice_replace.json", b"{}");
-        write(&new, "02_voice/010_voice_replace_wav.skipped", b"ffmpeg is not on PATH\n");
+        write(&new, "02_voice/010_voice_replace_wav.skipped", b"the input is missing\n");
         let got = compare_runs(&old, &new, Rule::Strict).unwrap();
         let show: Vec<(&str, &Verdict)> = got.iter().map(|(p, v)| (p.as_str(), v)).collect();
         assert_eq!(
             show,
             [
-                ("02_voice/008_voice_replace_wav.skipped", &Verdict::Skipped("ffmpeg is not on PATH".into())),
+                ("02_voice/008_voice_replace_wav.skipped", &Verdict::Skipped("the input is missing".into())),
                 ("02_voice/009_x.skipped", &Verdict::Different("skipped for another reason".into())),
                 ("02_voice/010_voice_replace.json", &Verdict::Different("missing in new run".into())),
                 ("02_voice/010_voice_replace_wav.skipped", &Verdict::Different("only in new run".into())),

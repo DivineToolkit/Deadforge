@@ -312,7 +312,7 @@ fn a_recording_keeps_each_call_and_the_page_wrapper_steps() {
     let shift = json!({ "mode": "shift", "t": { "hue": 1.0, "sat": 1.0, "val": 1.0 } });
     s.edit("vfx_apply", json!({ "paths": ["particles/x.vpcf_c"], "recolor": shift }));
     s.call("texture_revert", json!({ "paths": null }));
-    s.skipped("voice_replace_wav", "ffmpeg is not on PATH");
+    s.skipped("voice_replace_wav", "the input is missing");
     s.call_bytes("edit_state", vec![1, 2, 3], &[("x-ext", "wav")]);
     let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     names.sort();
