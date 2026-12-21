@@ -949,7 +949,8 @@ fn events_map(state: &AppState, layers: &Layers) -> Arc<EventsMap> {
 fn sync_voice_events(e: &mut Edits, layers: &Layers, map: &EventsMap, clips: &std::collections::BTreeSet<String>) -> Result<(), String> {
     for file in map.files_naming(clips).map_err(|err| err.to_string())? {
         let original = layers.read(file).map_err(|err| format!("{file}: {err}"))?;
-        let rebuilt = dl_voice::update_durations(&original, &*e.voice_edits, &|p| layers.read(p).ok()).map_err(|err| format!("{file}: {err}"))?;
+        let read = |p: &str| if layers.contains(p) { layers.read(p).map(Some).map_err(|err| err.to_string()) } else { Ok(None) };
+        let rebuilt = dl_voice::update_durations(&original, &*e.voice_edits, &read).map_err(|err| format!("{file}: {err}"))?;
         match rebuilt {
             Some(bytes) => {
                 e.voice_events.insert(file.to_string(), bytes.into());
@@ -2623,23 +2624,13 @@ fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>, brin
     out
 }
 
-/// The VPK and the events map when voice edits exist, which a swap may drop; `None` spares building the map.
-fn voice_if_edited(state: &AppState) -> Option<(Arc<Layers>, Arc<EventsMap>)> {
-    if state.edits().voice_edits.is_empty() {
-        return None;
-    }
-    let layers = held(&state.vpk).clone()?;
-    let map = events_map(state, &layers);
-    Some((layers, map))
-}
-
-/// Rebuilds the sound event files of the voice edits in `dropped`.
-fn resync_dropped(e: &mut Edits, voice: Option<&(Arc<Layers>, Arc<EventsMap>)>, dropped: &[Dropped]) -> Result<(), String> {
+/// Rebuilds the sound event files of the voice edits in `dropped`; `map` is asked for only when there are some.
+fn resync_dropped(e: &mut Edits, layers: &Layers, map: impl FnOnce() -> Arc<EventsMap>, dropped: &[Dropped]) -> Result<(), String> {
     let clips: std::collections::BTreeSet<String> = dropped.iter().filter(|d| d.kind == "voice").map(|d| d.path.clone()).collect();
-    match voice {
-        Some((layers, map)) if !clips.is_empty() => sync_voice_events(e, layers, map, &clips),
-        _ => Ok(()),
+    if clips.is_empty() {
+        return Ok(());
     }
+    sync_voice_events(e, layers, &map(), &clips)
 }
 
 fn model_info(target: &str, e: &ModelEdit) -> ModelEditInfo {
@@ -2694,7 +2685,6 @@ fn model_replace<R: tauri::Runtime>(
     let edit = ModelEdit { source: source.clone(), model, files: g.files.into_iter().map(|(p, b)| (p, Blob::from(b))).collect(), missing };
     let info = model_info(&target, &edit);
     // What was made on the old model or on the files this swap brings does not fit it.
-    let voice = voice_if_edited(&state);
     let dropped = {
         let mut g = held(&state.store);
         let mut next = g.clone();
@@ -2705,7 +2695,7 @@ fn model_replace<R: tauri::Runtime>(
         }
         let brings = edit.files.keys().cloned().collect();
         let dropped = drop_built_on(&mut next, &paths, &brings);
-        resync_dropped(&mut next, voice.as_ref(), &dropped)?;
+        resync_dropped(&mut next, &vpk, || events_map(&state, &vpk), &dropped)?;
         next.model_edits.insert(target, edit);
         *g = next;
         dropped
@@ -2724,7 +2714,7 @@ fn model_edits(state: State<AppState>) -> Vec<ModelEditInfo> {
 /// brought. Returns those edits.
 #[tauri::command]
 fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec<String>>, state: State<AppState>) -> Result<Vec<Dropped>, String> {
-    let voice = voice_if_edited(&state);
+    let layers = held(&state.vpk).clone();
     let dropped = {
         let mut g = held(&state.store);
         let mut next = g.clone();
@@ -2734,7 +2724,9 @@ fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec
         };
         let paths = gone.iter().flat_map(|(t, e)| std::iter::once(t.clone()).chain(e.files.keys().cloned())).collect();
         let dropped = drop_built_on(&mut next, &paths, &Default::default());
-        resync_dropped(&mut next, voice.as_ref(), &dropped)?;
+        if let Some(layers) = &layers {
+            resync_dropped(&mut next, layers, || events_map(&state, layers), &dropped)?;
+        }
         *g = next;
         dropped
     };
@@ -3356,16 +3348,17 @@ mod store_tests {
         let file = hero_events();
         let (_game, layers, index) = voice_game("swap", &file);
         let voice = (layers, Arc::new(index));
+        let map = || voice.1.clone();
         let mut e = Edits::default();
         e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
         sync_voice_events(&mut e, &voice.0, &voice.1, &[A.to_string()].into()).unwrap();
         assert_eq!(e.voice_events.len(), 1);
         // A swap that brings another file leaves the events file as it is.
         let other = drop_built_on(&mut e, &Default::default(), &[B.to_string()].into());
-        resync_dropped(&mut e, Some(&voice), &other).unwrap();
+        resync_dropped(&mut e, &voice.0, map, &other).unwrap();
         assert_eq!(e.voice_events.len(), 1);
         let dropped = drop_built_on(&mut e, &Default::default(), &[A.to_string()].into());
-        resync_dropped(&mut e, Some(&voice), &dropped).unwrap();
+        resync_dropped(&mut e, &voice.0, map, &dropped).unwrap();
         assert_eq!(dropped.iter().map(|d| (d.kind, d.path.as_str())).collect::<Vec<_>>(), [("voice", A)]);
         assert!(e.voice_edits.is_empty() && e.voice_events.is_empty());
     }

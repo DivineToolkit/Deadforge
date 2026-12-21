@@ -66,13 +66,12 @@ impl EventsMap {
     }
 }
 
+/// Reads a clip that is not edited; `None` when the game does not have it.
+pub type ReadClip<'a> = dyn Fn(&str) -> Result<Option<Vec<u8>>, String> + 'a;
+
 /// `events` (a `.vsndevts_c`) with `vsnd_duration` of every event that names a clip in `edited` set to the
 /// length of its longest clip; `None` when no byte changes. `read` gives the clips that are not edited.
-pub fn update_durations<B: AsRef<[u8]>>(
-    events: &[u8],
-    edited: &BTreeMap<String, B>,
-    read: &dyn Fn(&str) -> Option<Vec<u8>>,
-) -> Result<Option<Vec<u8>>, VoiceError> {
+pub fn update_durations<B: AsRef<[u8]>>(events: &[u8], edited: &BTreeMap<String, B>, read: &ReadClip<'_>) -> Result<Option<Vec<u8>>, VoiceError> {
     let err = |e: s2_sound::Error| VoiceError(format!("cannot update its durations: {e}"));
     let mut file = SoundEvents::parse(events).map_err(err)?;
     let touched: Vec<(String, Vec<String>)> = file
@@ -85,7 +84,7 @@ pub fn update_durations<B: AsRef<[u8]>>(
         for c in &clips {
             let parsed = match edited.get(c) {
                 Some(b) => Sound::parse(b.as_ref()),
-                None => match read(c) {
+                None => match read(c).map_err(|e| VoiceError(format!("{c}: {e}")))? {
                     Some(b) => Sound::parse(&b),
                     // A clip the game does not have counts as no length.
                     None => continue,
@@ -130,7 +129,7 @@ mod tests {
             ("missing", event(pool(&["sounds/vo/a.vsnd", "sounds/vo/gone.vsnd"]), 1.5)),
         ]);
         let edited = BTreeMap::from([("sounds/vo/a.vsnd_c".to_string(), clip(1, 22050, -1))]);
-        let read = |p: &str| (p == "sounds/vo/c.vsnd_c").then(|| clip(1, 44100, -1));
+        let read = |p: &str| Ok((p == "sounds/vo/c.vsnd_c").then(|| clip(1, 44100, -1)));
         let out = update_durations(&file, &edited, &read).unwrap().unwrap();
         let got: Vec<Option<f64>> = ["a_line", "b_line", "pool", "missing"].iter().map(|n| duration(&out, n)).collect();
         assert_eq!(got, [Some(0.5), Some(2.0), Some(1.0), Some(0.5)]);
@@ -139,7 +138,7 @@ mod tests {
     #[test]
     fn nothing_changes_when_no_event_plays_an_edited_clip_or_its_length_is_the_same() {
         let file = events(vec![("a_line", event(one("sounds/vo/a.vsnd"), 0.5))]);
-        let none = |_: &str| None;
+        let none = |_: &str| Ok(None);
         let other = BTreeMap::from([("sounds/vo/z.vsnd_c".to_string(), clip(1, 22050, -1))]);
         assert_eq!(update_durations(&file, &other, &none).unwrap(), None);
         let same = BTreeMap::from([("sounds/vo/a.vsnd_c".to_string(), clip(1, 22050, -1))]);
@@ -147,10 +146,18 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_that_cannot_be_read_is_not_a_missing_clip() {
+        let file = events(vec![("pool", event(pool(&["sounds/vo/a.vsnd", "sounds/vo/c.vsnd"]), 1.5))]);
+        let edited = BTreeMap::from([("sounds/vo/a.vsnd_c".to_string(), clip(1, 22050, -1))]);
+        let read = |_: &str| Err("archive is damaged".to_string());
+        assert_eq!(update_durations(&file, &edited, &read).unwrap_err().0, "sounds/vo/c.vsnd_c: archive is damaged");
+    }
+
+    #[test]
     fn a_file_or_clip_that_cannot_be_read_is_an_error() {
         let file = events(vec![("a_line", event(one("sounds/vo/a.vsnd"), 1.5))]);
         let edited = BTreeMap::from([("sounds/vo/a.vsnd_c".to_string(), vec![1u8, 2, 3])]);
-        assert!(update_durations(&file, &edited, &|_| None).unwrap_err().0.starts_with("sounds/vo/a.vsnd_c: "));
-        assert!(update_durations(&[0u8; 40], &edited, &|_| None).unwrap_err().0.starts_with("cannot update its durations: "));
+        assert!(update_durations(&file, &edited, &|_| Ok(None)).unwrap_err().0.starts_with("sounds/vo/a.vsnd_c: "));
+        assert!(update_durations(&[0u8; 40], &edited, &|_| Ok(None)).unwrap_err().0.starts_with("cannot update its durations: "));
     }
 }

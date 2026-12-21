@@ -137,7 +137,7 @@ pub const GAME_RATE: u32 = 44100;
 /// Rates an MP3 frame carries, up to [`GAME_RATE`].
 const MP3_RATES: [u32; 8] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100];
 
-/// The compiler does not clip; past +18 dB the encoder's own asserts can stop the process.
+/// The compiler does not clip; this generous bound only keeps runaway values from the encoder.
 const HEADROOM: f32 = 8.0;
 
 /// An MP3 and the samples it was made from.

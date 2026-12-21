@@ -831,7 +831,7 @@ mod tests {
         let naming = map.files_naming(&editable).unwrap();
         let haze = BTreeSet::from(["sounds/vo/haze/haze_kill_anyhero_07.vsnd_c".to_string()]);
         assert!(map.files_naming(&haze).unwrap().contains("soundevents/hero/haze.vsndevts_c"));
-        let read = |p: &str| layers.read(p).ok();
+        let read = |p: &str| if layers.contains(p) { layers.read(p).map(Some).map_err(|e| e.to_string()) } else { Ok(None) };
         let length = |b: &[u8]| Sound::parse(b).unwrap().info().unwrap().duration;
         // With no edit every file comes back byte for byte.
         let none: BTreeMap<String, Vec<u8>> = BTreeMap::new();
@@ -858,8 +858,10 @@ mod tests {
                         assert_eq!(format!("{:?}", b.fields), format!("{:?}", a.fields), "{g} {}", b.name);
                         continue;
                     }
-                    let longest =
-                        clips.iter().filter_map(|c| if *c == x { Some(length(&donor)) } else { read(c).map(|bytes| length(&bytes)) }).fold(0.0f64, f64::max);
+                    let longest = clips
+                        .iter()
+                        .filter_map(|c| if *c == x { Some(length(&donor)) } else { read(c).unwrap().map(|bytes| length(&bytes)) })
+                        .fold(0.0f64, f64::max);
                     if before.auto_duration() && longest > 0.0 {
                         assert_eq!(a.vsnd_duration(), Some(f64::from(longest as f32)), "{g} {}", b.name);
                         changed += usize::from(a.vsnd_duration() != b.vsnd_duration());
