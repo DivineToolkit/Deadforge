@@ -48,41 +48,23 @@ struct AppState {
     voice_full: Mutex<Option<Arc<VoiceIndex>>>,
     /// Heroes the user chose for the voice list (`None` = use the detected ones).
     voice_scope: Mutex<Option<Vec<String>>>,
-    /// Clips the user replaced: `.vsnd_c` path -> the new compiled file. Kept in
-    /// memory until packed into a VPK.
-    voice_edits: Mutex<std::collections::BTreeMap<String, Blob>>,
-    /// The edits above that are silence (muted), not the user's own audio.
-    voice_muted: Mutex<std::collections::BTreeSet<String>>,
-    /// Recolored particle files: `.vpcf_c` path -> the new file and how many colors changed.
-    /// Kept in memory until packed, like the voice edits.
-    vfx_edits: Mutex<std::collections::BTreeMap<String, VfxEdit>>,
-    /// Textures given a new alpha from a PNG: `.vtex_c` path -> the rebuilt file and how much
-    /// of it is see-through. Also shown by the previews and the model viewer.
-    tex_edits: Mutex<std::collections::BTreeMap<String, TexEdit>>,
+    /// Every edit of the opened mod, kept in memory until packed. One lock, so a snapshot of the
+    /// edits is never torn between two kinds.
+    store: Mutex<Edits>,
     select: select::Cached,
-    /// Animation graph variations with swapped clips: graph path -> swaps (original clip -> new
-    /// clip) and the rebuilt file.
-    anim_edits: Mutex<std::collections::BTreeMap<String, AnimEdit>>,
     /// A clip the viewer window should play once its model is loaded.
     viewer_clip: Mutex<Option<String>>,
-    /// Clips re-encoded with their neck turn spread out: `.vnmclip_c` path -> new file.
-    clip_edits: Mutex<std::collections::BTreeMap<String, Blob>>,
-    /// Which of `clip_edits` have their neck twist softened.
-    soft_clips: Mutex<std::collections::BTreeSet<String>>,
-    /// Old-format animations turned into clips: `.vnmclip_c` path -> the clip they were placed
-    /// to match (the graph slot they went into).
-    clip_templates: Mutex<std::collections::BTreeMap<String, String>>,
-    /// Copies of game clips moved to where a menu slot's own clip stands: copy `.vnmclip_c`
-    /// path -> (source clip `_c` path, slot clip `_c` path, skeleton).
-    placed_clips: Mutex<std::collections::BTreeMap<String, (String, String, String)>>,
-    /// Replaced models: target `.vmdl_c` path -> the new model and the files it brings along.
-    model_edits: Mutex<std::collections::BTreeMap<String, ModelEdit>>,
-    /// Models with tuned physics: `.vmdl_c` path -> the rebuilt model and its settings.
-    phys_edits: Mutex<std::collections::BTreeMap<String, physics::PhysEdit>>,
     /// Undo history, unsaved-changes flag and the extractor's game VPK.
     history: extra::History,
     /// Pictures and models of the game kept on disk, when the user wants that.
     cache: Arc<cache::Cache>,
+}
+
+impl AppState {
+    /// The edits as they are now; the lock is let go at once.
+    fn edits(&self) -> Edits {
+        held(&self.store).clone()
+    }
 }
 
 /// Every edit of the opened mod. A clone shares every map, so an undo step costs a few pointers;
@@ -175,23 +157,28 @@ fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// The bytes of every entry of one edit map, taken under its lock only.
-fn files<T>(m: &Mutex<std::collections::BTreeMap<String, T>>, bytes: impl Fn(&T) -> &Blob) -> Vec<(String, Blob)> {
-    held(m).iter().map(|(p, e)| (p.clone(), bytes(e).clone())).collect()
+/// The bytes of every entry of one edit map.
+fn files<T>(m: &std::collections::BTreeMap<String, T>, bytes: impl Fn(&T) -> &Blob) -> Vec<(String, Blob)> {
+    m.iter().map(|(p, e)| (p.clone(), bytes(e).clone())).collect()
 }
 
 /// The opened mod over the game with every edit on top, in the order a pack applies them.
 fn view(state: &AppState) -> Result<View, String> {
     let layers = held(&state.vpk).clone().ok_or_else(|| "no VPK open".to_string())?;
-    let models: Vec<(String, Blob)> = held(&state.model_edits).values().flat_map(|e| e.files.clone()).collect();
-    Ok(View::new(layers)
-        .with(Kind::Voice, files(&state.voice_edits, |b| b))
-        .with(Kind::Particle, files(&state.vfx_edits, |e| &e.bytes))
+    Ok(view_of(layers, &state.edits()))
+}
+
+/// `layers` with the edits `e` on top.
+fn view_of(layers: Arc<Layers>, e: &Edits) -> View {
+    let models: Vec<(String, Blob)> = e.model_edits.values().flat_map(|m| m.files.clone()).collect();
+    View::new(layers)
+        .with(Kind::Voice, files(&e.voice_edits, |b| b))
+        .with(Kind::Particle, files(&e.vfx_edits, |x| &x.bytes))
         .with(Kind::ModelSwap, models)
-        .with(Kind::Texture, files(&state.tex_edits, |e| &e.bytes))
-        .with(Kind::Graph, files(&state.anim_edits, |e| &e.bytes))
-        .with(Kind::Clip, files(&state.clip_edits, |b| b))
-        .with(Kind::Physics, files(&state.phys_edits, |e| &e.bytes)))
+        .with(Kind::Texture, files(&e.tex_edits, |x| &x.bytes))
+        .with(Kind::Graph, files(&e.anim_edits, |x| &x.bytes))
+        .with(Kind::Clip, files(&e.clip_edits, |b| b))
+        .with(Kind::Physics, files(&e.phys_edits, |x| &x.bytes))
 }
 
 fn open_session(state: &State<AppState>) -> Result<Arc<Prepared>, String> {
@@ -422,10 +409,10 @@ fn texture_alpha<R: tauri::Runtime>(
     if let Some(op) = &outline_path {
         let mask = v.below(Kind::Texture, op).map_err(|e| format!("{op}: {e}"))?;
         let m = dl_preview::outline_mask(&mask, &p.alpha).map_err(|e| e.to_string())?;
-        state.tex_edits.lock().unwrap().insert(op.clone(), TexEdit { bytes: m.into(), transparent: 0.0 });
+        held(&state.store).tex_edits.insert(op.clone(), TexEdit { bytes: m.into(), transparent: 0.0 });
         outline_done = Some(op.clone());
     }
-    state.tex_edits.lock().unwrap().insert(texture.clone(), TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent });
+    held(&state.store).tex_edits.insert(texture.clone(), TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent });
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ()); // the viewer may not be open
     Ok(TexAlpha {
@@ -483,12 +470,12 @@ fn texture_image<R: tauri::Runtime>(
     for t in &extra {
         if let Ok(b) = v.upto(Kind::Texture, t) {
             if let Ok(x) = dl_preview::replace_image(&b, &png) {
-                state.tex_edits.lock().unwrap().insert(t.clone(), TexEdit { bytes: x.vtex_c.into(), transparent: x.transparent });
+                held(&state.store).tex_edits.insert(t.clone(), TexEdit { bytes: x.vtex_c.into(), transparent: x.transparent });
                 also.push(t.clone());
             }
         }
     }
-    state.tex_edits.lock().unwrap().insert(texture.clone(), TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent });
+    held(&state.store).tex_edits.insert(texture.clone(), TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent });
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(TexImage {
@@ -512,14 +499,15 @@ struct TexEditInfo {
 /// Textures with a patched alpha, waiting to be packed.
 #[tauri::command]
 fn texture_edits(state: State<AppState>) -> Vec<TexEditInfo> {
-    state.tex_edits.lock().unwrap().iter().map(|(p, e)| TexEditInfo { path: p.clone(), transparent: e.transparent }).collect()
+    state.edits().tex_edits.iter().map(|(p, e)| TexEditInfo { path: p.clone(), transparent: e.transparent }).collect()
 }
 
 /// Drop patched textures (`None` = all of them).
 #[tauri::command]
 fn texture_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, paths: Option<Vec<String>>, state: State<AppState>) {
     {
-        let mut edits = state.tex_edits.lock().unwrap();
+        let mut g = held(&state.store);
+        let edits = &mut g.tex_edits;
         match paths {
             Some(p) => p.iter().for_each(|x| {
                 edits.remove(x);
@@ -800,18 +788,8 @@ fn open_vpk(path: String, game_path: Option<String>, state: State<AppState>) -> 
     let result = to_result(&layers, "");
     *state.vpk.lock().unwrap() = Some(Arc::new(layers));
     clear_voice(&state); // index belongs to the old archive
-    state.voice_edits.lock().unwrap().clear(); // edits belong to the old VPK
-    state.voice_muted.lock().unwrap().clear();
-    state.vfx_edits.lock().unwrap().clear();
-    state.tex_edits.lock().unwrap().clear();
-    state.anim_edits.lock().unwrap().clear();
-    state.clip_edits.lock().unwrap().clear();
+    *held(&state.store) = Edits::default(); // edits belong to the old VPK
     state.preview_cache.lock().unwrap().clear();
-    state.soft_clips.lock().unwrap().clear();
-    state.clip_templates.lock().unwrap().clear();
-    state.placed_clips.lock().unwrap().clear();
-    state.model_edits.lock().unwrap().clear();
-    state.phys_edits.lock().unwrap().clear();
     extra::clear_history(&state);
     Ok(result)
 }
@@ -961,8 +939,9 @@ fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>)
         last = Some(info);
         minted.push((clip, compiled));
     }
-    let mut edits = state.voice_edits.lock().unwrap();
-    let mut muted = state.voice_muted.lock().unwrap();
+    let mut g = held(&state.store);
+    let all = &mut *g;
+    let (edits, muted) = (&mut all.voice_edits, &mut all.voice_muted);
     for (clip, compiled) in minted {
         muted.remove(&clip);
         edits.insert(clip, compiled.into());
@@ -974,8 +953,9 @@ fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>)
 /// Undo a replacement or a mute.
 #[tauri::command]
 fn voice_revert(clip: String, state: State<AppState>) {
-    state.voice_edits.lock().unwrap().remove(&clip);
-    state.voice_muted.lock().unwrap().remove(&clip);
+    let mut g = held(&state.store);
+    g.voice_edits.remove(&clip);
+    g.voice_muted.remove(&clip);
 }
 
 #[derive(Serialize)]
@@ -988,16 +968,17 @@ struct EditInfo {
 /// Clips edited so far.
 #[tauri::command]
 fn voice_edits(state: State<AppState>) -> Vec<EditInfo> {
-    let muted = state.voice_muted.lock().unwrap();
-    state.voice_edits.lock().unwrap().keys().map(|c| EditInfo { clip: c.clone(), muted: muted.contains(c) }).collect()
+    let e = state.edits();
+    e.voice_edits.keys().map(|c| EditInfo { clip: c.clone(), muted: e.voice_muted.contains(c) }).collect()
 }
 
 /// Make clips silent (`mute`), or take the silence off again. Unmuting leaves
 /// clips that hold the user's own audio alone. Returns how many changed.
 fn set_muted(clips: Vec<String>, mute: bool, state: &State<AppState>) -> Result<usize, String> {
     if !mute {
-        let mut muted = state.voice_muted.lock().unwrap();
-        let mut edits = state.voice_edits.lock().unwrap();
+        let mut g = held(&state.store);
+        let all = &mut *g;
+        let (edits, muted) = (&mut all.voice_edits, &mut all.voice_muted);
         let mut n = 0;
         for c in clips {
             if muted.remove(&c) {
@@ -1007,7 +988,7 @@ fn set_muted(clips: Vec<String>, mute: bool, state: &State<AppState>) -> Result<
         }
         return Ok(n);
     }
-    let already = state.voice_muted.lock().unwrap().clone();
+    let already = state.edits().voice_muted;
     let vpk = open_archive(state)?;
     let mut minted = Vec::new();
     for clip in clips.into_iter().filter(|c| !already.contains(c)) {
@@ -1017,8 +998,9 @@ fn set_muted(clips: Vec<String>, mute: bool, state: &State<AppState>) -> Result<
         minted.push((clip, silent));
     }
     let n = minted.len();
-    let mut edits = state.voice_edits.lock().unwrap();
-    let mut muted = state.voice_muted.lock().unwrap();
+    let mut g = held(&state.store);
+    let all = &mut *g;
+    let (edits, muted) = (&mut all.voice_edits, &mut all.voice_muted);
     for (clip, b) in minted {
         muted.insert(clip.clone());
         edits.insert(clip, b.into());
@@ -1042,8 +1024,9 @@ fn voice_mute_matching(filter: VoiceFilter, mute: bool, state: State<AppState>) 
 /// The filter, with the edited/muted clip sets its `edited` field looks at.
 fn with_edit_sets(mut f: VoiceFilter, state: &State<AppState>) -> VoiceFilter {
     if f.edited.is_some() {
-        f.edited_clips = Arc::new(state.voice_edits.lock().unwrap().keys().cloned().collect());
-        f.muted_clips = Arc::new(state.voice_muted.lock().unwrap().clone());
+        let e = state.edits();
+        f.edited_clips = Arc::new(e.voice_edits.keys().cloned().collect());
+        f.muted_clips = Arc::new((*e.voice_muted).clone());
     }
     f
 }
@@ -1079,8 +1062,9 @@ fn voice_stage_file(request: tauri::ipc::Request<'_>) -> Result<String, String> 
 fn voice_revert_matching(filter: VoiceFilter, state: State<AppState>) -> Result<usize, String> {
     let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
     let clips = idx.clips_matching(&with_edit_sets(filter, &state));
-    let mut edits = state.voice_edits.lock().unwrap();
-    let mut muted = state.voice_muted.lock().unwrap();
+    let mut g = held(&state.store);
+    let all = &mut *g;
+    let (edits, muted) = (&mut all.voice_edits, &mut all.voice_muted);
     let mut n = 0;
     for c in clips {
         muted.remove(&c);
@@ -1142,8 +1126,9 @@ fn voice_replace_spread(
         minted.push((clip, b));
     }
     let n = minted.len();
-    let mut edits = state.voice_edits.lock().unwrap();
-    let mut muted = state.voice_muted.lock().unwrap();
+    let mut g = held(&state.store);
+    let all = &mut *g;
+    let (edits, muted) = (&mut all.voice_edits, &mut all.voice_muted);
     for (clip, b) in minted {
         muted.remove(&clip);
         edits.insert(clip, b.into());
@@ -1544,7 +1529,8 @@ fn vfx_apply(paths: Vec<String>, recolor: RecolorArg, state: State<AppState>) ->
         let res = layers.read(&path).map_err(|e| e.to_string()).and_then(|b| dl_vfx::recolor_vpcf(&b, |c| recolor.apply(c)));
         match res {
             Ok(p) => {
-                let mut edits = state.vfx_edits.lock().unwrap();
+                let mut g = held(&state.store);
+                let edits = &mut g.vfx_edits;
                 if p.changed > 0 {
                     edits.insert(path.clone(), VfxEdit { bytes: p.bytes.into(), changed: p.changed, skipped: p.skipped, hidden: false });
                 } else {
@@ -1589,7 +1575,7 @@ fn vfx_heat(paths: Vec<String>, stops: Vec<dl_vfx::heat::Stop>, state: State<App
     let mut out = Vec::new();
     for path in paths {
         // On a recolor, not on a hidden effect.
-        let current = state.vfx_edits.lock().unwrap().get(&path).filter(|e| !e.hidden).map(|e| e.bytes.clone());
+        let current = state.edits().vfx_edits.get(&path).filter(|e| !e.hidden).map(|e| e.bytes.clone());
         let res = match current {
             Some(b) => Ok(b),
             None => v.below(Kind::Particle, &path).map_err(|e| e.to_string()),
@@ -1597,7 +1583,7 @@ fn vfx_heat(paths: Vec<String>, stops: Vec<dl_vfx::heat::Stop>, state: State<App
         .and_then(|b| dl_vfx::heat::heat_vpcf(&b, &stops, tpl));
         match res {
             Ok((bytes, _)) => {
-                state.vfx_edits.lock().unwrap().insert(path.clone(), VfxEdit { bytes: bytes.into(), changed: stops.len(), skipped: 0, hidden: false });
+                held(&state.store).vfx_edits.insert(path.clone(), VfxEdit { bytes: bytes.into(), changed: stops.len(), skipped: 0, hidden: false });
                 out.push(VfxApplied { path, changed: stops.len(), skipped: 0, error: None, hidden: false });
             }
             Err(e) => out.push(VfxApplied { path, changed: 0, skipped: 0, error: Some(e), hidden: false }),
@@ -1609,13 +1595,7 @@ fn vfx_heat(paths: Vec<String>, stops: Vec<dl_vfx::heat::Stop>, state: State<App
 /// Recolors waiting to be packed.
 #[tauri::command]
 fn vfx_edits(state: State<AppState>) -> Vec<VfxApplied> {
-    state
-        .vfx_edits
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|(p, e)| VfxApplied { path: p.clone(), changed: e.changed, skipped: e.skipped, error: None, hidden: e.hidden })
-        .collect()
+    state.edits().vfx_edits.iter().map(|(p, e)| VfxApplied { path: p.clone(), changed: e.changed, skipped: e.skipped, error: None, hidden: e.hidden }).collect()
 }
 
 /// Switch these particle files off: they still load, but draw nothing in game. Kept until
@@ -1628,11 +1608,7 @@ fn vfx_hide(paths: Vec<String>, state: State<AppState>) -> Result<Vec<VfxApplied
         match layers.read(&path).map_err(|e| e.to_string()).and_then(|b| dl_vfx::hide_vpcf(&b)) {
             Ok(p) => {
                 if p.changed > 0 {
-                    state
-                        .vfx_edits
-                        .lock()
-                        .unwrap()
-                        .insert(path.clone(), VfxEdit { bytes: p.bytes.into(), changed: p.changed, skipped: p.skipped, hidden: true });
+                    held(&state.store).vfx_edits.insert(path.clone(), VfxEdit { bytes: p.bytes.into(), changed: p.changed, skipped: p.skipped, hidden: true });
                 }
                 out.push(VfxApplied { path, changed: p.changed, skipped: p.skipped, error: None, hidden: p.changed > 0 });
             }
@@ -1645,7 +1621,8 @@ fn vfx_hide(paths: Vec<String>, state: State<AppState>) -> Result<Vec<VfxApplied
 /// Drop saved recolors (`None` = all of them).
 #[tauri::command]
 fn vfx_revert(paths: Option<Vec<String>>, state: State<AppState>) {
-    let mut edits = state.vfx_edits.lock().unwrap();
+    let mut g = held(&state.store);
+    let edits = &mut g.vfx_edits;
     match paths {
         Some(p) => p.iter().for_each(|x| {
             edits.remove(x);
@@ -1670,14 +1647,14 @@ struct AnimHero {
 /// An earlier build could move the menu camera points in a hero's model; put them back to the
 /// game's own values so packs made from such a mod frame the hero as the game does.
 fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) {
-    if state.clip_edits.lock().unwrap().contains_key(model) {
+    if state.edits().clip_edits.contains_key(model) {
         return;
     }
     let Some(base) = layers.base() else { return };
     let Some(e) = base.get(model) else { return };
     let (Ok(game), Ok(mine)) = (base.read(e), layers.read(model)) else { return };
     if let Ok(Some(fixed)) = dl_vfx::anim::restore_menu_cameras(&mine, &game) {
-        state.clip_edits.lock().unwrap().insert(model.to_string(), fixed.into());
+        held(&state.store).clip_edits.insert(model.to_string(), fixed.into());
         held(&state.preview_cache).clear();
     }
 }
@@ -1718,7 +1695,7 @@ struct AnimGraphRow {
 #[tauri::command(async)]
 fn anim_graphs(variation: String, state: State<AppState>) -> Result<Vec<AnimGraphRow>, String> {
     let layers = open_archive(&state)?;
-    let edits = state.anim_edits.lock().unwrap();
+    let edits = state.edits().anim_edits;
     let exact = format!(".vnmgraph+{variation}.vnmgraph_c");
     let prefixed = format!(".vnmgraph+{variation}_");
     let graphs = dl_data::newest().paths.animation.graphs.as_str();
@@ -1756,7 +1733,7 @@ fn anim_graph(path: String, state: State<AppState>) -> Result<AnimGraphView, Str
     let layers = open_archive(&state)?;
     let b = layers.read(&path).map_err(|e| format!("{path}: {e}"))?;
     let info = dl_vfx::anim::graph_info(&b)?;
-    let (swaps, loops) = state.anim_edits.lock().unwrap().get(&path).map(|e| (e.swaps.clone(), e.loops.clone())).unwrap_or_default();
+    let (swaps, loops) = state.edits().anim_edits.get(&path).map(|e| (e.swaps.clone(), e.loops.clone())).unwrap_or_default();
     Ok(AnimGraphView { info, swaps, loops })
 }
 
@@ -1793,8 +1770,8 @@ fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>,
     let dir = skeleton.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let listing = layers.read_dir(&format!("{dir}/clips"));
     let neck = neck_data(&layers, &skeleton);
-    let edited = state.clip_edits.lock().unwrap().clone();
-    let soft = state.soft_clips.lock().unwrap().clone();
+    let e = state.edits();
+    let (edited, soft) = (e.clip_edits, e.soft_clips);
     let mut out = Vec::new();
     for (_, e) in listing.files.iter() {
         let p = e.path();
@@ -1855,7 +1832,7 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
     let base = if let Some(name) = &embedded {
         let dir = skeleton.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
         let listing = layers.read_dir(&format!("{dir}/clips"));
-        let placed = state.clip_templates.lock().unwrap().get(&path).cloned();
+        let placed = state.edits().clip_templates.get(&path).cloned();
         let template_path = placed
             .or_else(|| listing.files.iter().map(|(_, e)| e.path().to_owned()).find(|p| p.ends_with(".vnmclip_c") && !p.contains(".vnmclip+")))
             .ok_or("this hero has no clip files to start from")?;
@@ -1866,8 +1843,9 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
     } else {
         game_clip(&layers, &path)?
     };
-    let mut edits = state.clip_edits.lock().unwrap();
-    let mut soft = state.soft_clips.lock().unwrap();
+    let mut g = held(&state.store);
+    let all = &mut *g;
+    let (edits, soft) = (&mut all.clip_edits, &mut all.soft_clips);
     if !on {
         soft.remove(&path);
         if embedded.is_some() {
@@ -1881,8 +1859,7 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
     let turn = dl_vfx::anim::head_turn(&out, &skel, &rest);
     edits.insert(path.clone(), out.into());
     soft.insert(path);
-    drop(edits);
-    drop(soft);
+    drop(g);
     refresh_placed(&layers, &state)?;
     Ok(turn)
 }
@@ -1895,9 +1872,9 @@ fn game_clip(layers: &Arc<Layers>, path: &str) -> Result<Blob, String> {
 
 /// Rebuild every placed copy from its source as it is now (softened or not).
 fn refresh_placed(layers: &Arc<Layers>, state: &AppState) -> Result<(), String> {
-    let placed = state.placed_clips.lock().unwrap().clone();
+    let placed = (*state.edits().placed_clips).clone();
     for (copy, (source, slot, skeleton)) in placed {
-        let src = match state.clip_edits.lock().unwrap().get(&source).cloned() {
+        let src = match state.edits().clip_edits.get(&source).cloned() {
             Some(b) => b,
             None => game_clip(layers, &source)?,
         };
@@ -1906,7 +1883,7 @@ fn refresh_placed(layers: &Arc<Layers>, state: &AppState) -> Result<(), String> 
         let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).ok_or("unexpected skeleton path")?;
         let vm = layers.read(&model).map_err(|e| format!("{model}: {e}"))?;
         let out = dl_vfx::anim::place_clip(&src, &reference, &skel, &vm)?;
-        state.clip_edits.lock().unwrap().insert(copy, out.into());
+        held(&state.store).clip_edits.insert(copy, out.into());
     }
     Ok(())
 }
@@ -1951,12 +1928,13 @@ fn anim_swap(
             let model = sk.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).ok_or("unexpected skeleton path")?;
             let vm = layers.read(&model).map_err(|e| format!("{model}: {e}"))?;
             let mut clip = dl_vfx::anim::clip_from_embedded(&template, &skel, &vm, name)?;
-            if state.soft_clips.lock().unwrap().contains(&path) {
+            if state.edits().soft_clips.contains(&path) {
                 let rest = dl_vfx::anim::rest_rotations(&vm)?;
                 clip = dl_vfx::anim::soften_neck(&clip, &skel, &rest, 0.35)?;
             }
-            state.clip_edits.lock().unwrap().insert(path.clone(), clip.into());
-            state.clip_templates.lock().unwrap().insert(path, template_path);
+            let mut g = held(&state.store);
+            g.clip_edits.insert(path.clone(), clip.into());
+            g.clip_templates.insert(path, template_path);
         }
     }
     // A game clip going into a menu slot: a copy placed where the slot's own clip stands, so
@@ -1964,7 +1942,8 @@ fn anim_swap(
     let copy_for = placed_copy_name;
     let menu = graph.contains(dl_data::newest().paths.animation.menu_graph.as_str());
     {
-        let mut placed = state.placed_clips.lock().unwrap();
+        let mut g = held(&state.store);
+        let placed = &mut g.placed_clips;
         let mine = copy_for(&original, "x/x");
         let tail = mine.rsplit("__at_").next().unwrap_or("").to_string();
         placed.retain(|k, _| !k.ends_with(&format!("__at_{tail}_c")));
@@ -1972,16 +1951,19 @@ fn anim_swap(
     if let (true, Some(n), None, Some(sk)) = (menu, &new, &embedded, &skeleton) {
         if !n.eq_ignore_ascii_case(&original) {
             let copy = copy_for(&original, n);
-            state
+            held(&state.store)
                 .placed_clips
-                .lock()
-                .unwrap()
                 .insert(format!("{copy}_c"), (format!("{}_c", n.trim_end_matches("_c")), format!("{}_c", game_original.trim_end_matches("_c")), sk.clone()));
         }
     }
-    state.clip_edits.lock().unwrap().retain(|k, _| !k.contains("__at_") || state.placed_clips.lock().unwrap().contains_key(k));
+    {
+        let mut g = held(&state.store);
+        let all = &mut *g;
+        let placed = &all.placed_clips;
+        all.clip_edits.retain(|k, _| !k.contains("__at_") || placed.contains_key(k));
+    }
     refresh_placed(&layers, &state)?;
-    let (mut swaps, loops) = state.anim_edits.lock().unwrap().get(&graph).map(|e| (e.swaps.clone(), e.loops.clone())).unwrap_or_default();
+    let (mut swaps, loops) = state.edits().anim_edits.get(&graph).map(|e| (e.swaps.clone(), e.loops.clone())).unwrap_or_default();
     match new {
         Some(n) if !n.eq_ignore_ascii_case(&original) => {
             swaps.insert(original, n);
@@ -2010,12 +1992,13 @@ fn store_graph_edit(
     swaps: std::collections::BTreeMap<String, String>,
     loops: std::collections::BTreeMap<usize, bool>,
 ) -> Result<(), String> {
-    let mut edits = state.anim_edits.lock().unwrap();
+    let mut g = held(&state.store);
+    let all = &mut *g;
+    let (edits, placed) = (&mut all.anim_edits, &all.placed_clips);
     if swaps.is_empty() && loops.is_empty() {
         edits.remove(&graph);
         return Ok(());
     }
-    let placed = state.placed_clips.lock().unwrap().clone();
     let pairs: Vec<(String, String)> = swaps
         .iter()
         .map(|(a, b)| {
@@ -2036,7 +2019,7 @@ fn store_graph_edit(
 fn anim_loop(graph: String, slot: usize, on: Option<bool>, state: State<AppState>) -> Result<(), String> {
     let layers = open_archive(&state)?;
     let b = layers.read(&graph).map_err(|e| format!("{graph}: {e}"))?;
-    let (swaps, mut loops) = state.anim_edits.lock().unwrap().get(&graph).map(|e| (e.swaps.clone(), e.loops.clone())).unwrap_or_default();
+    let (swaps, mut loops) = state.edits().anim_edits.get(&graph).map(|e| (e.swaps.clone(), e.loops.clone())).unwrap_or_default();
     let original = dl_vfx::anim::graph_info(&b)?.slots.get(slot).map(|s| s.looping).ok_or("no such slot")?;
     match on {
         Some(v) if v != original => {
@@ -2052,17 +2035,18 @@ fn anim_loop(graph: String, slot: usize, on: Option<bool>, state: State<AppState
 /// Drop animation swaps (`None` = all graphs).
 #[tauri::command]
 fn anim_revert(graph: Option<String>, state: State<AppState>) {
-    let mut edits = state.anim_edits.lock().unwrap();
+    let mut g = held(&state.store);
     match graph {
-        Some(g) => {
-            edits.remove(&g);
+        Some(x) => {
+            g.anim_edits.remove(&x);
         }
         None => {
-            edits.clear();
-            state.clip_edits.lock().unwrap().clear();
-            state.soft_clips.lock().unwrap().clear();
-            state.clip_templates.lock().unwrap().clear();
-            state.placed_clips.lock().unwrap().clear();
+            g.anim_edits.clear();
+            g.clip_edits.clear();
+            g.soft_clips.clear();
+            g.clip_templates.clear();
+            g.placed_clips.clear();
+            drop(g);
             held(&state.preview_cache).clear();
         }
     }
@@ -2277,11 +2261,12 @@ fn deadlock_running() -> bool {
 #[tauri::command(async)]
 fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     let layers = open_archive(&state)?;
-    let voice_edits = state.voice_edits.lock().unwrap().len();
-    let vfx_edits = state.vfx_edits.lock().unwrap().len();
-    let tex_edits = select::edit_count(state.tex_edits.lock().unwrap().keys());
-    let anim_edits = state.anim_edits.lock().unwrap().len() + state.clip_edits.lock().unwrap().len();
-    let model_edits = state.model_edits.lock().unwrap().len();
+    let e = state.edits();
+    let voice_edits = e.voice_edits.len();
+    let vfx_edits = e.vfx_edits.len();
+    let tex_edits = select::edit_count(e.tex_edits.keys());
+    let anim_edits = e.anim_edits.len() + e.clip_edits.len();
+    let model_edits = e.model_edits.len();
     let Some(dir) = addons_dir(&layers) else {
         return Ok(AddonsInfo {
             dir: None,
@@ -2507,8 +2492,11 @@ fn model_replace<R: tauri::Runtime>(
     let edit = ModelEdit { source: source.clone(), model, files: g.files.into_iter().map(|(p, b)| (p, Blob::from(b))).collect(), missing };
     let info = model_info(&target, &edit);
     // Physics tuned on the old model does not fit the new one.
-    state.phys_edits.lock().unwrap().remove(&target);
-    state.model_edits.lock().unwrap().insert(target, edit);
+    {
+        let mut g = held(&state.store);
+        g.phys_edits.remove(&target);
+        g.model_edits.insert(target, edit);
+    }
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(info)
@@ -2516,21 +2504,21 @@ fn model_replace<R: tauri::Runtime>(
 
 #[tauri::command]
 fn model_edits(state: State<AppState>) -> Vec<ModelEditInfo> {
-    state.model_edits.lock().unwrap().iter().map(|(t, e)| model_info(t, e)).collect()
+    state.edits().model_edits.iter().map(|(t, e)| model_info(t, e)).collect()
 }
 
 /// Undo model replacements (`None` = all of them), and the physics tuned on them.
 #[tauri::command]
 fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec<String>>, state: State<AppState>) {
-    let gone: Vec<String> = {
-        let mut m = state.model_edits.lock().unwrap();
-        match targets {
-            Some(t) => t.into_iter().filter(|x| m.remove(x).is_some()).collect(),
-            None => std::mem::take(&mut *m).into_keys().collect(),
-        }
-    };
-    // Physics tuned on the swapped model goes with it, as when the model is replaced.
-    held(&state.phys_edits).retain(|p, _| !gone.contains(p));
+    {
+        let mut g = held(&state.store);
+        let gone: Vec<String> = match targets {
+            Some(t) => t.into_iter().filter(|x| g.model_edits.remove(x).is_some()).collect(),
+            None => std::mem::take(&mut *g.model_edits).into_keys().collect(),
+        };
+        // Physics tuned on the swapped model goes with it, as when the model is replaced.
+        g.phys_edits.retain(|p, _| !gone.contains(p));
+    }
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
 }

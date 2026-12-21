@@ -346,7 +346,7 @@ pub fn hero_title_set(code: String, svg: String, state: State<AppState>) -> Resu
     for p in &h.titles {
         made.push((p.clone(), title_file(&l.read(p).map_err(|e| format!("{p}: {e}"))?, &svg)?));
     }
-    state.tex_edits.lock().unwrap().extend(made.into_iter().map(|(p, bytes)| (p, TexEdit { bytes: bytes.into(), transparent: 0.0 })));
+    super::held(&state.store).tex_edits.extend(made.into_iter().map(|(p, bytes)| (p, TexEdit { bytes: bytes.into(), transparent: 0.0 })));
     Ok(())
 }
 
@@ -648,7 +648,8 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
         return Err("the game's name files were not found: link the game VPK first".into());
     }
     let made = renamed_all(&files, &code, name.as_deref())?;
-    let mut edits = state.tex_edits.lock().unwrap();
+    let mut g = super::held(&state.store);
+    let edits = &mut g.tex_edits;
     for ((path, _, base), new) in files.into_iter().zip(made) {
         if new == base {
             edits.remove(&path);

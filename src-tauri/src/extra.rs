@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use dl_preview::ModelSession;
-use dl_workspace::{Shared, View};
+use dl_workspace::View;
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, State};
 
-use super::{open_archive, physics::PhysEdit, AnimEdit, AppState, Edits, ModelEdit, TexEdit, VfxEdit, VpkResolver};
+use super::{held, open_archive, physics::PhysEdit, AnimEdit, AppState, Edits, ModelEdit, TexEdit, VfxEdit, VpkResolver};
 
 // ---- Undo -----------------------------------------------------------------------------------
 
@@ -29,45 +29,20 @@ pub struct History {
 
 const UNDO_LEVELS: usize = 30;
 
-fn snapshot(s: &AppState) -> Edits {
-    Edits {
-        voice_edits: Shared::new(s.voice_edits.lock().unwrap().clone()),
-        voice_muted: Shared::new(s.voice_muted.lock().unwrap().clone()),
-        vfx_edits: Shared::new(s.vfx_edits.lock().unwrap().clone()),
-        tex_edits: Shared::new(s.tex_edits.lock().unwrap().clone()),
-        anim_edits: Shared::new(s.anim_edits.lock().unwrap().clone()),
-        clip_edits: Shared::new(s.clip_edits.lock().unwrap().clone()),
-        soft_clips: Shared::new(s.soft_clips.lock().unwrap().clone()),
-        clip_templates: Shared::new(s.clip_templates.lock().unwrap().clone()),
-        placed_clips: Shared::new(s.placed_clips.lock().unwrap().clone()),
-        model_edits: Shared::new(s.model_edits.lock().unwrap().clone()),
-        phys_edits: Shared::new(s.phys_edits.lock().unwrap().clone()),
-    }
-}
-
 fn restore(s: &AppState, v: Edits) {
-    *s.voice_edits.lock().unwrap() = (*v.voice_edits).clone();
-    *s.voice_muted.lock().unwrap() = (*v.voice_muted).clone();
-    *s.vfx_edits.lock().unwrap() = (*v.vfx_edits).clone();
-    *s.tex_edits.lock().unwrap() = (*v.tex_edits).clone();
-    *s.anim_edits.lock().unwrap() = (*v.anim_edits).clone();
-    *s.clip_edits.lock().unwrap() = (*v.clip_edits).clone();
-    *s.soft_clips.lock().unwrap() = (*v.soft_clips).clone();
-    *s.clip_templates.lock().unwrap() = (*v.clip_templates).clone();
-    *s.placed_clips.lock().unwrap() = (*v.placed_clips).clone();
-    *s.model_edits.lock().unwrap() = (*v.model_edits).clone();
-    *s.phys_edits.lock().unwrap() = (*v.phys_edits).clone();
+    *held(&s.store) = v;
     s.preview_cache.lock().unwrap().clear();
 }
 
 fn count(s: &AppState) -> usize {
-    s.voice_edits.lock().unwrap().len()
-        + s.vfx_edits.lock().unwrap().len()
-        + crate::select::edit_count(s.tex_edits.lock().unwrap().keys())
-        + s.anim_edits.lock().unwrap().len()
-        + s.clip_edits.lock().unwrap().len()
-        + s.model_edits.lock().unwrap().len()
-        + s.phys_edits.lock().unwrap().len()
+    let e = s.edits();
+    e.voice_edits.len()
+        + e.vfx_edits.len()
+        + crate::select::edit_count(e.tex_edits.keys())
+        + e.anim_edits.len()
+        + e.clip_edits.len()
+        + e.model_edits.len()
+        + e.phys_edits.len()
 }
 
 #[derive(Serialize)]
@@ -102,7 +77,7 @@ pub fn edit_state(state: State<AppState>) -> EditState {
 /// Called by the UI right before an edit: remembers the edits as they are now.
 #[tauri::command]
 pub fn undo_checkpoint(label: String, state: State<AppState>) {
-    let snap = snapshot(&state);
+    let snap = state.edits();
     let mut u = state.history.undo.lock().unwrap();
     u.push((label, snap));
     if u.len() > UNDO_LEVELS {
@@ -122,7 +97,7 @@ pub fn undo_discard(state: State<AppState>) {
 #[tauri::command]
 pub fn undo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
     let (label, snap) = state.history.undo.lock().unwrap().pop()?;
-    let now = snapshot(&state);
+    let now = state.edits();
     state.history.redo.lock().unwrap().push((label.clone(), now));
     restore(&state, snap);
     *state.history.dirty.lock().unwrap() = true;
@@ -134,7 +109,7 @@ pub fn undo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>)
 #[tauri::command]
 pub fn redo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
     let (label, snap) = state.history.redo.lock().unwrap().pop()?;
-    let now = snapshot(&state);
+    let now = state.edits();
     state.history.undo.lock().unwrap().push((label.clone(), now));
     restore(&state, snap);
     *state.history.dirty.lock().unwrap() = true;
@@ -198,7 +173,7 @@ pub fn edits_save(state: State<AppState>) -> Result<EditState, String> {
     let tmp = dir.with_extension("writing");
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(tmp.join("blobs")).map_err(|e| e.to_string())?;
-    let snap = snapshot(&state);
+    let snap = state.edits();
     let mut n = 0usize;
     let mut blob = |bytes: &[u8]| -> Result<String, String> {
         n += 1;
@@ -284,7 +259,7 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     for (p, b, settings, skipped) in &m.phys {
         s.phys_edits.insert(p.clone(), PhysEdit { bytes: read(b)?.into(), settings: settings.clone(), skipped: *skipped });
     }
-    let before = snapshot(&state);
+    let before = state.edits();
     state.history.undo.lock().unwrap().push(("load saved changes".into(), before));
     restore(&state, s);
     *state.history.dirty.lock().unwrap() = false;
@@ -517,7 +492,7 @@ pub struct ImageEntry {
 #[tauri::command(async)]
 pub fn image_list(prefix: String, state: State<AppState>) -> Result<Vec<ImageEntry>, String> {
     let layers = open_archive(&state)?;
-    let edited = state.tex_edits.lock().unwrap();
+    let edited = state.edits().tex_edits;
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     let mut add = |v: &VpkArchive, origin: &str| {

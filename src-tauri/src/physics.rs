@@ -359,7 +359,7 @@ fn info_of(path: &str, bytes: &[u8], fe: &FeModel, edit: Option<&PhysEdit>) -> P
 /// The physics of a model, as the game has it (the original numbers) plus any saved tuning.
 #[tauri::command(async)]
 pub fn phys_read(path: String, state: State<AppState>) -> Result<PhysInfo, String> {
-    let edit = state.phys_edits.lock().unwrap().get(&path).cloned();
+    let edit = state.edits().phys_edits.get(&path).cloned();
     let mut bytes = current_model(&path, &state)?;
     if let Some(e) = &edit {
         bytes = with_added(bytes, &e.settings, &state)?;
@@ -371,7 +371,7 @@ pub fn phys_read(path: String, state: State<AppState>) -> Result<PhysInfo, Strin
 #[tauri::command(async)]
 pub fn phys_preview(path: String, settings: PhysSettings, state: State<AppState>) -> Result<PhysInfo, String> {
     let bytes = with_added(current_model(&path, &state)?, &settings, &state)?;
-    let edit = state.phys_edits.lock().unwrap().get(&path).cloned();
+    let edit = state.edits().phys_edits.get(&path).cloned();
     Ok(read_info(&path, &bytes, edit.as_ref()))
 }
 
@@ -397,7 +397,7 @@ pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>,
     let layers = open_archive(&state)?;
     let mut paths: Vec<(String, &'static str)> =
         layers.top().entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vmdl_c")).map(|p| (p, "mod")).collect();
-    for e in state.model_edits.lock().unwrap().keys() {
+    for e in state.edits().model_edits.keys() {
         if !paths.iter().any(|(p, _)| p == e) {
             paths.push((e.clone(), "mod"));
         }
@@ -582,12 +582,12 @@ pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) 
     match tune(bytes, &settings, &donors)? {
         Some((bytes, applied)) => {
             let skipped = applied.skipped;
-            state.phys_edits.lock().unwrap().insert(path, PhysEdit { bytes: bytes.into(), settings, skipped });
+            super::held(&state.store).phys_edits.insert(path, PhysEdit { bytes: bytes.into(), settings, skipped });
             super::held(&state.preview_cache).clear();
             Ok(applied)
         }
         None => {
-            state.phys_edits.lock().unwrap().remove(&path);
+            super::held(&state.store).phys_edits.remove(&path);
             super::held(&state.preview_cache).clear();
             Ok(PhysApplied { changed: 0, skipped: 0 })
         }
@@ -602,13 +602,13 @@ pub(crate) fn group_ids(bytes: &[u8]) -> Result<Vec<String>, String> {
 
 #[tauri::command]
 pub fn phys_revert(path: String, state: State<AppState>) {
-    state.phys_edits.lock().unwrap().remove(&path);
+    super::held(&state.store).phys_edits.remove(&path);
     super::held(&state.preview_cache).clear();
 }
 
 #[tauri::command]
 pub fn phys_edits(state: State<AppState>) -> Vec<String> {
-    state.phys_edits.lock().unwrap().keys().cloned().collect()
+    state.edits().phys_edits.keys().cloned().collect()
 }
 
 /// The model's own game animations (and bone constraints), for the live preview.
