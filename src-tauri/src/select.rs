@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use s2_kv3::Value;
 use s2_loc::LocFile;
+use s2_panorama::link::{game_file, resolve, style_urls, NamedPaths};
+use s2_panorama::style::Sheet;
 use s2_resource::{FourCC, Resource};
 use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
@@ -15,10 +17,6 @@ use tauri::State;
 
 use super::{open_archive, view, AppState, TexEdit};
 use dl_workspace::{Kind, View};
-
-fn images() -> &'static str {
-    dl_data::newest().paths.panorama.images.as_str()
-}
 
 /// The folder of the hero name files.
 fn names() -> &'static str {
@@ -47,10 +45,11 @@ pub struct Hero {
 /// Read once for an opened VPK.
 pub type Cached = Mutex<Option<(Arc<Layers>, Arc<Vec<Hero>>)>>;
 
-/// `file://{images}/heroes/hornet_sm.png` -> `panorama/images/heroes/hornet_sm_png.vtex_c`.
-fn game_path(link: &str) -> Option<String> {
-    let (stem, ext) = link.strip_prefix("file://{images}/")?.rsplit_once('.')?;
-    Some(if ext == "svg" { format!("{}{stem}.vsvg_c", images()) } else { format!("{}{stem}_{ext}.vtex_c", images()) })
+/// The game file a link names, as the engine resolves it: `file://{images}/heroes/hornet_sm.png` ->
+/// `panorama/images/heroes/hornet_sm_png.vtex_c`.
+fn game_path(text: &str) -> Option<String> {
+    let path = resolve(text, &NamedPaths::game()).ok()?;
+    Some(game_file(&path).to_ascii_lowercase())
 }
 
 fn vdata(l: &Layers, path: &str) -> Result<Value, String> {
@@ -66,11 +65,10 @@ fn find<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     None
 }
 
-/// The picture that `.hero_x #CustomHeroBackground #HeroBackground{...url("s2r://...")}` names.
-fn background(styles: &str, code: &str) -> Option<String> {
-    let rule = &styles[styles.find(&format!(".hero_{code} #CustomHeroBackground #HeroBackground{{"))?..];
-    let link = rule[..rule.find('}')?].split("s2r://").nth(1)?;
-    Some(format!("{}_c", &link[..link.find('"')?]))
+/// The picture the `background-image` of `.hero_x #CustomHeroBackground #HeroBackground` names.
+fn background(styles: &Sheet<'_>, code: &str) -> Option<String> {
+    let d = styles.find(&format!(".hero_{code} #CustomHeroBackground #HeroBackground"), "background-image")?;
+    style_urls(styles.get(&d.value)).first().and_then(|u| game_path(u.text))
 }
 
 fn heroes(l: &Layers) -> Result<Vec<Hero>, String> {
@@ -78,7 +76,9 @@ fn heroes(l: &Layers) -> Result<Vec<Hero>, String> {
     let all = vdata(l, &p.scripts.heroes)?;
     let abilities = vdata(l, &p.scripts.abilities).ok();
     let styles = l.search(&format!("/{}", p.panorama.hero_background)).next().and_then(|(_, e)| l.read(e.path()).ok()).unwrap_or_default();
-    let styles = String::from_utf8_lossy(&styles);
+    // A style the engine cannot load names no background.
+    let file = s2_panorama::File::parse(&styles, s2_panorama::Kind::Style).ok();
+    let styles = file.as_ref().and_then(|f| f.style().ok());
     let mut out = Vec::new();
     for (key, h) in all.as_object().unwrap_or_default() {
         let Some(code) = key.strip_prefix("hero_") else { continue };
@@ -91,7 +91,7 @@ fn heroes(l: &Layers) -> Result<Vec<Hero>, String> {
             }
         };
         add("tile", there(find(h, "m_strTopBarVertical")));
-        add("background", background(&styles, code).filter(|p| l.contains(p)));
+        add("background", styles.as_ref().and_then(|s| background(s, code)).filter(|p| l.contains(p)));
         add("card", there(find(h, "m_strIconHeroCard")));
         for (role, k) in [
             ("card_critical", "m_strIconHeroCardCritical"),
@@ -892,6 +892,18 @@ mod tests {
         assert_eq!(game_path("file://{images}/heroes/hornet_sm.png").unwrap(), "panorama/images/heroes/hornet_sm_png.vtex_c");
         assert_eq!(game_path("file://{images}/heroes/hero_names/vindicta.svg").unwrap(), "panorama/images/heroes/hero_names/vindicta.vsvg_c");
         assert!(game_path("").is_none());
+        // As the engine resolves them: other names, `..`, case, compiled names.
+        assert_eq!(game_path("file://{resources}/images/a/../b.PNG").unwrap(), "panorama/images/b_png.vtex_c");
+        assert_eq!(game_path("s2r://panorama/images/heroes/x_psd.vtex").unwrap(), "panorama/images/heroes/x_psd.vtex_c");
+        assert!(game_path("file://{nowhere}/a.png").is_none());
+    }
+
+    #[test]
+    fn the_background_is_the_rules_own_background_image() {
+        let css = ".hero_haze #CustomHeroBackground #HeroBackground {opacity-mask: url(\"s2r://panorama/images/m_psd.vtex\");background-image: url(\"s2r://panorama/images/heroes/backgrounds/haze_bg_psd.vtex\");}";
+        let styles = Sheet::scan(css).unwrap();
+        assert_eq!(background(&styles, "haze").as_deref(), Some("panorama/images/heroes/backgrounds/haze_bg_psd.vtex_c"));
+        assert_eq!(background(&styles, "bull"), None);
     }
 
     #[test]
