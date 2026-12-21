@@ -867,6 +867,7 @@ version = "0.2.0"
 dependencies = [
  "dl-audio",
  "dl-data",
+ "mp3lame-encoder",
  "s2-kv3",
  "s2-resource",
  "s2-sound",

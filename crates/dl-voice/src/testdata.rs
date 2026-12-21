@@ -78,6 +78,32 @@ pub fn events(events: Vec<(&str, Value)>) -> Vec<u8> {
     buf.encode()
 }
 
+/// Half a second of a mono tone as MP3 at `rate`: VBR or constant bitrate, with or without the tag frame.
+pub fn mp3(rate: u32, constant: bool, tag: bool) -> Vec<u8> {
+    use mp3lame_encoder::{Bitrate, Builder, FlushGap, MonoPcm, VbrMode};
+    let pcm: Vec<f32> = (0..rate / 2).map(|i| 0.3 * (i as f32 * 0.05).sin()).collect();
+    let mut b = Builder::new().unwrap();
+    b.set_num_channels(1).unwrap();
+    b.set_sample_rate(rate).unwrap();
+    if constant {
+        b.set_vbr_mode(VbrMode::Off).unwrap();
+        b.set_brate(Bitrate::Kbps128).unwrap();
+    } else {
+        b.set_vbr_mode(VbrMode::Mtrh).unwrap();
+    }
+    b.set_to_write_vbr_tag(tag).unwrap();
+    let mut enc = b.build().unwrap();
+    let mut out = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(pcm.len()) + 7200);
+    enc.encode_to_vec(MonoPcm(&pcm), &mut out).unwrap();
+    enc.flush_to_vec::<FlushGap>(&mut out).unwrap();
+    if tag {
+        let mut t = Vec::with_capacity(enc.lame_tag_size());
+        let n = enc.lame_tag_encode_to_vec(&mut t).unwrap().get();
+        out[..n].copy_from_slice(&t);
+    }
+    out
+}
+
 /// `frames` of a 16-bit tone as a WAV file.
 pub fn wav(rate: u32, channels: u16, frames: u32) -> Vec<u8> {
     let samples: Vec<i16> = (0..frames * u32::from(channels)).map(|i| ((i as f32 * 0.05).sin() * 12000.0) as i16).collect();

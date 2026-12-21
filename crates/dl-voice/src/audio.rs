@@ -85,7 +85,7 @@ pub fn clip_mp3(vsnd_c: &[u8]) -> Result<Vec<u8>, VoiceError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testdata::{clip, wav};
+    use crate::testdata::{clip, mp3, wav};
     use s2_kv3::{Path, WireType};
 
     fn wire(sound: &Sound, key: &str) -> WireType {
@@ -133,6 +133,26 @@ mod tests {
         junk.extend(&mp3);
         let p = prepare(&junk).unwrap();
         assert!(p.samples.is_some() && p.mp3 != mp3);
+    }
+
+    #[test]
+    fn only_a_vbr_44_1_khz_mp3_with_its_lame_tag_is_kept() {
+        let kept = mp3(44100, false, true);
+        let l = mp3::scan(&kept).unwrap();
+        assert!(l.tag.as_ref().is_some_and(|t| t.vbr && t.lame.is_some()));
+        assert_eq!(prepare(&kept).unwrap(), Prepared { mp3: kept.clone(), samples: None });
+        // No tag frame: no gapless length.
+        let untagged = mp3(44100, false, false);
+        assert!(mp3::scan(&untagged).unwrap().tag.is_none() && stream_fields(Stream::Mp3(&untagged)).is_ok());
+        // 48 kHz: the game's clips are all 44.1 kHz.
+        let high = mp3(48000, false, true);
+        assert!(stream_fields(Stream::Mp3(&high)).is_ok_and(|f| f.rate == 48000));
+        for (name, input) in [("untagged", untagged), ("48 kHz", high)] {
+            let p = prepare(&input).unwrap();
+            assert!(p.samples.is_some() && p.mp3 != input, "{name}");
+            assert_eq!(stream_fields(Stream::Mp3(&p.mp3)).unwrap().rate, 44100, "{name}");
+            assert!(mp3::scan(&p.mp3).unwrap().tag.is_some_and(|t| t.vbr && t.lame.is_some_and(|l| l.crc_ok)), "{name}");
+        }
     }
 
     #[test]
