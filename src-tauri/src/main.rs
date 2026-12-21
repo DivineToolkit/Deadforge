@@ -2482,7 +2482,7 @@ struct ModelEditInfo {
 /// An edit dropped because the file it was made on was swapped or the swap reverted.
 #[derive(Serialize)]
 struct Dropped {
-    /// `texture`, `clip` or `physics`.
+    /// `texture`, `graph`, `clip` or `physics`.
     kind: &'static str,
     path: String,
 }
@@ -2495,8 +2495,8 @@ struct ModelReplaced {
     dropped: Vec<Dropped>,
 }
 
-/// Drops the pictures, repairs and physics made on `paths`, the files a swap brings or brought:
-/// they were built on those files. Returns them in pack order.
+/// Drops the pictures, graphs, clips, repairs and physics made on `paths`, the files a swap
+/// brings or brought: they were built on those files. Returns them in pack order.
 fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>) -> Vec<Dropped> {
     fn take<T: Clone>(
         m: &mut Shared<std::collections::BTreeMap<String, T>>,
@@ -2512,7 +2512,32 @@ fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>) -> V
     }
     let mut out = Vec::new();
     take(&mut e.tex_edits, paths, "texture", &mut out);
-    take(&mut e.clip_edits, paths, "clip", &mut out);
+    take(&mut e.anim_edits, paths, "graph", &mut out);
+    // A clip goes with its soft, template and placed entries.
+    let clips: std::collections::BTreeSet<String> = e
+        .clip_edits
+        .keys()
+        .chain(e.soft_clips.iter())
+        .chain(e.clip_templates.keys())
+        .chain(e.placed_clips.keys())
+        .filter(|p| paths.contains(*p))
+        .cloned()
+        .collect();
+    for path in clips {
+        if e.clip_edits.contains_key(&path) {
+            e.clip_edits.remove(&path);
+        }
+        if e.soft_clips.contains(&path) {
+            e.soft_clips.remove(&path);
+        }
+        if e.clip_templates.contains_key(&path) {
+            e.clip_templates.remove(&path);
+        }
+        if e.placed_clips.contains_key(&path) {
+            e.placed_clips.remove(&path);
+        }
+        out.push(Dropped { kind: "clip", path });
+    }
     take(&mut e.phys_edits, paths, "physics", &mut out);
     out
 }
@@ -2993,7 +3018,7 @@ mod gameinfo_tests {
 
 #[cfg(test)]
 mod store_tests {
-    use super::{drop_built_on, physics::PhysEdit, Blob, Edits, TexEdit};
+    use super::{drop_built_on, physics::PhysEdit, AnimEdit, Blob, Edits, TexEdit};
 
     fn tex() -> TexEdit {
         TexEdit { bytes: Blob::from_static(b"t"), transparent: 0.0 }
@@ -3021,6 +3046,30 @@ mod store_tests {
         assert_eq!(e.clip_edits.keys().collect::<Vec<_>>(), ["m/c.vnmclip_c"]);
         assert_eq!(e.phys_edits.keys().collect::<Vec<_>>(), ["m/y.vmdl_c"]);
         assert_eq!((kept.tex_edits.len(), kept.clip_edits.len(), kept.phys_edits.len()), (2, 2, 2));
+    }
+
+    #[test]
+    fn graphs_and_clip_entries_on_a_swapped_file_go_with_it() {
+        let mut e = Edits::default();
+        let graph = || AnimEdit { swaps: Default::default(), loops: Default::default(), bytes: Blob::from_static(b"g") };
+        e.anim_edits.insert("m/g.vnmgraph_c".into(), graph());
+        e.anim_edits.insert("m/h.vnmgraph_c".into(), graph());
+        for c in ["m/c.vnmclip_c", "m/d.vnmclip_c"] {
+            e.clip_edits.insert(c.into(), Blob::from_static(b"c"));
+            e.soft_clips.insert(c.into());
+            e.clip_templates.insert(c.into(), "m/slot.vnmclip_c".into());
+        }
+        e.placed_clips.insert("m/c.vnmclip_c".into(), ("a".into(), "b".into(), "skel".into()));
+        e.placed_clips.insert("m/p.vnmclip_c".into(), ("a".into(), "b".into(), "skel".into()));
+        let paths = ["m/g.vnmgraph_c", "m/c.vnmclip_c", "m/p.vnmclip_c"].map(String::from).into();
+        let dropped = drop_built_on(&mut e, &paths);
+        let gone: Vec<(&str, &str)> = dropped.iter().map(|d| (d.kind, d.path.as_str())).collect();
+        assert_eq!(gone, [("graph", "m/g.vnmgraph_c"), ("clip", "m/c.vnmclip_c"), ("clip", "m/p.vnmclip_c")]);
+        assert_eq!(e.anim_edits.keys().collect::<Vec<_>>(), ["m/h.vnmgraph_c"]);
+        assert_eq!(e.clip_edits.keys().collect::<Vec<_>>(), ["m/d.vnmclip_c"]);
+        assert_eq!(e.soft_clips.iter().collect::<Vec<_>>(), ["m/d.vnmclip_c"]);
+        assert_eq!(e.clip_templates.keys().collect::<Vec<_>>(), ["m/d.vnmclip_c"]);
+        assert!(e.placed_clips.is_empty());
     }
 
     #[test]
