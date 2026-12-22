@@ -132,7 +132,16 @@ fn save_dir_for(vpk: &Path) -> PathBuf {
     }
     let stem = vpk.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let stem: String = stem.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
-    data_root().join("saves").join(format!("{stem}_{h:016x}"))
+    saves_root(vpk).join(format!("{stem}_{h:016x}"))
+}
+
+fn saves_root(_vpk: &Path) -> PathBuf {
+    // A test's mod brings its own folder, so tests never write to the user's.
+    #[cfg(test)]
+    if let Some(d) = _vpk.parent().map(|d| d.join("test-saves")).filter(|d| d.is_dir()) {
+        return d;
+    }
+    data_root().join("saves")
 }
 
 /// Write every edit of the opened VPK to disk, so nothing is lost and it can be applied later.

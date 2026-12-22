@@ -3,7 +3,7 @@
 //! Writes `<dir>/<label>/commands`; the label folder may hold a library-level run, `commands` must be new.
 
 mod checks;
-mod harness;
+pub mod harness;
 mod inputs;
 mod normalise;
 mod perf;

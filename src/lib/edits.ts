@@ -5,6 +5,8 @@
 // tell the rest of the app that something changed.
 import { invoke as coreInvoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import { ask } from "./ask";
+import { decideLeave, type Leave } from "./leave";
 import { forgetSteps, noteEdit, redoStep, undoStep } from "./undo";
 
 const EDIT_LABELS: Record<string, string> = {
@@ -77,6 +79,24 @@ export async function saveEdits(): Promise<EditState> {
   const r = await coreInvoke<EditState>("edits_save");
   notifyEdits();
   return r;
+}
+
+/** Before the opened mod is closed: asks what to do with changes that are not saved. */
+export function leaveMod(why: "open" | "close"): Promise<Leave> {
+  return decideLeave({
+    unsaved: async () => (await coreInvoke<EditState>("edit_state")).dirty,
+    ask: () =>
+      ask({
+        title: "Save your changes first?",
+        text: `You have changes that are not saved. ${why === "open" ? "Opening another mod" : "Closing Deadforge"} without saving loses them.`,
+        choices: [
+          { id: "save", label: "Save", primary: true },
+          { id: "discard", label: "Discard changes" },
+          { id: "cancel", label: "Cancel" },
+        ],
+      }),
+    save: saveEdits,
+  });
 }
 
 export async function restoreEdits(): Promise<EditState> {

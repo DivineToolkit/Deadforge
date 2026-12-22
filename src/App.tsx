@@ -18,15 +18,19 @@ import Snow, { THEME_PARTICLES } from "./components/Snow";
 import Ritoshark from "./components/Ritoshark";
 import Welcome from "./components/Welcome";
 import EditBar from "./components/EditBar";
+import AskBox from "./components/AskBox";
 import ContextMenu from "./components/ContextMenu";
 import SideTools from "./components/SideTools";
 import { CacheAsk, CacheStatus } from "./components/GameCache";
 import { beginCache, useCache } from "./lib/gameCache";
 import KofiButton from "./components/KofiButton";
+import { invoke, leaveMod } from "./lib/edits";
+import { toast } from "./lib/toast";
 import { getSettings, memory, remember, setSettings, useSettings } from "./lib/settings";
 // three.js is big; only the viewer window needs it.
 const ViewerWindow = lazy(() => import("./viewer/ViewerWindow"));
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { listen } from "@tauri-apps/api/event";
 
 /** The model viewer lives in its own window, labelled "viewer" by the backend. */
 function isViewerWindow() {
@@ -151,6 +155,22 @@ function MainApp() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
+  }, []);
+  // The window was asked to close while there are unsaved changes.
+  useEffect(() => {
+    let asking = false;
+    const un = listen("close-asked", async () => {
+      if (asking) return;
+      asking = true;
+      try {
+        if ((await leaveMod("close")) !== "stay") await invoke("quit");
+      } catch (e) {
+        toast(String(e));
+      } finally {
+        asking = false;
+      }
+    });
+    return () => void un.then((f) => f());
   }, []);
   // Pages that edit a mod are only built once a VPK is open (they cost nothing until then).
   const show = (id: PageId) => visited.has(id) && opened != null;
@@ -315,6 +335,7 @@ function MainApp() {
       <EditBar epoch={epoch} opened={opened != null} />
       <KofiButton />
       <ContextMenu />
+      <AskBox />
     </div>
   );
 }

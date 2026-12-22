@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 mod cache;
 #[cfg(test)]
 mod command_golden;
+#[cfg(test)]
+mod creator_tests;
 mod extra;
 #[cfg(test)]
 mod golden;
@@ -61,6 +63,8 @@ struct AppState {
     history: extra::History,
     /// Pictures and models of the game kept on disk, when the user wants that.
     cache: Arc<cache::Cache>,
+    /// The page holds changes it has not applied yet (sliders).
+    page_pending: std::sync::atomic::AtomicBool,
 }
 
 impl AppState {
@@ -919,14 +923,18 @@ fn is_same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
 /// Open a VPK. If it is not the game's own, the game VPK is put under it so files
 /// the mod does not carry (voicelines, particles, ...) still show up. `game_path`
 /// picks that VPK; without it the app looks near the opened file and in Steam folders.
+/// Refuses while changes are not saved, unless `discard`.
 #[tauri::command(async)]
-fn open_vpk(path: String, game_path: Option<String>, state: State<AppState>) -> Result<SearchResult, String> {
+fn open_vpk(path: String, game_path: Option<String>, discard: Option<bool>, state: State<AppState>) -> Result<SearchResult, String> {
     let top = VpkArchive::open(&path).map_err(|e| e.to_string())?;
     let opened = std::path::Path::new(&path);
     let base = match game_path.filter(|g| !is_same_file(std::path::Path::new(g), opened)) {
         Some(g) => Some(VpkArchive::open(&g).map_err(|e| format!("game VPK {g}: {e}"))?),
         None => dl_game::guess_game_vpk(opened).and_then(|g| VpkArchive::open(g).ok()),
     };
+    if extra::is_dirty(&state) && discard != Some(true) {
+        return Err("The opened mod has changes that are not saved. Save or discard them first.".into());
+    }
     let layers = Layers::new(top, base);
     let result = to_result(&layers, "");
     *state.vpk.lock().unwrap() = Some(Arc::new(layers));
@@ -3021,6 +3029,23 @@ fn watch_opened_vpk<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
     }
 }
 
+/// The page has changes it has not applied yet, or no longer has.
+#[tauri::command]
+fn page_pending(on: bool, state: State<AppState>) {
+    state.page_pending.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Closing the main window now would lose work.
+fn has_unsaved(state: &AppState) -> bool {
+    held(&state.history.steps).dirty() || state.page_pending.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The page asked what to do with the changes: end the app.
+#[tauri::command]
+fn quit<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    app.exit(0);
+}
+
 /// The app as it runs: plugins, state, watcher, every command and the window rules.
 fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
@@ -3155,7 +3180,9 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             packing::extractor_vpk,
             packing::model_thumb_glb,
             packing::dir_samples,
-            extra::redo
+            extra::redo,
+            page_pending,
+            quit
         ])
         .on_window_event(|window, event| {
             // Closing the viewer only hides it: the next model opens without a new window.
@@ -3163,6 +3190,12 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
                 if window.label() == "viewer" {
                     api.prevent_close();
                     let _ = window.hide();
+                    return;
+                }
+                // The page asks first, then calls `quit`.
+                if window.label() == "main" && has_unsaved(&window.state::<AppState>()) {
+                    api.prevent_close();
+                    let _ = window.emit_to("main", "close-asked", ());
                     return;
                 }
             }

@@ -8,10 +8,10 @@ use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, Moc
 use tauri::{Listener, WebviewWindow};
 
 /// Every event the backend sends.
-const EVENTS: [&str; 6] = ["game-cache", "vpk-changed", "extract-progress", "viewer-open", "viewer-play", "textures-changed"];
+const EVENTS: [&str; 7] = ["game-cache", "vpk-changed", "extract-progress", "viewer-open", "viewer-play", "textures-changed", "close-asked"];
 
 /// Commands that start a program or a window: never called by a recording.
-const REFUSED: [&str; 5] = ["start_game", "open_kofi", "open_link", "library_reveal", "open_viewer_window"];
+const REFUSED: [&str; 6] = ["start_game", "open_kofi", "open_link", "library_reveal", "open_viewer_window", "quit"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
@@ -78,7 +78,12 @@ impl Harness {
 
     /// The clip file the edits hold at `path`.
     pub fn clip_edit(&self, path: &str) -> Option<Vec<u8>> {
-        tauri::Manager::state::<crate::AppState>(&self.window).edits().clip_edits.get(path).map(|b| b.to_vec())
+        self.state().edits().clip_edits.get(path).map(|b| b.to_vec())
+    }
+
+    /// The app's own state.
+    pub fn state(&self) -> tauri::State<'_, crate::AppState> {
+        tauri::Manager::state(&self.window)
     }
 
     /// The window, to call from other threads (the app itself stays on this one).

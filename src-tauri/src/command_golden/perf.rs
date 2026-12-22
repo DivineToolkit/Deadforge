@@ -117,7 +117,7 @@ fn probe(kind: &str) -> Vec<f64> {
 }
 
 fn open(h: &Harness, mod_vpk: &Path, game: &Path) {
-    h.call("open_vpk", json!({ "path": mod_vpk, "gamePath": game })).ok();
+    h.call("open_vpk", json!({ "path": mod_vpk, "gamePath": game, "discard": true })).ok();
 }
 
 /// One measurement in a fresh process: `cold` = start to the first `edit_state` reply; `pack` = scenario 5's pack.

@@ -31,8 +31,13 @@ impl Ctx<'_> {
     }
 }
 
+/// The page asks before it drops what the last scenario left unsaved.
 pub fn open(c: &Ctx, s: &mut Scenario) -> Value {
-    s.call("open_vpk", json!({ "path": c.inp.mod_vpk, "gamePath": c.inp.game })).ok().clone()
+    let mut args = json!({ "path": c.inp.mod_vpk, "gamePath": c.inp.game });
+    if c.h.call("edit_state", json!({})).ok()["dirty"] == true {
+        args["discard"] = json!(true);
+    }
+    s.call("open_vpk", args).ok().clone()
 }
 
 /// What the page does before packing: refuse while unsaved, so save first.

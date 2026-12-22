@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, useExternalEdits } from "../lib/edits";
+import { invoke, leaveMod, useExternalEdits } from "../lib/edits";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import FolderTree, { folderLabel } from "../components/FolderTree";
@@ -174,15 +174,18 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
       }));
     if (typeof picked !== "string") return;
     try {
+      const leave = await leaveMod("open");
+      if (leave === "stay") return;
+      const discard = leave === "discard";
       setStatus("Opening…");
       // Prefer the game VPK picked last time; fall back to the backend's own search.
       const prev = saved();
       let r: SearchResult;
       try {
-        r = await invoke<SearchResult>("open_vpk", { path: picked, gamePath: prev });
+        r = await invoke<SearchResult>("open_vpk", { path: picked, gamePath: prev, discard });
       } catch (e) {
         if (!prev) throw e;
-        r = await invoke<SearchResult>("open_vpk", { path: picked });
+        r = await invoke<SearchResult>("open_vpk", { path: picked, discard });
       }
       if (r.layers.game_path) remember(r.layers.game_path);
       setLayers(r.layers);
