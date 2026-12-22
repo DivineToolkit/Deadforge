@@ -209,7 +209,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let archive = |name: &str, files: &[(&str, &str)]| {
             let files: Vec<(String, Vec<u8>)> = files.iter().map(|(p, c)| (p.to_string(), events(vec![("x", event(pool(&[c]), 1.5))]))).collect();
-            s2_vpk::write_vpk(&d.join(name), &files).unwrap();
+            s2_vpk::write_vpk(d.join(name), &files).unwrap();
             s2_vpk::VpkArchive::open(d.join(name)).unwrap()
         };
         let game = archive("game_dir.vpk", &[("s/one.vsndevts_c", "sounds/a.vsnd"), ("s/two.vsndevts_c", "sounds/b.vsnd")]);
