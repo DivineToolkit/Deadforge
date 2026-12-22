@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use crate::info::{PartState, TableState};
+use crate::info::{Part, PartState, TableState};
 use crate::testutil::*;
-use crate::{Change, Effect, Files, Tables};
+use crate::{Cast, Change, Effect, Files, Tables};
 
 fn open(files: Arc<Memory>) -> Effect {
     Effect::open(PATH, files, Some(Tables::stand_in()), None).unwrap()
@@ -45,18 +45,21 @@ fn going_back_gives_the_same_frames() {
 
 #[test]
 fn a_change_starts_over_under_a_new_number() {
-    let s = open(files(burst(5, GLOW))).play().unwrap().unwrap();
+    let s = open(files(burst(64, GLOW))).play().unwrap().unwrap();
     let before = s.frames(1, 1).unwrap();
-    assert_eq!(s.change(Change { rate: Some(144.0), seed: None }), Ok(1));
+    assert_eq!(s.change(Change { rate: Some(144.0), cast: None }), Ok(1));
     let (generation, frames) = read(&s.frames(1, 1).unwrap());
     assert_eq!(generation, 1);
     assert!((frames[0].seconds - 1.0 / 144.0).abs() < 1e-6);
-    assert_eq!(s.change(Change { rate: Some(60.0), seed: Some(2) }), Ok(2));
+    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(2)) }), Ok(2));
     assert_ne!(s.frames(1, 1).unwrap()[8..], before[8..]);
-    assert_eq!(s.change(Change { rate: Some(60.0), seed: Some(1) }), Ok(3));
+    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(1)) }), Ok(3));
     assert_eq!(s.frames(1, 1).unwrap()[8..], before[8..]);
+    // Larger bursts get their values in groups of four; a seeded effect one particle at a time.
+    assert_eq!(s.change(Change { rate: None, cast: Some(Cast::Seeded(1)) }), Ok(4));
+    assert!(s.frames(1, 1).unwrap()[8..] != before[8..]);
     for bad in [0.0, f32::NAN, 1e9] {
-        assert!(s.change(Change { rate: Some(bad), seed: None }).is_err());
+        assert!(s.change(Change { rate: Some(bad), cast: None }).is_err());
     }
 }
 
@@ -88,6 +91,8 @@ fn missing_parts_are_named_and_the_rest_plays() {
     let mut e = open(files(members));
     assert_eq!(states(&e)[3..5], [("C_OP_NobodyKnowsThis", PartState::Missing), ("C_OP_Decay", PartState::Off)]);
     assert!(!e.info.lists[3].parts[0].reasons.is_empty());
+    // The children are listed on their own.
+    assert!(e.info.system.is_empty(), "{:?}", e.info.system);
     let c = &e.info.children[0];
     assert_eq!((c.path.as_str(), c.found, c.end_cap, c.delay), ("particles/child.vpcf_c", false, true, 0.5));
     assert!(e.play().unwrap().is_some());
@@ -119,4 +124,33 @@ fn a_broken_file_is_an_error() {
     assert!(!f.has("x"));
     let e = Effect::open(PATH, Arc::new(f), Some(Tables::stand_in()), None).err().unwrap();
     assert!(e.contains(PATH), "{e}");
+}
+
+#[test]
+fn a_renderer_the_page_cannot_draw_is_missing() {
+    let part = |state| Part { class: "C_OP_RenderNew".into(), state, reasons: Vec::new() };
+    let mut parts = [part(PartState::Exact), part(PartState::Exact), part(PartState::Off)];
+    crate::open::mark_undrawn(&mut parts, |i| i == 0);
+    assert_eq!(parts.each_ref().map(|p| p.state), [PartState::Exact, PartState::Missing, PartState::Off]);
+    assert!(!parts[1].reasons.is_empty());
+}
+
+#[test]
+fn sequence_numbers_past_the_sheet_are_the_first() {
+    let mut members = burst(1, GLOW);
+    members.retain(|(k, _)| *k != "m_Renderers");
+    let sprite = class("C_OP_RenderSprites", vec![("m_nSequenceOverride", num(4.0))]);
+    members.push(("m_Renderers", arr(vec![sprite])));
+    let file = s2_particle::ParticleFile::read(&effect(members)).unwrap();
+    let program = crate::sim::Program::build(&file).unwrap();
+    let mut play = crate::sim::Play::new(&program, &Tables::stand_in(), Cast::Game(1)).unwrap();
+    play.step(1.0 / 60.0);
+    let sequence = |sheets| {
+        let mut drawn = crate::sim::Drawn::new(sheets);
+        play.draw(&mut drawn);
+        drawn.sequences()
+    };
+    assert_eq!(sequence([].into()), [4.0], "no sheet");
+    assert_eq!(sequence([(0, (0..5).collect())].into()), [4.0]);
+    assert_eq!(sequence([(0, (0..3).collect())].into()), [0.0]);
 }

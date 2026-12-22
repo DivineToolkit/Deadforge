@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, Pause, Play, RotateCcw, StepBack, StepForward } from "lucide-react";
 import { changeEffect, fetchFrames, fetchTexture } from "./api";
-import { nothingSeen, type EffectInfo } from "./info";
+import { needsBackdrop, nothingSeen, type EffectInfo } from "./info";
 import { Player } from "./player";
 import { BACKDROPS, EffectScene, type Backdrop } from "./scene";
 
@@ -24,7 +24,8 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
   const [fault, setFault] = useState<string | null>(null);
   const [rate, setRate] = useState(60);
   const [speed, setSpeed] = useState(1);
-  const [seed, setSeed] = useState(1);
+  const [cast, setCast] = useState(1);
+  const [seeded, setSeeded] = useState(false);
   const [backdrop, setBackdrop] = useState<Backdrop>("dark");
   const [grid, setGrid] = useState(true);
   const [exposure, setExposure] = useState(1);
@@ -57,7 +58,8 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
     setHud(EMPTY);
     setFault(null);
     setRate(60);
-    setSeed(1);
+    setCast(1);
+    setSeeded(false);
     scene.current?.clear();
     if (session == null) return;
     const gone: string[] = [];
@@ -124,13 +126,14 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
   };
   const step = (by: number) => player.current?.step(by);
   const restart = () => player.current?.seek(0);
-  const change = async (to: { rate?: number; seed?: number }) => {
+  const change = async (to: { rate?: number; cast?: number; seeded?: boolean }) => {
     const p = player.current;
     if (!p || session == null) return;
     if (to.rate) setRate(to.rate);
-    if (to.seed != null) setSeed(to.seed);
+    if (to.cast != null) setCast(to.cast);
+    if (to.seeded != null) setSeeded(to.seeded);
     try {
-      const generation = await changeEffect(session, to);
+      const generation = await changeEffect(session, { rate: to.rate, cast: to.cast ?? cast, seeded: to.seeded ?? seeded });
       if (player.current !== p) return;
       if (to.rate) p.rate = to.rate;
       // Of two quick changes the later one counts.
@@ -160,6 +163,7 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
           </div>
         )}
         {hud.slow && hud.playing && !hud.fault && <div className="efx-slow">Slower than real time. No step is skipped.</div>}
+        {backdrop === "dark" && !none && needsBackdrop(info) && <div className="efx-note">This effect darkens or brightens what is behind it. Pick the grey background to see it.</div>}
         <div className="efx-tools">
           <span className="seg" role="group" aria-label="Background">
             {(Object.keys(BACKDROPS) as Backdrop[]).map((b) => (
@@ -213,7 +217,7 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
             }}
           />
         ) : (
-          <span className="efx-time muted small">{session != null && "Has not ended after five seconds"}</span>
+          <span className="efx-time muted small">{session != null && "Runs longer than 5 s"}</span>
         )}
         <span className="efx-num" title={`Frame ${hud.tick}`}>
           {hud.seconds.toFixed(2)} s
@@ -243,22 +247,29 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
             ))}
           </select>
         </label>
-        <label className="efx-field" title="The game picks other random values for every cast. The same number always gives the same cast here.">
-          Cast
+        <label className="efx-field" title="How the random values are dealt. The game plays its effects without a seed; an effect created with a seed gets its values one particle at a time.">
+          Random
+          <select disabled={off} value={seeded ? "seeded" : "game"} onChange={(e) => void change({ seeded: e.target.value === "seeded" })}>
+            <option value="game">as the game plays it</option>
+            <option value="seeded">with a fixed seed</option>
+          </select>
+        </label>
+        <label className="efx-field" title="The game picks other random values for every cast. The same number always gives the same one here.">
+          {seeded ? "Seed" : "Cast"}
           <input
             type="number"
-            min={0}
+            min={1}
             max={9999}
             disabled={off}
-            value={seed}
+            value={cast}
             onChange={(e) => {
               const n = Math.round(Number(e.target.value));
-              if (n >= 0 && n <= 9999) void change({ seed: n });
+              if (n >= 1 && n <= 9999) void change({ cast: n });
             }}
           />
         </label>
-        <button className="small-btn efx-dice" disabled={off} onClick={() => void change({ seed: (seed + 1) % 10000 })}>
-          <Dices size={14} /> New cast
+        <button className="small-btn efx-dice" disabled={off} onClick={() => void change({ cast: (cast % 9999) + 1 })}>
+          <Dices size={14} /> {seeded ? "Next seed" : "New cast"}
         </button>
       </div>
     </div>

@@ -1,5 +1,6 @@
 //! The simulation crate behind the few calls the rest needs; nothing else names it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use s2_particle::{List, ParticleFile};
@@ -61,10 +62,12 @@ impl Program {
         let part = |f: &engine::FunctionReport| {
             let (state, reasons) = match &f.state {
                 engine::State::Implemented => (PartState::Exact, Vec::new()),
-                engine::State::Approximate(r) => (PartState::About, r.iter().map(ToString::to_string).collect()),
-                engine::State::Missing(r) => (PartState::Missing, vec![r.to_string()]),
+                engine::State::Approximate(r) => (PartState::About, r.iter().map(reason).collect()),
+                engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
+                engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
             };
-            Part { class: f.class.clone(), state: if f.disabled { PartState::Off } else { state }, reasons }
+            let (state, reasons) = if f.disabled { (PartState::Off, vec!["it is turned off in the file".into()]) } else { (state, reasons) };
+            Part { class: f.class.clone(), state, reasons }
         };
         let of = |l: List| functions.iter().filter(move |f| f.path.to_string().starts_with(&format!("{}[", l.key())));
         List::ALL.into_iter().map(|l| PartList { name: name(l), parts: of(l).map(part).collect() }).collect()
@@ -72,11 +75,8 @@ impl Program {
 
     /// What the system asks for beyond its functions. The page lists children on their own.
     pub fn system(&self) -> Vec<String> {
-        self.0.report().system.iter().map(ToString::to_string).collect()
-    }
-
-    pub fn is_exact(&self) -> bool {
-        self.0.report().is_exact()
+        let children = |r: &&engine::Reason| matches!(r, engine::Reason::Field { field } if field == "m_Children");
+        self.0.report().system.iter().filter(|r| !children(r)).map(reason).collect()
     }
 
     pub fn drawers(&self) -> Vec<Drawer> {
@@ -92,6 +92,14 @@ impl Program {
             _ => None,
         };
         self.0.renderers().filter_map(drawer).collect()
+    }
+}
+
+fn reason(r: &engine::Reason) -> String {
+    match r {
+        engine::Reason::Class => "the preview does not run this class yet".into(),
+        engine::Reason::Dropped => "the game drops it when it loads the file".into(),
+        r => r.to_string(),
     }
 }
 
@@ -141,17 +149,36 @@ impl Drawer {
     }
 }
 
+/// How the random values of one play are dealt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cast {
+    /// As the game plays effects; the number stands for its clock.
+    Game(u32),
+    /// As the engine runs an effect created with a seed: one particle at a time.
+    Seeded(u32),
+}
+
 /// A running effect. A clone runs on as the original does.
 #[derive(Clone)]
 pub(crate) struct Play(engine::Sim);
 
 /// One frame as the simulation gives it; its buffers are reused.
 #[derive(Default)]
-pub(crate) struct Drawn(DrawList);
+pub(crate) struct Drawn {
+    list: DrawList,
+    sheets: Sheets,
+}
+
+/// For renderers whose texture has a sheet: the row of each sequence number.
+pub(crate) type Sheets = BTreeMap<usize, Vec<i32>>;
 
 impl Play {
-    pub fn new(program: &Program, tables: &Tables, seed: u32) -> Result<Play, String> {
-        engine::Sim::new(program.0.clone(), tables.tables.clone(), engine::Options::unseeded(seed)).map(Play).map_err(|e| e.to_string())
+    pub fn new(program: &Program, tables: &Tables, cast: Cast) -> Result<Play, String> {
+        let options = match cast {
+            Cast::Game(n) => engine::Options::unseeded(n),
+            Cast::Seeded(n) => engine::Options::seeded(n),
+        };
+        engine::Sim::new(program.0.clone(), tables.tables.clone(), options).map(Play).map_err(|e| e.to_string())
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -171,20 +198,29 @@ impl Play {
     }
 
     pub fn draw(&self, out: &mut Drawn) {
-        self.0.draw(&mut out.0);
+        self.0.draw(&mut out.list);
+        for b in &mut out.list.sprites {
+            if let Some(rows) = out.sheets.get(&b.renderer) {
+                b.map_sequences(rows);
+            }
+        }
     }
 }
 
 impl Drawn {
+    pub fn new(sheets: Sheets) -> Drawn {
+        Drawn { list: DrawList::default(), sheets }
+    }
+
     /// Appends every batch and returns how many.
     pub fn write(&self, out: &mut Vec<u8>) -> usize {
-        self.0.sprites.iter().for_each(|b| write_batch(b, out));
-        self.0.sprites.len()
+        self.list.sprites.iter().for_each(|b| write_batch(b, out));
+        self.list.sprites.len()
     }
 
     /// Calls `each` with every sprite's distance from the centre to its far edge, its radius, and its batch's start fade size.
     pub fn measure(&self, mut each: impl FnMut(f32, f32, f32)) {
-        for b in &self.0.sprites {
+        for b in &self.list.sprites {
             for r in b.records.iter().filter(|r| r.color[3] > 0) {
                 let [x, y, z] = r.position;
                 each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, b.params.start_fade_size);
@@ -192,8 +228,13 @@ impl Drawn {
         }
     }
 
+    #[cfg(test)]
+    pub fn sequences(&self) -> Vec<f32> {
+        self.list.sprites.iter().flat_map(|b| b.records.iter().map(|r| r.sequence)).collect()
+    }
+
     pub fn is_lit(&self) -> bool {
-        self.0.sprites.iter().any(|b| b.params.diffuse != 0.0)
+        self.list.sprites.iter().any(|b| b.params.diffuse != 0.0)
     }
 }
 
@@ -267,7 +308,7 @@ mod tests {
             ..SpriteRecord::default()
         };
         let batch = SpriteBatch { renderer: 3, params, textures: vec![texture], records: vec![record(1), record(2)] };
-        let drawn = Drawn(DrawList { sprites: vec![batch] });
+        let drawn = Drawn { list: DrawList { sprites: vec![batch] }, sheets: Sheets::new() };
         let mut f = Frames::new(7);
         f.add(0, 0.0, 0, false, |_| 0);
         f.add(1, 0.5, 2, true, |o| drawn.write(o));

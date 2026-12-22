@@ -8,15 +8,19 @@ const STATE: Record<PartState, { text: string; tag: string; hint: string }> = {
   exact: { text: "exact", tag: "ok", hint: "Runs by the game's own rules" },
   about: { text: "about right", tag: "warn", hint: "Runs, with the difference named below" },
   missing: { text: "missing", tag: "bad", hint: "The preview does not run this yet" },
-  off: { text: "off in the file", tag: "", hint: "The game does not run it either" },
+  off: { text: "not run", tag: "", hint: "The game does not run it either" },
 };
 
 const LEVELS = [
   ["Exact", "the same rules and the same random numbers as the game. Every cast in the game still rolls its own."],
+  ["Close up", "the game fades a sprite that fills the view. Zoom out when an effect vanishes."],
   ["About right", "the rules are the game's except for what is named."],
   ["Missing", "left out here. The game does more than you see."],
   ["Never shown here", "light of the map, fog, bloom and the final colour grading, so the game looks brighter and softer."],
 ];
+
+/** Starts with a capital, unless it starts with the name of a field. */
+const sentence = (s: string) => (s.startsWith("m_") ? s : s[0].toUpperCase() + s.slice(1));
 
 function PartRow({ part }: { part: Part }) {
   const s = STATE[part.state];
@@ -28,7 +32,7 @@ function PartRow({ part }: { part: Part }) {
       </span>
       {part.reasons.map((r) => (
         <span className="efx-reason" key={r}>
-          {r}
+          {sentence(r)}
         </span>
       ))}
     </li>
@@ -126,7 +130,7 @@ export default function EffectReport({ info, busy, playAnyway, open }: { info: E
             {info.textures.map((t) => (
               <li className="efx-part" key={t.name}>
                 <span className="efx-class">{t.name}</span>
-                {t.error && <span className="efx-reason">{t.error}</span>}
+                {t.error && <span className="efx-reason">{sentence(t.error)}</span>}
               </li>
             ))}
           </ul>

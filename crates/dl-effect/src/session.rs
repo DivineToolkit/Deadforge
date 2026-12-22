@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crate::info::Probe;
 use crate::packet::Frames;
-use crate::sim::{Drawn, Play, Program, Tables};
+use crate::sim::{Cast, Drawn, Play, Program, Sheets, Tables};
 use crate::{texture, Files};
 
 /// A reply stops growing here; one frame always fits.
@@ -17,7 +17,7 @@ const MAX_SAVED_BYTES: usize = 64 * 1024 * 1024;
 /// Steps a jump may need from the nearest saved state.
 const MAX_JUMP: u32 = 40_000;
 const FIRST_RATE: f32 = 60.0;
-const FIRST_SEED: u32 = 1;
+const FIRST_CAST: Cast = Cast::Game(1);
 
 const GONE: &str = "The simulation of this effect stopped because of a fault. Open the effect again.";
 
@@ -26,7 +26,7 @@ const GONE: &str = "The simulation of this effect stopped because of a fault. Op
 pub struct Change {
     /// Frames simulated a second.
     pub rate: Option<f32>,
-    pub seed: Option<u32>,
+    pub cast: Option<Cast>,
 }
 
 enum Ask {
@@ -42,10 +42,10 @@ pub struct Session {
 }
 
 impl Session {
-    pub(crate) fn start(program: Program, tables: Tables, files: Arc<dyn Files>, textures: Vec<String>) -> Result<(Session, Probe), String> {
+    pub(crate) fn start(program: Program, tables: Tables, sheets: Sheets, files: Arc<dyn Files>, textures: Vec<String>) -> Result<(Session, Probe), String> {
         let (asks, waiting) = sync_channel(8);
         let (ready, probed) = sync_channel(1);
-        let run = move || match Runner::new(program, tables) {
+        let run = move || match Runner::new(program, tables, sheets) {
             Ok(mut r) => {
                 if ready.send(Ok(r.probe())).is_ok() {
                     r.answer(&waiting);
@@ -116,7 +116,7 @@ struct Runner {
     program: Program,
     tables: Tables,
     rate: f32,
-    seed: u32,
+    cast: Cast,
     generation: u32,
     tick: u32,
     play: Play,
@@ -125,10 +125,10 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(program: Program, tables: Tables) -> Result<Runner, String> {
-        let play = Play::new(&program, &tables, FIRST_SEED)?;
+    fn new(program: Program, tables: Tables, sheets: Sheets) -> Result<Runner, String> {
+        let play = Play::new(&program, &tables, FIRST_CAST)?;
         let saved = Saved::new(play.clone(), program.max_particles());
-        Ok(Runner { program, tables, rate: FIRST_RATE, seed: FIRST_SEED, generation: 0, tick: 0, play, saved, drawn: Drawn::default() })
+        Ok(Runner { program, tables, rate: FIRST_RATE, cast: FIRST_CAST, generation: 0, tick: 0, play, saved, drawn: Drawn::new(sheets) })
     }
 
     fn answer(&mut self, asks: &Receiver<Ask>) {
@@ -146,10 +146,10 @@ impl Runner {
         if !(10.0..=1000.0).contains(&rate) {
             return Err("The preview runs 10 to 1000 frames a second.".into());
         }
-        let seed = change.seed.unwrap_or(self.seed);
-        let play = Play::new(&self.program, &self.tables, seed)?;
+        let cast = change.cast.unwrap_or(self.cast);
+        let play = Play::new(&self.program, &self.tables, cast)?;
         self.saved = Saved::new(play.clone(), self.program.max_particles());
-        (self.rate, self.seed, self.tick, self.play) = (rate, seed, 0, play);
+        (self.rate, self.cast, self.tick, self.play) = (rate, cast, 0, play);
         self.generation = self.generation.wrapping_add(1);
         Ok(self.generation)
     }

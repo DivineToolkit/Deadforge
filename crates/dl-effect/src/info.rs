@@ -11,7 +11,7 @@ pub enum PartState {
     About,
     /// Does not run; the rest does.
     Missing,
-    /// Off in the file, so the game does not run it either.
+    /// The game does not run it either; the reason says why.
     Off,
 }
 

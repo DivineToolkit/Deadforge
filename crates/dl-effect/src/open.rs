@@ -6,7 +6,7 @@ use s2_particle::ParticleFile;
 
 use crate::info::{Child, EffectInfo, Part, PartState, Renderer, Table, TableState, Texture, TextureUse};
 use crate::session::Session;
-use crate::sim::{Drawer, Program, Tables};
+use crate::sim::{Drawer, Program, Sheets, Tables};
 use crate::{compiled, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
@@ -19,6 +19,7 @@ pub struct Effect {
     pub info: EffectInfo,
     program: Program,
     tables: Option<Tables>,
+    sheets: Sheets,
     files: Arc<dyn Files>,
 }
 
@@ -28,46 +29,66 @@ impl Effect {
         let bytes = files.read(path)?;
         let file = ParticleFile::read(&bytes).map_err(|e| format!("{path} cannot be read: {e}"))?;
         let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
-        let mut textures = Textures { files: &*files, list: Vec::new() };
+        let mut textures = Textures { files: &*files, list: Vec::new(), rows: Vec::new() };
         let mut lists = program.lists();
         let mut renderers = Vec::new();
+        let mut sheets = Sheets::new();
         for d in program.drawers() {
             let mut reasons = Vec::new();
-            renderers.push(renderer(&d, &mut textures, &mut reasons));
+            let r = renderer(&d, &mut textures, &mut reasons);
+            let rows = r.textures.first().and_then(|t| textures.rows.get(t.texture?)).copied().unwrap_or(0);
+            if rows > 0 {
+                sheets.insert(d.index, (0..rows).collect());
+            }
+            renderers.push(r);
             // The renderers are the last list.
             if let Some(p) = lists.last_mut().and_then(|l| l.parts.get_mut(d.index)) {
                 add_reasons(p, reasons);
             }
         }
+        if let Some(l) = lists.last_mut() {
+            mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == i));
+        }
         let children: Vec<Child> = file.system().children().iter().map(|c| child(c, &*files)).collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let active = || lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
         let whole = children.iter().all(|c| c.disabled);
-        let exact = state == TableState::Verified && whole && program.is_exact() && active().all(|p| p.state == PartState::Exact);
+        let system = program.system();
+        let exact = state == TableState::Verified && whole && system.is_empty() && active().all(|p| p.state == PartState::Exact);
         let info = EffectInfo {
             path: path.to_owned(),
             table: Table { state, why },
             exact,
             lists,
-            system: program.system(),
+            system,
             children,
             textures: textures.list,
             renderers,
             max_particles: program.max_particles(),
             probe: None,
         };
-        Ok(Effect { info, program, tables, files })
+        Ok(Effect { info, program, tables, sheets, files })
     }
 
     /// Starts it on its own thread and notes what its first seconds show. `None` without random numbers.
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let Some(tables) = self.tables.clone() else { return Ok(None) };
         let names = self.info.textures.iter().map(|t| t.name.clone()).collect();
-        let (session, probe) = Session::start(self.program.clone(), tables, Arc::clone(&self.files), names)?;
+        let (session, probe) = Session::start(self.program.clone(), tables, self.sheets.clone(), Arc::clone(&self.files), names)?;
         // The light of a map is not there.
         self.info.exact &= !probe.lit;
         self.info.probe = Some(probe);
         Ok(Some(session))
+    }
+}
+
+/// A renderer that runs is still not seen when the page has no way to draw it.
+pub(crate) fn mark_undrawn(parts: &mut [Part], drawn: impl Fn(usize) -> bool) {
+    for (_, p) in parts.iter_mut().enumerate().filter(|(i, _)| !drawn(*i)) {
+        if matches!(p.state, PartState::Exact | PartState::About) {
+            p.state = PartState::Missing;
+            p.reasons = vec!["the preview does not draw this yet".into()];
+        }
     }
 }
 
@@ -93,6 +114,8 @@ fn child(c: &s2_particle::Child<'_>, files: &dyn Files) -> Child {
 struct Textures<'a> {
     files: &'a dyn Files,
     list: Vec<Texture>,
+    /// Sequences in the sheet of each.
+    rows: Vec<i32>,
 }
 
 impl Textures<'_> {
@@ -101,7 +124,9 @@ impl Textures<'_> {
         if let Some(i) = self.list.iter().position(|t| t.name == name) {
             return i;
         }
-        let error = self.files.read(&name).and_then(|b| texture::check(&b)).err();
+        let read = self.files.read(&name).and_then(|b| texture::check(&b));
+        self.rows.push(*read.as_ref().unwrap_or(&0));
+        let error = read.err();
         self.list.push(Texture { name, error });
         self.list.len() - 1
     }

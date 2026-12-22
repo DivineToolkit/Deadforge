@@ -7,14 +7,15 @@ use crate::packet::{put_f32s, put_u32, TEXTURE};
 /// The longest side sent to the page; a larger texture starts at a smaller mip.
 const MAX_SIDE: u32 = 2048;
 
-/// Whether the page can be given this file.
-pub(crate) fn check(bytes: &[u8]) -> Result<(), String> {
+/// Whether the page can be given this file, and how many sequences its sheet has.
+pub(crate) fn check(bytes: &[u8]) -> Result<i32, String> {
     let t = Texture::parse(bytes).map_err(|e| e.to_string())?;
     t.layout().map(drop).map_err(|e| e.to_string())?;
-    if t.sheet().is_some_and(|s| s.is_err()) {
-        return Err("its sprite sheet cannot be read".into());
+    match t.sheet() {
+        None => Ok(0),
+        Some(Ok(s)) => Ok(s.sequences.len() as i32),
+        Some(Err(_)) => Err("its sprite sheet cannot be read".into()),
     }
-    Ok(())
 }
 
 /// The mips and the sheet in the layout of [`crate::packet`].

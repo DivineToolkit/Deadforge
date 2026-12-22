@@ -28,7 +28,8 @@
 .efx-canvas, .efx-canvas canvas { position: absolute; inset: 0; display: block; }
 .efx-over { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; pointer-events: none; }
 .efx-over p { max-width: 440px; margin: 0; padding: 12px 16px; border-radius: 10px; text-align: center; background: var(--panel); border: 1px solid var(--line); }
-.efx-slow { position: absolute; left: 10px; top: 10px; padding: 3px 10px; border-radius: 6px; font-size: 12px; color: var(--bad); background: var(--panel); border: 1px solid var(--line); }
+.efx-slow, .efx-note { position: absolute; left: 10px; top: 10px; max-width: calc(100% - 20px); padding: 3px 10px; border-radius: 6px; font-size: 12px; background: var(--panel); border: 1px solid var(--line); }
+.efx-slow { color: var(--bad); }
 .efx-tools { position: absolute; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
 .efx .seg button { padding: 3px 9px; font-size: 12px; }
 .efx-icon { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; }
@@ -42,6 +43,7 @@
 .efx-more { padding-bottom: 10px; }
 .efx-play { display: flex; align-items: center; gap: 4px; }
 .efx-time { flex: 1; min-width: 120px; padding: 0; }
+.efx-time.small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .efx-num { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; white-space: nowrap; }
 .efx-dice { display: inline-flex; align-items: center; gap: 6px; }
 
@@ -66,7 +68,6 @@
 .efx-class { flex: 1 1 0; min-width: 160px; font-size: 12px; overflow-wrap: anywhere; }
 .efx-part.off .efx-class { color: var(--muted); }
 .efx-reason { flex-basis: 100%; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-.efx-reason::first-letter { text-transform: uppercase; }
 .efx-link { flex: 1 1 0; min-width: 160px; padding: 0; border: 0; background: none !important; box-shadow: none; text-align: left; font-size: 12.5px; color: var(--lilac, var(--accent)); overflow-wrap: anywhere; }
 .efx-link:hover { text-decoration: underline; }
 .efx-facts { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; margin: 0; font-size: 12px; }

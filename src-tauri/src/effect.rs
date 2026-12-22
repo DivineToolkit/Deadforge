@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use dl_effect::{Change, Effect, EffectInfo, Files, Session, Tables};
+use dl_effect::{Cast, Change, Effect, EffectInfo, Files, Session, Tables};
 use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
 use tauri::ipc::Response;
@@ -148,10 +148,12 @@ pub fn effect_frames(session: u32, from: u32, count: u32, state: State<AppState>
     self::session(&state, session)?.frames(from, count).map(Response::new)
 }
 
-/// Starts the effect over at `rate` frames a second or with another `seed`; returns the number its frames carry now.
+/// Starts the effect over at `rate` frames a second or as cast `cast`, `seeded` or as the game plays it; returns the
+/// number its frames carry now.
 #[tauri::command(async)]
-pub fn effect_change(session: u32, rate: Option<f32>, seed: Option<u32>, state: State<AppState>) -> Result<u32, String> {
-    self::session(&state, session)?.change(Change { rate, seed })
+pub fn effect_change(session: u32, rate: Option<f32>, cast: Option<u32>, seeded: bool, state: State<AppState>) -> Result<u32, String> {
+    let cast = cast.map(|n| if seeded { Cast::Seeded(n) } else { Cast::Game(n) });
+    self::session(&state, session)?.change(Change { rate, cast })
 }
 
 #[tauri::command(async)]

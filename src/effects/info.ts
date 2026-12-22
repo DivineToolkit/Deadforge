@@ -74,7 +74,7 @@ export function countText(n: Counts): string {
 export function differences(info: EffectInfo): string[] {
   const out: string[] = [];
   const kids = info.children.filter((c) => !c.disabled).length;
-  if (info.table.state === "missing") out.push(info.session == null ? "The game's random numbers were not found, so it does not play." : "It plays with other random numbers than the game's, so sizes, places and times differ.");
+  if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so it does not play." : "The game's random number table was not found. It plays with other numbers, so sizes, places and times differ.");
   if (info.table.state === "new_build") out.push("The game was updated: its random numbers were found, but the rules were checked with the version before.");
   if (kids) out.push(kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`);
   if (info.probe?.lit) out.push("The map lights it in the game. Here the light is white from all sides.");
@@ -85,6 +85,9 @@ export function differences(info: EffectInfo): string[] {
 export function className(c: string): string {
   return c.replace(/^C_(OP|INIT)_/, "");
 }
+
+/** The effect only darkens or brightens what is behind it, so it needs a background to work on. */
+export const needsBackdrop = (info: EffectInfo) => info.renderers.length > 0 && info.renderers.every((r) => r.blend === "mod2x");
 
 /** Why there is nothing to see, or null when something is drawn. */
 export function nothingSeen(info: EffectInfo): string | null {

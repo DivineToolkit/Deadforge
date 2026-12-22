@@ -9,5 +9,5 @@ export const openEffect = (path: string, inexact: boolean) => invoke<EffectInfo>
 export const closeEffect = (session: number) => invoke<void>("effect_close", { session });
 export const fetchFrames = async (session: number, from: number, count: number) => readFrames(await invoke<ArrayBuffer>("effect_frames", { session, from, count }));
 export const fetchTexture = async (session: number, index: number) => readTexture(await invoke<ArrayBuffer>("effect_texture", { session, index }));
-/** Starts the effect over; returns the number its frames carry from now on. */
-export const changeEffect = (session: number, change: { rate?: number; seed?: number }) => invoke<number>("effect_change", { session, ...change });
+/** Starts the effect over; returns the number its frames carry from now on. `seeded` says how `cast` is meant. */
+export const changeEffect = (session: number, change: { rate?: number; cast?: number; seeded: boolean }) => invoke<number>("effect_change", { session, ...change });

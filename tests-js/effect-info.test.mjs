@@ -29,7 +29,7 @@ test("everything that differs from the game is said", () => {
   assert.match(differences(info({ children: [child(false), child(true)] })).join(), /Its child effect is not played/);
   assert.deepEqual(differences(info({ children: [child(true)] })), []);
   assert.match(differences(info({ table: { state: "missing", why: "x" }, session: null })).join(), /does not play/);
-  assert.match(differences(info({ table: { state: "missing", why: "x" } })).join(), /other random numbers/);
+  assert.match(differences(info({ table: { state: "missing", why: "x" } })).join(), /random number table was not found. It plays with other numbers/);
   assert.match(differences(info({ table: { state: "new_build", why: null } })).join(), /updated/);
   assert.match(differences(info({ probe: { ...info().probe, lit: true } })).join(), /map lights it/);
 });

@@ -11,7 +11,7 @@ mod texture;
 pub use info::EffectInfo;
 pub use open::Effect;
 pub use session::{Change, Session};
-pub use sim::Tables;
+pub use sim::{Cast, Tables};
 
 /// Where an effect's files come from: the open mod over the game.
 pub trait Files: Send + Sync {
