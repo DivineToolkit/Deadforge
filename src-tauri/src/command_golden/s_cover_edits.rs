@@ -166,5 +166,14 @@ pub fn s25_alpha_patch(c: &Ctx) {
     s.call("edited_paths", json!({}));
     s.edit("model_revert", json!({ "targets": [HERO_MODEL] }));
     s.call("edited_paths", json!({}));
+    // Both materials of a shared colour texture patched: neither writes it, and the page's undo of the first leaves the second.
+    let head = s.edit("texture_alpha", json!({ "path": SHARED_HEAD, "pngPath": c.inp.png, "outline": true }));
+    s.edit("texture_alpha", json!({ "path": SHARED_INVIS, "pngPath": c.inp.png, "outline": true }));
+    s.call("edited_paths", json!({}));
+    s.edit("texture_revert", json!({ "paths": [head.ok()["texture"], head.ok()["outline"]] }));
+    s.call("edited_paths", json!({}));
     c.done(s);
 }
+
+const SHARED_HEAD: &str = "models/heroes_staging/haze/materials/hazev2_head.vmat_c";
+const SHARED_INVIS: &str = "models/heroes_staging/haze/materials/hazev2_head_invis.vmat_c";
