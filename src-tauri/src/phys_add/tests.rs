@@ -1175,3 +1175,37 @@ fn damaged_models_are_refused_before_the_older_reader() {
         assert!(checked(&b).is_err());
     }
 }
+
+/// DF_GAME=1: every node name of every game model's physics hashes to the `m_CtrlHash` the game stores, with both hash functions.
+#[test]
+fn node_names_hash_as_the_game_stores_them() {
+    if std::env::var("DF_GAME").is_err() {
+        return;
+    }
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
+    let (mut names, mut models, mut cased) = (0, 0, 0);
+    for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
+        let Some(doc) = v.read(e).ok().and_then(|b| phys_doc(&b)) else { continue };
+        let Some(fe) = doc.to_value().get("m_pFeModel").cloned() else { continue };
+        models += 1;
+        for (n, h) in list(&fe, "m_CtrlName").iter().zip(list(&fe, "m_CtrlHash")) {
+            let (n, h) = (text(n), int(h).unwrap() as u64);
+            let old = u64::from(morphic::vfx_expr::murmur2(n.to_lowercase().as_bytes(), 0x3141_5926));
+            assert_eq!((name_hash(n), old), (h, h), "{} {n}", e.path());
+            cased += usize::from(n.chars().any(|c| c.is_ascii_uppercase()));
+            names += 1;
+        }
+    }
+    eprintln!("{names} names ({cased} with capitals) in {models} models");
+    assert!(names > 10_000);
+}
+
+#[test]
+fn node_names_hash_with_any_capitals_and_the_name_seed() {
+    // Names and hashes from models/abilities/magician_cloneturret_model.vmdl_c.
+    for (n, h) in [("leg_upper_L_TWIST", 0x7053_bee0), ("leg_upper_R_TWIST", 0xdb34_3ed7), ("leg_lower_L", 0xabdc_5955)] {
+        assert_eq!(name_hash(n), h, "{n}");
+        assert_eq!(name_hash(&n.to_uppercase()), h, "{n}");
+    }
+    assert_eq!(s2_material::expr::NAME_SEED, 0x3141_5926);
+}

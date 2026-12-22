@@ -215,7 +215,7 @@ fn float(v: &Value) -> f64 {
 
 /// Bone names are hashed the way Valve's string tokens are.
 fn name_hash(n: &str) -> u64 {
-    u64::from(morphic::vfx_expr::murmur2(n.to_lowercase().as_bytes(), 0x3141_5926))
+    u64::from(s2_material::expr::murmur2(n.to_lowercase().as_bytes(), s2_material::expr::NAME_SEED))
 }
 
 /// Arrays whose entries name nodes by index under these keys.
