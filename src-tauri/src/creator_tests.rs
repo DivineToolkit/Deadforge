@@ -894,6 +894,7 @@ fn a_search_counts_and_filters_types_before_it_stops() {
     let mut files: Vec<(String, Vec<u8>)> = (0..2100).map(|i| (format!("a/haze_{i}.vsnd_c"), vec![0])).collect();
     files.push(("z/haze/body.vtex_c".into(), vec![0]));
     files.push(("z/haze/body.vmat_c".into(), vec![0]));
+    files.push(("z/other/body.vtex_c".into(), vec![0]));
     s2_vpk::write_vpk(&own, &files).unwrap();
     f.game(vec![("z/haze/face.vtex_c".into(), vec![0])]);
     let h = Harness::new();
