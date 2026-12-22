@@ -857,7 +857,6 @@ dependencies = [
 name = "dl-vfx"
 version = "0.2.0"
 dependencies = [
- "morphic",
  "s2-anim",
  "s2-kv3",
  "s2-model",

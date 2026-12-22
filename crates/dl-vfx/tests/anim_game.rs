@@ -3,7 +3,7 @@
 #![expect(clippy::expect_used, reason = "a test fails by panicking")]
 
 use dl_vfx::anim;
-use s2_anim::{rotation_difference, Clip, Skeleton, Transform};
+use s2_anim::{rotation_difference, Clip, EmbeddedAnimations, Skeleton, Transform};
 use s2_vpk::VpkArchive;
 
 fn game() -> VpkArchive {
@@ -118,8 +118,8 @@ fn the_animation_page_lists_the_games_clips() {
     eprintln!("clips {clips}, frames {frames}, {seconds:.2} s, additive {additive}; head measured in {turned}, largest {largest:.2}, off by {worst:.4}");
     eprintln!("embedded {embedded}, {embedded_seconds:.2} s");
     // Exact for the game build of 2026-12.
-    assert_eq!((clips, frames, additive, turned, embedded), (10_495, 363_724, 1_625, 7_071, 6_276));
-    assert!(worst < 0.001 && (seconds - 12_275.21).abs() < 0.01 && (embedded_seconds - 6_269.45).abs() < 0.01);
+    assert_eq!((clips, frames, additive, turned, embedded), (10_495, 363_724, 1_625, 7_071, 6_273));
+    assert!(worst < 0.001 && (seconds - 12_275.21).abs() < 0.01 && (embedded_seconds - 6_265.25).abs() < 0.01);
 }
 
 #[test]
@@ -208,4 +208,89 @@ fn a_placed_clip_stands_where_the_slots_clip_stands() {
 /// The slot's clip and the clip to place there.
 fn place(clip: &[u8], slot: &[u8], skel: &anim::AnimSkeleton) -> Vec<u8> {
     anim::place_clip(clip, slot, skel).unwrap()
+}
+
+/// A damaged frame count is an error, not gigabytes of poses.
+#[test]
+#[ignore = "reads the installed game"]
+fn an_embedded_animation_with_a_false_frame_count_is_refused() {
+    use s2_resource::{FourCC, Resource};
+    let v = game();
+    let rig = rigs(&v).into_iter().find(|r| r.path.ends_with("/haze")).unwrap();
+    let (model, skel) = (rig.model(&v), anim::decode_skeleton(&rig.skeleton(&v)).unwrap());
+    let name = EmbeddedAnimations::parse(&model).unwrap().unwrap().animations()[0].name.clone();
+    let res = Resource::parse(&model).unwrap();
+    let (at, block) = res.find(FourCC::ANIM).unwrap();
+    let frames = s2_kv3::Path::root().key("m_animArray").index(0).key("m_pData").key("m_nFrames");
+    let patched = s2_kv3::patch::set_numbers(block, &[(frames, s2_kv3::Number::Int(20_000_000))]).unwrap();
+    assert!(patched.skipped.is_empty());
+    let mut buf = res.to_buf();
+    buf.replace(at, patched.bytes).unwrap();
+    let template = rig.clips.iter().map(|c| read(&v, c)).find(|b| Clip::parse(b).is_ok_and(|c| !c.is_additive())).unwrap();
+    let e = anim::clip_from_embedded(&template, &skel, &buf.encode(), &name).unwrap_err();
+    assert!(e.contains("too many frames"), "{e}");
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn an_embedded_animation_keeps_its_poses_as_a_clip() {
+    let v = game();
+    let (mut done, mut bones, mut moved, mut turned) = (0, 0, 0.0f32, 0.0f32);
+    let mut off: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
+    let mut refused = Vec::new();
+    for rig in rigs(&v) {
+        let model = rig.model(&v);
+        let Some(em) = EmbeddedAnimations::parse(&model).unwrap() else { continue };
+        let sk = Skeleton::parse(&rig.skeleton(&v)).unwrap();
+        let skel = anim::decode_skeleton(&rig.skeleton(&v)).unwrap();
+        let Some(template) = rig.clips.iter().map(|c| read(&v, c)).find(|b| Clip::parse(b).is_ok_and(|c| c.skeleton() == sk.id() && !c.is_additive())) else {
+            continue;
+        };
+        for (i, a) in em.animations().iter().enumerate().step_by(20) {
+            let what = format!("{} {}", rig.path, a.name);
+            let made = anim::clip_from_embedded(&template, &skel, &model, &a.name).and_then(|b| Clip::parse(&b).map_err(|e| format!("does not read: {e}")));
+            let out = match made {
+                Ok(c) => c,
+                Err(e) => {
+                    refused.push(format!("{what}: {e}"));
+                    continue;
+                }
+            };
+            if let Err(e) = out.check() {
+                refused.push(format!("{what}: {e}"));
+            }
+            assert_eq!((out.frame_count(), out.is_additive(), out.skeleton()), (a.frame_count, false, sk.id()), "{what}");
+            assert!((out.duration() - s2_anim::duration_for(a.frame_count, a.fps)).abs() < 1e-4, "{what}");
+            let from = sk.bone_index("pelvis").unwrap_or(1);
+            let Some(from_src) = em.bones().iter().position(|b| b.name.eq_ignore_ascii_case(&sk.bones()[from].name)) else { continue };
+            for f in (0..a.frame_count).step_by(7) {
+                let pose = em.pose(i, f).unwrap();
+                let mut src: Vec<Transform> = Vec::new();
+                for (b, t) in em.bones().iter().zip(&pose) {
+                    src.push(b.parent.map_or(*t, |p| src[p].then(t)));
+                }
+                let dst = world(&sk, &out.frame(f).unwrap());
+                let (a0, b0) = (inverse(&src[from_src]), inverse(&dst[from]));
+                for (k, b) in em.bones().iter().enumerate() {
+                    let Some(t) = sk.bone_index(&b.name).filter(|&t| sk.bones()[t].parent.is_some()) else { continue };
+                    let (x, y) = (a0.then(&src[k]), b0.then(&dst[t]));
+                    let (d, r) = (apart(x.translation, y.translation), rotation_difference(x.rotation, y.rotation));
+                    bones += 1;
+                    // The clip format rounds every turn, and each one above a bone moves it by its lever.
+                    let up = std::iter::successors(Some(t), |&t| sk.bones()[t].parent);
+                    let levers = up.chain([from]).map(|u| apart(dst[u].translation, dst[t].translation)).sum::<f32>();
+                    if d > 0.02 + 1e-4 * levers || r > 0.1 {
+                        let e = off.entry(format!("{} {}", rig.path, b.name)).or_default();
+                        *e = (e.0 + 1, e.1.max(d));
+                    } else {
+                        (moved, turned) = (moved.max(d), turned.max(r));
+                    }
+                }
+            }
+            done += 1;
+        }
+    }
+    eprintln!("clips made {done}, bone samples {bones}: within {moved:.4} units and {turned:.4} degrees of the animation, seen from the pelvis");
+    eprintln!("bones that are not: {} {off:?}\nrefused {}: {:?}", off.len(), refused.len(), &refused[..refused.len().min(5)]);
+    assert!(done > 100 && refused.is_empty() && off.is_empty());
 }

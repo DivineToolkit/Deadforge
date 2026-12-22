@@ -65,12 +65,6 @@ pub fn graph_info(bytes: &[u8]) -> Result<GraphInfo, String> {
     Ok(GraphInfo { variation: s("m_variationID"), skeleton: s("m_skeleton"), slots })
 }
 
-/// Write `tree` as the DATA block of `original`, shaped like the original's, and lay the file out Valve's way.
-pub(crate) fn encode_like(original: &[u8], tree: &Kv) -> Result<Vec<u8>, String> {
-    let shape = s2_resource::kv3::data_document(original, Default::default()).map_err(|e| e.to_string())?;
-    write_data(original, &s2_kv3::Document::from_value_like(tree, &shape).map_err(|e| e.to_string())?)
-}
-
 /// `original` with `doc` as its DATA block, laid out Valve's way.
 fn write_data(original: &[u8], doc: &s2_kv3::Document) -> Result<Vec<u8>, String> {
     let res = s2_resource::Resource::parse(original).map_err(|e| e.to_string())?;
@@ -172,7 +166,7 @@ pub fn clip_meta(bytes: &[u8]) -> Result<ClipMeta, String> {
 // at one ring of vertices. `soften_neck` spreads that turn down over the neck and upper spine
 // while keeping the head pointing the same way, and re-encodes the clip in place.
 
-use s2_anim::{rotation_difference, Clip, Transform};
+use s2_anim::{duration_for, rotation_difference, Clip, EmbeddedAnimations, EventKind, Transform};
 use std::collections::HashMap;
 
 pub use s2_anim::Skeleton as AnimSkeleton;
@@ -291,6 +285,64 @@ fn inverse(t: &Transform) -> Transform {
     Transform { translation: back.map(|c| -c), ..turn }
 }
 
+/// Turn one of a model's embedded (old-format) animations into an AnimGraph2 clip for
+/// `skel`, using `template` (any clip of that skeleton) for the file's references, its
+/// legacy events and the place to stand. Bones the old animation lacks hold the skeleton's
+/// reference pose.
+pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], name: &str) -> Result<Vec<u8>, String> {
+    let missing = || format!("the model has no animation named {name}");
+    let old = EmbeddedAnimations::parse(vmdl_c).map_err(e)?.ok_or_else(missing)?;
+    let at = old.find(name).ok_or_else(missing)?;
+    let anim = &old.animations()[at];
+    if anim.delta {
+        return Err(format!("{name} only adds to another animation, so it can't play on its own"));
+    }
+    let template = Clip::parse(template).map_err(e)?;
+    let (keys, bones) = (old.bones(), skel.bones());
+    let key_of: Vec<Option<usize>> = bones.iter().map(|b| keys.iter().position(|k| k.name.eq_ignore_ascii_case(&b.name))).collect();
+    // Hangs from the same bone in both, below the root: the old local pose is the new one.
+    let same_parent: Vec<bool> = bones
+        .iter()
+        .zip(&key_of)
+        .map(|(b, k)| b.parent.filter(|&p| p > 0).zip(k.and_then(|k| keys[k].parent)).is_some_and(|(p, q)| key_of[p] == Some(q)))
+        .collect();
+    // The count is the file's own word, and every pose is kept.
+    let size = u64::from(anim.frame_count) * (bones.len() * size_of::<Transform>()) as u64;
+    if size > s2_anim::Limits::default().max_kv3_heap {
+        return Err(format!("{name} has too many frames ({})", anim.frame_count));
+    }
+    let mut frames = Vec::with_capacity(anim.frame_count as usize);
+    for f in 0..anim.frame_count {
+        let pose = old.pose(at, f).map_err(e)?;
+        let (mut from, mut to): (Vec<Transform>, Vec<Transform>) = (Vec::new(), Vec::new());
+        for (k, t) in keys.iter().zip(&pose) {
+            from.push(k.parent.map_or(*t, |p| from[p].then(t)));
+        }
+        let mut frame = Vec::with_capacity(bones.len());
+        for (i, b) in bones.iter().enumerate() {
+            let mut local = match key_of[i] {
+                // Old-format animations may carry an axis change in the root; clips keep it still at the origin.
+                _ if i == 0 => Transform::IDENTITY,
+                Some(k) if same_parent[i] => pose[k],
+                Some(k) => b.parent.map_or(from[k], |p| inverse(&to[p]).then(&from[k])),
+                None => b.parent_space,
+            };
+            local.rotation = qnorm(local.rotation);
+            to.push(b.parent.map_or(local, |p| to[p].then(&local)));
+            frame.push(local);
+        }
+        frames.push(frame);
+    }
+    if let Some(way) = frames.first().map(|f| way_to(f, &template, skel)).transpose()?.flatten() {
+        go(&mut frames, &way, skel);
+    }
+    let fps = if anim.fps > 0.0 { anim.fps } else { 30.0 };
+    let mut clip = Clip::from_poses(&template, skel, &frames, duration_for(anim.frame_count, fps), false).map_err(e)?;
+    // Sounds and footsteps belong to the template's own animation; menu clips use a legacy event to hold cloth still.
+    clip.events_mut().extend(template.events().iter().filter(|x| matches!(x.kind, EventKind::Legacy { .. })).cloned());
+    clip.to_bytes().map_err(e)
+}
+
 /// The turn about the vertical and the move that put `have` where `reference` stands at its first frame, with the
 /// head at the same spot (menu cameras are framed for the clip they were made with). `None` without a pelvis.
 fn way_to(have: &[Transform], reference: &Clip, skel: &AnimSkeleton) -> Result<Option<Transform>, String> {
@@ -350,377 +402,12 @@ pub fn place_clip(clip_bytes: &[u8], reference_bytes: &[u8], skel: &AnimSkeleton
     clip.to_bytes().map_err(e)
 }
 
-mod old {
-    use morphic::model::{decode_nm_clip, NmClip, Quat, Vec3};
-
-    use super::{encode_like, AnimSkeleton};
-
-    fn qmul(a: Quat, b: Quat) -> Quat {
-        Quat {
-            x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
-            y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
-            z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
-            w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
-        }
-    }
-    fn qconj(q: Quat) -> Quat {
-        Quat { x: -q.x, y: -q.y, z: -q.z, w: q.w }
-    }
-    fn qnorm(q: Quat) -> Quat {
-        let l = (q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w).sqrt().max(1e-9);
-        Quat { x: q.x / l, y: q.y / l, z: q.z / l, w: q.w / l }
-    }
-    /// Angle between two rotations, degrees.
-    fn qangle(a: Quat, b: Quat) -> f32 {
-        let d = (a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w).abs().min(1.0);
-        2.0 * d.acos().to_degrees()
-    }
-    /// Per-frame rotations of a track (its constant repeated when the channel is static).
-    fn rotations(clip: &NmClip, i: usize) -> Vec<Quat> {
-        let t = &clip.tracks[i];
-        t.rotations.clone().unwrap_or_else(|| vec![t.settings.constant_rotation; clip.frame_count as usize])
-    }
-
-    use morphic::model::{encode_compressed_pose, QuantRange};
-    use s2_kv3::Value as Kv;
-
-    fn set_num(slot: &mut Kv, v: f64) {
-        *slot = match slot {
-            Kv::Int(_) => Kv::Int(v.round() as i64),
-            Kv::UInt(_) => Kv::UInt(v.max(0.0).round() as u64),
-            _ => Kv::Double(v),
-        };
-    }
-    fn obj_get_mut<'a>(v: &'a mut Kv, key: &str) -> Option<&'a mut Kv> {
-        match v {
-            Kv::Object(pairs) => pairs.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
-            _ => None,
-        }
-    }
-    fn range_of(samples: impl Iterator<Item = f32>) -> QuantRange {
-        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-        for v in samples {
-            lo = lo.min(v);
-            hi = hi.max(v);
-        }
-        if lo > hi {
-            QuantRange { start: 0.0, length: 0.1 }
-        } else if hi - lo < 1e-6 {
-            QuantRange { start: lo, length: 0.1 }
-        } else {
-            QuantRange { start: lo, length: hi - lo }
-        }
-    }
-
-    /// The cloth event Valve's menu clips carry (harmless: it only stiffens cloth for a moment).
-    fn cloth_event() -> Kv {
-        let t = |v: f64| Kv::Object(vec![("m_flValue".into(), Kv::Double(v))]);
-        Kv::Object(vec![
-            ("_class".into(), Kv::String("CNmLegacyEvent".into())),
-            ("m_flStartTime".into(), t(0.0)),
-            ("m_flDuration".into(), t(0.0)),
-            ("m_syncID".into(), Kv::String(String::new())),
-            ("m_animEventClassName".into(), Kv::String("AE_CL_CLOTH_STIFFEN".into())),
-            (
-                "m_KV".into(),
-                Kv::Object(vec![
-                    ("Length".into(), Kv::Double(-1.0)),
-                    ("SpeedIn".into(), Kv::Double(0.0)),
-                    ("SpeedOut".into(), Kv::Double(0.0)),
-                    ("Value".into(), Kv::Double(1.0)),
-                    ("VertexSet".into(), Kv::Null),
-                ]),
-            ),
-        ])
-    }
-
-    /// Write `clip` into a copy of `template` (a `.vnmclip_c`): pose stream, frame offsets, frame
-    /// count, duration and every track's settings, including `m_nTrackReadOffset` (where each
-    /// track's words start in a frame; the engine reads tracks by it, so it must follow which
-    /// channels are animated). `new_clip` also drops the template's events.
-    pub fn write_clip(template: &[u8], clip: &NmClip, new_clip: bool) -> Result<Vec<u8>, String> {
-        let mut work = clip.clone();
-        for t in &mut work.tracks {
-            // Channels that never change are stored as constants, as Valve's compiler does: it
-            // keeps the per-frame data small (old-format animations key every channel).
-            if let Some(r) = &t.rotations {
-                if r.iter().all(|q| qangle(*q, r[0]) < 0.01) {
-                    t.settings.constant_rotation = r[0];
-                    t.rotations = None;
-                }
-            }
-            if let Some(tr) = &t.translations {
-                let f = tr[0];
-                if tr.iter().all(|v| (v.x - f.x).abs() < 1e-4 && (v.y - f.y).abs() < 1e-4 && (v.z - f.z).abs() < 1e-4) {
-                    t.settings.translation_range = [f.x, f.y, f.z].map(|v| QuantRange { start: v, length: 0.1 });
-                    t.translations = None;
-                }
-            }
-            if let Some(sc) = &t.scales {
-                if sc.iter().all(|v| (v - sc[0]).abs() < 1e-5) {
-                    t.settings.scale_range = QuantRange { start: sc[0], length: 0.1 };
-                    t.scales = None;
-                }
-            }
-            if let Some(tr) = &t.translations {
-                for axis in 0..3 {
-                    t.settings.translation_range[axis] = range_of(tr.iter().map(|v| [v.x, v.y, v.z][axis]));
-                }
-            }
-            if let Some(sc) = &t.scales {
-                t.settings.scale_range = range_of(sc.iter().copied());
-            }
-            // Valve writes a static channel's window as (value, 0.1), never zero-length.
-            if t.translations.is_none() {
-                for r in &mut t.settings.translation_range {
-                    if r.length == 0.0 {
-                        r.length = 0.1;
-                    }
-                }
-            }
-            if t.scales.is_none() && t.settings.scale_range.length == 0.0 {
-                t.settings.scale_range.length = 0.1;
-            }
-            t.settings.rotation_static = t.rotations.is_none();
-            t.settings.translation_static = t.translations.is_none();
-            t.settings.scale_static = t.scales.is_none();
-        }
-        let (blob, offsets) = encode_compressed_pose(&work);
-        let mut tree = s2_resource::kv3::data_document(template, Default::default()).map_err(|e| e.to_string())?.to_value();
-        if let Some(x) = obj_get_mut(&mut tree, "m_nNumFrames") {
-            set_num(x, work.frame_count as f64);
-        }
-        if let Some(x) = obj_get_mut(&mut tree, "m_flDuration") {
-            set_num(x, work.duration as f64);
-        }
-        if let Some(x) = obj_get_mut(&mut tree, "m_compressedPoseData") {
-            *x = Kv::Blob(blob);
-        }
-        if let Some(Kv::Array(a)) = obj_get_mut(&mut tree, "m_compressedPoseOffsets") {
-            let proto = a.first().cloned().unwrap_or(Kv::UInt(0));
-            *a = offsets
-                .iter()
-                .map(|&o| {
-                    let mut v = proto.clone();
-                    set_num(&mut v, o as f64);
-                    v
-                })
-                .collect();
-        }
-        if let Some(rm) = obj_get_mut(&mut tree, "m_rootMotion") {
-            if let Some(x) = obj_get_mut(rm, "m_nNumFrames") {
-                set_num(x, work.frame_count as f64);
-            }
-        }
-        if new_clip {
-            // The template's sounds and footsteps don't belong to the new animation, but the list
-            // must not end up empty: an empty event list is written in a shape Valve's files never
-            // use, and the game then refuses the clip (she stays in her bind pose). Keep the
-            // harmless cloth event, or one stand-in like it.
-            if let Some(Kv::Array(a)) = obj_get_mut(&mut tree, "m_events") {
-                let is_legacy = |e: &Kv| e.get("_class").and_then(|c| c.as_str()) == Some("CNmLegacyEvent");
-                let first = a.first().cloned();
-                a.retain(|e| is_legacy(e));
-                if a.is_empty() {
-                    if let Some(Kv::Object(mut m)) = first {
-                        m.retain(|(k, _)| matches!(k.as_str(), "_class" | "m_flDuration" | "m_flStartTime" | "m_syncID"));
-                        for (k, v) in m.iter_mut() {
-                            match k.as_str() {
-                                "_class" => *v = Kv::String("CNmLegacyEvent".into()),
-                                "m_flStartTime" | "m_flDuration" => {
-                                    if let Some(x) = obj_get_mut(v, "m_flValue") {
-                                        set_num(x, 0.0);
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                        m.push(("m_animEventClassName".into(), Kv::String("AE_CL_CLOTH_STIFFEN".into())));
-                        a.push(Kv::Object(m));
-                    }
-                }
-                if a.is_empty() {
-                    a.push(cloth_event());
-                }
-            }
-        }
-        let Some(Kv::Array(ts)) = obj_get_mut(&mut tree, "m_trackCompressionSettings") else {
-            return Err("clip has no track settings".into());
-        };
-        if ts.len() != work.tracks.len() {
-            return Err("track count does not match the clip".into());
-        }
-        let mut read = 0u32;
-        for (slot, t) in ts.iter_mut().zip(&work.tracks) {
-            let st = &t.settings;
-            for (k, b) in
-                [("m_bIsRotationStatic", st.rotation_static), ("m_bIsTranslationStatic", st.translation_static), ("m_bIsScaleStatic", st.scale_static)]
-            {
-                if let Some(x) = obj_get_mut(slot, k) {
-                    *x = Kv::Bool(b);
-                }
-            }
-            let r = st.translation_range;
-            for (k, q) in [("m_translationRangeX", r[0]), ("m_translationRangeY", r[1]), ("m_translationRangeZ", r[2]), ("m_scaleRange", st.scale_range)] {
-                if let Some(o) = obj_get_mut(slot, k) {
-                    if let Some(x) = obj_get_mut(o, "m_flRangeStart") {
-                        set_num(x, q.start as f64);
-                    }
-                    if let Some(x) = obj_get_mut(o, "m_flRangeLength") {
-                        set_num(x, q.length as f64);
-                    }
-                }
-            }
-            if let Some(Kv::Array(a)) = obj_get_mut(slot, "m_constantRotation") {
-                let c = st.constant_rotation;
-                for (x, v) in a.iter_mut().zip([c.x, c.y, c.z, c.w]) {
-                    set_num(x, v as f64);
-                }
-            }
-            if let Some(x) = obj_get_mut(slot, "m_nTrackReadOffset") {
-                set_num(x, read as f64);
-            }
-            read += if st.rotation_static { 0 } else { 3 } + if st.translation_static { 0 } else { 3 } + if st.scale_static { 0 } else { 1 };
-        }
-        encode_like(template, &tree)
-    }
-
-    /// Turn one of a model's embedded (old-format) animations into an AnimGraph2 clip for
-    /// `skel`, using `template` (any clip of that skeleton) for the file's shape. Bones the old
-    /// animation does not move hold the model's rest pose.
-    pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], name: &str) -> Result<Vec<u8>, String> {
-        let model = morphic::model::decode(vmdl_c).map_err(|e| e.to_string())?;
-        let src = model.animations.iter().find(|c| c.name == name).ok_or(format!("the model has no animation named {name}"))?;
-        let mut clip = decode_nm_clip(template).map_err(|e| e.to_string())?;
-        let frames = src.frame_count.max(1);
-        let fps = if src.fps > 0.0 { src.fps } else { 30.0 };
-        clip.frame_count = frames as u32;
-        clip.duration = if frames > 1 { (frames - 1) as f32 / fps } else { 0.0 };
-        clip.additive = false;
-        for (i, t) in clip.tracks.iter_mut().enumerate() {
-            let bone = skel.bones().get(i).and_then(|b| model.skeleton.find_bone(&b.name));
-            let Some(b) = bone else {
-                // Not in the model: keep the template's constants, nothing animated.
-                t.rotations = None;
-                t.translations = None;
-                t.scales = None;
-                continue;
-            };
-            let rest = &model.skeleton.bones[b];
-            let track = src.tracks.iter().find(|x| x.bone == b);
-            fn fit<T: Clone>(v: &Option<Vec<T>>, n: usize) -> Option<Vec<T>> {
-                v.as_ref().filter(|v| v.len() == n).cloned()
-            }
-            t.rotations = track.and_then(|x| fit(&x.rotations, frames));
-            t.translations = track.and_then(|x| fit(&x.translations, frames));
-            t.scales = track.and_then(|x| fit(&x.scales, frames));
-            if t.rotations.is_none() {
-                t.settings.constant_rotation = rest.rotation;
-            }
-            if t.translations.is_none() {
-                let p = rest.position;
-                t.settings.translation_range = [p.x, p.y, p.z].map(|v| QuantRange { start: v, length: 0.0 });
-            }
-            if t.scales.is_none() {
-                t.settings.scale_range = QuantRange { start: 1.0, length: 0.0 };
-            }
-        }
-        // Old-format animations carry an axis change in the root bone; AnimGraph2 clips keep the
-        // root still at the origin. Move the root's transform into its children instead.
-        let n = frames as usize;
-        let track_of = |b: usize| skel.bones().iter().position(|x| x.name.eq_ignore_ascii_case(&model.skeleton.bones[b].name));
-        if let Some(root_b) = model.skeleton.bones.iter().position(|b| b.parent.is_none()) {
-            if let Some(r) = track_of(root_b).filter(|&r| r < clip.tracks.len()) {
-                let (rq, rt) = (rotations(&clip, r), translations(&clip, r));
-                let kids: Vec<usize> = (0..model.skeleton.bones.len())
-                    .filter(|&b| model.skeleton.bones[b].parent == Some(root_b))
-                    .filter_map(track_of)
-                    .filter(|&i| i < clip.tracks.len())
-                    .collect();
-                for i in kids {
-                    let (q, t) = (rotations(&clip, i), translations(&clip, i));
-                    clip.tracks[i].rotations = Some((0..n).map(|f| qnorm(qmul(rq[f], q[f]))).collect());
-                    clip.tracks[i].translations = Some((0..n).map(|f| vadd(rt[f], qrot(rq[f], t[f]))).collect());
-                }
-                let t = &mut clip.tracks[r];
-                t.rotations = None;
-                t.translations = None;
-                t.settings.constant_rotation = Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
-                t.settings.translation_range = [QuantRange { start: 0.0, length: 0.0 }; 3];
-            }
-        }
-        let reference = decode_nm_clip(template).map_err(|e| e.to_string())?;
-        place_like(&mut clip, &reference, skel, &model.skeleton);
-        write_clip(template, &clip, true)
-    }
-
-    /// Put `clip` where `reference` stands at its first frame, facing the same way, with the head
-    /// at the same spot (menu cameras are framed for the clip they were made with).
-    fn place_like(clip: &mut NmClip, reference: &NmClip, skel: &AnimSkeleton, model_skel: &morphic::model::Skeleton) {
-        let track_of = |b: usize| skel.bones().iter().position(|x| x.name.eq_ignore_ascii_case(&model_skel.bones[b].name));
-        // Stand where the template's clip stands, facing the same way (so a menu camera framed
-        // for that clip still frames this one).
-        if let Some(p) = skel.bone_index("pelvis").filter(|&p| p < clip.tracks.len() && p < reference.tracks.len()) {
-            let (want_q, want_t) = (rotations(&reference, p)[0], translations(&reference, p)[0]);
-            let (have_q, have_t) = (rotations(&clip, p), translations(&clip, p));
-            let d = qmul(want_q, qconj(have_q[0]));
-            let yaw = qnorm(Quat { x: 0.0, y: 0.0, z: d.z, w: d.w });
-            let first = qrot(yaw, have_t[0]);
-            let shift = Vec3 { x: want_t.x - first.x, y: want_t.y - first.y, z: 0.0 };
-            clip.tracks[p].rotations = Some(have_q.iter().map(|q| qnorm(qmul(yaw, *q))).collect());
-            clip.tracks[p].translations = Some(have_t.iter().map(|t| vadd(qrot(yaw, *t), shift)).collect());
-            // Then move the whole body so the head is where the template's head is: menu cameras
-            // frame the face.
-            let head_at = |c: &NmClip| -> Option<Vec3> {
-                let mut b = model_skel.find_bone("head")?;
-                let mut pos = Vec3 { x: 0.0, y: 0.0, z: 0.0 };
-                loop {
-                    let i = track_of(b).filter(|&i| i < c.tracks.len())?;
-                    pos = vadd(translations(c, i)[0], qrot(rotations(c, i)[0], pos));
-                    match model_skel.bones[b].parent {
-                        Some(up) => b = up,
-                        None => break,
-                    }
-                }
-                Some(pos)
-            };
-            if let (Some(want), Some(have)) = (head_at(&reference), head_at(clip)) {
-                let d = Vec3 { x: want.x - have.x, y: want.y - have.y, z: want.z - have.z };
-                if let Some(t) = clip.tracks[p].translations.as_mut() {
-                    for v in t.iter_mut() {
-                        *v = vadd(*v, d);
-                    }
-                }
-            }
-        }
-    }
-
-    fn vadd(a: Vec3, b: Vec3) -> Vec3 {
-        Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
-    }
-    /// `v` turned by `q`.
-    fn qrot(q: Quat, v: Vec3) -> Vec3 {
-        let p = qmul(qmul(q, Quat { x: v.x, y: v.y, z: v.z, w: 0.0 }), qconj(q));
-        Vec3 { x: p.x, y: p.y, z: p.z }
-    }
-    /// Per-frame translations of a track (its constant repeated when the channel is static).
-    fn translations(clip: &NmClip, i: usize) -> Vec<Vec3> {
-        let t = &clip.tracks[i];
-        t.translations.clone().unwrap_or_else(|| {
-            let r = t.settings.translation_range;
-            vec![Vec3 { x: r[0].start, y: r[1].start, z: r[2].start }; clip.frame_count as usize]
-        })
-    }
-
-    /// Names of a model's embedded (old-format) animations.
-    pub fn embedded_names(vmdl_c: &[u8]) -> Vec<(String, f32)> {
-        morphic::model::decode(vmdl_c)
-            .map(|m| m.animations.iter().map(|c| (c.name.clone(), if c.fps > 0.0 { c.frame_count.saturating_sub(1) as f32 / c.fps } else { 0.0 })).collect())
-            .unwrap_or_default()
-    }
+/// Names and lengths (seconds) of a model's embedded (old-format) animations.
+pub fn embedded_names(vmdl_c: &[u8]) -> Vec<(String, f32)> {
+    let old = EmbeddedAnimations::parse(vmdl_c).ok().flatten();
+    let length = |a: &s2_anim::EmbeddedAnimation| if a.fps > 0.0 { duration_for(a.frame_count, a.fps) } else { 0.0 };
+    old.iter().flat_map(|o| o.animations()).map(|a| (a.name.clone(), length(a))).collect()
 }
-
-pub use old::{clip_from_embedded, embedded_names};
 
 // ---- Menu camera repair ---------------------------------------------------------------------
 
