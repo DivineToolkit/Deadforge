@@ -148,6 +148,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   let useShader = false;
   let shader: ReturnType<typeof characterShader> | undefined;
   let loadToken = 0;
+  let loading: Promise<unknown> = Promise.resolve();
   let disposed = false;
   const home = { pos: new THREE.Vector3(0, 1, 3), target: new THREE.Vector3(0, 0.5, 0) };
 
@@ -304,7 +305,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   return {
     load(glb) {
       const token = ++loadToken;
-      return parse(glb).then((gltf) => {
+      const done = parse(glb).then((gltf) => {
         // A newer load started, or the viewer was closed while we parsed.
         if (disposed || token !== loadToken) {
           disposeTree(gltf.scene);
@@ -336,9 +337,13 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
         requestRender();
         return stats;
       });
+      loading = done.catch(() => {});
+      return done;
     },
 
     async playClip(glb) {
+      await loading; // asked for while the model is still on its way
+      if (disposed) return;
       if (!model) throw new Error("model is not loaded yet");
       const token = ++playToken;
       const gltf = await parse(glb); // clip files hold only bones: nothing to dispose
