@@ -1904,7 +1904,13 @@ fn write_stored_zip(out: &std::path::Path, files: &[(String, Vec<u8>)]) -> Resul
     z.extend_from_slice(&(central.len() as u32).to_le_bytes());
     z.extend_from_slice(&cd_off.to_le_bytes());
     z.extend_from_slice(&0u16.to_le_bytes());
-    std::fs::write(out, z).map_err(|e| format!("{}: {e}", out.display()))
+    // An older zip of that name stays whole until the new one is.
+    let tmp = out.with_file_name(format!("{}.writing", out.file_name().unwrap_or_default().to_string_lossy()));
+    let r = std::fs::write(&tmp, z).and_then(|()| std::fs::rename(&tmp, out));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r.map_err(|e| format!("{}: {e}", out.display()))
 }
 
 #[derive(Serialize)]
@@ -3852,6 +3858,23 @@ mod zip_tests {
         let p = std::env::temp_dir().join("df_zip_test.zip");
         super::write_stored_zip(&p, &[("pak01_dir.vpk".into(), b"hello vpk".to_vec())]).unwrap();
         assert!(std::fs::metadata(&p).unwrap().len() > 9);
+    }
+
+    #[test]
+    fn a_zip_that_cannot_be_written_leaves_the_old_one() {
+        let d = std::env::temp_dir().join(format!("df-zip-{}", std::process::id()));
+        // The new file cannot be made: a folder holds its name.
+        std::fs::create_dir_all(d.join("mod.zip.writing")).unwrap();
+        let p = d.join("mod.zip");
+        std::fs::write(&p, b"the old zip").unwrap();
+        let files = [("pak01_dir.vpk".into(), b"hello vpk".to_vec())];
+        assert!(super::write_stored_zip(&p, &files).is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"the old zip");
+        std::fs::remove_dir(d.join("mod.zip.writing")).unwrap();
+        super::write_stored_zip(&p, &files).unwrap();
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        assert_ne!(std::fs::read(&p).unwrap(), b"the old zip");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }
 
