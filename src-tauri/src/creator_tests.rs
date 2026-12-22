@@ -512,7 +512,12 @@ const NEW: [u8; 3] = [200, 60, 40];
 fn textured(f: &Files, materials: &[(&str, Vec<u8>)]) -> Harness {
     let texture = s2_texture::png_texture_from(&png(|_| [10, 20, 30, 200]), s2_texture::Flags(0)).unwrap();
     let mask = s2_texture::ati1n_texture(&s2_texture::Image::rgba8(16, 16, [255, 0, 0, 255].repeat(256)).unwrap()).unwrap();
-    let mut files = vec![(SKIN.to_string(), texture.clone()), ("m/copy.vtex_c".into(), texture), ("m/mask.vtex_c".into(), mask)];
+    let mut files = vec![
+        (SKIN.to_string(), texture.clone()),
+        ("m/copy.vtex_c".into(), texture.clone()),
+        ("m/other.vtex_c".into(), texture),
+        ("m/mask.vtex_c".into(), mask),
+    ];
     files.extend(materials.iter().map(|(p, b)| (p.to_string(), b.clone())));
     let vpk = f.0.join("mods").join("textured_dir.vpk");
     s2_vpk::write_vpk(&vpk, &files).unwrap();
@@ -912,4 +917,97 @@ fn a_search_counts_and_filters_types_before_it_stops() {
     // Every word, in any order and any case.
     assert_eq!(paths(&search(json!({ "query": " .VTEX_C  Haze" }))), ["z/haze/body.vtex_c"]);
     assert_eq!(search(json!({ "query": "haze nothing" }))["matches"], 0);
+}
+
+const COPY: (&str, &str) = ("g_tNprTransmissiveColor", "m/copy.vtex");
+const COPY_FILE: &str = "m/copy.vtex_c";
+const OTHER: [u8; 3] = [30, 90, 220];
+
+/// Two materials with colour textures of their own and one copy both use, each given a cut-out picture.
+fn two_with_one_copy(f: &Files) -> Harness {
+    let h = textured(f, &[(A, material(&[], &[COLOR, COPY])), (B, material(&[], &[("g_tColor", "m/other.vtex"), COPY]))]);
+    edit(&h, "texture_image", json!({ "path": A, "pngPath": f.image("a.png", cut(true, NEW)) })).ok();
+    edit(&h, "texture_image", json!({ "path": B, "pngPath": f.image("b.png", cut(true, OTHER)) })).ok();
+    h
+}
+
+/// `path` is still cut out in this colour, and its patch and textures are there.
+fn cut_in(h: &Harness, path: &str, color: [u8; 3]) {
+    let e = h.state().edits();
+    let patch = e.mat_edits.get(path).unwrap_or_else(|| panic!("{path} lost its transparency"));
+    assert!(patch.textures.iter().all(|t| e.tex_edits.contains_key(t)), "{path}: {:?}", patch.textures);
+    let ends = ends(h, &named(h, path, "g_tColor"));
+    assert_eq!((ends[0][3], ends[1]), (0, with_alpha(color, 255)), "{path}");
+}
+
+#[test]
+fn undoing_one_materials_transparency_leaves_the_other_with_the_same_copy() {
+    let f = Files::new();
+    for (gone, kept, color) in [(A, B, OTHER), (B, A, NEW)] {
+        let h = two_with_one_copy(&f);
+        cut_in(&h, A, NEW);
+        cut_in(&h, B, OTHER);
+        let cards = h.call("texture_cards", json!({ "path": gone })).ok().clone();
+        edit(&h, "texture_revert", json!({ "paths": cards["alpha_files"], "material": gone })).ok();
+        cut_in(&h, kept, color);
+        // The copy shows the picture of the material that still uses it.
+        assert_eq!(ends(&h, COPY_FILE)[1], with_alpha(color, 255));
+        assert_eq!(h.state().edits().mat_edits.keys().collect::<Vec<_>>(), [kept]);
+        let cards = h.call("texture_cards", json!({ "path": kept })).ok().clone();
+        edit(&h, "texture_revert", json!({ "paths": cards["alpha_files"] })).ok();
+        let e = h.state().edits();
+        assert!(e.tex_edits.is_empty() && e.mat_edits.is_empty(), "{:?}", e.tex_edits.keys());
+    }
+}
+
+#[test]
+fn a_new_cut_out_for_one_material_leaves_the_other_with_the_same_copy() {
+    let f = Files::new();
+    let h = two_with_one_copy(&f);
+    let third = [7, 200, 90];
+    edit(&h, "texture_image", json!({ "path": A, "pngPath": f.image("c.png", cut(true, third)) })).ok();
+    cut_in(&h, A, third);
+    cut_in(&h, B, OTHER);
+    edit(&h, "texture_alpha", json!({ "path": B, "pngPath": f.image("d.png", cut(false, NEW)) })).ok();
+    cut_in(&h, A, third);
+    assert_eq!(ends(&h, &named(&h, B, "g_tColor"))[0], with_alpha(OTHER, 255));
+}
+
+#[test]
+fn undoing_a_picture_leaves_the_transparency_of_a_material_with_the_same_copy() {
+    let f = Files::new();
+    let h = textured(&f, &[(A, material(&["F_ALPHA_TEST"], &[COLOR, COPY])), (B, material(&[], &[("g_tColor", "m/other.vtex"), COPY]))]);
+    edit(&h, "texture_image", json!({ "path": A, "pngPath": f.image("a.png", solid(NEW)) })).ok();
+    edit(&h, "texture_image", json!({ "path": B, "pngPath": f.image("b.png", cut(true, OTHER)) })).ok();
+    let cards = h.call("texture_cards", json!({ "path": A })).ok().clone();
+    edit(&h, "texture_revert", json!({ "paths": cards["picture_files"], "material": A })).ok();
+    cut_in(&h, B, OTHER);
+    assert_eq!(ends(&h, SKIN), [with_alpha(OLD, 200); 2]);
+    // Now the copy is of one patch only, and takes it along.
+    edit(&h, "texture_revert", json!({ "paths": [COPY_FILE] })).ok();
+    assert_eq!(h.call("edit_state", json!({})).ok()["edits"], 0);
+}
+
+#[test]
+fn a_copy_two_patches_share_goes_back_alone_when_asked_for_by_path() {
+    let f = Files::new();
+    let h = two_with_one_copy(&f);
+    edit(&h, "texture_revert", json!({ "paths": [COPY_FILE] })).ok();
+    cut_in(&h, A, NEW);
+    cut_in(&h, B, OTHER);
+    assert_eq!(ends(&h, COPY_FILE), [with_alpha(OLD, 200); 2]);
+    // What is left can be saved and read back.
+    h.call("edits_save", json!({})).ok();
+    h.call("edits_load", json!({})).ok();
+    cut_in(&h, A, NEW);
+}
+
+#[test]
+fn a_swap_that_takes_one_material_leaves_the_copy_another_uses() {
+    let f = Files::new();
+    let h = two_with_one_copy(&f);
+    let mut e = h.state().edits();
+    super::drop_built_on(&mut e, &[A.to_string()].into(), &Default::default());
+    assert_eq!(e.mat_edits.keys().collect::<Vec<_>>(), [B]);
+    assert!(e.mat_edits[B].textures.iter().all(|t| e.tex_edits.contains_key(t)));
 }

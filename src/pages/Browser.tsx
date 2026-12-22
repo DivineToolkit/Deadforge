@@ -893,7 +893,7 @@ function ImageCard({ file, cards, both, onPatched }: CardProps) {
     }
   }
   async function undo() {
-    await invoke("texture_revert", { paths: cards?.picture_files ?? [] }).catch((e) => setErr(String(e)));
+    await invoke("texture_revert", { paths: cards?.picture_files ?? [], material: file.ext === "vmat_c" ? file.path : null }).catch((e) => setErr(String(e)));
     setLast(null);
     onPatched();
   }
@@ -950,7 +950,7 @@ function AlphaCard({ file, cards, both, onPatched }: CardProps) {
     }
   }
   async function undo() {
-    await invoke("texture_revert", { paths: cards?.alpha_files ?? [] }).catch((e) => setErr(String(e)));
+    await invoke("texture_revert", { paths: cards?.alpha_files ?? [], material: file.ext === "vmat_c" ? file.path : null }).catch((e) => setErr(String(e)));
     onPatched();
   }
   return (

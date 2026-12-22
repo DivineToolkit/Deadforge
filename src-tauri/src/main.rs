@@ -535,7 +535,7 @@ fn store_patch(e: &mut Edits, path: &str, mp: dl_preview::MaterialPatch, picture
     }
     let mut written: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
     if let Some(old) = e.mat_edits.get(path).map(|x| x.textures.iter().cloned().collect::<Vec<_>>()) {
-        revert_textures(e, Some(&old));
+        revert_textures(e, Some(&old), Some(path));
     }
     files.extend(copies);
     if let Some(bytes) = mp.material {
@@ -790,33 +790,79 @@ fn texture_edits(state: State<AppState>) -> Vec<TexEditInfo> {
     state.edits().tex_edits.iter().map(|(p, e)| TexEditInfo { path: p.clone(), transparent: e.transparent }).collect()
 }
 
-/// Drops `paths` (`None` = every texture), with the materials made with them and their other textures.
-fn revert_textures(e: &mut Edits, paths: Option<&[String]>) {
+/// The materials whose patch goes with the texture at `path`.
+fn patches_with(e: &Edits, path: &str) -> Vec<String> {
+    e.mat_edits.iter().filter(|(_, m)| m.textures.contains(path)).map(|(p, _)| p.clone()).collect()
+}
+
+/// Drops `paths` (`None` = every texture) with the patch they belong to: that of the material `by`, whose card asked,
+/// else of the only material that has them. What another patch uses too stays, and is returned; a texture several
+/// patches use that is asked for by itself goes alone.
+fn revert_textures(e: &mut Edits, paths: Option<&[String]>, by: Option<&str>) -> Vec<String> {
     let Some(paths) = paths else {
         e.tex_edits.clear();
         e.mat_edits.clear();
-        return;
+        return Vec::new();
     };
-    let mut gone: std::collections::BTreeSet<String> = paths.iter().cloned().collect();
-    let mats: Vec<String> = e.mat_edits.iter().filter(|(_, m)| m.textures.iter().any(|t| gone.contains(t))).map(|(p, _)| p.clone()).collect();
-    for m in mats {
-        if let Some(x) = e.mat_edits.remove(&m) {
-            gone.extend(x.textures);
+    let mut asked = std::collections::BTreeSet::new();
+    for p in paths {
+        let with = patches_with(e, p);
+        match by {
+            Some(m) => asked.extend(with.into_iter().filter(|x| x == m)),
+            None if with.len() == 1 => asked.extend(with),
+            None => {}
         }
     }
-    for p in gone {
-        if e.tex_edits.contains_key(&p) {
-            e.tex_edits.remove(&p);
+    let mut theirs = std::collections::BTreeSet::new();
+    for m in asked {
+        theirs.extend(e.mat_edits.remove(&m).into_iter().flat_map(|x| x.textures));
+    }
+    let mut kept = Vec::new();
+    for p in theirs.iter().chain(paths).collect::<std::collections::BTreeSet<_>>() {
+        let left = patches_with(e, p);
+        if !left.is_empty() && (by.is_some() || theirs.contains(p)) {
+            kept.push(p.clone());
+            continue;
+        }
+        for m in left {
+            if let Some(x) = e.mat_edits.get_mut(&m) {
+                x.textures.remove(p);
+            }
+        }
+        if e.tex_edits.contains_key(p) {
+            e.tex_edits.remove(p);
         }
     }
+    kept
 }
 
-/// Drop patched textures (`None` = all of them).
-#[tauri::command]
-fn texture_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, paths: Option<Vec<String>>, state: State<AppState>) {
-    revert_textures(&mut held(&state.store), paths.as_deref());
-    state.preview_cache.lock().unwrap().clear();
+/// Drop patched textures (`None` = all of them); `material` = the one whose card asked. A copy that another patch still
+/// uses stays, in the picture of that patch.
+#[tauri::command(async)]
+fn texture_revert<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    paths: Option<Vec<String>>,
+    material: Option<String>,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let layers = held(&state.vpk).clone();
+    change(&state, |e| {
+        let before = e.tex_edits.clone();
+        let kept = revert_textures(e, paths.as_deref(), material.as_deref());
+        let gone: Vec<&Blob> = before.iter().filter(|(p, _)| !e.tex_edits.contains_key(*p)).filter_map(|(_, x)| x.picture.as_ref()).collect();
+        let stale = |p: &String| before.get(p).and_then(|x| x.picture.as_ref()).is_some_and(|b| gone.contains(&b));
+        for p in kept.into_iter().filter(stale) {
+            let Some((layers, m)) = layers.clone().zip(patches_with(e, &p).into_iter().next()) else { continue };
+            let Some(old) = e.tex_edits.remove(&p) else { continue };
+            let v = view_of(layers, e);
+            let made = material_picture(&v, e, &m).and_then(|b| image_copies(&v, &m, std::slice::from_ref(&p), &b).0.pop());
+            e.tex_edits.insert(p, made.map_or(old, |(_, x)| x));
+        }
+        Ok(())
+    })?;
+    held(&state.preview_cache).clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
+    Ok(())
 }
 
 /// A model decoded and drawn ahead of time.
@@ -3187,11 +3233,12 @@ fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>, brin
         out.push(Dropped { kind: "voice", path });
     }
     take(&mut e.vfx_edits, brings, "particle", &mut out);
-    // A material goes with its textures, whichever of them the swap touches.
-    let mats: Vec<String> =
-        e.mat_edits.iter().filter(|(p, m)| paths.contains(*p) || m.textures.iter().any(|t| paths.contains(t))).map(|(p, _)| p.clone()).collect();
-    let mut tex = paths.clone();
-    tex.extend(mats.iter().filter_map(|m| e.mat_edits.get(m)).flat_map(|m| m.textures.iter().cloned()));
+    // A material goes with its textures, whichever of them the swap touches; what another patch uses too stays.
+    let hit = |p: &String, m: &MatEdit| paths.contains(p) || m.textures.iter().any(|t| paths.contains(t));
+    let mats: Vec<String> = e.mat_edits.iter().filter(|(p, m)| hit(p, m)).map(|(p, _)| p.clone()).collect();
+    let mut tex: std::collections::BTreeSet<String> = mats.iter().filter_map(|m| e.mat_edits.get(m)).flat_map(|m| m.textures.iter().cloned()).collect();
+    tex.retain(|t| e.mat_edits.iter().all(|(p, m)| hit(p, m) || !m.textures.contains(t)));
+    tex.extend(paths.iter().cloned());
     take(&mut e.tex_edits, &tex, "texture", &mut out);
     for path in mats {
         e.mat_edits.remove(&path);
@@ -4064,11 +4111,11 @@ mod store_tests {
         assert_eq!(e.tex_edits.keys().collect::<Vec<_>>(), ["m/b.vtex_c", "m/c.vtex_c"]);
         assert_eq!(e.mat_edits.keys().collect::<Vec<_>>(), ["m/c.vmat_c"]);
         // Reverting one texture of a patch reverts all of it.
-        revert_textures(&mut e, Some(&["m/c.vtex_c".to_string()]));
+        revert_textures(&mut e, Some(&["m/c.vtex_c".to_string()]), None);
         assert_eq!(e.tex_edits.keys().collect::<Vec<_>>(), ["m/b.vtex_c"]);
         assert!(e.mat_edits.is_empty());
         e.mat_edits.insert("m/a.vmat_c".into(), mat(&["m/b.vtex_c"]));
-        revert_textures(&mut e, None);
+        revert_textures(&mut e, None, None);
         assert!(e.tex_edits.is_empty() && e.mat_edits.is_empty());
     }
 
@@ -4198,7 +4245,7 @@ mod store_tests {
             right(&layers, &again, "redo");
             // The page's undo of the first.
             let mut e = again;
-            revert_textures(&mut e, Some(&undo_first));
+            revert_textures(&mut e, Some(&undo_first), None);
             right(&layers, &e, "page undo of the first");
             assert!(e.mat_edits.contains_key(second));
             // A swap bringing the first material drops its patch.
