@@ -96,6 +96,7 @@ export const needsBackdrop = (info: EffectInfo) => info.renderers.length > 0 && 
 
 /** Why there is nothing to see, or null when something is drawn. */
 export function nothingSeen(info: EffectInfo): string | null {
+  if (info.session == null) return "The game's random number table was not found, so the effect does not play. You can play it with other numbers: see the right side.";
   if (info.probe && info.probe.most_drawn > 0) return null;
   const parts = (name: string) => (info.lists.find((l) => l.name === name)?.parts ?? []).filter((p) => p.state !== "off");
   const lacks = (name: string) => parts(name).filter((p) => p.state === "missing").map((p) => className(p.class));

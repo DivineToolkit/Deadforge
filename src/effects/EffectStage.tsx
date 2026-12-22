@@ -150,7 +150,7 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
     act();
   };
 
-  const none = session != null ? nothingSeen(info) : null;
+  const none = nothingSeen(info);
   const end = info.probe?.ends != null ? Math.max(1, Math.round(info.probe.ends * rate)) : null;
   const off = session == null || busy;
   return (

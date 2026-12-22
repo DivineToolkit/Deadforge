@@ -153,6 +153,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       </div>
       {info && !fault && (
         <EffectReport
+          key={info.path}
           info={info}
           busy={busy}
           playAnyway={() => {

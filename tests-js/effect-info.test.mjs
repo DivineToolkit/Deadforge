@@ -38,6 +38,7 @@ test("everything that differs from the game is said", () => {
 
 test("an empty picture has a reason", () => {
   assert.equal(nothingSeen(info()), null);
+  assert.match(nothingSeen(info({ session: null, probe: null })), /table was not found/);
   const lists = (emitters, renderers) => [{ name: "Emitters", parts: emitters }, { name: "Renderers", parts: renderers }];
   const why = (e, r) => nothingSeen(info({ probe: unseen, lists: lists(e, r) }));
   assert.match(why([part("E")], []), /draws nothing itself/);
