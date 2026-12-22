@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use dl_workspace::{Blob, BlobStore, Kind};
 use s2_vpk::Layers;
@@ -166,12 +166,34 @@ fn unreadable(m: &Save) -> Result<(), String> {
 }
 
 /// Moves the save in `dir` to a name of its own beside it.
-pub fn set_aside(dir: &Path) -> Result<std::path::PathBuf, String> {
-    let name = dir.file_name().unwrap_or_default().to_string_lossy();
-    let free = (1..).map(|n| dir.with_file_name(format!("{name}.aside{n}"))).find(|p| !p.exists());
-    let to = free.ok_or("no free name")?;
-    std::fs::rename(dir, &to).map_err(|e| format!("the changes you saved before could not be moved aside: {e}"))?;
+pub fn set_aside(dir: &Path) -> Result<PathBuf, String> {
+    move_aside(dir, dir)
+}
+
+/// Moves the save in `from` to the next free name beside the save folder `dir`.
+pub fn move_aside(from: &Path, dir: &Path) -> Result<PathBuf, String> {
+    let last = asides(dir).last().and_then(|p| aside_no(dir, p)).unwrap_or(0);
+    let to = dir.with_file_name(format!("{}{ASIDE}{}", name_of(dir), last + 1));
+    std::fs::rename(from, &to).map_err(|e| format!("the changes you saved before could not be moved aside: {e}"))?;
     Ok(to)
+}
+
+const ASIDE: &str = ".aside";
+
+fn name_of(p: &Path) -> String {
+    p.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+fn aside_no(dir: &Path, aside: &Path) -> Option<u32> {
+    name_of(aside).strip_prefix(&name_of(dir))?.strip_prefix(ASIDE)?.parse().ok()
+}
+
+/// The saves that were set aside for the save folder `dir`, oldest first.
+pub fn asides(dir: &Path) -> Vec<PathBuf> {
+    let all = dir.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|e| e.path());
+    let mut found: Vec<(u32, PathBuf)> = all.filter_map(|p| Some((aside_no(dir, &p)?, p))).collect();
+    found.sort();
+    found.into_iter().map(|(_, p)| p).collect()
 }
 
 /// How many edits the save in `dir` holds; 0 without a save, None when it can't be read.

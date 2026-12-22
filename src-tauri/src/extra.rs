@@ -184,8 +184,17 @@ fn data_root() -> PathBuf {
     super::app_folder("APPDATA")
 }
 
+/// The folder of the save for the mod at `vpk`, whether that file is there now or not.
 pub fn save_dir_for(vpk: &Path) -> PathBuf {
-    let key = vpk.canonicalize().unwrap_or_else(|_| vpk.to_path_buf()).to_string_lossy().to_ascii_lowercase();
+    let by_folder = vpk.parent().zip(vpk.file_name()).and_then(|(d, n)| Some(d.canonicalize().ok()?.join(n)));
+    let dir = save_dir_of(vpk, by_folder.as_deref().unwrap_or(vpk));
+    // Saves of a linked file went by the file it leads to.
+    let linked = vpk.canonicalize().ok().map(|real| save_dir_of(vpk, &real));
+    linked.filter(|l| !dir.exists() && l.exists()).unwrap_or(dir)
+}
+
+fn save_dir_of(vpk: &Path, known_as: &Path) -> PathBuf {
+    let key = known_as.to_string_lossy().to_ascii_lowercase();
     // FNV-1a: stable across runs (std's hasher is not).
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in key.bytes() {
@@ -204,10 +213,36 @@ const TEST_SAVES: &str = "test-saves";
 /// The app's own folder; for a test's mod the one beside it, so tests never write to the user's.
 pub fn data_for(_vpk: &Path) -> PathBuf {
     #[cfg(test)]
-    if let Some(d) = _vpk.parent().map(|d| d.join(TEST_SAVES)).filter(|d| d.is_dir()) {
+    if let Some(d) = _vpk.ancestors().skip(1).take(2).map(|d| d.join(TEST_SAVES)).find(|d| d.is_dir()) {
         return d;
     }
     data_root()
+}
+
+/// The mod that was at `from` is at `to` now: its save goes along. Of two saves for it, the newer one counts.
+pub fn save_goes_along(from: &Path, to: &Path) -> Result<(), String> {
+    let (old, new) = (save_dir_for(from), save_dir_for(to));
+    if old == new {
+        return Ok(());
+    }
+    let content = VpkArchive::open(to).ok().map(|v| backups::content_of(&v));
+    let rank = |d: &Path| {
+        let at = std::fs::metadata(d.join("manifest.json")).and_then(|m| m.modified()).ok();
+        (at.is_some() && content.as_ref().is_some_and(|c| backups::is_about(d, c)), at)
+    };
+    let stays = new.is_dir() && rank(&new) >= rank(&old);
+    if old.is_dir() {
+        if new.is_dir() {
+            saves::move_aside(if stays { &old } else { &new }, &new)?;
+        }
+        if !stays {
+            std::fs::rename(&old, &new).map_err(|e| e.to_string())?;
+        }
+    }
+    for a in saves::asides(&old) {
+        saves::move_aside(&a, &new)?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]

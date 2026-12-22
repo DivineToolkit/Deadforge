@@ -3185,6 +3185,7 @@ fn library_toggle(dir: String, id: String, enable: bool) -> Result<String, Strin
         std::fs::rename(from.join(&f), to.join(&target)).map_err(|e| format!("could not move {f}: {e}"))?;
     }
     let new_name = format!("pak{new_num}_dir.vpk");
+    extra::save_goes_along(&from.join(&name), &to.join(&new_name)).map_err(|e| format!("{name} was moved to {new_name}, but not its saved changes: {e}"))?;
     Ok(if enable { new_name } else { format!("{DISABLED}/{new_name}") })
 }
 

@@ -681,3 +681,60 @@ fn saving_no_changes_sets_the_saved_ones_aside() {
     let s = session(&f, &pak, state);
     assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["base"]), (&json!(true), &json!(true)));
 }
+
+#[test]
+fn a_save_made_while_the_mod_is_turned_off_is_found_again() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("moved_dir.vpk");
+    session(&f, &pak, |h| {
+        std::fs::rename(&pak, &off).unwrap();
+        shift(h);
+        h.call("edits_save", json!({})).ok();
+    });
+    std::fs::rename(&off, &pak).unwrap();
+    assert_eq!(session(&f, &pak, state)["saved"], true);
+}
+
+fn toggle(h: &Harness, f: &Files, id: &str, enable: bool) -> String {
+    h.call("library_toggle", json!({ "dir": f.addons(), "id": id, "enable": enable })).ok().as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_save_goes_along_when_a_mod_is_turned_off_and_on() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    let h = Harness::new();
+    assert_eq!(toggle(&h, &f, "pak05_dir.vpk", false), "_disabled/pak05_dir.vpk");
+    goes_on_from(&f, &f.addons().join("_disabled").join("pak05_dir.vpk"), &once, OWN);
+    // Its number is taken now, by a mod with a save of its own.
+    s2_vpk::write_vpk(&pak, &[(EFFECT.into(), effect([1, 2, 3]))]).unwrap();
+    session(&f, &pak, |h| {
+        mute(h, LINE);
+        h.call("edits_save", json!({ "replace": true })).ok();
+    });
+    let name = toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    assert_ne!(name, "pak05_dir.vpk");
+    goes_on_from(&f, &f.addons().join(&name), &once, OWN);
+    assert_eq!(session(&f, &pak, state).get("other_mod"), None);
+}
+
+#[test]
+fn what_was_saved_while_a_mod_was_off_wins_when_it_is_on_again() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        h.call("edits_save", json!({})).ok();
+        toggle(h, &f, "pak05_dir.vpk", false);
+        mute(h, LINE);
+        h.call("edits_save", json!({ "replace": true })).ok();
+        toggle(h, &f, "_disabled/pak05_dir.vpk", true);
+    });
+    let edits = session(&f, &pak, |h| h.call("edits_load", json!({})).ok()["edits"].clone());
+    assert_eq!(edits, 2);
+}

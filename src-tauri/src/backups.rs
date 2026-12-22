@@ -246,6 +246,11 @@ pub fn note_installed(save_dir: &Path, pack: &Path, original: &VpkArchive, backu
     std::fs::write(save_dir.join(INSTALLED), text).map_err(|e| e.to_string())
 }
 
+/// Whether the save in `dir` belongs to a file with this content: it was made on it, or its changes were packed into it.
+pub fn is_about(dir: &Path, content: &str) -> bool {
+    super::saves::made_on(dir).as_deref() == Some(content) || installed(dir).is_some_and(|i| i.pack == content)
+}
+
 /// The save in `from` was moved from `to`: what is noted about the pack stays with the mod.
 pub fn note_stays(from: &Path, to: &Path) -> std::io::Result<()> {
     if !from.join(INSTALLED).is_file() {
@@ -278,6 +283,11 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
         v.is_some_and(|v| content_of(&v) == i.original && in_one_file(&v))
     };
     let mut found = of(opened);
+    // A mod that was turned off or got another number left its backups where it was installed.
+    if let Some((pak, _)) = i.backup.split_once(".bak") {
+        let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(super::DISABLED)) { 2 } else { 1 });
+        found.extend(folders.map(|d| d.join(pak)).filter(|p| p != opened).flat_map(|p| of(&p)));
+    }
     found.sort_by_key(|p| file_name(p) != i.backup);
     found.into_iter().find(whole).map_or(Fits::Bare, Fits::Under)
 }
