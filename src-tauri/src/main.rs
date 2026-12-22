@@ -2527,11 +2527,7 @@ fn clips_of_model(state: &AppState, layers: &Arc<Layers>, model: &str) -> Vec<St
 
 /// What `head_turn` / `soften_neck` need for a skeleton: its NM bone names and its model's
 /// rest rotations.
-fn neck_data(
-    layers: &Layers,
-    skeleton: &str,
-    model: &str,
-) -> Option<(dl_vfx::anim::AnimSkeleton, std::collections::HashMap<String, dl_vfx::anim::AnimQuat>)> {
+fn neck_data(layers: &Layers, skeleton: &str, model: &str) -> Option<(dl_vfx::anim::AnimSkeleton, std::collections::HashMap<String, dl_vfx::anim::AnimQuat>)> {
     let skel = read_skeleton(layers, skeleton).ok()?;
     let rest = dl_vfx::anim::rest_rotations(&layers.read(model).ok()?).ok()?;
     Some((skel, rest))
@@ -2602,8 +2598,7 @@ fn anim_clips(skeleton: String, model: Option<String>, state: State<AppState>) -
     let near: Vec<String> = View::new(layers.clone()).list_files(&folder, ".vnmclip_c");
     let elsewhere = dl_preview::clips_elsewhere(&shown, near.iter().map(|p| clip_stem(p).to_string()), paths);
     let near = paths.iter().filter(|p| near.contains(p)).map(|p| (clip_stem(p).to_string(), p, true));
-    let paths: Vec<(String, &str, bool)> =
-        near.map(|(n, p, v)| (n, p.as_str(), v)).chain(elsewhere.into_iter().map(|(n, p)| (n, p, found))).collect();
+    let paths: Vec<(String, &str, bool)> = near.map(|(n, p, v)| (n, p.as_str(), v)).chain(elsewhere.into_iter().map(|(n, p)| (n, p, found))).collect();
     for (name, p, viewable) in paths {
         let Ok(original) = layers.read(p) else { continue };
         let Ok(m) = dl_vfx::anim::clip_meta(&original) else { continue };
