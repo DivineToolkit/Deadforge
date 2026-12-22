@@ -950,8 +950,8 @@ fn heal_turns_empty_typed_lists_into_plain_ones() {
     assert_eq!(d.get(&Path::root().key("m_pFeModel").key("m_Rods")).map(|n| (n.ty, n.len())), Some((WireType::Array, 0)));
 }
 
-/// A model with a skirt node whose physics holds a typed list with `rods` items; none is how older builds of this app wrote it.
-fn small_model_with(rods: usize, with_ctrl: bool) -> Vec<u8> {
+/// A model with a skirt node whose physics holds a typed list with `items` entries; none is how older builds of this app wrote it.
+fn small_model_with(items: usize, with_ctrl: bool) -> Vec<u8> {
     let text = |s: &str| Value::String(s.into());
     let pose = |z: f64| fs(&[0.0, 0.0, z, 1.0, 0.0, 0.0, 0.0, 1.0]);
     let integrator =
@@ -970,12 +970,22 @@ fn small_model_with(rods: usize, with_ctrl: bool) -> Vec<u8> {
         ("m_NodeCollisionRadii", fs(&[1.0])),
         ("m_DynNodeFriction", fs(&[0.5])),
         ("m_DynNodeWindBases", Value::Array(vec![obj(vec![("nNodeX0", u(0)), ("nNodeX1", u(0)), ("nNodeY0", u(0)), ("nNodeY1", u(0))])])),
-        ("m_AnimStrayRadii", Value::Array(vec![obj(vec![("nNode", us(&[1])), ("flMaxDist", f(5.0))])])),
+        ("m_AnimStrayRadii", Value::Array(vec![obj(vec![("nNode", us(&[1, 1])), ("flMaxDist", f(5.0)), ("flRelaxationFactor", f(1.0))])])),
+        // The settings and the one-leaf collision tree every game file has.
+        ("m_nStaticNodeFlags", u(0)),
+        ("m_nDynamicNodeFlags", u(0)),
+        ("m_nExtraIterations", u(0)),
+        ("m_nExtraGoalIterations", u(0)),
+        ("m_flDefaultGravityScale", f(1.0)),
+        ("m_flAddWorldCollisionRadius", f(0.0)),
+        ("m_TreeParents", us(&[0])),
+        ("m_TreeCollisionMasks", us(&[15])),
+        ("m_TreeChildren", Value::Array(vec![])),
     ]);
     let mut phys = Node::from_value(&obj(vec![("m_pFeModel", fe)]), s2_kv3::Version::V5).unwrap();
-    let rods = Node::new(WireType::ArrayTypedAux, Val::Typed(s2_kv3::Typed { elem: WireType::True, flag: None, items: vec![Val::None; rods] }));
+    let free = Node::new(WireType::ArrayTypedAux, Val::Typed(s2_kv3::Typed { elem: WireType::Int64One, flag: None, items: vec![Val::None; items] }));
     match &mut node_mut(&mut phys, "m_pFeModel").unwrap().value {
-        Val::Object(m) => m.push(("m_Rods".into(), rods)),
+        Val::Object(m) => m.push(("m_FreeNodes".into(), free)),
         _ => unreachable!(),
     }
     let header = s2_kv3::Header { version: s2_kv3::Version::V5, format: s2_kv3::Guid::GENERIC, compression: Compression::None, dict_id: 0 };
@@ -1000,8 +1010,8 @@ fn small_model_with(rods: usize, with_ctrl: bool) -> Vec<u8> {
     buf.encode()
 }
 
-fn small_model(rods: usize) -> Vec<u8> {
-    small_model_with(rods, true)
+fn small_model(items: usize) -> Vec<u8> {
+    small_model_with(items, true)
 }
 
 /// `small_model` without physics: DATA and a block map that names none.
