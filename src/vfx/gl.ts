@@ -2,27 +2,13 @@
 // renderer, but the way the game does it more closely: a perspective camera, colors in HDR
 // (overbright glow is not clipped), tone mapping, bloom from the brightest pixels, a floor that
 // hides what is below it and is lit by the effect's lights, and smoke that fades into the floor.
+import type { SheetSequence } from "../types";
 import type { Rgb } from "./color";
-import type { Config, Look, P, Sim, V3 } from "./sim";
+import { frameAt, type Frame } from "./sheet";
+import type { Look, Sim, V3 } from "./sim";
 
-export type Frame = [number, number, number, number]; // u0 v0 u1 v1 (0..1)
-/** A layer's picture: the texture (with any gradient / extra layers already applied) and its sprite-sheet frames. */
-export type Sprite = { img: HTMLCanvasElement; sheet: Frame[][] | null; fps: number[] };
-
-/** The sprite-sheet frame a particle shows now, as 0..1 texture coordinates. */
-export function frameUv(sp: Sprite, cfg: Config, p: P, lk: Look): Frame {
-  if (!sp.sheet) return [0, 0, 1, 1];
-  const si = ((p.seq % sp.sheet.length) + sp.sheet.length) % sp.sheet.length;
-  const frames = sp.sheet[si];
-  if (!frames.length) return [0, 0, 1, 1];
-  let fi = 0;
-  if (frames.length > 1) {
-    const R = cfg.render;
-    const f = R.animFitLife ? lk.age01 * frames.length : R.animFps ? lk.age * R.animRate : lk.age * (sp.fps[si] || 1) * R.animRate;
-    fi = R.animFps ? Math.floor(f) % frames.length : Math.min(frames.length - 1, Math.floor(f));
-  }
-  return frames[fi];
-}
+/** A layer's picture: the texture (with any gradient / extra layers already applied) and its sprite sheet. */
+export type Sprite = { img: HTMLCanvasElement; sheet: SheetSequence[] | null };
 
 export type GlLayer = { sim: Sim; sprite: Sprite };
 export type GlOptions = {
@@ -465,7 +451,7 @@ export class GlView {
       } else {
         for (const { p, lk, pos, depth } of looks) {
           if (lk.a <= 0.003 || lk.r <= 0 || depth <= 0) continue;
-          const uv = frameUv(layer.sprite, cfg, p, lk);
+          const uv = frameAt(layer.sprite.sheet, p.seq, cfg.render, lk) ?? [0, 0, 1, 1];
           const col = colorOf(lk, pos);
           if (Rn.kind === "trail") {
             const sp = Math.hypot(p.vx, p.vy, p.vz);

@@ -53,14 +53,22 @@ export type BoneConstraint = {
   v_offset: [number, number, number];
 };
 
+/** One sprite-sheet sequence: its frames as [u0, v0, u1, v1] in 0..1, and where in a pass (0..1) each one starts. */
+export type SheetSequence = {
+  total_time: number;
+  /** Stops on its last frame instead of starting over. */
+  clamp: boolean;
+  starts: number[];
+  frames: [number, number, number, number][];
+};
+
 export type TexturePreview = {
   width: number;
   height: number;
   source_width: number;
   source_height: number;
   data_url: string;
-  /** Sprite-sheet sequences: frames as [u0, v0, u1, v1] in 0..1. */
-  sheet?: { fps: number; frames: [number, number, number, number][] }[] | null;
+  sheet?: SheetSequence[] | null;
 };
 
 // ---- voicelines (crates/dl-voice) ----

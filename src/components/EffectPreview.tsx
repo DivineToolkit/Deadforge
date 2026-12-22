@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { loadTexture } from "../lib/backend";
 import { applyRecolor, type Recolor, type Rgb } from "../vfx/color";
 import { defaultInputs, extract, gradientAt, Sim, type Config, type Ctx, type Look, type P, type V3 } from "../vfx/sim";
-import { GlView, type Frame, type Sprite } from "../vfx/gl";
+import { GlView, type Sprite } from "../vfx/gl";
+import { frameAt } from "../vfx/sheet";
 
 type Props = {
   /** `.vpcf_c` path inside the open VPK. */
@@ -102,8 +103,7 @@ function softCircle(): HTMLCanvasElement {
 /** The layer's texture (with its sprite-sheet frames), times the renderer's gradient if it has one. */
 async function spriteFor(cfg: Config): Promise<Sprite> {
   let img: HTMLCanvasElement | null = null;
-  let sheet: Frame[][] | null = null;
-  let fps: number[] = [];
+  let sheet: Sprite["sheet"] = null;
   if (cfg.texture) {
     try {
       const file = cfg.texture.endsWith("_c") ? cfg.texture : cfg.texture + "_c";
@@ -115,10 +115,7 @@ async function spriteFor(cfg: Config): Promise<Sprite> {
       img.width = im.naturalWidth;
       img.height = im.naturalHeight;
       img.getContext("2d")!.drawImage(im, 0, 0);
-      if (p.sheet && p.sheet.length) {
-        sheet = p.sheet.map((s) => s.frames);
-        fps = p.sheet.map((s) => s.fps);
-      }
+      if (p.sheet?.length) sheet = p.sheet;
       // Layered textures (e.g. a glow times a noise): multiply them in, when the main one is not a sprite sheet.
       if (!sheet) {
         for (const extra of cfg.extraTextures) {
@@ -181,23 +178,13 @@ async function spriteFor(cfg: Config): Promise<Sprite> {
     x.putImageData(data, 0, 0);
     img = g;
   }
-  return { img: img ?? softCircle(), sheet, fps };
+  return { img: img ?? softCircle(), sheet };
 }
 
 /** The sprite-sheet frame a particle shows now, in pixels of the texture. */
 function frameOf(sp: Sprite, cfg: Config, p: P, lk: Look): [number, number, number, number] {
   const W = sp.img.width, H = sp.img.height;
-  if (!sp.sheet) return [0, 0, W, H];
-  const si = ((p.seq % sp.sheet.length) + sp.sheet.length) % sp.sheet.length;
-  const frames = sp.sheet[si];
-  if (!frames.length) return [0, 0, W, H];
-  let fi = 0;
-  if (frames.length > 1) {
-    const R = cfg.render;
-    const f = R.animFitLife ? lk.age01 * frames.length : R.animFps ? lk.age * R.animRate : lk.age * (sp.fps[si] || 1) * R.animRate;
-    fi = R.animFps ? Math.floor(f) % frames.length : Math.min(frames.length - 1, Math.floor(f));
-  }
-  const [u0, v0, u1, v1] = frames[fi];
+  const [u0, v0, u1, v1] = frameAt(sp.sheet, p.seq, cfg.render, lk) ?? [0, 0, 1, 1];
   return [u0 * W, v0 * H, Math.max(1, (u1 - u0) * W), Math.max(1, (v1 - v0) * H)];
 }
 

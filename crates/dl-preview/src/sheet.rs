@@ -4,10 +4,16 @@
 //! Particles pick a sequence (`C_INIT_RandomSequence`) and play its frames, so
 //! a preview that draws the whole texture shows a grid of tiny pictures instead.
 
-/// One sequence of a sprite sheet: its frames as `[u0, v0, u1, v1]` (0..1).
+/// One sequence of a sprite sheet.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SheetSequence {
-    pub fps: f32,
+    /// The time one pass takes, in the file's own units.
+    pub total_time: f32,
+    /// Stops on its last frame instead of starting over.
+    pub clamp: bool,
+    /// Where in a pass (0..1) each frame starts.
+    pub starts: Vec<f32>,
+    /// The frames as `[u0, v0, u1, v1]` (0..1).
     pub frames: Vec<[f32; 4]>,
 }
 
@@ -22,15 +28,21 @@ pub fn sprite_sheet(vtex_c: &[u8]) -> Option<Vec<SheetSequence>> {
         if s.frames.len() > 4096 {
             return None;
         }
-        let mut frames = Vec::with_capacity(s.frames.len());
-        // The whole (uncropped) cell of each frame's first image; a frame without one is left out.
-        for r in s.frames.iter().filter_map(|f| f.images.first()).map(|i| i.uncropped) {
+        let total_time = if s.total_time.is_finite() { s.total_time } else { 0.0 };
+        let pass = if total_time > 0.0 { total_time } else { 1.0 };
+        let (mut frames, mut starts, mut at) = (Vec::with_capacity(s.frames.len()), Vec::with_capacity(s.frames.len()), 0.0);
+        for f in &s.frames {
+            let start = at / pass;
+            at += if f.display_time.is_finite() { f.display_time } else { 0.0 };
+            // The whole (uncropped) cell of the first image; a frame without one is left out.
+            let Some(r) = f.images.first().map(|i| i.uncropped) else { continue };
             if r.iter().any(|v| !v.is_finite() || *v < -0.01 || *v > 1.01) || r[2] <= r[0] || r[3] <= r[1] {
                 return None;
             }
             frames.push(r);
+            starts.push(start);
         }
-        out.push(SheetSequence { fps: if s.fps.is_finite() { s.fps } else { 0.0 }, frames });
+        out.push(SheetSequence { total_time, clamp: s.clamps(), starts, frames });
     }
     Some(out)
 }
@@ -49,13 +61,15 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_gives_the_whole_cell_of_each_frame() {
+    fn a_sheet_gives_the_cell_and_start_of_each_frame() {
         let words = |v: &[u32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
-        // One sequence at 8 (frames at 40, 10 fps); a frame with one image at 64, then a frame with none.
-        let mut p = words(&[1, 1, 0, 0, 24, 2, 10f32.to_bits(), 0, 0, 0]);
-        p.extend(words(&[1f32.to_bits(), 20, 1, 1f32.to_bits(), 0, 0]));
+        // A clamped sequence at 8 (frames at 40, 2 long): frames of 0.5 (image at 76), 0.5 (none) and 1 (image at 108).
+        let mut p = words(&[1, 1, 0, 1, 24, 3, 2f32.to_bits(), 0, 0, 0]);
+        p.extend(words(&[0.5f32.to_bits(), 32, 1, 0.5f32.to_bits(), 0, 0, 1f32.to_bits(), 40, 1]));
         p.extend(words(&[0.0f32, 0.0, 0.5, 0.5, 0.0, 0.0, 0.5, 1.0].map(f32::to_bits)));
+        p.extend(words(&[0.5f32, 0.0, 1.0, 0.5, 0.5, 0.0, 1.0, 1.0].map(f32::to_bits)));
         let vtex = crate::tests::vtex(4, 0, (4, 4), 1, &[(2, &p)], &[0; 64]);
-        assert_eq!(sprite_sheet(&vtex), Some(vec![SheetSequence { fps: 10.0, frames: vec![[0.0, 0.0, 0.5, 1.0]] }]));
+        let frames = vec![[0.0, 0.0, 0.5, 1.0], [0.5, 0.0, 1.0, 1.0]];
+        assert_eq!(sprite_sheet(&vtex), Some(vec![SheetSequence { total_time: 2.0, clamp: true, starts: vec![0.0, 0.5], frames }]));
     }
 }

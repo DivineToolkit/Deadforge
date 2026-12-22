@@ -210,10 +210,10 @@ export type Render = {
   /** Trails: length limits in world units. */
   minLength: number;
   maxLength: number;
-  /** Sprite-sheet playback. */
+  /** Sprite-sheet playback (see sheet.ts). */
   animRate: number;
   animFps: boolean;
-  /** Play the sprite sheet once over the particle's life (ANIMATION_TYPE_FIT_LIFETIME). */
+  /** Count the particle's life as one second (ANIMATION_TYPE_FIT_LIFETIME). */
   animFitLife: boolean;
   /** Trails: how far the streak reaches ahead of the particle (0..1 of its length). */
   forwardShift: number;
@@ -794,7 +794,8 @@ export function extract(root: unknown, inputs: PreviewInputs = defaultInputs): C
     R.maxLength = N_(o.m_flMaxLength, 2000);
     R.animRate = N_(o.m_flAnimationRate, 0.1);
     R.animFps = o.m_bAnimateInFPS === true;
-    R.animFitLife = o.m_nAnimationType === "ANIMATION_TYPE_FIT_LIFETIME";
+    // Files older than version 10 always play at a fixed rate.
+    R.animFitLife = Number(r.m_nBehaviorVersion) >= 10 && o.m_nAnimationType === "ANIMATION_TYPE_FIT_LIFETIME";
     R.forwardShift = Math.max(0, Math.min(1, N_(o.m_flForwardShift, 0)));
     R.maxSize = N_(o.m_flMaxSize, 5000);
     R.startFadeSize = N_(o.m_flStartFadeSize, 5000);

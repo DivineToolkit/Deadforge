@@ -23,6 +23,10 @@ type Deps = Vec<(String, u32)>;
 /// Width, height, the texture's own width and height, and its sprite frames.
 pub type PicMeta = (u32, u32, u32, u32, Option<Vec<SheetSequence>>);
 
+/// What a picture's name starts with. `t:` was used while the frames had no times.
+const PICTURE: &str = "t2:";
+const OLD_PICTURE: &str = "t:";
+
 /// One line of the index: name, place in the data file, length, and what it was made from.
 #[derive(Serialize, Deserialize)]
 struct Line {
@@ -240,7 +244,7 @@ impl Cache {
         for line in BufReader::new(index).split(b'\n').map_while(Result::ok) {
             // A line cut short by a crash is skipped.
             let Ok(i) = serde_json::from_slice::<Line>(&line) else { continue };
-            if i.o + u64::from(i.l) <= end {
+            if i.o + u64::from(i.l) <= end && !i.k.starts_with(OLD_PICTURE) {
                 items.insert(i.k, (i.o, i.l, i.d));
             }
         }
@@ -264,7 +268,7 @@ impl Cache {
 
     /// A texture's (or a material's) small picture, as a data URL.
     pub fn picture(&self, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<(PicMeta, String)> {
-        let b = self.get(&format!("t:{path}"), l, edited)?;
+        let b = self.get(&format!("{PICTURE}{path}"), l, edited)?;
         let (meta, img) = cut_head(&b)?;
         let kind = if img.starts_with(&[0xff, 0xd8]) { "jpeg" } else { "png" };
         Some((meta, format!("data:image/{kind};base64,{}", STANDARD.encode(img))))
@@ -370,7 +374,7 @@ impl Cache {
             let meta: PicMeta = (p.width, p.height, p.source_width, p.source_height, dl_preview::sprite_sheet(&bytes));
             with_head(&meta, &p.png)
         })();
-        self.put(format!("t:{path}"), &made.unwrap_or_default(), src.deps())
+        self.put(format!("{PICTURE}{path}"), &made.unwrap_or_default(), src.deps())
     }
 
     fn make_model(&self, l: &Arc<Layers>, path: &str) -> Result<(), String> {
@@ -396,7 +400,7 @@ impl Cache {
         for e in l.top().entries() {
             let p = e.path();
             if p.ends_with(".vtex_c") || p.ends_with(".vmat_c") {
-                if self.fresh(&format!("t:{p}"), l, &none).is_none() {
+                if self.fresh(&format!("{PICTURE}{p}"), l, &none).is_none() {
                     pics.push(p.to_owned());
                 }
             } else if p.ends_with(".vmdl_c") {
@@ -739,6 +743,13 @@ mod tests {
             assert!(c.get("k", &l, &none).is_none(), "{f}");
             assert!(c.get("p", &l, &none).is_some());
         }
+        // Pictures kept by an older version, whose frames had no times, are made again.
+        c.open_writer().unwrap();
+        c.put("t:a/x.vtex_c".into(), b"old", vec![]).unwrap();
+        *c.writer.lock().unwrap() = None;
+        let c = cache_in(&d);
+        assert!(c.get("t:a/x.vtex_c", &l, &none).is_none());
+        assert_eq!(c.missing(&l, true).0.len(), 2);
         wipe(&c).unwrap();
         assert!(!d.join("game cache").exists());
     }
