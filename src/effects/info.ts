@@ -153,8 +153,11 @@ export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, en
 export function differences(info: EffectInfo): string[] {
   const kids = info.children.filter((c) => !c.disabled).length;
   const alone = kids ? [kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`] : [];
-  return [...alone, ...sharedNotes(info), ...info.system];
+  const warped = info.lists.some((l) => l.parts.some((p) => p.state !== "off" && p.reasons.some((r) => r.includes("m_nTextureType"))));
+  return [...alone, ...sharedNotes(info), ...(warped ? [WARPED] : []), ...info.system];
 }
+
+const WARPED = "One of its textures bends or recolours the picture in the game. The preview does not do that yet, so shape and colours can differ a lot.";
 
 function sharedNotes(info: Playable): string[] {
   const out: string[] = [];

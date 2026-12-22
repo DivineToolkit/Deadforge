@@ -87,7 +87,7 @@
 .efx-way { display: flex; flex-wrap: wrap; align-items: center; flex-basis: 100%; }
 .efx-way > span { display: inline-flex; align-items: center; color: var(--muted); }
 .efx-way .efx-link { min-width: 0; }
-.efx-badge.unsure, .efx-badge.edited, .efx-badge.together { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.efx-badge.unsure, .efx-badge.edited { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .efx-mode { flex-wrap: wrap; }
 
 /* Control points in the picture. */
@@ -119,7 +119,7 @@
 .efx-used summary { cursor: pointer; }
 .efx-report section.efx-verdict { margin-top: 0; }
 .efx-report section + div { margin-top: 14px; }
-.efx-verdict.unsure, .efx-verdict.edited, .efx-verdict.together { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.efx-verdict.unsure, .efx-verdict.edited { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 
 /* A part and its settings. */
 .efx-part-head { display: flex; align-items: flex-start; gap: 6px; flex: 1 1 100%; }
