@@ -145,6 +145,8 @@ impl SessionSummary {
 pub struct ModelSession {
     scene: Scene,
     embedded: Option<EmbeddedAnimations>,
+    /// Which stored clips add to a pose.
+    additive: Vec<bool>,
     loose: Vec<LooseClip>,
     model_dir: String,
     model_stem: String,
@@ -162,7 +164,7 @@ fn nm_skeleton_path(skeleton_ref: &str, dir: &str, stem: &str) -> String {
     }
 }
 
-fn embedded_info(index: usize, a: &EmbeddedAnimation) -> ClipInfo {
+fn embedded_info(index: usize, a: &EmbeddedAnimation, additive: bool) -> ClipInfo {
     let (fps, frames) = (motion::shown_fps(a), a.frame_count as usize);
     ClipInfo {
         index,
@@ -172,7 +174,7 @@ fn embedded_info(index: usize, a: &EmbeddedAnimation) -> ClipInfo {
         fps: Some(fps),
         duration: Some(frames.saturating_sub(1) as f32 / fps),
         looping: Some(a.looping),
-        additive: Some(a.delta),
+        additive: Some(additive),
         root_motion: vec![],
     }
 }
@@ -237,7 +239,9 @@ impl ModelSession {
         loose.sort_by(|a, b| a.name.cmp(&b.name));
 
         let stats = scene.stats(embedded.as_ref().map_or(0, |e| e.animations().len()) + loose.len());
-        Self { scene, embedded, loose, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
+        let additive =
+            embedded.as_ref().map_or_else(Vec::new, |all| all.animations().iter().enumerate().map(|(i, a)| a.delta || motion::holds_offsets(all, i)).collect());
+        Self { scene, embedded, additive, loose, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
     }
 
     /// Also play these clip files of the model's skeleton, wherever they lie. They go last, so the
@@ -260,7 +264,7 @@ impl ModelSession {
     /// Every playable clip: embedded ones first, then loose ones by name.
     pub fn clips(&self) -> Vec<ClipInfo> {
         let n = self.stored().len();
-        let mut out: Vec<ClipInfo> = self.stored().iter().enumerate().map(|(i, c)| embedded_info(i, c)).collect();
+        let mut out: Vec<ClipInfo> = self.stored().iter().zip(&self.additive).enumerate().map(|(i, (c, &additive))| embedded_info(i, c, additive)).collect();
         out.extend(self.loose.iter().enumerate().map(|(i, l)| loose_info(n + i, &l.name)));
         out
     }

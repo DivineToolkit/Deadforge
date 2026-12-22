@@ -65,6 +65,44 @@ fn over_rest(rig: &Rig, track: &mut Track) {
     track.scale.iter_mut().flatten().for_each(|s| *s += rest.scale);
 }
 
+/// A stored offset keeps scale 1 where a clip file keeps 0, so it multiplies.
+fn offset_over_rest(rig: &Rig, track: &mut Track) {
+    let rest = rig.bones[track.bone].rest;
+    track.translation.iter_mut().flatten().for_each(|p| *p = std::array::from_fn(|k| rest.position[k] + p[k]));
+    track.rotation.iter_mut().flatten().for_each(|q| *q = turned(rest.rotation, *q));
+    track.scale.iter_mut().flatten().for_each(|s| *s *= rest.scale);
+}
+
+/// The angle between two rotations.
+fn apart(a: [f32; 4], b: [f32; 4]) -> f64 {
+    let dot = |a: [f32; 4], b: [f32; 4]| (0..4).map(|k| f64::from(a[k]) * f64::from(b[k])).sum::<f64>();
+    let long = (dot(a, a) * dot(b, b)).sqrt();
+    if long > 0.0 {
+        2.0 * (dot(a, b).abs() / long).min(1.0).acos()
+    } else {
+        0.0
+    }
+}
+
+/// Whether a stored animation holds offsets from the rest pose. No flag says so: on bones that rest well away from
+/// identity, the samples of an offset lie far nearer to identity than to the rest rotation.
+pub(crate) fn holds_offsets(all: &EmbeddedAnimations, index: usize) -> bool {
+    let Some(last) = all.animations().get(index).and_then(|a| a.frame_count.checked_sub(1)) else { return false };
+    let (mut samples, mut to_identity, mut to_rest) = (0, 0.0, 0.0);
+    for f in [0, last.div_ceil(2), last] {
+        let Ok(pose) = all.frame(index, f) else { continue };
+        for (bone, sample) in all.bones().iter().zip(&pose) {
+            let rest = bone.pose.rotation;
+            if let Some(q) = sample.rotation.filter(|_| rest[3].abs() < 0.97) {
+                samples += 1;
+                to_identity += apart(q, Transform::IDENTITY.rotation);
+                to_rest += apart(q, rest);
+            }
+        }
+    }
+    samples >= 3 && to_identity < 0.5 * to_rest
+}
+
 /// A clip or skeleton file; what the game refuses only for an empty list, as older tools wrote them, reads too.
 pub(crate) fn read_file<T>(file: &[u8], parse: fn(&[u8]) -> s2_anim::Result<T>) -> s2_anim::Result<T> {
     parse(file).or_else(|e| mended(file).and_then(|f| parse(&f).ok()).ok_or(e))
@@ -133,11 +171,18 @@ pub(crate) fn from_embedded(all: &EmbeddedAnimations, index: usize, rig: &Rig) -
     let mapped: Vec<(usize, usize)> = places.iter().enumerate().filter_map(|(k, b)| Some((k, (*b)?))).collect();
     let frames = bounded(name, a.frame_count, all.bones().len())?;
     let mut tracks: Vec<Track> = mapped.iter().map(|&(_, bone)| Track { bone, ..Track::default() }).collect();
+    let offsets = !a.delta && holds_offsets(all, index);
     for f in 0..if mapped.is_empty() { 0 } else { frames } {
         let pose = all.frame(index, f as u32).map_err(|e| PreviewError::Decode(format!("clip {name}: {e}")))?;
         for (&(k, _), t) in mapped.iter().zip(&mut tracks) {
-            // No sample in a delta means no offset.
-            let rest = if a.delta { Transform { scale: 0.0, ..Transform::IDENTITY } } else { all.bones()[k].pose };
+            // No sample in a delta or an offset means no change.
+            let rest = if a.delta {
+                Transform { scale: 0.0, ..Transform::IDENTITY }
+            } else if offsets {
+                Transform::IDENTITY
+            } else {
+                all.bones()[k].pose
+            };
             // A channel begins with its first sample; frames without one rest.
             fn put<T: Copy>(list: &mut Option<Vec<T>>, sample: Option<T>, rest: T, f: usize, frames: usize) {
                 if list.is_none() && sample.is_some() {
@@ -157,9 +202,11 @@ pub(crate) fn from_embedded(all: &EmbeddedAnimations, index: usize, rig: &Rig) -
     tracks.retain(|t| t.translation.is_some() || t.rotation.is_some() || t.scale.is_some());
     if a.delta {
         tracks.iter_mut().for_each(|t| over_rest(rig, t));
+    } else if offsets {
+        tracks.iter_mut().for_each(|t| offset_over_rest(rig, t));
     }
     let movement = along(&keys(a), frames);
-    Ok(Motion { name: name.into(), fps: speed(a.fps), frames, looping: a.looping, additive: a.delta, tracks, movement })
+    Ok(Motion { name: name.into(), fps: speed(a.fps), frames, looping: a.looping, additive: a.delta || offsets, tracks, movement })
 }
 
 /// The ends of an animation's movement: frame, and where the model is by then.
@@ -301,6 +348,86 @@ pub(crate) mod tests {
 
         let m = embedded(&rig, Anim { delta: true, ..anim("d", 30.0, vec![vec![delta]]) });
         assert_eq!((m.additive, m.tracks[0].translation.as_ref().unwrap()[0][0]), (true, 5.0));
+    }
+
+    /// Half a turn around x, as far from identity as a rest rotation gets.
+    const BENT: [f32; 4] = [1.0, 0.0, 0.0, 0.0];
+
+    #[test]
+    fn a_stored_offset_is_composed_over_the_rest_pose() {
+        let rest = BonePose { position: [7.0, 0.0, 0.0], rotation: BENT, scale: 1.1 };
+        let rig = rig(vec![Bone { name: "root".into(), parent: None, rest }]);
+        let stored = Transform { translation: rest.position, scale: 1.0, rotation: BENT };
+        let of = |sample: Transform| {
+            let a = anim("x", 30.0, vec![vec![sample]; 3]);
+            from_embedded(&animations(&[("root", stored)], &[a]), 0, &rig).unwrap()
+        };
+        let m = of(Transform { translation: [-2.0, 0.0, 0.0], scale: 1.0, rotation: [0.0, 0.0, 0.6, 0.8] });
+        let t = &m.tracks[0];
+        assert!(m.additive);
+        assert_eq!(t.translation.as_ref().unwrap()[0], [5.0, 0.0, 0.0]);
+        // Rest then offset, in that order.
+        assert!(close(&t.rotation.as_ref().unwrap()[0], &[0.8, -0.6, 0.0, 0.0]), "{:?}", t.rotation);
+        // A sample near the rest rotation is a whole pose.
+        let m = of(Transform { translation: [-2.0, 0.0, 0.0], scale: 1.0, rotation: BENT });
+        assert_eq!((m.additive, m.tracks[0].translation.as_ref().unwrap()[0][0]), (false, -2.0));
+
+        let mut track = Track { bone: 0, scale: Some(vec![1.0, 2.0]), ..Track::default() };
+        offset_over_rest(&rig, &mut track);
+        assert_eq!(track.scale.unwrap(), [1.1, 2.2]);
+
+        // Frames without a sample of an offset change nothing.
+        let turn = Transform { translation: [-2.0, 0.0, 0.0], scale: 1.0, rotation: [0.0, 0.0, 0.0, 1.0] };
+        let a = Anim { cut: true, ..anim("cut", 30.0, vec![vec![turn; 2]; 3]) };
+        let m = from_embedded(&animations(&[("root", stored), ("tip", stored)], &[a]), 0, &rig).unwrap();
+        let t = &m.tracks[0];
+        assert!(m.additive);
+        assert_eq!((t.translation.as_ref().unwrap()[2], t.rotation.as_ref().unwrap()[2]), (rest.position, BENT));
+    }
+
+    #[test]
+    fn offsets_are_told_by_the_bones_that_rest_far_from_identity() {
+        let near = Transform { rotation: [0.0, 0.0, 0.1, 0.995], ..Transform::IDENTITY };
+        let bent = Transform { rotation: BENT, ..Transform::IDENTITY };
+        let of = |rest: Transform, frames: usize, sample: [f32; 4]| {
+            let a = anim("x", 30.0, vec![vec![Transform { rotation: sample, ..Transform::IDENTITY }]; frames]);
+            holds_offsets(&animations(&[("root", rest)], &[a]), 0)
+        };
+        assert!(of(bent, 3, [0.0, 0.0, 0.0, 1.0]));
+        assert!(!of(bent, 3, BENT));
+        // Halfway is nearer to neither.
+        assert!(!of(bent, 3, [std::f32::consts::FRAC_1_SQRT_2, 0.0, 0.0, std::f32::consts::FRAC_1_SQRT_2]));
+        // A bone that rests near identity tells nothing.
+        assert!(!of(near, 3, [0.0, 0.0, 0.0, 1.0]));
+    }
+
+    /// Offsets and whole poses among the game's stored clips, which their names do not tell apart.
+    #[test]
+    #[ignore = "reads every model of the installed game"]
+    fn the_games_stored_offsets_are_told_from_whole_poses() {
+        let Some(corpus) = s2_testkit::Corpus::open() else { return };
+        let vpk = s2_vpk::VpkArchive::open(corpus.install().game_vpk()).unwrap();
+        let (mut stored, mut offsets) = (0, 0);
+        let mut named = std::collections::BTreeMap::new();
+        for e in vpk.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
+            let Ok(Some(all)) = EmbeddedAnimations::parse(&vpk.read(e).unwrap()) else { continue };
+            for (i, a) in all.animations().iter().enumerate() {
+                let is = holds_offsets(&all, i);
+                (stored, offsets) = (stored + 1, offsets + usize::from(is));
+                if e.path() == "models/heroes_staging/haze/haze.vmdl_c" {
+                    named.insert(shown_name(a).to_string(), is);
+                }
+            }
+        }
+        println!("{offsets} of {stored} stored clips are offsets");
+        // The game at build 27545739.
+        assert_eq!((stored, offsets), (15_066, 2_497));
+        for name in ["loco_lean_n", "zipline_swing_additive", "flinch_melee_left_add", "invis_run_lean_center"] {
+            assert_eq!(named.get(name), Some(&true), "{name}");
+        }
+        for name in ["zipline_swing_additive_overlap_center_null", "invis_run_lean_center_null", "primary_stand_idle_lean_r", "primary_idle"] {
+            assert_eq!(named.get(name), Some(&false), "{name}");
+        }
     }
 
     #[test]

@@ -26,11 +26,11 @@ pub type PicMeta = (u32, u32, u32, u32, Option<Vec<SheetSequence>>);
 /// What a picture's name starts with. `t:` was used while the frames had no times.
 const PICTURE: &str = "t2:";
 /// A model, the drawing of one, and a picture on one.
-const MODEL: &str = "m3:";
-const DRAWING: &str = "d3:";
+const MODEL: &str = "m4:";
+const DRAWING: &str = "d4:";
 const IMAGE: &str = "i3:";
 /// What older versions wrote, and made another way.
-const OLD: [&str; 7] = ["t:", "m:", "d:", "i:", "m2:", "d2:", "i2:"];
+const OLD: [&str; 9] = ["t:", "m:", "d:", "i:", "m2:", "d2:", "i2:", "m3:", "d3:"];
 
 /// One line of the index: name, place in the data file, length, and what it was made from.
 #[derive(Serialize, Deserialize)]
@@ -759,7 +759,7 @@ mod tests {
             assert!(c.get("p", &l, &none).is_some());
         }
         // What an older version kept is made again.
-        let old = ["t:a/x.vtex_c", "m:a/x.vmdl_c", "d:a/x.vmdl_c", "i:00"];
+        let old = ["t:a/x.vtex_c", "m:a/x.vmdl_c", "d:a/x.vmdl_c", "i:00", "m3:a/x.vmdl_c", "d3:a/x.vmdl_c"];
         c.open_writer().unwrap();
         for k in old {
             c.put(k.into(), b"old", vec![]).unwrap();
