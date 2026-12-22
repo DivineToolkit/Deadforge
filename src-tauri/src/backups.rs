@@ -261,10 +261,12 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
     if now == saved {
         return Fits::Yes;
     }
-    let Some(i) = installed(save_dir).filter(|i| i.pack == now && i.original == saved) else { return Fits::No };
+    // A mod that changed under saved edits was installed without a new save: then the save is the very same.
+    let made_with = |i: &Installed| i.original == saved || i.save == save_sum(save_dir);
+    let Some(i) = installed(save_dir).filter(|i| i.pack == now && made_with(i)) else { return Fits::No };
     let whole = |p: &PathBuf| {
         let v = VpkArchive::open(p).ok();
-        v.is_some_and(|v| content_of(&v) == saved && in_one_file(&v))
+        v.is_some_and(|v| content_of(&v) == i.original && in_one_file(&v))
     };
     let mut found = of(opened);
     found.sort_by_key(|p| file_name(p) != i.backup);

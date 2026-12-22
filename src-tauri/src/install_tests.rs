@@ -567,3 +567,80 @@ fn no_test_installs_into_a_real_game() {
     std::fs::write(exe, b"").unwrap();
     seams::not_the_games(&f.addons());
 }
+
+fn pack_now(h: &Harness) -> Value {
+    h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })).ok().clone()
+}
+
+/// The next session goes on with the saved changes: the same change does nothing, and Revert gives the mod's own colours.
+fn goes_on_from(f: &Files, pak: &Path, once: &[f64], own: [i64; 3]) {
+    let h = Harness::new();
+    open(&h, f, pak);
+    assert_eq!((&state(&h)["own_pack"]["has_saved"], &state(&h)["own_pack"]["base"]), (&json!(true), &json!(true)));
+    h.call("edits_load", json!({})).ok();
+    shift(&h);
+    assert_eq!(color(&h), once, "shifted twice");
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), own.map(|c| c as f64));
+}
+
+#[test]
+fn a_save_restored_on_an_updated_mod_goes_on_from_that_mod() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        h.call("edits_save", json!({})).ok();
+    });
+    s2_vpk::write_vpk(&pak, &[(EFFECT.into(), effect(OWN)), ("new.txt".into(), b"v2".to_vec())]).unwrap();
+    let once = session(&f, &pak, |h| {
+        h.call("edits_load", json!({})).ok();
+        assert_eq!(state(h)["dirty"], false);
+        pack_now(h);
+        color(h)
+    });
+    goes_on_from(&f, &pak, &once, OWN);
+}
+
+#[test]
+fn a_mod_built_again_under_its_edits_is_what_they_go_on_from() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = session(&f, &pak, |h| {
+        shift(h);
+        let mut watch = super::Watch::default();
+        watch.look(&h.state());
+        install(h, "pak05_dir.vpk");
+        watch.look(&h.state());
+        s2_vpk::write_vpk(&pak, &[(EFFECT.into(), effect(OWN)), ("new.txt".into(), b"v2".to_vec())]).unwrap();
+        assert!((0..3).any(|_| watch.look(&h.state()).is_some()));
+        assert_eq!(state(h)["dirty"], false);
+        pack_now(h);
+        color(h)
+    });
+    goes_on_from(&f, &pak, &once, OWN);
+}
+
+#[test]
+fn a_file_put_back_under_the_edits_is_what_they_go_on_from() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let other = [90, 10, 200];
+    s2_vpk::write_vpk(f.addons().join("pak05_dir.vpk.bak"), &[(EFFECT.into(), effect(other))]).unwrap();
+    session(&f, &pak, |h| {
+        shift(h);
+        install(h, "pak05_dir.vpk");
+        h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })).ok();
+        assert_eq!(state(h)["dirty"], false);
+        pack_now(h);
+    });
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    assert_eq!(state(&h)["own_pack"]["base"], true);
+    h.call("edits_load", json!({})).ok();
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), other.map(|c| c as f64));
+}
