@@ -204,7 +204,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
               )}
             </div>
             <p className="muted small vw-pad">
-              Shows clips inside the model plus loose clips in its own <code>clips/</code> folder.
+              Shows the clips inside the model, in its own <code>clips/</code> folder, and made for its skeleton elsewhere.
             </p>
           </>
         ) : (
