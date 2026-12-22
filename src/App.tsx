@@ -324,7 +324,11 @@ function MainApp() {
             />
           </div>
         )}
-        {page === "settings" && <Settings startTour={() => setTouring(true)} />}
+        {page === "settings" && (
+          <div className="page scrolls">
+            <Settings startTour={() => setTouring(true)} />
+          </div>
+        )}
         {!current.ready && <Placeholder title={current.label} blurb={current.blurb ?? ""} />}
       </main>
       {asking && <CacheAsk />}

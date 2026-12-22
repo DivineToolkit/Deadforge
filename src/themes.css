@@ -358,8 +358,8 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .tour-card h3 { margin: 0; font-size: 16px; }
 .tour-card p { margin: 0; color: var(--text-2); }
 .tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.tour-dots { display: flex; gap: 4px; margin-right: auto; }
-.tour-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); }
+.tour-dots { display: flex; gap: 3px; margin-right: auto; }
+.tour-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--line-strong); }
 .tour-dots i.on { background: var(--lilac); }
 
 /* ---- Mod Library ---- */
