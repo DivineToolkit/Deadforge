@@ -1066,6 +1066,25 @@ mod tests {
 
     #[test]
     #[ignore = "reads the installed game"]
+    fn the_games_own_heroes_need_no_repair() {
+        let a = s2_vpk::VpkArchive::open("C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk").unwrap();
+        let mut heroes = 0;
+        for e in a.entries().iter().filter(|e| e.path().starts_with("models/heroes") && e.path().ends_with(".vmdl_c")) {
+            // The main models: `.../haze/haze.vmdl_c`.
+            let mut parts = e.path().rsplit('/');
+            if parts.next().and_then(|f| f.strip_suffix(".vmdl_c")) != parts.next() {
+                continue;
+            }
+            let b = a.read(e).unwrap();
+            let r = restore_menu_cameras(&b, &b).unwrap_or_else(|x| panic!("{}: {x}", e.path()));
+            assert!(r.bytes.is_none() && r.repaired.is_empty() && r.skipped.is_empty(), "{}: {:?} {:?}", e.path(), r.repaired, r.skipped);
+            heroes += 1;
+        }
+        assert!(heroes > 40, "{heroes}");
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
     fn a_game_hero_whose_meshes_disagree_gets_whole_cameras_back() {
         let a = s2_vpk::VpkArchive::open("C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk").unwrap();
         let game = a.read(a.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
