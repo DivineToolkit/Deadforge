@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use dl_effect::info::{PartState, TableState};
-use dl_effect::{Effect, Files, Tables};
+use dl_effect::{Effect, Files, Joint, Tables};
 use s2_testkit::Corpus;
 use s2_vpk::VpkArchive;
 
@@ -80,6 +80,42 @@ fn every_effect_opens() {
     println!("{} effects, {exact} exact, {seen} draw something, {whole} both; busiest {busiest:?}", paths.len());
     println!("median open {} ms, slowest {:?}", slow[slow.len() / 2].0, &slow[..5]);
     println!("{} textures not drawn: {gone:#?}", gone.len());
+}
+
+/// Every effect with children plays with them and can be told to end; its systems stand where the tree has them.
+#[test]
+#[ignore = "reads every effect of the installed game"]
+fn every_effect_plays_with_what_it_starts() {
+    let (files, tables) = game();
+    let paths: Vec<String> = files.0[0].entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vpcf_c")).collect();
+    let (mut exact, mut whole, mut seen, mut replaced, mut slow, mut most) = (0, 0, 0, Vec::new(), Vec::new(), 0);
+    for path in &paths {
+        let started = Instant::now();
+        let mut j = Joint::open(path, files.clone(), Some(tables.clone()), None).unwrap_or_else(|e| panic!("{e}"));
+        if j.info.members.len() < 2 {
+            continue;
+        }
+        let tree = dl_effect::tree(path, &*files).unwrap();
+        for m in &j.info.members {
+            let at = m.place.iter().try_fold(&tree, |n, i| n.children.get(*i)).map(|n| n.at.path.as_str());
+            if at != Some(m.path.as_str()) {
+                replaced.push((path.clone(), m.path.clone()));
+            }
+        }
+        let s = j.play().unwrap_or_else(|e| panic!("{path}: {e}")).unwrap();
+        s.stop(Some(20)).unwrap();
+        s.frames(40, 1).unwrap_or_else(|e| panic!("{path}: {e}"));
+        slow.push((started.elapsed().as_millis(), path));
+        most = most.max(j.info.members.len());
+        whole += usize::from(j.info.counts.missing == 0);
+        exact += usize::from(j.info.exact);
+        seen += usize::from(j.info.probe.unwrap().most_drawn > 0);
+    }
+    slow.sort_unstable();
+    slow.reverse();
+    println!("{} effects with children, up to {most} systems: {whole} without a missing part, {exact} exact, {seen} draw something", slow.len());
+    println!("median open {} ms, slowest {:?}", slow[slow.len() / 2].0, &slow[..5]);
+    println!("not the file the tree has: {replaced:?}");
 }
 
 /// Prints a number for the frames of some effects without control points: the same before and after a change of the app.

@@ -425,6 +425,8 @@ fn a_sprite_without_a_number_is_left_out_alone() {
     let color = class("C_INIT_InitVec", vec![("m_nOutputField", int(6)), ("m_InputValue", input), ("m_bNormalizedOutput", yes())]);
     members.push(("m_Initializers", arr(vec![life, color])));
     let mut e = open(files(members));
+    // It is read as a colour, and white shows something.
+    assert_eq!((e.info.points[0].point, e.info.points[0].is_place, e.info.points[0].start), (4, false, [255.0; 3]));
     let s = e.play().unwrap().unwrap();
     assert!(!e.info.probe.unwrap().broken);
     assert_eq!(frame(&s, 5).batches, [(0, 16)]);

@@ -77,7 +77,7 @@ impl Effect {
         let whole = children.iter().all(|c| c.disabled);
         let asks = program.system();
         let begins = starts::of(&file);
-        let points = points::of(&file).begin(&begins, Origin::File).needed();
+        let points = points::of(&file, &program).begin(&begins, Origin::File).needed();
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
         let Textures { list, pictures, .. } = textures;
         let info = EffectInfo {
@@ -142,7 +142,7 @@ impl Joint {
                 // The game places points as the first file says and looks into no other.
                 begins = starts::of(file);
             }
-            let own = points::of(file).begin(&starts::of(file), Origin::Child);
+            let own = points::of(file, &s.program).begin(&starts::of(file), Origin::Child);
             let above = s.parent.and_then(|p| Some((placed.get(p)?, members.get(p)?)));
             let known: BTreeSet<i64> = above.map(|(p, _)| p).into_iter().flatten().chain(&own.places).copied().collect();
             let place = above.map(|(_, m)| m.place.iter().copied().chain([s.child]).collect()).unwrap_or_default();

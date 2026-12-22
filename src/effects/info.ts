@@ -2,7 +2,7 @@
 import { className, plainName } from "./classes.ts";
 import type { Setting } from "./settings";
 
-/** `unsure`: it runs, but nobody checked what it needs from the game. */
+/** `unsure`: it runs, by a rule that nobody proved. */
 export type PartState = "exact" | "about" | "unsure" | "missing" | "off";
 /** When it runs, seen from the moment the effect is told to end. */
 export type Runs = "always" | "before" | "after";

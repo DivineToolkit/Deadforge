@@ -11,7 +11,7 @@ pub enum PartState {
     Exact,
     /// Runs, with the differences named.
     About,
-    /// Runs, but nobody checked what it needs from the game.
+    /// Runs, by a rule that nobody proved.
     Unsure,
     /// Does not run; the rest does.
     Missing,

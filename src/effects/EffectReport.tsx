@@ -16,7 +16,7 @@ export const VERDICT: Record<Verdict, { word: string; Icon: typeof Pencil }> = {
 const LEVELS = [
   ["Exact", "the same rules and the same random numbers as the game. Every cast in the game still rolls its own."],
   ["About right", "the rules are the game's except for what is named."],
-  ["Cannot say", "it runs, but nobody checked yet what it needs from the game."],
+  ["Cannot say", "it runs, but by a rule that is not proven from the game yet."],
   ["Missing", "left out here. The game does more than you see."],
   ["Edited preview", "you turned parts off, hid them or moved control points. Your mod does not change."],
   ["Never shown here", "light of the map, fog, bloom and the final colour grading, so the game looks brighter and softer."],

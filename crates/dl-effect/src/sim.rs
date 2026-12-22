@@ -9,9 +9,9 @@ use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
 use s2_particle_sim::draw::{BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteSettings};
 
+use crate::compiled;
 use crate::info::{Part, PartList, PartState, Runs, TableState};
 use crate::packet::{put_f32s, put_u32, PARAMS};
-use crate::{compiled, points};
 
 /// The engine's random numbers and noise.
 #[derive(Clone)]
@@ -168,6 +168,10 @@ impl Program {
         engine::Program::build(file).map(|p| Program(Arc::new(p))).map_err(|e| e.to_string())
     }
 
+    pub fn report(&self) -> &engine::SystemReport {
+        self.0.report()
+    }
+
     pub fn max_particles(&self) -> usize {
         self.0.definition().max_particles
     }
@@ -177,11 +181,8 @@ impl Program {
         let functions = &self.0.report().functions;
         let part = |f: &engine::FunctionReport| {
             let (state, reasons) = match &f.state {
-                // What a class reads of the control points is not in the toolkit's report.
-                engine::State::Implemented if !points::is_known(&f.class) => {
-                    (PartState::Unsure, vec!["the preview cannot say what it needs from the game".into()])
-                }
                 engine::State::Implemented => (PartState::Exact, Vec::new()),
+                engine::State::Approximate(r) if r.iter().all(is_open) => (PartState::Unsure, r.iter().map(reason).collect()),
                 engine::State::Approximate(r) => (PartState::About, r.iter().map(reason).collect()),
                 engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
                 engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
@@ -227,6 +228,11 @@ fn runs(f: &Function<'_>) -> Runs {
         Some(Value::Enum(e)) if e.value == 1 => Runs::After,
         _ => Runs::Always,
     }
+}
+
+/// It runs by a rule that nobody proved, rather than differently.
+fn is_open(r: &engine::Reason) -> bool {
+    matches!(r, engine::Reason::Unproven(_) | engine::Reason::UnprovenInput { .. } | engine::Reason::Unstored(_))
 }
 
 fn reason(r: &engine::Reason) -> String {
