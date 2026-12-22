@@ -91,7 +91,7 @@ struct AppState {
 type Meanwhile = Box<dyn FnOnce(&AppState) + Send>;
 
 /// What a creator is told of an edit that ended after its mod was left.
-const LEFT: &str = "This change was not finished when you opened another mod, so it was dropped. Nothing was put into the mod you have open now.";
+const LEFT: &str = "This change was not finished when you opened a mod, so it was dropped. Nothing was put into the mod you have open now.";
 
 impl AppState {
     /// The edits as they are now; the lock is let go at once.

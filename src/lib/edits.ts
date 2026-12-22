@@ -9,7 +9,9 @@ import { ask } from "./ask";
 import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
 import { afterPending, hasPending, onPending, setPending } from "./pending";
-import { LEFT, asOneStep, editsRunning, forgetSteps, noteEdit, onMod, openingMod, redoStep, settled, undoStep } from "./undo";
+import { LEFT, asOneStep, askNow, editsRunning, forgetSteps, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, undoStep } from "./undo";
+
+export { askNow };
 
 const EDIT_LABELS: Record<string, string> = {
   voice_replace: "replace voiceline",
@@ -46,8 +48,9 @@ export function notifyEdits(external = false) {
 
 export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   const label = EDIT_LABELS[cmd];
+  if (cmd === "backup_restore") await finished("Put it back");
   if (cmd === "pack_vpk" || cmd === "test_in_game") {
-    await settled();
+    await finished("Pack");
     const s = await coreInvoke<EditState>("edit_state").catch(() => null);
     if (s?.dirty || hasPending()) throw "Save your changes first (the Save button at the top, or Ctrl+S).";
   }
@@ -82,8 +85,9 @@ function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>): P
         return r;
       }) as typeof coreInvoke);
     } catch (e) {
-      if (e === LEFT) toast(LEFT);
-      throw e;
+      if (e !== LEFT) throw e;
+      toast(leftBehind(label));
+      throw leftBehind(label);
     } finally {
       // The steps of a mod that was left are gone already.
       const here = await still().then(
@@ -95,7 +99,37 @@ function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>): P
         notifyEdits();
       } else if (here) await coreInvoke("undo_discard").catch(() => {});
     }
+  }, label);
+}
+
+/** Waits for the changes being made; one that takes very long can be left out. `then` names what comes next. */
+async function finished(then: string, lost = "It stays unsaved until you save again."): Promise<boolean> {
+  let said = false;
+  const over = await settled({
+    say: (what) => {
+      said = true;
+      toast(`Waiting for "${what}" to finish…`);
+    },
+    ask: async (what, done) => {
+      const answer = await ask(
+        {
+          title: `"${what}" is not finished`,
+          text: `Deadforge is still working on it. You can wait, or go on without it. ${lost}`,
+          choices: [
+            { id: "wait", label: "Keep waiting", primary: true },
+            { id: "without", label: `${then} without it` },
+            { id: "cancel", label: "Cancel" },
+          ],
+        },
+        done,
+      );
+      if (answer === "cancel") throw `Stopped: "${what}" is still being made.`;
+      return answer === "without";
+    },
   });
+  // The other message would stay for a minute.
+  if (said) toast(over ? "The change is finished." : "Going on without the change that is not finished.");
+  return over;
 }
 
 const backend = (cmd: "undo" | "redo") => async () => {
@@ -126,9 +160,13 @@ export function usePending(on: boolean, apply: () => Promise<unknown>) {
 }
 
 /** Saves the mod's changes, with those a page has not put in yet and those being made. */
-export async function saveEdits(): Promise<EditState> {
-  await settled();
-  return afterPending(saveNow);
+export async function saveEdits(lost?: string): Promise<EditState> {
+  await finished("Save", lost);
+  return afterPending(saveNow, async (apply) => {
+    const put = asOneStep(apply, "");
+    put.catch(() => {});
+    if (await finished("Save", lost)) await put;
+  });
 }
 
 async function saveNow(): Promise<EditState> {
@@ -163,7 +201,7 @@ export function leaveMod(why: "open" | "close"): Promise<Leave> {
           { id: "cancel", label: "Cancel" },
         ],
       }),
-    save: saveEdits,
+    save: () => saveEdits(why === "open" ? "It is lost when the other mod opens." : "It is lost when Deadforge closes."),
   });
 }
 
@@ -187,7 +225,7 @@ export async function offerSaved(): Promise<void> {
 }
 
 export async function restoreEdits(): Promise<EditState> {
-  const r = await asOneStep(() => coreInvoke<EditState & { notes?: string[] }>("edits_load"));
+  const r = await asOneStep(() => coreInvoke<EditState & { notes?: string[] }>("edits_load"), "restore saved changes");
   noteEdit();
   notifyEdits(true);
   if (r.notes?.length) {

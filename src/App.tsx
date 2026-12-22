@@ -23,7 +23,7 @@ import ContextMenu from "./components/ContextMenu";
 import SideTools from "./components/SideTools";
 import { CacheAsk, CacheStatus } from "./components/GameCache";
 import { beginCache, useCache } from "./lib/gameCache";
-import { invoke, leaveMod } from "./lib/edits";
+import { askNow, invoke, leaveMod } from "./lib/edits";
 import { toast } from "./lib/toast";
 import { getSettings, memory, remember, setSettings, useSettings } from "./lib/settings";
 // three.js is big; only the viewer window and the Effects page need it.
@@ -162,7 +162,8 @@ function MainApp() {
   useEffect(() => {
     let asking = false;
     const un = listen("close-asked", async () => {
-      if (asking) return;
+      // Still waiting for a change: ask about it now.
+      if (asking) return askNow();
       asking = true;
       try {
         if ((await leaveMod("close")) !== "stay") await invoke("quit");

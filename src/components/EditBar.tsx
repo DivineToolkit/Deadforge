@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useUndoPeek } from "../lib/undo";
+import { editsRunning, useUndoPeek } from "../lib/undo";
 import { Redo2, RotateCcw, Save, Undo2 } from "lucide-react";
 import { redoLast, restoreEdits, saveEdits, undoLast, useEditState } from "../lib/edits";
 
@@ -20,7 +20,7 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
     setBusy(true);
     try {
       await saveEdits();
-      say("Changes saved");
+      say(editsRunning() ? "Changes saved, without the one that is not finished" : "Changes saved");
     } catch (e) {
       say(String(e));
     } finally {

@@ -30,12 +30,12 @@ export function forgetSteps(owner?: object) {
   changed();
 }
 
-// Changes to the mod that are being made.
-const running = new Set<Promise<unknown>>();
+// Changes to the mod that are being made, and what each is called.
+const running = new Map<Promise<unknown>, string>();
 /** Undo and redo refuse, and a save waits, until `run` is over. */
-export async function asOneStep<T>(run: () => Promise<T>): Promise<T> {
+export async function asOneStep<T>(run: () => Promise<T>, label = "the last change"): Promise<T> {
   const p = run();
-  running.add(p);
+  running.set(p, label);
   try {
     return await p;
   } finally {
@@ -43,9 +43,47 @@ export async function asOneStep<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 export const editsRunning = () => running.size > 0;
-/** Every change being made is over, done or failed. */
-export async function settled(): Promise<void> {
-  while (running.size) await Promise.allSettled([...running]);
+const allDone = async () => {
+  while (running.size) await Promise.allSettled([...running.keys()]);
+};
+const names = () => [...new Set(running.values())].filter(Boolean).join(", ") || "the last change";
+
+/** What a wait does that takes long: `say` which change it waits for, then `ask` whether to go on without it. */
+export type Slow = {
+  say: (what: string) => void;
+  /** True = go on without it. The question goes away when `done` is over. Throws to give up. */
+  ask: (what: string, done: Promise<unknown>) => Promise<boolean>;
+  sayAfter?: number;
+  askAfter?: number;
+};
+let hurry: (() => void) | null = null;
+/** A wait that is going on asks now. */
+export const askNow = () => hurry?.();
+
+/** Waits until every change being made is over, done or failed. False = one is still being made. */
+export async function settled(slow?: Slow): Promise<boolean> {
+  if (!running.size) return true;
+  const done = allDone().then(() => true);
+  if (!slow) return done;
+  const say = setTimeout(() => slow.say(names()), slow.sayAfter ?? 1000);
+  try {
+    for (;;) {
+      let ask: ReturnType<typeof setTimeout> | undefined;
+      const long = new Promise<false>((r) => {
+        hurry = () => r(false);
+        ask = setTimeout(hurry, slow.askAfter ?? 60_000);
+      });
+      const over = await Promise.race([done, long]);
+      clearTimeout(ask);
+      hurry = null;
+      if (over) return true;
+      clearTimeout(say);
+      if (await slow.ask(names(), done)) return !running.size;
+      if (!running.size) return true;
+    }
+  } finally {
+    clearTimeout(say);
+  }
 }
 function refuseHalfDone() {
   if (running.size) throw "Wait until the last change is done.";
@@ -53,7 +91,9 @@ function refuseHalfDone() {
 
 /** The same words as the backend's. */
 export const LEFT =
-  "This change was not finished when you opened another mod, so it was dropped. Nothing was put into the mod you have open now.";
+  "This change was not finished when you opened a mod, so it was dropped. Nothing was put into the mod you have open now.";
+/** The same with the name of the change. */
+export const leftBehind = (label: string) => LEFT.replace("This change", `Your change "${label}"`);
 let mod = 0;
 let opening: Promise<unknown> = Promise.resolve();
 /** Runs `open`, which opens another mod. */

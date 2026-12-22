@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 globalThis.window = new EventTarget();
-const { LEFT, asOneStep, editsRunning, noteEdit, onMod, openingMod, redoStep, settled, undoStep } = await import("../src/lib/undo.ts");
+const { LEFT, asOneStep, askNow, editsRunning, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, undoStep } = await import("../src/lib/undo.ts");
 
 test("undo and redo wait for changes that are being made", async () => {
   const calls = [];
@@ -36,6 +36,42 @@ test("a save waits for the changes that are being made", async () => {
   assert.deepEqual(log, ["second", "first", "save"]);
   assert.equal(editsRunning(), false);
   await settled();
+});
+
+test("a wait that takes long says for what, then asks", async () => {
+  const log = [];
+  let finish;
+  const tuning = asOneStep(() => new Promise((done) => (finish = done)), "tune physics");
+  const answers = [false, true];
+  const slow = { say: (what) => log.push(`say ${what}`), ask: async (what) => (log.push(`ask ${what}`), answers.shift()), sayAfter: 5, askAfter: 25 };
+  // Keep waiting, then go on without it: it is still being made.
+  assert.equal(await settled(slow), false);
+  assert.deepEqual(log, ["say tune physics", "ask tune physics", "ask tune physics"]);
+  assert.equal(editsRunning(), true);
+  // Asked to close once more: no need to wait for the question.
+  log.length = 0;
+  answers.push(true);
+  const wait = settled({ ...slow, sayAfter: 60_000, askAfter: 60_000 });
+  askNow();
+  assert.equal(await wait, false);
+  assert.deepEqual(log, ["ask tune physics"]);
+  // Giving up throws; over in time says and asks nothing.
+  await assert.rejects(settled({ ...slow, askAfter: 5, ask: async () => Promise.reject("stop") }), (e) => e === "stop");
+  log.length = 0;
+  const quick = settled({ ...slow, sayAfter: 60_000, askAfter: 60_000 });
+  finish();
+  assert.equal(await quick, true);
+  await tuning;
+  assert.deepEqual(log, []);
+  // It ends while the question is open.
+  let end;
+  const last = asOneStep(() => new Promise((done) => (end = done)));
+  assert.equal(await settled({ ...slow, askAfter: 5, ask: async (_, done) => (end(), await done, false) }), true);
+  await last;
+});
+
+test("a dropped change is named", () => {
+  assert.match(leftBehind("recolor"), /^Your change "recolor" was not finished/);
 });
 
 test("a change goes only into the mod it was made on", async () => {

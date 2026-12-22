@@ -12,8 +12,8 @@ const put = (q: Asked[]) => {
   subs.forEach((f) => f());
 };
 
-/** The id of the chosen button; null when the question was closed. */
-export function ask(q: Question): Promise<string | null> {
+/** The id of the chosen button; null when the question was closed, or `moot` was over first. */
+export function ask(q: Question, moot?: Promise<unknown>): Promise<string | null> {
   return new Promise((resolve) => {
     const one: Asked = {
       ...q,
@@ -23,6 +23,8 @@ export function ask(q: Question): Promise<string | null> {
       },
     };
     put([...queue, one]);
+    const close = () => queue.includes(one) && one.answer(null);
+    moot?.then(close, close);
   });
 }
 

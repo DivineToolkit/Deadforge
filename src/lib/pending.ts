@@ -24,8 +24,8 @@ export function onPending(f: () => void): () => void {
 export const notPut = (page: string, what: string, why: string) =>
   `Nothing was saved. ${what} could not be put into the mod: ${why.replace(/\.\s*$/, "")}. Open the ${page} page and undo that change (Ctrl+Z), or pick something else there and discard it.`;
 
-/** Puts every page's changes in, then runs `then`. One that fails throws, and `then` does not run. */
-export async function afterPending<T>(then: () => Promise<T>): Promise<T> {
-  for (const apply of [...held.values()]) await apply();
+/** Puts every page's changes in with `run`, then runs `then`. One that fails throws, and `then` does not run. */
+export async function afterPending<T>(then: () => Promise<T>, run: (apply: Apply) => Promise<unknown> = (apply) => apply()): Promise<T> {
+  for (const apply of [...held.values()]) await run(apply);
   return then();
 }
