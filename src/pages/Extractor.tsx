@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
-import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
+import { heroLabel, heroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import ModelPreview from "../components/ModelPreview";
 import Thumb from "../components/Thumb";
 
@@ -73,7 +73,8 @@ export default function Extractor({ active }: { active: boolean }) {
       save({ pak: r.path });
       const found = await invoke<ModelEntry[]>("extractor_models");
       setModels(found);
-      setHero((cur) => cur ?? rememberedHero(found.flatMap((m) => heroOf(m.path) ?? []), [], names));
+      const known = await heroNames();
+      setHero((cur) => cur ?? rememberedHero(found.flatMap((m) => heroOf(m.path) ?? []), [], known));
     } catch (e) {
       setErr(String(e));
     }

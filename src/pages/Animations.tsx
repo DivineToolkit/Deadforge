@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, useExternalEdits } from "../lib/edits";
 import type { AddonsInfo } from "../lib/pack";
-import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
+import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { clipName, graphLabel, screenOf, words } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
@@ -42,16 +42,20 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
 
   // Reading the heroes also puts moved menu cameras back, so it is done again after every undo.
   const request = useRef(0);
+  const mod = useRef(epoch);
+  mod.current = epoch;
   const loadHeroes = async () => {
     const id = ++request.current;
     const hs = await invoke<AnimHero[]>("anim_heroes");
+    // A drop is told only once, so keep it even from a reply that came too late.
+    const gone = mod.current === epoch ? hs.flatMap((x) => x.physics_dropped ?? []) : [];
+    if (gone.length) setLost((cur) => [...new Set([...cur, ...gone])]);
+    const names = await readHeroNames();
     if (id !== request.current) return;
     setHeroes(hs);
     const own = hs.filter((x) => x.in_mod).map((x) => x.variation);
-    const first = rememberedHero(hs.map((x) => x.variation), own, heroNames) ?? hs[0]?.variation ?? "";
+    const first = rememberedHero(hs.map((x) => x.variation), own, names) ?? hs[0]?.variation ?? "";
     setHero((cur) => (hs.some((x) => x.variation === cur) ? cur : first));
-    const gone = hs.flatMap((x) => x.physics_dropped ?? []);
-    if (gone.length) setLost((cur) => [...new Set([...cur, ...gone])]);
   };
   useEffect(() => {
     setErr("");
@@ -96,7 +100,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   useEffect(() => {
     setPickFor(null);
     loadView().catch((e) => setErr(String(e)));
-  }, [graph]);
+  }, [graph, heroes]);
 
   const refreshEdits = () =>
     invoke<AddonsInfo>("game_addons")
@@ -201,13 +205,19 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
         {h && !h.model && <p className="muted small">No model found for this hero, so preview is off.</p>}
         {h?.cameras?.changed.length ? (
           <p className="muted small" title={h.cameras.changed.join(", ")}>
-            {h.cameras.skipped.length ? "Most of this hero's menu camera was moved by your mod and is back as the game has it." : "This hero's menu camera was moved by your mod. It is back as the game has it."}
+            {h.cameras.skipped.length ? "Your mod moved this hero's menu camera. Some of its points are back as the game has them." : "This hero's menu camera was moved by your mod. It is back as the game has it."}
           </p>
         ) : null}
         {h?.cameras?.skipped.length ? (
           <p className="vfx-err small" title={h.cameras.skipped.join("\n")}>
             {h.cameras.skipped.length} camera point{h.cameras.skipped.length === 1 ? "" : "s"} could not be put back fully, so the hero may stand differently in the menus.
           </p>
+        ) : null}
+        {h?.cameras?.skipped.length ? (
+          <details className="muted small">
+            <summary>Which points</summary>
+            {h.cameras.skipped.map((x) => <div key={x}>{x}</div>)}
+          </details>
         ) : null}
         {h?.cameras?.unread?.length ? <p className="vfx-err small" title={h.cameras.unread.join("\n")}>Some camera points of this model could not be checked.</p> : null}
         {h?.cameras?.error && <p className="vfx-err small">Could not check the menu camera: {h.cameras.error}.</p>}
@@ -232,7 +242,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
         {err && !pickFor && <p className="vfx-err">{err}</p>}
         {lost.length > 0 && (
           <div className="vfx-err small">
-            Putting the menu cameras back changed models you had tuned the physics of:
+            A change to the menu cameras dropped physics you had tuned:
             <ul>{lost.map((x) => <li key={x}>{x}</li>)}</ul>
             <button className="small-btn" onClick={() => setLost([])}>OK</button>
           </div>
