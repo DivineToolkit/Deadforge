@@ -89,10 +89,15 @@ pub fn opaque(path: &str) -> bool {
 
 /// Where the settings and the cache are. `DEADFORGE_CACHE` moves both (for tests).
 fn home(var: &str) -> PathBuf {
-    if let Some(p) = std::env::var_os("DEADFORGE_CACHE") {
-        return p.into();
-    }
-    super::app_folder(var)
+    moved_to(std::env::var_os("DEADFORGE_CACHE")).unwrap_or_else(|| super::app_folder(var))
+}
+
+fn moved_to(var: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let p = var.map(PathBuf::from);
+    // Only one inside its sandbox counts for a test, not that of the shell it runs in.
+    #[cfg(test)]
+    let p = p.filter(|p| super::held(&super::seams::HOME).as_ref().is_some_and(|h| p.starts_with(h)));
+    p
 }
 
 /// A checksum that stays the same between versions (names pictures by what is in them).
@@ -711,6 +716,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_test_ignores_the_cache_folder_of_the_shell() {
+        assert_eq!(moved_to(Some("C:/Users/me/AppData/Local/Deadforge".into())), None);
     }
 
     #[test]

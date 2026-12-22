@@ -1779,6 +1779,12 @@ mod seams {
         let ok = super::held(&HOME).as_ref().is_some_and(|h| dir.starts_with(h));
         assert!(ok, "a test would use {}: run it in a Sandbox, or put a test-saves folder beside its mod", dir.display());
     }
+
+    /// No test writes to the addons folder (`dir`) of an installed game.
+    pub fn not_the_games(dir: &std::path::Path) {
+        let game = dir.parent().and_then(std::path::Path::parent).map(|g| g.join("bin").join("win64").join(&dl_data::newest().paths.install.exe));
+        assert!(!game.is_some_and(|exe| exe.exists()), "a test would write to the game's own {}", dir.display());
+    }
 }
 
 /// The app's own folder in `%APPDATA%` or `%LOCALAPPDATA%`.
@@ -3152,6 +3158,8 @@ fn library_toggle(dir: String, id: String, enable: bool) -> Result<String, Strin
         return Err("Deadlock is running: close it first, it holds the mods open.".into());
     }
     let addons = std::path::PathBuf::from(&dir);
+    #[cfg(test)]
+    seams::not_the_games(&addons);
     let off = addons.join(DISABLED);
     let name = id.rsplit('/').next().unwrap_or(&id).to_string();
     if !is_pak_name(&name) {
@@ -3291,6 +3299,8 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         return Err("the name must look like pak05_dir.vpk (the game only loads pak01..pak99 from addons)".into());
     }
     let dir = addons_dir(&layers).ok_or("the game's addons folder was not found: open the game VPK too (Browser page)")?;
+    #[cfg(test)]
+    seams::not_the_games(&dir);
     let out = dir.join(&name);
     let opened = backups::opened_path(&state, &layers);
     let replacing_opened = is_same_file(&out, &opened);
