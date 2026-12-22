@@ -4,7 +4,8 @@ import { heroLabel, useHeroNames } from "../lib/heroes";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
 
-type AnimHero = { variation: string; skeleton: string; model: string | null; in_mod: boolean };
+type CameraReport = { changed: string[]; skipped: string[]; error: string | null };
+type AnimHero = { variation: string; skeleton: string; model: string | null; in_mod: boolean; cameras?: CameraReport };
 type GraphRow = { path: string; name: string; edited: number };
 type Slot = { index: number; clip: string; used_by: string[]; looping: boolean };
 type GraphView = { info: { variation: string; skeleton: string; slots: Slot[] }; swaps: Record<string, string>; loops?: Record<string, boolean> };
@@ -182,6 +183,9 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
           ))}
         </select>
         {h && !h.model && <p className="muted small">No model found for this hero, so preview is off.</p>}
+        {h?.cameras?.changed.length ? <p className="muted small">Camera points put back as the game has them: {h.cameras.changed.join(", ")}.</p> : null}
+        {h?.cameras?.skipped.length ? <p className="vfx-err small">{h.cameras.skipped.length} camera point(s) not fully put back: {h.cameras.skipped.join(" · ")}</p> : null}
+        {h?.cameras?.error && <p className="vfx-err small">Could not check the camera points: {h.cameras.error}</p>}
         <div className="step-head" style={{ marginTop: 8 }}><span className="step-n">2</span> Pick when it plays</div>
         <ul>
           {graphs.map((x) => (

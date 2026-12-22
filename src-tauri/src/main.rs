@@ -1824,6 +1824,17 @@ struct AnimHero {
     model: Option<String>,
     /// The opened mod changes this hero's model.
     in_mod: bool,
+    /// The camera repair of that model, when it had something to do or say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cameras: Option<CameraReport>,
+}
+
+/// Camera points put back as the game has them, and those that could not be, with why.
+#[derive(Serialize)]
+struct CameraReport {
+    changed: Vec<String>,
+    skipped: Vec<String>,
+    error: Option<String>,
 }
 
 /// Physics on `models` tuned again with its own settings after an edit below it changed (the
@@ -1844,20 +1855,31 @@ fn retune_physics(state: &AppState, models: &[String]) {
 
 /// An earlier build could move the menu camera points in a hero's model; put them back to the
 /// game's own values so packs made from such a mod frame the hero as the game does.
-fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) {
+fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) -> Option<CameraReport> {
     // A swapped model is packed as the swap brought it.
     let e = state.edits();
-    if e.clip_edits.contains_key(model) || e.model_edits.contains_key(model) {
-        return;
+    if e.model_edits.contains_key(model) {
+        return None;
     }
-    let Some(base) = layers.base() else { return };
-    let Some(e) = base.get(model) else { return };
-    let (Ok(game), Ok(mine)) = (base.read(e), layers.read(model)) else { return };
-    if let Ok(Some(fixed)) = dl_vfx::anim::restore_menu_cameras(&mine, &game) {
+    // Repaired before: the same repair again, only for its report.
+    let stored = e.clip_edits.contains_key(model);
+    let base = layers.base()?;
+    let game = base.get(model)?;
+    let failed = |e: String| Some(CameraReport { changed: Vec::new(), skipped: Vec::new(), error: Some(e) });
+    let (game, mine) = match (base.read(game), layers.read(model)) {
+        (Ok(g), Ok(m)) => (g, m),
+        (Err(e), _) | (_, Err(e)) => return failed(e.to_string()),
+    };
+    let r = match dl_vfx::anim::restore_menu_cameras(&mine, &game) {
+        Ok(r) => r,
+        Err(e) => return failed(e),
+    };
+    if let (Some(fixed), false) = (r.bytes, stored) {
         held(&state.store).clip_edits.insert(model.to_string(), fixed.into());
         retune_physics(state, &[model.to_string()]);
         held(&state.preview_cache).clear();
     }
+    (!r.repaired.is_empty() || !r.skipped.is_empty()).then_some(CameraReport { changed: r.repaired, skipped: r.skipped, error: None })
 }
 
 /// Every hero with an animation graph, the ones the opened mod changes first.
@@ -1874,10 +1896,11 @@ fn anim_heroes(state: State<AppState>) -> Result<Vec<AnimHero>, String> {
         let Some((skeleton, variation)) = dl_vfx::anim::graph_skeleton(&b) else { continue };
         let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).filter(|m| layers.contains(m));
         let in_mod = model.as_ref().map(|m| layers.top().entries().iter().any(|x| x.path() == m)).unwrap_or(false);
-        if let (true, Some(m)) = (in_mod, &model) {
-            repair_menu_cameras(&layers, &state, m);
-        }
-        out.push(AnimHero { variation, skeleton, model, in_mod });
+        let cameras = match (in_mod, &model) {
+            (true, Some(m)) => repair_menu_cameras(&layers, &state, m),
+            _ => None,
+        };
+        out.push(AnimHero { variation, skeleton, model, in_mod, cameras });
     }
     out.sort_by(|a, b| b.in_mod.cmp(&a.in_mod).then(a.variation.cmp(&b.variation)));
     out.dedup_by(|a, b| a.variation == b.variation);
