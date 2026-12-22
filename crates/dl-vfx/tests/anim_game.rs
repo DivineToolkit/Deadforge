@@ -3,7 +3,7 @@
 #![expect(clippy::expect_used, reason = "a test fails by panicking")]
 
 use dl_vfx::anim;
-use s2_anim::{rotation_difference, Clip, EmbeddedAnimations, Skeleton, Transform};
+use s2_anim::{rotation_difference, Clip, EmbeddedAnimations, EventKind, Skeleton, Transform};
 use s2_vpk::VpkArchive;
 
 fn game() -> VpkArchive {
@@ -236,6 +236,7 @@ fn an_embedded_animation_with_a_false_frame_count_is_refused() {
 fn an_embedded_animation_keeps_its_poses_as_a_clip() {
     let v = game();
     let (mut done, mut bones, mut moved, mut turned) = (0, 0, 0.0f32, 0.0f32);
+    let (mut events, mut lacking, mut roots, mut stands) = (0, 0, 0, 0.0f32);
     let mut off: std::collections::BTreeMap<String, (usize, f32)> = Default::default();
     let mut refused = Vec::new();
     for rig in rigs(&v) {
@@ -261,6 +262,22 @@ fn an_embedded_animation_keeps_its_poses_as_a_clip() {
             }
             assert_eq!((out.frame_count(), out.is_additive(), out.skeleton()), (a.frame_count, false, sk.id()), "{what}");
             assert!((out.duration() - s2_anim::duration_for(a.frame_count, a.fps)).abs() < 1e-4, "{what}");
+            let slot = Clip::parse(&template).unwrap();
+            let legacy: Vec<_> = slot.events().iter().filter(|e| matches!(e.kind, EventKind::Legacy { .. })).cloned().collect();
+            assert_eq!(out.events(), legacy, "{what}");
+            events += legacy.len();
+            let first = out.frame(0).unwrap();
+            for (b, t) in sk.bones().iter().zip(&first).skip(1).filter(|(b, _)| !em.bones().iter().any(|k| k.name.eq_ignore_ascii_case(&b.name))) {
+                // A bone beside the pelvis moves along with the body.
+                if b.parent != Some(0) {
+                    assert!(apart(b.parent_space.translation, t.translation) < 0.01, "{what} {}", b.name);
+                    lacking += 1;
+                }
+            }
+            if let Some(h) = sk.bone_index("head").filter(|_| sk.bone_index("pelvis").is_some()) {
+                let at = |f: &[Transform]| world(&sk, f)[h].translation;
+                stands = stands.max(apart(at(&slot.frame(0).unwrap()), at(&first)));
+            }
             let from = sk.bone_index("pelvis").unwrap_or(1);
             let Some(from_src) = em.bones().iter().position(|b| b.name.eq_ignore_ascii_case(&sk.bones()[from].name)) else { continue };
             for f in (0..a.frame_count).step_by(7) {
@@ -270,6 +287,8 @@ fn an_embedded_animation_keeps_its_poses_as_a_clip() {
                     src.push(b.parent.map_or(*t, |p| src[p].then(t)));
                 }
                 let dst = world(&sk, &out.frame(f).unwrap());
+                assert_eq!(dst[0], Transform::IDENTITY, "{what}: the root stays at the origin");
+                roots += usize::from(pose[0] != Transform::IDENTITY);
                 let (a0, b0) = (inverse(&src[from_src]), inverse(&dst[from]));
                 for (k, b) in em.bones().iter().enumerate() {
                     let Some(t) = sk.bone_index(&b.name).filter(|&t| sk.bones()[t].parent.is_some()) else { continue };
@@ -292,5 +311,6 @@ fn an_embedded_animation_keeps_its_poses_as_a_clip() {
     }
     eprintln!("clips made {done}, bone samples {bones}: within {moved:.4} units and {turned:.4} degrees of the animation, seen from the pelvis");
     eprintln!("bones that are not: {} {off:?}\nrefused {}: {:?}", off.len(), refused.len(), &refused[..refused.len().min(5)]);
-    assert!(done > 100 && refused.is_empty() && off.is_empty());
+    eprintln!("legacy events kept {events}, bones the animation lacks {lacking}, frames with a turned or moved root {roots}, head off the template's by at most {stands:.4}");
+    assert!(done > 100 && refused.is_empty() && off.is_empty() && stands < 0.1);
 }
