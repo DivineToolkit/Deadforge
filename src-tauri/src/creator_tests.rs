@@ -813,3 +813,39 @@ fn cameras_without_a_game_to_compare_with_say_so() {
     let (report, _) = super::repair_menu_cameras(&layers, &state, "models/heroes/a/a.vmdl_c");
     assert!(report.unwrap().error.unwrap().contains("no game files are linked"));
 }
+
+#[test]
+fn a_pack_refuses_a_model_whose_physics_cannot_be_repaired() {
+    let f = Files::new();
+    let (name, h) = ("models/hat/hat.vmdl_c", Harness::new());
+    let own = f.0.join("mods").join("hat_dir.vpk");
+    let out = f.0.join("out_dir.vpk");
+    for (model, good) in [(crate::phys_add::tests::cut_model(), false), (crate::phys_add::tests::small_model(1), true)] {
+        s2_vpk::write_vpk(&own, &[(name.to_string(), model)]).unwrap();
+        open(&h, &f, &own);
+        let r = h.call("pack_vpk", json!({ "output": out, "onlyEdits": false }));
+        if good {
+            r.ok();
+        } else {
+            let e = error(r);
+            assert!(e.contains(name) && e.contains("can't be repaired"), "{e}");
+        }
+        assert_eq!(out.exists(), good);
+    }
+}
+
+#[test]
+fn a_game_model_with_tuned_physics_is_listed_with_the_mod() {
+    let f = Files::new();
+    let path = "models/heroes_staging/hat/hat.vmdl_c";
+    f.game(vec![(path.into(), crate::phys_add::tests::small_model(1))]);
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    let listed = |game: bool| {
+        let all = h.call("phys_models", json!({ "game": game })).ok().clone();
+        all.as_array().unwrap().iter().map(|m| (m["path"].as_str().unwrap().to_string(), m["origin"].as_str().unwrap().to_string())).collect::<Vec<_>>()
+    };
+    assert_eq!((listed(false), listed(true)), (vec![], vec![(path.into(), "game".into())]));
+    edit(&h, "phys_apply", json!({ "path": path, "settings": { "groups": { "b:skirt": { "stiffness": 0.5 } } } })).ok();
+    assert_eq!((listed(false), listed(true)), (vec![(path.into(), "mod".into())], vec![(path.into(), "mod".into())]));
+}

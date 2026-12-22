@@ -541,7 +541,7 @@ fn fix_pak() {
         .iter()
         .map(|e| {
             let b = v.read_verified(e).unwrap();
-            let h = if e.path().ends_with(".vmdl_c") { heal(&b) } else { None };
+            let h = if e.path().ends_with(".vmdl_c") { heal(&b).unwrap() } else { None };
             println!("{} {}", e.path(), if h.is_some() { "REPAIRED" } else { "same" });
             (e.path().to_owned(), h.unwrap_or(b))
         })
@@ -942,18 +942,38 @@ fn heal_turns_empty_typed_lists_into_plain_ones() {
     let mut empty = one.clone();
     empty[count] = 0;
     let model = |phys: Vec<u8>| rebuild(&Resource::parse(&small_model(1)).unwrap(), vec![(FourCC::PHYS, phys)]).unwrap();
-    assert_eq!(heal(&model(one)), None);
-    let healed = heal(&model(empty.clone())).unwrap();
+    assert_eq!(heal(&model(one.clone())), Ok(None));
+    let healed = heal(&model(empty.clone())).unwrap().unwrap();
     let d = s2_kv3::decode(Resource::parse(&healed).unwrap().find(FourCC::PHYS).unwrap().1).unwrap();
     assert_eq!(d.get(&Path::root().key("m_pFeModel").key("m_Rods")).map(|n| (n.ty, n.len())), Some((WireType::Array, 0)));
     // A model s2-model refuses (no DATA block) is still healed, as before.
     let mut bare = s2_resource::ResourceBuf::new(0);
-    bare.push(FourCC::PHYS, empty).unwrap();
+    bare.push(FourCC::PHYS, empty.clone()).unwrap();
     let bare = bare.encode();
     assert!(s2_model::Model::parse_with(&bare, Limits::default().with_lenient(true)).is_err());
-    let healed = heal(&bare).unwrap();
+    let healed = heal(&bare).unwrap().unwrap();
     let d = s2_kv3::decode(Resource::parse(&healed).unwrap().find(FourCC::PHYS).unwrap().1).unwrap();
     assert_eq!(d.get(&Path::root().key("m_pFeModel").key("m_Rods")).map(|n| (n.ty, n.len())), Some((WireType::Array, 0)));
+}
+
+/// `small_model` whose physics block is cut short.
+pub(crate) fn cut_model() -> Vec<u8> {
+    let small = small_model(1);
+    let res = Resource::parse(&small).unwrap();
+    let phys = res.find(FourCC::PHYS).unwrap().1;
+    rebuild(&res, vec![(FourCC::PHYS, phys[..phys.len() - 8].to_vec())]).unwrap()
+}
+
+#[test]
+fn physics_that_cannot_be_healed_is_an_error() {
+    let named = cut_model();
+    let mut bare = s2_resource::ResourceBuf::new(0);
+    bare.push(FourCC::PHYS, Resource::parse(&named).unwrap().find(FourCC::PHYS).unwrap().1.to_vec()).unwrap();
+    for m in [named, bare.encode()] {
+        let e = heal(&m);
+        assert!(e.as_ref().is_err_and(|e| e.starts_with("its physics can't be repaired")), "{e:?}");
+    }
+    assert_eq!((heal(&bare_model()), heal(b"not a model")), (Ok(None), Ok(None)));
 }
 
 /// A model with a skirt node whose physics holds a typed list with `items` entries; none is how older builds of this app wrote it.
@@ -1016,7 +1036,7 @@ fn small_model_with(items: usize, with_ctrl: bool) -> Vec<u8> {
     buf.encode()
 }
 
-fn small_model(items: usize) -> Vec<u8> {
+pub(crate) fn small_model(items: usize) -> Vec<u8> {
     small_model_with(items, true)
 }
 
@@ -1051,9 +1071,51 @@ fn hidden_bones_say_why() {
     assert_eq!((bone(0).name, bone(0).hidden), (names[0].clone(), Some("already holds physics in place")));
     assert_eq!((bone(1).name, bone(1).hidden), (names[1].clone(), Some("already has physics")));
     // The first reason that applies: the body, then physics, then the mesh.
-    assert_eq!(why_hidden(true, Some("moving"), false), Some("carries the body, a weapon or the camera"));
-    assert_eq!(why_hidden(false, None, false), Some("moves no part of the mesh"));
-    assert_eq!(why_hidden(false, None, true), None);
+    assert_eq!(why_hidden(false, true, Some("moving"), false), Some("carries the body, a weapon or the camera"));
+    assert_eq!(why_hidden(false, false, None, false), Some("moves nothing in the default look"));
+    assert_eq!(why_hidden(false, false, None, true), None);
+    // Twist and fit bones follow another bone, and so do the targets of hands and feet.
+    let twist = |slave: &str| {
+        let hash = dl_preview::constraints::bone_hash;
+        format!(
+            r#"{{ BoneConstraintList = [ {{ _class = "COrientConstraint" m_slaves = [ {{ m_nBoneHash = {} }} ]
+            m_targets = [ {{ m_qOffset = [ 0.0, 0.0, 0.0, 1.0 ] m_vOffset = [ 0.0, 0.0, 0.0 ] m_nBoneHash = {} }} ] }} ] }}"#,
+            hash(slave),
+            hash("arm")
+        )
+    };
+    let m = skeleton_model(&[("arm", [0.0; 3], 1.0), ("arm_fit", [0.0; 3], 1.0), ("ik_hand_l", [0.0; 3], 1.0), ("camera_x", [0.0; 3], 1.0)], &twist("arm_fit"));
+    let driven = Some("is driven by another bone");
+    let body = Some("carries the body, a weapon or the camera");
+    assert_eq!(offer(&m).unwrap().bones.iter().map(|b| b.hidden).collect::<Vec<_>>(), [body, driven, driven, body]);
+}
+
+/// A model of bones only, each under the first: name, place and scale.
+fn skeleton_model(bones: &[(&str, [f64; 3], f64)], keyvalues: &str) -> Vec<u8> {
+    let text = |s: &str| Value::String(s.into());
+    let skeleton = obj(vec![
+        ("m_boneName", Value::Array(bones.iter().map(|b| text(b.0)).collect())),
+        ("m_nParent", Value::Array((0..bones.len()).map(|i| Value::Int(if i == 0 { -1 } else { 0 })).collect())),
+        ("m_nFlag", Value::Array(bones.iter().map(|_| u(0)).collect())),
+        ("m_bonePosParent", Value::Array(bones.iter().map(|b| fs(&b.1)).collect())),
+        ("m_boneRotParent", Value::Array(bones.iter().map(|_| fs(&[0.0, 0.0, 0.0, 1.0])).collect())),
+        ("m_boneScaleParent", fs(&bones.iter().map(|b| b.2).collect::<Vec<_>>())),
+        ("m_boneSphere", fs(&vec![0.0; bones.len()])),
+    ]);
+    let data = obj(vec![("m_modelSkeleton", skeleton), ("m_modelInfo", obj(vec![("m_keyValueText", text(keyvalues))]))]);
+    let header = s2_kv3::Header { version: s2_kv3::Version::V5, format: s2_kv3::Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+    let mut buf = s2_resource::ResourceBuf::new(0);
+    buf.push(FourCC::DATA, Document::new(header, Node::from_value(&data, s2_kv3::Version::V5).unwrap()).encode().unwrap()).unwrap();
+    buf.encode()
+}
+
+#[test]
+fn a_scaled_bone_moves_its_children() {
+    let m = skeleton_model(&[("base", [0.0, 0.0, 10.0], 2.0), ("tip", [1.0, 0.0, 3.0], 1.0)], "");
+    let sk = Skel::read(&parse(&m).unwrap()).unwrap();
+    assert_eq!(sk.poses[1].position, [2.0, 0.0, 16.0]);
+    assert_eq!(pose(&sk, "tip").unwrap().0, [2.0, 0.0, 16.0]);
+    assert_eq!(offer(&m).unwrap().bones[1].pos, [2.0, 0.0, 16.0]);
 }
 
 #[test]
@@ -1150,6 +1212,24 @@ fn loosen_repairs_a_model_with_an_empty_typed_list() {
     let out = loosen(&bad, 0.5, &HashSet::new(), &[good], Output::Kept).unwrap();
     assert!(node_value(&out, "flAnimationForceAttraction") != 0.5);
     assert!(phys_of(&out).is_ok());
+}
+
+#[test]
+fn loosen_refuses_a_model_with_missing_rest_poses() {
+    let short = |poses: Vec<Value>| {
+        let mut m = small_model(1);
+        let phys = Resource::parse(&m).unwrap().find(FourCC::PHYS).unwrap().1.to_vec();
+        let doc = s2_kv3::decode(&phys).unwrap();
+        let mut v = doc.to_value();
+        *slot(slot(&mut v, "m_pFeModel").unwrap(), "m_InitPose").unwrap() = Value::Array(poses);
+        let block = Document::from_value_like(&v, &doc).unwrap().encode().unwrap();
+        m = rebuild(&Resource::parse(&m).unwrap(), vec![(FourCC::PHYS, block)]).unwrap();
+        loosen(&m, 0.5, &HashSet::new(), &[], Output::Kept)
+    };
+    for poses in [vec![], vec![fs(&[0.0; 8])], vec![fs(&[]), fs(&[])]] {
+        let e = short(poses);
+        assert!(e.as_ref().is_err_and(|e| e.contains("damaged")), "{e:?}");
+    }
 }
 
 #[test]
@@ -1366,11 +1446,11 @@ fn the_add_physics_page_reads_every_game_model_as_recorded() {
     eprintln!("models {models}, bones {bones}, skinned {skinned} (all of them in {whole} models), hidden {hidden}, checksum {sum:#x}");
     eprintln!("{stored} mesh bones: the stored inverse bind pose off by {turned:.2e} in rotation, {moved:.2e} in position; hip balls {balls} in {hips} models, {size:.2}");
     assert_eq!((models, bones, skinned, whole, hidden, stored, hips, balls), (258, 25_697, 18_564, 86, 16_288, 137_611, 31, 62));
-    assert_eq!(sum, 0xf168_768e_9f8f_7160, "names, parents and what the list says of each bone");
+    assert_eq!(sum, 0x257b_cc41_142e_5fdb, "names, parents and what the list says of each bone");
     assert!(turned < 2e-4 && moved < 5e-3 && (size - 941.71).abs() < 0.5, "{turned} {moved} {size}");
 }
 
-/// A bone's scale moves its children; its own turn stays a turn.
+/// A bone's own scale does not change its turn.
 #[test]
 fn a_scaled_bone_keeps_its_turn() {
     let turn = [0.36, 0.48, 0.0, 0.8];

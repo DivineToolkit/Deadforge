@@ -1617,8 +1617,10 @@ fn write_pack(
         *p = packing::game_path(p);
     }
     // Physics written by an older version the game can't load: repaired on the way out.
-    for (_, b) in files.iter_mut().filter(|(p, _)| p.ends_with(".vmdl_c")) {
-        if let Some(h) = phys_add::heal(b) {
+    for (p, b) in files.iter_mut().filter(|(p, _)| p.ends_with(".vmdl_c")) {
+        if let Some(h) =
+            phys_add::heal(b).map_err(|e| format!("The game would not show {p}: {e}. Undo this model's changes or replace the model, then pack again."))?
+        {
             *b = h;
         }
     }

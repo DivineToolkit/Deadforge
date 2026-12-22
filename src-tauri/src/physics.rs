@@ -434,7 +434,8 @@ pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>,
     let layers = open_archive(&state)?;
     let mut paths: Vec<(String, &'static str)> =
         layers.top().entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vmdl_c")).map(|p| (p, "mod")).collect();
-    for e in state.edits().model_edits.keys() {
+    let edits = state.edits();
+    for e in edits.model_edits.keys().chain(edits.phys_edits.keys()) {
         if !paths.iter().any(|(p, _)| p == e) {
             paths.push((e.clone(), "mod"));
         }

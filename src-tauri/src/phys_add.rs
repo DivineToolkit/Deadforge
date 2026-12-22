@@ -1147,24 +1147,29 @@ fn encode(v: &Value, like: &Document, out: Output) -> R<Vec<u8>> {
 }
 
 /// The model with its physics block rewritten, if it has the empty typed lists older versions of
-/// this app wrote (the game shows ERROR instead of such a model).
-pub fn heal(bytes: &[u8]) -> Option<Vec<u8>> {
+/// this app wrote (the game shows ERROR instead of such a model). `None` when nothing needs it.
+pub fn heal(bytes: &[u8]) -> R<Option<Vec<u8>>> {
+    let e = |e: &dyn std::fmt::Display| format!("its physics can't be repaired: {e}");
     let Ok(mut model) = parse(bytes) else { return heal_block(bytes) };
-    let fixed = s2_kv3::mended(model.physics()?).ok()??;
-    model.set_physics(fixed).ok()?;
-    model.to_bytes().ok()
+    let Some(block) = model.physics() else { return Ok(None) };
+    let Some(fixed) = s2_kv3::mended(block).map_err(|x| e(&x))? else { return Ok(None) };
+    model.set_physics(fixed).map_err(|x| e(&x))?;
+    model.to_bytes().map(Some).map_err(|x| e(&x))
 }
 
 // For a file s2-model refuses: its only physics block mended in place.
-fn heal_block(bytes: &[u8]) -> Option<Vec<u8>> {
+fn heal_block(bytes: &[u8]) -> R<Option<Vec<u8>>> {
     use s2_resource::{FourCC, Resource};
-    let res = Resource::parse(bytes).ok()?;
+    let e = |e: &dyn std::fmt::Display| format!("its physics can't be repaired: {e}");
+    // Not a compiled file at all: no version of this app wrote it.
+    let Ok(res) = Resource::parse(bytes) else { return Ok(None) };
     let mut at = res.blocks().iter().enumerate().filter(|(_, b)| b.kind == FourCC::PHYS).map(|(i, _)| i);
-    let (Some(i), None) = (at.next(), at.next()) else { return None };
-    let fixed = s2_kv3::mended(res.block(i)?).ok()??;
+    let (Some(i), None) = (at.next(), at.next()) else { return Ok(None) };
+    let Some(block) = res.block(i) else { return Ok(None) };
+    let Some(fixed) = s2_kv3::mended(block).map_err(|x| e(&x))? else { return Ok(None) };
     let mut buf = res.to_buf();
-    buf.replace(i, fixed).ok()?;
-    Some(buf.encode())
+    buf.replace(i, fixed).map_err(|x| e(&x))?;
+    Ok(Some(buf.encode()))
 }
 
 /// A block as older builds of this app may have left it: empty typed lists are read, not refused.
@@ -1305,13 +1310,20 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
 }
 
 /// The first reason that keeps a bone off the "Add physics" list.
-fn why_hidden(body: bool, cloth: Option<&str>, skinned: bool) -> Option<&'static str> {
+fn why_hidden(driven: bool, body: bool, cloth: Option<&str>, skinned: bool) -> Option<&'static str> {
     match (body, cloth) {
+        _ if driven => Some("is driven by another bone"),
         (true, _) => Some("carries the body, a weapon or the camera"),
         (_, Some("fixed")) => Some("already holds physics in place"),
         (_, Some(_)) => Some("already has physics"),
-        _ => (!skinned).then_some("moves no part of the mesh"),
+        _ => (!skinned).then_some("moves nothing in the default look"),
     }
+}
+
+/// A bone the animation system aims at: it follows others and carries nothing itself.
+fn ik_helper(b: &str) -> bool {
+    let b = b.to_lowercase();
+    b.starts_with("ik_") || b.contains("iktarget")
 }
 
 /// The bones and body shapes that "Add physics" offers.
@@ -1323,7 +1335,9 @@ pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     let mut parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
     // Hero swaps can skin the torso to constrained copies absent from PHYS.
     // Keep these as animation anchors when suggesting new chains.
-    parts.extend(dl_preview::constraints::model_constraints(bytes, &sk.names).into_iter().map(|c| c.slave));
+    let driven: HashSet<String> =
+        dl_preview::constraints::model_constraints(bytes, &sk.names).into_iter().map(|c| c.slave).filter(|b| !parts.contains(b)).collect();
+    parts.extend(driven.iter().cloned());
     let locked = locked_bones(&sk, &parts);
     let null = Value::Null;
     let fe = get(&phys, "m_pFeModel").unwrap_or(&null);
@@ -1336,7 +1350,7 @@ pub fn offer(bytes: &[u8]) -> R<AddInfo> {
         .map(|(i, body)| {
             let name = sk.names[i].clone();
             let (cloth, skinned) = (cloth(&name), skinned.as_ref().is_none_or(|s| s.contains(&name)));
-            let hidden = why_hidden(body, cloth, skinned);
+            let hidden = why_hidden(driven.contains(&name) || ik_helper(&name), body, cloth, skinned);
             AddBone { name, parent: sk.parents[i].map_or(-1, |p| p as i32), pos: sk.poses[i].position, cloth, body, skinned, hidden }
         })
         .collect();
@@ -1583,6 +1597,10 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
         _ => return Ok(bytes.to_vec()),
     };
     let names = |fe: &Value| -> Vec<String> { list(fe, "m_CtrlName").iter().map(|n| text(n).to_string()).collect() };
+    let (nodes, poses) = (names(&fe).len(), list(&fe, "m_InitPose"));
+    if num(&fe, "m_nStaticNodes") > nodes || list(&fe, "m_NodeIntegrator").len() < nodes || poses.len() < nodes || poses.iter().any(|p| floats(p).len() < 3) {
+        return Err("this model's physics is damaged: some of its bones have no rest pose".into());
+    }
     let pick = |n: &str| if skip.contains(n) { None } else { kind_of(n) };
     // Bones left frozen in the middle of something that swings.
     loop {
