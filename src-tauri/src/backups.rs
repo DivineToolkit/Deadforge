@@ -1,14 +1,14 @@
-//! Copies of what stood in the addons folder before a pack went over it, and the mod under an installed pack.
-//! A copy is never written over: the first is `pakNN_dir.vpk.bak`, later ones `.bak2`, `.bak3`.
+//! What a pack replaced in the addons folder (`.bak`, `.bak2`, ...), and which files there are this app's own packs.
 
-use std::io::Read;
+use std::collections::BTreeMap;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use super::{held, is_pak_name, is_same_file, open_archive, stamp, AppState};
+use super::{extra, held, is_pak_name, is_same_file, open_archive, stamp, AppState, EditCounts};
 
 /// The opened file, once a pack of it with its edits went over it.
 #[derive(Clone)]
@@ -33,16 +33,22 @@ fn named(pak: &Path, n: u32) -> PathBuf {
 
 /// The backups of `pak`, oldest first.
 pub fn of(pak: &Path) -> Vec<PathBuf> {
+    list(pak).unwrap_or_default()
+}
+
+fn list(pak: &Path) -> std::io::Result<Vec<PathBuf>> {
     let start = format!("{}.bak", file_name(pak)).to_ascii_lowercase();
     let number = |n: &str| match n.to_ascii_lowercase().strip_prefix(&start)? {
         "" => Some(1),
         x => x.parse::<u32>().ok().filter(|i| *i > 1),
     };
-    let dir = pak.parent().and_then(|d| std::fs::read_dir(d).ok());
-    let mut found: Vec<(u32, PathBuf)> =
-        dir.into_iter().flatten().flatten().filter_map(|e| Some((number(&e.file_name().to_string_lossy())?, e.path()))).collect();
+    let mut found: Vec<(u32, PathBuf)> = Vec::new();
+    for e in std::fs::read_dir(pak.parent().unwrap_or(Path::new(".")))? {
+        let e = e?;
+        found.extend(number(&e.file_name().to_string_lossy()).map(|n| (n, e.path())));
+    }
     found.sort();
-    found.into_iter().map(|(_, p)| p).collect()
+    Ok(found.into_iter().map(|(_, p)| p).collect())
 }
 
 fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
@@ -63,27 +69,41 @@ fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Copies `from` to `to` through a file beside it, so a copy cut short never has the name.
-fn copy_whole(from: &Path, to: &Path) -> std::io::Result<()> {
-    let tmp = to.with_file_name(format!("{}.copying", file_name(to)));
-    let r = std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r
+fn copying(pak: &Path) -> PathBuf {
+    pak.with_file_name(format!("{}.{}.copying", file_name(pak), std::process::id()))
+}
+
+/// Puts a copy of `from` in place of `to`; one cut short never has the name.
+fn copy_over(from: &Path, to: &Path) -> std::io::Result<()> {
+    let tmp = copying(to);
+    std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to)).inspect_err(|_| drop(std::fs::remove_file(&tmp)))
+}
+
+/// Copies `pak` to its first free backup name from number `n` on; one cut short never has such a name.
+fn copy_to_free(pak: &Path, mut n: u32) -> std::io::Result<PathBuf> {
+    let tmp = copying(pak);
+    let named = std::fs::copy(pak, &tmp).and_then(|_| loop {
+        let to = named(pak, n);
+        match std::fs::File::create_new(&to).map(drop) {
+            // The name is ours: nobody else's file is written over.
+            Ok(()) => break std::fs::rename(&tmp, &to).inspect_err(|_| drop(std::fs::remove_file(&to))).map(|()| to),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
+            Err(e) => break Err(e),
+        }
+    });
+    named.inspect_err(|_| drop(std::fs::remove_file(&tmp)))
 }
 
 /// A copy of the file at `pak`: the one there is with the same bytes, or a new one.
 pub fn keep(pak: &Path) -> Result<PathBuf, String> {
-    let there = of(pak);
+    let fail = |e: std::io::Error| format!("could not keep a copy of {}: {e}", file_name(pak));
+    let there = list(pak).map_err(fail)?;
     if let Some(b) = there.iter().rev().find(|b| same_bytes(pak, b).unwrap_or(false)) {
         return Ok(b.clone());
     }
     // After the newest one, so the numbers stay in the order of age.
     let last = there.last().map_or(0, |p| file_name(p).rsplit(".bak").next().and_then(|n| n.parse().ok()).unwrap_or(1));
-    let to = named(pak, last + 1);
-    copy_whole(pak, &to).map_err(|e| format!("could not keep a copy of {}: {e}", file_name(pak)))?;
-    Ok(to)
+    copy_to_free(pak, last + 1).map_err(fail)
 }
 
 /// What is in an archive, whatever its name and the order of its files: every path, size and checksum.
@@ -99,19 +119,128 @@ pub fn content_of(v: &VpkArchive) -> String {
     format!("{}-{sum:016x}", v.entries().len())
 }
 
+fn content_at(p: &Path) -> Option<String> {
+    VpkArchive::open(p).ok().map(|v| content_of(&v))
+}
+
+/// `content_at`, read once for each state of the file.
+fn content_known(state: &AppState, p: &Path) -> Option<String> {
+    let now = stamp(p);
+    if let Some((_, c)) = held(&state.contents).get(p).filter(|(at, _)| *at == now) {
+        return c.clone();
+    }
+    let c = content_at(p);
+    held(&state.contents).insert(p.to_path_buf(), (now, c.clone()));
+    c
+}
+
+/// A pack this app installed.
+#[derive(Clone, Serialize, Deserialize)]
+struct Pack {
+    /// When, in ms since 1970.
+    at: u64,
+    /// The mod it was packed from.
+    from: String,
+}
+
+/// Every pack this app installed, by its content. A file that is not in it is never called ours, and never deleted.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Packs(BTreeMap<String, Pack>);
+
+fn packs_file(pak: &Path) -> PathBuf {
+    extra::data_for(pak).join("packs.json")
+}
+
+impl Packs {
+    /// The record; `pak` is any file in addons.
+    pub fn read(pak: &Path) -> Packs {
+        Self::load(pak).unwrap_or_default()
+    }
+
+    fn load(pak: &Path) -> std::io::Result<Packs> {
+        match std::fs::read(packs_file(pak)) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Packs::default()),
+            r => Ok(serde_json::from_slice(&r?).unwrap_or_default()),
+        }
+    }
+
+    pub fn has(&self, state: &AppState, p: &Path) -> bool {
+        self.of(state, p).is_some()
+    }
+
+    fn of(&self, state: &AppState, p: &Path) -> Option<&Pack> {
+        self.0.get(&content_known(state, p)?)
+    }
+}
+
+fn now() -> u64 {
+    #[cfg(test)]
+    if let Some(t) = *held(&super::seams::NOW) {
+        return t;
+    }
+    ms(std::time::SystemTime::now())
+}
+
+fn ms(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Records the file at `pak` as a pack of ours, made from the mod `top` that was opened as `opened`.
+pub fn remember(pak: &Path, top: &VpkArchive, opened: &Path) -> Result<(), String> {
+    let content = content_at(pak).ok_or("the pack does not open")?;
+    // A record that cannot be read now must not be written over.
+    let mut all = Packs::load(pak).map_err(|e| e.to_string())?;
+    // With nothing changed it is still that mod, and the mod is not ours.
+    let same = || content_of(top) == content || of(pak).iter().any(|b| content_at(b).as_ref() == Some(&content));
+    if !all.0.contains_key(&content) && same() {
+        return Ok(());
+    }
+    all.0.insert(content, Pack { at: now(), from: opened.display().to_string() });
+    let (to, text) = (packs_file(pak), serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?);
+    let tmp = to.with_extension("json.writing");
+    let dir = to.parent().map_or(Ok(()), std::fs::create_dir_all);
+    dir.and_then(|()| std::fs::write(&tmp, text)).and_then(|()| std::fs::rename(&tmp, &to)).map_err(|e| format!("{}: {e}", to.display()))
+}
+
+/// How many of our own earlier packs are kept for each pak.
+const OWN_KEPT: usize = 3;
+
+/// Deletes our own older backups of `pak`, but never what edits lie on. Returns the names of those deleted.
+pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
+    let all = Packs::read(pak);
+    let mut own: Vec<(u64, usize, PathBuf)> = of(pak).into_iter().enumerate().filter_map(|(n, p)| Some((all.0.get(&content_at(&p)?)?.at, n, p))).collect();
+    own.sort();
+    let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
+    let saved = installed(&extra::save_dir_for(pak)).map(|i| pak.with_file_name(i.backup));
+    let needed = |p: &Path| [&base, &saved].into_iter().flatten().any(|b| is_same_file(b, p));
+    let old = own.len().saturating_sub(OWN_KEPT);
+    let old = own.into_iter().take(old).map(|(_, _, p)| p).filter(|p| !needed(p));
+    old.filter(|p| std::fs::remove_file(p).is_ok()).map(|p| file_name(&p)).collect()
+}
+
 /// Beside the save of a mod: what was installed over it, so the next session finds the mod under the pack.
 #[derive(Serialize, Deserialize)]
 struct Installed {
     pack: String,
     original: String,
     backup: String,
+    /// Checksum of the save the pack was made with.
+    save: Option<u32>,
+}
+
+fn installed(save_dir: &Path) -> Option<Installed> {
+    serde_json::from_slice(&std::fs::read(save_dir.join(INSTALLED)).ok()?).ok()
+}
+
+fn save_sum(save_dir: &Path) -> Option<u32> {
+    std::fs::read(save_dir.join("manifest.json")).ok().map(|b| crc32fast::hash(&b))
 }
 
 const INSTALLED: &str = "installed.json";
 
 pub fn note_installed(save_dir: &Path, pack: &Path, original: &VpkArchive, backup: &Path) -> Result<(), String> {
-    let pack = content_of(&VpkArchive::open(pack).map_err(|e| e.to_string())?);
-    let i = Installed { pack, original: content_of(original), backup: file_name(backup) };
+    let pack = content_at(pack).ok_or("the pack does not open")?;
+    let i = Installed { pack, original: content_of(original), backup: file_name(backup), save: save_sum(save_dir) };
     std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
     let text = serde_json::to_vec_pretty(&i).map_err(|e| e.to_string())?;
     std::fs::write(save_dir.join(INSTALLED), text).map_err(|e| e.to_string())
@@ -122,6 +251,8 @@ pub enum Fits {
     Yes,
     /// The opened file is that mod with its changes packed over it; the mod itself is this backup.
     Under(PathBuf),
+    /// The same, but no whole copy of that mod is left.
+    Bare,
     No,
 }
 
@@ -130,16 +261,49 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
     if now == saved {
         return Fits::Yes;
     }
-    let read = || serde_json::from_slice::<Installed>(&std::fs::read(save_dir.join(INSTALLED)).ok()?).ok();
-    let Some(i) = read().filter(|i| i.pack == now && i.original == saved) else { return Fits::No };
+    let Some(i) = installed(save_dir).filter(|i| i.pack == now && i.original == saved) else { return Fits::No };
     let whole = |p: &PathBuf| {
         let v = VpkArchive::open(p).ok();
-        // The numbered parts of an archive go by its name, which a backup has not.
-        v.is_some_and(|v| content_of(&v) == saved && v.entries().iter().all(|e| e.archive_index() == s2_vpk::EMBEDDED_ARCHIVE))
+        v.is_some_and(|v| content_of(&v) == saved && in_one_file(&v))
     };
     let mut found = of(opened);
     found.sort_by_key(|p| file_name(p) != i.backup);
-    found.into_iter().find(whole).map_or(Fits::No, Fits::Under)
+    found.into_iter().find(whole).map_or(Fits::Bare, Fits::Under)
+}
+
+/// The numbered parts of an archive go by its name, which a backup has not.
+pub fn in_one_file(v: &VpkArchive) -> bool {
+    v.entries().iter().all(|e| e.archive_index() == s2_vpk::EMBEDDED_ARCHIVE)
+}
+
+/// The opened file is a pack this app installed: it has changes in it already.
+#[derive(Clone, Serialize)]
+pub struct OwnPack {
+    /// When it was installed, in ms since 1970.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<u64>,
+    /// The mod it was packed from, when that is another file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    /// The saved changes are in it.
+    has_saved: bool,
+    /// The file as it was before them is still there.
+    base: bool,
+    /// More was saved after it was installed.
+    newer: bool,
+}
+
+/// What a creator is told of the file open now; `fits` is what its save finds in it, when there is one.
+pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: &Path) -> Option<OwnPack> {
+    let has_saved = matches!(fits, Some(Fits::Under(_) | Fits::Bare));
+    let known = Packs::read(opened).0.remove(&content_of(top));
+    // Saved changes made on this very pack go on top of it as they were.
+    if matches!(fits, Some(Fits::Yes)) || (known.is_none() && !has_saved) {
+        return None;
+    }
+    let newer = has_saved && installed(save_dir).is_some_and(|i| i.save != save_sum(save_dir));
+    let from = known.as_ref().map(|k| k.from.clone()).filter(|f| !is_same_file(Path::new(f), opened));
+    Some(OwnPack { at: known.map(|k| k.at), from, has_saved, base: matches!(fits, Some(Fits::Under(_))), newer })
 }
 
 /// The opened file holds the pack that was opened as `pack`, made by this app in an earlier session: it needs no copy.
@@ -155,17 +319,37 @@ pub fn known_pack(state: &AppState, layers: &Layers, pack: &VpkArchive, r: &Repl
 pub struct Backup {
     name: String,
     bytes: u64,
+    /// A pack this app installed.
+    ours: bool,
+    /// When it was installed, else when the file was last written; ms since 1970.
+    at: u64,
+    /// The edits lie on it now.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    base: bool,
 }
 
 /// The backups of the pak at `pak`, for the page: the first is the oldest.
-pub fn listed(pak: &Path) -> Vec<Backup> {
-    of(pak).iter().map(|p| Backup { name: file_name(p), bytes: std::fs::metadata(p).map_or(0, |m| m.len()) }).collect()
+pub fn listed(state: &AppState, packs: &Packs, pak: &Path) -> Vec<Backup> {
+    let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
+    let one = |p: PathBuf| {
+        let m = std::fs::metadata(&p).ok().filter(|m| m.len() > 0)?;
+        let own = packs.of(state, &p);
+        let at = own.map_or_else(|| m.modified().map_or(0, ms), |k| k.at);
+        Some(Backup { name: file_name(&p), bytes: m.len(), ours: own.is_some(), at, base: base.as_ref().is_some_and(|b| is_same_file(b, &p)) })
+    };
+    of(pak).into_iter().filter_map(one).collect()
 }
 
 #[derive(Serialize)]
 pub struct Restored {
     /// Where the file that stood there is kept now.
     kept: Option<String>,
+    /// The edits lie on this other file now.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    moved: bool,
+    /// That file is an earlier pack of ours, so it has changes in it already.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    ours: bool,
 }
 
 /// Puts a backup back in place of its pak. The pak that stood there is kept too, unless this app packed it.
@@ -176,15 +360,19 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     let out = dir.join(&pak);
     let from = of(&out).into_iter().find(|p| file_name(p) == backup).filter(|_| is_pak_name(&pak));
     let from = from.ok_or_else(|| format!("{backup}: there is no such backup of {pak}"))?;
-    VpkArchive::open(&from).map_err(|e| format!("{backup}: {e}"))?;
+    let content = content_of(&VpkArchive::open(&from).map_err(|e| format!("{backup}: {e}"))?);
+    #[cfg(test)]
+    super::seams::not_the_games(&dir);
     let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == stamp(&out));
     let kept = if out.exists() && !ours { Some(keep(&out)?.display().to_string()) } else { None };
-    copy_whole(&from, &out).map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
+    copy_over(&from, &out).map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
     held(&state.packed).remove(&out);
-    if is_same_file(&out, &opened_path(&state, &layers)) {
+    let opened = is_same_file(&out, &opened_path(&state, &layers));
+    if opened {
         super::read_opened_again(&state, &layers, &out)?;
     }
-    Ok(Restored { kept })
+    let moved = opened && EditCounts::of(&state.edits()).total() > 0 && content != content_of(layers.top());
+    Ok(Restored { kept, moved, ours: moved && Packs::read(&out).0.contains_key(&content) })
 }
 
 #[cfg(test)]
@@ -205,7 +393,7 @@ mod tests {
         assert_eq!(names(), ["pak05_dir.vpk.bak", "pak05_dir.vpk.bak2", "pak05_dir.vpk.bak3"]);
         // One deleted by the creator leaves a gap: a new one is still the newest. Other files are not backups.
         std::fs::remove_file(d.join("pak05_dir.vpk.bak2")).unwrap();
-        for other in ["pak05_dir.vpk.bakery", "pak05_dir.vpk.bak1", "pak06_dir.vpk.bak", "pak05_dir.vpk.bak3.copying"] {
+        for other in ["pak05_dir.vpk.bakery", "pak05_dir.vpk.bak1", "pak06_dir.vpk.bak", "pak05_dir.vpk.9.copying"] {
             std::fs::write(d.join(other), "x").unwrap();
         }
         for i in 4..=11 {
@@ -214,10 +402,16 @@ mod tests {
         }
         assert_eq!((names().len(), names().last().unwrap().as_str()), (10, "pak05_dir.vpk.bak11"));
         assert_eq!(std::fs::read(d.join("pak05_dir.vpk.bak")).unwrap(), b"one");
+        // A name somebody else took meanwhile is left alone.
+        std::fs::write(&pak, "late").unwrap();
+        std::fs::write(d.join("pak05_dir.vpk.bak12"), "theirs").unwrap();
+        assert_eq!(file_name(&copy_to_free(&pak, 12).unwrap()), "pak05_dir.vpk.bak13");
+        assert_eq!(std::fs::read(d.join("pak05_dir.vpk.bak12")).unwrap(), b"theirs");
         // A copy that fails leaves nothing that looks like a backup.
         std::fs::remove_file(&pak).unwrap();
         assert!(keep(&pak).is_err());
-        assert_eq!(names().len(), 10);
+        assert_eq!(names().len(), 12);
+        assert!(keep(&d.join("gone").join("pak05_dir.vpk")).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

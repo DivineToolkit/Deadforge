@@ -361,7 +361,7 @@ button.primary:disabled { opacity: .45; }
 .ok-text { color: #8fd6a1; }
 .vfx-more summary { cursor: pointer; font-weight: 600; font-size: 13px; }
 .vfx-more[open] summary { margin-bottom: 10px; }
-.game-test { display: flex; flex-direction: column; gap: 8px; }
+.game-test { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
 .game-test p { margin: 0; }
 .vfx-pager { flex-wrap: wrap; }
 .vfx-tile { background: var(--panel); border-radius: 8px; }
@@ -372,7 +372,9 @@ button.primary:disabled { opacity: .45; }
 .vfx-colors-left .vfx-tweak button { align-self: flex-start; }
 .vfx-colors-left input[type=range] { max-width: 420px; width: 100%; }
 .game-test > button { align-self: flex-start; }
-.gt-note { overflow-wrap: anywhere; }
+.gt-backup { display: flex; align-items: center; gap: 10px; }
+.gt-backup span { flex: 1; min-width: 0; }
+.gt-backup button { flex: none; }
 .dropped ul { margin: 6px 0 0; padding-left: 18px; max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
 
 /* ================================================================

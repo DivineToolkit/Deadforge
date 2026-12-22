@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { saveEdits, useEditState } from "../lib/edits";
+import { invoke, saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
-import { backupChoices, editTotal, packChoice, packLine, type AddonsInfo, type Choice } from "../lib/pack";
+import { backupChoices, editTotal, movedText, packChoice, packLine, putBackMoves, withoutOriginal, type AddonsInfo, type Choice } from "../lib/pack";
 
-type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; launched: boolean };
+type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; dropped?: string[]; unrecorded?: string; launched: boolean };
 
-const mb = (b: number) => (b / 1024 / 1024).toFixed(1) + " MB";
+type Kept = ReturnType<typeof backupChoices>[number];
+
+const mb = (b: number) => (b < 1024 * 1024 ? Math.ceil(b / 1024) + " KB" : (b / 1024 / 1024).toFixed(1) + " MB");
 
 /**
  * Pack the opened mod with every edit (voicelines and recolors) straight into the game's
@@ -85,6 +86,8 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
         text:
           `Installed ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).` +
           (r.backup ? ` The old file is kept as ${r.backup}.` : "") +
+          (r.dropped ? ` Deleted from your older packs: ${r.dropped.join(", ")}.` : "") +
+          (r.unrecorded ? ` Deadforge could not note that this pack is yours, so it will be listed as another file (${r.unrecorded}).` : "") +
           (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : ""),
       });
       void load();
@@ -95,10 +98,11 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     }
   }
 
-  async function putBack(pak: string, backup: string, original: boolean) {
+  async function putBack(b: Kept) {
+    const { pak, name: backup } = b;
     const answer = await ask({
-      title: `Put ${original ? "the original" : backup} back?`,
-      text: `${backup} becomes ${pak} again. The backup stays, and the file that is there now is kept as a backup too, unless Deadforge packed it.`,
+      title: `Put ${backup} back?`,
+      text: `This is ${b.what}. It becomes ${pak} again. The backup stays, and the file that is there now is kept too, unless you packed it since you started Deadforge.${info ? putBackMoves(info, b) : ""}`,
       choices: [
         { id: "yes", label: "Put it back", primary: true },
         { id: "cancel", label: "Cancel" },
@@ -108,8 +112,8 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<{ kept: string | null }>("backup_restore", { pak, backup });
-      setNote({ ok: true, text: `${pak} is ${backup} again.` + (r.kept ? ` The file that was there is kept as ${r.kept}.` : "") });
+      const r = await invoke<{ kept: string | null; moved?: boolean; ours?: boolean }>("backup_restore", { pak, backup });
+      setNote({ ok: true, text: `${pak} is ${backup} again.` + (r.kept ? ` The file that was there is kept as ${r.kept}.` : "") + (r.moved ? movedText(r.ours) : "") });
       void load();
     } catch (e) {
       setNote({ ok: false, text: String(e) });
@@ -193,14 +197,16 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       {kept.length > 0 && (
         <details className="small">
           <summary>Backups ({kept.length})</summary>
-          <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Deadforge never overwrites or deletes them.</p>
+          <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Files that are not from Deadforge are never deleted. Of your own earlier packs the newest 3 stay for each pak; packing again deletes older ones.</p>
+          {withoutOriginal(info).map((pak) => (
+            <p key={pak} className="small status">{pak}: no copy of what was here before Deadforge.</p>
+          ))}
           {kept.map((b) => (
-            <div key={b.name} className="gt-row">
+            <div key={b.name} className="gt-backup">
               <span>
-                {b.name} ({b.original ? "the original, " : ""}
-                {mb(b.bytes)})
+                {b.name} ({b.what}, {mb(b.bytes)})
               </span>
-              <button className="ghost" disabled={busy} onClick={() => putBack(b.pak, b.name, b.original)}>
+              <button className="ghost" disabled={busy} onClick={() => putBack(b)}>
                 Put back
               </button>
             </div>

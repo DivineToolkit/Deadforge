@@ -42,6 +42,7 @@ impl Sandbox {
         }
         *crate::seams::ADDONS.lock().unwrap_or_else(|e| e.into_inner()) = Some(sb.addons());
         *crate::seams::HOME.lock().unwrap_or_else(|e| e.into_inner()) = Some(sb.root.clone());
+        *crate::held(&crate::seams::NOW) = Some(1_767_225_600_000);
         sb
     }
 
@@ -79,6 +80,7 @@ impl Sandbox {
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
+        *crate::held(&crate::seams::NOW) = None;
         // Before the real folders are back.
         *crate::seams::HOME.lock().unwrap_or_else(|e| e.into_inner()) = None;
         for (var, value) in &self.saved {

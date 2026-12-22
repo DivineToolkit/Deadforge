@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backupChoices, editList, editTotal, packChoice, packLine } from "../src/lib/pack.ts";
+import { backupChoices, editList, editTotal, packChoice, packLine, putBackMoves, savedQuestion, withoutOriginal } from "../src/lib/pack.ts";
 
 const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0 };
 const info = (more) => ({ paks: [{ name: "pak01_dir.vpk" }, { name: "pak05_dir.vpk" }], opened: null, free: "pak02_dir.vpk", vpk: "C:/a.vpk", game: false, ...none, ...more });
@@ -33,16 +33,50 @@ test("the card says what goes into the game when nothing changed", () => {
   assert.match(packLine(info({ game: true, voice_edits: 1 })), /not the game's own files/);
 });
 
-test("the first backup of a pak is offered first, as the original", () => {
-  const kept = (...names) => names.map((name) => ({ name, bytes: 3 }));
-  const backups = { "pak05_dir.vpk": kept("pak05_dir.vpk.bak", "pak05_dir.vpk.bak2"), "pak07_dir.vpk": kept("pak07_dir.vpk.bak") };
-  assert.deepEqual(
-    backupChoices({ backups }).map((b) => [b.pak, b.name, b.original]),
-    [
-      ["pak05_dir.vpk", "pak05_dir.vpk.bak", true],
-      ["pak05_dir.vpk", "pak05_dir.vpk.bak2", false],
-      ["pak07_dir.vpk", "pak07_dir.vpk.bak", true],
-    ],
-  );
-  assert.deepEqual(backupChoices({}), []);
+const AT = new Date(2026, 11, 22, 14, 5).getTime();
+const kept = (...ours) => ours.map((o, n) => ({ name: `pak05_dir.vpk.bak${n ? n + 1 : ""}`, bytes: 3, ours: o, at: AT }));
+
+test("only a file that is not from Deadforge is called the original", () => {
+  const told = (...ours) => backupChoices({ backups: { "pak05_dir.vpk": kept(...ours) } }).map((b) => b.what.replace(/, 22 December 2026.*/, ""));
+  assert.deepEqual(told(true, true), ["your earlier pack", "your earlier pack"]);
+  assert.deepEqual(told(false, true, false), ["the original", "your earlier pack", "another file"]);
+  assert.deepEqual(told(true, false), ["your earlier pack", "the original"]);
+  assert.match(backupChoices({ backups: { "pak05_dir.vpk": kept(true) } })[0].what, /22 December 2026.*14:05/);
+  assert.deepEqual(withoutOriginal({ backups: { "pak05_dir.vpk": kept(true, true), "pak07_dir.vpk": kept(true, false) } }), ["pak05_dir.vpk"]);
+  assert.deepEqual([backupChoices({}), withoutOriginal({})], [[], []]);
+});
+
+test("putting a file back says when your changes will lie on it", () => {
+  const b = { ...kept(true)[0], pak: "pak05_dir.vpk" };
+  const mine = info({ opened: "pak05_dir.vpk", vfx_edits: 1 });
+  assert.match(putBackMoves(mine, b), /lie on this file.*adds to it/);
+  assert.doesNotMatch(putBackMoves(mine, { ...b, ours: false }), /adds to it/);
+  assert.equal(putBackMoves(mine, { ...b, base: true }), "");
+  assert.equal(putBackMoves(info({ opened: "pak05_dir.vpk" }), b), "");
+  assert.equal(putBackMoves(info({ opened: "pak07_dir.vpk", vfx_edits: 1 }), b), "");
+});
+
+test("a pack with your saved changes in it offers to go on with them or to start from it", () => {
+  const own = { at: AT, has_saved: true, base: true, newer: false };
+  const q = (own_pack, more) => savedQuestion({ unloaded_save: true, own_pack, ...more });
+  const ids = (x) => x.choices.map((c) => c.id);
+  const full = q(own);
+  assert.equal(full.title, "This file already contains your saved changes");
+  assert.deepEqual(full.choices.map((c) => c.label), ["Keep editing them", "Start from this file as it is"]);
+  assert.match(full.text, /further changes add to what is in it.*stay on disk/);
+  // No copy of the mod under it: said, and not offered.
+  const bare = q({ ...own, base: false });
+  assert.deepEqual(ids(bare), ["start"]);
+  assert.match(bare.text, /no whole copy/);
+  // What was saved after the install is never out of reach.
+  assert.deepEqual(ids(q({ ...own, base: false, newer: true })), ["restore", "start"]);
+  assert.match(q({ ...own, newer: true }).text, /saved after that is not in it/);
+  // A pack of another mod, with and without a save for the file that was here.
+  const other = { at: AT, from: "C:/mods/a.vpk", has_saved: false, base: false, newer: false };
+  assert.deepEqual(ids(savedQuestion({ own_pack: other })), ["start"]);
+  assert.match(savedQuestion({ own_pack: other }).text, /open C:\/mods\/a\.vpk instead/);
+  assert.deepEqual(ids(q(other, { other_mod: true })), ["restore", "later"]);
+  assert.match(q(other, { other_mod: true }).text, /not made on it/);
+  assert.match(q(undefined, { other_mod: true }).text, /another mod/);
+  assert.equal(savedQuestion({}), null);
 });

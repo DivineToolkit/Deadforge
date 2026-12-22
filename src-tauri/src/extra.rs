@@ -25,8 +25,10 @@ pub struct History {
     pub names: Mutex<saves::Names>,
     /// The save on disk was loaded or written since the mod was opened, so writing over it loses nothing.
     pub save_known: AtomicBool,
-    /// Whether the save on disk was made on another file than these layers of the mod.
-    pub other_mod: Mutex<Option<(std::sync::Weak<Layers>, bool)>>,
+    /// The creator starts from the opened pack as it is: the next save moves the save on disk aside.
+    pub start_here: AtomicBool,
+    /// What the save on disk finds in these layers of the mod.
+    found: Mutex<Option<(std::sync::Weak<Layers>, Found)>>,
     /// The files under the edits changed since the mod was opened, so events files in older steps are out of date.
     pub archive_changed: AtomicBool,
     /// The game VPK opened by the model extractor (separate from the opened mod).
@@ -67,30 +69,60 @@ pub struct EditState {
     /// The save was made on another file of this name.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     other_mod: bool,
+    /// The opened file is a pack this app installed, and its changes are neither restored nor saved anew.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    own_pack: Option<backups::OwnPack>,
+    /// The next save moves that save aside instead of replacing it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    start_here: bool,
 }
 
-/// Whether the save in `dir` was made on another file than the one of `layers`. Asked once per file.
-fn of_another_mod(s: &AppState, layers: &Arc<Layers>, opened: &Path) -> bool {
-    let mut known = held(&s.history.other_mod);
-    if let Some((_, other)) = known.as_ref().filter(|(l, _)| l.as_ptr() == Arc::as_ptr(layers)) {
-        return *other;
+#[derive(Clone)]
+struct Found {
+    other_mod: bool,
+    own_pack: Option<backups::OwnPack>,
+}
+
+/// What the save for `opened`, if any, finds in the file of `layers`. Looked up once per file.
+fn found(s: &AppState, layers: &Arc<Layers>, opened: &Path) -> Found {
+    let mut known = held(&s.history.found);
+    if let Some((_, f)) = known.as_ref().filter(|(l, _)| l.as_ptr() == Arc::as_ptr(layers)) {
+        return f.clone();
     }
     let dir = save_dir_for(opened);
-    let other = saves::made_on(&dir).is_some_and(|m| matches!(backups::fits(&dir, &m, layers.top(), opened), backups::Fits::No));
-    *known = Some((Arc::downgrade(layers), other));
-    other
+    let fits = saves::made_on(&dir).map(|m| backups::fits(&dir, &m, layers.top(), opened));
+    let f = Found { other_mod: matches!(fits, Some(backups::Fits::No)), own_pack: backups::own_pack(&dir, fits.as_ref(), layers.top(), opened) };
+    *known = Some((Arc::downgrade(layers), f.clone()));
+    f
+}
+
+/// A save for the mod opened as `opened` that was neither loaded nor written since.
+pub fn has_unloaded_save(s: &AppState, opened: &Path) -> bool {
+    !s.history.save_known.load(Ordering::Relaxed) && save_dir_for(opened).join("manifest.json").is_file()
 }
 
 pub fn edit_state_of(s: &AppState) -> EditState {
     let open = held(&s.vpk).clone().map(|l| (backups::opened_path(s, &l), l));
     let saved = open.as_ref().is_some_and(|(p, _)| save_dir_for(p).join("manifest.json").is_file());
-    let unloaded_save = saved && !s.history.save_known.load(Ordering::Relaxed);
-    let other_mod = unloaded_save && open.is_some_and(|(p, l)| of_another_mod(s, &l, &p));
+    let unloaded_save = open.as_ref().is_some_and(|(p, _)| has_unloaded_save(s, p));
+    // While the edits lie on a backup, or were saved or loaded, there is nothing left to ask.
+    let asked = s.history.save_known.load(Ordering::Relaxed) || held(&s.replaced).is_some();
+    let f = open.filter(|_| !asked).map(|(p, l)| found(s, &l, &p));
+    let other_mod = unloaded_save && f.as_ref().is_some_and(|f| f.other_mod);
+    let own_pack = f.and_then(|f| f.own_pack);
+    let start_here = unloaded_save && s.history.start_here.load(Ordering::Relaxed);
     let (dirty, undo, redo) = {
         let h = held(&s.history.steps);
         (h.dirty(), h.next_undo().map(str::to_string), h.next_redo().map(str::to_string))
     };
-    EditState { edits: count(s), dirty, undo, redo, saved, unloaded_save, other_mod }
+    EditState { edits: count(s), dirty, undo, redo, saved, unloaded_save, other_mod, own_pack, start_here }
+}
+
+/// The creator goes on from the opened pack as it is; what was saved before stays on disk.
+#[tauri::command]
+pub fn edits_start_here(state: State<AppState>) -> EditState {
+    state.history.start_here.store(true, Ordering::Relaxed);
+    edit_state_of(&state)
 }
 
 #[tauri::command]
@@ -141,6 +173,7 @@ pub fn redo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>)
 
 pub fn clear_history(s: &AppState) {
     s.history.save_known.store(false, Ordering::Relaxed);
+    s.history.start_here.store(false, Ordering::Relaxed);
     s.history.archive_changed.store(false, Ordering::Relaxed);
     held(&s.history.steps).clear();
 }
@@ -161,23 +194,37 @@ pub fn save_dir_for(vpk: &Path) -> PathBuf {
     }
     let stem = vpk.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let stem: String = stem.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
-    saves_root(vpk).join(format!("{stem}_{h:016x}"))
+    let root = data_for(vpk);
+    let root = if root.ends_with(TEST_SAVES) { root } else { root.join("saves") };
+    root.join(format!("{stem}_{h:016x}"))
 }
 
-fn saves_root(_vpk: &Path) -> PathBuf {
-    // A test's mod brings its own folder, so tests never write to the user's.
+const TEST_SAVES: &str = "test-saves";
+
+/// The app's own folder; for a test's mod the one beside it, so tests never write to the user's.
+pub fn data_for(_vpk: &Path) -> PathBuf {
     #[cfg(test)]
-    if let Some(d) = _vpk.parent().map(|d| d.join("test-saves")).filter(|d| d.is_dir()) {
+    if let Some(d) = _vpk.parent().map(|d| d.join(TEST_SAVES)).filter(|d| d.is_dir()) {
         return d;
     }
-    data_root().join("saves")
+    data_root()
+}
+
+#[derive(Serialize)]
+pub struct SavedNow {
+    #[serde(flatten)]
+    state: EditState,
+    /// Where the changes saved before are now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    set_aside: Option<String>,
 }
 
 /// Write every edit of the opened VPK to disk, so nothing is lost and it can be applied later.
 /// Refuses to replace a save that was not loaded, unless `replace`. An edit that ends meanwhile stays unsaved.
 #[tauri::command(async)]
-pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<EditState, String> {
-    if edit_state_of(&state).unloaded_save && replace != Some(true) {
+pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<SavedNow, String> {
+    let old = edit_state_of(&state);
+    if old.unloaded_save && !old.start_here && replace != Some(true) {
         return Err("You saved changes for this mod before and did not restore them. Nothing was saved, so they are still there.".into());
     }
     let (of, layers, snap) = state.now()?;
@@ -186,7 +233,12 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<EditS
     let v = view_of(layers.clone(), &snap);
     let below = |k: Kind, p: &str| v.below(k, p).ok().map(|b| (crc32fast::hash(&b), b.len()));
     let made_on = saves::MadeOn { vpk: opened.display().to_string(), content: Some(backups::content_of(layers.top())), game_build: saves::game_build(&layers) };
-    saves::write(&dir, made_on, &snap, &below, &mut held(&state.history.names))?;
+    let set_aside = if old.start_here { Some(saves::set_aside(&dir)?.display().to_string()) } else { None };
+    let told = |e: String| match &set_aside {
+        Some(at) => format!("{e}. The changes you saved before are in {at}."),
+        None => e,
+    };
+    saves::write(&dir, made_on, &snap, &below, &mut held(&state.history.names)).map_err(told)?;
     #[cfg(test)]
     state.let_happen();
     let g = held(&state.store);
@@ -197,7 +249,7 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<EditS
         }
     }
     drop(g);
-    Ok(edit_state_of(&state))
+    Ok(SavedNow { state: edit_state_of(&state), set_aside })
 }
 
 #[derive(Serialize)]
@@ -211,6 +263,8 @@ pub struct Loaded {
 
 const OTHER_MOD: &str =
     "This is not the file you saved these changes for: another one of the same name is there now, or it was updated. Look at your changes before you pack.";
+const BARE: &str =
+    "There is no whole copy of this file from before your changes. Undo and Revert go back to what is in the pack now, and doing a change again adds to it.";
 
 /// Bring back the edits saved for the opened VPK (they replace the current ones).
 #[tauri::command(async)]
@@ -232,6 +286,9 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     let (s, mut notes) = load_saved(&dir, &layers, || events_map(&state, &layers))?;
     if matches!(fits, backups::Fits::No) {
         notes.insert(0, OTHER_MOD.into());
+    }
+    if matches!(fits, backups::Fits::Bare) {
+        notes.insert(0, BARE.into());
     }
     let swapped = under.is_some();
     let mut g = state.edits_of(of)?;

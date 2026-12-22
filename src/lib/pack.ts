@@ -1,10 +1,11 @@
-// What the pack card and Home say about the changes waiting to go into the game.
+// What the pack card and Home say about the changes waiting to go into the game, and about packs that are there already.
+import type { Question } from "./ask";
 
 /** What `game_addons` answers. */
 export type AddonsInfo = {
   dir: string | null;
   enabled: boolean;
-  /** `mine`: packed by this app since it started. */
+  /** `mine`: a pack this app installed. */
   paks: { name: string; bytes: number; mine?: boolean }[];
   /** Pak -> the files kept of what stood there before, the first one first. */
   backups?: Record<string, Backup[]>;
@@ -26,11 +27,70 @@ export type AddonsInfo = {
   phys_edits: number;
 };
 
-export type Backup = { name: string; bytes: number };
+/** `ours`: a pack this app installed, `at` that time; else `at` is when the file was written. `base`: your changes lie on it. */
+export type Backup = { name: string; bytes: number; ours: boolean; at: number; base?: boolean };
 
-/** Every backup as a choice, the first one of each pak marked as the original. */
-export const backupChoices = (i: Pick<AddonsInfo, "backups">): (Backup & { pak: string; original: boolean })[] =>
-  Object.entries(i.backups ?? {}).flatMap(([pak, list]) => list.map((b, n) => ({ ...b, pak, original: n === 0 })));
+const when = (ms: number) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** Every backup as a choice, and what it is: only a file that is not from Deadforge can be the original. */
+export const backupChoices = (i: Pick<AddonsInfo, "backups">): (Backup & { pak: string; what: string })[] =>
+  Object.entries(i.backups ?? {}).flatMap(([pak, list]) => {
+    const original = list.find((b) => !b.ours);
+    return list.map((b) => ({ ...b, pak, what: `${b === original ? "the original" : b.ours ? "your earlier pack" : "another file"}, ${when(b.at)}` }));
+  });
+
+/** The paks whose backups are all packs of ours. */
+export const withoutOriginal = (i: Pick<AddonsInfo, "backups">): string[] =>
+  Object.entries(i.backups ?? {}).flatMap(([pak, list]) => (list.every((b) => b.ours) ? [pak] : []));
+
+/** What putting `b` back does to the changes you have made; "" when nothing. */
+export function putBackMoves(i: AddonsInfo, b: Backup & { pak: string }): string {
+  if (b.pak !== i.opened || b.base || !editTotal(i)) return "";
+  return movedText(b.ours);
+}
+export const movedText = (ours?: boolean) =>
+  " Your changes stay, but they lie on this file then: Undo and Revert go back to what is in it." + (ours ? " It has earlier changes of yours in it, so doing one of them again adds to it." : "");
+
+/** The opened file is a pack this app installed: it has changes in it already. */
+export type OwnPack = { at?: number; from?: string; has_saved: boolean; base: boolean; newer: boolean };
+
+const ADDS = "Start from this file as it is: further changes add to what is in it.";
+
+/** What to ask after a mod was opened; null = nothing. `restore` brings the saved changes back. */
+export function savedQuestion(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack }): Question | null {
+  const own = s.own_pack;
+  const on = own?.at ? ` on ${when(own.at)}` : "";
+  const start = { id: "start", label: "Start from this file as it is" };
+  if (own?.has_saved) {
+    const text = [`It is the pack Deadforge installed${on}.${own.newer ? " What you saved after that is not in it." : ""}`];
+    if (own.base) text.push("Keep editing them: your changes go on the file as it was before them. Nothing is applied twice, and you can undo them.");
+    else text.push("There is no whole copy of the file from before your changes, so they can't be taken out of it again.");
+    if (own.newer && !own.base) text.push("Restore them on this file: what you saved later comes back too. Undo goes back to what is in the file now.");
+    text.push(`${ADDS} Your saved changes are set aside and stay on disk.`);
+    const restore = own.base ? "Keep editing them" : own.newer ? "Restore them on this file" : null;
+    const choices = restore ? [{ id: "restore", label: restore, primary: true }, start] : [{ ...start, primary: true }];
+    return { title: "This file already contains your saved changes", text: text.join("\n\n"), choices };
+  }
+  const from = own?.from ? ` from ${own.from}` : "";
+  const later = [
+    { id: "restore", label: "Restore", primary: true },
+    { id: "later", label: "Not now" },
+  ];
+  if (own && s.unloaded_save) {
+    const text = `You saved changes for the file that was here before. This one is the pack Deadforge installed${on}${from}, and they were not made on it. Restore them anyway?`;
+    return { title: "Restore your saved changes?", text, choices: later };
+  }
+  if (own) {
+    const text = [`It is the pack Deadforge installed${on}${from}.`, ADDS];
+    if (own.from) text.push(`To go on with the changes you made, open ${own.from} instead.`);
+    return { title: "This file already contains your changes", text: text.join("\n\n"), choices: [{ ...start, primary: true }] };
+  }
+  if (!s.unloaded_save) return null;
+  const text = s.other_mod
+    ? "You saved changes for a file of this name, but this is not that file: it is another mod, or it was updated. Restore them anyway?"
+    : "You saved changes for this mod. Restore them?";
+  return { title: "Restore your saved changes?", text, choices: later };
+}
 
 export type Choice = { vpk: string; name: string };
 

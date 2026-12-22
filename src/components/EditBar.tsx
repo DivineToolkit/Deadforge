@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { editsRunning, useUndoPeek } from "../lib/undo";
 import { Redo2, RotateCcw, Save, Undo2 } from "lucide-react";
-import { redoLast, restoreEdits, saveEdits, undoLast, useEditState } from "../lib/edits";
+import { redoLast, restoreSaved, saveEdits, undoLast, useEditState } from "../lib/edits";
 
 /**
  * Pending changes of the opened mod: Save (Ctrl+S) and Undo (Ctrl+Z), and Restore when a save
@@ -19,8 +19,9 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
   const save = async () => {
     setBusy(true);
     try {
-      await saveEdits();
-      say(editsRunning() ? "Changes saved, without the one that is not finished" : "Changes saved");
+      const r = await saveEdits();
+      // What was set aside is told by the save itself.
+      if (!r.set_aside) say(editsRunning() ? "Changes saved, without the one that is not finished" : "Changes saved");
     } catch (e) {
       say(String(e));
     } finally {
@@ -76,7 +77,7 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
         {restoreOffer ? (
           <>
             <span title="You saved changes for this mod before">Saved changes</span>
-            <button className="small-btn primary" disabled={busy} onClick={() => restoreEdits().then(() => say("Saved changes restored")).catch((e) => say(String(e)))}>
+            <button className="small-btn primary" disabled={busy} onClick={() => restoreSaved().catch((e) => say(String(e)))}>
               <RotateCcw size={13} /> Restore
             </button>
           </>

@@ -80,6 +80,8 @@ struct AppState {
     packed: Mutex<std::collections::HashMap<std::path::PathBuf, Packed>>,
     /// The opened file, while the edits lie on the backup of it and not on the pack that is there now.
     replaced: Mutex<Option<backups::Replaced>>,
+    /// What is in the packs of the addons folder and their backups, for each state of a file.
+    contents: Mutex<std::collections::HashMap<std::path::PathBuf, (Stamp, Option<String>)>>,
     /// The Effects page's effect.
     effect: effect::Playing,
     /// Run once where a command is about to write, or a save has written.
@@ -1276,6 +1278,9 @@ fn set_game_vpk(path: Option<String>, state: State<AppState>) -> Result<SearchRe
     let opened = backups::opened_path(&state, &current);
     // After an install the file is the pack: the mod under it is the backup.
     let original = held(&state.replaced).as_ref().map(|r| r.original.clone());
+    if original.is_some() && !backups::in_one_file(current.top()) {
+        return Err("This mod comes in several files and your pack lies over it. Open it again, then change the game files.".into());
+    }
     let top = VpkArchive::open(original.as_deref().unwrap_or(&opened)).map_err(|e| e.to_string())?;
     let base = match path.as_ref().filter(|g| !is_same_file(std::path::Path::new(g.as_str()), &opened)) {
         Some(g) => Some(VpkArchive::open(g).map_err(|e| format!("game VPK {g}: {e}"))?),
@@ -1773,6 +1778,8 @@ mod seams {
     pub static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     /// The sandbox `%APPDATA%` lies in, while one is there.
     pub static HOME: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+    /// The time an install is recorded with, in ms since 1970.
+    pub static NOW: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
 
     /// No test reads or writes the creator's own files.
     pub fn in_a_sandbox(dir: &std::path::Path) {
@@ -2963,7 +2970,7 @@ fn anim_revert(graph: Option<String>, state: State<AppState>) -> Result<Vec<Stri
 struct AddonPak {
     name: String,
     bytes: u64,
-    /// This app packed it since it started.
+    /// A pack this app installed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     mine: bool,
 }
@@ -3229,14 +3236,13 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     };
     let Some(dir) = addons_dir(&layers) else { return Ok(info) };
     info.enabled = reads_addons(&dir);
-    let written = held(&state.packed).clone();
+    let packs = backups::Packs::read(&dir.join("pak01_dir.vpk"));
     info.paks = std::fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            let mine = written.get(&e.path()).is_some_and(|w| w.mine && w.stamp == stamp(&e.path()));
-            is_pak_name(&name).then(|| AddonPak { bytes: e.metadata().map(|m| m.len()).unwrap_or(0), name, mine })
+            is_pak_name(&name).then(|| AddonPak { bytes: e.metadata().map(|m| m.len()).unwrap_or(0), name, mine: packs.has(&state, &e.path()) })
         })
         .collect();
     in_search_order(&mut info.paks);
@@ -3244,7 +3250,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     let every = || (1..=99).map(|n| format!("pak{n:02}_dir.vpk"));
     info.free = every().find(|n| !info.paks.iter().any(|p| p.name.eq_ignore_ascii_case(n)));
     // Also of a pak that is gone.
-    info.backups = every().map(|n| (backups::listed(&dir.join(&n)), n)).filter(|(b, _)| !b.is_empty()).map(|(b, n)| (n, b)).collect();
+    info.backups = every().map(|n| (backups::listed(&state, &packs, &dir.join(&n)), n)).filter(|(b, _)| !b.is_empty()).map(|(b, n)| (n, b)).collect();
     info.dir = Some(dir.display().to_string());
     Ok(info)
 }
@@ -3266,14 +3272,17 @@ struct Packed {
     backup: Option<String>,
 }
 
-/// Keeps a copy of the pack at `out` before it is replaced. A pack of our own needs none, unless the edits
-/// lie on it (`base`).
+/// Keeps a copy of the file at `out` before it is replaced. This session's own pack needs none, unless it is the `base` of the edits.
 fn keep_backup(state: &AppState, out: &std::path::Path, base: bool) -> Result<Option<String>, String> {
     if !out.exists() {
         return Ok(None);
     }
-    if let Some(w) = held(&state.packed).get(out).filter(|w| w.stamp == stamp(out) && !(base && w.mine)) {
-        return Ok(w.backup.clone());
+    let known = held(&state.packed).get(out).filter(|w| w.stamp == stamp(out)).cloned();
+    if let Some(w) = known.filter(|w| !(base && w.mine)) {
+        let there = w.backup.filter(|b| std::path::Path::new(b).is_file());
+        if w.mine || there.is_some() {
+            return Ok(there);
+        }
     }
     let backup = Some(backups::keep(out)?.display().to_string());
     held(&state.packed).insert(out.to_path_buf(), Packed { stamp: stamp(out), mine: false, backup: backup.clone() });
@@ -3288,13 +3297,16 @@ struct TestResult {
     bytes: u64,
     /// Where the old file was kept, when one was replaced.
     backup: Option<String>,
+    /// Older packs of ours that were deleted from the backups.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    dropped: Vec<String>,
+    /// Why the pack could not be recorded as ours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unrecorded: Option<String>,
     launched: bool,
 }
 
-/// Pack the opened mod plus every edit into the game's addons folder as `name`
-/// (`pakNN_dir.vpk`), then start Deadlock through Steam if `launch`. Replacing a file that is
-/// already there keeps a copy of it (`backups`). After replacing the VPK you opened, the edits stay on the mod
-/// as it was, so none of them is applied twice and undo brings back what the mod had.
+/// Packs the opened mod with every edit into addons as `name`; over the opened file, the edits stay on the mod as it was.
 #[tauri::command(async)]
 fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<TestResult, String> {
     let (of, layers, store) = state.now()?;
@@ -3315,6 +3327,8 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
     let edits = view_of(layers.clone(), &store).edits();
     let only_edits = packs_only_edits(&layers, &edits, false)?;
     let base = replacing_opened && held(&state.replaced).is_none();
+    // A save that was not restored keeps its own note.
+    let noted = replacing_opened && !extra::has_unloaded_save(&state, &opened);
     let backup = keep_backup(&state, &out, base)?;
     let (files, edited, bytes) = write_pack(&out, &layers, packed(edits), only_edits, omit)?;
     held(&state.packed).insert(out.clone(), Packed { stamp: stamp(&out), mine: true, backup: backup.clone() });
@@ -3325,18 +3339,20 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
             if let Some(b) = backup.as_ref().filter(|_| base) {
                 *r = Some(backups::Replaced { opened: opened.clone(), original: b.into() });
             }
-            if let Some(r) = r.as_ref() {
+            if let Some(r) = r.as_ref().filter(|_| noted) {
                 // Without the note the next session only says that this is not the file the save was made on.
                 let _ = backups::note_installed(&extra::save_dir_for(&opened), &out, layers.top(), &r.original);
             }
         }
     }
+    let unrecorded = backups::remember(&out, layers.top(), &opened).err();
+    let dropped = backups::drop_old(&state, &out);
     let mut launched = false;
     if launch {
         let url = format!("steam://rungameid/{}", dl_game::APP_ID);
         launched = std::process::Command::new("explorer").arg(&url).spawn().is_ok();
     }
-    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, launched })
+    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, dropped, unrecorded, launched })
 }
 
 // ---- Replacing a model ------------------------------------------------------------------
@@ -3658,8 +3674,7 @@ fn vpk_signature(dir: &std::path::Path) -> Option<Signature> {
     Some(out)
 }
 
-/// Reads the file at `path` as the opened mod again, after something else wrote it; the edits stay, now on that.
-/// False when another mod was opened meanwhile.
+/// Reads the opened mod again from `path`, under its edits. False when another mod was opened meanwhile.
 fn read_opened_again(state: &AppState, cur: &Arc<Layers>, path: &std::path::Path) -> Result<bool, String> {
     let top = VpkArchive::open(path).map_err(|e| e.to_string())?;
     let base = cur.base().and_then(|b| VpkArchive::open(b.dir_path()).ok());
@@ -3684,8 +3699,7 @@ struct Watch {
 }
 
 impl Watch {
-    /// One look at the opened file. When another program rewrote it (a model build, a pack), reads it again under
-    /// your edits and returns its path.
+    /// One look at the opened file: when another program rewrote it, reads it again and returns its path.
     fn look(&mut self, state: &AppState) -> Option<std::path::PathBuf> {
         let Some(cur) = held(&state.vpk).clone() else {
             self.last = None;
@@ -3851,6 +3865,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             extra::undo_discard,
             extra::undo,
             extra::edits_save,
+            extra::edits_start_here,
             extra::edits_load,
             extra::sounds_list,
             extra::sounds_mkdir,

@@ -1,12 +1,11 @@
-//! Installing into the game's addons folder, on the small made-up game of `creator_tests`: whose file is kept, and
-//! what the edits lie on afterwards.
+//! Installing into the addons folder of a small made-up game: whose file is kept, and what the edits lie on then.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use super::command_golden::harness::Harness;
-use super::creator_tests::{edit, effect, mute, open, paths, Files, LINE, OTHER_LINE};
+use super::creator_tests::{edit, effect, error, mute, open, paths, Files, LINE, OTHER_LINE};
 use super::{held, seams};
 
 const EFFECT: &str = "particles/hat.vpcf_c";
@@ -118,7 +117,7 @@ fn a_backup_is_listed_with_the_original_first_and_can_be_put_back() {
 
     let back = |backup: &str| h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": backup }));
     for no in ["pak05_dir.vpk", "pak05_dir.vpk.bak3", "../pak05_dir.vpk.bak"] {
-        assert!(super::creator_tests::error(back(no)).contains("no such backup"), "{no}");
+        assert!(error(back(no)).contains("no such backup"), "{no}");
     }
     // A pack of our own is not kept; the edits stay, on the mod as it was.
     assert_eq!(back("pak05_dir.vpk.bak").ok()["kept"], Value::Null);
@@ -277,4 +276,294 @@ fn a_save_of_another_mod_at_the_same_path_says_so() {
     assert_eq!(back["edits"], 1);
     assert!(back["notes"][0].as_str().unwrap().contains("not the file"), "{back}");
     assert_eq!(paths(&one).len(), 1);
+}
+
+/// Restarts the app, opens the mod at `path` and runs `then`.
+fn session<T>(f: &Files, path: &Path, then: impl FnOnce(&Harness) -> T) -> T {
+    let h = Harness::new();
+    open(&h, f, path);
+    then(&h)
+}
+
+/// The backups of `pak05_dir.vpk` as the page gets them: name and whether the app packed it.
+fn told(h: &Harness) -> Vec<(String, bool)> {
+    let list = h.call("game_addons", json!({})).ok()["backups"]["pak05_dir.vpk"].clone();
+    list.as_array().into_iter().flatten().map(|b| (b["name"].as_str().unwrap().to_string(), b["ours"].as_bool().unwrap())).collect()
+}
+
+fn bak(n: &str, ours: bool) -> (String, bool) {
+    (format!("pak05_dir.vpk.bak{n}"), ours)
+}
+
+/// One more pack of `path` with another change in it, in a session of its own.
+fn pack_again(f: &Files, path: &Path, n: usize) -> Value {
+    session(f, path, |h| {
+        let recolor = json!({ "mode": "pick", "color": [10 + n, 20, 200], "keepBrightness": false });
+        edit(h, "vfx_apply", json!({ "paths": [EFFECT], "recolor": recolor })).ok();
+        install(h, "pak05_dir.vpk")
+    })
+}
+
+fn with_effect(f: &Files, name: &str) -> PathBuf {
+    let p = f.0.join("mods").join(name);
+    s2_vpk::write_vpk(&p, &[(EFFECT.into(), effect(OWN))]).unwrap();
+    p
+}
+
+#[test]
+fn an_earlier_pack_of_ours_is_never_told_as_somebody_elses_file() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    // The pak was free.
+    pack_again(&f, &mine, 1);
+    pack_again(&f, &mine, 2);
+    assert_eq!(session(&f, &mine, told), [bak("", true)]);
+    // Another program's file is named as such, whatever its number.
+    let pak = f.addons().join("pak05_dir.vpk");
+    s2_vpk::write_vpk(&pak, &[("other.txt".into(), b"another program".to_vec())]).unwrap();
+    pack_again(&f, &mine, 3);
+    assert_eq!(session(&f, &mine, told), [bak("", true), bak("2", false)]);
+    // The first copy deleted by hand changes nothing about the others.
+    std::fs::remove_file(f.addons().join("pak05_dir.vpk.bak2")).unwrap();
+    pack_again(&f, &mine, 4);
+    assert!(session(&f, &mine, told).iter().all(|(_, ours)| *ours));
+    let paks = session(&f, &mine, |h| h.call("game_addons", json!({})).ok()["paks"].clone());
+    assert_eq!(paks[0]["mine"], true, "a pack of an earlier session");
+}
+
+#[test]
+fn only_the_newest_three_packs_of_ours_are_kept_and_every_other_file() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+    let mine = with_effect(&f, "one_dir.vpk");
+    let mut deleted = Vec::new();
+    for n in 1..=7 {
+        if n == 4 {
+            s2_vpk::write_vpk(&pak, &[("other.txt".into(), b"another program".to_vec())]).unwrap();
+        }
+        let r = pack_again(&f, &mine, n);
+        deleted.extend(r["dropped"].as_array().into_iter().flatten().map(|d| d.as_str().unwrap().to_string()));
+    }
+    assert_eq!(session(&f, &mine, told), [bak("", false), bak("4", false), bak("5", true), bak("6", true), bak("7", true)]);
+    assert_eq!(deleted, ["pak05_dir.vpk.bak2", "pak05_dir.vpk.bak3"]);
+    assert!(std::fs::read(f.addons().join("pak05_dir.vpk.bak")).unwrap() == theirs);
+}
+
+#[test]
+fn the_pack_that_saved_changes_lie_on_is_not_deleted() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    let pak = f.addons().join("pak05_dir.vpk");
+    pack_again(&f, &mine, 1);
+    // Our own pack opened as a mod and changed further.
+    pack_again(&f, &pak, 2);
+    let base = f.addons().join("pak05_dir.vpk.bak");
+    for n in 3..=8 {
+        pack_again(&f, &mine, n);
+    }
+    assert!(base.is_file());
+    assert_eq!(session(&f, &mine, told).len(), 4);
+}
+
+#[test]
+fn a_mod_installed_without_changes_stays_somebody_elses() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, original) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    h.call("undo", json!({})).ok();
+    // The pack is the mod as it was downloaded.
+    install(&h, "pak05_dir.vpk");
+    assert_eq!(packed_color(&pak), own());
+    for n in 1..=6 {
+        pack_again(&f, &with_effect(&f, "one_dir.vpk"), n);
+    }
+    let list = session(&f, &pak, told);
+    assert_eq!(list[0], bak("", false));
+    assert!(std::fs::read(f.addons().join("pak05_dir.vpk.bak")).unwrap() == original);
+}
+
+/// The downloaded mod with its hue moved, saved and installed.
+fn installed(f: &Files, pak: &Path) -> Vec<f64> {
+    session(f, pak, |h| {
+        shift(h);
+        install(h, "pak05_dir.vpk");
+        color(h)
+    })
+}
+
+fn state(h: &Harness) -> Value {
+    h.call("edit_state", json!({})).ok().clone()
+}
+
+#[test]
+fn an_installed_pack_says_that_it_holds_the_saved_changes() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    assert_eq!(session(&f, &pak, |h| state(h).get("own_pack").cloned()), None);
+    let shifted = installed(&f, &pak);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    let s = state(&h);
+    let (has_saved, base, newer) = (&s["own_pack"]["has_saved"], &s["own_pack"]["base"], &s["own_pack"]["newer"]);
+    assert_eq!((has_saved, base, newer), (&json!(true), &json!(true), &json!(false)));
+    assert!(s["own_pack"]["at"].as_u64().is_some());
+    // Going on with them: the exact path, nothing twice.
+    h.call("edits_load", json!({})).ok();
+    assert_eq!(state(&h).get("own_pack"), None);
+    shift(&h);
+    assert_eq!(color(&h), shifted);
+    // More saved, but not installed.
+    mute(&h, LINE);
+    h.call("edits_save", json!({})).ok();
+    assert_eq!(session(&f, &pak, state)["own_pack"]["newer"], true);
+}
+
+#[test]
+fn starting_from_the_pack_as_it_is_keeps_the_saved_changes_on_disk() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let shifted = installed(&f, &pak);
+    let pack = std::fs::read(&pak).unwrap();
+    {
+        let h = Harness::new();
+        open(&h, &f, &pak);
+        assert_eq!(h.call("edits_start_here", json!({})).ok()["start_here"], true);
+        // Installed as it is: the saved changes still find their way back.
+        h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })).ok();
+    }
+    assert_eq!(session(&f, &pak, state)["own_pack"]["base"], true);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    h.call("edits_start_here", json!({})).ok();
+    shift(&h);
+    let twice = color(&h);
+    assert_ne!(twice, shifted, "it adds to what is in the file");
+    let saved = h.call("edits_save", json!({})).ok().clone();
+    let aside = PathBuf::from(saved["set_aside"].as_str().unwrap());
+    assert!(aside.join("manifest.json").is_file());
+    assert_eq!((saved["dirty"].as_bool(), saved.get("unloaded_save")), (Some(false), None));
+    h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })).ok();
+    assert!(backups(&pak, &pack).contains(&("pak05_dir.vpk.bak2".to_string(), true)));
+    // The next session goes on from that pack.
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    h.call("edits_load", json!({})).ok();
+    assert_eq!(color(&h), twice);
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), shifted);
+}
+
+#[test]
+fn a_pack_with_no_copy_of_the_mod_under_it_says_so() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    std::fs::remove_file(f.addons().join("pak05_dir.vpk.bak")).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    let s = state(&h);
+    assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["base"], s.get("other_mod")), (&json!(true), &json!(false), None));
+    let back = h.call("edits_load", json!({})).ok().clone();
+    assert!(back["notes"][0].as_str().unwrap().contains("no whole copy"), "{back}");
+}
+
+#[test]
+fn our_pack_of_another_mod_says_where_it_came_from() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    pack_again(&f, &mine, 1);
+    let s = session(&f, &f.addons().join("pak05_dir.vpk"), state);
+    assert_eq!((&s["own_pack"]["from"], &s["own_pack"]["has_saved"]), (&json!(mine), &json!(false)));
+}
+
+/// A mod in two files: `name` holds only the list, `pak05_000.vpk` the bytes.
+fn in_parts(f: &Files, name: &str) -> PathBuf {
+    let data = effect(OWN);
+    let mut tree = b"vpcf_c\0particles\0hat\0".to_vec();
+    tree.extend(crc32fast::hash(&data).to_le_bytes());
+    tree.extend([0, 0, 0, 0]);
+    tree.extend(0u32.to_le_bytes());
+    tree.extend((data.len() as u32).to_le_bytes());
+    tree.extend([0xff, 0xff, 0, 0, 0]);
+    let mut dir = [0x55aa_1234u32, 1, tree.len() as u32].map(u32::to_le_bytes).concat();
+    dir.extend(tree);
+    let p = f.addons().join(name);
+    std::fs::write(p.with_file_name(name.replace("_dir", "_000")), data).unwrap();
+    std::fs::write(&p, dir).unwrap();
+    p
+}
+
+#[test]
+fn a_mod_in_several_files_is_told_as_it_is() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    let shifted = color(&h);
+    install(&h, "pak05_dir.vpk");
+    // Reading the copy by its new name would lose the mod's files.
+    assert!(error(h.call("set_game_vpk", json!({ "path": f.game_vpk() }))).contains("several files"));
+    assert_eq!(color(&h), shifted);
+    let s = session(&f, &pak, state);
+    assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["base"], s.get("other_mod")), (&json!(true), &json!(false), None));
+    // Its files still lie beside it, so it can be put back.
+    h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })).ok();
+    assert_eq!(packed_color(&pak), own());
+}
+
+#[test]
+fn putting_another_file_back_says_that_the_changes_lie_on_it_now() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    pack_again(&f, &with_effect(&f, "one_dir.vpk"), 1);
+    pack_again(&f, &with_effect(&f, "one_dir.vpk"), 2);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    let back = |n: &str| h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": format!("pak05_dir.vpk.bak{n}") })).ok().clone();
+    assert_eq!(back("").get("moved"), None, "there are no changes");
+    mute(&h, LINE);
+    install(&h, "pak05_dir.vpk");
+    let list = h.call("game_addons", json!({})).ok()["backups"]["pak05_dir.vpk"].clone();
+    assert_eq!((&list[0]["base"], list[1].get("base")), (&json!(true), None));
+    assert_eq!(back("").get("moved"), None, "the mod they were made on");
+    let moved = back("2");
+    assert_eq!((&moved["moved"], &moved["ours"]), (&json!(true), &json!(true)));
+}
+
+#[test]
+fn a_copy_deleted_before_the_second_try_is_made_again() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, original) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    // What an install does before it writes the pack; here none is written.
+    let keep = || super::keep_backup(&h.state(), &pak, false).unwrap().unwrap();
+    std::fs::remove_file(keep()).unwrap();
+    assert_eq!(keep(), keep());
+    assert_eq!(backups(&pak, &original), [("pak05_dir.vpk.bak".to_string(), true)]);
+}
+
+#[test]
+#[should_panic(expected = "the game's own")]
+fn no_test_installs_into_a_real_game() {
+    let f = Files::new();
+    let exe = f.0.join("game").join("bin").join("win64").join(&dl_data::newest().paths.install.exe);
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(exe, b"").unwrap();
+    seams::not_the_games(&f.addons());
 }

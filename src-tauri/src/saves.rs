@@ -165,6 +165,15 @@ fn unreadable(m: &Save) -> Result<(), String> {
     Ok(())
 }
 
+/// Moves the save in `dir` to a name of its own beside it.
+pub fn set_aside(dir: &Path) -> Result<std::path::PathBuf, String> {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let free = (1..).map(|n| dir.with_file_name(format!("{name}.aside{n}"))).find(|p| !p.exists());
+    let to = free.ok_or("no free name")?;
+    std::fs::rename(dir, &to).map_err(|e| format!("the changes you saved before could not be moved aside: {e}"))?;
+    Ok(to)
+}
+
 /// What was in the file the save in `dir` was made on; an older save does not say.
 pub fn made_on(dir: &Path) -> Option<String> {
     #[derive(Deserialize)]
@@ -219,7 +228,8 @@ fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, belo
         add(Kind::ModelSwap, swap, x.files.iter().collect())?;
     }
     for (p, x) in e.tex_edits.iter() {
-        let (at, tex) = (picture_of(p), Saved::Texture { path: p.clone(), transparent: x.transparent, alpha: x.alpha, picture: x.picture.is_some(), given: x.given.clone() });
+        let at = picture_of(p);
+        let tex = Saved::Texture { path: p.clone(), transparent: x.transparent, alpha: x.alpha, picture: x.picture.is_some(), given: x.given.clone() };
         add(Kind::Texture, tex, std::iter::once((p, &x.bytes)).chain(x.picture.as_ref().map(|b| (&at, b))).collect())?;
     }
     for (p, x) in e.mat_edits.iter() {

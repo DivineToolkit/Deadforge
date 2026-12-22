@@ -149,11 +149,13 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
 
   // The opened VPK was rewritten on disk (a Blender build, a pack): show the new files.
   useEffect(() => {
-    const un = listen("vpk-changed", () => {
+    const un = listen<string>("vpk-changed", (e) => {
       void loadDir(dirRef.current);
       setReloads((n) => n + 1);
       setPreviewVer((v) => v + 1);
       setUndoVer((v) => v + 1);
+      // No path: the app itself went back to the file under your changes.
+      if (!e.payload) return;
       setStatus("The VPK changed on disk: reloaded.");
       window.setTimeout(() => setStatus((s) => (s === "The VPK changed on disk: reloaded." ? "" : s)), 3000);
     });
