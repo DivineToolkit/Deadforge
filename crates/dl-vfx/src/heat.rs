@@ -1,6 +1,6 @@
 //! Colour over a particle's life, through the game's `C_OP_SetVec` tint gradient over normalized age.
 
-use s2_particle::typed::{Color, EnumValue, FloatInput, FloatMap, FloatSource, Gradient, GradientStop, Value, ValueError, VecInput, TINT_RGB};
+use s2_particle::typed::{Color, FloatInput, FloatMap, FloatSource, Gradient, GradientStop, Value, ValueError, VecInput, TINT_RGB};
 use s2_particle::{Function, List};
 
 use crate::particle::{open, write_checked};
@@ -12,8 +12,6 @@ pub struct Stop {
     pub rgb: [u8; 3],
 }
 
-const AGE: &str = "PF_TYPE_PARTICLE_AGE_NORMALIZED";
-
 /// The input and range of a `C_OP_SetVec` that writes the tint from a gradient over the particle's normalized age.
 fn age_gradient(f: Function<'_>) -> Option<(FloatInput, [f64; 2])> {
     if f.class() != "C_OP_SetVec" {
@@ -24,9 +22,7 @@ fn age_gradient(f: Function<'_>) -> Option<(FloatInput, [f64; 2])> {
         return None;
     }
     match o.get("m_InputValue").ok()?? {
-        Value::VecInput(VecInput::Gradient { input, range, .. }) if matches!(&input.source, FloatSource::Other(e) if e.name == Some(AGE)) => {
-            Some((*input, range))
-        }
+        Value::VecInput(VecInput::Gradient { input, range, .. }) if matches!(&input.source, FloatSource::ParticleAgeNormalized) => Some((*input, range)),
         _ => None,
     }
 }
@@ -59,7 +55,7 @@ pub fn heat_vpcf(bytes: &[u8], stops: &[Stop]) -> Result<(Vec<u8>, bool), String
     }
     let added = found.is_empty();
     if added {
-        let input = Box::new(FloatInput { source: FloatSource::Other(EnumValue::named("ParticleFloatType_t", AGE).map_err(err)?), map: FloatMap::Direct });
+        let input = Box::new(FloatInput { source: FloatSource::ParticleAgeNormalized, map: FloatMap::Direct });
         let v = Value::VecInput(VecInput::Gradient { input, range: [0.0, 1.0], gradient });
         file.insert_function(List::Operators, usize::MAX, "C_OP_SetVec").map_err(err)?.set("m_InputValue", &v).map_err(err)?;
     }

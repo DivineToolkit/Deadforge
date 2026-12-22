@@ -165,7 +165,7 @@ fn age_gradient(bytes: &[u8]) -> (usize, [f64; 2], Vec<GradientStop>) {
     let o = op.typed().unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(o.class().name, "C_OP_SetVec");
     let Ok(Some(Value::VecInput(VecInput::Gradient { input, range, gradient }))) = o.get("m_InputValue") else { panic!("no gradient") };
-    assert!(matches!(input.source, FloatSource::Other(e) if e.name == Some("PF_TYPE_PARTICLE_AGE_NORMALIZED")));
+    assert_eq!(input.source, FloatSource::ParticleAgeNormalized);
     (ops.len(), range, gradient.stops)
 }
 
