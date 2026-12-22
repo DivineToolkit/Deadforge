@@ -1072,9 +1072,16 @@ fn flag_bones(model: &mut Model, bones: &[(String, bool)]) -> R<()> {
     for (b, turns) in bones {
         let bone = skeleton.iter().find(|x| &x.name == b).ok_or_else(|| format!("no bone {b}"))?;
         let add = if *turns { 0x40_0008u64 } else { 8 };
-        model.set_bone_flags(b, bone.flags | add).map_err(|_| "the model's skeleton flags are stored in a way I can't change".to_string())?;
+        model.set_bone_flags(b, bone.flags | add).map_err(|e| flag_error(b, e))?;
     }
     Ok(())
+}
+
+fn flag_error(bone: &str, e: s2_model::Error) -> String {
+    match e {
+        s2_model::Error::Edit { .. } => format!("the skeleton flags of {bone} are stored in a way I can't change ({e})"),
+        e => format!("the skeleton flags of {bone}: {e}"),
+    }
 }
 
 /// Refuses a model with more than one physics block: no game model has two, and values read from one could be written to the other.

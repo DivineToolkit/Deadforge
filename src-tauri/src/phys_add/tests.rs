@@ -1115,3 +1115,9 @@ fn a_model_with_two_physics_blocks_is_refused() {
         assert!(e.as_ref().is_err_and(|e| e.contains("2 physics blocks")), "{e:?}");
     }
 }
+
+#[test]
+fn a_bone_flag_that_cannot_be_written_says_which_bone_and_why() {
+    let e = flag_error("skirt_1", s2_model::Error::NoBone("skirt_1".into()));
+    assert!(e.contains("skirt_1") && e.contains("no bone"), "{e}");
+}
