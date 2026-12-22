@@ -1381,6 +1381,7 @@ fn the_add_physics_page_reads_every_game_model_as_before() {
     let mut stored_n = 0;
     let mut only_new: BTreeMap<String, usize> = BTreeMap::new();
     let mut only_old: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut gained_models, mut lost_models) = (0, 0);
     let mut lines: Vec<String> = Vec::new();
     let mut refused: Vec<String> = Vec::new();
     for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
@@ -1420,14 +1421,24 @@ fn the_add_physics_page_reads_every_game_model_as_before() {
         let old_body = old::body(&b);
         let new_skin = skinned_bones(&new_body, &sk.names);
         let old_skin = old_body.as_ref().and_then(|o| skinned_bones(o, &sk.names));
-        if new_skin == old_skin {
+        // What the page offers: no skin read means every bone.
+        let offered =
+            |skin: &Option<HashSet<String>>| -> HashSet<String> { sk.names.iter().filter(|n| skin.as_ref().is_none_or(|s| s.contains(*n))).cloned().collect() };
+        let (n, o) = (offered(&new_skin), offered(&old_skin));
+        if n == o {
             skin_same += 1;
         } else {
-            let (n, o) = (new_skin.clone().unwrap_or_default(), old_skin.clone().unwrap_or_default());
             // Why, from the first buffer where only one side sees the bone: the slots each side read there.
             let seen =
                 |x: &Vertices, i: usize| (0..x.len()).any(|v| (0..x.influences).any(|k| x.influence(v, k).is_some_and(|(b, w)| b == Some(i) && w > 0.05)));
             let why = |bone: &str| {
+                if old_skin.is_none() {
+                    let kinds: std::collections::BTreeSet<usize> = new_body.iter().map(|x| x.influences).collect();
+                    return match old_body {
+                        None => "the old reader read no mesh, so every bone was offered".to_string(),
+                        Some(_) => format!("the old reader read no weights, so every bone was offered; slots per buffer now {kinds:?}"),
+                    };
+                }
                 let Some(i) = sk.position(bone) else { return "no such bone".to_string() };
                 let Some(ob) = old_body.as_ref().filter(|o| o.len() == new_body.len()) else { return "other meshes".to_string() };
                 match new_body.iter().zip(ob).find(|(x, y)| seen(x, i) != seen(y, i)) {
@@ -1441,17 +1452,20 @@ fn the_add_physics_page_reads_every_game_model_as_before() {
                     None => "other".into(),
                 }
             };
-            for x in n.difference(&o) {
-                *only_new.entry(why(x)).or_default() += 1;
-            }
-            for x in o.difference(&n) {
-                *only_old.entry(why(x)).or_default() += 1;
-            }
             let mut a: Vec<&String> = n.difference(&o).collect();
             let mut c: Vec<&String> = o.difference(&n).collect();
             a.sort();
             c.sort();
-            lines.push(format!("{p}: skinned only now {a:?}, only before {c:?}"));
+            for x in &a {
+                *only_new.entry(why(x)).or_default() += 1;
+            }
+            for x in &c {
+                *only_old.entry(why(x)).or_default() += 1;
+            }
+            gained_models += usize::from(!a.is_empty());
+            lost_models += usize::from(!c.is_empty());
+            let shown = |v: &[&String]| if v.len() > 12 { format!("{} bones, {:?} ...", v.len(), &v[..12]) } else { format!("{v:?}") };
+            lines.push(format!("{p}: offered {} of {} before, {} now; only now {}, only before {}", o.len(), sk.names.len(), n.len(), shown(&a), shown(&c)));
         }
         // Hip balls on the model's own physics, from either reading of the skin.
         if let (Some(fe), Some(old_body)) = (fe_value(&b), old_body.as_ref()) {
@@ -1477,13 +1491,15 @@ fn the_add_physics_page_reads_every_game_model_as_before() {
         "against the stored inverse bind poses ({stored_n} mesh bones): old rotation {:.2e} position {:.2e}, new rotation {:.2e} position {:.2e}",
         stored[0], stored[1], stored[2], stored[3]
     );
-    eprintln!("skinned bones the same in {skin_same} of {models}; bones only now {only_new:?}, only before {only_old:?}");
+    let (gained, lost) = (only_new.values().sum::<usize>(), only_old.values().sum::<usize>());
+    eprintln!("bones offered the same in {skin_same} of {models}; gained {gained} in {gained_models} models {only_new:?}; lost {lost} in {lost_models} models {only_old:?}");
     eprintln!("hip balls placed in {hips_n} models, the same in {hips_same}");
     eprintln!("refused by s2-model: {}", refused.len());
     for l in refused.iter().chain(&lines) {
         eprintln!("  {l}");
     }
-    assert!(models > 200 && refused.is_empty() && only_old.is_empty() && hips_same == hips_n);
+    assert!(models > 200 && refused.is_empty() && hips_same == hips_n);
+    assert!(only_old.keys().all(|k| k.contains("every bone was offered")), "{only_old:?}");
     // Float rounding of two f32 chains; a flipped sign is the same turn.
     assert!(dp < 2e-3 && dq < 1e-5, "{dp} {dq}");
     assert!(only_new.keys().all(|k| k.contains("no weights") || k.contains("top four") || k.contains("bone -1")), "{only_new:?}");
