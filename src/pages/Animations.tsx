@@ -8,7 +8,7 @@ type CameraReport = { changed: string[]; skipped: string[]; error: string | null
 type AnimHero = { variation: string; skeleton: string; model: string | null; in_mod: boolean; cameras?: CameraReport };
 type GraphRow = { path: string; name: string; edited: number };
 type Slot = { index: number; clip: string; used_by: string[]; looping: boolean };
-type GraphView = { info: { variation: string; skeleton: string; slots: Slot[] }; swaps: Record<string, string>; loops?: Record<string, boolean> };
+type GraphView = { info: { variation: string; skeleton: string; slots: Slot[] }; swaps: Record<string, string>; loops?: Record<string, boolean>; own_pose: number[] };
 type Clip = { clip: string; name: string; duration: number; frames: number; additive: boolean; head_turn: number | null; softened: boolean; embedded: string | null };
 
 /** Head turns past this twist a bare neck visibly (most gameplay clips stay under 25°). */
@@ -43,7 +43,7 @@ const screenOf = (node: string) => {
 export default function Animations({ epoch }: { active?: boolean; epoch: number }) {
   const [heroes, setHeroes] = useState<AnimHero[] | null>(null);
   const [hero, setHero] = useState<string>("");
-  const [graphs, setGraphs] = useState<GraphRow[]>([]);
+  const [graphs, setGraphs] = useState<GraphRow[] | null>(null);
   const [graph, setGraph] = useState<string>("");
   const [view, setView] = useState<GraphView | null>(null);
   const [clips, setClips] = useState<Clip[]>([]);
@@ -168,7 +168,10 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
   if (!heroes) return <p className="muted" style={{ padding: 20 }}>Looking for hero animations…</p>;
   if (!heroes.length) return <p className="muted" style={{ padding: 20 }}>No hero animation graphs found. Link the game VPK in the VPK Browser.</p>;
 
-  const g = graphs.find((x) => x.path === graph);
+  const g = graphs?.find((x) => x.path === graph);
+  const noGraphs = graphs?.length === 0;
+  // A menu slot shows the hero by itself, so a clip that only adds motion cannot play there.
+  const refused = (c: Clip) => !!pickFor && c.additive && !!view?.own_pose.includes(pickFor.index);
   const slots = view?.info.slots ?? [];
 
   return (
@@ -189,7 +192,7 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
         {h?.cameras?.error && <p className="vfx-err small">Could not check the camera points: {h.cameras.error}</p>}
         <div className="step-head" style={{ marginTop: 8 }}><span className="step-n">2</span> Pick when it plays</div>
         <ul>
-          {graphs.map((x) => (
+          {graphs?.map((x) => (
             <li key={x.path}>
               <button className={"vfx-file" + (x.path === graph ? " active" : "")} onClick={() => setGraph(x.path)} title={x.path}>
                 <span className="vfx-file-name">{graphLabel(x.name)}</span>
@@ -202,15 +205,15 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
 
       <main className="vfx-main">
         <div className="vfx-head">
-          <h2>{g ? graphLabel(g.name) : "No graph"}</h2>
+          <h2>{g ? graphLabel(g.name) : noGraphs ? "No animations to change" : "Reading…"}</h2>
           <span className="muted small">{graph}</span>
         </div>
-        {err && <p className="vfx-err">{err}</p>}
+        {err && !pickFor && <p className="vfx-err">{err}</p>}
 
         <div className="vfx-card">
           <div className="step-head"><span className="step-n">3</span> What plays where</div>
           {slots.length === 0 ? (
-            <p className="muted small">{view ? "This graph plays no clips of its own." : "Reading…"}</p>
+            <p className="muted small">{view ? "This graph plays no clips of its own." : noGraphs ? "The game has no animation graph for this hero." : "Reading…"}</p>
           ) : (
             <table className="vfx-table anim-table">
               <thead>
@@ -294,6 +297,7 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
               ? `Choose a new clip for ${[...new Set(pickFor.used_by.map(screenOf))].join(", ") || "this slot"}`
               : `All of ${heroLabel(hero, heroNames)}'s animations (${clips.length})`}
           </div>
+          {err && pickFor && <p className="vfx-err">{err}</p>}
           <input className="anim-search" placeholder="Search animations (idle, select, taunt…)" value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className="anim-clips">
             {shown.map((c) => {
@@ -328,7 +332,12 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
                     <Eye size={14} />
                   </button>
                   {pickFor && (
-                    <button className="primary" disabled={!!current} onClick={() => swap(pickFor, c.clip, c)}>
+                    <button
+                      className="primary"
+                      disabled={!!current || refused(c)}
+                      title={refused(c) ? "Only adds motion on top of another animation, so it can't play here by itself." : undefined}
+                      onClick={() => swap(pickFor, c.clip, c)}
+                    >
                       {current ? "Playing" : "Use this"}
                     </button>
                   )}
