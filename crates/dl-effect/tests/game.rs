@@ -1,4 +1,5 @@
 //! Effects of the installed game: `cargo test -p dl-effect --release --test game -- --ignored --nocapture`.
+#![allow(clippy::unwrap_used, reason = "a test")]
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -11,21 +12,24 @@ use s2_vpk::VpkArchive;
 const FIRST: &str = "particles/abilities/astro/astro_marksman_projectile_impact_flash.vpcf_c";
 const SECOND: &str = "particles/abilities/disarm_projectile_impact_flash.vpcf_c";
 
-struct Game(VpkArchive);
+/// The game's pack and the engine's below it.
+struct Game([VpkArchive; 2]);
 
 impl Files for Game {
     fn read(&self, path: &str) -> Result<Vec<u8>, String> {
-        self.0.get(path).ok_or("not found".to_string()).and_then(|e| self.0.read(e).map_err(|e| e.to_string()))
+        let (pack, e) = self.0.iter().find_map(|p| Some((p, p.get(path)?))).ok_or("not found")?;
+        pack.read(e).map_err(|e| e.to_string())
     }
     fn has(&self, path: &str) -> bool {
-        self.0.get(path).is_some()
+        self.0.iter().any(|p| p.get(path).is_some())
     }
 }
 
 fn game() -> (Arc<Game>, Tables) {
-    let install = Corpus::open().expect("the game install was not found").install().clone();
+    let install = Corpus::open().unwrap().install().clone();
     let dll = std::fs::read(install.root().join("game/bin/win64/particles.dll")).unwrap();
-    (Arc::new(Game(VpkArchive::open(install.game_vpk()).unwrap())), Tables::from_game(&dll).unwrap())
+    let packs = [install.game_vpk(), install.core_dir().join("pak01_dir.vpk")].map(|p| VpkArchive::open(p).unwrap());
+    (Arc::new(Game(packs)), Tables::from_game(&dll).unwrap())
 }
 
 #[test]
@@ -49,7 +53,7 @@ fn the_first_two_effects_are_exact() {
 #[ignore = "reads every effect of the installed game"]
 fn every_effect_opens() {
     let (files, tables) = game();
-    let paths: Vec<String> = files.0.entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vpcf_c")).collect();
+    let paths: Vec<String> = files.0[0].entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vpcf_c")).collect();
     let (mut exact, mut seen, mut slow, mut gone, mut busiest) = (0, 0, Vec::new(), std::collections::BTreeMap::new(), (0, String::new()));
     for path in &paths {
         let started = Instant::now();
