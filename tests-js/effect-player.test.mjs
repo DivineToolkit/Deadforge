@@ -54,16 +54,17 @@ test("an effect that ends rests and starts over", async () => {
 });
 
 test("a slow simulation is told, and nothing is skipped", async () => {
-  let give;
+  const waiting = [];
   const b = backend(Infinity, 1);
-  const p = new Player((from, count) => new Promise((r) => (give = async () => r(await b.fetch(from, count)))));
+  const p = new Player((from, count) => new Promise((r) => waiting.push(async () => r(await b.fetch(from, count)))));
   const seen = [];
   for (let i = 0; i < 400; i++) {
     if (p.advance(1 / 60)) seen.push(p.frame.tick);
-    if (i % 8 === 0) await give?.();
+    if (i % 8 === 0) await waiting.shift()?.();
     await settle();
   }
   assert.equal(p.slow, true);
+  assert.ok(seen.length > 20, `${seen.length}`);
   seen.forEach((t, i) => i && assert.equal(t, seen[i - 1] + 1));
 });
 
