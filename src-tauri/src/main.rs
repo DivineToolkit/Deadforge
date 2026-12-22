@@ -8,6 +8,7 @@ mod cache;
 mod command_golden;
 #[cfg(test)]
 mod creator_tests;
+mod effect;
 mod extra;
 #[cfg(test)]
 mod golden;
@@ -69,6 +70,8 @@ struct AppState {
     page_pending: std::sync::atomic::AtomicBool,
     /// Files in the addons folder this app backed up or wrote since it started.
     packed: Mutex<std::collections::HashMap<std::path::PathBuf, Packed>>,
+    /// The Effects page's effect.
+    effect: effect::Playing,
 }
 
 impl AppState {
@@ -3581,6 +3584,12 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             packing::model_thumb_glb,
             packing::dir_samples,
             extra::redo,
+            effect::effect_list,
+            effect::effect_open,
+            effect::effect_frames,
+            effect::effect_change,
+            effect::effect_texture,
+            effect::effect_close,
             page_pending,
             quit
         ])

@@ -39,10 +39,11 @@ impl Effect {
                 add_reasons(p, reasons);
             }
         }
-        let children = file.system().children().iter().map(|c| child(c, &*files)).collect();
+        let children: Vec<Child> = file.system().children().iter().map(|c| child(c, &*files)).collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let active = || lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
-        let exact = state == TableState::Verified && program.is_exact() && active().all(|p| p.state == PartState::Exact);
+        let whole = children.iter().all(|c| c.disabled);
+        let exact = state == TableState::Verified && whole && program.is_exact() && active().all(|p| p.state == PartState::Exact);
         let info = EffectInfo {
             path: path.to_owned(),
             table: Table { state, why },
@@ -63,6 +64,8 @@ impl Effect {
         let Some(tables) = self.tables.clone() else { return Ok(None) };
         let names = self.info.textures.iter().map(|t| t.name.clone()).collect();
         let (session, probe) = Session::start(self.program.clone(), tables, Arc::clone(&self.files), names)?;
+        // The light of a map is not there.
+        self.info.exact &= !probe.lit;
         self.info.probe = Some(probe);
         Ok(Some(session))
     }

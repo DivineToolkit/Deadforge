@@ -105,7 +105,7 @@ pub struct Probe {
 pub struct EffectInfo {
     pub path: String,
     pub table: Table,
-    /// Every part and every picture runs as in the game, with the game's checked numbers.
+    /// Every part, picture and child runs as in the game, with the game's checked numbers.
     pub exact: bool,
     pub lists: Vec<PartList>,
     /// What the system itself asks for and does not get.
