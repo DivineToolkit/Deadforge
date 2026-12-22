@@ -6,7 +6,7 @@ import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { toast } from "../lib/toast";
 import { AudioLines, ChevronDown, ChevronRight, Copy, Download, FolderInput, MoreHorizontal, Pause, Play, Repeat, RotateCcw, Search, SkipBack, SkipForward, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, useExternalEdits } from "../lib/edits";
+import { invoke, invokeGroup, useExternalEdits } from "../lib/edits";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -163,7 +163,9 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
 
   async function revertClips(clips: string[]) {
     try {
-      for (const clip of clips) await invoke("voice_revert", { clip });
+      await invokeGroup("undo voiceline", async (call) => {
+        for (const clip of clips) await call("voice_revert", { clip });
+      });
     } catch (e) {
       fail(e);
       // The clips before the failed one are reverted.

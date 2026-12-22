@@ -33,14 +33,15 @@ pub struct History {
     pub ex_cache: Mutex<Vec<(String, Arc<(dl_preview::SessionSummary, Vec<u8>)>)>>,
 }
 
-fn restore(s: &AppState, mut v: Edits) {
+/// An older step as it is put back: its events files follow the archive there is now.
+fn restored(s: &AppState, mut v: Edits) -> Edits {
     if s.history.archive_changed.load(Ordering::Relaxed) {
         if let Some(l) = held(&s.vpk).clone() {
             rebuild_all_events(&mut v, &l, || events_map(s, &l));
         }
     }
-    *held(&s.store) = v;
     s.preview_cache.lock().unwrap().clear();
+    v
 }
 
 fn count(s: &AppState) -> usize {
@@ -99,9 +100,10 @@ fn discard_checkpoint(s: &AppState) {
 /// Put the edits back to the last checkpoint. Returns what was undone.
 #[tauri::command]
 pub fn undo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
-    let now = state.edits();
-    let (label, snap) = held(&state.history.steps).undo(now)?;
-    restore(&state, snap);
+    let mut g = held(&state.store);
+    let (label, snap) = held(&state.history.steps).undo(g.clone())?;
+    *g = restored(&state, snap);
+    drop(g);
     let _ = app.emit_to("viewer", "textures-changed", ());
     Some(label)
 }
@@ -109,9 +111,10 @@ pub fn undo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>)
 /// Do the last undone change again. Returns what it was.
 #[tauri::command]
 pub fn redo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
-    let now = state.edits();
-    let (label, snap) = held(&state.history.steps).redo(now)?;
-    restore(&state, snap);
+    let mut g = held(&state.store);
+    let (label, snap) = held(&state.history.steps).redo(g.clone())?;
+    *g = restored(&state, snap);
+    drop(g);
     let _ = app.emit_to("viewer", "textures-changed", ());
     Some(label)
 }
@@ -152,21 +155,31 @@ fn saves_root(_vpk: &Path) -> PathBuf {
 }
 
 /// Write every edit of the opened VPK to disk, so nothing is lost and it can be applied later.
-/// Refuses to replace a save that was not loaded, unless `replace`.
+/// Refuses to replace a save that was not loaded, unless `replace`. An edit that ends meanwhile stays unsaved.
 #[tauri::command(async)]
 pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<EditState, String> {
     if edit_state_of(&state).unloaded_save && replace != Some(true) {
         return Err("You saved changes for this mod before and did not restore them. Nothing was saved, so they are still there.".into());
     }
-    let layers = open_archive(&state)?;
+    let (of, layers, snap) = {
+        let g = held(&state.store);
+        (state.mod_no(), open_archive(&state)?, g.clone())
+    };
     let dir = save_dir_for(layers.top().dir_path());
-    let snap = state.edits();
     let v = view_of(layers.clone(), &snap);
     let below = |k: Kind, p: &str| v.below(k, p).ok().map(|b| (crc32fast::hash(&b), b.len()));
     let vpk = layers.top().dir_path().display().to_string();
     saves::write(&dir, &vpk, saves::game_build(&layers), &snap, &below, &mut held(&state.history.names))?;
-    held(&state.history.steps).saved();
-    state.history.save_known.store(true, Ordering::Relaxed);
+    #[cfg(test)]
+    state.let_happen();
+    let g = held(&state.store);
+    if state.mod_no() == of {
+        state.history.save_known.store(true, Ordering::Relaxed);
+        if g.same_as(&snap) {
+            held(&state.history.steps).saved();
+        }
+    }
+    drop(g);
     Ok(edit_state_of(&state))
 }
 
@@ -182,15 +195,17 @@ pub struct Loaded {
 /// Bring back the edits saved for the opened VPK (they replace the current ones).
 #[tauri::command(async)]
 pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<Loaded, String> {
+    let of = state.mod_no();
     let layers = open_archive(&state)?;
     let (s, notes) = load_saved(&save_dir_for(layers.top().dir_path()), &layers, || events_map(&state, &layers))?;
-    let before = state.edits();
+    let mut g = state.edits_of(of)?;
     {
         let mut h = held(&state.history.steps);
-        h.push("load saved changes".into(), before);
+        h.push("load saved changes".into(), g.clone());
         h.saved();
     }
-    restore(&state, s);
+    *g = restored(&state, s);
+    drop(g);
     state.history.save_known.store(true, Ordering::Relaxed);
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(Loaded { state: edit_state_of(&state), notes })
@@ -620,7 +635,7 @@ pub fn extractor_image(path: String, max: Option<u32>, state: State<AppState>) -
 }
 
 /// Changes not saved yet.
-pub fn is_dirty(state: &tauri::State<crate::AppState>) -> bool {
+pub fn is_dirty(state: &AppState) -> bool {
     held(&state.history.steps).dirty()
 }
 

@@ -346,6 +346,7 @@ fn clean_svg(text: &str) -> Result<String, String> {
 /// language, has none, and writes the hero's name instead.
 #[tauri::command(async)]
 pub fn hero_title_set(code: String, svg: String, state: State<AppState>) -> Result<(), String> {
+    let of = state.mod_no();
     let svg = plain_svg(&svg)?;
     let h = hero(&state, &code)?;
     if h.titles.is_empty() {
@@ -356,8 +357,7 @@ pub fn hero_title_set(code: String, svg: String, state: State<AppState>) -> Resu
     for p in &h.titles {
         made.push((p.clone(), title_file(&l.read(p).map_err(|e| format!("{p}: {e}"))?, &svg)?));
     }
-    super::held(&state.store).tex_edits.extend(made.into_iter().map(|(p, bytes)| (p, TexEdit::new(bytes.into(), 0.0))));
-    Ok(())
+    super::put(&state, of, |e| e.tex_edits.extend(made.into_iter().map(|(p, bytes)| (p, TexEdit::new(bytes.into(), 0.0)))))
 }
 
 #[tauri::command(async)]
@@ -650,6 +650,7 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
     if let Some(n) = &name {
         name_check(n)?;
     }
+    let of = state.mod_no();
     let v = view(&state)?;
     let l = v.layers();
     let mut found = false;
@@ -664,16 +665,15 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
         return Err("the game's name files were not found: link the game VPK first".into());
     }
     let made = renamed_all(&files, &code, name.as_deref())?;
-    let mut g = super::held(&state.store);
-    let edits = &mut g.tex_edits;
-    for ((path, _, base), new) in files.into_iter().zip(made) {
-        if new == base {
-            edits.remove(&path);
-        } else {
-            edits.insert(path, TexEdit::new(new.into(), 0.0));
+    super::put(&state, of, |e| {
+        for ((path, _, base), new) in files.into_iter().zip(made) {
+            if new == base {
+                e.tex_edits.remove(&path);
+            } else {
+                e.tex_edits.insert(path, TexEdit::new(new.into(), 0.0));
+            }
         }
-    }
-    Ok(())
+    })
 }
 
 /// How many changes `paths` are to a person: a rename is one, though it is a file per language,

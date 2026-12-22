@@ -638,6 +638,7 @@ pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) 
 /// defaults remove the edit.
 #[tauri::command(async)]
 pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) -> Result<PhysApplied, String> {
+    let of = state.mod_no();
     let bytes = current_model(&path, &state)?;
     let donors = if settings.builds() {
         let layers = open_archive(&state)?;
@@ -648,12 +649,12 @@ pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) 
     match tune(bytes, &settings, &donors)? {
         Some((bytes, applied)) => {
             let skipped = applied.skipped;
-            super::held(&state.store).phys_edits.insert(path, PhysEdit { bytes: bytes.into(), settings, skipped });
+            super::put(&state, of, |e| e.phys_edits.insert(path, PhysEdit { bytes: bytes.into(), settings, skipped }))?;
             super::held(&state.preview_cache).clear();
             Ok(applied)
         }
         None => {
-            super::held(&state.store).phys_edits.remove(&path);
+            super::put(&state, of, |e| e.phys_edits.remove(&path))?;
             super::held(&state.preview_cache).clear();
             Ok(PhysApplied { changed: 0, skipped: 0 })
         }
@@ -667,9 +668,10 @@ pub(crate) fn group_ids(bytes: &[u8]) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub fn phys_revert(path: String, state: State<AppState>) {
-    super::held(&state.store).phys_edits.remove(&path);
+pub fn phys_revert(path: String, state: State<AppState>) -> Result<(), String> {
+    super::put(&state, state.mod_no(), |e| e.phys_edits.remove(&path))?;
     super::held(&state.preview_cache).clear();
+    Ok(())
 }
 
 #[tauri::command]

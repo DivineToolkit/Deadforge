@@ -9,7 +9,7 @@ import { ask } from "./ask";
 import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
 import { afterPending, hasPending, onPending, setPending } from "./pending";
-import { asOneStep, forgetSteps, noteEdit, redoStep, refuseHalfDone, undoStep } from "./undo";
+import { LEFT, asOneStep, editsRunning, forgetSteps, noteEdit, onMod, openingMod, redoStep, settled, undoStep } from "./undo";
 
 const EDIT_LABELS: Record<string, string> = {
   voice_replace: "replace voiceline",
@@ -47,28 +47,55 @@ export function notifyEdits(external = false) {
 export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   const label = EDIT_LABELS[cmd];
   if (cmd === "pack_vpk" || cmd === "test_in_game") {
+    await settled();
     const s = await coreInvoke<EditState>("edit_state").catch(() => null);
     if (s?.dirty || hasPending()) throw "Save your changes first (the Save button at the top, or Ctrl+S).";
   }
-  if (!label) {
-    const r = await coreInvoke<T>(cmd, args, options);
-    if (cmd === "open_vpk") forgetSteps();
+  if (cmd === "open_vpk") {
+    const r = await openingMod(() => coreInvoke<T>(cmd, args, options));
+    forgetSteps();
     return r;
   }
-  await coreInvoke("undo_checkpoint", { label }).catch(() => {});
-  try {
-    const r = await coreInvoke<T>(cmd, args, options);
-    noteEdit();
-    notifyEdits();
+  if (!label) return coreInvoke<T>(cmd, args, options);
+  return edit(label, async (call) => {
+    const r = await call<T>(cmd, args, options);
     if (cmd === "model_replace" || cmd === "model_revert") {
       const a = args as { target?: string; targets?: string[] | null };
       window.dispatchEvent(new CustomEvent("df-models", { detail: a.target ? [a.target] : (a.targets ?? null) }));
     }
     return r;
-  } catch (e) {
-    await coreInvoke("undo_discard").catch(() => {});
-    throw e;
-  }
+  });
+}
+
+/** One undo step on the mod that is open now; dropped, with a note, once another one is open. */
+function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>): Promise<T> {
+  const still = onMod();
+  return asOneStep(async () => {
+    let done = false;
+    try {
+      await still();
+      await coreInvoke("undo_checkpoint", { label }).catch(() => {});
+      return await run((async (cmd: string, args?: InvokeArgs, options?: InvokeOptions) => {
+        await still();
+        const r = await coreInvoke(cmd, args, options);
+        if (cmd in EDIT_LABELS) done = true;
+        return r;
+      }) as typeof coreInvoke);
+    } catch (e) {
+      if (e === LEFT) toast(LEFT);
+      throw e;
+    } finally {
+      // The steps of a mod that was left are gone already.
+      const here = await still().then(
+        () => true,
+        () => false,
+      );
+      if (here && done) {
+        noteEdit();
+        notifyEdits();
+      } else if (here) await coreInvoke("undo_discard").catch(() => {});
+    }
+  });
 }
 
 const backend = (cmd: "undo" | "redo") => async () => {
@@ -98,9 +125,9 @@ export function usePending(on: boolean, apply: () => Promise<unknown>) {
   }, [on, me]);
 }
 
-/** Saves the mod's changes, with those a page has not put in yet. */
+/** Saves the mod's changes, with those a page has not put in yet and those being made. */
 export async function saveEdits(): Promise<EditState> {
-  refuseHalfDone();
+  await settled();
   return afterPending(saveNow);
 }
 
@@ -125,7 +152,7 @@ async function saveNow(): Promise<EditState> {
 /** Before the opened mod is closed: asks what to do with changes that are not saved. */
 export function leaveMod(why: "open" | "close"): Promise<Leave> {
   return decideLeave({
-    unsaved: async () => hasPending() || (await coreInvoke<EditState>("edit_state")).dirty,
+    unsaved: async () => hasPending() || editsRunning() || (await coreInvoke<EditState>("edit_state")).dirty,
     ask: () =>
       ask({
         title: "Save your changes first?",
@@ -158,7 +185,7 @@ export async function offerSaved(): Promise<void> {
 }
 
 export async function restoreEdits(): Promise<EditState> {
-  const r = await coreInvoke<EditState & { notes?: string[] }>("edits_load");
+  const r = await asOneStep(() => coreInvoke<EditState & { notes?: string[] }>("edits_load"));
   noteEdit();
   notifyEdits(true);
   if (r.notes?.length) {
@@ -215,21 +242,4 @@ export function useEditState(epoch = 0): EditState | null {
 }
 
 /** Several edits that count as one step for Ctrl+Z. */
-export function invokeGroup(label: string, run: (call: typeof coreInvoke) => Promise<void>): Promise<void> {
-  return asOneStep(async () => {
-    await coreInvoke("undo_checkpoint", { label }).catch(() => {});
-    let done = false;
-    try {
-      await run((async (cmd: string, args?: InvokeArgs, options?: InvokeOptions) => {
-        const r = await coreInvoke(cmd, args, options);
-        if (cmd in EDIT_LABELS) done = true;
-        return r;
-      }) as typeof coreInvoke);
-    } finally {
-      if (done) {
-        noteEdit();
-        notifyEdits();
-      } else await coreInvoke("undo_discard").catch(() => {});
-    }
-  });
-}
+export const invokeGroup = (label: string, run: (call: typeof coreInvoke) => Promise<void>): Promise<void> => edit(label, run);

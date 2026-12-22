@@ -9,11 +9,11 @@ use serde_json::{json, Value};
 use super::command_golden::harness::{Harness, Reply};
 use super::{held, physics::PhysEdit, seams, AnimEdit, Blob, Edits, MatEdit, TexEdit};
 
-const LINE: &str = "sounds/vo/a/a_01.vsnd_c";
-const OTHER_LINE: &str = "sounds/vo/a/b_01.vsnd_c";
+pub(super) const LINE: &str = "sounds/vo/a/a_01.vsnd_c";
+pub(super) const OTHER_LINE: &str = "sounds/vo/a/b_01.vsnd_c";
 
 /// `game/citadel/pak01_dir.vpk` with its `addons`, and a folder of mods; gone when dropped.
-struct Files(PathBuf);
+pub(super) struct Files(pub PathBuf);
 
 impl Drop for Files {
     fn drop(&mut self) {
@@ -22,7 +22,7 @@ impl Drop for Files {
 }
 
 impl Files {
-    fn new() -> Files {
+    pub(super) fn new() -> Files {
         static N: AtomicU32 = AtomicU32::new(0);
         let f = Files(std::env::temp_dir().join(format!("df-creator-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))));
         let _ = std::fs::remove_dir_all(&f.0);
@@ -34,43 +34,43 @@ impl Files {
         f
     }
 
-    fn citadel(&self) -> PathBuf {
+    pub(super) fn citadel(&self) -> PathBuf {
         self.0.join("game").join("citadel")
     }
 
-    fn addons(&self) -> PathBuf {
+    pub(super) fn addons(&self) -> PathBuf {
         self.citadel().join("addons")
     }
 
-    fn game_vpk(&self) -> PathBuf {
+    pub(super) fn game_vpk(&self) -> PathBuf {
         self.citadel().join("pak01_dir.vpk")
     }
 
     /// Writes the game's archive.
-    fn game(&self, files: Vec<(String, Vec<u8>)>) {
+    pub(super) fn game(&self, files: Vec<(String, Vec<u8>)>) {
         s2_vpk::write_vpk(self.game_vpk(), &files).unwrap();
     }
 
     /// A mod holding one file of its own.
-    fn a_mod(&self, name: &str) -> PathBuf {
+    pub(super) fn a_mod(&self, name: &str) -> PathBuf {
         let p = self.0.join("mods").join(name);
         s2_vpk::write_vpk(&p, &[(format!("{name}.txt"), b"mod".to_vec())]).unwrap();
         p
     }
 }
 
-fn open_with(h: &Harness, f: &Files, path: &Path, more: Value) -> Reply {
+pub(super) fn open_with(h: &Harness, f: &Files, path: &Path, more: Value) -> Reply {
     let mut args = json!({ "path": path, "gamePath": f.game_vpk() });
     args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     h.call("open_vpk", args)
 }
 
-fn open(h: &Harness, f: &Files, path: &Path) {
+pub(super) fn open(h: &Harness, f: &Files, path: &Path) {
     open_with(h, f, path, json!({})).ok();
 }
 
 /// An edit as the page makes it: a checkpoint first.
-fn edit(h: &Harness, cmd: &str, args: Value) -> Reply {
+pub(super) fn edit(h: &Harness, cmd: &str, args: Value) -> Reply {
     h.call("undo_checkpoint", json!({ "label": cmd })).ok();
     let r = h.call(cmd, args);
     if matches!(r, Reply::Err(_)) {
@@ -79,11 +79,11 @@ fn edit(h: &Harness, cmd: &str, args: Value) -> Reply {
     r
 }
 
-fn mute(h: &Harness, clip: &str) {
+pub(super) fn mute(h: &Harness, clip: &str) {
     edit(h, "voice_mute_clips", json!({ "clips": [clip], "mute": true })).ok();
 }
 
-fn error(r: Reply) -> String {
+pub(super) fn error(r: Reply) -> String {
     match r {
         Reply::Err(e) => e.as_str().unwrap().to_string(),
         other => panic!("no error: {other:?}"),
@@ -167,7 +167,7 @@ fn a_save_that_was_not_restored_is_never_replaced_by_itself() {
     assert_eq!(h.state().edits().voice_edits.keys().collect::<Vec<_>>(), [OTHER_LINE]);
 }
 
-fn paths(vpk: &Path) -> Vec<String> {
+pub(super) fn paths(vpk: &Path) -> Vec<String> {
     s2_vpk::VpkArchive::open(vpk).unwrap().entries().iter().map(|e| e.path().to_string()).collect()
 }
 
@@ -815,7 +815,7 @@ fn cameras_without_a_game_to_compare_with_say_so() {
     let h = Harness::new();
     let layers = std::sync::Arc::new(super::Layers::new(super::VpkArchive::open(&vpk).unwrap(), None));
     let state = h.state();
-    let (report, _) = super::repair_menu_cameras(&layers, &state, "models/heroes/a/a.vmdl_c");
+    let (report, _) = super::repair_menu_cameras(&layers, &state, state.mod_no(), "models/heroes/a/a.vmdl_c");
     assert!(report.unwrap().error.unwrap().contains("no game files are linked"));
 }
 
@@ -856,12 +856,13 @@ fn a_game_model_with_tuned_physics_is_listed_with_the_mod() {
 }
 
 /// A particle file of one constant colour that makes one particle.
-fn effect(color: [i64; 3]) -> Vec<u8> {
+pub(super) fn effect(color: [i64; 3]) -> Vec<u8> {
     use s2_kv3::{Compression, Document, Header, Node, Value as V, Version};
     let v = V::Object(vec![
         ("_class".into(), V::String("CParticleSystemDefinition".into())),
         ("m_nBehaviorVersion".into(), V::Int(12)),
         ("m_ConstantColor".into(), V::Array(color.map(V::Int).to_vec())),
+        ("m_Operators".into(), V::Array(Vec::new())),
         ("m_Emitters".into(), V::Array(vec![V::Object(vec![("_class".into(), V::String("C_OP_InstantaneousEmitter".into()))])])),
     ]);
     let header = Header { version: Version::V5, format: s2_particle::Format::Vpcf(66).guid().unwrap(), compression: Compression::None, dict_id: 0 };
@@ -1010,4 +1011,103 @@ fn a_swap_that_takes_one_material_leaves_the_copy_another_uses() {
     super::drop_built_on(&mut e, &[A.to_string()].into(), &Default::default());
     assert_eq!(e.mat_edits.keys().collect::<Vec<_>>(), [B]);
     assert!(e.mat_edits[B].textures.iter().all(|t| e.tex_edits.contains_key(t)));
+}
+
+#[test]
+fn an_edit_that_ends_after_a_save_is_not_called_saved() {
+    let f = Files::new();
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    mute(&h, LINE);
+    // The page's order when Ctrl+S falls into a slow change.
+    h.call("undo_checkpoint", json!({ "label": "mute" })).ok();
+    assert_eq!(h.call("edits_save", json!({})).ok()["dirty"], false);
+    h.call("voice_mute_clips", json!({ "clips": [OTHER_LINE], "mute": true })).ok();
+    let now = h.call("edit_state", json!({})).ok().clone();
+    assert_eq!((&now["edits"], &now["dirty"]), (&json!(2), &json!(true)));
+    assert!(super::has_unsaved(&h.state()));
+    assert!(error(open_with(&h, &f, &f.a_mod("two_dir.vpk"), json!({}))).contains("not saved"));
+    // It ends while the save is being written.
+    *held(&h.state().meanwhile) = Some(Box::new(|s| {
+        super::put(s, s.mod_no(), |e| e.voice_muted.insert("sounds/late.vsnd_c".into())).unwrap();
+    }));
+    assert_eq!(h.call("edits_save", json!({})).ok()["dirty"], true);
+    assert_eq!(h.call("edits_save", json!({})).ok()["dirty"], false);
+    h.call("voice_revert", json!({ "clip": LINE })).ok();
+    assert_eq!(h.call("edit_state", json!({})).ok()["dirty"], true);
+    assert_eq!(h.call("edits_load", json!({})).ok()["edits"], 2);
+}
+
+/// Every kind of edit that can run for a while: the mod it is made on and the command.
+fn slow_edits(f: &Files) -> Vec<(&'static str, Value)> {
+    let cut_out = f.image("cut.png", cut(true, NEW));
+    let whole = f.image("whole.png", solid(NEW));
+    let sound = f.image("tone.wav", dl_voice::testdata::wav(44100, 1, 4410));
+    let recolor = json!({ "mode": "pick", "color": [0, 0, 200], "keepBrightness": false });
+    let hat = "particles/hat.vpcf_c";
+    let tuned = json!({ "groups": { "b:skirt": { "stiffness": 0.5 } } });
+    vec![
+        ("texture_image", json!({ "path": SKIN, "pngPath": whole })),
+        ("texture_image", json!({ "path": A, "pngPath": cut_out })),
+        ("texture_alpha", json!({ "path": "m/other.vtex_c", "pngPath": cut_out })),
+        ("texture_alpha", json!({ "path": A, "pngPath": cut_out })),
+        ("texture_revert", json!({ "paths": null })),
+        ("voice_replace", json!({ "clips": [LINE], "audioPath": sound })),
+        ("voice_replace_spread", json!({ "clips": [LINE], "audioPaths": [sound] })),
+        ("voice_mute_clips", json!({ "clips": [LINE], "mute": true })),
+        ("voice_mute_clips", json!({ "clips": [LINE], "mute": false })),
+        ("voice_revert", json!({ "clip": LINE })),
+        ("vfx_apply", json!({ "paths": [hat], "recolor": recolor })),
+        ("vfx_heat", json!({ "paths": [hat], "stops": [{ "pos": 0.0, "rgb": [255, 255, 255] }, { "pos": 1.0, "rgb": [128, 0, 0] }] })),
+        ("vfx_hide", json!({ "paths": [hat] })),
+        ("vfx_revert", json!({ "paths": null })),
+        ("anim_revert", json!({ "graph": null })),
+        ("model_replace", json!({ "target": "m/a.vmdl_c", "source": f.models("skins_dir.vpk", 1), "model": "m/a.vmdl_c" })),
+        ("model_revert", json!({ "targets": null })),
+        ("phys_apply", json!({ "path": HAT, "settings": tuned })),
+        ("phys_revert", json!({ "path": HAT })),
+        ("hero_name_set", json!({ "code": "astro", "name": "Doc" })),
+        ("edits_load", json!({})),
+    ]
+}
+
+const HAT: &str = "models/heroes_staging/hat/hat.vmdl_c";
+
+#[test]
+fn an_edit_that_ends_after_another_mod_was_opened_is_dropped() {
+    let f = Files::new();
+    let paths = &dl_data::newest().paths.localization;
+    let names = f.citadel().join(&paths.hero_names);
+    std::fs::create_dir_all(&names).unwrap();
+    std::fs::write(names.join(&paths.hero_names_english), "\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"hero_astro:n\" \"Holliday\"\r\n\t}\r\n}\r\n").unwrap();
+    let game = |p: &str, b: Vec<u8>| (p.to_string(), b);
+    f.game(vec![game(LINE, clip(1, 44100, -1)), game("particles/hat.vpcf_c", effect([200, 40, 0])), game(HAT, crate::phys_add::tests::small_model(1))]);
+    let two = f.a_mod("two_dir.vpk");
+    let mut wrong = Vec::new();
+    for (cmd, args) in slow_edits(&f) {
+        let run = |leave: bool| {
+            let h = textured(&f, &[(A, material(&[], &[COLOR]))]);
+            h.call("edits_save", json!({ "replace": true })).ok();
+            h.call("undo_checkpoint", json!({ "label": cmd })).ok();
+            if leave {
+                let (two, game) = (two.display().to_string(), f.game_vpk().display().to_string());
+                *held(&h.state().meanwhile) = Some(Box::new(move |s| drop(super::open_mod(s, two, Some(game), true).unwrap())));
+            }
+            let r = h.call(cmd, args.clone());
+            (h, r)
+        };
+        // It works when the mod stays open.
+        if let (_, Reply::Err(e)) = run(false) {
+            wrong.push(format!("{cmd} {args}: {e}"));
+        }
+        let (h, r) = run(true);
+        if r != Reply::Err(json!(super::LEFT)) {
+            wrong.push(format!("{cmd} {args}: {r:?}"));
+        }
+        let now = h.call("edit_state", json!({})).ok().clone();
+        if (&now["edits"], &now["dirty"], &now["undo"]) != (&json!(0), &json!(false), &Value::Null) || !super::view(&h.state()).unwrap().edits().is_empty() {
+            wrong.push(format!("{cmd} {args}: the new mod has {now}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }

@@ -30,19 +30,46 @@ export function forgetSteps(owner?: object) {
   changed();
 }
 
-// Several changes that count as one step are being made.
-let running = 0;
-/** Undo, redo and saving wait until `run` is over. */
+// Changes to the mod that are being made.
+const running = new Set<Promise<unknown>>();
+/** Undo and redo refuse, and a save waits, until `run` is over. */
 export async function asOneStep<T>(run: () => Promise<T>): Promise<T> {
-  running++;
+  const p = run();
+  running.add(p);
   try {
-    return await run();
+    return await p;
   } finally {
-    running--;
+    running.delete(p);
   }
 }
-export function refuseHalfDone() {
-  if (running) throw "Wait until the images are done.";
+export const editsRunning = () => running.size > 0;
+/** Every change being made is over, done or failed. */
+export async function settled(): Promise<void> {
+  while (running.size) await Promise.allSettled([...running]);
+}
+function refuseHalfDone() {
+  if (running.size) throw "Wait until the last change is done.";
+}
+
+/** The same words as the backend's. */
+export const LEFT =
+  "This change was not finished when you opened another mod, so it was dropped. Nothing was put into the mod you have open now.";
+let mod = 0;
+let opening: Promise<unknown> = Promise.resolve();
+/** Runs `open`, which opens another mod. */
+export async function openingMod<T>(open: () => Promise<T>): Promise<T> {
+  const p = open().then((r) => (mod++, r));
+  const before = opening;
+  opening = Promise.all([before, p.catch(() => {})]);
+  return p;
+}
+/** Remembers the open mod. What it returns throws once another one is open. */
+export function onMod(): () => Promise<void> {
+  const of = mod;
+  return async () => {
+    await opening;
+    if (mod !== of) throw LEFT;
+  };
 }
 
 export type Backend = { undo: () => Promise<string | null>; redo: () => Promise<string | null> };

@@ -72,6 +72,11 @@ impl<S> History<S> {
         self.before = None;
     }
 
+    /// An edit was written: it is not in any save yet, also when its checkpoint was made before the last save.
+    pub fn edited(&mut self) {
+        self.dirty = true;
+    }
+
     /// Everything is saved.
     pub fn saved(&mut self) {
         self.dirty = false;
@@ -185,6 +190,15 @@ mod tests {
         h.clear();
         assert_eq!(labels(&h), (None, None, false));
         assert_eq!(History::<u32>::default().levels, LEVELS);
+    }
+
+    #[test]
+    fn an_edit_written_after_a_save_is_unsaved() {
+        let mut h = History::new(30);
+        h.checkpoint("slow".into(), 0);
+        h.saved();
+        h.edited();
+        assert_eq!(labels(&h), (Some("slow"), None, true));
     }
 
     #[test]
