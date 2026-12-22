@@ -885,7 +885,7 @@ fn model_preview_glb(path: String, state: State<AppState>) -> Result<tauri::ipc:
 /// When the model is being built ahead of time, wait for that instead of building it twice.
 fn wait_built(state: &State<AppState>, path: &str) {
     for _ in 0..600 {
-        if !state.preview_building.lock().unwrap().contains(path) {
+        if !held(&state.preview_building).contains(path) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -946,23 +946,31 @@ fn vpk_overview(state: State<AppState>) -> Result<VpkOverview, String> {
 #[tauri::command(async)]
 fn model_prepare<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String, state: State<AppState>) {
     ensure_viewer_window(&app, false);
-    if cached(&state, &path).is_some() || !state.preview_building.lock().unwrap().insert(path.clone()) {
+    if cached(&state, &path).is_some() {
         return;
     }
+    let Some(_building) = Building::start(&state.preview_building, &path) else { return };
     let _ = prepare(&state, &path);
-    state.preview_building.lock().unwrap().remove(&path);
+}
+
+/// A model being built; no longer so when dropped, after a panic too.
+struct Building<'a>(&'a Mutex<std::collections::BTreeSet<String>>, &'a str);
+impl<'a> Building<'a> {
+    fn start(all: &'a Mutex<std::collections::BTreeSet<String>>, path: &'a str) -> Option<Self> {
+        let new = held(all).insert(path.to_string());
+        new.then(|| Self(all, path))
+    }
+}
+impl Drop for Building<'_> {
+    fn drop(&mut self) {
+        held(self.0).remove(self.1);
+    }
 }
 
 /// Open a model for the viewer window: decode it and list its clips and materials.
 #[tauri::command(async)]
 fn model_open(path: String, state: State<AppState>) -> Result<dl_preview::SessionSummary, String> {
-    // Being built already (asked ahead of time): wait for that instead of building it twice.
-    for _ in 0..600 {
-        if !state.preview_building.lock().unwrap().contains(&path) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+    wait_built(&state, &path);
     let p = prepare(&state, &path)?;
     *state.session.lock().unwrap() = Some(p.clone());
     Ok(p.summary.clone())
@@ -3833,6 +3841,17 @@ mod store_tests {
         let notes = super::retune_physics(&state, &["models/gone.vmdl_c".into()]);
         assert!(state.edits().phys_edits.contains_key("models/gone.vmdl_c"));
         assert!(notes.len() == 1 && notes[0].contains("not tuned again"), "{notes:?}");
+    }
+
+    #[test]
+    fn a_model_whose_building_panics_is_not_waited_for() {
+        let all = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _b = super::Building::start(&all, "m/a.vmdl_c").unwrap();
+            assert!(super::Building::start(&all, "m/a.vmdl_c").is_none(), "one at a time");
+            panic!("a broken model");
+        }));
+        assert!(r.is_err() && super::held(&all).is_empty());
     }
 
     #[test]
