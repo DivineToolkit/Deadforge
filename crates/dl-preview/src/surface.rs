@@ -49,12 +49,89 @@ enum Packed {
 /// The bits of a number, to sort by.
 type Bits = u32;
 
+/// Which texels of a colour a tint reaches.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Mask {
+    /// The red of a mask texture.
+    Red(String),
+    /// The alpha of a layer's colour texture, through its contrast and brightness.
+    Alpha(String, [Bits; 2]),
+}
+
+/// A material's colour tint, linear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Tint {
+    rgb: [Bits; 3],
+    /// 0 multiplies, 1 keeps the luminance, 2 multiplies twice over.
+    mode: i32,
+}
+
+impl Tint {
+    /// From the stored sRGB value, as `SrgbGammaToLinear` in the shader's expression reads it.
+    fn new(stored: [f32; 3], mode: i32) -> Self {
+        Tint { rgb: stored.map(|v| linear(v).to_bits()), mode }
+    }
+
+    /// What `MatrixColorTint3(tint, 0.85, mode)` makes of a linear colour.
+    fn apply(self, c: [f32; 3]) -> [f32; 3] {
+        let t = self.rgb.map(f32::from_bits);
+        match self.mode {
+            0 => std::array::from_fn(|k| c[k] * t[k]),
+            1 => {
+                let luma = [0.2125f32, 0.7154, 0.0721];
+                let long: f32 = luma.iter().map(|x| x * x).sum();
+                let y = |v: [f32; 3]| (0..3).map(|k| v[k] * luma[k] * luma[k] / long).sum::<f32>();
+                let (hi, lo) = (t[0].max(t[1]).max(t[2]), t[0].min(t[1]).min(t[2]));
+                let chroma = if hi == 0.0 { 0.0 } else { (hi - lo) / hi };
+                let light = 0.85 * chroma * chroma;
+                let (of_c, of_t) = (y(c), y(t));
+                std::array::from_fn(|k| (1.0 - chroma) * (c[k] - of_c) + (1.0 - light) * of_c + chroma * (t[k] - of_t) + light * of_t)
+            }
+            2 => std::array::from_fn(|k| c[k] * t[k] * 2.0),
+            _ => c,
+        }
+    }
+
+    fn changes_nothing(self) -> bool {
+        self.mode != 2 && self.rgb.map(f32::from_bits) == [1.0; 3]
+    }
+}
+
+fn linear(v: f32) -> f32 {
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// A linear value as an sRGB byte.
+fn encoded(v: f32) -> u8 {
+    let v = v.clamp(0.0, 1.0);
+    let v = if v <= 0.003_130_8 { v * 12.92 } else { v.powf(1.0 / 2.4) * 1.055 - 0.055 };
+    (v * 255.0).round() as u8
+}
+
+/// A colour texture with the material's tint where its mask lets it through.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Coat {
+    /// White when there is none.
+    file: Option<String>,
+    tint: Tint,
+    mask: Option<Mask>,
+}
+
 /// One picture of the file, by what it is made of.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Picture {
     Plain(String),
     /// Without its alpha, which holds something else.
     Opaque(String),
+    /// A tinted colour, without its alpha when `opaque`.
+    Tinted {
+        coat: Coat,
+        opaque: bool,
+    },
     /// Nothing when it is only a placeholder.
     Large(String),
     /// `small` keeps a placeholder.
@@ -82,7 +159,7 @@ enum Alpha {
 }
 
 struct Sheen {
-    tint: [f32; 3],
+    tint: Tint,
     /// These two are in the picture already when there is one.
     color: [f32; 3],
     roughness: f32,
@@ -90,7 +167,10 @@ struct Sheen {
 
 /// What a material says, before any picture is read.
 struct Look {
-    tint: [f32; 3],
+    tint: Tint,
+    mask: Option<Mask>,
+    /// The colour texture the tint goes on.
+    color: Option<String>,
     alpha: Alpha,
     /// The alpha a cut-out starts at.
     cutoff: f32,
@@ -114,7 +194,9 @@ struct Look {
 impl Default for Look {
     fn default() -> Self {
         Look {
-            tint: [1.0; 3],
+            tint: Tint::new([1.0; 3], 0),
+            mask: None,
+            color: None,
             alpha: Alpha::Opaque,
             cutoff: 0.5,
             opacity: 1.0,
@@ -193,7 +275,7 @@ fn look(m: &Material) -> Look {
     let cutoff = number(known.as_ref().map_or(Some("g_flAlphaTestReference"), |k| k.reference)).unwrap_or(0.5);
     let opacity = number(known.as_ref().and_then(|k| k.opacity)).filter(|_| alpha == Alpha::Blend).unwrap_or(1.0);
     let sheen = p.on("F_SHEEN").then(|| Sheen {
-        tint: p.rgb("g_vSheenColorTint1").unwrap_or([1.0; 3]),
+        tint: Tint::new(p.rgb("g_vSheenColorTint1").unwrap_or([1.0; 3]), p.int("g_nSheenTextureColorTintMode1").unwrap_or(0)),
         color: p.rgb("TextureSheenColor1").unwrap_or([1.0; 3]),
         roughness: p.vector("TextureSheenRoughness1").map(|v| v[0]).or(p.float("g_flSheenRoughness")).unwrap_or(0.5),
     });
@@ -238,6 +320,20 @@ fn look(m: &Material) -> Look {
         Some((n, Packed::HemiOct)) => Some((n.clone(), 2)),
         _ => p.texture(&["g_tRoughness"]).map(|t| (t, 0)),
     };
+    // The shaders that declare a tint mode and a tint mask.
+    let masked = pbr || shader == "environment_layer.vfx" || shader == "environment_blend.vfx";
+    let tint = Tint::new(p.rgb("g_vColorTint1").unwrap_or([1.0; 3]), p.int("g_nTextureColorTintMode1").filter(|_| masked).unwrap_or(0));
+    let mask = (masked && p.int("g_bMaskColorTint1") != Some(0))
+        .then(|| {
+            if pbr {
+                p.texture(&[if p.on("F_USE_NPR_LIGHTING") { "g_tTintMaskRimLightMask" } else { "g_tTintMask" }]).map(Mask::Red)
+            } else {
+                let [contrast, brightness, ..] = p.vector("g_vLayerTintMaskContrastBrightness1").unwrap_or([1.0, 0.0, 0.0, 0.0]);
+                color.clone().map(|c| Mask::Alpha(c, [contrast.to_bits(), brightness.to_bits()]))
+            }
+        })
+        .flatten();
+    let tinted = color.clone();
     let mut put = |used: &'static str, pic: Option<Picture>| {
         if let Some(x) = pic {
             pictures.insert(used, x);
@@ -255,7 +351,9 @@ fn look(m: &Material) -> Look {
         put(name, p.texture(&[name]).map(Picture::Plain));
     }
     Look {
-        tint: p.rgb("g_vColorTint1").unwrap_or([1.0; 3]),
+        tint,
+        mask,
+        color: tinted,
         alpha,
         cutoff,
         opacity,
@@ -276,7 +374,24 @@ fn look(m: &Material) -> Look {
 }
 
 impl Look {
-    fn gltf(self, g: &mut Glb, name: &str, made: &BTreeMap<Picture, Vec<u8>>) -> Surface {
+    /// A mask or a tint a factor cannot hold goes into the colour picture; else what is returned is the factor.
+    fn coat(&mut self, files: &dyn FileResolver, edge: u32) -> [f32; 3] {
+        let white = [1.0; 3];
+        if self.tint.changes_nothing() {
+            return white;
+        }
+        if self.mask.as_ref().is_some_and(|m| m.pixels(files, edge).is_none_or(|i| i.pixels().all(|p| p.0[0] == 255))) {
+            self.mask = None;
+        }
+        if self.mask.is_none() && (self.tint.mode == 0 || self.color.is_none()) {
+            return self.tint.apply(white);
+        }
+        let coat = Coat { file: self.color.clone(), tint: self.tint, mask: self.mask.clone() };
+        self.pictures.insert("color", Picture::Tinted { coat, opaque: self.alpha == Alpha::Opaque });
+        white
+    }
+
+    fn gltf(self, g: &mut Glb, factor: [f32; 3], name: &str, made: &BTreeMap<Picture, Vec<u8>>) -> Surface {
         // The picture of a use, when it could be read.
         let mut texture = |used: &str| {
             let pic = self.pictures.get(used)?;
@@ -284,7 +399,7 @@ impl Look {
         };
         let index = |t: usize| json!({ "index": t });
         let fraction = |c: [f32; 3]| c.map(|x| x.clamp(0.0, 1.0));
-        let [r, gr, b] = fraction(self.tint);
+        let [r, gr, b] = fraction(factor);
         let mut pbr = json!({ "baseColorFactor": [r, gr, b, self.opacity.clamp(0.0, 1.0)] });
         if let Some(t) = texture("color") {
             pbr["baseColorTexture"] = index(t);
@@ -316,11 +431,11 @@ impl Look {
         if let Some(s) = &self.sheen {
             let e = match texture("sheen") {
                 Some(t) => json!({
-                    "sheenColorFactor": fraction(s.tint), "sheenRoughnessFactor": 1.0,
+                    "sheenColorFactor": fraction(s.tint.apply([1.0; 3])), "sheenRoughnessFactor": 1.0,
                     "sheenColorTexture": index(t), "sheenRoughnessTexture": index(t),
                 }),
                 None => json!({
-                    "sheenColorFactor": fraction(std::array::from_fn(|k| s.tint[k] * s.color[k])),
+                    "sheenColorFactor": fraction(s.tint.apply(s.color)),
                     "sheenRoughnessFactor": s.roughness.clamp(0.0, 1.0),
                 }),
             };
@@ -365,6 +480,53 @@ impl Look {
 const EXTENSIONS: [&str; 5] =
     ["KHR_materials_emissive_strength", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_unlit"];
 
+impl Mask {
+    /// The mask in red, 255 where the tint takes hold.
+    fn pixels(&self, files: &dyn FileResolver, edge: u32) -> Option<RgbaImage> {
+        match self {
+            Mask::Red(f) => pixels(f, files, edge),
+            Mask::Alpha(f, levels) => {
+                let [contrast, brightness] = levels.map(f32::from_bits);
+                let mut img = pixels(f, files, edge)?;
+                img.pixels_mut().for_each(|p| p.0[0] = levelled(p.0[3], contrast, brightness));
+                Some(img)
+            }
+        }
+    }
+}
+
+/// A byte through the shaders' contrast and brightness.
+fn levelled(v: u8, contrast: f32, brightness: f32) -> u8 {
+    (((f32::from(v) / 255.0 + brightness - 0.5) * contrast + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// The pixel of `img` where `(x, y)` of a `w` by `h` picture lies.
+fn sample(img: &RgbaImage, x: u32, y: u32, w: u32, h: u32) -> [u8; 4] {
+    img.get_pixel(x * img.width() / w, y * img.height() / h).0
+}
+
+impl Coat {
+    /// The colour texture and the mask, and the size that holds both.
+    fn sources(&self, files: &dyn FileResolver, edge: u32) -> (Option<RgbaImage>, Option<RgbaImage>, (u32, u32)) {
+        let color = self.file.as_ref().and_then(|f| pixels(f, files, edge));
+        let mask = self.mask.as_ref().and_then(|m| m.pixels(files, edge));
+        let size = [&color, &mask].into_iter().flatten().fold((1, 1), |(w, h), i| (w.max(i.width()), h.max(i.height())));
+        (color, mask, size)
+    }
+
+    /// The tinted linear colour at `(x, y)`.
+    fn at(&self, color: [u8; 4], mask: Option<u8>, lin: &[f32; 256]) -> [f32; 3] {
+        let c = [0, 1, 2].map(|k| lin[usize::from(color[k])]);
+        let m = mask.map_or(1.0, |m| f32::from(m) / 255.0);
+        let t = self.tint.apply(c);
+        std::array::from_fn(|k| c[k] + (t[k] - c[k]) * m)
+    }
+}
+
+fn decoded() -> [f32; 256] {
+    std::array::from_fn(|v| linear(v as f32 / 255.0))
+}
+
 /// A texture's largest mip within `edge` (0 = all of it). `None` for one that is missing, damaged or half-float.
 fn pixels(file: &str, files: &dyn FileResolver, edge: u32) -> Option<RgbaImage> {
     let bytes = files.resolve(file)?;
@@ -403,11 +565,24 @@ fn plain_normal(p: [u8; 4], packed: Packed, strength: f32) -> [u8; 4] {
 impl Picture {
     fn make(&self, files: &dyn FileResolver, edge: u32) -> Option<Vec<u8>> {
         let mut img = match self {
+            Picture::Tinted { coat, opaque } => {
+                let (color, mask, (w, h)) = coat.sources(files, edge);
+                // A colour that cannot be read leaves its place empty.
+                if coat.file.is_some() && color.is_none() {
+                    return None;
+                }
+                let lin = decoded();
+                RgbaImage::from_fn(w, h, |x, y| {
+                    let c = color.as_ref().map_or([255; 4], |i| sample(i, x, y, w, h));
+                    let [r, g, b] = coat.at(c, mask.as_ref().map(|i| sample(i, x, y, w, h)[0]), &lin).map(encoded);
+                    image::Rgba([r, g, b, if *opaque { 255 } else { c[3] }])
+                })
+            }
             Picture::Large(f) | Picture::Normal { file: f, small: false, .. } if is_placeholder(f, files) => return None,
             Picture::Plain(f) | Picture::Opaque(f) | Picture::Large(f) | Picture::Normal { file: f, .. } => pixels(f, files, edge)?,
             Picture::MetalRough { rough, levels, metal } => {
                 let [contrast, brightness] = levels.map(f32::from_bits);
-                let level = |v: u8| (((f32::from(v) / 255.0 + brightness - 0.5) * contrast + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
+                let level = |v: u8| levelled(v, contrast, brightness);
                 let [rough, metal] = [rough, metal].map(|s| s.as_ref().and_then(|(f, channel)| Some((pixels(f, files, edge)?, *channel))));
                 let size = |s: &Option<(RgbaImage, usize)>| s.as_ref().map_or((0, 0), |(i, _)| i.dimensions());
                 let ((rw, rh), (mw, mh)) = (size(&rough), size(&metal));
@@ -469,10 +644,11 @@ fn make(wanted: &BTreeSet<&Picture>, files: &dyn FileResolver, edge: u32) -> BTr
 /// The materials at these paths, their pictures at most `edge` pixels on the long side. A material that
 /// is missing is plain white, a picture that is missing is left out.
 pub(crate) fn surfaces(g: &mut Glb, paths: &[&str], files: &dyn FileResolver, edge: u32) -> Vec<Surface> {
-    let looks: Vec<Look> =
+    let mut looks: Vec<Look> =
         paths.iter().map(|p| files.resolve(&compiled(p)).and_then(|b| Material::parse(&b).ok().map(|m| look(&m))).unwrap_or_default()).collect();
+    let factors: Vec<[f32; 3]> = looks.iter_mut().map(|l| contained(|| Ok(l.coat(files, edge))).unwrap_or([1.0; 3])).collect();
     let made = make(&looks.iter().flat_map(|l| l.pictures.values()).collect(), files, edge);
-    looks.into_iter().zip(paths).map(|(l, p)| l.gltf(g, file_name(p), &made)).collect()
+    looks.into_iter().zip(factors).zip(paths).map(|((l, f), p)| l.gltf(g, f, file_name(p), &made)).collect()
 }
 
 #[cfg(test)]
@@ -626,6 +802,59 @@ mod tests {
         }
     }
 
+    /// Vectors from the game's own `MatrixColorTint3`, `materialsystem2.dll`.
+    #[test]
+    fn tint_modes_are_the_engines() {
+        let near = |a: [f32; 3], b: [f32; 3]| assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-5), "{a:?}, not {b:?}");
+        let of = |rgb: [f32; 3], mode| Tint { rgb: rgb.map(f32::to_bits), mode };
+        near(of([0.2, 0.6, 0.9], 1).apply([0.5, 0.25, 0.125]), [0.18714, 0.4427, 0.64825]);
+        near(of([0.8, 0.1, 0.05], 1).apply([1.0; 3]), [0.97327, 0.31702, 0.27014]);
+        near(of([0.1, 0.05, 0.02], 1).apply([0.0, 1.0, 0.3]), [0.30002, 0.46002, 0.29602]);
+        near(of([0.5; 3], 1).apply([0.3, 0.2, 0.1]), [0.3, 0.2, 0.1]);
+        near(of([0.2, 0.6, 0.9], 0).apply([0.5; 3]), [0.1, 0.3, 0.45]);
+        near(of([0.2, 0.6, 0.9], 2).apply([0.5; 3]), [0.2, 0.6, 0.9]);
+    }
+
+    #[test]
+    fn a_tint_is_read_as_srgb() {
+        let vectors = [("g_vColorTint1", [0.5, 1.0, 0.0, 0.0]), ("g_vSheenColorTint1", [0.5, 1.0, 1.0, 0.0])];
+        let m = made(material("pbr.vfx", &[("F_SHEEN", 1)], &[], &vectors, &[("g_tColor", "t.vtex")]), &[("t", 8, RED)]);
+        m.near("pbrMetallicRoughness/baseColorFactor", &[f64::from(linear(0.5)), 1.0, 0.0, 1.0]);
+        m.near("extensions/KHR_materials_sheen/sheenColorFactor", &[f64::from(linear(0.5)), 1.0, 1.0]);
+        assert_eq!(m.picture(COLOR), Some((8, [200, 0, 0, 255])));
+    }
+
+    #[test]
+    fn a_masked_tint_goes_into_the_picture() {
+        const GREY: [u8; 4] = [188, 188, 188, 90];
+        let black = [("g_vColorTint1", [0.0, 0.0, 0.0, 0.0])];
+        let of = |shader: &str, ints: &[(&str, i64)], slots: &[(&str, &str)], mask: [u8; 4]| {
+            made(material(shader, ints, &[], &black, slots), &[("t", 8, GREY), ("m", 16, mask)])
+        };
+        let slots = [("g_tColor", "t.vtex"), ("g_tTintMask", "m.vtex")];
+        // Half the mask, half the way to black in linear light: 188 is 0.503, and half of that is 137.
+        let m = of("pbr.vfx", &[("F_ALPHA_TEST", 1)], &slots, [128, 0, 0, 255]);
+        assert_eq!(m.picture(COLOR), Some((16, [137, 137, 137, 90])));
+        m.near("pbrMetallicRoughness/baseColorFactor", &[1.0; 4]);
+        assert_eq!(of("pbr.vfx", &[], &slots, [0; 4]).picture(COLOR), Some((16, [188, 188, 188, 255])));
+        // A white mask, no mask and a mask that is off leave the tint to the factor.
+        for m in [
+            of("pbr.vfx", &[], &slots, [255; 4]),
+            of("pbr.vfx", &[("g_bMaskColorTint1", 0)], &slots, [0; 4]),
+            of("pbr.vfx", &[], &slots[..1], [0; 4]),
+            of("other.vfx", &[], &slots, [0; 4]),
+        ] {
+            assert_eq!(m.picture(COLOR), Some((8, [188, 188, 188, 255])));
+            m.near("pbrMetallicRoughness/baseColorFactor", &[0.0, 0.0, 0.0, 1.0]);
+        }
+        // Character lighting keeps the mask with the rim light's.
+        let both = [("g_tColor", "t.vtex"), ("g_tTintMaskRimLightMask", "m.vtex")];
+        assert_eq!(of("pbr.vfx", &[("F_USE_NPR_LIGHTING", 1)], &both, [0; 4]).picture(COLOR), Some((16, [188, 188, 188, 255])));
+        // A layer's mask is the alpha of its colour.
+        let m = of("environment_layer.vfx", &[], &[("g_tColor1", "t.vtex")], [0; 4]);
+        assert_eq!(m.picture(COLOR), Some((8, [154, 154, 154, 255])));
+    }
+
     #[test]
     fn glow_needs_a_real_picture() {
         let of = |edge, scale| {
@@ -678,11 +907,12 @@ mod tests {
         // The compiler put both vectors into the picture.
         let vectors = [("TextureSheenColor1", [0.5; 4]), ("g_vSheenColorTint1", [0.5, 1.0, 1.0, 0.0]), ("TextureSheenRoughness1", [0.25; 4])];
         let m = made(material("pbr.vfx", &[("F_SHEEN", 1)], &[], &vectors, &[("g_tSheen", "t.vtex")]), &[("t", 8, RED)]);
-        m.near("extensions/KHR_materials_sheen/sheenColorFactor", &[0.5, 1.0, 1.0]);
+        let half = f64::from(linear(0.5));
+        m.near("extensions/KHR_materials_sheen/sheenColorFactor", &[half, 1.0, 1.0]);
         m.near("extensions/KHR_materials_sheen/sheenRoughnessFactor", &[1.0]);
         assert_eq!(m.picture("extensions/KHR_materials_sheen/sheenRoughnessTexture"), Some((8, RED)));
         let m = made(material("pbr.vfx", &[("F_SHEEN", 1)], &[], &vectors, &[]), &[]);
-        m.near("extensions/KHR_materials_sheen/sheenColorFactor", &[0.25, 0.5, 0.5]);
+        m.near("extensions/KHR_materials_sheen/sheenColorFactor", &[half * 0.5, 0.5, 0.5]);
         m.near("extensions/KHR_materials_sheen/sheenRoughnessFactor", &[0.25]);
     }
 

@@ -8,7 +8,7 @@
   "materials": {
    "flat_generic_stone_01_layer.vmat": {
     "alpha": "OPAQUE",
-    "color": [0.737,0.718,0.69,1.0],
+    "color": [0.503,0.474,0.434,1.0],
     "double": false,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
@@ -63,7 +63,7 @@
   "materials": {
    "broadway_sign_frame_01.vmat": {
     "alpha": "OPAQUE",
-    "color": [0.51,0.502,0.502,1.0],
+    "color": [0.223,0.216,0.216,1.0],
     "double": false,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
@@ -627,7 +627,7 @@
    "ghost2_arm.vmat": {
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
-    "color": [0.675,0.82,0.808,1.0],
+    "color": [0.413,0.638,0.617,1.0],
     "double": false,
     "extensions": {},
     "glow": [0.051,0.8,0.486],
@@ -711,7 +711,7 @@
    "ghost2_hair.vmat": {
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
-    "color": [0.898,0.863,0.863,1.0],
+    "color": [0.784,0.716,0.716,1.0],
     "double": false,
     "extensions": {
      "KHR_materials_sheen": {
@@ -2170,7 +2170,7 @@
     "TextureNprOutlineMask1": [0.0,0.0,0.0,0.0],
     "TextureRimLightMask1": [0.0,0.0,0.0,0.0],
     "alpha": "BLEND",
-    "color": [0.0,0.0,0.0,1.0],
+    "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
@@ -2470,7 +2470,7 @@
     "TextureNprOutlineMask1": [0.908,0.908,0.908,0.0],
     "TextureRimLightMask1": [0.345,0.345,0.345,0.0],
     "alpha": "OPAQUE",
-    "color": [0.925,0.945,1.0,1.0],
+    "color": [0.839,0.88,1.0,1.0],
     "double": false,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
