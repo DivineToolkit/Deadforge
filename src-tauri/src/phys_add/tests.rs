@@ -170,13 +170,13 @@ fn every_hero() {
                 assert!(!doc.has_empty_typed(), "{}: an empty typed list, which the game refuses", e.path());
                 // DF_DUMP=<dir>: every few models (and all that had no physics), for Valve's own reader.
                 if let Ok(d) = std::env::var("DF_DUMP") {
-                    let fresh = Resource::parse(&b).unwrap().find(FourCC::PHYS).map(|(_, b)| b).is_none() || morphic::model::decode_fe_model(&b).is_none();
+                    let fresh = Resource::parse(&b).unwrap().find(FourCC::PHYS).map(|(_, b)| b).is_none() || fe_value(&b).is_none();
                     if fresh || ok % 4 == 0 {
                         std::fs::write(format!("{d}/v_{}{ok}.vmdl_c", if fresh { "f" } else { "o" }), &out).unwrap();
                     }
                 }
                 same_links(&b, &out, e.path());
-                assert!(morphic::model::decode(&out).is_ok() == morphic::model::decode(&b).is_ok(), "{}", e.path());
+                assert!(s2_model::Model::parse(&out).is_ok() == s2_model::Model::parse(&b).is_ok(), "{}", e.path());
             }
             Err(x) => {
                 bad += 1;

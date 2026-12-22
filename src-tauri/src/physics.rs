@@ -732,7 +732,7 @@ mod tests {
         println!("cap0 r {} -> {}", fe.capsules[0].sphere0[3], back.capsules[0].sphere0[3]);
         assert_eq!(back.nodes.len(), fe.nodes.len());
         // the rest of the model is untouched
-        assert!(morphic::model::decode(&out).is_ok());
+        assert!(s2_model::Model::parse(&out).is_ok());
     }
     /// Set DF_PHYS_DUMP to an output folder: writes Geist's physics JSON and preview glb.
     #[test]
