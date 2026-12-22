@@ -138,7 +138,8 @@ class SpriteLayer {
       const [amount, su, sv, ou, ov, turn] = batch.textures.subarray(i * 8, i * 8 + 8);
       u[`amount${i}`].value = amount;
       u[`place${i}`].value.set(su || 1, sv || 1, ou, ov);
-      u[`turn${i}`].value = turn;
+      // Files hold 90 and 180: degrees.
+      u[`turn${i}`].value = THREE.MathUtils.degToRad(turn);
     }
   }
 
