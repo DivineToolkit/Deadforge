@@ -1369,3 +1369,15 @@ fn the_add_physics_page_reads_every_game_model_as_recorded() {
     assert_eq!(sum, 0xf168_768e_9f8f_7160, "names, parents and what the list says of each bone");
     assert!(turned < 2e-4 && moved < 5e-3 && (size - 941.71).abs() < 0.5, "{turned} {moved} {size}");
 }
+
+/// A bone's scale moves its children; its own turn stays a turn.
+#[test]
+fn a_scaled_bone_keeps_its_turn() {
+    let turn = [0.36, 0.48, 0.0, 0.8];
+    let at = |scale| Skel { names: vec!["a".into()], parents: vec![None], poses: vec![BonePose { position: [1.0, 2.0, 3.0], rotation: turn, scale }] };
+    for scale in [1.0, 0.5, 1.25] {
+        let (p, q) = pose(&at(scale), "a").unwrap();
+        assert_eq!(p, [1.0, 2.0, 3.0]);
+        assert!(q.iter().zip(turn).all(|(a, b)| (a - f64::from(b)).abs() < 1e-6), "scale {scale}: {q:?}");
+    }
+}

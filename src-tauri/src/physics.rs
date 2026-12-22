@@ -876,13 +876,18 @@ mod tests {
                 for s in first_free_pair(&b).into_iter().chain([loose]) {
                     let Ok(out) = build(b.clone(), &s, &donors, Output::Kept) else { continue };
                     built += 1;
-                    sum(2, p, &info(p, &out)["groups"]);
+                    // Without places and masses, which follow the toolkit's rounding.
+                    let shown = info(p, &out);
+                    sum(2, p, &serde_json::json!([shown["groups"], shown["rods"].as_array().map(Vec::len)]));
+                    for n in shown["nodes"].as_array().unwrap() {
+                        sum(2, "", &serde_json::json!([n["name"], n["pinned"], n["turns"], n["parent"], n["gravity"], n["anim_force"], n["anim_vertex"]]));
+                    }
                 }
             }
         }
         eprintln!("models {models}, with cloth {cloth} (and {empty} with an empty one), nodes {nodes}, moving {points}, groups {groups}, tune numbers {edits}, built {built}; {sums:#x?}");
         assert_eq!((models, cloth, empty, nodes, points, groups, edits, built), (4_806, 88, 0, 14_974, 12_707, 1_292, 57_823, 96));
-        let recorded = [0xcdff_3513_8845_1a7f, 0x544b_e5cb_fb75_3eef, 0x924e_a56f_9eed_ca71];
+        let recorded = [0xcdff_3513_8845_1a7f, 0x544b_e5cb_fb75_3eef, 0x640a_50fc_0d15_96c9];
         assert_eq!(sums, recorded, "what the page shows, what tuning writes, what it shows of built physics");
     }
 }
