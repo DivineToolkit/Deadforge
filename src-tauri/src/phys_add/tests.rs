@@ -937,7 +937,15 @@ fn heal_turns_empty_typed_lists_into_plain_ones() {
     empty[count] = 0;
     let model = |phys: Vec<u8>| rebuild(&Resource::parse(&small_model(1)).unwrap(), vec![(FourCC::PHYS, phys)]).unwrap();
     assert_eq!(heal(&model(one)), None);
-    let healed = heal(&model(empty)).unwrap();
+    let healed = heal(&model(empty.clone())).unwrap();
+    let d = s2_kv3::decode(Resource::parse(&healed).unwrap().find(FourCC::PHYS).unwrap().1).unwrap();
+    assert_eq!(d.get(&Path::root().key("m_pFeModel").key("m_Rods")).map(|n| (n.ty, n.len())), Some((WireType::Array, 0)));
+    // A model s2-model refuses (no DATA block) is still healed, as before.
+    let mut bare = s2_resource::ResourceBuf::new(0);
+    bare.push(FourCC::PHYS, empty).unwrap();
+    let bare = bare.encode();
+    assert!(s2_model::Model::parse_with(&bare, Limits::default().with_lenient(true)).is_err());
+    let healed = heal(&bare).unwrap();
     let d = s2_kv3::decode(Resource::parse(&healed).unwrap().find(FourCC::PHYS).unwrap().1).unwrap();
     assert_eq!(d.get(&Path::root().key("m_pFeModel").key("m_Rods")).map(|n| (n.ty, n.len())), Some((WireType::Array, 0)));
 }

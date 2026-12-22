@@ -1115,10 +1115,22 @@ fn encode(v: &Value, like: &Document, out: Output) -> R<Vec<u8>> {
 /// The model with its physics block rewritten, if it has the empty typed lists older versions of
 /// this app wrote (the game shows ERROR instead of such a model).
 pub fn heal(bytes: &[u8]) -> Option<Vec<u8>> {
-    let mut model = parse(bytes).ok()?;
+    let Ok(mut model) = parse(bytes) else { return heal_block(bytes) };
     let fixed = s2_kv3::mended(model.physics()?).ok()??;
     model.set_physics(fixed).ok()?;
     model.to_bytes().ok()
+}
+
+// For a file s2-model refuses: its only physics block mended in place.
+fn heal_block(bytes: &[u8]) -> Option<Vec<u8>> {
+    use s2_resource::{FourCC, Resource};
+    let res = Resource::parse(bytes).ok()?;
+    let mut at = res.blocks().iter().enumerate().filter(|(_, b)| b.kind == FourCC::PHYS).map(|(i, _)| i);
+    let (Some(i), None) = (at.next(), at.next()) else { return None };
+    let fixed = s2_kv3::mended(res.block(i)?).ok()??;
+    let mut buf = res.to_buf();
+    buf.replace(i, fixed).ok()?;
+    Some(buf.encode())
 }
 
 /// A block as older builds of this app may have left it: empty typed lists are read, not refused.
