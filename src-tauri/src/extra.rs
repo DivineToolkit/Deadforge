@@ -279,19 +279,41 @@ fn free_name(dir: &Path, name: &str) -> PathBuf {
     (2..).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap()
 }
 
+#[derive(Serialize)]
+pub struct Imported {
+    added: usize,
+    /// Files that are no sound a line can use, with why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    refused: Vec<String>,
+}
+
+/// Puts a sound into the library folder `dir`, when a voiceline can use it.
+fn add_sound(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    dl_voice::prepare(bytes).map_err(|e| format!("{name}: {e}"))?;
+    let out = free_name(dir, name);
+    std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(out)
+}
+
+fn import_sounds(dir: &Path, paths: &[String]) -> Imported {
+    let mut r = Imported { added: 0, refused: Vec::new() };
+    for p in paths {
+        let src = Path::new(p);
+        let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+        match std::fs::read(src).map_err(|e| format!("{name}: {e}")).and_then(|b| add_sound(dir, &name, &b)) {
+            Ok(_) => r.added += 1,
+            Err(e) => r.refused.push(e),
+        }
+    }
+    r
+}
+
 /// Copy files from disk into a library folder.
-#[tauri::command]
-pub fn sounds_import(dir: String, paths: Vec<String>) -> Result<usize, String> {
+#[tauri::command(async)]
+pub fn sounds_import(dir: String, paths: Vec<String>) -> Result<Imported, String> {
     let d = in_library(&dir)?;
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    let mut n = 0;
-    for p in paths {
-        let src = Path::new(&p);
-        let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
-        std::fs::copy(src, free_name(&d, &name)).map_err(|e| format!("{p}: {e}"))?;
-        n += 1;
-    }
-    Ok(n)
+    Ok(import_sounds(&d, &paths))
 }
 
 /// A file dropped from the desktop: its bytes, with `x-name` and `x-dir` (library folder) headers.
@@ -306,8 +328,7 @@ pub fn sounds_add(request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let dir = in_library(&h("x-dir").map(|n| percent_decode(&n)).unwrap_or_default())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let name = name.trim().trim_matches('.').to_string();
-    let out = free_name(&dir, if name.is_empty() { "sound.mp3" } else { &name });
-    std::fs::write(&out, bytes).map_err(|e| e.to_string())?;
+    let out = add_sound(&dir, if name.is_empty() { "sound.mp3" } else { &name }, bytes)?;
     Ok(out.display().to_string())
 }
 
@@ -610,6 +631,23 @@ pub fn is_dirty(state: &tauri::State<crate::AppState>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn my_sounds_takes_sounds_only() {
+        let d = std::env::temp_dir().join(format!("df-my-sounds-{}", std::process::id()));
+        let lib = d.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::write(d.join("tone.wav"), dl_voice::testdata::wav(44100, 1, 4410)).unwrap();
+        std::fs::write(d.join("text.mp3"), b"this is a text file, not a sound").unwrap();
+        let paths = ["tone.wav", "text.mp3", "gone.mp3"].map(|n| d.join(n).display().to_string());
+        let r = import_sounds(&lib, &paths);
+        assert_eq!(r.added, 1);
+        assert!(r.refused.len() == 2 && r.refused[0].starts_with("text.mp3: ") && r.refused[1].starts_with("gone.mp3: "), "{:?}", r.refused);
+        assert!(add_sound(&lib, "drop.mp3", b"text").is_err());
+        let there: Vec<String> = std::fs::read_dir(&lib).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(there, ["tone.wav"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn hero_names_are_the_tokens_of_the_name_file() {

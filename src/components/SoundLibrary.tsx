@@ -1,3 +1,4 @@
+import { AUDIO_FILTERS } from "../lib/audioFiles";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -108,12 +109,12 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
   }
 
   async function addFiles() {
-    const files = await open({ multiple: true, title: "Add sounds", filters: [{ name: "Audio", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus"] }] });
+    const files = await open({ multiple: true, title: "Add sounds", filters: AUDIO_FILTERS });
     if (!files) return;
     const list = Array.isArray(files) ? files : [files];
     try {
-      const n = await invoke<number>("sounds_import", { dir: cur, paths: list });
-      onNote(true, `Added ${n} sound${n === 1 ? "" : "s"}${cur ? ` to ${cur}` : ""}.`);
+      const { added: n, refused = [] } = await invoke<{ added: number; refused?: string[] }>("sounds_import", { dir: cur, paths: list });
+      onNote(!refused.length, `Added ${n} sound${n === 1 ? "" : "s"}${cur ? ` to ${cur}` : ""}.` + (refused.length ? ` Not added: ${refused.join("; ")}` : ""));
       setOpenDirs((s) => new Set(s).add(cur));
       void load();
     } catch (e) {
@@ -197,11 +198,11 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
             try {
               await invoke("sounds_add", await f.arrayBuffer(), { headers: { "x-name": encodeURIComponent(f.name), "x-dir": encodeURIComponent(dir) } });
               n++;
-            } catch {
-              failed.push(f.name);
+            } catch (e) {
+              failed.push(String(e));
             }
           }
-          onNote(!failed.length, `Added ${n} sound${n === 1 ? "" : "s"}${dir ? ` to ${dir}` : ""}.` + (failed.length ? ` Could not add: ${failed.join(", ")}` : ""));
+          onNote(!failed.length, `Added ${n} sound${n === 1 ? "" : "s"}${dir ? ` to ${dir}` : ""}.` + (failed.length ? ` Not added: ${failed.join("; ")}` : ""));
         }
         setOpenDirs((s) => new Set(s).add(dir));
         void load();

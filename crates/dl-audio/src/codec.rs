@@ -71,7 +71,17 @@ pub fn is_mp3(bytes: &[u8]) -> bool {
     check_wav(bytes).is_ok() && std::panic::catch_unwind(probe).ok().flatten().unwrap_or(false)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Makes the decoder panic on this thread.
+    static PANIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 fn decode_any(bytes: &[u8]) -> Result<Pcm, AudioError> {
+    #[cfg(test)]
+    if PANIC.get() {
+        panic!("inside");
+    }
     let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
     let probed = symphonia::default::get_probe()
         .format(&Hint::new(), mss, &FormatOptions::default(), &MetadataOptions::default())
@@ -362,7 +372,12 @@ mod tests {
 
     #[test]
     fn a_panic_in_the_decoder_is_an_error() {
-        let e = contained(|| -> Result<Pcm, AudioError> { panic!("inside") }).unwrap_err();
+        let wav = wav16(44100, 1, &[0; 4410]);
+        assert!(decode(&wav).is_ok());
+        PANIC.set(true);
+        let e = decode(&wav);
+        PANIC.set(false);
+        let e = e.unwrap_err();
         assert!(e.to_string().contains("could not read"), "{e}");
     }
 

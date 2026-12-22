@@ -204,6 +204,25 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_events_file_stands_for_the_games() {
+        let d = std::env::temp_dir().join(format!("df-events-map-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let archive = |name: &str, files: &[(&str, &str)]| {
+            let files: Vec<(String, Vec<u8>)> = files.iter().map(|(p, c)| (p.to_string(), events(vec![("x", event(pool(&[c]), 1.5))]))).collect();
+            s2_vpk::write_vpk(&d.join(name), &files).unwrap();
+            s2_vpk::VpkArchive::open(d.join(name)).unwrap()
+        };
+        let game = archive("game_dir.vpk", &[("s/one.vsndevts_c", "sounds/a.vsnd"), ("s/two.vsndevts_c", "sounds/b.vsnd")]);
+        let top = archive("mod_dir.vpk", &[("s/one.vsndevts_c", "sounds/c.vsnd")]);
+        let m = EventsMap::build(&Layers::new(top, Some(game)));
+        let naming = |c: &str| m.files_naming(&set(&[c])).into_iter().map(str::to_string).collect::<Vec<_>>();
+        assert!(naming("sounds/a.vsnd_c").is_empty());
+        assert_eq!((naming("sounds/b.vsnd_c"), naming("sounds/c.vsnd_c")), (vec!["s/two.vsndevts_c".to_string()], vec!["s/one.vsndevts_c".to_string()]));
+        drop(m);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn a_damaged_file_stands_in_the_way_of_the_clips_it_names_only() {
         let mut m = EventsMap::default();
         let torn = torn_events(vec![("pool", event(pool(&["Sounds/vo/a.vsnd", "sounds/vo/b.vsnd"]), 1.5))]);

@@ -1,4 +1,5 @@
 import GameTest from "../components/GameTest";
+import { AUDIO_FILTERS } from "../lib/audioFiles";
 import SoundLibrary, { SOUND_MIME } from "../components/SoundLibrary";
 import HeroFace from "../components/HeroFace";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
@@ -130,7 +131,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       const p = await openDialog({
         multiple: false,
         title: "Pick the new audio (MP3, WAV, OGG, FLAC or M4A)",
-        filters: [{ name: "Audio", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus"] }],
+        filters: AUDIO_FILTERS,
       });
       if (typeof p !== "string") return;
       picked = p;
@@ -663,7 +664,7 @@ You can undo it with Reset on the branch.`,
     const picked = await openDialog({
       multiple: true,
       title: `Pick audio files for "${drop.name}" (several = spread in random order)`,
-      filters: [{ name: "Audio", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus"] }],
+      filters: AUDIO_FILTERS,
     });
     const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
     if (paths.length) await onDrop("b:" + JSON.stringify(drop), paths);
