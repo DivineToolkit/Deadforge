@@ -310,7 +310,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
         <div className="sec-title">
           <Type size={13} /> Or write it
         </div>
-        <div className="hs-draw">{svg ? <img src={svgUrl(svg)} alt={words} /> : <span className="small status">{bad || "…"}</span>}</div>
+        <div className="hs-draw">{svg ? <img src={svgUrl(svg)} alt={words} /> : <span className={"small " + (bad ? "vfx-err" : "muted")}>{bad || "…"}</span>}</div>
         <input aria-label="Title text" value={words} maxLength={40} onChange={(e) => setTyped(e.target.value)} />
         <input aria-label="Find a font" placeholder="Find a font" value={find} onChange={(e) => setFind(e.target.value)} />
         <select aria-label="Font" size={6} value={font ? `${font.path}|${font.index}` : ""} onChange={(e) => setFont(fonts.find((f) => `${f.path}|${f.index}` === e.target.value) ?? null)}>

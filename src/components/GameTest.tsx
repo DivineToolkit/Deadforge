@@ -96,7 +96,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
 
   const box = bare ? "game-test" : "vo-pack game-test";
   const title = bare ? null : <h3 className="sec-title">Test in game</h3>;
-  if (err) return <div className={box}>{title}<p className="small status">{err}</p></div>;
+  if (err) return <div className={box}>{title}<p className="small vfx-err">{err}</p></div>;
   if (!info) return null;
   const edits = editTotal(info);
   const nothing = info.game && !edits;
@@ -165,7 +165,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           </button>
         </>
       )}
-      {note && <p className={"small gt-note " + (note.ok ? "" : "status")}>{note.text}</p>}
+      {note && <p className={"small gt-note " + (note.ok ? "" : "vfx-err")}>{note.text}</p>}
     </div>
   );
 }

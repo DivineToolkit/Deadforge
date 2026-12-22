@@ -1087,7 +1087,7 @@ You can undo it with Reset on the branch.`,
           <button disabled={busy || (onlyEdits && edited.size === 0)} onClick={packVpk} title="Save a VPK file anywhere, to share or install by hand">
             <FolderInput size={14} /> Save as VPK file…
           </button>
-          {note && <p className={"small " + (note.ok ? "" : "status")}>{note.text}</p>}
+          {note && <p className={"small " + (note.ok ? "" : "vfx-err")}>{note.text}</p>}
         </div>
         <GameTest refresh={edited.size} />
         </aside>
