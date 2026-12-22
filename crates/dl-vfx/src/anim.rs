@@ -686,6 +686,32 @@ mod tests {
     }
 
     #[test]
+    fn a_bone_is_found_in_any_spelling() {
+        let names = ["root", "Pelvis", "Spine_1", "head"];
+        let list = |f: &dyn Fn(usize) -> Value| Value::Array((0..names.len()).map(f).collect());
+        let pose = || list(&|_| Value::Array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0].map(Value::Double).to_vec()));
+        let skel = Value::Object(vec![
+            ("m_ID".into(), Value::String("models/a.vnmskel".into())),
+            ("m_boneIDs".into(), list(&|i| Value::String(names[i].into()))),
+            ("m_parentIndices".into(), list(&|i| Value::Int(i as i64 - 1))),
+            ("m_parentSpaceReferencePose".into(), pose()),
+            ("m_modelSpaceReferencePose".into(), pose()),
+            ("m_numBonesToSampleAtLowLOD".into(), Value::Int(4)),
+            ("m_maskDefinitions".into(), Value::Array(vec![])),
+            ("m_secondarySkeletons".into(), Value::Array(vec![])),
+            ("m_floatChannelSets".into(), Value::Array(vec![])),
+            ("m_gameplayRelevantBoneIndices".into(), Value::Array(vec![])),
+            ("m_bIsPropSkeleton".into(), Value::Bool(false)),
+            ("m_nSpecialDependencyHash".into(), Value::Int(0)),
+        ]);
+        let mut file = ResourceBuf::new(0);
+        file.push(FourCC::DATA, kv3(&skel)).unwrap();
+        let skel = decode_skeleton(&file.encode()).unwrap();
+        let at = ["pelvis", "spine_1", "HEAD", "neck_0"].map(|n| bone_named(&skel, n));
+        assert_eq!(at, [Some(1), Some(2), Some(3), None]);
+    }
+
+    #[test]
     fn swapping_a_clip_keeps_valve_layout_and_the_reference_list() {
         let out = swap_clips(&graph(&["models/a.vnmclip"]), &[("models/a.vnmclip".into(), "models/b.vnmclip".into())]).unwrap();
         let r = Resource::parse(&out).unwrap();
