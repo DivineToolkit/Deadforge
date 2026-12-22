@@ -1,0 +1,35 @@
+{
+  "packages": {
+    "@tauri-apps/plugin-dialog": { "like": "tauri-plugin-dialog" },
+    "alloc-stdlib": { "texts": ["alloc-stdlib.txt"] },
+    "bcdec_rs": { "texts": ["bcdec_rs.txt"] },
+    "blake3": { "note": "Used under the Apache License 2.0." },
+    "intel_tex_2": {
+      "note": "Contains Intel's ISPC Texture Compressor (https://github.com/GameTechDev/ISPCTextureCompressor).",
+      "texts": ["ispc-texture-compressor.txt"]
+    },
+    "ispc_rt": { "texts": ["ispc_rt.txt"] },
+    "lz4-sys": { "note": "Contains the LZ4 library.", "files": ["liblz4/lib/LICENSE"] },
+    "morphic": {
+      "note": "Contains code from ValveResourceFormat, TinyBCSharp and meshoptimizer.",
+      "texts": ["vpkmerge.txt", "meshoptimizer.txt"]
+    },
+    "mp3lame-sys": {
+      "note": "Contains LAME 3.100 (https://www.mp3dev.org). Copyright (c) 1999-2011 The LAME Project; 1999, 2000, 2001 Mark Taylor; 1998 Michael Cheng.",
+      "files": ["lame-3.100/COPYING"],
+      "texts": ["gpl-3.0.txt"]
+    },
+    "symphonia*": { "texts": ["mpl-2.0.txt"] },
+    "webview2-com": { "texts": ["webview2-com.txt"] },
+    "webview2-com-sys": {
+      "note": "Contains Microsoft's WebView2 loader.",
+      "texts": ["webview2-com.txt", "webview2-loader.txt"]
+    },
+    "zstd-sys": { "note": "Contains the zstd library, used under its BSD licence.", "files": ["zstd/LICENSE"] }
+  },
+  "parts": [
+    { "title": "Rust standard library (MIT OR Apache-2.0, https://github.com/rust-lang/rust)", "texts": ["rust-std.txt"] },
+    { "title": "NSIS, the installer (https://nsis.sourceforge.io)", "texts": ["nsis.txt"] },
+    { "title": "vpkmerge (MIT, https://github.com/Slush97/vpkmerge): the voiceline index follows its catalog", "texts": ["vpkmerge.txt"] }
+  ]
+}
