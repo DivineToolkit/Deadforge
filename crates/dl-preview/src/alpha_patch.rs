@@ -405,9 +405,8 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8], picture: Option<&[u8]>, filters: O
     let (mut rgba, w, h) = stored(&tex, hdr)?;
 
     // Non power-of-two textures are padded; the picture fills only the top-left part.
-    let (dw, dh) = tex.display_size();
-    let aw = u32::from(dw).clamp(1, w);
-    let ah = u32::from(dh).clamp(1, h);
+    let (dw, dh) = crate::shown_size(&tex);
+    let (aw, ah) = (dw.clamp(1, w), dh.clamp(1, h));
     let mask = if (pw, ph) == (aw, ah) { mask } else { image::imageops::resize(&mask, aw, ah, FilterType::Triangle) };
 
     if let Some(picture) = picture {
@@ -482,9 +481,8 @@ fn replaced(vtex_c: &[u8], png: &[u8], keep_shape: bool, filters: Option<MipFilt
         return Err(PreviewError::Refused(refusal));
     }
     let (mut rgba, w, h) = stored(&tex, hdr)?;
-    let (dw, dh) = tex.display_size();
-    let aw = u32::from(dw).clamp(1, w);
-    let ah = u32::from(dh).clamp(1, h);
+    let (dw, dh) = crate::shown_size(&tex);
+    let (aw, ah) = (dw.clamp(1, w), dh.clamp(1, h));
     let src = if (pw, ph) == (aw, ah) { src } else { image::imageops::resize(&src, aw, ah, FilterType::Lanczos3) };
     // A format that keeps no alpha has no outline to keep.
     let flat = opaque_only(&tex).is_some();

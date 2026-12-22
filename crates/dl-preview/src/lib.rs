@@ -102,8 +102,7 @@ pub fn texture_small(vtex_c: &[u8], max_dim: u32, opaque: bool) -> Result<(PngPr
         if head.flags.contains(Flags::CUBE) || head.flags.contains(Flags::VOLUME) || head.depth > 1 {
             return None;
         }
-        let (w, h) = tex.display_size();
-        let (w, h) = (u32::from(w), u32::from(h));
+        let (w, h) = shown_size(&tex);
         let mip = (1..head.mip_count).take_while(|m| w.max(h) >> m >= max_dim * 2).last()?;
         Some((sized(&picture(&tex, mip).ok()?, max_dim, opaque).ok()?, w, h))
     };
@@ -138,10 +137,20 @@ pub(crate) fn described(tex: &Texture<'_>, e: s2_texture::Error) -> String {
     format!("{e} (texture: {} {}x{}, {} mips, flags 0x{:x})", h.format, h.width, h.height, h.mip_count, h.flags.0)
 }
 
-/// One mip of the first layer, cut to the picture's size: non power-of-two textures are padded on disk.
+/// The picture's own size: textures that are no power of two are padded to one on disk. One packed from
+/// several pictures has the size of the first there, often a single pixel, and is all picture.
+pub(crate) fn shown_size(tex: &Texture<'_>) -> (u32, u32) {
+    let ((w, h), (fw, fh)) = ((tex.header().width, tex.header().height), tex.display_size());
+    let padded = |full: u16, own: u16| full == own || u32::from(full) == u32::from(own).next_power_of_two().max(4);
+    let (w, h) = if padded(w, fw) && padded(h, fh) { (fw, fh) } else { (w, h) };
+    (w.into(), h.into())
+}
+
+/// One mip of the first layer, cut to the picture's size.
 fn picture(tex: &Texture<'_>, mip: u8) -> s2_texture::Result<Image> {
-    let (w, h) = tex.display_mip_size(mip);
-    tex.decode(mip, 0)?.crop(w, h)
+    let half = |v: u32| v.checked_shr(mip.into()).unwrap_or(0).max(1);
+    let (w, h) = shown_size(tex);
+    tex.decode(mip, 0)?.crop(half(w), half(h))
 }
 
 /// 8-bit pixels of a decoded texture, at most `max_dim` on the long side.
@@ -334,6 +343,12 @@ pub(crate) mod tests {
         // A 4x4 canvas holding a 3x2 picture shows only the picture.
         let p = texture_to_png(&vtex(4, 0, (4, 4), 1, &[(3, &[0, 0, 3, 0, 2, 0])], &[9; 64]), 0).unwrap();
         assert_eq!((p.width, p.height, p.source_width, p.source_height), (3, 2, 3, 2));
+        // One packed from a single pixel and a picture is 8x8, and all of it takes a new picture.
+        let packed = vtex(4, 0, (8, 8), 1, &[(3, &[0, 0, 1, 0, 1, 0])], &[9; 256]);
+        assert_eq!(texture_to_png(&packed, 0).unwrap().width, 8);
+        let red = texture_to_png(&vtex(4, 0, (8, 8), 1, &[], &[255, 0, 0, 255].repeat(64)), 0).unwrap();
+        let new = texture_to_png(&replace_image(&packed, &red.png).unwrap().vtex_c, 0).unwrap();
+        assert!(image::load_from_memory(&new.png).unwrap().to_rgb8().pixels().all(|p| p.0 == [255, 0, 0]));
     }
 
     #[test]
