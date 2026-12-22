@@ -1,8 +1,21 @@
 // What the backend says about an effect, and what the page makes of it. Shapes of `crates/dl-effect/src/info.rs`.
+import { className } from "./classes.ts";
+import type { Setting } from "./settings";
 
-export type PartState = "exact" | "about" | "missing" | "off";
-export type Part = { class: string; state: PartState; reasons: string[] };
-export type PartList = { name: string; parts: Part[] };
+/** `unsure`: it runs, but nobody checked what it needs from the game. */
+export type PartState = "exact" | "about" | "unsure" | "missing" | "off";
+/** `index` is its position in the file's list. */
+export type Part = {
+  index: number;
+  class: string;
+  state: PartState;
+  reasons: string[];
+  /** It runs only once the effect is told to end. */
+  at_end: boolean;
+  settings: Setting[];
+};
+/** `key` is the member of the file that holds the list. */
+export type PartList = { key: string; name: string; parts: Part[] };
 export type Child = { path: string; found: boolean; disabled: boolean; end_cap: boolean; delay: number };
 export type TextureUse = {
   /** Index into `EffectInfo.textures`; null draws nothing for this entry. */
@@ -13,7 +26,10 @@ export type TextureUse = {
   clamp: boolean;
 };
 export type RendererInfo = {
+  /** The number its batches carry. */
   index: number;
+  /** Which of the systems that play together it belongs to. */
+  system: number;
   blend: "alpha" | "add" | "blend_add" | "half_blend_add" | "neg_half_blend_add" | "mod2x" | "lighten";
   orientation: number;
   /** Far to near, else as stored. */
@@ -37,42 +53,75 @@ export type Probe = {
   distance: number;
   /** A sprite is lit by the map in the game. */
   lit: boolean;
+  /** The frame that shows the most. */
+  best: number;
 };
-export type EffectInfo = {
-  path: string;
+export type Vec3 = [number, number, number];
+/** A control point the game sets. */
+export type PointUse = {
+  point: number;
+  /** Read as a place, and as a number or colour. */
+  is_place: boolean;
+  is_value: boolean;
+  classes: string[];
+  start: Vec3;
+  /** `start` is where the file's author put it to look at the effect. */
+  from_file: boolean;
+};
+export type TextureInfo = { name: string; error: string | null; width: number; height: number; sequences: number; frames: number };
+/** What the viewport needs, for one system or for several that play together. */
+export type Playable = {
   /** Null when it cannot play: the random numbers were not found. */
   session: number | null;
   table: Table;
+  points: PointUse[];
+  textures: TextureInfo[];
+  renderers: RendererInfo[];
+  probe: Probe | null;
+};
+export type EffectInfo = Playable & {
+  path: string;
   exact: boolean;
   lists: PartList[];
   /** What the system itself asks for and does not get. */
   system: string[];
   children: Child[];
-  /** Control points past 0 it reads. The game sets them; here they are zero. */
-  points: number[];
-  textures: { name: string; error: string | null }[];
-  renderers: RendererInfo[];
   max_particles: number;
-  probe: Probe | null;
+};
+export type JointInfo = Playable & {
+  /** `place`: positions in the lists of children from the effect down. `delay`: seconds after the effect begins, or for
+   *  `at_end` after it is told to end. */
+  members: { path: string; place: number[]; delay: number; at_end: boolean }[];
 };
 
 export type Counts = Record<PartState, number>;
 
 export function countParts(info: Pick<EffectInfo, "lists">): Counts {
-  const n: Counts = { exact: 0, about: 0, missing: 0, off: 0 };
+  const n: Counts = { exact: 0, about: 0, unsure: 0, missing: 0, off: 0 };
   for (const l of info.lists) for (const p of l.parts) n[p.state]++;
   return n;
 }
 
 /** "7 parts run as in the game, 1 about right, 2 missing." */
 export function countText(n: Counts): string {
-  const all = n.exact + n.about + n.missing;
+  const all = n.exact + n.about + n.unsure + n.missing;
   if (!all) return "This file has no parts that run.";
-  if (!n.about && !n.missing) return `${all === 1 ? "Its one part runs" : `All ${all} parts run`} as in the game.`;
-  return [`${n.exact} of ${all} parts run as in the game`, n.about && `${n.about} about right`, n.missing && `${n.missing} missing`].filter(Boolean).join(", ") + ".";
+  if (n.exact === all) return `${all === 1 ? "Its one part runs" : `All ${all} parts run`} as in the game.`;
+  return [`${n.exact} of ${all} parts run as in the game`, n.about && `${n.about} about right`, n.unsure && `for ${n.unsure} it cannot be said`, n.missing && `${n.missing} missing`].filter(Boolean).join(", ") + ".";
 }
 
-const pointNames = (p: number[]) => `control point${p.length > 1 ? "s" : ""} ${words(p.map(String))}`;
+const pointNames = (p: PointUse[]) => `control point${p.length > 1 ? "s" : ""} ${words(p.map((u) => String(u.point)))}`;
+
+export type Verdict = "exact" | "unsure" | "not" | "edited" | "together";
+/** One word for what is seen. Nothing changed by hand, and nothing nobody checked, is ever called exact. `ended`: it is
+ *  told to end, which abilities do in a way that is inferred. */
+export function verdict(info: EffectInfo | null, together: boolean, edited: boolean, ended = false): Verdict {
+  if (together || !info) return "together";
+  if (edited) return "edited";
+  if (info.exact) return ended ? "unsure" : "exact";
+  const n = countParts(info);
+  return n.unsure && !n.about && !n.missing && !differences(info).length ? "unsure" : "not";
+}
 
 /** What keeps the preview from being the game's effect, the parts of the lists aside. */
 export function differences(info: EffectInfo): string[] {
@@ -81,18 +130,24 @@ export function differences(info: EffectInfo): string[] {
   if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so it does not play." : "The game's random number table was not found. It plays with other numbers, so sizes, places and times differ.");
   if (info.table.state === "new_build") out.push("The game was updated: its random numbers were found, but the rules were checked with the version before.");
   if (kids) out.push(kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`);
-  if (info.points.length) out.push(`It reads ${pointNames(info.points)}, which the game sets while the ability runs, such as a place or a radius. Here ${info.points.length > 1 ? "they are" : "it is"} zero.`);
+  if (info.points.length) out.push(`It reads ${pointNames(info.points)}, which the game sets while the ability runs, such as a place or a radius. Here you place ${info.points.length > 1 ? "them" : "it"}: see Control points.`);
   if (info.probe?.lit) out.push("The map lights it in the game. Here the light is white from all sides.");
   return [...out, ...info.system];
 }
 
-/** A class without what every class of its kind starts with. */
-export function className(c: string): string {
-  return c.replace(/^C_(OP|INIT)_/, "");
+/** What keeps systems that play together from being the game's effect. */
+export function jointNotes(info: JointInfo): string[] {
+  const out = [
+    "In the game all systems run as one. Here each runs on its own, so their order, their random values and what a child takes from its parent's particles differ.",
+    "Children get the control points of the system that starts them, copied at every step.",
+  ];
+  if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so nothing plays." : "The game's random number table was not found. It plays with other numbers.");
+  if (info.points.length) out.push(`The game sets ${pointNames(info.points)} while the ability runs. Here you place ${info.points.length > 1 ? "them" : "it"}: see Control points.`);
+  return out;
 }
 
 /** The effect only darkens or brightens what is behind it, so it needs a background to work on. */
-export const needsBackdrop = (info: EffectInfo) => info.renderers.length > 0 && info.renderers.every((r) => r.blend === "mod2x");
+export const needsBackdrop = (info: Playable) => info.renderers.length > 0 && info.renderers.every((r) => r.blend === "mod2x");
 
 /** Why there is nothing to see, or null when something is drawn. */
 export function nothingSeen(info: EffectInfo): string | null {
@@ -101,13 +156,13 @@ export function nothingSeen(info: EffectInfo): string | null {
   const parts = (name: string) => (info.lists.find((l) => l.name === name)?.parts ?? []).filter((p) => p.state !== "off");
   const lacks = (name: string) => parts(name).filter((p) => p.state === "missing").map((p) => className(p.class));
   const [emitters, renderers] = [parts("Emitters"), parts("Renderers")];
-  const kids = info.children.length ? " Its child effects do: open one on the right." : "";
+  const kids = info.children.length ? " Its child effects may: play them together, or open one on the right." : "";
   if (!renderers.length) return `This file draws nothing itself.${kids}`;
   if (lacks("Renderers").length === renderers.length) return `The preview cannot draw ${words(lacks("Renderers"))} yet, and this effect draws with nothing else.${kids}`;
   if (!emitters.length) return `This file has no emitter that runs, so no particles are made.${kids}`;
   if (lacks("Emitters").length === emitters.length) return `The preview cannot run ${words(lacks("Emitters"))} yet, so no particles are made.${kids}`;
   if (!info.probe) return null;
-  if (info.probe.most_alive > 0 && info.points.length) return `Particles live, but nothing is drawn: sizes or other values come from ${pointNames(info.points)}, which the game sets while the ability runs.${kids}`;
+  if (info.probe.most_alive > 0 && info.points.length) return `Particles live, but nothing is drawn: sizes or other values come from ${pointNames(info.points)}, which the game sets while the ability runs. Try other values on the right.${kids}`;
   return info.probe.most_alive > 0 ? `Particles live, but nothing is drawn in the first seconds.${kids}` : `No particles are made in the first seconds.${kids}`;
 }
 

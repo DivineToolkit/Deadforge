@@ -1,13 +1,33 @@
 // The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { effectFolder, effectName, filterEffects, visibleRows, type EffectFile } from "./list";
+import { KINDS, type Ability, type Kind, type Known, type Plays } from "./tree";
 
 const ROW = 42;
 /** Milliseconds the arrow keys rest on a row before it opens. */
 const SETTLE = 180;
 
-export default function EffectList({ files, picked, onPick }: { files: EffectFile[]; picked: string | null; onPick: (path: string) => void }) {
-  const [search, setSearch] = useState("");
+type Props = {
+  files: EffectFile[];
+  picked: string | null;
+  onPick: (path: string) => void;
+  search: string;
+  setSearch: (s: string) => void;
+  /** What the index says; null while the game's files are read. */
+  known: Map<string, Known> | null;
+  indexFault: string | null;
+  abilities: Ability[];
+  /** Heroes' code names to the names players know. */
+  heroes: Record<string, string>;
+};
+
+const code = (s: string) => s.replace(/_/g, " ");
+
+export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, abilities, heroes }: Props) {
+  const [hero, setHero] = useState("");
+  const [ability, setAbility] = useState("");
+  const [kind, setKind] = useState<Kind | "">("");
+  const [plays, setPlays] = useState<Plays | "">("");
   const [onlyMod, setOnlyMod] = useState(false);
   const [top, setTop] = useState(0);
   const [height, setHeight] = useState(0);
@@ -16,7 +36,19 @@ export default function EffectList({ files, picked, onPick }: { files: EffectFil
   const timer = useRef(0);
   const hasMod = files.some((f) => f.mod);
   const mine = onlyMod && hasMod;
-  const found = useMemo(() => filterEffects(files, search, mine), [files, search, mine]);
+  const heroNames = useMemo(() => [...new Set(files.flatMap((f) => f.hero ?? []))].sort((a, b) => a.localeCompare(b)), [files]);
+  // Without a hero: what belongs to none, such as items.
+  const offered = useMemo(() => {
+    const of = abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length));
+    return of.map((a) => ({ ...a, label: a.name ?? code(a.code) })).sort((a, b) => a.label.localeCompare(b.label));
+  }, [abilities, heroes, hero]);
+  const found = useMemo(() => {
+    const one = offered.find((a) => a.code === ability);
+    // An ability may start effects of another hero's folder.
+    const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined };
+    return filterEffects(files, search, mine, narrow, known);
+  }, [files, search, mine, offered, ability, hero, kind, plays, known]);
+  const isNarrow = !!(hero || ability || kind || plays);
   const at = cursor ?? picked;
 
   useLayoutEffect(() => {
@@ -27,7 +59,7 @@ export default function EffectList({ files, picked, onPick }: { files: EffectFil
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
   // Another search starts at its first result.
-  useEffect(() => void box.current?.scrollTo({ top: 0 }), [search, mine]);
+  useEffect(() => void box.current?.scrollTo({ top: 0 }), [search, mine, hero, ability, kind, plays]);
 
   const move = (e: React.KeyboardEvent) => {
     const page = Math.max(1, Math.floor(height / ROW) - 1);
@@ -54,9 +86,60 @@ export default function EffectList({ files, picked, onPick }: { files: EffectFil
   const { from, to } = visibleRows(found.length, ROW, top, height);
   return (
     <div className="efx-list" onKeyDown={move}>
-      <input className="search" type="search" placeholder="Search: hero, ability, name…" aria-label="Search effects" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <input className="search" type="search" placeholder="Hero, name or C_OP_ class…" title="Every word must match: a hero, a part of the name, or a class such as C_OP_PositionLock" aria-label="Search effects" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="efx-filters">
+        <select
+          aria-label="Hero"
+          value={hero}
+          onChange={(e) => {
+            setHero(e.target.value);
+            setAbility("");
+          }}
+        >
+          <option value="">Any hero</option>
+          {heroNames.map((h) => (
+            <option key={h}>{h}</option>
+          ))}
+        </select>
+        <select aria-label={hero ? "Ability" : "Item"} value={ability} disabled={!offered.length} onChange={(e) => setAbility(e.target.value)}>
+          <option value="">{hero ? "Any ability" : "Any item"}</option>
+          {offered.map((a) => (
+            <option key={a.code} value={a.code} title={a.code}>
+              {a.label} ({a.effects.length})
+            </option>
+          ))}
+        </select>
+        <select aria-label="How it draws" value={kind} disabled={!known} title={known ? undefined : "Reading what the effects are made of…"} onChange={(e) => setKind(e.target.value as Kind | "")}>
+          <option value="">Any kind</option>
+          {(Object.keys(KINDS) as Kind[]).map((k) => (
+            <option key={k} value={k}>
+              {KINDS[k]}
+            </option>
+          ))}
+        </select>
+        <select aria-label="How much of it plays here" value={plays} disabled={!known} title={known ? undefined : "Reading what the effects are made of…"} onChange={(e) => setPlays(e.target.value as Plays | "")}>
+          <option value="">Plays or not</option>
+          <option value="fully">Plays fully</option>
+          <option value="partly">Plays partly</option>
+          <option value="nothing">Does not play</option>
+        </select>
+      </div>
+      {indexFault && <p className="efx-none small vfx-err">{indexFault}</p>}
       <div className="efx-count muted small">
         <span>{found.length === files.length ? `${files.length.toLocaleString()} effects` : `${found.length.toLocaleString()} of ${files.length.toLocaleString()} effects`}</span>
+        {isNarrow && (
+          <button
+            className="chip"
+            onClick={() => {
+              setHero("");
+              setAbility("");
+              setKind("");
+              setPlays("");
+            }}
+          >
+            Clear filters
+          </button>
+        )}
         {hasMod && (
           <button className={"chip" + (mine ? " on" : "")} aria-pressed={mine} onClick={() => setOnlyMod(!mine)}>
             Only my mod
@@ -88,7 +171,7 @@ export default function EffectList({ files, picked, onPick }: { files: EffectFil
             </div>
           ))}
         </div>
-        {!found.length && <p className="muted small efx-none">No effect matches. Try fewer words, such as a hero's name.</p>}
+        {!found.length && <p className="muted small efx-none">No effect matches. Try fewer words{isNarrow ? " or clear the filters" : ", such as a hero's name"}.</p>}
       </div>
     </div>
   );

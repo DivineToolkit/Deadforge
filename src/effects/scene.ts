@@ -1,7 +1,7 @@
 // The viewport: draws frames of sprite records in the game's space, in linear light, into a 16-bit float picture.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import type { EffectInfo, Probe, RendererInfo } from "./info";
+import type { Playable, Probe, RendererInfo, Vec3 } from "./info";
 import { COLOR_AT, drawOrder, RECORD_BYTES, RECORD_FLOATS, SHEET_SLOTS, type Batch, type Frame, type TexturePacket } from "./packet";
 import { BLEND, MAX_TEXTURES, OUTPUT_FRAGMENT, OUTPUT_VERTEX, spriteFragment, spriteVertex } from "./shaders";
 
@@ -192,6 +192,8 @@ export class EffectScene {
   private grid = new THREE.GridHelper(20, 20);
   private screen: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
   private layers: SpriteLayer[] = [];
+  private frame: Frame | null = null;
+  private seen: (renderer: number) => boolean = () => true;
   private watch: ResizeObserver;
 
   constructor(private host: HTMLElement) {
@@ -277,7 +279,7 @@ export class EffectScene {
     return this.grid.scale.x;
   }
 
-  load(info: EffectInfo, textures: (TexturePacket | null)[]) {
+  load(info: Playable, textures: (TexturePacket | null)[]) {
     this.clear();
     this.layers = info.renderers.map((r) => new SpriteLayer(r, textures));
     this.layers.forEach((l) => this.scene.add(l.mesh));
@@ -290,12 +292,40 @@ export class EffectScene {
       l.dispose();
     }
     this.layers = [];
+    this.frame = null;
     this.stale = true;
   }
 
   show(frame: Frame | null) {
-    for (const l of this.layers) l.show(frame?.batches.find((b) => b.renderer === l.info.index) ?? null);
+    this.frame = frame;
+    for (const l of this.layers) l.show((this.seen(l.info.index) && frame?.batches.find((b) => b.renderer === l.info.index)) || null);
     this.stale = true;
+  }
+
+  /** Draws only the renderers `seen` names; the effect plays on as before. */
+  only(seen: (renderer: number) => boolean) {
+    this.seen = seen;
+    this.show(this.frame);
+  }
+
+  /** Where a place of the game is on the picture, in pixels; null behind the camera. */
+  project(at: Vec3): [number, number] | null {
+    const v = new THREE.Vector3(...at).applyMatrix4(TO_PAGE).project(this.camera);
+    return v.z > 1 ? null : [((v.x + 1) / 2) * this.host.clientWidth, ((1 - v.y) / 2) * this.host.clientHeight];
+  }
+
+  /** The place of the game below a pixel, as far from the camera as `from` is. */
+  unproject(x: number, y: number, from: Vec3): Vec3 {
+    const depth = new THREE.Vector3(...from).applyMatrix4(TO_PAGE).project(this.camera).z;
+    const v = new THREE.Vector3((x / this.host.clientWidth) * 2 - 1, 1 - (y / this.host.clientHeight) * 2, depth).unproject(this.camera);
+    return toGame(v, 1 / INCH).toArray() as Vec3;
+  }
+
+  /** What is drawn now, as a picture for an `img`. */
+  picture(): string {
+    this.stale = true;
+    this.draw();
+    return this.renderer.domElement.toDataURL("image/webp", 0.85);
   }
 
   draw() {

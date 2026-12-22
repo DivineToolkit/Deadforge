@@ -141,6 +141,8 @@ export type Memory = {
   lastVpk?: string;
   /** The hero picked last, on any page. */
   hero?: string;
+  /** The effect opened last on the Effects page. */
+  effect?: string;
 };
 export function memory(): Memory {
   try {

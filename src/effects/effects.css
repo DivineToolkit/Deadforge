@@ -47,7 +47,7 @@
 .efx-num { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; white-space: nowrap; }
 .efx-dice { display: inline-flex; align-items: center; gap: 6px; }
 
-.efx-report { width: 320px; flex: none; overflow: auto; padding: 12px 14px 20px; border-left: 1px solid var(--line); background: var(--panel); user-select: text; }
+.efx-report { width: 350px; flex: none; overflow: auto; padding: 12px 14px 20px; border-left: 1px solid var(--line); background: var(--panel); user-select: text; }
 .efx-report section + section { margin-top: 18px; }
 .efx-report h3 { display: flex; gap: 6px; margin: 0 0 4px; font-size: 13px; font-weight: 650; }
 .efx-report ul { list-style: none; margin: 0; padding: 0; }
@@ -76,5 +76,88 @@
 
 @media (max-width: 1100px) {
   .efx-list { width: 220px; }
-  .efx-report { width: 260px; }
+  .efx-report { width: 290px; }
 }
+
+/* Filters, the way down, and what plays. */
+.efx-filters { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 10px 0; }
+.efx-filters select { min-width: 0; padding: 3px 4px; font-size: 12px; text-overflow: ellipsis; }
+.efx-way { display: flex; flex-wrap: wrap; align-items: center; flex-basis: 100%; }
+.efx-way > span { display: inline-flex; align-items: center; color: var(--muted); }
+.efx-way .efx-link { min-width: 0; }
+.efx-badge.unsure, .efx-badge.edited, .efx-badge.together { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.efx-mode { flex-wrap: wrap; }
+
+/* Control points in the picture. */
+.efx-pins { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.efx-pin { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; padding: 0; border-radius: 50%; font-size: 11px; font-weight: 700; line-height: 1; visibility: hidden; pointer-events: auto; cursor: grab; touch-action: none; transition: none; border: 2px dashed var(--accent); }
+.efx-pin.hand { border-style: solid; }
+.efx-pin:active { cursor: grabbing; }
+.efx-stop { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
+
+/* The systems. */
+.efx-hero { margin-left: auto; color: var(--lilac, var(--accent)); font-weight: 500; }
+.efx-node { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.efx-node.on { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); }
+.efx-node.unseen .efx-still, .efx-node.unseen .efx-node-text { opacity: .4; }
+.efx-node-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 12.5px; }
+.efx-node-text .efx-link { flex: none; min-width: 0; width: 100%; }
+.efx-node-more { display: flex; flex-wrap: wrap; gap: 2px 6px; font-size: 11px; color: var(--muted); }
+.efx-node-acts { display: flex; align-items: center; gap: 2px; flex: none; }
+.efx-alive { min-width: 26px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }
+.efx-alive.none { color: var(--muted); }
+.efx-still { flex: none; width: 40px; height: 30px; margin-left: 4px; border-radius: 4px; overflow: hidden; background: #0b0a10; }
+.efx-still img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.efx-still.wait { opacity: .5; }
+.efx-mini { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border-color: transparent; background: none; box-shadow: none; color: var(--muted); }
+.efx-mini:hover, .efx-mini.on { color: var(--accent); }
+.efx-mini.on { border-color: var(--accent); }
+.efx-used { margin-top: 8px; }
+.efx-used .efx-link { min-width: 0; padding: 2px 0; }
+.efx-used summary { cursor: pointer; }
+.efx-report section.efx-verdict { margin-top: 0; }
+.efx-report section + div { margin-top: 14px; }
+.efx-verdict.unsure, .efx-verdict.edited, .efx-verdict.together { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+
+/* A part and its settings. */
+.efx-part-head { display: flex; align-items: flex-start; gap: 6px; flex: 1 1 100%; }
+.efx-open { flex: 1; min-width: 0; display: flex; gap: 4px; align-items: flex-start; padding: 0; border: 0; background: none !important; box-shadow: none; text-align: left; font-size: 12.5px; }
+.efx-open > svg { flex: none; margin-top: 2px; color: var(--muted); transition: transform .15s; }
+.efx-open[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.efx-open span { display: block; min-width: 0; }
+.efx-open b { font-weight: 650; }
+.efx-open .efx-what { color: var(--text-2, var(--muted)); font-size: 12px; }
+.efx-open .efx-class { font-size: 11px; color: var(--muted); }
+.efx-part-acts { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.efx-part.gone .efx-open, .efx-part.gone .efx-pictures, .efx-part.off .efx-open { opacity: .5; }
+.efx-reason { padding-left: 17px; }
+.efx-inside { flex-basis: 100%; min-width: 0; margin: 4px 0 6px 17px; }
+.efx-inside > .small-btn { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; }
+.efx-pictures { flex-basis: 100%; display: flex; flex-direction: column; gap: 4px; }
+.efx-report .efx-pictures { padding-left: 17px; }
+.efx-pictures li, .efx-file { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; overflow-wrap: anywhere; }
+.efx-pictures .muted, .efx-file .muted { display: block; font-size: 11px; }
+.efx-pictures li > span:last-child, .efx-file > span:last-child { min-width: 0; }
+.efx-thumb { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 4px; overflow: hidden; background: repeating-conic-gradient(#26232f 0 25%, #17151e 0 50%) 0 0 / 12px 12px; }
+.efx-thumb canvas { max-width: 100%; max-height: 100%; }
+.efx-settings { margin: 0; font-size: 12px; }
+.efx-settings > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 2px 8px; padding: 2px 0; }
+.efx-settings > div.wide { display: block; }
+.efx-settings dt { color: var(--muted); overflow-wrap: anywhere; }
+.efx-settings dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.efx-settings .wide > dd { padding-left: 8px; border-left: 1px solid var(--line); }
+.efx-swatch { display: inline-flex; align-items: center; gap: 6px; }
+.efx-swatch i { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); }
+.efx-gradient { display: block; height: 14px; border-radius: 3px; overflow: hidden; border: 1px solid var(--line); background: repeating-conic-gradient(#26232f 0 25%, #17151e 0 50%) 0 0 / 8px 8px; }
+.efx-gradient i { display: block; height: 100%; }
+.efx-curve { display: flex; flex-direction: column; font-size: 11px; }
+.efx-curve path { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* Control points as numbers. */
+.efx-point { padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.efx-point-head { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; min-height: 24px; }
+.efx-point-head .efx-mini { margin-left: auto; }
+.efx-point-at { display: flex; gap: 6px; margin: 2px 0; }
+.efx-point-at label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
+.efx-point-at input { flex: 1; width: 100%; min-width: 0; padding: 3px 4px; font-size: 12px; }
+.efx-add { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; }

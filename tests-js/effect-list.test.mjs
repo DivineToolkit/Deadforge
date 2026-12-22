@@ -18,6 +18,20 @@ test("a search finds every word in any order, in the path or the hero's name", (
   assert.equal(filterEffects(files, "  "), files, "no search, no work");
 });
 
+test("the list narrows to a hero, an ability, a kind and what plays", () => {
+  const [glow, flash, disarm, click] = files.map((f) => f.path);
+  const about = (classes, plays) => ({ classes, plays, parents: [] });
+  const known = new Map([[glow, about(["C_OP_RenderSprites"], "fully")], [flash, about(["C_OP_RenderRopes", "C_OP_PositionLock"], "partly")], [disarm, about([], "nothing")]]);
+  const of = (search, narrow) => filterEffects(files, search, false, narrow, known).map((f) => f.path);
+  assert.deepEqual(of("", { hero: "Holliday" }), [glow, flash]);
+  assert.deepEqual(of("", { hero: "Holliday", kind: "ropes" }), [flash]);
+  assert.deepEqual(of("", { paths: new Set([disarm]) }), [disarm]);
+  assert.deepEqual(of("", { plays: "fully" }), [glow]);
+  assert.deepEqual(of("C_OP_PositionLock astro", {}), [flash]);
+  assert.deepEqual(filterEffects(files, "C_OP_PositionLock").length, 0, "the index is not read yet");
+  assert.deepEqual(effectFiles(list, undefined, (p) => (p === click ? "Haze" : undefined)).map((f) => f.hero), [undefined, undefined, undefined, "Haze"]);
+});
+
 test("the mod's own effects come first and can be shown alone", () => {
   assert.deepEqual([files[0].mod, files[1].mod], [true, false]);
   assert.deepEqual(names(filterEffects(files, "", true)), ["astro glow"]);

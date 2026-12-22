@@ -45,6 +45,11 @@ export class Player {
     this.fetch = fetch;
   }
 
+  /** The moment asked for last is not shown yet. */
+  get waits() {
+    return this.fresh && !this.fault;
+  }
+
   get tick() {
     return Math.floor(this.at);
   }

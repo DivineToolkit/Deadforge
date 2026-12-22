@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countParts, countText, differences, nothingSeen } from "../src/effects/info.ts";
+import { countParts, countText, differences, nothingSeen, verdict } from "../src/effects/info.ts";
 
-const part = (c, state = "exact") => ({ class: c, state, reasons: [] });
+const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], at_end: false, settings: [] });
+const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from_file: false });
 const info = (more = {}) => ({
   session: 1,
   table: { state: "verified", why: null },
@@ -20,8 +21,8 @@ const unseen = { ends: null, most_alive: 0, most_drawn: 0, reach: 0, distance: 4
 
 test("the parts are counted; what the file turns off does not count", () => {
   assert.equal(countText(countParts(info())), "All 2 parts run as in the game.");
-  const lists = [{ name: "Operators", parts: [part("A"), part("B", "about"), part("C", "missing"), part("D", "off")] }];
-  assert.equal(countText(countParts({ lists })), "1 of 3 parts run as in the game, 1 about right, 1 missing.");
+  const lists = [{ name: "Operators", parts: [part("A"), part("B", "about"), part("C", "missing"), part("D", "off"), part("E", "unsure")] }];
+  assert.equal(countText(countParts({ lists })), "1 of 4 parts run as in the game, 1 about right, for 1 it cannot be said, 1 missing.");
 });
 
 test("everything that differs from the game is said", () => {
@@ -32,8 +33,20 @@ test("everything that differs from the game is said", () => {
   assert.match(differences(info({ table: { state: "missing", why: "x" }, session: null })).join(), /does not play/);
   assert.match(differences(info({ table: { state: "missing", why: "x" } })).join(), /random number table was not found. It plays with other numbers/);
   assert.match(differences(info({ table: { state: "new_build", why: null } })).join(), /updated/);
-  assert.match(differences(info({ points: [1, 4] })).join(), /control points 1 and 4, .* they are zero/);
+  assert.match(differences(info({ points: [point(1), point(4)] })).join(), /control points 1 and 4, .* you place them/);
   assert.match(differences(info({ probe: { ...info().probe, lit: true } })).join(), /map lights it/);
+});
+
+test("only what is checked and untouched is called exact", () => {
+  const of = (more, together = false, edited = false) => verdict(info(more), together, edited);
+  assert.equal(of({ exact: true }), "exact");
+  assert.equal(of({ exact: true }, false, true), "edited");
+  assert.equal(of({ exact: true }, true), "together");
+  assert.equal(verdict(info({ exact: true }), false, false, true), "unsure", "how abilities end an effect is inferred");
+  const guess = { exact: false, lists: [{ name: "Operators", parts: [part("C_OP_New", "unsure")] }] };
+  assert.equal(of(guess), "unsure");
+  assert.equal(of({ ...guess, points: [point(1)] }), "not");
+  assert.equal(of({ exact: false, points: [point(1)] }), "not");
 });
 
 test("an empty picture has a reason", () => {
@@ -46,5 +59,5 @@ test("an empty picture has a reason", () => {
   assert.match(why([part("C_OP_NoiseEmitter", "missing")], [part("R")]), /cannot run NoiseEmitter yet/);
   assert.match(why([], [part("R")]), /no emitter/);
   assert.match(why([part("E")], [part("R")]), /No particles are made/);
-  assert.match(nothingSeen(info({ probe: { ...unseen, most_alive: 1 }, points: [1] })), /come from control point 1,/);
+  assert.match(nothingSeen(info({ probe: { ...unseen, most_alive: 1 }, points: [point(1)] })), /come from control point 1,/);
 });

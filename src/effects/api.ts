@@ -1,13 +1,30 @@
 // The Effects page's calls to the backend (`src-tauri/src/effect.rs`).
 import { invoke } from "@tauri-apps/api/core";
-import type { EffectInfo } from "./info";
+import type { EffectInfo, JointInfo, Vec3 } from "./info";
 import { readFrames, readTexture } from "./packet";
+import type { Ability, EffectIndex, Node } from "./tree";
 
 export const listEffects = () => invoke<{ mod_files: string[]; game_files: string[] }>("effect_list");
+/** What every effect is made of. The first call reads the whole game: some seconds. */
+export const indexEffects = () => invoke<EffectIndex>("effect_index");
+export const listAbilities = () => invoke<Ability[]>("effect_abilities");
+export const readTree = (path: string) => invoke<Node>("effect_tree", { path });
 /** `inexact` plays with stand-in random numbers when the game's are not found. */
 export const openEffect = (path: string, inexact: boolean) => invoke<EffectInfo>("effect_open", { path, inexact });
+/** The effect with everything it starts, each simulated on its own. */
+export const openTogether = (path: string, inexact: boolean) => invoke<JointInfo>("effect_open_together", { path, inexact });
+/** Beside the effect that plays, for a small picture; it lasts until the next one. */
+export const openStill = (path: string) => invoke<EffectInfo>("effect_open_still", { path });
 export const closeEffect = (session: number) => invoke<void>("effect_close", { session });
 export const fetchFrames = async (session: number, from: number, count: number) => readFrames(await invoke<ArrayBuffer>("effect_frames", { session, from, count }));
-export const fetchTexture = async (session: number, index: number) => readTexture(await invoke<ArrayBuffer>("effect_texture", { session, index }));
+/** `most`: no side longer than this. */
+export const fetchTexture = async (session: number, index: number, most?: number) => readTexture(await invoke<ArrayBuffer>("effect_texture", { session, index, most }));
+
+/** A part to play without: the system, the member of the file with its list, and its position there. */
+export type Off = { system: number; list: string; index: number };
+export type Placed = { point: number; at: Vec3 };
+export type Change = { rate?: number; cast?: number; seeded: boolean; points?: Placed[]; off?: Off[] };
 /** Starts the effect over; returns the number its frames carry from now on. `seeded` says how `cast` is meant. */
-export const changeEffect = (session: number, change: { rate?: number; cast?: number; seeded: boolean }) => invoke<number>("effect_change", { session, ...change });
+export const changeEffect = (session: number, change: Change) => invoke<number>("effect_change", { session, change });
+/** Tells the effect to end at frame `at`, or not at all; returns the number its frames carry from now on. */
+export const stopEffect = (session: number, at: number | null) => invoke<number>("effect_stop", { session, at });

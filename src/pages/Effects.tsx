@@ -1,68 +1,88 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Loader2 } from "lucide-react";
-import { closeEffect, listEffects, openEffect } from "../effects/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronRight, Loader2 } from "lucide-react";
+import { closeEffect, indexEffects, listAbilities, listEffects, openEffect, openTogether, readTree, type Off } from "../effects/api";
 import EffectList from "../effects/EffectList";
-import EffectReport from "../effects/EffectReport";
+import EffectParts from "../effects/EffectParts";
+import EffectPoints from "../effects/EffectPoints";
+import EffectReport, { Facts, VERDICT } from "../effects/EffectReport";
 import EffectStage from "../effects/EffectStage";
-import type { EffectInfo } from "../effects/info";
+import EffectTree from "../effects/EffectTree";
+import { nothingSeen, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectName, type EffectFile } from "../effects/list";
+import { Live } from "../effects/live";
+import type { Hand } from "../effects/points";
+import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
+import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
 import { heroCode, useHeroNames } from "../lib/heroes";
+import { memory, remember } from "../lib/settings";
 import "../effects/effects.css";
 
-/** Play one effect of the game by the game's own rules, and see what it is made of. */
+/** What is open: an effect, the way down to one of its systems, and whether that plays with what it starts. */
+type At = { path: string; place: number[]; together: boolean };
+type Open = { at: At; tree: Node; info: EffectInfo | null; joint: JointInfo | null };
+
+const NOTHING_OFF: Off[] = [];
+const NOTHING_PLACED: Hand = {};
+
+/** Play an effect of the game by the game's own rules, and see what it is made of. */
 export default function Effects({ active, epoch }: { active: boolean; epoch: number }) {
   const names = useHeroNames();
   const [list, setList] = useState<{ mod_files: string[]; game_files: string[] } | null>(null);
   const [files, setFiles] = useState<EffectFile[]>([]);
   const [listFault, setListFault] = useState<string | null>(null);
-  const [picked, setPicked] = useState<string | null>(null);
-  const [info, setInfo] = useState<EffectInfo | null>(null);
+  const [known, setKnown] = useState<Map<string, Known> | null>(null);
+  const [indexFault, setIndexFault] = useState<string | null>(null);
+  const [abilities, setAbilities] = useState<Ability[]>([]);
+  const [search, setSearch] = useState("");
+
+  const [picked, setPicked] = useState<At | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
   const [fault, setFault] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /** The effects a child was opened from. */
-  const [trail, setTrail] = useState<string[]>([]);
+  // Changes by hand; another effect starts without them.
+  const [off, setOff] = useState(NOTHING_OFF);
+  const [hand, setHand] = useState(NOTHING_PLACED);
+  const [shown, setShown] = useState<Shown>(ALL_SHOWN);
+  const [ends, setEnds] = useState<number | null>(null);
+  const [live] = useState(() => new Live<number[]>([]));
+
   // Once allowed, other random numbers are fine for every effect until the app closes.
   const inexact = useRef(false);
   const turn = useRef(0);
   const session = useRef<number | null>(null);
 
-  const open = useCallback(async (path: string) => {
+  const go = useCallback(async (at: At, tree?: Node) => {
     const mine = ++turn.current;
-    setPicked(path);
+    setPicked(at);
     setBusy(true);
     setFault(null);
     try {
-      const got = await openEffect(path, inexact.current);
+      const root = tree ?? (await readTree(at.path));
       if (mine !== turn.current) return;
-      session.current = got.session;
-      setInfo(got);
+      const way = wayTo(root, at.place);
+      // After an edit the way down may be shorter.
+      const place = at.place.slice(0, way.length - 1);
+      const path = way[way.length - 1].path;
+      const [info, joint] = at.together ? [null, await openTogether(path, inexact.current)] : [await openEffect(path, inexact.current), null];
+      if (mine !== turn.current) return;
+      session.current = (joint ?? info)!.session;
+      setOff(NOTHING_OFF);
+      setHand(NOTHING_PLACED);
+      setShown(ALL_SHOWN);
+      setEnds(null);
+      setPicked({ ...at, place });
+      setOpen({ at: { ...at, place }, tree: root, info, joint });
+      remember({ effect: at.path });
     } catch (e) {
       if (mine !== turn.current) return;
       session.current = null;
-      setInfo(null);
+      // The tree stays, to go back to a system that opens.
+      setOpen((o) => (o && tree ? { at, tree, info: null, joint: null } : null));
       setFault(String(e));
     }
     setBusy(false);
   }, []);
-
-  useEffect(() => {
-    let live = true;
-    listEffects().then(
-      (l) => live && (setList(l), setListFault(null)),
-      (e) => live && (setList(null), setListFault(String(e))),
-    );
-    return () => void (live = false);
-  }, [epoch]);
-  useEffect(() => {
-    if (!list) return setFiles([]);
-    const heroOf = (folder: string) => {
-      for (const part of folder.split("/")) {
-        const name = names[heroCode(part, names)];
-        if (name) return name;
-      }
-    };
-    setFiles(effectFiles(list, heroOf));
-  }, [list, names]);
+  const openPath = useCallback((path: string) => void go({ path, place: [], together: false }), [go]);
 
   // Another mod, or an edit made on another page: the open effect may have changed.
   const old = useRef(false);
@@ -76,10 +96,60 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     return () => window.removeEventListener("df-edits", changed);
   }, []);
   useEffect(() => void (old.current = true), [epoch]);
+
+  useEffect(() => {
+    let live = true;
+    listEffects().then(
+      (l) => live && (setList(l), setListFault(null)),
+      (e) => live && (setList(null), setListFault(String(e))),
+    );
+    listAbilities().then(
+      (a) => live && setAbilities(a),
+      () => live && setAbilities([]),
+    );
+    return () => void (live = false);
+  }, [epoch]);
+  // Reading the whole game takes some seconds once: after the page is seen, and again for edits.
+  const indexed = useRef("");
+  useEffect(() => {
+    const want = `${epoch}/${edits}`;
+    if (!active || !list || indexed.current === want) return;
+    indexed.current = want;
+    indexEffects().then(
+      (i) => indexed.current === want && (setKnown(readIndex(i)), setIndexFault(null)),
+      (e) => indexed.current === want && (setKnown(null), setIndexFault(`Filters and "started by" do not work: ${e}`)),
+    );
+  }, [active, list, epoch, edits]);
+
+  useEffect(() => {
+    if (!list) return setFiles([]);
+    const heroOf = (folder: string) => {
+      for (const part of folder.split("/")) {
+        const name = names[heroCode(part, names)];
+        if (name) return name;
+      }
+    };
+    // An effect only one hero's abilities name is that hero's, whatever its folder.
+    const owners = new Map<string, string | null>();
+    for (const a of abilities)
+      for (const h of a.heroes)
+        for (const p of a.effects) owners.set(p, names[h] && (owners.get(p) ?? names[h]) === names[h] && owners.get(p) !== null ? names[h] : null);
+    setFiles(effectFiles(list, heroOf, (path) => owners.get(path) ?? undefined));
+  }, [list, names, abilities]);
+
+  // The effect of the last time, once.
+  const started = useRef(false);
+  useEffect(() => {
+    if (!active || started.current || !list) return;
+    started.current = true;
+    const last = memory().effect;
+    if (last && !picked && (list.game_files.includes(last) || list.mod_files.includes(last))) openPath(last);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, list]);
   useEffect(() => {
     if (!active || !old.current) return;
     old.current = false;
-    if (picked) void open(picked);
+    if (picked) void go(picked);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch, edits]);
   useEffect(
@@ -90,10 +160,29 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     [],
   );
 
-  const pick = (path: string) => {
-    setTrail([]);
-    void open(path);
-  };
+  const { info = null, joint = null, tree = null } = open ?? {};
+  const play = joint ?? info;
+  const place = open?.at.place ?? [];
+  const way = tree ? wayTo(tree, place) : [];
+  const node = way.length ? way[way.length - 1] : null;
+  const path = node?.path ?? picked?.path;
+  // Systems that would play together with this one.
+  const others = useMemo(() => (node ? rowsOf(node).filter((r) => r.place.length && !leftOut(node, r.place)).length : 0), [node]);
+  const systems = useMemo(() => new Map(joint?.members.map((m, i) => [placeKey(m.place), i])), [joint]);
+  const seen = useCallback(
+    (renderer: number) => {
+      const r = joint?.renderers.find((r) => r.index === renderer);
+      return isShown(shown, joint && r ? placeKey(joint.members[r.system].place) : String(renderer));
+    },
+    [joint, shown],
+  );
+  const edited = off.length > 0 || Object.keys(hand).length > 0 || !allShown(shown);
+  const word = verdict(info, !!joint, edited, ends != null);
+  const none = joint ? (joint.session == null ? "The game's random number table was not found, so nothing plays." : joint.probe?.most_drawn ? null : "Nothing is drawn in the first seconds.") : info && nothingSeen(info);
+  const parents = useMemo(() => (path && known ? (known.get(path)?.parents ?? []) : null), [path, known]);
+  const setPlace = useCallback((point: number, at: Vec3) => setHand((h) => ({ ...h, [point]: at })), []);
+  const hero = files.find((f) => f.path === open?.at.path)?.hero;
+
   return (
     <div className="efx">
       {listFault ? (
@@ -101,7 +190,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           <p className="efx-none vfx-err">{listFault}</p>
         </div>
       ) : list ? (
-        <EffectList files={files} picked={picked} onPick={pick} />
+        <EffectList files={files} picked={picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault} abilities={abilities} heroes={names} />
       ) : (
         <div className="efx-list">
           <p className="efx-none muted">
@@ -112,22 +201,38 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       <div className="efx-main">
         {picked && (
           <header className="efx-head">
-            {trail.length > 0 && (
-              <button
-                className="small-btn"
-                onClick={() => {
-                  const back = trail[trail.length - 1];
-                  setTrail(trail.slice(0, -1));
-                  void open(back);
-                }}
-              >
-                <ArrowLeft size={13} /> {effectName(trail[trail.length - 1])}
-              </button>
+            {way.length > 1 && (
+              <nav className="efx-way" aria-label="The effects that start this one">
+                {way.slice(0, -1).map((n, i) => (
+                  <span key={i}>
+                    <button className="efx-link" disabled={busy} title={n.path} onClick={() => void go({ path: open!.at.path, place: place.slice(0, i), together: false }, tree!)}>
+                      {effectName(n.path)}
+                    </button>
+                    <ChevronRight size={13} />
+                  </span>
+                ))}
+              </nav>
             )}
-            <h1>{effectName(picked)}</h1>
-            {info && !busy && <span className={"efx-badge " + (info.exact ? "exact" : "not")}>{info.exact ? "Exact" : "Not exact"}</span>}
+            <h1>{effectName(path!)}</h1>
+            {play && !busy && <span className={"efx-badge " + word}>{VERDICT[word].word}</span>}
             {busy && <Loader2 size={15} className="spin" />}
-            <span className="muted small efx-path">{picked}</span>
+            {others > 0 && (
+              <span className="seg efx-mode" role="group" aria-label="What plays">
+                <button className={joint ? "" : "on"} aria-pressed={!joint} disabled={busy} onClick={() => joint && void go({ ...open!.at, together: false }, tree!)}>
+                  This system alone
+                </button>
+                <button
+                  className={joint ? "on" : ""}
+                  aria-pressed={!!joint}
+                  disabled={busy}
+                  title="Plays it with everything it starts, each system simulated on its own. Close to the game, not exact."
+                  onClick={() => !joint && void go({ ...open!.at, together: true }, tree!)}
+                >
+                  Together with {others} more (approximate)
+                </button>
+              </span>
+            )}
+            <span className="muted small efx-path">{path}</span>
           </header>
         )}
         {fault ? (
@@ -137,34 +242,57 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               <p>{fault}</p>
             </div>
           </div>
-        ) : info ? (
-          <EffectStage info={info} active={active} busy={busy} />
+        ) : play ? (
+          <EffectStage info={play} active={active} busy={busy} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} live={live} />
         ) : (
           !picked && (
             <div className="empty-page">
               <div className="empty-card">
                 <h1>Effects</h1>
-                <p>Pick an effect on the left to watch it play by the game's own rules and to see which emitters, operators and renderers it is made of.</p>
+                <p>Pick an effect on the left to watch it play by the game's own rules and to see which systems, emitters, operators and renderers it is made of.</p>
                 <p className="muted small">Where the preview cannot follow the game yet, it says so and names the part. Nothing here changes your mod.</p>
               </div>
             </div>
           )
         )}
       </div>
-      {info && !fault && (
-        <EffectReport
-          key={info.path}
-          info={info}
-          busy={busy}
-          playAnyway={() => {
-            inexact.current = true;
-            void open(info.path);
-          }}
-          open={(path) => {
-            setTrail([...trail, info.path]);
-            void open(path);
-          }}
-        />
+      {tree && open && (
+        <aside className="efx-report" key={open.at.path}>
+          <EffectTree
+            root={tree}
+            hero={hero}
+            place={place}
+            busy={busy}
+            open={(to) => void go({ path: open.at.path, place: to, together: false }, tree)}
+            together={joint && { from: place, systems, shown, setShown, live }}
+            parents={parents}
+            openPath={openPath}
+          />
+          {play && !fault && (
+            <div key={`${path}/${!!joint}`}>
+              <EffectReport
+                verdict={word}
+                info={info}
+                joint={joint}
+                node={node}
+                ended={ends != null}
+                busy={busy}
+                playAnyway={() => {
+                  inexact.current = true;
+                  void go(open.at, tree);
+                }}
+                reset={() => {
+                  setOff(NOTHING_OFF);
+                  setHand(NOTHING_PLACED);
+                  setShown(ALL_SHOWN);
+                }}
+              />
+              {play.session != null && <EffectPoints uses={play.points} hand={hand} setHand={setHand} />}
+              {info && <EffectParts info={info} edit={{ off, setOff, shown, setShown }} find={setSearch} />}
+              {info && <Facts info={info} />}
+            </div>
+          )}
+        </aside>
       )}
     </div>
   );

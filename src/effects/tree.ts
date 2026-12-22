@@ -1,0 +1,70 @@
+// The tree of an effect's systems, and what the page works out from it and from the index of all effects.
+import { className } from "./classes.ts";
+import type { Child, Counts } from "./info";
+
+export type Plays = "fully" | "partly" | "nothing";
+export type Node = Child & { counts: Counts; draws: string[]; plays: Plays; children: Node[] };
+/** `classes` and `children` are places in `EffectIndex.classes` and in `files`. */
+export type IndexRow = { path: string; classes: number[]; children: number[]; plays: Plays };
+export type EffectIndex = { classes: string[]; files: IndexRow[] };
+export type Ability = { code: string; name: string | null; heroes: string[]; effects: string[] };
+
+/** The systems from the effect down to `place`; it ends early where the tree does. */
+export function wayTo(root: Node, place: number[]): Node[] {
+  const way = [root];
+  for (const i of place) {
+    const next = way[way.length - 1].children[i];
+    if (!next) break;
+    way.push(next);
+  }
+  return way;
+}
+
+export type Row = { node: Node; place: number[] };
+/** Every system, each after the one that starts it. */
+export function rowsOf(root: Node, place: number[] = []): Row[] {
+  return [{ node: root, place }, ...root.children.flatMap((c, i) => rowsOf(c, [...place, i]))];
+}
+
+/** Why a system does not play with the others, or null when it does. */
+export function leftOut(root: Node, place: number[]): string | null {
+  let atEnd = false;
+  for (const n of wayTo(root, place).slice(1)) {
+    if (!n.found) return "not in the game";
+    if (n.disabled) return "turned off in the file";
+    if (n.end_cap && atEnd) return "waits for the end of one that starts at the end, so the game never starts it";
+    atEnd ||= n.end_cap;
+  }
+  return null;
+}
+
+/** How a system draws. */
+export type Kind = "sprites" | "ropes" | "trails" | "models" | "starts";
+export const KINDS: Record<Kind, string> = {
+  sprites: "Only sprites",
+  ropes: "Has ropes",
+  trails: "Has trails",
+  models: "Has models",
+  starts: "Only starts others",
+};
+export function isKind(classes: string[], kind: Kind): boolean {
+  const draws = classes.filter((c) => c.startsWith("C_OP_Render"));
+  if (kind === "starts") return !draws.length;
+  if (kind === "sprites") return draws.length > 0 && draws.every((c) => c === "C_OP_RenderSprites");
+  return draws.includes({ ropes: "C_OP_RenderRopes", trails: "C_OP_RenderTrails", models: "C_OP_RenderModels" }[kind]);
+}
+
+export type Known = { classes: string[]; plays: Plays; parents: string[] };
+/** What the index says about each effect, by path. */
+export function readIndex(index: EffectIndex): Map<string, Known> {
+  const known = new Map<string, Known>(index.files.map((f) => [f.path, { classes: f.classes.map((c) => index.classes[c]), plays: f.plays, parents: [] }]));
+  for (const f of index.files)
+    for (const c of new Set(f.children)) {
+      const child = index.files[c];
+      if (child && child !== f) known.get(child.path)!.parents.push(f.path);
+    }
+  return known;
+}
+
+/** Whether a word of a search names one of the classes: whole, or the start of its full name. */
+export const namesClass = (word: string, classes: string[]) => classes.some((c) => (word.startsWith("c_") ? c.toLowerCase().includes(word) : className(c).toLowerCase() === word));

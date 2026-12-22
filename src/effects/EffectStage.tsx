@@ -1,9 +1,11 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
-import { Crosshair, Dices, Grid3x3, Pause, Play, RotateCcw, StepBack, StepForward } from "lucide-react";
-import { changeEffect, fetchFrames, fetchTexture } from "./api";
-import { needsBackdrop, nothingSeen, type EffectInfo } from "./info";
+import { Crosshair, Dices, Grid3x3, MapPin, Pause, Play, RotateCcw, Square, StepBack, StepForward, X } from "lucide-react";
+import { changeEffect, fetchFrames, fetchTexture, stopEffect, type Change, type Off } from "./api";
+import { needsBackdrop, type Playable, type Vec3 } from "./info";
+import type { Live } from "./live";
 import { Player } from "./player";
+import { placedPoints, pointRows, type Hand } from "./points";
 import { BACKDROPS, EffectScene, type Backdrop } from "./scene";
 
 const RATES = [30, 60, 144, 240];
@@ -16,7 +18,25 @@ const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, fault
 
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
-export default function EffectStage({ info, active, busy }: { info: EffectInfo; active: boolean; busy: boolean }) {
+type Props = {
+  info: Playable;
+  active: boolean;
+  busy: boolean;
+  /** Why there is nothing to see. */
+  none: string | null;
+  /** Whether a renderer is drawn. */
+  seen: (renderer: number) => boolean;
+  off: Off[];
+  hand: Hand;
+  place: (point: number, at: Vec3) => void;
+  /** The frame at which the effect is told to end. */
+  ends: number | null;
+  setEnds: (tick: number | null) => void;
+  /** Takes the particles alive in each system. */
+  live: Live<number[]>;
+};
+
+export default function EffectStage({ info, active, busy, none, seen, off: without, hand, place, ends, setEnds, live: alive }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -29,6 +49,11 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
   const [backdrop, setBackdrop] = useState<Backdrop>("dark");
   const [grid, setGrid] = useState(true);
   const [exposure, setExposure] = useState(1);
+  const [marks, setMarks] = useState(true);
+  const rows = pointRows(info.points, hand).filter((r) => r.is_place && (r.point > 0 || r.byHand));
+  const places = useRef(rows);
+  places.current = rows;
+  const pins = useRef(new Map<number, HTMLElement>());
   const session = info.session;
   // Opening another effect closes this one at once.
   const closing = useRef(busy);
@@ -54,11 +79,45 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
   useEffect(() => {
     if (player.current) player.current.speed = speed;
   }, [speed, info]);
+  useEffect(() => scene.current?.only(seen), [seen, info]);
+
+  // Changes go one at a time, each seen before the next; of those that wait only the newest counts.
+  const now = useRef({ session, cast, seeded });
+  now.current = { session, cast, seeded };
+  const next = useRef<{ change: Partial<Change>; restart: boolean } | null>(null);
+  const sending = useRef(false);
+  const drain = async () => {
+    if (sending.current) return;
+    sending.current = true;
+    while (next.current && player.current) {
+      const [p, { change, restart }] = [player.current, next.current];
+      next.current = null;
+      try {
+        const { session, cast, seeded } = now.current;
+        const generation = await changeEffect(session!, { cast, seeded, ...change });
+        if (player.current !== p) continue;
+        setFault(null);
+        if (change.rate) p.rate = change.rate;
+        p.changed(generation, restart ? 0 : p.tick);
+        while (player.current === p && p.waits) await new Promise(requestAnimationFrame);
+      } catch (e) {
+        if (player.current === p) setFault(text(e));
+      }
+    }
+    sending.current = false;
+  };
+  const send = (change: Partial<Change>, restart: boolean) => {
+    next.current = { change: { ...next.current?.change, ...change }, restart: restart || !!next.current?.restart };
+    void drain();
+  };
 
   // Another effect: its pictures first, then it plays from the start.
   useEffect(() => {
     let live = true;
     setHud(EMPTY);
+    alive.set([]);
+    next.current = null;
+    changed.current = false;
     setFault(null);
     setRate(60);
     setCast(1);
@@ -81,6 +140,7 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
       const p = new Player((from, count) => fetchFrames(session, from, count));
       p.speed = speed;
       player.current = p;
+      void drain();
     });
     return () => {
       live = false;
@@ -88,6 +148,15 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info]);
+
+  // Parts turned off and points moved by hand: the moment shown stays.
+  const changed = useRef(false);
+  useEffect(() => {
+    if (!changed.current && !without.length && !Object.keys(hand).length) return;
+    changed.current = true;
+    send({ off: without, points: placedPoints(info.points, hand) }, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [without, hand]);
 
   // The clock runs only while the page is seen.
   useEffect(() => {
@@ -103,9 +172,16 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
       if (!s || closing.current) return;
       if (p?.advance(passed)) s.show(p.frame);
       s.draw();
+      for (const r of places.current) {
+        const pin = pins.current.get(r.point);
+        const at = pin && s.project(r.at);
+        if (pin) pin.style.visibility = at ? "visible" : "hidden";
+        if (pin && at) pin.style.transform = `translate(${at[0]}px, ${at[1]}px)`;
+      }
       if (!p || since < HUD) return;
       since = 0;
       const f = p.frame;
+      alive.set(f?.systems ?? []);
       const next: Hud = {
         tick: f?.tick ?? 0,
         seconds: f?.time ?? 0,
@@ -129,21 +205,35 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
   };
   const step = (by: number) => player.current?.step(by);
   const restart = () => player.current?.seek(0);
-  const change = async (to: { rate?: number; cast?: number; seeded?: boolean }) => {
-    const p = player.current;
-    if (!p || session == null) return;
+  const change = (to: { rate?: number; cast?: number; seeded?: boolean }) => {
+    if (!player.current || session == null) return;
     if (to.rate) setRate(to.rate);
     if (to.cast != null) setCast(to.cast);
     if (to.seeded != null) setSeeded(to.seeded);
+    // The same frame is another moment at another rate.
+    if (to.rate) setEnds(null);
+    send({ cast, seeded, ...to }, true);
+  };
+  const stop = async (at: number | null) => {
+    const p = player.current;
+    if (!p || session == null) return;
     try {
-      const generation = await changeEffect(session, { rate: to.rate, cast: to.cast ?? cast, seeded: to.seeded ?? seeded });
+      const generation = await stopEffect(session, at);
       if (player.current !== p) return;
-      if (to.rate) p.rate = to.rate;
+      setEnds(at);
+      if (at != null) p.playing = true;
       // Of two quick changes the later one counts.
-      if (generation > p.generation) p.changed(generation, 0);
+      if (generation > p.generation) p.changed(generation, at ?? p.tick);
     } catch (e) {
       setFault(text(e));
     }
+  };
+  const drag = (e: React.PointerEvent<HTMLElement>, point: number) => {
+    const row = places.current.find((r) => r.point === point);
+    if (!row || !scene.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+    const box = host.current!.getBoundingClientRect();
+    const to = scene.current.unproject(e.clientX - box.left, e.clientY - box.top, row.at);
+    place(point, to.map((v) => Math.round(v * 10) / 10) as Vec3);
   };
   const keys = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).closest("button, input, select")) return;
@@ -153,14 +243,30 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
     act();
   };
 
-  const none = nothingSeen(info);
   const end = info.probe?.ends != null ? Math.max(1, Math.round(info.probe.ends * rate)) : null;
   const off = session == null || busy;
   return (
     <div className="efx-stage" onKeyDown={keys}>
       <div className="efx-view" tabIndex={0} aria-label="Effect. Drag to turn, right drag to move, wheel to zoom. Space plays and pauses.">
         <div className="efx-canvas" ref={host} />
-        {(fault || hud.fault || none) && (
+        {marks && session != null && (
+          <div className="efx-pins">
+            {rows.map((r) => (
+              <button
+                key={r.point}
+                ref={(el) => void (el ? pins.current.set(r.point, el) : pins.current.delete(r.point))}
+                className={"efx-pin" + (r.byHand ? " hand" : "")}
+                aria-label={`Control point ${r.point}. Drag to move it, or type its place on the right.`}
+                title={`Control point ${r.point}: ${r.byHand ? "your placement, the game sets this" : "drag to move it; the game sets this"}`}
+                onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+                onPointerMove={(e) => drag(e, r.point)}
+              >
+                {r.point}
+              </button>
+            ))}
+          </div>
+        )}
+        {(fault || hud.fault || (none && !hud.drawn)) && (
           <div className="efx-over" role="status">
             <p>{fault ?? hud.fault ?? none}</p>
           </div>
@@ -178,6 +284,11 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
           <button className={"efx-icon" + (grid ? " on" : "")} aria-pressed={grid} aria-label="Floor grid" title="Floor grid" onClick={() => setGrid(!grid)}>
             <Grid3x3 size={15} />
           </button>
+          {rows.length > 0 && (
+            <button className={"efx-icon" + (marks ? " on" : "")} aria-pressed={marks} aria-label="Control points" title="Show the control points" onClick={() => setMarks(!marks)}>
+              <MapPin size={15} />
+            </button>
+          )}
           <button className="efx-icon" aria-label="Reset the view" title="Reset the view" onClick={() => scene.current?.aim(info.probe)}>
             <Crosshair size={15} />
           </button>
@@ -201,6 +312,14 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
           <button className="efx-icon" disabled={off} aria-label="One frame on" title="One frame on (.)" onClick={() => step(1)}>
             <StepForward size={15} />
           </button>
+          <button className="small-btn efx-stop" disabled={off} title="Tell the effect to end now, as the game does when the ability is over" onClick={() => void stop(player.current?.tick ?? 0)}>
+            <Square size={12} /> End it now
+          </button>
+          {ends != null && (
+            <button className="small-btn efx-stop" disabled={off} title="Let it play without being told to end" onClick={() => void stop(null)}>
+              <X size={12} /> Ends at {(ends / rate).toFixed(2)} s
+            </button>
+          )}
         </div>
         {end != null ? (
           <input
@@ -242,7 +361,7 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
         </span>
         <label className="efx-field" title="The game simulates one step for every frame it shows, so an effect differs a little between frame rates.">
           Game frame rate
-          <select disabled={off} value={rate} onChange={(e) => void change({ rate: Number(e.target.value) })}>
+          <select disabled={off} value={rate} onChange={(e) => change({ rate: Number(e.target.value) })}>
             {RATES.map((r) => (
               <option key={r} value={r}>
                 {r} fps
@@ -252,7 +371,7 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
         </label>
         <label className="efx-field" title="How the random values are dealt. The game plays its effects without a seed; an effect created with a seed gets its values one particle at a time.">
           Random
-          <select disabled={off} value={seeded ? "seeded" : "game"} onChange={(e) => void change({ seeded: e.target.value === "seeded" })}>
+          <select disabled={off} value={seeded ? "seeded" : "game"} onChange={(e) => change({ seeded: e.target.value === "seeded" })}>
             <option value="game">as the game plays it</option>
             <option value="seeded">with a fixed seed</option>
           </select>
@@ -267,11 +386,11 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
             value={cast}
             onChange={(e) => {
               const n = Math.round(Number(e.target.value));
-              if (n >= 1 && n <= 9999) void change({ cast: n });
+              if (n >= 1 && n <= 9999) change({ cast: n });
             }}
           />
         </label>
-        <button className="small-btn efx-dice" disabled={off} onClick={() => void change({ cast: (cast % 9999) + 1 })}>
+        <button className="small-btn efx-dice" disabled={off} onClick={() => change({ cast: (cast % 9999) + 1 })}>
           <Dices size={14} /> {seeded ? "Next seed" : "New cast"}
         </button>
       </div>
