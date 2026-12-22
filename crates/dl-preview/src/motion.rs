@@ -136,7 +136,8 @@ pub(crate) fn from_embedded(all: &EmbeddedAnimations, index: usize, rig: &Rig) -
     for f in 0..if mapped.is_empty() { 0 } else { frames } {
         let pose = all.frame(index, f as u32).map_err(|e| PreviewError::Decode(format!("clip {name}: {e}")))?;
         for (&(k, _), t) in mapped.iter().zip(&mut tracks) {
-            let rest = &all.bones()[k].pose;
+            // No sample in a delta means no offset.
+            let rest = if a.delta { Transform { scale: 0.0, ..Transform::IDENTITY } } else { all.bones()[k].pose };
             // A channel begins with its first sample; frames without one rest.
             fn put<T: Copy>(list: &mut Option<Vec<T>>, sample: Option<T>, rest: T, f: usize, frames: usize) {
                 if list.is_none() && sample.is_some() {
@@ -300,6 +301,21 @@ pub(crate) mod tests {
 
         let m = embedded(&rig, Anim { delta: true, ..anim("d", 30.0, vec![vec![delta]]) });
         assert_eq!((m.additive, m.tracks[0].translation.as_ref().unwrap()[0][0]), (true, 5.0));
+    }
+
+    #[test]
+    fn a_frame_without_a_sample_rests() {
+        let rest = BonePose { position: [7.0, 0.0, 0.0], rotation: [1.0, 0.0, 0.0, 0.0], scale: 1.0 };
+        let rig = rig(vec![Bone { name: "root".into(), parent: None, rest }]);
+        let stored = Transform { translation: rest.position, scale: 1.0, rotation: rest.rotation };
+        for delta in [false, true] {
+            let a = Anim { delta, cut: true, ..anim("cut", 30.0, vec![vec![at([-2.0, 0.0, 0.0])]; 3]) };
+            let m = from_embedded(&animations(&[("root", stored)], &[a]), 0, &rig).unwrap();
+            let t = &m.tracks[0];
+            let xs: Vec<f32> = t.translation.as_ref().unwrap().iter().map(|p| p[0]).collect();
+            assert_eq!(xs, if delta { [5.0, 5.0, 7.0] } else { [-2.0, -2.0, 7.0] });
+            assert_eq!(t.rotation.as_ref().unwrap()[2], rest.rotation);
+        }
     }
 
     #[test]

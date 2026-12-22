@@ -1,5 +1,7 @@
 //! The installed game as a source of files, and the parts of a `.glb`.
 
+#![allow(dead_code)]
+
 use dl_preview::{FileResolver, ResourceSource};
 use serde_json::Value;
 

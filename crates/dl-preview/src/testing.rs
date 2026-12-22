@@ -111,6 +111,8 @@ pub struct Anim {
     pub delta: bool,
     /// How many frames it says it has, when that is not the truth.
     pub says: Option<i64>,
+    /// The last of its three frames has no samples.
+    pub cut: bool,
     /// `[frame][bone]`.
     pub frames: Vec<Vec<Transform>>,
     /// End frame, position, degrees.
@@ -118,7 +120,7 @@ pub struct Anim {
 }
 
 pub fn anim(name: &'static str, fps: f32, frames: Vec<Vec<Transform>>) -> Anim {
-    Anim { name, fps, delta: false, says: None, frames, movement: Vec::new() }
+    Anim { name, fps, delta: false, says: None, cut: false, frames, movement: Vec::new() }
 }
 
 /// The first bone bobs up and spins one full turn over `frames` frames.
@@ -164,15 +166,16 @@ pub fn stored(bones: &[(&str, Transform)], anims: &[Anim]) -> [(FourCC, Value); 
         obj(vec![("m_nLocalChannel", Value::Int(i64::from(which))), ("m_container", Value::Blob(b))])
     };
     let one = |(i, a): (usize, &Anim)| {
-        let block = obj(vec![
-            ("m_nStartFrame", Value::Int(0)),
-            ("m_nEndFrame", Value::Int(a.frames.len() as i64 - 1)),
-            ("m_segmentIndexArray", ints([2 * i as i64, 2 * i as i64 + 1])),
-        ]);
+        let block = |start: i64, end: i64, segments: &[i64]| {
+            obj(vec![("m_nStartFrame", Value::Int(start)), ("m_nEndFrame", Value::Int(end)), ("m_segmentIndexArray", ints(segments.iter().copied()))])
+        };
+        let (last, both) = (a.frames.len() as i64 - 1, [2 * i as i64, 2 * i as i64 + 1]);
+        // With blocks of two, the third frame is read from the block at 2.
+        let (per, blocks) = if a.cut { (2, vec![block(0, 1, &both), block(2, 2, &[]), block(2, 2, &[])]) } else { (0, vec![block(0, last, &both)]) };
         let data = obj(vec![
             ("m_nFrames", Value::Int(a.says.unwrap_or(a.frames.len() as i64))),
-            ("m_nFramesPerBlock", Value::Int(0)),
-            ("m_frameblockArray", Value::Array(vec![block])),
+            ("m_nFramesPerBlock", Value::Int(per)),
+            ("m_frameblockArray", Value::Array(blocks)),
         ]);
         let step = |(end, p, angle): &(i64, [f32; 3], f32)| obj(vec![("endframe", Value::Int(*end)), ("position", floats(p)), ("angle", d(*angle))]);
         obj(vec![
