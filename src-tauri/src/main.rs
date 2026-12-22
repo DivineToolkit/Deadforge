@@ -1994,10 +1994,32 @@ struct AnimClip {
 /// What `head_turn` / `soften_neck` need for a skeleton: its NM bone names and the model's
 /// rest rotations (`<skeleton>.vnmskel` -> `<same>.vmdl_c`).
 fn neck_data(layers: &Layers, skeleton: &str) -> Option<(dl_vfx::anim::AnimSkeleton, std::collections::HashMap<String, dl_vfx::anim::AnimQuat>)> {
-    let skel = dl_vfx::anim::decode_skeleton(&layers.read(&format!("{skeleton}_c")).ok()?).ok()?;
+    let skel = read_skeleton(layers, skeleton).ok()?;
     let model = skeleton.strip_suffix(".vnmskel")?;
     let rest = dl_vfx::anim::rest_rotations(&layers.read(&format!("{model}.vmdl_c")).ok()?).ok()?;
     Some((skel, rest))
+}
+
+fn read_skeleton(layers: &Layers, skeleton: &str) -> Result<dl_vfx::anim::AnimSkeleton, String> {
+    dl_vfx::anim::decode_skeleton(&layers.read(&format!("{skeleton}_c")).map_err(|e| format!("{skeleton}: {e}"))?)
+}
+
+/// A clip of `skel` from the hero's folder, to build another in its shape: one that plays on its own when there is any.
+fn template_clip(layers: &Layers, skeleton: &str, skel: &dl_vfx::anim::AnimSkeleton) -> Option<Blob> {
+    let dir = skeleton.rsplit_once('/').map_or("", |(d, _)| d);
+    let listing = layers.read_dir(&format!("{dir}/clips"));
+    let mut fallback = None;
+    for p in listing.files.iter().map(|(_, e)| e.path()).filter(|p| p.ends_with(".vnmclip_c") && !p.contains(".vnmclip+")) {
+        let Some((b, m)) = layers.read(p).ok().and_then(|b| dl_vfx::anim::clip_meta(&b).ok().map(|m| (b, m))) else { continue };
+        if m.skeleton != skel.id() {
+            continue;
+        }
+        if !m.additive {
+            return Some(b.into());
+        }
+        fallback.get_or_insert(b);
+    }
+    fallback.map(Into::into)
 }
 
 /// Clips that fit a skeleton: the `.vnmclip_c` files in the `clips/` folder next to it.
@@ -2007,6 +2029,8 @@ fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>,
     let dir = skeleton.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let listing = layers.read_dir(&format!("{dir}/clips"));
     let neck = neck_data(&layers, &skeleton);
+    // Two characters may share a folder (a hero and a small helper).
+    let own = read_skeleton(&layers, &skeleton).ok();
     let e = state.edits();
     let (edited, soft) = (e.clip_edits, e.soft_clips);
     let mut out = Vec::new();
@@ -2018,6 +2042,9 @@ fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>,
         }
         let Ok(original) = layers.read(p) else { continue };
         let Ok(m) = dl_vfx::anim::clip_meta(&original) else { continue };
+        if own.as_ref().is_some_and(|s| s.id() != m.skeleton) {
+            continue;
+        }
         let b = edited.get(p).map_or(&original[..], |x| &x[..]);
         let head_turn = neck.as_ref().and_then(|(sk, rest)| dl_vfx::anim::head_turn(b, sk, rest));
         let file = p.rsplit('/').next().unwrap_or(p);
@@ -2067,13 +2094,11 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
     // The clip as it is without softening: the game's file, or an old-format animation from
     // the model turned into a clip (any clip of the skeleton gives the file's shape).
     let base = if let Some(name) = &embedded {
-        let dir = skeleton.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-        let listing = layers.read_dir(&format!("{dir}/clips"));
         let placed = state.edits().clip_templates.get(&path).cloned();
-        let template_path = placed
-            .or_else(|| listing.files.iter().map(|(_, e)| e.path().to_owned()).find(|p| p.ends_with(".vnmclip_c") && !p.contains(".vnmclip+")))
-            .ok_or("this hero has no clip files to start from")?;
-        let template = layers.read(&template_path).map_err(|e| e.to_string())?;
+        let template = match placed {
+            Some(p) => Blob::from(layers.read(&p).map_err(|e| e.to_string())?),
+            None => template_clip(&layers, &skeleton, &skel).ok_or("this hero has no clip files to start from")?,
+        };
         let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).ok_or("unexpected skeleton path")?;
         let vm = layers.read(&model).map_err(|e| format!("{model}: {e}"))?;
         Blob::from(dl_vfx::anim::clip_from_embedded(&template, &skel, &vm, name)?)
@@ -2116,7 +2141,7 @@ fn refresh_placed(layers: &Arc<Layers>, state: &AppState) -> Result<(), String> 
             None => game_clip(layers, &source)?,
         };
         let reference = game_clip(layers, &slot)?;
-        let skel = dl_vfx::anim::decode_skeleton(&layers.read(&format!("{skeleton}_c")).map_err(|e| format!("{skeleton}: {e}"))?)?;
+        let skel = read_skeleton(layers, &skeleton)?;
         let out = dl_vfx::anim::place_clip(&src, &reference, &skel)?;
         held(&state.store).clip_edits.insert(copy, out.into());
     }
@@ -2159,7 +2184,7 @@ fn anim_swap(
             // if it was softened before.
             let template_path = format!("{}_c", game_original.trim_end_matches("_c"));
             let template = game_clip(&layers, &template_path)?;
-            let skel = dl_vfx::anim::decode_skeleton(&layers.read(&format!("{sk}_c")).map_err(|e| format!("{sk}: {e}"))?)?;
+            let skel = read_skeleton(&layers, sk)?;
             let model = sk.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).ok_or("unexpected skeleton path")?;
             let vm = layers.read(&model).map_err(|e| format!("{model}: {e}"))?;
             let mut clip = dl_vfx::anim::clip_from_embedded(&template, &skel, &vm, name)?;

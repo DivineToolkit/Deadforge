@@ -10,7 +10,7 @@ use super::harness::{Harness, Reply};
 use super::sandbox::Sandbox;
 
 /// The game archive, and the app on a sandbox with a mod of `files` open.
-fn with_mod(name: &str, files: impl Fn(&VpkArchive) -> Vec<(String, Vec<u8>)>, run: impl Fn(&Harness)) {
+fn with_mod(name: &str, files: impl Fn(&VpkArchive) -> Vec<(String, Vec<u8>)>, run: impl FnOnce(&Harness)) {
     let corpus = s2_testkit::Corpus::open().expect("the game install was not found");
     let game: PathBuf = corpus.install().game_vpk();
     let sb = Sandbox::new(std::env::temp_dir().join(format!("deadforge-check-{name}-{}", std::process::id())));
@@ -96,4 +96,36 @@ fn damaged_models_give_an_error_in_the_preview() {
         }
         assert!(matches!(h.call("model_preview_glb", json!({ "path": good })), Reply::Raw(_)));
     });
+}
+
+/// Two characters in one folder: each lists its own clips, and its old-format animations turn into clips that fit it.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn each_character_of_a_shared_folder_gets_its_own_clips() {
+    use dl_vfx::anim::{clip_meta, decode_skeleton};
+    let game = s2_testkit::Corpus::open().unwrap().install().game_vpk();
+    let v = VpkArchive::open(&game).unwrap();
+    let mut counts = Vec::new();
+    with_mod(
+        "shared",
+        |_| vec![("notes.txt".into(), b"x".to_vec())],
+        |h| {
+            for sk in ["nurse/nurse", "nurse/nurse_leech", "ratking/ratking", "ratking/ratking_minion"] {
+                let skeleton = format!("models/heroes_wip/{sk}.vnmskel");
+                let id = decode_skeleton(&super::inputs::read(&v, &format!("{skeleton}_c"))).unwrap().id().to_string();
+                let clips = h.call("anim_clips", json!({ "skeleton": skeleton })).ok().clone();
+                let (old, files): (Vec<&Value>, Vec<&Value>) = clips.as_array().unwrap().iter().partition(|c| c["embedded"].is_string());
+                for c in &files {
+                    let path = format!("{}_c", c["clip"].as_str().unwrap());
+                    assert_eq!(clip_meta(&super::inputs::read(&v, &path)).unwrap().skeleton, id, "{path}");
+                }
+                for c in &old {
+                    let made = h.call("anim_soften", json!({ "skeleton": skeleton, "clip": c["clip"], "on": false, "embedded": c["embedded"] }));
+                    assert!(!matches!(made, Reply::Err(_)), "{skeleton} {}: {made:?}", c["clip"]);
+                }
+                counts.push((files.len(), old.len()));
+            }
+        },
+    );
+    assert_eq!(counts, [(327, 18), (6, 3), (194, 9), (4, 5)]);
 }
