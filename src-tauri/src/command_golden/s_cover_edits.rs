@@ -170,7 +170,9 @@ pub fn s25_alpha_patch(c: &Ctx) {
     let head = s.edit("texture_alpha", json!({ "path": SHARED_HEAD, "pngPath": c.inp.png, "outline": true }));
     s.edit("texture_alpha", json!({ "path": SHARED_INVIS, "pngPath": c.inp.png, "outline": true }));
     s.call("edited_paths", json!({}));
-    s.edit("texture_revert", json!({ "paths": [head.ok()["texture"], head.ok()["outline"]] }));
+    // The page sends the outline only when there is one.
+    let paths: Vec<&serde_json::Value> = [&head.ok()["texture"], &head.ok()["outline"]].into_iter().filter(|p| !p.is_null()).collect();
+    s.edit("texture_revert", json!({ "paths": paths }));
     s.call("edited_paths", json!({}));
     c.done(s);
 }
