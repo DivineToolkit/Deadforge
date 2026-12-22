@@ -46,3 +46,13 @@ export function screenOf(node: string): string {
   const parts = node.split("/");
   return words(parts.length > 1 ? parts[parts.length - 2] : parts[0]);
 }
+
+/** "models/heroes_staging/gen_man/clips/x.vnmclip" -> "gen_man". */
+export const clipFolder = (clip: string) => clip.split("/")[2] ?? "";
+
+/** The character folder holding most of a skeleton's clips: the rest are shared ones. */
+export function homeFolder(clips: { clip: string }[]): string {
+  const count = new Map<string, number>();
+  for (const c of clips) count.set(clipFolder(c.clip), (count.get(clipFolder(c.clip)) ?? 0) + 1);
+  return [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+}

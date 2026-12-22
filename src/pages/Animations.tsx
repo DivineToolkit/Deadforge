@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, useExternalEdits } from "../lib/edits";
 import type { AddonsInfo } from "../lib/pack";
 import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
-import { clipName, graphLabel, screenOf, words } from "../lib/animNames";
+import { clipFolder, clipName, graphLabel, homeFolder, screenOf, words } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
 
@@ -180,6 +180,13 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const q = query.trim().toLowerCase();
     return q ? clips.filter((c) => c.name.toLowerCase().includes(q) || words(c.name).toLowerCase().includes(q)) : clips;
   }, [clips, query]);
+  // Clips of this skeleton kept in another character's folder are listed apart.
+  const home = useMemo(() => homeFolder(clips), [clips]);
+  const groups = useMemo(() => {
+    const own = shown.filter((c) => clipFolder(c.clip) === home);
+    const shared = shown.filter((c) => clipFolder(c.clip) !== home);
+    return clips.every((c) => clipFolder(c.clip) === home) ? [{ title: "", list: shown }] : [{ title: "Own", list: own }, { title: "Shared", list: shared }].filter((g) => g.list.length);
+  }, [clips, shown, home]);
 
   if (err && !heroes) return <p className="vfx-err" style={{ padding: 20 }}>Could not read animations: {err}</p>;
   if (!heroes) return <p className="muted" style={{ padding: 20 }}>Looking for hero animations…</p>;
@@ -349,55 +356,66 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
           {err && pickFor && <p className="vfx-err">{err}</p>}
           <input className="anim-search" placeholder="Search animations (idle, select, taunt…)" value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className="anim-clips">
-            {shown.map((c) => {
-              const current = pickFor && (view?.swaps[pickFor.clip] ?? pickFor.clip).toLowerCase() === c.clip.toLowerCase();
-              return (
-                <div key={c.clip} className={"anim-clip" + (current ? " on" : "")}>
-                  <span className="anim-clip-name" title={c.clip}>{words(c.name)}</span>
-                  {c.additive && <span className="tag warn" title="Adds on top of another pose; looks odd on its own">additive</span>}
-                  {c.embedded && (
-                    <span className="tag" title="An older animation stored inside the hero's model. Using it turns it into a clip file that goes into your mod.">
-                      old format
-                    </span>
-                  )}
-                  {c.softened ? (
-                    <button className="tag ok anim-tagbtn" title="Neck twist softened. Click to put the original back." disabled={!!softening} onClick={() => soften(c, false)}>
-                      {softening === c.clip ? "Putting back…" : "softened ×"}
-                    </button>
-                  ) : c.additive ? null : (
-                    <button
-                      className={"tag anim-tagbtn" + (c.head_turn != null && c.head_turn >= BIG_TURN ? " warn" : "")}
-                      title={
-                        (c.head_turn != null ? `Turns the head up to ${Math.round(c.head_turn)}° against the neck. ` : "") +
-                        "Click to spread the head turn over the neck and upper back (the head still faces the same way)."
-                      }
-                      disabled={!!softening}
-                      onClick={() => soften(c, true)}
-                    >
-                      {softening === c.clip ? "Softening…" : `${c.head_turn != null ? `head ${Math.round(c.head_turn)}° · ` : ""}soften`}
-                    </button>
-                  )}
-                  <span className="muted small">{c.duration.toFixed(1)}s</span>
-                  <button disabled={!view?.model || !c.viewable} onClick={() => preview(c.embedded ?? c.name)} title={c.viewable ? "Play in the 3D viewer" : NO_VIEW}>
-                    <Eye size={14} />
-                  </button>
-                  {pickFor && (
-                    <button
-                      className="primary"
-                      disabled={!!current || refused(c)}
-                      title={refused(c) ? "Only adds motion on top of another animation, so it can't play here by itself." : undefined}
-                      onClick={() => swap(pickFor, c.clip, c)}
-                    >
-                      {current ? "Playing" : "Use this"}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+            {groups.map((g) => (
+              <Fragment key={g.title}>
+                {g.title && (
+                  <div className="anim-group muted small">
+                    {g.title === "Own"
+                      ? `${heroLabel(hero, heroNames)}'s own (${g.list.length})`
+                      : `Shared: made for the same skeleton, kept with ${[...new Set(g.list.map((c) => words(clipFolder(c.clip))))].join(", ")} (${g.list.length})`}
+                  </div>
+                )}
+                {g.list.map((c) => {
+                  const current = pickFor && (view?.swaps[pickFor.clip] ?? pickFor.clip).toLowerCase() === c.clip.toLowerCase();
+                  return (
+                    <div key={c.clip} className={"anim-clip" + (current ? " on" : "")}>
+                      <span className="anim-clip-name" title={c.clip}>{words(c.name)}</span>
+                      {c.additive && <span className="tag warn" title="Adds on top of another pose; looks odd on its own">additive</span>}
+                      {c.embedded && (
+                        <span className="tag" title="An older animation stored inside the hero's model. Using it turns it into a clip file that goes into your mod.">
+                          old format
+                        </span>
+                      )}
+                      {c.softened ? (
+                        <button className="tag ok anim-tagbtn" title="Neck twist softened. Click to put the original back." disabled={!!softening} onClick={() => soften(c, false)}>
+                          {softening === c.clip ? "Putting back…" : "softened ×"}
+                        </button>
+                      ) : c.additive ? null : (
+                        <button
+                          className={"tag anim-tagbtn" + (c.head_turn != null && c.head_turn >= BIG_TURN ? " warn" : "")}
+                          title={
+                            (c.head_turn != null ? `Turns the head up to ${Math.round(c.head_turn)}° against the neck. ` : "") +
+                            "Click to spread the head turn over the neck and upper back (the head still faces the same way)."
+                          }
+                          disabled={!!softening}
+                          onClick={() => soften(c, true)}
+                        >
+                          {softening === c.clip ? "Softening…" : `${c.head_turn != null ? `head ${Math.round(c.head_turn)}° · ` : ""}soften`}
+                        </button>
+                      )}
+                      <span className="muted small">{c.duration.toFixed(1)}s</span>
+                      <button disabled={!view?.model || !c.viewable} onClick={() => preview(c.embedded ?? c.name)} title={c.viewable ? "Play in the 3D viewer" : NO_VIEW}>
+                        <Eye size={14} />
+                      </button>
+                      {pickFor && (
+                        <button
+                          className="primary"
+                          disabled={!!current || refused(c)}
+                          title={refused(c) ? "Only adds motion on top of another animation, so it can't play here by itself." : undefined}
+                          onClick={() => swap(pickFor, c.clip, c)}
+                        >
+                          {current ? "Playing" : "Use this"}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </Fragment>
+            ))}
             {!shown.length && <p className="muted small">{noClips ? "The game has no animation files made for this one, so there is nothing to pick here." : clips.length ? "No animation matches." : "Reading…"}</p>}
           </div>
           <p className="muted small anim-note">
-            Only this hero's own clips fit its skeleton. "Old format" ones are older animations kept inside the hero's model; picking
+            Only clips made for this hero's skeleton fit it. "Old format" ones are older animations kept inside the hero's model; picking
             one turns it into a clip file in your mod. Clips marked additive only add motion on top of another pose. A
             "head N°" tag means the clip twists the head far against the neck; click it to soften that twist (it changes the clip
             itself, for this hero only).
