@@ -6,9 +6,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+// The FeModel is still read here: s2-model has no typed physics view yet.
 use morphic::model::{decode_fe_model, FeModel};
 use s2_kv3::{Number, Path};
-use s2_resource::{FourCC, Resource};
+use s2_model::Limits;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -557,16 +558,15 @@ pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) 
         }
         return Ok(None);
     }
-    let res = Resource::parse(&bytes).map_err(|e| e.to_string())?;
-    let (idx, block) = res.find(FourCC::PHYS).ok_or("model has no PHYS block")?;
+    let mut model = s2_model::Model::parse_with(&bytes, Limits::default().with_lenient(true)).map_err(|e| e.to_string())?;
+    let block = model.physics().ok_or("this model's block map names no physics, so the game simulates none")?;
     let (new_block, skipped) = patch(block, &edits)?;
     let changed = edits.len() - skipped;
     if changed == 0 && !added {
         return Err("None of these values can change in this model.".into());
     }
-    let mut buf = res.to_buf();
-    buf.replace(idx, new_block).map_err(|e| e.to_string())?;
-    let out = buf.encode();
+    model.set_physics(new_block).map_err(|e| e.to_string())?;
+    let out = model.to_bytes().map_err(|e| e.to_string())?;
     // Must read back with the same layout.
     let back = decode_fe_model(&out).ok_or("tuned model does not read back")?;
     if back.nodes.len() != fe.nodes.len() || back.rods.len() != fe.rods.len() {
@@ -640,6 +640,7 @@ pub fn phys_clip_glb(path: String, index: usize, state: State<AppState>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use s2_resource::{FourCC, Resource};
     #[test]
     fn patch_writes_constants_and_skips_only_paths_the_block_lacks() {
         use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};

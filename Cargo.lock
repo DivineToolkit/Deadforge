@@ -683,6 +683,7 @@ dependencies = [
  "s2-kv3",
  "s2-loc",
  "s2-material",
+ "s2-model",
  "s2-panorama",
  "s2-resource",
  "s2-sound",
@@ -3221,6 +3222,15 @@ dependencies = [
  "s2-kv3",
  "s2-resource",
  "s2-texture",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "s2-model"
+version = "0.1.0"
+dependencies = [
+ "s2-kv3",
+ "s2-resource",
  "thiserror 2.0.21",
 ]
 

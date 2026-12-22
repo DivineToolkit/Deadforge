@@ -18,6 +18,7 @@ dl-game.workspace = true
 dl-preview.workspace = true
 morphic.workspace = true
 s2-kv3.workspace = true
+s2-model.workspace = true
 s2-loc.workspace = true
 s2-panorama.workspace = true
 s2-resource.workspace = true

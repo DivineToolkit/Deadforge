@@ -931,7 +931,7 @@ fn heal_turns_empty_typed_lists_into_plain_ones() {
 }
 
 /// A model with a skirt node whose physics holds a typed list with `rods` items; none is how older builds of this app wrote it.
-fn small_model(rods: usize) -> Vec<u8> {
+fn small_model_with(rods: usize, with_ctrl: bool) -> Vec<u8> {
     let text = |s: &str| Value::String(s.into());
     let pose = |z: f64| fs(&[0.0, 0.0, z, 1.0, 0.0, 0.0, 0.0, 1.0]);
     let integrator =
@@ -971,7 +971,22 @@ fn small_model(rods: usize) -> Vec<u8> {
     let mut buf = s2_resource::ResourceBuf::new(0);
     buf.push(FourCC::DATA, data).unwrap();
     buf.push(FourCC::PHYS, phys).unwrap();
+    if with_ctrl {
+        let ctrl = obj(vec![("embedded_physics", obj(vec![("phys_data_block", u(1))]))]);
+        buf.push(FourCC::CTRL, Document::new(header, Node::from_value(&ctrl, s2_kv3::Version::V5).unwrap()).encode().unwrap()).unwrap();
+    }
     buf.encode()
+}
+
+fn small_model(rods: usize) -> Vec<u8> {
+    small_model_with(rods, true)
+}
+
+#[test]
+fn tune_refuses_physics_the_control_block_does_not_name() {
+    let settings: crate::physics::PhysSettings = serde_json::from_value(serde_json::json!({ "groups": { "b:skirt": { "stiffness": 0.5 } } })).unwrap();
+    assert!(crate::physics::tune(small_model_with(1, true), &settings, &[]).unwrap().is_some());
+    assert!(crate::physics::tune(small_model_with(1, false), &settings, &[]).is_err());
 }
 
 /// `small_model` with its typed list emptied: the count is the only byte that differs from one with two items.
