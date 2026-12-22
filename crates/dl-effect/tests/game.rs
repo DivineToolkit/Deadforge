@@ -1,0 +1,78 @@
+//! Effects of the installed game: `cargo test -p dl-effect --release --test game -- --ignored --nocapture`.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use dl_effect::info::{PartState, TableState};
+use dl_effect::{Effect, Files, Tables};
+use s2_testkit::Corpus;
+use s2_vpk::VpkArchive;
+
+const FIRST: &str = "particles/abilities/astro/astro_marksman_projectile_impact_flash.vpcf_c";
+const SECOND: &str = "particles/abilities/disarm_projectile_impact_flash.vpcf_c";
+
+struct Game(VpkArchive);
+
+impl Files for Game {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.0.get(path).ok_or("not found".to_string()).and_then(|e| self.0.read(e).map_err(|e| e.to_string()))
+    }
+    fn has(&self, path: &str) -> bool {
+        self.0.get(path).is_some()
+    }
+}
+
+fn game() -> (Arc<Game>, Tables) {
+    let install = Corpus::open().expect("the game install was not found").install().clone();
+    let dll = std::fs::read(install.root().join("game/bin/win64/particles.dll")).unwrap();
+    (Arc::new(Game(VpkArchive::open(install.game_vpk()).unwrap())), Tables::from_game(&dll).unwrap())
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn the_first_two_effects_are_exact() {
+    let (files, tables) = game();
+    for (path, drawn, lit) in [(FIRST, 1, false), (SECOND, 6, true)] {
+        let mut e = Effect::open(path, files.clone(), Some(tables.clone()), None).unwrap();
+        println!("{:#?}", e.info.renderers);
+        assert_eq!(e.info.table.state, TableState::Verified);
+        assert!(e.info.exact, "{path}: {:?} {:?}", e.info.lists, e.info.system);
+        let s = e.play().unwrap().unwrap();
+        let p = e.info.probe.unwrap();
+        assert_eq!((p.most_drawn, p.lit), (drawn, lit), "{path}: {p:?}");
+        println!("{path}: {p:?}, texture of {} bytes", s.texture(0).unwrap().len());
+    }
+}
+
+/// Every effect opens and gives a frame; what it costs is printed.
+#[test]
+#[ignore = "reads every effect of the installed game"]
+fn every_effect_opens() {
+    let (files, tables) = game();
+    let paths: Vec<String> = files.0.entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vpcf_c")).collect();
+    let (mut exact, mut seen, mut slow, mut gone, mut busiest) = (0, 0, Vec::new(), std::collections::BTreeMap::new(), (0, String::new()));
+    for path in &paths {
+        let started = Instant::now();
+        let mut e = Effect::open(path, files.clone(), Some(tables.clone()), None).unwrap_or_else(|e| panic!("{e}"));
+        let s = e.play().unwrap_or_else(|e| panic!("{path}: {e}")).unwrap();
+        s.frames(1, 1).unwrap_or_else(|e| panic!("{path}: {e}"));
+        slow.push((started.elapsed().as_millis(), path));
+        exact += usize::from(e.info.exact);
+        let p = e.info.probe.unwrap();
+        seen += usize::from(p.most_drawn > 0);
+        if p.most_drawn > busiest.0 {
+            busiest = (p.most_drawn, path.clone());
+        }
+        for t in e.info.textures.iter().filter(|t| t.error.is_some()) {
+            *gone.entry(format!("{}: {:?}", t.name, t.error)).or_insert(0) += 1;
+        }
+        for p in e.info.lists.iter().flat_map(|l| &l.parts).filter(|p| p.state == PartState::Missing) {
+            assert!(!p.reasons.is_empty(), "{path}: {} is missing without a reason", p.class);
+        }
+    }
+    slow.sort_unstable();
+    slow.reverse();
+    println!("{} effects, {exact} exact, {seen} draw something; busiest {busiest:?}", paths.len());
+    println!("median open {} ms, slowest {:?}", slow[slow.len() / 2].0, &slow[..5]);
+    println!("{} textures not drawn: {gone:#?}", gone.len());
+}

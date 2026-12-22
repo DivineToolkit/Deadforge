@@ -1,0 +1,21 @@
+[package]
+name = "dl-effect"
+description = "Plays one particle effect for the page: what it is made of, its frames and its textures"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+s2-particle.workspace = true
+s2-particle-sim.workspace = true
+s2-texture.workspace = true
+
+[dev-dependencies]
+s2-kv3.workspace = true
+s2-resource.workspace = true
+s2-testkit.workspace = true
+s2-vpk.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,30 @@
+//! One particle effect for the page: [`Effect::open`] says what it is made of and what the preview cannot run, and
+//! [`Session`] simulates it on its own thread and answers with binary frames ([`packet`]).
+
+pub mod info;
+mod open;
+pub mod packet;
+mod session;
+mod sim;
+mod texture;
+
+pub use info::EffectInfo;
+pub use open::Effect;
+pub use session::{Change, Session};
+pub use sim::Tables;
+
+/// Where an effect's files come from: the open mod over the game.
+pub trait Files: Send + Sync {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String>;
+    fn has(&self, path: &str) -> bool;
+}
+
+/// A compiled file's path from the name another file uses.
+fn compiled(name: &str) -> String {
+    format!("{}_c", name.trim_end_matches("_c"))
+}
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod testutil;

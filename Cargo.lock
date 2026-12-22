@@ -673,6 +673,7 @@ dependencies = [
  "base64 0.22.1",
  "crc32fast",
  "dl-data",
+ "dl-effect",
  "dl-game",
  "dl-preview",
  "dl-vfx",
@@ -823,6 +824,20 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "toml",
+]
+
+[[package]]
+name = "dl-effect"
+version = "0.2.0"
+dependencies = [
+ "s2-kv3",
+ "s2-particle",
+ "s2-particle-sim",
+ "s2-resource",
+ "s2-testkit",
+ "s2-texture",
+ "s2-vpk",
+ "serde",
 ]
 
 [[package]]
@@ -3263,6 +3278,15 @@ version = "0.1.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "s2-particle-sim"
+version = "0.1.0"
+dependencies = [
+ "s2-kv3",
+ "s2-particle",
  "thiserror 2.0.21",
 ]
 

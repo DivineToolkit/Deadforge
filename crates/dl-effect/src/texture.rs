@@ -1,0 +1,73 @@
+//! Textures and their sheets for the graphics card.
+
+use s2_texture::{Pixels, Sequence, Texture, SHEET_SLOTS};
+
+use crate::packet::{put_f32s, put_u32, TEXTURE};
+
+/// The longest side sent to the page; a larger texture starts at a smaller mip.
+const MAX_SIDE: u32 = 2048;
+
+/// Whether the page can be given this file.
+pub(crate) fn check(bytes: &[u8]) -> Result<(), String> {
+    let t = Texture::parse(bytes).map_err(|e| e.to_string())?;
+    t.layout().map(drop).map_err(|e| e.to_string())?;
+    if t.sheet().is_some_and(|s| s.is_err()) {
+        return Err("its sprite sheet cannot be read".into());
+    }
+    Ok(())
+}
+
+/// The mips and the sheet in the layout of [`crate::packet`].
+pub(crate) fn packet(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let t = Texture::parse(bytes).map_err(|e| e.to_string())?;
+    let h = t.header();
+    let last = if h.format.is_inline() { 0 } else { h.mip_count.saturating_sub(1) };
+    let first = (0..last).find(|m| u32::from(h.width.max(h.height)) >> m <= MAX_SIDE).unwrap_or(last);
+    let mut mips: Vec<(u32, u32, Pixels)> = Vec::new();
+    for m in first..=last {
+        let mip = match t.decode(m, 0) {
+            Ok(mip) => mip,
+            Err(e) if mips.is_empty() => return Err(e.to_string()),
+            Err(_) => break,
+        };
+        // Each must be half the one before, or the graphics card refuses them all.
+        let fits = mips.last().is_none_or(|(w, h, _)| (mip.width, mip.height) == ((w / 2).max(1), (h / 2).max(1)));
+        if !fits {
+            break;
+        }
+        mips.push((mip.width, mip.height, mip.pixels));
+    }
+    let sheet: Vec<Sequence> = t.sheet().and_then(Result::ok).map(|s| s.sequences).unwrap_or_default();
+    let (width, height, half) = mips.first().map_or((0, 0, false), |(w, h, p)| (*w, *h, matches!(p, Pixels::Rgba16F(_))));
+    let mut out = Vec::new();
+    [TEXTURE, half.into(), width, height, mips.len() as u32, sheet.len() as u32].into_iter().for_each(|v| put_u32(&mut out, v));
+    sheet.iter().for_each(|s| write_sequence(s, &mut out));
+    for (_, _, pixels) in &mips {
+        match pixels {
+            Pixels::Rgba8(p) => out.extend(p),
+            Pixels::Rgba16F(p) => p.iter().for_each(|v| out.extend(v.to_le_bytes())),
+            _ => return Err("its pixels are of a kind the preview does not know".into()),
+        }
+    }
+    Ok(out)
+}
+
+fn write_sequence(s: &Sequence, out: &mut Vec<u8>) {
+    let whole = [0.0, 0.0, 1.0, 1.0];
+    let Some(baked) = s.bake() else {
+        // A sequence without frames shows the whole texture.
+        for row in [[0.0, 0.0, 1.0, 1.0], whole, whole, whole] {
+            (0..SHEET_SLOTS).for_each(|_| put_f32s(out, &row));
+        }
+        return;
+    };
+    let slots: Vec<_> = (0..SHEET_SLOTS).map(|i| (baked.sample(i as f32 / SHEET_SLOTS as f32), baked.sample((i as f32 + 0.5) / SHEET_SLOTS as f32))).collect();
+    let clamp = if s.clamps() { 1.0 } else { 0.0 };
+    for (at, middle) in &slots {
+        // The blend is a straight line inside a slot.
+        put_f32s(out, &[at.blend, 2.0 * middle.blend - at.blend, clamp, s.total_time]);
+    }
+    slots.iter().for_each(|(at, _)| put_f32s(out, &at.crop));
+    slots.iter().for_each(|(at, _)| put_f32s(out, &at.first_rect));
+    slots.iter().for_each(|(at, _)| put_f32s(out, &at.second_rect));
+}

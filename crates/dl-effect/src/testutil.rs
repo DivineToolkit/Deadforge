@@ -1,0 +1,120 @@
+//! Small hand-made effects, textures and a reader for the replies.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use s2_kv3::{Compression, Document, Flag, Guid, Header, Node, Val, Version, WireType};
+use s2_particle::{Format, LATEST};
+use s2_resource::{FourCC, ResourceBuf};
+
+use crate::packet::{PARAMS, TEXTURE_PARAMS};
+use crate::Files;
+
+pub const PATH: &str = "particles/test.vpcf_c";
+pub const GLOW: &str = "materials/glow.vtex";
+
+#[derive(Default)]
+pub struct Memory(pub BTreeMap<String, Vec<u8>>);
+
+impl Files for Memory {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        self.0.get(path).cloned().ok_or_else(|| "not found".into())
+    }
+    fn has(&self, path: &str) -> bool {
+        self.0.contains_key(path)
+    }
+}
+
+pub fn s(v: &str) -> Node {
+    Node::new(WireType::String, Val::String(v.into()))
+}
+pub fn res(v: &str) -> Node {
+    Node { ty: WireType::String, flag: Some(Flag::Resource), value: Val::String(v.into()) }
+}
+pub fn int(v: i64) -> Node {
+    Node::new(WireType::Int32, Val::Int(v))
+}
+pub fn num(v: f64) -> Node {
+    Node::new(WireType::Double, Val::Double(v))
+}
+pub fn yes() -> Node {
+    Node::new(WireType::True, Val::None)
+}
+pub fn arr(items: Vec<Node>) -> Node {
+    Node::new(WireType::Array, Val::Array(items))
+}
+pub fn obj(members: Vec<(&str, Node)>) -> Node {
+    Node::new(WireType::Object, Val::Object(members.into_iter().map(|(k, n)| (k.to_owned(), n)).collect()))
+}
+pub fn class(name: &str, mut members: Vec<(&str, Node)>) -> Node {
+    members.insert(0, ("_class", s(name)));
+    obj(members)
+}
+
+/// `count` sprites with this texture that live half a second.
+pub fn burst(count: i64, texture: &str) -> Vec<(&'static str, Node)> {
+    let life = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(0.5))]);
+    let place = class("C_INIT_CreateWithinSphereTransform", vec![("m_fRadiusMax", num(20.0))]);
+    let sprite = class("C_OP_RenderSprites", vec![("m_nOutputBlendMode", int(1)), ("m_vecTexturesInput", arr(vec![obj(vec![("m_hTexture", res(texture))])]))]);
+    vec![
+        ("m_nMaxParticles", int(count)),
+        ("m_Emitters", arr(vec![class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(count as f64))])])),
+        ("m_Initializers", arr(vec![life, place])),
+        ("m_Operators", arr(vec![class("C_OP_Decay", vec![])])),
+        ("m_Renderers", arr(vec![sprite])),
+    ]
+}
+
+pub fn effect(members: Vec<(&str, Node)>) -> Vec<u8> {
+    let mut all = vec![("m_nBehaviorVersion", int(12))];
+    all.extend(members);
+    let format = Format::Vpcf(LATEST).guid().unwrap_or(Guid::GENERIC);
+    let header = Header { version: Version::V5, format, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::DATA, Document::new(header, class("CParticleSystemDefinition", all)).encode().unwrap()).unwrap();
+    buf.encode()
+}
+
+pub fn texture() -> Vec<u8> {
+    let image = s2_texture::Image::rgba8(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+    s2_texture::png_texture(&image, s2_texture::Flags(0)).unwrap()
+}
+
+/// The effect at [`PATH`] beside the texture [`GLOW`].
+pub fn files(members: Vec<(&str, Node)>) -> Arc<Memory> {
+    Arc::new(Memory(BTreeMap::from([(PATH.to_owned(), effect(members)), (format!("{GLOW}_c"), texture())])))
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Frame {
+    pub tick: u32,
+    pub seconds: f32,
+    pub alive: u32,
+    pub ended: bool,
+    /// Renderer and number of records.
+    pub batches: Vec<(u32, u32)>,
+}
+
+/// The generation and the frames of a reply, which must have no byte too many.
+pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
+    let mut at = 0;
+    let mut next = || {
+        at += 4;
+        u32::from_le_bytes(b[at - 4..at].try_into().unwrap())
+    };
+    assert_eq!(next(), crate::packet::FRAMES);
+    let (generation, count) = (next(), next());
+    let mut frames = Vec::new();
+    for _ in 0..count {
+        let (tick, seconds, alive, ended, batches) = (next(), f32::from_bits(next()), next(), next() == 1, next());
+        let mut found = Vec::new();
+        for _ in 0..batches {
+            let (renderer, textures, records) = (next(), next(), next());
+            (0..PARAMS + textures as usize * TEXTURE_PARAMS + records as usize * 19).for_each(|_| _ = next());
+            found.push((renderer, records));
+        }
+        frames.push(Frame { tick, seconds, alive, ended, batches: found });
+    }
+    assert_eq!(at, b.len());
+    (generation, frames)
+}

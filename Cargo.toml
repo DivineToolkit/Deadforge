@@ -12,6 +12,7 @@ license = "Apache-2.0"
 [workspace.dependencies]
 dl-audio = { path = "crates/dl-audio" }
 dl-data = { path = "../DTK/deadlock-toolkit/crates/dl-data" }
+dl-effect = { path = "crates/dl-effect" }
 dl-game = { path = "../DTK/deadlock-toolkit/crates/dl-game" }
 dl-preview = { path = "crates/dl-preview" }
 dl-vfx = { path = "crates/dl-vfx" }
@@ -24,6 +25,7 @@ s2-material = { path = "../DTK/deadlock-toolkit/crates/s2-material" }
 s2-model = { path = "../DTK/deadlock-toolkit/crates/s2-model" }
 s2-panorama = { path = "../DTK/deadlock-toolkit/crates/s2-panorama" }
 s2-particle = { path = "../DTK/deadlock-toolkit/crates/s2-particle", features = ["schema"] }
+s2-particle-sim = { path = "../DTK/deadlock-toolkit/crates/s2-particle-sim" }
 s2-resource = { path = "../DTK/deadlock-toolkit/crates/s2-resource", features = ["kv3"] }
 s2-sound = { path = "../DTK/deadlock-toolkit/crates/s2-sound" }
 s2-testkit = { path = "../DTK/deadlock-toolkit/crates/s2-testkit" }
