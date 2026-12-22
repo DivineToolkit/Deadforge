@@ -16,7 +16,6 @@ s2-vpk.workspace = true
 dl-data.workspace = true
 dl-game.workspace = true
 dl-preview.workspace = true
-morphic.workspace = true
 s2-kv3.workspace = true
 s2-model = { workspace = true, features = ["mesh"] }
 s2-loc.workspace = true
@@ -35,6 +34,8 @@ usvg.workspace = true
 [dev-dependencies]
 dl-voice = { workspace = true, features = ["testdata"] }
 image = { workspace = true, features = ["png"] }
+# The older reader, only as the reference the read pins compare with.
+morphic.workspace = true
 s2-testkit.workspace = true
 tauri = { workspace = true, features = ["test"] }
 

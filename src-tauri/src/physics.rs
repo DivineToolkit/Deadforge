@@ -178,8 +178,7 @@ pub(crate) fn build(mut bytes: Vec<u8>, s: &PhysSettings, donors: &[Vec<u8>], ou
 
 /// The cloth model in `bytes`; `None` when the model has none.
 fn fe_read(bytes: &[u8]) -> Result<Option<FeModel>, String> {
-    let m = s2_model::Model::parse_with(bytes, Limits::default().with_lenient(true)).map_err(|e| format!("this model file does not read: {e}"))?;
-    m.fe_model().map_err(|e| format!("this model's physics does not read: {e}"))
+    phys_add::parse(bytes)?.fe_model().map_err(|e| format!("this model's physics does not read: {e}"))
 }
 
 fn fe_of(bytes: &[u8]) -> Result<FeModel, String> {
@@ -318,7 +317,7 @@ fn no_physics(path: &str) -> PhysInfo {
 }
 
 /// The physics in `bytes`, with any added chains of `edit` already in them.
-fn read_info(path: &str, bytes: &[u8], edit: Option<&PhysEdit>) -> Result<PhysInfo, String> {
+pub(crate) fn read_info(path: &str, bytes: &[u8], edit: Option<&PhysEdit>) -> Result<PhysInfo, String> {
     Ok(match fe_read(bytes)? {
         Some(fe) => info_of(path, bytes, &fe, edit),
         None => no_physics(path),
@@ -381,7 +380,7 @@ fn info_of(path: &str, bytes: &[u8], fe: &FeModel, edit: Option<&PhysEdit>) -> P
 pub fn phys_read(path: String, state: State<AppState>) -> Result<PhysInfo, String> {
     let edit = state.edits().phys_edits.get(&path).cloned();
     let mut bytes = current_model(&path, &state)?;
-    phys_add::checked(&bytes)?;
+    phys_add::one_physics(&bytes)?;
     if let Some(e) = &edit {
         bytes = with_added(bytes, &e.settings, &state)?;
     }
@@ -392,7 +391,7 @@ pub fn phys_read(path: String, state: State<AppState>) -> Result<PhysInfo, Strin
 #[tauri::command(async)]
 pub fn phys_preview(path: String, settings: PhysSettings, state: State<AppState>) -> Result<PhysInfo, String> {
     let bytes = current_model(&path, &state)?;
-    phys_add::checked(&bytes)?;
+    phys_add::one_physics(&bytes)?;
     let bytes = with_added(bytes, &settings, &state)?;
     let edit = state.edits().phys_edits.get(&path).cloned();
     read_info(&path, &bytes, edit.as_ref())
@@ -447,7 +446,7 @@ pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>,
     let v = super::view(&state)?;
     for (p, origin) in paths {
         if let Ok(b) = model_of(&v, &p) {
-            if let Err(e) = phys_add::checked(&b) {
+            if let Err(e) = phys_add::one_physics(&b) {
                 out.push(PhysModel { path: p, dynamic: 0, origin, error: Some(e) });
                 continue;
             }
@@ -469,7 +468,7 @@ pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>,
 }
 
 /// The model list's count of simulated points (0 without physics).
-fn phys_dynamic(bytes: &[u8]) -> Result<usize, String> {
+pub(crate) fn phys_dynamic(bytes: &[u8]) -> Result<usize, String> {
     Ok(fe_read(bytes)?.map_or(0, |fe| (0..fe.len()).filter(|&i| !pinned(&fe, i)).count()))
 }
 
@@ -583,7 +582,7 @@ const UNNAMED: &str = "this model's block map names no physics, so the game simu
 
 /// The model `phys_apply` keeps for `bytes` and `settings`; `None` drops the edit.
 pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) -> Result<Option<(Vec<u8>, PhysApplied)>, String> {
-    phys_add::checked(&bytes)?;
+    phys_add::one_physics(&bytes)?;
     let added = settings.builds();
     if !added && fe_read(&bytes)?.is_none() {
         if s2_resource::Resource::parse(&bytes).is_ok_and(|r| r.find(s2_resource::FourCC::PHYS).is_some()) {

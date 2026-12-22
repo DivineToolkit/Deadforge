@@ -1133,21 +1133,14 @@ pub(crate) fn one_physics(bytes: &[u8]) -> R<()> {
     }
 }
 
-/// A model the old reader may be given (it trusts sizes in the file): s2-model reads it and its physics block decodes.
-pub(crate) fn checked(bytes: &[u8]) -> R<()> {
-    one_physics(bytes)?;
-    let Ok(res) = s2_resource::Resource::parse(bytes) else { return Ok(()) };
-    let broken = |e: &dyn std::fmt::Display| format!("this model file is damaged and is not read: {e}");
-    parse(bytes).map_err(|e| broken(&e))?;
-    if let Some((_, block)) = res.find(s2_resource::FourCC::PHYS) {
-        read_lenient(block).map_err(|e| broken(&e))?;
-    }
-    Ok(())
+/// A model as s2-model reads it; map and mesh blocks older builds left with empty typed lists are mended.
+pub(crate) fn parse(bytes: &[u8]) -> R<Model<'_>> {
+    Model::parse_with(bytes, Limits::default().with_lenient(true)).map_err(|e| format!("this model file does not read: {e}"))
 }
 
-/// A model as s2-model reads it; map and mesh blocks older builds left with empty typed lists are mended.
-fn parse(bytes: &[u8]) -> R<Model<'_>> {
-    Model::parse_with(bytes, Limits::default().with_lenient(true)).map_err(|e| e.to_string())
+/// The physics block the block map names, as a document; an error when it does not decode.
+fn own_physics(model: &Model) -> R<Option<Document>> {
+    model.physics().map(|b| repaired(b).map_err(|e| format!("this model's physics does not read: {e}"))).transpose()
 }
 
 /// The physics block the model's block map names, read as older builds may have left it.
@@ -1202,13 +1195,13 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     fn e(e: impl std::fmt::Display) -> String {
         e.to_string()
     }
-    checked(bytes)?;
+    one_physics(bytes)?;
     let mut model = parse(bytes)?;
     let sk = Skel::read(&model)?;
     let donors: Vec<Document> =
         donors.iter().filter_map(|d| phys_doc(d)).filter(|d| member(&d.root, "m_pFeModel").is_some_and(|f| matches!(f.value, Val::Object(_)))).collect();
     let donor = donors.first().ok_or("the game's own models are needed to add physics: set the Deadlock folder first")?;
-    let own = model.physics().map(repaired).transpose()?;
+    let own = own_physics(&model)?;
     let (mut phys, mut doc) = match own {
         Some(d) => (d.to_value(), d),
         // No physics block at all: an empty one, without body parts.
@@ -1323,10 +1316,10 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
 
 /// The bones and body shapes that "Add physics" offers.
 pub fn offer(bytes: &[u8]) -> R<AddInfo> {
-    checked(bytes)?;
+    one_physics(bytes)?;
     let model = parse(bytes)?;
     let sk = Skel::read(&model)?;
-    let phys = phys_doc(bytes).map_or(Value::Null, |d| d.to_value());
+    let phys = own_physics(&model)?.map_or(Value::Null, |d| d.to_value());
     let mut parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
     // Hero swaps can skin the torso to constrained copies absent from PHYS.
     // Keep these as animation anchors when suggesting new chains.
@@ -1582,10 +1575,10 @@ fn unfreeze(fe: &mut Value, sk: &Skel, i: usize, parent: usize) -> R<()> {
 /// body. `skip`: bones with added physics, which have settings of their own.
 pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>], out: Output) -> R<Vec<u8>> {
     let e = |e: &dyn std::fmt::Display| e.to_string();
-    checked(bytes)?;
+    one_physics(bytes)?;
     let mut model = parse(bytes)?;
     let sk = Skel::read(&model)?;
-    let mut doc = repaired(model.physics().ok_or("this model has no physics")?)?;
+    let mut doc = own_physics(&model)?.ok_or("this model has no physics")?;
     let mut phys = doc.to_value();
     let mut fe = match get(&phys, "m_pFeModel") {
         Some(x @ Value::Object(_)) => x.clone(),

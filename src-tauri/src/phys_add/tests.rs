@@ -262,6 +262,33 @@ fn list_free() {
     }
 }
 
+/// The cloth model of a model file, for the debug dumps.
+fn fe_typed(b: &[u8]) -> Option<s2_model::FeModel> {
+    parse(b).ok()?.fe_model().ok().flatten()
+}
+
+/// Per node of `fe`: name, pinned, inverse mass, force, vertex pull, gravity, damping, radius, friction, mask, rest position.
+type NodeRow<'a> = (&'a str, bool, f32, f32, f32, f32, f32, f32, f32, u32, [f32; 3]);
+
+fn node_row(fe: &s2_model::FeModel, i: usize) -> NodeRow<'_> {
+    let g = &fe.node_integrator[i];
+    let im = fe.node_inv_masses[i];
+    let (r, f, m) = (fe.collision_radius(i).unwrap_or(0.0), fe.friction(i).unwrap_or(0.0), fe.collision_mask(i).map_or(0xFFFF, u32::from));
+    (
+        &fe.ctrl_name[i],
+        im <= 0.0,
+        im,
+        g.animation_force_attraction,
+        g.animation_vertex_attraction,
+        g.gravity,
+        g.point_damping,
+        r,
+        f,
+        m,
+        fe.init_pose[i].position,
+    )
+}
+
 /// DF_SURVEY=1: the numbers Valve gave its own hair and skirts.
 #[test]
 fn survey_hair_skirt() {
@@ -274,41 +301,33 @@ fn survey_hair_skirt() {
         if !e.path().starts_with("models/heroes") || p.len() != 4 || p[3].strip_suffix(".vmdl_c") != Some(p[2]) {
             continue;
         }
-        let Some(fe) = v.read(e).ok().and_then(|b| morphic::model::decode_fe_model(&b)) else { continue };
+        let Some(fe) = v.read(e).ok().and_then(|b| fe_typed(&b)) else { continue };
         for kind in ["hair", "skirt", "coat", "cape", "dress", "tail", "robe", "cloak", "scarf", "jacket"] {
-            let ix: Vec<usize> = (0..fe.nodes.len())
-                .filter(|&i| {
-                    (std::env::var("DF_SURVEY").unwrap() == "cc") == fe.nodes[i].name.starts_with('$') && fe.nodes[i].name.to_lowercase().contains(kind)
-                })
+            let ix: Vec<usize> = (0..fe.len())
+                .filter(|&i| (std::env::var("DF_SURVEY").unwrap() == "cc") == fe.ctrl_name[i].starts_with('$') && fe.ctrl_name[i].to_lowercase().contains(kind))
                 .collect();
-            let dy: Vec<usize> = ix.iter().copied().filter(|&i| !fe.nodes[i].is_pinned()).collect();
+            let dy: Vec<usize> = ix.iter().copied().filter(|&i| !node_row(&fe, i).1).collect();
             if dy.is_empty() {
                 continue;
             }
             println!("## {} {kind} pinned {} moving {}", p[2], ix.len() - dy.len(), dy.len());
             for &i in &ix {
-                let n = &fe.nodes[i];
+                let (name, pinned, _, force, vtx, grav, damp, r, f, m, pos) = node_row(&fe, i);
                 let links: Vec<String> = fe
                     .rods
                     .iter()
-                    .filter(|r| r.a == i || r.b == i)
+                    .filter(|r| r.node.contains(&(i as u16)))
                     .map(|r| {
-                        let o = if r.a == i { r.b } else { r.a };
-                        format!("{}({:.2},{:.1}-{:.1})", fe.nodes[o].name, r.relax, r.min, r.max)
+                        let o = usize::from(if usize::from(r.node[0]) == i { r.node[1] } else { r.node[0] });
+                        format!("{}({:.2},{:.1}-{:.1})", fe.ctrl_name[o], r.relaxation_factor, r.min_dist, r.max_dist)
                     })
                     .collect();
                 println!(
-                    "{}{} s{:.2} v{:.4} g{:.2} d{:.2} r{:.1} f{:.2} m{:x} z{:.0} | {}",
-                    n.name,
-                    if n.is_pinned() { "*" } else { "" },
-                    n.anim_force.cbrt(),
-                    n.anim_vertex,
-                    n.gravity / 360.0,
-                    n.damping,
-                    n.collide_radius,
-                    n.friction,
-                    n.collision_mask,
-                    n.init_pos[2],
+                    "{name}{} s{:.2} v{vtx:.4} g{:.2} d{damp:.2} r{r:.1} f{f:.2} m{m:x} z{:.0} | {}",
+                    if pinned { "*" } else { "" },
+                    force.cbrt(),
+                    grav / 360.0,
+                    pos[2],
                     links.join(" ")
                 );
             }
@@ -540,32 +559,29 @@ fn fix_pak() {
 fn dump_fe() {
     let Ok(p) = std::env::var("DF_DUMP_FE") else { return };
     let b = std::fs::read(p).unwrap();
-    let fe = morphic::model::decode_fe_model(&b).unwrap();
-    for (i, n) in fe.nodes.iter().enumerate() {
-        if n.name.starts_with('$') {
+    let fe = fe_typed(&b).unwrap();
+    for i in 0..fe.len() {
+        let (name, pinned, im, force, vtx, grav, damp, r, f, m, pos) = node_row(&fe, i);
+        if name.starts_with('$') {
             continue;
         }
         let links: Vec<String> = fe
             .rods
             .iter()
-            .filter(|r| r.b == i || r.a == i)
-            .map(|r| format!("{}({:.2},{:.1}-{:.1})", fe.nodes[if r.a == i { r.b } else { r.a }].name, r.relax, r.min, r.max))
+            .filter(|r| r.node.contains(&(i as u16)))
+            .map(|r| {
+                let o = usize::from(if usize::from(r.node[0]) == i { r.node[1] } else { r.node[0] });
+                format!("{}({:.2},{:.1}-{:.1})", fe.ctrl_name[o], r.relaxation_factor, r.min_dist, r.max_dist)
+            })
             .collect();
         println!(
-            "{i} {}{} im{:.4} s{:.2} v{:.3} g{:.2} d{:.2} r{:.1} f{:.2} m{:x} ({:.0},{:.0},{:.0}) | {}",
-            n.name,
-            if n.is_pinned() { "*" } else { "" },
-            n.inv_mass,
-            n.anim_force.cbrt(),
-            n.anim_vertex,
-            n.gravity / 360.0,
-            n.damping,
-            n.collide_radius,
-            n.friction,
-            n.collision_mask,
-            n.init_pos[0],
-            n.init_pos[1],
-            n.init_pos[2],
+            "{i} {name}{} im{im:.4} s{:.2} v{vtx:.3} g{:.2} d{damp:.2} r{r:.1} f{f:.2} m{m:x} ({:.0},{:.0},{:.0}) | {}",
+            if pinned { "*" } else { "" },
+            force.cbrt(),
+            grav / 360.0,
+            pos[0],
+            pos[1],
+            pos[2],
             if links.len() > 8 { format!("{} rods", links.len()) } else { links.join(" ") }
         );
     }
@@ -594,34 +610,22 @@ fn dump_fe() {
     }
 }
 
-/// DF_VERTS="in.vmdl_c;out.csv": the mesh's points with their strongest bone.
+/// DF_VERTS="in.vmdl_c;out.csv": the drawn mesh's points with their two strongest bones.
 #[test]
 fn dump_verts() {
     let Ok(x) = std::env::var("DF_VERTS") else { return };
     let (i, o) = x.split_once(';').unwrap();
-    let m = morphic::model::decode(&std::fs::read(i).unwrap()).unwrap();
+    let bytes = std::fs::read(i).unwrap();
+    let m = parse(&bytes).unwrap();
+    let sk = Skel::read(&m).unwrap();
     let mut out = String::new();
-    for (mi, p) in m.meshes.iter().enumerate() {
-        for pr in &p.primitives {
-            let vb = &p.vertex_buffers[pr.vertex_buffer];
-            let used: HashSet<u32> = pr.indices.iter().copied().collect();
-            for &v in &used {
-                let v = v as usize;
-                let (Some(j), Some(w)) = (vb.joints.get(v), vb.weights.get(v)) else { continue };
-                let mut b: Vec<(f32, &str)> = (0..4).map(|k| (w[k], m.skeleton.bones.get(j[k] as usize).map_or("?", |b| b.name.as_str()))).collect();
-                b.sort_by(|a, b| b.0.total_cmp(&a.0));
-                out += &format!(
-                    "{mi},{},{},{},{},{},{:.2},{},{:.2}\n",
-                    pr.material.rsplit('/').next().unwrap(),
-                    vb.positions[v][0],
-                    vb.positions[v][1],
-                    vb.positions[v][2],
-                    b[0].1,
-                    b[0].0,
-                    b[1].1,
-                    b[1].0
-                );
-            }
+    for (bi, vb) in body_vertices(&m).unwrap().iter().enumerate() {
+        for (v, p) in vb.positions.iter().enumerate() {
+            let name = |b: Option<usize>| b.and_then(|b| sk.names.get(b)).map_or("?", String::as_str);
+            let mut b: Vec<(f32, &str)> = (0..vb.influences).filter_map(|k| vb.influence(v, k)).map(|(b, w)| (w, name(b))).collect();
+            b.resize(2, (0.0, "?"));
+            b.sort_by(|a, b| b.0.total_cmp(&a.0));
+            out += &format!("{bi},{},{},{},{},{:.2},{},{:.2}\n", p[0], p[1], p[2], b[0].1, b[0].0, b[1].1, b[1].0);
         }
     }
     std::fs::write(o, out).unwrap();
@@ -789,7 +793,7 @@ fn survey_kinds() {
             continue;
         }
         let Ok(b) = v.read(e) else { continue };
-        let Some(fe) = morphic::model::decode_fe_model(&b) else { continue };
+        let Some(fe) = fe_typed(&b) else { continue };
         let stem = e.path().rsplit('/').next().unwrap().to_string();
         if !seen.insert(stem.clone()) {
             continue;
@@ -797,32 +801,34 @@ fn survey_kinds() {
         for j in list(&fe_value(&b).unwrap(), "m_JiggleBones") {
             jig += 1;
             let n = num(j, "m_nNode");
-            println!("JIG {stem} {} {:?}", fe.nodes[n].name, get(j, "m_jiggleBone"));
+            println!("JIG {stem} {} {:?}", fe.ctrl_name[n], get(j, "m_jiggleBone"));
         }
-        let name = |i: usize| fe.nodes[i].name.to_lowercase();
+        let name = |i: usize| fe.ctrl_name[i].to_lowercase();
+        let pinned = |i: usize| node_row(&fe, i).1;
         let kind = |i: usize| if name(i).starts_with('$') { None } else { kinds.iter().find(|(_, l)| l.iter().any(|x| name(i).contains(x))).map(|k| k.0) };
-        let dy: Vec<usize> = (0..fe.nodes.len()).filter(|&i| !fe.nodes[i].is_pinned()).collect();
-        let parent = |i: usize| fe.skel_parents.get(i).copied().unwrap_or(-1);
+        let dy: Vec<usize> = (0..fe.len()).filter(|&i| !pinned(i)).collect();
+        let parent = |i: usize| i32::from(fe.skel_parents.get(i).copied().unwrap_or(-1));
         // Chains: from each tip up to the first fixed bone.
         for &tip in dy.iter().filter(|&&i| !dy.iter().any(|&j| parent(j) == i as i32)) {
             let Some(k) = kind(tip) else { continue };
             let mut c = vec![tip];
-            while parent(c[c.len() - 1]) >= 0 && !fe.nodes[parent(c[c.len() - 1]) as usize].is_pinned() && c.len() < 60 {
+            while parent(c[c.len() - 1]) >= 0 && !pinned(parent(c[c.len() - 1]) as usize) && c.len() < 60 {
                 c.push(parent(c[c.len() - 1]) as usize);
             }
-            let (t, p) = (&fe.nodes[*c.last().unwrap()], &fe.nodes[tip]);
-            let bend: Vec<f64> = fe.rods.iter().filter(|r| c.contains(&r.a) && c.contains(&r.b) && r.relax < 0.999).map(|r| f64::from(r.relax)).collect();
+            let (t, p) = (node_row(&fe, *c.last().unwrap()), node_row(&fe, tip));
+            let inside = |r: &s2_model::FeRod| r.node.iter().all(|&n| c.contains(&usize::from(n)));
+            let bend: Vec<f64> = fe.rods.iter().filter(|r| inside(r) && r.relaxation_factor < 0.999).map(|r| f64::from(r.relaxation_factor)).collect();
             rows.entry(k).or_default().push((
-                format!("{stem}:{}", p.name),
+                format!("{stem}:{}", p.0),
                 [
                     c.len() as f64,
-                    f64::from(t.anim_force).cbrt(),
-                    f64::from(p.anim_force).cbrt(),
-                    f64::from(t.anim_vertex),
-                    f64::from(p.gravity) / 360.0,
-                    f64::from(t.collide_radius),
-                    f64::from(p.collide_radius),
-                    f64::from(p.friction),
+                    f64::from(t.3).cbrt(),
+                    f64::from(p.3).cbrt(),
+                    f64::from(t.4),
+                    f64::from(p.5) / 360.0,
+                    f64::from(t.7),
+                    f64::from(p.7),
+                    f64::from(p.8),
                     if bend.is_empty() { -1.0 } else { bend.iter().sum::<f64>() / bend.len() as f64 },
                 ],
             ));
@@ -1170,19 +1176,31 @@ fn damaged(game: &[u8], kind: FourCC, want: usize) -> Vec<u8> {
     unreachable!()
 }
 
-/// DF_GAME=1: a few broken bytes made the older reader ask for over 100 GB and end the app; such models are refused first.
+/// DF_GAME=1: a few broken bytes made the older reader ask for over 100 GB and end the app; every physics path now says why it stops.
 #[test]
-fn damaged_models_are_refused_before_the_older_reader() {
+fn damaged_models_give_an_error_on_every_physics_path() {
     if std::env::var("DF_GAME").is_err() {
         return;
     }
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
     let haze = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
+    let don = donors(&v);
     let settings: crate::physics::PhysSettings = serde_json::from_value(serde_json::json!({ "groups": { "b:hair": { "stiffness": 0.5 } } })).unwrap();
+    let pair = || chain(&["weapon_hand_R", "magazine_R"]);
     for b in [damaged(&haze, FourCC::DATA, 17), damaged(&haze, FourCC::PHYS, 21)] {
-        assert!(offer(&b).is_err());
-        assert!(crate::physics::tune(b.clone(), &settings, &[]).is_err());
-        assert!(checked(&b).is_err());
+        let p = "models/heroes_staging/haze/haze.vmdl_c";
+        let paths = [
+            ("list", crate::physics::phys_dynamic(&b).map(|_| ())),
+            ("read", crate::physics::read_info(p, &b, None).map(|_| ())),
+            ("offer", offer(&b).map(|_| ())),
+            ("tune", crate::physics::tune(b.clone(), &settings, &don).map(|_| ())),
+            ("add", add(&b, &[pair()], &[], &don, Output::Kept).map(|_| ())),
+            ("loosen", loosen(&b, 0.5, &HashSet::new(), &don, Output::Kept).map(|_| ())),
+        ];
+        for (what, r) in paths {
+            let e = r.err().unwrap_or_else(|| panic!("{what} read a damaged model"));
+            assert!(e.contains("does not read"), "{what}: {e}");
+        }
     }
 }
 
