@@ -469,6 +469,35 @@ fn heroes_with_clips_in_other_folders_list_them() {
     });
 }
 
+/// The page lists every clip the game has for each hero's skeleton, and nothing for a hero whose skeleton it lacks.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn every_hero_lists_all_its_clips() {
+    let v = VpkArchive::open(s2_testkit::Corpus::open().unwrap().install().game_vpk()).unwrap();
+    let mut exist: std::collections::BTreeMap<String, usize> = Default::default();
+    for e in v.entries().iter().filter(|e| e.path().ends_with(".vnmclip_c") && !e.path().contains(".vnmclip+")) {
+        let made_for = s2_anim::Clip::parse(&v.read(e).unwrap()).unwrap().skeleton().to_ascii_lowercase();
+        *exist.entry(made_for).or_default() += 1;
+    }
+    with_mod("all-clips", notes, |h| {
+        let heroes = h.call("anim_heroes", json!({})).ok().clone();
+        let (mut checked, mut bare) = (0, Vec::new());
+        for hero in heroes.as_array().unwrap() {
+            let skeleton = hero["skeleton"].as_str().unwrap();
+            let list = h.call("anim_clips", json!({ "skeleton": skeleton })).ok().clone();
+            let files = list.as_array().unwrap().iter().filter(|c| c["embedded"].is_null()).count();
+            let want = v.get(&format!("{skeleton}_c")).map_or(0, |_| exist.get(&skeleton.to_ascii_lowercase()).copied().unwrap_or(0));
+            assert_eq!(files, want, "{hero}");
+            checked += 1;
+            if files == 0 {
+                bare.push(hero["variation"].as_str().unwrap().to_owned());
+            }
+        }
+        // The game build of 2026-12 ships no clip made for these.
+        assert_eq!((checked, bare), (51, ["Viscous", "boho", "druid", "fortuna", "haze_wip"].map(String::from).to_vec()));
+    });
+}
+
 /// A clip is made in the shape of one that plays on its own, where the skeleton has any.
 #[test]
 #[ignore = "reads the installed game; run alone"]

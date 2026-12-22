@@ -23,6 +23,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const [graph, setGraph] = useState<string>("");
   const [view, setView] = useState<GraphView | null>(null);
   const [clips, setClips] = useState<Clip[]>([]);
+  const [noClips, setNoClips] = useState(false);
   const [pickFor, setPickFor] = useState<Slot | null>(null);
   const [query, setQuery] = useState("");
   const [err, setErr] = useState("");
@@ -79,12 +80,12 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const skeleton = view?.info.skeleton ?? "";
   const listed = useRef("");
   useEffect(() => {
-    if (listed.current !== skeleton) setClips([]);
+    if (listed.current !== skeleton) (setClips([]), setNoClips(false));
     listed.current = skeleton;
     if (!skeleton) return;
     let live = true;
     invoke<Clip[]>("anim_clips", { skeleton })
-      .then((c) => live && setClips(c))
+      .then((c) => live && (setClips(c), setNoClips(!c.length)))
       .catch((e) => live && setErr(String(e)));
     return () => {
       live = false;
@@ -374,7 +375,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                 </div>
               );
             })}
-            {!shown.length && <p className="muted small">No animation matches.</p>}
+            {!shown.length && <p className="muted small">{noClips ? "The game has no animation files made for this one, so there is nothing to pick here." : clips.length ? "No animation matches." : "Reading…"}</p>}
           </div>
           <p className="muted small anim-note">
             Only this hero's own clips fit its skeleton. "Old format" ones are older animations kept inside the hero's model; picking
