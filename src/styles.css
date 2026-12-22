@@ -338,7 +338,7 @@ code { background: #251f31; padding: 1px 5px; border-radius: 4px; }
 .chip-add { font-size: 12px; padding: 2px 6px; border-radius: 999px; background: var(--bg); color: var(--text); border: 1px solid var(--line); }
 .vfx-file { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; }
 .vfx-file:hover { background: #1f1a2a; }
-.vfx-file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: capitalize; }
+.vfx-file-name { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; text-transform: capitalize; }
 .tag.ok { color: #8fd6a1; border-color: #2f5d3a; }
 .tag.bad { color: #e0704a; border-color: #e0704a; }
 .vfx-options { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }

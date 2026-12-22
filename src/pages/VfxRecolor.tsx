@@ -7,14 +7,15 @@ import ColorPicker from "../components/ColorPicker";
 import ColorChangeWheel from "../components/ColorChangeWheel";
 import EffectPreview from "../components/EffectPreview";
 import GameTest from "../components/GameTest";
-import { applyRecolor, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
+import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
+import { nextStep, withChanged } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
 type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null };
 type List = { heroes: string[]; detected: string[]; all_heroes: string[]; files: Row[] };
 /** A color slot and the particle file (the effect or one of its child effects) it is in. */
 type FileSlot = ColorSlot & { file: string };
-/** A recolor saved for packing: how many colors it changed, and how many could not be written. */
+/** An effect changed in the mod: how many colors it changed, and how many could not be written. */
 type Saved = { path: string; changed: number; skipped: number; error: string | null; hidden?: boolean };
 
 const PAGE = 12;
@@ -29,6 +30,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [heroPick, setHeroPick] = useState<string[] | null>(null);
   // Files playing in the preview (the effect and its child effects) and the colors in all of them.
   const [layerPaths, setLayerPaths] = useState<string[]>([]);
+  const [unread, setUnread] = useState(0); // child effects the preview could not read
   const [layerSlots, setLayerSlots] = useState<FileSlot[]>([]);
   const [onlyColored, setOnlyColored] = useState(true);
   const [view, setView] = useState<"edit" | "all">("edit");
@@ -39,7 +41,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [busy, setBusy] = useState(false);
   const [raw, setRaw] = useState<string | null>(null);
   const [found, setFound] = useState<string[] | null>(null);
-  // Recolors saved (kept by the app until packed), by file.
+  // Effects changed in the mod, by file.
   const [saved, setSaved] = useState<Map<string, Saved>>(new Map());
   const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -122,8 +124,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   }, [active, epoch]);
   useExternalEdits(() => void loadSaved());
 
-  /** Write the current recolor into these particle files (kept until packed). */
-  async function saveRecolor(paths: string[], what: string) {
+  /** Write the current recolor into these particle files. */
+  async function applyTo(paths: string[], what: string) {
     setSaving(true);
     setSaveNote(null);
     try {
@@ -135,10 +137,10 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
       setSaveNote({
         ok: bad.length === 0,
         text:
-          `${what}: ${colors} color(s) in ${ok.length} file(s) saved for packing.` +
-          (skipped ? ` ${skipped} color(s) could not be written and keep their old value.` : "") +
-          (bad.length ? ` ${bad.length} file(s) failed: ${bad[0].path.split("/").pop()}: ${bad[0].error}` : "") +
-          (ok.length ? " Pack it below or with Test in game." : ""),
+          `${what}: ${count(colors, "color")} changed in ${count(ok.length, "file")}.` +
+          (skipped ? ` ${count(skipped, "color")} could not be written and keep${skipped === 1 ? "s" : ""} the old value.` : "") +
+          (bad.length ? ` ${count(bad.length, "file")} failed: ${bad[0].path.split("/").pop()}: ${bad[0].error}` : "") +
+          (ok.length ? " Save your changes (Ctrl+S), then try it in the game below." : ""),
       });
     } catch (e) {
       setSaveNote({ ok: false, text: String(e) });
@@ -159,7 +161,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
       setSaveNote({
         ok: bad.length === 0 && ok.length > 0,
         text: ok.length
-          ? `${what}: ${ok.length} file(s) hidden. They won't show in game once packed (Undo brings them back).` +
+          ? `${what}: ${count(ok.length, "file")} hidden. They won't show in game once packed (Undo brings them back).` +
             (bad.length ? ` ${bad.length} failed: ${bad[0].path.split("/").pop()}: ${bad[0].error}` : "")
           : bad.length
             ? `Could not hide: ${bad[0].error}`
@@ -197,7 +199,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     };
   }, [layerPaths]);
 
-  const files = list.files;
+  const files = useMemo(() => withChanged(list.files, list.heroes, saved.keys()), [list, saved]);
   const mineRows = files.filter((f) => f.origin === "mod");
   const mine = mineRows.length;
   const withColors = mineRows.filter((f) => (f.colors ?? 0) > 0).length;
@@ -220,7 +222,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     return () => clearTimeout(id);
   }, [recolorKey]);
 
-  const changed = mode !== "shift" || t.hue !== 0 || t.sat !== 1 || t.val !== 1;
+  const changed = !changesNothing(recolor);
 
   const here = layerPaths.length ? layerPaths : file ? [file] : [];
   const savedHere = here.filter((p) => saved.has(p)).length;
@@ -271,6 +273,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
             <input className="grad-range" style={{ background: tracks.val }} type="range" min={0} max={2} step={0.05} value={t.val} onChange={(e) => setT({ ...t, val: +e.target.value })} onDoubleClick={() => setT({ ...t, val: 1 })} />
           </label>
           <button disabled={!changed} onClick={() => setT({ hue: 0, sat: 1, val: 1 })}>Reset</button>
+          <span className="muted small">Your color settings stay when you pick another effect.</span>
         </div>
       ) : (
         <div className="vfx-pick">
@@ -324,7 +327,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
         <div className="muted vfx-count">
           {loading
             ? "Reading particle files…"
-            : `${shown.length} effect${shown.length === 1 ? "" : "s"}${mine ? ` · ${mine} from your mod` : ""}${saved.size ? ` · ${saved.size} saved` : ""}`}
+            : `${shown.length} effect${shown.length === 1 ? "" : "s"}${mine ? ` · ${mine} from your mod` : ""}${saved.size ? ` · ${saved.size} changed` : ""}`}
         </div>
         {!loading && mine > 0 && withColors === 0 && (
           <p className="vfx-err vfx-note">
@@ -342,7 +345,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                 title={f.path}
               >
                 <span className="vfx-file-name">{prettyName(f.path)}</span>
-                {saved.has(f.path) && <span className="tag ok">saved</span>}
+                {saved.has(f.path) && <span className="tag ok">{saved.get(f.path)!.hidden ? "hidden" : "changed"}</span>}
                 {f.origin === "mod" && <span className="tag">mod</span>}
                 {f.error && <span className="tag bad" title={f.error}>!</span>}
               </button>
@@ -368,7 +371,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
           <>
             {!file && !loading && !err && (
               <p className="muted">
-                {mine === 0 ? "No effects to show yet. Open \"List options\" on the left and include the hero's effects from the game." : "Pick an effect on the left."}
+                {nextStep({ files: files.length, heroes: list.heroes.length, withGame })}
               </p>
             )}
             {err && <p className="vfx-err">{err}</p>}
@@ -379,7 +382,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                   <h2>{prettyName(file)}</h2>
                   <span className="muted small" title={file}>{file.split("/").slice(0, -1).join("/")}</span>
                   {layerPaths.length > 1 && <span className="tag">{layerPaths.length - 1} child effects</span>}
-                  {savedHere > 0 && <span className="tag ok">recolor saved</span>}
+                  {savedHere > 0 && <span className="tag ok">{hiddenHere ? "hidden in game" : "recolor applied"}</span>}
+                  {unread > 0 && <span className="tag bad">{count(unread, "part")} of this effect could not be read</span>}
                 </div>
 
                 <div className="vfx-card">
@@ -408,7 +412,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                       playing={playing && active}
                       restart={restart}
                       onFound={(f) => setFound(f)}
-                      onLayers={setLayerPaths}
+                      onLayers={(paths, n) => (setLayerPaths(paths), setUnread(n))}
+                      edits={saved}
                     />
                   </div>
                 </div>
@@ -417,13 +422,13 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
 
                 <div className="vfx-pair">
                 <div className="vfx-card">
-                  <div className="step-head"><span className="step-n">3</span> Save the recolor</div>
+                  <div className="step-head"><span className="step-n">3</span> Apply the recolor</div>
                   <div className="vfx-save">
-                    <button className="primary" disabled={saving || !changed || here.length === 0} onClick={() => saveRecolor(here, "This effect")}>
-                      Save to this effect
+                    <button className="primary" disabled={saving || !changed || here.length === 0} onClick={() => applyTo(here, "This effect")}>
+                      Apply to this effect
                     </button>
-                    <button disabled={saving || !changed || shown.length === 0} onClick={() => saveRecolor([...new Set([...shown.map((f) => f.path), ...here])], "All effects in the list")}>
-                      Save to all {shown.length} in the list
+                    <button disabled={saving || !changed || shown.length === 0} onClick={() => applyTo([...new Set([...shown.map((f) => f.path), ...here])], "All effects in the list")}>
+                      Apply to all {shown.length} in the list
                     </button>
                     <button
                       className="danger-btn"
@@ -441,8 +446,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                     {!changed
                       ? "Move a slider or pick a color first."
                       : saved.size
-                        ? `${saved.size} effect file${saved.size === 1 ? "" : "s"} saved, waiting to be packed.`
-                        : "Nothing saved yet. The preview alone does not change the game."}
+                        ? `${count(saved.size, "effect file")} changed in your mod.`
+                        : "Nothing applied yet. The preview alone does not change your mod."}
                   </p>
                   {saveNote && <p className={"small " + (saveNote.ok ? "ok-text" : "vfx-err")}>{saveNote.text}</p>}
                 </div>
@@ -506,7 +511,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
             </div>
             <div className="vfx-grid">
               {tiles.map((f) => (
-                <Tile key={f.path} path={f.path} recolor={thumbRecolor} saved={saved.has(f.path)} onOpen={() => (void open(f.path), setView("edit"))} />
+                <Tile key={f.path} path={f.path} recolor={thumbRecolor} edits={saved} onOpen={() => (void open(f.path), setView("edit"))} />
               ))}
             </div>
           </>
@@ -516,19 +521,21 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   );
 }
 
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
 /** A file name people can read: no folder, no extension, underscores as spaces. */
 function prettyName(p: string) {
   return (p.split("/").pop() ?? p).replace(/\.vpcf_c$/, "").replace(/_/g, " ");
 }
 
 /** One effect in the gallery: a still picture that plays while the mouse is on it. */
-function Tile({ path, recolor, saved, onOpen }: { path: string; recolor: Recolor; saved: boolean; onOpen: () => void }) {
+function Tile({ path, recolor, edits, onOpen }: { path: string; recolor: Recolor; edits: ReadonlyMap<string, Saved>; onOpen: () => void }) {
   const [hover, setHover] = useState(false);
   return (
     <button className="vfx-tile" onClick={onOpen} title={path} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-      <EffectPreview path={path} recolor={recolor} width={200} height={140} playing={hover} maxFps={hover ? 30 : 10} posterTime={0.6} />
+      <EffectPreview path={path} recolor={recolor} width={200} height={140} playing={hover} maxFps={hover ? 30 : 10} posterTime={0.6} edits={edits} />
       <span>
-        {prettyName(path)} {saved && <span className="tag ok">saved</span>}
+        {prettyName(path)} {edits.has(path) && <span className="tag ok">changed</span>}
       </span>
     </button>
   );

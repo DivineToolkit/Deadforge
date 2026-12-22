@@ -19,6 +19,8 @@ export type GlOptions = {
   extent: { h: number; up: number; down: number };
   /** Applied to a particle's color (0..255) in the recolored view. */
   recolor: (c: Rgb, age01: number) => Rgb;
+  /** Drawn in the recolored view instead, as they are. */
+  edited?: GlLayer[] | null;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -298,7 +300,7 @@ export class GlView {
     for (const v of views) {
       gl.viewport(v.x, 0, v.w, height);
       gl.scissor(v.x, 0, v.w, height);
-      this.scene(layers, v.w, height, v.recolored, o, sky);
+      this.scene((v.recolored && o.edited) || layers, v.w, height, v.recolored && !o.edited, o, sky);
     }
     gl.disable(gl.SCISSOR_TEST);
     this.post(width, height, o.compare);

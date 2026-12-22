@@ -933,7 +933,7 @@ export class Sim {
   /** Seconds after which the effect is over and the preview restarts. */
   get cycle() {
     const c = this.cfg;
-    const emitEnd = c.emitDuration > 0 ? c.emitStart + c.emitDuration : Math.max(c.emitStart + 3, ...c.bursts.map((b) => b.time + 0.5));
+    const emitEnd = c.emitDuration > 0 ? c.emitStart + c.emitDuration : Math.max(0, ...c.bursts.map((b) => b.time));
     return emitEnd + c.life[1] + 0.5;
   }
 

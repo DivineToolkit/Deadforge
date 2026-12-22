@@ -53,6 +53,9 @@ export type Recolor =
   | { mode: "pick"; color: Rgb; keepBrightness: boolean }
   | { mode: "palette"; colors: Rgb[]; by: HeatBy; lo: number; hi: number; keepBrightness: boolean };
 
+/** Whether a recolor leaves every color as it is. */
+export const changesNothing = (r: Recolor) => r.mode === "shift" && r.t.hue === 0 && r.t.sat === 1 && r.t.val === 1;
+
 /** "bright": bright = hot (glowing metal). "warm": red/orange/yellow = hot, blue/cyan = cold. */
 export type HeatBy = "bright" | "warm";
 

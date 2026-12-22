@@ -849,3 +849,40 @@ fn a_game_model_with_tuned_physics_is_listed_with_the_mod() {
     edit(&h, "phys_apply", json!({ "path": path, "settings": { "groups": { "b:skirt": { "stiffness": 0.5 } } } })).ok();
     assert_eq!((listed(false), listed(true)), (vec![(path.into(), "mod".into())], vec![(path.into(), "mod".into())]));
 }
+
+/// A particle file of one constant colour that makes one particle.
+fn effect(color: [i64; 3]) -> Vec<u8> {
+    use s2_kv3::{Compression, Document, Header, Node, Value as V, Version};
+    let v = V::Object(vec![
+        ("_class".into(), V::String("CParticleSystemDefinition".into())),
+        ("m_nBehaviorVersion".into(), V::Int(12)),
+        ("m_ConstantColor".into(), V::Array(color.map(V::Int).to_vec())),
+        ("m_Emitters".into(), V::Array(vec![V::Object(vec![("_class".into(), V::String("C_OP_InstantaneousEmitter".into()))])])),
+    ]);
+    let header = Header { version: Version::V5, format: s2_particle::Format::Vpcf(66).guid().unwrap(), compression: Compression::None, dict_id: 0 };
+    let mut buf = s2_resource::ResourceBuf::new(1);
+    buf.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap()).unwrap();
+    buf.encode()
+}
+
+#[test]
+fn the_preview_can_show_an_effect_with_and_without_its_edit() {
+    let f = Files::new();
+    let path = "particles/hat.vpcf_c";
+    f.game(vec![(path.into(), effect([200, 40, 0]))]);
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    let data = |args: Value| -> Value {
+        let mut all = json!({ "path": path });
+        all.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
+        serde_json::from_str(h.call("vfx_data", all).ok().as_str().unwrap()).unwrap()
+    };
+    let color = |args: Value| data(args)["m_ConstantColor"].as_array().unwrap().iter().take(3).map(|c| c.as_f64().unwrap()).collect::<Vec<_>>();
+    let edited = json!({ "edited": true });
+    assert_eq!(color(edited.clone()), [200.0, 40.0, 0.0]);
+    edit(&h, "vfx_apply", json!({ "paths": [path], "recolor": { "mode": "pick", "color": [0, 0, 200], "keepBrightness": false } })).ok();
+    assert_eq!((color(edited.clone()), color(json!({}))), (vec![0.0, 0.0, 200.0], vec![200.0, 40.0, 0.0]));
+    edit(&h, "vfx_hide", json!({ "paths": [path] })).ok();
+    let emitters = |args: Value| data(args)["m_Emitters"].as_array().map_or(0, Vec::len);
+    assert_eq!((emitters(edited), emitters(json!({ "edited": false }))), (0, 1));
+}

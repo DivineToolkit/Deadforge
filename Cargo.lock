@@ -685,6 +685,7 @@ dependencies = [
  "s2-material",
  "s2-model",
  "s2-panorama",
+ "s2-particle",
  "s2-resource",
  "s2-sound",
  "s2-testkit",

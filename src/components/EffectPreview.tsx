@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { loadTexture } from "../lib/backend";
-import { applyRecolor, type Recolor, type Rgb } from "../vfx/color";
+import { applyRecolor, changesNothing, type Recolor, type Rgb } from "../vfx/color";
 import { defaultInputs, extract, gradientAt, Sim, type Config, type Ctx, type Look, type P, type V3 } from "../vfx/sim";
 import { GlView, type Sprite } from "../vfx/gl";
+import { loadLayers, type Loaded } from "../vfx/layers";
 import { frameAt } from "../vfx/sheet";
 
 type Props = {
@@ -22,7 +23,9 @@ type Props = {
   size?: number;
   onFound?: (found: string[] | null, error?: string) => void;
   /** Every particle file that is playing: the effect and its child effects. */
-  onLayers?: (paths: string[]) => void;
+  onLayers?: (paths: string[], unread: number) => void;
+  /** Effects already changed in the mod: shown as they are now until `recolor` changes something. */
+  edits?: ReadonlyMap<string, { hidden?: boolean }>;
   /** Draw on the GPU (WebGL 2): HDR glow, bloom, a floor lit by the effect. Falls back to 2D when not available. */
   gl?: boolean;
   /** Frames per second at most (thumbnails use less, to spare the PC). */
@@ -34,45 +37,12 @@ type Props = {
 /** One particle system of the effect: the file itself or one of its child effects. */
 type Layer = { path: string; delay: number; sim: Sim; sprite: Sprite; tints: Map<string, HTMLCanvasElement> };
 
-const MAX_LAYERS = 32;
-const MAX_DEPTH = 4;
-
-/** The effect plus its child effects (and theirs), breadth first. Missing children are skipped. */
-type Loaded = { path: string; delay: number; cfg: Config; parent: number };
-
-async function loadLayers(path: string, size: number): Promise<{ layers: Loaded[]; missing: number }> {
-  const out: Loaded[] = [];
-  const seen = new Set<string>();
-  let missing = 0;
-  let level: { path: string; delay: number; parent: number }[] = [{ path, delay: 0, parent: -1 }];
-  const inputs = { ...defaultInputs, cpValue: size };
-  for (let depth = 0; depth < MAX_DEPTH && level.length && out.length < MAX_LAYERS; depth++) {
-    const next: { path: string; delay: number; parent: number }[] = [];
-    const loaded = await Promise.all(
-      level
-        .filter((l) => !seen.has(l.path) && (seen.add(l.path), true))
-        .map(async (l) => {
-          try {
-            return { ...l, cfg: extract(JSON.parse(await invoke<string>("vfx_data", { path: l.path })), inputs) };
-          } catch (e) {
-            if (l.path === path) throw e; // the effect itself must load
-            missing++;
-            return null;
-          }
-        }),
-    );
-    for (const l of loaded) {
-      if (!l || out.length >= MAX_LAYERS) continue;
-      out.push(l);
-      for (const ch of l.cfg.children) next.push({ path: ch.path, delay: l.delay + ch.delay, parent: out.length - 1 });
-    }
-    level = next;
-  }
-  return { layers: out, missing };
-}
+/** The effect and its child effects as the preview plays them, with the mod's edits or without. */
+const read = (path: string, size: number, edited: boolean) =>
+  loadLayers(path, async (p) => extract(JSON.parse(await invoke<string>("vfx_data", { path: p, edited })), { ...defaultInputs, cpValue: size }));
 
 /** Sims for the layers, each child linked to its parent's sim. */
-function simsFor(loaded: Loaded[]): Sim[] {
+function simsFor(loaded: Loaded<Config>[]): Sim[] {
   const sims = loaded.map((l) => new Sim(l.cfg));
   sims.forEach((s, i) => {
     s.autoReset = false;
@@ -198,11 +168,15 @@ const unit = (v: V3): V3 => {
 };
 
 /** Live, approximate playback of one particle file (see src/vfx/sim.ts for what it covers). */
-export default function EffectPreview({ path, recolor, width, height, compare = false, zoom = 1, playing = true, restart = 0, size = defaultInputs.cpValue, onFound, onLayers, gl = false, maxFps = 60, posterTime = 0 }: Props) {
+export default function EffectPreview({ path, recolor, width, height, compare = false, zoom = 1, playing = true, restart = 0, size = defaultInputs.cpValue, onFound, onLayers, gl = false, maxFps = 60, posterTime = 0, edits }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const live = useRef({ recolor, compare, zoom, playing, maxFps });
   live.current = { recolor, compare, zoom, playing, maxFps };
   const layers = useRef<Layer[] | null>(null);
+  // The same effect with the mod's edits, when it has any.
+  const edited = useRef<Layer[] | null>(null);
+  /** What "after" shows instead of the recolored layers. */
+  const after = () => (changesNothing(live.current.recolor) ? edited.current : null);
   const clock = useRef(0);
   const camera = useRef({ ...CAMERA0 });
   const drag = useRef<{ x: number; y: number; yaw: number; pitch: number } | null>(null);
@@ -231,9 +205,10 @@ export default function EffectPreview({ path, recolor, width, height, compare = 
     let stale = false;
     setState("loading");
     layers.current = null;
+    edited.current = null;
     (async () => {
       try {
-        const { layers: loaded, missing } = await loadLayers(path, size);
+        const { layers: loaded, unread } = await read(path, size, false);
         // Frame on where most particles are (90%), so a few far-flying sparks do not shrink the rest.
         const hs: number[] = [], ups: number[] = [], downs: number[] = [];
         const probeSims = simsFor(loaded);
@@ -273,16 +248,15 @@ export default function EffectPreview({ path, recolor, width, height, compare = 
         setState("ready");
         const root = loaded[0].cfg;
         const extra = loaded.length > 1 ? [`playing ${loaded.length} systems (with child effects)`] : [];
-        if (missing) extra.push(`${missing} child effect(s) not found`);
         const kids = loaded.slice(1).flatMap((l) => l.cfg.found.filter((f) => f.includes("not drawn") || f.includes("guessed")));
         onFound?.([...new Set([...root.found, ...kids, ...extra])]);
-        onLayers?.(loaded.map((l) => l.path));
+        onLayers?.(loaded.map((l) => l.path), unread);
       } catch (e) {
         if (stale) return;
         setState("error");
         setMsg(String(e));
         onFound?.(null, String(e));
-        onLayers?.([]);
+        onLayers?.([], 0);
       }
     })();
     return () => {
@@ -290,9 +264,32 @@ export default function EffectPreview({ path, recolor, width, height, compare = 
     };
   }, [path, size]);
 
+  useEffect(() => {
+    const none = () => {
+      edited.current = null;
+      loadedAt.current++;
+    };
+    if (state !== "ready" || !edits || !layers.current?.some((l) => edits.has(l.path))) return none();
+    let stale = false;
+    (async () => {
+      const { layers: loaded } = await read(path, size, true);
+      const sprites = await Promise.all(loaded.map((l) => spriteFor(l.cfg)));
+      if (stale) return;
+      const sims = simsFor(loaded);
+      const made: Layer[] = loaded.map((l, i) => ({ path: l.path, delay: l.delay, sim: sims[i], sprite: sprites[i], tints: new Map() }));
+      // Catch up with the unedited one.
+      for (let t = 0; t < clock.current; t += 1 / 30) for (const l of made) if (t >= l.delay) l.sim.step(1 / 30);
+      edited.current = made;
+      loadedAt.current++;
+    })().catch(() => !stale && none());
+    return () => {
+      stale = true;
+    };
+  }, [state, edits, path, size]);
+
   const resetAll = () => {
     clock.current = 0;
-    layers.current?.forEach((l) => l.sim.reset());
+    for (const l of [...(layers.current ?? []), ...(edited.current ?? [])]) l.sim.reset();
     loadedAt.current++;
   };
 
@@ -321,7 +318,7 @@ export default function EffectPreview({ path, recolor, width, height, compare = 
     clock.current += dt;
     const end = compositeCycle(all);
     if (end != null && clock.current > end) resetAll();
-    for (const l of all) if (clock.current >= l.delay) l.sim.step(dt);
+    for (const l of [...all, ...(edited.current ?? [])]) if (clock.current >= l.delay) l.sim.step(dt);
   };
 
   // GPU renderer
@@ -354,6 +351,7 @@ export default function EffectPreview({ path, recolor, width, height, compare = 
           pitch: camera.current.pitch,
           extent: extent.current,
           recolor: (c, age01) => applyRecolor(c, live.current.recolor, age01),
+          edited: after(),
         });
       } catch (e) {
         console.warn("GPU preview failed, using the 2D one:", e);
@@ -663,13 +661,13 @@ export default function EffectPreview({ path, recolor, width, height, compare = 
       advance(dt);
       if (live.current.compare) {
         scene(all, width / 4, width / 2, false);
-        scene(all, (width * 3) / 4, width / 2, true);
+        scene(after() ?? all, (width * 3) / 4, width / 2, true);
         ctx.globalAlpha = 1;
         ctx.globalCompositeOperation = "source-over";
         ctx.fillStyle = "#2a2e36";
         ctx.fillRect(width / 2 - 0.5, 0, 1, height);
       } else {
-        scene(all, width / 2, width, true);
+        scene(after() ?? all, width / 2, width, true);
       }
     }
     raf = requestAnimationFrame(frame);
@@ -701,6 +699,11 @@ export default function EffectPreview({ path, recolor, width, height, compare = 
         onDoubleClick={() => (camera.current = { ...CAMERA0 })}
       />
       {state === "loading" && <span className="fx-msg">Loading…</span>}
+      {state === "ready" && edits?.get(path)?.hidden && changesNothing(recolor) && (
+        <span className="fx-msg" style={compare ? { left: "50%" } : undefined}>
+          Hidden in game
+        </span>
+      )}
       {state === "error" && <span className="fx-msg fx-bad" title={msg}>Cannot preview</span>}
     </div>
   );

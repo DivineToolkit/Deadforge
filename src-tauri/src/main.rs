@@ -1875,10 +1875,12 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
     Ok(VfxList { heroes, detected, all_heroes: playable(&state, known), files })
 }
 
-/// The whole decoded particle file as JSON text, for the live preview.
+/// The whole decoded particle file as JSON text, for the live preview: without the mod's edits, or with them.
 #[tauri::command(async)]
-fn vfx_data(path: String, state: State<AppState>) -> Result<String, String> {
-    let bytes = open_archive(&state)?.read(&path).map_err(|e| format!("{path}: {e}"))?;
+fn vfx_data(path: String, edited: Option<bool>, state: State<AppState>) -> Result<String, String> {
+    let v = view(&state)?;
+    let bytes = if edited == Some(true) { v.current(&path).map(Into::into) } else { v.layers().read(&path) };
+    let bytes: Vec<u8> = bytes.map_err(|e| format!("{path}: {e}"))?;
     dl_vfx::preview_json(&bytes).map_err(|e| format!("{path}: {e}"))
 }
 

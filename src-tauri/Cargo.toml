@@ -35,6 +35,7 @@ usvg.workspace = true
 dl-voice = { workspace = true, features = ["testdata"] }
 image = { workspace = true, features = ["png"] }
 s2-anim.workspace = true
+s2-particle.workspace = true
 s2-testkit.workspace = true
 tauri = { workspace = true, features = ["test"] }
 
