@@ -24,20 +24,16 @@ fn check_blocks(file: &[u8], max_heap: Option<u64>, skip: impl Fn(&[u8; 4]) -> b
     Ok(())
 }
 
-/// Every key-value block of a file decodes within bounds.
-pub(crate) fn check_file(file: &[u8]) -> Result<(), PreviewError> {
-    check_blocks(file, None, |_| false)
-}
-
 /// The model's key values and buffers decode within bounds, so no size in them is made up.
-pub(crate) fn check_model(vmdl_c: &[u8], max_heap: Option<u64>) -> Result<(), PreviewError> {
+pub(crate) fn check_model(vmdl_c: &[u8], max_heap: Option<u64>) -> Result<Model<'_>, PreviewError> {
     let bad = |e: s2_model::Error| PreviewError::Decode(e.to_string());
     let model = Model::parse_with(vmdl_c, Limits::new(max_heap).with_lenient(true)).map_err(bad)?;
     for b in model.buffers().map_err(bad)? {
         model.decode_buffer(b.at).map_err(bad)?;
     }
     // The model itself holds these three decoded.
-    check_blocks(vmdl_c, max_heap, |k| [b"DATA", b"CTRL", b"MDAT"].contains(&k))
+    check_blocks(vmdl_c, max_heap, |k| [b"DATA", b"CTRL", b"MDAT"].contains(&k))?;
+    Ok(model)
 }
 
 #[cfg(test)]
@@ -67,7 +63,7 @@ mod tests {
             let r = check_model(&b, None);
             new += t.elapsed();
             match r {
-                Ok(()) => both += usize::from(opens),
+                Ok(_) => both += usize::from(opens),
                 Err(x) if opens => refused.push(format!("{}: {x}", e.path())),
                 Err(_) => {}
             }

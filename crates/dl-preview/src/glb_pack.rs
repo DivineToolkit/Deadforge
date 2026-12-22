@@ -99,7 +99,7 @@ pub fn split(glb: &[u8], mut store: impl FnMut(&Picture) -> Option<(String, usiz
     for (i, im) in j["images"].as_array().into_iter().flatten().enumerate() {
         *pics.entry(im.get("bufferView")?.as_u64()? as usize).or_default() |= alpha.contains(&i);
     }
-    let views = j.get("bufferViews")?.as_array()?.clone();
+    let views = j.get("bufferViews").and_then(Value::as_array).cloned().unwrap_or_default();
     let mut geo: Vec<u8> = Vec::new();
     let mut at: Vec<(usize, usize)> = vec![(0, 0); views.len()];
     for (i, v) in views.iter().enumerate().filter(|(i, _)| !pics.contains_key(i)) {
@@ -121,11 +121,11 @@ pub fn split(glb: &[u8], mut store: impl FnMut(&Picture) -> Option<(String, usiz
             jpeg.insert(i);
         }
     }
-    for (i, v) in j["bufferViews"].as_array_mut()?.iter_mut().enumerate() {
+    for (i, v) in j.get_mut("bufferViews").and_then(Value::as_array_mut).into_iter().flatten().enumerate() {
         v["byteOffset"] = at[i].0.into();
         v["byteLength"] = at[i].1.into();
     }
-    for im in j["images"].as_array_mut().into_iter().flatten() {
+    for im in j.get_mut("images").and_then(Value::as_array_mut).into_iter().flatten() {
         if jpeg.contains(&(im["bufferView"].as_u64()? as usize)) {
             im["mimeType"] = "image/jpeg".into();
         }

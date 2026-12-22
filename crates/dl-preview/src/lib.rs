@@ -11,12 +11,16 @@ use std::io::Cursor;
 
 mod alpha_patch;
 pub use s2_material::alpha::TextureUsers;
-mod clip_motion;
 mod equivalent;
+mod glb;
 pub mod glb_pack;
 mod guard;
+mod motion;
+mod rig;
 mod session;
 mod sheet;
+#[cfg(test)]
+mod testing;
 pub use equivalent::same_ui_image;
 pub use session::*;
 pub use sheet::{sprite_sheet, SheetSequence};

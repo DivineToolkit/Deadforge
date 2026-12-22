@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 lz4_flex.workspace = true
 morphic.workspace = true
+s2-anim.workspace = true
 s2-kv3.workspace = true
 s2-material.workspace = true
 s2-model = { workspace = true, features = ["mesh"] }

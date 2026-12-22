@@ -858,6 +858,7 @@ dependencies = [
  "image",
  "lz4_flex",
  "morphic",
+ "s2-anim",
  "s2-kv3",
  "s2-material",
  "s2-model",
