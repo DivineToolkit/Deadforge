@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { confirm } from "@tauri-apps/plugin-dialog";
-import { ChevronDown, ExternalLink, FolderOpen, PackagePlus, Redo2, ShoppingBag, Undo2 } from "lucide-react";
+import { ChevronDown, ExternalLink, FolderOpen, Heart, PackagePlus, Redo2, ShoppingBag, Undo2 } from "lucide-react";
 import { recentVpks, type Opened } from "../pages/Browser";
 import { openMenu, type MenuItem } from "./ContextMenu";
 import { toVpk, type VpkOut } from "../lib/extract";
@@ -17,7 +17,7 @@ export const MOD_SITES = [
 ];
 export const openSite = (id: string) => invoke("open_link", { which: id }).catch((e) => toast(String(e)));
 
-/** At the bottom of the sidebar, so on every page: open a VPK, undo, extract, find mods. */
+/** At the bottom of the sidebar, so on every page: open a VPK, undo, extract, find mods, support the author. */
 export default function SideTools({ opened, epoch, openVpk }: { opened: Opened | null; epoch: number; openVpk: (path?: string) => void }) {
   const st = useEditState(epoch);
   const next = useUndoPeek();
@@ -77,6 +77,9 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
       </div>
       <button className="side-mods" onClick={(e) => openMenu(e, sites)} title="Sites with mods to download">
         <ShoppingBag size={14} /> <span>Looking for mods?</span>
+      </button>
+      <button className="side-kofi" onClick={() => invoke("open_kofi").catch(() => {})} title="ko-fi.com/ceerel: Deadforge is made by ceerel">
+        <Heart size={14} /> <span>Help pay for my guitar</span>
       </button>
     </div>
   );

@@ -58,7 +58,7 @@ function SoundInline({ path }: { path: string }) {
       if (u) URL.revokeObjectURL(u);
     };
   }, [path]);
-  if (err) return <p className="status small">Can't play this sound: {err}</p>;
+  if (err) return <p className="vfx-err small">Can't play this sound: {err}</p>;
   if (!url) return <p className="muted small">Decoding…</p>;
   return <audio className="pv-audio" src={url} controls autoPlay={false} />;
 }
@@ -113,7 +113,7 @@ export default function Preview({ path, ext, wide, onToggleWide }: Props) {
         >
           <Maximize2 size={14} /> Open full viewer with animations
         </button>
-        {openErr && <p className="status small">{openErr}</p>}
+        {openErr && <p className="vfx-err small">{openErr}</p>}
       </div>
     );
   }
@@ -132,7 +132,7 @@ export default function Preview({ path, ext, wide, onToggleWide }: Props) {
     case "loading":
       return <p className="muted small">Decoding…</p>;
     case "error":
-      return <p className="status small">Preview failed: {state.msg}</p>;
+      return <p className="vfx-err small">Preview failed: {state.msg}</p>;
     case "texture": {
       const d = state.data;
       return (

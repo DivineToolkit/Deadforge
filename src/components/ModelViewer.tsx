@@ -548,7 +548,7 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
           </span>
         )}
       </div>
-      {error && <p className="status small">Could not show model: {error}</p>}
+      {error && <p className="vfx-err small">Could not show model: {error}</p>}
     </div>
   );
 });

@@ -4,11 +4,16 @@ import { useEffect, useLayoutEffect, useState } from "react";
 export type TourStep = { title: string; text: string; target?: string };
 
 export const TOUR: TourStep[] = [
-  { title: "Welcome to Deadforge", text: "A quick look at what everything does. It takes under a minute, and you can skip it any time." },
+  { title: "Welcome to Deadforge", text: "A quick look at what everything does. It takes about a minute, and you can skip it any time." },
   { target: "browser", title: "Start by opening a mod", text: "The VPK Browser opens a mod's .vpk file. You can look through every file, preview textures, models and sounds, and extract them." },
   { target: "voicelines", title: "Voicelines", text: "Listen to any hero's lines, replace them with your own audio or mute them." },
   { target: "vfx", title: "Recolor", text: "Change the colors of ability effects, with a before and after preview." },
   { target: "anims", title: "Animations", text: "Watch a hero's animations, pick which one plays where (like hero select), and soften awkward neck turns." },
+  { target: "images", title: "Icons & HUD", text: "Change hero portraits, ability and item icons, and other pictures of the game's screens, or recolor many at once." },
+  { target: "select", title: "Hero select", text: "Change how a hero looks on the select screen: the title, the name and the pictures." },
+  { target: "physics", title: "Physics", text: "Tune how hair and cloth move, with a live preview." },
+  { target: "extract", title: "Extractor", text: "Get the game's models out, ready to open in Blender. No mod needed." },
+  { title: "Save your changes", text: "Once a mod is open, a bar at the top right counts your changes. Press Save there (or Ctrl+S) to keep them. Changes have to be saved before they go into the game." },
   { target: "mods", title: "Mod Library", text: "Every mod in your game's addons folder, newest first. Name them, add a thumbnail, and note the author and license." },
   { target: "opened", title: "Your opened mod", text: "The mod you're working on shows here. Each page has Test in game, which puts your changes into the game so you can check them." },
   { target: "settings", title: "Settings and themes", text: "Pick a theme, change the interface size, and choose what Deadforge remembers between runs. You can replay this tour from here too." },

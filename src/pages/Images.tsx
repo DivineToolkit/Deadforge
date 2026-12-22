@@ -528,7 +528,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
             />
           </div>
           <div className="ui-grid-wrap" ref={scroller} style={{ "--tile": `${tile}px` } as React.CSSProperties}>
-            {err && <p className="status small">{err}</p>}
+            {err && <p className="vfx-err small">{err}</p>}
             {list && !found.length && !err && (
               tab === "mod" && view !== "included" && !scoped.length ? (
                 <p className="muted vo-msg">{!linked ? "Link the game VPK to load default images." : view === "hero" ? "Choose a hero to see their images." : "No matching images in this game archive."}</p>

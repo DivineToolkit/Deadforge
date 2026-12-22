@@ -924,7 +924,7 @@ function ImageCard({ file, cards, both, onPatched }: CardProps) {
           </button>
         )}
       </div>
-      {err && <p className="status small">{err}</p>}
+      {err && <p className="vfx-err small">{err}</p>}
     </div>
   );
 }
@@ -984,7 +984,7 @@ function AlphaCard({ file, cards, both, onPatched }: CardProps) {
           </button>
         )}
       </div>
-      {err && <p className="status small">{err}</p>}
+      {err && <p className="vfx-err small">{err}</p>}
     </div>
   );
 }
@@ -1142,7 +1142,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
           </ul>
         </div>
       )}
-      {err && <p className="status small">{err}</p>}
+      {err && <p className="vfx-err small">{err}</p>}
     </div>
   );
 }

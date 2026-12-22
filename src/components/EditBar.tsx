@@ -69,7 +69,7 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
   });
   if (!opened || !st) return toast ? <div className="edit-toast">{toast}</div> : null;
   const restoreOffer = st.saved && st.edits === 0 && !st.dirty;
-  if (!st.edits && !st.dirty && !restoreOffer) return toast ? <div className="edit-toast">{toast}</div> : null;
+  const none = !st.edits && !st.dirty;
   return (
     <>
       <div className={"edit-bar" + (st.dirty ? " dirty" : "")}>
@@ -84,8 +84,8 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
           <>
             <span className="edit-dot" />
             <span>
-              {st.edits || !st.dirty ? `${st.edits} change${st.edits === 1 ? "" : "s"}` : "Changes"}
-              {st.dirty ? " · not saved" : " · saved"}
+              {none ? "No changes yet" : st.edits || !st.dirty ? `${st.edits} change${st.edits === 1 ? "" : "s"}` : "Changes"}
+              {st.dirty ? " · not saved" : none ? "" : " · saved"}
             </span>
             <button className="small-btn ghost" disabled={!st.undo && !next.undo} title={next.undo && next.undo !== "edit" ? `Undo ${next.undo} (Ctrl+Z)` : st.undo ? `Undo ${st.undo} (Ctrl+Z)` : "Nothing to undo"} onClick={() => undo()}>
               <Undo2 size={13} /> Undo
@@ -96,7 +96,7 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
               </button>
             )}
             <button className={"small-btn" + (st.dirty ? " primary" : " ghost")} disabled={busy || !st.dirty} title="Save your changes (Ctrl+S). Needed before installing into the game." onClick={save}>
-              <Save size={13} /> {st.dirty ? "Save" : "Saved"}
+              <Save size={13} /> {st.dirty || none ? "Save" : "Saved"}
             </button>
           </>
         )}
