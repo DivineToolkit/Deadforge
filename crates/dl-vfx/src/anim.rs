@@ -694,91 +694,25 @@ impl Notes {
     }
 }
 
-// The changed file, the attachments put back and the notes.
-type ByMesh = (Option<Vec<u8>>, Vec<String>, Notes);
-
-// Each mesh's copy of `want` set alone, for models whose meshes disagree (the attachment edit refuses those).
-fn restore_by_mesh(vmdl_c: &[u8], want: &[&s2_model::Attachment], bones: &Option<Vec<String>>) -> Result<ByMesh, String> {
-    use s2_kv3::{Number, Path};
-    let err = |e: s2_model::Error| e.to_string();
-    let m = s2_model::Model::parse_with(vmdl_c, s2_model::Limits::default().with_lenient(true)).map_err(err)?;
-    let mut numbers: std::collections::BTreeMap<usize, Vec<(Path, Number)>> = Default::default();
-    let mut strings: std::collections::BTreeMap<usize, Vec<(Path, String)>> = Default::default();
-    // (block, path, attachment) of every queued edit.
-    let mut owner: Vec<(usize, String, String)> = Vec::new();
-    let mut notes = Notes::default();
-    let mut seen = std::collections::HashSet::new();
-    for mesh in m.meshes() {
-        let bi = mesh.block();
-        if !seen.insert(bi) {
+// The game's attachment `want` for meshes that disagree. Where the mod's skeleton lacks the game's bone, the
+// influence keeps the mod's bone of the first mesh: the engine's set is the first mesh's.
+fn whole(want: &s2_model::Attachment, meshes: &[Vec<s2_model::Attachment>], bones: &Option<Vec<String>>, notes: &mut Notes) -> s2_model::Attachment {
+    let name = want.key.as_str();
+    let mine: Vec<&s2_model::Attachment> = meshes.iter().filter_map(|m| m.iter().find(|a| a.key.eq_ignore_ascii_case(name))).collect();
+    let mut a = want.clone();
+    for (k, i) in a.influences.iter_mut().enumerate() {
+        if has_bone(bones, &i.bone) {
             continue;
         }
-        for (ai, have) in mesh.attachments().map_err(err)?.iter().enumerate() {
-            let Some(w) = want.iter().find(|w| w.key.eq_ignore_ascii_case(&have.key)) else { continue };
-            let at = Path::root().key("m_attachments").index(ai).key("value");
-            let queue = |path: Path, owner: &mut Vec<(usize, String, String)>| owner.push((bi, path.to_string(), w.key.clone()));
-            for (k, (wi, hi)) in w.influences.iter().zip(&have.influences).enumerate() {
-                if wi.bone != hi.bone {
-                    if has_bone(bones, &wi.bone) {
-                        let path = at.clone().key("m_influenceNames").index(k);
-                        queue(path.clone(), &mut owner);
-                        strings.entry(bi).or_default().push((path, wi.bone.clone()));
-                    } else {
-                        notes.add(&w.key, kept_bone(&wi.bone));
-                    }
-                }
-                let sets = [
-                    ("m_vInfluenceOffsets", &wi.offset[..], &hi.offset[..], OFFSET_EPS),
-                    ("m_vInfluenceRotations", &wi.rotation[..], &hi.rotation[..], ROTATION_EPS),
-                ];
-                for (key, to, from, eps) in sets {
-                    for (axis, (t, f)) in to.iter().zip(from).enumerate() {
-                        if (t - f).abs() > eps {
-                            let path = at.clone().key(key).index(k).index(axis);
-                            queue(path.clone(), &mut owner);
-                            numbers.entry(bi).or_default().push((path, Number::Double((*t).into())));
-                        }
-                    }
-                }
-            }
+        notes.add(name, kept_bone(&i.bone));
+        let theirs: Vec<&str> = mine.iter().map(|m| m.influences.get(k).map_or("", |x| x.bone.as_str())).collect();
+        let first = theirs.first().copied().unwrap_or_default();
+        if theirs.iter().any(|b| *b != first) {
+            notes.add(name, format!("the meshes followed different bones ({}); all now follow {first:?}", theirs.join(", ")));
         }
+        i.bone = first.to_string();
     }
-    if owner.is_empty() {
-        return Ok((None, Vec::new(), notes));
-    }
-    let res = s2_resource::Resource::parse(vmdl_c).map_err(|e| e.to_string())?;
-    let mut buf = res.to_buf();
-    let mut failed: Vec<(usize, String)> = Vec::new();
-    let blocks: std::collections::BTreeSet<usize> = numbers.keys().chain(strings.keys()).copied().collect();
-    for bi in blocks {
-        let bytes = res.block(bi).ok_or("missing block")?;
-        let mended = s2_kv3::mended(bytes).map_err(|e| e.to_string())?;
-        let mut block = mended.unwrap_or_else(|| bytes.to_vec());
-        if let Some(edits) = numbers.get(&bi) {
-            let p = s2_kv3::patch::set_numbers(&block, edits).map_err(|e| format!("camera points: {e}"))?;
-            failed.extend(p.skipped.iter().map(|(path, why)| (bi, format!("{path} {why:?}"))));
-            block = p.bytes;
-        }
-        if let Some(edits) = strings.get(&bi) {
-            let mut doc = s2_kv3::decode(&block).map_err(|e| e.to_string())?;
-            for (path, bone) in edits {
-                if let Err(e) = doc.set_str(path, bone) {
-                    failed.push((bi, format!("{path} {e}")));
-                }
-            }
-            block = doc.encode().map_err(|e| e.to_string())?;
-        }
-        buf.replace(bi, block).map_err(|e| e.to_string())?;
-    }
-    let mut repaired = Vec::new();
-    for (bi, path, name) in &owner {
-        match failed.iter().find(|(b, f)| b == bi && f.starts_with(path.as_str()) && f[path.len()..].starts_with(' ')) {
-            Some((_, f)) => notes.add(name, format!("not written: {f}")),
-            None if !repaired.contains(name) => repaired.push(name.clone()),
-            None => {}
-        }
-    }
-    Ok((Some(buf.encode()), repaired, notes))
+    a
 }
 
 // The edit that brings `have` to `want`, `None` when they already match.
@@ -828,7 +762,6 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraR
     let bones = bone_names(&mine);
     let meshes: Vec<Vec<s2_model::Attachment>> = mine.meshes().map(|m| m.attachments()).collect::<Result<_, _>>().map_err(err)?;
     let mut notes = Notes::default();
-    let mut by_mesh = Vec::new();
     for name in &names {
         let Some(want) = theirs.iter().find(|a| a.key.eq_ignore_ascii_case(name)) else {
             notes.add(name, "the game's model has none, so it stays as the mod has it".into());
@@ -854,9 +787,12 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraR
             match mine.set_attachment(name, &e) {
                 Ok(()) => done = true,
                 Err(s2_model::Error::AttachmentsDisagree(_)) => {
-                    // Nothing was written yet: meshes that agree once stay agreeing.
+                    // Nothing was written yet: the whole attachment goes into every mesh.
                     notes.0.retain(|(n, _)| n != name);
-                    by_mesh.push(want);
+                    match mine.put_attachment(&whole(want, &meshes, &bones, &mut notes)) {
+                        Ok(()) => done = true,
+                        Err(x) => notes.add(name, x.to_string()),
+                    }
                     break;
                 }
                 Err(x) => notes.add(name, x.to_string()),
@@ -867,15 +803,6 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraR
         }
     }
     out.bytes = if out.repaired.is_empty() { None } else { Some(mine.to_bytes().map_err(err)?) };
-    if !by_mesh.is_empty() {
-        let base = out.bytes.clone().unwrap_or_else(|| mod_vmdl.to_vec());
-        let (fixed, repaired, more) = restore_by_mesh(&base, &by_mesh, &bones)?;
-        out.bytes = fixed.or(out.bytes);
-        out.repaired.extend(repaired);
-        for (n, v) in more.0 {
-            v.into_iter().for_each(|x| notes.add(&n, x));
-        }
-    }
     let order = |n: &str| names.iter().position(|x| x.eq_ignore_ascii_case(n));
     out.repaired.sort_by_key(|n| order(n));
     notes.0.sort_by_key(|(n, _)| order(n));
@@ -1129,14 +1056,44 @@ mod tests {
     }
 
     #[test]
-    fn a_bone_the_skeleton_lacks_is_kept_in_meshes_that_disagree() {
+    fn a_bone_the_skeleton_lacks_goes_to_the_first_meshs_bone_in_meshes_that_disagree() {
         let game = camera_model(|_| (255.0, 86.0, UP));
         let moved = camera_model_on(|m| if m == 0 { "pelvis" } else { "root" }, Some(&["root", "pelvis"]), |m| (255.0 + m as f64, 86.0, UP));
         let r = restore_menu_cameras(&moved, &game).unwrap();
         let fixed = mesh_attachments(&r.bytes.unwrap());
-        let want = mesh_attachments(&camera_model_on(|m| if m == 0 { "pelvis" } else { "root" }, Some(&["root", "pelvis"]), |_| (255.0, 86.0, UP)));
-        assert_eq!(fixed, want);
+        // The engine's set is the first mesh's, so the portrait now follows its bone in every mesh; what matched the game stays.
+        let want = mesh_attachments(&camera_model_on(|_| "pelvis", Some(&["root", "pelvis"]), |_| (255.0, 86.0, UP)));
+        assert_eq!((&fixed[0][0], &fixed[1][0]), (&want[0][0], &want[0][0]));
+        assert_eq!(fixed[1][1..].iter().map(|a| a.influences[0].bone.as_str()).collect::<Vec<_>>(), ["root"; 3]);
         assert!(r.skipped.iter().any(|s| s.starts_with("standing_pivot") && s.contains("may not")), "{:?}", r.skipped);
+        assert!(r.skipped.iter().any(|s| s.starts_with("portrait_camera") && s.contains("different bones")), "{:?}", r.skipped);
+    }
+
+    // `model` with numbers of one attachment changed in the mesh block `block` only.
+    fn moved_in_one_mesh(model: &[u8], block: usize, key: &str, edits: &[(&str, f64)]) -> Vec<u8> {
+        let res = Resource::parse(model).unwrap();
+        let mdat = res.block(block).unwrap();
+        let v = s2_kv3::decode(mdat).unwrap().to_value();
+        let Some(Value::Array(list)) = v.get("m_attachments") else { panic!("no attachments") };
+        let i = list.iter().position(|a| a.get("key").and_then(Value::as_str) == Some(key)).unwrap();
+        let at = s2_kv3::Path::root().key("m_attachments").index(i).key("value");
+        let path = |p: &str| p.split('.').fold(at.clone(), |q, k| k.parse::<usize>().map_or_else(|_| q.clone().key(k), |n| q.clone().index(n)));
+        let edits: Vec<_> = edits.iter().map(|(p, x)| (path(p), s2_kv3::Number::Double(*x))).collect();
+        let patched = s2_kv3::patch::set_numbers(mdat, &edits).unwrap();
+        assert!(patched.skipped.is_empty());
+        let mut buf = res.to_buf();
+        buf.replace(block, patched.bytes).unwrap();
+        buf.encode()
+    }
+
+    #[test]
+    fn a_whole_attachment_goes_back_in_meshes_that_disagree() {
+        let game = camera_model(|_| (255.0, 86.0, UP));
+        // The first mesh's portrait moved and half weighted: the meshes disagree.
+        let moved = moved_in_one_mesh(&game, 1, "portrait_camera", &[("m_vInfluenceOffsets.0.0", 265.0), ("m_influenceWeights.0", 0.5)]);
+        let r = restore_menu_cameras(&moved, &game).unwrap();
+        assert_eq!(mesh_attachments(&r.bytes.unwrap()), mesh_attachments(&game));
+        assert_eq!((r.repaired, r.skipped), (vec!["portrait_camera".to_string()], Vec::<String>::new()));
     }
 
     #[test]
@@ -1180,6 +1137,23 @@ mod tests {
             assert_ne!(moved, game);
             assert!(restore_menu_cameras(&moved, &game).unwrap().bytes.unwrap() == game, "{p}");
         }
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn a_game_hero_whose_meshes_disagree_gets_whole_cameras_back() {
+        let a = s2_vpk::VpkArchive::open("C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk").unwrap();
+        let game = a.read(a.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
+        let first = s2_model::Model::parse(&game).unwrap().meshes().next().unwrap().block();
+        let moved = moved_in_one_mesh(&game, first, "portrait_camera", &[("m_vInfluenceOffsets.0.0", 300.0), ("m_influenceWeights.0", 0.5)]);
+        let moved = moved_in_one_mesh(&moved, first, "standing_pivot", &[("m_vInfluenceRotations.0.2", 0.6), ("m_vInfluenceRotations.0.3", 0.8)]);
+        assert!(!s2_model::Model::parse(&moved).unwrap().attachments_agree().unwrap());
+        let r = restore_menu_cameras(&moved, &game).unwrap();
+        assert_eq!(r.repaired, ["standing_pivot", "portrait_camera"]);
+        assert!(r.skipped.is_empty(), "{:?}", r.skipped);
+        let fixed = r.bytes.unwrap();
+        assert!(mesh_attachments(&fixed) == mesh_attachments(&game));
+        assert!(fixed == game);
     }
 
     #[test]
