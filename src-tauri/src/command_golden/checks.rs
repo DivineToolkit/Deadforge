@@ -192,14 +192,21 @@ fn a_refused_clip_changes_nothing() {
         let Reply::Err(e) = swap(&slots[1], additive) else { panic!("an additive clip was taken") };
         assert!(e.as_str().unwrap().contains("only adds motion"), "{e}");
         assert_eq!(state(), before);
+        // A failure halfway leaves nothing behind either.
+        let half =
+            h.call("anim_swap", json!({ "graph": ui, "original": slots[1]["clip"], "new": plain["clip"], "embedded": null, "skeleton": "none.vnmskel" }));
+        assert!(matches!(half, Reply::Err(_)), "{half:?}");
+        assert_eq!(state(), before);
         assert!(matches!(swap(&slots[1], plain), Reply::Json(_)));
         let soft = h.call("anim_soften", json!({ "skeleton": skeleton, "clip": plain["clip"], "on": true, "embedded": null }));
         assert!(matches!(soft, Reply::Json(_)), "{soft:?}");
+        assert_ne!(copies(), first);
         let undo = h.call("anim_soften", json!({ "skeleton": skeleton, "clip": plain["clip"], "on": false, "embedded": null }));
         assert!(matches!(undo, Reply::Json(_)), "{undo:?}");
+        // The copy in the first slot is again the one without softening.
+        assert_eq!(copies(), first);
         assert!(matches!(swap(&slots[1], &json!({ "clip": null })), Reply::Json(_)));
         assert_eq!(state(), before);
-        // The copy in the first slot is again the one without softening.
         assert_eq!(copies(), first);
     });
 }
