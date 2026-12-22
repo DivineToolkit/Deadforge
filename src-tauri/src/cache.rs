@@ -92,7 +92,7 @@ fn home(var: &str) -> PathBuf {
     if let Some(p) = std::env::var_os("DEADFORGE_CACHE") {
         return p.into();
     }
-    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Deadforge")
+    super::app_folder(var)
 }
 
 /// A checksum that stays the same between versions (names pictures by what is in them).

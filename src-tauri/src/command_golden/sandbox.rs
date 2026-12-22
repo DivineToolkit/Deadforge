@@ -41,6 +41,7 @@ impl Sandbox {
             std::env::remove_var(var);
         }
         *crate::seams::ADDONS.lock().unwrap_or_else(|e| e.into_inner()) = Some(sb.addons());
+        *crate::seams::HOME.lock().unwrap_or_else(|e| e.into_inner()) = Some(sb.root.clone());
         sb
     }
 
@@ -78,6 +79,8 @@ impl Sandbox {
 
 impl Drop for Sandbox {
     fn drop(&mut self) {
+        // Before the real folders are back.
+        *crate::seams::HOME.lock().unwrap_or_else(|e| e.into_inner()) = None;
         for (var, value) in &self.saved {
             match value {
                 Some(v) => std::env::set_var(var, v),

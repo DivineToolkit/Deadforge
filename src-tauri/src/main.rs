@@ -1724,6 +1724,22 @@ mod seams {
     pub static ADDONS: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
     /// Held by tests that set `ADDONS` and by tests that need the real rule.
     pub static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// The sandbox `%APPDATA%` lies in, while one is there.
+    pub static HOME: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+    /// No test reads or writes the creator's own files.
+    pub fn in_a_sandbox(dir: &std::path::Path) {
+        let ok = super::held(&HOME).as_ref().is_some_and(|h| dir.starts_with(h));
+        assert!(ok, "a test would use {}: run it in a Sandbox, or put a test-saves folder beside its mod", dir.display());
+    }
+}
+
+/// The app's own folder in `%APPDATA%` or `%LOCALAPPDATA%`.
+fn app_folder(var: &str) -> std::path::PathBuf {
+    let dir = std::env::var_os(var).map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Deadforge");
+    #[cfg(test)]
+    seams::in_a_sandbox(&dir);
+    dir
 }
 
 /// The shuffle seed of `voice_replace_spread`: the clock.
@@ -3903,6 +3919,12 @@ mod material_tests {
 
 #[cfg(test)]
 mod seam_tests {
+    #[test]
+    #[should_panic(expected = "run it in a Sandbox")]
+    fn a_test_cannot_reach_the_creators_own_folder() {
+        super::seams::in_a_sandbox(std::path::Path::new("C:/creator/AppData/Roaming/Deadforge"));
+    }
+
     #[test]
     fn the_spread_seed_is_the_clock_unless_a_recording_fixes_it() {
         assert!(super::spread_seed() > 1_700_000_000_000_000_000);

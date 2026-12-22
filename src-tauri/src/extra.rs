@@ -148,8 +148,7 @@ pub fn clear_history(s: &AppState) {
 // ---- Save / load ----------------------------------------------------------------------------
 
 fn data_root() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("Deadforge")
+    super::app_folder("APPDATA")
 }
 
 pub fn save_dir_for(vpk: &Path) -> PathBuf {
