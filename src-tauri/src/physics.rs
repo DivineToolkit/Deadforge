@@ -441,13 +441,18 @@ pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>,
             }
             // Models without physics are listed too: it can be added to their bones.
             let dynamic = decode_fe_model(&b).map_or(0, |fe| fe.nodes.iter().filter(|n| !n.is_pinned()).count());
-            if dynamic > 0 || morphic::model::decode_skeleton(&b).is_ok_and(|s| s.bones.len() > 1) {
+            if dynamic > 0 || bones_to_add_to(&b) {
                 out.push(PhysModel { path: p, dynamic, origin, error: None });
             }
         }
     }
     out.sort_by(|a, b| (a.origin, &a.path).cmp(&(b.origin, &b.path)));
     Ok(out)
+}
+
+/// More than one bone, so physics can be added to it.
+fn bones_to_add_to(bytes: &[u8]) -> bool {
+    s2_model::Model::parse_with(bytes, Limits::default().with_lenient(true)).and_then(|m| m.skeleton()).is_ok_and(|s| s.len() > 1)
 }
 
 /// `m_pFeModel.<list>`, the start of every path tuning writes to.
@@ -652,6 +657,24 @@ pub fn phys_clip_glb(path: String, index: usize, state: State<AppState>) -> Resu
 mod tests {
     use super::*;
     use s2_resource::{FourCC, Resource};
+
+    /// DF_GAME=1: every game model counts as having bones to add physics to exactly when the old reader said so.
+    #[test]
+    fn models_with_bones_are_the_ones_listed_before() {
+        if std::env::var("DF_GAME").is_err() {
+            return;
+        }
+        let v = s2_vpk::VpkArchive::open("C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk").unwrap();
+        let (mut n, mut many) = (0, 0);
+        for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
+            let b = v.read(e).unwrap();
+            let old = morphic::model::decode_skeleton(&b).is_ok_and(|s| s.bones.len() > 1);
+            assert_eq!(bones_to_add_to(&b), old, "{}", e.path());
+            (n, many) = (n + 1, many + usize::from(old));
+        }
+        eprintln!("{many} of {n} models have bones to add to");
+        assert!(many > 100);
+    }
     #[test]
     fn patch_writes_constants_and_skips_only_paths_the_block_lacks() {
         use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
