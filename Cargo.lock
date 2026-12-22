@@ -679,7 +679,6 @@ dependencies = [
  "dl-voice",
  "dl-workspace",
  "image",
- "morphic",
  "s2-kv3",
  "s2-loc",
  "s2-material",

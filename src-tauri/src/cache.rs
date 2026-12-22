@@ -87,7 +87,7 @@ fn home(var: &str) -> PathBuf {
 }
 
 /// A checksum that stays the same between versions (names pictures by what is in them).
-fn fnv(b: &[u8]) -> u64 {
+pub(crate) fn fnv(b: &[u8]) -> u64 {
     b.chunks(8).fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
         let mut w = [0; 8];
         w[..c.len()].copy_from_slice(c);

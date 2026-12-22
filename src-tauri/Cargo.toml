@@ -34,8 +34,6 @@ usvg.workspace = true
 [dev-dependencies]
 dl-voice = { workspace = true, features = ["testdata"] }
 image = { workspace = true, features = ["png"] }
-# The older reader, only as the reference the read pins compare with.
-morphic.workspace = true
 s2-testkit.workspace = true
 tauri = { workspace = true, features = ["test"] }
 

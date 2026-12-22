@@ -688,22 +688,21 @@ mod tests {
     use super::*;
     use s2_resource::{FourCC, Resource};
 
-    /// DF_GAME=1: every game model counts as having bones to add physics to exactly when the old reader said so.
+    /// DF_GAME=1: which game models count as having bones to add physics to, in the game build of 2026-12.
     #[test]
-    fn models_with_bones_are_the_ones_listed_before() {
+    fn models_with_bones_are_the_ones_recorded() {
         if std::env::var("DF_GAME").is_err() {
             return;
         }
         let v = s2_vpk::VpkArchive::open("C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk").unwrap();
-        let (mut n, mut many) = (0, 0);
+        let (mut many, mut names) = (0, 0);
         for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
             let b = v.read(e).unwrap();
-            let old = morphic::model::decode_skeleton(&b).is_ok_and(|s| s.bones.len() > 1);
-            assert_eq!(bones_to_add_to(&b), old, "{}", e.path());
-            (n, many) = (n + 1, many + usize::from(old));
+            if bones_to_add_to(&b) {
+                (many, names) = (many + 1, crate::cache::fnv(format!("{names:x} {}", e.path()).as_bytes()));
+            }
         }
-        eprintln!("{many} of {n} models have bones to add to");
-        assert!(many > 100);
+        assert_eq!((many, names), (258, 0xbc3b_4987_4563_95f2));
     }
     #[test]
     fn patch_writes_constants_and_skips_only_paths_the_block_lacks() {
@@ -805,250 +804,6 @@ mod tests {
         }
     }
 
-    /// The page's reading on the older reader, copied as it was before the swap: the reference the pins compare with.
-    mod old {
-        use super::super::*;
-        use morphic::model::{decode_fe_model, FeModel};
-
-        fn anchor_of(fe: &FeModel, i: usize) -> usize {
-            let mut n = i;
-            for _ in 0..fe.nodes.len() {
-                if fe.nodes[n].is_pinned() {
-                    return n;
-                }
-                let p = fe.skel_parents.get(n).copied().unwrap_or(-1);
-                if p < 0 || p as usize >= fe.nodes.len() || p as usize == n {
-                    return n;
-                }
-                n = p as usize;
-            }
-            n
-        }
-
-        fn groups_of(fe: &FeModel) -> Vec<PhysGroup> {
-            let n = fe.nodes.len();
-            let dynamic: Vec<usize> = (0..n).filter(|&i| !fe.nodes[i].is_pinned()).collect();
-            let mut out: Vec<PhysGroup> = Vec::new();
-            let mut by_chain: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-            let mut cloth: Vec<usize> = Vec::new();
-            for &i in &dynamic {
-                if fe.nodes[i].name.starts_with('$') {
-                    cloth.push(i);
-                } else {
-                    by_chain.entry(chain_name(&fe.nodes[i].name)).or_default().push(i);
-                }
-            }
-            for (name, nodes) in by_chain {
-                let anchor = fe.nodes[anchor_of(fe, nodes[0])].name.clone();
-                out.push(PhysGroup { id: format!("b:{name}"), label: nice(&name), kind: "bones".into(), anchor, nodes });
-            }
-            let mut uf: HashMap<usize, usize> = cloth.iter().map(|&i| (i, i)).collect();
-            fn find(uf: &mut HashMap<usize, usize>, x: usize) -> usize {
-                let p = uf[&x];
-                if p == x {
-                    return x;
-                }
-                let r = find(uf, p);
-                uf.insert(x, r);
-                r
-            }
-            for r in &fe.rods {
-                if uf.contains_key(&r.a) && uf.contains_key(&r.b) {
-                    let (a, b) = (find(&mut uf, r.a), find(&mut uf, r.b));
-                    if a != b {
-                        uf.insert(a, b);
-                    }
-                }
-            }
-            let mut pieces: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-            for &i in &cloth {
-                let r = find(&mut uf, i);
-                pieces.entry(r).or_default().push(i);
-            }
-            let mut pieces: Vec<Vec<usize>> = pieces.into_values().collect();
-            pieces.sort_by_key(|p| std::cmp::Reverse(p.len()));
-            let many = pieces.len() > 1;
-            for (k, nodes) in pieces.into_iter().enumerate() {
-                let mut votes: HashMap<usize, usize> = HashMap::new();
-                for &i in &nodes {
-                    *votes.entry(anchor_of(fe, i)).or_default() += 1;
-                }
-                let mut votes: Vec<(usize, usize)> = votes.into_iter().collect();
-                votes.sort_by_key(|(a, c)| (std::cmp::Reverse(*c), *a));
-                let anchor = votes.iter().take(3).map(|(a, _)| fe.nodes[*a].name.clone()).collect::<Vec<_>>().join(", ");
-                let label = if many { format!("Cloth {}", k + 1) } else { "Cloth".to_string() };
-                out.push(PhysGroup { id: format!("c:{}", k + 1), label, kind: "cloth".into(), anchor, nodes });
-            }
-            out
-        }
-
-        fn colliders_of(fe: &FeModel) -> Vec<PhysCollider> {
-            let mut out = Vec::new();
-            for (i, c) in fe.capsules.iter().enumerate() {
-                out.push(PhysCollider { id: format!("cap:{i}"), kind: "capsule".into(), node: c.node, spheres: vec![c.sphere0, c.sphere1], mask: c.mask });
-            }
-            for (i, s) in fe.spheres.iter().enumerate() {
-                out.push(PhysCollider { id: format!("sph:{i}"), kind: "sphere".into(), node: s.node, spheres: vec![s.sphere], mask: s.mask });
-            }
-            out
-        }
-
-        fn info_of(path: &str, bytes: &[u8], fe: &FeModel) -> PhysInfo {
-            let (locked, jiggles, twists) = phys_add::preview_extras(bytes);
-            let is_jiggle = |i: usize| jiggles.iter().any(|j| j.node == i);
-            let nodes = fe
-                .nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| PhysNode {
-                    name: n.name.clone(),
-                    pinned: n.is_pinned() || is_jiggle(i),
-                    turns: n.is_pinned() && i >= locked,
-                    parent: fe.skel_parents.get(i).copied().unwrap_or(-1),
-                    pos: n.init_pos,
-                    rot: n.init_rot,
-                    inv_mass: n.inv_mass,
-                    gravity: n.gravity,
-                    damping: n.damping,
-                    anim_force: n.anim_force,
-                    anim_vertex: n.anim_vertex,
-                    radius: n.collide_radius,
-                    friction: n.friction,
-                    mask: n.collision_mask,
-                })
-                .collect();
-            PhysInfo {
-                path: path.to_string(),
-                nodes,
-                rods: fe.rods.iter().map(|r| (r.a, r.b, r.min, r.max, r.relax, r.weight)).collect(),
-                strays: fe.anim_stray_radii.iter().map(|r| (r.node[0], r.max_dist, r.relax)).collect(),
-                reverse_offsets: fe.reverse_offsets.iter().map(|r| (r.bone_ctrl, r.target_node, r.offset)).collect(),
-                twists,
-                extra_iterations: fe.extra_iterations,
-                bases: fe.node_bases.iter().map(|b| (b.node, b.x0, b.x1, b.y0, b.y1, b.q_adjust)).collect(),
-                groups: groups_of(fe)
-                    .into_iter()
-                    .filter_map(|mut g| {
-                        g.nodes.retain(|&i| !is_jiggle(i));
-                        (!g.nodes.is_empty()).then_some(g)
-                    })
-                    .collect(),
-                jiggles: jiggles.clone(),
-                colliders: colliders_of(fe),
-                gravity_scale: fe.default_gravity_scale,
-                settings: PhysSettings::default(),
-                edited: false,
-                skipped: 0,
-            }
-        }
-
-        fn plan(fe: &FeModel, groups: &[PhysGroup], s: &PhysSettings) -> Vec<(Path, f64)> {
-            let mut edits = Vec::new();
-            let statics = fe.nodes.iter().take_while(|n| n.is_pinned()).count();
-            let changed = |a: f64, b: f64| (a - b).abs() > 1e-7 * (1.0 + a.abs());
-            for g in groups {
-                let Some(gs) = s.groups.get(&g.id) else { continue };
-                for &i in &g.nodes {
-                    let n = &fe.nodes[i];
-                    let integ = |f: &str| fe_list("m_NodeIntegrator").index(i).key(f);
-                    let vtx = if gs.on { (n.anim_vertex as f64 * gs.stiffness).clamp(0.0, 1.0) } else { 1.0 };
-                    if changed(vtx, n.anim_vertex as f64) {
-                        edits.push((integ("flAnimationVertexAttraction"), vtx));
-                    }
-                    let force = if gs.on { (n.anim_force as f64 * gs.stiffness).clamp(0.0, 1.0) } else { 1.0 };
-                    if changed(force, n.anim_force as f64) {
-                        edits.push((integ("flAnimationForceAttraction"), force));
-                    }
-                    let grav = n.gravity as f64 * gs.gravity;
-                    if changed(grav, n.gravity as f64) {
-                        edits.push((integ("flGravity"), grav));
-                    }
-                    if n.inv_mass > 0.0 && gs.weight > 0.0 {
-                        let im = n.inv_mass as f64 / gs.weight;
-                        if changed(im, n.inv_mass as f64) {
-                            edits.push((fe_list("m_NodeInvMasses").index(i), im));
-                        }
-                    }
-                    if i >= statics {
-                        let slot = i - statics;
-                        let r = n.collide_radius as f64 * gs.radius;
-                        if changed(r, n.collide_radius as f64) {
-                            edits.push((fe_list("m_NodeCollisionRadii").index(slot), r));
-                        }
-                        let f = (n.friction as f64 * gs.friction).clamp(0.0, 1.0);
-                        if changed(f, n.friction as f64) {
-                            edits.push((fe_list("m_DynNodeFriction").index(slot), f));
-                        }
-                    }
-                }
-            }
-            for (id, &m) in &s.colliders {
-                if (m - 1.0).abs() < 1e-6 {
-                    continue;
-                }
-                let (kind, idx) = id.split_once(':').unwrap_or(("", ""));
-                let Ok(idx) = idx.parse::<usize>() else { continue };
-                match kind {
-                    "cap" => {
-                        if let Some(c) = fe.capsules.get(idx) {
-                            for (j, sp) in [c.sphere0, c.sphere1].iter().enumerate() {
-                                edits.push((fe_list("m_TaperedCapsuleRigids").index(idx).key("vSphere").index(j).index(3), sp[3] as f64 * m));
-                            }
-                        }
-                    }
-                    "sph" => {
-                        if let Some(sp) = fe.spheres.get(idx) {
-                            edits.push((fe_list("m_SphereRigids").index(idx).key("vSphere").index(3), sp.sphere[3] as f64 * m));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            edits
-        }
-
-        /// What the page showed: its info, or none for a model without physics.
-        pub(super) fn read_info(path: &str, bytes: &[u8]) -> PhysInfo {
-            decode_fe_model(bytes).map_or_else(|| no_physics(path), |fe| info_of(path, bytes, &fe))
-        }
-
-        /// The model list's count of simulated points.
-        pub(super) fn dynamic(bytes: &[u8]) -> usize {
-            decode_fe_model(bytes).map_or(0, |fe| fe.nodes.iter().filter(|n| !n.is_pinned()).count())
-        }
-
-        /// Every number tuning writes for `s`.
-        pub(super) fn plan_of(bytes: &[u8], s: &PhysSettings) -> Option<Vec<(Path, f64)>> {
-            let fe = decode_fe_model(bytes)?;
-            Some(plan(&fe, &groups_of(&fe), s))
-        }
-    }
-
-    /// Paths below `at` where `a` and `b` differ (at most `max`).
-    fn json_diffs(a: &serde_json::Value, b: &serde_json::Value, at: &str, out: &mut Vec<String>, max: usize) {
-        use serde_json::Value as J;
-        if out.len() >= max {
-            return;
-        }
-        match (a, b) {
-            (J::Object(x), J::Object(y)) if x.len() == y.len() => {
-                for (k, v) in x {
-                    match y.get(k) {
-                        Some(w) => json_diffs(v, w, &format!("{at}.{k}"), out, max),
-                        None => out.push(format!("{at}.{k}: missing")),
-                    }
-                }
-            }
-            (J::Array(x), J::Array(y)) if x.len() == y.len() => {
-                for (i, (v, w)) in x.iter().zip(y).enumerate() {
-                    json_diffs(v, w, &format!("{at}[{i}]"), out, max);
-                }
-            }
-            _ if a == b => {}
-            _ => out.push(format!("{at}: {a} -> {b}")),
-        }
-    }
-
     /// Settings that touch every group and collider of `info`.
     fn every_group(info: &PhysInfo) -> PhysSettings {
         let mut s = PhysSettings::default();
@@ -1081,44 +836,39 @@ mod tests {
 
     const GAME: &str = "C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk";
 
-    /// Every game model's physics as the page shows it, and every number tuning writes, read as the older reader read them.
+    /// Every game model's physics as the page shows it, every number tuning writes, and what the page shows of physics the app
+    /// built. The checksums are of the game build of 2026-12.
     #[test]
     #[ignore = "reads the installed game"]
-    fn the_physics_page_reads_every_game_model_as_before() {
+    fn the_physics_page_reads_every_game_model_as_recorded() {
         let v = s2_vpk::VpkArchive::open(GAME).unwrap();
         let donors = donor_models(&v);
         let (mut models, mut cloth, mut nodes, mut groups, mut edits, mut built, mut empty) = (0, 0, 0, 0, 0, 0, 0);
-        let mut differ: Vec<String> = Vec::new();
-        let mut check = |what: String, old: serde_json::Value, new: Result<serde_json::Value, String>| match new {
-            Ok(new) => {
-                let mut d = Vec::new();
-                json_diffs(&old, &new, "", &mut d, 6);
-                if !d.is_empty() {
-                    differ.push(format!("{what}: {}", d.join("; ")));
-                }
-            }
-            Err(e) => differ.push(format!("{what}: new path refused: {e}")),
+        let mut points = 0;
+        let mut sums = [0u64; 3];
+        let mut sum = |k: usize, what: &str, x: &serde_json::Value| {
+            sums[k] = crate::cache::fnv(format!("{:x} {what} {x}", sums[k]).as_bytes());
         };
+        let info = |p: &str, b: &[u8]| serde_json::to_value(read_info(p, b, None).unwrap_or_else(|e| panic!("{p}: {e}"))).unwrap();
         for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
             let (p, b) = (e.path(), v.read(e).unwrap());
-            if s2_resource::Resource::parse(&b).ok().and_then(|r| r.find(FourCC::PHYS).map(|_| ())).is_none() {
+            if Resource::parse(&b).ok().and_then(|r| r.find(FourCC::PHYS).map(|_| ())).is_none() {
                 continue;
             }
             models += 1;
-            let old = old::read_info(p, &b);
-            let new = read_info(p, &b, None);
+            let read = read_info(p, &b, None).unwrap_or_else(|e| panic!("{p}: {e}"));
             empty += usize::from(fe_read(&b).is_ok_and(|f| f.is_some_and(|f| f.is_empty())));
-            check(format!("{p} dynamic"), old::dynamic(&b).into(), phys_dynamic(&b).map(Into::into));
-            if !old.nodes.is_empty() {
+            points += phys_dynamic(&b).unwrap();
+            if !read.nodes.is_empty() {
                 cloth += 1;
-                nodes += old.nodes.len();
-                groups += old.groups.len();
-                let s = every_group(&old);
-                let plan_old: Vec<(String, f64)> = old::plan_of(&b, &s).unwrap().into_iter().map(|(p, v)| (p.to_string(), v)).collect();
-                edits += plan_old.len();
-                check(format!("{p} plan"), serde_json::json!(plan_old), new_plan(&b, &s).map(|x| serde_json::json!(x)));
+                nodes += read.nodes.len();
+                groups += read.groups.len();
+                let mut plan = new_plan(&b, &every_group(&read)).unwrap();
+                edits += plan.len();
+                plan.sort_by(|a, b| a.0.cmp(&b.0));
+                sum(1, p, &serde_json::json!(plan));
             }
-            check(format!("{p} info"), serde_json::to_value(&old).unwrap(), new.map(|x| serde_json::to_value(&x).unwrap()));
+            sum(0, p, &serde_json::to_value(&read).unwrap());
             // Physics the app builds on a hero's main model, read back by the page.
             let parts: Vec<&str> = p.split('/').collect();
             if parts.len() == 4 && parts[0] == "models" && parts[1].starts_with("heroes") && parts[3].strip_suffix(".vmdl_c") == Some(parts[2]) {
@@ -1126,17 +876,13 @@ mod tests {
                 for s in first_free_pair(&b).into_iter().chain([loose]) {
                     let Ok(out) = build(b.clone(), &s, &donors, Output::Kept) else { continue };
                     built += 1;
-                    let old = old::read_info(p, &out);
-                    check(format!("{p} built"), serde_json::to_value(&old).unwrap(), read_info(p, &out, None).map(|x| serde_json::to_value(&x).unwrap()));
+                    sum(2, p, &info(p, &out)["groups"]);
                 }
             }
         }
-        eprintln!("models with physics {models}, with cloth {cloth} (and {empty} with an empty one), nodes {nodes}, groups {groups}, tune numbers {edits}, built and read back {built}");
-        eprintln!("differences: {}", differ.len());
-        for d in &differ {
-            eprintln!("  {d}");
-        }
-        assert!(cloth > 80 && built > 50);
-        assert!(differ.is_empty());
+        eprintln!("models {models}, with cloth {cloth} (and {empty} with an empty one), nodes {nodes}, moving {points}, groups {groups}, tune numbers {edits}, built {built}; {sums:#x?}");
+        assert_eq!((models, cloth, empty, nodes, points, groups, edits, built), (4_806, 88, 0, 14_974, 12_707, 1_292, 57_823, 96));
+        let recorded = [0xcdff_3513_8845_1a7f, 0x544b_e5cb_fb75_3eef, 0x924e_a56f_9eed_ca71];
+        assert_eq!(sums, recorded, "what the page shows, what tuning writes, what it shows of built physics");
     }
 }

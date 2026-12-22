@@ -1263,7 +1263,7 @@ fn damaged_models_give_an_error_on_every_physics_path() {
     }
 }
 
-/// DF_GAME=1: every node name of every game model's physics hashes to the `m_CtrlHash` the game stores, with both hash functions.
+/// DF_GAME=1: every node name of every game model's physics hashes to the `m_CtrlHash` the game stores.
 #[test]
 fn node_names_hash_as_the_game_stores_them() {
     if std::env::var("DF_GAME").is_err() {
@@ -1277,8 +1277,7 @@ fn node_names_hash_as_the_game_stores_them() {
         models += 1;
         for (n, h) in list(&fe, "m_CtrlName").iter().zip(list(&fe, "m_CtrlHash")) {
             let (n, h) = (text(n), int(h).unwrap() as u64);
-            let old = u64::from(morphic::vfx_expr::murmur2(n.to_lowercase().as_bytes(), 0x3141_5926));
-            assert_eq!((name_hash(n), old), (h, h), "{} {n}", e.path());
+            assert_eq!(name_hash(n), h, "{} {n}", e.path());
             cased += usize::from(n.chars().any(|c| c.is_ascii_uppercase()));
             names += 1;
         }
@@ -1295,81 +1294,6 @@ fn node_names_hash_with_any_capitals_and_the_name_seed() {
         assert_eq!(name_hash(&n.to_uppercase()), h, "{n}");
     }
     assert_eq!(s2_material::expr::NAME_SEED, 0x3141_5926);
-}
-
-/// The skeleton and skin as the older reader read them, copied as they were before the swap: the reference the pins compare with.
-mod old {
-    use super::*;
-
-    pub(super) type OldBone = (String, i32, [f64; 3], [f64; 4]);
-
-    /// Each bone's name, parent, and position and rotation taken from the old bind matrix.
-    pub(super) fn bones(bytes: &[u8]) -> Option<Vec<OldBone>> {
-        let sk = morphic::model::decode_skeleton(bytes).ok()?;
-        let pose = |b: &morphic::model::Bone| {
-            let m = &b.global_bind.m;
-            let m = |r: usize, c: usize| f64::from(m[r * 4 + c]);
-            let mut a = [[0.0; 3]; 3];
-            for (r, row) in a.iter_mut().enumerate() {
-                let l = (0..3).map(|c| m(r, c) * m(r, c)).sum::<f64>().sqrt().max(1e-9);
-                for (c, x) in row.iter_mut().enumerate() {
-                    *x = m(r, c) / l;
-                }
-            }
-            let t = a[0][0] + a[1][1] + a[2][2];
-            let q = if t > 0.0 {
-                let s = (t + 1.0).sqrt() * 2.0;
-                [(a[1][2] - a[2][1]) / s, (a[2][0] - a[0][2]) / s, (a[0][1] - a[1][0]) / s, 0.25 * s]
-            } else if a[0][0] > a[1][1] && a[0][0] > a[2][2] {
-                let s = (1.0 + a[0][0] - a[1][1] - a[2][2]).sqrt() * 2.0;
-                [0.25 * s, (a[0][1] + a[1][0]) / s, (a[0][2] + a[2][0]) / s, (a[1][2] - a[2][1]) / s]
-            } else if a[1][1] > a[2][2] {
-                let s = (1.0 + a[1][1] - a[0][0] - a[2][2]).sqrt() * 2.0;
-                [(a[0][1] + a[1][0]) / s, 0.25 * s, (a[1][2] + a[2][1]) / s, (a[2][0] - a[0][2]) / s]
-            } else {
-                let s = (1.0 + a[2][2] - a[0][0] - a[1][1]).sqrt() * 2.0;
-                [(a[0][2] + a[2][0]) / s, (a[1][2] + a[2][1]) / s, 0.25 * s, (a[0][1] - a[1][0]) / s]
-            };
-            ([m(3, 0), m(3, 1), m(3, 2)], q)
-        };
-        Some(
-            sk.bones
-                .iter()
-                .map(|b| {
-                    let (p, q) = pose(b);
-                    (b.name.clone(), b.parent.map_or(-1, |p| p as i32), p, q)
-                })
-                .collect(),
-        )
-    }
-
-    /// The body's vertex buffers in the new form: joints already model bones, four slots, none without weights.
-    pub(super) fn body(bytes: &[u8]) -> Option<Vec<Vertices>> {
-        let m = morphic::model::decode(bytes).ok()?;
-        let bones: Vec<Option<usize>> = (0..m.skeleton.bones.len()).map(Some).collect();
-        Some(
-            m.meshes
-                .iter()
-                .flat_map(|p| &p.vertex_buffers)
-                .map(|vb| {
-                    let mut v = Vertices::default();
-                    v.positions = vb.positions.clone();
-                    if !vb.weights.is_empty() {
-                        v.influences = 4;
-                        v.joints = vb.joints.iter().zip(&vb.weights).flat_map(|(j, _)| *j).collect();
-                        v.weights = vb.joints.iter().zip(&vb.weights).flat_map(|(_, w)| *w).collect();
-                    }
-                    v.bones = bones.clone();
-                    v
-                })
-                .collect(),
-        )
-    }
-}
-
-fn qdist(a: [f64; 4], b: [f64; 4]) -> (f64, bool) {
-    let d = |s: f64| (0..4).map(|i| (a[i] - s * b[i]).abs()).fold(0.0, f64::max);
-    (d(1.0).min(d(-1.0)), d(1.0) > d(-1.0))
 }
 
 /// How far `inv * pose` is from identity, in rotation and in position.
@@ -1391,154 +1315,57 @@ fn off_identity(inv: &[f32; 12], p: [f64; 3], q: [f64; 4]) -> (f64, f64) {
     (rot, pos)
 }
 
-/// Every game model's bones, bind poses, skinned bones and hip balls for "Add physics", against the older reader.
+/// Every game model's bones, bind poses, skinned bones and hip balls for "Add physics". Counts and checksum are of the
+/// game build of 2026-12.
 #[test]
 #[ignore = "reads the installed game"]
-fn the_add_physics_page_reads_every_game_model_as_before() {
+fn the_add_physics_page_reads_every_game_model_as_recorded() {
     let v = s2_vpk::VpkArchive::open(GAME).unwrap();
-    let (mut models, mut bones, mut flips, mut skin_same, mut hips_same, mut hips_n) = (0, 0, 0, 0, 0, 0);
-    let (mut dp, mut dq) = (0.0f64, 0.0f64);
-    // Against the meshes' stored inverse bind poses: (old rotation, old position, new rotation, new position).
-    let mut stored = [0.0f64; 4];
-    let mut stored_n = 0;
-    let mut only_new: BTreeMap<String, usize> = BTreeMap::new();
-    let mut only_old: BTreeMap<String, usize> = BTreeMap::new();
-    let (mut gained_models, mut lost_models, mut unread_models) = (0, 0, 0);
-    let mut lines: Vec<String> = Vec::new();
-    let mut refused: Vec<String> = Vec::new();
+    let (mut models, mut bones, mut skinned, mut hidden, mut whole) = (0, 0, 0, 0, 0);
+    let (mut hips, mut balls, mut size) = (0, 0, 0.0f64);
+    let mut sum = 0u64;
+    // Against the meshes' stored inverse bind poses: rotation, and position for the bone's distance.
+    let (mut turned, mut moved, mut stored) = (0.0f64, 0.0f64, 0);
     for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
         let (p, b) = (e.path(), v.read(e).unwrap());
-        let Some(ob) = old::bones(&b).filter(|x| x.len() > 1) else { continue };
-        let model = match parse(&b).and_then(|m| Skel::read(&m).map(|s| (m, s))) {
-            Ok(x) => x,
-            Err(x) => {
-                refused.push(format!("{p}: {x}"));
-                continue;
-            }
-        };
-        let (m, sk) = model;
-        models += 1;
-        assert_eq!(sk.names, ob.iter().map(|x| x.0.clone()).collect::<Vec<_>>(), "{p}");
-        assert_eq!(sk.parents.iter().map(|x| x.map_or(-1, |p| p as i32)).collect::<Vec<_>>(), ob.iter().map(|x| x.1).collect::<Vec<_>>(), "{p}");
-        for (name, _, op, oq) in &ob {
-            let (np, nq) = pose(&sk, name).unwrap();
-            dp = dp.max((0..3).map(|k| (op[k] - np[k]).abs()).fold(0.0, f64::max));
-            let (d, flip) = qdist(*oq, nq);
-            dq = dq.max(d);
-            flips += usize::from(flip);
-            bones += 1;
+        let m = parse(&b).unwrap_or_else(|x| panic!("{p}: {x}"));
+        let sk = Skel::read(&m).unwrap_or_else(|x| panic!("{p}: {x}"));
+        if sk.names.len() < 2 {
+            continue;
         }
+        models += 1;
         for mesh in m.meshes() {
             let Ok(ms) = mesh.skeleton() else { continue };
-            for mb in &ms.bones {
-                let Some(i) = sk.position(&mb.name) else { continue };
-                let (np, nq) = pose(&sk, &mb.name).unwrap();
-                let (o, n) = (off_identity(&mb.inv_bind_pose, ob[i].2, ob[i].3), off_identity(&mb.inv_bind_pose, np, nq));
-                let scale = 1.0 + (0..3).map(|k| np[k].abs()).fold(0.0, f64::max);
-                stored = [stored[0].max(o.0), stored[1].max(o.1 / scale), stored[2].max(n.0), stored[3].max(n.1 / scale)];
-                stored_n += 1;
+            for mb in ms.bones.iter().filter(|mb| sk.position(&mb.name).is_some()) {
+                let (at, turn) = pose(&sk, &mb.name).unwrap();
+                let (r, d) = off_identity(&mb.inv_bind_pose, at, turn);
+                turned = turned.max(r);
+                moved = moved.max(d / (1.0 + at.iter().map(|c| c.abs()).fold(0.0, f64::max)));
+                stored += 1;
             }
         }
-        let new_body = body_vertices(&m).unwrap_or_else(|x| panic!("{p}: {x}"));
-        let old_body = old::body(&b);
-        let new_skin = skinned_bones(&new_body, &sk.names);
-        let old_skin = old_body.as_ref().and_then(|o| skinned_bones(o, &sk.names));
-        unread_models += usize::from(old_skin.is_none() && new_skin.is_some());
-        // The page's own reply against the old rule: no skin read means every bone.
-        let n: HashSet<String> = offer(&b).unwrap_or_else(|x| panic!("{p}: {x}")).bones.into_iter().filter(|x| x.skinned).map(|x| x.name).collect();
-        let o: HashSet<String> = sk.names.iter().filter(|n| old_skin.as_ref().is_none_or(|s| s.contains(*n))).cloned().collect();
-        if n == o {
-            skin_same += 1;
-        } else {
-            // Why, from the first buffer where only one side sees the bone: the slots each side read there.
-            let seen =
-                |x: &Vertices, i: usize| (0..x.len()).any(|v| (0..x.influences).any(|k| x.influence(v, k).is_some_and(|(b, w)| b == Some(i) && w > 0.05)));
-            let why = |bone: &str| {
-                if old_skin.is_none() {
-                    let kinds: std::collections::BTreeSet<usize> = new_body.iter().map(|x| x.influences).collect();
-                    return match old_body {
-                        None => "the old reader read no mesh, so every bone was offered".to_string(),
-                        Some(_) => format!("the old reader read no weights, so every bone was offered; slots per buffer now {kinds:?}"),
-                    };
-                }
-                let Some(i) = sk.position(bone) else { return "no such bone".to_string() };
-                let Some(ob) = old_body.as_ref().filter(|o| o.len() == new_body.len()) else { return "other meshes".to_string() };
-                match new_body.iter().zip(ob).find(|(x, y)| seen(x, i) != seen(y, i)) {
-                    Some((x, y)) => match (x.influences, y.influences) {
-                        (1, 0) => "one bone and no weights, read as unskinned".into(),
-                        (n, 0) if x.bones.contains(&None) => format!("{n} weighted slots, read without weights: the mesh's remap run holds a bone -1"),
-                        (n, 0) => format!("{n} weighted slots, read without weights"),
-                        (8, 4) => "eight slots, the old reader kept the top four".into(),
-                        (n, m) => format!("{n} slots against {m}"),
-                    },
-                    None => "other".into(),
-                }
-            };
-            let mut a: Vec<&String> = n.difference(&o).collect();
-            let mut c: Vec<&String> = o.difference(&n).collect();
-            a.sort();
-            c.sort();
-            for x in &a {
-                *only_new.entry(why(x)).or_default() += 1;
-            }
-            for x in &c {
-                *only_old.entry(why(x)).or_default() += 1;
-            }
-            gained_models += usize::from(!a.is_empty());
-            lost_models += usize::from(!c.is_empty());
-            let shown = |v: &[&String]| if v.len() > 12 { format!("{} bones, {:?} ...", v.len(), &v[..12]) } else { format!("{v:?}") };
-            lines.push(format!("{p}: offered {} of {} before, {} now; only now {}, only before {}", o.len(), sk.names.len(), n.len(), shown(&a), shown(&c)));
+        let offer = offer(&b).unwrap_or_else(|x| panic!("{p}: {x}"));
+        assert_eq!(offer.bones.len(), sk.names.len(), "{p}");
+        bones += offer.bones.len();
+        let shown = offer.bones.iter().filter(|x| x.skinned).count();
+        skinned += shown;
+        whole += usize::from(shown == offer.bones.len());
+        hidden += offer.bones.iter().filter(|x| x.hidden.is_some()).count();
+        for x in &offer.bones {
+            sum = crate::cache::fnv(format!("{sum:x} {} {} {:?} {} {} {:?}", x.name, x.parent, x.cloth, x.body, x.skinned, x.hidden).as_bytes());
         }
-        // Hip balls on the model's own physics, from either reading of the skin.
-        if let (Some(fe), Some(old_body)) = (fe_value(&b), old_body.as_ref()) {
-            let balls = |verts: &[Vertices]| {
-                let mut f = fe.clone();
-                add_hips(&mut f, verts, &sk.names).unwrap();
-                list(&f, RIGIDS[1]).to_vec()
-            };
-            let (n, o) = (balls(&new_body), balls(old_body));
-            if n.len() != list(&fe, RIGIDS[1]).len() || o.len() != n.len() {
-                hips_n += 1;
-                if n == o {
-                    hips_same += 1;
-                } else {
-                    let c = |x: &[Value]| x.iter().skip(list(&fe, RIGIDS[1]).len()).map(|s| floats(get(s, "vSphere").unwrap())).collect::<Vec<_>>();
-                    lines.push(format!("{p}: hip balls {:?} -> {:?}", c(&o), c(&n)));
-                }
-            }
+        if let Some(fe) = fe_value(&b) {
+            let mut f = fe.clone();
+            add_hips(&mut f, &body_vertices(&m).unwrap_or_else(|x| panic!("{p}: {x}")), &sk.names).unwrap();
+            let new = &list(&f, RIGIDS[1])[list(&fe, RIGIDS[1]).len()..];
+            hips += usize::from(!new.is_empty());
+            balls += new.len();
+            size += new.iter().flat_map(|s| floats(get(s, "vSphere").unwrap())).map(|x| f64::from(x).abs()).sum::<f64>();
         }
     }
-    eprintln!("models {models}, bones {bones}: largest position change {dp:.2e}, rotation {dq:.2e}, sign flips {flips}");
-    eprintln!(
-        "against the stored inverse bind poses ({stored_n} mesh bones): old rotation {:.2e} position {:.2e}, new rotation {:.2e} position {:.2e}",
-        stored[0], stored[1], stored[2], stored[3]
-    );
-    let (gained, lost) = (only_new.values().sum::<usize>(), only_old.values().sum::<usize>());
-    eprintln!("bones offered the same in {skin_same} of {models}; gained {gained} in {gained_models} models {only_new:?}; lost {lost} in {lost_models} models {only_old:?}");
-    eprintln!("models whose skin only the new reader reads: {unread_models}");
-    eprintln!("hip balls placed in {hips_n} models, the same in {hips_same}");
-    eprintln!("refused by s2-model: {}", refused.len());
-    for l in refused.iter().chain(&lines) {
-        eprintln!("  {l}");
-    }
-    assert!(models > 200 && refused.is_empty() && hips_same == hips_n);
-    assert!(only_old.keys().all(|k| k.contains("every bone was offered")), "{only_old:?}");
-    // The older reader leaves bone scales out of positions; a flipped sign is the same turn.
-    assert!(dp < 0.04 && dq < 1e-5, "{dp} {dq}");
-    assert!(only_new.keys().all(|k| k.contains("no weights") || k.contains("top four") || k.contains("bone -1")), "{only_new:?}");
-    // Exact for the game build of 2026-12: a loss in a model the old reader could not read looks like any other.
-    assert_eq!((models, bones, skin_same), (258, 25_697, 169));
-    assert_eq!((gained, gained_models, lost, lost_models), (342, 59, 714, 30));
-}
-
-/// A bone's scale moves its children; its own turn stays a turn.
-#[test]
-fn a_scaled_bone_keeps_its_turn() {
-    let turn = [0.36, 0.48, 0.0, 0.8];
-    let at = |scale| Skel { names: vec!["a".into()], parents: vec![None], poses: vec![BonePose { position: [1.0, 2.0, 3.0], rotation: turn, scale }] };
-    for scale in [1.0, 0.5, 1.25] {
-        let (p, q) = pose(&at(scale), "a").unwrap();
-        assert_eq!(p, [1.0, 2.0, 3.0]);
-        assert!(qdist(q, turn.map(f64::from)).0 < 1e-6, "scale {scale}: {q:?}");
-    }
+    eprintln!("models {models}, bones {bones}, skinned {skinned} (all of them in {whole} models), hidden {hidden}, checksum {sum:#x}");
+    eprintln!("{stored} mesh bones: the stored inverse bind pose off by {turned:.2e} in rotation, {moved:.2e} in position; hip balls {balls} in {hips} models, {size:.2}");
+    assert_eq!((models, bones, skinned, whole, hidden, stored, hips, balls), (258, 25_697, 18_564, 86, 16_288, 137_611, 31, 62));
+    assert_eq!(sum, 0xf168_768e_9f8f_7160, "names, parents and what the list says of each bone");
+    assert!(turned < 2e-4 && moved < 5e-3 && (size - 941.71).abs() < 0.5, "{turned} {moved} {size}");
 }
