@@ -100,7 +100,12 @@ fn the_animation_page_lists_the_games_clips() {
             frames += m.frames;
             seconds += f64::from(m.duration);
             additive += usize::from(m.additive);
-            let head = sk.bone_index("head").filter(|_| !c.is_additive()).zip(bones.iter().find(|b| b.name == "head"));
+            let head = sk
+                .bones()
+                .iter()
+                .position(|b| b.name.eq_ignore_ascii_case("head"))
+                .filter(|_| !c.is_additive())
+                .zip(bones.iter().find(|b| b.name.eq_ignore_ascii_case("head")));
             // A clip of another skeleton in the same folder is not this skeleton's to measure.
             if c.skeleton() != sk.id() {
                 continue;
@@ -119,7 +124,7 @@ fn the_animation_page_lists_the_games_clips() {
     eprintln!("clips {clips}, frames {frames}, {seconds:.2} s, additive {additive}; head measured in {turned}, largest {largest:.2}, off by {worst:.4}");
     eprintln!("embedded {embedded}, {embedded_seconds:.2} s");
     // Exact for the game build of 2026-12.
-    assert_eq!((clips, frames, additive, turned, embedded), (10_495, 363_724, 1_625, 7_071, 6_273));
+    assert_eq!((clips, frames, additive, turned, embedded), (10_495, 363_724, 1_625, 7_074, 6_273));
     assert!(worst < 0.001 && (seconds - 12_275.21).abs() < 0.01 && (embedded_seconds - 6_265.25).abs() < 0.01);
 }
 
@@ -130,12 +135,12 @@ fn a_softened_clip_faces_the_same_way() {
     let (mut done, mut frames, mut facing, mut kept, mut spoiled) = (0, 0, 0.0f32, 0.0f32, 0);
     for rig in rigs(&v) {
         let sk = Skeleton::parse(&rig.skeleton(&v)).unwrap();
-        let at = |n: &str| sk.bone_index(n);
+        let at = |n: &str| sk.bones().iter().position(|b| b.name.eq_ignore_ascii_case(n));
         let (Some(h), Some(n), Some(s)) = (at("head"), at("neck_0"), at("spine_3")) else { continue };
         let skel = anim::decode_skeleton(&rig.skeleton(&v)).unwrap();
         let rest = anim::rest_rotations(&rig.model(&v)).unwrap();
         let bones = s2_model::Model::parse(&rig.model(&v)).unwrap().skeleton().unwrap();
-        let rest_head = bones.iter().find(|b| b.name == "head").unwrap().rotation;
+        let rest_head = bones.iter().find(|b| b.name.eq_ignore_ascii_case("head")).unwrap().rotation;
         for p in rig.clips.iter().step_by(15) {
             let b = read(&v, p);
             let c = Clip::parse(&b).unwrap();
@@ -204,6 +209,42 @@ fn a_placed_clip_stands_where_the_slots_clip_stands() {
     eprintln!("placed {done} clips: head off by at most {head_off:.4}, facing off by {yaw_off:.4} degrees, pelvis path off by {path_off:.4}; other tracks changed in {spoiled} frames");
     eprintln!("a bone left beside the pelvis by at most {left:?}");
     assert!(left.0 < 0.1 && done > 100 && head_off < 0.05 && yaw_off < 0.05 && path_off < 0.05 && spoiled == 0);
+}
+
+/// A menu frames the hero where the slot's own clip stands, whatever way the skeleton spells its bones.
+#[test]
+#[ignore = "reads the installed game"]
+fn every_hero_stands_where_its_menu_clips_stand() {
+    let v = game();
+    let mut clips: std::collections::BTreeMap<String, Vec<&str>> = Default::default();
+    for p in v.entries().iter().map(|e| e.path()).filter(|p| p.ends_with(".vnmclip_c") && !p.contains(".vnmclip+")) {
+        if let Some(s) = anim::clip_skeleton(&read(&v, p)) {
+            clips.entry(s).or_default().push(p);
+        }
+    }
+    let (mut placed, mut left) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+    for g in v.entries().iter().map(|e| e.path()).filter(|p| p.contains("/hero_ui.vnmgraph+") && p.ends_with(".vnmgraph_c")) {
+        let info = anim::graph_info(&read(&v, g)).unwrap();
+        let Some(file) = v.get(&format!("{}_c", info.skeleton)).map(|e| v.read(e).unwrap()) else { continue };
+        let (sk, skel) = (Skeleton::parse(&file).unwrap(), anim::decode_skeleton(&file).unwrap());
+        let named = |n: &str| sk.bones().iter().position(|b| b.name.eq_ignore_ascii_case(n));
+        let plays = |p: &&str| Clip::parse(&read(&v, p)).is_ok_and(|c| !c.is_additive() && c.skeleton() == sk.id());
+        for slot in info.slots.iter().map(|s| format!("{}_c", s.clip)).filter(|p| v.get(p).is_some() && plays(&p.as_str())) {
+            let Some(other) = clips[sk.id()].iter().filter(|p| **p != slot).find(|p| plays(p)) else { continue };
+            let Some(p) = named("pelvis") else {
+                left.insert(info.skeleton.rsplit('/').next().unwrap().to_string());
+                continue;
+            };
+            let first = |b: &[u8]| world(&sk, &Clip::parse(b).unwrap().frame(0).unwrap());
+            let (want, got) = (first(&read(&v, &slot)), first(&place(&read(&v, other), &read(&v, &slot), &skel)));
+            let (a, b) = named("head").map_or((want[p], got[p]), |h| (want[h], got[h]));
+            let height = if named("head").is_some() { b.translation[2] } else { a.translation[2] };
+            assert!(apart(a.translation, [b.translation[0], b.translation[1], height]) < 0.05, "{other} in {slot}: {a:?} {b:?}");
+            placed.insert(info.skeleton.clone());
+        }
+    }
+    eprintln!("placed for {} skeletons; without a pelvis: {left:?}", placed.len());
+    assert!(placed.iter().any(|s| s.ends_with("/kelvin.vnmskel")) && placed.len() > 40, "{placed:?}");
 }
 
 /// The slot's clip and the clip to place there.

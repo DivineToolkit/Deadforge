@@ -1458,7 +1458,7 @@ fn round_shapes(fe: &Value) -> Vec<([f64; 3], [f64; 3], f64)> {
 /// Two balls behind the pelvis that fill out the mesh's own backside, which the ragdoll's thin
 /// pelvis shape leaves open: skirts sink into it otherwise.
 fn add_hips(fe: &mut Value, verts: &[Vertices], names: &[String]) -> R<()> {
-    let Some(node) = list(fe, "m_CtrlName").iter().position(|n| text(n) == "pelvis") else { return Ok(()) };
+    let Some(node) = list(fe, "m_CtrlName").iter().position(|n| text(n).eq_ignore_ascii_case("pelvis")) else { return Ok(()) };
     if node >= num(fe, "m_nStaticNodes") || list(fe, RIGIDS[1]).iter().any(|s| num(s, "nNode") == node) {
         return Ok(());
     }

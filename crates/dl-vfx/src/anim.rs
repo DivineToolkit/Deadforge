@@ -193,10 +193,15 @@ pub fn decode_skeleton(vnmskel_c: &[u8]) -> Result<AnimSkeleton, String> {
     AnimSkeleton::parse(vnmskel_c).map_err(e)
 }
 
-/// Rest (bind) rotation of each bone, parent-relative, from a model's `m_modelSkeleton`.
+/// The bone of this name in any spelling: some heroes have `Pelvis` or `Spine_1`.
+fn bone_named(skel: &AnimSkeleton, name: &str) -> Option<usize> {
+    skel.bones().iter().position(|b| b.name.eq_ignore_ascii_case(name))
+}
+
+/// Rest (bind) rotation of each bone, parent-relative, from a model's `m_modelSkeleton`; names in lower case.
 pub fn rest_rotations(vmdl_c: &[u8]) -> Result<HashMap<String, AnimQuat>, String> {
     let model = s2_model::Model::parse_with(vmdl_c, s2_model::Limits::default().with_lenient(true)).map_err(|e| e.to_string())?;
-    Ok(model.skeleton().map_err(|e| e.to_string())?.into_iter().map(|b| (b.name, b.rotation)).collect())
+    Ok(model.skeleton().map_err(|e| e.to_string())?.into_iter().map(|b| (b.name.to_ascii_lowercase(), b.rotation)).collect())
 }
 
 fn qmul(a: AnimQuat, b: AnimQuat) -> AnimQuat {
@@ -226,7 +231,7 @@ fn qscale(q: AnimQuat, t: f32) -> AnimQuat {
 /// (degrees). `None` for additive clips or when the skeleton has no head/neck.
 pub fn head_turn(clip_bytes: &[u8], skel: &AnimSkeleton, rest: &HashMap<String, AnimQuat>) -> Option<f32> {
     let clip = Clip::parse(clip_bytes).ok().filter(|c| !c.is_additive())?;
-    let (h, rh) = (skel.bone_index("head")?, *rest.get("head")?);
+    let (h, rh) = (bone_named(skel, "head")?, *rest.get("head")?);
     (0..clip.frame_count())
         .map(|f| Some(rotation_difference(clip.track_frame(h, f).ok()?.rotation, rh)))
         .collect::<Option<Vec<_>>>()?
@@ -242,7 +247,7 @@ pub fn soften_neck(clip_bytes: &[u8], skel: &AnimSkeleton, rest: &HashMap<String
     if clip.is_additive() {
         return Err("additive clips are left alone".into());
     }
-    let idx = |n: &str| skel.bone_index(n).filter(|&i| i < clip.tracks().len()).ok_or(format!("clip has no {n} track"));
+    let idx = |n: &str| bone_named(skel, n).filter(|&i| i < clip.tracks().len()).ok_or(format!("clip has no {n} track"));
     let (h, n, s) = (idx("head")?, idx("neck_0")?, idx("spine_3")?);
     let rest_of = |b: &str| rest.get(b).copied().ok_or(format!("model has no {b} bone"));
     let (rh, rn) = (rest_of("head")?, rest_of("neck_0")?);
@@ -358,7 +363,7 @@ pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], n
 /// The turn about the vertical and the move that put `have` where `reference` stands at its first frame, with the
 /// head at the same spot (menu cameras are framed for the clip they were made with). `None` without a pelvis.
 fn way_to(have: &[Transform], reference: &Clip, skel: &AnimSkeleton) -> Result<Option<Transform>, String> {
-    let Some(p) = skel.bone_index("pelvis").filter(|_| !reference.is_additive()) else { return Ok(None) };
+    let Some(p) = bone_named(skel, "pelvis").filter(|_| !reference.is_additive()) else { return Ok(None) };
     let want = reference.frame(0).map_err(e)?;
     if have.len() != skel.bones().len() || want.len() != have.len() {
         return Err("this clip is made for another skeleton".into());
@@ -374,7 +379,7 @@ fn way_to(have: &[Transform], reference: &Clip, skel: &AnimSkeleton) -> Result<O
     let d = qmul(to.rotation, qconj(from.rotation));
     let mut way = Transform { rotation: qnorm([0.0, 0.0, d[2], d[3]]), ..Transform::IDENTITY };
     // Menu cameras frame the face; without a head the pelvis goes over the same spot, at its own height.
-    let (a, b, axes) = match skel.bone_index("head") {
+    let (a, b, axes) = match bone_named(skel, "head") {
         Some(h) => (model_space(have, h), model_space(&want, h), 3),
         None => (from, to, 2),
     };
