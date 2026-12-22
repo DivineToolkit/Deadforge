@@ -14,6 +14,7 @@ pub use s2_material::alpha::TextureUsers;
 mod clip_motion;
 mod equivalent;
 pub mod glb_pack;
+mod guard;
 mod session;
 mod sheet;
 pub use equivalent::same_ui_image;
@@ -190,8 +191,11 @@ pub struct ModelPreview {
 /// (0 = full size). Materials or textures that cannot be found fall back to a
 /// plain default material instead of failing the whole model.
 pub fn model_to_glb(vmdl_c: &[u8], files: &dyn FileResolver, max_texture_edge: u32) -> Result<ModelPreview, PreviewError> {
-    let model = morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-    glb_from_model(model, files, max_texture_edge)
+    guard::check_model(vmdl_c, None)?;
+    guard::contained(|| {
+        let model = morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
+        glb_from_model(model, files, max_texture_edge)
+    })
 }
 
 pub(crate) fn model_stats(model: &Model, clips: usize) -> ModelStats {

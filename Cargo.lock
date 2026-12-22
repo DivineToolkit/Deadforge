@@ -844,6 +844,7 @@ dependencies = [
  "morphic",
  "s2-kv3",
  "s2-material",
+ "s2-model",
  "s2-resource",
  "s2-testkit",
  "s2-texture",

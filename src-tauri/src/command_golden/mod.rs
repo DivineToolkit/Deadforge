@@ -2,6 +2,7 @@
 //! `DEADFORGE_GOLDEN_DIR=<dir> DEADFORGE_GOLDEN_LABEL=<label> cargo test -p deadlock-tool command_golden::record_command_outputs -- --ignored --exact --test-threads=1`
 //! Writes `<dir>/<label>/commands`; the label folder may hold a library-level run, `commands` must be new.
 
+mod checks;
 mod harness;
 mod inputs;
 mod normalise;

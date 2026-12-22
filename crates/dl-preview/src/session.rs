@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use morphic::model::{decode_nm_clip, decode_nm_skeleton, nm_clip_to_clip, Clip, Model, NmClip, NmSkeleton, Skeleton};
 use serde::{Deserialize, Serialize};
 
+use crate::guard::{check_file, check_model, contained};
 use crate::{clip_motion, glb_from_model, model_stats, FileResolver, ModelStats, PreviewError};
 
 /// What the session needs from the game files: read a file, check one exists,
@@ -190,14 +191,17 @@ impl ModelSession {
 
     /// Like `open`, with a KV3 decode heap limit for callers that open many models at once.
     pub fn open_with(vmdl_c: &[u8], model_path: &str, src: &dyn ResourceSource, max_heap: Option<u64>) -> Result<Self, PreviewError> {
-        let model = morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-        let names: Vec<String> = model.skeleton.bones.iter().map(|b| b.name.clone()).collect();
-        let mut session = Self::from_model(model, model_path, src);
-        session.constraints = crate::constraints::model_constraints_with(vmdl_c, &names, max_heap);
-        if !session.embedded.is_empty() {
-            session.movement = clip_motion::embedded(vmdl_c, max_heap).unwrap_or_default();
-        }
-        Ok(session)
+        check_model(vmdl_c, max_heap)?;
+        contained(|| {
+            let model = morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
+            let names: Vec<String> = model.skeleton.bones.iter().map(|b| b.name.clone()).collect();
+            let mut session = Self::from_model(model, model_path, src);
+            session.constraints = crate::constraints::model_constraints_with(vmdl_c, &names, max_heap);
+            if !session.embedded.is_empty() {
+                session.movement = clip_motion::embedded(vmdl_c, max_heap).unwrap_or_default();
+            }
+            Ok(session)
+        })
     }
 
     pub fn from_model(mut model: Model, model_path: &str, src: &dyn ResourceSource) -> Self {
@@ -244,11 +248,15 @@ impl ModelSession {
 
     /// The textured mesh in bind pose (no clips).
     pub fn glb(&self, src: &dyn ResourceSource, max_texture_edge: u32) -> Result<Vec<u8>, PreviewError> {
-        Ok(glb_from_model(self.model.clone(), src, max_texture_edge)?.glb)
+        contained(|| Ok(glb_from_model(self.model.clone(), src, max_texture_edge)?.glb))
     }
 
     /// One clip as a skeleton-only GLB, plus its now-known details.
     pub fn clip_glb(&self, index: usize, src: &dyn ResourceSource) -> Result<ClipGlb, PreviewError> {
+        contained(|| self.clip(index, src))
+    }
+
+    fn clip(&self, index: usize, src: &dyn ResourceSource) -> Result<ClipGlb, PreviewError> {
         let n = self.embedded.len();
         let (clip, additive, kind, root_motion) = if let Some(c) = self.embedded.get(index) {
             let motion = clip_motion::samples(&self.movement, c);
@@ -256,9 +264,11 @@ impl ModelSession {
         } else {
             let l = self.loose.get(index.wrapping_sub(n)).ok_or_else(|| PreviewError::Decode(format!("no clip number {index}")))?;
             let bytes = src.resolve(&l.path).ok_or_else(|| PreviewError::Decode(format!("clip file not found: {}", l.path)))?;
+            check_file(&bytes)?;
             let nm = decode_nm_clip(&bytes).map_err(|e| PreviewError::Decode(format!("clip {}: {e}", l.name)))?;
             let skel_path = nm_skeleton_path(&nm.skeleton_ref, &self.model_dir, &self.model_stem);
             let skel_bytes = src.resolve(&skel_path).ok_or_else(|| PreviewError::Decode(format!("animation skeleton not found: {skel_path}")))?;
+            check_file(&skel_bytes)?;
             let skel = decode_nm_skeleton(&skel_bytes).map_err(|e| PreviewError::Decode(format!("skeleton {skel_path}: {e}")))?;
             let (clip, additive) = nm_preview(&nm, &skel, &self.model.skeleton, &l.name);
             let motion = clip_motion::loose(&bytes, clip.frame_count).unwrap_or_default();

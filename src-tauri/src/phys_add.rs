@@ -1739,4 +1739,4 @@ pub fn leashes(bytes: &[u8]) -> Vec<(Path, usize, f64)> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

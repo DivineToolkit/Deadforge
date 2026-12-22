@@ -1206,7 +1206,7 @@ fn a_bone_flag_that_cannot_be_written_says_which_bone_and_why() {
 }
 
 /// Haze with a few bytes of its `kind` block changed: the `want`-th of the review's fixed sequence.
-fn damaged(game: &[u8], kind: FourCC, want: usize) -> Vec<u8> {
+pub(crate) fn damaged(game: &[u8], kind: FourCC, want: usize) -> Vec<u8> {
     let res = Resource::parse(game).unwrap();
     let (at, block) = res.find(kind).unwrap();
     let d = s2_kv3::decode(block).unwrap();
