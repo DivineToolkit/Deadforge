@@ -71,8 +71,8 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
     for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
       if (!(mat instanceof MeshStandardMaterial) || materials.has(mat)) continue;
       for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
-      if (mat.userData.morphic?.ints?.F_USE_NPR_LIGHTING === 0) continue;
-      materials.set(mat, { compile: mat.onBeforeCompile, key: mat.customProgramCacheKey, params: mat.userData.morphic ?? {}, maps: {} });
+      if (mat.userData.source2?.ints?.F_USE_NPR_LIGHTING === 0) continue;
+      materials.set(mat, { compile: mat.onBeforeCompile, key: mat.customProgramCacheKey, params: mat.userData.source2 ?? {}, maps: {} });
     }
   });
   let active = false;

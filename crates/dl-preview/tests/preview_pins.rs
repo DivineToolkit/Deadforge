@@ -1,4 +1,5 @@
 //! What the preview shows of chosen game models, as numbers. `DF_WRITE_PINS=1` writes them anew.
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "a test")]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;

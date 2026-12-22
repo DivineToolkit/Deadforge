@@ -25,7 +25,12 @@ pub type PicMeta = (u32, u32, u32, u32, Option<Vec<SheetSequence>>);
 
 /// What a picture's name starts with. `t:` was used while the frames had no times.
 const PICTURE: &str = "t2:";
-const OLD_PICTURE: &str = "t:";
+/// A model, the drawing of one, and a picture on one.
+const MODEL: &str = "m2:";
+const DRAWING: &str = "d2:";
+const IMAGE: &str = "i2:";
+/// What older versions wrote, and made another way.
+const OLD: [&str; 4] = ["t:", "m:", "d:", "i:"];
 
 /// One line of the index: name, place in the data file, length, and what it was made from.
 #[derive(Serialize, Deserialize)]
@@ -244,7 +249,7 @@ impl Cache {
         for line in BufReader::new(index).split(b'\n').map_while(Result::ok) {
             // A line cut short by a crash is skipped.
             let Ok(i) = serde_json::from_slice::<Line>(&line) else { continue };
-            if i.o + u64::from(i.l) <= end && !i.k.starts_with(OLD_PICTURE) {
+            if i.o + u64::from(i.l) <= end && !OLD.iter().any(|o| i.k.starts_with(o)) {
                 items.insert(i.k, (i.o, i.l, i.d));
             }
         }
@@ -276,7 +281,7 @@ impl Cache {
 
     /// A model's details and its textured mesh.
     pub fn model(&self, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<(SessionSummary, Vec<u8>)> {
-        let b = self.get(&format!("m:{path}"), l, edited)?;
+        let b = self.get(&format!("{MODEL}{path}"), l, edited)?;
         let (summary, packed) = cut_head(&b)?;
         let glb = glb_pack::join(packed, |name| {
             let at = self.store.read().unwrap().items.get(name).map(|i| (i.0, i.1))?;
@@ -301,7 +306,7 @@ impl Cache {
 
     /// Keep a picture of a model, named by what is in it, so models sharing it keep it once.
     fn put_picture(&self, p: &glb_pack::Picture) -> Option<(String, usize, bool)> {
-        let name = format!("i:{:016x}{:08x}{:x}{}", fnv(p.png), crc32fast::hash(p.png), p.png.len(), u8::from(p.alpha));
+        let name = format!("{IMAGE}{:016x}{:08x}{:x}{}", fnv(p.png), crc32fast::hash(p.png), p.png.len(), u8::from(p.alpha));
         let at = self.store.read().unwrap().items.get(&name).map(|i| (i.0, i.1));
         if let Some(b) = at.and_then(|at| self.bytes(at)) {
             return Some(glb_pack::stored(name, &b));
@@ -384,7 +389,7 @@ impl Cache {
             let glb = s.glb(&src, 1024).ok()?;
             with_head(&s.summary(&src), &glb_pack::split(&glb, |p| self.put_picture(p))?)
         })();
-        self.put(format!("m:{path}"), &made.unwrap_or_default(), src.deps())
+        self.put(format!("{MODEL}{path}"), &made.unwrap_or_default(), src.deps())
     }
 
     fn fail(&self, e: String) {
@@ -404,10 +409,10 @@ impl Cache {
                     pics.push(p.to_owned());
                 }
             } else if p.ends_with(".vmdl_c") {
-                if self.fresh(&format!("d:{p}"), l, &none).is_none() {
+                if self.fresh(&format!("{DRAWING}{p}"), l, &none).is_none() {
                     draw.push(p.to_owned());
                 }
-                if all && self.fresh(&format!("m:{p}"), l, &none).is_none() {
+                if all && self.fresh(&format!("{MODEL}{p}"), l, &none).is_none() {
                     models.push(p.to_owned());
                 }
             }
@@ -642,7 +647,7 @@ pub fn cache_model_next(state: State<AppState>) -> tauri::ipc::Response {
     let Some(l) = c.game.lock().unwrap().clone() else { return tauri::ipc::Response::new(vec![]) };
     while !c.stop.load(Relaxed) {
         let Some(path) = c.to_draw.lock().unwrap().pop_front() else { break };
-        let key = format!("m:{path}");
+        let key = format!("{MODEL}{path}");
         if c.fresh(&key, &l, &|_| false).is_some() {
             let deps = c.store.read().unwrap().items[&key].2.clone();
             if let Some((_, glb)) = c.model(&path, &l, &|_| false) {
@@ -658,7 +663,7 @@ pub fn cache_model_next(state: State<AppState>) -> tauri::ipc::Response {
         if let Ok(Some(glb)) = glb {
             return to_window(c, path, deps, &glb);
         }
-        if let Err(e) = c.put(format!("d:{path}"), &[], deps) {
+        if let Err(e) = c.put(format!("{DRAWING}{path}"), &[], deps) {
             c.fail(e);
         }
         c.done.fetch_add(1, Relaxed);
@@ -671,7 +676,7 @@ pub fn cache_model_next(state: State<AppState>) -> tauri::ipc::Response {
 pub fn cache_model_put(path: String, picture: String, state: State<AppState>) {
     let c = &state.cache;
     let Some(deps) = c.drawing.lock().unwrap().remove(&path) else { return };
-    if let Err(e) = c.put(format!("d:{path}"), picture.as_bytes(), deps) {
+    if let Err(e) = c.put(format!("{DRAWING}{path}"), picture.as_bytes(), deps) {
         c.fail(e);
     }
     c.done.fetch_add(1, Relaxed);
@@ -681,7 +686,7 @@ pub fn cache_model_put(path: String, picture: String, state: State<AppState>) {
 #[tauri::command(async)]
 pub fn model_thumb_kept(path: String, state: State<AppState>) -> Option<String> {
     let v = super::view(&state).ok()?;
-    let b = state.cache.get(&format!("d:{path}"), v.layers(), &|p| super::edited(&v, p))?;
+    let b = state.cache.get(&format!("{DRAWING}{path}"), v.layers(), &|p| super::edited(&v, p))?;
     String::from_utf8(b).ok()
 }
 
@@ -743,12 +748,15 @@ mod tests {
             assert!(c.get("k", &l, &none).is_none(), "{f}");
             assert!(c.get("p", &l, &none).is_some());
         }
-        // Pictures kept by an older version, whose frames had no times, are made again.
+        // What an older version kept is made again.
+        let old = ["t:a/x.vtex_c", "m:a/x.vmdl_c", "d:a/x.vmdl_c", "i:00"];
         c.open_writer().unwrap();
-        c.put("t:a/x.vtex_c".into(), b"old", vec![]).unwrap();
+        for k in old {
+            c.put(k.into(), b"old", vec![]).unwrap();
+        }
         *c.writer.lock().unwrap() = None;
         let c = cache_in(&d);
-        assert!(c.get("t:a/x.vtex_c", &l, &none).is_none());
+        assert!(old.iter().all(|k| c.get(k, &l, &none).is_none()) && c.get("p", &l, &none).is_some());
         assert_eq!(c.missing(&l, true).0.len(), 2);
         wipe(&c).unwrap();
         assert!(!d.join("game cache").exists());
@@ -827,7 +835,7 @@ mod tests {
         }
         let (mut ok, mut empty, mut live, mut kept, mut worst) = (0, 0, 0f64, 0f64, 0f64);
         for p in l.top().entries().iter().map(|e| e.path()).filter(|p| p.ends_with(".vmdl_c")).step_by(97) {
-            if c.fresh(&format!("m:{p}"), &l, &|_| false).is_none() {
+            if c.fresh(&format!("{MODEL}{p}"), &l, &|_| false).is_none() {
                 continue;
             }
             let t = Instant::now();

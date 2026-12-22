@@ -17,18 +17,17 @@ pub mod glb_pack;
 mod guard;
 mod motion;
 mod rig;
+mod scene;
 mod session;
 mod sheet;
+mod surface;
 #[cfg(test)]
 mod testing;
 pub use equivalent::same_ui_image;
 pub use session::*;
 pub use sheet::{sprite_sheet, SheetSequence};
 
-use std::collections::HashSet;
-
 use image::{imageops::FilterType, ImageFormat, RgbaImage};
-use morphic::model::{GlbOptions, Model};
 use s2_texture::{Flags, Image, Pixels, Texture};
 
 /// Looks up a compiled resource (`.vmat_c`, `.vtex_c`) by its path inside the game.
@@ -207,74 +206,31 @@ pub struct ModelPreview {
 /// (0 = full size). Materials or textures that cannot be found fall back to a
 /// plain default material instead of failing the whole model.
 pub fn model_to_glb(vmdl_c: &[u8], files: &dyn FileResolver, max_texture_edge: u32) -> Result<ModelPreview, PreviewError> {
-    guard::check_model(vmdl_c, None)?;
+    let model = guard::check_model(vmdl_c, None)?;
     guard::contained(|| {
-        let model = morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-        glb_from_model(model, files, max_texture_edge)
+        let scene = scene::Scene::read(&model)?;
+        let clips = s2_anim::EmbeddedAnimations::parse(vmdl_c).ok().flatten().map_or(0, |e| e.animations().len());
+        Ok(ModelPreview { glb: scene.glb(files, max_texture_edge)?, stats: scene.stats(clips) })
     })
 }
 
-pub(crate) fn model_stats(model: &Model, clips: usize) -> ModelStats {
-    let materials: HashSet<&str> = model.meshes.iter().flat_map(|m| &m.primitives).map(|p| p.material.as_str()).collect();
-    ModelStats {
-        vertices: model.total_vertices(),
-        triangles: model.meshes.iter().flat_map(|m| &m.primitives).map(|p| p.indices.len() / 3).sum(),
-        bones: model.skeleton.bones.len(),
-        materials: materials.len(),
-        clips,
+/// A resource's path as the game's archives have it.
+fn compiled(path: &str) -> String {
+    if path.ends_with("_c") {
+        path.to_string()
+    } else {
+        format!("{path}_c")
     }
 }
 
-/// A `.vtex_c` the model exporter can read: textures with compressed mips are
-/// re-wrapped as plain PNG textures (largest mip within `max_edge`).
-/// `None` means the original already decodes (or cannot be fixed).
-pub(crate) fn transcode_texture(bytes: &[u8], max_edge: u32) -> Option<Vec<u8>> {
-    if morphic::decode(bytes).is_ok() {
-        return None;
-    }
-    // Smallest mip index whose longer edge fits `max_edge` (0 = full size).
-    let tex = Texture::parse(bytes).ok()?;
-    let (w, h) = tex.display_size();
-    let longest = u32::from(w.max(h)).max(1);
-    let mut mip = 0u8;
-    while max_edge > 0 && (longest >> mip) > max_edge && mip + 1 < tex.header().mip_count {
-        mip += 1;
-    }
-    s2_texture::png_texture(&picture(&tex, mip).ok()?, Flags(0)).ok()
-}
-
-/// Wraps a resolver so every texture it hands out is one morphic can decode.
-struct Transcoding<'a> {
-    inner: &'a dyn FileResolver,
-    max_edge: u32,
-}
-
-impl morphic::model::FileResolver for Transcoding<'_> {
-    fn resolve(&self, path: &str) -> Option<Vec<u8>> {
-        let bytes = self.inner.resolve(path)?;
-        if path.ends_with(".vtex_c") {
-            if let Some(fixed) = transcode_texture(&bytes, self.max_edge) {
-                return Some(fixed);
-            }
-        }
-        Some(bytes)
-    }
-}
-
-pub(crate) fn glb_from_model(mut model: Model, files: &dyn FileResolver, max_texture_edge: u32) -> Result<ModelPreview, PreviewError> {
-    let clips = model.animations.len();
-    model.animations.clear();
-    let stats = model_stats(&model, clips);
-
-    let opts = GlbOptions { max_texture_edge: (max_texture_edge > 0).then_some(max_texture_edge), ..GlbOptions::default() };
-    let files = Transcoding { inner: files, max_edge: max_texture_edge };
-    let glb = morphic::model::to_glb_textured(&model, &files, opts).map_err(|e| PreviewError::Decode(e.to_string()))?;
-    Ok(ModelPreview { glb, stats })
+fn file_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, f)| f)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::testing::ball;
 
     /// Make a real vtex_c from known pixels, so decode is tested end to end.
     fn make_vtex(w: u32, h: u32) -> Vec<u8> {
@@ -394,20 +350,7 @@ pub(crate) mod tests {
             let p = texture_to_png(&bytes, 512).unwrap_or_else(|e| panic!("{f}: {e}"));
             println!("{f}: {}x{} (source {}x{})", p.width, p.height, p.source_width, p.source_height);
             std::fs::write(dir.join(format!("tex{i}.png")), &p.png).unwrap();
-            let Some(t) = transcode_texture(&bytes, 1024) else {
-                println!("  decodes plainly, no transcode needed");
-                continue;
-            };
-            let q = texture_to_png(&t, 4096).unwrap();
-            println!("  transcoded for model: {}x{}", q.width, q.height);
-            assert!(q.width.max(q.height) <= 1024);
         }
-    }
-
-    #[test]
-    fn readable_textures_are_not_transcoded_and_garbage_is_left_alone() {
-        assert!(transcode_texture(&make_vtex(8, 4), 1024).is_none());
-        assert!(transcode_texture(&[0u8; 64], 1024).is_none());
     }
 
     #[test]
@@ -426,25 +369,12 @@ pub(crate) mod tests {
 
     // ---- model -------------------------------------------------------------
 
-    use morphic::model::{Bone, Mat4, MeshPart, Primitive, Quat, Skeleton, Vec3, VertexBuffer};
-
-    // A pbr.vfx material whose textures resolve through `Fixtures`.
-    fn fixture_vmat() -> Vec<u8> {
-        let params = morphic::PbrVmatParams {
-            material_name: "test/sphere.vmat".into(),
-            color_texture: "test/sphere_color.vtex".into(),
-            representative_width: 128,
-            representative_height: 64,
-        };
-        morphic::encode_pbr_vmat_c(&params).expect("encode vmat")
-    }
-
     /// Any `.vmat_c` -> a built material, any `.vtex_c` -> a built 128x64 texture.
     pub(crate) struct Fixtures;
     impl FileResolver for Fixtures {
         fn resolve(&self, path: &str) -> Option<Vec<u8>> {
             if path.ends_with(".vmat_c") {
-                Some(fixture_vmat())
+                Some(crate::testing::material("pbr.vfx", &[], &[], &[], &[("g_tColor", "test/sphere_color.vtex")]))
             } else if path.ends_with(".vtex_c") {
                 Some(make_vtex(128, 64))
             } else {
@@ -468,71 +398,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// UV sphere, one root bone, one material. Source space is Z-up.
-    pub(crate) fn sphere_model(stacks: usize, slices: usize) -> Model {
-        let (mut pos, mut nrm, mut uv) = (Vec::new(), Vec::new(), Vec::new());
-        for i in 0..=stacks {
-            let v = i as f32 / stacks as f32;
-            let phi = v * std::f32::consts::PI;
-            for j in 0..=slices {
-                let u = j as f32 / slices as f32;
-                let th = u * std::f32::consts::TAU;
-                let n = [phi.sin() * th.cos(), phi.sin() * th.sin(), phi.cos()];
-                pos.push([n[0] * 40.0, n[1] * 40.0, n[2] * 40.0 + 40.0]);
-                nrm.push(n);
-                uv.push([u, v]);
-            }
-        }
-        let mut idx = Vec::new();
-        let row = (slices + 1) as u32;
-        for i in 0..stacks as u32 {
-            for j in 0..slices as u32 {
-                let a = i * row + j;
-                idx.extend_from_slice(&[a, a + row, a + 1, a + 1, a + row, a + row + 1]);
-            }
-        }
-        let n = pos.len();
-        let vb = VertexBuffer {
-            element_count: n,
-            stride: 0,
-            positions: pos,
-            normals: nrm,
-            tangents: Vec::new(),
-            texcoords: vec![uv],
-            colors: Vec::new(),
-            joints: vec![[0, 0, 0, 0]; n],
-            weights: vec![[1.0, 0.0, 0.0, 0.0]; n],
-            layout: Vec::new(),
-        };
-        let part = MeshPart {
-            name: "sphere".into(),
-            mesh_index: 0,
-            vertex_buffers: vec![vb],
-            primitives: vec![Primitive {
-                vertex_buffer: 0,
-                vertex_buffers: vec![0],
-                material: "test/sphere.vmat".into(),
-                vertex_count: n,
-                indices: idx,
-                tint: None,
-            }],
-            min_bounds: [-40.0, -40.0, 0.0],
-            max_bounds: [40.0, 40.0, 80.0],
-            bone_weight_count: 1,
-        };
-        let root = Bone {
-            name: "root".into(),
-            parent: None,
-            flags: 0,
-            position: Vec3::default(),
-            rotation: Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 },
-            local_bind: Mat4::IDENTITY,
-            global_bind: Mat4::IDENTITY,
-            inverse_bind: Mat4::IDENTITY,
-        };
-        Model { skeleton: Skeleton { bones: vec![root] }, meshes: vec![part], animations: Vec::new(), cloth: None }
-    }
-
     #[test]
     #[ignore = "reads the installed game"]
     fn real_bc7_texture_decodes_to_png() {
@@ -540,28 +405,29 @@ pub(crate) mod tests {
         let p = texture_to_png(&vtex, 2048).unwrap();
         assert_eq!((p.width, p.height), (128, 64));
         let img = image::load_from_memory(&p.png).unwrap().to_rgba8();
-        let distinct: HashSet<[u8; 4]> = img.pixels().map(|p| p.0).collect();
+        let distinct: std::collections::HashSet<[u8; 4]> = img.pixels().map(|p| p.0).collect();
         assert!(distinct.len() > 8, "decoded image should not be flat, got {}", distinct.len());
     }
 
     #[test]
     fn model_glb_is_valid_and_textured() {
-        let out = glb_from_model(sphere_model(12, 16), &Fixtures, 1024).unwrap();
-        assert_eq!(out.stats, ModelStats { vertices: 13 * 17, triangles: 12 * 16 * 2, bones: 1, materials: 1, clips: 0 });
+        let ball = ball(12, 16);
+        assert_eq!(ball.stats(0), ModelStats { vertices: 13 * 17, triangles: 12 * 16 * 2, bones: 1, materials: 1, clips: 0 });
 
-        let g = gltf::Gltf::from_slice(&out.glb).expect("valid glb");
+        let glb = ball.glb(&Fixtures, 1024).unwrap();
+        let g = gltf::Gltf::from_slice(&glb).expect("valid glb");
         let doc = &g.document;
         assert_eq!(doc.meshes().count(), 1);
         assert!(doc.images().count() > 0, "texture embedded");
         let mat = doc.materials().next().unwrap();
         assert!(mat.pbr_metallic_roughness().base_color_texture().is_some());
-        assert_eq!(&out.glb[..4], b"glTF");
+        assert_eq!(&glb[..4], b"glTF");
     }
 
     #[test]
     fn missing_textures_fall_back_instead_of_failing() {
-        let out = glb_from_model(sphere_model(4, 6), &Nothing, 1024).unwrap();
-        let g = gltf::Gltf::from_slice(&out.glb).expect("valid glb");
+        let glb = ball(4, 6).glb(&Nothing, 1024).unwrap();
+        let g = gltf::Gltf::from_slice(&glb).expect("valid glb");
         assert_eq!(g.document.images().count(), 0);
         assert_eq!(g.document.meshes().count(), 1);
     }
@@ -575,13 +441,11 @@ pub(crate) mod tests {
     /// Writes the sphere to `target/test-artifacts/` so the viewer can be tried on it.
     #[test]
     fn write_sample_glb_for_viewer() {
-        let out = glb_from_model(sphere_model(24, 32), &Fixtures, 1024).unwrap();
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/test-artifacts");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("sphere.glb"), &out.glb).unwrap();
+        std::fs::write(dir.join("sphere.glb"), ball(24, 32).glb(&Fixtures, 1024).unwrap()).unwrap();
         // Same sphere with no textures found: shows the viewer's own lighting.
-        let plain = glb_from_model(sphere_model(24, 32), &Nothing, 1024).unwrap();
-        std::fs::write(dir.join("sphere_plain.glb"), &plain.glb).unwrap();
+        std::fs::write(dir.join("sphere_plain.glb"), ball(24, 32).glb(&Nothing, 1024).unwrap()).unwrap();
     }
 }
 

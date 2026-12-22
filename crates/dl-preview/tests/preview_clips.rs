@@ -1,4 +1,5 @@
 //! Every clip of some heroes plays, or says that it moves nothing.
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "a test")]
 
 use dl_preview::{ClipKind, FileResolver, ModelSession};
 

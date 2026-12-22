@@ -243,11 +243,14 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
     mixer = null;
   }
 
+  // A mesh may be bound in another pose than the bones rest in, so `Skeleton.pose()` is no way back.
+  const rest = new Map<THREE.Object3D, { position: THREE.Vector3; quaternion: THREE.Quaternion; scale: THREE.Vector3 }>();
   function resetSkeleton() {
-    model?.traverse((o) => {
-      const sm = o as THREE.SkinnedMesh;
-      if (sm.isSkinnedMesh) sm.skeleton.pose();
-    });
+    for (const [bone, r] of rest) {
+      bone.position.copy(r.position);
+      bone.quaternion.copy(r.quaternion);
+      bone.scale.copy(r.scale);
+    }
   }
 
   // ---- model --------------------------------------------------------------
@@ -268,6 +271,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
     scene.remove(model);
     disposeTree(model);
     model = null;
+    rest.clear();
   }
 
   /** Stand the model on the grid, centred, and point the camera at it. */
@@ -316,6 +320,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
         // Posed meshes move away from their bind-pose bounds; never cull them.
         model.traverse((o) => {
           if ((o as THREE.SkinnedMesh).isSkinnedMesh) o.frustumCulled = false;
+          if (o !== model) rest.set(o, { position: o.position.clone(), quaternion: o.quaternion.clone(), scale: o.scale.clone() });
         });
         scene.add(model);
         shader = characterShader(gltf, requestRender);

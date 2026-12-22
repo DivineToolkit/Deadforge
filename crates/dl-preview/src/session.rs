@@ -8,16 +8,13 @@
 //! Clips are sent to the viewer one at a time as tiny skeleton-only GLBs, so
 //! opening a hero with hundreds of clips stays fast.
 
-use std::collections::BTreeSet;
-
-use morphic::model::Model;
 use s2_anim::{EmbeddedAnimation, EmbeddedAnimations};
 use serde::{Deserialize, Serialize};
 
 use crate::guard::{check_model, contained};
 use crate::motion::{self, read_file, Motion};
-use crate::rig::Rig;
-use crate::{glb_from_model, model_stats, FileResolver, ModelStats, PreviewError};
+use crate::scene::Scene;
+use crate::{compiled, FileResolver, ModelStats, PreviewError};
 
 /// What the session needs from the game files: read a file, check one exists,
 /// and list a folder.
@@ -98,23 +95,13 @@ struct LooseClip {
 }
 
 pub struct ModelSession {
-    model: Model,
-    rig: Rig,
+    scene: Scene,
     embedded: Option<EmbeddedAnimations>,
     loose: Vec<LooseClip>,
     model_dir: String,
     model_stem: String,
     stats: ModelStats,
     constraints: Vec<crate::constraints::BoneConstraint>,
-}
-
-/// Appends `_c` to a source resource path unless it is already compiled.
-fn compiled(path: &str) -> String {
-    if path.ends_with("_c") {
-        path.to_string()
-    } else {
-        format!("{path}_c")
-    }
 }
 
 /// Where a loose clip's skeleton lives: its own `m_skeleton` reference, else the
@@ -176,19 +163,17 @@ impl ModelSession {
     pub fn open_with(vmdl_c: &[u8], model_path: &str, src: &dyn ResourceSource, max_heap: Option<u64>) -> Result<Self, PreviewError> {
         let model = check_model(vmdl_c, max_heap)?;
         contained(|| {
-            let rig = Rig::read(&model)?;
-            let names: Vec<String> = rig.bones.iter().map(|b| b.name.clone()).collect();
+            let scene = Scene::read(&model)?;
+            let names: Vec<String> = scene.rig.bones.iter().map(|b| b.name.clone()).collect();
             // Clips that do not read leave a model that still shows.
             let embedded = EmbeddedAnimations::parse_with(vmdl_c, max_heap.map_or_else(Default::default, s2_anim::Limits::new)).ok().flatten();
-            let mesh = morphic::model::decode(vmdl_c).map_err(|e| PreviewError::Decode(e.to_string()))?;
-            let mut session = Self::from_parts(mesh, rig, embedded, model_path, src);
+            let mut session = Self::from_parts(scene, embedded, model_path, src);
             session.constraints = crate::constraints::model_constraints_with(vmdl_c, &names, max_heap);
             Ok(session)
         })
     }
 
-    fn from_parts(mut model: Model, rig: Rig, embedded: Option<EmbeddedAnimations>, model_path: &str, src: &dyn ResourceSource) -> Self {
-        model.animations.clear();
+    fn from_parts(scene: Scene, embedded: Option<EmbeddedAnimations>, model_path: &str, src: &dyn ResourceSource) -> Self {
         let (dir, file) = model_path.rsplit_once('/').unwrap_or(("", model_path));
         let stem = file.strip_suffix(".vmdl_c").unwrap_or(file);
 
@@ -203,8 +188,8 @@ impl ModelSession {
             .collect();
         loose.sort_by(|a, b| a.name.cmp(&b.name));
 
-        let stats = model_stats(&model, embedded.as_ref().map_or(0, |e| e.animations().len()) + loose.len());
-        Self { model, rig, embedded, loose, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
+        let stats = scene.stats(embedded.as_ref().map_or(0, |e| e.animations().len()) + loose.len());
+        Self { scene, embedded, loose, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
     }
 
     pub fn stats(&self) -> &ModelStats {
@@ -235,7 +220,7 @@ impl ModelSession {
 
     /// The textured mesh in bind pose (no clips).
     pub fn glb(&self, src: &dyn ResourceSource, max_texture_edge: u32) -> Result<Vec<u8>, PreviewError> {
-        contained(|| Ok(glb_from_model(self.model.clone(), src, max_texture_edge)?.glb))
+        contained(|| self.scene.glb(src, max_texture_edge))
     }
 
     /// One clip as a skeleton-only GLB, plus its now-known details.
@@ -245,10 +230,10 @@ impl ModelSession {
 
     fn clip(&self, index: usize, src: &dyn ResourceSource) -> Result<ClipGlb, PreviewError> {
         let (m, kind) = match &self.embedded {
-            Some(all) if index < all.animations().len() => (motion::from_embedded(all, index, &self.rig)?, ClipKind::Embedded),
+            Some(all) if index < all.animations().len() => (motion::from_embedded(all, index, &self.scene.rig)?, ClipKind::Embedded),
             _ => (self.loose(index, src)?, ClipKind::Loose),
         };
-        let glb = motion::clip_glb(&self.rig, &m)?;
+        let glb = motion::clip_glb(&self.scene.rig, &m)?;
         let info = ClipInfo {
             index,
             name: m.name,
@@ -271,20 +256,19 @@ impl ModelSession {
         let path = nm_skeleton_path(clip.skeleton(), &self.model_dir, &self.model_stem);
         let bytes = src.resolve(&path).ok_or_else(|| PreviewError::Decode(format!("animation skeleton not found: {path}")))?;
         let skel = read_file(&bytes, s2_anim::Skeleton::parse).map_err(|e| PreviewError::Decode(format!("skeleton {path}: {e}")))?;
-        motion::from_loose(&clip, &skel, &self.rig, &l.name)
+        motion::from_loose(&clip, &skel, &self.scene.rig, &l.name)
     }
 
     /// Materials the model uses, with their shader, feature flags and textures.
     pub fn materials(&self, src: &dyn ResourceSource) -> Vec<MaterialInfo> {
-        let paths: BTreeSet<&str> = self.model.meshes.iter().flat_map(|m| &m.primitives).map(|p| p.material.as_str()).collect();
-
-        paths
-            .into_iter()
+        self.scene
+            .materials
+            .iter()
             .map(|path| {
                 let file = compiled(path);
                 match src.resolve(&file).and_then(|b| material_parts(&b)) {
                     Some(m) => MaterialInfo {
-                        path: path.to_string(),
+                        path: path.clone(),
                         file,
                         found: true,
                         shader: m.shader,
@@ -295,7 +279,7 @@ impl ModelSession {
                             .map(|(slot, p)| TextureRef { slot, file: compiled(&p), found: src.contains(&compiled(&p)), path: p })
                             .collect(),
                     },
-                    None => MaterialInfo { path: path.to_string(), file, found: false, shader: String::new(), features: Vec::new(), textures: Vec::new() },
+                    None => MaterialInfo { path: path.clone(), file, found: false, shader: String::new(), features: Vec::new(), textures: Vec::new() },
                 }
             })
             .collect()
@@ -309,9 +293,8 @@ impl ModelSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rig::tests::bone;
-    use crate::testing::{animations, bob_and_spin};
-    use crate::tests::{sphere_model, Fixtures, Nothing};
+    use crate::testing::{animations, ball, bob_and_spin, model, stored, triangle};
+    use crate::tests::{Fixtures, Nothing};
 
     #[test]
     #[ignore = "reads every material of the installed game"]
@@ -376,9 +359,8 @@ mod tests {
 
     /// A ball with one bone and two clips of its own.
     fn animated(path: &str, src: &dyn ResourceSource) -> ModelSession {
-        let rig = Rig::of(vec![bone("root", None, [0.0; 3], 1.0)], &[s2_model::BonePose::IDENTITY]).unwrap();
         let clips = animations(&[("root", s2_anim::Transform::IDENTITY)], &[bob_and_spin("bob", 31, 30.0), bob_and_spin("spin", 61, 30.0)]);
-        ModelSession::from_parts(sphere_model(12, 16), rig, Some(clips), path, src)
+        ModelSession::from_parts(ball(12, 16), Some(clips), path, src)
     }
 
     fn node_names(glb: &[u8]) -> Set<String> {
@@ -499,5 +481,18 @@ mod tests {
     #[test]
     fn open_garbage_is_an_error() {
         assert!(ModelSession::open(&[1, 2, 3], "m/m.vmdl_c", &Nothing).is_err());
+    }
+
+    #[test]
+    fn a_model_opens_without_clips_that_do_not_read() {
+        let bones = [("root", -1, [0.0; 3])];
+        let one = [triangle("body", "m/a.vmat", 0)];
+        let whole = stored(&[("root", s2_anim::Transform::IDENTITY)], &[bob_and_spin("bob", 3, 30.0)]);
+        let opened = |blocks: &[_]| ModelSession::open(&model(&bones, &one, blocks), "m/m.vmdl_c", &Nothing).unwrap();
+        assert_eq!(opened(&whole).stats().clips, 1);
+        // Its bones are in the other block.
+        let s = opened(&whole[..1]);
+        assert_eq!((s.stats().clips, s.stats().triangles), (0, 1));
+        assert!(s.glb(&Nothing, 64).is_ok());
     }
 }

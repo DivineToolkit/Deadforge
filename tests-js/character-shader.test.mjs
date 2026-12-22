@@ -5,7 +5,7 @@ import { characterShader } from "../src/components/characterShader.ts";
 
 function fixture(getDependency) {
   const mat = new MeshStandardMaterial({ map: new Texture() });
-  mat.userData.morphic = { textures: { g_tNprOutlineMask: 0, g_tTintMaskRimLightMask: 1, g_tNprTransmissiveColor: 2 } };
+  mat.userData.source2 = { textures: { g_tNprOutlineMask: 0, g_tTintMaskRimLightMask: 1, g_tNprTransmissiveColor: 2 } };
   const scene = new Scene();
   scene.add(new Mesh(undefined, [mat, mat]), new Mesh(undefined, mat));
   const parser = { json: { textures: [{}, {}, {}] }, getDependency };

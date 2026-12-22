@@ -272,17 +272,22 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     bindPose.clear();
   }
 
+  // A mesh may be bound in another pose than the bones rest in, so `Skeleton.pose()` is no way back.
+  function toBindPose() {
+    for (const [bone, bind] of bindPose) {
+      bone.position.copy(bind.position);
+      bone.quaternion.copy(bind.quaternion);
+      bone.scale.copy(bind.scale);
+    }
+  }
+
   function load(glb: ArrayBuffer, inf: PhysInfo) {
     const token = ++loadToken;
     if (model && lastGlb === glb && !clipLoading) {
       // A settings edit changes only the solver. Preserve the clip time and camera.
       unturn();
       for (const d of driven) d.bone.matrixAutoUpdate = true;
-      for (const [bone, bind] of bindPose) {
-        bone.position.copy(bind.position);
-        bone.quaternion.copy(bind.quaternion);
-        bone.scale.copy(bind.scale);
-      }
+      toBindPose();
       model.position.set(0, 0, 0);
       model.rotation.y = 0;
       model.updateMatrixWorld(true);
@@ -381,11 +386,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     if (!model) return;
     stopClip();
     for (const t of turners) t.saved = t.savedPos = null;
-    // Back to the bind pose.
-    model.traverse((o) => {
-      const sm = o as THREE.SkinnedMesh;
-      if (sm.isSkinnedMesh) sm.skeleton.pose();
-    });
+    toBindPose();
     model.position.set(0, 0, 0);
     model.rotation.y = 0;
     if (rootBone) rootBone.position.copy(rootRest);

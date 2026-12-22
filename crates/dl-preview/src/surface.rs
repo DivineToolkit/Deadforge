@@ -1,0 +1,595 @@
+//! A game material as a glTF one: which picture goes where, and what the numbers become.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Cursor;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{DynamicImage, RgbaImage};
+use s2_material::{Kind, Material, Value};
+use s2_texture::{Pixels, Texture};
+use serde_json::{json, Map, Value as Json};
+
+use crate::glb::Glb;
+use crate::guard::contained;
+use crate::{compiled, file_name, sized, FileResolver};
+
+/// What the colours of a mesh's vertices do to the material.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Paint {
+    None,
+    /// A tint of this strength; `opacity` when alpha thins the material out.
+    Tint {
+        strength: f32,
+        opacity: bool,
+    },
+    /// A tint whose alpha is its own strength.
+    Layer {
+        strength: f32,
+    },
+}
+
+pub(crate) struct Surface {
+    pub gltf: Json,
+    pub paint: Paint,
+}
+
+/// One picture of the file, by what it is made of.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Picture {
+    Plain(String),
+    /// Without its alpha, which holds something else.
+    Opaque(String),
+    /// Nothing when it is only a placeholder.
+    Large(String),
+    /// `small` keeps a placeholder.
+    Normal {
+        file: String,
+        small: bool,
+    },
+    /// Roughness in green and metalness in blue, each from a channel of a texture.
+    MetalRough {
+        rough: Option<(String, usize)>,
+        metal: Option<(String, usize)>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Alpha {
+    Opaque,
+    Mask,
+    Blend,
+}
+
+struct Sheen {
+    tint: [f32; 3],
+    /// These two are in the picture already when there is one.
+    color: [f32; 3],
+    roughness: f32,
+}
+
+/// What a material says, before any picture is read.
+struct Look {
+    tint: [f32; 3],
+    alpha: Alpha,
+    metal: f32,
+    rough: f32,
+    unlit: bool,
+    /// How strongly glass bends light.
+    glass: Option<f32>,
+    glow: [f32; 3],
+    glow_scale: f32,
+    sheen: Option<Sheen>,
+    paint: Paint,
+    ints: Map<String, Json>,
+    vectors: Map<String, Json>,
+    /// Use and picture.
+    pictures: BTreeMap<&'static str, Picture>,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Look {
+            tint: [1.0; 3],
+            alpha: Alpha::Opaque,
+            metal: 0.0,
+            rough: 1.0,
+            unlit: false,
+            glass: None,
+            glow: [1.0; 3],
+            glow_scale: 1.0,
+            sheen: None,
+            paint: Paint::Tint { strength: 1.0, opacity: false },
+            ints: Map::new(),
+            vectors: Map::new(),
+            pictures: BTreeMap::new(),
+        }
+    }
+}
+
+/// The names the page's character shading reads.
+const EXTRA_INTS: [&str; 2] = ["F_USE_NPR_LIGHTING", "F_SOLID_COLOR_OUTLINE"];
+const EXTRA_VECTORS: [&str; 3] = ["g_vSolidOutlineTint", "TextureNprOutlineMask1", "TextureRimLightMask1"];
+const EXTRA_TEXTURES: [&str; 3] = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"];
+
+struct Params<'a>(&'a Material<'a>);
+
+impl Params<'_> {
+    fn on(&self, name: &str) -> bool {
+        self.int(name).is_some_and(|v| v > 0)
+    }
+    fn int(&self, name: &str) -> Option<i32> {
+        match self.0.get(Kind::Int, name) {
+            Some(Value::Int(v)) => Some(v),
+            _ => None,
+        }
+    }
+    fn float(&self, name: &str) -> Option<f32> {
+        match self.0.get(Kind::Float, name) {
+            Some(Value::Float(v)) if v.is_finite() => Some(v),
+            _ => None,
+        }
+    }
+    fn vector(&self, name: &str) -> Option<[f32; 4]> {
+        match self.0.get(Kind::Vector, name) {
+            Some(Value::Vector(v)) if v.iter().all(|x| x.is_finite()) => Some(v),
+            _ => None,
+        }
+    }
+    fn rgb(&self, name: &str) -> Option<[f32; 3]> {
+        self.vector(name).map(|[r, g, b, _]| [r, g, b])
+    }
+    /// The first of these slots that the material fills.
+    fn texture(&self, slots: &[&str]) -> Option<String> {
+        slots.iter().find_map(|s| match self.0.get(Kind::Texture, s) {
+            Some(Value::Texture(t)) if !t.is_empty() => Some(compiled(t)),
+            _ => None,
+        })
+    }
+}
+
+fn look(m: &Material) -> Look {
+    let p = Params(m);
+    let shader = m.shader().to_ascii_lowercase();
+    let (pbr, layered) = (shader == "pbr.vfx", shader.starts_with("environment_"));
+    let alpha = if ["F_ADVANCED_TRANSLUCENCY", "F_ADDITIVE_BLEND", "F_TRANSLUCENT"].iter().any(|f| p.on(f)) {
+        Alpha::Blend
+    } else if p.on("F_ALPHA_TEST") {
+        Alpha::Mask
+    } else {
+        Alpha::Opaque
+    };
+    let sheen = p.on("F_SHEEN").then(|| Sheen {
+        tint: p.rgb("g_vSheenColorTint1").unwrap_or([1.0; 3]),
+        color: p.rgb("TextureSheenColor1").unwrap_or([1.0; 3]),
+        roughness: p.vector("TextureSheenRoughness1").map(|v| v[0]).or(p.float("g_flSheenRoughness")).unwrap_or(0.5),
+    });
+    let strength = p.float("g_fVertexColorStrength1").unwrap_or(1.0);
+    let paint = if layered {
+        Paint::Layer { strength }
+    } else if (pbr && p.on("F_VERTEX_COLOR")) || ((pbr || shader == "generic.vfx") && p.on("F_PAINT_VERTEX_COLORS")) {
+        Paint::Tint { strength: if pbr { strength } else { 1.0 }, opacity: pbr && alpha != Alpha::Opaque }
+    } else {
+        Paint::None
+    };
+
+    let mut pictures = BTreeMap::new();
+    let first = |layer: &str, others: &[&str]| layered.then(|| p.texture(&[layer])).flatten().or_else(|| p.texture(others));
+    let color = first("g_tColor1", &["g_tColor", "g_tColorA", "g_tBaseColor", "g_tAlbedo"]);
+    let normal = first("g_tNormalRoughness1", &["g_tNormalRoughness", "g_tNormal"]);
+    let metal = match &color {
+        Some(c) if pbr && alpha == Alpha::Opaque => Some((c.clone(), 3)),
+        _ => p.texture(&["g_tMetalness", "g_tMetalnessMask"]).map(|t| (t, 0)),
+    };
+    let rough = match &normal {
+        Some(n) if pbr || layered => Some((n.clone(), 2)),
+        _ => p.texture(&["g_tRoughness"]).map(|t| (t, 0)),
+    };
+    let mut put = |used: &'static str, pic: Option<Picture>| {
+        if let Some(x) = pic {
+            pictures.insert(used, x);
+        }
+    };
+    put("color", color.map(if alpha == Alpha::Opaque { Picture::Opaque } else { Picture::Plain }));
+    put("normal", normal.map(|file| Picture::Normal { file, small: pbr }));
+    put("occlusion", p.texture(&["g_tAmbientOcclusion", "g_tOcclusion"]).map(Picture::Plain));
+    put("glow", p.texture(&["g_tSelfIllumMask", "g_tEmissive", "g_tSelfIllum"]).map(Picture::Large));
+    put("metal and rough", (rough.is_some() || metal.is_some()).then_some(Picture::MetalRough { rough, metal }));
+    if sheen.is_some() {
+        put("sheen", p.texture(&["g_tSheen"]).map(Picture::Plain));
+    }
+    for name in EXTRA_TEXTURES {
+        put(name, p.texture(&[name]).map(Picture::Plain));
+    }
+    Look {
+        tint: p.rgb("g_vColorTint1").unwrap_or([1.0; 3]),
+        alpha,
+        metal: p.vector("TextureMetalness1").map(|v| v[0]).or(p.float("g_flMetalness")).unwrap_or(0.0),
+        rough: p.vector("TextureRoughness1").map_or(1.0, |v| v[0]),
+        unlit: p.on("F_UNLIT"),
+        glass: (p.on("F_GLASS") || shader.ends_with("_glass.vfx")).then(|| p.float("g_flIOR").unwrap_or(1.5).clamp(1.0, 3.0)),
+        glow: p.rgb("g_vSelfIllumTint1").or(p.rgb("g_vSelfIllumTint")).unwrap_or([1.0; 3]),
+        glow_scale: p.float("g_flSelfIllumScale1").or(p.float("g_flSelfIllumScale")).unwrap_or(1.0),
+        sheen,
+        paint,
+        ints: EXTRA_INTS.iter().filter_map(|n| Some((n.to_string(), p.int(n)?.into()))).collect(),
+        vectors: EXTRA_VECTORS.iter().filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into()))).collect(),
+        pictures,
+    }
+}
+
+impl Look {
+    fn gltf(self, g: &mut Glb, name: &str, made: &BTreeMap<Picture, Vec<u8>>) -> Surface {
+        // The picture of a use, when it could be read.
+        let mut texture = |used: &str| {
+            let pic = self.pictures.get(used)?;
+            Some(g.picture(&format!("{pic:?}"), made.get(pic)?))
+        };
+        let index = |t: usize| json!({ "index": t });
+        let fraction = |c: [f32; 3]| c.map(|x| x.clamp(0.0, 1.0));
+        let [r, gr, b] = fraction(self.tint);
+        let mut pbr = json!({ "baseColorFactor": [r, gr, b, 1.0] });
+        if let Some(t) = texture("color") {
+            pbr["baseColorTexture"] = index(t);
+        }
+        let (mut metal, mut rough) = (self.metal.clamp(0.0, 1.0), self.rough.clamp(0.0, 1.0));
+        if let (Some(t), Some(Picture::MetalRough { rough: r, metal: m })) = (texture("metal and rough"), self.pictures.get("metal and rough")) {
+            pbr["metallicRoughnessTexture"] = index(t);
+            // A picture says it all: its number only scales it.
+            metal = if m.is_some() { 1.0 } else { metal };
+            rough = if r.is_some() { 1.0 } else { rough };
+        }
+        pbr["metallicFactor"] = metal.into();
+        pbr["roughnessFactor"] = rough.into();
+        let mut m = json!({ "name": name, "pbrMetallicRoughness": pbr });
+        for (used, key) in [("normal", "normalTexture"), ("occlusion", "occlusionTexture")] {
+            if let Some(t) = texture(used) {
+                m[key] = index(t);
+            }
+        }
+        let mut extensions = Map::new();
+        if let Some(t) = texture("glow") {
+            m["emissiveTexture"] = index(t);
+            m["emissiveFactor"] = fraction(self.glow).to_vec().into();
+            if self.glow_scale > 1.0 {
+                extensions.insert("KHR_materials_emissive_strength".into(), json!({ "emissiveStrength": self.glow_scale }));
+            }
+        }
+        if let Some(s) = &self.sheen {
+            let e = match texture("sheen") {
+                Some(t) => json!({
+                    "sheenColorFactor": fraction(s.tint), "sheenRoughnessFactor": 1.0,
+                    "sheenColorTexture": index(t), "sheenRoughnessTexture": index(t),
+                }),
+                None => json!({
+                    "sheenColorFactor": fraction(std::array::from_fn(|k| s.tint[k] * s.color[k])),
+                    "sheenRoughnessFactor": s.roughness.clamp(0.0, 1.0),
+                }),
+            };
+            extensions.insert("KHR_materials_sheen".into(), e);
+        }
+        if let Some(ior) = self.glass {
+            extensions.insert("KHR_materials_transmission".into(), json!({ "transmissionFactor": 0.9 }));
+            extensions.insert("KHR_materials_ior".into(), json!({ "ior": ior }));
+        }
+        if self.unlit {
+            extensions.insert("KHR_materials_unlit".into(), json!({}));
+        }
+        if self.glass.is_none() {
+            match self.alpha {
+                Alpha::Opaque => {}
+                Alpha::Mask => m["alphaMode"] = "MASK".into(),
+                Alpha::Blend => m["alphaMode"] = "BLEND".into(),
+            }
+        }
+        let textures: Map<String, Json> = EXTRA_TEXTURES.iter().filter_map(|n| Some((n.to_string(), texture(n)?.into()))).collect();
+        if !(self.ints.is_empty() && self.vectors.is_empty() && textures.is_empty()) {
+            m["extras"] = json!({ "source2": { "ints": self.ints, "vectors": self.vectors, "textures": textures } });
+        }
+        for name in EXTENSIONS {
+            if extensions.contains_key(name) {
+                g.extension(name);
+            }
+        }
+        if !extensions.is_empty() {
+            m["extensions"] = extensions.into();
+        }
+        Surface { gltf: m, paint: self.paint }
+    }
+}
+
+const EXTENSIONS: [&str; 5] =
+    ["KHR_materials_emissive_strength", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_ior", "KHR_materials_unlit"];
+
+/// A texture's largest mip within `edge` (0 = all of it). `None` for one that is missing, damaged or half-float.
+fn pixels(file: &str, files: &dyn FileResolver, edge: u32) -> Option<RgbaImage> {
+    let bytes = files.resolve(file)?;
+    let tex = Texture::parse(&bytes).ok()?;
+    let head = tex.header();
+    let last = head.mip_count.saturating_sub(1);
+    let mip = (0..last).find(|&m| edge == 0 || u32::from(head.width.max(head.height)) >> m <= edge).unwrap_or(last);
+    // All that is stored: a mesh's coordinates cover the padding too.
+    let img = tex.decode(mip, 0).ok()?;
+    matches!(img.pixels, Pixels::Rgba8(_)).then(|| sized(&img, edge, false).ok()).flatten()
+}
+
+/// A picture this small stands for "none".
+fn is_placeholder(file: &str, files: &dyn FileResolver) -> bool {
+    let size = files.resolve(file).and_then(|b| Texture::parse(&b).ok().map(|t| (t.header().width, t.header().height)));
+    size.is_none_or(|(w, h)| w.min(h) <= 4)
+}
+
+fn plain_normal([r, g, ..]: [u8; 4]) -> [u8; 4] {
+    let [x, y] = [r, g].map(|v| f32::from(v) / 127.5 - 1.0);
+    let z = (1.0 - x * x - y * y).max(0.0).sqrt();
+    [r, g, (z * 127.5 + 127.5).round() as u8, 255]
+}
+
+impl Picture {
+    fn make(&self, files: &dyn FileResolver, edge: u32) -> Option<Vec<u8>> {
+        let mut img = match self {
+            Picture::Large(f) | Picture::Normal { file: f, small: false } if is_placeholder(f, files) => return None,
+            Picture::Plain(f) | Picture::Opaque(f) | Picture::Large(f) | Picture::Normal { file: f, .. } => pixels(f, files, edge)?,
+            Picture::MetalRough { rough, metal } => {
+                let [rough, metal] = [rough, metal].map(|s| s.as_ref().and_then(|(f, channel)| Some((pixels(f, files, edge)?, *channel))));
+                let size = |s: &Option<(RgbaImage, usize)>| s.as_ref().map_or((0, 0), |(i, _)| i.dimensions());
+                let ((rw, rh), (mw, mh)) = (size(&rough), size(&metal));
+                let (w, h) = (rw.max(mw), rh.max(mh));
+                if w == 0 {
+                    return None;
+                }
+                let at = |s: &Option<(RgbaImage, usize)>, x: u32, y: u32| s.as_ref().map(|(i, c)| i.get_pixel(x * i.width() / w, y * i.height() / h).0[*c]);
+                RgbaImage::from_fn(w, h, |x, y| image::Rgba([0, at(&rough, x, y).unwrap_or(255), at(&metal, x, y).unwrap_or(0), 255]))
+            }
+        };
+        match self {
+            Picture::Opaque(_) => img.pixels_mut().for_each(|p| p.0[3] = 255),
+            Picture::Normal { .. } => img.pixels_mut().for_each(|p| p.0 = plain_normal(p.0)),
+            _ => {}
+        }
+        png(img)
+    }
+}
+
+fn png(img: RgbaImage) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let writer = PngEncoder::new_with_quality(Cursor::new(&mut out), CompressionType::Fast, FilterType::Adaptive);
+    let see_through = img.pixels().any(|p| p.0[3] != 255);
+    let img = DynamicImage::from(img);
+    if see_through { img.write_with_encoder(writer) } else { img.into_rgb8().write_with_encoder(writer) }.ok()?;
+    Some(out)
+}
+
+/// Decoded pixels held at a time.
+const HELD: u64 = 256 << 20;
+
+/// Every picture once, on a few threads.
+fn make(wanted: &BTreeSet<&Picture>, files: &dyn FileResolver, edge: u32) -> BTreeMap<Picture, Vec<u8>> {
+    let wanted: Vec<&Picture> = wanted.iter().copied().collect();
+    // Three pictures of this size a job: two sources and what they become.
+    let side = u64::from(if edge == 0 { 4096 } else { edge });
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let threads = ((HELD / (side * side * 12)) as usize).clamp(1, cores.min(8)).min(wanted.len());
+    let (next, done) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                while let Some(p) = wanted.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    // A picture that cannot be read leaves its place empty.
+                    if let Some(png) = contained(|| Ok(p.make(files, edge))).ok().flatten() {
+                        done.lock().unwrap_or_else(|e| e.into_inner()).insert((*p).clone(), png);
+                    }
+                }
+            });
+        }
+    });
+    done.into_inner().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The materials at these paths, their pictures at most `edge` pixels on the long side. A material that
+/// is missing is plain white, a picture that is missing is left out.
+pub(crate) fn surfaces(g: &mut Glb, paths: &[&str], files: &dyn FileResolver, edge: u32) -> Vec<Surface> {
+    let looks: Vec<Look> =
+        paths.iter().map(|p| files.resolve(&compiled(p)).and_then(|b| Material::parse(&b).ok().map(|m| look(&m))).unwrap_or_default()).collect();
+    let made = make(&looks.iter().flat_map(|l| l.pictures.values()).collect(), files, edge);
+    looks.into_iter().zip(paths).map(|(l, p)| l.gltf(g, file_name(p), &made)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::material;
+    use crate::tests::vtex;
+
+    /// One material, and textures as their edge and one colour.
+    struct Files(Vec<u8>, Vec<(&'static str, u16, [u8; 4])>);
+    impl FileResolver for Files {
+        fn resolve(&self, path: &str) -> Option<Vec<u8>> {
+            if path == "m.vmat_c" {
+                return Some(self.0.clone());
+            }
+            if path == "half.vtex_c" {
+                return Some(vtex(10, 0, (8, 8), 1, &[], &[0; 512]));
+            }
+            let (_, edge, color) = self.1.iter().find(|t| path == format!("{}.vtex_c", t.0))?;
+            Some(vtex(4, 0, (*edge, *edge), 1, &[], &color.repeat(usize::from(*edge).pow(2))))
+        }
+    }
+
+    struct Made(Json, Paint, Vec<u8>);
+    impl Made {
+        /// Size and first pixel of the texture a place of the material names.
+        fn picture(&self, at: &str) -> Option<(u32, [u8; 4])> {
+            let j = &self.0;
+            let t = j.pointer(&format!("/materials/0/{at}"))?;
+            let t = t.get("index").unwrap_or(t).as_u64()? as usize;
+            let v = &j["bufferViews"][j["images"][j["textures"][t]["source"].as_u64()? as usize]["bufferView"].as_u64()? as usize];
+            let (at, n) = (v["byteOffset"].as_u64()? as usize, v["byteLength"].as_u64()? as usize);
+            let img = image::load_from_memory(&self.2[at..at + n]).unwrap().to_rgba8();
+            Some((img.width(), img.get_pixel(0, 0).0))
+        }
+        fn at(&self, at: &str) -> &Json {
+            self.0.pointer(&format!("/materials/0/{at}")).unwrap_or(&Json::Null)
+        }
+        fn near(&self, at: &str, want: &[f64]) {
+            let v = self.at(at);
+            let v: Vec<f64> = v.as_array().map_or_else(|| vec![v.as_f64().unwrap()], |a| a.iter().map(|x| x.as_f64().unwrap()).collect());
+            assert!(v.len() == want.len() && v.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{at}: {v:?}, not {want:?}");
+        }
+    }
+
+    fn made(vmat: Vec<u8>, textures: &[(&'static str, u16, [u8; 4])]) -> Made {
+        let mut g = Glb::new();
+        let s = surfaces(&mut g, &["m.vmat"], &Files(vmat, textures.to_vec()), 0).remove(0);
+        g.push(crate::glb::List::Materials, s.gltf);
+        let glb = g.finish(vec![]).unwrap();
+        let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        Made(serde_json::from_slice(&glb[20..20 + n]).unwrap(), s.paint, glb[28 + n..].to_vec())
+    }
+
+    const RED: [u8; 4] = [200, 0, 0, 90];
+    const FLAT: [u8; 4] = [128, 128, 60, 255];
+    const COLOR: &str = "pbrMetallicRoughness/baseColorTexture";
+    const BOTH: &str = "pbrMetallicRoughness/metallicRoughnessTexture";
+
+    #[test]
+    fn each_slot_goes_to_its_place() {
+        let of = |shader: &str, slot: &str| made(material(shader, &[], &[], &[], &[(slot, "t.vtex")]), &[("t", 8, RED)]);
+        for slot in ["g_tColor", "g_tColorA", "g_tBaseColor", "g_tAlbedo"] {
+            assert_eq!(of("pbr.vfx", slot).picture(COLOR), Some((8, [200, 0, 0, 255])), "{slot}");
+        }
+        assert!(of("pbr.vfx", "g_tColor1").picture(COLOR).is_none());
+        assert!(of("environment_layer.vfx", "g_tColor1").picture(COLOR).is_some());
+        for slot in ["g_tNormalRoughness", "g_tNormal"] {
+            assert!(of("pbr.vfx", slot).picture("normalTexture").is_some(), "{slot}");
+        }
+        assert!(of("environment_layer.vfx", "g_tNormalRoughness1").picture("normalTexture").is_some());
+        for slot in ["g_tAmbientOcclusion", "g_tOcclusion"] {
+            assert_eq!(of("pbr.vfx", slot).picture("occlusionTexture"), Some((8, RED)), "{slot}");
+        }
+        for slot in ["g_tSelfIllumMask", "g_tEmissive", "g_tSelfIllum"] {
+            assert!(of("pbr.vfx", slot).picture("emissiveTexture").is_some(), "{slot}");
+        }
+        for slot in ["g_tMetalness", "g_tMetalnessMask"] {
+            assert_eq!(of("generic.vfx", slot).picture(BOTH), Some((8, [0, 255, 200, 255])), "{slot}");
+        }
+        assert_eq!(of("generic.vfx", "g_tRoughness").picture(BOTH), Some((8, [0, 200, 0, 255])));
+        // The first layer wins over the plain slot.
+        let both = material("environment_blend.vfx", &[], &[], &[], &[("g_tColor", "a.vtex"), ("g_tColor1", "t.vtex")]);
+        assert_eq!(made(both, &[("t", 8, RED), ("a", 8, FLAT)]).picture(COLOR), Some((8, [200, 0, 0, 255])));
+    }
+
+    #[test]
+    fn one_picture_holds_metal_and_rough() {
+        let slots = [("g_tColor", "t.vtex"), ("g_tNormalRoughness", "n.vtex")];
+        let vectors = [("TextureRoughness1", [0.3; 4]), ("TextureMetalness1", [0.4; 4])];
+        let m = made(material("pbr.vfx", &[], &[], &vectors, &slots), &[("t", 8, RED), ("n", 16, FLAT)]);
+        assert_eq!(m.picture(BOTH), Some((16, [0, 60, 90, 255])));
+        m.near("pbrMetallicRoughness/metallicFactor", &[1.0]);
+        m.near("pbrMetallicRoughness/roughnessFactor", &[1.0]);
+        // Alpha that thins the picture out is no metal.
+        let m = made(material("pbr.vfx", &[("F_TRANSLUCENT", 1)], &[], &vectors, &slots), &[("t", 8, RED), ("n", 16, FLAT)]);
+        assert_eq!((m.picture(BOTH), m.picture(COLOR)), (Some((16, [0, 60, 0, 255])), Some((8, RED))));
+        m.near("pbrMetallicRoughness/metallicFactor", &[0.4]);
+        let m = made(material("generic.vfx", &[], &[], &vectors, &[]), &[]);
+        assert_eq!(m.picture(BOTH), None);
+        m.near("pbrMetallicRoughness/metallicFactor", &[0.4]);
+        m.near("pbrMetallicRoughness/roughnessFactor", &[0.3]);
+    }
+
+    #[test]
+    fn alpha_modes_and_flags() {
+        let of = |shader: &str, ints: &[(&str, i64)]| made(material(shader, ints, &[("g_flIOR", 9.0)], &[], &[]), &[]);
+        assert!(of("pbr.vfx", &[]).at("alphaMode").is_null());
+        assert_eq!(of("pbr.vfx", &[("F_ALPHA_TEST", 1)]).at("alphaMode"), "MASK");
+        for f in ["F_TRANSLUCENT", "F_ADDITIVE_BLEND", "F_ADVANCED_TRANSLUCENCY"] {
+            assert_eq!(of("pbr.vfx", &[(f, 1), ("F_ALPHA_TEST", 1)]).at("alphaMode"), "BLEND", "{f}");
+        }
+        for m in [of("pbr.vfx", &[("F_GLASS", 1), ("F_TRANSLUCENT", 1)]), of("some_glass.vfx", &[])] {
+            assert!(m.at("alphaMode").is_null());
+            m.near("extensions/KHR_materials_transmission/transmissionFactor", &[0.9]);
+            m.near("extensions/KHR_materials_ior/ior", &[3.0]);
+            assert_eq!(m.0["extensionsUsed"], json!(["KHR_materials_ior", "KHR_materials_transmission"]));
+        }
+        assert!(of("pbr.vfx", &[("F_UNLIT", 1)]).at("extensions/KHR_materials_unlit").is_object());
+    }
+
+    #[test]
+    fn glow_needs_a_real_picture() {
+        let of = |edge, scale| {
+            let vectors = [("g_vSelfIllumTint1", [0.5, 1.0, 0.25, 0.0])];
+            made(material("pbr.vfx", &[], &[("g_flSelfIllumScale1", scale)], &vectors, &[("g_tSelfIllumMask", "t.vtex")]), &[("t", edge, RED)])
+        };
+        let m = of(8, 3.0);
+        m.near("emissiveFactor", &[0.5, 1.0, 0.25]);
+        m.near("extensions/KHR_materials_emissive_strength/emissiveStrength", &[3.0]);
+        assert!(of(8, 1.0).at("extensions").is_null());
+        assert!(of(4, 3.0).at("emissiveFactor").is_null() && of(4, 3.0).at("extensions").is_null());
+    }
+
+    #[test]
+    fn small_normals_count_only_where_they_carry_roughness() {
+        let of = |shader: &str| made(material(shader, &[], &[], &[], &[("g_tNormal", "t.vtex")]), &[("t", 4, FLAT)]).picture("normalTexture");
+        assert!(of("pbr.vfx").is_some() && of("generic.vfx").is_none());
+    }
+
+    #[test]
+    fn sheen_is_not_counted_twice() {
+        // The compiler put both vectors into the picture.
+        let vectors = [("TextureSheenColor1", [0.5; 4]), ("g_vSheenColorTint1", [0.5, 1.0, 1.0, 0.0]), ("TextureSheenRoughness1", [0.25; 4])];
+        let m = made(material("pbr.vfx", &[("F_SHEEN", 1)], &[], &vectors, &[("g_tSheen", "t.vtex")]), &[("t", 8, RED)]);
+        m.near("extensions/KHR_materials_sheen/sheenColorFactor", &[0.5, 1.0, 1.0]);
+        m.near("extensions/KHR_materials_sheen/sheenRoughnessFactor", &[1.0]);
+        assert_eq!(m.picture("extensions/KHR_materials_sheen/sheenRoughnessTexture"), Some((8, RED)));
+        let m = made(material("pbr.vfx", &[("F_SHEEN", 1)], &[], &vectors, &[]), &[]);
+        m.near("extensions/KHR_materials_sheen/sheenColorFactor", &[0.25, 0.5, 0.5]);
+        m.near("extensions/KHR_materials_sheen/sheenRoughnessFactor", &[0.25]);
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_left_out() {
+        for t in ["gone.vtex", "half.vtex"] {
+            let m = made(material("pbr.vfx", &[], &[], &[], &[("g_tColor", t)]), &[]);
+            assert_eq!((m.picture(COLOR), m.picture(BOTH)), (None, None), "{t}");
+        }
+        for vmat in [vec![], b"not a material".to_vec()] {
+            let m = made(vmat, &[]);
+            assert_eq!((m.at("name"), m.1), (&json!("m.vmat"), Paint::Tint { strength: 1.0, opacity: false }));
+            m.near("pbrMetallicRoughness/baseColorFactor", &[1.0; 4]);
+        }
+    }
+
+    #[test]
+    fn extras_hold_only_what_the_page_reads() {
+        let ints = [("F_USE_NPR_LIGHTING", 1), ("F_SOLID_COLOR_OUTLINE", 0), ("F_GLASS", 0)];
+        let vectors =
+            [("g_vSolidOutlineTint", [0.5; 4]), ("TextureNprOutlineMask1", [1.0; 4]), ("TextureRimLightMask1", [0.0; 4]), ("g_vColorTint1", [1.0; 4])];
+        let slots = [("g_tNprOutlineMask", "t.vtex"), ("g_tTintMaskRimLightMask", "t.vtex"), ("g_tNprTransmissiveColor", "n.vtex"), ("g_tColor", "t.vtex")];
+        let m = made(material("pbr.vfx", &ints, &[], &vectors, &slots), &[("t", 8, RED), ("n", 8, FLAT)]);
+        let x = m.at("extras/source2");
+        assert_eq!(x["ints"], json!({ "F_USE_NPR_LIGHTING": 1, "F_SOLID_COLOR_OUTLINE": 0 }));
+        assert_eq!(x["vectors"].as_object().unwrap().len(), 3);
+        assert_eq!(x["textures"].as_object().unwrap().len(), 3);
+        assert_eq!(m.picture("extras/source2/textures/g_tNprTransmissiveColor"), Some((8, FLAT)));
+        // One picture for both masks.
+        assert_eq!(x["textures"]["g_tNprOutlineMask"], x["textures"]["g_tTintMaskRimLightMask"]);
+        assert!(made(material("pbr.vfx", &[], &[], &[], &[]), &[]).at("extras").is_null());
+    }
+
+    #[test]
+    fn pictures_come_from_a_mip_within_the_edge() {
+        // Mips lie smallest first: 4x4 green, then 8x8 red.
+        let file = vtex(4, 0, (8, 8), 2, &[], &[[0, 200, 0, 255].repeat(16), [200, 0, 0, 255].repeat(64)].concat());
+        struct One(Vec<u8>);
+        impl FileResolver for One {
+            fn resolve(&self, _: &str) -> Option<Vec<u8>> {
+                Some(self.0.clone())
+            }
+        }
+        for (edge, want) in [(0, (8, [200, 0, 0, 255])), (8, (8, [200, 0, 0, 255])), (4, (4, [0, 200, 0, 255])), (2, (2, [0, 200, 0, 255]))] {
+            let img = pixels("t.vtex_c", &One(file.clone()), edge).unwrap();
+            assert_eq!((img.width(), img.get_pixel(0, 0).0), want, "{edge}");
+        }
+    }
+}
