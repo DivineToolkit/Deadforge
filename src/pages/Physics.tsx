@@ -143,7 +143,10 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       const s = whole(inf.settings);
       builtFor.current = addedKey(s);
       setInfo(inf);
-      const bones = await coreInvoke<AddInfo>("phys_bones", { path: p }).catch(() => null);
+      const bones = await coreInvoke<AddInfo>("phys_bones", { path: p }).catch((e) => {
+        if (request === modelRequest.current) setErr(`Can't add physics to this model: ${e}`);
+        return null;
+      });
       if (request !== modelRequest.current) return;
       setOffer(bones);
       resetSettings(s);
