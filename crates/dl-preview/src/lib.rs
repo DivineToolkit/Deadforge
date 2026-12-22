@@ -28,7 +28,9 @@ use s2_texture::{Flags, Image, Pixels, Texture};
 
 /// Looks up a compiled resource (`.vmat_c`, `.vtex_c`) by its path inside the game.
 /// Implement this over your open VPK so models can find their textures.
-pub use morphic::model::FileResolver;
+pub trait FileResolver: Sync {
+    fn resolve(&self, compiled_path: &str) -> Option<Vec<u8>>;
+}
 
 #[derive(Debug)]
 pub enum PreviewError {
@@ -227,7 +229,7 @@ struct Transcoding<'a> {
     max_edge: u32,
 }
 
-impl FileResolver for Transcoding<'_> {
+impl morphic::model::FileResolver for Transcoding<'_> {
     fn resolve(&self, path: &str) -> Option<Vec<u8>> {
         let bytes = self.inner.resolve(path)?;
         if path.ends_with(".vtex_c") {
