@@ -39,7 +39,7 @@ const remember = (p: string | null) => {
 type DirResult = { folders: { name: string; file_count: number }[]; files: EntryInfo[] };
 
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-const fileName = (p: string) => p.split(/[\/]/).pop() ?? p;
+const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 /** What the app shell shows about the opened mod. */
 export type Opened = { path: string; files: number; game: string | null };

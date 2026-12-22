@@ -23,7 +23,7 @@ function greeting(d = new Date()) {
   if (h >= 12 && h < 18) return "Good afternoon";
   return "Good evening";
 }
-const fileName = (p: string) => p.split(/[\/]/).pop() ?? p;
+const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 /**
  * The opening screen: asks for a name on first launch, then greets and offers to pick up the
