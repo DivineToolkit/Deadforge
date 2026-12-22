@@ -403,7 +403,9 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       // Sample all local animation tracks before writing simulated world matrices.
       mixer = new THREE.AnimationMixer(model);
       action = mixer.clipAction(clip);
-      action.setLoop(THREE.LoopRepeat, Infinity);
+      // A single pose cannot go round: its time would be no number.
+      action.setLoop(clip.duration > 0 ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+      action.clampWhenFinished = true;
       action.play();
       lastTime = 0;
       mixer.update(0);

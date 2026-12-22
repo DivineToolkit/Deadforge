@@ -160,7 +160,8 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
   const cur = clips.find((c) => c.index === current) ?? null;
   // The list holds hundreds of clips: keep the played one in sight.
   const row = useRef<HTMLButtonElement>(null);
-  useEffect(() => row.current?.scrollIntoView({ block: "nearest" }), [current, tab]);
+  // It gives a promise back, which is no clean-up.
+  useEffect(() => void row.current?.scrollIntoView({ block: "nearest" }), [current, tab]);
 
   return (
     <div className="vw-body">

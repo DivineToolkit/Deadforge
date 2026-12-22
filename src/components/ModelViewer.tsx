@@ -207,6 +207,9 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
     }
   }
 
+  // A single pose cannot go round: its time would be no number.
+  const loops = () => (loopOn && clipDuration > 0 ? THREE.LoopRepeat : THREE.LoopOnce);
+
   function report(force = false) {
     const now = performance.now();
     if (!force && now - lastReport < 66) return; // ~15 updates a second is plenty for a slider
@@ -372,10 +375,10 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
       }
       mixer.timeScale = speed;
       action = mixer.clipAction(clip);
-      action.setLoop(loopOn ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+      clipDuration = clip.duration;
+      action.setLoop(loops(), Infinity);
       action.clampWhenFinished = true;
       action.reset().play();
-      clipDuration = clip.duration;
       playing = true;
       startLoop();
       report(true);
@@ -403,7 +406,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
 
     setLoop(on) {
       loopOn = on;
-      action?.setLoop(on ? THREE.LoopRepeat : THREE.LoopOnce, Infinity);
+      action?.setLoop(loops(), Infinity);
     },
 
     seek(seconds) {
