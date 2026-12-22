@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Playable, Probe, RendererInfo, Vec3 } from "./info";
-import { COLOR_AT, drawOrder, RECORD_BYTES, RECORD_FLOATS, SHEET_SLOTS, type Batch, type Frame, type TexturePacket } from "./packet";
+import { COLOR_AT, drawOrder, framing, RECORD_BYTES, RECORD_FLOATS, SHEET_SLOTS, type Batch, type Frame, type TexturePacket } from "./packet";
 import { BLEND, MAX_TEXTURES, OUTPUT_FRAGMENT, OUTPUT_VERTEX, spriteFragment, spriteVertex } from "./shaders";
 
 /** Metres in an inch: the page's space is in metres. */
@@ -261,9 +261,19 @@ export class EffectScene {
 
   /** Stands where the whole effect is seen. */
   aim(probe: Probe | null) {
-    const d = (probe?.distance ?? 200) * INCH;
-    this.camera.position.set(d * 0.35, d * 0.3, d * 0.88);
-    this.controls.target.set(0, 0, 0);
+    this.stand([0, 0, 0], probe?.distance ?? 200);
+  }
+
+  /** Stands before what a frame shows. */
+  aimAt(frame: Frame) {
+    const f = framing(frame);
+    if (f) this.stand(f.center, f.distance);
+  }
+
+  private stand(center: Vec3, distance: number) {
+    const d = distance * INCH;
+    this.controls.target.set(...center).applyMatrix4(TO_PAGE);
+    this.camera.position.set(d * 0.35, d * 0.3, d * 0.88).add(this.controls.target);
     // Squares of a hand's width up to several metres.
     const square = 10 ** Math.round(Math.log10(d / 8));
     this.grid.scale.setScalar(square);

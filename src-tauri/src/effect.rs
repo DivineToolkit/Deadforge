@@ -262,7 +262,12 @@ pub fn effect_abilities(state: State<AppState>) -> Result<Vec<Ability>, String> 
         effects_in(a, &mut effects);
         if !effects.is_empty() {
             let name = names.get(&code.to_ascii_lowercase()).filter(|n| !n.is_empty()).cloned();
-            out.push(Ability { heroes: owners.get(code.as_str()).cloned().unwrap_or_default(), code: code.clone(), name, effects: effects.into_iter().collect() });
+            out.push(Ability {
+                heroes: owners.get(code.as_str()).cloned().unwrap_or_default(),
+                code: code.clone(),
+                name,
+                effects: effects.into_iter().collect(),
+            });
         }
     }
     Ok(out)

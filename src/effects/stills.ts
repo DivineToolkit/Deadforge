@@ -6,6 +6,7 @@ import { EffectScene } from "./scene";
 const [WIDTH, HEIGHT] = [112, 84];
 /** Textures need no more pixels than this in so small a picture. */
 const MOST = 128;
+const BRIGHT = 150;
 
 const made = new Map<string, Promise<string | null>>();
 let last: Promise<unknown> = Promise.resolve();
@@ -23,6 +24,20 @@ function studio(): EffectScene {
   return scene;
 }
 
+/** How bright the brightest hundredth of a picture is, 0 to 255. */
+async function brightness(url: string): Promise<number> {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  const c = document.createElement("canvas");
+  [c.width, c.height] = [WIDTH, HEIGHT];
+  const g = c.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0, WIDTH, HEIGHT);
+  const { data } = g.getImageData(0, 0, WIDTH, HEIGHT);
+  const all = Array.from({ length: WIDTH * HEIGHT }, (_, i) => Math.max(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]));
+  return all.sort((a, b) => b - a)[Math.floor(all.length / 100)];
+}
+
 async function make(path: string): Promise<string | null> {
   const info = await openStill(path);
   const session = info.session;
@@ -34,8 +49,16 @@ async function make(path: string): Promise<string | null> {
     const s = studio();
     s.load(info, textures);
     s.aim(info.probe);
+    if (frames[0]) s.aimAt(frames[0]);
     s.show(frames[0] ?? null);
-    const picture = s.picture();
+    s.exposure(1);
+    let picture = s.picture();
+    // A dark one would look empty at this size.
+    const light = await brightness(picture);
+    if (light < BRIGHT) {
+      s.exposure(Math.min(8, (BRIGHT / Math.max(light, 1)) ** 2.2));
+      picture = s.picture();
+    }
     s.clear();
     return picture;
   } finally {

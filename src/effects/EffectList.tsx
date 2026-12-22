@@ -1,5 +1,6 @@
 // The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { effectFolder, effectName, filterEffects, visibleRows, type EffectFile } from "./list";
 import { KINDS, type Ability, type Kind, type Known, type Plays } from "./tree";
 
@@ -61,6 +62,16 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   // Another search starts at its first result.
   useEffect(() => void box.current?.scrollTo({ top: 0 }), [search, mine, hero, ability, kind, plays]);
 
+  // An effect opened from elsewhere, such as the one of the last time, is brought into view.
+  const mineNow = useRef<string | null>(null);
+  useEffect(() => {
+    const i = picked && picked !== mineNow.current ? found.findIndex((f) => f.path === picked) : -1;
+    if (i < 0 || !height) return;
+    mineNow.current = picked;
+    const el = box.current!;
+    if (i * ROW < el.scrollTop || (i + 1) * ROW > el.scrollTop + height) el.scrollTo({ top: Math.max(0, i * ROW - height / 2) });
+  }, [picked, found, height]);
+
   const move = (e: React.KeyboardEvent) => {
     const page = Math.max(1, Math.floor(height / ROW) - 1);
     const by = ({ ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page } as Record<string, number>)[e.key];
@@ -121,12 +132,17 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           <option value="">Plays or not</option>
           <option value="fully">Plays fully</option>
           <option value="partly">Plays partly</option>
-          <option value="nothing">Does not play</option>
+          <option value="nothing">Nothing to see yet</option>
         </select>
       </div>
       {indexFault && <p className="efx-none small vfx-err">{indexFault}</p>}
       <div className="efx-count muted small">
         <span>{found.length === files.length ? `${files.length.toLocaleString()} effects` : `${found.length.toLocaleString()} of ${files.length.toLocaleString()} effects`}</span>
+        {!known && !indexFault && files.length > 0 && (
+          <span className="efx-reading" title="The filters below the search, class names and “Started by” work once this is done">
+            <Loader2 size={11} className="spin" /> reading parts…
+          </span>
+        )}
         {isNarrow && (
           <button
             className="chip"
