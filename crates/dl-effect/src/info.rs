@@ -2,6 +2,8 @@
 
 use serde::Serialize;
 
+pub use crate::settings::{Setting, Shown};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PartState {
@@ -9,6 +11,8 @@ pub enum PartState {
     Exact,
     /// Runs, with the differences named.
     About,
+    /// Runs, but nobody checked what it needs from the game.
+    Unsure,
     /// Does not run; the rest does.
     Missing,
     /// The game does not run it either; the reason says why.
@@ -17,13 +21,20 @@ pub enum PartState {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Part {
+    /// Position in the file's list.
+    pub index: usize,
     pub class: String,
     pub state: PartState,
     pub reasons: Vec<String>,
+    /// The file lets it run only once the effect is told to end.
+    pub at_end: bool,
+    pub settings: Vec<Setting>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PartList {
+    /// The member of the file that holds the list.
+    pub key: &'static str,
     pub name: &'static str,
     pub parts: Vec<Part>,
 }
@@ -50,7 +61,10 @@ pub struct TextureUse {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Renderer {
+    /// The number its batches carry: the position in the file's list, counted on over the systems that play together.
     pub index: usize,
+    /// Which of the systems that play together it belongs to.
+    pub system: usize,
     pub blend: &'static str,
     pub orientation: u8,
     /// Far to near, else as stored.
@@ -84,6 +98,11 @@ pub struct Table {
 pub struct Texture {
     pub name: String,
     pub error: Option<String>,
+    pub width: u32,
+    pub height: u32,
+    /// Sequences and pictures of its sprite sheet; 0 without one.
+    pub sequences: usize,
+    pub frames: usize,
 }
 
 /// What the first seconds of an effect show.
@@ -99,6 +118,59 @@ pub struct Probe {
     pub distance: f32,
     /// A sprite is lit by the map in the game.
     pub lit: bool,
+    /// The frame that shows the most.
+    pub best: u32,
+}
+
+/// A control point an effect reads and does not put anywhere itself: the game sets it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PointUse {
+    pub point: i64,
+    /// Read as a place, and as a number or colour.
+    pub is_place: bool,
+    pub is_value: bool,
+    /// Who reads it.
+    pub classes: Vec<String>,
+    /// Where the preview puts it at first.
+    pub start: [f32; 3],
+    /// That is where the file's author put it to look at the effect.
+    pub from_file: bool,
+}
+
+/// How many parts run, by how well.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Counts {
+    pub exact: usize,
+    pub about: usize,
+    pub unsure: usize,
+    pub missing: usize,
+    pub off: usize,
+}
+
+impl Counts {
+    pub(crate) fn of(lists: &[PartList]) -> Counts {
+        let mut n = Counts::default();
+        for p in lists.iter().flat_map(|l| &l.parts) {
+            *match p.state {
+                PartState::Exact => &mut n.exact,
+                PartState::About => &mut n.about,
+                PartState::Unsure => &mut n.unsure,
+                PartState::Missing => &mut n.missing,
+                PartState::Off => &mut n.off,
+            } += 1;
+        }
+        n
+    }
+}
+
+/// How much of an effect the preview can play.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Plays {
+    /// No part is missing.
+    Fully,
+    Partly,
+    Nothing,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -111,11 +183,34 @@ pub struct EffectInfo {
     /// What the system itself asks for and does not get.
     pub system: Vec<String>,
     pub children: Vec<Child>,
-    /// Control points past 0 it reads. The game sets them; here they are zero.
-    pub points: Vec<i64>,
+    /// Control points past 0 that the game sets.
+    pub points: Vec<PointUse>,
     pub textures: Vec<Texture>,
     pub renderers: Vec<Renderer>,
     pub max_particles: usize,
     /// `None` when it does not play.
+    pub probe: Option<Probe>,
+}
+
+/// One system of an effect that plays with its children.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Member {
+    pub path: String,
+    /// Positions in the lists of children from the effect down to this system.
+    pub place: Vec<usize>,
+    /// Seconds after the effect begins.
+    pub delay: f32,
+    /// It, or one above it, begins only when the effect is told to end.
+    pub at_end: bool,
+}
+
+/// An effect that plays with its children, each simulated on its own: never exact.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JointInfo {
+    pub table: Table,
+    pub members: Vec<Member>,
+    pub points: Vec<PointUse>,
+    pub textures: Vec<Texture>,
+    pub renderers: Vec<Renderer>,
     pub probe: Option<Probe>,
 }

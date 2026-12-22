@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { COLOR_AT, drawOrder, PARAMS, POSITION_AT, readFrames, readTexture, RECORD_BYTES, RECORD_FLOATS } from "../src/effects/packet.ts";
 
 // Written by the tests of `crates/dl-effect`.
-const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v1.bin", import.meta.url));
+const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v2.bin", import.meta.url));
 const fixture = () => file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
 
 test("the page reads the frames the backend packs", () => {
@@ -13,9 +13,9 @@ test("the page reads the frames the backend packs", () => {
   assert.equal(frames.length, 2);
   assert.deepEqual([frames[0].tick, frames[0].batches.length], [0, 0]);
   const f = frames[1];
-  assert.deepEqual([f.tick, f.time, f.alive, f.finished], [1, 0.5, 2, true]);
+  assert.deepEqual([f.tick, f.time, f.alive, f.finished, f.systems], [1, 0.5, 3, true, [1, 2]]);
   const [b] = f.batches;
-  assert.deepEqual([f.batches.length, b.renderer, b.count], [1, 3, 2]);
+  assert.deepEqual([f.batches.length, b.renderer, b.count], [1, 7, 2]);
   assert.deepEqual(PARAMS.map((p) => b.params[p]), Array.from({ length: 17 }, (_, i) => i + 1));
   assert.deepEqual([...b.textures], [1, 2, 3, 4, 5, 6, 7, 8]);
   for (const i of [0, 1]) {

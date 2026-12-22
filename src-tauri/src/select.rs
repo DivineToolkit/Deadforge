@@ -52,7 +52,7 @@ fn game_path(text: &str) -> Option<String> {
     Some(game_file(&path).to_ascii_lowercase())
 }
 
-fn vdata(l: &Layers, path: &str) -> Result<Value, String> {
+pub(crate) fn vdata(l: &Layers, path: &str) -> Result<Value, String> {
     let b = l.read(path).map_err(|e| format!("{path}: {e}"))?;
     s2_resource::kv3::data_document(&b, Default::default()).map(|d| d.to_value()).map_err(|e| format!("{path}: {e}"))
 }

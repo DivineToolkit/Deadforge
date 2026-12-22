@@ -6,13 +6,17 @@ mod open;
 pub mod packet;
 mod points;
 mod session;
+mod settings;
 mod sim;
 mod texture;
+mod tree;
 
-pub use info::EffectInfo;
-pub use open::Effect;
-pub use session::{Change, Session};
+pub use info::{EffectInfo, JointInfo};
+pub use open::{Effect, Joint};
+pub use session::{Change, Off, Placed, Session};
 pub use sim::{Cast, Tables};
+pub use texture::MOST_PIXELS;
+pub use tree::{read_entries, tree, Entry, Index, Node};
 
 /// Where an effect's files come from: the open mod over the game.
 pub trait Files: Send + Sync {

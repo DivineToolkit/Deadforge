@@ -3,12 +3,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use s2_kv3::Seg;
+use s2_particle::typed::Value;
 use s2_particle::{List, ParticleFile};
 use s2_particle_sim as engine;
 use s2_particle_sim::draw::{BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteSettings};
 
 use crate::info::{Part, PartList, PartState, TableState};
 use crate::packet::{put_f32s, put_u32, PARAMS};
+use crate::points;
 
 /// The engine's random numbers and noise.
 #[derive(Clone)]
@@ -52,6 +55,20 @@ impl Program {
         engine::Program::build(file).map(|p| Program(Arc::new(p))).map_err(|e| e.to_string())
     }
 
+    /// The same without some functions, by list and position: their switch in the file is turned off on a copy.
+    pub fn without(file: &ParticleFile, off: &[(List, usize)]) -> Result<Program, String> {
+        if off.is_empty() {
+            return Program::build(file);
+        }
+        let mut file = file.clone();
+        file.upgrade().map_err(|e| e.to_string())?;
+        for (list, index) in off {
+            let mut f = file.function_mut(*list, *index).map_err(|e| e.to_string())?;
+            f.set("m_bDisableOperator", &Value::Bool(true)).map_err(|e| e.to_string())?;
+        }
+        Program::build(&file)
+    }
+
     pub fn max_particles(&self) -> usize {
         self.0.definition().max_particles
     }
@@ -61,16 +78,22 @@ impl Program {
         let functions = &self.0.report().functions;
         let part = |f: &engine::FunctionReport| {
             let (state, reasons) = match &f.state {
+                // What a class reads of the control points is not in the toolkit's report.
+                engine::State::Implemented if !points::is_known(&f.class) => {
+                    (PartState::Unsure, vec!["the preview cannot say what it needs from the game".into()])
+                }
                 engine::State::Implemented => (PartState::Exact, Vec::new()),
                 engine::State::Approximate(r) => (PartState::About, r.iter().map(reason).collect()),
                 engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
                 engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
             };
+            let at_end = f.endcap_only;
             let (state, reasons) = if f.disabled { (PartState::Off, vec!["it is turned off in the file".into()]) } else { (state, reasons) };
-            Part { class: f.class.clone(), state, reasons }
+            let index = f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None }).unwrap_or(0);
+            Part { index, class: f.class.clone(), state, reasons, at_end, settings: Vec::new() }
         };
         let of = |l: List| functions.iter().filter(move |f| f.path.to_string().starts_with(&format!("{}[", l.key())));
-        List::ALL.into_iter().map(|l| PartList { name: name(l), parts: of(l).map(part).collect() }).collect()
+        List::ALL.into_iter().map(|l| PartList { key: l.key(), name: name(l), parts: of(l).map(part).collect() }).collect()
     }
 
     /// What the system asks for beyond its functions. The page lists children on their own.
@@ -158,9 +181,30 @@ pub enum Cast {
     Seeded(u32),
 }
 
+impl Cast {
+    /// For one of the systems that play together; the first gets it as it is.
+    pub(crate) fn of(self, system: usize) -> Cast {
+        let other = |n: u32| n.wrapping_add((system as u32).wrapping_mul(0x9E37_79B9));
+        match self {
+            Cast::Game(n) => Cast::Game(other(n)),
+            Cast::Seeded(n) => Cast::Seeded(other(n)),
+        }
+    }
+}
+
 /// A running effect. A clone runs on as the original does.
 #[derive(Clone)]
 pub(crate) struct Play(engine::Sim);
+
+/// How a system was told to end.
+#[derive(Clone, Copy)]
+pub(crate) struct Told(engine::Stop);
+
+/// A control point as a system last got it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Point(engine::ControlPoint);
+
+pub(crate) const POINTS: usize = engine::POINTS;
 
 /// One frame as the simulation gives it; its buffers are reused.
 #[derive(Default)]
@@ -197,6 +241,39 @@ impl Play {
         self.0.finished()
     }
 
+    /// Puts a control point somewhere, unturned.
+    pub fn place(&mut self, point: usize, at: [f32; 3]) {
+        self.0.set_point(point, engine::ControlPoint::at(at));
+    }
+
+    /// Tells it to end, as abilities do, and returns what those it started are told.
+    pub fn stop(&mut self) -> Told {
+        Told(self.0.stop_now(engine::Stop { wake_on_stop: true, play_endcap: true, ..engine::Stop::default() }))
+    }
+
+    /// Tells one that another started what that one was told.
+    pub fn stop_as(&mut self, told: Told) -> Told {
+        Told(self.0.stop_now(told.0))
+    }
+
+    /// Starts one that the game only starts at the end; `from_zero` starts its clock over.
+    pub fn start_ending(&mut self, told: Told, from_zero: bool) {
+        self.0.start_endcap(told.0.infinite_only, from_zero);
+    }
+
+    /// Takes over the control points of the system that started this one. `given` holds what it gave before: a point this
+    /// system moved itself stays until the other moves it again.
+    pub fn follow(&mut self, parent: &Play, given: &mut [Point]) {
+        for (i, given) in given.iter_mut().enumerate() {
+            let now = parent.0.points().get(i);
+            let is_new = parent.0.points().is_given(i) && !self.0.points().is_given(i);
+            if now != given.0 || is_new {
+                given.0 = now;
+                self.0.set_point(i, now);
+            }
+        }
+    }
+
     pub fn draw(&self, out: &mut Drawn) {
         self.0.draw(&mut out.list);
         for b in &mut out.list.sprites {
@@ -212,18 +289,19 @@ impl Drawn {
         Drawn { list: DrawList::default(), sheets }
     }
 
-    /// Appends every batch and returns how many.
-    pub fn write(&self, out: &mut Vec<u8>) -> usize {
-        self.list.sprites.iter().for_each(|b| write_batch(b, out));
+    /// Appends every batch, its renderer's number `first` higher, and returns how many.
+    pub fn write(&self, first: usize, out: &mut Vec<u8>) -> usize {
+        self.list.sprites.iter().for_each(|b| write_batch(b, first, out));
         self.list.sprites.len()
     }
 
-    /// Calls `each` with every sprite's distance from the centre to its far edge, its radius, and its batch's start fade size.
-    pub fn measure(&self, mut each: impl FnMut(f32, f32, f32)) {
+    /// Calls `each` with every sprite's distance from the centre to its far edge, its radius, its opacity, and its batch's
+    /// start fade size.
+    pub fn measure(&self, mut each: impl FnMut(f32, f32, f32, f32)) {
         for b in &self.list.sprites {
             for r in b.records.iter().filter(|r| r.color[3] > 0 && (r.radius > 0.0 || b.params.min_size > 0.0)) {
                 let [x, y, z] = r.position;
-                each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, b.params.start_fade_size);
+                each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, f32::from(r.color[3]) / 255.0, b.params.start_fade_size);
             }
         }
     }
@@ -238,8 +316,8 @@ impl Drawn {
     }
 }
 
-fn write_batch(b: &SpriteBatch, out: &mut Vec<u8>) {
-    [b.renderer, b.textures.len(), b.records.len()].into_iter().for_each(|v| put_u32(out, v as u32));
+fn write_batch(b: &SpriteBatch, first: usize, out: &mut Vec<u8>) {
+    [first + b.renderer, b.textures.len(), b.records.len()].into_iter().for_each(|v| put_u32(out, v as u32));
     let p = &b.params;
     let values: [f32; PARAMS] = [
         p.self_illum,
@@ -310,10 +388,10 @@ mod tests {
         let batch = SpriteBatch { renderer: 3, params, textures: vec![texture], records: vec![record(1), record(2)] };
         let drawn = Drawn { list: DrawList { sprites: vec![batch] }, sheets: Sheets::new() };
         let mut f = Frames::new(7);
-        f.add(0, 0.0, 0, false, |_| 0);
-        f.add(1, 0.5, 2, true, |o| drawn.write(o));
+        f.add(0, 0.0, &[0], false, |_| 0);
+        f.add(1, 0.5, &[1, 2], true, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v1.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v2.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

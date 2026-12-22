@@ -44,7 +44,7 @@ fn the_first_two_effects_are_exact() {
         let s = e.play().unwrap().unwrap();
         let p = e.info.probe.unwrap();
         assert_eq!((p.most_drawn, p.lit), (drawn, lit), "{path}: {p:?}");
-        println!("{path}: {p:?}, texture of {} bytes", s.texture(0).unwrap().len());
+        println!("{path}: {p:?}, texture of {} bytes", s.texture(0, dl_effect::MOST_PIXELS).unwrap().len());
     }
 }
 
@@ -80,4 +80,34 @@ fn every_effect_opens() {
     println!("{} effects, {exact} exact, {seen} draw something, {whole} both; busiest {busiest:?}", paths.len());
     println!("median open {} ms, slowest {:?}", slow[slow.len() / 2].0, &slow[..5]);
     println!("{} textures not drawn: {gone:#?}", gone.len());
+}
+
+/// Prints a number for the frames of some effects without control points: the same before and after a change of the app.
+#[test]
+#[ignore = "reads the installed game"]
+fn frames_as_numbers() {
+    let (files, tables) = game();
+    let paths = files.0[0].entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vpcf_c")).step_by(9);
+    let mut shown = 0;
+    for path in paths {
+        let mut e = Effect::open(&path, files.clone(), Some(tables.clone()), None).unwrap();
+        if !e.info.points.is_empty() || e.info.renderers.is_empty() {
+            continue;
+        }
+        let s = e.play().unwrap().unwrap();
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for from in [1, 30, 90, 10] {
+            for b in frame_bytes(&s.frames(from, 1).unwrap()) {
+                hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        shown += 1;
+        println!("{hash:016x} {path}");
+    }
+    println!("{shown} effects");
+}
+
+/// The batches of a reply with one frame.
+fn frame_bytes(reply: &[u8]) -> &[u8] {
+    &reply[36..]
 }

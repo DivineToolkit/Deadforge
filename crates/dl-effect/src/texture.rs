@@ -4,26 +4,35 @@ use s2_texture::{Pixels, Sequence, Texture, SHEET_SLOTS};
 
 use crate::packet::{put_f32s, put_u32, TEXTURE};
 
-/// The longest side sent to the page; a larger texture starts at a smaller mip.
-const MAX_SIDE: u32 = 2048;
+/// The longest side the page is sent to draw with; a larger texture starts at a smaller mip.
+pub const MOST_PIXELS: u32 = 2048;
 
-/// Whether the page can be given this file, and how many sequences its sheet has.
-pub(crate) fn check(bytes: &[u8]) -> Result<i32, String> {
+/// What a texture is, as far as the page can be given it.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Look {
+    pub width: u32,
+    pub height: u32,
+    pub sequences: usize,
+    pub frames: usize,
+}
+
+pub(crate) fn check(bytes: &[u8]) -> Result<Look, String> {
     let t = Texture::parse(bytes).map_err(|e| e.to_string())?;
     t.layout().map(drop).map_err(|e| e.to_string())?;
+    let look = Look { width: t.header().width.into(), height: t.header().height.into(), ..Look::default() };
     match t.sheet() {
-        None => Ok(0),
-        Some(Ok(s)) => Ok(s.sequences.len() as i32),
+        None => Ok(look),
+        Some(Ok(s)) => Ok(Look { sequences: s.sequences.len(), frames: s.sequences.iter().map(|s| s.frames.len()).sum(), ..look }),
         Some(Err(_)) => Err("its sprite sheet cannot be read".into()),
     }
 }
 
-/// The mips and the sheet in the layout of [`crate::packet`].
-pub(crate) fn packet(bytes: &[u8]) -> Result<Vec<u8>, String> {
+/// The mips and the sheet in the layout of [`crate::packet`], no side longer than `most`.
+pub(crate) fn packet(bytes: &[u8], most: u32) -> Result<Vec<u8>, String> {
     let t = Texture::parse(bytes).map_err(|e| e.to_string())?;
     let h = t.header();
     let last = if h.format.is_inline() { 0 } else { h.mip_count.saturating_sub(1) };
-    let first = (0..last).find(|m| u32::from(h.width.max(h.height)) >> m <= MAX_SIDE).unwrap_or(last);
+    let first = (0..last).find(|m| u32::from(h.width.max(h.height)) >> m <= most).unwrap_or(last);
     let mut mips: Vec<(u32, u32, Pixels)> = Vec::new();
     for m in first..=last {
         let mip = match t.decode(m, 0) {

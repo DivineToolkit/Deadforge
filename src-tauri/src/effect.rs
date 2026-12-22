@@ -1,17 +1,19 @@
 //! The Effects page: the list of effects and the one that plays. `dl-effect` does the work.
 
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use dl_effect::{Cast, Change, Effect, EffectInfo, Files, Session, Tables};
+use dl_effect::{read_entries, Cast, Change, Effect, EffectInfo, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Session, Tables, MOST_PIXELS};
+use s2_kv3::Value;
 use s2_vpk::{Layers, VpkArchive};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
 use tauri::State;
 
-use super::{extra, held, view_of, AppState, Edits, View};
+use super::{extra, held, select, view_of, AppState, Edits, View};
 
 /// Where `particles.dll` is below the folder `game`.
 const LIBRARY: &str = "bin/win64/particles.dll";
@@ -20,7 +22,13 @@ const LIBRARY: &str = "bin/win64/particles.dll";
 pub struct Playing {
     /// One effect at a time: opening another ends this one.
     session: Mutex<Option<(u32, Arc<Session>)>>,
+    /// The one whose small picture is being made.
+    still: Mutex<Option<(u32, Arc<Session>)>>,
     count: AtomicU32,
+    /// The number of the last one asked for.
+    latest: AtomicU32,
+    /// What the game's own effects are made of, for its pack as it was.
+    entries: Mutex<Option<(Stamp, HashMap<String, Entry>)>>,
     /// The game alone, while no VPK is open.
     game: Mutex<Option<Arc<Layers>>>,
     /// The random numbers and the file they were read from.
@@ -105,41 +113,176 @@ pub fn effect_list(state: State<AppState>) -> Result<EffectList, String> {
     Ok(list)
 }
 
-#[derive(Serialize)]
-pub struct Opened {
-    /// `None` when it does not play for want of the game's random numbers.
-    session: Option<u32>,
-    #[serde(flatten)]
-    info: EffectInfo,
+/// The files and the random numbers an effect needs.
+struct Ready {
+    files: Arc<Now>,
+    tables: Option<Tables>,
+    why: Option<String>,
 }
 
-/// Opens an effect and starts it. `inexact`: play with other random numbers when the game's are not found.
-#[tauri::command(async)]
-pub fn effect_open(path: String, inexact: bool, state: State<AppState>) -> Result<Opened, String> {
-    let playing = &state.effect;
-    let id = playing.count.fetch_add(1, Ordering::Relaxed) + 1;
-    held(&playing.session).take();
-    let (layers, edits) = layers(&state)?;
+fn ready(state: &AppState, inexact: bool) -> Result<Ready, String> {
+    let (layers, edits) = layers(state)?;
     let game = game_dir(&layers);
-    let (tables, why) = match tables(&state, game.as_deref()) {
+    let (tables, why) = match tables(state, game.as_deref()) {
         Ok(t) => (Some(t), None),
         Err(e) => (inexact.then(Tables::stand_in), Some(e)),
     };
     let core = game.and_then(|g| VpkArchive::open(g.join("core").join("pak01_dir.vpk")).ok());
-    let mut effect = Effect::open(&path, Arc::new(Now { view: view_of(layers, &edits), core }), tables, why)?;
-    let started = effect.play()?;
+    Ok(Ready { files: Arc::new(Now { view: view_of(layers, &edits), core }), tables, why })
+}
+
+#[derive(Serialize)]
+pub struct Opened<T> {
+    /// `None` when it does not play for want of the game's random numbers.
+    session: Option<u32>,
+    #[serde(flatten)]
+    info: T,
+}
+
+/// Runs `start` and keeps its session, unless another effect was asked for meanwhile: a later click wins, whichever is
+/// ready first.
+fn play<T>(state: &AppState, start: impl FnOnce() -> Result<(Option<Session>, T), String>) -> Result<Opened<T>, String> {
+    let playing = &state.effect;
+    let id = playing.count.fetch_add(1, Ordering::Relaxed) + 1;
+    playing.latest.store(id, Ordering::Relaxed);
+    held(&playing.session).take();
+    let (session, info) = start()?;
     let mut open = held(&playing.session);
-    // A later click wins, whichever is ready first.
-    if playing.count.load(Ordering::Relaxed) != id {
+    if playing.latest.load(Ordering::Relaxed) != id {
         return Err("Another effect was opened.".into());
     }
-    *open = started.map(|s| (id, Arc::new(s)));
-    Ok(Opened { session: open.as_ref().map(|_| id), info: effect.info })
+    *open = session.map(|s| (id, Arc::new(s)));
+    Ok(Opened { session: open.as_ref().map(|_| id), info })
+}
+
+/// Opens an effect and starts it. `inexact`: play with other random numbers when the game's are not found.
+#[tauri::command(async)]
+pub fn effect_open(path: String, inexact: bool, state: State<AppState>) -> Result<Opened<EffectInfo>, String> {
+    play(&state, || {
+        let r = ready(&state, inexact)?;
+        let mut effect = Effect::open(&path, r.files, r.tables, r.why)?;
+        Ok((effect.play()?, effect.info))
+    })
+}
+
+/// Opens an effect and starts it with everything it starts in the game.
+#[tauri::command(async)]
+pub fn effect_open_together(path: String, inexact: bool, state: State<AppState>) -> Result<Opened<JointInfo>, String> {
+    play(&state, || {
+        let r = ready(&state, inexact)?;
+        let mut joint = Joint::open(&path, r.files, r.tables, r.why)?;
+        Ok((joint.play()?, joint.info))
+    })
+}
+
+/// Opens an effect beside the one that plays, for a small picture. It lasts until the next one.
+#[tauri::command(async)]
+pub fn effect_open_still(path: String, state: State<AppState>) -> Result<Opened<EffectInfo>, String> {
+    let r = ready(&state, false)?;
+    let mut effect = Effect::open(&path, r.files, r.tables, r.why)?;
+    let session = effect.play()?;
+    let id = state.effect.count.fetch_add(1, Ordering::Relaxed) + 1;
+    let mut still = held(&state.effect.still);
+    *still = session.map(|s| (id, Arc::new(s)));
+    Ok(Opened { session: still.as_ref().map(|_| id), info: effect.info })
+}
+
+/// The effect with every system it starts, down to the last.
+#[tauri::command(async)]
+pub fn effect_tree(path: String, state: State<AppState>) -> Result<Node, String> {
+    dl_effect::tree(&path, &*ready(&state, false)?.files)
+}
+
+/// What every effect of the mod and the game is made of, to search in. Reading the game's takes some seconds once.
+#[tauri::command(async)]
+pub fn effect_index(state: State<AppState>) -> Result<Index, String> {
+    let list = effect_list(state.clone())?;
+    let files = ready(&state, false)?.files;
+    let (changed, own): (Vec<String>, Vec<String>) = list.game_files.into_iter().partition(|p| files.view.is_edited(p));
+    let fresh: Vec<String> = list.mod_files.into_iter().chain(changed).collect();
+    let read = read_entries(&fresh, &*files);
+    let mut all: Vec<(String, Entry)> = fresh.into_iter().zip(read).collect();
+    let mut kept = held(&state.effect.entries);
+    let stamp = game_stamp(&state);
+    if kept.as_ref().is_none_or(|(s, _)| Some(s) != stamp.as_ref()) {
+        *kept = stamp.map(|s| (s, HashMap::new()));
+    }
+    let Some((_, kept)) = kept.as_mut() else {
+        let read = read_entries(&own, &*files);
+        all.extend(own.into_iter().zip(read));
+        return Ok(Index::new(all));
+    };
+    let new: Vec<String> = own.iter().filter(|p| !kept.contains_key(*p)).cloned().collect();
+    let read = read_entries(&new, &*files);
+    kept.extend(new.into_iter().zip(read));
+    all.extend(own.into_iter().filter_map(|p| Some((p.clone(), kept.get(&p)?.clone()))));
+    Ok(Index::new(all))
+}
+
+/// The game's pack as it is on the disk now.
+fn game_stamp(state: &AppState) -> Option<Stamp> {
+    let (layers, _) = layers(state).ok()?;
+    let pack = if layers.opened_game() { layers.top() } else { layers.base()? };
+    let meta = std::fs::metadata(pack.dir_path()).ok()?;
+    Some((pack.dir_path().to_path_buf(), meta.len(), meta.modified().ok()))
+}
+
+/// The effects one ability names in the game's scripts.
+#[derive(Serialize)]
+pub struct Ability {
+    code: String,
+    /// The name players know, from the game's English text.
+    name: Option<String>,
+    /// Code names of the heroes that have it; none for an item.
+    heroes: Vec<String>,
+    effects: Vec<String>,
+}
+
+#[tauri::command(async)]
+pub fn effect_abilities(state: State<AppState>) -> Result<Vec<Ability>, String> {
+    let (layers, _) = layers(&state)?;
+    let scripts = &dl_data::newest().paths.scripts;
+    let (heroes, abilities) = (select::vdata(&layers, &scripts.heroes)?, select::vdata(&layers, &scripts.abilities)?);
+    let mut owners: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (hero, h) in heroes.as_object().unwrap_or_default() {
+        let Some(code) = hero.strip_prefix("hero_") else { continue };
+        for (_, a) in h.get("m_mapBoundAbilities").and_then(Value::as_object).unwrap_or_default() {
+            if let Some(a) = a.as_str() {
+                owners.entry(a).or_default().push(code.to_owned());
+            }
+        }
+    }
+    let text = game_dir(&layers).and_then(|g| std::fs::read(g.join("citadel").join(ABILITY_TEXT)).ok()).unwrap_or_default();
+    let names: HashMap<String, String> = s2_loc::LocFile::parse(&text, &s2_loc::Options::default())
+        .map(|f| f.tokens().map(|t| (t.name.to_ascii_lowercase(), t.value.into_owned())).collect())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for (code, a) in abilities.as_object().unwrap_or_default() {
+        let mut effects = BTreeSet::new();
+        effects_in(a, &mut effects);
+        if !effects.is_empty() {
+            let name = names.get(&code.to_ascii_lowercase()).filter(|n| !n.is_empty()).cloned();
+            out.push(Ability { heroes: owners.get(code.as_str()).cloned().unwrap_or_default(), code: code.clone(), name, effects: effects.into_iter().collect() });
+        }
+    }
+    Ok(out)
+}
+
+const ABILITY_TEXT: &str = "resource/localization/citadel_heroes/citadel_heroes_english.txt";
+
+/// Every effect named anywhere in `v`.
+fn effects_in(v: &Value, out: &mut BTreeSet<String>) {
+    if let Some(s) = v.as_str().filter(|s| s.ends_with(".vpcf")) {
+        let name = s.rsplit(':').next().unwrap_or(s).trim_matches('"');
+        out.insert(format!("{}_c", name.to_ascii_lowercase()));
+    }
+    v.as_object().unwrap_or_default().iter().for_each(|(_, v)| effects_in(v, out));
+    v.as_array().unwrap_or_default().iter().for_each(|v| effects_in(v, out));
 }
 
 fn session(state: &AppState, id: u32) -> Result<Arc<Session>, String> {
-    let open = held(&state.effect.session);
-    open.as_ref().filter(|(i, _)| *i == id).map(|(_, s)| s.clone()).ok_or_else(|| "This effect is no longer open.".into())
+    let open = [&state.effect.session, &state.effect.still].into_iter().find_map(|s| held(s).as_ref().filter(|(i, _)| *i == id).map(|(_, s)| s.clone()));
+    open.ok_or_else(|| "This effect is no longer open.".into())
 }
 
 /// Frames from number `from` on, in the layout of `dl_effect::packet`.
@@ -148,20 +291,40 @@ pub fn effect_frames(session: u32, from: u32, count: u32, state: State<AppState>
     self::session(&state, session)?.frames(from, count).map(Response::new)
 }
 
-/// Starts the effect over at `rate` frames a second or as cast `cast`, `seeded` or as the game plays it; returns the
-/// number its frames carry now.
-#[tauri::command(async)]
-pub fn effect_change(session: u32, rate: Option<f32>, cast: Option<u32>, seeded: bool, state: State<AppState>) -> Result<u32, String> {
-    let cast = cast.map(|n| if seeded { Cast::Seeded(n) } else { Cast::Game(n) });
-    self::session(&state, session)?.change(Change { rate, cast })
+/// What the page changes; the rest stays as it is.
+#[derive(Deserialize)]
+pub struct ChangeArg {
+    /// Frames simulated a second.
+    rate: Option<f32>,
+    cast: Option<u32>,
+    /// `cast` is a seed, not a play as the game deals it.
+    seeded: bool,
+    points: Option<Vec<Placed>>,
+    off: Option<Vec<Off>>,
 }
 
+/// Starts the effect over with other settings; returns the number its frames carry now.
 #[tauri::command(async)]
-pub fn effect_texture(session: u32, index: usize, state: State<AppState>) -> Result<Response, String> {
-    self::session(&state, session)?.texture(index).map(Response::new)
+pub fn effect_change(session: u32, change: ChangeArg, state: State<AppState>) -> Result<u32, String> {
+    let ChangeArg { rate, cast, seeded, points, off } = change;
+    let cast = cast.map(|n| if seeded { Cast::Seeded(n) } else { Cast::Game(n) });
+    self::session(&state, session)?.change(Change { rate, cast, points, off })
+}
+
+/// Tells the effect to end at frame `at`, or not at all; returns the number its frames carry now.
+#[tauri::command(async)]
+pub fn effect_stop(session: u32, at: Option<u32>, state: State<AppState>) -> Result<u32, String> {
+    self::session(&state, session)?.stop(at)
+}
+
+/// A texture, no side longer than `most`.
+#[tauri::command(async)]
+pub fn effect_texture(session: u32, index: usize, most: Option<u32>, state: State<AppState>) -> Result<Response, String> {
+    self::session(&state, session)?.texture(index, most.unwrap_or(MOST_PIXELS)).map(Response::new)
 }
 
 #[tauri::command]
 pub fn effect_close(session: u32, state: State<AppState>) {
     held(&state.effect.session).take_if(|(id, _)| *id == session);
+    held(&state.effect.still).take_if(|(id, _)| *id == session);
 }

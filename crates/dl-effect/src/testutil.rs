@@ -89,10 +89,13 @@ pub fn files(members: Vec<(&str, Node)>) -> Arc<Memory> {
 pub struct Frame {
     pub tick: u32,
     pub seconds: f32,
-    pub alive: u32,
+    /// Particles alive in each system.
+    pub alive: Vec<u32>,
     pub ended: bool,
     /// Renderer and number of records.
     pub batches: Vec<(u32, u32)>,
+    /// The radius of every record.
+    pub sizes: Vec<f32>,
 }
 
 /// The generation and the frames of a reply, which must have no byte too many.
@@ -106,14 +109,18 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
     let (generation, count) = (next(), next());
     let mut frames = Vec::new();
     for _ in 0..count {
-        let (tick, seconds, alive, ended, batches) = (next(), f32::from_bits(next()), next(), next() == 1, next());
-        let mut found = Vec::new();
+        let (tick, seconds, all, ended) = (next(), f32::from_bits(next()), next(), next() == 1);
+        let alive: Vec<u32> = (0..next()).map(|_| next()).collect();
+        assert_eq!(alive.iter().sum::<u32>(), all);
+        let batches = next();
+        let (mut found, mut sizes) = (Vec::new(), Vec::new());
         for _ in 0..batches {
             let (renderer, textures, records) = (next(), next(), next());
-            (0..PARAMS + textures as usize * TEXTURE_PARAMS + records as usize * 19).for_each(|_| _ = next());
+            (0..PARAMS + textures as usize * TEXTURE_PARAMS).for_each(|_| _ = next());
+            sizes.extend((0..records).map(|_| f32::from_bits((0..19).map(|_| next()).collect::<Vec<_>>()[15])));
             found.push((renderer, records));
         }
-        frames.push(Frame { tick, seconds, alive, ended, batches: found });
+        frames.push(Frame { tick, seconds, alive, ended, batches: found, sizes });
     }
     assert_eq!(at, b.len());
     (generation, frames)

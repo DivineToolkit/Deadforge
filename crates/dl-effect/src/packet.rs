@@ -1,13 +1,13 @@
 //! The binary replies to the page, little-endian and 4-byte aligned; `src/effects/packet.ts` reads them.
 //!
 //! Frames: magic, generation, number of frames; per frame: tick, seconds (f32), particles alive, 1 when ended, number of
-//! batches; per batch: renderer, number of textures, number of records, [`PARAMS`] floats, [`TEXTURE_PARAMS`] floats a
+//! systems, particles alive in each, number of batches; per batch: renderer, number of textures, number of records, [`PARAMS`] floats, [`TEXTURE_PARAMS`] floats a
 //! texture, then the records, 76 bytes each.
 //!
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
-pub const FRAMES: u32 = u32::from_le_bytes(*b"DFX1");
+pub const FRAMES: u32 = u32::from_le_bytes(*b"DFX2");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
 /// Floats a batch holds for its renderer.
 pub const PARAMS: usize = 17;
@@ -42,11 +42,13 @@ impl Frames {
     }
 
     /// Adds a frame; `write` appends its batches and returns how many.
-    pub fn add(&mut self, tick: u32, seconds: f32, alive: usize, ended: bool, write: impl FnOnce(&mut Vec<u8>) -> usize) {
+    pub fn add(&mut self, tick: u32, seconds: f32, alive: &[usize], ended: bool, write: impl FnOnce(&mut Vec<u8>) -> usize) {
         put_u32(&mut self.out, tick);
         put_f32s(&mut self.out, &[seconds]);
-        put_u32(&mut self.out, alive as u32);
+        put_u32(&mut self.out, alive.iter().sum::<usize>() as u32);
         put_u32(&mut self.out, ended.into());
+        put_u32(&mut self.out, alive.len() as u32);
+        alive.iter().for_each(|n| put_u32(&mut self.out, *n as u32));
         let at = self.out.len();
         put_u32(&mut self.out, 0);
         let batches = write(&mut self.out) as u32;

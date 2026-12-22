@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use s2_kv3::Node;
 
-use crate::info::{Part, PartState, TableState};
+use crate::info::{Part, PartState, Plays, Shown, TableState};
 use crate::testutil::*;
-use crate::{Cast, Change, Effect, Files, Tables};
+use crate::{read_entries, tree, Cast, Change, Effect, Files, Index, Joint, Off, Placed, Tables};
 
 fn open(files: Arc<Memory>) -> Effect {
     Effect::open(PATH, files, Some(Tables::stand_in()), None).unwrap()
@@ -27,10 +27,10 @@ fn an_effect_opens_plays_and_closes() {
     assert!((0.4..0.6).contains(&p.ends.unwrap()) && p.reach > 5.0 && p.distance >= p.reach, "{p:?}");
     let (generation, frames) = read(&s.frames(0, 3).unwrap());
     assert_eq!((generation, frames.iter().map(|f| f.tick).collect::<Vec<_>>()), (0, vec![0, 1, 2]));
-    assert_eq!((frames[0].alive, frames[1].alive, &frames[1].batches), (0, 5, &vec![(0, 5)]));
+    assert_eq!((&frames[0].alive, &frames[1].alive, &frames[1].batches), (&vec![0], &vec![5], &vec![(0, 5)]));
     assert!((frames[2].seconds - 2.0 / 60.0).abs() < 1e-6);
     let late = read(&s.frames(40, 1).unwrap()).1;
-    assert!(late[0].ended && late[0].alive == 0);
+    assert!(late[0].ended && late[0].alive == [0]);
 }
 
 #[test]
@@ -49,19 +49,19 @@ fn going_back_gives_the_same_frames() {
 fn a_change_starts_over_under_a_new_number() {
     let s = open(files(burst(64, GLOW))).play().unwrap().unwrap();
     let before = s.frames(1, 1).unwrap();
-    assert_eq!(s.change(Change { rate: Some(144.0), cast: None }), Ok(1));
+    assert_eq!(s.change(Change { rate: Some(144.0), cast: None, ..Change::default() }), Ok(1));
     let (generation, frames) = read(&s.frames(1, 1).unwrap());
     assert_eq!(generation, 1);
     assert!((frames[0].seconds - 1.0 / 144.0).abs() < 1e-6);
-    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(2)) }), Ok(2));
+    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(2)), ..Change::default() }), Ok(2));
     assert_ne!(s.frames(1, 1).unwrap()[8..], before[8..]);
-    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(1)) }), Ok(3));
+    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(1)), ..Change::default() }), Ok(3));
     assert_eq!(s.frames(1, 1).unwrap()[8..], before[8..]);
     // Larger bursts get their values in groups of four; a seeded effect one particle at a time.
-    assert_eq!(s.change(Change { rate: None, cast: Some(Cast::Seeded(1)) }), Ok(4));
+    assert_eq!(s.change(Change { rate: None, cast: Some(Cast::Seeded(1)), ..Change::default() }), Ok(4));
     assert!(s.frames(1, 1).unwrap()[8..] != before[8..]);
     for bad in [0.0, f32::NAN, 1e9] {
-        assert!(s.change(Change { rate: Some(bad), cast: None }).is_err());
+        assert!(s.change(Change { rate: Some(bad), cast: None, ..Change::default() }).is_err());
     }
 }
 
@@ -113,11 +113,12 @@ fn values_the_game_would_set_are_a_difference() {
     members.retain(|(k, _)| *k != "m_Initializers");
     members.push(("m_Initializers", arr(vec![init(0, vec![]), init(4, vec![]), init(7, vec![("m_bDisableOperator", yes())])])));
     let mut e = open(files(members));
-    assert_eq!(e.info.points, [4]);
-    // The size it would get is zero.
+    assert_eq!(numbers(&e.info.points), [4]);
+    assert_eq!((e.info.points[0].is_place, e.info.points[0].is_value, e.info.points[0].start), (false, true, [1.0; 3]));
+    // At its start it gives a size; at zero there is none.
     e.play().unwrap();
     let p = e.info.probe.unwrap();
-    assert_eq!((p.most_alive, p.most_drawn), (3, 0));
+    assert_eq!((p.most_alive, p.most_drawn), (3, 3));
 }
 
 #[test]
@@ -129,7 +130,7 @@ fn a_point_the_effect_places_itself_is_no_difference() {
         let scaled = class("C_INIT_RemapParticleCountToScalar", vec![("m_nScaleControlPoint", int(3)), ("m_nScaleControlPointField", int(2))]);
         members.push(("m_Initializers", arr(vec![place, scaled])));
         members.push(("m_PreEmissionOperators", arr(placed)));
-        open(files(members)).info.points
+        numbers(&open(files(members)).info.points)
     };
     let puts = |mut m: Vec<(&'static str, Node)>, n| {
         m.push(("m_nCP1", int(n)));
@@ -153,11 +154,11 @@ fn a_texture_that_is_not_there_is_a_difference() {
 #[test]
 fn textures_arrive_with_their_pixels() {
     let s = open(files(burst(1, GLOW))).play().unwrap().unwrap();
-    let t = s.texture(0).unwrap();
+    let t = s.texture(0, crate::MOST_PIXELS).unwrap();
     let words: Vec<u32> = t[..24].as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
     assert_eq!(words, [crate::packet::TEXTURE, 0, 2, 1, 1, 0]);
     assert_eq!(t[24..], [1, 2, 3, 4, 5, 6, 7, 8]);
-    assert!(s.texture(1).is_err());
+    assert!(s.texture(1, 64).is_err());
 }
 
 #[test]
@@ -170,8 +171,8 @@ fn a_broken_file_is_an_error() {
 
 #[test]
 fn a_renderer_the_page_cannot_draw_is_missing() {
-    let part = |state| Part { class: "C_OP_RenderNew".into(), state, reasons: Vec::new() };
-    let mut parts = [part(PartState::Exact), part(PartState::Exact), part(PartState::Off)];
+    let part = |index, state| Part { index, class: "C_OP_RenderNew".into(), state, reasons: Vec::new(), at_end: false, settings: Vec::new() };
+    let mut parts = [part(0, PartState::Exact), part(1, PartState::Exact), part(2, PartState::Off)];
     crate::open::mark_undrawn(&mut parts, |i| i == 0);
     assert_eq!(parts.each_ref().map(|p| p.state), [PartState::Exact, PartState::Missing, PartState::Off]);
     assert!(!parts[1].reasons.is_empty());
@@ -195,4 +196,188 @@ fn sequence_numbers_past_the_sheet_are_the_first() {
     assert_eq!(sequence([].into()), [4.0], "no sheet");
     assert_eq!(sequence([(0, (0..5).collect())].into()), [4.0]);
     assert_eq!(sequence([(0, (0..3).collect())].into()), [0.0]);
+}
+
+fn numbers(points: &[crate::info::PointUse]) -> Vec<i64> {
+    points.iter().map(|p| p.point).collect()
+}
+
+fn frame(s: &crate::Session, tick: u32) -> Frame {
+    read(&s.frames(tick, 1).unwrap()).1.remove(0)
+}
+
+#[test]
+fn a_part_can_be_left_out_without_the_file_changing() {
+    let mut e = open(files(burst(3, GLOW)));
+    let s = e.play().unwrap().unwrap();
+    // Without the operator that ends their life they stay.
+    assert_eq!(frame(&s, 60).alive, [0]);
+    let off = |list: &str, index| Change { off: Some(vec![Off { system: 0, list: list.into(), index }]), ..Change::default() };
+    s.change(off("m_Operators", 0)).unwrap();
+    assert_eq!(frame(&s, 60).alive, [3]);
+    s.change(Change { off: Some(vec![]), ..Change::default() }).unwrap();
+    assert_eq!(frame(&s, 60).alive, [0]);
+    assert!(s.change(off("m_Operators", 9)).is_err());
+    assert!(s.change(off("m_Nothing", 0)).is_err());
+    assert_eq!(frame(&s, 10).alive, [3]);
+}
+
+#[test]
+fn a_point_can_be_placed_by_hand() {
+    let mut members = burst(3, GLOW);
+    let input = obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(4))]);
+    members.retain(|(k, _)| *k != "m_Initializers");
+    let life = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(5.0))]);
+    members.push(("m_Initializers", arr(vec![life, class("C_INIT_InitFloat", vec![("m_nOutputField", int(3)), ("m_InputValue", input)])])));
+    let s = open(files(members)).play().unwrap().unwrap();
+    assert_eq!(frame(&s, 5).sizes, [1.0; 3]);
+    let at = |x| Change { points: Some(vec![Placed { point: 4, at: [x, 0.0, 0.0] }]), ..Change::default() };
+    s.change(at(9.0)).unwrap();
+    assert_eq!(frame(&s, 5).sizes, [9.0; 3]);
+}
+
+/// A parent with a child that begins later, one for the end, one that is off, and itself again.
+fn family() -> Arc<Memory> {
+    let kid = |more: Vec<(&'static str, Node)>| {
+        let mut m = vec![("m_ChildRef", res("particles/kid.vpcf"))];
+        m.extend(more);
+        obj(m)
+    };
+    let mut parent = burst(2, GLOW);
+    let kids = vec![
+        kid(vec![("m_flDelay", num(0.25))]),
+        kid(vec![("m_bEndCap", yes())]),
+        kid(vec![("m_bDisableChild", yes())]),
+        obj(vec![("m_ChildRef", res("particles/test.vpcf"))]),
+    ];
+    parent.push(("m_Children", arr(kids)));
+    let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+    all.0.insert("particles/kid.vpcf_c".into(), effect(burst(5, GLOW)));
+    Arc::new(all)
+}
+
+#[test]
+fn the_tree_shows_every_system_once_in_its_place() {
+    let t = tree(PATH, &*family()).unwrap();
+    assert_eq!((t.plays, t.counts.exact, t.draws.as_slice()), (Plays::Partly, 5, &["C_OP_RenderSprites".to_owned()][..]));
+    let kids: Vec<_> = t.children.iter().map(|c| (c.at.path.as_str(), c.at.found, c.at.end_cap, c.at.disabled, c.at.delay)).collect();
+    let kid = "particles/kid.vpcf_c";
+    // The file that names itself ends there.
+    assert_eq!(kids, [(kid, true, false, false, 0.25), (kid, true, true, false, 0.0), (kid, true, false, true, 0.0), (PATH, false, false, false, 0.0)]);
+    assert_eq!(t.children[0].plays, Plays::Fully);
+}
+
+#[test]
+fn a_parent_plays_together_with_what_it_starts() {
+    let mut j = Joint::open(PATH, family(), Some(Tables::stand_in()), None).unwrap();
+    let members: Vec<_> = j.info.members.iter().map(|m| (m.path.as_str(), m.place.clone(), m.delay)).collect();
+    let kid = "particles/kid.vpcf_c";
+    assert_eq!(members, [(PATH, vec![], 0.0), (kid, vec![0], 0.25), (kid, vec![1], 0.0)]);
+    assert_eq!(j.info.members.iter().map(|m| m.at_end).collect::<Vec<_>>(), [false, false, true]);
+    let numbers: Vec<_> = j.info.renderers.iter().map(|r| (r.system, r.index)).collect();
+    assert_eq!((numbers.as_slice(), j.info.textures.len()), (&[(0, 0), (1, 1), (2, 2)][..], 1));
+    let s = j.play().unwrap().unwrap();
+    assert_eq!((frame(&s, 10).alive, frame(&s, 10).batches), (vec![2, 0, 0], vec![(0, 2), (1, 0), (2, 0)]));
+    assert_eq!((frame(&s, 20).alive, frame(&s, 20).batches), (vec![2, 5, 0], vec![(0, 2), (1, 5), (2, 0)]));
+    // The parent ends first; the effect only with its last system. What waits for the end does not hold it.
+    let late = frame(&s, 40);
+    assert_eq!((late.alive, late.ended), (vec![0, 5, 0], false));
+    let end = frame(&s, 60);
+    assert_eq!((end.alive, end.ended), (vec![0, 0, 0], true));
+    // Back again, and without the child's emitter.
+    assert_eq!(frame(&s, 20).alive, [2, 5, 0]);
+    s.change(Change { off: Some(vec![Off { system: 1, list: "m_Emitters".into(), index: 0 }]), ..Change::default() }).unwrap();
+    assert_eq!(frame(&s, 20).alive, [2, 0, 0]);
+}
+
+#[test]
+fn an_effect_that_is_told_to_end_ends() {
+    // It emits for ever and nothing lives longer than half a second.
+    let mut members = burst(200, GLOW);
+    members.retain(|(k, _)| *k != "m_Emitters");
+    members.push(("m_Emitters", arr(vec![class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", num(60.0))])])));
+    let s = open(files(members)).play().unwrap().unwrap();
+    assert!(frame(&s, 200).alive[0] > 20 && !frame(&s, 200).ended);
+    let before: Vec<_> = [0, 50, 89].iter().map(|t| s.frames(*t, 1).unwrap()[8..].to_vec()).collect();
+    assert_eq!(s.stop(Some(90)), Ok(1));
+    assert_eq!(before, [0, 50, 89].iter().map(|t| s.frames(*t, 1).unwrap()[8..].to_vec()).collect::<Vec<_>>());
+    assert!(frame(&s, 100).alive[0] > 10 && !frame(&s, 100).ended);
+    assert!(frame(&s, 130).alive == [0] && frame(&s, 130).ended);
+    // Going back over the end and on again gives the same.
+    assert!(frame(&s, 60).alive[0] > 20 && frame(&s, 130).ended);
+    s.stop(None).unwrap();
+    assert!(!frame(&s, 130).ended);
+    // Another frame rate makes frame 90 another moment.
+    s.stop(Some(90)).unwrap();
+    s.change(Change { rate: Some(144.0), ..Change::default() }).unwrap();
+    assert!(!frame(&s, 400).ended);
+}
+
+#[test]
+fn what_waits_for_the_end_begins_then() {
+    let mut j = Joint::open(PATH, family(), Some(Tables::stand_in()), None).unwrap();
+    let s = j.play().unwrap().unwrap();
+    s.stop(Some(6)).unwrap();
+    assert_eq!(frame(&s, 6).alive, [2, 0, 0]);
+    // The child that had not begun is stopped before it emits.
+    assert_eq!(frame(&s, 8).alive, [2, 0, 5]);
+    assert_eq!((frame(&s, 20).alive, frame(&s, 20).ended), (vec![2, 0, 5], false));
+    assert!(frame(&s, 60).ended);
+}
+
+#[test]
+fn a_child_gets_the_points_its_parent_places() {
+    let size = obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(2))]);
+    let mut kid = burst(1, GLOW);
+    kid.retain(|(k, _)| *k != "m_Initializers");
+    let life = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(5.0))]);
+    kid.push(("m_Initializers", arr(vec![life, class("C_INIT_InitFloat", vec![("m_nOutputField", int(3)), ("m_InputValue", size)])])));
+    let play = |x: f64| {
+        let mut parent = burst(1, GLOW);
+        let place = class("C_OP_SetSingleControlPointPosition", vec![("m_nCP1", int(2)), ("m_vecCP1Pos", arr(vec![num(x), num(0.0), num(0.0)]))]);
+        parent.push(("m_PreEmissionOperators", arr(vec![place])));
+        parent.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
+        let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+        all.0.insert("particles/kid.vpcf_c".into(), effect(kid.clone()));
+        let mut j = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None).unwrap();
+        assert!(j.info.points.is_empty(), "{:?}", j.info.points);
+        frame(&j.play().unwrap().unwrap(), 5).sizes[1]
+    };
+    assert_eq!((play(8.0), play(2.0)), (8.0, 2.0));
+}
+
+#[test]
+fn settings_read_as_a_creator_would_say_them() {
+    let mut members = burst(1, GLOW);
+    let input = |more: Vec<(&'static str, Node)>| {
+        let mut m = vec![("m_nOutputField", int(3)), ("m_InputValue", obj(more))];
+        m.push(("m_nSetMethod", s("PARTICLE_SET_SCALE_CURRENT_VALUE")));
+        class("C_OP_SetFloat", m)
+    };
+    let random = input(vec![("m_nType", s("PF_TYPE_RANDOM_UNIFORM")), ("m_flRandomMin", num(0.1)), ("m_flRandomMax", num(0.2))]);
+    let point = input(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(4)), ("m_nVectorComponent", int(2))]);
+    members.push(("m_Operators", arr(vec![random, point])));
+    members.remove(3);
+    let e = open(files(members));
+    let of = |part: usize, field: &str| e.info.lists[3].parts[part].settings.iter().find(|s| s.field == field).unwrap().value.clone();
+    assert_eq!(of(0, "m_nOutputField"), Shown::Text { text: "radius".into() });
+    assert_eq!(of(0, "m_InputValue"), Shown::Random { min: vec![0.1], max: vec![0.2] });
+    assert_eq!(of(1, "m_InputValue"), Shown::Input { from: "control point 4, z".into(), map: None, curve: None });
+    let Shown::List { items } = &e.info.lists[6].parts[0].settings[1].value else { panic!("{:?}", e.info.lists[6].parts[0].settings) };
+    let Shown::Group { fields } = &items[0] else { panic!("{items:?}") };
+    assert_eq!(fields[0].value, Shown::File { name: GLOW.into() });
+}
+
+#[test]
+fn an_index_says_what_uses_what_and_what_plays() {
+    let files = family();
+    let paths: Vec<String> = files.0.keys().filter(|p| p.ends_with(".vpcf_c")).cloned().chain(["particles/gone.vpcf_c".into()]).collect();
+    let read = read_entries(&paths, &*files);
+    let i = Index::new(paths.into_iter().zip(read).collect());
+    let row = |p: &str| i.files.iter().position(|f| f.path == p).unwrap();
+    let (kid, parent, gone) = (row("particles/kid.vpcf_c"), row(PATH), row("particles/gone.vpcf_c"));
+    assert_eq!(i.files[parent].children, [kid as u32, kid as u32, parent as u32]);
+    assert_eq!((i.files[kid].plays, i.files[parent].plays, i.files[gone].plays), (Plays::Fully, Plays::Fully, Plays::Nothing));
+    let names: Vec<&str> = i.files[kid].classes.iter().map(|c| i.classes[*c as usize].as_str()).collect();
+    assert!(names.contains(&"C_OP_Decay") && names.contains(&"C_OP_RenderSprites"), "{names:?}");
 }

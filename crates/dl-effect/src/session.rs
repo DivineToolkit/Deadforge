@@ -1,13 +1,16 @@
-//! A running effect on its own thread. The page asks for frames by number; the thread steps to them, or goes back to a
-//! saved state first.
+//! A running effect on its own thread, alone or with the systems it starts. The page asks for frames by number; the
+//! thread steps to them, or goes back to a saved state first.
 
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use s2_particle::{List, ParticleFile};
+use serde::Deserialize;
+
 use crate::info::Probe;
 use crate::packet::Frames;
-use crate::sim::{Cast, Drawn, Play, Program, Sheets, Tables};
+use crate::sim::{Cast, Drawn, Play, Point, Program, Sheets, Tables, Told, POINTS};
 use crate::{texture, Files};
 
 /// A reply stops growing here; one frame always fits.
@@ -22,16 +25,50 @@ const FIRST_CAST: Cast = Cast::Game(1);
 const GONE: &str = "The simulation of this effect stopped because of a fault. Open the effect again.";
 
 /// What the page can change while an effect plays; the effect starts over.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Change {
     /// Frames simulated a second.
     pub rate: Option<f32>,
     pub cast: Option<Cast>,
+    /// Every control point that is placed; the others are where the effect stands.
+    pub points: Option<Vec<Placed>>,
+    /// Every part that is turned off.
+    pub off: Option<Vec<Off>>,
+}
+
+/// A control point placed by hand.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Placed {
+    pub point: usize,
+    pub at: [f32; 3],
+}
+
+/// A part to play without: the system, the member of the file with its list, and its position there.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Off {
+    pub system: usize,
+    pub list: String,
+    pub index: usize,
+}
+
+/// One system to run. Those that start others come before them.
+pub(crate) struct System {
+    pub file: ParticleFile,
+    pub program: Program,
+    pub sheets: Sheets,
+    pub parent: Option<usize>,
+    /// Seconds after the first one begins, or after the end when one above it is `at_end`.
+    pub delay: f32,
+    /// The one above starts it only when it is told to end.
+    pub at_end: bool,
+    /// What the numbers of its renderers begin with.
+    pub first: usize,
 }
 
 enum Ask {
     Frames { from: u32, count: u32, reply: SyncSender<Result<Vec<u8>, String>> },
     Change { change: Change, reply: SyncSender<Result<u32, String>> },
+    Stop { at: Option<u32>, reply: SyncSender<Result<u32, String>> },
 }
 
 /// Dropping it ends the thread.
@@ -42,10 +79,16 @@ pub struct Session {
 }
 
 impl Session {
-    pub(crate) fn start(program: Program, tables: Tables, sheets: Sheets, files: Arc<dyn Files>, textures: Vec<String>) -> Result<(Session, Probe), String> {
+    pub(crate) fn start(
+        systems: Vec<System>,
+        tables: Tables,
+        points: Vec<Placed>,
+        files: Arc<dyn Files>,
+        textures: Vec<String>,
+    ) -> Result<(Session, Probe), String> {
         let (asks, waiting) = sync_channel(8);
         let (ready, probed) = sync_channel(1);
-        let run = move || match Runner::new(program, tables, sheets) {
+        let run = move || match Runner::new(systems, tables, points) {
             Ok(mut r) => {
                 if ready.send(Ok(r.probe())).is_ok() {
                     r.answer(&waiting);
@@ -68,10 +111,16 @@ impl Session {
         self.ask(|reply| Ask::Change { change, reply })
     }
 
-    /// A texture of [`crate::EffectInfo::textures`].
-    pub fn texture(&self, index: usize) -> Result<Vec<u8>, String> {
+    /// Tells the effect to end at frame `at`, as the game does when an ability is over, or not at all. Returns the number
+    /// its frames carry from now on.
+    pub fn stop(&self, at: Option<u32>) -> Result<u32, String> {
+        self.ask(|reply| Ask::Stop { at, reply })
+    }
+
+    /// A texture of [`crate::EffectInfo::textures`], no side longer than `most`.
+    pub fn texture(&self, index: usize, most: u32) -> Result<Vec<u8>, String> {
         let name = self.textures.get(index).ok_or("The effect has no such texture.")?;
-        texture::packet(&self.files.read(name)?).map_err(|e| format!("{name}: {e}"))
+        texture::packet(&self.files.read(name)?, most).map_err(|e| format!("{name}: {e}"))
     }
 
     fn ask<T>(&self, ask: impl FnOnce(SyncSender<Result<T, String>>) -> Ask) -> Result<T, String> {
@@ -83,23 +132,23 @@ impl Session {
 
 /// States to go back to: the start, then one every so many frames, fewer as the memory fills.
 struct Saved {
-    states: Vec<(u32, Play)>,
+    states: Vec<(u32, State)>,
     every: u32,
     most: usize,
 }
 
 impl Saved {
-    fn new(start: Play, max_particles: usize) -> Saved {
+    fn new(start: State, max_particles: usize) -> Saved {
         // About what one particle takes with all its attributes.
-        let each = 16 * 1024 + max_particles * 1024;
+        let each = start.plays.len() * 16 * 1024 + max_particles * 1024;
         Saved { states: vec![(0, start)], every: 30, most: (MAX_SAVED_BYTES / each).clamp(2, 600) }
     }
 
-    fn note(&mut self, tick: u32, play: &Play) {
+    fn note(&mut self, tick: u32, state: &State) {
         if !tick.is_multiple_of(self.every) || self.states.last().is_some_and(|(t, _)| *t >= tick) {
             return;
         }
-        self.states.push((tick, play.clone()));
+        self.states.push((tick, state.clone()));
         if self.states.len() > self.most {
             self.every *= 2;
             self.states.retain(|(t, _)| t.is_multiple_of(self.every));
@@ -107,28 +156,146 @@ impl Saved {
     }
 
     /// The last state not after `tick`.
-    fn before(&self, tick: u32) -> Option<&(u32, Play)> {
+    fn before(&self, tick: u32) -> Option<&(u32, State)> {
         self.states.iter().rev().find(|(t, _)| *t <= tick)
     }
 }
 
+/// Every system at one moment.
+#[derive(Clone)]
+struct State {
+    plays: Vec<Play>,
+    /// The control points each system last got from the one that started it.
+    given: Vec<Vec<Point>>,
+    /// Which systems wait for the end.
+    waits: Vec<bool>,
+    /// Seconds simulated.
+    at: f32,
+    /// When it was told to end.
+    ended: Option<f32>,
+}
+
+impl State {
+    fn new(systems: &[System], programs: &[Program], tables: &Tables, cast: Cast, points: &[Placed]) -> Result<State, String> {
+        let mut plays = Vec::with_capacity(systems.len());
+        for (i, program) in programs.iter().enumerate() {
+            plays.push(Play::new(program, tables, cast.of(i))?);
+        }
+        if let Some(first) = plays.first_mut() {
+            // The game always says where an effect stands.
+            first.place(0, [0.0; 3]);
+            points.iter().for_each(|p| first.place(p.point, p.at));
+        }
+        let given = systems.iter().map(|s| if s.parent.is_some() { vec![Point::default(); POINTS] } else { Vec::new() }).collect();
+        let mut waits: Vec<bool> = Vec::with_capacity(systems.len());
+        for s in systems {
+            waits.push(s.at_end || s.parent.and_then(|p| waits.get(p)).is_some_and(|w| *w));
+        }
+        Ok(State { plays, given, waits, at: 0.0, ended: None })
+    }
+
+    /// Seconds since the clock of system `i` began; `None` for one that waits for the end.
+    fn age(&self, i: usize, systems: &[System]) -> Option<f32> {
+        if self.waits.get(i).is_none_or(|w| *w) {
+            return None;
+        }
+        let mut at = Some(i);
+        while let Some(s) = at.and_then(|i| systems.get(i)) {
+            if s.at_end {
+                return self.ended.map(|e| self.at - e);
+            }
+            at = s.parent;
+        }
+        Some(self.at)
+    }
+
+    /// Tells the first system to end; the others hear of it from the one that started them.
+    fn stop(&mut self, systems: &[System], dt: f32) {
+        enum Heard {
+            Stop(Told),
+            Start(Told),
+        }
+        self.ended = Some(self.at);
+        let mut heard: Vec<Option<Heard>> = Vec::with_capacity(systems.len());
+        for (i, s) in systems.iter().enumerate() {
+            let is_early = self.age(i, systems).is_some_and(|age| s.delay > age + dt * 0.5);
+            let Some(play) = self.plays.get_mut(i) else { break };
+            let new = match (s.parent.map(|p| heard.get(p).and_then(Option::as_ref)), s.at_end) {
+                (None, _) => Some(Heard::Stop(play.stop())),
+                (Some(Some(Heard::Stop(told))), false) if is_early => {
+                    // Stopped before its time is 0, it never emits.
+                    self.waits.iter_mut().skip(i).take(1).for_each(|w| *w = true);
+                    Some(Heard::Stop(*told))
+                }
+                (Some(Some(Heard::Stop(told))), false) => Some(Heard::Stop(play.stop_as(*told))),
+                (Some(Some(Heard::Stop(told))), true) => {
+                    play.start_ending(*told, true);
+                    Some(Heard::Start(*told))
+                }
+                (Some(Some(Heard::Start(told))), false) => {
+                    play.start_ending(*told, false);
+                    Some(Heard::Start(*told))
+                }
+                _ => None,
+            };
+            if let (Some(Heard::Start(_)), Some(w)) = (&new, self.waits.get_mut(i)) {
+                *w = false;
+            }
+            heard.push(new);
+        }
+    }
+
+    fn step(&mut self, systems: &[System], dt: f32) {
+        for (i, s) in systems.iter().enumerate() {
+            if self.age(i, systems).is_none_or(|age| s.delay > age + dt * 0.5) {
+                continue;
+            }
+            let (before, now) = self.plays.split_at_mut(i);
+            let (Some(play), Some(given)) = (now.first_mut(), self.given.get_mut(i)) else { continue };
+            if let Some(parent) = s.parent.and_then(|p| before.get(p)) {
+                play.follow(parent, given);
+            }
+            play.step(dt);
+        }
+        self.at += dt;
+    }
+
+    fn seconds(&self) -> f32 {
+        match self.plays.as_slice() {
+            [one] => one.seconds(),
+            _ => self.at,
+        }
+    }
+
+    fn is_finished(&self, systems: &[System]) -> bool {
+        self.plays.iter().zip(systems).enumerate().all(|(i, (p, s))| self.age(i, systems).is_none_or(|age| s.delay < age && p.is_finished()))
+    }
+}
+
 struct Runner {
-    program: Program,
+    systems: Vec<System>,
+    /// The systems' programs without the parts that are off.
+    programs: Vec<Program>,
     tables: Tables,
+    points: Vec<Placed>,
     rate: f32,
     cast: Cast,
     generation: u32,
     tick: u32,
-    play: Play,
+    /// The frame at which it is told to end.
+    stop: Option<u32>,
+    state: State,
     saved: Saved,
-    drawn: Drawn,
+    drawn: Vec<Drawn>,
 }
 
 impl Runner {
-    fn new(program: Program, tables: Tables, sheets: Sheets) -> Result<Runner, String> {
-        let play = Play::new(&program, &tables, FIRST_CAST)?;
-        let saved = Saved::new(play.clone(), program.max_particles());
-        Ok(Runner { program, tables, rate: FIRST_RATE, cast: FIRST_CAST, generation: 0, tick: 0, play, saved, drawn: Drawn::new(sheets) })
+    fn new(systems: Vec<System>, tables: Tables, points: Vec<Placed>) -> Result<Runner, String> {
+        let programs: Vec<Program> = systems.iter().map(|s| s.program.clone()).collect();
+        let state = State::new(&systems, &programs, &tables, FIRST_CAST, &points)?;
+        let saved = Saved::new(state.clone(), most(&programs));
+        let drawn = systems.iter().map(|s| Drawn::new(s.sheets.clone())).collect();
+        Ok(Runner { systems, programs, tables, points, rate: FIRST_RATE, cast: FIRST_CAST, generation: 0, tick: 0, stop: None, state, saved, drawn })
     }
 
     fn answer(&mut self, asks: &Receiver<Ask>) {
@@ -137,6 +304,7 @@ impl Runner {
             match ask {
                 Ask::Frames { from, count, reply } => drop(reply.send(self.frames(from, count))),
                 Ask::Change { change, reply } => drop(reply.send(self.change(change))),
+                Ask::Stop { at, reply } => drop(reply.send(self.stop(at))),
             }
         }
     }
@@ -147,9 +315,29 @@ impl Runner {
             return Err("The preview runs 10 to 1000 frames a second.".into());
         }
         let cast = change.cast.unwrap_or(self.cast);
-        let play = Play::new(&self.program, &self.tables, cast)?;
-        self.saved = Saved::new(play.clone(), self.program.max_particles());
-        (self.rate, self.cast, self.tick, self.play) = (rate, cast, 0, play);
+        let programs = match &change.off {
+            Some(off) => self.systems.iter().enumerate().map(|(i, s)| without(i, s, off)).collect::<Result<_, _>>()?,
+            None => self.programs.clone(),
+        };
+        let points = change.points.unwrap_or_else(|| self.points.clone());
+        let state = State::new(&self.systems, &programs, &self.tables, cast, &points)?;
+        self.saved = Saved::new(state.clone(), most(&programs));
+        (self.rate, self.cast, self.tick, self.state, self.programs, self.points) = (rate, cast, 0, state, programs, points);
+        // The same frame is another moment now.
+        self.stop = self.stop.filter(|_| change.rate.is_none());
+        self.generation = self.generation.wrapping_add(1);
+        Ok(self.generation)
+    }
+
+    fn stop(&mut self, at: Option<u32>) -> Result<u32, String> {
+        // What was played after either moment no longer counts.
+        let kept = self.stop.into_iter().chain(at).min().unwrap_or(0);
+        self.saved.states.retain(|(t, _)| *t <= kept);
+        if self.tick > kept {
+            let Some((t, state)) = self.saved.before(kept).cloned() else { return Err(GONE.into()) };
+            (self.tick, self.state) = (t, state);
+        }
+        self.stop = at;
         self.generation = self.generation.wrapping_add(1);
         Ok(self.generation)
     }
@@ -164,11 +352,17 @@ impl Runner {
                 }
                 self.step();
             }
-            self.play.draw(&mut self.drawn);
-            let drawn = &self.drawn;
-            out.add(self.tick, self.play.seconds(), self.play.alive(), self.play.is_finished(), |o| drawn.write(o));
+            self.draw();
+            let alive: Vec<usize> = self.state.plays.iter().map(Play::alive).collect();
+            let (drawn, systems) = (&self.drawn, &self.systems);
+            let write = |o: &mut Vec<u8>| drawn.iter().zip(systems).map(|(d, s)| d.write(s.first, o)).sum();
+            out.add(self.tick, self.state.seconds(), &alive, self.state.is_finished(&self.systems), write);
         }
         Ok(out.finish())
+    }
+
+    fn draw(&mut self) {
+        self.state.plays.iter().zip(&mut self.drawn).for_each(|(p, d)| p.draw(d));
     }
 
     fn go_to(&mut self, tick: u32) -> Result<(), String> {
@@ -177,8 +371,8 @@ impl Runner {
         if tick.saturating_sub(from) > MAX_JUMP {
             return Err("That moment is too far from what was played.".into());
         }
-        if let Some((t, play)) = saved {
-            (self.tick, self.play) = (t, play);
+        if let Some((t, state)) = saved {
+            (self.tick, self.state) = (t, state);
         }
         while self.tick < tick {
             self.step();
@@ -187,9 +381,12 @@ impl Runner {
     }
 
     fn step(&mut self) {
-        self.play.step(1.0 / self.rate);
+        if self.stop == Some(self.tick) {
+            self.state.stop(&self.systems, 1.0 / self.rate);
+        }
+        self.state.step(&self.systems, 1.0 / self.rate);
         self.tick += 1;
-        self.saved.note(self.tick, &self.play);
+        self.saved.note(self.tick, &self.state);
     }
 
     /// Plays the first seconds on a copy.
@@ -197,30 +394,52 @@ impl Runner {
         const SECONDS: f32 = 5.0;
         const BUDGET: Duration = Duration::from_millis(300);
         let started = Instant::now();
-        let mut play = self.play.clone();
+        let first = self.state.clone();
         let mut p = Probe::default();
         // Radius over distance at which fading for being near starts.
         let mut unfaded = 0.0_f32;
-        while play.seconds() < SECONDS && started.elapsed() < BUDGET {
-            play.step(1.0 / self.rate);
-            play.draw(&mut self.drawn);
-            p.most_alive = p.most_alive.max(play.alive());
-            p.lit |= self.drawn.is_lit();
-            let mut drawn = 0;
-            self.drawn.measure(|far, radius, start| {
-                drawn += 1;
-                p.reach = p.reach.max(far);
-                if start > 0.0 {
-                    unfaded = unfaded.max(radius / start);
-                }
-            });
+        let (mut tick, mut most_shown) = (0, 0.0_f32);
+        while self.state.seconds() < SECONDS && started.elapsed() < BUDGET {
+            self.state.step(&self.systems, 1.0 / self.rate);
+            self.draw();
+            tick += 1;
+            p.most_alive = p.most_alive.max(self.state.plays.iter().map(Play::alive).sum());
+            let (mut drawn, mut shown) = (0, 0.0);
+            for d in &self.drawn {
+                p.lit |= d.is_lit();
+                d.measure(|far, radius, opacity, start| {
+                    drawn += 1;
+                    p.reach = p.reach.max(far);
+                    shown += radius * opacity;
+                    if start > 0.0 {
+                        unfaded = unfaded.max(radius / start);
+                    }
+                });
+            }
             p.most_drawn = p.most_drawn.max(drawn);
-            if play.is_finished() {
-                p.ends = Some(play.seconds());
+            if shown > most_shown {
+                (p.best, most_shown) = (tick, shown);
+            }
+            if self.state.is_finished(&self.systems) {
+                p.ends = Some(self.state.seconds());
                 break;
             }
         }
+        self.state = first;
         p.distance = (p.reach * 2.6).max(unfaded).clamp(40.0, 4000.0);
         p
     }
+}
+
+fn most(programs: &[Program]) -> usize {
+    programs.iter().map(Program::max_particles).sum()
+}
+
+fn without(i: usize, s: &System, off: &[Off]) -> Result<Program, String> {
+    let of = |o: &Off| List::from_key(&o.list).map(|l| (l, o.index)).ok_or_else(|| format!("{} is no list of an effect.", o.list));
+    let off: Vec<(List, usize)> = off.iter().filter(|o| o.system == i).map(of).collect::<Result<_, _>>()?;
+    if off.is_empty() {
+        return Ok(s.program.clone());
+    }
+    Program::without(&s.file, &off)
 }

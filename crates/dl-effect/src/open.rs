@@ -1,13 +1,15 @@
 //! Opening an effect: what it is made of, and what the preview can show of it.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use s2_particle::ParticleFile;
+use s2_particle::{Entry, List, ParticleFile};
 
-use crate::info::{Child, EffectInfo, Part, PartState, Renderer, Table, TableState, Texture, TextureUse};
-use crate::session::Session;
+use crate::info::{Child, EffectInfo, JointInfo, Member, Part, PartList, PartState, PointUse, Renderer, Table, TableState, Texture, TextureUse};
+use crate::session::{Placed, Session, System};
 use crate::sim::{Drawer, Program, Sheets, Tables};
-use crate::{compiled, points, texture, Files};
+use crate::tree::{tree, Node};
+use crate::{compiled, points, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
@@ -17,66 +19,78 @@ const MAX_TEXTURES: usize = 5;
 /// An opened effect; [`Effect::play`] runs it.
 pub struct Effect {
     pub info: EffectInfo,
-    program: Program,
+    system: Option<System>,
     tables: Option<Tables>,
-    sheets: Sheets,
     files: Arc<dyn Files>,
+}
+
+/// A file with its program and what the page draws it with.
+struct Opened {
+    system: System,
+    lists: Vec<PartList>,
+    renderers: Vec<Renderer>,
+}
+
+/// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
+fn open(path: &str, files: &dyn Files, textures: &mut Textures<'_>, number: usize, first: usize) -> Result<Opened, String> {
+    let file = ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))?;
+    let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
+    let mut lists = program.lists();
+    let mut renderers = Vec::new();
+    let mut sheets = Sheets::new();
+    for d in program.drawers() {
+        let mut reasons = Vec::new();
+        let r = renderer(&d, textures, &mut reasons);
+        let rows = r.textures.first().and_then(|t| textures.list.get(t.texture?)).map_or(0, |t| t.sequences as i32);
+        if rows > 0 {
+            sheets.insert(d.index, (0..rows).collect());
+        }
+        // The renderers are the last list.
+        if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {
+            add_reasons(p, reasons);
+        }
+        renderers.push(Renderer { index: first + r.index, system: number, ..r });
+    }
+    if let Some(l) = lists.last_mut() {
+        mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
+    }
+    Ok(Opened { system: System { file, program, sheets, parent: None, delay: 0.0, at_end: false, first }, lists, renderers })
 }
 
 impl Effect {
     /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none.
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>) -> Result<Effect, String> {
-        let bytes = files.read(path)?;
-        let file = ParticleFile::read(&bytes).map_err(|e| format!("{path} cannot be read: {e}"))?;
-        let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
-        let mut textures = Textures { files: &*files, list: Vec::new(), rows: Vec::new() };
-        let mut lists = program.lists();
-        let mut renderers = Vec::new();
-        let mut sheets = Sheets::new();
-        for d in program.drawers() {
-            let mut reasons = Vec::new();
-            let r = renderer(&d, &mut textures, &mut reasons);
-            let rows = r.textures.first().and_then(|t| textures.rows.get(t.texture?)).copied().unwrap_or(0);
-            if rows > 0 {
-                sheets.insert(d.index, (0..rows).collect());
-            }
-            renderers.push(r);
-            // The renderers are the last list.
-            if let Some(p) = lists.last_mut().and_then(|l| l.parts.get_mut(d.index)) {
-                add_reasons(p, reasons);
-            }
-        }
-        if let Some(l) = lists.last_mut() {
-            mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == i));
-        }
-        let children: Vec<Child> = file.system().children().iter().map(|c| child(c, &*files)).collect();
+        let mut textures = Textures { files: &*files, list: Vec::new() };
+        let Opened { system, mut lists, renderers } = open(path, &*files, &mut textures, 0, 0)?;
+        add_settings(&system.file, &mut lists);
+        let children: Vec<Child> = system.file.system().children().iter().map(|c| child(c, &*files)).collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
-        let active = || lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
+        let mut active = lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
         let whole = children.iter().all(|c| c.disabled);
-        let system = program.system();
-        let points = points::read(&file);
-        let exact = state == TableState::Verified && whole && points.is_empty() && system.is_empty() && active().all(|p| p.state == PartState::Exact);
+        let asks = system.program.system();
+        let points = points::of(&system.file).needed();
+        let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
         let info = EffectInfo {
             path: path.to_owned(),
             table: Table { state, why },
             exact,
             lists,
-            system,
+            system: asks,
             children,
             points,
             textures: textures.list,
             renderers,
-            max_particles: program.max_particles(),
+            max_particles: system.program.max_particles(),
             probe: None,
         };
-        Ok(Effect { info, program, tables, sheets, files })
+        Ok(Effect { info, system: Some(system), tables, files })
     }
 
-    /// Starts it on its own thread and notes what its first seconds show. `None` without random numbers.
+    /// Starts it on its own thread and notes what its first seconds show. `None` without random numbers, or the second
+    /// time.
     pub fn play(&mut self) -> Result<Option<Session>, String> {
-        let Some(tables) = self.tables.clone() else { return Ok(None) };
-        let names = self.info.textures.iter().map(|t| t.name.clone()).collect();
-        let (session, probe) = Session::start(self.program.clone(), tables, self.sheets.clone(), Arc::clone(&self.files), names)?;
+        let (Some(tables), Some(system)) = (self.tables.clone(), self.system.take()) else { return Ok(None) };
+        let (session, probe) = Session::start(vec![system], tables, starts(&self.info.points), Arc::clone(&self.files), names(&self.info.textures))?;
         // The light of a map is not there.
         self.info.exact &= !probe.lit;
         self.info.probe = Some(probe);
@@ -84,10 +98,120 @@ impl Effect {
     }
 }
 
+/// An effect that plays with everything it starts. The toolkit does not run children inside their parent, so each system
+/// is simulated on its own, begins at its delay and gets the control points of the one that started it.
+pub struct Joint {
+    pub info: JointInfo,
+    systems: Vec<System>,
+    tables: Option<Tables>,
+    files: Arc<dyn Files>,
+}
+
+impl Joint {
+    pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>) -> Result<Joint, String> {
+        let root = tree(path, &*files)?;
+        let mut b = Joined {
+            files: &*files,
+            textures: Textures { files: &*files, list: Vec::new() },
+            systems: Vec::new(),
+            members: Vec::new(),
+            renderers: Vec::new(),
+            points: points::Points::default(),
+        };
+        b.add(&root, None, &[], Begin { delay: 0.0, at_end: false }, &BTreeSet::new());
+        let Joined { textures, systems, members, renderers, points, .. } = b;
+        let info = JointInfo {
+            table: Table { state: tables.as_ref().map_or(TableState::Missing, Tables::state), why },
+            members,
+            points: points.reads.into_values().collect(),
+            textures: textures.list,
+            renderers,
+            probe: None,
+        };
+        Ok(Joint { info, systems, tables, files })
+    }
+
+    /// Like [`Effect::play`].
+    pub fn play(&mut self) -> Result<Option<Session>, String> {
+        let (Some(tables), false) = (self.tables.clone(), self.systems.is_empty()) else { return Ok(None) };
+        let systems = std::mem::take(&mut self.systems);
+        let (session, probe) = Session::start(systems, tables, starts(&self.info.points), Arc::clone(&self.files), names(&self.info.textures))?;
+        self.info.probe = Some(probe);
+        Ok(Some(session))
+    }
+}
+
+struct Joined<'a> {
+    files: &'a dyn Files,
+    textures: Textures<'a>,
+    systems: Vec<System>,
+    members: Vec<Member>,
+    renderers: Vec<Renderer>,
+    /// What the systems read that neither they nor those above them place.
+    points: points::Points,
+}
+
+/// When a system begins: seconds after the effect does, or after it is told to end.
+#[derive(Clone, Copy)]
+struct Begin {
+    delay: f32,
+    at_end: bool,
+}
+
+impl Joined<'_> {
+    fn add(&mut self, node: &Node, parent: Option<usize>, place: &[usize], begin: Begin, placed: &BTreeSet<i64>) {
+        let number = self.systems.len();
+        // A renderer's number is its place in the file, so a list with holes needs more room.
+        let first = self.renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
+        let Ok(o) = open(&node.at.path, self.files, &mut self.textures, number, first) else { return };
+        let own = points::of(&o.system.file);
+        let placed: BTreeSet<i64> = placed.union(&own.places).copied().collect();
+        for p in own.reads.into_values().filter(|p| !placed.contains(&p.point)) {
+            self.points.merge(p);
+        }
+        let at_end = node.at.end_cap && parent.is_some();
+        self.systems.push(System { parent, delay: begin.delay, at_end, ..o.system });
+        self.members.push(Member { path: node.at.path.clone(), place: place.to_vec(), delay: begin.delay, at_end: begin.at_end });
+        self.renderers.extend(o.renderers);
+        for (i, c) in node.children.iter().enumerate() {
+            // One for the end below another one never starts.
+            if !c.at.found || c.at.disabled || (c.at.end_cap && begin.at_end) {
+                continue;
+            }
+            let place: Vec<usize> = place.iter().copied().chain([i]).collect();
+            // The end sets its clock to 0, whatever its delay.
+            let delay = if c.at.end_cap { 0.0 } else { begin.delay + c.at.delay.max(0.0) as f32 };
+            self.add(c, Some(number), &place, Begin { delay, at_end: begin.at_end || c.at.end_cap }, &placed);
+        }
+    }
+}
+
+fn starts(points: &[PointUse]) -> Vec<Placed> {
+    points.iter().filter_map(|p| Some(Placed { point: usize::try_from(p.point).ok()?, at: p.start })).collect()
+}
+
+fn names(textures: &[Texture]) -> Vec<String> {
+    textures.iter().map(|t| t.name.clone()).collect()
+}
+
+/// Reads the fields as the engine does: after it has brought the file up to date.
+fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
+    let mut now = file.clone();
+    let file = if now.upgrade().is_ok() { &now } else { file };
+    for l in lists {
+        let Some(list) = List::from_key(l.key) else { continue };
+        for f in file.system().functions(list).into_iter().filter_map(Entry::function) {
+            if let Some(p) = l.parts.iter_mut().find(|p| p.index == f.index) {
+                p.settings = settings::of(&f);
+            }
+        }
+    }
+}
+
 /// A renderer that runs is still not seen when the page has no way to draw it.
 pub(crate) fn mark_undrawn(parts: &mut [Part], drawn: impl Fn(usize) -> bool) {
-    for (_, p) in parts.iter_mut().enumerate().filter(|(i, _)| !drawn(*i)) {
-        if matches!(p.state, PartState::Exact | PartState::About) {
+    for p in parts.iter_mut().filter(|p| !drawn(p.index)) {
+        if matches!(p.state, PartState::Exact | PartState::About | PartState::Unsure) {
             p.state = PartState::Missing;
             p.reasons = vec!["the preview does not draw this yet".into()];
         }
@@ -101,7 +225,7 @@ fn add_reasons(p: &mut Part, reasons: Vec<String>) {
     p.reasons.extend(reasons);
 }
 
-fn child(c: &s2_particle::Child<'_>, files: &dyn Files) -> Child {
+pub(crate) fn child(c: &s2_particle::Child<'_>, files: &dyn Files) -> Child {
     let path = c.name().filter(|n| !n.is_empty()).map(compiled).unwrap_or_default();
     Child {
         found: !path.is_empty() && files.has(&path),
@@ -116,8 +240,6 @@ fn child(c: &s2_particle::Child<'_>, files: &dyn Files) -> Child {
 struct Textures<'a> {
     files: &'a dyn Files,
     list: Vec<Texture>,
-    /// Sequences in the sheet of each.
-    rows: Vec<i32>,
 }
 
 impl Textures<'_> {
@@ -127,9 +249,9 @@ impl Textures<'_> {
             return i;
         }
         let read = self.files.read(&name).and_then(|b| texture::check(&b));
-        self.rows.push(*read.as_ref().unwrap_or(&0));
+        let look = read.as_ref().copied().unwrap_or_default();
         let error = read.err();
-        self.list.push(Texture { name, error });
+        self.list.push(Texture { name, error, width: look.width, height: look.height, sequences: look.sequences, frames: look.frames });
         self.list.len() - 1
     }
 }
@@ -162,6 +284,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, reasons: &mut Vec<String>) 
     let textures = uses.collect();
     Renderer {
         index: d.index,
+        system: 0,
         blend: d.blend(),
         orientation: d.orientation(),
         sorted: d.is_sorted(),

@@ -1,6 +1,6 @@
 // The binary replies of `crates/dl-effect`: frames of sprite records, and textures. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x31584644; // "DFX1"
+const FRAMES = 0x32584644; // "DFX2"
 const TEXTURE = 0x31544644; // "DFT1"
 
 /** Bytes of one sprite record, and the same in floats. */
@@ -19,7 +19,7 @@ export type Param = (typeof PARAMS)[number];
 export const TEXTURE_PARAMS = 8;
 
 export type Batch = {
-  /** Position in the file's list of renderers. */
+  /** The `index` of the renderer it belongs to. */
   renderer: number;
   params: Record<Param, number>;
   /** Eight a texture: blend, scale u v, offset u v, rotation, zoom, distortion. */
@@ -29,7 +29,15 @@ export type Batch = {
   floats: Float32Array<ArrayBuffer>;
   bytes: Uint8Array<ArrayBuffer>;
 };
-export type Frame = { tick: number; time: number; alive: number; finished: boolean; batches: Batch[] };
+export type Frame = {
+  tick: number;
+  time: number;
+  alive: number;
+  finished: boolean;
+  /** Particles alive in each of the systems that play together. */
+  systems: number[];
+  batches: Batch[];
+};
 export type FramePacket = { generation: number; frames: Frame[] };
 
 function reader(buf: ArrayBuffer, magic: number) {
@@ -64,6 +72,7 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
     const time = r.f32();
     const alive = r.u32();
     const finished = r.u32() === 1;
+    const systems = Array.from({ length: r.u32() }, () => r.u32());
     const batches: Batch[] = [];
     for (let n = r.u32(); n > 0; n--) {
       const renderer = r.u32();
@@ -75,7 +84,7 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
       const floats = r.floats(records * RECORD_FLOATS);
       batches.push({ renderer, params, textures: own, count: records, floats, bytes: new Uint8Array(buf, floats.byteOffset, floats.byteLength) });
     }
-    frames.push({ tick, time, alive, finished, batches });
+    frames.push({ tick, time, alive, finished, systems, batches });
   }
   r.end();
   return { generation, frames };
