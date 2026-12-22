@@ -153,3 +153,98 @@ fn every_hero_has_its_menu_graph() {
         assert_eq!(without, ["gen_man", "haze_wip"]);
     });
 }
+
+/// The hero's skeleton and menu graph, as the page finds them.
+fn menu_of(h: &Harness, hero: &str) -> (String, String) {
+    let heroes = h.call("anim_heroes", json!({})).ok().clone();
+    let skeleton = heroes.as_array().unwrap().iter().find(|x| x["variation"] == hero).unwrap()["skeleton"].as_str().unwrap().to_string();
+    let graphs = h.call("anim_graphs", json!({ "variation": hero })).ok().clone();
+    let ui = graphs.as_array().unwrap().iter().find(|g| g["name"] == "hero_ui").unwrap()["path"].as_str().unwrap().to_string();
+    (skeleton, ui)
+}
+
+/// The slots of a graph that some state plays, and the hero's clips that are files.
+fn slots_and_clips(h: &Harness, skeleton: &str, graph: &str) -> (Vec<Value>, Vec<Value>) {
+    let view = h.call("anim_graph", json!({ "path": graph })).ok().clone();
+    let slots = view["info"]["slots"].as_array().unwrap().iter().filter(|s| !s["used_by"].as_array().unwrap().is_empty()).cloned().collect();
+    let clips = h.call("anim_clips", json!({ "skeleton": skeleton })).ok().clone();
+    (slots, clips.as_array().unwrap().iter().filter(|c| c["embedded"].is_null()).cloned().collect())
+}
+
+/// A clip that only adds motion is refused in a menu slot with plain words, and nothing is changed by it.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn a_refused_clip_changes_nothing() {
+    with_mod("refused", notes, |h| {
+        let (skeleton, ui) = menu_of(h, "haze");
+        let (slots, clips) = slots_and_clips(h, &skeleton, &ui);
+        let swap = |slot: &Value, clip: &Value| {
+            h.call("anim_swap", json!({ "graph": ui, "original": slot["clip"], "new": clip["clip"], "embedded": null, "skeleton": skeleton }))
+        };
+        let plain = clips.iter().find(|c| c["additive"] == false && c["head_turn"].is_number()).unwrap();
+        let additive = clips.iter().find(|c| c["additive"] == true).unwrap();
+        let state = || (h.call("edited_paths", json!({})).ok().clone(), h.call("anim_graph", json!({ "path": ui })).ok().clone());
+        assert!(matches!(swap(&slots[0], plain), Reply::Json(_)));
+        let copy = format!("{}_c", crate::placed_copy_name(slots[0]["clip"].as_str().unwrap(), plain["clip"].as_str().unwrap()));
+        let copies = || h.clip_edit(&copy);
+        let (before, first) = (state(), copies());
+        assert!(first.is_some());
+        let Reply::Err(e) = swap(&slots[1], additive) else { panic!("an additive clip was taken") };
+        assert!(e.as_str().unwrap().contains("only adds motion"), "{e}");
+        assert_eq!(state(), before);
+        assert!(matches!(swap(&slots[1], plain), Reply::Json(_)));
+        let soft = h.call("anim_soften", json!({ "skeleton": skeleton, "clip": plain["clip"], "on": true, "embedded": null }));
+        assert!(matches!(soft, Reply::Json(_)), "{soft:?}");
+        let undo = h.call("anim_soften", json!({ "skeleton": skeleton, "clip": plain["clip"], "on": false, "embedded": null }));
+        assert!(matches!(undo, Reply::Json(_)), "{undo:?}");
+        assert!(matches!(swap(&slots[1], &json!({ "clip": null })), Reply::Json(_)));
+        assert_eq!(state(), before);
+        // The copy in the first slot is again the one without softening.
+        assert_eq!(copies(), first);
+    });
+}
+
+/// The page knows which slots take only clips that play on their own; every other choice it offers in a menu works.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn every_offered_menu_clip_is_taken() {
+    with_mod("offered", notes, |h| {
+        let mut missing = 0;
+        for hero in ["haze", "Bookworm", "nurse"] {
+            let (skeleton, ui) = menu_of(h, hero);
+            let (slots, clips) = slots_and_clips(h, &skeleton, &ui);
+            let own = h.call("anim_graph", json!({ "path": ui })).ok()["own_pose"].as_array().unwrap().clone();
+            for s in &slots {
+                missing += usize::from(!clips.iter().any(|c| c["clip"].as_str().unwrap().eq_ignore_ascii_case(s["clip"].as_str().unwrap())));
+                for additive in [false, true] {
+                    let Some(c) = clips.iter().find(|c| c["additive"] == additive && c["clip"] != s["clip"]) else { continue };
+                    let r = h.call("anim_swap", json!({ "graph": ui, "original": s["clip"], "new": c["clip"], "embedded": null, "skeleton": skeleton }));
+                    let offered = !(additive && own.contains(&s["index"]));
+                    assert_eq!(!matches!(r, Reply::Err(_)), offered, "{hero} {} <- {}: {r:?}", s["clip"], c["clip"]);
+                }
+            }
+        }
+        assert!(missing > 0, "no menu slot whose clip the game does not ship");
+    });
+}
+
+/// Two heroes changed at the same menu screen both keep their placed copy.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn a_second_hero_keeps_the_first_heros_clip() {
+    with_mod("two", notes, |h| {
+        let mut copies = Vec::new();
+        for hero in ["haze", "abrams"] {
+            let (skeleton, ui) = menu_of(h, hero);
+            let (slots, clips) = slots_and_clips(h, &skeleton, &ui);
+            let slot = slots.iter().find(|s| s["clip"].as_str().unwrap().ends_with("/ui_hero_select.vnmclip")).unwrap();
+            let clip = clips.iter().find(|c| c["additive"] == false && c["clip"] != slot["clip"]).unwrap();
+            h.call("anim_swap", json!({ "graph": ui, "original": slot["clip"], "new": clip["clip"], "embedded": null, "skeleton": skeleton })).ok();
+            copies.push(crate::placed_copy_name(slot["clip"].as_str().unwrap(), clip["clip"].as_str().unwrap()));
+            let edited = h.call("edited_paths", json!({})).ok().to_string();
+            for c in &copies {
+                assert!(edited.contains(c.as_str()), "after {hero}: {c} is gone from {edited}");
+            }
+        }
+    });
+}

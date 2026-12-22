@@ -76,6 +76,11 @@ impl Harness {
         }
     }
 
+    /// The clip file the edits hold at `path`.
+    pub fn clip_edit(&self, path: &str) -> Option<Vec<u8>> {
+        tauri::Manager::state::<crate::AppState>(&self.window).edits().clip_edits.get(path).map(|b| b.to_vec())
+    }
+
     /// The window, to call from other threads (the app itself stays on this one).
     pub fn window(&self) -> WebviewWindow<MockRuntime> {
         self.window.clone()
