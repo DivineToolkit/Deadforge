@@ -1,4 +1,4 @@
-import { extract, Sim, num } from "../src/vfx/sim.ts";
+import { extract, Sim, num, F } from "../src/vfx/sim.ts";
 import { hsvToRgb, rgbToHsv, tweaked, toPicked, toHex, parseHex } from "../src/vfx/color.ts";
 import assert from "node:assert";
 const root = {
@@ -14,7 +14,7 @@ const root = {
 };
 const c = extract(root);
 assert.equal(c.emitRate, 100); assert.deepEqual(c.life, [1, 2]); assert.equal(c.additive, true);
-assert.equal(c.texture, "materials/particle/x.vtex"); assert.deepEqual(c.gravity, [0, 0, -100]);
+assert.equal(c.texture, "materials/particle/x.vtex"); assert.deepEqual(c.movement.gravity, [0, 0, -100]);
 assert.equal(num({ m_flLiteralValue: 7 }, 1), 7);
 const s = new Sim(c);
 for (let i = 0; i < 120; i++) s.step(1 / 60); // 2 s
@@ -22,7 +22,7 @@ assert.ok(s.parts.length > 50 && s.parts.length <= 300, "count " + s.parts.lengt
 const p = s.parts[0]; const l = s.look(p);
 assert.ok(l.a >= 0 && l.a <= 1 && l.r > 0);
 // all particles alive have age < life
-assert.ok(s.parts.every((q) => q.age < q.life));
+assert.ok(s.parts.every((q) => q.age < q.f[F.LIFE]));
 // burst effect
 const b = new Sim(extract({ m_Emitters: [{ _class: "C_OP_InstantaneousEmitter", m_nParticlesToEmit: 25 }] }));
 b.step(1 / 60); assert.equal(b.parts.length, 25);
