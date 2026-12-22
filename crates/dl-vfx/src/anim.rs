@@ -159,6 +159,18 @@ pub fn clip_meta(bytes: &[u8]) -> Result<ClipMeta, String> {
     Ok(ClipMeta { duration: c.duration(), frames: c.frame_count(), additive: c.is_additive(), skeleton: c.skeleton().to_string() })
 }
 
+/// The skeleton a compiled clip is made for, without reading its poses.
+pub fn clip_skeleton(bytes: &[u8]) -> Option<String> {
+    use s2_resource::{rerl, FourCC, Resource};
+    let res = Resource::parse(bytes).ok()?;
+    let refs = res.find(FourCC::RERL).and_then(|(_, b)| rerl::read(b).ok()).unwrap_or_default();
+    let mut named = refs.into_iter().map(|r| r.name).filter(|n| n.ends_with(".vnmskel"));
+    match (named.next(), named.next()) {
+        (Some(one), None) => Some(one),
+        _ => clip_meta(bytes).ok().map(|m| m.skeleton),
+    }
+}
+
 // ---- Neck twist ------------------------------------------------------------------------------
 //
 // Some clips turn the head far from its rest pose relative to the neck (Holliday's hero-select

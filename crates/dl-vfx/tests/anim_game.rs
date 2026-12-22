@@ -93,6 +93,7 @@ fn the_animation_page_lists_the_games_clips() {
         for p in &rig.clips {
             let b = read(&v, p);
             let m = anim::clip_meta(&b).unwrap();
+            assert_eq!(anim::clip_skeleton(&b).as_ref(), Some(&m.skeleton), "{p}");
             let c = Clip::parse(&b).unwrap();
             assert_eq!((m.frames, m.duration, m.additive, m.skeleton.as_str()), (c.frame_count(), c.duration(), c.is_additive(), c.skeleton()), "{p}");
             clips += 1;

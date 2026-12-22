@@ -10,7 +10,7 @@ type AnimHero = { variation: string; skeleton: string; model: string | null; in_
 type GraphRow = { path: string; name: string; edited: number };
 type Slot = { index: number; clip: string; used_by: string[]; looping: boolean };
 type GraphView = { info: { variation: string; skeleton: string; slots: Slot[] }; swaps: Record<string, string>; loops?: Record<string, boolean>; own_pose: number[]; model: string | null };
-type Clip = { clip: string; name: string; duration: number; frames: number; additive: boolean; head_turn: number | null; softened: boolean; embedded: string | null };
+type Clip = { clip: string; name: string; duration: number; frames: number; additive: boolean; head_turn: number | null; softened: boolean; embedded: string | null; viewable: boolean };
 
 /** Head turns past this twist a bare neck visibly (most gameplay clips stay under 25°). */
 const BIG_TURN = 45;
@@ -127,6 +127,8 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
     void loadView().catch(() => {});
   });
 
+  const clipAt = (path: string) => clips.find((c) => c.clip.toLowerCase() === path.toLowerCase());
+  const NO_VIEW = "The 3D viewer can't play this one yet: its file lies in another folder of the game";
   const preview = (name: string) => {
     if (!view?.model) return;
     invoke("open_viewer_window", { path: view.model, clip: name }).catch((e) => setErr(String(e)));
@@ -246,7 +248,7 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
                         <b>{words(clipName(now))}</b>
                         {swapped && <div className="muted small">was {words(clipName(s.clip))}</div>}
                         {(() => {
-                          const c = clips.find((x) => x.name === clipName(now));
+                          const c = clipAt(now);
                           if (!c || c.head_turn == null) return null;
                           if (c.softened) return <div className="small ok-text">Neck twist softened (head turn now {Math.round(c.head_turn)}°)</div>;
                           if (c.head_turn < BIG_TURN) return null;
@@ -272,9 +274,9 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
                           );
                         })()}
                         <button
-                          title="Play this in the 3D viewer"
-                          disabled={!view?.model}
-                          onClick={() => preview(clips.find((x) => x.name === clipName(now))?.embedded ?? clipName(now))}
+                          title={clipAt(now)?.viewable === false ? NO_VIEW : "Play this in the 3D viewer"}
+                          disabled={!view?.model || clipAt(now)?.viewable === false}
+                          onClick={() => preview(clipAt(now)?.embedded ?? clipName(now))}
                         >
                           <Eye size={14} /> Preview
                         </button>
@@ -314,10 +316,10 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
           <input className="anim-search" placeholder="Search animations (idle, select, taunt…)" value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className="anim-clips">
             {shown.map((c) => {
-              const current = pickFor && clipName(view?.swaps[pickFor.clip] ?? pickFor.clip) === c.name;
+              const current = pickFor && (view?.swaps[pickFor.clip] ?? pickFor.clip).toLowerCase() === c.clip.toLowerCase();
               return (
                 <div key={c.clip} className={"anim-clip" + (current ? " on" : "")}>
-                  <span className="anim-clip-name" title={c.name}>{words(c.name)}</span>
+                  <span className="anim-clip-name" title={c.clip}>{words(c.name)}</span>
                   {c.additive && <span className="tag warn" title="Adds on top of another pose; looks odd on its own">additive</span>}
                   {c.embedded && (
                     <span className="tag" title="An older animation stored inside the hero's model. Using it turns it into a clip file that goes into your mod.">
@@ -341,7 +343,7 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
                     </button>
                   )}
                   <span className="muted small">{c.duration.toFixed(1)}s</span>
-                  <button disabled={!view?.model} onClick={() => preview(c.embedded ?? c.name)} title="Play in the 3D viewer">
+                  <button disabled={!view?.model || !c.viewable} onClick={() => preview(c.embedded ?? c.name)} title={c.viewable ? "Play in the 3D viewer" : NO_VIEW}>
                     <Eye size={14} />
                   </button>
                   {pickFor && (

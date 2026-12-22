@@ -127,7 +127,7 @@ fn each_character_of_a_shared_folder_gets_its_own_clips() {
             }
         },
     );
-    assert_eq!(counts, [(327, 18), (6, 3), (194, 9), (4, 5)]);
+    assert_eq!(counts, [(336, 18), (7, 3), (194, 9), (4, 5)]);
 }
 
 fn notes(_: &VpkArchive) -> Vec<(String, Vec<u8>)> {
@@ -285,7 +285,7 @@ fn every_graph_takes_only_clips_of_its_own_skeleton() {
     use dl_vfx::anim::{clip_meta, decode_skeleton, graph_info};
     let game = s2_testkit::Corpus::open().unwrap().install().game_vpk();
     let v = VpkArchive::open(&game).unwrap();
-    let (mut taken, mut helpers, mut refused, mut bare) = (0, 0, 0, 0);
+    let (mut taken, mut helpers, mut refused) = (0, 0, 0);
     with_mod("skeletons", notes, |h| {
         let mut lists: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
         let mut clips_of = |skeleton: &str| -> Vec<Value> {
@@ -314,10 +314,6 @@ fn every_graph_takes_only_clips_of_its_own_skeleton() {
                 let converts = listed.iter().find(old).filter(|_| helper || path.contains("/hero_ui."));
                 for c in [listed.iter().find(plain), converts].into_iter().flatten() {
                     let r = swap(c, skeleton);
-                    if matches!(&r, Reply::Err(e) if e.as_str().unwrap().contains("no clip files to start from")) {
-                        bare += 1;
-                        continue;
-                    }
                     assert!(!matches!(r, Reply::Err(_)), "{path} <- {c}: {r:?}");
                     let id = decode_skeleton(&super::inputs::read(&v, &format!("{skeleton}_c"))).unwrap().id().to_string();
                     let e = h.state().edits();
@@ -348,7 +344,7 @@ fn every_graph_takes_only_clips_of_its_own_skeleton() {
             h.call("anim_revert", json!({ "graph": null })).ok();
         }
     });
-    eprintln!("taken {taken}, helper graphs {helpers}, refused {refused}, without a clip to start from {bare}");
+    eprintln!("taken {taken}, helper graphs {helpers}, refused {refused}");
     assert!(taken > 300 && helpers > 20 && refused > 40, "{taken} {helpers} {refused}");
 }
 
@@ -444,5 +440,51 @@ fn a_softened_clip_of_the_mod_outlives_a_swap() {
             h.call("anim_swap", json!({ "graph": ui, "original": slots[0]["clip"], "new": new, "embedded": null, "skeleton": skeleton })).ok();
             assert_eq!((h.clip_edit(&format!("{CLIP}_c")) == kept, soft()), (true, true), "{new}");
         }
+    });
+}
+
+/// Clips are found by the skeleton they name, whatever folder they lie in, and an old animation of such a hero converts.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn heroes_with_clips_in_other_folders_list_them() {
+    with_mod("folders", notes, |h| {
+        let mut counts = Vec::new();
+        for (hero, name) in
+            [("kelvin", 365), ("ivy", 160), ("warden", 166), ("lash", 283), ("magician", 106), ("mirage", 404), ("mcginnis", 483), ("astro", 229)]
+        {
+            let heroes = h.call("anim_heroes", json!({})).ok().clone();
+            let skeleton =
+                heroes.as_array().unwrap().iter().find(|x| x["skeleton"].as_str().unwrap().ends_with(&format!("/{hero}.vnmskel"))).unwrap()["skeleton"].clone();
+            let list = h.call("anim_clips", json!({ "skeleton": skeleton })).ok().clone();
+            let (old, files): (Vec<&Value>, Vec<&Value>) = list.as_array().unwrap().iter().partition(|c| c["embedded"].is_string());
+            counts.push((hero, files.len(), name));
+            let names: std::collections::BTreeSet<&str> = files.iter().map(|c| c["name"].as_str().unwrap()).collect();
+            assert_eq!(names.len(), files.len(), "{hero}: two clips of one name");
+            if let Some(c) = old.first() {
+                let made = h.call("anim_soften", json!({ "skeleton": skeleton, "clip": c["clip"], "on": true, "embedded": c["embedded"] }));
+                assert!(matches!(made, Reply::Json(_)), "{hero}: {made:?}");
+            }
+        }
+        assert!(counts.iter().all(|(_, n, want)| n == want), "{counts:?}");
+    });
+}
+
+/// A clip is made in the shape of one that plays on its own, where the skeleton has any.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn a_new_clip_takes_its_shape_from_one_that_plays_alone() {
+    with_mod("template", notes, |h| {
+        let state = h.state();
+        let layers = crate::open_archive(&state).unwrap();
+        let mut first_adds = 0;
+        for (skeleton, files) in crate::clip_files(&state, &layers).iter() {
+            let additive = |p: &String| dl_vfx::anim::clip_meta(&layers.read(p).unwrap()).unwrap().additive;
+            let Ok(skel) = crate::read_skeleton(&layers, skeleton) else { continue };
+            let template = crate::template_clip(&state, &layers, &skel).unwrap();
+            let adds = dl_vfx::anim::clip_meta(&template).unwrap().additive;
+            assert_eq!(adds, files.iter().all(additive), "{skeleton}");
+            first_adds += usize::from(additive(&files[0]) && !adds);
+        }
+        assert!(first_adds > 0, "no skeleton whose first clip only adds motion");
     });
 }
