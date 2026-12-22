@@ -84,6 +84,9 @@ enum Saved {
         /// Its colours come from the file under [`picture_of`].
         #[serde(default)]
         picture: bool,
+        /// Each material whose picture it holds, and that material's colour texture.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        given: BTreeMap<String, String>,
     },
     Material {
         path: String,
@@ -216,7 +219,7 @@ fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, belo
         add(Kind::ModelSwap, swap, x.files.iter().collect())?;
     }
     for (p, x) in e.tex_edits.iter() {
-        let (at, tex) = (picture_of(p), Saved::Texture { path: p.clone(), transparent: x.transparent, alpha: x.alpha, picture: x.picture.is_some() });
+        let (at, tex) = (picture_of(p), Saved::Texture { path: p.clone(), transparent: x.transparent, alpha: x.alpha, picture: x.picture.is_some(), given: x.given.clone() });
         add(Kind::Texture, tex, std::iter::once((p, &x.bytes)).chain(x.picture.as_ref().map(|b| (&at, b))).collect())?;
     }
     for (p, x) in e.mat_edits.iter() {
@@ -272,10 +275,10 @@ fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, Strin
                 }
                 e.model_edits.insert(target, ModelEdit { source, model, files, missing });
             }
-            Saved::Texture { path, transparent, alpha, picture } => {
+            Saved::Texture { path, transparent, alpha, picture, given } => {
                 let bytes = blob(one(&path)?)?;
                 let picture = if picture { Some(blob(one(&picture_of(&path))?)?) } else { None };
-                e.tex_edits.insert(path, TexEdit { bytes, transparent, picture, alpha });
+                e.tex_edits.insert(path, TexEdit { bytes, transparent, picture, alpha, given });
             }
             Saved::Material { path, textures } => {
                 let bytes = blob(one(&path)?)?;

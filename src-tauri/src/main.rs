@@ -214,12 +214,28 @@ struct TexEdit {
     picture: Option<Blob>,
     /// A PNG's transparency was put into it.
     alpha: bool,
+    /// Every material whose picture belongs in it -> that material's colour texture, which may be this one.
+    given: std::collections::BTreeMap<String, String>,
 }
 
 impl TexEdit {
     fn new(bytes: Blob, transparent: f32) -> Self {
-        Self { bytes, transparent, picture: None, alpha: false }
+        Self { bytes, transparent, picture: None, alpha: false, given: Default::default() }
     }
+
+    /// Whether the picture in the texture at `path` is that of `material`. A save from before `given` does not say.
+    fn shows(&self, path: &str, material: &str) -> bool {
+        self.given.is_empty() || self.given.contains_key(material) || self.given.values().any(|t| t == path)
+    }
+}
+
+/// Puts the picture of `material`, whose colour texture is `main`, in the texture at `path`.
+fn give(e: &mut Edits, material: &str, main: &str, path: String, mut x: TexEdit) {
+    x.given = e.tex_edits.get(&path).map(|old| old.given.clone()).unwrap_or_default();
+    // What was the texture's own picture is written over.
+    x.given.retain(|_, t| *t != path);
+    x.given.insert(material.to_owned(), main.to_owned());
+    e.tex_edits.insert(path, x);
 }
 
 /// A material and the texture edits that go with it: reverting or dropping one drops them all.
@@ -576,8 +592,9 @@ fn material_picture(v: &View, e: &Edits, path: &str) -> Option<Blob> {
 /// Puts `mp` in the store in place of the last patch of the material at `path`, with the image file its colours came
 /// from and the material's other copies of it; returns every file of the patch itself.
 fn store_patch(e: &mut Edits, path: &str, mp: dl_preview::MaterialPatch, picture: Option<Blob>, copies: Vec<(String, TexEdit)>) -> Vec<String> {
-    let color = TexEdit { bytes: mp.color.vtex_c.into(), transparent: mp.color.transparent, picture, alpha: true };
-    let mut files = vec![(mp.color_path, color)];
+    let main = mp.color_path;
+    let color = TexEdit { picture, alpha: true, ..TexEdit::new(mp.color.vtex_c.into(), mp.color.transparent) };
+    let mut files = vec![(main.clone(), color)];
     if let Some((p, bytes)) = mp.outline {
         files.push((p, TexEdit::new(bytes.into(), 0.0)));
     }
@@ -588,13 +605,18 @@ fn store_patch(e: &mut Edits, path: &str, mp: dl_preview::MaterialPatch, picture
     if let Some(old) = e.mat_edits.get(path).map(|x| x.textures.iter().cloned().collect::<Vec<_>>()) {
         revert_textures(e, Some(&old), Some(path));
     }
+    let own = files.len();
     files.extend(copies);
     if let Some(bytes) = mp.material {
         e.mat_edits.insert(path.to_owned(), MatEdit { bytes: bytes.into(), textures: files.iter().map(|(p, _)| p.clone()).collect() });
         written.push(path.to_owned());
     }
-    for (p, x) in files {
-        e.tex_edits.insert(p, x);
+    for (i, (p, x)) in files.into_iter().enumerate() {
+        if i == 0 || i >= own {
+            give(e, path, &main, p, x);
+        } else {
+            e.tex_edits.insert(p, x);
+        }
     }
     written
 }
@@ -624,9 +646,9 @@ fn texture_alpha<R: tauri::Runtime>(
         }
         // Always start from the original and the picture put on it, so doing it again replaces the last patch.
         let orig = v.below(Kind::Texture, &path).map_err(|e| format!("{path}: {e}"))?;
-        let picture = e.tex_edits.get(&path).and_then(|x| x.picture.clone());
+        let (picture, given) = e.tex_edits.get(&path).map(|x| (x.picture.clone(), x.given.clone())).unwrap_or_default();
         let p = dl_preview::patch_alpha(&orig, &png, picture.as_deref(), None).map_err(|e| e.to_string())?;
-        let edit = TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent, picture, alpha: true };
+        let edit = TexEdit { picture, given, alpha: true, ..TexEdit::new(p.vtex_c.into(), p.transparent) };
         put(&state, of, |e| e.tex_edits.insert(path.clone(), edit))?;
         held(&state.preview_cache).clear();
         let _ = app.emit_to("viewer", "textures-changed", ()); // the viewer may not be open
@@ -739,14 +761,20 @@ fn texture_image<R: tauri::Runtime>(
     let also: Vec<String> = copies.iter().map(|(p, _)| p.clone()).collect();
     // The transparency put in before stays under an opaque picture.
     let alpha = !p.png_alpha && keep_shape.unwrap_or(true) && e.tex_edits.get(&texture).is_some_and(|x| x.alpha);
-    let edit = TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent, picture: Some(png.into()), alpha };
+    let edit = TexEdit { picture: Some(png.into()), alpha, ..TexEdit::new(p.vtex_c.into(), p.transparent) };
     put(&state, of, |e| {
-        e.tex_edits.insert(texture.clone(), edit);
+        if path == texture {
+            e.tex_edits.insert(texture.clone(), edit);
+        } else {
+            give(e, &path, &texture, texture.clone(), edit);
+        }
         if let Some(m) = e.mat_edits.get(&path).cloned() {
             let textures = m.textures.into_iter().chain(also.iter().cloned()).collect();
             e.mat_edits.insert(path.clone(), MatEdit { bytes: m.bytes, textures });
         }
-        e.tex_edits.extend(copies);
+        for (p, x) in copies {
+            give(e, &path, &texture, p, x);
+        }
     })?;
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
@@ -776,7 +804,7 @@ fn image_copies(v: &View, path: &str, copies: &[String], png: &[u8]) -> (Vec<(St
         }
         let b = v.upto(Kind::Texture, t).map_err(|e| e.to_string())?;
         let x = dl_preview::replace_image(&b, png).map_err(|e| e.to_string())?;
-        Ok(TexEdit { bytes: x.vtex_c.into(), transparent: x.transparent, picture: Some(picture.clone()), alpha: false })
+        Ok(TexEdit { picture: Some(picture.clone()), ..TexEdit::new(x.vtex_c.into(), x.transparent) })
     };
     let (mut done, mut skipped) = (vec![], vec![]);
     for t in copies {
@@ -820,7 +848,7 @@ fn texture_cards(path: String, state: State<AppState>) -> Result<TexCards, Strin
     given.extend(v.below(Kind::Texture, &path).map(|m| material_picture_textures(&m)).unwrap_or_default());
     given.sort();
     given.dedup();
-    given.retain(|t| e.tex_edits.get(t).is_some_and(|x| x.picture.is_some()));
+    given.retain(|t| e.tex_edits.get(t).is_some_and(|x| x.picture.is_some() && x.shows(t, &path)));
     let main = material_color_texture(&m).and_then(|t| e.tex_edits.get(&t).map(|x| (t, x)));
     let patch = e.mat_edits.get(&path);
     let alpha = patch.is_some() || main.as_ref().is_some_and(|(_, x)| x.alpha);
@@ -849,9 +877,15 @@ fn patches_with(e: &Edits, path: &str) -> Vec<String> {
     e.mat_edits.iter().filter(|(_, m)| m.textures.contains(path)).map(|(p, _)| p.clone()).collect()
 }
 
-/// Drops `paths` (`None` = every texture) with the patch they belong to: that of the material `by`, whose card asked,
-/// else of the only material that has them. What another patch uses too stays, and is returned; a texture several
-/// patches use that is asked for by itself goes alone.
+/// The materials besides `by` whose picture stays in the texture at `path` once those at `going` are taken back.
+fn also_given(e: &Edits, path: &str, by: Option<&str>, going: &std::collections::BTreeSet<String>) -> Vec<(String, String)> {
+    let Some(x) = e.tex_edits.get(path) else { return Vec::new() };
+    let theirs = by.is_some_and(|m| x.given.contains_key(m));
+    let lives = |t: &str| if t == path { theirs } else { !going.contains(t) && e.tex_edits.get(t).is_some_and(|x| x.picture.is_some()) };
+    x.given.iter().filter(|(m, t)| Some(m.as_str()) != by && lives(t)).map(|(m, t)| (m.clone(), t.clone())).collect()
+}
+
+/// Drops `paths` (`None` = every texture) with their patch: that of `by`, else the only one. Returns what others still use.
 fn revert_textures(e: &mut Edits, paths: Option<&[String]>, by: Option<&str>) -> Vec<String> {
     let Some(paths) = paths else {
         e.tex_edits.clear();
@@ -867,14 +901,22 @@ fn revert_textures(e: &mut Edits, paths: Option<&[String]>, by: Option<&str>) ->
             None => {}
         }
     }
+    let who = by.map(str::to_owned).or_else(|| asked.first().filter(|_| asked.len() == 1).cloned());
     let mut theirs = std::collections::BTreeSet::new();
     for m in asked {
         theirs.extend(e.mat_edits.remove(&m).into_iter().flat_map(|x| x.textures));
     }
+    let going: std::collections::BTreeSet<String> = theirs.iter().chain(paths).cloned().collect();
     let mut kept = Vec::new();
-    for p in theirs.iter().chain(paths).collect::<std::collections::BTreeSet<_>>() {
+    for p in &going {
         let left = patches_with(e, p);
-        if !left.is_empty() && (by.is_some() || theirs.contains(p)) {
+        let used = !left.is_empty() || !also_given(e, p, who.as_deref(), &going).is_empty();
+        if used && (by.is_some() || theirs.contains(p)) {
+            if let Some(x) = who.as_ref().and_then(|m| e.tex_edits.get(p).filter(|x| x.given.contains_key(m)).cloned().map(|x| (m, x))) {
+                let (m, mut x) = x;
+                x.given.remove(m);
+                e.tex_edits.insert(p.clone(), x);
+            }
             kept.push(p.clone());
             continue;
         }
@@ -890,8 +932,7 @@ fn revert_textures(e: &mut Edits, paths: Option<&[String]>, by: Option<&str>) ->
     kept
 }
 
-/// Drop patched textures (`None` = all of them); `material` = the one whose card asked. A copy that another patch still
-/// uses stays, in the picture of that patch.
+/// Drops patched textures (`None` = all of them); a copy another material uses stays, with that one's picture.
 #[tauri::command(async)]
 fn texture_revert<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -902,16 +943,22 @@ fn texture_revert<R: tauri::Runtime>(
     let of = state.mod_no();
     let layers = held(&state.vpk).clone();
     change(&state, of, |e| {
-        let before = e.tex_edits.clone();
-        let kept = revert_textures(e, paths.as_deref(), material.as_deref());
-        let gone: Vec<&Blob> = before.iter().filter(|(p, _)| !e.tex_edits.contains_key(*p)).filter_map(|(_, x)| x.picture.as_ref()).collect();
-        let stale = |p: &String| before.get(p).and_then(|x| x.picture.as_ref()).is_some_and(|b| gone.contains(&b));
-        for p in kept.into_iter().filter(stale) {
-            let Some((layers, m)) = layers.clone().zip(patches_with(e, &p).into_iter().next()) else { continue };
-            let Some(old) = e.tex_edits.remove(&p) else { continue };
-            let v = view_of(layers, e);
-            let made = material_picture(&v, e, &m).and_then(|b| image_copies(&v, &m, std::slice::from_ref(&p), &b).0.pop());
-            e.tex_edits.insert(p, made.map_or(old, |(_, x)| x));
+        for p in revert_textures(e, paths.as_deref(), material.as_deref()) {
+            let (Some(layers), Some(old)) = (layers.clone(), e.tex_edits.get(&p).cloned()) else { continue };
+            let v = view_of(layers.clone(), e);
+            let given = old.given.iter().filter(|(_, t)| **t != p).map(|(m, t)| (m.clone(), e.tex_edits.get(t).and_then(|x| x.picture.clone())));
+            let patched = patches_with(e, &p).into_iter().map(|m| (m.clone(), material_picture(&v, e, &m)));
+            let users: Vec<(String, Blob)> = given.chain(patched).filter_map(|(m, b)| Some((m, b?))).collect();
+            let own = old.given.values().any(|t| *t == p);
+            if own || users.iter().any(|(_, b)| Some(b) == old.picture.as_ref()) {
+                continue;
+            }
+            // It shows the picture that was taken back: made again from the material's own bytes.
+            let Some((m, b)) = users.first() else { continue };
+            e.tex_edits.remove(&p);
+            let made = image_copies(&view_of(layers, e), m, std::slice::from_ref(&p), b).0.pop();
+            let given = old.given.clone();
+            e.tex_edits.insert(p, made.map_or(old, |(_, x)| TexEdit { given, ..x }));
         }
         Ok(())
     })?;

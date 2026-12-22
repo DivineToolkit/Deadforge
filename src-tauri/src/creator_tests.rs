@@ -1111,3 +1111,66 @@ fn an_edit_that_ends_after_another_mod_was_opened_is_dropped() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+const OTHER_SKIN: &str = "m/other.vtex_c";
+
+fn undo_picture(h: &Harness, path: &str) {
+    let cards = h.call("texture_cards", json!({ "path": path })).ok().clone();
+    assert_eq!(cards["picture"], true, "{path}");
+    edit(h, "texture_revert", json!({ "paths": cards["picture_files"], "material": path })).ok();
+}
+
+fn rgb(h: &Harness, path: &str) -> [u8; 3] {
+    let [r, g, b, _] = ends(h, path)[1];
+    [r, g, b]
+}
+
+#[test]
+fn undoing_one_opaque_picture_leaves_the_copy_the_other_material_uses() {
+    let f = Files::new();
+    let (whole, cut_out) = (f.image("a.png", solid(NEW)), f.image("a_cut.png", cut(true, NEW)));
+    // The first of the two: opaque like the second, or cut out.
+    for mine in [&whole, &cut_out] {
+        for (gone, kept) in [(A, B), (B, A)] {
+            let h = textured(&f, &[(A, material(&[], &[COLOR, COPY])), (B, material(&[], &[("g_tColor", "m/other.vtex"), COPY]))]);
+            edit(&h, "texture_image", json!({ "path": A, "pngPath": mine })).ok();
+            edit(&h, "texture_image", json!({ "path": B, "pngPath": f.image("b.png", solid(OTHER)) })).ok();
+            assert_eq!(rgb(&h, COPY_FILE), OTHER);
+            // Also after a restart.
+            h.call("edits_save", json!({ "replace": true })).ok();
+            h.call("edits_load", json!({})).ok();
+            undo_picture(&h, gone);
+            let (own, color) = if kept == A { (named(&h, A, "g_tColor"), NEW) } else { (OTHER_SKIN.to_string(), OTHER) };
+            assert_eq!((rgb(&h, &own), rgb(&h, COPY_FILE)), (color, color), "{kept} after {gone}");
+            undo_picture(&h, kept);
+            assert!(h.state().edits().tex_edits.is_empty(), "{:?}", h.state().edits().tex_edits.keys());
+        }
+    }
+}
+
+#[test]
+fn a_material_keeps_its_own_picture_when_the_one_it_is_a_copy_for_is_undone() {
+    let f = Files::new();
+    let copied = ("g_tNprTransmissiveColor", "m/other.vtex");
+    let h = textured(&f, &[(A, material(&[], &[COLOR, copied])), (B, material(&[], &[("g_tColor", "m/other.vtex")]))]);
+    let give = |path: &str, name: &str, color: [u8; 3]| edit(&h, "texture_image", json!({ "path": path, "pngPath": f.image(name, solid(color)) })).ok().clone();
+    give(A, "a.png", NEW);
+    give(B, "b.png", OTHER);
+    undo_picture(&h, A);
+    assert_eq!((rgb(&h, SKIN), rgb(&h, OTHER_SKIN)), (OLD, OTHER));
+    // The other way round the copy shows the picture of the first again.
+    give(A, "a.png", NEW);
+    give(B, "b.png", OTHER);
+    undo_picture(&h, B);
+    assert_eq!((rgb(&h, SKIN), rgb(&h, OTHER_SKIN)), (NEW, NEW));
+}
+
+#[test]
+fn a_material_nobody_gave_a_picture_offers_no_undo_for_a_copy() {
+    let f = Files::new();
+    let c = "m/c.vmat_c";
+    let h = textured(&f, &[(A, material(&[], &[COLOR, COPY])), (c, material(&[], &[("g_tColor", "m/other.vtex"), COPY]))]);
+    edit(&h, "texture_image", json!({ "path": A, "pngPath": f.image("a.png", solid(NEW)) })).ok();
+    let cards = h.call("texture_cards", json!({ "path": c })).ok().clone();
+    assert_eq!((&cards["picture"], &cards["picture_files"]), (&json!(false), &json!([])));
+}
