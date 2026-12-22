@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countParts, countText, differences, nothingSeen, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, differences, jointNotes, nothingSeen, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
 const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "guess", attach: null });
@@ -41,15 +41,25 @@ test("everything that differs from the game is said", () => {
 });
 
 test("only what is checked and untouched is called exact", () => {
-  const of = (more, together = false, edited = false) => verdict(info(more), together, edited);
+  const of = (more, edited = false) => verdict(info(more), edited);
   assert.equal(of({ exact: true }), "exact");
-  assert.equal(of({ exact: true }, false, true), "edited");
-  assert.equal(of({ exact: true }, true), "together");
-  assert.equal(verdict(info({ exact: true }), false, false, true), "unsure", "how abilities end an effect is inferred");
+  assert.equal(of({ exact: true }, true), "edited");
+  assert.equal(verdict(info({ exact: true }), false, true), "unsure", "how abilities end an effect is inferred");
   const guess = { exact: false, lists: [{ name: "Operators", parts: [part("C_OP_New", "unsure")] }] };
   assert.equal(of(guess), "unsure");
   assert.equal(of({ ...guess, points: [point(1)] }), "not");
   assert.equal(of({ exact: false, points: [point(1)] }), "not");
+});
+
+test("an effect with what it starts is judged by all its systems", () => {
+  const counts = { exact: 9, about: 0, unsure: 0, missing: 0, off: 1 };
+  const joint = (more = {}) => ({ ...info(), exact: false, counts, missing: [], system: [], members: [], ...more });
+  assert.equal(verdict(joint({ exact: true }), false), "exact");
+  assert.equal(verdict(joint({ exact: true }), true), "edited");
+  assert.equal(verdict(joint({ counts: { ...counts, unsure: 1 } }), false), "unsure");
+  assert.equal(verdict(joint({ counts: { ...counts, missing: 1 } }), false), "not");
+  const gone = joint({ missing: ["particles/a/gone.vpcf_c"], system: ["a snapshot"] });
+  assert.deepEqual([verdict(gone, false), jointNotes(gone)], ["not", ["Not in the game's files: gone.", "a snapshot"]]);
 });
 
 test("an empty picture has a reason", () => {

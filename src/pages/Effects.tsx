@@ -179,7 +179,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     [joint, shown],
   );
   const edited = off.length > 0 || Object.keys(hand).length > 0 || !allShown(shown);
-  const word = verdict(info, !!joint, edited, ends != null);
+  const word = verdict(play, edited, ends != null);
   const none = joint ? (joint.session == null ? "The game's random number table was not found, so nothing plays." : joint.probe?.most_drawn ? null : "Nothing is drawn in the first seconds.") : info && nothingSeen(info);
   const parents = useMemo(() => (path && known ? (known.get(path)?.parents ?? []) : null), [path, known]);
   const setPlace = useCallback((point: number, at: Vec3) => setHand((h) => ({ ...h, [point]: at })), []);
@@ -227,10 +227,10 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                   className={joint ? "on" : ""}
                   aria-pressed={!!joint}
                   disabled={busy}
-                  title="Plays it with everything it starts, each system simulated on its own. Close to the game, not exact."
+                  title="Plays it with everything it starts, as the game does"
                   onClick={() => !joint && void go({ ...open!.at, together: true }, tree!)}
                 >
-                  Together with {others} more (approximate)
+                  Together with {others} more
                 </button>
               </span>
             )}

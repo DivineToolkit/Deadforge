@@ -97,8 +97,15 @@ export type EffectInfo = Playable & {
   max_particles: number;
 };
 export type JointInfo = Playable & {
-  /** `place`: positions in the lists of children from the effect down. `delay`: seconds after the effect begins, or for
-   *  `at_end` after it is told to end. */
+  exact: boolean;
+  /** The parts of all systems. */
+  counts: Counts;
+  /** Files it starts that are not there. */
+  missing: string[];
+  /** What its systems ask for and do not get. */
+  system: string[];
+  /** `place`: positions in the lists of children from the effect down. `delay`: seconds after the one above it.
+   *  `at_end`: it begins only when that one is told to end. */
   members: { path: string; place: number[]; delay: number; at_end: boolean }[];
 };
 
@@ -130,28 +137,33 @@ function pointNotes(points: PointUse[]): string[] {
   return out;
 }
 
-export type Verdict = "exact" | "unsure" | "not" | "edited" | "together";
-/** One word for what is seen. Nothing changed by hand, and nothing nobody checked, is ever called exact. `ended`: it is
- *  told to end, which abilities do in a way that is inferred. */
-export function verdict(info: EffectInfo | null, together: boolean, edited: boolean, ended = false): Verdict {
-  if (together || !info) return "together";
+export type Verdict = "exact" | "unsure" | "not" | "edited";
+/** One word for what is seen: one system, or all together. Nothing changed by hand, and nothing nobody checked, is ever
+ *  called exact. `ended`: it is told to end, which abilities do in a way that is inferred. */
+export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, ended = false): Verdict {
+  if (!info) return "not";
   if (edited) return "edited";
   if (info.exact) return ended ? "unsure" : "exact";
-  const n = countParts(info);
-  return n.unsure && !n.about && !n.missing && !differences(info).length ? "unsure" : "not";
+  const n = "counts" in info ? info.counts : countParts(info);
+  const others = "counts" in info ? jointNotes(info) : differences(info);
+  return n.unsure && !n.about && !n.missing && !others.length ? "unsure" : "not";
 }
 
 /** What keeps the preview from being the game's effect, the parts of the lists aside. */
 export function differences(info: EffectInfo): string[] {
-  const out: string[] = [];
   const kids = info.children.filter((c) => !c.disabled).length;
+  const alone = kids ? [kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`] : [];
+  return [...alone, ...sharedNotes(info), ...info.system];
+}
+
+function sharedNotes(info: Playable): string[] {
+  const out: string[] = [];
   if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so it does not play." : "The game's random number table was not found. It plays with other numbers, so sizes, places and times differ.");
   if (info.table.state === "new_build") out.push("The game was updated: its random numbers were found, but the rules were checked with the version before.");
-  if (kids) out.push(kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`);
   out.push(...pointNotes(info.points));
   if (info.probe?.lit) out.push("The map lights it in the game. Here the light is white from all sides.");
   if (info.probe?.broken) out.push(brokenText(info.points.length > 0));
-  return [...out, ...info.system];
+  return out;
 }
 
 /** Why sprites are left out. */
@@ -176,15 +188,10 @@ export function whyNotOver(info: EffectInfo | null, alive: number): string {
   return "Its particles live longer than that.";
 }
 
-/** What keeps systems that play together from being the game's effect. */
+/** What keeps an effect that plays with everything it starts from being the game's. */
 export function jointNotes(info: JointInfo): string[] {
-  const out = [
-    "In the game all systems run as one. Here each runs on its own, so their order, their random values and what a child takes from its parent's particles differ.",
-    "Children get the control points of the system that starts them, copied at every step.",
-  ];
-  if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so nothing plays." : "The game's random number table was not found. It plays with other numbers.");
-  out.push(...pointNotes(info.points));
-  return out;
+  const gone = info.missing.map((p) => p.split("/").pop()!.replace(/\.vpcf_c$/, ""));
+  return [...sharedNotes(info), ...(gone.length ? [`Not in the game's files: ${words(gone)}.`] : []), ...info.system];
 }
 
 /** The effect only darkens or brightens what is behind it, so it needs a background to work on. */

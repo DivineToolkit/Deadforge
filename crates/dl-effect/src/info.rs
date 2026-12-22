@@ -174,6 +174,16 @@ pub struct Counts {
 }
 
 impl Counts {
+    pub(crate) fn add(&mut self, n: &Counts) {
+        self.exact += n.exact;
+        self.about += n.about;
+        self.unsure += n.unsure;
+        self.missing += n.missing;
+        self.off += n.off;
+        self.before_end += n.before_end;
+        self.after_end += n.after_end;
+    }
+
     pub(crate) fn of(lists: &[PartList]) -> Counts {
         let mut n = Counts::default();
         for p in lists.iter().flat_map(|l| &l.parts) {
@@ -232,17 +242,25 @@ pub struct Member {
     pub path: String,
     /// Positions in the lists of children from the effect down to this system.
     pub place: Vec<usize>,
-    /// Seconds after the effect begins.
+    /// Seconds after the one above it.
     pub delay: f32,
-    /// It, or one above it, begins only when the effect is told to end.
+    /// It begins only when the one above it is told to end.
     pub at_end: bool,
 }
 
-/// An effect that plays with its children, each simulated on its own: never exact.
+/// An effect that plays with everything it starts.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct JointInfo {
     pub table: Table,
+    /// Every system runs as in the game, with the game's checked numbers.
+    pub exact: bool,
     pub members: Vec<Member>,
+    /// The parts of all systems.
+    pub counts: Counts,
+    /// Files it starts that are not there.
+    pub missing: Vec<String>,
+    /// What its systems ask for and do not get.
+    pub system: Vec<String>,
     pub points: Vec<PointUse>,
     /// Point 0: where the effect stands.
     pub stand: PointUse,

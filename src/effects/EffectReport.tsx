@@ -1,17 +1,16 @@
 // Whether what plays is the game's effect, and why not.
 import { useState } from "react";
-import { CircleCheck, CircleHelp, Layers, Pencil, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleHelp, Pencil, TriangleAlert } from "lucide-react";
 import { countParts, countText, differences, jointNotes, type EffectInfo, type JointInfo, type Verdict } from "./info";
 import { plainName } from "./classes";
 import { leftOut, rowsOf, type Node } from "./tree";
 import { effectName } from "./list";
 
-export const VERDICT: Record<Verdict, { word: string; Icon: typeof Layers }> = {
+export const VERDICT: Record<Verdict, { word: string; Icon: typeof Pencil }> = {
   exact: { word: "Exact", Icon: CircleCheck },
   unsure: { word: "Cannot say", Icon: CircleHelp },
   not: { word: "Not exact", Icon: TriangleAlert },
   edited: { word: "Edited preview", Icon: Pencil },
-  together: { word: "Together, approximate", Icon: Layers },
 };
 
 const LEVELS = [
@@ -20,7 +19,6 @@ const LEVELS = [
   ["Cannot say", "it runs, but nobody checked yet what it needs from the game."],
   ["Missing", "left out here. The game does more than you see."],
   ["Edited preview", "you turned parts off, hid them or moved control points. Your mod does not change."],
-  ["Together, approximate", "the effect with what it starts, each system simulated on its own."],
   ["Never shown here", "light of the map, fog, bloom and the final colour grading, so the game looks brighter and softer."],
   ["Close up", "the game fades a sprite that fills the view. Zoom out when an effect vanishes."],
 ];
@@ -63,7 +61,7 @@ export default function EffectReport({ verdict, info, joint, node, ended, edited
           </button>
         </p>
       )}
-      {info && !joint && <p>{countText(countParts(info))}</p>}
+      {(joint || info) && <p>{countText(joint ? joint.counts : countParts(info!))}</p>}
       {missing.length > 0 && !joint && <p>Missing: {[...new Set(missing.map((p) => plainName(p.class)))].join(", ")}.</p>}
       {notes.length > 0 && (
         <ul>

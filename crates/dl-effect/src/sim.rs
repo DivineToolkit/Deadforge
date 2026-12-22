@@ -11,7 +11,7 @@ use s2_particle_sim::draw::{BlendMode, DrawList, Feathering, Orientation, Render
 
 use crate::info::{Part, PartList, PartState, Runs, TableState};
 use crate::packet::{put_f32s, put_u32, PARAMS};
-use crate::points;
+use crate::{compiled, points};
 
 /// The engine's random numbers and noise.
 #[derive(Clone)]
@@ -51,23 +51,121 @@ pub(crate) struct Drawer {
 /// The texels of a gradient that stands for a texture: one row, as stored in a texture.
 pub(crate) type Row = Box<[[u8; 4]; 64]>;
 
+/// `file` with the switch of some functions, by list and position, turned off.
+fn switched_off(file: &ParticleFile, off: &[(List, usize)]) -> Result<ParticleFile, String> {
+    let mut file = file.clone();
+    file.upgrade().map_err(|e| e.to_string())?;
+    for (list, index) in off {
+        let mut f = file.function_mut(*list, *index).map_err(|e| e.to_string())?;
+        f.set("m_bDisableOperator", &Value::Bool(true)).map_err(|e| e.to_string())?;
+    }
+    Ok(file)
+}
+
+/// Functions to play without, by the path of their file.
+pub(crate) type OffByFile = BTreeMap<String, Vec<(List, usize)>>;
+
+/// An effect with everything it starts, ready to run.
+#[derive(Clone)]
+pub(crate) struct Whole {
+    path: String,
+    effect: Arc<engine::Effect>,
+    /// Every file that was asked for, by path.
+    files: Arc<BTreeMap<String, ParticleFile>>,
+}
+
+/// One system of a [`Whole`]; each comes after the one that starts it.
+pub(crate) struct Below {
+    pub path: String,
+    pub program: Program,
+    pub parent: Option<usize>,
+    /// Its place among the children of that one.
+    pub child: usize,
+    pub delay: f32,
+    pub at_end: bool,
+    /// What it asks for beyond its functions and does not get.
+    pub asks: Vec<String>,
+}
+
+impl Whole {
+    pub fn load(path: &str, mut read: impl FnMut(&str) -> Option<ParticleFile>) -> Result<Whole, String> {
+        let mut files = BTreeMap::new();
+        let load = |name: &str| {
+            let path = compiled(name);
+            let file = read(&path)?;
+            files.insert(path, file.clone());
+            Some(file)
+        };
+        let effect = engine::Effect::load(path, load, engine::EffectLimits::default()).map_err(|e| format!("{path} cannot be run: {e}"))?;
+        Ok(Whole { path: path.to_owned(), effect: Arc::new(effect), files: Arc::new(files) })
+    }
+
+    pub fn file(&self, path: &str) -> Option<&ParticleFile> {
+        self.files.get(path)
+    }
+
+    pub fn systems(&self) -> Vec<Below> {
+        let below = |(i, s): (usize, &engine::EffectSystem)| Below {
+            path: compiled(&s.name),
+            program: Program(Arc::clone(&s.program)),
+            parent: s.parent,
+            child: s.child,
+            delay: s.delay,
+            at_end: s.endcap_only,
+            asks: self.effect.reasons(i).map(reason).collect(),
+        };
+        self.effect.systems().iter().enumerate().map(below).collect()
+    }
+
+    pub fn missing(&self) -> Vec<String> {
+        self.effect.missing().iter().map(|n| compiled(n)).collect()
+    }
+
+    pub fn is_exact(&self) -> bool {
+        self.effect.is_exact()
+    }
+}
+
+/// What runs: one system on its own, or an effect with everything it starts.
+#[derive(Clone)]
+pub(crate) enum Source {
+    One { path: String, file: Box<ParticleFile>, program: Program },
+    All(Whole),
+}
+
+impl Source {
+    /// The same without some functions. The files that hold them are not changed.
+    pub fn without(&self, off: &OffByFile) -> Result<Source, String> {
+        if off.is_empty() {
+            return Ok(self.clone());
+        }
+        match self {
+            Source::One { path, file, .. } => {
+                let program = Program::build(&switched_off(file, off.get(path).map_or(&[], Vec::as_slice))?)?;
+                Ok(Source::One { path: path.clone(), file: file.clone(), program })
+            }
+            Source::All(whole) => {
+                let mut files = BTreeMap::clone(&whole.files);
+                for (path, off) in off {
+                    let file = files.get_mut(path).ok_or("The effect has no such system.")?;
+                    *file = switched_off(file, off)?;
+                }
+                Whole::load(&whole.path, |path| files.get(path).cloned()).map(Source::All)
+            }
+        }
+    }
+
+    pub fn max_particles(&self) -> usize {
+        match self {
+            Source::One { program, .. } => program.max_particles(),
+            Source::All(whole) => whole.effect.systems().iter().map(|s| s.program.definition().max_particles).sum(),
+        }
+    }
+}
+
 impl Program {
     pub fn build(file: &ParticleFile) -> Result<Program, String> {
         engine::Program::build(file).map(|p| Program(Arc::new(p))).map_err(|e| e.to_string())
-    }
-
-    /// The same without some functions, by list and position: their switch in the file is turned off on a copy.
-    pub fn without(file: &ParticleFile, off: &[(List, usize)]) -> Result<Program, String> {
-        if off.is_empty() {
-            return Program::build(file);
-        }
-        let mut file = file.clone();
-        file.upgrade().map_err(|e| e.to_string())?;
-        for (list, index) in off {
-            let mut f = file.function_mut(*list, *index).map_err(|e| e.to_string())?;
-            f.set("m_bDisableOperator", &Value::Bool(true)).map_err(|e| e.to_string())?;
-        }
-        Program::build(&file)
     }
 
     pub fn max_particles(&self) -> usize {
@@ -194,28 +292,9 @@ pub enum Cast {
     Seeded(u32),
 }
 
-impl Cast {
-    /// For one of the systems that play together; the first gets it as it is.
-    pub(crate) fn of(self, system: usize) -> Cast {
-        let other = |n: u32| n.wrapping_add((system as u32).wrapping_mul(0x9E37_79B9));
-        match self {
-            Cast::Game(n) => Cast::Game(other(n)),
-            Cast::Seeded(n) => Cast::Seeded(other(n)),
-        }
-    }
-}
-
 /// A running effect. A clone runs on as the original does.
 #[derive(Clone)]
 pub(crate) struct Play(engine::Sim);
-
-/// How a system was told to end.
-#[derive(Clone, Copy)]
-pub(crate) struct Told(engine::Stop);
-
-/// A control point as a system last got it.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Point(engine::ControlPoint);
 
 pub(crate) const POINTS: usize = engine::POINTS;
 
@@ -231,12 +310,16 @@ pub(crate) struct Drawn {
 pub(crate) type Sheets = BTreeMap<usize, Vec<i32>>;
 
 impl Play {
-    pub fn new(program: &Program, tables: &Tables, cast: Cast) -> Result<Play, String> {
+    pub fn new(source: &Source, tables: &Tables, cast: Cast) -> Result<Play, String> {
         let options = match cast {
             Cast::Game(n) => engine::Options::unseeded(n),
             Cast::Seeded(n) => engine::Options::seeded(n),
         };
-        engine::Sim::new(program.0.clone(), tables.tables.clone(), options).map(Play).map_err(|e| e.to_string())
+        let sim = match source {
+            Source::One { program, .. } => engine::Sim::new(program.0.clone(), tables.tables.clone(), options),
+            Source::All(whole) => whole.effect.play(tables.tables.clone(), options),
+        };
+        sim.map(Play).map_err(|e| e.to_string())
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -247,8 +330,9 @@ impl Play {
         self.0.time().target
     }
 
-    pub fn alive(&self) -> usize {
-        self.0.count()
+    /// Particles alive in each system.
+    pub fn alive(&self) -> Vec<usize> {
+        self.0.systems().into_iter().map(engine::Sim::count).collect()
     }
 
     pub fn is_finished(&self) -> bool {
@@ -261,51 +345,33 @@ impl Play {
         self.0.set_point(point, if angles == [0.0; 3] { p } else { p.turned(engine::math::from_angles(angles)) });
     }
 
-    /// Tells it to end, as abilities do, and returns what those it started are told.
-    pub fn stop(&mut self) -> Told {
-        Told(self.0.stop_now(engine::Stop { wake_on_stop: true, play_endcap: true, ..engine::Stop::default() }))
+    /// Tells it to end, as abilities do; what it started hears of it as in the game.
+    pub fn stop(&mut self) {
+        self.0.stop_now(engine::Stop { wake_on_stop: true, play_endcap: true, ..engine::Stop::default() });
     }
 
-    /// Tells one that another started what that one was told.
-    pub fn stop_as(&mut self, told: Told) -> Told {
-        Told(self.0.stop_now(told.0))
+    /// Draws each system into its own list.
+    pub fn draw(&self, out: &mut [Drawn]) {
+        self.0.systems().into_iter().zip(out).for_each(|(s, out)| draw(s, out));
     }
+}
 
-    /// Starts one that the game only starts at the end; `from_zero` starts its clock over.
-    pub fn start_ending(&mut self, told: Told, from_zero: bool) {
-        self.0.start_endcap(told.0.infinite_only, from_zero);
-    }
-
-    /// Takes over the control points of the system that started this one. `given` holds what it gave before: a point this
-    /// system moved itself stays until the other moves it again.
-    pub fn follow(&mut self, parent: &Play, given: &mut [Point]) {
-        for (i, given) in given.iter_mut().enumerate() {
-            let now = parent.0.points().get(i);
-            let is_new = parent.0.points().is_given(i) && !self.0.points().is_given(i);
-            if now != given.0 || is_new {
-                given.0 = now;
-                self.0.set_point(i, now);
-            }
-        }
-    }
-
-    pub fn draw(&self, out: &mut Drawn) {
-        self.0.draw(&mut out.list);
-        out.broken = 0;
-        let particles = self.0.particles();
-        for b in &mut out.list.sprites {
-            // The game's own rules can give no number, such as the direction of a vector without length.
-            let mut i = 0;
-            let all = b.records.len();
-            b.records.retain(|r| {
-                i += 1;
-                let color = if all == particles.len() { particles.vector(engine::Attribute::TINT, i - 1) } else { [0.0; 3] };
-                color.into_iter().chain(r.position).chain(r.normal).chain([r.radius, r.roll]).all(f32::is_finite)
-            });
-            out.broken += all - b.records.len();
-            if let Some(rows) = out.sheets.get(&b.renderer) {
-                b.map_sequences(rows);
-            }
+fn draw(sim: &engine::Sim, out: &mut Drawn) {
+    sim.draw(&mut out.list);
+    out.broken = 0;
+    let particles = sim.particles();
+    for b in &mut out.list.sprites {
+        // The game's own rules can give no number, such as the direction of a vector without length.
+        let mut i = 0;
+        let all = b.records.len();
+        b.records.retain(|r| {
+            i += 1;
+            let color = if all == particles.len() { particles.vector(engine::Attribute::TINT, i - 1) } else { [0.0; 3] };
+            color.into_iter().chain(r.position).chain(r.normal).chain([r.radius, r.roll]).all(f32::is_finite)
+        });
+        out.broken += all - b.records.len();
+        if let Some(rows) = out.sheets.get(&b.renderer) {
+            b.map_sequences(rows);
         }
     }
 }

@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use s2_particle::{Entry, List, ParticleFile};
 
-use crate::info::{Child, EffectInfo, JointInfo, Member, Origin, Part, PartList, PartState, PointUse, Renderer, Table, TableState, Texture, TextureUse};
+use crate::info::{
+    Child, Counts, EffectInfo, JointInfo, Member, Origin, Part, PartList, PartState, PointUse, Renderer, Table, TableState, Texture, TextureUse,
+};
 use crate::session::{Session, System};
-use crate::sim::{Drawer, Program, Row, Sheets, Tables};
+use crate::sim::{Drawer, Program, Row, Sheets, Source, Tables, Whole};
 use crate::starts::{self, Start};
-use crate::tree::{tree, Node};
 use crate::{compiled, points, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
@@ -20,25 +21,27 @@ const MAX_TEXTURES: usize = 5;
 /// An opened effect; [`Effect::play`] runs it.
 pub struct Effect {
     pub info: EffectInfo,
-    system: Option<System>,
+    source: Option<(Source, System)>,
     begins: Vec<Start>,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
     pictures: Vec<Picture>,
 }
 
-/// A file with its program and what the page draws it with.
+/// What a system is made of, and what the page draws it with.
 struct Opened {
     system: System,
     lists: Vec<PartList>,
     renderers: Vec<Renderer>,
 }
 
+fn read(path: &str, files: &dyn Files) -> Result<ParticleFile, String> {
+    ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))
+}
+
 /// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
-fn open(path: &str, files: &dyn Files, textures: &mut Textures<'_>, number: usize, first: usize) -> Result<Opened, String> {
-    let file = ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))?;
-    let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
-    let mut lists = program.lists(&file);
+fn open(path: &str, file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, number: usize, first: usize) -> Opened {
+    let mut lists = program.lists(file);
     let mut renderers = Vec::new();
     let mut sheets = Sheets::new();
     for d in program.drawers() {
@@ -57,22 +60,24 @@ fn open(path: &str, files: &dyn Files, textures: &mut Textures<'_>, number: usiz
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
     }
-    Ok(Opened { system: System { file, program, sheets, parent: None, delay: 0.0, at_end: false, first }, lists, renderers })
+    Opened { system: System { path: path.to_owned(), sheets, first }, lists, renderers }
 }
 
 impl Effect {
     /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none.
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>) -> Result<Effect, String> {
         let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
-        let Opened { system, mut lists, renderers } = open(path, &*files, &mut textures, 0, 0)?;
-        add_settings(&system.file, &mut lists);
-        let children: Vec<Child> = system.file.system().children().iter().map(|c| child(c, &*files)).collect();
+        let file = read(path, &*files)?;
+        let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
+        let Opened { system, mut lists, renderers } = open(path, &file, &program, &mut textures, 0, 0);
+        add_settings(&file, &mut lists);
+        let children: Vec<Child> = file.system().children().iter().map(|c| child(c, &*files)).collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let mut active = lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
         let whole = children.iter().all(|c| c.disabled);
-        let asks = system.program.system();
-        let begins = starts::of(&system.file);
-        let points = points::of(&system.file).begin(&begins, Origin::File).needed();
+        let asks = program.system();
+        let begins = starts::of(&file);
+        let points = points::of(&file).begin(&begins, Origin::File).needed();
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
         let Textures { list, pictures, .. } = textures;
         let info = EffectInfo {
@@ -86,19 +91,20 @@ impl Effect {
             stand: points::stand(&begins),
             textures: list,
             renderers,
-            max_particles: system.program.max_particles(),
+            max_particles: program.max_particles(),
             probe: None,
         };
         let begins = all_starts(begins, &info.points);
-        Ok(Effect { info, system: Some(system), begins, tables, files, pictures })
+        let source = Source::One { path: path.to_owned(), file: Box::new(file), program };
+        Ok(Effect { info, source: Some((source, system)), begins, tables, files, pictures })
     }
 
     /// Starts it on its own thread and notes what its first seconds show. `None` without random numbers, or the second
     /// time.
     pub fn play(&mut self) -> Result<Option<Session>, String> {
-        let (Some(tables), Some(system)) = (self.tables.clone(), self.system.take()) else { return Ok(None) };
+        let (Some(tables), Some((source, system))) = (self.tables.clone(), self.source.take()) else { return Ok(None) };
         let pictures = std::mem::take(&mut self.pictures);
-        let (session, probe) = Session::start(vec![system], tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
+        let (session, probe) = Session::start(source, vec![system], tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
         // The light of a map is not there, and what the game draws without a number was not looked at.
         self.info.exact &= !probe.lit && !probe.broken;
         self.info.probe = Some(probe);
@@ -106,11 +112,10 @@ impl Effect {
     }
 }
 
-/// An effect that plays with everything it starts. The toolkit does not run children inside their parent, so each system
-/// is simulated on its own, begins at its delay and gets the control points of the one that started it.
+/// An effect that plays with everything it starts, as one simulation.
 pub struct Joint {
     pub info: JointInfo,
-    systems: Vec<System>,
+    source: Option<(Source, Vec<System>)>,
     begins: Vec<Start>,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
@@ -119,86 +124,67 @@ pub struct Joint {
 
 impl Joint {
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>) -> Result<Joint, String> {
-        let root = tree(path, &*files)?;
-        let mut b = Joined {
-            files: &*files,
-            textures: Textures { files: &*files, list: Vec::new(), pictures: Vec::new() },
-            systems: Vec::new(),
-            members: Vec::new(),
-            renderers: Vec::new(),
-            points: points::Points::default(),
-        };
-        b.add(&root, None, &[], Begin { delay: 0.0, at_end: false }, &BTreeSet::new());
-        let Joined { textures: Textures { list, pictures, .. }, systems, members, renderers, points, .. } = b;
-        // The game places points as the first file says and looks into no other.
-        let begins = systems.first().map(|s| starts::of(&s.file)).unwrap_or_default();
-        let points = points.begin(&begins, Origin::File);
+        // Says why, when the effect itself cannot be read.
+        read(path, &*files)?;
+        let whole = Whole::load(path, |path| read(path, &*files).ok())?;
+        let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
+        let mut points = points::Points::default();
+        let (mut systems, mut members, mut renderers) = (Vec::new(), Vec::<Member>::new(), Vec::<Renderer>::new());
+        let (mut counts, mut asks, mut begins) = (Counts::default(), Vec::new(), Vec::new());
+        // The points each system or one above it places.
+        let mut placed = Vec::<BTreeSet<i64>>::new();
+        for (i, s) in whole.systems().into_iter().enumerate() {
+            let file = whole.file(&s.path).ok_or("A system of this effect has no file.")?;
+            // A renderer's number is its place in the file, so a list with holes needs more room.
+            let first = renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
+            let o = open(&s.path, file, &s.program, &mut textures, i, first);
+            if i == 0 {
+                // The game places points as the first file says and looks into no other.
+                begins = starts::of(file);
+            }
+            let own = points::of(file).begin(&starts::of(file), Origin::Child);
+            let above = s.parent.and_then(|p| Some((placed.get(p)?, members.get(p)?)));
+            let known: BTreeSet<i64> = above.map(|(p, _)| p).into_iter().flatten().chain(&own.places).copied().collect();
+            let place = above.map(|(_, m)| m.place.iter().copied().chain([s.child]).collect()).unwrap_or_default();
+            own.reads.into_values().filter(|p| !known.contains(&p.point)).for_each(|p| points.merge(p));
+            placed.push(known);
+            counts.add(&Counts::of(&o.lists));
+            asks.extend(s.asks);
+            members.push(Member { path: s.path, place, delay: s.delay, at_end: s.at_end });
+            renderers.extend(o.renderers);
+            systems.push(o.system);
+        }
+        asks.sort();
+        asks.dedup();
+        let points: Vec<PointUse> = points.begin(&begins, Origin::File).reads.into_values().collect();
+        let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
+        let checked = counts.about + counts.unsure + counts.missing == 0;
         let info = JointInfo {
-            table: Table { state: tables.as_ref().map_or(TableState::Missing, Tables::state), why },
+            table: Table { state, why },
+            exact: whole.is_exact() && checked && state == TableState::Verified && points.is_empty(),
             members,
-            points: points.reads.into_values().collect(),
+            counts,
+            missing: whole.missing(),
+            system: asks,
             stand: points::stand(&begins),
-            textures: list,
+            textures: textures.list,
             renderers,
             probe: None,
+            points,
         };
         let begins = all_starts(begins, &info.points);
-        Ok(Joint { info, systems, begins, tables, files, pictures })
+        let pictures = textures.pictures;
+        Ok(Joint { info, source: Some((Source::All(whole), systems)), begins, tables, files, pictures })
     }
 
     /// Like [`Effect::play`].
     pub fn play(&mut self) -> Result<Option<Session>, String> {
-        let (Some(tables), false) = (self.tables.clone(), self.systems.is_empty()) else { return Ok(None) };
-        let systems = std::mem::take(&mut self.systems);
+        let (Some(tables), Some((source, systems))) = (self.tables.clone(), self.source.take()) else { return Ok(None) };
         let pictures = std::mem::take(&mut self.pictures);
-        let (session, probe) = Session::start(systems, tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
+        let (session, probe) = Session::start(source, systems, tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
+        self.info.exact &= !probe.lit && !probe.broken;
         self.info.probe = Some(probe);
         Ok(Some(session))
-    }
-}
-
-struct Joined<'a> {
-    files: &'a dyn Files,
-    textures: Textures<'a>,
-    systems: Vec<System>,
-    members: Vec<Member>,
-    renderers: Vec<Renderer>,
-    /// What the systems read that neither they nor those above them place.
-    points: points::Points,
-}
-
-/// When a system begins: seconds after the effect does, or after it is told to end.
-#[derive(Clone, Copy)]
-struct Begin {
-    delay: f32,
-    at_end: bool,
-}
-
-impl Joined<'_> {
-    fn add(&mut self, node: &Node, parent: Option<usize>, place: &[usize], begin: Begin, placed: &BTreeSet<i64>) {
-        let number = self.systems.len();
-        // A renderer's number is its place in the file, so a list with holes needs more room.
-        let first = self.renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
-        let Ok(o) = open(&node.at.path, self.files, &mut self.textures, number, first) else { return };
-        let own = points::of(&o.system.file).begin(&starts::of(&o.system.file), Origin::Child);
-        let placed: BTreeSet<i64> = placed.union(&own.places).copied().collect();
-        for p in own.reads.into_values().filter(|p| !placed.contains(&p.point)) {
-            self.points.merge(p);
-        }
-        let at_end = node.at.end_cap && parent.is_some();
-        self.systems.push(System { parent, delay: begin.delay, at_end, ..o.system });
-        self.members.push(Member { path: node.at.path.clone(), place: place.to_vec(), delay: begin.delay, at_end: begin.at_end });
-        self.renderers.extend(o.renderers);
-        for (i, c) in node.children.iter().enumerate() {
-            // One for the end below another one never starts.
-            if !c.at.found || c.at.disabled || (c.at.end_cap && begin.at_end) {
-                continue;
-            }
-            let place: Vec<usize> = place.iter().copied().chain([i]).collect();
-            // The end sets its clock to 0, whatever its delay.
-            let delay = if c.at.end_cap { 0.0 } else { begin.delay + c.at.delay.max(0.0) as f32 };
-            self.add(c, Some(number), &place, Begin { delay, at_end: begin.at_end || c.at.end_cap }, &placed);
-        }
     }
 }
 

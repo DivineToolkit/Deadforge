@@ -186,11 +186,12 @@ fn sequence_numbers_past_the_sheet_are_the_first() {
     members.push(("m_Renderers", arr(vec![sprite])));
     let file = s2_particle::ParticleFile::read(&effect(members)).unwrap();
     let program = crate::sim::Program::build(&file).unwrap();
-    let mut play = crate::sim::Play::new(&program, &Tables::stand_in(), Cast::Game(1)).unwrap();
+    let source = crate::sim::Source::One { path: PATH.into(), file: Box::new(file), program };
+    let mut play = crate::sim::Play::new(&source, &Tables::stand_in(), Cast::Game(1)).unwrap();
     play.step(1.0 / 60.0);
     let sequence = |sheets| {
         let mut drawn = crate::sim::Drawn::new(sheets);
-        play.draw(&mut drawn);
+        play.draw(std::slice::from_mut(&mut drawn));
         drawn.sequences()
     };
     assert_eq!(sequence([].into()), [4.0], "no sheet");
@@ -236,20 +237,18 @@ fn a_point_can_be_placed_by_hand() {
     assert_eq!(frame(&s, 5).sizes, [9.0; 3]);
 }
 
-/// A parent with a child that begins later, one for the end, one that is off, and itself again.
-fn family() -> Arc<Memory> {
+/// A parent with a child that begins later, one for the end, and one that is off; and itself again.
+fn family(in_circles: bool) -> Arc<Memory> {
     let kid = |more: Vec<(&'static str, Node)>| {
         let mut m = vec![("m_ChildRef", res("particles/kid.vpcf"))];
         m.extend(more);
         obj(m)
     };
     let mut parent = burst(2, GLOW);
-    let kids = vec![
-        kid(vec![("m_flDelay", num(0.25))]),
-        kid(vec![("m_bEndCap", yes())]),
-        kid(vec![("m_bDisableChild", yes())]),
-        obj(vec![("m_ChildRef", res("particles/test.vpcf"))]),
-    ];
+    let mut kids = vec![kid(vec![("m_flDelay", num(0.25))]), kid(vec![("m_bEndCap", yes())]), kid(vec![("m_bDisableChild", yes())])];
+    if in_circles {
+        kids.push(obj(vec![("m_ChildRef", res("particles/test.vpcf"))]));
+    }
     parent.push(("m_Children", arr(kids)));
     let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
     all.0.insert("particles/kid.vpcf_c".into(), effect(burst(5, GLOW)));
@@ -258,7 +257,7 @@ fn family() -> Arc<Memory> {
 
 #[test]
 fn the_tree_shows_every_system_once_in_its_place() {
-    let t = tree(PATH, &*family()).unwrap();
+    let t = tree(PATH, &*family(true)).unwrap();
     assert_eq!((t.plays, t.counts.exact, t.draws.as_slice()), (Plays::Partly, 5, &["C_OP_RenderSprites".to_owned()][..]));
     let kids: Vec<_> = t.children.iter().map(|c| (c.at.path.as_str(), c.at.found, c.at.end_cap, c.at.disabled, c.at.delay)).collect();
     let kid = "particles/kid.vpcf_c";
@@ -269,13 +268,15 @@ fn the_tree_shows_every_system_once_in_its_place() {
 
 #[test]
 fn a_parent_plays_together_with_what_it_starts() {
-    let mut j = Joint::open(PATH, family(), Some(Tables::stand_in()), None).unwrap();
+    let mut j = Joint::open(PATH, family(false), Some(Tables::stand_in()), None).unwrap();
     let members: Vec<_> = j.info.members.iter().map(|m| (m.path.as_str(), m.place.clone(), m.delay)).collect();
     let kid = "particles/kid.vpcf_c";
     assert_eq!(members, [(PATH, vec![], 0.0), (kid, vec![0], 0.25), (kid, vec![1], 0.0)]);
     assert_eq!(j.info.members.iter().map(|m| m.at_end).collect::<Vec<_>>(), [false, false, true]);
     let numbers: Vec<_> = j.info.renderers.iter().map(|r| (r.system, r.index)).collect();
     assert_eq!((numbers.as_slice(), j.info.textures.len()), (&[(0, 0), (1, 1), (2, 2)][..], 1));
+    assert_eq!((j.info.counts.exact, j.info.counts.missing, j.info.exact), (15, 0, false));
+    assert!(Joint::open(PATH, family(true), Some(Tables::stand_in()), None).is_err());
     let s = j.play().unwrap().unwrap();
     assert_eq!((frame(&s, 10).alive, frame(&s, 10).batches), (vec![2, 0, 0], vec![(0, 2), (1, 0), (2, 0)]));
     assert_eq!((frame(&s, 20).alive, frame(&s, 20).batches), (vec![2, 5, 0], vec![(0, 2), (1, 5), (2, 0)]));
@@ -315,7 +316,7 @@ fn an_effect_that_is_told_to_end_ends() {
 
 #[test]
 fn what_waits_for_the_end_begins_then() {
-    let mut j = Joint::open(PATH, family(), Some(Tables::stand_in()), None).unwrap();
+    let mut j = Joint::open(PATH, family(false), Some(Tables::stand_in()), None).unwrap();
     let s = j.play().unwrap().unwrap();
     s.stop(Some(6)).unwrap();
     assert_eq!(frame(&s, 6).alive, [2, 0, 0]);
@@ -370,7 +371,7 @@ fn settings_read_as_a_creator_would_say_them() {
 
 #[test]
 fn an_index_says_what_uses_what_and_what_plays() {
-    let files = family();
+    let files = family(true);
     let paths: Vec<String> = files.0.keys().filter(|p| p.ends_with(".vpcf_c")).cloned().chain(["particles/gone.vpcf_c".into()]).collect();
     let read = read_entries(&paths, &*files);
     let i = Index::new(paths.into_iter().zip(read).collect());

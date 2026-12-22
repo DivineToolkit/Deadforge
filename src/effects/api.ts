@@ -11,7 +11,7 @@ export const listAbilities = () => invoke<Ability[]>("effect_abilities");
 export const readTree = (path: string) => invoke<Node>("effect_tree", { path });
 /** `inexact` plays with stand-in random numbers when the game's are not found. */
 export const openEffect = (path: string, inexact: boolean) => invoke<EffectInfo>("effect_open", { path, inexact });
-/** The effect with everything it starts, each simulated on its own. */
+/** The effect with everything it starts. */
 export const openTogether = (path: string, inexact: boolean) => invoke<JointInfo>("effect_open_together", { path, inexact });
 /** Beside the effect that plays, for a small picture; it lasts until the next one. */
 export const openStill = (path: string) => invoke<EffectInfo>("effect_open_still", { path });
