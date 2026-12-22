@@ -51,9 +51,10 @@ export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: Invoke
   const label = EDIT_LABELS[cmd];
   if (cmd === "backup_restore") await finished("Put it back");
   if (cmd === "pack_vpk" || cmd === "test_in_game") {
+    // Only a change that a save left out can be left out here too.
+    await allSaved();
     await finished("Pack");
-    const s = await coreInvoke<EditState>("edit_state").catch(() => null);
-    if (s?.dirty || hasPending()) throw "Save your changes first (the Save button at the top, or Ctrl+S).";
+    await allSaved();
   }
   if (cmd === "open_vpk") {
     const r = await openingMod(() => coreInvoke<T>(cmd, args, options));
@@ -69,6 +70,11 @@ export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: Invoke
     }
     return r;
   });
+}
+
+async function allSaved() {
+  const s = await coreInvoke<EditState>("edit_state").catch(() => null);
+  if (s?.dirty || hasPending()) throw "Save your changes first (the Save button at the top, or Ctrl+S).";
 }
 
 /** One undo step on the mod that is open now; dropped, with a note, once another one is open. */
