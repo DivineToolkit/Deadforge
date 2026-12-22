@@ -106,9 +106,8 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
     setView(v);
     localStorage.setItem("df.browser.view", v);
   };
-  // Textures given a new alpha (path -> share see-through), and material -> its patched texture.
+  // Changed textures (path -> share see-through).
   const [texEdits, setTexEdits] = useState<Map<string, number>>(new Map());
-  const [matTex, setMatTex] = useState<Map<string, { texture: string; outline: string | null }>>(new Map());
   const [previewVer, setPreviewVer] = useState(0);
   const loadTexEdits = useCallback(async () => {
     try {
@@ -197,7 +196,6 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
       setSelected(new Set());
       setFocused(null);
       setTexEdits(new Map());
-      setMatTex(new Map());
       await loadDir("");
       setStatus("");
       addRecent(picked, r.total_files);
@@ -703,14 +701,8 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                 key={focused.path + ":" + undoVer}
                 file={focused}
                 previewVer={previewVer}
-                patched={(() => {
-                  const m = focused.ext === "vmat_c" ? matTex.get(focused.path) : null;
-                  const t = m ? m.texture : focused.path;
-                  return texEdits.has(t) ? { texture: t, outline: m?.outline ?? null, transparent: texEdits.get(t)! } : null;
-                })()}
                 editCount={texEdits.size}
-                onPatched={(texture, outline) => {
-                  if (focused.ext === "vmat_c" && texture) setMatTex((m) => new Map(m).set(focused.path, { texture, outline }));
+                onPatched={() => {
                   setPreviewVer((v) => v + 1);
                   void loadTexEdits();
                 }}
@@ -736,7 +728,6 @@ function FileDetails({
   onExtract,
   onVpk,
   previewVer,
-  patched,
   editCount,
   onPatched,
 }: {
@@ -746,9 +737,8 @@ function FileDetails({
   onExtract: () => void;
   onVpk: () => void;
   previewVer: number;
-  patched: { texture: string; outline: string | null; transparent: number } | null;
   editCount: number;
-  onPatched: (texture: string, outline: string | null) => void;
+  onPatched: () => void;
 }) {
   const k = fileKind(file.ext);
   const [copied, setCopied] = useState(false);
@@ -779,10 +769,7 @@ function FileDetails({
       </div>
 
       {(file.ext === "vtex_c" || file.ext === "vmat_c") && (
-        <>
-          <ImageCard file={file} patched={!!patched} onPatched={onPatched} />
-          <AlphaCard file={file} patched={patched} onPatched={onPatched} />
-        </>
+        <TextureCards file={file} ver={previewVer} onPatched={onPatched} />
       )}
       {file.ext === "vmdl_c" && <ModelSwapCard file={file} onChanged={onPatched} />}
       {editCount > 0 && (file.ext === "vtex_c" || file.ext === "vmat_c") && (
@@ -820,13 +807,39 @@ function FileDetails({
   );
 }
 
+/** What was put into a texture or material, and the files Undo takes back for each card. */
+type TexCards = { picture: boolean; picture_files: string[]; alpha: boolean; transparent: number; alpha_files: string[]; outline: boolean };
+
+function TextureCards({ file, ver, onPatched }: { file: EntryInfo; ver: number; onPatched: () => void }) {
+  const [cards, setCards] = useState<TexCards | null>(null);
+  useEffect(() => {
+    let live = true;
+    invoke<TexCards>("texture_cards", { path: file.path })
+      .then((c) => live && setCards(c))
+      .catch(() => live && setCards(null));
+    return () => {
+      live = false;
+    };
+  }, [file.path, ver]);
+  // Undoing one takes the other along when a file holds both.
+  const both = !!cards && cards.alpha_files.some((p) => cards.picture_files.includes(p));
+  return (
+    <>
+      <ImageCard file={file} cards={cards} both={both} onPatched={onPatched} />
+      <AlphaCard file={file} cards={cards} both={both} onPatched={onPatched} />
+    </>
+  );
+}
+
+type CardProps = { file: EntryInfo; cards: TexCards | null; both: boolean; onPatched: () => void };
+
 /** Swap a texture's picture (or a material's color texture) for a PNG/JPG. */
-function ImageCard({ file, patched, onPatched }: { file: EntryInfo; patched: boolean; onPatched: (texture: string, outline: string | null) => void }) {
+function ImageCard({ file, cards, both, onPatched }: CardProps) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [done, setDone] = useState<{
-    texture: string;
-    also?: string[];
+  // What the last picture did, known until the file is left.
+  const [last, setLast] = useState<{
+    skipped?: string[];
     width: number;
     height: number;
     png_width: number;
@@ -835,15 +848,15 @@ function ImageCard({ file, patched, onPatched }: { file: EntryInfo; patched: boo
     material?: string;
     written?: string[];
   } | null>(null);
+  const done = !!cards?.picture;
   async function pick() {
     const img = await open({ multiple: false, title: "New image for this texture", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "tga", "bmp", "webp"] }] });
     if (typeof img !== "string") return;
     setBusy(true);
     setErr("");
     try {
-      const r = await invoke<NonNullable<typeof done>>("texture_image", { path: file.path, pngPath: img });
-      setDone(r);
-      onPatched(r.texture, null);
+      setLast(await invoke<NonNullable<typeof last>>("texture_image", { path: file.path, pngPath: img }));
+      onPatched();
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -851,11 +864,12 @@ function ImageCard({ file, patched, onPatched }: { file: EntryInfo; patched: boo
     }
   }
   async function undo() {
-    if (!done) return;
-    await invoke("texture_revert", { paths: [done.texture, ...(done.also ?? [])] }).catch(() => {});
-    setDone(null);
-    onPatched(done.texture, null);
+    await invoke("texture_revert", { paths: cards?.picture_files ?? [] }).catch((e) => setErr(String(e)));
+    setLast(null);
+    onPatched();
   }
+  const size = last && `, at the texture's size (${last.width}×${last.height}${last.png_width !== last.width || last.png_height !== last.height ? `, scaled from ${last.png_width}×${last.png_height}` : ""})`;
+  const alpha = !last ? "" : last.material ? ` Its transparency came along: ${baseName(last.material)} was opaque, so it now cuts the clear parts out (written: ${(last.written ?? []).map(baseName).join(", ")}).` : last.png_alpha ? " Its transparency came along." : " The texture kept its own transparency.";
   return (
     <div className={"alpha-card" + (done ? " done" : "")}>
       <div className="alpha-head">
@@ -865,18 +879,19 @@ function ImageCard({ file, patched, onPatched }: { file: EntryInfo; patched: boo
       </div>
       <p className="muted small">
         {done
-          ? `Your image is in, at the texture's size (${done.width}×${done.height}${done.png_width !== done.width || done.png_height !== done.height ? `, scaled from ${done.png_width}×${done.png_height}` : ""}). ${done.material ? `Its transparency came along: ${baseName(done.material)} was opaque, so it now cuts the clear parts out (written: ${(done.written ?? []).map(baseName).join(", ")}).` : done.png_alpha ? "Its transparency came along." : "The texture kept its own transparency."} The viewer shows it now; it goes into the game when you test or save the mod.`
+          ? `Your image is in${size ?? ""}.${alpha} The viewer shows it now; it goes into the game when you test or save the mod.`
           : file.ext === "vmat_c"
             ? "Swap this material's main picture (its color texture) for your own PNG or JPG. Use the same layout as the original (same UVs)."
             : "Swap this texture's picture for your own PNG or JPG. It is scaled to the texture's size and kept in the same format."}
       </p>
+      {done && !!last?.skipped?.length && <p className="status small">Another copy of the picture keeps the old one: {last.skipped.join("; ")}</p>}
       <div className="alpha-actions">
-        <button className={done || patched ? "" : "primary"} onClick={pick} disabled={busy}>
+        <button className={done || cards?.alpha ? "" : "primary"} onClick={pick} disabled={busy}>
           <ImageUp size={14} /> {busy ? "Rebuilding texture…" : done ? "Use another image…" : "Replace image…"}
         </button>
         {done && !busy && (
           <button className="ghost" onClick={undo}>
-            <Undo2 size={14} /> Undo
+            <Undo2 size={14} /> Undo{both ? " (also removes the transparency)" : ""}
           </button>
         )}
       </div>
@@ -886,26 +901,19 @@ function ImageCard({ file, patched, onPatched }: { file: EntryInfo; patched: boo
 }
 
 /** Put a PNG's transparency into a texture (or a material's color texture). */
-function AlphaCard({
-  file,
-  patched,
-  onPatched,
-}: {
-  file: EntryInfo;
-  patched: { texture: string; outline: string | null; transparent: number } | null;
-  onPatched: (texture: string, outline: string | null) => void;
-}) {
+function AlphaCard({ file, cards, both, onPatched }: CardProps) {
   const [busy, setBusy] = useState(false);
   const [outline, setOutline] = useState(true);
   const [err, setErr] = useState("");
+  const done = !!cards?.alpha;
   async function pick() {
     const png = await open({ multiple: false, title: "PNG with the transparency to use", filters: [{ name: "PNG", extensions: ["png"] }] });
     if (typeof png !== "string") return;
     setBusy(true);
     setErr("");
     try {
-      const r = await invoke<{ texture: string; outline: string | null }>("texture_alpha", { path: file.path, pngPath: png, outline });
-      onPatched(r.texture, r.outline);
+      await invoke("texture_alpha", { path: file.path, pngPath: png, outline });
+      onPatched();
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -913,37 +921,37 @@ function AlphaCard({
     }
   }
   async function undo() {
-    if (!patched) return;
-    await invoke("texture_revert", { paths: [patched.texture, ...(patched.outline ? [patched.outline] : [])] }).catch(() => {});
-    onPatched(patched.texture, null);
+    await invoke("texture_revert", { paths: cards?.alpha_files ?? [] }).catch((e) => setErr(String(e)));
+    onPatched();
   }
   return (
-    <div className={"alpha-card" + (patched ? " done" : "")}>
+    <div className={"alpha-card" + (done ? " done" : "")}>
       <div className="alpha-head">
         <Droplet size={15} />
         <b>Transparency</b>
-        {patched && <span className="tbadge ft-purple">{Math.round(patched.transparent * 100)}% see-through</span>}
+        {done && <span className="tbadge ft-purple">{Math.round(cards.transparent * 100)}% see-through</span>}
       </div>
       <p className="muted small">
-        {patched
-          ? "Alpha copied from your PNG. The model viewer shows it now; it goes into the game when you test or save the mod."
+        {done
+          ? "Transparency copied from your picture. The model viewer shows it now; it goes into the game when you test or save the mod."
           : file.ext === "vmat_c"
-            ? "Parts like hair cards showing up black? Copy the alpha of your original PNG into this material's color texture."
-            : "Parts like hair cards showing up black? Copy the alpha of your original PNG into this texture. Its colors stay as they are."}
+            ? "Parts like hair cards showing up black? Copy the alpha of your original PNG into this material's color texture. An image you put in stays."
+            : "Parts like hair cards showing up black? Copy the alpha of your original PNG into this texture. Its colors stay as they are."}{" "}
+        Parts below half are cut out; there is no half-transparency.
       </p>
       {file.ext === "vmat_c" && (
         <label className="alpha-opt" title="Deadlock draws a dark outline on every edge. On cut-out hair that is every strand, which makes the hair look like a black mass.">
           <input type="checkbox" checked={outline} onChange={(e) => setOutline(e.target.checked)} /> No dark outline on the cut-out parts
-          {patched?.outline && <span className="tbadge ft-purple">on</span>}
+          {cards?.outline && <span className="tbadge ft-purple">on</span>}
         </label>
       )}
       <div className="alpha-actions">
-        <button className={patched ? "" : "primary"} onClick={pick} disabled={busy}>
-          <Droplet size={14} /> {busy ? "Rebuilding texture…" : patched ? "Use another PNG…" : "Add alpha from PNG…"}
+        <button className={done ? "" : "primary"} onClick={pick} disabled={busy}>
+          <Droplet size={14} /> {busy ? "Rebuilding texture…" : done ? "Use another PNG…" : "Add alpha from PNG…"}
         </button>
-        {patched && !busy && (
+        {done && !busy && (
           <button className="ghost" onClick={undo}>
-            <Undo2 size={14} /> Undo
+            <Undo2 size={14} /> Undo{both ? " (also removes your image)" : ""}
           </button>
         )}
       </div>
@@ -956,7 +964,7 @@ type ModelEditInfo = { target: string; source: string; model: string; files: num
 type ModelReplaced = ModelEditInfo & { dropped: Dropped[] };
 
 /** Put another model (from a VPK, or a compiled .vmdl_c on disk) in place of this one. */
-function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (texture: string, outline: string | null) => void }) {
+function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => void }) {
   const [edit, setEdit] = useState<ModelEditInfo | null>(null);
   const [choices, setChoices] = useState<{ source: string; models: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -995,7 +1003,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
       tell(r.dropped, "replace");
       setEdit(r);
       setChoices(null);
-      onChanged("", null);
+      onChanged();
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -1025,7 +1033,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
     try {
       if (cardUndo(!!note) === "step") {
         await undoLast();
-        onChanged("", null);
+        onChanged();
         return;
       }
       const gone = await invoke<Dropped[]>("model_revert", { targets: [file.path] });
@@ -1035,7 +1043,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
       return;
     }
     setEdit(null);
-    onChanged("", null);
+    onChanged();
   }
   return (
     <div className={"alpha-card" + (edit ? " done" : "")}>

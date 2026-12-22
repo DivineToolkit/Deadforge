@@ -3,8 +3,8 @@
 
 pub mod constraints;
 pub use alpha_patch::{
-    color_mip_filters, opaque_color, opaque_color_users, outline_mask, patch_alpha, patch_material_alpha, picture_has_alpha, replace_image,
-    replace_image_filtered, replace_image_shaped, texture_users, AlphaPatch, ColorInput, ImagePatch, MaterialPatch,
+    color_mip_filters, opaque_color, opaque_color_users, outline_mask, outline_texture, patch_alpha, patch_material_alpha, picture_has_alpha, replace_image,
+    replace_image_filtered, replace_image_shaped, texture_users, AlphaPatch, AlphaUse, ColorInput, ImagePatch, MaterialPatch, TextureUse,
 };
 use std::fmt;
 use std::io::Cursor;
@@ -37,6 +37,8 @@ pub trait FileResolver: Sync {
 pub enum PreviewError {
     Decode(String),
     Png(String),
+    /// The creator's picture cannot be read.
+    Picture(String),
     /// The texture cannot hold what was asked in game: the text says why.
     Refused(String),
 }
@@ -46,6 +48,7 @@ impl fmt::Display for PreviewError {
         match self {
             PreviewError::Decode(e) => write!(f, "decode failed: {e}"),
             PreviewError::Png(e) => write!(f, "png encode failed: {e}"),
+            PreviewError::Picture(e) => write!(f, "Could not read this picture: {e}"),
             PreviewError::Refused(e) => write!(f, "{e}"),
         }
     }

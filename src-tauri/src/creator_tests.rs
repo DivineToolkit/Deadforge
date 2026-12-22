@@ -248,7 +248,7 @@ fn every_change_is_counted_once_and_the_same_everywhere() {
         info.into_iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", ")
     };
     let b = || Blob::from_static(b"x");
-    let tex = || TexEdit { bytes: b(), transparent: 0.0 };
+    let tex = || TexEdit::new(b(), 0.0);
     let phys = || PhysEdit { bytes: b(), settings: Default::default(), skipped: 0 };
     assert_eq!(counts(&|e| drop(e.phys_edits.insert("m/a.vmdl_c".into(), phys()))), "phys_edits 1");
     let patch = |e: &mut Edits| {
@@ -329,7 +329,7 @@ fn a_damaged_events_file_costs_no_saved_edit() {
         let h = Harness::new();
         open_with(&h, &f, &one, json!({ "gamePath": good })).ok();
         mute(&h, LINE);
-        held(&h.state().store).tex_edits.insert("m/t.vtex_c".into(), TexEdit { bytes: Blob::from_static(b"x"), transparent: 0.0 });
+        held(&h.state().store).tex_edits.insert("m/t.vtex_c".into(), TexEdit::new(Blob::from_static(b"x"), 0.0));
         h.call("edits_save", json!({})).ok();
     }
     let h = Harness::new();
@@ -438,7 +438,7 @@ fn swaps_of_one_skin_live_together_and_undo_brings_back_a_dropped_one() {
         |target: &str, source: &PathBuf| edit(&h, "model_replace", json!({ "target": target, "source": source, "model": target })).ok()["dropped"].clone();
     let targets = || h.state().edits().model_edits.keys().cloned().collect::<Vec<_>>();
     assert_eq!(swap("m/a.vmdl_c", &one), json!([]));
-    held(&h.state().store).tex_edits.insert("m/skin.vtex_c".into(), TexEdit { bytes: Blob::from_static(b"x"), transparent: 0.0 });
+    held(&h.state().store).tex_edits.insert("m/skin.vtex_c".into(), TexEdit::new(Blob::from_static(b"x"), 0.0));
     assert_eq!(swap("m/b.vmdl_c", &one), json!([]));
     assert_eq!(targets(), ["m/a.vmdl_c", "m/b.vmdl_c"]);
     // One of the two goes back: the other still brings the skin.
@@ -457,4 +457,234 @@ fn swaps_of_one_skin_live_together_and_undo_brings_back_a_dropped_one() {
     // The last one that brings it.
     edit(&h, "model_revert", json!({ "targets": null })).ok();
     assert!(targets().is_empty());
+}
+
+fn png(f: impl Fn(u32) -> [u8; 4]) -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_fn(16, 16, |x, _| image::Rgba(f(x))).write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+/// The left half cut out, or the right one, in this colour.
+fn cut(left: bool, [r, g, b]: [u8; 3]) -> Vec<u8> {
+    png(move |x| [r, g, b, if (x < 8) == left { 0 } else { 255 }])
+}
+
+fn solid([r, g, b]: [u8; 3]) -> Vec<u8> {
+    png(move |_| [r, g, b, 255])
+}
+
+/// A pbr material with these switches and textures.
+fn material(features: &[&str], textures: &[(&str, &str)]) -> Vec<u8> {
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Value as V, Version};
+    let item = |n: &str, k: &str, v: V| V::Object(vec![("m_name".into(), V::String(n.into())), (k.into(), v)]);
+    let v = V::Object(vec![
+        ("m_materialName".into(), V::String("m/x.vmat".into())),
+        ("m_shaderName".into(), V::String("pbr.vfx".into())),
+        ("m_intParams".into(), V::Array(features.iter().map(|n| item(n, "m_nValue", V::Int(1))).collect())),
+        ("m_floatParams".into(), V::Array(vec![])),
+        ("m_textureParams".into(), V::Array(textures.iter().map(|(n, t)| item(n, "m_pValue", V::String((*t).into()))).collect())),
+    ]);
+    let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    let mut buf = s2_resource::ResourceBuf::new(1);
+    buf.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap()).unwrap();
+    buf.encode()
+}
+
+const SKIN: &str = "m/skin.vtex_c";
+const COLOR: (&str, &str) = ("g_tColor", "m/skin.vtex");
+const OUTLINE: (&str, &str) = ("g_tNprOutlineMask", "m/mask.vtex");
+/// The colour the game's texture has.
+const OLD: [u8; 3] = [10, 20, 30];
+const NEW: [u8; 3] = [200, 60, 40];
+
+/// The app with a mod of these materials open; `m/skin`, `m/copy` hold colours, `m/mask` an outline mask.
+fn textured(f: &Files, materials: &[(&str, Vec<u8>)]) -> Harness {
+    let texture = s2_texture::png_texture_from(&png(|_| [10, 20, 30, 200]), s2_texture::Flags(0)).unwrap();
+    let mask = s2_texture::ati1n_texture(&s2_texture::Image::rgba8(16, 16, [255, 0, 0, 255].repeat(256)).unwrap()).unwrap();
+    let mut files = vec![(SKIN.to_string(), texture.clone()), ("m/copy.vtex_c".into(), texture), ("m/mask.vtex_c".into(), mask)];
+    files.extend(materials.iter().map(|(p, b)| (p.to_string(), b.clone())));
+    let vpk = f.0.join("mods").join("textured_dir.vpk");
+    s2_vpk::write_vpk(&vpk, &files).unwrap();
+    let h = Harness::new();
+    open(&h, f, &vpk);
+    h
+}
+
+impl Files {
+    fn image(&self, name: &str, bytes: Vec<u8>) -> PathBuf {
+        let p = self.0.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p
+    }
+}
+
+/// The file at `path` as the game would get it.
+fn now(h: &Harness, path: &str) -> Vec<u8> {
+    let state = h.state();
+    super::view_of(super::open_archive(&state).unwrap(), &state.edits()).current(path).unwrap().to_vec()
+}
+
+/// The texture the material at `path` has in `slot`.
+fn named(h: &Harness, path: &str, slot: &str) -> String {
+    let b = now(h, path);
+    match s2_material::Material::parse(&b).unwrap().get(s2_material::Kind::Texture, slot) {
+        Some(s2_material::Value::Texture(t)) => format!("{t}_c"),
+        other => panic!("{path} {slot}: {other:?}"),
+    }
+}
+
+/// The first and the last pixel of the first row.
+fn ends(h: &Harness, path: &str) -> [[u8; 4]; 2] {
+    let b = now(h, path);
+    let s2_texture::Pixels::Rgba8(px) = s2_texture::Texture::parse(&b).unwrap().decode(0, 0).unwrap().pixels else { panic!("8-bit pixels") };
+    [px.as_chunks().0[0], px.as_chunks().0[15]]
+}
+
+fn with_alpha([r, g, b]: [u8; 3], a: u8) -> [u8; 4] {
+    [r, g, b, a]
+}
+
+const A: &str = "m/a.vmat_c";
+const B: &str = "m/b.vmat_c";
+
+#[test]
+fn a_cut_out_picture_is_refused_where_another_material_reads_the_alpha() {
+    let f = Files::new();
+    let (cut_out, whole) = (f.image("cut.png", cut(true, NEW)), f.image("whole.png", solid(NEW)));
+    let broken = resource(&["m/skin.vtex"], 1);
+    for (other, why) in [(material(&[], &[COLOR]), "look wrong there"), (broken, "could not be read")] {
+        let h = textured(&f, &[(A, material(&["F_ALPHA_TEST"], &[COLOR])), (B, other)]);
+        let e = error(edit(&h, "texture_image", json!({ "path": A, "pngPath": cut_out })));
+        assert!(e.contains(B) && !e.contains(A) && e.contains(why), "{e}");
+        // Given to the texture itself, both ways.
+        for cmd in ["texture_image", "texture_alpha"] {
+            let e = error(edit(&h, cmd, json!({ "path": SKIN, "pngPath": cut_out })));
+            assert!(e.contains(B), "{cmd}: {e}");
+        }
+        assert!(h.state().edits().tex_edits.is_empty());
+        edit(&h, "texture_image", json!({ "path": A, "pngPath": whole })).ok();
+        assert_eq!(ends(&h, SKIN), [with_alpha(NEW, 200); 2]);
+    }
+    let h = textured(&f, &[(A, material(&["F_ALPHA_TEST"], &[COLOR])), (B, material(&["F_ALPHA_TEST"], &[COLOR]))]);
+    edit(&h, "texture_image", json!({ "path": A, "pngPath": cut_out })).ok();
+    assert_eq!(ends(&h, SKIN).map(|p| p[3]), [0, 255]);
+}
+
+#[test]
+fn a_picture_and_a_transparency_live_together() {
+    let f = Files::new();
+    let (whole, cut_out) = (f.image("whole.png", solid(NEW)), f.image("cut.png", cut(true, [1, 2, 3])));
+    let alone = vec![(A, material(&[], &[COLOR, OUTLINE]))];
+    let shared = vec![(A, material(&[], &[COLOR, OUTLINE])), (B, material(&[], &[COLOR, OUTLINE]))];
+    for materials in [alone, shared] {
+        let h = textured(&f, &materials);
+        edit(&h, "texture_image", json!({ "path": A, "pngPath": whole })).ok();
+        let give = || edit(&h, "texture_alpha", json!({ "path": A, "pngPath": cut_out })).ok().clone();
+        let first = give();
+        let color = named(&h, A, "g_tColor");
+        assert_eq!(first["texture"], color);
+        assert_eq!((ends(&h, &color)[1], ends(&h, &color)[0][3]), (with_alpha(NEW, 255), 0));
+        // Again, and after the changes were saved and opened.
+        let held_now = || h.state().edits().tex_edits.iter().map(|(p, x)| (p.clone(), x.bytes.clone())).collect::<Vec<_>>();
+        let once = held_now();
+        give();
+        assert_eq!(held_now(), once);
+        h.call("edits_save", json!({ "replace": true })).ok();
+        h.call("edits_load", json!({})).ok();
+        give();
+        assert_eq!(named(&h, A, "g_tColor"), color);
+        assert_eq!(ends(&h, &color)[1], with_alpha(NEW, 255));
+        // The cards tell both, and what taking each back takes along.
+        let cards = h.call("texture_cards", json!({ "path": A })).ok().clone();
+        assert_eq!((&cards["picture"], &cards["alpha"], &cards["outline"], &cards["transparent"]), (&json!(true), &json!(true), &json!(true), &json!(0.5)));
+        edit(&h, "texture_revert", json!({ "paths": cards["alpha_files"] })).ok();
+        let cards = h.call("texture_cards", json!({ "path": A })).ok().clone();
+        assert_eq!(cards["alpha"], json!(false));
+        edit(&h, "texture_revert", json!({ "paths": cards["picture_files"] })).ok();
+        assert!(h.state().edits().tex_edits.is_empty() && h.state().edits().mat_edits.is_empty());
+    }
+}
+
+#[test]
+fn the_cards_of_a_texture_say_what_was_put_in_it() {
+    let f = Files::new();
+    let (whole, cut_out) = (f.image("whole.png", solid(NEW)), f.image("cut.png", cut(true, [1, 2, 3])));
+    let h = textured(&f, &[(A, material(&["F_ALPHA_TEST"], &[COLOR]))]);
+    let says = |path: &str| {
+        let c = h.call("texture_cards", json!({ "path": path })).ok().clone();
+        (c["picture"] == json!(true), c["alpha"] == json!(true))
+    };
+    assert_eq!((says(SKIN), says(A)), ((false, false), (false, false)));
+    edit(&h, "texture_image", json!({ "path": SKIN, "pngPath": whole })).ok();
+    assert_eq!((says(SKIN), says(A)), ((true, false), (true, false)));
+    edit(&h, "texture_alpha", json!({ "path": SKIN, "pngPath": cut_out })).ok();
+    assert_eq!((says(SKIN), says(A)), ((true, true), (true, true)));
+    assert_eq!(ends(&h, SKIN)[1], with_alpha(NEW, 255));
+    // A new opaque picture keeps the cut-out.
+    edit(&h, "texture_image", json!({ "path": SKIN, "pngPath": whole })).ok();
+    assert_eq!((says(SKIN), ends(&h, SKIN)[0][3]), ((true, true), 0));
+    h.call("undo", json!({})).ok();
+    h.call("undo", json!({})).ok();
+    assert_eq!(says(SKIN), (true, false));
+}
+
+#[test]
+fn the_other_copies_of_a_picture_go_with_the_patch() {
+    let f = Files::new();
+    let cut_out = f.image("cut.png", cut(true, NEW));
+    let copy = ("g_tNprTransmissiveColor", "m/copy.vtex");
+    let h = textured(&f, &[(A, material(&[], &[COLOR, copy]))]);
+    let r = edit(&h, "texture_image", json!({ "path": A, "pngPath": cut_out })).ok().clone();
+    assert_eq!(r["also"], json!(["m/copy.vtex_c"]));
+    assert_eq!(ends(&h, "m/copy.vtex_c")[1], with_alpha(NEW, 255));
+    // Its transparency given again leaves the copy.
+    edit(&h, "texture_alpha", json!({ "path": A, "pngPath": cut_out })).ok();
+    assert_eq!(ends(&h, "m/copy.vtex_c")[1], with_alpha(NEW, 255));
+    let cards = h.call("texture_cards", json!({ "path": A })).ok().clone();
+    edit(&h, "texture_revert", json!({ "paths": cards["alpha_files"] })).ok();
+    assert_eq!(ends(&h, "m/copy.vtex_c"), [with_alpha(OLD, 200); 2]);
+    assert!(h.state().edits().tex_edits.is_empty());
+    // A copy that is another material's colour texture stays, and the reply says so.
+    let h = textured(&f, &[(A, material(&[], &[COLOR, copy])), (B, material(&[], &[("g_tColor", "m/copy.vtex")]))]);
+    let r = edit(&h, "texture_image", json!({ "path": A, "pngPath": cut_out })).ok().clone();
+    assert_eq!(r["also"], json!([]));
+    let skipped = r["skipped"][0].as_str().unwrap();
+    assert!(skipped.starts_with("m/copy.vtex_c: ") && skipped.contains(B), "{skipped}");
+    assert_eq!(ends(&h, "m/copy.vtex_c"), [with_alpha(OLD, 200); 2]);
+    // One that is the colour texture itself moves with it.
+    let same = ("g_tNprTransmissiveColor", "m/skin.vtex");
+    let h = textured(&f, &[(A, material(&[], &[COLOR, same])), (B, material(&[], &[COLOR]))]);
+    edit(&h, "texture_image", json!({ "path": A, "pngPath": cut_out })).ok();
+    let color = named(&h, A, "g_tColor");
+    assert_ne!(color, SKIN);
+    assert_eq!(named(&h, A, "g_tNprTransmissiveColor"), color);
+}
+
+#[test]
+fn the_outline_follows_every_new_cut_out() {
+    let f = Files::new();
+    let (left, right) = (f.image("left.png", cut(true, NEW)), f.image("right.png", cut(false, NEW)));
+    let h = textured(&f, &[(A, material(&[], &[COLOR, OUTLINE])), (B, material(&[], &[COLOR, OUTLINE]))]);
+    let give = |png: &PathBuf| {
+        edit(&h, "texture_image", json!({ "path": A, "pngPath": png })).ok();
+        (ends(&h, &named(&h, A, "g_tColor")).map(|p| p[3]), ends(&h, &named(&h, A, OUTLINE.0)).map(|p| p[0]))
+    };
+    assert_eq!(give(&left), ([0, 255], [0, 255]));
+    assert_eq!(give(&right), ([255, 0], [255, 0]));
+    // The outline the creator left alone stays alone.
+    edit(&h, "texture_revert", json!({ "paths": null })).ok();
+    edit(&h, "texture_alpha", json!({ "path": A, "pngPath": left, "outline": false })).ok();
+    assert_eq!(give(&right), ([255, 0], [255, 255]));
+}
+
+#[test]
+fn a_texture_made_for_a_material_names_it() {
+    let f = Files::new();
+    let cut_out = f.image("cut.png", cut(true, NEW));
+    let h = textured(&f, &[(A, material(&[], &[COLOR])), (B, material(&[], &[COLOR]))]);
+    edit(&h, "texture_alpha", json!({ "path": A, "pngPath": cut_out })).ok();
+    let made = named(&h, A, "g_tColor");
+    let e = error(edit(&h, "texture_alpha", json!({ "path": made, "pngPath": cut_out })));
+    assert_eq!(e, format!("This texture was made for {A}. Open that material and add the transparency there."));
 }

@@ -49,14 +49,56 @@ struct Entry {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", content = "edit", rename_all = "snake_case")]
 enum Saved {
-    Voice { path: String, muted: bool },
-    Particle { path: String, changed: usize, skipped: usize, hidden: bool },
-    ModelSwap { target: String, source: String, model: String, missing: Vec<String> },
-    Texture { path: String, transparent: f32 },
-    Material { path: String, textures: BTreeSet<String> },
-    Graph { path: String, swaps: BTreeMap<String, String>, loops: Vec<(usize, bool)> },
-    Clip { path: String, soft: bool, embedded: Option<String>, placed: Option<(String, String, String)> },
-    Physics { path: String, settings: PhysSettings, skipped: usize },
+    Voice {
+        path: String,
+        muted: bool,
+    },
+    Particle {
+        path: String,
+        changed: usize,
+        skipped: usize,
+        hidden: bool,
+    },
+    ModelSwap {
+        target: String,
+        source: String,
+        model: String,
+        missing: Vec<String>,
+    },
+    Texture {
+        path: String,
+        transparent: f32,
+        #[serde(default)]
+        alpha: bool,
+        /// Its colours come from the file under [`picture_of`].
+        #[serde(default)]
+        picture: bool,
+    },
+    Material {
+        path: String,
+        textures: BTreeSet<String>,
+    },
+    Graph {
+        path: String,
+        swaps: BTreeMap<String, String>,
+        loops: Vec<(usize, bool)>,
+    },
+    Clip {
+        path: String,
+        soft: bool,
+        embedded: Option<String>,
+        placed: Option<(String, String, String)>,
+    },
+    Physics {
+        path: String,
+        settings: PhysSettings,
+        skipped: usize,
+    },
+}
+
+/// Where a save keeps the image file given to the texture at `path`: no path of the game.
+fn picture_of(path: &str) -> String {
+    format!("{path}#picture")
 }
 
 /// The build of the game under `layers`, when it is an install Steam keeps.
@@ -160,7 +202,8 @@ fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, belo
         add(Kind::ModelSwap, swap, x.files.iter().collect())?;
     }
     for (p, x) in e.tex_edits.iter() {
-        add(Kind::Texture, Saved::Texture { path: p.clone(), transparent: x.transparent }, vec![(p, &x.bytes)])?;
+        let (at, tex) = (picture_of(p), Saved::Texture { path: p.clone(), transparent: x.transparent, alpha: x.alpha, picture: x.picture.is_some() });
+        add(Kind::Texture, tex, std::iter::once((p, &x.bytes)).chain(x.picture.as_ref().map(|b| (&at, b))).collect())?;
     }
     for (p, x) in e.mat_edits.iter() {
         add(Kind::Texture, Saved::Material { path: p.clone(), textures: x.textures.clone() }, vec![(p, &x.bytes)])?;
@@ -215,9 +258,10 @@ fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, Strin
                 }
                 e.model_edits.insert(target, ModelEdit { source, model, files, missing });
             }
-            Saved::Texture { path, transparent } => {
+            Saved::Texture { path, transparent, alpha, picture } => {
                 let bytes = blob(one(&path)?)?;
-                e.tex_edits.insert(path, TexEdit { bytes, transparent });
+                let picture = if picture { Some(blob(one(&picture_of(&path))?)?) } else { None };
+                e.tex_edits.insert(path, TexEdit { bytes, transparent, picture, alpha });
             }
             Saved::Material { path, textures } => {
                 let bytes = blob(one(&path)?)?;
@@ -293,7 +337,7 @@ mod tests {
         let files = BTreeMap::from([("models/t.vmdl_c".to_string(), b("model")), ("models/m.vtex_c".to_string(), b("shared"))]);
         let swap = ModelEdit { source: "C:/src_dir.vpk".into(), model: "models/s.vmdl_c".into(), files, missing: vec!["models/gone.vmat_c".into()] };
         e.model_edits.insert("models/t.vmdl_c".into(), swap);
-        e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("shared"), transparent: 0.3 });
+        e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit::new(b("shared"), 0.3));
         e.mat_edits.insert("models/a.vmat_c".into(), MatEdit { bytes: b("material"), textures: ["panorama/i.vtex_c".to_string()].into() });
         let swaps = BTreeMap::from([("x".to_string(), "y".to_string())]);
         e.anim_edits.insert("models/g.vnmgraph_c".into(), AnimEdit { swaps, loops: BTreeMap::from([(2, true), (5, false)]), bytes: b("graph") });
@@ -342,7 +386,7 @@ mod tests {
         write(&dir, "v", None, &e, &none, &mut names).unwrap();
         let graph = dir.join("blobs").join(format!("{}.bin", BlobStore::name(b"graph")));
         let first = std::fs::metadata(&graph).unwrap().modified().unwrap();
-        e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("new picture"), transparent: 0.0 });
+        e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit::new(b("new picture"), 0.0));
         write(&dir, "v", None, &e, &none, &mut names).unwrap();
         let mut want: Vec<String> = ["voice a", "silence", "recolored", "model", "shared", "material", "graph", "clip", "physics", "new picture"]
             .iter()
@@ -420,7 +464,7 @@ mod tests {
         let before = digest(&e);
         // The temporary manifest cannot be created: a folder holds its name.
         std::fs::create_dir(dir.join("manifest.json.writing")).unwrap();
-        e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("new picture"), transparent: 0.0 });
+        e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit::new(b("new picture"), 0.0));
         assert!(write(&dir, "v", None, &e, &none, &mut Names::default()).is_err());
         assert_eq!(digest(&read(&dir).unwrap()), before);
         let _ = std::fs::remove_dir_all(&dir);

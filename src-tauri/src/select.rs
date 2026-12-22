@@ -356,7 +356,7 @@ pub fn hero_title_set(code: String, svg: String, state: State<AppState>) -> Resu
     for p in &h.titles {
         made.push((p.clone(), title_file(&l.read(p).map_err(|e| format!("{p}: {e}"))?, &svg)?));
     }
-    super::held(&state.store).tex_edits.extend(made.into_iter().map(|(p, bytes)| (p, TexEdit { bytes: bytes.into(), transparent: 0.0 })));
+    super::held(&state.store).tex_edits.extend(made.into_iter().map(|(p, bytes)| (p, TexEdit::new(bytes.into(), 0.0))));
     Ok(())
 }
 
@@ -664,7 +664,7 @@ pub fn hero_name_set(code: String, name: Option<String>, state: State<AppState>)
         if new == base {
             edits.remove(&path);
         } else {
-            edits.insert(path, TexEdit { bytes: new.into(), transparent: 0.0 });
+            edits.insert(path, TexEdit::new(new.into(), 0.0));
         }
     }
     Ok(())

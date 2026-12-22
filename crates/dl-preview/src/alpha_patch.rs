@@ -59,7 +59,7 @@ fn opaque_only(tex: &Texture<'_>) -> Option<(String, String)> {
 fn failed(text: &str) -> impl Fn(Error) -> PreviewError + '_ {
     move |e| match e {
         Error::YcocgAlpha | Error::Dxt1Alpha | Error::Volume => PreviewError::Refused(e.to_string()),
-        e => PreviewError::Png(format!("re-encoding the {text} failed: {e}")),
+        e => PreviewError::Refused(format!("re-encoding the {text} failed: {e}")),
     }
 }
 
@@ -92,7 +92,11 @@ pub fn color_mip_filters(vmat_c: &[u8], texture: &str) -> Option<MipFilters> {
 /// What gives the colour texture its new alpha: a PNG's alpha alone, or a whole new picture.
 #[derive(Clone, Copy)]
 pub enum ColorInput<'a> {
-    Alpha(&'a [u8]),
+    /// `png`'s transparency over the colours of `picture`, or of the texture itself.
+    Alpha {
+        png: &'a [u8],
+        picture: Option<&'a [u8]>,
+    },
     Picture(&'a [u8]),
 }
 
@@ -118,23 +122,46 @@ pub fn opaque_color(vmat_c: &[u8], texture: &str) -> bool {
     s2_material::Material::parse(vmat_c).is_ok_and(|m| color_of(&m, texture).is_some_and(|c| opaque_meaning(&c)))
 }
 
-/// Materials whose colour texture is `texture` with an alpha that is no transparency, and whether the patch takes each.
-pub fn opaque_color_users<B: AsRef<[u8]>>(materials: impl Iterator<Item = (String, B)>, texture: &str) -> Vec<(String, bool)> {
+/// What a material that is not see-through does with its colour texture's alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AlphaUse {
+    /// Another meaning, which the alpha patch can change.
+    Patchable,
+    /// Another meaning, which the patch does not take.
+    Fixed,
+    /// It names the texture and could not be read.
+    Unreadable,
+}
+
+/// Whether the raw bytes of a material can name a texture called `name` (lower case).
+fn may_name(b: &[u8], name: &str) -> bool {
+    b.windows(name.len().max(1)).any(|w| w.eq_ignore_ascii_case(name.as_bytes()))
+}
+
+fn has_reference_list(b: &[u8]) -> bool {
+    s2_resource::Resource::parse(b).is_ok_and(|r| r.find(s2_resource::FourCC::RERL).is_some())
+}
+
+/// Materials whose colour texture is `texture` with an alpha that is no transparency, and those that name it and cannot be read.
+pub fn opaque_color_users<B: AsRef<[u8]>>(materials: impl Iterator<Item = (String, B)>, texture: &str) -> Vec<(String, AlphaUse)> {
     use s2_material::alpha::{plan, AlphaMode};
-    let mut out = std::collections::BTreeMap::<String, bool>::new();
+    let mut out = std::collections::BTreeMap::<String, AlphaUse>::new();
     let name = texture.rsplit('/').next().unwrap_or(texture).to_ascii_lowercase();
     for (path, bytes) in materials {
         let b = bytes.as_ref();
-        if !b.windows(name.len().max(1)).any(|w| w.eq_ignore_ascii_case(name.as_bytes()))
-            && s2_resource::Resource::parse(b).is_ok_and(|r| r.find(s2_resource::FourCC::RERL).is_some())
-        {
+        let named = may_name(b, &name);
+        if !named && has_reference_list(b) {
             continue;
         }
-        let Ok(m) = s2_material::Material::parse(b) else { continue };
-        if color_of(&m, texture).is_some_and(|c| opaque_meaning(&c)) {
-            let can = plan(&m, AlphaMode::AlphaTest).is_ok_and(|p| p.blockers.is_empty());
-            *out.entry(path).or_insert(true) &= can;
-        }
+        let used = match s2_material::Material::parse(b) {
+            Err(_) if named => AlphaUse::Unreadable,
+            Err(_) => continue,
+            Ok(m) if !color_of(&m, texture).is_some_and(|c| opaque_meaning(&c)) => continue,
+            Ok(m) if plan(&m, AlphaMode::AlphaTest).is_ok_and(|p| p.blockers.is_empty()) => AlphaUse::Patchable,
+            Ok(_) => AlphaUse::Fixed,
+        };
+        let worst = out.entry(path).or_insert(used);
+        *worst = used.max(*worst);
     }
     out.into_iter().collect()
 }
@@ -155,29 +182,57 @@ pub struct MaterialPatch {
 
 /// The slot of the outline mask an alpha patch rebuilds.
 const OUTLINE_SLOT: &str = "g_tNprOutlineMask";
+const TRANSMISSIVE_SLOT: &str = "g_tNprTransmissiveColor";
 
 fn refused(text: String) -> PreviewError {
     PreviewError::Refused(format!("{text}; nothing was written"))
 }
 
+/// The materials that name a texture.
+#[derive(Default)]
+pub struct TextureUse {
+    pub read: s2_material::alpha::TextureUsers,
+    /// Those that could not be read: they count as users.
+    pub unreadable: Vec<String>,
+}
+
+impl TextureUse {
+    /// Whether materials other than `path` name `texture`.
+    fn others(&self, texture: &str, path: &str) -> bool {
+        self.read.users(texture).iter().chain(&self.unreadable).any(|p| !p.eq_ignore_ascii_case(path))
+    }
+}
+
 /// Which of `materials` (path, bytes) name `texture` (a `.vtex` reference).
-pub fn texture_users<B: AsRef<[u8]>>(materials: impl Iterator<Item = (String, B)>, texture: &str) -> s2_material::alpha::TextureUsers {
-    let mut users = s2_material::alpha::TextureUsers::new();
+pub fn texture_users<B: AsRef<[u8]>>(materials: impl Iterator<Item = (String, B)>, texture: &str) -> TextureUse {
+    let mut users = TextureUse::default();
     let name = texture.rsplit('/').next().unwrap_or(texture).to_ascii_lowercase();
     for (path, bytes) in materials {
         let b = bytes.as_ref();
-        let listed = b.windows(name.len().max(1)).any(|w| w.eq_ignore_ascii_case(name.as_bytes()));
-        let has_list = s2_resource::Resource::parse(b).is_ok_and(|r| r.find(s2_resource::FourCC::RERL).is_some());
-        if !listed && has_list {
+        let named = may_name(b, &name);
+        if !named && has_reference_list(b) {
             continue;
         }
-        if let Ok(m) = s2_material::Material::parse(b) {
-            if m.textures().any(|(_, t)| t.eq_ignore_ascii_case(texture)) {
-                users.add(&path, &m);
-            }
+        match s2_material::Material::parse(b) {
+            Ok(m) if m.textures().any(|(_, t)| t.eq_ignore_ascii_case(texture)) => users.read.add(&path, &m),
+            Err(_) if named => users.unreadable.push(path),
+            _ => {}
         }
     }
     users
+}
+
+/// The outline mask of `vmat_c` (`.vtex_c`) that an alpha patch rebuilds.
+pub fn outline_texture(vmat_c: &[u8]) -> Option<String> {
+    let m = s2_material::Material::parse(vmat_c).ok()?;
+    outline_slot(&m).map(|t| format!("{t}_c"))
+}
+
+fn outline_slot(m: &s2_material::Material<'_>) -> Option<String> {
+    match m.get(s2_material::Kind::Texture, OUTLINE_SLOT) {
+        Some(s2_material::Value::Texture(t)) if !t.to_ascii_lowercase().starts_with("materials/default/") => Some(t.to_owned()),
+        _ => None,
+    }
 }
 
 /// `base` with `.vtex_c`, else the first of `_2`, `_3`, ... that `free` says no other file holds.
@@ -190,6 +245,9 @@ fn new_texture_path(base: &str, free: &dyn Fn(&str) -> bool) -> Result<String, P
 
 /// The image the compiler's default metalness is made from.
 const DEFAULT_METAL_INPUT: &str = "materials/default/default_metal.tga";
+
+/// The most that compression leaves of the default metalness, which is 0.
+const DEFAULT_METAL_NOISE: u8 = 4;
 
 /// Whether the edit info of a colour texture names the default metalness image among its inputs; `None` without inputs.
 fn default_metal_input(vtex_c: &[u8]) -> Option<bool> {
@@ -204,11 +262,6 @@ fn default_metal_input(vtex_c: &[u8]) -> Option<bool> {
     (!files.is_empty()).then(|| files.iter().any(|f| f.replace('\\', "/").eq_ignore_ascii_case(DEFAULT_METAL_INPUT)))
 }
 
-/// Whether materials other than `path` are among `users`.
-fn shared_with_others(users: &s2_material::alpha::TextureUsers, texture: &str, path: &str) -> bool {
-    users.users(texture).iter().any(|p| !p.eq_ignore_ascii_case(path))
-}
-
 /// Gives the colour texture of `vmat_c` a new alpha and applies the material's alpha plan so it shows in game.
 pub fn patch_material_alpha(
     vmat_c: &[u8],
@@ -216,35 +269,34 @@ pub fn patch_material_alpha(
     read: &dyn Fn(&str) -> Result<Vec<u8>, String>,
     input: ColorInput<'_>,
     outline: bool,
-    users: &dyn Fn(&str) -> s2_material::alpha::TextureUsers,
+    users: &dyn Fn(&str) -> TextureUse,
     free: &dyn Fn(&str) -> bool,
 ) -> Result<MaterialPatch, PreviewError> {
     use s2_material::alpha::{self, AlphaMeaning, AlphaMode, PlanNote, PlanOptions};
     use s2_material::{Material, TextureOrigin};
-    let mut m = Material::parse(vmat_c).map_err(|e| refused(format!("this material could not be read ({e})")))?;
-    let c = alpha::color_alpha(&m).ok_or_else(|| refused(format!("{} is not a shader the alpha rules cover", m.shader())))?;
+    // The texture alone can still take it.
+    const BY_PATH: &str = "you can open its colour texture and add the transparency there";
+    let mut m = Material::parse(vmat_c).map_err(|e| refused(format!("this material could not be read ({e}); {BY_PATH}")))?;
+    let c = alpha::color_alpha(&m).ok_or_else(|| refused(format!("{} is not a shader the alpha rules cover; {BY_PATH}", m.shader())))?;
     let mode = match c.meaning {
         AlphaMeaning::Translucency(mode) => mode,
         AlphaMeaning::Conflicting => return Err(refused("this material sets both alpha test and translucency, which its shader forbids".into())),
         _ => AlphaMode::AlphaTest,
     };
     let index = c.texture.map(users).unwrap_or_default();
-    let plan = alpha::plan_with(&m, mode, PlanOptions::new().users(&index, material_path)).map_err(|e| refused(e.to_string()))?;
+    let plan = alpha::plan_with(&m, mode, PlanOptions::new().users(&index.read, material_path)).map_err(|e| refused(e.to_string()))?;
     if !plan.blockers.is_empty() {
         return Err(refused(format!("its shader forbids {} with translucency", plan.blockers.join(", "))));
     }
     let texture = plan.color.texture.clone().ok_or_else(|| refused(format!("this material names no {}", plan.color.slot)))?;
-    let mask = match m.get(s2_material::Kind::Texture, OUTLINE_SLOT) {
-        Some(s2_material::Value::Texture(t)) if outline && !t.to_ascii_lowercase().starts_with("materials/default/") => Some(t.to_owned()),
-        _ => None,
-    };
+    let mask = outline_slot(&m).filter(|_| outline);
     if mask.as_ref().is_some_and(|t| t.eq_ignore_ascii_case(&texture)) {
         return Err(refused(format!("this material names {texture} as its colour texture and its outline mask")));
     }
     let orig_path = format!("{texture}_c");
     let orig = read(&orig_path).map_err(|e| refused(format!("{orig_path}: {e}")))?;
     let color = match input {
-        ColorInput::Alpha(png) => patch_alpha(&orig, png, plan.color.packing.texture_filters())?,
+        ColorInput::Alpha { png, picture } => patch_alpha(&orig, png, picture, plan.color.packing.texture_filters())?,
         ColorInput::Picture(png) => {
             let (p, alpha) = replaced(&orig, png, true, plan.color.packing.texture_filters())?;
             AlphaPatch {
@@ -259,7 +311,7 @@ pub fn patch_material_alpha(
         }
     };
     let stem = material_path.strip_suffix(".vmat_c").unwrap_or(material_path).to_ascii_lowercase();
-    let shared = plan.notes.iter().any(|n| matches!(n, PlanNote::SharedColorTexture { .. }));
+    let shared = !index.unreadable.is_empty() || plan.notes.iter().any(|n| matches!(n, PlanNote::SharedColorTexture { .. }));
     let color_path = if shared { new_texture_path(&format!("{stem}_color"), free)? } else { orig_path };
     // A mask other materials name is written under a new name, as the colour texture.
     let mut mask_moved = false;
@@ -268,7 +320,7 @@ pub fn patch_material_alpha(
         Some(t) => {
             let at = format!("{t}_c");
             let bytes = outline_mask(&read(&at).map_err(|e| refused(format!("{at}: {e}")))?, &color.alpha)?;
-            mask_moved = shared_with_others(&users(t), t, material_path);
+            mask_moved = users(t).others(t, material_path);
             Some((if mask_moved { new_texture_path(&format!("{stem}_outline"), free)? } else { at }, bytes))
         }
     };
@@ -278,7 +330,12 @@ pub fn patch_material_alpha(
             let tex = parsed(&orig, "HDR textures cannot take a PNG alpha")?;
             let (rgba, w, h) = stored(&tex, "HDR textures cannot take a PNG alpha")?;
             // The compiler names the default where the input was its default image, whatever compression left.
-            let default = default_metal_input(&orig).unwrap_or_else(|| rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
+            // Anything above that noise was painted in later.
+            let most = rgba.as_chunks::<4>().0.iter().map(|p| p[3]).max().unwrap_or(0);
+            let default = match default_metal_input(&orig) {
+                Some(named) => named && most <= DEFAULT_METAL_NOISE,
+                None => most == 0,
+            };
             if default {
                 Some((format!("{}_c", mp.zero_texture), None))
             } else {
@@ -296,7 +353,12 @@ pub fn patch_material_alpha(
         m.set_texture_as(mp.slot, mp.zero_texture, TextureOrigin::Compiled).map_err(|e| refused(e.to_string()))?;
     }
     if shared {
-        m.set_texture_as(plan.color.slot, &unc(&color_path), TextureOrigin::Standalone).map_err(|e| refused(e.to_string()))?;
+        // The light that shines through is coloured by the same picture.
+        let mut slots = vec![plan.color.slot.to_owned()];
+        slots.extend(m.textures().filter(|(s, t)| s.starts_with(TRANSMISSIVE_SLOT) && t.eq_ignore_ascii_case(&texture)).map(|(s, _)| s.to_owned()));
+        for slot in slots {
+            m.set_texture_as(&slot, &unc(&color_path), TextureOrigin::Standalone).map_err(|e| refused(e.to_string()))?;
+        }
     }
     if let Some((p, _)) = outline.as_ref().filter(|_| mask_moved) {
         m.set_texture_as(OUTLINE_SLOT, &unc(p), TextureOrigin::Standalone).map_err(|e| refused(e.to_string()))?;
@@ -319,9 +381,10 @@ pub struct AlphaPatch {
 }
 
 /// `vtex_c`: the compiled texture. `png`: an image whose alpha channel is the wanted mask
-/// (any size; it is scaled to the texture). `filters`: the mips its material asks for, else its own.
+/// (any size; it is scaled to the texture). `picture`: an image whose colours it gets too. `filters`: the mips its
+/// material asks for, else its own.
 /// Fails when the PNG is fully opaque, since that would change nothing.
-pub fn patch_alpha(vtex_c: &[u8], png: &[u8], filters: Option<MipFilters>) -> Result<AlphaPatch, PreviewError> {
+pub fn patch_alpha(vtex_c: &[u8], png: &[u8], picture: Option<&[u8]>, filters: Option<MipFilters>) -> Result<AlphaPatch, PreviewError> {
     let hdr = "HDR textures cannot take a PNG alpha";
     let tex = parsed(vtex_c, hdr)?;
     // These keep no transparency in game: the patch would show nothing.
@@ -329,15 +392,15 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8], filters: Option<MipFilters>) -> Re
         return Err(PreviewError::Refused(format!("this texture is {what}, which keeps no transparency, so it cannot take a PNG alpha")));
     }
 
-    let src = image::load_from_memory(png).map_err(|e| PreviewError::Png(format!("could not read the PNG: {e}")))?;
+    let src = image::load_from_memory(png).map_err(|e| PreviewError::Picture(e.to_string()))?;
     if !src.color().has_alpha() {
-        return Err(PreviewError::Png("this PNG has no alpha channel (save it as RGBA)".into()));
+        return Err(PreviewError::Refused("this PNG has no alpha channel (save it as RGBA)".into()));
     }
     let src = src.to_rgba8();
     let (pw, ph) = src.dimensions();
     let mask = GrayImage::from_fn(pw, ph, |x, y| image::Luma([src.get_pixel(x, y).0[3]]));
     if mask.pixels().all(|p| p.0[0] >= 250) {
-        return Err(PreviewError::Png("this PNG is fully opaque, so there is no transparency to copy".into()));
+        return Err(PreviewError::Refused("this PNG is fully opaque, so there is no transparency to copy".into()));
     }
     let (mut rgba, w, h) = stored(&tex, hdr)?;
 
@@ -346,6 +409,15 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8], filters: Option<MipFilters>) -> Re
     let aw = u32::from(dw).clamp(1, w);
     let ah = u32::from(dh).clamp(1, h);
     let mask = if (pw, ph) == (aw, ah) { mask } else { image::imageops::resize(&mask, aw, ah, FilterType::Triangle) };
+
+    if let Some(picture) = picture {
+        let src = image::load_from_memory(picture).map_err(|e| PreviewError::Picture(e.to_string()))?.to_rgba8();
+        let src = if src.dimensions() == (aw, ah) { src } else { image::imageops::resize(&src, aw, ah, FilterType::Lanczos3) };
+        for (x, y, p) in src.enumerate_pixels() {
+            let i = ((y * w + x) * 4) as usize;
+            rgba[i..i + 3].copy_from_slice(&p.0[..3]);
+        }
+    }
 
     let mut clear = 0usize;
     for y in 0..ah {
@@ -401,7 +473,7 @@ pub fn replace_image_filtered(vtex_c: &[u8], png: &[u8], keep_shape: bool, filte
 fn replaced(vtex_c: &[u8], png: &[u8], keep_shape: bool, filters: Option<MipFilters>) -> Result<(ImagePatch, GrayImage), PreviewError> {
     let hdr = "HDR textures cannot take a PNG";
     let tex = parsed(vtex_c, hdr)?;
-    let src = image::load_from_memory(png).map_err(|e| PreviewError::Png(format!("could not read the image: {e}")))?;
+    let src = image::load_from_memory(png).map_err(|e| PreviewError::Picture(e.to_string()))?;
     let has_alpha = src.color().has_alpha();
     let src = src.to_rgba8();
     let (pw, ph) = src.dimensions();
@@ -586,7 +658,7 @@ mod shape_tests {
         assert!(e.contains("DXT1") && e.contains("must be opaque"), "{e}");
         assert!(replace_image(&dxt1, &png(255)).is_ok());
         let ati1n = crate::tests::vtex(27, 0, (4, 4), 1, &[], &[0; 8]);
-        let e = patch_alpha(&ati1n, &png(0), None).err().map(|e| e.to_string()).unwrap_or_default();
+        let e = patch_alpha(&ati1n, &png(0), None, None).err().map(|e| e.to_string()).unwrap_or_default();
         assert_eq!(e, "this texture is ATI1N, which keeps no transparency, so it cannot take a PNG alpha");
     }
 
@@ -597,7 +669,7 @@ mod shape_tests {
         let table = [2, 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0];
         let t = crate::tests::vtex(4, 0, (4, 4), 1, &[(4, &table)], &frame);
         let mask = encoded(&image::RgbaImage::from_fn(4, 4, |x, _| image::Rgba([0, 0, 0, if x < 2 { 0 } else { 255 }])));
-        let p = patch_alpha(&t, &mask, None).unwrap();
+        let p = patch_alpha(&t, &mask, None, None).unwrap();
         assert_eq!(p.transparent, 0.5);
         let back = s2_texture::Texture::parse(&p.vtex_c).unwrap().decode(0, 0).unwrap();
         let want: Vec<u8> = (0..16).flat_map(|i| [0x80, 0x80, 0x80, if i % 4 < 2 { 0 } else { 255 }]).collect();
@@ -677,11 +749,11 @@ mod shape_tests {
     fn formats_that_cannot_be_written_are_refused_before_decoding() {
         // No pixels follow these headers, so a decode would fail first.
         let ati1n = crate::tests::vtex(27, 0, (4, 4), 1, &[], &[]);
-        assert_eq!(refusal(patch_alpha(&ati1n, &png(0), None)), "this texture is ATI1N, which keeps no transparency, so it cannot take a PNG alpha");
+        assert_eq!(refusal(patch_alpha(&ati1n, &png(0), None, None)), "this texture is ATI1N, which keeps no transparency, so it cannot take a PNG alpha");
         assert_eq!(refusal(replace_image(&ati1n, &png(0))), "an ATI1N texture keeps no transparency, so the image must be opaque");
         let volume = crate::tests::vtex(28, 0x20, (4, 4), 1, &[], &[]);
         assert_eq!(refusal(replace_image(&volume, &png(255))), "volume textures cannot be replaced layer by layer");
-        assert_eq!(refusal(patch_alpha(&volume, &png(0), None)), "volume textures cannot be replaced layer by layer");
+        assert_eq!(refusal(patch_alpha(&volume, &png(0), None, None)), "volume textures cannot be replaced layer by layer");
         for (format, name) in [(33u8, "R8_UNORM"), (32, "A8")] {
             let t = crate::tests::vtex(format, 0, (4, 4), 1, &[], &[0; 16]);
             assert_eq!(refusal(replace_image(&t, &png(255))), format!("this texture is {name}, a format that cannot be written"));
@@ -690,7 +762,7 @@ mod shape_tests {
         let jpeg = crate::tests::vtex(15, 0, (16, 16), 1, &[], &png(255));
         assert_eq!(refusal(replace_image(&jpeg, &png(255))), "this texture holds an inline JPEG, which cannot be replaced yet");
         assert_eq!(
-            refusal(patch_alpha(&ycocg(&[]), &png(0), None)),
+            refusal(patch_alpha(&ycocg(&[]), &png(0), None, None)),
             "this texture is YCoCg DXT5 (its alpha holds the brightness), which keeps no transparency, so it cannot take a PNG alpha"
         );
     }
@@ -829,12 +901,12 @@ mod filter_tests {
     #[test]
     fn an_alpha_patch_builds_and_names_the_filters_it_is_given() {
         let t = texture(16, 16);
-        assert_eq!(filters(&patch_alpha(&t, &half_clear(16, 16), None).unwrap().vtex_c), MipFilters::BOX);
-        assert_eq!(filters(&patch_alpha(&t, &half_clear(16, 16), Some(MipFilters::ALPHA_TEST)).unwrap().vtex_c), MipFilters::ALPHA_TEST);
-        assert_eq!(filters(&patch_alpha(&t, &half_clear(16, 16), Some(MipFilters::TRANSLUCENT)).unwrap().vtex_c), MipFilters::TRANSLUCENT);
+        assert_eq!(filters(&patch_alpha(&t, &half_clear(16, 16), None, None).unwrap().vtex_c), MipFilters::BOX);
+        assert_eq!(filters(&patch_alpha(&t, &half_clear(16, 16), None, Some(MipFilters::ALPHA_TEST)).unwrap().vtex_c), MipFilters::ALPHA_TEST);
+        assert_eq!(filters(&patch_alpha(&t, &half_clear(16, 16), None, Some(MipFilters::TRANSLUCENT)).unwrap().vtex_c), MipFilters::TRANSLUCENT);
         // The compiler filters only power-of-two sides that way; others keep the texture's own filters.
         let t = texture(12, 16);
-        assert_eq!(filters(&patch_alpha(&t, &half_clear(12, 16), Some(MipFilters::ALPHA_TEST)).unwrap().vtex_c), MipFilters::BOX);
+        assert_eq!(filters(&patch_alpha(&t, &half_clear(12, 16), None, Some(MipFilters::ALPHA_TEST)).unwrap().vtex_c), MipFilters::BOX);
     }
 
     #[test]
@@ -851,7 +923,7 @@ mod filter_tests {
 
     // The patch of `m/a.vmat_c` over a colour texture of 16x16 with `alpha`; `taken` paths hold other files.
     fn patched(vmat_c: &[u8], alpha: u8, users: Option<&TextureUsers>, taken: &[&str]) -> Result<MaterialPatch, PreviewError> {
-        patched_with(vmat_c, ColorInput::Alpha(&half_clear(16, 16)), alpha, users, taken)
+        patched_with(vmat_c, ColorInput::Alpha { png: &half_clear(16, 16), picture: None }, alpha, users, taken)
     }
 
     fn patched_with(vmat_c: &[u8], input: ColorInput<'_>, alpha: u8, users: Option<&TextureUsers>, taken: &[&str]) -> Result<MaterialPatch, PreviewError> {
@@ -860,7 +932,15 @@ mod filter_tests {
 
     fn patched_on(vmat_c: &[u8], input: ColorInput<'_>, color: Vec<u8>, users: Option<&TextureUsers>, taken: &[&str]) -> Result<MaterialPatch, PreviewError> {
         let read = |p: &str| if p == "m/a.vtex_c" { Ok(color.clone()) } else { Err(format!("{p}: not here")) };
-        patch_material_alpha(vmat_c, "m/a.vmat_c", &read, input, false, &|_| users.cloned().unwrap_or_default(), &|p| !taken.contains(&p))
+        patch_material_alpha(
+            vmat_c,
+            "m/a.vmat_c",
+            &read,
+            input,
+            false,
+            &|_| TextureUse { read: users.cloned().unwrap_or_default(), unreadable: vec![] },
+            &|p| !taken.contains(&p),
+        )
     }
 
     fn reread(m: &MaterialPatch) -> Vec<u8> {
@@ -906,7 +986,7 @@ mod filter_tests {
     fn metalness_built_from_the_default_input_names_the_default() {
         use s2_material::{alpha::DEFAULT_METAL, Kind, Material, Value as MValue};
         let png = half_clear(16, 16);
-        let input = ColorInput::Alpha(&png);
+        let input = ColorInput::Alpha { png: &png, picture: None };
         // Compression noise over the default input: named as the game's alpha-tested materials name it.
         let noisy = texture_inputs(16, 16, 3, &["m/a_color.png", "materials/default/default_metal.tga"]);
         let p = patched_on(&material_listed(), input, noisy, None, &[]).unwrap();
@@ -915,6 +995,11 @@ mod filter_tests {
         let m = Material::parse(&m).unwrap();
         assert_eq!(m.get(Kind::Texture, "g_tMetalness"), Some(MValue::Texture(DEFAULT_METAL)));
         assert_eq!(m.child_resources(), ["m/a.vtex", DEFAULT_METAL]);
+        // Metalness painted into the alpha later is no default, whatever the inputs say.
+        let painted = texture_inputs(16, 16, 200, &["m/a_color.png", "materials/default/default_metal.tga"]);
+        let (_, built) = patched_on(&material_listed(), input, painted, None, &[]).unwrap().metalness.unwrap();
+        let Pixels::Rgba8(px) = Texture::parse(&built.unwrap()).unwrap().decode(0, 0).unwrap().pixels else { panic!("8-bit pixels") };
+        assert!(px.chunks(4).all(|c| c[0].abs_diff(200) <= 1), "{:?}", &px[..8]);
         // A real input is carried over, zero or not.
         let real = texture_inputs(16, 16, 0, &["m/a_color.png", "m/a_metal.tga"]);
         let p = patched_on(&material_listed(), input, real, None, &[]).unwrap();
@@ -930,9 +1015,18 @@ mod filter_tests {
     fn the_recorded_heroes_name_the_default_metalness() {
         use s2_material::alpha::DEFAULT_METAL;
         for path in ["models/heroes_staging/hornet_v3/materials/vindicta_headv2.vmat_c", "models/heroes_staging/haze/materials/hazev2_head.vmat_c"] {
-            let Some(vmat_c) = crate::tests::game_file(path) else { return };
+            let vmat_c = crate::tests::game_file(path).expect("this test reads the game");
             let read = |p: &str| crate::tests::game_file(p).ok_or_else(|| "no game".to_string());
-            let p = patch_material_alpha(&vmat_c, path, &read, ColorInput::Alpha(&half_clear(64, 64)), false, &|_| TextureUsers::new(), &|_| true).unwrap();
+            let p = patch_material_alpha(
+                &vmat_c,
+                path,
+                &read,
+                ColorInput::Alpha { png: &half_clear(64, 64), picture: None },
+                false,
+                &|_| TextureUse::default(),
+                &|_| true,
+            )
+            .unwrap();
             assert_eq!(p.metalness, Some((format!("{DEFAULT_METAL}_c"), None)), "{path}");
         }
     }
@@ -971,11 +1065,48 @@ mod filter_tests {
         let mut other = material(&[]);
         let at = other.windows(8).position(|w| w == b"m/a.vtex").unwrap_or(0);
         let users = texture_users([("m/a.vmat_c".to_string(), named.clone()), ("m/b.vmat_c".to_string(), named)].into_iter(), "m/a.vtex");
-        assert_eq!(users.users("m/a.vtex"), ["m/a.vmat_c", "m/b.vmat_c"]);
-        // A file that does not read as a material is no user, whatever bytes it holds.
+        assert_eq!(users.read.users("m/a.vtex"), ["m/a.vmat_c", "m/b.vmat_c"]);
+        // A file that does not read as a material is a user when it names the texture.
         other.truncate(at.max(16));
         let users = texture_users([("m/c.vmat_c".to_string(), other), ("m/d.vmat_c".to_string(), b"m/a.vtex".to_vec())].into_iter(), "m/a.vtex");
-        assert!(users.users("m/a.vtex").is_empty());
+        assert!(users.read.users("m/a.vtex").is_empty());
+        assert_eq!(users.unreadable, ["m/d.vmat_c"]);
+        assert!(users.others("m/a.vtex", "m/a.vmat_c") && !users.others("m/a.vtex", "m/d.vmat_c"));
+    }
+
+    #[test]
+    fn a_material_that_cannot_be_read_makes_the_texture_a_shared_one() {
+        let read = |_: &str| Ok(texture_alpha(16, 16, 0));
+        let png = half_clear(16, 16);
+        let users = |_: &str| TextureUse { read: TextureUsers::new(), unreadable: vec!["m/broken.vmat_c".into()] };
+        let p = patch_material_alpha(&material(&[]), "m/a.vmat_c", &read, ColorInput::Alpha { png: &png, picture: None }, false, &users, &|_| true).unwrap();
+        assert_eq!(p.color_path, "m/a_color.vtex_c");
+    }
+
+    #[test]
+    fn a_patch_with_no_name_left_for_its_texture_is_refused() {
+        let read = |_: &str| Ok(texture_alpha(16, 16, 200));
+        let png = half_clear(16, 16);
+        let tried = std::cell::Cell::new(0);
+        let free = |_: &str| {
+            tried.set(tried.get() + 1);
+            false
+        };
+        let r =
+            patch_material_alpha(&material(&[]), "m/a.vmat_c", &read, ColorInput::Alpha { png: &png, picture: None }, false, &|_| TextureUse::default(), &free);
+        let e = r.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(e.contains("m/a_metal") && e.contains("free name"), "{e}");
+        assert!(tried.get() > 900);
+    }
+
+    #[test]
+    fn a_file_that_is_no_picture_is_called_that() {
+        let t = texture(16, 16);
+        for e in [replace_image(&t, b"plain text").err(), patch_alpha(&t, b"plain text", None, None).err()] {
+            assert!(e.unwrap().to_string().starts_with("Could not read this picture: "));
+        }
+        let solid = patch_alpha(&t, &half_clear(16, 16), Some(b"plain text"), None).err();
+        assert!(solid.unwrap().to_string().starts_with("Could not read this picture: "));
     }
 
     #[test]
@@ -1009,7 +1140,9 @@ mod filter_tests {
         let color = texture_alpha(16, 16, 0);
         let read = |p: &str| if p == "m/a.vtex_c" { Ok(color.clone()) } else { Err(format!("{p}: not here")) };
         let png = half_clear(16, 16);
-        let patch = |outline| patch_material_alpha(&vmat_c, "m/a.vmat_c", &read, ColorInput::Alpha(&png), outline, &|_| TextureUsers::new(), &|_| true);
+        let patch = |outline| {
+            patch_material_alpha(&vmat_c, "m/a.vmat_c", &read, ColorInput::Alpha { png: &png, picture: None }, outline, &|_| TextureUse::default(), &|_| true)
+        };
         match patch(true) {
             Err(PreviewError::Refused(t)) => assert!(t.contains("as its colour texture and its outline mask"), "{t}"),
             Err(e) => panic!("not refused: {e}"),
@@ -1080,7 +1213,14 @@ mod filter_tests {
             ("m/both.vmat_c", material(&[])),
         ];
         let users = opaque_color_users(all.iter().map(|(p, b)| (p.to_string(), b.clone())), "m/a.vtex");
-        assert_eq!(users, [("m/both.vmat_c".to_string(), true), ("m/opaque.vmat_c".to_string(), true), ("m/tint.vmat_c".to_string(), false)]);
+        assert_eq!(
+            users,
+            [
+                ("m/both.vmat_c".to_string(), AlphaUse::Patchable),
+                ("m/opaque.vmat_c".to_string(), AlphaUse::Patchable),
+                ("m/tint.vmat_c".to_string(), AlphaUse::Fixed)
+            ]
+        );
         assert!(opaque_color_users(all.iter().map(|(p, b)| (p.to_string(), b.clone())), "m/other.vtex").is_empty());
     }
 }
