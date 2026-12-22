@@ -86,7 +86,7 @@ test("stepping stops the clock and moves one frame either way", async () => {
   for (const [by, to] of [[1, at + 1], [-1, at], [-1, at - 1]]) {
     p.step(by);
     await settle();
-    p.advance(1 / 60);
+    assert.equal(p.advance(1 / 60), true, "the page draws it");
     assert.equal(p.frame.tick, to);
   }
   assert.equal(p.playing, false);

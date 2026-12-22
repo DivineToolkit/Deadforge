@@ -23,6 +23,8 @@ export class Player {
   fault: string | null = null;
 
   private at = 0;
+  /** The frame `advance` last told of. */
+  private told: Frame | null = null;
   /** The frame the clock starts from is not shown yet. */
   private fresh = true;
   private rest = 0;
@@ -74,22 +76,27 @@ export class Player {
     } else this.seek(to);
   }
 
-  /** Moves the clock on; true when another frame is shown. */
+  /** Moves the clock on; true when `frame` is another one than at the last call. */
   advance(seconds: number): boolean {
-    if (this.fault) return false;
-    const before = this.frame;
+    if (!this.fault) this.move(seconds);
+    const other = this.frame !== this.told;
+    this.told = this.frame;
+    return other;
+  }
+
+  private move(seconds: number) {
     const want = seconds * this.rate * this.speed;
     if (!this.show()) {
       this.fill();
       if (this.playing) this.measure(want, 0);
-      return false;
+      return;
     }
     if (this.fresh) this.fresh = false;
     else if (this.playing) {
       if (this.frame?.finished) {
         this.rest += seconds;
         if (this.loop && this.rest >= REST) this.seek(0);
-        return this.frame !== before;
+        return;
       }
       const last = Math.min(this.next - 1, this.end);
       // Never past what is simulated: steps are not skipped.
@@ -99,7 +106,6 @@ export class Player {
       this.show();
     }
     this.fill();
-    return this.frame !== before;
   }
 
   private show(): boolean {
