@@ -479,20 +479,21 @@ fn texture_image<R: tauri::Runtime>(
     state: State<AppState>,
 ) -> Result<TexImage, String> {
     let v = view(&state)?;
-    let (texture, extra) = if path.ends_with(".vmat_c") {
+    let (texture, extra, filters) = if path.ends_with(".vmat_c") {
         let m = v.below(Kind::Texture, &path).map_err(|e| e.to_string())?;
         let mut all = material_picture_textures(&m);
         if all.is_empty() {
             return Err(format!("{path}: no color texture in this material"));
         }
         let main = all.remove(0);
-        (main, all)
+        let filters = dl_preview::color_mip_filters(&m, &main);
+        (main, all, filters)
     } else {
-        (path, vec![])
+        (path, vec![], None)
     };
     let cur = v.upto(Kind::Texture, &texture).map_err(|e| format!("{texture}: {e}"))?;
     let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
-    let p = dl_preview::replace_image_shaped(&cur, &png, keep_shape.unwrap_or(true)).map_err(|e| e.to_string())?;
+    let p = dl_preview::replace_image_filtered(&cur, &png, keep_shape.unwrap_or(true), filters).map_err(|e| e.to_string())?;
     // The shader's other copies of the picture get it too, or the old one shows through in game.
     let mut also = vec![];
     for t in &extra {

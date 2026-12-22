@@ -173,6 +173,11 @@ pub fn replace_image(vtex_c: &[u8], png: &[u8]) -> Result<ImagePatch, PreviewErr
 /// [`replace_image`], where `keep_shape` says whether a picture without transparency of its own
 /// is cut to the outline the texture had.
 pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Result<ImagePatch, PreviewError> {
+    replace_image_filtered(vtex_c, png, keep_shape, None)
+}
+
+/// [`replace_image_shaped`] with the mips its material asks for (`filters`), else its own.
+pub fn replace_image_filtered(vtex_c: &[u8], png: &[u8], keep_shape: bool, filters: Option<MipFilters>) -> Result<ImagePatch, PreviewError> {
     let hdr = "HDR textures cannot take a PNG";
     let tex = parsed(vtex_c, hdr)?;
     let src = image::load_from_memory(png).map_err(|e| PreviewError::Png(format!("could not read the image: {e}")))?;
@@ -211,7 +216,7 @@ pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Resu
         bleed_colors(&mut rgba, w, h);
     }
     // A few pictures (Vindicta's small portrait) are a PNG inside: they get a new inline PNG.
-    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?, None)?;
+    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?, filters)?;
     Ok(ImagePatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, png_alpha, transparent: clear as f32 / (aw * ah) as f32 })
 }
 
@@ -585,5 +590,17 @@ mod filter_tests {
         // The compiler filters only power-of-two sides that way; others keep the texture's own filters.
         let t = texture(12, 16);
         assert_eq!(filters(&patch_alpha(&t, &half_clear(12, 16), Some(MipFilters::ALPHA_TEST)).unwrap().vtex_c), MipFilters::BOX);
+    }
+
+    #[test]
+    fn a_replaced_picture_builds_and_names_the_filters_it_is_given() {
+        let t = texture(16, 16);
+        assert_eq!(filters(&replace_image_filtered(&t, &half_clear(16, 16), true, None).unwrap().vtex_c), MipFilters::BOX);
+        assert_eq!(filters(&replace_image_filtered(&t, &half_clear(16, 16), true, Some(MipFilters::ALPHA_TEST)).unwrap().vtex_c), MipFilters::ALPHA_TEST);
+        assert_eq!(filters(&replace_image_filtered(&t, &half_clear(16, 16), false, Some(MipFilters::TRANSLUCENT)).unwrap().vtex_c), MipFilters::TRANSLUCENT);
+        assert_eq!(
+            replace_image_filtered(&t, &half_clear(16, 16), true, None).unwrap().vtex_c,
+            replace_image_shaped(&t, &half_clear(16, 16), true).unwrap().vtex_c
+        );
     }
 }

@@ -124,14 +124,15 @@ fn textures(layers: &Layers, run: &mut Run) {
     run.put("texture_alpha", &color, p.vtex_c.clone());
     let mut all = material_picture_textures(&m);
     let main = all.remove(0);
-    run.put("texture_image", &main, dl_preview::replace_image_shaped(&layers.read(&main).unwrap(), &png, true).unwrap().vtex_c);
+    let filters = dl_preview::color_mip_filters(&m, &main);
+    run.put("texture_image", &main, dl_preview::replace_image_filtered(&layers.read(&main).unwrap(), &png, true, filters).unwrap().vtex_c);
     for t in all {
         run.put("texture_image", &t, dl_preview::replace_image(&layers.read(&t).unwrap(), &png).unwrap().vtex_c);
     }
     // `texture_image` reads through the edit-aware read, so the image lands on the alpha patch.
     let patched = if main == color { p.vtex_c.clone() } else { layers.read(&main).unwrap() };
-    run.put_aside("texture_stacked", &main, dl_preview::replace_image_shaped(&patched, &png, true).unwrap().vtex_c);
-    run.put_aside("texture_noshape", &main, dl_preview::replace_image_shaped(&patched, &png, false).unwrap().vtex_c);
+    run.put_aside("texture_stacked", &main, dl_preview::replace_image_filtered(&patched, &png, true, filters).unwrap().vtex_c);
+    run.put_aside("texture_noshape", &main, dl_preview::replace_image_filtered(&patched, &png, false, filters).unwrap().vtex_c);
 }
 
 // A UI image replaced by its own path, as the hero and HUD image pages do.
