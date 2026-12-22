@@ -26,11 +26,11 @@ pub type PicMeta = (u32, u32, u32, u32, Option<Vec<SheetSequence>>);
 /// What a picture's name starts with. `t:` was used while the frames had no times.
 const PICTURE: &str = "t2:";
 /// A model, the drawing of one, and a picture on one.
-const MODEL: &str = "m2:";
-const DRAWING: &str = "d2:";
-const IMAGE: &str = "i2:";
+const MODEL: &str = "m3:";
+const DRAWING: &str = "d3:";
+const IMAGE: &str = "i3:";
 /// What older versions wrote, and made another way.
-const OLD: [&str; 4] = ["t:", "m:", "d:", "i:"];
+const OLD: [&str; 7] = ["t:", "m:", "d:", "i:", "m2:", "d2:", "i2:"];
 
 /// One line of the index: name, place in the data file, length, and what it was made from.
 #[derive(Serialize, Deserialize)]
