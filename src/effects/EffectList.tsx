@@ -137,7 +137,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
       </div>
       {indexFault && <p className="efx-none small vfx-err">{indexFault}</p>}
       <div className="efx-count muted small">
-        <span>{found.length === files.length ? `${files.length.toLocaleString()} effects` : `${found.length.toLocaleString()} of ${files.length.toLocaleString()} effects`}</span>
+        <span>{found.length === files.length ? `${files.length.toLocaleString("en")} effects` : `${found.length.toLocaleString("en")} of ${files.length.toLocaleString("en")} effects`}</span>
         {!known && !indexFault && files.length > 0 && (
           <span className="efx-reading" title="The filters below the search, class names and “Started by” work once this is done">
             <Loader2 size={11} className="spin" /> reading parts…

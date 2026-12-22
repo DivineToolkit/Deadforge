@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countParts, countText, differences, nothingSeen, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, differences, nothingSeen, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
 const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "guess", attach: null });
@@ -70,6 +70,14 @@ test("sprites without a number are explained", () => {
   assert.match(differences(info({ probe: broken, points: [point(4)] })).join(), /not a number here. That happens when a control point stands at zero/);
   assert.doesNotMatch(differences(info({ probe: broken })).join(), /control point/);
   assert.match(nothingSeen(info({ probe: { ...broken, most_drawn: 0 } })), /left out/);
+});
+
+test("a dot says which number may make it greater", () => {
+  const probe = { ...info().probe, reach: 0.5 };
+  const size = { ...point(1), is_value: true };
+  assert.match(tinyText(info({ probe, points: [size, point(2)] })), /control point 1, a number an ability sets/);
+  assert.equal(tinyText(info({ probe, points: [point(2)] })), null);
+  assert.equal(tinyText(info({ points: [size] })), null);
 });
 
 test("an effect that does not finish has a reason", () => {

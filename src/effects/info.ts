@@ -158,6 +158,13 @@ export function differences(info: EffectInfo): string[] {
 export const brokenText = (hasPoints: boolean) =>
   `Some sprites are left out: by the game's own rule their colour or direction is not a number here.${hasPoints ? " That happens when a control point stands at zero: give it another place on the right." : ""}`;
 
+/** Why an effect is hardly more than a dot, when a number the ability sets may be the reason. */
+export function tinyText({ probe, points }: Playable): string | null {
+  const values = points.filter((p) => p.is_value);
+  if (!probe?.most_drawn || probe.reach > 3 || !values.length) return null;
+  return `It is tiny here. Its size may come from ${pointNames(values)}, a number an ability sets, such as a radius. Try a greater one on the right, such as 100.`;
+}
+
 /** Why an effect that was told to end still runs. */
 export function whyNotOver(info: EffectInfo | null, alive: number): string {
   if (!alive) return "No particles are left, but it waits for an emission that never comes.";

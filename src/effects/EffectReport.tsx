@@ -33,13 +33,15 @@ type Props = {
   node: Node | null;
   /** It is told to end. */
   ended: boolean;
+  /** Something is changed by hand. */
+  edited: boolean;
   busy: boolean;
   playAnyway: () => void;
   /** Takes back everything changed by hand. */
   reset: () => void;
 };
 
-export default function EffectReport({ verdict, info, joint, node, ended, busy, playAnyway, reset }: Props) {
+export default function EffectReport({ verdict, info, joint, node, ended, edited, busy, playAnyway, reset }: Props) {
   const [help, setHelp] = useState(false);
   const { word, Icon } = VERDICT[verdict];
   const out = joint && node ? rowsOf(node).flatMap((r) => ((why) => (why ? [`${effectName(r.node.path) || "A child"}: ${why}.`] : []))(leftOut(node, r.place))) : [];
@@ -53,7 +55,7 @@ export default function EffectReport({ verdict, info, joint, node, ended, busy, 
         <Icon size={18} />
         {word}
       </h2>
-      {verdict === "edited" && (
+      {edited && (
         <p>
           You changed what plays. Your mod stays as it is.{" "}
           <button className="small-btn" onClick={reset}>

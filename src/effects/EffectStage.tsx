@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Pause, Play, RotateCcw, Square, StepBack, StepForward, X } from "lucide-react";
 import { changeEffect, fetchFrames, fetchTexture, stopEffect, type Change, type Off } from "./api";
-import { brokenText, needsBackdrop, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
+import { brokenText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { Player } from "./player";
 import { placedPoints, pointRows, pointSource, type Hand } from "./points";
@@ -299,6 +299,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
             </div>
           )}
           {hud.broken && !none && <div className="efx-note">{brokenText(info.points.length > 0)}</div>}
+          {!Object.keys(hand).length && !none && tinyText(info) && <div className="efx-note">{tinyText(info)}</div>}
           {backdrop === "dark" && !none && needsBackdrop(info) && <div className="efx-note">This effect darkens or brightens what is behind it. Pick the grey background to see it.</div>}
         </div>
         <div className="efx-tools">
@@ -373,7 +374,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
           {hud.seconds.toFixed(2)} s
         </span>
         <span className="efx-num muted" title={`${hud.drawn} sprites drawn`}>
-          {hud.alive.toLocaleString()} {hud.alive === 1 ? "particle" : "particles"}
+          {hud.alive.toLocaleString("en")} {hud.alive === 1 ? "particle" : "particles"}
         </span>
       </div>
       <div className="efx-bar efx-more">

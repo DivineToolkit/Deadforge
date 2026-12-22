@@ -453,7 +453,7 @@ impl Runner {
             }
         }
         self.state = first;
-        p.distance = (p.reach * 2.6).max(unfaded).clamp(40.0, 4000.0);
+        p.distance = (p.reach * 2.6).max(unfaded).clamp(6.0, 4000.0);
         p
     }
 }

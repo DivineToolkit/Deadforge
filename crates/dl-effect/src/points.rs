@@ -34,19 +34,25 @@ const CLASSES: &[Class] = &[
     reading("C_INIT_CreateSequentialPathV2", &["m_nStartControlPointNumber", "m_nMidControlPointNumber", "m_nEndControlPointNumber"]),
     reading("C_INIT_CreateWithinBox", &["m_nControlPointNumber"]),
     plain("C_INIT_CreateWithinSphereTransform"),
+    reading("C_INIT_InheritVelocity", &["m_nControlPointNumber"]),
     plain("C_INIT_InitFloat"),
     plain("C_INIT_InitVec"),
     plain("C_INIT_InitialVelocityNoise"),
     plain("C_INIT_NormalAlignToCP"),
+    reading("C_INIT_NormalOffset", &["m_nControlPointNumber"]),
     plain("C_INIT_PositionOffset"),
+    reading("C_INIT_PositionWarpScalar", &["m_nScaleControlPointNumber", "m_nControlPointNumber"]),
     plain("C_INIT_RandomColor"),
     plain("C_INIT_RandomSequence"),
     plain("C_INIT_RandomYawFlip"),
     plain("C_INIT_RemapInitialDirectionToTransformToVector"),
     reading("C_INIT_RemapParticleCountToScalar", &["m_nScaleControlPoint"]),
+    plain("C_INIT_RemapTransformOrientationToRotations"),
     plain("C_INIT_RingWave"),
     reading("C_INIT_VelocityRandom", &["m_nControlPointNumber"]),
+    plain("C_OP_AttractToControlPoint"),
     plain("C_OP_BasicMovement"),
+    reading("C_OP_CalculateVectorAttribute", &["m_controlPointNameString"]),
     plain("C_OP_ClampScalar"),
     plain("C_OP_ColorInterpolate"),
     reading("C_OP_DampenToCP", &["m_nControlPointNumber"]),
@@ -58,12 +64,18 @@ const CLASSES: &[Class] = &[
     plain("C_OP_FadeOutSimple"),
     plain("C_OP_InterpolateRadius"),
     plain("C_OP_LerpEndCapScalar"),
+    reading("C_OP_MaintainSequentialPath", &["m_nStartControlPointNumber", "m_nMidControlPointNumber", "m_nEndControlPointNumber"]),
     plain("C_OP_MovementRotateParticleAroundAxis"),
+    reading("C_OP_NormalLock", &["m_nControlPointNumber"]),
     plain("C_OP_OscillateScalar"),
+    plain("C_OP_OscillateVector"),
     plain("C_OP_PositionLock"),
     plain("C_OP_RampScalarLinear"),
     plain("C_OP_RampScalarLinearSimple"),
+    plain("C_OP_RemapTransformOrientationToRotations"),
     plain("C_OP_RemapVelocityToVector"),
+    reading("C_OP_SetCPOrientationToPointAtCP", &["m_nInputCP", "m_nOutputCP"]),
+    plain("C_OP_StopAfterCPDuration"),
     plain("C_OP_SetFloat"),
     plain("C_OP_SetVec"),
     plain("C_OP_Spin"),
@@ -189,7 +201,7 @@ fn field(key: &str, n: NodeRef<'_>, owner: &str, out: &mut Points) {
     let known = class(owner).is_some_and(|c| c.reads.contains(&key));
     let named = key.starts_with("m_n") && (key == "m_nHeadLocation" || key.contains("ControlPoint")) && !key.ends_with("Axis") && !key.ends_with("Field");
     if let Some(point) = n.as_i64().filter(|_| known || named) {
-        let is_place = key != "m_nScaleControlPoint";
+        let is_place = !key.starts_with("m_nScaleControlPoint");
         out.add(point, is_place, if is_place { ahead(point) } else { [1.0; 3] }, owner);
     }
     walk(key, n, owner, out);

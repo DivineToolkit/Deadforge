@@ -278,6 +278,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                 joint={joint}
                 node={node}
                 ended={ends != null}
+                edited={edited}
                 busy={busy}
                 playAnyway={() => {
                   inexact.current = true;
