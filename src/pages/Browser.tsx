@@ -879,7 +879,7 @@ function ImageCard({ file, cards, both, onPatched }: CardProps) {
   } | null>(null);
   const done = !!cards?.picture;
   async function pick() {
-    const img = await open({ multiple: false, title: "New image for this texture", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "tga", "bmp", "webp"] }] });
+    const img = await open({ multiple: false, title: "New image for this texture", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg"] }] });
     if (typeof img !== "string") return;
     setBusy(true);
     setErr("");

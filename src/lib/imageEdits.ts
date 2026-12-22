@@ -6,7 +6,7 @@ import { invoke, invokeGroup } from "./edits";
 export type Replaced = { width: number; height: number; png_width: number; png_height: number; transparent: number };
 
 export async function pickImage(): Promise<string | null> {
-  const f = await open({ multiple: false, title: "New image (it is resized to fit)", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tga"] }] });
+  const f = await open({ multiple: false, title: "New image (it is resized to fit)", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg"] }] });
   return typeof f === "string" ? f : null;
 }
 
