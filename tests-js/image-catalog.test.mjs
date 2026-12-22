@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { modelHero, storeGroup, storeLabel } from "../src/lib/imageCatalog.ts";
+import { modelHero, sameNames, storeGroup, storeLabel } from "../src/lib/imageCatalog.ts";
 
 test("hero model detection works without a portrait", () => {
   const known = new Set(["nurse", "hornet", "dynamo", "warden"]);
@@ -28,4 +28,13 @@ test("store backgrounds, tabs and tooltips stay separate for bulk edits", () => 
     assert.equal(storeLabel(path), label);
   }
   assert.notEqual(storeLabel("shop/card_backer_png.vtex_c"), storeLabel("shop/card_backer_psd.vtex_c"));
+});
+
+test("only pictures that share a name say their format", () => {
+  const name = (p) => {
+    const m = /\/([a-z]+)_(sm|card)_/.exec(p);
+    return m && { of: m[1] + m[2], label: m[2] === "sm" ? "Small" : "Card" };
+  };
+  const [png, psd, card] = ["h/astro_sm_png.vtex_c", "h/astro_sm_psd.vtex_c", "h/astro_card_psd.vtex_c"];
+  assert.deepEqual([...sameNames([png, card, psd, "h/other_psd.vtex_c", "h/bull_sm_psd.vtex_c"], name)], [[png, "Small (PNG)"], [psd, "Small (PSD)"]]);
 });

@@ -1,4 +1,4 @@
-import { storeGroup, storeLabel, storeSections, modelHero } from "../lib/imageCatalog";
+import { sameNames, storeGroup, storeLabel, storeSections, modelHero } from "../lib/imageCatalog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Copy, Download, Image as ImageIcon, ImageUp, PackagePlus, Search, SquareCheck, Undo2 } from "lucide-react";
@@ -436,27 +436,17 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     setTab(next);
   }
 
-  // A mod can override both the PNG and PSD variants of the same portrait.
-  const variants = useMemo(() => {
-    const labels = new Map<string, string>();
-    if (tab !== "mod") return labels;
-    const first = new Map<string, string>();
-    for (const { path } of scoped) {
-      const match = heroImg(path);
-      if (!match) continue;
-      const key = match[1] + "_" + match[2];
-      const other = first.get(key);
-      if (!other) {
-        first.set(key, path);
-        continue;
-      }
-      for (const p of [other, path]) {
-        const format = /_(png|psd|tga)(?:_|$)/.exec(base(p))?.[1];
-        if (format) labels.set(p, (match[2] === "sm" ? "Small" : KIND[match[2]]) + " (" + format.toUpperCase() + ")");
-      }
-    }
-    return labels;
-  }, [tab, scoped]);
+  // The game has a PNG and a PSD of some portraits.
+  const variants = useMemo(
+    () =>
+      tab === "icons" || tab === "mod"
+        ? sameNames(inTab.map((e) => e.path), (p) => {
+            const m = heroImg(p);
+            return m && { of: m[1] + "_" + m[2], label: m[2] === "sm" ? "Small" : KIND[m[2]] };
+          })
+        : new Map<string, string>(),
+    [tab, inTab],
+  );
   const mainHero = main && (tab === "icons" || tab === "mod") ? heroImg(main) : null;
   let left = limit;
   return (

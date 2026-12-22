@@ -37,3 +37,21 @@ export function storeLabel(path: string) {
   const variant = /^card_backer_(png|psd)\./.exec(file)?.[1];
   return label.charAt(0).toUpperCase() + label.slice(1) + (variant ? " (" + variant.toUpperCase() + ")" : "");
 }
+
+/** Names for pictures that share one, told apart by their format: "Card (PNG)". `name` = null leaves a picture out. */
+export function sameNames(paths: string[], name: (path: string) => { of: string; label: string } | null): Map<string, string> {
+  const groups = new Map<string, string[]>();
+  for (const p of paths) {
+    const n = name(p);
+    if (n) groups.set(n.of, [...(groups.get(n.of) ?? []), p]);
+  }
+  const out = new Map<string, string>();
+  for (const same of groups.values()) {
+    if (same.length < 2) continue;
+    for (const p of same) {
+      const format = /_(png|psd|tga)(?:_|\.|$)/.exec(p.slice(p.lastIndexOf("/") + 1))?.[1];
+      if (format) out.set(p, `${name(p)!.label} (${format.toUpperCase()})`);
+    }
+  }
+  return out;
+}
