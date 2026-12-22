@@ -2905,19 +2905,27 @@ fn store_graph_edit(
     Ok(())
 }
 
+/// A loop choice goes to every slot that loops with this one; the game's own value drops them all.
+fn choose_loop(loops: &mut std::collections::BTreeMap<usize, bool>, game: &dl_vfx::anim::GraphSlot, on: Option<bool>) {
+    for &s in std::iter::once(&game.index).chain(&game.linked) {
+        match on.filter(|v| *v != game.looping) {
+            Some(v) => loops.insert(s, v),
+            None => loops.remove(&s),
+        };
+    }
+}
+
 /// Make a graph slot loop or play once (`on` = None puts back what the game has).
 #[tauri::command(async)]
 fn anim_loop(graph: String, slot: usize, on: Option<bool>, state: State<AppState>) -> Result<(), String> {
     let of = state.mod_no();
     let layers = open_archive(&state)?;
     let b = layers.read(&graph).map_err(|e| format!("{graph}: {e}"))?;
-    let original = dl_vfx::anim::graph_info(&b)?.slots.get(slot).map(|s| s.looping).ok_or("no such slot")?;
+    let info = dl_vfx::anim::graph_info(&b)?;
+    let game = info.slots.get(slot).ok_or("no such slot")?;
     change(&state, of, |e| {
         let (swaps, mut loops) = e.anim_edits.get(&graph).map(|e| (e.swaps.clone(), e.loops.clone())).unwrap_or_default();
-        match on.filter(|v| *v != original) {
-            Some(v) => loops.insert(slot, v),
-            None => loops.remove(&slot),
-        };
+        choose_loop(&mut loops, game, on);
         store_graph_edit(e, graph, &b, swaps, loops)
     })
 }
@@ -4700,5 +4708,21 @@ mod store_tests {
         resync_dropped(&mut e, &voice.0, map, &dropped);
         assert_eq!(dropped.iter().map(|d| (d.kind, d.path.as_str())).collect::<Vec<_>>(), [("voice", A)]);
         assert!(e.voice_edits.is_empty() && e.voice_events.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    #[test]
+    fn a_loop_choice_goes_to_the_linked_slots_and_back_leaves_nothing() {
+        let game = dl_vfx::anim::GraphSlot { index: 0, clip: String::new(), used_by: vec![], looping: true, linked: vec![1] };
+        let mut loops = std::collections::BTreeMap::from([(4, false)]);
+        super::choose_loop(&mut loops, &game, Some(false));
+        assert_eq!(loops, [(0, false), (1, false), (4, false)].into());
+        super::choose_loop(&mut loops, &game, Some(true));
+        assert_eq!(loops, [(4, false)].into());
+        super::choose_loop(&mut loops, &game, Some(false));
+        super::choose_loop(&mut loops, &game, None);
+        assert_eq!(loops, [(4, false)].into());
     }
 }

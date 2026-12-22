@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use s2_kv3::Node;
 
-use crate::info::{Part, PartState, Plays, Runs, Shown, TableState};
+use crate::info::{Origin, Part, PartState, Plays, Runs, Shown, TableState};
 use crate::testutil::*;
 use crate::{read_entries, tree, Cast, Change, Effect, Files, Index, Joint, Off, Placed, Tables};
 
@@ -430,4 +430,51 @@ fn a_sprite_without_a_number_is_left_out_alone() {
     s.change(Change { points: Some(vec![Placed { point: 4, at: [0.0; 3] }]), ..Change::default() }).unwrap();
     let f = frame(&s, 5);
     assert_eq!((f.alive, f.broken, f.batches), (vec![16], 16, vec![(0, 0)]));
+}
+
+#[test]
+fn points_begin_where_the_file_says() {
+    let input = |point| obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(point))]);
+    let sized = |point| {
+        let life = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(5.0))]);
+        let size = class("C_INIT_InitFloat", vec![("m_nOutputField", int(3)), ("m_InputValue", input(point))]);
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Initializers");
+        m.push(("m_Initializers", arr(vec![life, size])));
+        m
+    };
+    let config = |all: Vec<(i64, f64)>| {
+        let driver = |(p, x)| {
+            obj(vec![("m_iControlPoint", int(p)), ("m_iAttachType", s("PATTACH_WORLDORIGIN")), ("m_vecOffset", arr(vec![num(x), num(0.0), num(0.0)]))])
+        };
+        ("m_controlPointConfigurations", arr(vec![obj(vec![("m_name", s("preview")), ("m_drivers", arr(all.into_iter().map(driver).collect()))])]))
+    };
+    let mut kid = sized(2);
+    kid.push(config(vec![(2, 30.0)]));
+    let family = |own: Vec<(i64, f64)>| {
+        let mut parent = sized(1);
+        parent.push(config(own));
+        parent.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
+        let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+        all.0.insert("particles/kid.vpcf_c".into(), effect(kid.clone()));
+        Arc::new(all)
+    };
+    let mut e = open(family(vec![(1, 12.0)]));
+    assert_eq!((e.info.points[0].start[0], e.info.points[0].from, e.info.stand.from), (12.0, Origin::File, Origin::Guess));
+    let one = e.play().unwrap().unwrap();
+    assert_eq!(frame(&one, 5).sizes, [12.0]);
+    // By hand, and back.
+    let hand = |points| Change { points: Some(points), ..Change::default() };
+    one.change(hand(vec![Placed { point: 1, at: [7.0, 0.0, 0.0] }])).unwrap();
+    assert_eq!(frame(&one, 5).sizes, [7.0]);
+    one.change(hand(vec![])).unwrap();
+    assert_eq!(frame(&one, 5).sizes, [12.0]);
+    // The child's own file counts only where the first says nothing.
+    let sizes = |own| {
+        let mut j = Joint::open(PATH, family(own), Some(Tables::stand_in()), None).unwrap();
+        let from: Vec<Origin> = j.info.points.iter().map(|p| p.from).collect();
+        (from, frame(&j.play().unwrap().unwrap(), 5).sizes)
+    };
+    assert_eq!(sizes(vec![(1, 12.0)]), (vec![Origin::File, Origin::Child], vec![12.0, 30.0]));
+    assert_eq!(sizes(vec![(1, 12.0), (2, 4.0)]), (vec![Origin::File; 2], vec![12.0, 4.0]));
 }

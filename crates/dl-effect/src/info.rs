@@ -141,10 +141,23 @@ pub struct PointUse {
     pub is_value: bool,
     /// Who reads it.
     pub classes: Vec<String>,
-    /// Where the preview puts it at first.
+    /// Where it is when the effect begins.
     pub start: [f32; 3],
-    /// That is where the file's author put it to look at the effect.
-    pub from_file: bool,
+    pub from: Origin,
+    /// What the game attaches it to, when its file says so.
+    pub attach: Option<String>,
+}
+
+/// Who says where a control point begins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// The effect's file, which the game follows too until an ability moves the point.
+    File,
+    /// The file of a system the effect starts; the game does not look there.
+    Child,
+    /// Nobody: the preview guesses.
+    Guess,
 }
 
 /// How many parts run, by how well.
@@ -204,6 +217,8 @@ pub struct EffectInfo {
     pub children: Vec<Child>,
     /// Control points past 0 that the game sets.
     pub points: Vec<PointUse>,
+    /// Point 0: where the effect stands.
+    pub stand: PointUse,
     pub textures: Vec<Texture>,
     pub renderers: Vec<Renderer>,
     pub max_particles: usize,
@@ -229,6 +244,8 @@ pub struct JointInfo {
     pub table: Table,
     pub members: Vec<Member>,
     pub points: Vec<PointUse>,
+    /// Point 0: where the effect stands.
+    pub stand: PointUse,
     pub textures: Vec<Texture>,
     pub renderers: Vec<Renderer>,
     pub probe: Option<Probe>,

@@ -12,6 +12,7 @@ use crate::info::Probe;
 use crate::open::Picture;
 use crate::packet::{Frames, Head};
 use crate::sim::{Cast, Drawn, Play, Point, Program, Sheets, Tables, Told, POINTS};
+use crate::starts::Start;
 use crate::{texture, Files};
 
 /// A reply stops growing here; one frame always fits.
@@ -31,7 +32,7 @@ pub struct Change {
     /// Frames simulated a second.
     pub rate: Option<f32>,
     pub cast: Option<Cast>,
-    /// Every control point that is placed; the others are where the effect stands.
+    /// Every control point that is placed by hand; the others are where they begin.
     pub points: Option<Vec<Placed>>,
     /// Every part that is turned off.
     pub off: Option<Vec<Off>>,
@@ -83,13 +84,13 @@ impl Session {
     pub(crate) fn start(
         systems: Vec<System>,
         tables: Tables,
-        points: Vec<Placed>,
+        starts: Vec<Start>,
         files: Arc<dyn Files>,
         pictures: Vec<Picture>,
     ) -> Result<(Session, Probe), String> {
         let (asks, waiting) = sync_channel(8);
         let (ready, probed) = sync_channel(1);
-        let run = move || match Runner::new(systems, tables, points) {
+        let run = move || match Runner::new(systems, tables, starts) {
             Ok(mut r) => {
                 if ready.send(Ok(r.probe())).is_ok() {
                     r.answer(&waiting);
@@ -179,15 +180,19 @@ struct State {
 }
 
 impl State {
-    fn new(systems: &[System], programs: &[Program], tables: &Tables, cast: Cast, points: &[Placed]) -> Result<State, String> {
+    fn new(systems: &[System], programs: &[Program], tables: &Tables, cast: Cast, starts: &[Start], hand: &[Placed]) -> Result<State, String> {
         let mut plays = Vec::with_capacity(systems.len());
         for (i, program) in programs.iter().enumerate() {
             plays.push(Play::new(program, tables, cast.of(i))?);
         }
         if let Some(first) = plays.first_mut() {
             // The game always says where an effect stands.
-            first.place(0, [0.0; 3]);
-            points.iter().for_each(|p| first.place(p.point, p.at));
+            first.place(0, [0.0; 3], [0.0; 3]);
+            starts.iter().for_each(|s| first.place(s.point, s.at, s.angles));
+            for p in hand {
+                let angles = starts.iter().find(|s| s.point == p.point).map_or([0.0; 3], |s| s.angles);
+                first.place(p.point, p.at, angles);
+            }
         }
         let given = systems.iter().map(|s| if s.parent.is_some() { vec![Point::default(); POINTS] } else { Vec::new() }).collect();
         let mut waits: Vec<bool> = Vec::with_capacity(systems.len());
@@ -280,7 +285,9 @@ struct Runner {
     /// The systems' programs without the parts that are off.
     programs: Vec<Program>,
     tables: Tables,
-    points: Vec<Placed>,
+    starts: Vec<Start>,
+    /// Points placed by hand.
+    hand: Vec<Placed>,
     rate: f32,
     cast: Cast,
     generation: u32,
@@ -293,12 +300,26 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(systems: Vec<System>, tables: Tables, points: Vec<Placed>) -> Result<Runner, String> {
+    fn new(systems: Vec<System>, tables: Tables, starts: Vec<Start>) -> Result<Runner, String> {
         let programs: Vec<Program> = systems.iter().map(|s| s.program.clone()).collect();
-        let state = State::new(&systems, &programs, &tables, FIRST_CAST, &points)?;
+        let state = State::new(&systems, &programs, &tables, FIRST_CAST, &starts, &[])?;
         let saved = Saved::new(state.clone(), most(&programs));
         let drawn = systems.iter().map(|s| Drawn::new(s.sheets.clone())).collect();
-        Ok(Runner { systems, programs, tables, points, rate: FIRST_RATE, cast: FIRST_CAST, generation: 0, tick: 0, stop: None, state, saved, drawn })
+        Ok(Runner {
+            systems,
+            programs,
+            tables,
+            starts,
+            hand: Vec::new(),
+            rate: FIRST_RATE,
+            cast: FIRST_CAST,
+            generation: 0,
+            tick: 0,
+            stop: None,
+            state,
+            saved,
+            drawn,
+        })
     }
 
     fn answer(&mut self, asks: &Receiver<Ask>) {
@@ -322,10 +343,10 @@ impl Runner {
             Some(off) => self.systems.iter().enumerate().map(|(i, s)| without(i, s, off)).collect::<Result<_, _>>()?,
             None => self.programs.clone(),
         };
-        let points = change.points.unwrap_or_else(|| self.points.clone());
-        let state = State::new(&self.systems, &programs, &self.tables, cast, &points)?;
+        let hand = change.points.unwrap_or_else(|| self.hand.clone());
+        let state = State::new(&self.systems, &programs, &self.tables, cast, &self.starts, &hand)?;
         self.saved = Saved::new(state.clone(), most(&programs));
-        (self.rate, self.cast, self.tick, self.state, self.programs, self.points) = (rate, cast, 0, state, programs, points);
+        (self.rate, self.cast, self.tick, self.state, self.programs, self.hand) = (rate, cast, 0, state, programs, hand);
         // The same frame is another moment now.
         self.stop = self.stop.filter(|_| change.rate.is_none());
         self.generation = self.generation.wrapping_add(1);

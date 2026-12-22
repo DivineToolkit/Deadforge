@@ -8,6 +8,7 @@
 use s2_kv3::Value as Kv;
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// One clip slot of a graph variation.
 #[derive(Debug, Clone, Serialize)]
@@ -20,6 +21,8 @@ pub struct GraphSlot {
     /// Whether the nodes playing this slot start over when the clip ends (else it holds the
     /// last frame).
     pub looping: bool,
+    /// Other slots that loop or stop with this one: they are mixed by one blend.
+    pub linked: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -46,23 +49,80 @@ pub fn graph_info(bytes: &[u8]) -> Result<GraphInfo, String> {
         v.get("m_resources").and_then(|x| x.as_array()).map(|a| a.iter().map(|r| r.as_str().unwrap_or("").to_string()).collect()).unwrap_or_default();
     let paths: Vec<&str> = v.get("m_nodePaths").and_then(|x| x.as_array()).map(|a| a.iter().map(|p| p.as_str().unwrap_or("")).collect()).unwrap_or_default();
     let mut slots: Vec<GraphSlot> =
-        resources.iter().enumerate().map(|(index, clip)| GraphSlot { index, clip: clip.clone(), used_by: vec![], looping: false }).collect();
-    for (i, n) in v.get("m_nodes").and_then(|x| x.as_array()).into_iter().flatten().enumerate() {
+        resources.iter().enumerate().map(|(index, clip)| GraphSlot { index, clip: clip.clone(), used_by: vec![], looping: false, linked: vec![] }).collect();
+    let nodes = v.get("m_nodes").and_then(|x| x.as_array()).map_or(&[][..], Vec::as_slice);
+    for (i, n) in nodes.iter().enumerate() {
         let Some(slot) = n.get("m_nDataSlotIdx").and_then(|x| x.as_f64()) else { continue };
         if slot < 0.0 {
             continue;
         }
         if let Some(s) = slots.get_mut(slot as usize) {
-            if n.get("m_bAllowLooping").and_then(|x| x.as_bool()).unwrap_or(false) {
-                s.looping = true;
-            }
             let name = paths.get(i).copied().unwrap_or("");
             if !name.is_empty() && !s.used_by.iter().any(|u| u == name) {
                 s.used_by.push(name.to_string());
             }
         }
     }
+    let blends = blends(nodes);
+    for s in &mut slots {
+        let (linked, _) = loop_group(nodes, &blends, s.index);
+        s.linked = linked.into_iter().filter(|&o| o != s.index && o < resources.len()).collect();
+        s.looping = loops(nodes, &blends, s.index);
+    }
     Ok(GraphInfo { variation: s("m_variationID"), skeleton: s("m_skeleton"), slots })
+}
+
+/// The slot of a clip node.
+fn clip_slot(n: &Value) -> Option<usize> {
+    n.get("m_bAllowLooping")?;
+    n.get("m_nDataSlotIdx")?.as_f64().filter(|i| *i >= 0.0).map(|i| i as usize)
+}
+
+/// Every blend with all the nodes it mixes, itself included.
+fn blends(nodes: &[Value]) -> Vec<(usize, BTreeSet<usize>)> {
+    let blend = |n: &Value| n.get("m_sourceNodeIndices").is_some() && n.get("m_bAllowLooping").is_some();
+    let under = |root: usize| {
+        let (mut seen, mut next) = (BTreeSet::new(), vec![root]);
+        while let Some(i) = next.pop() {
+            let Some(n) = nodes.get(i).filter(|_| seen.insert(i)) else { continue };
+            let sources = n.get("m_sourceNodeIndices").and_then(Value::as_array).into_iter().flatten();
+            next.extend(sources.chain(n.get("m_nChildNodeIdx")).filter_map(Value::as_f64).filter(|c| *c >= 0.0).map(|c| c as usize));
+        }
+        seen
+    };
+    nodes.iter().enumerate().filter(|(_, n)| blend(n)).map(|(i, _)| (i, under(i))).collect()
+}
+
+/// The slots that loop together with `slot`, and the nodes that say so.
+fn loop_group(nodes: &[Value], blends: &[(usize, BTreeSet<usize>)], slot: usize) -> (BTreeSet<usize>, BTreeSet<usize>) {
+    let of = |i: &usize| nodes.get(*i).and_then(clip_slot);
+    let mut slots = BTreeSet::from([slot]);
+    let mut hits: BTreeSet<usize> = (0..nodes.len()).filter(|i| of(i) == Some(slot)).collect();
+    loop {
+        let before = (slots.len(), hits.len());
+        for (_, tree) in blends {
+            if tree.iter().filter_map(of).any(|s| slots.contains(&s)) {
+                slots.extend(tree.iter().filter_map(of));
+                hits.extend(tree.iter().filter(|&&i| nodes.get(i).is_some_and(|n| n.get("m_bAllowLooping").is_some())));
+            }
+        }
+        if before == (slots.len(), hits.len()) {
+            return (slots, hits);
+        }
+    }
+}
+
+/// Whether the game starts the slot over: a blend keeps its own time, so the outermost one above a clip decides.
+fn loops(nodes: &[Value], blends: &[(usize, BTreeSet<usize>)], slot: usize) -> bool {
+    let flag = |i: usize| nodes.get(i).and_then(|n| n.get("m_bAllowLooping")).and_then(Value::as_bool).unwrap_or(false);
+    let outer = |root: &usize| !blends.iter().any(|(other, tree)| other != root && tree.contains(root));
+    (0..nodes.len()).filter(|&i| nodes.get(i).and_then(clip_slot) == Some(slot)).any(|i| {
+        let mut over = blends.iter().filter(|(root, tree)| tree.contains(&i) && outer(root)).peekable();
+        match over.peek() {
+            Some(_) => over.any(|(root, _)| flag(*root)),
+            None => flag(i),
+        }
+    })
 }
 
 /// `original` with `doc` as its DATA block, laid out Valve's way.
@@ -73,23 +133,21 @@ fn write_data(original: &[u8], doc: &s2_kv3::Document) -> Result<Vec<u8>, String
     Ok(buf.encode())
 }
 
-/// Make every node that plays data slot `slot` loop (or play once and hold the last frame).
+/// Make data slot `slot` loop (or play once and hold the last frame): its clip nodes and every blend over
+/// them, which takes the other slots of those blends along (`GraphSlot::linked`).
 pub fn set_slot_looping(bytes: &[u8], slot: usize, on: bool) -> Result<Vec<u8>, String> {
-    let mut doc = s2_resource::kv3::data_document(bytes, Default::default()).map_err(|e| e.to_string())?;
-    let nodes = s2_kv3::Path::root().key("m_nodes");
-    let Some(list) = doc.get(&nodes).filter(|n| matches!(n.value, s2_kv3::Val::Array(_) | s2_kv3::Val::Typed(_))) else {
+    let v = decode(bytes)?;
+    let Some(list) = v.get("m_nodes").and_then(Value::as_array) else {
         return Err("graph has no nodes".into());
     };
-    let plays =
-        |n: &s2_kv3::NodeRef| n.members().find(|(k, _)| *k == "m_nDataSlotIdx").and_then(|(_, x)| x.as_f64()).is_some_and(|i| i >= 0.0 && i as usize == slot);
-    let has = |n: &s2_kv3::NodeRef| n.members().any(|(k, _)| k == "m_bAllowLooping");
-    let hits: Vec<s2_kv3::Path> =
-        list.items().enumerate().filter(|(_, n)| plays(n) && has(n)).map(|(i, _)| nodes.clone().index(i).key("m_bAllowLooping")).collect();
+    let (_, hits) = loop_group(list, &blends(list), slot);
     if hits.is_empty() {
         return Err("no clip node plays that slot".into());
     }
-    for p in &hits {
-        doc.set_value(p, &Kv::Bool(on)).map_err(|e| e.to_string())?;
+    let mut doc = s2_resource::kv3::data_document(bytes, Default::default()).map_err(|e| e.to_string())?;
+    let nodes = s2_kv3::Path::root().key("m_nodes");
+    for i in hits {
+        doc.set_value(&nodes.clone().index(i).key("m_bAllowLooping"), &Kv::Bool(on)).map_err(|e| e.to_string())?;
     }
     write_data(bytes, &doc)
 }
@@ -754,6 +812,47 @@ mod tests {
         graph.push(FourCC::RED2, *b"red2").unwrap();
         graph.push(FourCC::DATA, kv3(&doc)).unwrap();
         graph.encode()
+    }
+
+    // Clip 1 sits under a blend through a speed scale, the blend under another; clip 3 is alone.
+    fn blend_graph() -> Vec<u8> {
+        let obj = |f: &[(&str, Value)]| Value::Object(f.iter().map(|(k, v)| (k.to_string(), v.clone())).collect());
+        let (int, flag) = (Value::Int, Value::Bool);
+        let list = |ids: &[i64]| Value::Array(ids.iter().map(|i| int(*i)).collect());
+        let clip = |slot, on| obj(&[("m_nDataSlotIdx", int(slot)), ("m_bAllowLooping", flag(on))]);
+        let blend = |on, ids: &[i64]| obj(&[("m_sourceNodeIndices", list(ids)), ("m_bAllowLooping", flag(on))]);
+        let nodes = vec![
+            clip(0, false),
+            clip(1, false),
+            obj(&[("m_nChildNodeIdx", int(1))]),
+            blend(true, &[0, 2]),
+            blend(true, &[3, 6]),
+            clip(3, true),
+            obj(&[("m_nDataSlotIdx", int(2))]),
+        ];
+        let names = ["models/a.vnmclip", "models/b.vnmclip", "models/c.vnmclip", "models/d.vnmclip"];
+        let doc = obj(&[("m_resources", Value::Array(names.iter().map(|n| Value::String(n.to_string())).collect())), ("m_nodes", Value::Array(nodes))]);
+        let mut graph = ResourceBuf::new(0);
+        graph.push(FourCC::DATA, kv3(&doc)).unwrap();
+        graph.encode()
+    }
+
+    fn flags(graph: &[u8]) -> Vec<Option<bool>> {
+        let v = value_of(Resource::parse(graph).unwrap().data().unwrap());
+        v.get("m_nodes").and_then(Value::as_array).unwrap().iter().map(|n| n.get("m_bAllowLooping").and_then(Value::as_bool)).collect()
+    }
+
+    #[test]
+    fn a_blend_decides_how_its_clips_loop_and_takes_them_together() {
+        let info = graph_info(&blend_graph()).unwrap();
+        let seen: Vec<(bool, Vec<usize>)> = info.slots.iter().map(|s| (s.looping, s.linked.clone())).collect();
+        assert_eq!(seen, [(true, vec![1]), (true, vec![0]), (false, vec![]), (true, vec![])]);
+        let once = set_slot_looping(&blend_graph(), 1, false).unwrap();
+        let (f, t) = (Some(false), Some(true));
+        assert_eq!(flags(&once), [f, f, None, f, f, t, None]);
+        assert!(graph_info(&once).unwrap().slots.iter().take(2).all(|s| !s.looping));
+        let alone = set_slot_looping(&blend_graph(), 3, false).unwrap();
+        assert_eq!(flags(&alone), [f, f, None, t, t, f, None]);
     }
 
     #[test]

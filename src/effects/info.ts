@@ -60,7 +60,9 @@ export type Probe = {
   best: number;
 };
 export type Vec3 = [number, number, number];
-/** A control point the game sets. */
+/** Who says where a control point begins: the effect's file, the file of a system it starts, or nobody. */
+export type Origin = "file" | "child" | "guess";
+/** A control point the effect reads. */
 export type PointUse = {
   point: number;
   /** Read as a place, and as a number or colour. */
@@ -68,8 +70,9 @@ export type PointUse = {
   is_value: boolean;
   classes: string[];
   start: Vec3;
-  /** `start` is where the file's author put it to look at the effect. */
-  from_file: boolean;
+  from: Origin;
+  /** What the game attaches it to, such as "follows the origin of the hero". */
+  attach: string | null;
 };
 export type TextureInfo = { name: string; error: string | null; width: number; height: number; sequences: number; frames: number };
 /** What the viewport needs, for one system or for several that play together. */
@@ -78,6 +81,8 @@ export type Playable = {
   session: number | null;
   table: Table;
   points: PointUse[];
+  /** Point 0: where the effect stands. */
+  stand: PointUse;
   textures: TextureInfo[];
   renderers: RendererInfo[];
   probe: Probe | null;
@@ -115,6 +120,16 @@ export function countText(n: Counts): string {
 
 const pointNames = (p: PointUse[]) => `control point${p.length > 1 ? "s" : ""} ${words(p.map((u) => String(u.point)))}`;
 
+/** What is not known about the control points it reads. */
+function pointNotes(points: PointUse[]): string[] {
+  const [filed, open] = [points.filter((p) => p.from === "file"), points.filter((p) => p.from !== "file")];
+  const it = (p: PointUse[]) => (p.length > 1 ? "them" : "it");
+  const out: string[] = [];
+  if (filed.length) out.push(`It reads ${pointNames(filed)}. ${filed.length > 1 ? "They begin" : "It begins"} where the effect's file says, as in the game, but an ability may move ${it(filed)} while it runs.`);
+  if (open.length) out.push(`It reads ${pointNames(open)}, which its file does not place: only the game knows, such as a target or a radius. Here you place ${it(open)}: see Control points.`);
+  return out;
+}
+
 export type Verdict = "exact" | "unsure" | "not" | "edited" | "together";
 /** One word for what is seen. Nothing changed by hand, and nothing nobody checked, is ever called exact. `ended`: it is
  *  told to end, which abilities do in a way that is inferred. */
@@ -133,7 +148,7 @@ export function differences(info: EffectInfo): string[] {
   if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so it does not play." : "The game's random number table was not found. It plays with other numbers, so sizes, places and times differ.");
   if (info.table.state === "new_build") out.push("The game was updated: its random numbers were found, but the rules were checked with the version before.");
   if (kids) out.push(kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`);
-  if (info.points.length) out.push(`It reads ${pointNames(info.points)}, which the game sets while the ability runs, such as a place or a radius. Here you place ${info.points.length > 1 ? "them" : "it"}: see Control points.`);
+  out.push(...pointNotes(info.points));
   if (info.probe?.lit) out.push("The map lights it in the game. Here the light is white from all sides.");
   if (info.probe?.broken) out.push(brokenText(info.points.length > 0));
   return [...out, ...info.system];
@@ -161,7 +176,7 @@ export function jointNotes(info: JointInfo): string[] {
     "Children get the control points of the system that starts them, copied at every step.",
   ];
   if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so nothing plays." : "The game's random number table was not found. It plays with other numbers.");
-  if (info.points.length) out.push(`The game sets ${pointNames(info.points)} while the ability runs. Here you place ${info.points.length > 1 ? "them" : "it"}: see Control points.`);
+  out.push(...pointNotes(info.points));
   return out;
 }
 

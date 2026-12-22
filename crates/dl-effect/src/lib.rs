@@ -8,6 +8,7 @@ mod points;
 mod session;
 mod settings;
 mod sim;
+mod starts;
 mod texture;
 mod tree;
 

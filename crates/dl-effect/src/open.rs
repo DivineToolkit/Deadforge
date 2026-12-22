@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use s2_particle::{Entry, List, ParticleFile};
 
-use crate::info::{Child, EffectInfo, JointInfo, Member, Part, PartList, PartState, PointUse, Renderer, Table, TableState, Texture, TextureUse};
-use crate::session::{Placed, Session, System};
+use crate::info::{Child, EffectInfo, JointInfo, Member, Origin, Part, PartList, PartState, PointUse, Renderer, Table, TableState, Texture, TextureUse};
+use crate::session::{Session, System};
 use crate::sim::{Drawer, Program, Row, Sheets, Tables};
+use crate::starts::{self, Start};
 use crate::tree::{tree, Node};
 use crate::{compiled, points, settings, texture, Files};
 
@@ -20,6 +21,7 @@ const MAX_TEXTURES: usize = 5;
 pub struct Effect {
     pub info: EffectInfo,
     system: Option<System>,
+    begins: Vec<Start>,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
     pictures: Vec<Picture>,
@@ -69,7 +71,8 @@ impl Effect {
         let mut active = lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
         let whole = children.iter().all(|c| c.disabled);
         let asks = system.program.system();
-        let points = points::of(&system.file).needed();
+        let begins = starts::of(&system.file);
+        let points = points::of(&system.file).begin(&begins, Origin::File).needed();
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
         let Textures { list, pictures, .. } = textures;
         let info = EffectInfo {
@@ -80,12 +83,14 @@ impl Effect {
             system: asks,
             children,
             points,
+            stand: points::stand(&begins),
             textures: list,
             renderers,
             max_particles: system.program.max_particles(),
             probe: None,
         };
-        Ok(Effect { info, system: Some(system), tables, files, pictures })
+        let begins = all_starts(begins, &info.points);
+        Ok(Effect { info, system: Some(system), begins, tables, files, pictures })
     }
 
     /// Starts it on its own thread and notes what its first seconds show. `None` without random numbers, or the second
@@ -93,7 +98,7 @@ impl Effect {
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let (Some(tables), Some(system)) = (self.tables.clone(), self.system.take()) else { return Ok(None) };
         let pictures = std::mem::take(&mut self.pictures);
-        let (session, probe) = Session::start(vec![system], tables, starts(&self.info.points), Arc::clone(&self.files), pictures)?;
+        let (session, probe) = Session::start(vec![system], tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
         // The light of a map is not there, and what the game draws without a number was not looked at.
         self.info.exact &= !probe.lit && !probe.broken;
         self.info.probe = Some(probe);
@@ -106,6 +111,7 @@ impl Effect {
 pub struct Joint {
     pub info: JointInfo,
     systems: Vec<System>,
+    begins: Vec<Start>,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
     pictures: Vec<Picture>,
@@ -124,15 +130,20 @@ impl Joint {
         };
         b.add(&root, None, &[], Begin { delay: 0.0, at_end: false }, &BTreeSet::new());
         let Joined { textures: Textures { list, pictures, .. }, systems, members, renderers, points, .. } = b;
+        // The game places points as the first file says and looks into no other.
+        let begins = systems.first().map(|s| starts::of(&s.file)).unwrap_or_default();
+        let points = points.begin(&begins, Origin::File);
         let info = JointInfo {
             table: Table { state: tables.as_ref().map_or(TableState::Missing, Tables::state), why },
             members,
             points: points.reads.into_values().collect(),
+            stand: points::stand(&begins),
             textures: list,
             renderers,
             probe: None,
         };
-        Ok(Joint { info, systems, tables, files, pictures })
+        let begins = all_starts(begins, &info.points);
+        Ok(Joint { info, systems, begins, tables, files, pictures })
     }
 
     /// Like [`Effect::play`].
@@ -140,7 +151,7 @@ impl Joint {
         let (Some(tables), false) = (self.tables.clone(), self.systems.is_empty()) else { return Ok(None) };
         let systems = std::mem::take(&mut self.systems);
         let pictures = std::mem::take(&mut self.pictures);
-        let (session, probe) = Session::start(systems, tables, starts(&self.info.points), Arc::clone(&self.files), pictures)?;
+        let (session, probe) = Session::start(systems, tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
         self.info.probe = Some(probe);
         Ok(Some(session))
     }
@@ -169,7 +180,7 @@ impl Joined<'_> {
         // A renderer's number is its place in the file, so a list with holes needs more room.
         let first = self.renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
         let Ok(o) = open(&node.at.path, self.files, &mut self.textures, number, first) else { return };
-        let own = points::of(&o.system.file);
+        let own = points::of(&o.system.file).begin(&starts::of(&o.system.file), Origin::Child);
         let placed: BTreeSet<i64> = placed.union(&own.places).copied().collect();
         for p in own.reads.into_values().filter(|p| !placed.contains(&p.point)) {
             self.points.merge(p);
@@ -191,8 +202,12 @@ impl Joined<'_> {
     }
 }
 
-fn starts(points: &[PointUse]) -> Vec<Placed> {
-    points.iter().filter_map(|p| Some(Placed { point: usize::try_from(p.point).ok()?, at: p.start })).collect()
+/// The points the file places, and a place for those it reads without.
+fn all_starts(mut begins: Vec<Start>, points: &[PointUse]) -> Vec<Start> {
+    for p in points.iter().filter(|p| p.from != Origin::File) {
+        begins.extend(usize::try_from(p.point).map(|point| Start { point, at: p.start, angles: [0.0; 3], attach: None }));
+    }
+    begins
 }
 
 /// Reads the fields as the engine does: after it has brought the file up to date.

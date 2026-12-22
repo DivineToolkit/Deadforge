@@ -2,8 +2,8 @@
 import { useEffect, useState } from "react";
 import { Plus, RotateCcw } from "lucide-react";
 import { plainName } from "./classes";
-import type { PointUse, Vec3 } from "./info";
-import { nextPoint, pointRows, type Hand, type PointRow } from "./points";
+import type { Playable, Vec3 } from "./info";
+import { nextPoint, pointRows, pointSource, type Hand, type PointRow } from "./points";
 import { digits } from "./settings";
 
 const AXES = ["x", "y", "z"] as const;
@@ -50,18 +50,16 @@ function PointFields({ row, set }: { row: PointRow; set: (at: Vec3 | null) => vo
           <Axis key={a} label={`Control point ${row.point} ${a}`} title={row.is_value && !row.is_place ? `The ${["first", "second", "third"][i]} number` : HINT[i]} value={row.at[i]} set={(v) => set(row.at.map((o, k) => (k === i ? v : o)) as Vec3)} />
         ))}
       </div>
-      {(row.point > 0 || row.byHand) && (
-        <p className="muted small">
-          {row.byHand ? "Your placement" : row.from_file ? "Where its author put it to look at it" : "A guess of this preview"}; the game sets this.
+      <p className="muted small">
+          {pointSource(row)}
           {names.length > 0 && ` Read by: ${names.join(", ")}.`}
-        </p>
-      )}
+      </p>
     </li>
   );
 }
 
-export default function EffectPoints({ uses, hand, setHand }: { uses: PointUse[]; hand: Hand; setHand: (h: Hand) => void }) {
-  const next = nextPoint(uses, hand);
+export default function EffectPoints({ info, hand, setHand }: { info: Playable; hand: Hand; setHand: (h: Hand) => void }) {
+  const next = nextPoint(info, hand);
   const set = (point: number, at: Vec3 | null) => {
     const { [point]: _, ...rest } = hand;
     setHand(at ? { ...rest, [point]: at } : rest);
@@ -69,11 +67,11 @@ export default function EffectPoints({ uses, hand, setHand }: { uses: PointUse[]
   return (
     <section>
       <h3>
-        Control points <span className="muted">{uses.length}</span>
+        Control points <span className="muted">{info.points.length}</span>
       </h3>
-      <p className="muted small">{uses.length ? "The game moves these while the ability runs. Type their places, or drag the marks in the picture." : "Nothing found that the game must set. You can still move the effect, or add a point."}</p>
+      <p className="muted small">{info.points.length ? "The effect reads these. Type their places, or drag the marks in the picture." : "It reads no other point than its own. You can still move the effect, or add a point."}</p>
       <ul>
-        {pointRows(uses, hand).map((r) => (
+        {pointRows(info, hand).map((r) => (
           <PointFields key={r.point} row={r} set={(at) => set(r.point, at)} />
         ))}
       </ul>

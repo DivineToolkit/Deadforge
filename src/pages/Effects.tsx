@@ -289,7 +289,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                   setShown(ALL_SHOWN);
                 }}
               />
-              {play.session != null && <EffectPoints uses={play.points} hand={hand} setHand={setHand} />}
+              {play.session != null && <EffectPoints info={play} hand={hand} setHand={setHand} />}
               {info && <EffectParts info={info} edit={{ off, setOff, shown, setShown }} find={setSearch} />}
               {info && <Facts info={info} />}
             </div>

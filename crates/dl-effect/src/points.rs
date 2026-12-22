@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use s2_kv3::NodeRef;
 use s2_particle::ParticleFile;
 
-use crate::info::PointUse;
+use crate::info::{Origin, PointUse};
+use crate::starts::Start;
 
 struct Class {
     name: &'static str,
@@ -98,6 +99,17 @@ impl Points {
         self.reads.values().filter(|p| !self.places.contains(&p.point)).cloned().collect()
     }
 
+    /// Puts the points it reads where a file says.
+    pub fn begin(mut self, starts: &[Start], from: Origin) -> Points {
+        for s in starts {
+            if let Some(p) = self.reads.get_mut(&(s.point as i64)) {
+                (p.start, p.from) = (s.at, from);
+                p.attach = s.attach.clone().filter(|_| from == Origin::File);
+            }
+        }
+        self
+    }
+
     /// Adds what another system reads.
     pub fn merge(&mut self, new: PointUse) {
         let p = match self.reads.entry(new.point) {
@@ -107,8 +119,8 @@ impl Points {
                 return;
             }
         };
-        if new.from_file && !p.from_file || new.is_place && !p.is_place && !p.from_file {
-            (p.start, p.from_file) = (new.start, new.from_file);
+        if p.from == Origin::Guess && (new.from != Origin::Guess || new.is_place && !p.is_place) {
+            (p.start, p.from) = (new.start, new.from);
         }
         (p.is_place, p.is_value) = (p.is_place || new.is_place, p.is_value || new.is_value);
         for c in new.classes {
@@ -123,7 +135,7 @@ impl Points {
         if !(1..64).contains(&point) {
             return;
         }
-        let new = || PointUse { point, is_place, is_value: !is_place, classes: Vec::new(), start, from_file: false };
+        let new = || PointUse { point, is_place, is_value: !is_place, classes: Vec::new(), start, from: Origin::Guess, attach: None };
         let p = self.reads.entry(point).or_insert_with(new);
         if is_place && !p.is_place {
             p.start = start;
@@ -133,6 +145,20 @@ impl Points {
         if !p.classes.iter().any(|c| c == class) {
             p.classes.push(class.to_owned());
         }
+    }
+}
+
+/// Point 0, where the effect stands.
+pub(crate) fn stand(starts: &[Start]) -> PointUse {
+    let start = starts.iter().find(|s| s.point == 0);
+    PointUse {
+        point: 0,
+        is_place: true,
+        is_value: false,
+        classes: Vec::new(),
+        start: start.map_or([0.0; 3], |s| s.at),
+        from: if start.is_some() { Origin::File } else { Origin::Guess },
+        attach: start.and_then(|s| s.attach.clone()),
     }
 }
 
@@ -146,25 +172,6 @@ pub(crate) fn of(file: &ParticleFile) -> Points {
         f.fields().for_each(|(k, n)| field(k, n, f.class(), &mut out));
         if let Some((key, default)) = class(f.class()).and_then(|c| c.places) {
             out.places.insert(f.get(key).and_then(|n| n.as_i64()).unwrap_or(default));
-        }
-    }
-    for (point, at) in preview(file) {
-        if let Some(p) = out.reads.get_mut(&point) {
-            (p.start, p.from_file) = (at, true);
-        }
-    }
-    out
-}
-
-/// Where the file's author put the points to look at the effect.
-fn preview(file: &ParticleFile) -> BTreeMap<i64, [f32; 3]> {
-    let mut out = BTreeMap::new();
-    let first = file.system().get("m_controlPointConfigurations").and_then(|c| c.items().next());
-    let drivers = first.and_then(|c| member(c, "m_drivers"));
-    for d in drivers.iter().flat_map(|d| d.items()) {
-        let at: Vec<f32> = member(d, "m_vecOffset").iter().flat_map(|o| o.items()).filter_map(|v| v.as_f64()).map(|v| v as f32).collect();
-        if let (Some(point), &[x, y, z]) = (member(d, "m_iControlPoint").and_then(|n| n.as_i64()), at.as_slice()) {
-            out.entry(point).or_insert([x, y, z]);
         }
     }
     out

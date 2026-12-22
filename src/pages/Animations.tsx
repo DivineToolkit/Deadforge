@@ -9,7 +9,7 @@ import GameTest from "../components/GameTest";
 type CameraReport = { changed: string[]; skipped: string[]; unread?: string[]; error: string | null };
 type AnimHero = { variation: string; skeleton: string; model: string | null; in_mod: boolean; cameras?: CameraReport; physics_dropped?: string[] };
 type GraphRow = { path: string; name: string; edited: number };
-type Slot = { index: number; clip: string; used_by: string[]; looping: boolean };
+type Slot = { index: number; clip: string; used_by: string[]; looping: boolean; linked: number[] };
 type GraphView = { info: { variation: string; skeleton: string; slots: Slot[] }; swaps: Record<string, string>; loops?: Record<string, boolean>; own_pose: number[]; model: string | null };
 type Clip = { clip: string; name: string; duration: number; frames: number; additive: boolean; head_turn: number | null; softened: boolean; embedded: string | null; viewable: boolean };
 
@@ -289,14 +289,22 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                       <td className="anim-actions">
                         {(() => {
                           const loops = view?.loops?.[String(s.index)] ?? s.looping;
+                          // Slots mixed by one blend loop together, so the choice reaches them too.
+                          const along = s.linked.map((i) => words(clipName(view?.swaps[slots[i].clip] ?? slots[i].clip)));
+                          const also = along.length ? ` The game blends it with ${along.join(", ")}, so ${along.length === 1 ? "that one changes" : "those change"} too.` : "";
                           return (
-                            <button
+                            <><button
                               className={"anim-loop" + (loops ? " on" : "")}
-                              title={loops ? "Starts over when it ends. Click to play it once and hold the last frame." : "Plays once and holds the last frame. Click to make it loop."}
+                              title={(loops ? "Starts over when it ends. Click to play it once and hold the last frame." : "Plays once and holds the last frame. Click to make it loop.") + also}
                               onClick={() => setLoop(s, !loops)}
                             >
                               <Repeat size={14} /> {loops ? "Loops" : "Plays once"}
                             </button>
+                            {along.length > 0 && (
+                              <span className="muted small" title={also.trim()}>
+                                with {along.length === 1 ? along[0] : `${along.length} others`}
+                              </span>
+                            )}</>
                           );
                         })()}
                         <button

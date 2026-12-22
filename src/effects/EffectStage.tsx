@@ -5,7 +5,7 @@ import { changeEffect, fetchFrames, fetchTexture, stopEffect, type Change, type 
 import { brokenText, needsBackdrop, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { Player } from "./player";
-import { placedPoints, pointRows, type Hand } from "./points";
+import { placedPoints, pointRows, pointSource, type Hand } from "./points";
 import { BACKDROPS, EffectScene, type Backdrop } from "./scene";
 
 const RATES = [30, 60, 144, 240];
@@ -54,7 +54,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   const [grid, setGrid] = useState(true);
   const [exposure, setExposure] = useState(1);
   const [marks, setMarks] = useState(true);
-  const rows = pointRows(info.points, hand).filter((r) => r.is_place && (r.point > 0 || r.byHand));
+  const rows = pointRows(info, hand).filter((r) => r.is_place && (r.point > 0 || r.byHand));
   const places = useRef(rows);
   places.current = rows;
   const pins = useRef(new Map<number, HTMLElement>());
@@ -165,7 +165,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   useEffect(() => {
     if (!changed.current && !without.length && !Object.keys(hand).length) return;
     changed.current = true;
-    send({ off: without, points: placedPoints(info.points, hand) }, false);
+    send({ off: without, points: placedPoints(hand) }, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [without, hand]);
 
@@ -277,7 +277,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
                 ref={(el) => void (el ? pins.current.set(r.point, el) : pins.current.delete(r.point))}
                 className={"efx-pin" + (r.byHand ? " hand" : "")}
                 aria-label={`Control point ${r.point}. Drag to move it, or type its place on the right.`}
-                title={`Control point ${r.point}: ${r.byHand ? "your placement, the game sets this" : "drag to move it; the game sets this"}`}
+                title={`Control point ${r.point}. ${pointSource(r)} Drag to move it.`}
                 onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
                 onPointerMove={(e) => drag(e, r.point)}
               >

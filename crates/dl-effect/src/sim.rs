@@ -255,9 +255,10 @@ impl Play {
         self.0.is_finished()
     }
 
-    /// Puts a control point somewhere, unturned.
-    pub fn place(&mut self, point: usize, at: [f32; 3]) {
-        self.0.set_point(point, engine::ControlPoint::at(at));
+    /// Puts a control point somewhere, turned by pitch, yaw and roll in degrees.
+    pub fn place(&mut self, point: usize, at: [f32; 3], angles: [f32; 3]) {
+        let p = engine::ControlPoint::at(at);
+        self.0.set_point(point, if angles == [0.0; 3] { p } else { p.turned(engine::math::from_angles(angles)) });
     }
 
     /// Tells it to end, as abilities do, and returns what those it started are told.
