@@ -68,7 +68,7 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
     return () => window.removeEventListener("df-do", h);
   });
   if (!opened || !st) return toast ? <div className="edit-toast">{toast}</div> : null;
-  const restoreOffer = st.saved && st.edits === 0 && !st.dirty;
+  const restoreOffer = st.saved && (st.unloaded_save || st.edits === 0) && !st.dirty;
   const none = !st.edits && !st.dirty;
   return (
     <>
