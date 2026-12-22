@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{DynamicImage, RgbaImage};
 use s2_material::alpha::{color_alpha, AlphaMeaning, AlphaMode};
+use s2_material::packing::{normal_slot, unpack_normal_alpha_green, unpack_normal_roughness, NormalPacking};
 use s2_material::{Kind, Material, Value};
 use s2_texture::{Pixels, Texture};
 use serde_json::{json, Map, Value as Json};
@@ -36,6 +37,18 @@ pub(crate) struct Surface {
     pub paint: Paint,
 }
 
+/// How a texture holds a normal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Packed {
+    /// x and y in red and green.
+    Plain,
+    HemiOct,
+    AlphaGreen,
+}
+
+/// The bits of a number, to sort by.
+type Bits = u32;
+
 /// One picture of the file, by what it is made of.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Picture {
@@ -48,10 +61,15 @@ enum Picture {
     Normal {
         file: String,
         small: bool,
+        packed: Packed,
+        /// Scales x and y.
+        strength: Bits,
     },
     /// Roughness in green and metalness in blue, each from a channel of a texture.
     MetalRough {
         rough: Option<(String, usize)>,
+        /// Contrast and brightness of the roughness.
+        levels: [Bits; 2],
         metal: Option<(String, usize)>,
     },
 }
@@ -191,13 +209,33 @@ fn look(m: &Material) -> Look {
     let mut pictures = BTreeMap::new();
     let first = |layer: &str, others: &[&str]| layered.then(|| p.texture(&[layer])).flatten().or_else(|| p.texture(others));
     let color = first("g_tColor1", &["g_tColor", "g_tColorA", "g_tBaseColor", "g_tAlbedo"]);
-    let normal = first("g_tNormalRoughness1", &["g_tNormalRoughness", "g_tNormal"]);
+    let normal = match normal_slot(m).filter(|s| !s.texture.is_empty()) {
+        Some(s) => {
+            let packed = match s.packing {
+                NormalPacking::HemiOctRoughness => Packed::HemiOct,
+                NormalPacking::AlphaGreen => Packed::AlphaGreen,
+                _ => Packed::Plain,
+            };
+            Some((compiled(s.texture), packed))
+        }
+        // The compiler packs every slot of this name one way.
+        None => first("g_tNormalRoughness1", &["g_tNormalRoughness"])
+            .map(|t| (t, Packed::HemiOct))
+            .or_else(|| p.texture(&["g_tNormal"]).map(|t| (t, Packed::Plain))),
+    };
+    let strength = match &normal {
+        Some((_, Packed::HemiOct)) if layered => p.float("g_fLayerNormalStrength1"),
+        Some((_, Packed::AlphaGreen)) => p.float("g_flBumpStrength"),
+        _ => None,
+    };
+    let strength = strength.unwrap_or(1.0).to_bits();
+    let levels = p.vector("g_vLayerRoughnessContrastBrightness1").filter(|_| layered).map_or([1.0, 0.0], |[c, b, ..]| [c, b]).map(f32::to_bits);
     let metal = match &color {
         Some(c) if pbr && alpha == Alpha::Opaque => Some((c.clone(), 3)),
         _ => p.texture(&["g_tMetalness", "g_tMetalnessMask"]).map(|t| (t, 0)),
     };
     let rough = match &normal {
-        Some(n) if pbr || layered => Some((n.clone(), 2)),
+        Some((n, Packed::HemiOct)) => Some((n.clone(), 2)),
         _ => p.texture(&["g_tRoughness"]).map(|t| (t, 0)),
     };
     let mut put = |used: &'static str, pic: Option<Picture>| {
@@ -206,10 +244,10 @@ fn look(m: &Material) -> Look {
         }
     };
     put("color", color.map(if alpha == Alpha::Opaque { Picture::Opaque } else { Picture::Plain }));
-    put("normal", normal.map(|file| Picture::Normal { file, small: pbr }));
+    put("normal", normal.map(|(file, packed)| Picture::Normal { file, small: pbr, packed, strength }));
     put("occlusion", p.texture(&["g_tAmbientOcclusion", "g_tOcclusion"]).map(Picture::Plain));
     put("glow", p.texture(&["g_tSelfIllumMask", "g_tEmissive", "g_tSelfIllum"]).map(Picture::Large));
-    put("metal and rough", (rough.is_some() || metal.is_some()).then_some(Picture::MetalRough { rough, metal }));
+    put("metal and rough", (rough.is_some() || metal.is_some()).then_some(Picture::MetalRough { rough, levels, metal }));
     if sheen.is_some() {
         put("sheen", p.texture(&["g_tSheen"]).map(Picture::Plain));
     }
@@ -223,7 +261,8 @@ fn look(m: &Material) -> Look {
         opacity,
         both_sides: p.on("F_RENDER_BACKFACES"),
         metal: p.vector("TextureMetalness1").map(|v| v[0]).or(p.float("g_flMetalness")).unwrap_or(0.0),
-        rough: p.vector("TextureRoughness1").map_or(1.0, |v| v[0]),
+        // This shader has no roughness of its own.
+        rough: p.vector("TextureRoughness1").filter(|_| shader != "generic.vfx").map_or(1.0, |v| v[0]),
         unlit: p.on("F_UNLIT"),
         glass: (p.on("F_GLASS") || shader.ends_with("_glass.vfx")).then(|| p.float("g_flIOR").unwrap_or(1.5).clamp(1.0, 3.0)),
         glow: p.rgb("g_vSelfIllumTint1").or(p.rgb("g_vSelfIllumTint")).unwrap_or([1.0; 3]),
@@ -251,7 +290,7 @@ impl Look {
             pbr["baseColorTexture"] = index(t);
         }
         let (mut metal, mut rough) = (self.metal.clamp(0.0, 1.0), self.rough.clamp(0.0, 1.0));
-        if let (Some(t), Some(Picture::MetalRough { rough: r, metal: m })) = (texture("metal and rough"), self.pictures.get("metal and rough")) {
+        if let (Some(t), Some(Picture::MetalRough { rough: r, metal: m, .. })) = (texture("metal and rough"), self.pictures.get("metal and rough")) {
             pbr["metallicRoughnessTexture"] = index(t);
             // A picture says it all: its number only scales it.
             metal = if m.is_some() { 1.0 } else { metal };
@@ -344,18 +383,31 @@ fn is_placeholder(file: &str, files: &dyn FileResolver) -> bool {
     size.is_none_or(|(w, h)| w.min(h) <= 4)
 }
 
-fn plain_normal([r, g, ..]: [u8; 4]) -> [u8; 4] {
-    let [x, y] = [r, g].map(|v| f32::from(v) / 127.5 - 1.0);
-    let z = (1.0 - x * x - y * y).max(0.0).sqrt();
-    [r, g, (z * 127.5 + 127.5).round() as u8, 255]
+/// A pixel as a glTF normal, y up the picture.
+fn plain_normal(p: [u8; 4], packed: Packed, strength: f32) -> [u8; 4] {
+    let [r, g, b, _] = p;
+    let [x, y, z] = match packed {
+        Packed::HemiOct => unpack_normal_roughness([r, g, b]).0,
+        Packed::AlphaGreen => unpack_normal_alpha_green(p),
+        Packed::Plain => {
+            let [x, y] = [r, g].map(|v| f32::from(v) / 127.5 - 1.0);
+            [x, y, (1.0 - x * x - y * y).max(0.0).sqrt()]
+        }
+    };
+    let n = [x * strength, y * strength, z];
+    let long = n.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-6);
+    let [x, y, z] = n.map(|v| (v / long * 127.5 + 127.5).round() as u8);
+    [x, y, z, 255]
 }
 
 impl Picture {
     fn make(&self, files: &dyn FileResolver, edge: u32) -> Option<Vec<u8>> {
         let mut img = match self {
-            Picture::Large(f) | Picture::Normal { file: f, small: false } if is_placeholder(f, files) => return None,
+            Picture::Large(f) | Picture::Normal { file: f, small: false, .. } if is_placeholder(f, files) => return None,
             Picture::Plain(f) | Picture::Opaque(f) | Picture::Large(f) | Picture::Normal { file: f, .. } => pixels(f, files, edge)?,
-            Picture::MetalRough { rough, metal } => {
+            Picture::MetalRough { rough, levels, metal } => {
+                let [contrast, brightness] = levels.map(f32::from_bits);
+                let level = |v: u8| (((f32::from(v) / 255.0 + brightness - 0.5) * contrast + 0.5).clamp(0.0, 1.0) * 255.0).round() as u8;
                 let [rough, metal] = [rough, metal].map(|s| s.as_ref().and_then(|(f, channel)| Some((pixels(f, files, edge)?, *channel))));
                 let size = |s: &Option<(RgbaImage, usize)>| s.as_ref().map_or((0, 0), |(i, _)| i.dimensions());
                 let ((rw, rh), (mw, mh)) = (size(&rough), size(&metal));
@@ -364,12 +416,15 @@ impl Picture {
                     return None;
                 }
                 let at = |s: &Option<(RgbaImage, usize)>, x: u32, y: u32| s.as_ref().map(|(i, c)| i.get_pixel(x * i.width() / w, y * i.height() / h).0[*c]);
-                RgbaImage::from_fn(w, h, |x, y| image::Rgba([0, at(&rough, x, y).unwrap_or(255), at(&metal, x, y).unwrap_or(0), 255]))
+                RgbaImage::from_fn(w, h, |x, y| image::Rgba([0, at(&rough, x, y).map_or(255, level), at(&metal, x, y).unwrap_or(0), 255]))
             }
         };
         match self {
             Picture::Opaque(_) => img.pixels_mut().for_each(|p| p.0[3] = 255),
-            Picture::Normal { .. } => img.pixels_mut().for_each(|p| p.0 = plain_normal(p.0)),
+            Picture::Normal { packed, strength, .. } => {
+                let strength = f32::from_bits(*strength);
+                img.pixels_mut().for_each(|p| p.0 = plain_normal(p.0, *packed, strength));
+            }
             _ => {}
         }
         png(img)
@@ -516,10 +571,12 @@ mod tests {
         let m = made(material("pbr.vfx", &[("F_TRANSLUCENT", 1)], &[], &vectors, &slots), &[("t", 8, RED), ("n", 16, FLAT)]);
         assert_eq!((m.picture(BOTH), m.picture(COLOR)), (Some((16, [0, 60, 0, 255])), Some((8, RED))));
         m.near("pbrMetallicRoughness/metallicFactor", &[0.4]);
-        let m = made(material("generic.vfx", &[], &[], &vectors, &[]), &[]);
-        assert_eq!(m.picture(BOTH), None);
-        m.near("pbrMetallicRoughness/metallicFactor", &[0.4]);
-        m.near("pbrMetallicRoughness/roughnessFactor", &[0.3]);
+        for (shader, rough) in [("other.vfx", 0.3), ("generic.vfx", 1.0)] {
+            let m = made(material(shader, &[], &[], &vectors, &[]), &[]);
+            assert_eq!(m.picture(BOTH), None);
+            m.near("pbrMetallicRoughness/metallicFactor", &[0.4]);
+            m.near("pbrMetallicRoughness/roughnessFactor", &[rough]);
+        }
     }
 
     #[test]
@@ -587,6 +644,33 @@ mod tests {
     fn small_normals_count_only_where_they_carry_roughness() {
         let of = |shader: &str| made(material(shader, &[], &[], &[], &[("g_tNormal", "t.vtex")]), &[("t", 4, FLAT)]).picture("normalTexture");
         assert!(of("pbr.vfx").is_some() && of("generic.vfx").is_none());
+    }
+
+    #[test]
+    fn normals_are_unpacked() {
+        // Up the picture, tilted halfway: by hand from the packing.
+        const UP: [u8; 4] = [192, 64, 204, 229];
+        let of = |shader: &str, slot: &str, floats: &[(&str, f32)]| made(material(shader, &[], floats, &[], &[(slot, "t.vtex")]), &[("t", 8, UP)]);
+        let normal = |m: Made| m.picture("normalTexture").unwrap().1;
+        let half = [("g_fLayerNormalStrength1", 0.5), ("g_flBumpStrength", 0.0)];
+        assert_eq!(normal(of("pbr.vfx", "g_tNormalRoughness", &half)), [128, 218, 217, 255]);
+        assert_eq!(normal(of("other.vfx", "g_tNormalRoughness", &half)), [128, 218, 217, 255]);
+        assert_eq!(normal(of("environment_layer.vfx", "g_tNormalRoughness1", &half)), [128, 185, 241, 255]);
+        assert_eq!(normal(of("generic.vfx", "g_tNormal", &half)), [128, 128, 255, 255]);
+        let m = made(material("generic.vfx", &[], &[], &[], &[("g_tNormal", "t.vtex")]), &[("t", 8, [7, 128, 9, 229])]);
+        assert_eq!(m.picture(BOTH), None);
+        assert_eq!(normal(m), [229, 128, 205, 255]);
+        // Two strengths of one texture are two pictures.
+        let [a, b] = [1.0f32, 0.5].map(|s| Picture::Normal { file: "t".into(), small: true, packed: Packed::HemiOct, strength: s.to_bits() });
+        assert_ne!(format!("{a:?}"), format!("{b:?}"));
+    }
+
+    #[test]
+    fn environment_roughness_has_levels() {
+        let levels = [("g_vLayerRoughnessContrastBrightness1", [0.5, -0.1, 0.0, 0.0])];
+        let of = |shader: &str, slot: &str| made(material(shader, &[], &[], &levels, &[(slot, "t.vtex")]), &[("t", 8, [128, 128, 204, 255])]).picture(BOTH);
+        assert_eq!(of("environment_layer.vfx", "g_tNormalRoughness1"), Some((8, [0, 153, 0, 255])));
+        assert_eq!(of("pbr.vfx", "g_tNormalRoughness"), Some((8, [0, 204, 0, 255])));
     }
 
     #[test]

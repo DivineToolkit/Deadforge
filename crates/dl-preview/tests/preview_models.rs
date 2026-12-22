@@ -79,3 +79,41 @@ fn every_game_model_becomes_a_valid_file() {
     println!("{} models; without a skin, one, two, more: {skins:?}", models.len());
     assert!(wrong.is_empty(), "{} models:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// The second tangent of a file runs up the picture, so that bumps are no dents.
+#[test]
+#[ignore = "reads the installed game"]
+fn bitangents_run_up_the_picture() {
+    let Some(game) = Game::open() else { return };
+    let src = Bare(game);
+    let sub = |a: &[f64], b: &[f64]| -> [f64; 3] { std::array::from_fn(|k| a[k] - b[k]) };
+    for path in ["heroes_staging/haze/haze", "heroes_staging/viscous/viscous", "heroes_wip/inferno/inferno"] {
+        let path = format!("models/{path}.vmdl_c");
+        let glb = ModelSession::open(&src.resolve(&path).unwrap(), &path, &src).unwrap().glb(&src, 64).unwrap();
+        let (j, bin) = chunks(&glb);
+        let (mut up, mut all) = (0, 0);
+        for p in j["meshes"].as_array().unwrap().iter().flat_map(|m| m["primitives"].as_array().unwrap()) {
+            let a = &p["attributes"];
+            if a["TANGENT"].is_null() || a["TEXCOORD_0"].is_null() {
+                continue;
+            }
+            let [at, n, t, uv] = ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0"].map(|x| accessor(&j, bin, &a[x]));
+            let corners: Vec<usize> = accessor(&j, bin, &p["indices"]).iter().map(|i| i[0] as usize).collect();
+            for c in corners.chunks_exact(3) {
+                let (e, f) = (sub(&at[c[1]], &at[c[0]]), sub(&at[c[2]], &at[c[0]]));
+                let [eu, ev, fu, fv] = [(1, 0), (1, 1), (2, 0), (2, 1)].map(|(i, k)| uv[c[i]][k] - uv[c[0]][k]);
+                let det = eu * fv - fu * ev;
+                if det.abs() < 1e-9 {
+                    continue;
+                }
+                let (n, t) = (&n[c[0]], &t[c[0]]);
+                let second: [f64; 3] = std::array::from_fn(|k| (n[(k + 1) % 3] * t[(k + 2) % 3] - n[(k + 2) % 3] * t[(k + 1) % 3]) * t[3]);
+                // Down the picture is the way v grows.
+                let down: f64 = (0..3).map(|k| (f[k] * eu - e[k] * fu) / det * second[k]).sum();
+                (up, all) = (up + usize::from(down < 0.0), all + 1);
+            }
+        }
+        println!("{path}: {up} of {all}");
+        assert!(all > 1000 && up * 10 > all * 9, "{path}: {up} of {all}");
+    }
+}

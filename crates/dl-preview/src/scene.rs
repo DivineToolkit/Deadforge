@@ -129,7 +129,9 @@ impl Scene {
                     attributes["NORMAL"] = g.floats(&p.normals, Use::Vertex, false)?.into();
                 }
                 if !p.tangents.is_empty() {
-                    attributes["TANGENT"] = g.floats(&p.tangents, Use::Vertex, false)?.into();
+                    // The game's bitangent runs down the picture, a glTF one up.
+                    let tangents: Vec<[f32; 4]> = p.tangents.iter().map(|&[x, y, z, w]| [x, y, z, -w]).collect();
+                    attributes["TANGENT"] = g.floats(&tangents, Use::Vertex, false)?.into();
                 }
                 if !p.uv0.is_empty() {
                     attributes["TEXCOORD_0"] = g.floats(&p.uv0, Use::Vertex, false)?.into();
@@ -298,6 +300,18 @@ mod tests {
         for file in [looped, past] {
             assert!(crate::model_to_glb(&file, &Nothing, 64).is_err());
         }
+    }
+
+    #[test]
+    fn a_tangent_turns_its_sign() {
+        let mut s = crate::testing::ball(2, 3);
+        let p = &mut s.groups[0].parts[0];
+        p.tangents = vec![[1.0, 0.0, 0.0, 1.0]; p.positions.len()];
+        p.tangents[1][3] = -1.0;
+        let g = gltf::Gltf::from_slice(&s.glb(&Nothing, 64).unwrap()).unwrap();
+        let p = g.document.meshes().next().unwrap().primitives().next().unwrap();
+        let shown: Vec<[f32; 4]> = p.reader(|_| g.blob.as_deref()).read_tangents().unwrap().take(2).collect();
+        assert_eq!(shown, [[1.0, 0.0, 0.0, -1.0], [1.0, 0.0, 0.0, 1.0]]);
     }
 
     #[test]
