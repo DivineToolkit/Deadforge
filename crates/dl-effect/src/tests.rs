@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use s2_kv3::Node;
 
-use crate::info::{Part, PartState, Plays, Shown, TableState};
+use crate::info::{Part, PartState, Plays, Runs, Shown, TableState};
 use crate::testutil::*;
 use crate::{read_entries, tree, Cast, Change, Effect, Files, Index, Joint, Off, Placed, Tables};
 
@@ -171,7 +171,7 @@ fn a_broken_file_is_an_error() {
 
 #[test]
 fn a_renderer_the_page_cannot_draw_is_missing() {
-    let part = |index, state| Part { index, class: "C_OP_RenderNew".into(), state, reasons: Vec::new(), at_end: false, settings: Vec::new() };
+    let part = |index, state| Part { index, class: "C_OP_RenderNew".into(), state, reasons: Vec::new(), runs: Runs::Always, settings: Vec::new() };
     let mut parts = [part(0, PartState::Exact), part(1, PartState::Exact), part(2, PartState::Off)];
     crate::open::mark_undrawn(&mut parts, |i| i == 0);
     assert_eq!(parts.each_ref().map(|p| p.state), [PartState::Exact, PartState::Missing, PartState::Off]);
@@ -380,4 +380,54 @@ fn an_index_says_what_uses_what_and_what_plays() {
     assert_eq!((i.files[kid].plays, i.files[parent].plays, i.files[gone].plays), (Plays::Fully, Plays::Fully, Plays::Nothing));
     let names: Vec<&str> = i.files[kid].classes.iter().map(|c| i.classes[*c as usize].as_str()).collect();
     assert!(names.contains(&"C_OP_Decay") && names.contains(&"C_OP_RenderSprites"), "{names:?}");
+}
+
+#[test]
+fn parts_say_when_they_run() {
+    let mut members = burst(1, GLOW);
+    members.retain(|(k, _)| *k != "m_Operators");
+    let mode = |n| class("C_OP_Decay", vec![("m_nOpEndCapState", s(n))]);
+    let waits = class("C_OP_EndCapTimedDecay", vec![]);
+    let off = class("C_OP_Decay", vec![("m_nOpEndCapState", s("PARTICLE_ENDCAP_ENDCAP_ON")), ("m_bDisableOperator", yes())]);
+    let ops = vec![class("C_OP_Decay", vec![]), mode("PARTICLE_ENDCAP_ENDCAP_OFF"), mode("PARTICLE_ENDCAP_ENDCAP_ON"), waits, off];
+    members.push(("m_Operators", arr(ops)));
+    let files = files(members);
+    let e = open(files.clone());
+    let runs: Vec<Runs> = e.info.lists[3].parts.iter().map(|p| p.runs).collect();
+    assert_eq!(runs, [Runs::Always, Runs::Before, Runs::After, Runs::After, Runs::After]);
+    let n = tree(PATH, &*files).unwrap().counts;
+    assert_eq!((n.before_end, n.after_end, n.off), (1, 2, 1));
+}
+
+#[test]
+fn a_gradient_stands_for_a_texture() {
+    let stop = |at: f64, c: [i64; 3]| obj(vec![("m_flPosition", num(at)), ("m_Color", arr(c.map(int).to_vec()))]);
+    let gradient = obj(vec![("m_Stops", arr(vec![stop(0.0, [0, 0, 0]), stop(1.0, [255, 0, 0])]))]);
+    let mut members = burst(1, GLOW);
+    members.retain(|(k, _)| *k != "m_Renderers");
+    let entry = obj(vec![("m_hTexture", res(GLOW)), ("m_bReplaceTextureWithGradient", yes()), ("m_Gradient", gradient)]);
+    members.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(vec![entry]))])])));
+    let mut e = open(files(members));
+    assert_eq!(e.info.renderers[0].textures[0].texture, Some(0), "{:?}", e.info.lists[6].parts[0].reasons);
+    assert_eq!((e.info.textures[0].width, e.info.textures[0].height), (64, 1));
+    let t = e.play().unwrap().unwrap().texture(0, 64).unwrap();
+    assert_eq!((t.len(), &t[24..28], &t[24 + 128..24 + 132]), (24 + 256, &[0, 0, 0, 255][..], &[127, 0, 0, 255][..]));
+}
+
+#[test]
+fn a_sprite_without_a_number_is_left_out_alone() {
+    // Only batches of 16 and more run in the form that does not guard against no length.
+    let mut members = burst(16, GLOW);
+    members.retain(|(k, _)| *k != "m_Initializers");
+    let input = obj(vec![("m_nType", s("PVEC_TYPE_CP_VALUE")), ("m_nControlPoint", int(4)), ("m_vCPValueScale", arr(vec![num(1.0), num(1.0), num(1.0)]))]);
+    let life = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(5.0))]);
+    let color = class("C_INIT_InitVec", vec![("m_nOutputField", int(6)), ("m_InputValue", input), ("m_bNormalizedOutput", yes())]);
+    members.push(("m_Initializers", arr(vec![life, color])));
+    let mut e = open(files(members));
+    let s = e.play().unwrap().unwrap();
+    assert!(!e.info.probe.unwrap().broken);
+    assert_eq!(frame(&s, 5).batches, [(0, 16)]);
+    s.change(Change { points: Some(vec![Placed { point: 4, at: [0.0; 3] }]), ..Change::default() }).unwrap();
+    let f = frame(&s, 5);
+    assert_eq!((f.alive, f.broken, f.batches), (vec![16], 16, vec![(0, 0)]));
 }

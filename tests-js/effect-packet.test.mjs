@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { COLOR_AT, drawOrder, PARAMS, POSITION_AT, readFrames, readTexture, RECORD_BYTES, RECORD_FLOATS } from "../src/effects/packet.ts";
+import { COLOR_AT, drawOrder, framing, PARAMS, POSITION_AT, readFrames, readTexture, RECORD_BYTES, RECORD_FLOATS } from "../src/effects/packet.ts";
 
 // Written by the tests of `crates/dl-effect`.
-const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v2.bin", import.meta.url));
+const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v3.bin", import.meta.url));
 const fixture = () => file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
 
 test("the page reads the frames the backend packs", () => {
@@ -13,7 +13,7 @@ test("the page reads the frames the backend packs", () => {
   assert.equal(frames.length, 2);
   assert.deepEqual([frames[0].tick, frames[0].batches.length], [0, 0]);
   const f = frames[1];
-  assert.deepEqual([f.tick, f.time, f.alive, f.finished, f.systems], [1, 0.5, 3, true, [1, 2]]);
+  assert.deepEqual([f.tick, f.time, f.alive, f.finished, f.broken, f.systems], [1, 0.5, 3, true, 5, [1, 2]]);
   const [b] = f.batches;
   assert.deepEqual([f.batches.length, b.renderer, b.count], [1, 7, 2]);
   assert.deepEqual(PARAMS.map((p) => b.params[p]), Array.from({ length: 17 }, (_, i) => i + 1));
@@ -25,6 +25,15 @@ test("the page reads the frames the backend packs", () => {
     assert.deepEqual([r[0], r[2], r[4], r[12], r[15], r[18]], [0.5, 0.25, 2, 1.5, 12, 1]);
     assert.deepEqual([...b.bytes.subarray(i * RECORD_BYTES + COLOR_AT, i * RECORD_BYTES + COLOR_AT + 4)], [i + 1, 20, 30, 255]);
   }
+});
+
+test("a small picture stands before what is seen", () => {
+  const frame = readFrames(fixture()).frames[1];
+  const f = framing(frame);
+  // Two sprites of radius 12 an inch apart; a start fade of 8 asks for no more room.
+  assert.ok(Math.abs(f.center[0] - 1.5) < 1e-3 && f.center[1] === 100 && f.center[2] === -200, JSON.stringify(f));
+  assert.ok(f.distance > 24 && f.distance < 32, JSON.stringify(f));
+  assert.equal(framing(readFrames(fixture()).frames[0]), null);
 });
 
 test("damaged replies are refused", () => {

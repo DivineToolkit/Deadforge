@@ -62,6 +62,14 @@ pub(crate) fn packet(bytes: &[u8], most: u32) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// One row of texels without smaller sizes.
+pub(crate) fn row_packet(row: &[[u8; 4]]) -> Vec<u8> {
+    let mut out = Vec::new();
+    [TEXTURE, 0, row.len() as u32, 1, 1, 0].into_iter().for_each(|v| put_u32(&mut out, v));
+    out.extend(row.iter().flatten());
+    out
+}
+
 fn write_sequence(s: &Sequence, out: &mut Vec<u8>) {
     let whole = [0.0, 0.0, 1.0, 1.0];
     let Some(baked) = s.bake() else {

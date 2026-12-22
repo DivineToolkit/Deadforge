@@ -9,7 +9,7 @@ import { leftOut, rowsOf, type Node } from "./tree";
 const PLAYS = {
   fully: { text: "plays fully", tag: "ok", hint: "Every part of it and of what it starts runs here" },
   partly: { text: "plays partly", tag: "warn", hint: "Some parts of it, or of what it starts, are missing here" },
-  nothing: { text: "does not play", tag: "bad", hint: "The preview can show nothing of it yet" },
+  nothing: { text: "nothing to see yet", tag: "bad", hint: "The preview cannot draw what this draws, or makes no particles of it" },
 };
 
 /** "5 exact, 1 missing" */
@@ -82,6 +82,16 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
                   {node.end_cap && (
                     <span className="tag" title="The game starts it when the effect is told to end: press End it now while all play together">
                       at the end
+                    </span>
+                  )}
+                  {node.counts.before_end > 0 && (
+                    <span className="tag" title="These stop when the effect is told to end">
+                      {node.counts.before_end} until the end
+                    </span>
+                  )}
+                  {node.counts.after_end > 0 && (
+                    <span className="tag" title="These run only after the effect is told to end: press End it now to see them">
+                      {node.counts.after_end} for the ending
                     </span>
                   )}
                   {node.delay > 0 && <span className="tag">after {Number(node.delay.toFixed(2))} s</span>}

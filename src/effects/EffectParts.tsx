@@ -78,7 +78,7 @@ function PartRow({ part, list, info, edit, find }: { part: Part; list: string; i
           ))}
         </ul>
       )}
-      {part.at_end && <span className="efx-reason">Runs only once the effect is told to end.</span>}
+      {part.runs !== "always" && <span className="efx-reason">{part.runs === "after" ? "Runs only after the effect is told to end." : "Runs only until the effect is told to end."}</span>}
       {part.reasons.map((r) => (
         <span className="efx-reason" key={r}>
           {sentence(r)}

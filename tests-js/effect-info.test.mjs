@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countParts, countText, differences, nothingSeen, verdict } from "../src/effects/info.ts";
+import { countParts, countText, differences, nothingSeen, verdict, whyNotOver } from "../src/effects/info.ts";
 
-const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], at_end: false, settings: [] });
+const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
 const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from_file: false });
 const info = (more = {}) => ({
   session: 1,
@@ -60,4 +60,20 @@ test("an empty picture has a reason", () => {
   assert.match(why([], [part("R")]), /no emitter/);
   assert.match(why([part("E")], [part("R")]), /No particles are made/);
   assert.match(nothingSeen(info({ probe: { ...unseen, most_alive: 1 }, points: [point(1)] })), /come from control point 1,/);
+});
+
+test("sprites without a number are explained", () => {
+  const broken = { ...info().probe, broken: true };
+  assert.match(differences(info({ probe: broken, points: [point(4)] })).join(), /not a number here. That happens when a control point stands at zero/);
+  assert.doesNotMatch(differences(info({ probe: broken })).join(), /control point/);
+  assert.match(nothingSeen(info({ probe: { ...broken, most_drawn: 0 } })), /left out/);
+});
+
+test("an effect that does not finish has a reason", () => {
+  const of = (parts, alive = 1) => whyNotOver(info({ lists: [{ name: "Operators", parts }] }), alive);
+  assert.match(of([part("C_OP_Decay")], 0), /never comes/);
+  assert.match(of([part("C_OP_Decay"), part("C_OP_New", "missing")]), /does not run New yet/);
+  assert.match(of([part("C_OP_Decay", "off")]), /Nothing in this file removes/);
+  assert.match(of([part("C_OP_Decay")]), /live longer/);
+  assert.match(whyNotOver(null, 3), /which systems/);
 });

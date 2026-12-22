@@ -51,7 +51,7 @@ export default function TextureThumb({ session, index, info }: { session: number
   }, [session, index, info]);
   return (
     <span className="efx-thumb" title={info.name}>
-      <canvas ref={canvas} role="img" aria-label={`Texture ${info.name.split("/").pop()}`} style={size ? undefined : { visibility: "hidden" }} />
+      <canvas ref={canvas} role="img" aria-label={`Texture ${info.name.split("/").pop()}`} style={!size ? { visibility: "hidden" } : size[1] === 1 ? { width: "100%", height: "100%" } : undefined} />
     </span>
   );
 }

@@ -1,6 +1,6 @@
 // The binary replies of `crates/dl-effect`: frames of sprite records, and textures. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x32584644; // "DFX2"
+const FRAMES = 0x33584644; // "DFX3"
 const TEXTURE = 0x31544644; // "DFT1"
 
 /** Bytes of one sprite record, and the same in floats. */
@@ -9,6 +9,7 @@ export const RECORD_FLOATS = RECORD_BYTES / 4;
 /** Where a record holds its colour, in bytes, and its position, in floats. */
 export const COLOR_AT = 32;
 export const POSITION_AT = 9;
+export const RADIUS_AT = 15;
 
 /** The order of a batch's values. */
 export const PARAMS = [
@@ -34,6 +35,8 @@ export type Frame = {
   time: number;
   alive: number;
   finished: boolean;
+  /** Sprites left out: their colour, place or direction is no number. */
+  broken: number;
   /** Particles alive in each of the systems that play together. */
   systems: number[];
   batches: Batch[];
@@ -72,6 +75,7 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
     const time = r.f32();
     const alive = r.u32();
     const finished = r.u32() === 1;
+    const broken = r.u32();
     const systems = Array.from({ length: r.u32() }, () => r.u32());
     const batches: Batch[] = [];
     for (let n = r.u32(); n > 0; n--) {
@@ -84,7 +88,7 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
       const floats = r.floats(records * RECORD_FLOATS);
       batches.push({ renderer, params, textures: own, count: records, floats, bytes: new Uint8Array(buf, floats.byteOffset, floats.byteLength) });
     }
-    frames.push({ tick, time, alive, finished, systems, batches });
+    frames.push({ tick, time, alive, finished, broken, systems, batches });
   }
   r.end();
   return { generation, frames };
@@ -113,6 +117,28 @@ export function readTexture(buf: ArrayBuffer): TexturePacket {
   }
   r.end();
   return { half, mips, sheet };
+}
+
+/** The middle of what a frame shows and how far to stand from it, in inches; null when it shows nothing. */
+export function framing(frame: Frame): { center: [number, number, number]; distance: number } | null {
+  const seen: { at: Float32Array; radius: number; weight: number }[] = [];
+  let unfaded = 0;
+  for (const b of frame.batches)
+    for (let i = 0; i < b.count; i++) {
+      const r = b.floats.subarray(i * RECORD_FLOATS, (i + 1) * RECORD_FLOATS);
+      const radius = r[RADIUS_AT];
+      const weight = radius * b.bytes[i * RECORD_BYTES + COLOR_AT + 3];
+      if (!(weight > 0)) continue;
+      seen.push({ at: r.subarray(POSITION_AT, POSITION_AT + 3), radius, weight });
+      if (b.params.startFade > 0) unfaded = Math.max(unfaded, radius / b.params.startFade);
+    }
+  const all = seen.reduce((n, s) => n + s.weight, 0);
+  if (!all) return null;
+  const mean = (of: (s: (typeof seen)[number]) => number) => seen.reduce((n, s) => n + of(s) * s.weight, 0) / all;
+  const center: [number, number, number] = [mean((s) => s.at[0]), mean((s) => s.at[1]), mean((s) => s.at[2])];
+  const spread = Math.sqrt(mean((s) => (s.at[0] - center[0]) ** 2 + (s.at[1] - center[1]) ** 2 + (s.at[2] - center[2]) ** 2));
+  // One speck far away does not count for much.
+  return { center, distance: Math.max((spread * 1.6 + mean((s) => s.radius)) * 2.2, unfaded, 2) };
 }
 
 /** Blends whose result does not depend on the order. */

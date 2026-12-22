@@ -92,6 +92,7 @@ pub struct Frame {
     /// Particles alive in each system.
     pub alive: Vec<u32>,
     pub ended: bool,
+    pub broken: u32,
     /// Renderer and number of records.
     pub batches: Vec<(u32, u32)>,
     /// The radius of every record.
@@ -109,7 +110,7 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
     let (generation, count) = (next(), next());
     let mut frames = Vec::new();
     for _ in 0..count {
-        let (tick, seconds, all, ended) = (next(), f32::from_bits(next()), next(), next() == 1);
+        let (tick, seconds, all, ended, broken) = (next(), f32::from_bits(next()), next(), next() == 1, next());
         let alive: Vec<u32> = (0..next()).map(|_| next()).collect();
         assert_eq!(alive.iter().sum::<u32>(), all);
         let batches = next();
@@ -120,7 +121,7 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
             sizes.extend((0..records).map(|_| f32::from_bits((0..19).map(|_| next()).collect::<Vec<_>>()[15])));
             found.push((renderer, records));
         }
-        frames.push(Frame { tick, seconds, alive, ended, batches: found, sizes });
+        frames.push(Frame { tick, seconds, alive, ended, broken, batches: found, sizes });
     }
     assert_eq!(at, b.len());
     (generation, frames)

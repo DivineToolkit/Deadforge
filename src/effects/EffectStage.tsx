@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Pause, Play, RotateCcw, Square, StepBack, StepForward, X } from "lucide-react";
 import { changeEffect, fetchFrames, fetchTexture, stopEffect, type Change, type Off } from "./api";
-import { needsBackdrop, type Playable, type Vec3 } from "./info";
+import { brokenText, needsBackdrop, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { Player } from "./player";
 import { placedPoints, pointRows, type Hand } from "./points";
@@ -12,14 +12,18 @@ const RATES = [30, 60, 144, 240];
 const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
 /** Seconds between two updates of the numbers below the picture. */
 const HUD = 0.1;
+/** Seconds after the end at which the page stops waiting: some effects never finish. */
+const PATIENCE = 10;
 
-type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; fault: string | null; playing: boolean };
-const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, fault: null, playing: true };
+type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean };
+const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true };
 
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
 type Props = {
   info: Playable;
+  /** The parts of the one system that plays; null for several. */
+  alone: EffectInfo | null;
   active: boolean;
   busy: boolean;
   /** Why there is nothing to see. */
@@ -36,7 +40,7 @@ type Props = {
   live: Live<number[]>;
 };
 
-export default function EffectStage({ info, active, busy, none, seen, off: without, hand, place, ends, setEnds, live: alive }: Props) {
+export default function EffectStage({ info, alone, active, busy, none, seen, off: without, hand, place, ends, setEnds, live: alive }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -55,6 +59,13 @@ export default function EffectStage({ info, active, busy, none, seen, off: witho
   places.current = rows;
   const pins = useRef(new Map<number, HTMLElement>());
   const session = info.session;
+  /** Why it still runs long after its end. */
+  const [stuck, setStuck] = useState<string | null>(null);
+  const waiting = useRef<{ until: number; alone: EffectInfo | null } | null>(null);
+  useEffect(() => {
+    waiting.current = ends == null ? null : { until: ends + PATIENCE * rate, alone };
+    setStuck(null);
+  }, [ends, rate, alone]);
   // Opening another effect closes this one at once.
   const closing = useRef(busy);
   closing.current = busy;
@@ -181,6 +192,13 @@ export default function EffectStage({ info, active, busy, none, seen, off: witho
       if (!p || since < HUD) return;
       since = 0;
       const f = p.frame;
+      const w = waiting.current;
+      if (w && f && f.tick >= w.until && !f.finished && p.playing) {
+        // Once: who plays on wants to see more.
+        waiting.current = null;
+        p.playing = false;
+        setStuck(whyNotOver(w.alone, f.alive));
+      }
       alive.set(f?.systems ?? []);
       const next: Hud = {
         tick: f?.tick ?? 0,
@@ -188,6 +206,7 @@ export default function EffectStage({ info, active, busy, none, seen, off: witho
         alive: f?.alive ?? 0,
         drawn: f?.batches.reduce((n, b) => n + b.count, 0) ?? 0,
         slow: p.slow,
+        broken: !!f?.broken,
         fault: p.fault,
         playing: p.playing,
       };
@@ -200,6 +219,7 @@ export default function EffectStage({ info, active, busy, none, seen, off: witho
   const toggle = () => {
     const p = player.current;
     if (!p) return;
+    setStuck(null);
     p.playing = !p.playing;
     setHud((h) => ({ ...h, playing: p.playing }));
   };
@@ -271,8 +291,16 @@ export default function EffectStage({ info, active, busy, none, seen, off: witho
             <p>{fault ?? hud.fault ?? none}</p>
           </div>
         )}
-        {hud.slow && hud.playing && !hud.fault && <div className="efx-slow">Slower than real time. No step is skipped.</div>}
-        {backdrop === "dark" && !none && needsBackdrop(info) && <div className="efx-note">This effect darkens or brightens what is behind it. Pick the grey background to see it.</div>}
+        <div className="efx-notes" role="status">
+          {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
+          {stuck && (
+            <div className="efx-note">
+              Paused: it still runs {PATIENCE} s after its end. {stuck}
+            </div>
+          )}
+          {hud.broken && !none && <div className="efx-note">{brokenText(info.points.length > 0)}</div>}
+          {backdrop === "dark" && !none && needsBackdrop(info) && <div className="efx-note">This effect darkens or brightens what is behind it. Pick the grey background to see it.</div>}
+        </div>
         <div className="efx-tools">
           <span className="seg" role="group" aria-label="Background">
             {(Object.keys(BACKDROPS) as Backdrop[]).map((b) => (
@@ -312,7 +340,7 @@ export default function EffectStage({ info, active, busy, none, seen, off: witho
           <button className="efx-icon" disabled={off} aria-label="One frame on" title="One frame on (.)" onClick={() => step(1)}>
             <StepForward size={15} />
           </button>
-          <button className="small-btn efx-stop" disabled={off} title="Tell the effect to end now, as the game does when the ability is over" onClick={() => void stop(player.current?.tick ?? 0)}>
+          <button className="small-btn efx-stop" disabled={off} title="Tells the effect to end now and plays its ending. That abilities end effects this way is worked out from the game's code, not checked in the game." onClick={() => void stop(player.current?.tick ?? 0)}>
             <Square size={12} /> End it now
           </button>
           {ends != null && (

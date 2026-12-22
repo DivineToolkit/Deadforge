@@ -109,5 +109,5 @@ fn frames_as_numbers() {
 
 /// The batches of a reply with one frame.
 fn frame_bytes(reply: &[u8]) -> &[u8] {
-    &reply[36..]
+    &reply[40..]
 }

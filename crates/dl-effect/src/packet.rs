@@ -1,13 +1,13 @@
 //! The binary replies to the page, little-endian and 4-byte aligned; `src/effects/packet.ts` reads them.
 //!
-//! Frames: magic, generation, number of frames; per frame: tick, seconds (f32), particles alive, 1 when ended, number of
-//! systems, particles alive in each, number of batches; per batch: renderer, number of textures, number of records, [`PARAMS`] floats, [`TEXTURE_PARAMS`] floats a
+//! Frames: magic, generation, number of frames; per frame: tick, seconds (f32), particles alive, 1 when ended, sprites
+//! left out for a value that is no number, number of systems, particles alive in each, number of batches; per batch: renderer, number of textures, number of records, [`PARAMS`] floats, [`TEXTURE_PARAMS`] floats a
 //! texture, then the records, 76 bytes each.
 //!
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
-pub const FRAMES: u32 = u32::from_le_bytes(*b"DFX2");
+pub const FRAMES: u32 = u32::from_le_bytes(*b"DFX3");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
 /// Floats a batch holds for its renderer.
 pub const PARAMS: usize = 17;
@@ -22,6 +22,16 @@ pub(crate) fn put_u32(out: &mut Vec<u8>, v: u32) {
 
 pub(crate) fn put_f32s(out: &mut Vec<u8>, v: &[f32]) {
     v.iter().for_each(|v| out.extend(v.to_le_bytes()));
+}
+
+/// What a frame says before its batches.
+pub(crate) struct Head<'a> {
+    pub tick: u32,
+    pub seconds: f32,
+    /// Particles alive in each system.
+    pub alive: &'a [usize],
+    pub ended: bool,
+    pub broken: usize,
 }
 
 /// Several frames in one reply.
@@ -42,13 +52,11 @@ impl Frames {
     }
 
     /// Adds a frame; `write` appends its batches and returns how many.
-    pub fn add(&mut self, tick: u32, seconds: f32, alive: &[usize], ended: bool, write: impl FnOnce(&mut Vec<u8>) -> usize) {
-        put_u32(&mut self.out, tick);
-        put_f32s(&mut self.out, &[seconds]);
-        put_u32(&mut self.out, alive.iter().sum::<usize>() as u32);
-        put_u32(&mut self.out, ended.into());
-        put_u32(&mut self.out, alive.len() as u32);
-        alive.iter().for_each(|n| put_u32(&mut self.out, *n as u32));
+    pub fn add(&mut self, h: &Head<'_>, write: impl FnOnce(&mut Vec<u8>) -> usize) {
+        put_u32(&mut self.out, h.tick);
+        put_f32s(&mut self.out, &[h.seconds]);
+        [h.alive.iter().sum(), h.ended.into(), h.broken, h.alive.len()].into_iter().for_each(|v: usize| put_u32(&mut self.out, v as u32));
+        h.alive.iter().for_each(|n| put_u32(&mut self.out, *n as u32));
         let at = self.out.len();
         put_u32(&mut self.out, 0);
         let batches = write(&mut self.out) as u32;

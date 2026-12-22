@@ -7,7 +7,7 @@ use s2_particle::{Entry, List, ParticleFile};
 
 use crate::info::{Child, EffectInfo, JointInfo, Member, Part, PartList, PartState, PointUse, Renderer, Table, TableState, Texture, TextureUse};
 use crate::session::{Placed, Session, System};
-use crate::sim::{Drawer, Program, Sheets, Tables};
+use crate::sim::{Drawer, Program, Row, Sheets, Tables};
 use crate::tree::{tree, Node};
 use crate::{compiled, points, settings, texture, Files};
 
@@ -22,6 +22,7 @@ pub struct Effect {
     system: Option<System>,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
+    pictures: Vec<Picture>,
 }
 
 /// A file with its program and what the page draws it with.
@@ -35,7 +36,7 @@ struct Opened {
 fn open(path: &str, files: &dyn Files, textures: &mut Textures<'_>, number: usize, first: usize) -> Result<Opened, String> {
     let file = ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))?;
     let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
-    let mut lists = program.lists();
+    let mut lists = program.lists(&file);
     let mut renderers = Vec::new();
     let mut sheets = Sheets::new();
     for d in program.drawers() {
@@ -60,7 +61,7 @@ fn open(path: &str, files: &dyn Files, textures: &mut Textures<'_>, number: usiz
 impl Effect {
     /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none.
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>) -> Result<Effect, String> {
-        let mut textures = Textures { files: &*files, list: Vec::new() };
+        let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
         let Opened { system, mut lists, renderers } = open(path, &*files, &mut textures, 0, 0)?;
         add_settings(&system.file, &mut lists);
         let children: Vec<Child> = system.file.system().children().iter().map(|c| child(c, &*files)).collect();
@@ -70,6 +71,7 @@ impl Effect {
         let asks = system.program.system();
         let points = points::of(&system.file).needed();
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
+        let Textures { list, pictures, .. } = textures;
         let info = EffectInfo {
             path: path.to_owned(),
             table: Table { state, why },
@@ -78,21 +80,22 @@ impl Effect {
             system: asks,
             children,
             points,
-            textures: textures.list,
+            textures: list,
             renderers,
             max_particles: system.program.max_particles(),
             probe: None,
         };
-        Ok(Effect { info, system: Some(system), tables, files })
+        Ok(Effect { info, system: Some(system), tables, files, pictures })
     }
 
     /// Starts it on its own thread and notes what its first seconds show. `None` without random numbers, or the second
     /// time.
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let (Some(tables), Some(system)) = (self.tables.clone(), self.system.take()) else { return Ok(None) };
-        let (session, probe) = Session::start(vec![system], tables, starts(&self.info.points), Arc::clone(&self.files), names(&self.info.textures))?;
-        // The light of a map is not there.
-        self.info.exact &= !probe.lit;
+        let pictures = std::mem::take(&mut self.pictures);
+        let (session, probe) = Session::start(vec![system], tables, starts(&self.info.points), Arc::clone(&self.files), pictures)?;
+        // The light of a map is not there, and what the game draws without a number was not looked at.
+        self.info.exact &= !probe.lit && !probe.broken;
         self.info.probe = Some(probe);
         Ok(Some(session))
     }
@@ -105,6 +108,7 @@ pub struct Joint {
     systems: Vec<System>,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
+    pictures: Vec<Picture>,
 }
 
 impl Joint {
@@ -112,30 +116,31 @@ impl Joint {
         let root = tree(path, &*files)?;
         let mut b = Joined {
             files: &*files,
-            textures: Textures { files: &*files, list: Vec::new() },
+            textures: Textures { files: &*files, list: Vec::new(), pictures: Vec::new() },
             systems: Vec::new(),
             members: Vec::new(),
             renderers: Vec::new(),
             points: points::Points::default(),
         };
         b.add(&root, None, &[], Begin { delay: 0.0, at_end: false }, &BTreeSet::new());
-        let Joined { textures, systems, members, renderers, points, .. } = b;
+        let Joined { textures: Textures { list, pictures, .. }, systems, members, renderers, points, .. } = b;
         let info = JointInfo {
             table: Table { state: tables.as_ref().map_or(TableState::Missing, Tables::state), why },
             members,
             points: points.reads.into_values().collect(),
-            textures: textures.list,
+            textures: list,
             renderers,
             probe: None,
         };
-        Ok(Joint { info, systems, tables, files })
+        Ok(Joint { info, systems, tables, files, pictures })
     }
 
     /// Like [`Effect::play`].
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let (Some(tables), false) = (self.tables.clone(), self.systems.is_empty()) else { return Ok(None) };
         let systems = std::mem::take(&mut self.systems);
-        let (session, probe) = Session::start(systems, tables, starts(&self.info.points), Arc::clone(&self.files), names(&self.info.textures))?;
+        let pictures = std::mem::take(&mut self.pictures);
+        let (session, probe) = Session::start(systems, tables, starts(&self.info.points), Arc::clone(&self.files), pictures)?;
         self.info.probe = Some(probe);
         Ok(Some(session))
     }
@@ -190,10 +195,6 @@ fn starts(points: &[PointUse]) -> Vec<Placed> {
     points.iter().filter_map(|p| Some(Placed { point: usize::try_from(p.point).ok()?, at: p.start })).collect()
 }
 
-fn names(textures: &[Texture]) -> Vec<String> {
-    textures.iter().map(|t| t.name.clone()).collect()
-}
-
 /// Reads the fields as the engine does: after it has brought the file up to date.
 fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
     let mut now = file.clone();
@@ -236,10 +237,18 @@ pub(crate) fn child(c: &s2_particle::Child<'_>, files: &dyn Files) -> Child {
     }
 }
 
+/// Where a texture's pixels are.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Picture {
+    File(String),
+    Gradient(Row),
+}
+
 /// Every texture of the effect, once each.
 struct Textures<'a> {
     files: &'a dyn Files,
     list: Vec<Texture>,
+    pictures: Vec<Picture>,
 }
 
 impl Textures<'_> {
@@ -251,7 +260,18 @@ impl Textures<'_> {
         let read = self.files.read(&name).and_then(|b| texture::check(&b));
         let look = read.as_ref().copied().unwrap_or_default();
         let error = read.err();
+        self.pictures.push(Picture::File(name.clone()));
         self.list.push(Texture { name, error, width: look.width, height: look.height, sequences: look.sequences, frames: look.frames });
+        self.list.len() - 1
+    }
+
+    fn gradient(&mut self, row: &Row) -> usize {
+        let picture = Picture::Gradient(row.clone());
+        if let Some(i) = self.pictures.iter().position(|p| *p == picture) {
+            return i;
+        }
+        self.pictures.push(picture);
+        self.list.push(Texture { name: "a gradient of the file".into(), error: None, width: row.len() as u32, height: 1, sequences: 0, frames: 0 });
         self.list.len() - 1
     }
 }
@@ -266,13 +286,11 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, reasons: &mut Vec<String>) 
     }
     let uses = s.textures.iter().map(|t| {
         // Types past the zoom do not simply lay their picture over the others.
-        let name = match &t.name {
+        let mut texture = match (&t.gradient, &t.name) {
             _ if t.kind > 1 => None,
-            None if d.gradient => None,
-            None => Some(PLAIN_SPRITE),
-            Some(n) => Some(n.as_str()),
+            (Some(row), _) => Some(textures.gradient(row)),
+            (None, name) => Some(textures.index(name.as_deref().unwrap_or(PLAIN_SPRITE))),
         };
-        let mut texture = name.map(|n| textures.index(n));
         if let Some(t) = texture.and_then(|i| textures.list.get(i)) {
             if let Some(e) = &t.error {
                 reasons.push(format!("its texture {} is not drawn: {e}", t.name));

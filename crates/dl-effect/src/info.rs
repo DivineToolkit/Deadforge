@@ -19,6 +19,15 @@ pub enum PartState {
     Off,
 }
 
+/// When a part runs, seen from the moment the effect is told to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Runs {
+    Always,
+    Before,
+    After,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Part {
     /// Position in the file's list.
@@ -26,8 +35,7 @@ pub struct Part {
     pub class: String,
     pub state: PartState,
     pub reasons: Vec<String>,
-    /// The file lets it run only once the effect is told to end.
-    pub at_end: bool,
+    pub runs: Runs,
     pub settings: Vec<Setting>,
 }
 
@@ -118,6 +126,8 @@ pub struct Probe {
     pub distance: f32,
     /// A sprite is lit by the map in the game.
     pub lit: bool,
+    /// A sprite was left out: its colour or direction is no number.
+    pub broken: bool,
     /// The frame that shows the most.
     pub best: u32,
 }
@@ -145,6 +155,9 @@ pub struct Counts {
     pub unsure: usize,
     pub missing: usize,
     pub off: usize,
+    /// Of those the game runs: how many run only before the effect is told to end, and only after.
+    pub before_end: usize,
+    pub after_end: usize,
 }
 
 impl Counts {
@@ -158,6 +171,12 @@ impl Counts {
                 PartState::Missing => &mut n.missing,
                 PartState::Off => &mut n.off,
             } += 1;
+            match p.runs {
+                _ if p.state == PartState::Off => {}
+                Runs::Always => {}
+                Runs::Before => n.before_end += 1,
+                Runs::After => n.after_end += 1,
+            }
         }
         n
     }

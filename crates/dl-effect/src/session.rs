@@ -9,7 +9,8 @@ use s2_particle::{List, ParticleFile};
 use serde::Deserialize;
 
 use crate::info::Probe;
-use crate::packet::Frames;
+use crate::open::Picture;
+use crate::packet::{Frames, Head};
 use crate::sim::{Cast, Drawn, Play, Point, Program, Sheets, Tables, Told, POINTS};
 use crate::{texture, Files};
 
@@ -75,7 +76,7 @@ enum Ask {
 pub struct Session {
     asks: SyncSender<Ask>,
     files: Arc<dyn Files>,
-    textures: Vec<String>,
+    pictures: Vec<Picture>,
 }
 
 impl Session {
@@ -84,7 +85,7 @@ impl Session {
         tables: Tables,
         points: Vec<Placed>,
         files: Arc<dyn Files>,
-        textures: Vec<String>,
+        pictures: Vec<Picture>,
     ) -> Result<(Session, Probe), String> {
         let (asks, waiting) = sync_channel(8);
         let (ready, probed) = sync_channel(1);
@@ -98,7 +99,7 @@ impl Session {
         };
         std::thread::Builder::new().name("effect".into()).spawn(run).map_err(|e| format!("The simulation could not start: {e}"))?;
         let probe = probed.recv().map_err(|_| GONE.to_string())??;
-        Ok((Session { asks, files, textures }, probe))
+        Ok((Session { asks, files, pictures }, probe))
     }
 
     /// Up to `count` frames from `from` on, fewer when they are large: see [`crate::packet`].
@@ -119,8 +120,10 @@ impl Session {
 
     /// A texture of [`crate::EffectInfo::textures`], no side longer than `most`.
     pub fn texture(&self, index: usize, most: u32) -> Result<Vec<u8>, String> {
-        let name = self.textures.get(index).ok_or("The effect has no such texture.")?;
-        texture::packet(&self.files.read(name)?, most).map_err(|e| format!("{name}: {e}"))
+        match self.pictures.get(index).ok_or("The effect has no such texture.")? {
+            Picture::File(name) => texture::packet(&self.files.read(name)?, most).map_err(|e| format!("{name}: {e}")),
+            Picture::Gradient(row) => Ok(texture::row_packet(&row[..])),
+        }
     }
 
     fn ask<T>(&self, ask: impl FnOnce(SyncSender<Result<T, String>>) -> Ask) -> Result<T, String> {
@@ -356,7 +359,9 @@ impl Runner {
             let alive: Vec<usize> = self.state.plays.iter().map(Play::alive).collect();
             let (drawn, systems) = (&self.drawn, &self.systems);
             let write = |o: &mut Vec<u8>| drawn.iter().zip(systems).map(|(d, s)| d.write(s.first, o)).sum();
-            out.add(self.tick, self.state.seconds(), &alive, self.state.is_finished(&self.systems), write);
+            let broken = drawn.iter().map(Drawn::broken).sum();
+            let ended = self.state.is_finished(systems);
+            out.add(&Head { tick: self.tick, seconds: self.state.seconds(), alive: &alive, ended, broken }, write);
         }
         Ok(out.finish())
     }
@@ -407,6 +412,7 @@ impl Runner {
             let (mut drawn, mut shown) = (0, 0.0);
             for d in &self.drawn {
                 p.lit |= d.is_lit();
+                p.broken |= d.broken() > 0;
                 d.measure(|far, radius, opacity, start| {
                     drawn += 1;
                     p.reach = p.reach.max(far);

@@ -5,11 +5,11 @@ use std::sync::Arc;
 
 use s2_kv3::Seg;
 use s2_particle::typed::Value;
-use s2_particle::{List, ParticleFile};
+use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
 use s2_particle_sim::draw::{BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteSettings};
 
-use crate::info::{Part, PartList, PartState, TableState};
+use crate::info::{Part, PartList, PartState, Runs, TableState};
 use crate::packet::{put_f32s, put_u32, PARAMS};
 use crate::points;
 
@@ -46,9 +46,10 @@ pub(crate) struct Program(Arc<engine::Program>);
 pub(crate) struct Drawer {
     pub index: usize,
     pub settings: SpriteSettings,
-    /// An empty texture name stands for a gradient.
-    pub gradient: bool,
 }
+
+/// The texels of a gradient that stands for a texture: one row, as stored in a texture.
+pub(crate) type Row = Box<[[u8; 4]; 64]>;
 
 impl Program {
     pub fn build(file: &ParticleFile) -> Result<Program, String> {
@@ -73,8 +74,8 @@ impl Program {
         self.0.definition().max_particles
     }
 
-    /// The seven lists of the file with how each function runs.
-    pub fn lists(&self) -> Vec<PartList> {
+    /// The seven lists of `file`, which it was built from, with how each function runs.
+    pub fn lists(&self, file: &ParticleFile) -> Vec<PartList> {
         let functions = &self.0.report().functions;
         let part = |f: &engine::FunctionReport| {
             let (state, reasons) = match &f.state {
@@ -87,13 +88,18 @@ impl Program {
                 engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
                 engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
             };
-            let at_end = f.endcap_only;
             let (state, reasons) = if f.disabled { (PartState::Off, vec!["it is turned off in the file".into()]) } else { (state, reasons) };
             let index = f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None }).unwrap_or(0);
-            Part { index, class: f.class.clone(), state, reasons, at_end, settings: Vec::new() }
+            Part { index, class: f.class.clone(), state, reasons, runs: Runs::Always, settings: Vec::new() }
         };
         let of = |l: List| functions.iter().filter(move |f| f.path.to_string().starts_with(&format!("{}[", l.key())));
-        List::ALL.into_iter().map(|l| PartList { key: l.key(), name: name(l), parts: of(l).map(part).collect() }).collect()
+        let mut lists: Vec<PartList> = List::ALL.into_iter().map(|l| PartList { key: l.key(), name: name(l), parts: of(l).map(part).collect() }).collect();
+        for (l, list) in List::ALL.into_iter().zip(&mut lists) {
+            for f in file.system().functions(l).into_iter().filter_map(Entry::function) {
+                list.parts.iter_mut().filter(|p| p.index == f.index).for_each(|p| p.runs = runs(&f));
+            }
+        }
+        lists
     }
 
     /// What the system asks for beyond its functions. The page lists children on their own.
@@ -103,18 +109,25 @@ impl Program {
     }
 
     pub fn drawers(&self) -> Vec<Drawer> {
-        let gradient = |index: usize| {
-            let path = format!("{}[{index}]", List::Renderers.key());
-            self.0.report().functions.iter().any(|f| match &f.state {
-                engine::State::Approximate(r) if f.path.to_string() == path => r.iter().any(|r| r.to_string().contains("m_bReplaceTextureWithGradient")),
-                _ => false,
-            })
-        };
         let drawer = |(index, settings)| match settings {
-            RendererSettings::Sprite(settings) => Some(Drawer { index, settings, gradient: gradient(index) }),
+            RendererSettings::Sprite(settings) => Some(Drawer { index, settings }),
             _ => None,
         };
         self.0.renderers().filter_map(drawer).collect()
+    }
+}
+
+/// Classes that wait for the end by themselves, whatever the file says.
+const WAITING: [&str; 3] = ["C_OP_EndCapDecay", "C_OP_EndCapTimedDecay", "C_OP_LerpEndCapScalar"];
+
+fn runs(f: &Function<'_>) -> Runs {
+    if WAITING.contains(&f.class()) {
+        return Runs::After;
+    }
+    match f.typed().ok().and_then(|o| o.get("m_nOpEndCapState").ok().flatten()) {
+        Some(Value::Enum(e)) if e.value == 0 => Runs::Before,
+        Some(Value::Enum(e)) if e.value == 1 => Runs::After,
+        _ => Runs::Always,
     }
 }
 
@@ -211,6 +224,7 @@ pub(crate) const POINTS: usize = engine::POINTS;
 pub(crate) struct Drawn {
     list: DrawList,
     sheets: Sheets,
+    broken: usize,
 }
 
 /// For renderers whose texture has a sheet: the row of each sequence number.
@@ -238,7 +252,7 @@ impl Play {
     }
 
     pub fn is_finished(&self) -> bool {
-        self.0.finished()
+        self.0.is_finished()
     }
 
     /// Puts a control point somewhere, unturned.
@@ -276,7 +290,18 @@ impl Play {
 
     pub fn draw(&self, out: &mut Drawn) {
         self.0.draw(&mut out.list);
+        out.broken = 0;
+        let particles = self.0.particles();
         for b in &mut out.list.sprites {
+            // The game's own rules can give no number, such as the direction of a vector without length.
+            let mut i = 0;
+            let all = b.records.len();
+            b.records.retain(|r| {
+                i += 1;
+                let color = if all == particles.len() { particles.vector(engine::Attribute::TINT, i - 1) } else { [0.0; 3] };
+                color.into_iter().chain(r.position).chain(r.normal).chain([r.radius, r.roll]).all(f32::is_finite)
+            });
+            out.broken += all - b.records.len();
             if let Some(rows) = out.sheets.get(&b.renderer) {
                 b.map_sequences(rows);
             }
@@ -286,7 +311,7 @@ impl Play {
 
 impl Drawn {
     pub fn new(sheets: Sheets) -> Drawn {
-        Drawn { list: DrawList::default(), sheets }
+        Drawn { list: DrawList::default(), sheets, broken: 0 }
     }
 
     /// Appends every batch, its renderer's number `first` higher, and returns how many.
@@ -309,6 +334,11 @@ impl Drawn {
     #[cfg(test)]
     pub fn sequences(&self) -> Vec<f32> {
         self.list.sprites.iter().flat_map(|b| b.records.iter().map(|r| r.sequence)).collect()
+    }
+
+    /// How many sprites were left out for a value that is no number.
+    pub fn broken(&self) -> usize {
+        self.broken
     }
 
     pub fn is_lit(&self) -> bool {
@@ -350,7 +380,7 @@ mod tests {
     use s2_particle_sim::draw::{SpriteParams, SpriteRecord, TextureParams};
 
     use super::*;
-    use crate::packet::Frames;
+    use crate::packet::{Frames, Head};
 
     /// The page's test reads the same file. `DL_EFFECT_WRITE=1` writes it anew.
     #[test]
@@ -386,12 +416,12 @@ mod tests {
             ..SpriteRecord::default()
         };
         let batch = SpriteBatch { renderer: 3, params, textures: vec![texture], records: vec![record(1), record(2)] };
-        let drawn = Drawn { list: DrawList { sprites: vec![batch] }, sheets: Sheets::new() };
+        let drawn = Drawn { list: DrawList { sprites: vec![batch] }, ..Drawn::default() };
         let mut f = Frames::new(7);
-        f.add(0, 0.0, &[0], false, |_| 0);
-        f.add(1, 0.5, &[1, 2], true, |o| drawn.write(4, o));
+        f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0 }, |_| 0);
+        f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5 }, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v2.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v3.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

@@ -1,17 +1,18 @@
 // What the backend says about an effect, and what the page makes of it. Shapes of `crates/dl-effect/src/info.rs`.
-import { className } from "./classes.ts";
+import { className, plainName } from "./classes.ts";
 import type { Setting } from "./settings";
 
 /** `unsure`: it runs, but nobody checked what it needs from the game. */
 export type PartState = "exact" | "about" | "unsure" | "missing" | "off";
+/** When it runs, seen from the moment the effect is told to end. */
+export type Runs = "always" | "before" | "after";
 /** `index` is its position in the file's list. */
 export type Part = {
   index: number;
   class: string;
   state: PartState;
   reasons: string[];
-  /** It runs only once the effect is told to end. */
-  at_end: boolean;
+  runs: Runs;
   settings: Setting[];
 };
 /** `key` is the member of the file that holds the list. */
@@ -53,6 +54,8 @@ export type Probe = {
   distance: number;
   /** A sprite is lit by the map in the game. */
   lit: boolean;
+  /** A sprite was left out: its colour, place or direction is no number. */
+  broken: boolean;
   /** The frame that shows the most. */
   best: number;
 };
@@ -132,7 +135,23 @@ export function differences(info: EffectInfo): string[] {
   if (kids) out.push(kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`);
   if (info.points.length) out.push(`It reads ${pointNames(info.points)}, which the game sets while the ability runs, such as a place or a radius. Here you place ${info.points.length > 1 ? "them" : "it"}: see Control points.`);
   if (info.probe?.lit) out.push("The map lights it in the game. Here the light is white from all sides.");
+  if (info.probe?.broken) out.push(brokenText(info.points.length > 0));
   return [...out, ...info.system];
+}
+
+/** Why sprites are left out. */
+export const brokenText = (hasPoints: boolean) =>
+  `Some sprites are left out: by the game's own rule their colour or direction is not a number here.${hasPoints ? " That happens when a control point stands at zero: give it another place on the right." : ""}`;
+
+/** Why an effect that was told to end still runs. */
+export function whyNotOver(info: EffectInfo | null, alive: number): string {
+  if (!alive) return "No particles are left, but it waits for an emission that never comes.";
+  if (!info) return "Particles are still alive: the tree on the right shows in which systems.";
+  const parts = info.lists.flatMap((l) => l.parts).filter((p) => p.state !== "off");
+  const missing = parts.filter((p) => p.state === "missing").map((p) => plainName(p.class));
+  if (missing.length) return `The preview does not run ${words(missing)} yet, which may be what removes its particles in the game.`;
+  if (!parts.some((p) => /Decay|Kill|Cull/.test(p.class))) return "Nothing in this file removes its particles.";
+  return "Its particles live longer than that.";
 }
 
 /** What keeps systems that play together from being the game's effect. */
@@ -153,6 +172,7 @@ export const needsBackdrop = (info: Playable) => info.renderers.length > 0 && in
 export function nothingSeen(info: EffectInfo): string | null {
   if (info.session == null) return "The game's random number table was not found, so the effect does not play. You can play it with other numbers: see the right side.";
   if (info.probe && info.probe.most_drawn > 0) return null;
+  if (info.probe?.broken) return brokenText(info.points.length > 0);
   const parts = (name: string) => (info.lists.find((l) => l.name === name)?.parts ?? []).filter((p) => p.state !== "off");
   const lacks = (name: string) => parts(name).filter((p) => p.state === "missing").map((p) => className(p.class));
   const [emitters, renderers] = [parts("Emitters"), parts("Renderers")];

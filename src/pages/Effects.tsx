@@ -125,6 +125,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     if (!list) return setFiles([]);
     const heroOf = (folder: string) => {
       for (const part of folder.split("/")) {
+        // Shared effects, not the hero of that code name.
+        if (part === "generic") continue;
         const name = names[heroCode(part, names)];
         if (name) return name;
       }
@@ -243,7 +245,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             </div>
           </div>
         ) : play ? (
-          <EffectStage info={play} active={active} busy={busy} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} live={live} />
+          <EffectStage info={play} alone={info} active={active} busy={busy} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} live={live} />
         ) : (
           !picked && (
             <div className="empty-page">

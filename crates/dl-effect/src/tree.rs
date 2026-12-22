@@ -41,7 +41,7 @@ struct Glance {
 fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
     let file = ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))?;
     let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
-    let mut lists = program.lists();
+    let mut lists = program.lists(&file);
     let drawn: Vec<usize> = program.drawers().iter().map(|d| d.index).collect();
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| drawn.contains(&i));

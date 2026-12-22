@@ -3,7 +3,7 @@ import { className } from "./classes.ts";
 import type { Child, Counts } from "./info";
 
 export type Plays = "fully" | "partly" | "nothing";
-export type Node = Child & { counts: Counts; draws: string[]; plays: Plays; children: Node[] };
+export type Node = Child & { counts: Counts & { before_end: number; after_end: number }; draws: string[]; plays: Plays; children: Node[] };
 /** `classes` and `children` are places in `EffectIndex.classes` and in `files`. */
 export type IndexRow = { path: string; classes: number[]; children: number[]; plays: Plays };
 export type EffectIndex = { classes: string[]; files: IndexRow[] };
