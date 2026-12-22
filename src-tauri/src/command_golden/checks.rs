@@ -154,6 +154,56 @@ fn every_hero_has_its_menu_graph() {
     });
 }
 
+/// Every hero shows its own model, and the viewer plays the clips the page says it can.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn every_hero_previews_its_clips_on_its_own_model() {
+    with_mod("models", notes, |h| {
+        let heroes = h.call("anim_heroes", json!({})).ok().clone();
+        let mut models = std::collections::BTreeMap::new();
+        for x in heroes.as_array().unwrap() {
+            let (hero, skeleton) = (x["variation"].as_str().unwrap().to_lowercase(), &x["skeleton"]);
+            let Some(model) = x["model"].as_str() else {
+                models.insert(hero, String::new());
+                continue;
+            };
+            let graphs = h.call("anim_graphs", json!({ "variation": hero })).ok().clone();
+            if let Some(ui) = graphs.as_array().unwrap().iter().find(|g| g["name"] == "hero_ui") {
+                assert_eq!(h.call("anim_graph", json!({ "path": ui["path"] })).ok()["model"], x["model"], "{hero}");
+            }
+            let clips = h.call("anim_clips", json!({ "skeleton": skeleton, "model": model })).ok().clone();
+            let shown = h.call("model_open", json!({ "path": model })).ok().clone();
+            let mut played = 0;
+            for (i, c) in clips.as_array().unwrap().iter().enumerate() {
+                let name = c["embedded"].as_str().or(c["name"].as_str()).unwrap();
+                let there = shown["clips"].as_array().unwrap().iter().find(|s| s["name"] == name.trim_start_matches('@'));
+                assert!(there.is_some() || c["viewable"] == false, "{hero}: {name}");
+                if let Some(s) = there.filter(|_| i % 40 == 0) {
+                    let r = h.call("model_clip_glb", json!({ "index": s["index"] }));
+                    assert!(matches!(r, Reply::Raw(_)), "{hero}: {name}: {r:?}");
+                    played += 1;
+                }
+            }
+            assert!(played > 0, "{hero}");
+            models.insert(hero, model.to_string());
+        }
+        for (hero, model) in [
+            ("kelvin", "heroes_staging/kelvin_v2/kelvin"),
+            ("viscous_v1", "heroes_staging/viscous/viscous"),
+            ("mo_krill", "heroes_staging/digger/digger"),
+            ("ivy", "heroes_wip/ivy/ivy"),
+            ("yamato", "heroes_staging/yamato_v2/yamato"),
+            ("pocket", "heroes_wip/pocket/pocket"),
+            ("geist", "heroes_wip/geist/geist"),
+            ("haze", "heroes_staging/haze/haze"),
+        ] {
+            assert_eq!(models[hero], format!("models/{model}.vmdl_c"));
+        }
+        let without: Vec<_> = models.iter().filter(|(_, m)| m.is_empty()).map(|(h, _)| h.as_str()).collect();
+        assert_eq!(without, ["haze_wip"]);
+    });
+}
+
 /// The hero's skeleton and menu graph, as the page finds them.
 fn menu_of(h: &Harness, hero: &str) -> (String, String) {
     let heroes = h.call("anim_heroes", json!({})).ok().clone();

@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+mod anim_models;
 mod cache;
 #[cfg(test)]
 mod command_golden;
@@ -54,6 +55,8 @@ struct AppState {
     voice_events_map: Mutex<Option<(Arc<Layers>, Arc<EventsMap>)>>,
     /// The clip files of each skeleton (built when the animation page first asks).
     clip_files: Mutex<Option<(Arc<Layers>, Arc<ClipFiles>)>>,
+    /// What the models of heroes and their helpers name (built when an animation page or a model first asks).
+    anim_models: Mutex<Option<(Arc<Layers>, Arc<anim_models::AnimModels>)>>,
     /// Heroes the user chose for the voice list (`None` = use the detected ones).
     voice_scope: Mutex<Option<Vec<String>>>,
     /// Every edit of the opened mod, kept in memory until packed. One lock, so a snapshot of the
@@ -881,7 +884,9 @@ impl Prepared {
         }
         let v = view(state)?;
         let bytes = v.current(&self.path).map_err(|e| e.to_string())?;
-        let s = ModelSession::open(&bytes, &self.path, &VpkResolver(v)).map_err(|e| e.to_string())?;
+        let clips = clips_of_model(state, v.layers(), &self.path);
+        let mut s = ModelSession::open(&bytes, &self.path, &VpkResolver(v)).map_err(|e| e.to_string())?;
+        s.add_clips(&clips);
         Ok(self.session.get_or_init(|| Arc::new(s)).clone())
     }
 }
@@ -912,12 +917,15 @@ fn prepare(state: &State<AppState>, path: &str) -> Result<Arc<Prepared>, String>
     }
     let v = view(state)?;
     let kept = state.cache.model(path, v.layers(), &|p| edited(&v, p));
-    let p = Arc::new(if let Some((summary, glb)) = kept {
+    let clips = clips_of_model(state, v.layers(), path);
+    let p = Arc::new(if let Some((mut summary, glb)) = kept {
+        summary.add_clips(path, &clips);
         Prepared { path: path.to_string(), session: Default::default(), summary, glb }
     } else {
         let bytes = v.current(path).map_err(|e| e.to_string())?;
         let src = VpkResolver(v);
-        let session = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
+        let mut session = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
+        session.add_clips(&clips);
         let summary = session.summary(&src);
         let glb = session.glb(&src, 1024).map_err(|e| e.to_string())?;
         Prepared { path: path.to_string(), session: Arc::new(session).into(), summary, glb }
@@ -2124,7 +2132,7 @@ fn vfx_revert(paths: Option<Vec<String>>, state: State<AppState>) {
 struct AnimHero {
     variation: String,
     skeleton: String,
-    /// The hero's model (from the skeleton's name), when it exists.
+    /// The model the hero's graph moves, when it exists.
     model: Option<String>,
     /// The opened mod changes this hero's model.
     in_mod: bool,
@@ -2225,7 +2233,7 @@ fn anim_heroes(state: State<AppState>) -> Result<Vec<AnimHero>, String> {
         }
         let Ok(b) = layers.read(p) else { continue };
         let Some((skeleton, variation)) = dl_vfx::anim::graph_skeleton(&b) else { continue };
-        let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).filter(|m| layers.contains(m));
+        let model = graph_model(&state, &layers, p, &skeleton);
         let in_mod = model.as_ref().map(|m| layers.top().entries().iter().any(|x| x.path() == m)).unwrap_or(false);
         let (cameras, physics_dropped) = match (in_mod, &model) {
             (true, Some(m)) => repair_menu_cameras(&layers, &state, m),
@@ -2304,7 +2312,7 @@ fn anim_graph(path: String, state: State<AppState>) -> Result<AnimGraphView, Str
     } else {
         Vec::new()
     };
-    let model = model_of(&info.skeleton).filter(|m| layers.contains(m));
+    let model = graph_model(&state, &layers, &path, &info.skeleton);
     Ok(AnimGraphView { info, swaps, loops, own_pose, model })
 }
 
@@ -2323,19 +2331,53 @@ struct AnimClip {
     /// Old-format animation built into the hero's model (not a clip file yet): its name there.
     /// Using it in a graph turns it into a clip file at `clip`.
     embedded: Option<String>,
-    /// The 3D viewer finds it: old-format, or beside the model.
+    /// The 3D viewer finds it with the model the page shows.
     viewable: bool,
 }
 
-fn model_of(skeleton: &str) -> Option<String> {
-    skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c"))
+fn anim_models(state: &AppState, layers: &Arc<Layers>) -> Arc<anim_models::AnimModels> {
+    let mut g = held(&state.anim_models);
+    if let Some((_, m)) = g.as_ref().filter(|(of, _)| Arc::ptr_eq(of, layers)) {
+        return m.clone();
+    }
+    let m = Arc::new(anim_models::AnimModels::read(layers));
+    *g = Some((layers.clone(), m.clone()));
+    m
 }
 
-/// What `head_turn` / `soften_neck` need for a skeleton: its NM bone names and the model's
-/// rest rotations (`<skeleton>.vnmskel` -> `<same>.vmdl_c`).
-fn neck_data(layers: &Layers, skeleton: &str) -> Option<(dl_vfx::anim::AnimSkeleton, std::collections::HashMap<String, dl_vfx::anim::AnimQuat>)> {
+/// The model of a skeleton no model names is the one beside it.
+fn beside(layers: &Layers, skeleton: &str) -> Option<String> {
+    skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).filter(|m| layers.contains(m))
+}
+
+fn model_of(state: &AppState, layers: &Arc<Layers>, skeleton: &str) -> Option<String> {
+    anim_models(state, layers).of_skeleton(skeleton).map(String::from).or_else(|| beside(layers, skeleton))
+}
+
+fn graph_model(state: &AppState, layers: &Arc<Layers>, graph: &str, skeleton: &str) -> Option<String> {
+    anim_models(state, layers).of_graph(graph, skeleton).map(String::from).or_else(|| beside(layers, skeleton))
+}
+
+/// The clip files made for the skeletons a model names.
+fn clips_of_model(state: &AppState, layers: &Arc<Layers>, model: &str) -> Vec<String> {
+    let models = anim_models(state, layers);
+    let skeletons = models.skeletons(model);
+    if skeletons.is_empty() {
+        return Vec::new();
+    }
+    let files = clip_files(state, layers);
+    skeletons.iter().filter_map(|s| files.get(s)).flatten().cloned().collect()
+}
+
+/// What `head_turn` / `soften_neck` need for a skeleton: its NM bone names and its model's
+/// rest rotations.
+fn neck_data(
+    layers: &Layers,
+    skeleton: &str,
+    model: &str,
+) -> Option<(dl_vfx::anim::AnimSkeleton, std::collections::HashMap<String, dl_vfx::anim::AnimQuat>)> {
     let skel = read_skeleton(layers, skeleton).ok()?;
-    let rest = dl_vfx::anim::rest_rotations(&layers.read(&model_of(skeleton)?).ok()?).ok()?;
+    let rest = dl_vfx::anim::rest_rotations(&layers.read(model).ok()?).ok()?;
     Some((skel, rest))
 }
 
@@ -2382,33 +2424,35 @@ fn template_clip(state: &AppState, layers: &Arc<Layers>, skel: &dl_vfx::anim::An
 }
 
 /// Clips that fit a skeleton: the files made for it, and the old-format animations in its model.
+/// `model` is the one the page shows, when that is another.
 #[tauri::command(async)]
-fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>, String> {
+fn anim_clips(skeleton: String, model: Option<String>, state: State<AppState>) -> Result<Vec<AnimClip>, String> {
     let layers = open_archive(&state)?;
     let dir = skeleton.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-    let neck = neck_data(&layers, &skeleton);
+    let source = model_of(&state, &layers, &skeleton);
+    let neck = source.as_deref().and_then(|m| neck_data(&layers, &skeleton, m));
     // Two characters may share a folder (a hero and a small helper).
     // Leftovers of the game's own work name a skeleton that is not there: no clip fits.
     let Ok(own) = read_skeleton(&layers, &skeleton) else { return Ok(Vec::new()) };
     let e = state.edits();
     let (edited, soft, placed) = (e.clip_edits, e.soft_clips, e.placed_clips);
     let mut out: Vec<AnimClip> = Vec::new();
-    let beside = format!("{dir}/clips");
+    let shown = model.or_else(|| source.clone()).unwrap_or_else(|| format!("{}.vmdl_c", skeleton.trim_end_matches(".vnmskel")));
+    let found = anim_models(&state, &layers).skeletons(&shown).iter().any(|s| s.eq_ignore_ascii_case(&skeleton));
     let files = clip_files(&state, &layers);
-    let mut paths: Vec<&String> = files.get(own.id()).into_iter().flatten().collect();
-    // Of two clips of one name, the one beside the skeleton keeps the plain name.
-    paths.sort_by_key(|p| p.rsplit_once('/').is_none_or(|(d, _)| d != beside));
-    let mut names = std::collections::BTreeSet::new();
-    for p in paths {
+    let paths = files.get(own.id()).map_or(&[][..], Vec::as_slice);
+    // Of two clips of one name, the one beside the model keeps the plain name: as the viewer lists them.
+    let folder = format!("{}/clips", shown.rsplit_once('/').map_or("", |(d, _)| d));
+    let near: Vec<String> = View::new(layers.clone()).list_files(&folder, ".vnmclip_c");
+    let elsewhere = dl_preview::clips_elsewhere(&shown, near.iter().map(|p| clip_stem(p).to_string()), paths);
+    let near = paths.iter().filter(|p| near.contains(p)).map(|p| (clip_stem(p).to_string(), p, true));
+    let paths: Vec<(String, &str, bool)> =
+        near.map(|(n, p, v)| (n, p.as_str(), v)).chain(elsewhere.into_iter().map(|(n, p)| (n, p, found))).collect();
+    for (name, p, viewable) in paths {
         let Ok(original) = layers.read(p) else { continue };
         let Ok(m) = dl_vfx::anim::clip_meta(&original) else { continue };
         let b = edited.get(p).map_or(&original[..], |x| &x[..]);
         let head_turn = neck.as_ref().and_then(|(sk, rest)| dl_vfx::anim::head_turn(b, sk, rest));
-        let folder = p.rsplit_once('/').map_or("", |(d, _)| d);
-        let mut name = clip_stem(p).to_string();
-        if !names.insert(name.clone()) {
-            name = format!("{name} ({})", folder.rsplit('/').next().unwrap_or(folder));
-        }
         out.push(AnimClip {
             clip: p.trim_end_matches("_c").to_string(),
             name,
@@ -2418,13 +2462,15 @@ fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>,
             head_turn,
             softened: soft.contains(p),
             embedded: None,
-            viewable: folder == beside,
+            viewable,
         });
     }
     // Old-format animations inside the hero's model: usable once turned into clip files.
     // Without any clip file there is nothing to give a new one its shape.
-    if let Some(model) = model_of(&skeleton).filter(|_| !out.is_empty()) {
+    if let Some(model) = source.filter(|_| !out.is_empty()) {
         if let Ok(vm) = layers.read(&model) {
+            let playable: Option<std::collections::BTreeSet<String>> = (shown != model)
+                .then(|| layers.read(&shown).map_or_else(|_| Default::default(), |b| dl_vfx::anim::embedded_names(&b).into_iter().map(|x| x.0).collect()));
             let taken: std::collections::BTreeSet<String> = out.iter().map(|c| c.name.clone()).collect();
             for (name, duration) in dl_vfx::anim::embedded_names(&vm) {
                 let file = if taken.contains(&name) { format!("{name}_legacy") } else { name.clone() };
@@ -2439,8 +2485,8 @@ fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>,
                     additive: false,
                     head_turn,
                     softened: soft.contains(&path),
+                    viewable: playable.as_ref().is_none_or(|p| p.contains(&name)),
                     embedded: Some(name),
-                    viewable: true,
                 });
             }
         }
@@ -2455,7 +2501,8 @@ fn anim_clips(skeleton: String, state: State<AppState>) -> Result<Vec<AnimClip>,
 fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String>, state: State<AppState>) -> Result<Option<f32>, String> {
     let layers = open_archive(&state)?;
     let path = format!("{}_c", clip.trim_end_matches("_c"));
-    let (skel, rest) = neck_data(&layers, &skeleton).ok_or("could not read this hero's skeleton or model")?;
+    let model = model_of(&state, &layers, &skeleton);
+    let (skel, rest) = model.and_then(|m| neck_data(&layers, &skeleton, &m)).ok_or("could not read this hero's skeleton or model")?;
     let out = match &embedded {
         Some(name) => converted(&state, &layers, &skeleton, name, None, on)?,
         None if on => dl_vfx::anim::soften_neck(&game_clip(&layers, &path)?, &skel, &rest, 0.35)?.into(),
@@ -2615,7 +2662,7 @@ fn converted(state: &AppState, layers: &Arc<Layers>, skeleton: &str, name: &str,
     let skel = read_skeleton(layers, skeleton)?;
     let any = if slot.is_none() { template_clip(state, layers, &skel) } else { None };
     let template = slot.or(any.as_deref()).ok_or("this hero has no clip files to start from")?;
-    let model = model_of(skeleton).ok_or("unexpected skeleton path")?;
+    let model = model_of(state, layers, skeleton).ok_or("no model of this hero was found")?;
     let vm = layers.read(&model).map_err(|e| format!("{model}: {e}"))?;
     let clip = dl_vfx::anim::clip_from_embedded(template, &skel, &vm, name)?;
     if !soft {

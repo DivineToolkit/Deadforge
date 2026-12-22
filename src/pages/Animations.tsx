@@ -82,19 +82,20 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
 
   // A hero's helper (a bird, a turret) moves with its own skeleton, and only its own clips play on it.
   const skeleton = view?.info.skeleton ?? "";
+  const viewed = view?.model ?? null;
   const listed = useRef("");
   useEffect(() => {
     if (listed.current !== skeleton) (setClips([]), setNoClips(false));
     listed.current = skeleton;
     if (!skeleton) return;
     let live = true;
-    invoke<Clip[]>("anim_clips", { skeleton })
+    invoke<Clip[]>("anim_clips", { skeleton, model: viewed })
       .then((c) => live && (setClips(c), setNoClips(!c.length)))
       .catch((e) => live && setErr(String(e)));
     return () => {
       live = false;
     };
-  }, [skeleton, heroes]);
+  }, [skeleton, viewed, heroes]);
 
   const loadView = () => (graph ? invoke<GraphView>("anim_graph", { path: graph }).then(setView) : Promise.resolve(setView(null)));
   useEffect(() => {
@@ -127,7 +128,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   }, [active]);
 
   const clipAt = (path: string) => clips.find((c) => c.clip.toLowerCase() === path.toLowerCase());
-  const NO_VIEW = "The 3D viewer can't play this one yet: its file lies in another folder of the game";
+  const NO_VIEW = "The 3D viewer can't play this one: this hero's model does not have it";
   const preview = (name: string) => {
     if (!view?.model) return;
     invoke("open_viewer_window", { path: view.model, clip: name }).catch((e) => setErr(String(e)));
@@ -159,7 +160,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     setSoftening(c.clip);
     try {
       await invoke("anim_soften", { skeleton, clip: c.clip, on, embedded: c.embedded });
-      setClips(await invoke<Clip[]>("anim_clips", { skeleton }));
+      setClips(await invoke<Clip[]>("anim_clips", { skeleton, model: viewed }));
       await refreshEdits();
     } catch (e) {
       setErr(String(e));

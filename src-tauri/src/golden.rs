@@ -211,11 +211,11 @@ fn animation(layers: &Layers, run: &mut Run) {
     let swapped = dl_vfx::anim::swap_clips(&g, &[(a.clip.clone(), b.clip.clone())]).unwrap();
     run.put("anim_swap", GRAPH, swapped.clone());
     run.put("anim_loop", GRAPH, dl_vfx::anim::set_slot_looping(&swapped, a.index, !a.looping).unwrap());
-    let (skel, rest) = neck_data(layers, &info.skeleton).expect("skeleton and model");
+    let model = info.skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).unwrap();
+    let (skel, rest) = neck_data(layers, &info.skeleton, &model).expect("skeleton and model");
     let src = layers.read(&compiled(&b.clip)).unwrap();
     let reference = layers.read(&compiled(&a.clip)).unwrap();
     run.put("anim_soften", &compiled(&b.clip), dl_vfx::anim::soften_neck(&src, &skel, &rest, 0.35).unwrap());
-    let model = info.skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).unwrap();
     let vm = layers.read(&model).unwrap();
     run.put("anim_place", &compiled(&placed_copy_name(&a.clip, &b.clip)), dl_vfx::anim::place_clip(&src, &reference, &skel).unwrap());
     match dl_vfx::anim::embedded_names(&vm).first() {

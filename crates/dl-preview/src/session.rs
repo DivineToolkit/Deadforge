@@ -94,6 +94,54 @@ struct LooseClip {
     path: String,
 }
 
+fn loose_info(index: usize, name: &str) -> ClipInfo {
+    ClipInfo {
+        index,
+        name: name.to_string(),
+        kind: ClipKind::Loose,
+        frames: None,
+        fps: None,
+        duration: None,
+        looping: None,
+        additive: None,
+        root_motion: vec![],
+    }
+}
+
+fn folder_and_stem(path: &str) -> (&str, &str) {
+    let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
+    (dir, file.trim_end_matches("_c").trim_end_matches(".vnmclip"))
+}
+
+/// Names for the clips of a model that lie elsewhere than beside it: a name that is taken gets the clip's folder.
+pub fn clips_elsewhere<'a>(model_path: &str, taken: impl IntoIterator<Item = String>, clips: &'a [String]) -> Vec<(String, &'a str)> {
+    let beside = format!("{}/clips", model_path.rsplit_once('/').map_or("", |(d, _)| d));
+    let mut taken: std::collections::BTreeSet<String> = taken.into_iter().collect();
+    let mut out: Vec<(String, &str)> = clips
+        .iter()
+        .map(|p| (folder_and_stem(p), p.as_str()))
+        .filter(|((dir, _), _)| *dir != beside)
+        .map(|((dir, stem), p)| {
+            let own = taken.insert(stem.to_string());
+            (if own { stem.to_string() } else { format!("{stem} ({})", dir.rsplit('/').next().unwrap_or(dir)) }, p)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+impl SessionSummary {
+    /// As [`ModelSession::add_clips`], for a summary that was kept without them.
+    pub fn add_clips(&mut self, model_path: &str, clips: &[String]) {
+        let taken = self.clips.iter().filter(|c| c.kind == ClipKind::Loose).map(|c| c.name.clone());
+        let more = clips_elsewhere(model_path, taken.collect::<Vec<_>>(), clips);
+        self.stats.clips += more.len();
+        for (name, _) in more {
+            self.clips.push(loose_info(self.clips.len(), &name));
+        }
+    }
+}
+
 pub struct ModelSession {
     scene: Scene,
     embedded: Option<EmbeddedAnimations>,
@@ -192,6 +240,15 @@ impl ModelSession {
         Self { scene, embedded, loose, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
     }
 
+    /// Also play these clip files of the model's skeleton, wherever they lie. They go last, so the
+    /// numbers of the others stay.
+    pub fn add_clips(&mut self, clips: &[String]) {
+        let model = format!("{}/{}", self.model_dir, self.model_stem);
+        let more = clips_elsewhere(&model, self.loose.iter().map(|l| l.name.clone()).collect::<Vec<_>>(), clips);
+        self.stats.clips += more.len();
+        self.loose.extend(more.into_iter().map(|(name, path)| LooseClip { name, path: path.to_string() }));
+    }
+
     pub fn stats(&self) -> &ModelStats {
         &self.stats
     }
@@ -204,17 +261,7 @@ impl ModelSession {
     pub fn clips(&self) -> Vec<ClipInfo> {
         let n = self.stored().len();
         let mut out: Vec<ClipInfo> = self.stored().iter().enumerate().map(|(i, c)| embedded_info(i, c)).collect();
-        out.extend(self.loose.iter().enumerate().map(|(i, l)| ClipInfo {
-            index: n + i,
-            name: l.name.clone(),
-            kind: ClipKind::Loose,
-            frames: None,
-            fps: None,
-            duration: None,
-            looping: None,
-            additive: None,
-            root_motion: vec![],
-        }));
+        out.extend(self.loose.iter().enumerate().map(|(i, l)| loose_info(n + i, &l.name)));
         out
     }
 
@@ -494,5 +541,20 @@ mod tests {
         let s = opened(&whole[..1]);
         assert_eq!((s.stats().clips, s.stats().triangles), (0, 1));
         assert!(s.glb(&Nothing, 64).is_ok());
+    }
+
+    #[test]
+    fn clips_that_lie_elsewhere_go_last() {
+        let src = Listing(vec!["models/h/clips/idle.vnmclip_c", "models/h/clips/walk.vnmclip_c"]);
+        let mut s = ModelSession::from_parts(ball(4, 6), None, "models/h/h.vmdl_c", &src);
+        let mut kept = s.summary(&src);
+        let more: Vec<String> =
+            ["models/h/clips/idle.vnmclip_c", "models/old/clip/walk.vnmclip_c", "models/old/clip/jump.vnmclip_c"].map(String::from).to_vec();
+        s.add_clips(&more);
+        kept.add_clips("models/h/h.vmdl_c", &more);
+        let names: Vec<_> = s.clips().into_iter().map(|c| (c.index, c.name)).collect();
+        assert_eq!(names, [(0, "idle".into()), (1, "walk".into()), (2, "jump".into()), (3, "walk (clip)".into())]);
+        assert_eq!((kept.clips, kept.stats), (s.clips(), s.stats().clone()));
+        assert!(matches!(s.clip_glb(3, &src), Err(PreviewError::Decode(e)) if e.contains("models/old/clip/walk.vnmclip_c")));
     }
 }
