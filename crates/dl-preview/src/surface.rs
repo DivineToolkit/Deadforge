@@ -121,6 +121,35 @@ struct Coat {
     mask: Option<Mask>,
 }
 
+/// `pbr.vfx` self illumination.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Glow {
+    mask: String,
+    /// As stored: the shader converts nothing.
+    tint: [Bits; 3],
+    /// How much of the glow takes the colour under it.
+    albedo: Bits,
+    scale: Bits,
+}
+
+impl Glow {
+    /// What the emissive factor multiplies the picture by, so that no texel leaves it.
+    fn strength(&self) -> f32 {
+        let tint = self.tint.map(f32::from_bits).into_iter().fold(1.0, f32::max);
+        f32::from_bits(self.scale).max(1.0) * tint
+    }
+
+    /// Linear light off a texel of this colour and mask: `lerp(albedo, G, saturate(scale) * mask) * scale * mask`.
+    fn emitted(&self, albedo: [f32; 3], mask: f32) -> [f32; 3] {
+        let (tint, share, scale) = (self.tint.map(f32::from_bits), f32::from_bits(self.albedo), f32::from_bits(self.scale));
+        let t = scale.clamp(0.0, 1.0) * mask;
+        std::array::from_fn(|k| {
+            let glow = tint[k] + (tint[k] * albedo[k] - tint[k]) * share;
+            (albedo[k] + (glow - albedo[k]) * t) * scale * mask
+        })
+    }
+}
+
 /// One picture of the file, by what it is made of.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Picture {
@@ -131,6 +160,10 @@ enum Picture {
     Tinted {
         coat: Coat,
         opaque: bool,
+    },
+    Glow {
+        coat: Coat,
+        glow: Glow,
     },
     /// Nothing when it is only a placeholder.
     Large(String),
@@ -183,6 +216,8 @@ struct Look {
     glass: Option<f32>,
     glow: [f32; 3],
     glow_scale: f32,
+    /// Its picture is made with the colour's.
+    lit: Option<Glow>,
     sheen: Option<Sheen>,
     paint: Paint,
     ints: Map<String, Json>,
@@ -207,6 +242,7 @@ impl Default for Look {
             glass: None,
             glow: [1.0; 3],
             glow_scale: 1.0,
+            lit: None,
             sheen: None,
             paint: Paint::Tint { strength: 1.0, opacity: false },
             ints: Map::new(),
@@ -320,6 +356,13 @@ fn look(m: &Material) -> Look {
         Some((n, Packed::HemiOct)) => Some((n.clone(), 2)),
         _ => p.texture(&["g_tRoughness"]).map(|t| (t, 0)),
     };
+    let lit = (pbr && p.on("F_SELF_ILLUM")).then(|| p.texture(&["g_tSelfIllumMask"])).flatten().map(|mask| Glow {
+        mask,
+        tint: p.rgb("g_vSelfIllumTint1").unwrap_or([1.0; 3]).map(f32::to_bits),
+        albedo: p.float("g_flSelfIllumAlbedoFactor1").unwrap_or(1.0).to_bits(),
+        // The engine clamps it; the shader has none of its own.
+        scale: p.float("g_flSelfIllumScale1").unwrap_or(0.0).clamp(0.0, 10.0).to_bits(),
+    });
     // The shaders that declare a tint mode and a tint mask.
     let masked = pbr || shader == "environment_layer.vfx" || shader == "environment_blend.vfx";
     let tint = Tint::new(p.rgb("g_vColorTint1").unwrap_or([1.0; 3]), p.int("g_nTextureColorTintMode1").filter(|_| masked).unwrap_or(0));
@@ -342,7 +385,10 @@ fn look(m: &Material) -> Look {
     put("color", color.map(if alpha == Alpha::Opaque { Picture::Opaque } else { Picture::Plain }));
     put("normal", normal.map(|(file, packed)| Picture::Normal { file, small: pbr, packed, strength }));
     put("occlusion", p.texture(&["g_tAmbientOcclusion", "g_tOcclusion"]).map(Picture::Plain));
-    put("glow", p.texture(&["g_tSelfIllumMask", "g_tEmissive", "g_tSelfIllum"]).map(Picture::Large));
+    // How the other shaders glow is not traced.
+    if !pbr {
+        put("glow", p.texture(&["g_tSelfIllumMask", "g_tEmissive", "g_tSelfIllum"]).map(Picture::Large));
+    }
     put("metal and rough", (rough.is_some() || metal.is_some()).then_some(Picture::MetalRough { rough, levels, metal }));
     if sheen.is_some() {
         put("sheen", p.texture(&["g_tSheen"]).map(Picture::Plain));
@@ -363,8 +409,9 @@ fn look(m: &Material) -> Look {
         rough: p.vector("TextureRoughness1").filter(|_| shader != "generic.vfx").map_or(1.0, |v| v[0]),
         unlit: p.on("F_UNLIT"),
         glass: (p.on("F_GLASS") || shader.ends_with("_glass.vfx")).then(|| p.float("g_flIOR").unwrap_or(1.5).clamp(1.0, 3.0)),
-        glow: p.rgb("g_vSelfIllumTint1").or(p.rgb("g_vSelfIllumTint")).unwrap_or([1.0; 3]),
-        glow_scale: p.float("g_flSelfIllumScale1").or(p.float("g_flSelfIllumScale")).unwrap_or(1.0),
+        glow: if pbr { [1.0; 3] } else { p.rgb("g_vSelfIllumTint1").or(p.rgb("g_vSelfIllumTint")).unwrap_or([1.0; 3]) },
+        glow_scale: lit.as_ref().map_or_else(|| p.float("g_flSelfIllumScale1").or(p.float("g_flSelfIllumScale")).unwrap_or(1.0), Glow::strength),
+        lit,
         sheen,
         paint,
         ints: EXTRA_INTS.iter().filter_map(|n| Some((n.to_string(), p.int(n)?.into()))).collect(),
@@ -377,16 +424,20 @@ impl Look {
     /// A mask or a tint a factor cannot hold goes into the colour picture; else what is returned is the factor.
     fn coat(&mut self, files: &dyn FileResolver, edge: u32) -> [f32; 3] {
         let white = [1.0; 3];
-        if self.tint.changes_nothing() {
-            return white;
-        }
-        if self.mask.as_ref().is_some_and(|m| m.pixels(files, edge).is_none_or(|i| i.pixels().all(|p| p.0[0] == 255))) {
+        let tinted = !self.tint.changes_nothing();
+        if !tinted || self.mask.as_ref().is_some_and(|m| m.pixels(files, edge).is_none_or(|i| i.pixels().all(|p| p.0[0] == 255))) {
             self.mask = None;
+        }
+        let coat = Coat { file: self.color.clone(), tint: self.tint, mask: self.mask.clone() };
+        if let Some(glow) = self.lit.take() {
+            self.pictures.insert("glow", Picture::Glow { coat: coat.clone(), glow });
+        }
+        if !tinted {
+            return white;
         }
         if self.mask.is_none() && (self.tint.mode == 0 || self.color.is_none()) {
             return self.tint.apply(white);
         }
-        let coat = Coat { file: self.color.clone(), tint: self.tint, mask: self.mask.clone() };
         self.pictures.insert("color", Picture::Tinted { coat, opaque: self.alpha == Alpha::Opaque });
         white
     }
@@ -565,6 +616,27 @@ fn plain_normal(p: [u8; 4], packed: Packed, strength: f32) -> [u8; 4] {
 impl Picture {
     fn make(&self, files: &dyn FileResolver, edge: u32) -> Option<Vec<u8>> {
         let mut img = match self {
+            Picture::Glow { coat, glow } => {
+                let (color, mask, (w, h)) = coat.sources(files, edge);
+                let lit = pixels(&glow.mask, files, edge)?;
+                if coat.file.is_some() && color.is_none() {
+                    return None;
+                }
+                let (w, h) = (w.max(lit.width()), h.max(lit.height()));
+                let (lin, strength) = (decoded(), glow.strength());
+                let img = RgbaImage::from_fn(w, h, |x, y| {
+                    let c = color.as_ref().map_or([255; 4], |i| sample(i, x, y, w, h));
+                    let albedo = coat.at(c, mask.as_ref().map(|i| sample(i, x, y, w, h)[0]), &lin);
+                    let m = f32::from(sample(&lit, x, y, w, h)[0]) / 255.0;
+                    let [r, g, b] = glow.emitted(albedo, m).map(|v| encoded(v / strength));
+                    image::Rgba([r, g, b, 255])
+                });
+                // Nothing gives off light.
+                if img.pixels().all(|p| p.0[..3] == [0; 3]) {
+                    return None;
+                }
+                img
+            }
             Picture::Tinted { coat, opaque } => {
                 let (color, mask, (w, h)) = coat.sources(files, edge);
                 // A colour that cannot be read leaves its place empty.
@@ -724,7 +796,7 @@ mod tests {
             assert_eq!(of("pbr.vfx", slot).picture("occlusionTexture"), Some((8, RED)), "{slot}");
         }
         for slot in ["g_tSelfIllumMask", "g_tEmissive", "g_tSelfIllum"] {
-            assert!(of("pbr.vfx", slot).picture("emissiveTexture").is_some(), "{slot}");
+            assert!(of("other.vfx", slot).picture("emissiveTexture").is_some(), "{slot}");
         }
         for slot in ["g_tMetalness", "g_tMetalnessMask"] {
             assert_eq!(of("generic.vfx", slot).picture(BOTH), Some((8, [0, 255, 200, 255])), "{slot}");
@@ -856,10 +928,47 @@ mod tests {
     }
 
     #[test]
-    fn glow_needs_a_real_picture() {
+    fn glow_is_the_shaders() {
+        // Albedo 188 is 0.503 in linear light; a mask of 128 is one channel, read as it is.
+        const GREY: [u8; 4] = [188, 188, 188, 255];
+        const HALF: [u8; 4] = [128, 0, 0, 255];
+        let of = |ints: &[(&str, i64)], floats: &[(&str, f32)], tint: [f32; 4]| {
+            let vectors = [("g_vSelfIllumTint1", tint)];
+            let slots = [("g_tColor", "t.vtex"), ("g_tSelfIllumMask", "m.vtex")];
+            made(material("pbr.vfx", ints, floats, &vectors, &slots), &[("t", 8, GREY), ("m", 4, HALF)])
+        };
+        let on = [("F_SELF_ILLUM", 1)];
+        let white = [1.0; 4];
+        // lerp(a, a, 0.502) * 1 * 0.502 = 0.2525, sRGB 138.
+        let m = of(&on, &[("g_flSelfIllumScale1", 1.0)], white);
+        assert_eq!(m.picture("emissiveTexture"), Some((8, [138, 138, 138, 255])));
+        m.near("emissiveFactor", &[1.0; 3]);
+        assert!(m.at("extensions").is_null());
+        // The glow takes the colour under it as far as the factor says: lerp(a, 1, 0.502) * 0.502 = 0.3783.
+        let m = of(&on, &[("g_flSelfIllumScale1", 1.0), ("g_flSelfIllumAlbedoFactor1", 0.0)], white);
+        assert_eq!(m.picture("emissiveTexture"), Some((8, [165, 165, 165, 255])));
+        // Over 1 the strength carries the scale, clamped as the engine does, and a bright tint.
+        let m = of(&on, &[("g_flSelfIllumScale1", 50.0)], white);
+        m.near("extensions/KHR_materials_emissive_strength/emissiveStrength", &[10.0]);
+        assert_eq!(m.picture("emissiveTexture"), Some((8, [138, 138, 138, 255])));
+        let m = of(&on, &[("g_flSelfIllumScale1", 1.0)], [2.0, 2.0, 0.0, 0.0]);
+        m.near("extensions/KHR_materials_emissive_strength/emissiveStrength", &[2.0]);
+        // No feature, no scale or no light: nothing glows.
+        for m in [of(&[], &[("g_flSelfIllumScale1", 1.0)], white), of(&on, &[], white)] {
+            assert!(m.at("emissiveTexture").is_null() && m.at("emissiveFactor").is_null() && m.at("extensions").is_null());
+        }
+        // The tint of the material is in the albedo too.
+        let vectors = [("g_vColorTint1", [0.0, 1.0, 1.0, 0.0])];
+        let slots = [("g_tColor", "t.vtex"), ("g_tSelfIllumMask", "m.vtex")];
+        let m = made(material("pbr.vfx", &on, &[("g_flSelfIllumScale1", 1.0)], &vectors, &slots), &[("t", 8, GREY), ("m", 4, HALF)]);
+        assert_eq!(m.picture("emissiveTexture"), Some((8, [0, 138, 138, 255])));
+    }
+
+    #[test]
+    fn glow_of_other_shaders_needs_a_real_picture() {
         let of = |edge, scale| {
             let vectors = [("g_vSelfIllumTint1", [0.5, 1.0, 0.25, 0.0])];
-            made(material("pbr.vfx", &[], &[("g_flSelfIllumScale1", scale)], &vectors, &[("g_tSelfIllumMask", "t.vtex")]), &[("t", edge, RED)])
+            made(material("other.vfx", &[], &[("g_flSelfIllumScale1", scale)], &vectors, &[("g_tSelfIllumMask", "t.vtex")]), &[("t", edge, RED)])
         };
         let m = of(8, 3.0);
         m.near("emissiveFactor", &[0.5, 1.0, 0.25]);
