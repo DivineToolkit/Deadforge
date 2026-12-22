@@ -154,7 +154,8 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
   }
 
   async function revertAll() {
-    await invoke("anim_revert", { graph: null });
+    const dropped = await invoke<string[]>("anim_revert", { graph: null });
+    setErr(dropped.join(" · "));
     await Promise.all([loadView(), loadGraphs(), refreshEdits()]);
   }
 

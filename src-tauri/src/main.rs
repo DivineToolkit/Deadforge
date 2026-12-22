@@ -1839,18 +1839,32 @@ struct CameraReport {
 
 /// Physics on `models` tuned again with its own settings after an edit below it changed (the
 /// camera repair added or reverted); dropped when it no longer applies.
-fn retune_physics(state: &AppState, models: &[String]) {
-    let Ok(v) = view(state) else { return };
+/// Says which edits were dropped because they failed, and why.
+fn retune_physics(state: &AppState, models: &[String]) -> Vec<String> {
     let e = state.edits();
+    let v = match view(state) {
+        Ok(v) => v,
+        Err(x) => return models.iter().filter(|m| e.phys_edits.contains_key(*m)).map(|m| format!("physics of {m} not tuned again: {x}")).collect(),
+    };
+    let mut notes = Vec::new();
     for m in models {
         let Some(p) = e.phys_edits.get(m) else { continue };
         let redone = physics::retune(&v, m, &p.settings);
         let mut g = held(&state.store);
         match redone {
-            Ok(Some(x)) => g.phys_edits.insert(m.clone(), x),
-            _ => g.phys_edits.remove(m),
-        };
+            Ok(Some(x)) => {
+                g.phys_edits.insert(m.clone(), x);
+            }
+            Ok(None) => {
+                g.phys_edits.remove(m);
+            }
+            Err(x) => {
+                g.phys_edits.remove(m);
+                notes.push(format!("physics of {m} dropped, it no longer applies: {x}"));
+            }
+        }
     }
+    notes
 }
 
 /// An earlier build could move the menu camera points in a hero's model; put them back to the
@@ -1870,13 +1884,13 @@ fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) -> Option
         (Ok(g), Ok(m)) => (g, m),
         (Err(e), _) | (_, Err(e)) => return failed(e.to_string()),
     };
-    let r = match dl_vfx::anim::restore_menu_cameras(&mine, &game) {
+    let mut r = match dl_vfx::anim::restore_menu_cameras(&mine, &game) {
         Ok(r) => r,
         Err(e) => return failed(e),
     };
-    if let (Some(fixed), false) = (r.bytes, stored) {
+    if let (Some(fixed), false) = (r.bytes.take(), stored) {
         held(&state.store).clip_edits.insert(model.to_string(), fixed.into());
-        retune_physics(state, &[model.to_string()]);
+        r.skipped.extend(retune_physics(state, &[model.to_string()]));
         held(&state.preview_cache).clear();
     }
     (!r.repaired.is_empty() || !r.skipped.is_empty()).then_some(CameraReport { changed: r.repaired, skipped: r.skipped, error: None })
@@ -2256,13 +2270,14 @@ fn anim_loop(graph: String, slot: usize, on: Option<bool>, state: State<AppState
     store_graph_edit(&state, graph, &b, swaps, loops)
 }
 
-/// Drop animation swaps (`None` = all graphs).
+/// Drop animation swaps (`None` = all graphs). Says which physics edits built on them had to go, and why.
 #[tauri::command]
-fn anim_revert(graph: Option<String>, state: State<AppState>) {
+fn anim_revert(graph: Option<String>, state: State<AppState>) -> Vec<String> {
     let mut g = held(&state.store);
     match graph {
         Some(x) => {
             g.anim_edits.remove(&x);
+            Vec::new()
         }
         None => {
             let repaired: Vec<String> = g.clip_edits.keys().filter(|p| p.ends_with(".vmdl_c")).cloned().collect();
@@ -2273,8 +2288,9 @@ fn anim_revert(graph: Option<String>, state: State<AppState>) {
             g.placed_clips.clear();
             drop(g);
             // Physics built on a repaired model follows it back.
-            retune_physics(&state, &repaired);
+            let notes = retune_physics(&state, &repaired);
             held(&state.preview_cache).clear();
+            notes
         }
     }
 }
@@ -3324,6 +3340,18 @@ mod store_tests {
 
     fn phys() -> PhysEdit {
         PhysEdit { bytes: Blob::from_static(b"p"), settings: Default::default(), skipped: 0 }
+    }
+
+    #[test]
+    fn physics_that_no_longer_tunes_is_dropped_with_a_note() {
+        let (_dir, layers) = game_with("retune", vec![("models/x.vmdl_c".into(), b"not a model".to_vec())]);
+        let state = super::AppState::default();
+        *super::held(&state.vpk) = Some(layers);
+        let settings = serde_json::from_value(serde_json::json!({ "added": [{ "bones": ["a", "b"] }] })).unwrap();
+        super::held(&state.store).phys_edits.insert("models/x.vmdl_c".into(), PhysEdit { bytes: Blob::from_static(b"p"), settings, skipped: 0 });
+        let notes = super::retune_physics(&state, &["models/x.vmdl_c".into()]);
+        assert!(state.edits().phys_edits.is_empty());
+        assert!(notes.len() == 1 && notes[0].contains("models/x.vmdl_c"), "{notes:?}");
     }
 
     #[test]
