@@ -688,3 +688,20 @@ fn a_texture_made_for_a_material_names_it() {
     let e = error(edit(&h, "texture_alpha", json!({ "path": made, "pngPath": cut_out })));
     assert_eq!(e, format!("This texture was made for {A}. Open that material and add the transparency there."));
 }
+
+#[test]
+fn a_renamed_hero_goes_by_the_new_name_at_once() {
+    let f = Files::new();
+    let paths = &dl_data::newest().paths.localization;
+    let dir = f.citadel().join(&paths.hero_names);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(&paths.hero_names_english), "\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"hero_astro:n\" \"Holliday\"\r\n\t}\r\n}\r\n").unwrap();
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    let name = || h.call("hero_names", json!({})).ok()["astro"].clone();
+    assert_eq!(name(), "Holliday");
+    edit(&h, "hero_name_set", json!({ "code": "astro", "name": "Doc" })).ok();
+    assert_eq!(name(), "Doc");
+    h.call("undo", json!({})).ok();
+    assert_eq!(name(), "Holliday");
+}

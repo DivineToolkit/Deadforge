@@ -400,17 +400,13 @@ pub fn game_pak() -> Option<PathBuf> {
 /// Hero code names (`astro`) -> their names in game (`Holliday`), from the game's own text.
 #[tauri::command(async)]
 pub fn hero_names(state: State<AppState>) -> BTreeMap<String, String> {
-    let citadel = state
-        .vpk
-        .lock()
-        .unwrap()
-        .clone()
-        .and_then(|l| l.base().and_then(|b| b.dir_path().parent().map(|p| p.to_path_buf())))
-        .or_else(|| game_pak().and_then(|p| p.parent().map(|p| p.to_path_buf())));
-    let Some(c) = citadel else { return BTreeMap::new() };
+    // A rename not packed yet counts.
+    if let Some(m) = super::view(&state).ok().and_then(|v| crate::select::english_names(&v)).map(|b| names_in(&b)).filter(|m| !m.is_empty()) {
+        return m;
+    }
     let l = &dl_data::newest().paths.localization;
-    let f = c.join(&l.hero_names).join(&l.hero_names_english);
-    std::fs::read(f).map(|b| names_in(&b)).unwrap_or_default()
+    let file = game_pak().and_then(|p| std::fs::read(p.parent()?.join(&l.hero_names).join(&l.hero_names_english)).ok());
+    file.map(|b| names_in(&b)).unwrap_or_default()
 }
 
 /// Hero code names -> names: the tokens the game stores as `hero_<code>`, case ignored, the last value winning.

@@ -542,6 +542,12 @@ pub(crate) fn name_bytes(l: &Layers, path: &str) -> Option<Vec<u8>> {
     l.read(path).ok().or_else(|| std::fs::read(citadel(l)?.join(path)).ok())
 }
 
+/// The English name file as it is now.
+pub(crate) fn english_names(v: &View) -> Option<Vec<u8>> {
+    let path = name_files(v.layers()).into_iter().find(|p| p.ends_with("_english.txt"))?;
+    edited_bytes(v, &path).or_else(|| name_bytes(v.layers(), &path))
+}
+
 fn edited_bytes(v: &View, path: &str) -> Option<Vec<u8>> {
     v.edit(Kind::Texture, path).map(|b| b.to_vec())
 }

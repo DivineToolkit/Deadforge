@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
 let cache: Promise<Record<string, string>> | null = null;
+// A hero may have been renamed.
+window.addEventListener("df-edits", () => (cache = null));
 
 export function heroNames(): Promise<Record<string, string>> {
   if (!cache)
@@ -37,9 +39,13 @@ export function useHeroNames(): Record<string, string> {
   const [m, setM] = useState<Record<string, string>>({});
   useEffect(() => {
     let live = true;
-    void heroNames().then((x) => live && setM(x));
+    // The same names keep their object, so nothing is worked out again.
+    const load = () => void heroNames().then((x) => live && setM((old) => (JSON.stringify(old) === JSON.stringify(x) ? old : x)));
+    load();
+    window.addEventListener("df-edits", load);
     return () => {
       live = false;
+      window.removeEventListener("df-edits", load);
     };
   }, []);
   return m;
