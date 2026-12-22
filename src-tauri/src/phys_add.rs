@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-// Bind poses, the FeModel and skin weights are still read here: s2-model has no typed views of them yet.
-use morphic::model::{decode_fe_model, decode_skeleton, Skeleton};
+// Bind poses and skin weights are still read here.
+use morphic::model::{decode_skeleton, Skeleton};
 use s2_kv3::{Compression, Document, Node, Path, Val, Value};
 use s2_model::{Limits, Model};
 use serde::{Deserialize, Serialize};
@@ -1201,12 +1201,17 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     model.set_physics(block).map_err(e)?;
     let model = model.to_bytes().map_err(e)?;
     // Must read back as built.
-    let back = decode_fe_model(&model).ok_or("the model does not read back with its new physics")?;
-    if back.nodes.len() != nodes || back.rods.len() != rods {
+    let back = read_back(&model)?.ok_or("the model does not read back with its new physics")?;
+    if back.len() != nodes || back.rods.len() != rods {
         return Err("the model does not read back the same with its new physics".into());
     }
     decode_skeleton(&model).map_err(e)?;
     Ok(model)
+}
+
+/// The cloth model of a model just written, as the game will read it.
+fn read_back(model: &[u8]) -> R<Option<s2_model::FeModel>> {
+    parse(model)?.fe_model().map_err(|e| format!("the model does not read back with its new physics: {e}"))
 }
 
 fn fe_value(bytes: &[u8]) -> Option<Value> {
@@ -1655,8 +1660,8 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
     shape_from(&mut doc, &donors);
     model.set_physics(encode(&phys, &doc, out)?).map_err(|x| e(&x))?;
     let model = model.to_bytes().map_err(|x| e(&x))?;
-    match decode_fe_model(&model) {
-        Some(b) if b.nodes.len() == nodes => Ok(model),
+    match read_back(&model)? {
+        Some(b) if b.len() == nodes => Ok(model),
         _ => Err("the model does not read back with its loosened physics".into()),
     }
 }
