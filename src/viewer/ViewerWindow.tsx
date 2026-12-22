@@ -158,6 +158,9 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
   }, [autoNext, step]);
 
   const cur = clips.find((c) => c.index === current) ?? null;
+  // The list holds hundreds of clips: keep the played one in sight.
+  const row = useRef<HTMLButtonElement>(null);
+  useEffect(() => row.current?.scrollIntoView({ block: "nearest" }), [current, tab]);
 
   return (
     <div className="vw-body">
@@ -183,6 +186,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
               {visible.map((c) => (
                 <button
                   key={c.index}
+                  ref={c.index === current ? row : undefined}
                   className={"vw-clip" + (c.index === current ? " sel" : "")}
                   onClick={() => play(c.index)}
                   title={c.name}
