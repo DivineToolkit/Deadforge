@@ -23,11 +23,11 @@ type PhysModel = { path: string; dynamic: number; origin: "mod" | "game"; error?
 
 type Summary = { clips: ClipInfo[]; constraints?: BoneConstraint[] };
 
-/** The clip to start with: a run or walk forward, else an idle, else the first. */
+/** The clip to start with: an upright run or walk forward, else an idle, else the first. */
 function defaultClip(clips: ClipInfo[]): ClipInfo | undefined {
   const ok = clips.filter((c) => !c.additive);
   const by = (re: RegExp) => ok.find((c) => re.test(c.name));
-  return by(/^primary_run_n$/i) ?? by(/(^|_)run_n$/i) ?? by(/^run_?f(orward|wd)?$/i) ?? by(/run.*f(orward|wd)/i) ?? by(/^run/i) ?? by(/run/i) ?? by(/walk/i) ?? by(/idle/i) ?? ok[0];
+  return by(/^primary_run_n$/i) ?? by(/^(?!.*crouch)(.*_)?run_n$/i) ?? by(/^run_?f(orward|wd)?$/i) ?? by(/run.*f(orward|wd)/i) ?? by(/^run/i) ?? by(/run/i) ?? by(/walk/i) ?? by(/idle/i) ?? ok[0];
 }
 
 /** One game clip of `path`: `u32 LE json_len`, info JSON, then a bones-only glb. */
