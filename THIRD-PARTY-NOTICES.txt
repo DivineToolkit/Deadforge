@@ -7,6 +7,20 @@ Deadforge is not affiliated with or endorsed by Valve. Deadlock and its assets b
 Uses LAME (LGPL) for MP3 encoding. LAME: https://www.mp3dev.org
 LAME and the two libraries that call it (mp3lame-sys, mp3lame-encoder) are covered by the GNU Lesser General Public License. The texts of that licence and of the GNU General Public License are below. You may change these libraries and build Deadforge again with your version: Deadforge's complete source is public, and nothing in its terms forbids this or taking the program apart to look for errors in such a change.
 
+Source code
+Deadforge: https://github.com/DivineToolkit/Deadforge
+The deadlock-toolkit libraries it is built with: https://github.com/DivineToolkit/deadlock-toolkit
+Each release is tagged in both repositories with its version number.
+This copy is Deadforge v0.2.0, built with deadlock-toolkit commit 9e34ffbfcf5408de466f15606746bb01015f33aa.
+
+To build Deadforge with a changed MP3 encoder (on Windows, with Rust, Node.js, pnpm and the Tauri command line tool):
+1. Clone both repositories at the release's tag, the toolkit as DTK/deadlock-toolkit beside the Deadforge folder.
+2. Put the source of the library you change (mp3lame-sys, which contains LAME, or mp3lame-encoder) in a folder, with its name and version number as before.
+3. Add to Deadforge's Cargo.toml, naming that folder:
+       [patch.crates-io]
+       mp3lame-sys = { path = "../mp3lame-sys" }
+4. In the Deadforge folder run `pnpm install`, then `cargo tauri build`.
+
 The source of every library here can be downloaded from the address beside its name. The libraries under the Mozilla Public License 2.0 are used unchanged.
 
 ================================================================================
@@ -257,6 +271,8 @@ scheduler 0.23.2: MIT. https://www.npmjs.com/package/scheduler/v/0.23.2
 three 0.170.0: MIT. https://www.npmjs.com/package/three/v/0.170.0
 Rust standard library (MIT OR Apache-2.0, https://github.com/rust-lang/rust)
 NSIS, the installer (https://nsis.sourceforge.io)
+nsis_tauri_utils, used by the installer (MIT OR Apache-2.0, https://github.com/tauri-apps/nsis-tauri-utils)
+Vite's preload helper, built into the page (MIT, https://github.com/vitejs/vite)
 vpkmerge (MIT, https://github.com/Slush97/vpkmerge): the voiceline index follows its catalog
 deadlock-toolkit (Apache-2.0, https://github.com/DivineToolkit/deadlock-toolkit)
 
@@ -11262,6 +11278,58 @@ SPECIAL EXCEPTION FOR LZMA COMPRESSION MODULE
 ---------------------------------------------
 
 Igor Pavlov and Amir Szekely, the authors of the LZMA compression module for NSIS, expressly permit you to statically or dynamically link your code (or bind by name) to the files from the LZMA compression module for NSIS without subjecting your linked code to the terms of the Common Public license version 1.0. Any modifications or additions to files from the LZMA compression module for NSIS, however, are subject to the terms of the Common Public License version 1.0.
+
+================================================================================
+For nsis_tauri_utils, used by the installer (MIT OR Apache-2.0, https://github.com/tauri-apps/nsis-tauri-utils):
+================================================================================
+
+MIT License
+
+Copyright (c) 2019 - 2022 Tauri Programme within The Commons Conservancy
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+For Vite's preload helper, built into the page (MIT, https://github.com/vitejs/vite):
+================================================================================
+
+MIT License
+
+Copyright (c) 2019-present, VoidZero Inc. and Vite contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ================================================================================
 For deadlock-toolkit (Apache-2.0, https://github.com/DivineToolkit/deadlock-toolkit):

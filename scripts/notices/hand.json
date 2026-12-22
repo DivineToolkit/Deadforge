@@ -30,6 +30,8 @@
   "parts": [
     { "title": "Rust standard library (MIT OR Apache-2.0, https://github.com/rust-lang/rust)", "texts": ["rust-std.txt"] },
     { "title": "NSIS, the installer (https://nsis.sourceforge.io)", "texts": ["nsis.txt"] },
+    { "title": "nsis_tauri_utils, used by the installer (MIT OR Apache-2.0, https://github.com/tauri-apps/nsis-tauri-utils)", "texts": ["nsis-tauri-utils.txt"] },
+    { "title": "Vite's preload helper, built into the page (MIT, https://github.com/vitejs/vite)", "texts": ["vite.txt"] },
     { "title": "vpkmerge (MIT, https://github.com/Slush97/vpkmerge): the voiceline index follows its catalog", "texts": ["vpkmerge.txt"] }
   ]
 }

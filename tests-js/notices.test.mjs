@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { collect, render } from "../scripts/notices.mjs";
+import { builtFrom, collect, render, uncommitted } from "../scripts/notices.mjs";
 
 const pkg = (name, texts = ["text of " + name], license = "MIT") => ({ name, version: "1.0.0", license, url: "u", texts, read: (f) => `${name}/${f}` });
 const none = { packages: {}, parts: [] };
@@ -34,8 +34,15 @@ test("a text shared by packages is written once", () => {
   assert.match(got, /For a 1\.0\.0, b 1\.0\.0:/);
 });
 
+test("the commit built from does not make the notices stale", () => {
+  const a = builtFrom("0.2.0", "a".repeat(40));
+  assert.match(a, /v0\.2\.0.*commit aaaa/);
+  assert.equal(uncommitted(`x\n${a}\ny`), uncommitted(`x\n${builtFrom("0.2.0", null)}\ny`));
+  assert.notEqual(uncommitted(a), uncommitted(builtFrom("0.3.0", null)));
+});
+
 test("the committed notices are current and name what they must", () => {
   execFileSync(process.execPath, ["scripts/notices.mjs", "--check"], { stdio: "inherit" });
   const file = readFileSync("THIRD-PARTY-NOTICES.txt", "utf8");
-  for (const s of ["Uses LAME (LGPL) for MP3 encoding", "GNU GENERAL PUBLIC LICENSE", "not affiliated with or endorsed by Valve", "SIL OPEN FONT LICENSE", "Intel Corporation", "Yann Collet"]) assert.ok(file.includes(s), s);
+  for (const s of ["Uses LAME (LGPL) for MP3 encoding", "GNU GENERAL PUBLIC LICENSE", "not affiliated with or endorsed by Valve", "SIL OPEN FONT LICENSE", "Intel Corporation", "Yann Collet", "https://github.com/DivineToolkit/Deadforge", "[patch.crates-io]", "nsis_tauri_utils", "VoidZero"]) assert.ok(file.includes(s), s);
 });

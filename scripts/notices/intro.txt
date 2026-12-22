@@ -7,4 +7,18 @@ Deadforge is not affiliated with or endorsed by Valve. Deadlock and its assets b
 Uses LAME (LGPL) for MP3 encoding. LAME: https://www.mp3dev.org
 LAME and the two libraries that call it (mp3lame-sys, mp3lame-encoder) are covered by the GNU Lesser General Public License. The texts of that licence and of the GNU General Public License are below. You may change these libraries and build Deadforge again with your version: Deadforge's complete source is public, and nothing in its terms forbids this or taking the program apart to look for errors in such a change.
 
+Source code
+Deadforge: https://github.com/DivineToolkit/Deadforge
+The deadlock-toolkit libraries it is built with: https://github.com/DivineToolkit/deadlock-toolkit
+Each release is tagged in both repositories with its version number.
+{built-from}
+
+To build Deadforge with a changed MP3 encoder (on Windows, with Rust, Node.js, pnpm and the Tauri command line tool):
+1. Clone both repositories at the release's tag, the toolkit as DTK/deadlock-toolkit beside the Deadforge folder.
+2. Put the source of the library you change (mp3lame-sys, which contains LAME, or mp3lame-encoder) in a folder, with its name and version number as before.
+3. Add to Deadforge's Cargo.toml, naming that folder:
+       [patch.crates-io]
+       mp3lame-sys = { path = "../mp3lame-sys" }
+4. In the Deadforge folder run `pnpm install`, then `cargo tauri build`.
+
 The source of every library here can be downloaded from the address beside its name. The libraries under the Mozilla Public License 2.0 are used unchanged.

@@ -1,7 +1,8 @@
-// Writes THIRD-PARTY-NOTICES.txt: `node scripts/notices.mjs`. With --check it only says whether the file is current.
+// Writes THIRD-PARTY-NOTICES.txt: `node scripts/notices.mjs`. With --check it only says whether the file is current,
+// with --build (before a release build) a failure keeps the file as it is.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -105,22 +106,48 @@ function npm() {
   return [{ name: `${app.name} (package.json)`, version: app.version, license: app.license, own: true }, ...[...found.values()].sort(byName)];
 }
 
+/** The line that says what this copy was built from; `commit` is the toolkit's, null outside a git checkout. */
+export const builtFrom = (version, commit) =>
+  commit
+    ? `This copy is Deadforge v${version}, built with deadlock-toolkit commit ${commit}.`
+    : `This copy is Deadforge v${version}. It was built outside a git checkout, so the toolkit commit is not recorded here: use the toolkit's tag v${version}.`;
+
+/** `text` without the toolkit commit, which changes while the rest does not. */
+export const uncommitted = (text) => text.replace(/^(This copy is Deadforge v[\w.-]*\w).*$/m, "$1");
+
+function headOf(dir) {
+  if (!dir || !existsSync(join(dir, ".git"))) return null;
+  try {
+    return execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return null;
+  }
+}
+
 export function notices() {
   const handText = (f) => readFileSync(join(HAND, f), "utf8");
   const hand = JSON.parse(handText("hand.json"));
   const all = [...crates(), ...npm()];
+  const toolkit = all.find((p) => p.own && p.dir && relative(ROOT, p.dir).startsWith(".."));
+  const { version } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  const intro = handText("intro.txt").replace("{built-from}", builtFrom(version, headOf(toolkit && resolve(toolkit.dir, "../.."))));
   // What the own crates of other folders ask to pass on.
   const passed = [...new Set(all.filter((p) => p.own && p.dir).map((p) => resolve(p.dir, "../../NOTICE")))].filter(existsSync);
   const parts = hand.parts.map((p) => ({ title: p.title, texts: p.texts.map(handText) }));
   parts.push(...passed.map((f) => ({ title: "deadlock-toolkit (Apache-2.0, https://github.com/DivineToolkit/deadlock-toolkit)", texts: [readFileSync(f, "utf8")] })));
-  return render(handText("intro.txt"), collect(all, hand, handText), parts);
+  return render(intro, collect(all, hand, handText), parts);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const text = notices();
-  if (!process.argv.includes("--check")) writeFileSync(OUT, text);
-  else if (!existsSync(OUT) || clean(readFileSync(OUT, "utf8")) !== clean(text)) {
-    console.error("THIRD-PARTY-NOTICES.txt is out of date: run `node scripts/notices.mjs`.");
-    process.exit(1);
+  try {
+    const text = notices();
+    if (!process.argv.includes("--check")) writeFileSync(OUT, text);
+    else if (!existsSync(OUT) || uncommitted(clean(readFileSync(OUT, "utf8"))) !== uncommitted(clean(text))) {
+      console.error("THIRD-PARTY-NOTICES.txt is out of date: run `node scripts/notices.mjs`.");
+      process.exit(1);
+    }
+  } catch (e) {
+    if (!process.argv.includes("--build")) throw e;
+    console.warn(`THIRD-PARTY-NOTICES.txt was not written again: ${e.message}`);
   }
 }
