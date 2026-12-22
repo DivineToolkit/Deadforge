@@ -45,10 +45,14 @@ export function useHeroNames(): Record<string, string> {
   return m;
 }
 
+const words = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");
+
 /** "Holliday (astro)", or the code alone when the game has no name for it. */
 export function heroLabel(code: string | null | undefined, names: Record<string, string>): string {
   if (!code) return "–";
   const c = code.toLowerCase();
+  if (c === "(none)") return "No hero";
+  if (c.startsWith("npc_")) return words(c.slice(4));
   const n = names[c];
   if (n) return n.toLowerCase() !== c ? `${n} (${code})` : n;
   // Given a name (a graph variation such as "holliday"): add its code.

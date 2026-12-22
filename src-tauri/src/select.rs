@@ -140,6 +140,11 @@ fn hero_list(state: &State<AppState>) -> Result<Arc<Vec<Hero>>, String> {
     Ok(list)
 }
 
+/// Code names of the heroes the select screen shows; none when the game's lists cannot be read.
+pub(crate) fn hero_codes(state: &State<AppState>) -> BTreeSet<String> {
+    hero_list(state).map(|l| l.iter().map(|h| h.code.clone()).collect()).unwrap_or_default()
+}
+
 fn hero(state: &State<AppState>, code: &str) -> Result<Hero, String> {
     hero_list(state)?.iter().find(|h| h.code == code).cloned().ok_or_else(|| format!("no hero called {code}"))
 }

@@ -116,6 +116,8 @@ export type VoiceFacets = {
 export type VoiceInfo = {
   facets: VoiceFacets;
   all_heroes: Facet[];
+  /** Speakers that are no playable hero. */
+  others: Facet[];
   /** Heroes shown; null = all (the opened VPK is the game itself). */
   scope: string[] | null;
   /** Heroes found from the opened VPK's own files. */

@@ -988,8 +988,10 @@ fn extract_entries(paths: Vec<String>, out_dir: String, state: State<AppState>) 
 struct VoiceInfo {
     /// Filter choices for the lines currently in scope.
     facets: Facets,
-    /// Every hero that has voice events, to pick more from.
+    /// Every playable hero that has voice events, to pick more from.
     all_heroes: Vec<Facet>,
+    /// The other speakers: shopkeeper, announcers, lines without a hero.
+    others: Vec<Facet>,
     /// Heroes in scope; `None` = all (the opened VPK is the game itself).
     scope: Option<Vec<String>>,
     /// Heroes found from the opened VPK's own files.
@@ -1000,10 +1002,25 @@ fn voice_info(state: &State<AppState>) -> Result<VoiceInfo, String> {
     let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
     let full = state.voice_full.lock().unwrap().clone().ok_or("voicelines not loaded")?;
     let vpk = open_archive(state)?;
-    let heroes = full.heroes();
-    let detected = if vpk.has_base() { dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path()), &heroes) } else { Vec::new() };
+    let playable = playable(state, full.heroes());
+    let detected = if vpk.has_base() { speakers_in(&vpk, &full, &playable) } else { Vec::new() };
     let scope = if vpk.has_base() { Some(state.voice_scope.lock().unwrap().clone().unwrap_or(detected.clone())) } else { None };
-    Ok(VoiceInfo { facets: idx.facets(), all_heroes: full.facets().heroes, scope, detected })
+    let (all_heroes, others) = full.facets().heroes.into_iter().partition(|h| playable.contains(&h.id));
+    Ok(VoiceInfo { facets: idx.facets(), all_heroes, others, scope, detected })
+}
+
+/// Those of `heroes` the hero select screen shows; all of them when it cannot be read.
+fn playable(state: &State<AppState>, heroes: Vec<String>) -> Vec<String> {
+    let known: std::collections::BTreeSet<String> = select::hero_codes(state);
+    heroes.into_iter().filter(|h| known.is_empty() || known.contains(h)).collect()
+}
+
+/// Whose voicelines a mod has: heroes named in its paths, and other speakers it has clips of.
+fn speakers_in(vpk: &Layers, full: &VoiceIndex, playable: &[String]) -> Vec<String> {
+    let mut found = dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path()), &full.heroes());
+    let more = full.other_speakers(playable, |c| vpk.top().get(c).is_some());
+    found.extend(more.into_iter().filter(|s| !found.contains(s)).collect::<Vec<_>>());
+    found
 }
 
 /// Build (or reuse) the voiceline index. A mod VPK shows voicelines only for the
@@ -1014,8 +1031,7 @@ fn voice_open(state: State<AppState>) -> Result<VoiceInfo, String> {
         let vpk = open_archive(&state)?;
         let full = Arc::new(VoiceIndex::build(&vpk).map_err(|e| e.to_string())?);
         let scoped = if vpk.has_base() {
-            let heroes = full.heroes();
-            let det = dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path()), &heroes);
+            let det = speakers_in(&vpk, &full, &playable(&state, full.heroes()));
             *state.voice_scope.lock().unwrap() = None;
             Arc::new(full.only_heroes(&det))
         } else {
@@ -1737,7 +1753,7 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
         })
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(VfxList { heroes, detected, all_heroes: known, files })
+    Ok(VfxList { heroes, detected, all_heroes: playable(&state, known), files })
 }
 
 /// The whole decoded particle file as JSON text, for the live preview.

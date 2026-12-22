@@ -255,3 +255,26 @@ fn a_second_hero_keeps_the_first_heros_clip() {
         }
     });
 }
+
+/// The voice page offers the heroes of the select screen, the others apart, and shows a mod's lines that no hero says.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn the_voice_page_tells_heroes_from_other_voices() {
+    let votes = |v: &VpkArchive| {
+        let of = |p: &&str| p.starts_with("sounds/ui/ui_prematch_vote_") && p.ends_with(".vsnd_c");
+        v.entries().iter().map(|e| e.path()).filter(of).map(|p| (p.to_string(), super::inputs::read(v, p))).collect::<Vec<_>>()
+    };
+    with_mod("votes", votes, |h| {
+        let info = h.call("voice_open", json!({})).ok().clone();
+        let ids = |v: &Value| v.as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let (heroes, others) = (ids(&info["all_heroes"]), ids(&info["others"]));
+        let select = h.call("select_heroes", json!({})).ok().clone();
+        let playable: Vec<&str> = select.as_array().unwrap().iter().map(|x| x["code"].as_str().unwrap()).collect();
+        assert!(heroes.len() > 30 && heroes.iter().all(|x| playable.contains(&x.as_str())), "{heroes:?}");
+        assert!(others.iter().any(|x| x == "npc_shopkeeper") && others.iter().all(|x| !playable.contains(&x.as_str())), "{others:?}");
+        assert_eq!(info["scope"], json!([dl_voice::NO_HERO]));
+        assert_eq!(ids(&info["facets"]["heroes"]), [dl_voice::NO_HERO]);
+        let list = h.call("vfx_list", json!({ "includeGame": false, "heroes": null })).ok().clone();
+        assert!(list["all_heroes"].as_array().unwrap().iter().all(|x| playable.contains(&x.as_str().unwrap())), "{}", list["all_heroes"]);
+    });
+}

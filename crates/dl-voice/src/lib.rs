@@ -178,10 +178,17 @@ impl VoiceIndex {
         set.into_iter().map(str::to_owned).collect()
     }
 
-    /// A copy holding only the events of the given heroes.
+    /// A copy holding only the events of the given heroes (or `NO_HERO`).
     pub fn only_heroes(&self, heroes: &[String]) -> VoiceIndex {
-        let lines = self.lines.iter().filter(|l| l.hero.as_ref().is_some_and(|h| heroes.contains(h))).cloned().collect();
+        let lines = self.lines.iter().filter(|l| heroes.iter().any(|h| h == l.speaker())).cloned().collect();
         Self::from_lines(lines)
+    }
+
+    /// Speakers that are no playable hero and have a clip `own` says is the mod's.
+    pub fn other_speakers(&self, playable: &[String], own: impl Fn(&str) -> bool) -> Vec<String> {
+        let lines = self.lines.iter().filter(|l| !playable.iter().any(|h| h == l.speaker()));
+        let set: std::collections::BTreeSet<&str> = lines.filter(|l| l.clips.iter().any(|c| own(c))).map(VoiceLine::speaker).collect();
+        set.into_iter().map(str::to_owned).collect()
     }
 
     pub fn facets(&self) -> Facets {
@@ -194,7 +201,7 @@ impl VoiceIndex {
         }
         Facets {
             total: self.lines.len(),
-            heroes: tally(self.lines.iter().map(|l| l.hero.as_deref().unwrap_or("(none)"))),
+            heroes: tally(self.lines.iter().map(|l| l.speaker())),
             categories: tally(self.lines.iter().map(|l| l.category.as_str())),
             groups: order_groups(tally(self.lines.iter().map(|l| l.group.as_str()))),
             perspectives: tally(self.lines.iter().map(|l| l.perspective.as_str())),
@@ -211,7 +218,7 @@ impl VoiceIndex {
         let f = f.clone();
         self.lines.iter().zip(self.haystack.iter()).filter_map(move |(l, hay)| {
             if let Some(h) = &f.hero {
-                if l.hero.as_deref().unwrap_or("(none)") != h {
+                if l.speaker() != h {
                     return None;
                 }
             }
@@ -450,6 +457,16 @@ pub fn spread_files(lines: &[Vec<String>], files: usize, seed: u64) -> Vec<(Stri
         }
     }
     out
+}
+
+/// The speaker of lines no hero says.
+pub const NO_HERO: &str = "(none)";
+
+impl VoiceLine {
+    /// The hero's code name, or [`NO_HERO`].
+    pub fn speaker(&self) -> &str {
+        self.hero.as_deref().unwrap_or(NO_HERO)
+    }
 }
 
 /// Which heroes a mod is for, judged from its own file paths: a folder named
@@ -758,6 +775,22 @@ mod tests {
         assert_eq!(s.len(), 1);
         assert_eq!(s.facets().heroes.len(), 1);
         assert_eq!(idx.only_heroes(&[]).len(), 0);
+    }
+
+    #[test]
+    fn a_mod_with_lines_no_hero_says_shows_them() {
+        let mut vote = line("ui_vote_01", "a", Some(1.0), &["sounds/ui/vote_01.vsnd_c"]);
+        vote.hero = None;
+        let idx = VoiceIndex::from_lines(vec![
+            vote,
+            line("npc_shop_hello_01", "npc_shop", Some(1.0), &["sounds/vo/shop_01.vsnd_c"]),
+            line("a_kill_01", "a", Some(1.0), &["sounds/vo/a_01.vsnd_c"]),
+        ]);
+        let of = |own: &str| idx.other_speakers(&["a".to_string()], |c| c == own);
+        assert_eq!(of("sounds/ui/vote_01.vsnd_c"), [NO_HERO]);
+        assert_eq!(of("sounds/vo/shop_01.vsnd_c"), ["npc_shop"]);
+        assert!(of("sounds/vo/a_01.vsnd_c").is_empty());
+        assert_eq!(idx.only_heroes(&of("sounds/ui/vote_01.vsnd_c")).lines()[0].event, "ui_vote_01");
     }
 
     #[test]

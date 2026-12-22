@@ -602,6 +602,7 @@ You can undo it with Reset on the branch.`,
     );
   }
   if (!facets) return <p className="muted vo-msg">{loading ? "Reading voice files… (a few seconds)" : "…"}</p>;
+  const otherIds = new Set(info?.others.map((h) => h.id));
 
   const chips = (list: Facet[], key: "category" | "perspective" | "origin") => (
     <div className="vo-chips">
@@ -797,7 +798,7 @@ You can undo it with Reset on the branch.`,
                 </button>
               ))}
               {info.scope.length === 0 && (
-                <span className="muted small">No hero found in your VPK. Add one:</span>
+                <span className="muted small">Your mod has no voicelines yet. Pick whose lines to change:</span>
               )}
             </div>
             <select
@@ -805,13 +806,20 @@ You can undo it with Reset on the branch.`,
               onChange={(e) => e.target.value && setScope([...info.scope!, e.target.value])}
             >
               <option value="">+ add a hero…</option>
-              {info.all_heroes
-                .filter((h) => !info.scope!.includes(h.id))
-                .map((h) => (
-                  <option key={h.id} value={h.id}>
-                    {heroLabel(h.id, heroNames)} ({h.count})
-                  </option>
-                ))}
+              {[
+                ["Heroes", info.all_heroes] as const,
+                ["Other voices", info.others] as const,
+              ].map(([title, list]) => (
+                <optgroup key={title} label={title}>
+                  {list
+                    .filter((h) => !info.scope!.includes(h.id))
+                    .map((h) => (
+                      <option key={h.id} value={h.id}>
+                        {heroLabel(h.id, heroNames)} ({h.count})
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
             </select>
           </div>
         )}
@@ -821,7 +829,8 @@ You can undo it with Reset on the branch.`,
           <button className={"vo-face all" + (filter.hero ? "" : " on")} onClick={() => set({ hero: null, topic: null })} title="All heroes">
             All
           </button>
-          {[...facets.heroes]
+          {facets.heroes
+            .filter((h) => !otherIds.has(h.id))
             .sort((x, y) => heroLabel(x.id, heroNames).localeCompare(heroLabel(y.id, heroNames)))
             .map((h) => (
               <button key={h.id} className={"vo-face" + (filter.hero === h.id ? " on" : "")} onClick={() => set({ hero: filter.hero === h.id ? null : h.id, topic: null })} title={`${heroLabel(h.id, heroNames)}: ${h.count.toLocaleString()} lines`}>
@@ -829,6 +838,18 @@ You can undo it with Reset on the branch.`,
               </button>
             ))}
         </div>
+        {facets.heroes.some((h) => otherIds.has(h.id)) && (
+          <select value={filter.hero && otherIds.has(filter.hero) ? filter.hero : ""} onChange={(e) => set({ hero: e.target.value || null, topic: null })}>
+            <option value="">Other voices…</option>
+            {facets.heroes
+              .filter((h) => otherIds.has(h.id))
+              .map((h) => (
+                <option key={h.id} value={h.id}>
+                  {heroLabel(h.id, heroNames)} ({h.count})
+                </option>
+              ))}
+          </select>
+        )}
         </>}
         <label className="small">What</label>
         <div className="vo-chips">
