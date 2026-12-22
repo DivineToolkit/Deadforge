@@ -129,3 +129,27 @@ fn each_character_of_a_shared_folder_gets_its_own_clips() {
     );
     assert_eq!(counts, [(327, 18), (6, 3), (194, 9), (4, 5)]);
 }
+
+fn notes(_: &VpkArchive) -> Vec<(String, Vec<u8>)> {
+    vec![("notes.txt".into(), b"x".to_vec())]
+}
+
+/// Every hero the page lists has graphs, whatever capitals its name has.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn every_hero_has_its_menu_graph() {
+    with_mod("graphs", notes, |h| {
+        let heroes = h.call("anim_heroes", json!({})).ok().clone();
+        let mut without = Vec::new();
+        for hero in heroes.as_array().unwrap().iter().map(|x| x["variation"].as_str().unwrap()) {
+            let graphs = h.call("anim_graphs", json!({ "variation": hero })).ok().clone();
+            assert!(!graphs.as_array().unwrap().is_empty(), "{hero}");
+            if !graphs.as_array().unwrap().iter().any(|g| g["name"] == "hero_ui") {
+                without.push(hero.to_string());
+            }
+        }
+        assert!(heroes.as_array().unwrap().len() > 30);
+        // Two leftovers of the game's own work have no menu graph.
+        assert_eq!(without, ["gen_man", "haze_wip"]);
+    });
+}

@@ -1933,6 +1933,8 @@ struct AnimGraphRow {
 fn anim_graphs(variation: String, state: State<AppState>) -> Result<Vec<AnimGraphRow>, String> {
     let layers = open_archive(&state)?;
     let edits = state.edits().anim_edits;
+    // Graphs name some heroes with capitals (`Bookworm`); file paths have none.
+    let variation = variation.to_lowercase();
     let exact = format!(".vnmgraph+{variation}.vnmgraph_c");
     let prefixed = format!(".vnmgraph+{variation}_");
     let graphs = dl_data::newest().paths.animation.graphs.as_str();
