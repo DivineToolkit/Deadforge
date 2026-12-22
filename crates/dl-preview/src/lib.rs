@@ -1,5 +1,4 @@
 //! Preview helpers: Source 2 resource bytes in, UI-friendly bytes out.
-//! Heavy lifting is done by `morphic` (MIT, from the vpkmerge project).
 
 pub mod constraints;
 pub use alpha_patch::{

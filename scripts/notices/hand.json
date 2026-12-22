@@ -10,10 +10,6 @@
     },
     "ispc_rt": { "texts": ["ispc_rt.txt"] },
     "lz4-sys": { "note": "Contains the LZ4 library.", "files": ["liblz4/lib/LICENSE"] },
-    "morphic": {
-      "note": "Contains code from ValveResourceFormat, TinyBCSharp and meshoptimizer.",
-      "texts": ["vpkmerge.txt", "meshoptimizer.txt"]
-    },
     "mp3lame-sys": {
       "note": "Contains LAME 3.100 (https://www.mp3dev.org). Copyright (c) 1999-2011 The LAME Project; 1999, 2000, 2001 Mark Taylor; 1998 Michael Cheng.",
       "files": ["lame-3.100/COPYING"],
