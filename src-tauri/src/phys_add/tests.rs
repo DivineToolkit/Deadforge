@@ -1523,10 +1523,22 @@ fn the_add_physics_page_reads_every_game_model_as_before() {
     }
     assert!(models > 200 && refused.is_empty() && hips_same == hips_n);
     assert!(only_old.keys().all(|k| k.contains("every bone was offered")), "{only_old:?}");
-    // Float rounding of two f32 chains; a flipped sign is the same turn.
-    assert!(dp < 2e-3 && dq < 1e-5, "{dp} {dq}");
+    // The older reader leaves bone scales out of positions; a flipped sign is the same turn.
+    assert!(dp < 0.04 && dq < 1e-5, "{dp} {dq}");
     assert!(only_new.keys().all(|k| k.contains("no weights") || k.contains("top four") || k.contains("bone -1")), "{only_new:?}");
     // Exact for the game build of 2026-12: a loss in a model the old reader could not read looks like any other.
     assert_eq!((models, bones, skin_same), (258, 25_697, 169));
     assert_eq!((gained, gained_models, lost, lost_models), (342, 59, 714, 30));
+}
+
+/// A bone's scale moves its children; its own turn stays a turn.
+#[test]
+fn a_scaled_bone_keeps_its_turn() {
+    let turn = [0.36, 0.48, 0.0, 0.8];
+    let at = |scale| Skel { names: vec!["a".into()], parents: vec![None], poses: vec![BonePose { position: [1.0, 2.0, 3.0], rotation: turn, scale }] };
+    for scale in [1.0, 0.5, 1.25] {
+        let (p, q) = pose(&at(scale), "a").unwrap();
+        assert_eq!(p, [1.0, 2.0, 3.0]);
+        assert!(qdist(q, turn.map(f64::from)).0 < 1e-6, "scale {scale}: {q:?}");
+    }
 }

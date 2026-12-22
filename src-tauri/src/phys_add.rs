@@ -487,22 +487,9 @@ impl Skel {
     pub(crate) fn read(m: &Model) -> R<Skel> {
         let bad = |e: s2_model::Error| format!("this model's skeleton does not read: {e}");
         let bones = m.skeleton().map_err(bad)?;
-        // Refuses a parent past the skeleton or a loop, so the walk below ends.
-        m.bind_pose().map_err(bad)?;
-        let parents: Vec<Option<usize>> = bones.iter().map(|b| usize::try_from(b.parent).ok()).collect();
-        // Parent scale left out of child positions: the meshes' stored inverse bind poses match that.
-        let mut poses: Vec<Option<BonePose>> = vec![None; bones.len()];
-        for start in 0..bones.len() {
-            let mut chain = vec![start];
-            while let Some(p) = parents[*chain.last().unwrap_or(&start)].filter(|&p| poses[p].is_none()) {
-                chain.push(p);
-            }
-            for &i in chain.iter().rev() {
-                let local = BonePose { position: bones[i].position, rotation: bones[i].rotation, scale: 1.0 };
-                poses[i] = Some(parents[i].and_then(|p| poses[p]).map_or(local, |up| up.then(&local)));
-            }
-        }
-        let poses = poses.into_iter().map(|p| p.unwrap_or(BonePose::IDENTITY)).collect();
+        // Refuses a parent past the skeleton or a loop, so walking up `parents` always ends.
+        let poses = m.bind_pose().map_err(bad)?;
+        let parents = bones.iter().map(|b| usize::try_from(b.parent).ok()).collect();
         Ok(Skel { names: bones.into_iter().map(|b| b.name).collect(), parents, poses })
     }
 
@@ -593,7 +580,7 @@ fn check(chains: &[AddChain], sk: &Skel, fe: &Value, parts: &HashSet<String>) ->
 fn pose(sk: &Skel, bone: &str) -> R<([f64; 3], [f64; 4])> {
     let p = sk.position(bone).map(|i| &sk.poses[i]).ok_or_else(|| format!("no bone {bone}"))?;
     // The quaternion of the rotation matrix, in the sign the game's own node rest poses mostly have.
-    let m = p.matrix().map(f64::from);
+    let m = BonePose { scale: 1.0, ..*p }.matrix().map(f64::from);
     let a: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| m[4 * c + r]));
     let t = a[0][0] + a[1][1] + a[2][2];
     let q = if t > 0.0 {
