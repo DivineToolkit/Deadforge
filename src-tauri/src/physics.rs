@@ -369,6 +369,7 @@ fn info_of(path: &str, bytes: &[u8], fe: &FeModel, edit: Option<&PhysEdit>) -> P
 pub fn phys_read(path: String, state: State<AppState>) -> Result<PhysInfo, String> {
     let edit = state.edits().phys_edits.get(&path).cloned();
     let mut bytes = current_model(&path, &state)?;
+    phys_add::checked(&bytes)?;
     if let Some(e) = &edit {
         bytes = with_added(bytes, &e.settings, &state)?;
     }
@@ -378,7 +379,9 @@ pub fn phys_read(path: String, state: State<AppState>) -> Result<PhysInfo, Strin
 /// The physics with bones added (nothing is saved): for the live preview.
 #[tauri::command(async)]
 pub fn phys_preview(path: String, settings: PhysSettings, state: State<AppState>) -> Result<PhysInfo, String> {
-    let bytes = with_added(current_model(&path, &state)?, &settings, &state)?;
+    let bytes = current_model(&path, &state)?;
+    phys_add::checked(&bytes)?;
+    let bytes = with_added(bytes, &settings, &state)?;
     let edit = state.edits().phys_edits.get(&path).cloned();
     Ok(read_info(&path, &bytes, edit.as_ref()))
 }
@@ -396,6 +399,9 @@ pub struct PhysModel {
     dynamic: usize,
     /// "mod" (in the opened VPK or replaced) or "game".
     origin: &'static str,
+    /// Why the model is not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 /// Models to tune or add physics to: the opened mod's own (and replaced ones), plus with `game` the
@@ -429,10 +435,14 @@ pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>,
     let v = super::view(&state)?;
     for (p, origin) in paths {
         if let Ok(b) = model_of(&v, &p) {
+            if let Err(e) = phys_add::checked(&b) {
+                out.push(PhysModel { path: p, dynamic: 0, origin, error: Some(e) });
+                continue;
+            }
             // Models without physics are listed too: it can be added to their bones.
             let dynamic = decode_fe_model(&b).map_or(0, |fe| fe.nodes.iter().filter(|n| !n.is_pinned()).count());
             if dynamic > 0 || morphic::model::decode_skeleton(&b).is_ok_and(|s| s.bones.len() > 1) {
-                out.push(PhysModel { path: p, dynamic, origin });
+                out.push(PhysModel { path: p, dynamic, origin, error: None });
             }
         }
     }
@@ -541,7 +551,7 @@ pub struct PhysApplied {
 
 /// The model `phys_apply` keeps for `bytes` and `settings`; `None` drops the edit.
 pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) -> Result<Option<(Vec<u8>, PhysApplied)>, String> {
-    phys_add::one_physics(&bytes)?;
+    phys_add::checked(&bytes)?;
     let added = settings.builds();
     if !added && decode_fe_model(&bytes).is_none() {
         // Physics was added to a model without any, and taken off again.

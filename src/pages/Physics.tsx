@@ -14,7 +14,7 @@ import { DEFAULT_GROUP, type PhysicsClip, type AddChain, type GroupSetting, type
 // three.js is big: only load it when this page shows a model.
 const PhysicsViewer = lazy(() => import("../components/PhysicsViewer"));
 
-type PhysModel = { path: string; dynamic: number; origin: "mod" | "game" };
+type PhysModel = { path: string; dynamic: number; origin: "mod" | "game"; error?: string };
 
 type Summary = { clips: ClipInfo[]; constraints?: BoneConstraint[] };
 
@@ -278,6 +278,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
               <span className="phys-model-name">{modelName(m.path)}</span>
               <span className="muted small">{m.dynamic ? `${m.dynamic} moving points` : "no physics yet"}</span>
               {m.origin === "mod" && <span className="tag">mod</span>}
+              {m.error && <span className="tag bad" title={m.error}>!</span>}
             </button>
           ))}
         </div>

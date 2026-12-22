@@ -1094,6 +1094,19 @@ pub(crate) fn one_physics(bytes: &[u8]) -> R<()> {
     }
 }
 
+/// A model the older physics reader may be given: s2-model reads it and its physics block decodes.
+/// That reader trusts sizes in the file, and a few broken bytes can end the whole app.
+pub(crate) fn checked(bytes: &[u8]) -> R<()> {
+    one_physics(bytes)?;
+    let Ok(res) = s2_resource::Resource::parse(bytes) else { return Ok(()) };
+    let broken = |e: &dyn std::fmt::Display| format!("this model file is damaged and is not read: {e}");
+    parse(bytes).map_err(|e| broken(&e))?;
+    if let Some((_, block)) = res.find(s2_resource::FourCC::PHYS) {
+        read_lenient(block).map_err(|e| broken(&e))?;
+    }
+    Ok(())
+}
+
 /// A model as s2-model reads it; map and mesh blocks older builds left with empty typed lists are mended.
 fn parse(bytes: &[u8]) -> R<Model<'_>> {
     Model::parse_with(bytes, Limits::default().with_lenient(true)).map_err(|e| e.to_string())
@@ -1151,7 +1164,7 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     fn e(e: impl std::fmt::Display) -> String {
         e.to_string()
     }
-    one_physics(bytes)?;
+    checked(bytes)?;
     let mut model = parse(bytes)?;
     let sk = decode_skeleton(bytes).map_err(e)?;
     let donors: Vec<Document> =
@@ -1267,6 +1280,7 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
 
 /// The bones and body shapes that "Add physics" offers.
 pub fn offer(bytes: &[u8]) -> R<AddInfo> {
+    checked(bytes)?;
     let sk = decode_skeleton(bytes).map_err(|e| e.to_string())?;
     let phys = phys_doc(bytes).map_or(Value::Null, |d| d.to_value());
     let mut parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
@@ -1503,7 +1517,7 @@ fn unfreeze(fe: &mut Value, sk: &Skeleton, i: usize, parent: usize) -> R<()> {
 /// body. `skip`: bones with added physics, which have settings of their own.
 pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>], out: Output) -> R<Vec<u8>> {
     let e = |e: &dyn std::fmt::Display| e.to_string();
-    one_physics(bytes)?;
+    checked(bytes)?;
     let mut model = parse(bytes)?;
     let sk = decode_skeleton(bytes).map_err(|x| e(&x))?;
     let mut doc = repaired(model.physics().ok_or("this model has no physics")?)?;

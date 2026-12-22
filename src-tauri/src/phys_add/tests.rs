@@ -1129,3 +1129,49 @@ fn a_bone_flag_that_cannot_be_written_says_which_bone_and_why() {
     let e = flag_error("skirt_1", s2_model::Error::NoBone("skirt_1".into()));
     assert!(e.contains("skirt_1") && e.contains("no bone"), "{e}");
 }
+
+/// Haze with a few bytes of its `kind` block changed: the `want`-th of the review's fixed sequence.
+fn damaged(game: &[u8], kind: FourCC, want: usize) -> Vec<u8> {
+    let res = Resource::parse(game).unwrap();
+    let (at, block) = res.find(kind).unwrap();
+    let d = s2_kv3::decode(block).unwrap();
+    let mut header = d.header;
+    header.compression = Compression::None;
+    let plain = Document::new(header, d.root.clone()).encode().unwrap();
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut rnd = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for it in 0.. {
+        let mut b = plain.clone();
+        for _ in 0..(1 + rnd() % 4) {
+            let i = (rnd() as usize) % b.len();
+            b[i] = rnd() as u8;
+        }
+        if it == want {
+            let mut buf = res.to_buf();
+            buf.replace(at, b).unwrap();
+            return buf.encode();
+        }
+    }
+    unreachable!()
+}
+
+/// DF_GAME=1: a few broken bytes made the older reader ask for over 100 GB and end the app; such models are refused first.
+#[test]
+fn damaged_models_are_refused_before_the_older_reader() {
+    if std::env::var("DF_GAME").is_err() {
+        return;
+    }
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
+    let haze = v.read(v.get("models/heroes_staging/haze/haze.vmdl_c").unwrap()).unwrap();
+    let settings: crate::physics::PhysSettings = serde_json::from_value(serde_json::json!({ "groups": { "b:hair": { "stiffness": 0.5 } } })).unwrap();
+    for b in [damaged(&haze, FourCC::DATA, 17), damaged(&haze, FourCC::PHYS, 21)] {
+        assert!(offer(&b).is_err());
+        assert!(crate::physics::tune(b.clone(), &settings, &[]).is_err());
+        assert!(checked(&b).is_err());
+    }
+}
