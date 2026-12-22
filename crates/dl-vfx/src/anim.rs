@@ -700,6 +700,16 @@ fn whole(want: &s2_model::Attachment, meshes: &[Vec<s2_model::Attachment>], bone
     let name = want.key.as_str();
     let mine: Vec<&s2_model::Attachment> = meshes.iter().filter_map(|m| m.iter().find(|a| a.key.eq_ignore_ascii_case(name))).collect();
     let mut a = want.clone();
+    let slots = mine.first().map_or(0, |m| m.influences.len());
+    let mut k = 0;
+    a.influences.retain(|i| {
+        k += 1;
+        let keep = k <= slots || has_bone(bones, &i.bone);
+        if !keep {
+            notes.add(name, format!("left out what followed the game's {:?}, which is not in this model's skeleton", i.bone));
+        }
+        keep
+    });
     for (k, i) in a.influences.iter_mut().enumerate() {
         if has_bone(bones, &i.bone) {
             continue;
@@ -1067,6 +1077,30 @@ mod tests {
         assert_eq!(fixed[1][1..].iter().map(|a| a.influences[0].bone.as_str()).collect::<Vec<_>>(), ["root"; 3]);
         assert!(r.skipped.iter().any(|s| s.starts_with("standing_pivot") && s.contains("may not")), "{:?}", r.skipped);
         assert!(r.skipped.iter().any(|s| s.starts_with("portrait_camera") && s.contains("different bones")), "{:?}", r.skipped);
+    }
+
+    #[test]
+    fn an_influence_the_mod_has_no_slot_for_is_left_out() {
+        let at = |bone: &str, weight: f32| s2_model::Influence {
+            bone: bone.into(),
+            offset: [1.0, 2.0, 3.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            weight,
+            root_transform: false,
+        };
+        let attachment = |list: Vec<s2_model::Influence>| {
+            let mut a = mesh_attachments(&camera_model(|_| (255.0, 86.0, UP)))[0][0].clone();
+            a.influences = list;
+            a
+        };
+        let bones = Some(vec!["root".to_string()]);
+        let mut notes = Notes::default();
+        let mine = [vec![attachment(vec![at("root", 1.0)])], vec![attachment(vec![at("root", 0.5)])]];
+        let a = whole(&attachment(vec![at("root", 0.25), at("spine_3", 0.75)]), &mine, &bones, &mut notes);
+        assert_eq!(a.influences, [at("root", 0.25)]);
+        let said = &notes.0[0].1;
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("\"spine_3\"") && !said[0].contains("\"\""), "{said:?}");
     }
 
     // `model` with numbers of one attachment changed in the mesh block `block` only.
