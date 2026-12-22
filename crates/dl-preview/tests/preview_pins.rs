@@ -153,12 +153,12 @@ fn material(j: &Value, bin: &[u8], m: &Value) -> Value {
                 pictures.insert(slot.into(), picture(j, bin, &x["textures"][slot]));
             }
         }
-        for name in ["F_USE_NPR_LIGHTING", "F_SOLID_COLOR_OUTLINE"] {
+        for name in ["F_USE_NPR_LIGHTING", "F_SOLID_COLOR_OUTLINE", "F_DISABLE_NPR_OUTLINE"] {
             if let Some(v) = x["ints"].get(name) {
                 out.insert(name.into(), v.clone());
             }
         }
-        for name in ["g_vSolidOutlineTint", "TextureNprOutlineMask1", "TextureRimLightMask1"] {
+        for name in ["g_vSolidOutlineTint1", "TextureNprOutlineMask1", "TextureRimLightMask1"] {
             if x["vectors"][name].is_array() {
                 out.insert(name.into(), rounded(&floats(&x["vectors"][name], &[]), 3));
             }

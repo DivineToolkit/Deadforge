@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Mesh, MeshStandardMaterial, Scene, ShaderLib, Texture } from "three";
+import { Color, Mesh, MeshStandardMaterial, Scene, ShaderLib, SRGBColorSpace, Texture } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
 
-function fixture(getDependency) {
+function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}) {
   const mat = new MeshStandardMaterial({ map: new Texture() });
-  mat.userData.source2 = { textures: { g_tNprOutlineMask: 0, g_tTintMaskRimLightMask: 1, g_tNprTransmissiveColor: 2 } };
+  mat.userData.source2 = { ints, vectors, textures: { g_tNprOutlineMask: 0, g_tTintMaskRimLightMask: 1, g_tNprTransmissiveColor: 2 } };
   const scene = new Scene();
   scene.add(new Mesh(undefined, [mat, mat]), new Mesh(undefined, mat));
   const parser = { json: { textures: [{}, {}, {}] }, getDependency };
@@ -59,4 +59,36 @@ test("model replacement releases late masks without redrawing the old model", as
   await loading;
   assert.equal(released, 1);
   assert.equal(draws(), 0);
+});
+
+async function compiled(ints, vectors) {
+  const { mat, effect } = fixture(async () => null, ints, vectors);
+  const original = mat.onBeforeCompile;
+  await effect.set(true);
+  const shader = { ...ShaderLib.standard, uniforms: {} };
+  mat.onBeforeCompile(shader);
+  return { touched: mat.onBeforeCompile !== original, shader };
+}
+
+test("a material without character lighting is left as it is", async () => {
+  assert.equal((await compiled({})).touched, false);
+  assert.equal((await compiled({ F_SOLID_COLOR_OUTLINE: 1 })).touched, false);
+});
+
+test("an outline is off when the material says so", async () => {
+  const { shader } = await compiled({ F_USE_NPR_LIGHTING: 1, F_DISABLE_NPR_OUTLINE: 1 }, { TextureNprOutlineMask1: [0.9] });
+  assert.equal(shader.uniforms.dfOutline.value, 0);
+  assert.equal(shader.uniforms.dfInkMap.value, false);
+});
+
+test("only a solid outline takes the material's tint, read as sRGB", async () => {
+  const tint = { g_vSolidOutlineTint1: [0.5, 0.25, 1] };
+  const solid = await compiled({ F_USE_NPR_LIGHTING: 1, F_SOLID_COLOR_OUTLINE: 1 }, tint);
+  assert.deepEqual(solid.shader.uniforms.dfTint.value, new Color().setRGB(0.5, 0.25, 1, SRGBColorSpace));
+  assert.match(solid.shader.fragmentShader, /mix\(outgoingLight, dfTint, dfEdge\)/);
+  const own = await compiled({ F_USE_NPR_LIGHTING: 1 }, tint);
+  assert.doesNotMatch(own.shader.fragmentShader, /dfTint, dfEdge/);
+  assert.match(own.shader.fragmentShader, /diffuseColor\.rgb \* \(1\.0 - 0\.75 \* dfEdge\)/);
+  const unset = await compiled({ F_USE_NPR_LIGHTING: 1, F_SOLID_COLOR_OUTLINE: 1 });
+  assert.equal(unset.shader.uniforms.dfTint.value.r, new Color().setRGB(0.1, 0.1, 0.1, SRGBColorSpace).r);
 });

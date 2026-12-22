@@ -1,4 +1,4 @@
-import { Color, Mesh, MeshStandardMaterial, Texture } from "three";
+import { Color, Mesh, MeshStandardMaterial, SRGBColorSpace, Texture } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 type SourceMaterial = {
@@ -15,16 +15,18 @@ type Maps = Partial<Record<typeof slots[number], Texture>>;
 // and emission. The packed tint/rim map stores the rim mask in green.
 function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
   const vectors = params.vectors ?? {};
-  const tint = vectors.g_vSolidOutlineTint ?? [0.05, 0.03, 0.05];
-  const outline = params.ints?.F_SOLID_COLOR_OUTLINE === 0 ? 0 : vectors.TextureNprOutlineMask1?.[0] ?? 0.85;
+  // The game keeps a flag as 1 or leaves it out.
+  const solid = !!params.ints?.F_SOLID_COLOR_OUTLINE;
+  const [r, g, b] = vectors.g_vSolidOutlineTint1 ?? [0.1, 0.1, 0.1];
+  const outline = params.ints?.F_DISABLE_NPR_OUTLINE ? 0 : vectors.TextureNprOutlineMask1?.[0] ?? 0.85;
   const rim = vectors.TextureRimLightMask1?.[0] ?? 0.15;
   const inkMap = outline > 0 && maps.g_tNprOutlineMask;
   const rimMap = maps.g_tTintMaskRimLightMask;
   const shadowMap = maps.g_tNprTransmissiveColor;
-  mat.customProgramCacheKey = () => 'deadlock-v1-' + [inkMap, rimMap, shadowMap].map(v => Number(!!v)).join("");
+  mat.customProgramCacheKey = () => 'deadlock-v2-' + [solid, outline > 0, inkMap, rimMap, shadowMap].map(v => Number(!!v)).join("");
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
-      dfTint: { value: new Color(tint[0], tint[1], tint[2]) },
+      dfTint: { value: new Color().setRGB(r, g, b, SRGBColorSpace) },
       dfOutline: { value: outline }, dfRim: { value: rim },
       dfInkMap: { value: inkMap }, dfRimMap: { value: rimMap }, dfShadowMap: { value: shadowMap },
     });
@@ -38,8 +40,10 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
     ` + shader.fragmentShader.replace('#include <lights_physical_fragment>', `
       float dfFacing = 1.0 - abs(dot(normal, normalize(vViewPosition)));
       float dfInk = ${inkMap ? "texture2D(dfInkMap, dfUv).r" : "dfOutline"};
+      float dfEdge = clamp((dfFacing - 0.9) * 10.0, 0.0, 1.0) * dfInk;
       float dfLight = ${rimMap ? "texture2D(dfRimMap, dfUv).g" : "dfRim"};
-      vec3 dfBase = mix(diffuseColor.rgb, dfTint, clamp((dfFacing - 0.9) * 10.0, 0.0, 1.0) * dfInk);
+      // How dark the game draws the material's own colour is set by the renderer: a quarter is a guess.
+      vec3 dfBase = diffuseColor.rgb${solid ? "" : " * (1.0 - 0.75 * dfEdge)"};
       vec3 dfPigment = ${shadowMap ? "sRGBTransferEOTF(texture2D(dfShadowMap, dfUv)).rgb" : "vec3(0.32, 0.30, 0.36)"};
       // White diffuse illumination in view space, independent of the surface albedo.
       float dfLux = 0.06;
@@ -53,6 +57,11 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
       diffuseColor.rgb = dfBase * mix(vec3(1.0), dfPigment, dfShade);
       totalEmissiveRadiance += dfBase * dfLight * dfFacing;
       #include <lights_physical_fragment>
+    `);
+    // A solid outline takes no light.
+    if (solid) shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      outgoingLight = mix(outgoingLight, dfTint, dfEdge);
+      #include <opaque_fragment>
     `);
   };
 }
@@ -71,7 +80,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
     for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
       if (!(mat instanceof MeshStandardMaterial) || materials.has(mat)) continue;
       for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
-      if (mat.userData.source2?.ints?.F_USE_NPR_LIGHTING === 0) continue;
+      if (!mat.userData.source2?.ints?.F_USE_NPR_LIGHTING) continue;
       materials.set(mat, { compile: mat.onBeforeCompile, key: mat.customProgramCacheKey, params: mat.userData.source2 ?? {}, maps: {} });
     }
   });

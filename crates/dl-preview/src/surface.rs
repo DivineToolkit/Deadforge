@@ -253,8 +253,8 @@ impl Default for Look {
 }
 
 /// The names the page's character shading reads.
-const EXTRA_INTS: [&str; 2] = ["F_USE_NPR_LIGHTING", "F_SOLID_COLOR_OUTLINE"];
-const EXTRA_VECTORS: [&str; 3] = ["g_vSolidOutlineTint", "TextureNprOutlineMask1", "TextureRimLightMask1"];
+const EXTRA_INTS: [&str; 3] = ["F_USE_NPR_LIGHTING", "F_SOLID_COLOR_OUTLINE", "F_DISABLE_NPR_OUTLINE"];
+const EXTRA_VECTORS: [&str; 3] = ["g_vSolidOutlineTint1", "TextureNprOutlineMask1", "TextureRimLightMask1"];
 const EXTRA_TEXTURES: [&str; 3] = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"];
 
 struct Params<'a>(&'a Material<'a>);
@@ -1040,13 +1040,14 @@ mod tests {
 
     #[test]
     fn extras_hold_only_what_the_page_reads() {
-        let ints = [("F_USE_NPR_LIGHTING", 1), ("F_SOLID_COLOR_OUTLINE", 0), ("F_GLASS", 0)];
+        let ints = [("F_USE_NPR_LIGHTING", 1), ("F_DISABLE_NPR_OUTLINE", 1), ("F_GLASS", 0)];
         let vectors =
-            [("g_vSolidOutlineTint", [0.5; 4]), ("TextureNprOutlineMask1", [1.0; 4]), ("TextureRimLightMask1", [0.0; 4]), ("g_vColorTint1", [1.0; 4])];
+            [("g_vSolidOutlineTint1", [0.5; 4]), ("TextureNprOutlineMask1", [1.0; 4]), ("TextureRimLightMask1", [0.0; 4]), ("g_vColorTint1", [1.0; 4])];
         let slots = [("g_tNprOutlineMask", "t.vtex"), ("g_tTintMaskRimLightMask", "t.vtex"), ("g_tNprTransmissiveColor", "n.vtex"), ("g_tColor", "t.vtex")];
         let m = made(material("pbr.vfx", &ints, &[], &vectors, &slots), &[("t", 8, RED), ("n", 8, FLAT)]);
         let x = m.at("extras/source2");
-        assert_eq!(x["ints"], json!({ "F_USE_NPR_LIGHTING": 1, "F_SOLID_COLOR_OUTLINE": 0 }));
+        assert_eq!(x["ints"], json!({ "F_USE_NPR_LIGHTING": 1, "F_DISABLE_NPR_OUTLINE": 1 }));
+        assert_eq!(x["vectors"]["g_vSolidOutlineTint1"], json!([0.5, 0.5, 0.5, 0.5]));
         assert_eq!(x["vectors"].as_object().unwrap().len(), 3);
         assert_eq!(x["textures"].as_object().unwrap().len(), 3);
         assert_eq!(m.picture("extras/source2/textures/g_tNprTransmissiveColor"), Some((8, FLAT)));
