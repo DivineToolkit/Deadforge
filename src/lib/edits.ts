@@ -6,6 +6,7 @@
 import { invoke as coreInvoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { ask } from "./ask";
+import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
 import { forgetSteps, noteEdit, redoStep, undoStep } from "./undo";
 
@@ -35,7 +36,7 @@ const EDIT_LABELS: Record<string, string> = {
   phys_revert: "undo physics",
 };
 
-export type EditState = { edits: number; dirty: boolean; undo: string | null; redo?: string | null; saved: boolean };
+export type EditState = { edits: number; dirty: boolean; undo: string | null; redo?: string | null; saved: boolean; unloaded_save?: boolean };
 
 /** The app's edits changed (an edit, undo, save, restore). `external` = not by the page itself. */
 export function notifyEdits(external = false) {
@@ -76,7 +77,19 @@ export const undoLast = () => undoStep(history);
 export const redoLast = () => redoStep(history);
 
 export async function saveEdits(): Promise<EditState> {
-  const r = await coreInvoke<EditState>("edits_save");
+  const now = await coreInvoke<EditState>("edit_state");
+  if (now.unloaded_save) {
+    const answer = await ask({
+      title: "Replace the changes you saved before?",
+      text: "You saved changes for this mod before and did not restore them. Saving now replaces them for good.",
+      choices: [
+        { id: "replace", label: "Replace them" },
+        { id: "cancel", label: "Cancel", primary: true },
+      ],
+    });
+    if (answer !== "replace") throw "Not saved. The changes you saved before are still there.";
+  }
+  const r = await coreInvoke<EditState>("edits_save", { replace: !!now.unloaded_save });
   notifyEdits();
   return r;
 }
@@ -97,6 +110,23 @@ export function leaveMod(why: "open" | "close"): Promise<Leave> {
       }),
     save: saveEdits,
   });
+}
+
+/** After a mod was opened: offers the changes saved for it before. */
+export async function offerSaved(): Promise<void> {
+  const now = await coreInvoke<EditState>("edit_state");
+  if (!now.unloaded_save) return;
+  const answer = await ask({
+    title: "Restore your saved changes?",
+    text: "You saved changes for this mod. Restore them?",
+    choices: [
+      { id: "restore", label: "Restore", primary: true },
+      { id: "later", label: "Not now" },
+    ],
+  });
+  if (answer !== "restore") return;
+  await restoreEdits();
+  toast("Saved changes restored");
 }
 
 export async function restoreEdits(): Promise<EditState> {

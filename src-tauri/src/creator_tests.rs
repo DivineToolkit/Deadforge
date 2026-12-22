@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use super::command_golden::harness::{Harness, Reply};
 
 const LINE: &str = "sounds/vo/a/a_01.vsnd_c";
+const OTHER_LINE: &str = "sounds/vo/a/b_01.vsnd_c";
 
 /// `game/citadel/pak01_dir.vpk` with its `addons`, and a folder of mods; gone when dropped.
 struct Files(PathBuf);
@@ -28,7 +29,7 @@ impl Files {
         for d in [f.citadel(), f.0.join("mods"), f.addons()] {
             std::fs::create_dir_all(d.join("test-saves")).unwrap();
         }
-        f.game(vec![(LINE.into(), clip(1, 44100, -1))]);
+        f.game(vec![(LINE.into(), clip(1, 44100, -1)), (OTHER_LINE.into(), clip(1, 88200, -1))]);
         f
     }
 
@@ -127,4 +128,40 @@ fn the_window_stays_open_for_unsaved_edits_and_unapplied_sliders() {
     assert!(keeps());
     h.call("page_pending", json!({ "on": false })).ok();
     assert!(!keeps());
+}
+
+#[test]
+fn a_save_that_was_not_restored_is_never_replaced_by_itself() {
+    let f = Files::new();
+    let one = f.a_mod("one_dir.vpk");
+    let state = |h: &Harness| h.call("edit_state", json!({})).ok().clone();
+    {
+        let h = Harness::new();
+        open(&h, &f, &one);
+        assert_eq!(state(&h).get("unloaded_save"), None);
+        mute(&h, LINE);
+        h.call("edits_save", json!({})).ok();
+        // Its own save: saving again needs no question.
+        mute(&h, OTHER_LINE);
+        h.call("edits_save", json!({})).ok();
+    }
+    let h = Harness::new();
+    open(&h, &f, &one);
+    assert_eq!(state(&h)["unloaded_save"], true);
+    mute(&h, LINE);
+    assert!(error(h.call("edits_save", json!({}))).contains("did not restore"));
+    assert_eq!(state(&h)["dirty"], true);
+    // The old save is whole.
+    h.call("edits_load", json!({})).ok();
+    assert_eq!(h.state().edits().voice_edits.keys().collect::<Vec<_>>(), [LINE, OTHER_LINE]);
+    mute(&h, LINE);
+    h.call("edits_save", json!({})).ok();
+    // Told to, it replaces.
+    open(&h, &f, &one);
+    mute(&h, OTHER_LINE);
+    assert!(matches!(h.call("edits_save", json!({})), Reply::Err(_)));
+    h.call("edits_save", json!({ "replace": true })).ok();
+    open(&h, &f, &one);
+    h.call("edits_load", json!({})).ok();
+    assert_eq!(h.state().edits().voice_edits.keys().collect::<Vec<_>>(), [OTHER_LINE]);
 }

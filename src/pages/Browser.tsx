@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, leaveMod, useExternalEdits } from "../lib/edits";
+import { invoke, leaveMod, offerSaved, useExternalEdits } from "../lib/edits";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import FolderTree, { folderLabel } from "../components/FolderTree";
@@ -201,6 +201,7 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
       setStatus("");
       addRecent(picked, r.total_files);
       onChanged({ path: picked, files: r.total_files, game: r.layers.game_path });
+      void offerSaved().catch((e) => toast(String(e)));
     } catch (e) {
       setStatus(`Error: ${e}`);
     }

@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dl_preview::ModelSession;
@@ -22,6 +23,8 @@ pub struct History {
     pub steps: Mutex<dl_workspace::History<Edits>>,
     /// The blob names of the last save, so a blob saved before is not hashed again.
     pub names: Mutex<saves::Names>,
+    /// The save on disk was loaded or written since the mod was opened, so writing over it loses nothing.
+    pub save_known: AtomicBool,
     /// The game VPK opened by the model extractor (separate from the opened mod).
     pub extractor: Mutex<Option<Arc<Layers>>>,
     /// Extractor previews built lately (path, details, mesh), newest last.
@@ -56,6 +59,9 @@ pub struct EditState {
     redo: Option<String>,
     /// A save exists for the opened VPK.
     saved: bool,
+    /// That save was neither loaded nor written since the mod was opened: saving now would replace it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unloaded_save: bool,
 }
 
 pub fn edit_state_of(s: &AppState) -> EditState {
@@ -64,7 +70,7 @@ pub fn edit_state_of(s: &AppState) -> EditState {
         let h = held(&s.history.steps);
         (h.dirty(), h.next_undo().map(str::to_string), h.next_redo().map(str::to_string))
     };
-    EditState { edits: count(s), dirty, undo, redo, saved }
+    EditState { edits: count(s), dirty, undo, redo, saved, unloaded_save: saved && !s.history.save_known.load(Ordering::Relaxed) }
 }
 
 #[tauri::command]
@@ -112,6 +118,7 @@ pub fn redo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>)
 }
 
 pub fn clear_history(s: &AppState) {
+    s.history.save_known.store(false, Ordering::Relaxed);
     held(&s.history.steps).clear();
 }
 
@@ -145,8 +152,12 @@ fn saves_root(_vpk: &Path) -> PathBuf {
 }
 
 /// Write every edit of the opened VPK to disk, so nothing is lost and it can be applied later.
+/// Refuses to replace a save that was not loaded, unless `replace`.
 #[tauri::command(async)]
-pub fn edits_save(state: State<AppState>) -> Result<EditState, String> {
+pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<EditState, String> {
+    if edit_state_of(&state).unloaded_save && replace != Some(true) {
+        return Err("You saved changes for this mod before and did not restore them. Nothing was saved, so they are still there.".into());
+    }
     let layers = open_archive(&state)?;
     let dir = save_dir_for(layers.top().dir_path());
     let snap = state.edits();
@@ -155,6 +166,7 @@ pub fn edits_save(state: State<AppState>) -> Result<EditState, String> {
     let vpk = layers.top().dir_path().display().to_string();
     saves::write(&dir, &vpk, saves::game_build(&layers), &snap, &below, &mut held(&state.history.names))?;
     held(&state.history.steps).saved();
+    state.history.save_known.store(true, Ordering::Relaxed);
     Ok(edit_state_of(&state))
 }
 
@@ -170,6 +182,7 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
         h.saved();
     }
     restore(&state, s);
+    state.history.save_known.store(true, Ordering::Relaxed);
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(edit_state_of(&state))
 }
