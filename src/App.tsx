@@ -23,7 +23,6 @@ import ContextMenu from "./components/ContextMenu";
 import SideTools from "./components/SideTools";
 import { CacheAsk, CacheStatus } from "./components/GameCache";
 import { beginCache, useCache } from "./lib/gameCache";
-import KofiButton from "./components/KofiButton";
 import { invoke, leaveMod } from "./lib/edits";
 import { toast } from "./lib/toast";
 import { getSettings, memory, remember, setSettings, useSettings } from "./lib/settings";
@@ -99,7 +98,7 @@ const startPage = (): PageId => {
 function MainApp() {
   const settings = useSettings();
   // The opening screen (greeting, continue or new session); always on the first launch.
-  const [welcoming, setWelcoming] = useState(() => settings.welcome || !settings.userName);
+  const [welcoming, setWelcoming] = useState(() => settings.welcome || (!settings.userName && !settings.nameSkipped));
   const [page, setPage] = useState<PageId>(() => (!welcoming && settings.rememberPage ? startPage() : "home"));
   const [touring, setTouring] = useState(false);
   const cache = useCache();
@@ -244,6 +243,7 @@ function MainApp() {
         </div>
       </nav>
       <main className="content">
+        <EditBar epoch={epoch} opened={opened != null} />
         {/* Pages stay mounted so switching tabs keeps their state. */}
         <div className="page" hidden={page !== "home"}>
           <Home
@@ -332,8 +332,6 @@ function MainApp() {
       {welcoming && <Welcome onContinue={() => closeWelcome(true)} onNew={() => closeWelcome(false)} />}
       {THEME_PARTICLES[settings.theme] && settings.effects && !settings.reduceMotion && <Snow kind={THEME_PARTICLES[settings.theme]} />}
       <Ritoshark />
-      <EditBar epoch={epoch} opened={opened != null} />
-      <KofiButton />
       <ContextMenu />
       <AskBox />
     </div>

@@ -9,6 +9,10 @@ const PAGE_NAMES: Record<string, string> = {
   voicelines: "Voicelines",
   vfx: "Recolor",
   anims: "Animations",
+  images: "Icons & HUD",
+  select: "Hero select",
+  physics: "Physics",
+  extract: "Extractor",
   mods: "Mod Library",
   settings: "Settings",
 };
@@ -31,7 +35,7 @@ export default function Welcome({ onContinue, onNew }: { onContinue: () => void;
   const mem = memory();
   const last = mem.lastVpk;
 
-  if (!s.userName)
+  if (!s.userName && !s.nameSkipped)
     return (
       <div className="welcome">
         <form
@@ -48,6 +52,9 @@ export default function Welcome({ onContinue, onNew }: { onContinue: () => void;
           <button className="primary big" type="submit" disabled={!name.trim()}>
             Continue <ArrowRight size={16} />
           </button>
+          <button className="ghost" type="button" onClick={() => setSettings({ nameSkipped: true })}>
+            Skip
+          </button>
         </form>
       </div>
     );
@@ -57,7 +64,13 @@ export default function Welcome({ onContinue, onNew }: { onContinue: () => void;
       <div className="welcome-card">
         <img className="welcome-logo" src={logoUrl} alt="" />
         <h1>
-          {greeting()}, <span>{s.userName}</span>
+          {s.userName ? (
+            <>
+              {greeting()}, <span>{s.userName}</span>
+            </>
+          ) : (
+            greeting()
+          )}
         </h1>
         {last ? (
           <>

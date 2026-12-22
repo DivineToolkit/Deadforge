@@ -46,8 +46,10 @@ export type Settings = {
   rememberPage: boolean;
   /** The welcome tutorial was finished or skipped. */
   tutorialDone: boolean;
-  /** What to call the user ("" = not asked yet). */
+  /** What to call the user ("" = no name). */
   userName: string;
+  /** The question for a name was skipped: do not ask again. */
+  nameSkipped: boolean;
   /** Greet at start and ask: continue the last session or start a new one. */
   welcome: boolean;
 };
@@ -64,6 +66,7 @@ const DEFAULTS: Settings = {
   rememberPage: true,
   tutorialDone: false,
   userName: "",
+  nameSkipped: false,
   welcome: true,
 };
 
@@ -109,7 +112,7 @@ export function setSettings(patch: Partial<Settings>) {
 }
 
 export function resetSettings() {
-  setSettings({ ...DEFAULTS, tutorialDone: true, userName: current.userName });
+  setSettings({ ...DEFAULTS, tutorialDone: true, userName: current.userName, nameSkipped: current.nameSkipped });
 }
 
 // The viewer window shares storage: follow changes made in the main window.
@@ -133,7 +136,12 @@ export function useSettings(): Settings {
 // ---- Memory: small things the app keeps between runs ------------------------------------------
 
 const MEM = "dl.memory";
-export type Memory = { page?: string; lastVpk?: string };
+export type Memory = {
+  page?: string;
+  lastVpk?: string;
+  /** The hero picked last, on any page. */
+  hero?: string;
+};
 export function memory(): Memory {
   try {
     return JSON.parse(localStorage.getItem(MEM) ?? "{}") ?? {};

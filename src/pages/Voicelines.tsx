@@ -7,7 +7,7 @@ import { toast } from "../lib/toast";
 import { AudioLines, ChevronDown, ChevronRight, Copy, Download, FolderInput, MoreHorizontal, Pause, Play, Repeat, RotateCcw, Search, SkipBack, SkipForward, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, useExternalEdits } from "../lib/edits";
-import { heroLabel, useHeroNames } from "../lib/heroes";
+import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
   Facet,
@@ -109,7 +109,11 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   }, []);
   const refreshEdits = () =>
     invoke<VoiceEdit[]>("voice_edits").then((l) => setEdited(new Map(l.map((e) => [e.clip, e.muted]))));
-  useExternalEdits(() => void refreshEdits().catch(() => {}));
+  useExternalEdits(() => {
+    setNote(null);
+    setPlayError("");
+    void refreshEdits().catch(() => {});
+  });
 
   // List or tree view. In the tree, open groups/topics and the lines loaded for each topic.
   const [view, setView] = useState<"list" | "tree">("list");
@@ -256,6 +260,10 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     setLoading(true);
     setLoadError("");
     invoke<VoiceInfo>("voice_open")
+      .then((i) => {
+        const last = i.scope?.length === 0 ? rememberedHero(i.all_heroes.map((h) => h.id), i.detected, heroNames) : null;
+        return last ? invoke<VoiceInfo>("voice_set_scope", { heroes: [last] }) : i;
+      })
       .then(applyInfo)
       .catch((e) => setLoadError(String(e)))
       .finally(() => setLoading(false));
@@ -595,7 +603,7 @@ You can undo it with Reset on the branch.`,
   if (loadError && !facets) {
     return (
       <div className="vo-msg">
-        <p className="status">{loadError}</p>
+        <p className="vfx-err">{loadError}</p>
         <p className="muted small">Open a VPK in the VPK Browser first (and a game VPK under it if it is a mod), then try again.</p>
         <button onClick={load}>Try again</button>
       </div>
@@ -803,7 +811,12 @@ You can undo it with Reset on the branch.`,
             </div>
             <select
               value=""
-              onChange={(e) => e.target.value && setScope([...info.scope!, e.target.value])}
+              onChange={(e) => {
+                const h = e.target.value;
+                if (!h) return;
+                void setScope([...info.scope!, h]);
+                if (info.all_heroes.some((x) => x.id === h)) rememberHero(h, heroNames);
+              }}
             >
               <option value="">+ add a hero…</option>
               {[
@@ -1054,7 +1067,7 @@ You can undo it with Reset on the branch.`,
           <Volume2 size={15} className="muted" />
           <input className="vo-vol" type="range" min={0} max={1} step={0.02} value={volume} title="Volume" onChange={(e) => setVolume(+e.target.value)} />
         </div>
-        {playError && <p className="status small vo-err">Cannot play {playError}</p>}
+        {playError && <p className="vfx-err small vo-err">Cannot play {playError}</p>}
       </section>
       <aside className="vo-filters vo-right">
       <SoundLibrary onNote={(ok, text) => setNote({ ok, text })} />

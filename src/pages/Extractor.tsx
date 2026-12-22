@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
-import { heroLabel, useHeroNames } from "../lib/heroes";
+import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import ModelPreview from "../components/ModelPreview";
 import Thumb from "../components/Thumb";
 
@@ -71,7 +71,9 @@ export default function Extractor({ active }: { active: boolean }) {
       const r = await invoke<{ path: string; models: number }>("extractor_open", { path: path ?? null });
       setPak(r.path);
       save({ pak: r.path });
-      setModels(await invoke<ModelEntry[]>("extractor_models"));
+      const found = await invoke<ModelEntry[]>("extractor_models");
+      setModels(found);
+      setHero((cur) => cur ?? rememberedHero(found.flatMap((m) => heroOf(m.path) ?? []), [], names));
     } catch (e) {
       setErr(String(e));
     }
@@ -206,7 +208,7 @@ export default function Extractor({ active }: { active: boolean }) {
             <span className="ex2-hname">All heroes</span>
           </button>
           {heroes.map(([h, n]) => (
-            <button key={h} className={"ex2-hero" + (hero === h ? " on" : "")} onClick={() => setHero(hero === h ? null : h)} title={`${heroLabel(h, names)}: ${n} models`}>
+            <button key={h} className={"ex2-hero" + (hero === h ? " on" : "")} onClick={() => (setHero(hero === h ? null : h), rememberHero(h, names))} title={`${heroLabel(h, names)}: ${n} models`}>
               <Thumb id={"ex:" + portrait(h)} className="ex2-portrait" load={() => img(portrait(h), 96)} fallback={<span>{heroLabel(h, names).slice(0, 1)}</span>} />
               <span className="ex2-hname">{heroLabel(h, names).replace(/ \(.*\)$/, "")}</span>
               <span className="ex2-hcount">{n}</span>
@@ -215,7 +217,7 @@ export default function Extractor({ active }: { active: boolean }) {
         </div>
       )}
 
-      {err && <p className="status small">{err}</p>}
+      {err && <p className="vfx-err small">{err}</p>}
 
       <div className="ex2-body">
         <div className="ex2-list" ref={listRef} tabIndex={0} onKeyDown={onKey}>
@@ -309,7 +311,7 @@ export default function Extractor({ active }: { active: boolean }) {
               {results
                 .filter((r) => !r.ok)
                 .map((r) => (
-                  <p key={r.path} className="status">
+                  <p key={r.path} className="vfx-err">
                     {stem(r.path)}: {r.error}
                   </p>
                 ))}
@@ -362,7 +364,7 @@ function FocusCard({
         {h && <span className="tbadge ft-purple">{heroLabel(h, names)}</span>}
       </div>
       <ModelPreview id={path} load={() => invoke<ArrayBuffer>("extractor_glb", { path })} height={360} />
-      {err && <p className="status small">{err}</p>}
+      {err && <p className="vfx-err small">{err}</p>}
       {sum && (
         <div className="ex2-stats">
           <span>

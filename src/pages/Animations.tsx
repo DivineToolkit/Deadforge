@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, useExternalEdits } from "../lib/edits";
 import type { AddonsInfo } from "../lib/pack";
-import { heroLabel, useHeroNames } from "../lib/heroes";
+import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { clipName, graphLabel, screenOf, words } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
@@ -46,7 +46,9 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const hs = await invoke<AnimHero[]>("anim_heroes");
     if (id !== request.current) return;
     setHeroes(hs);
-    setHero((cur) => (hs.some((x) => x.variation === cur) ? cur : hs[0]?.variation ?? ""));
+    const own = hs.filter((x) => x.in_mod).map((x) => x.variation);
+    const first = rememberedHero(hs.map((x) => x.variation), own, heroNames) ?? hs[0]?.variation ?? "";
+    setHero((cur) => (hs.some((x) => x.variation === cur) ? cur : first));
     const gone = hs.flatMap((x) => x.physics_dropped ?? []);
     if (gone.length) setLost((cur) => [...new Set([...cur, ...gone])]);
   };
@@ -187,7 +189,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     <div className="vfx anim">
       <aside className="vfx-list">
         <div className="step-head"><span className="step-n">1</span> Pick a hero</div>
-        <select value={hero} onChange={(e) => setHero(e.target.value)}>
+        <select value={hero} onChange={(e) => (setHero(e.target.value), rememberHero(e.target.value, heroNames))}>
           {heroes.map((x) => (
             <option key={x.variation} value={x.variation}>
               {heroLabel(x.variation, heroNames)}

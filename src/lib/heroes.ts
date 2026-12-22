@@ -1,6 +1,8 @@
 // Hero code names (astro) and their names in game (Holliday), from the game's own text files.
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
+import { startHero } from "./heroChoice";
+import { memory, remember } from "./settings";
 
 let cache: Promise<Record<string, string>> | null = null;
 // A hero may have been renamed.
@@ -65,3 +67,8 @@ export function heroLabel(code: string | null | undefined, names: Record<string,
   const back = Object.entries(names).find(([, v]) => v.toLowerCase().replace(/[^a-z0-9]/g, "") === c.replace(/[^a-z0-9]/g, ""));
   return back && back[0] !== c ? `${back[1]} (${back[0]})` : code;
 }
+
+/** Keep the picked hero for the other pages and the next start. */
+export const rememberHero = (id: string, names: Record<string, string>) => remember({ hero: heroCode(id, names) });
+/** The remembered hero as this page's list calls it; none when the mod has heroes of its own. */
+export const rememberedHero = (ids: string[], own: string[], names: Record<string, string>) => startHero(ids, own, memory().hero, (x) => heroCode(x, names));

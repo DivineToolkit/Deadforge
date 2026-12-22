@@ -2,7 +2,7 @@ import { filesToVpk } from "../lib/extract";
 import { useEffect, useMemo, useState } from "react";
 import { invoke, useExternalEdits } from "../lib/edits";
 import { useUndoable } from "../lib/undo";
-import { heroLabel, useHeroNames } from "../lib/heroes";
+import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import ColorPicker from "../components/ColorPicker";
 import ColorChangeWheel from "../components/ColorChangeWheel";
 import EffectPreview from "../components/EffectPreview";
@@ -90,6 +90,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     invoke<List>("vfx_list", { includeGame: withGame, heroes: heroPick })
       .then((l) => {
         if (stale) return;
+        const last = heroPick || !withGame ? null : rememberedHero(l.all_heroes, l.detected, heroNames);
+        if (last) return setHeroPick([last]);
         setList(l);
         setErr(null);
         setPage(0);
@@ -122,7 +124,10 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   useEffect(() => {
     if (active) void loadSaved();
   }, [active, epoch]);
-  useExternalEdits(() => void loadSaved());
+  useExternalEdits(() => {
+    setSaveNote(null);
+    void loadSaved();
+  });
 
   /** Write the current recolor into these particle files. */
   async function applyTo(paths: string[], what: string) {
@@ -311,7 +316,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                 {heroLabel(h, heroNames)} ×
               </button>
             ))}
-            <select className="chip-add" value="" onChange={(e) => e.target.value && setHeroPick([...list.heroes, e.target.value])}>
+            <select className="chip-add" value="" onChange={(e) => e.target.value && (setHeroPick([...list.heroes, e.target.value]), rememberHero(e.target.value, heroNames))}>
               <option value="">+ hero</option>
               {list.all_heroes
                 .filter((h) => !list.heroes.includes(h))
@@ -319,7 +324,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                   <option key={h} value={h}>{heroLabel(h, heroNames)}</option>
                 ))}
             </select>
-            {heroPick && (
+            {heroPick && list.detected.length > 0 && (
               <button className="chip" title="Back to the heroes found in your VPK" onClick={() => setHeroPick(null)}>reset</button>
             )}
           </div>
@@ -404,8 +409,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                       gl
                       path={file}
                       recolor={recolor}
-                      width={640}
-                      height={340}
+                      width={960}
+                      height={510}
                       compare={compare}
                       zoom={zoom}
                       size={fxSize}

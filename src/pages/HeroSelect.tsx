@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FileUp, ImageUp, Type, Undo2 } from "lucide-react";
 import { invoke, useExternalEdits } from "../lib/edits";
 import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
-import { heroLabel, useHeroNames } from "../lib/heroes";
+import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { toast } from "../lib/toast";
 import ColorTool, { adjusted, isAdj, NO_ADJ, type Adj } from "../components/ColorTool";
 import GameTest from "../components/GameTest";
@@ -59,7 +59,8 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
       .then((l) => {
         const sorted = [...l].sort((a, b) => Number(b.in_mod) - Number(a.in_mod) || (names[a.code] ?? a.code).localeCompare(names[b.code] ?? b.code));
         setHeroes(sorted);
-        setCode((c) => (sorted.some((h) => h.code === c) && sorted.find((h) => h.code === c)!.in_mod ? c : (sorted[0]?.code ?? "")));
+        const first = rememberedHero(sorted.map((h) => h.code), sorted.filter((h) => h.in_mod).map((h) => h.code), names) ?? sorted[0]?.code ?? "";
+        setCode((c) => (sorted.some((h) => h.code === c) && sorted.find((h) => h.code === c)!.in_mod ? c : first));
         fresh();
       })
       .catch((e) => setErr(String(e)));
@@ -173,13 +174,13 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
   const others = hero?.pictures.filter((p) => !["tile", "background", "ability"].includes(p.role)) ?? [];
   const changes = hero ? hero.pictures.filter((p) => edited.has(p.path)).length + Number(!!text?.title_edited) + Number(!!text?.name_edited) : 0;
 
-  if (err) return <div className="ui-page"><p className="status">{err}</p></div>;
+  if (err) return <div className="ui-page"><p className="vfx-err">{err}</p></div>;
   if (!heroes) return <div className="ui-page"><p className="muted">Reading the heroes…</p></div>;
   if (!hero) return <div className="ui-page"><p className="muted">No heroes found. Link the game VPK in the VPK Browser.</p></div>;
   return (
     <div className="ui-page hs-page">
       <div className="hs-bar">
-        <select aria-label="Hero" value={code} onChange={(e) => setCode(e.target.value)}>
+        <select aria-label="Hero" value={code} onChange={(e) => (setCode(e.target.value), rememberHero(e.target.value, names))}>
           {heroes.map((h) => (
             <option key={h.code} value={h.code}>
               {heroLabel(h.code, names)}
