@@ -465,21 +465,35 @@ fn material_users(v: &View, texture: &str) -> dl_preview::TextureUse {
     dl_preview::texture_users(material_versions(v), texture)
 }
 
+/// The first three of `names`, and how many more there are.
+fn some_of(names: &[&str]) -> String {
+    let more = names.len().saturating_sub(3);
+    let shown = names[..names.len() - more].join(", ");
+    if more == 0 {
+        shown
+    } else {
+        format!("{shown} and {more} more")
+    }
+}
+
 /// The refusal of a transparency given to `texture` while materials read its alpha as something else. `by` is the
 /// material it was given through, when it was not given by path.
 fn opaque_users_refusal(v: &View, texture: &str, by: Option<&str>) -> Option<String> {
     use dl_preview::AlphaUse;
     let mut users = dl_preview::opaque_color_users(material_versions(v), texture.strip_suffix("_c").unwrap_or(texture));
     users.retain(|(p, _)| Some(p.as_str()) != by);
-    let names = |f: &dyn Fn(AlphaUse) -> bool| users.iter().filter(|(_, u)| f(*u)).map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(", ");
-    let (all, unread) = (names(&|u| u != AlphaUse::Unreadable), names(&|u| u == AlphaUse::Unreadable));
+    let pick = |f: &dyn Fn(AlphaUse) -> bool| users.iter().filter(|(_, u)| f(*u)).map(|(p, _)| p.as_str()).collect::<Vec<_>>();
+    let (readers, unreadable) = (pick(&|u| u != AlphaUse::Unreadable), pick(&|u| u == AlphaUse::Unreadable));
+    let (all, unread) = (some_of(&readers), some_of(&unreadable));
     if users.is_empty() {
         return None;
     }
     if all.is_empty() {
-        return Some(format!("{unread} uses this texture and could not be read, so its transparency might break it; nothing was written"));
+        let (verb, them) = if unreadable.len() == 1 { ("uses", "it") } else { ("use", "them") };
+        return Some(format!("{unread} {verb} this texture and could not be read, so its transparency might break {them}; nothing was written"));
     }
-    let why = format!("{all} read this texture's alpha as something other than transparency, so it would");
+    let verb = if readers.len() == 1 { "reads" } else { "read" };
+    let why = format!("{all} {verb} this texture's alpha as something other than transparency, so it would");
     Some(match by {
         Some(_) => format!("{why} look wrong there; use a picture without transparency; nothing was written"),
         None if users.iter().all(|(_, u)| *u == AlphaUse::Patchable) => {
@@ -1645,7 +1659,7 @@ fn write_pack(
     // Physics written by an older version the game can't load: repaired on the way out.
     for (p, b) in files.iter_mut().filter(|(p, _)| p.ends_with(".vmdl_c")) {
         if let Some(h) =
-            phys_add::heal(b).map_err(|e| format!("The game would not show {p}: {e}. Undo this model's changes or replace the model, then pack again."))?
+            phys_add::heal(b).map_err(|e| format!("Deadforge could not read the physics of {p}, so nothing was packed: {e}."))?
         {
             *b = h;
         }
@@ -2114,9 +2128,7 @@ fn retune_physics(state: &AppState, models: &[String]) -> Vec<String> {
     notes
 }
 
-/// An earlier build could move the menu camera points in a hero's model; put them back to the
-/// game's own values so packs made from such a mod frame the hero as the game does. Second: the
-/// physics changes that no longer fit the repaired model.
+/// Puts back menu camera points an earlier build moved; also returns the physics that no longer fit.
 fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) -> (Option<CameraReport>, Vec<String>) {
     // A swapped model is packed as the swap brought it.
     let e = state.edits();
@@ -3841,6 +3853,13 @@ mod store_tests {
         let notes = super::retune_physics(&state, &["models/gone.vmdl_c".into()]);
         assert!(state.edits().phys_edits.contains_key("models/gone.vmdl_c"));
         assert!(notes.len() == 1 && notes[0].contains("not tuned again"), "{notes:?}");
+    }
+
+    #[test]
+    fn a_long_list_of_names_is_cut() {
+        assert_eq!(super::some_of(&["a"]), "a");
+        assert_eq!(super::some_of(&["a", "b", "c"]), "a, b, c");
+        assert_eq!(super::some_of(&["a", "b", "c", "d", "e"]), "a, b, c and 2 more");
     }
 
     #[test]
