@@ -1,0 +1,168 @@
+{
+  "materials/brick/brick_wall_residential_01_blend.vmat_c": {
+    "features": [
+      "F_WORLD_OVERLAY"
+    ],
+    "shader": "environment_blend.vfx",
+    "textures": {
+      "g_tColor1": "materials/brick/brick_wall_residential_01_color_tga_c7612b78.vtex",
+      "g_tColor2": "materials/brick/brick_wall_indus_02c_color_tga_3e496d25.vtex",
+      "g_tColorWorldOverlay": "materials/brick/_source/overlay_world_brick_02_psd_813e30eb.vtex",
+      "g_tNormalRoughness1": "materials/brick/brick_wall_residential_01_normal_tga_d39fecaa.vtex",
+      "g_tNormalRoughness2": "materials/brick/brick_wall_indus_02c_normal_tga_cc4730ca.vtex",
+      "g_tPacked1": "materials/default/default_selfillum_tga_785dfb4d.vtex",
+      "g_tPacked2": "materials/default/default_selfillum_tga_785dfb4d.vtex",
+      "g_tRevealMask2": "materials/blends/abstract_pattern_02_reveal_blend_png_5eee3148.vtex"
+    }
+  },
+  "materials/dev/zipline_cylinder_trans.vmat_c": {
+    "features": [
+      "F_ADDITIVE_BLEND",
+      "F_ADVANCED_TRANSLUCENCY",
+      "F_RENDER_BACKFACES_ONLY",
+      "F_SCREEN_FACING",
+      "F_TRANSLUCENT"
+    ],
+    "shader": "zipline.vfx",
+    "textures": {
+      "g_tAmbientOcclusionSelfIllum": "materials/default/default_mask_tga_693cf2b4.vtex",
+      "g_tColor": "materials/effects/smoke_01b_trans_psd_5d13064e.vtex",
+      "g_tMetalness": "materials/default/default_metal_tga_9e174e3d.vtex",
+      "g_tNormalRoughness": "materials/dev/zipline_cylinder_trans_vmat_g_tnormalroughness_9b6baee2.vtex",
+      "g_tTintMask": "materials/dev/zipline_cylinder_trans_vmat_g_ttintmask_c750f8f6.vtex",
+      "g_tTranslucency1": "materials/particle/beam_plasma_06_tga_c0bbddd5.vtex"
+    }
+  },
+  "materials/metal/metal_bare_rough01.vmat_c": {
+    "features": [],
+    "shader": "environment_texture_set.vfx",
+    "textures": {
+      "g_tColor1": "materials/metal/metal_bare_rough01_color_png_d8ae4e70.vtex",
+      "g_tNormalRoughness1": "materials/metal/metal_bare_rough01_normal_png_24861325.vtex",
+      "g_tPacked1": "materials/metal/metal_bare_rough01_metal_png_728227dc.vtex"
+    }
+  },
+  "materials/overlays/posters_bodega_comp1.vmat_c": {
+    "features": [],
+    "shader": "citadel_overlay.vfx",
+    "textures": {
+      "g_tColor": "materials/overlays/posters_bodega_comp1_psd_214d167e.vtex",
+      "g_tNormalRoughness": "materials/default/default_normal_tga_7be61377.vtex",
+      "g_tSelfIllumTintMask": "materials/default/default_mask_tga_6eb59dad.vtex"
+    }
+  },
+  "materials/simple/simple_wood_a.vmat_c": {
+    "features": [],
+    "shader": "environment_simple.vfx",
+    "textures": {
+      "g_tColor": "materials/simple/simple_wood_a_color_psd_c999d52d.vtex"
+    }
+  },
+  "materials/window/window_apartment_glass_01b.vmat_c": {
+    "features": [
+      "F_OVERRIDE_BLOOM_AMOUNT"
+    ],
+    "shader": "environment_parallax_layered.vfx",
+    "textures": {
+      "g_tColor": "materials/glass/glass_window_apartment_01_color_tga_8e88072e.vtex",
+      "g_tColor2": "materials/window/window_shade_01b_color_tga_e5e44bbd.vtex",
+      "g_tColor3": "materials/window/window_apartment_glass_01b_vmat_g_tcolor3_6923b5b7.vtex",
+      "g_tMask": "materials/window/window_apartment_glass_01b_vmat_g_tmask_73100e5a.vtex",
+      "g_tMask2": "materials/window/window_apartment_glass_01b_vmat_g_tmask2_50ae4cf5.vtex",
+      "g_tNormalRoughness": "materials/window/window_apartment_glass_01b_vmat_g_tnormalroughness_ab72ac96.vtex",
+      "g_tNormalRoughness2": "materials/window/window_apartment_glass_01b_vmat_g_tnormalroughness2_ab72ac96.vtex",
+      "g_tReflectionOcclusionMask": "materials/window/window_apartment_reflection_mask_01_tga_38c5655b.vtex"
+    }
+  },
+  "models/heroes_staging/haze/materials/hazev2_headsmoke.vmat_c": {
+    "features": [
+      "F_ALPHA_TEST",
+      "F_DISABLE_NPR_OUTLINE",
+      "F_JITTER_VERTICES",
+      "F_NO_SPECULAR_AT_FULL_ROUGHNESS",
+      "F_RENDER_BACKFACES",
+      "F_USE_FRONT_FACE_NORMALS_FOR_BACK_FACES",
+      "F_USE_NPR_LIGHTING",
+      "F_USE_STATUS_EFFECTS_PROXY"
+    ],
+    "shader": "pbr.vfx",
+    "textures": {
+      "g_tAltColor_Reveal": "materials/default/default_color_tga_96b3aa03.vtex",
+      "g_tAmbientOcclusion": "models/heroes_staging/haze/materials/hazev2_headsmoke_vmat_g_tambientocclusion_9782fd5c.vtex",
+      "g_tColor": "models/heroes_staging/haze/materials/hazev2_headsmoke_opacity_psd_eb1a2365.vtex",
+      "g_tJitterMask": "models/npc/ghosts_passive/materials/gradient_trans_psd_7d2ef6aa.vtex",
+      "g_tMetalness": "materials/default/default_metal_tga_9e174e3d.vtex",
+      "g_tNormalRoughness": "models/heroes_staging/haze/materials/hazev2_headsmoke_vmat_g_tnormalroughness_53b47c48.vtex",
+      "g_tNprOutlineMask": "materials/default/default_mask_tga_344101f8.vtex",
+      "g_tNprTransmissiveColor": "materials/default/default_black_mask_tga_e7be3cc.vtex",
+      "g_tSelfIllumMask": "materials/default/default_mask_tga_344101f8.vtex",
+      "g_tTintMaskRimLightMask": "models/heroes_staging/haze/materials/hazev2_headsmoke_vmat_g_ttintmaskrimlightmask_4ea53fc4.vtex"
+    }
+  },
+  "models/heroes_staging/shiv/materials/shiv_body.vmat_c": {
+    "features": [
+      "F_SOLID_COLOR_OUTLINE",
+      "F_USE_NPR_LIGHTING",
+      "F_USE_STATUS_EFFECTS_PROXY",
+      "F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING"
+    ],
+    "shader": "pbr.vfx",
+    "textures": {
+      "g_tAltColor_Reveal": "materials/default/default_color_tga_96b3aa03.vtex",
+      "g_tAmbientOcclusion": "models/heroes_staging/shiv/materials/shiv_body_ao_psd_b05e346b.vtex",
+      "g_tColor": "models/heroes_staging/shiv/materials/shiv_body1_color_psd_c319f1a8.vtex",
+      "g_tNormalRoughness": "models/heroes_staging/shiv/materials/shiv_body_normal_psd_b4960ff1.vtex",
+      "g_tNprOutlineMask": "materials/default/default_mask_tga_344101f8.vtex",
+      "g_tNprTransmissiveColor": "materials/default/default_black_mask_tga_e7be3cc.vtex",
+      "g_tSelfIllumMask": "materials/default/default_mask_tga_344101f8.vtex",
+      "g_tTintMaskRimLightMask": "materials/default/default_mask_tga_8d0774e6.vtex"
+    }
+  },
+  "models/heroes_staging/viscous/materials/viscous_glass.vmat_c": {
+    "features": [
+      "F_ADVANCED_TRANSLUCENCY",
+      "F_TRANSLUCENT",
+      "F_USE_NPR_LIGHTING",
+      "F_USE_STATUS_EFFECTS_PROXY"
+    ],
+    "shader": "pbr.vfx",
+    "textures": {
+      "g_tAltColor_Reveal": "materials/default/default_color_tga_96b3aa03.vtex",
+      "g_tAltTranslucency": "models/heroes_staging/viscous/materials/viscous_glass_vmat_g_talttranslucency_30e8267d.vtex",
+      "g_tAmbientOcclusion": "models/heroes_staging/viscous/materials/viscous_glass_vmat_g_tambientocclusion_2105c0a6.vtex",
+      "g_tColor": "models/heroes_staging/viscous/materials/viscous_glass_trans_psd_a53af990.vtex",
+      "g_tMetalness": "materials/default/default_metal_tga_9e174e3d.vtex",
+      "g_tNormalRoughness": "models/heroes_staging/viscous/materials/viscous_glass_vmat_g_tnormalroughness_990dfa6f.vtex",
+      "g_tNprOutlineMask": "materials/default/default_mask_tga_344101f8.vtex",
+      "g_tNprTransmissiveColor": "materials/default/default_black_mask_tga_e7be3cc.vtex",
+      "g_tSelfIllumMask": "materials/default/default_mask_tga_344101f8.vtex",
+      "g_tTintMaskRimLightMask": "models/heroes_staging/viscous/materials/viscous_glass_vmat_g_ttintmaskrimlightmask_c7ebc163.vtex"
+    }
+  },
+  "models/heroes_wip/geist/materials/geist_armglow.vmat_c": {
+    "features": [
+      "F_ADDITIVE_BLEND",
+      "F_DISABLE_NPR_OUTLINE",
+      "F_ENABLE_TEXTURE_TRANSFORMS",
+      "F_JITTER_VERTICES",
+      "F_SELF_ILLUM",
+      "F_TRANSLUCENT",
+      "F_USE_NPR_LIGHTING",
+      "F_USE_STATUS_EFFECTS_PROXY",
+      "F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING"
+    ],
+    "shader": "pbr.vfx",
+    "textures": {
+      "g_tAltColor_Reveal": "materials/default/default_color_tga_96b3aa03.vtex",
+      "g_tAmbientOcclusion": "models/heroes_wip/geist/materials/geist_armglow_vmat_g_tambientocclusion_9782fd5c.vtex",
+      "g_tColor": "models/heroes_wip/geist/materials/geist_armglow_vmat_g_tcolor_c0296ee0.vtex",
+      "g_tJitterMask": "materials/abstract/abstract_self_illum_gradient_psd_378294a7.vtex",
+      "g_tMetalness": "materials/default/default_metal_tga_9e174e3d.vtex",
+      "g_tNormalRoughness": "materials/default/default_normal_tga_7be61377.vtex",
+      "g_tNprOutlineMask": "materials/default/default_mask_tga_344101f8.vtex",
+      "g_tNprTransmissiveColor": "materials/default/default_black_mask_tga_e7be3cc.vtex",
+      "g_tSelfIllumMask": "materials/default/default_mask_tga_344101f8.vtex",
+      "g_tTintMaskRimLightMask": "materials/default/default_mask_tga_8d0774e6.vtex"
+    }
+  }
+}
