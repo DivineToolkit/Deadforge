@@ -11,6 +11,7 @@ use super::*;
 
 const PARTICLES: &str = "particles/abilities/abrams/";
 const MATERIAL: &str = "models/heroes_staging/hornet_v3/materials/vindicta_headv2.vmat_c";
+const ALPHA_TEST_MATERIAL: &str = "models/heroes_wip/artist/materials/artist_hair_cards.vmat_c";
 const SWAP_TARGET: &str = "models/heroes_staging/haze/haze.vmdl_c";
 const SWAP_SOURCE: &str = "models/abilities/ice_dome.vmdl_c";
 const GRAPH: &str = "animgraphs/animgraph2/hero/hero_melee.vnmgraph+abrams.vnmgraph_c";
@@ -113,15 +114,31 @@ fn png() -> Vec<u8> {
     out
 }
 
-fn textures(layers: &Layers, run: &mut Run) {
-    let m = layers.read(MATERIAL).unwrap();
-    let png = png();
-    let color = material_color_texture(&m).expect("color texture");
-    let p = dl_preview::patch_alpha(&layers.read(&color).unwrap(), &png, dl_preview::color_mip_filters(&m, &color)).unwrap();
+// The alpha patch of `material` as `texture_alpha` makes it: the material and the textures its plan asks for.
+fn alpha_patch(layers: &Layers, material: &str, workflow: &str, run: &mut Run) -> (Vec<u8>, dl_preview::MaterialPatch) {
+    let m = layers.read(material).unwrap();
+    let materials = || layers.entries().map(|(_, e)| e.path().to_owned()).filter(|p| p.ends_with(".vmat_c")).collect::<Vec<_>>();
+    let users = |t: &str| dl_preview::texture_users(materials().into_iter().filter_map(|p| layers.read(&p).ok().map(|b| (p, b))), t);
+    let read = |p: &str| layers.read(p).map_err(|e| e.to_string());
+    let mp = dl_preview::patch_material_alpha(&m, material, &read, &png(), &users, &|p| !layers.contains(p)).unwrap();
+    run.note(format!("{workflow}: {material} {:?}, colour {}, metalness {:?}", mp.mode, mp.color_path, mp.metalness.as_ref().map(|x| &x.0)));
     if let Some(op) = material_texture(&m, "g_tNprOutlineMask").filter(|p| !p.starts_with("materials/default/")) {
-        run.put("texture_alpha", &op, dl_preview::outline_mask(&layers.read(&op).unwrap(), &p.alpha).unwrap());
+        run.put(workflow, &op, dl_preview::outline_mask(&layers.read(&op).unwrap(), &mp.color.alpha).unwrap());
     }
-    run.put("texture_alpha", &color, p.vtex_c.clone());
+    run.put(workflow, &mp.color_path, mp.color.vtex_c.clone());
+    if let Some((p, Some(b))) = &mp.metalness {
+        run.put(workflow, p, b.clone());
+    }
+    if let Some(b) = &mp.material {
+        run.put(workflow, material, b.clone());
+    }
+    (m, mp)
+}
+
+fn textures(layers: &Layers, run: &mut Run) {
+    let png = png();
+    let (m, mp) = alpha_patch(layers, MATERIAL, "texture_alpha", run);
+    alpha_patch(layers, ALPHA_TEST_MATERIAL, "texture_alpha_tested", run);
     let mut all = material_picture_textures(&m);
     let main = all.remove(0);
     let filters = dl_preview::color_mip_filters(&m, &main);
@@ -129,8 +146,11 @@ fn textures(layers: &Layers, run: &mut Run) {
     for t in all {
         run.put("texture_image", &t, dl_preview::replace_image(&layers.read(&t).unwrap(), &png).unwrap().vtex_c);
     }
-    // `texture_image` reads through the edit-aware read, so the image lands on the alpha patch.
-    let patched = if main == color { p.vtex_c.clone() } else { layers.read(&main).unwrap() };
+    // `texture_image` reads the material and its colour texture through the edit-aware read, so the image lands on the alpha patch.
+    let patched_m = mp.material.clone().unwrap_or(m);
+    let main = material_picture_textures(&patched_m).remove(0);
+    let filters = dl_preview::color_mip_filters(&patched_m, &main);
+    let patched = if main == mp.color_path { mp.color.vtex_c.clone() } else { layers.read(&main).unwrap() };
     run.put_aside("texture_stacked", &main, dl_preview::replace_image_filtered(&patched, &png, true, filters).unwrap().vtex_c);
     run.put_aside("texture_noshape", &main, dl_preview::replace_image_filtered(&patched, &png, false, filters).unwrap().vtex_c);
 }

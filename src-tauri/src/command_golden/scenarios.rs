@@ -118,5 +118,6 @@ pub fn all(c: &Ctx) {
     super::s_cover_voice::s21_voice_drops(c);
     super::s_cover_voice::s22_sound_names(c);
     super::s_cover_edits::s24_dependents(c);
+    super::s_cover_edits::s25_alpha_patch(c);
     super::s_cover_files::s23_restart_load(c);
 }

@@ -89,6 +89,110 @@ pub fn color_mip_filters(vmat_c: &[u8], texture: &str) -> Option<MipFilters> {
     c.packing?.texture_filters()
 }
 
+/// An alpha patch on a material: the material as its alpha plan leaves it and the textures the plan asks for.
+pub struct MaterialPatch {
+    pub mode: s2_material::alpha::AlphaMode,
+    /// The rebuilt material; `None` when the plan leaves it as it was.
+    pub material: Option<Vec<u8>>,
+    /// Where the colour texture goes (`.vtex_c`): its own path, or a new one when other materials share it.
+    pub color_path: String,
+    pub color: AlphaPatch,
+    /// The metalness texture the material names now (`.vtex_c`), and its bytes when built here (`None` for the
+    /// game's zero texture).
+    pub metalness: Option<(String, Option<Vec<u8>>)>,
+}
+
+fn refused(text: String) -> PreviewError {
+    PreviewError::Refused(format!("{text}; nothing was written"))
+}
+
+/// Which of `materials` (path, bytes) name `texture` (a `.vtex` reference). A file is parsed only when its
+/// reference list names the texture's file or it has no reference list.
+pub fn texture_users<B: AsRef<[u8]>>(materials: impl Iterator<Item = (String, B)>, texture: &str) -> s2_material::alpha::TextureUsers {
+    let mut users = s2_material::alpha::TextureUsers::new();
+    let name = texture.rsplit('/').next().unwrap_or(texture).to_ascii_lowercase();
+    for (path, bytes) in materials {
+        let b = bytes.as_ref();
+        let listed = b.windows(name.len().max(1)).any(|w| w.eq_ignore_ascii_case(name.as_bytes()));
+        let has_list = s2_resource::Resource::parse(b).is_ok_and(|r| r.find(s2_resource::FourCC::RERL).is_some());
+        if !listed && has_list {
+            continue;
+        }
+        if let Ok(m) = s2_material::Material::parse(b) {
+            if m.textures().any(|(_, t)| t.eq_ignore_ascii_case(texture)) {
+                users.add(&path, &m);
+            }
+        }
+    }
+    users
+}
+
+/// `base` with `.vtex_c`, or with `_2`, `_3`, ... while `free` says another file holds it.
+fn new_texture_path(base: &str, free: &dyn Fn(&str) -> bool) -> String {
+    (1..1000)
+        .map(|n| if n == 1 { format!("{base}.vtex_c") } else { format!("{base}_{n}.vtex_c") })
+        .find(|p| free(p))
+        .unwrap_or_else(|| format!("{base}.vtex_c"))
+}
+
+/// Patches the alpha of the colour texture of `vmat_c` (at `material_path`) from `png`, and makes the material show
+/// it: the alpha plan for its mode (alpha test for an opaque one), the colour texture with the plan's mips, the old
+/// colour alpha moved to a metalness texture, and a colour texture of its own when `users` says others share it.
+/// `read` gives a texture's bytes; `free` says no other file holds a path. Refused when the material cannot be
+/// planned for.
+pub fn patch_material_alpha(
+    vmat_c: &[u8],
+    material_path: &str,
+    read: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+    png: &[u8],
+    users: &dyn Fn(&str) -> s2_material::alpha::TextureUsers,
+    free: &dyn Fn(&str) -> bool,
+) -> Result<MaterialPatch, PreviewError> {
+    use s2_material::alpha::{self, AlphaMeaning, AlphaMode, PlanNote, PlanOptions};
+    use s2_material::{Material, TextureOrigin};
+    let mut m = Material::parse(vmat_c).map_err(|e| refused(format!("this material could not be read ({e})")))?;
+    let c = alpha::color_alpha(&m).ok_or_else(|| refused(format!("{} is not a shader the alpha rules cover", m.shader())))?;
+    let mode = match c.meaning {
+        AlphaMeaning::Translucency(mode) => mode,
+        AlphaMeaning::Conflicting => return Err(refused("this material sets both alpha test and translucency, which its shader forbids".into())),
+        _ => AlphaMode::AlphaTest,
+    };
+    let index = c.texture.map(users).unwrap_or_default();
+    let plan = alpha::plan_with(&m, mode, PlanOptions::new().users(&index, material_path)).map_err(|e| refused(e.to_string()))?;
+    if !plan.blockers.is_empty() {
+        return Err(refused(format!("its shader forbids {} with translucency", plan.blockers.join(", "))));
+    }
+    let texture = plan.color.texture.clone().ok_or_else(|| refused(format!("this material names no {}", plan.color.slot)))?;
+    let orig_path = format!("{texture}_c");
+    let orig = read(&orig_path).map_err(|e| refused(format!("{orig_path}: {e}")))?;
+    let color = patch_alpha(&orig, png, plan.color.packing.texture_filters())?;
+    let stem = material_path.strip_suffix(".vmat_c").unwrap_or(material_path).to_ascii_lowercase();
+    let shared = plan.notes.iter().any(|n| matches!(n, PlanNote::SharedColorTexture { .. }));
+    let color_path = if shared { new_texture_path(&format!("{stem}_color"), free) } else { orig_path };
+    let metalness = match &plan.metalness {
+        None => None,
+        Some(mp) => {
+            let tex = parsed(&orig, "HDR textures cannot take a PNG alpha")?;
+            let (rgba, w, h) = stored(&tex, "HDR textures cannot take a PNG alpha")?;
+            if rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+                Some((format!("{}_c", mp.zero_texture), None))
+            } else {
+                let red: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[3], 0, 0, 255]).collect();
+                let img = Image::rgba8(w, h, red).map_err(failed("metalness texture"))?;
+                let bytes = s2_texture::ati1n_texture(&img).map_err(failed("metalness texture"))?;
+                Some((new_texture_path(&format!("{stem}_metal"), free), Some(bytes)))
+            }
+        }
+    };
+    let unc = |p: &str| p.strip_suffix("_c").unwrap_or(p).to_owned();
+    plan.apply(&mut m, metalness.as_ref().map(|(p, _)| unc(p)).as_deref()).map_err(|e| refused(e.to_string()))?;
+    if shared {
+        m.set_texture_as(plan.color.slot, &unc(&color_path), TextureOrigin::Standalone).map_err(|e| refused(e.to_string()))?;
+    }
+    let material = if plan.edits.is_empty() && !shared { None } else { Some(m.to_bytes().map_err(|e| refused(e.to_string()))?) };
+    Ok(MaterialPatch { mode, material, color_path, color, metalness })
+}
+
 /// The rebuilt texture and how much of it is now see-through.
 pub struct AlphaPatch {
     pub vtex_c: Vec<u8>,
@@ -515,6 +619,7 @@ mod shape_tests {
 mod filter_tests {
     use super::*;
     use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
+    use s2_material::alpha::{AlphaMode, TextureUsers};
     use s2_texture::MipFilters;
 
     fn kv3(v: Value) -> Vec<u8> {
@@ -528,10 +633,15 @@ mod filter_tests {
 
     // A pbr material with these features naming `m/a.vtex` as its colour texture.
     fn material(features: &[(&str, i64)]) -> Vec<u8> {
+        material_of("pbr.vfx", features, &[])
+    }
+
+    fn material_of(shader: &str, features: &[(&str, i64)], floats: &[(&str, f64)]) -> Vec<u8> {
         let v = Value::Object(vec![
             ("m_materialName".into(), Value::String("m/a.vmat".into())),
-            ("m_shaderName".into(), Value::String("pbr.vfx".into())),
+            ("m_shaderName".into(), Value::String(shader.into())),
             ("m_intParams".into(), Value::Array(features.iter().map(|(n, v)| item(n, "m_nValue", Value::Int(*v))).collect())),
+            ("m_floatParams".into(), Value::Array(floats.iter().map(|(n, v)| item(n, "m_flValue", Value::Double(*v))).collect())),
             ("m_textureParams".into(), Value::Array(vec![item("g_tColor", "m_pValue", Value::String("m/a.vtex".into()))])),
         ]);
         let mut buf = s2_resource::ResourceBuf::new(1);
@@ -541,6 +651,10 @@ mod filter_tests {
 
     // A BGRA8888 texture of `w` x `h` with every mip, whose edit info names `Mip Box`.
     fn texture(w: u16, h: u16) -> Vec<u8> {
+        texture_alpha(w, h, 255)
+    }
+
+    fn texture_alpha(w: u16, h: u16, alpha: u8) -> Vec<u8> {
         let dep = Value::Object(vec![
             ("m_String".into(), Value::String("Texture Compiler Version Mip Box".into())),
             ("m_CompilerIdentifier".into(), Value::String("CompileTexture".into())),
@@ -557,7 +671,8 @@ mod filter_tests {
             s = ((s.0 / 2).max(1), (s.1 / 2).max(1));
         }
         let bytes: u32 = sizes.iter().map(|(a, b)| a * b * 4).sum();
-        crate::tests::vtex_after(&[(s2_resource::FourCC::RED2, &red2)], 28, 0, (w, h), sizes.len() as u8, &[], &vec![255; bytes as usize])
+        let px: Vec<u8> = (0..bytes / 4).flat_map(|_| [255, 255, 255, alpha]).collect();
+        crate::tests::vtex_after(&[(s2_resource::FourCC::RED2, &red2)], 28, 0, (w, h), sizes.len() as u8, &[], &px)
     }
 
     fn half_clear(w: u32, h: u32) -> Vec<u8> {
@@ -602,5 +717,110 @@ mod filter_tests {
             replace_image_filtered(&t, &half_clear(16, 16), true, None).unwrap().vtex_c,
             replace_image_shaped(&t, &half_clear(16, 16), true).unwrap().vtex_c
         );
+    }
+
+    // The patch of `m/a.vmat_c` over a colour texture of 16x16 with `alpha`; `taken` paths hold other files.
+    fn patched(vmat_c: &[u8], alpha: u8, users: Option<&TextureUsers>, taken: &[&str]) -> Result<MaterialPatch, PreviewError> {
+        let color = texture_alpha(16, 16, alpha);
+        let read = |p: &str| if p == "m/a.vtex_c" { Ok(color.clone()) } else { Err(format!("{p}: not here")) };
+        patch_material_alpha(vmat_c, "m/a.vmat_c", &read, &half_clear(16, 16), &|_| users.cloned().unwrap_or_default(), &|p| !taken.contains(&p))
+    }
+
+    fn reread(m: &MaterialPatch) -> Vec<u8> {
+        m.material.clone().expect("the material is written")
+    }
+
+    #[test]
+    fn an_opaque_material_becomes_alpha_tested_and_keeps_its_metalness() {
+        use s2_material::{alpha, Kind, Material, Value as MValue};
+        let p = patched(&material(&[]), 200, None, &[]).unwrap();
+        assert_eq!((p.mode, p.color_path.as_str()), (AlphaMode::AlphaTest, "m/a.vtex_c"));
+        assert_eq!(filters(&p.color.vtex_c), MipFilters::ALPHA_TEST);
+        let bytes = reread(&p);
+        let m = Material::parse(&bytes).unwrap();
+        assert_eq!(alpha::color_alpha(&m).unwrap().meaning, alpha::AlphaMeaning::Translucency(AlphaMode::AlphaTest));
+        assert_eq!(m.get(Kind::Float, "g_flAlphaTestReference1"), Some(MValue::Float(0.5)));
+        assert_eq!(m.get(Kind::Texture, "g_tMetalness"), Some(MValue::Texture("m/a_metal.vtex")));
+        // The old colour alpha, texel for texel, as ATI1N.
+        let (path, built) = p.metalness.clone().unwrap();
+        assert_eq!(path, "m/a_metal.vtex_c");
+        let metal = built.unwrap();
+        let t = Texture::parse(&metal).unwrap();
+        assert_eq!((t.header().format, t.header().width, t.header().height), (s2_texture::Format::ATI1N, 16, 16));
+        let Pixels::Rgba8(px) = t.decode(0, 0).unwrap().pixels else { panic!("8-bit pixels") };
+        assert!(px.chunks(4).all(|c| c[0].abs_diff(200) <= 1), "{:?}", &px[..8]);
+        // A path another file holds is not taken.
+        let p = patched(&material(&[]), 200, None, &["m/a_metal.vtex_c"]).unwrap();
+        assert_eq!(p.metalness.unwrap().0, "m/a_metal_2.vtex_c");
+    }
+
+    #[test]
+    fn no_metalness_names_the_games_zero_texture() {
+        use s2_material::{alpha::DEFAULT_METAL, Kind, Material, Value as MValue};
+        let p = patched(&material(&[]), 0, None, &[]).unwrap();
+        assert_eq!(p.metalness, Some((format!("{DEFAULT_METAL}_c"), None)));
+        let bytes = reread(&p);
+        assert_eq!(Material::parse(&bytes).unwrap().get(Kind::Texture, "g_tMetalness"), Some(MValue::Texture(DEFAULT_METAL)));
+    }
+
+    #[test]
+    fn a_shared_colour_texture_moves_to_a_path_of_its_own() {
+        use s2_material::{Kind, Material, Value as MValue};
+        let mut users = TextureUsers::new();
+        let mine = material(&[]);
+        let other = material(&[("F_ALPHA_TEST", 1)]);
+        users.add("m/a.vmat_c", &Material::parse(&mine).unwrap());
+        assert_eq!(patched(&mine, 0, Some(&users), &[]).unwrap().color_path, "m/a.vtex_c");
+        users.add("m/other.vmat_c", &Material::parse(&other).unwrap());
+        let p = patched(&mine, 0, Some(&users), &[]).unwrap();
+        assert_eq!(p.color_path, "m/a_color.vtex_c");
+        let bytes = reread(&p);
+        let m = Material::parse(&bytes).unwrap();
+        assert_eq!(m.get(Kind::Texture, "g_tColor"), Some(MValue::Texture("m/a_color.vtex")));
+        // An alpha-tested material sharing it moves too, its plan having nothing else to do.
+        let p = patched(&other, 0, Some(&users), &[]).unwrap();
+        assert_eq!((p.color_path.as_str(), p.metalness.is_none()), ("m/a_color.vtex_c", true));
+    }
+
+    #[test]
+    fn texture_users_are_the_materials_naming_the_texture() {
+        let named = material(&[]);
+        let mut other = material(&[]);
+        let at = other.windows(8).position(|w| w == b"m/a.vtex").unwrap_or(0);
+        let users = texture_users([("m/a.vmat_c".to_string(), named.clone()), ("m/b.vmat_c".to_string(), named)].into_iter(), "m/a.vtex");
+        assert_eq!(users.users("m/a.vtex"), ["m/a.vmat_c", "m/b.vmat_c"]);
+        // A file that does not read as a material is no user, whatever bytes it holds.
+        other.truncate(at.max(16));
+        let users = texture_users([("m/c.vmat_c".to_string(), other), ("m/d.vmat_c".to_string(), b"m/a.vtex".to_vec())].into_iter(), "m/a.vtex");
+        assert!(users.users("m/a.vtex").is_empty());
+    }
+
+    #[test]
+    fn a_material_already_in_its_mode_keeps_its_bytes() {
+        let at = material_of("pbr.vfx", &[("F_ALPHA_TEST", 1)], &[("g_flAlphaAnglePower1", 0.0), ("g_flAlphaTestReference1", 0.3)]);
+        let p = patched(&at, 0, None, &[]).unwrap();
+        assert_eq!((p.mode, p.material.is_none(), p.metalness.is_none()), (AlphaMode::AlphaTest, true, true));
+        assert_eq!(filters(&p.color.vtex_c), MipFilters::ALPHA_TEST);
+        let tr = material_of("pbr.vfx", &[("F_TRANSLUCENT", 1)], &[("g_flAlphaAnglePower1", 0.0), ("g_flOpacityScale1", 1.0)]);
+        let p = patched(&tr, 0, None, &[]).unwrap();
+        assert_eq!((p.mode, p.material.is_none()), (AlphaMode::Translucent, true));
+        assert_eq!(filters(&p.color.vtex_c), MipFilters::TRANSLUCENT);
+        // Missing defaults are added.
+        let p = patched(&material(&[("F_ALPHA_TEST", 1)]), 0, None, &[]).unwrap();
+        assert!(p.material.is_some());
+    }
+
+    #[test]
+    fn a_material_the_rules_do_not_cover_is_refused() {
+        let refused = |vmat_c: &[u8]| match patched(vmat_c, 0, None, &[]) {
+            Err(PreviewError::Refused(t)) => t,
+            Err(e) => format!("not refused: {e}"),
+            Ok(_) => "not refused: written".into(),
+        };
+        assert!(refused(b"not a material").starts_with("this material could not be read"));
+        assert!(refused(&material_of("sky.vfx", &[], &[])).contains("sky.vfx is not a shader"));
+        assert!(refused(&material_of("environment_texture_set.vfx", &[], &[])).contains("tint mask"));
+        assert!(refused(&material(&[("F_ALPHA_TEST", 1), ("F_TRANSLUCENT", 1)])).contains("both"));
+        assert!(refused(&material(&[("F_TRANSLUCENT", 1), ("F_SHEEN", 1)])).contains("F_SHEEN"));
     }
 }

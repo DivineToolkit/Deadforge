@@ -411,11 +411,21 @@ struct TexAlpha {
     png_height: u32,
     /// Share of the texture that is now see-through, 0..1.
     transparent: f32,
+    /// Every file written: textures, and the material when it changed.
+    written: Vec<String>,
+}
+
+/// Which materials of the mod, the game and the edits name `texture` (a `.vtex` reference).
+fn material_users(v: &View, texture: &str) -> dl_preview::TextureUsers {
+    let mut paths: std::collections::BTreeSet<String> = v.layers().entries().map(|(_, e)| e.path().to_owned()).filter(|p| p.ends_with(".vmat_c")).collect();
+    paths.extend(v.edits().into_keys().filter(|p| p.ends_with(".vmat_c")));
+    dl_preview::texture_users(paths.into_iter().filter_map(|p| v.current(&p).ok().map(|b| (p, b))), texture)
 }
 
 /// Give a texture (or a material's color texture) the alpha of a PNG, keeping the texture's own
-/// colors. The rebuilt file is kept until packed, like the other edits, and shows right away in
-/// the previews and the model viewer.
+/// colors. On a material its alpha plan is applied too, so the alpha shows in game. The rebuilt
+/// files are kept until packed, like the other edits, and show right away in the previews and
+/// the model viewer.
 #[tauri::command(async)]
 fn texture_alpha<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -425,43 +435,69 @@ fn texture_alpha<R: tauri::Runtime>(
     state: State<AppState>,
 ) -> Result<TexAlpha, String> {
     let v = view(&state)?;
-    let mut outline_path = None;
-    let mut material = None;
-    let texture = if path.ends_with(".vmat_c") {
-        let m = v.below(Kind::Texture, &path).map_err(|e| e.to_string())?;
-        if outline.unwrap_or(true) {
-            let d = dl_data::newest();
-            outline_path = material_texture(&m, &d.keys.material.outline_mask).filter(|p| !p.starts_with(d.paths.materials.defaults.as_str()));
-        }
-        let t = material_color_texture(&m).ok_or_else(|| format!("{path}: no color texture in this material"))?;
-        material = Some(m);
-        t
-    } else {
-        path
-    };
-    // Always start from the original, so doing it again replaces the last patch.
-    let orig = v.below(Kind::Texture, &texture).map_err(|e| format!("{texture}: {e}"))?;
     let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
-    let filters = material.as_deref().and_then(|m| dl_preview::color_mip_filters(m, &texture));
-    let p = dl_preview::patch_alpha(&orig, &png, filters).map_err(|e| e.to_string())?;
-    let mut outline_done = None;
+    if !path.ends_with(".vmat_c") {
+        // Always start from the original, so doing it again replaces the last patch.
+        let orig = v.below(Kind::Texture, &path).map_err(|e| format!("{path}: {e}"))?;
+        let p = dl_preview::patch_alpha(&orig, &png, None).map_err(|e| e.to_string())?;
+        held(&state.store).tex_edits.insert(path.clone(), TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent });
+        held(&state.preview_cache).clear();
+        let _ = app.emit_to("viewer", "textures-changed", ()); // the viewer may not be open
+        let written = vec![path.clone()];
+        return Ok(TexAlpha {
+            texture: path,
+            outline: None,
+            width: p.width,
+            height: p.height,
+            png_width: p.png_width,
+            png_height: p.png_height,
+            transparent: p.transparent,
+            written,
+        });
+    }
+    let m = v.below(Kind::Texture, &path).map_err(|e| e.to_string())?;
+    let read = |p: &str| v.below(Kind::Texture, p).map(Vec::from).map_err(|e| e.to_string());
+    let free = |p: &str| !v.layers().contains(p);
+    let mp = dl_preview::patch_material_alpha(&m, &path, &read, &png, &|t| material_users(&v, t), &free).map_err(|e| e.to_string())?;
+    let p = &mp.color;
+    let mut files = vec![(mp.color_path.clone(), TexEdit { bytes: p.vtex_c.clone().into(), transparent: p.transparent })];
+    let d = dl_data::newest();
+    let outline_path =
+        material_texture(&m, &d.keys.material.outline_mask).filter(|p| outline.unwrap_or(true) && !p.starts_with(d.paths.materials.defaults.as_str()));
     if let Some(op) = &outline_path {
         let mask = v.below(Kind::Texture, op).map_err(|e| format!("{op}: {e}"))?;
-        let m = dl_preview::outline_mask(&mask, &p.alpha).map_err(|e| e.to_string())?;
-        held(&state.store).tex_edits.insert(op.clone(), TexEdit { bytes: m.into(), transparent: 0.0 });
-        outline_done = Some(op.clone());
+        let bytes = dl_preview::outline_mask(&mask, &p.alpha).map_err(|e| e.to_string())?;
+        files.push((op.clone(), TexEdit { bytes: bytes.into(), transparent: 0.0 }));
     }
-    held(&state.store).tex_edits.insert(texture.clone(), TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent });
+    if let Some((mp_path, Some(bytes))) = &mp.metalness {
+        files.push((mp_path.clone(), TexEdit { bytes: bytes.clone().into(), transparent: 0.0 }));
+    }
+    let mut written: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    {
+        let mut g = held(&state.store);
+        // Doing it again replaces the last patch of this material, whatever it wrote.
+        if let Some(old) = g.mat_edits.get(&path).map(|x| x.textures.iter().cloned().collect::<Vec<_>>()) {
+            revert_textures(&mut g, Some(&old));
+        }
+        if let Some(bytes) = mp.material {
+            g.mat_edits.insert(path.clone(), MatEdit { bytes: bytes.into(), textures: written.iter().cloned().collect() });
+            written.push(path.clone());
+        }
+        for (p, x) in files {
+            g.tex_edits.insert(p, x);
+        }
+    }
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ()); // the viewer may not be open
     Ok(TexAlpha {
-        texture,
-        outline: outline_done,
+        texture: mp.color_path,
+        outline: outline_path,
         width: p.width,
         height: p.height,
         png_width: p.png_width,
         png_height: p.png_height,
         transparent: p.transparent,
+        written,
     })
 }
 
@@ -491,7 +527,8 @@ fn texture_image<R: tauri::Runtime>(
 ) -> Result<TexImage, String> {
     let v = view(&state)?;
     let (texture, extra, filters) = if path.ends_with(".vmat_c") {
-        let m = v.below(Kind::Texture, &path).map_err(|e| e.to_string())?;
+        // The material as an alpha patch left it: its colour texture may have moved.
+        let m = v.upto(Kind::Texture, &path).map_err(|e| e.to_string())?;
         let mut all = material_picture_textures(&m);
         if all.is_empty() {
             return Err(format!("{path}: no color texture in this material"));

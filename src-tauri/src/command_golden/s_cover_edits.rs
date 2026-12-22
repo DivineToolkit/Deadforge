@@ -1,5 +1,5 @@
-//! Scenario 15 (packs and test-in-game as the page sends them, refusals), 16 (undo and redo), 17 (edits on one file)
-//! and 24 (edits built on other edits).
+//! Scenario 15 (packs and test-in-game as the page sends them, refusals), 16 (undo and redo), 17 (edits on one file),
+//! 24 (edits built on other edits) and 25 (alpha patches on materials).
 
 use serde_json::json;
 
@@ -129,5 +129,42 @@ pub fn s24_dependents(c: &Ctx) {
     s.call("anim_heroes", json!({}));
     s.call("edited_paths", json!({}));
     s.call("extract_vpk", extract("swapped_dir.vpk"));
+    c.done(s);
+}
+
+pub const OPAQUE_MATERIAL: &str = "models/heroes_staging/hornet_v3/materials/vindicta_headv2.vmat_c";
+pub const ALPHA_TEST_MATERIAL: &str = "models/heroes_wip/artist/materials/artist_hair_cards.vmat_c";
+
+pub fn s25_alpha_patch(c: &Ctx) {
+    let mut s = c.scenario("25_alpha_patch");
+    open(c, &mut s);
+    // An opaque material becomes alpha tested; one that tests alpha already keeps its mode.
+    let opaque = s.edit("texture_alpha", json!({ "path": OPAQUE_MATERIAL, "pngPath": c.inp.png, "outline": true }));
+    let undo = json!({ "paths": [opaque.ok()["texture"], opaque.ok()["outline"]] });
+    s.edit("texture_alpha", json!({ "path": ALPHA_TEST_MATERIAL, "pngPath": c.inp.png, "outline": true }));
+    s.call("texture_edits", json!({}));
+    s.call("edited_paths", json!({}));
+    s.call("preview_texture", json!({ "path": OPAQUE_MATERIAL, "maxDim": 256 }));
+    // Saved, loaded back and packed.
+    s.call("edits_save", json!({}));
+    s.call("edits_load", json!({}));
+    s.call("edited_paths", json!({}));
+    save_then_pack(c, &mut s, "alpha_dir.vpk", true, false);
+    // The page's undo names the texture and the outline; the material and its metalness go with them.
+    s.edit("texture_revert", undo);
+    s.call("texture_edits", json!({}));
+    s.call("edited_paths", json!({}));
+    s.call("undo", json!({}));
+    s.call("edited_paths", json!({}));
+    // A material the rules do not cover is refused and nothing is written.
+    s.edit("texture_alpha", json!({ "path": "materials/dev/zipline_cylinder_glow.vmat_c", "pngPath": c.inp.png, "outline": true }));
+    s.call("edited_paths", json!({}));
+    // A patch on a material a swap brought goes when the swap is reverted.
+    s.call("texture_revert", json!({ "paths": null }));
+    s.edit("model_replace", json!({ "target": HERO_MODEL, "source": c.inp.source_vpk, "model": SWAP_SOURCE }));
+    s.edit("texture_alpha", json!({ "path": c.inp.swap_material, "pngPath": c.inp.png, "outline": true }));
+    s.call("edited_paths", json!({}));
+    s.edit("model_revert", json!({ "targets": [HERO_MODEL] }));
+    s.call("edited_paths", json!({}));
     c.done(s);
 }

@@ -2,11 +2,15 @@
 //! Heavy lifting is done by `morphic` (MIT, from the vpkmerge project).
 
 pub mod constraints;
-pub use alpha_patch::{color_mip_filters, outline_mask, patch_alpha, replace_image, replace_image_filtered, replace_image_shaped, AlphaPatch, ImagePatch};
+pub use alpha_patch::{
+    color_mip_filters, outline_mask, patch_alpha, patch_material_alpha, replace_image, replace_image_filtered, replace_image_shaped, texture_users, AlphaPatch,
+    ImagePatch, MaterialPatch,
+};
 use std::fmt;
 use std::io::Cursor;
 
 mod alpha_patch;
+pub use s2_material::alpha::TextureUsers;
 mod clip_motion;
 mod equivalent;
 pub mod glb_pack;
