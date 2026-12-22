@@ -1381,7 +1381,7 @@ fn the_add_physics_page_reads_every_game_model_as_before() {
     let mut stored_n = 0;
     let mut only_new: BTreeMap<String, usize> = BTreeMap::new();
     let mut only_old: BTreeMap<String, usize> = BTreeMap::new();
-    let (mut gained_models, mut lost_models) = (0, 0);
+    let (mut gained_models, mut lost_models, mut unread_models) = (0, 0, 0);
     let mut lines: Vec<String> = Vec::new();
     let mut refused: Vec<String> = Vec::new();
     for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
@@ -1421,10 +1421,10 @@ fn the_add_physics_page_reads_every_game_model_as_before() {
         let old_body = old::body(&b);
         let new_skin = skinned_bones(&new_body, &sk.names);
         let old_skin = old_body.as_ref().and_then(|o| skinned_bones(o, &sk.names));
-        // What the page offers: no skin read means every bone.
-        let offered =
-            |skin: &Option<HashSet<String>>| -> HashSet<String> { sk.names.iter().filter(|n| skin.as_ref().is_none_or(|s| s.contains(*n))).cloned().collect() };
-        let (n, o) = (offered(&new_skin), offered(&old_skin));
+        unread_models += usize::from(old_skin.is_none() && new_skin.is_some());
+        // The page's own reply against the old rule: no skin read means every bone.
+        let n: HashSet<String> = offer(&b).unwrap_or_else(|x| panic!("{p}: {x}")).bones.into_iter().filter(|x| x.skinned).map(|x| x.name).collect();
+        let o: HashSet<String> = sk.names.iter().filter(|n| old_skin.as_ref().is_none_or(|s| s.contains(*n))).cloned().collect();
         if n == o {
             skin_same += 1;
         } else {
@@ -1493,6 +1493,7 @@ fn the_add_physics_page_reads_every_game_model_as_before() {
     );
     let (gained, lost) = (only_new.values().sum::<usize>(), only_old.values().sum::<usize>());
     eprintln!("bones offered the same in {skin_same} of {models}; gained {gained} in {gained_models} models {only_new:?}; lost {lost} in {lost_models} models {only_old:?}");
+    eprintln!("models whose skin only the new reader reads: {unread_models}");
     eprintln!("hip balls placed in {hips_n} models, the same in {hips_same}");
     eprintln!("refused by s2-model: {}", refused.len());
     for l in refused.iter().chain(&lines) {
@@ -1503,4 +1504,7 @@ fn the_add_physics_page_reads_every_game_model_as_before() {
     // Float rounding of two f32 chains; a flipped sign is the same turn.
     assert!(dp < 2e-3 && dq < 1e-5, "{dp} {dq}");
     assert!(only_new.keys().all(|k| k.contains("no weights") || k.contains("top four") || k.contains("bone -1")), "{only_new:?}");
+    // Exact for the game build of 2026-12: a loss in a model the old reader could not read looks like any other.
+    assert_eq!((models, bones, skin_same), (258, 25_697, 169));
+    assert_eq!((gained, gained_models, lost, lost_models), (342, 59, 714, 30));
 }
