@@ -9,7 +9,7 @@ type CameraReport = { changed: string[]; skipped: string[]; error: string | null
 type AnimHero = { variation: string; skeleton: string; model: string | null; in_mod: boolean; cameras?: CameraReport };
 type GraphRow = { path: string; name: string; edited: number };
 type Slot = { index: number; clip: string; used_by: string[]; looping: boolean };
-type GraphView = { info: { variation: string; skeleton: string; slots: Slot[] }; swaps: Record<string, string>; loops?: Record<string, boolean>; own_pose: number[] };
+type GraphView = { info: { variation: string; skeleton: string; slots: Slot[] }; swaps: Record<string, string>; loops?: Record<string, boolean>; own_pose: number[]; model: string | null };
 type Clip = { clip: string; name: string; duration: number; frames: number; additive: boolean; head_turn: number | null; softened: boolean; embedded: string | null };
 
 /** Head turns past this twist a bare neck visibly (most gameplay clips stay under 25°). */
@@ -90,10 +90,21 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
     setPickFor(null);
     if (!h) return;
     loadGraphs().catch((e) => setErr(String(e)));
-    invoke<Clip[]>("anim_clips", { skeleton: h.skeleton })
-      .then(setClips)
-      .catch((e) => setErr(String(e)));
   }, [hero, heroes]);
+
+  // A hero's helper (a bird, a turret) moves with its own skeleton, and only its own clips play on it.
+  const skeleton = view?.info.skeleton ?? "";
+  useEffect(() => {
+    setClips([]);
+    if (!skeleton) return;
+    let live = true;
+    invoke<Clip[]>("anim_clips", { skeleton })
+      .then((c) => live && setClips(c))
+      .catch((e) => live && setErr(String(e)));
+    return () => {
+      live = false;
+    };
+  }, [skeleton, heroes]);
 
   const loadView = () => (graph ? invoke<GraphView>("anim_graph", { path: graph }).then(setView) : Promise.resolve(setView(null)));
   useEffect(() => {
@@ -117,14 +128,14 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
   });
 
   const preview = (name: string) => {
-    if (!h?.model) return;
-    invoke("open_viewer_window", { path: h.model, clip: name }).catch((e) => setErr(String(e)));
+    if (!view?.model) return;
+    invoke("open_viewer_window", { path: view.model, clip: name }).catch((e) => setErr(String(e)));
   };
 
   async function swap(slot: Slot, to: string | null, from?: Clip) {
     setErr("");
     try {
-      await invoke("anim_swap", { graph, original: slot.clip, new: to, embedded: from?.embedded ?? null, skeleton: h?.skeleton ?? null });
+      await invoke("anim_swap", { graph, original: slot.clip, new: to, embedded: from?.embedded ?? null, skeleton: skeleton || null });
       await Promise.all([loadView(), loadGraphs(), refreshEdits()]);
       setPickFor(null);
     } catch (e) {
@@ -143,11 +154,10 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
   }
 
   async function soften(c: Clip, on: boolean) {
-    if (!h) return;
     setErr("");
     try {
-      await invoke("anim_soften", { skeleton: h.skeleton, clip: c.clip, on, embedded: c.embedded });
-      setClips(await invoke<Clip[]>("anim_clips", { skeleton: h.skeleton }));
+      await invoke("anim_soften", { skeleton, clip: c.clip, on, embedded: c.embedded });
+      setClips(await invoke<Clip[]>("anim_clips", { skeleton }));
       await refreshEdits();
     } catch (e) {
       setErr(String(e));
@@ -263,7 +273,7 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
                         })()}
                         <button
                           title="Play this in the 3D viewer"
-                          disabled={!h?.model}
+                          disabled={!view?.model}
                           onClick={() => preview(clips.find((x) => x.name === clipName(now))?.embedded ?? clipName(now))}
                         >
                           <Eye size={14} /> Preview
@@ -296,7 +306,9 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
             <span className="step-n">4</span>
             {pickFor
               ? `Choose a new clip for ${[...new Set(pickFor.used_by.map(screenOf))].join(", ") || "this slot"}`
-              : `All of ${heroLabel(hero, heroNames)}'s animations (${clips.length})`}
+              : h && skeleton && h.skeleton !== skeleton
+                ? `Animations of ${heroLabel(hero, heroNames)}'s helper (${clips.length})`
+                : `All of ${heroLabel(hero, heroNames)}'s animations (${clips.length})`}
           </div>
           {err && pickFor && <p className="vfx-err">{err}</p>}
           <input className="anim-search" placeholder="Search animations (idle, select, taunt…)" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -329,7 +341,7 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
                     </button>
                   )}
                   <span className="muted small">{c.duration.toFixed(1)}s</span>
-                  <button disabled={!h?.model} onClick={() => preview(c.embedded ?? c.name)} title="Play in the 3D viewer">
+                  <button disabled={!view?.model} onClick={() => preview(c.embedded ?? c.name)} title="Play in the 3D viewer">
                     <Eye size={14} />
                   </button>
                   {pickFor && (

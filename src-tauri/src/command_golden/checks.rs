@@ -193,8 +193,7 @@ fn a_refused_clip_changes_nothing() {
         assert!(e.as_str().unwrap().contains("only adds motion"), "{e}");
         assert_eq!(state(), before);
         // A failure halfway leaves nothing behind either.
-        let half =
-            h.call("anim_swap", json!({ "graph": ui, "original": slots[1]["clip"], "new": plain["clip"], "embedded": null, "skeleton": "none.vnmskel" }));
+        let half = h.call("anim_swap", json!({ "graph": ui, "original": slots[1]["clip"], "new": plain["clip"], "embedded": "none", "skeleton": skeleton }));
         assert!(matches!(half, Reply::Err(_)), "{half:?}");
         assert_eq!(state(), before);
         assert!(matches!(swap(&slots[1], plain), Reply::Json(_)));
@@ -276,5 +275,174 @@ fn the_voice_page_tells_heroes_from_other_voices() {
         assert_eq!(ids(&info["facets"]["heroes"]), [dl_voice::NO_HERO]);
         let list = h.call("vfx_list", json!({ "includeGame": false, "heroes": null })).ok().clone();
         assert!(list["all_heroes"].as_array().unwrap().iter().all(|x| playable.contains(&x.as_str().unwrap())), "{}", list["all_heroes"]);
+    });
+}
+
+/// A graph of a hero's helper (a bird, a turret) takes clips of its own skeleton only, whatever the page asks for.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn every_graph_takes_only_clips_of_its_own_skeleton() {
+    use dl_vfx::anim::{clip_meta, decode_skeleton, graph_info};
+    let game = s2_testkit::Corpus::open().unwrap().install().game_vpk();
+    let v = VpkArchive::open(&game).unwrap();
+    let (mut taken, mut helpers, mut refused, mut bare) = (0, 0, 0, 0);
+    with_mod("skeletons", notes, |h| {
+        let mut lists: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+        let mut clips_of = |skeleton: &str| -> Vec<Value> {
+            let ask = || match h.call("anim_clips", json!({ "skeleton": skeleton })) {
+                Reply::Json(list) => list.as_array().unwrap().clone(),
+                _ => Vec::new(),
+            };
+            lists.entry(skeleton.to_string()).or_insert_with(ask).clone()
+        };
+        for hero in h.call("anim_heroes", json!({})).ok().as_array().unwrap() {
+            let own = clips_of(hero["skeleton"].as_str().unwrap());
+            for graph in h.call("anim_graphs", json!({ "variation": hero["variation"] })).ok().as_array().unwrap() {
+                let path = graph["path"].as_str().unwrap();
+                let info = h.call("anim_graph", json!({ "path": path })).ok()["info"].clone();
+                let skeleton = info["skeleton"].as_str().unwrap();
+                let listed = clips_of(skeleton);
+                let slots = info["slots"].as_array().unwrap();
+                let Some(slot) = slots.iter().find(|s| !s["used_by"].as_array().unwrap().is_empty()).or(slots.first()) else { continue };
+                let swap = |c: &Value, skeleton: &str| {
+                    h.call("anim_swap", json!({ "graph": path, "original": slot["clip"], "new": c["clip"], "embedded": c["embedded"], "skeleton": skeleton }))
+                };
+                let old = |c: &&Value| c["embedded"].is_string();
+                let plain = |c: &&Value| c["embedded"].is_null() && c["additive"] == false && c["clip"] != slot["clip"];
+                // Turning an old animation into a clip reads the whole model: menus and helpers only.
+                let helper = hero["skeleton"] != info["skeleton"];
+                let converts = listed.iter().find(old).filter(|_| helper || path.contains("/hero_ui."));
+                for c in [listed.iter().find(plain), converts].into_iter().flatten() {
+                    let r = swap(c, skeleton);
+                    if matches!(&r, Reply::Err(e) if e.as_str().unwrap().contains("no clip files to start from")) {
+                        bare += 1;
+                        continue;
+                    }
+                    assert!(!matches!(r, Reply::Err(_)), "{path} <- {c}: {r:?}");
+                    let id = decode_skeleton(&super::inputs::read(&v, &format!("{skeleton}_c"))).unwrap().id().to_string();
+                    let e = h.state().edits();
+                    let now = graph_info(&e.anim_edits[path].bytes).unwrap().slots[slot["index"].as_u64().unwrap() as usize].clip.clone() + "_c";
+                    let edit = e.clip_edits.iter().find(|(p, _)| p.eq_ignore_ascii_case(&now));
+                    let bytes = edit.map_or_else(|| super::inputs::read(&v, &now), |(_, b)| b.to_vec());
+                    assert_eq!(clip_meta(&bytes).unwrap().skeleton, id, "{path} plays {now}");
+                    taken += 1;
+                }
+                if !helper {
+                    continue;
+                }
+                helpers += 1;
+                let before = h.call("edited_paths", json!({})).ok().clone();
+                for c in [own.iter().find(plain), own.iter().find(old)].into_iter().flatten() {
+                    for sent in [skeleton, hero["skeleton"].as_str().unwrap()] {
+                        if c["embedded"].is_string() && sent == skeleton {
+                            continue;
+                        }
+                        let Reply::Err(e) = swap(c, sent) else { panic!("{path} took {c}") };
+                        let e = e.as_str().unwrap();
+                        assert!(e.contains("another character") || e.contains("no skeleton"), "{path} <- {c}: {e}");
+                        refused += 1;
+                    }
+                }
+                assert_eq!(h.call("edited_paths", json!({})).ok(), &before);
+            }
+            h.call("anim_revert", json!({ "graph": null })).ok();
+        }
+    });
+    eprintln!("taken {taken}, helper graphs {helpers}, refused {refused}, without a clip to start from {bare}");
+    assert!(taken > 300 && helpers > 20 && refused > 40, "{taken} {helpers} {refused}");
+}
+
+/// Where the head is in a clip's first frame.
+fn head_of(clip: &[u8], skel: &dl_vfx::anim::AnimSkeleton) -> [f32; 3] {
+    let frame = s2_anim::Clip::parse(clip).unwrap().frame(0).unwrap();
+    let mut at = skel.bone_index("head").unwrap();
+    let mut t = frame[at];
+    while let Some(up) = skel.bones()[at].parent {
+        (at, t) = (up, frame[up].then(&t));
+    }
+    t.translation
+}
+
+/// One old-format animation in two menu slots stands in each where that slot's own clip does.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn an_old_animation_is_framed_for_every_slot_it_plays_in() {
+    let game = s2_testkit::Corpus::open().unwrap().install().game_vpk();
+    let v = VpkArchive::open(&game).unwrap();
+    let read = |p: &str| super::inputs::read(&v, &format!("{p}_c"));
+    with_mod("two-slots", notes, |h| {
+        let (skeleton, ui) = menu_of(h, "haze");
+        let skel = dl_vfx::anim::decode_skeleton(&read(&skeleton)).unwrap();
+        let clips = h.call("anim_clips", json!({ "skeleton": skeleton })).ok().clone();
+        let old = clips.as_array().unwrap().iter().find(|c| c["name"] == "WallAttach_forward" && c["embedded"].is_string()).unwrap();
+        let (slots, _) = slots_and_clips(h, &skeleton, &ui);
+        let slot = |end: &str| slots.iter().find(|s| s["clip"].as_str().unwrap().ends_with(end)).unwrap()["clip"].as_str().unwrap().to_string();
+        let (select, shop) = (slot("/ui_hero_select.vnmclip"), slot("/ui_shop.vnmclip"));
+        let swap = |slot: &str, on: bool| {
+            let new = if on { old["clip"].clone() } else { Value::Null };
+            h.call("anim_swap", json!({ "graph": ui, "original": slot, "new": new, "embedded": old["embedded"], "skeleton": skeleton })).ok();
+        };
+        // The head in what the slot plays now, and in the game's own clip.
+        let heads = |slot: &str| {
+            let e = h.state().edits();
+            let at = slots.iter().find(|s| s["clip"] == slot).unwrap()["index"].as_u64().unwrap() as usize;
+            let now = dl_vfx::anim::graph_info(&e.anim_edits[&ui].bytes).unwrap().slots[at].clip.clone();
+            let file = e.clip_edits.iter().find(|(p, _)| p.eq_ignore_ascii_case(&format!("{now}_c"))).unwrap().1;
+            (head_of(file, &skel), head_of(&read(slot), &skel))
+        };
+        let same = |slot: &str| {
+            let (now, want) = heads(slot);
+            assert!(now.iter().zip(want).all(|(a, b)| (a - b).abs() < 0.02), "{slot}: {now:?} instead of {want:?}");
+            now
+        };
+        swap(&select, true);
+        let first = same(&select);
+        assert!([-4.12, 1.00, 80.67].iter().zip(first).all(|(a, b)| (a - b).abs() < 0.01), "{first:?}");
+        swap(&shop, true);
+        assert_eq!(same(&select), first);
+        same(&shop);
+        let soften = |on: bool| h.call("anim_soften", json!({ "skeleton": skeleton, "clip": old["clip"], "on": on, "embedded": old["embedded"] })).clone();
+        let copy = || h.clip_edit(&copy_of(&select, old)).unwrap();
+        let plain = copy();
+        assert!(!matches!(soften(true), Reply::Err(_)));
+        assert_ne!(copy(), plain);
+        assert!(!matches!(soften(false), Reply::Err(_)));
+        assert_eq!(copy(), plain);
+        swap(&shop, false);
+        assert_eq!(same(&select), first);
+        swap(&select, false);
+        assert_eq!(h.call("edited_paths", json!({})).ok(), &json!([]));
+    });
+}
+
+fn copy_of(slot: &str, clip: &Value) -> String {
+    format!("{}_c", crate::placed_copy_name(slot, clip["clip"].as_str().unwrap()))
+}
+
+/// A softened clip of an opened mod that an earlier build placed stays softened when a menu slot changes.
+#[test]
+#[ignore = "reads the installed game; run alone"]
+fn a_softened_clip_of_the_mod_outlives_a_swap() {
+    const CLIP: &str = "models/heroes_staging/haze/clips/ability_bullet_flurry__at_ui_shop.vnmclip";
+    let files = |v: &VpkArchive| vec![(format!("{CLIP}_c"), super::inputs::read(v, "models/heroes_staging/haze/clips/ability_bullet_flurry.vnmclip_c"))];
+    with_mod("soft", files, |h| {
+        let (skeleton, ui) = menu_of(h, "haze");
+        let (slots, clips) = slots_and_clips(h, &skeleton, &ui);
+        let soft = || {
+            let list = h.call("anim_clips", json!({ "skeleton": skeleton })).ok().clone();
+            list.as_array().unwrap().iter().find(|c| c["clip"] == CLIP).unwrap()["softened"] == true
+        };
+        h.call("anim_soften", json!({ "skeleton": skeleton, "clip": CLIP, "on": true, "embedded": null })).ok();
+        let kept = h.clip_edit(&format!("{CLIP}_c"));
+        assert!(kept.is_some() && soft());
+        // Not the clip whose copy in this slot would have the same name.
+        let other = clips
+            .iter()
+            .find(|c| c["additive"] == false && !c["name"].as_str().unwrap().starts_with("ability_bullet_flurry") && c["clip"] != slots[0]["clip"])
+            .unwrap();
+        for new in [other["clip"].clone(), Value::Null] {
+            h.call("anim_swap", json!({ "graph": ui, "original": slots[0]["clip"], "new": new, "embedded": null, "skeleton": skeleton })).ok();
+            assert_eq!((h.clip_edit(&format!("{CLIP}_c")) == kept, soft()), (true, true), "{new}");
+        }
     });
 }

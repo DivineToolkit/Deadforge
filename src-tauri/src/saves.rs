@@ -55,7 +55,7 @@ enum Saved {
     Texture { path: String, transparent: f32 },
     Material { path: String, textures: BTreeSet<String> },
     Graph { path: String, swaps: BTreeMap<String, String>, loops: Vec<(usize, bool)> },
-    Clip { path: String, soft: bool, template: Option<String>, placed: Option<(String, String, String)> },
+    Clip { path: String, soft: bool, embedded: Option<String>, placed: Option<(String, String, String)> },
     Physics { path: String, settings: PhysSettings, skipped: usize },
 }
 
@@ -169,10 +169,10 @@ fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, belo
         let graph = Saved::Graph { path: p.clone(), swaps: x.swaps.clone(), loops: x.loops.iter().map(|(k, v)| (*k, *v)).collect() };
         add(Kind::Graph, graph, vec![(p, &x.bytes)])?;
     }
-    let clips: BTreeSet<&String> = e.clip_edits.keys().chain(e.soft_clips.iter()).chain(e.clip_templates.keys()).chain(e.placed_clips.keys()).collect();
+    let clips: BTreeSet<&String> = e.clip_edits.keys().chain(e.soft_clips.iter()).chain(e.converted.keys()).chain(e.placed_clips.keys()).collect();
     for p in clips {
         let clip =
-            Saved::Clip { path: p.clone(), soft: e.soft_clips.contains(p), template: e.clip_templates.get(p).cloned(), placed: e.placed_clips.get(p).cloned() };
+            Saved::Clip { path: p.clone(), soft: e.soft_clips.contains(p), embedded: e.converted.get(p).cloned(), placed: e.placed_clips.get(p).cloned() };
         add(Kind::Clip, clip, e.clip_edits.get_key_value(p).into_iter().collect())?;
     }
     for (p, x) in e.phys_edits.iter() {
@@ -227,15 +227,15 @@ fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, Strin
                 let bytes = blob(one(&path)?)?;
                 e.anim_edits.insert(path, AnimEdit { swaps, loops: loops.into_iter().collect(), bytes });
             }
-            Saved::Clip { path, soft, template, placed } => {
+            Saved::Clip { path, soft, embedded, placed } => {
                 if let Some(n) = x.out.get(&path) {
                     e.clip_edits.insert(path.clone(), blob(n)?);
                 }
                 if soft {
                     e.soft_clips.insert(path.clone());
                 }
-                if let Some(t) = template {
-                    e.clip_templates.insert(path.clone(), t);
+                if let Some(name) = embedded {
+                    e.converted.insert(path.clone(), name);
                 }
                 if let Some(p) = placed {
                     e.placed_clips.insert(path, p);
@@ -299,7 +299,7 @@ mod tests {
         e.anim_edits.insert("models/g.vnmgraph_c".into(), AnimEdit { swaps, loops: BTreeMap::from([(2, true), (5, false)]), bytes: b("graph") });
         e.clip_edits.insert("models/c.vnmclip_c".into(), b("clip"));
         e.soft_clips.insert("models/c.vnmclip_c".into());
-        e.clip_templates.insert("models/t.vnmclip_c".into(), "models/slot.vnmclip_c".into());
+        e.converted.insert("models/t.vnmclip_c".into(), "t".into());
         e.placed_clips.insert("models/c.vnmclip_c".into(), ("a".into(), "b".into(), "skel".into()));
         let settings = PhysSettings { loose: 0.25, ..Default::default() };
         e.phys_edits.insert("models/t.vmdl_c".into(), PhysEdit { bytes: b("physics"), settings, skipped: 2 });
