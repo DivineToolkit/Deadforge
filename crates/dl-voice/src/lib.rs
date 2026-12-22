@@ -538,6 +538,11 @@ fn compiled_clip(p: &str) -> String {
     }
 }
 
+/// How clips are compared: the game looks files up without case and takes either slash.
+fn clip_key(p: &str) -> String {
+    compiled_clip(&p.to_ascii_lowercase().replace('\\', "/"))
+}
+
 fn hero_from_vo_entry(entry: &str) -> Option<String> {
     let stem = entry.rsplit('/').next()?.strip_suffix(".vsndevts_c")?;
     stem.strip_prefix(dl_data::newest().paths.voice.hero_events.as_str()).map(str::to_owned)
@@ -828,9 +833,9 @@ mod tests {
         let map = EventsMap::build(&layers);
         eprintln!("events map: {} files, {} clips, {:?}", map.files().len(), map.clips(), t.elapsed());
         let editable: BTreeSet<String> = VoiceIndex::build(&layers).unwrap().lines().iter().flat_map(|l| l.clips.iter().cloned()).collect();
-        let naming = map.files_naming(&editable).unwrap();
+        let naming = map.files_naming(&editable);
         let haze = BTreeSet::from(["sounds/vo/haze/haze_kill_anyhero_07.vsnd_c".to_string()]);
-        assert!(map.files_naming(&haze).unwrap().contains("soundevents/hero/haze.vsndevts_c"));
+        assert!(map.files_naming(&haze).contains("soundevents/hero/haze.vsndevts_c"));
         let read = |p: &str| if layers.contains(p) { layers.read(p).map(Some).map_err(|e| e.to_string()) } else { Ok(None) };
         let length = |b: &[u8]| Sound::parse(b).unwrap().info().unwrap().duration;
         // With no edit every file comes back byte for byte.
@@ -847,7 +852,7 @@ mod tests {
             let events = SoundEvents::parse(&layers.read(f).unwrap()).unwrap();
             let Some(x) = events.events().flat_map(|e| e.vsnd_files()).map(compiled_clip).find(|c| editable.contains(c)) else { continue };
             let edited = BTreeMap::from([(x.clone(), donor.clone())]);
-            for g in map.files_naming(&BTreeSet::from([x.clone()])).unwrap() {
+            for g in map.files_naming(&BTreeSet::from([x.clone()])) {
                 let original = layers.read(g).unwrap();
                 let rebuilt = update_durations(&original, &edited, &read).unwrap().unwrap_or_else(|| original.clone());
                 let (before, after) = (SoundEvents::parse(&original).unwrap(), SoundEvents::parse(&rebuilt).unwrap());

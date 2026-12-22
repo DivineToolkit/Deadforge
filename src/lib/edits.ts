@@ -130,9 +130,18 @@ export async function offerSaved(): Promise<void> {
 }
 
 export async function restoreEdits(): Promise<EditState> {
-  const r = await coreInvoke<EditState>("edits_load");
+  const r = await coreInvoke<EditState & { notes?: string[] }>("edits_load");
   noteEdit();
   notifyEdits(true);
+  if (r.notes?.length) {
+    const shown = r.notes.slice(0, 8);
+    const more = r.notes.length - shown.length;
+    await ask({
+      title: "Your changes are back, but some need a look",
+      text: [...shown, ...(more ? [`And ${more} more.`] : [])].join("\n"),
+      choices: [{ id: "ok", label: "OK", primary: true }],
+    });
+  }
   return r;
 }
 

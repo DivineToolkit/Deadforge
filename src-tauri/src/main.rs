@@ -50,7 +50,7 @@ struct AppState {
     /// Every hero's events (before narrowing to the mod's heroes).
     voice_full: Mutex<Option<Arc<VoiceIndex>>>,
     /// Which events files name each clip (built on the first voice edit).
-    voice_events_map: Mutex<Option<Arc<EventsMap>>>,
+    voice_events_map: Mutex<Option<(Arc<Layers>, Arc<EventsMap>)>>,
     /// Heroes the user chose for the voice list (`None` = use the detected ones).
     voice_scope: Mutex<Option<Vec<String>>>,
     /// Every edit of the opened mod, kept in memory until packed. One lock, so a snapshot of the
@@ -960,6 +960,7 @@ fn set_game_vpk(path: Option<String>, state: State<AppState>) -> Result<SearchRe
     let result = to_result(&layers, "");
     *state.vpk.lock().unwrap() = Some(Arc::new(layers));
     clear_voice(&state);
+    archive_changed(&state);
     Ok(result)
 }
 
@@ -1066,52 +1067,111 @@ fn voice_audio(clip: String, state: State<AppState>) -> Result<tauri::ipc::Respo
     Ok(tauri::ipc::Response::new(mp3))
 }
 
-/// Which events files name each clip, built once per opened VPK.
-fn events_map(state: &AppState, layers: &Layers) -> Arc<EventsMap> {
+/// Which events files name each clip, built once for these archives.
+fn events_map(state: &AppState, layers: &Arc<Layers>) -> Arc<EventsMap> {
     let mut g = held(&state.voice_events_map);
-    g.get_or_insert_with(|| Arc::new(EventsMap::build(layers))).clone()
+    if let Some((_, map)) = g.as_ref().filter(|(of, _)| Arc::ptr_eq(of, layers)) {
+        return map.clone();
+    }
+    let map = Arc::new(EventsMap::build(layers));
+    *g = Some((layers.clone(), map.clone()));
+    map
 }
 
-/// Rebuilds the sound event files that name any of `clips` from their original bytes with every voice edit in `e`,
-/// so each event's `vsnd_duration` is its clips' length; a file that comes out unchanged is not kept.
-fn sync_voice_events(e: &mut Edits, layers: &Layers, map: &EventsMap, clips: &std::collections::BTreeSet<String>) -> Result<(), String> {
-    for file in map.files_naming(clips).map_err(|err| err.to_string())? {
-        let original = layers.read(file).map_err(|err| format!("{file}: {err}"))?;
-        let read = |p: &str| if layers.contains(p) { layers.read(p).map(Some).map_err(|err| err.to_string()) } else { Ok(None) };
-        let rebuilt = dl_voice::update_durations(&original, &*e.voice_edits, &read).map_err(|err| format!("{file}: {err}"))?;
-        match rebuilt {
-            Some(bytes) => {
-                e.voice_events.insert(file.to_string(), bytes.into());
-            }
-            None if e.voice_events.contains_key(file) => {
-                e.voice_events.remove(file);
-            }
-            None => {}
+type Clips = std::collections::BTreeSet<String>;
+
+/// Rebuilds one events file from its original bytes with every voice edit in `e`, so each event's `vsnd_duration`
+/// is its clips' length; a file that comes out unchanged is not kept.
+fn rebuild_events(e: &mut Edits, layers: &Layers, file: &str) -> Result<(), String> {
+    let original = layers.read(file).map_err(|err| format!("{file}: {err}"))?;
+    let read = |p: &str| if layers.contains(p) { layers.read(p).map(Some).map_err(|err| err.to_string()) } else { Ok(None) };
+    let rebuilt = dl_voice::update_durations(&original, &*e.voice_edits, &read).map_err(|err| format!("{file}: {err}"))?;
+    match rebuilt {
+        Some(bytes) => {
+            e.voice_events.insert(file.to_string(), bytes.into());
         }
+        None if e.voice_events.contains_key(file) => {
+            e.voice_events.remove(file);
+        }
+        None => {}
     }
     Ok(())
 }
 
-/// The edits saved in `dir`, with the events files of their clips rebuilt from the files under them now.
-fn load_saved(dir: &std::path::Path, layers: &Layers, map: impl FnOnce() -> Arc<EventsMap>) -> Result<Edits, String> {
-    let mut e = saves::read(dir)?;
-    let clips: std::collections::BTreeSet<String> = e.voice_edits.keys().cloned().collect();
-    if !clips.is_empty() {
-        sync_voice_events(&mut e, layers, &map(), &clips)?;
+/// Rebuilds the events files that name any of `clips`; refuses when one of them cannot be read or rebuilt.
+fn sync_voice_events(e: &mut Edits, layers: &Layers, map: &EventsMap, clips: &Clips) -> Result<(), String> {
+    if let Some(u) = map.unreadable_naming(clips).next() {
+        return Err(format!("{}: {}", u.file, u.why));
     }
-    Ok(e)
+    map.files_naming(clips).into_iter().try_for_each(|file| rebuild_events(e, layers, file))
 }
 
-/// Changes the voice edits with `change` and rebuilds the event files of `clips`, in one step under the store's lock;
-/// when a rebuild fails nothing is kept.
-fn write_voice<R>(state: &AppState, layers: &Layers, clips: &std::collections::BTreeSet<String>, change: impl FnOnce(&mut Edits) -> R) -> Result<R, String> {
-    let map = events_map(state, layers);
-    let mut g = held(&state.store);
-    let mut next = g.clone();
-    let out = change(&mut next);
-    sync_voice_events(&mut next, layers, &map, clips)?;
-    *g = next;
-    Ok(out)
+/// The same for taking edits back, which nothing may stop: a file that cannot be rebuilt goes back to the original.
+/// Returns those files.
+fn follow_voice_events(e: &mut Edits, layers: &Layers, map: &EventsMap, clips: &Clips) -> Vec<String> {
+    let mut left: Vec<String> = map.unreadable_naming(clips).map(|u| u.file.clone()).collect();
+    left.extend(map.files_naming(clips).into_iter().filter(|f| rebuild_events(e, layers, f).is_err()).map(str::to_string));
+    for f in &left {
+        if e.voice_events.contains_key(f) {
+            e.voice_events.remove(f);
+        }
+    }
+    left
+}
+
+/// Every events file built again from the files under it now. Returns those that could not be.
+fn rebuild_all_events(e: &mut Edits, layers: &Layers, map: impl FnOnce() -> Arc<EventsMap>) -> Vec<String> {
+    e.voice_events = Default::default();
+    let clips: Clips = e.voice_edits.keys().cloned().collect();
+    if clips.is_empty() {
+        return Vec::new();
+    }
+    follow_voice_events(e, layers, &map(), &clips)
+}
+
+/// The files under the edits changed: what was built from the old ones is built again.
+fn archive_changed(state: &AppState) {
+    state.history.archive_changed.store(true, std::sync::atomic::Ordering::Relaxed);
+    let Some(layers) = held(&state.vpk).clone() else { return };
+    if state.edits().voice_edits.is_empty() {
+        return;
+    }
+    let map = events_map(state, &layers);
+    rebuild_all_events(&mut held(&state.store), &layers, || map);
+}
+
+/// The edits saved in `dir`, with the events files of their clips rebuilt from the files under them now, and what
+/// the creator should know: files that could not be rebuilt, clips the game no longer has.
+fn load_saved(dir: &std::path::Path, layers: &Layers, map: impl FnOnce() -> Arc<EventsMap>) -> Result<(Edits, Vec<String>), String> {
+    let mut e = saves::read(dir)?;
+    let damaged = rebuild_all_events(&mut e, layers, map);
+    let mut notes: Vec<String> = damaged.into_iter().map(|f| format!("{f} is damaged, so the lengths of your voicelines in it could not be set.")).collect();
+    let there = |c: &str| layers.contains(c) || e.model_edits.values().any(|m| m.files.contains_key(c));
+    notes.extend(e.voice_edits.keys().filter(|c| !there(c)).map(|c| format!("{c} is no longer in the game, so your sound for it will not play.")));
+    Ok((e, notes))
+}
+
+/// Changes the voice edits with `change` and rebuilds the event files of `clips`, in one step under the store's lock.
+/// Taking edits back (`back`) always works; for a new edit nothing is kept when a rebuild fails.
+fn write_voice<R>(state: &AppState, clips: &Clips, back: bool, change: impl FnOnce(&mut Edits) -> R) -> Result<R, String> {
+    loop {
+        let layers = held(&state.vpk).clone().ok_or("no VPK open")?;
+        let map = events_map(state, &layers);
+        let mut g = held(&state.store);
+        // Read again by the watcher meanwhile: build from the new files.
+        if !held(&state.vpk).as_ref().is_some_and(|now| Arc::ptr_eq(now, &layers)) {
+            continue;
+        }
+        let mut next = g.clone();
+        let out = change(&mut next);
+        if back {
+            follow_voice_events(&mut next, &layers, &map, clips);
+        } else {
+            sync_voice_events(&mut next, &layers, &map, clips)?;
+        }
+        *g = next;
+        return Ok(out);
+    }
 }
 
 #[derive(Serialize)]
@@ -1144,7 +1204,7 @@ fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>)
         minted.push((clip, compiled));
     }
     let changed = minted.iter().map(|(c, _)| c.clone()).collect();
-    write_voice(&state, v.layers(), &changed, |e| {
+    write_voice(&state, &changed, false, |e| {
         for (clip, compiled) in minted {
             e.voice_muted.remove(&clip);
             e.voice_edits.insert(clip, compiled.into());
@@ -1155,10 +1215,9 @@ fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>)
 }
 
 /// Undo a replacement or a mute.
-#[tauri::command]
+#[tauri::command(async)]
 fn voice_revert(clip: String, state: State<AppState>) -> Result<(), String> {
-    let layers = open_archive(&state)?;
-    write_voice(&state, &layers, &[clip.clone()].into(), |e| {
+    write_voice(&state, &[clip.clone()].into(), true, |e| {
         e.voice_edits.remove(&clip);
         e.voice_muted.remove(&clip);
     })
@@ -1181,10 +1240,9 @@ fn voice_edits(state: State<AppState>) -> Vec<EditInfo> {
 /// Make clips silent (`mute`), or take the silence off again. Unmuting leaves
 /// clips that hold the user's own audio alone. Returns how many changed.
 fn set_muted(clips: Vec<String>, mute: bool, state: &State<AppState>) -> Result<usize, String> {
-    let vpk = open_archive(state)?;
     if !mute {
         let changed = clips.iter().cloned().collect();
-        return write_voice(state, &vpk, &changed, |e| {
+        return write_voice(state, &changed, true, |e| {
             let mut n = 0;
             for c in clips {
                 if e.voice_muted.remove(&c) {
@@ -1195,6 +1253,7 @@ fn set_muted(clips: Vec<String>, mute: bool, state: &State<AppState>) -> Result<
             n
         });
     }
+    let vpk = open_archive(state)?;
     let already = state.edits().voice_muted;
     let mut minted = Vec::new();
     for clip in clips.into_iter().filter(|c| !already.contains(c)) {
@@ -1205,7 +1264,7 @@ fn set_muted(clips: Vec<String>, mute: bool, state: &State<AppState>) -> Result<
     }
     let n = minted.len();
     let changed = minted.iter().map(|(c, _)| c.clone()).collect();
-    write_voice(state, &vpk, &changed, |e| {
+    write_voice(state, &changed, false, |e| {
         for (clip, b) in minted {
             e.voice_muted.insert(clip.clone());
             e.voice_edits.insert(clip, b.into());
@@ -1264,13 +1323,12 @@ fn voice_stage_file(request: tauri::ipc::Request<'_>) -> Result<String, String> 
 }
 
 /// Put every edit of the lines that pass the filter back to the original (a whole tree branch).
-#[tauri::command]
+#[tauri::command(async)]
 fn voice_revert_matching(filter: VoiceFilter, state: State<AppState>) -> Result<usize, String> {
     let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
     let clips = idx.clips_matching(&with_edit_sets(filter, &state));
-    let layers = open_archive(&state)?;
     let changed = clips.iter().cloned().collect();
-    write_voice(&state, &layers, &changed, |e| {
+    write_voice(&state, &changed, true, |e| {
         let mut n = 0;
         for c in clips {
             e.voice_muted.remove(&c);
@@ -1341,7 +1399,7 @@ fn voice_replace_spread(
     }
     let n = minted.len();
     let changed = minted.iter().map(|(c, _)| c.clone()).collect();
-    write_voice(&state, &vpk, &changed, |e| {
+    write_voice(&state, &changed, false, |e| {
         for (clip, b) in minted {
             e.voice_muted.remove(&clip);
             e.voice_edits.insert(clip, b.into());
@@ -2735,6 +2793,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         let top = VpkArchive::open(&out).map_err(|e| e.to_string())?;
         let base = layers.base().and_then(|b| VpkArchive::open(b.dir_path()).ok());
         *state.vpk.lock().unwrap() = Some(Arc::new(Layers::new(top, base)));
+        archive_changed(&state);
     }
     let mut launched = false;
     if launch {
@@ -2932,12 +2991,16 @@ fn clear_for_swap(e: &mut Edits, target: &str, files: &std::collections::BTreeSe
 }
 
 /// Rebuilds the sound event files of the voice edits in `dropped`; `map` is asked for only when there are some.
-fn resync_dropped(e: &mut Edits, layers: &Layers, map: impl FnOnce() -> Arc<EventsMap>, dropped: &[Dropped]) -> Result<(), String> {
-    let clips: std::collections::BTreeSet<String> = dropped.iter().filter(|d| d.kind == "voice").map(|d| d.path.clone()).collect();
-    if clips.is_empty() {
-        return Ok(());
+fn resync_dropped(e: &mut Edits, layers: &Layers, map: impl FnOnce() -> Arc<EventsMap>, dropped: &[Dropped]) {
+    let clips: Clips = dropped.iter().filter(|d| d.kind == "voice").map(|d| d.path.clone()).collect();
+    if !clips.is_empty() {
+        follow_voice_events(e, layers, &map(), &clips);
     }
-    sync_voice_events(e, layers, &map(), &clips)
+}
+
+/// The events map when there are voice edits a swap could drop: built before the store is locked.
+fn map_for_drops(state: &AppState, layers: &Arc<Layers>) -> Option<Arc<EventsMap>> {
+    (!state.edits().voice_edits.is_empty()).then(|| events_map(state, layers))
 }
 
 fn model_info(target: &str, e: &ModelEdit) -> ModelEditInfo {
@@ -2992,12 +3055,13 @@ fn model_replace<R: tauri::Runtime>(
     let edit = ModelEdit { source: source.clone(), model, files: g.files.into_iter().map(|(p, b)| (p, Blob::from(b))).collect(), missing };
     let info = model_info(&target, &edit);
     // What was made on the old model or on the files this swap brings does not fit it.
+    let map = map_for_drops(&state, &vpk);
     let dropped = {
         let mut g = held(&state.store);
         let mut next = g.clone();
         let brings = edit.files.keys().cloned().collect();
         let dropped = clear_for_swap(&mut next, &target, &brings);
-        resync_dropped(&mut next, &vpk, || events_map(&state, &vpk), &dropped)?;
+        resync_dropped(&mut next, &vpk, || map.unwrap_or_else(|| events_map(&state, &vpk)), &dropped);
         next.model_edits.insert(target, edit);
         *g = next;
         dropped
@@ -3014,9 +3078,10 @@ fn model_edits(state: State<AppState>) -> Vec<ModelEditInfo> {
 
 /// Undo model replacements (`None` = all of them), with the edits made on the files they
 /// brought. Returns those edits.
-#[tauri::command]
+#[tauri::command(async)]
 fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec<String>>, state: State<AppState>) -> Result<Vec<Dropped>, String> {
     let layers = held(&state.vpk).clone();
+    let map = layers.as_ref().and_then(|l| map_for_drops(&state, l));
     let dropped = {
         let mut g = held(&state.store);
         let mut next = g.clone();
@@ -3027,7 +3092,7 @@ fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec
         let paths = gone.iter().flat_map(|(t, e)| std::iter::once(t.clone()).chain(e.files.keys().cloned())).collect();
         let dropped = drop_built_on(&mut next, &paths, &Default::default());
         if let Some(layers) = &layers {
-            resync_dropped(&mut next, layers, || events_map(&state, layers), &dropped)?;
+            resync_dropped(&mut next, layers, || map.unwrap_or_else(|| events_map(&state, layers)), &dropped);
         }
         *g = next;
         dropped
@@ -3089,6 +3154,7 @@ fn watch_opened_vpk<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
                     }
                     *g = Some(layers);
                 }
+                archive_changed(&state);
                 state.preview_cache.lock().unwrap().clear();
                 last = Some((path.clone(), sig));
                 let _ = app.emit("vpk-changed", path.to_string_lossy().to_string());
@@ -3448,8 +3514,9 @@ mod gameinfo_tests {
 #[cfg(test)]
 mod store_tests {
     use super::{
-        clear_for_swap, drop_built_on, load_saved, material_patch, opaque_users_refusal, physics::PhysEdit, resync_dropped, revert_textures, store_patch,
-        sync_voice_events, view_of, AnimEdit, Blob, Edits, EventsMap, Kind, Layers, MatEdit, ModelEdit, TexEdit, VfxEdit, VpkArchive,
+        clear_for_swap, drop_built_on, follow_voice_events, load_saved, material_patch, opaque_users_refusal, physics::PhysEdit, resync_dropped,
+        revert_textures, store_patch, sync_voice_events, view_of, AnimEdit, Blob, Edits, EventsMap, Kind, Layers, MatEdit, ModelEdit, TexEdit, VfxEdit,
+        VpkArchive,
     };
     use dl_voice::testdata::{clip, events};
     use s2_kv3::Value;
@@ -3860,7 +3927,7 @@ mod store_tests {
     }
 
     #[test]
-    fn an_events_file_that_cannot_be_read_refuses_the_edit() {
+    fn an_events_file_nothing_can_be_read_from_refuses_the_edit() {
         let file = hero_events();
         let (_game, layers, index) = voice_game("damaged", &file[..40]);
         let mut e = Edits::default();
@@ -3884,14 +3951,29 @@ mod store_tests {
     }
 
     #[test]
-    fn an_unreadable_events_file_anywhere_refuses_the_edit() {
-        let file = hero_events();
-        let (_game, layers) = game_with("outside-damaged", vec![(EVENTS.to_string(), file.clone()), (OTHER.to_string(), file[..40].to_vec())]);
+    fn a_damaged_events_file_anywhere_refuses_only_the_clips_it_names() {
+        let named = |clip: &str| vec![("x", s2_kv3::Value::Object(vec![("vsnd_files".into(), s2_kv3::Value::String(clip.into()))]))];
+        let torn = dl_voice::testdata::torn_events(named(B));
+        let (_game, layers) = game_with("outside-damaged", vec![(EVENTS.to_string(), hero_events()), (OTHER.to_string(), torn)]);
         let map = EventsMap::build(&layers);
-        let mut e = Edits::default();
-        e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
-        let err = sync_voice_events(&mut e, &layers, &map, &[A.to_string()].into()).unwrap_err();
-        assert!(err.starts_with(OTHER), "{err}");
+        let edited = |clips: &[&str]| {
+            let mut e = Edits::default();
+            for c in clips {
+                e.voice_edits.insert(c.to_string(), Blob::from(clip(1, 22050, -1)));
+            }
+            e
+        };
+        let mut e = edited(&[A]);
+        sync_voice_events(&mut e, &layers, &map, &[A.to_string()].into()).unwrap();
+        assert_eq!(e.voice_events.keys().collect::<Vec<_>>(), [EVENTS]);
+        let mut e = edited(&[B]);
+        let err = sync_voice_events(&mut e, &layers, &map, &[B.to_string()].into()).unwrap_err();
+        assert!(err.starts_with(OTHER) && e.voice_events.is_empty(), "{err}");
+        // Taking edits back goes on, and leaves no rebuilt copy of the damaged file.
+        let mut e = edited(&[A, B]);
+        e.voice_events.insert(OTHER.into(), Blob::from_static(b"old"));
+        assert_eq!(follow_voice_events(&mut e, &layers, &map, &[B.to_string()].into()), [OTHER]);
+        assert_eq!(e.voice_events.keys().collect::<Vec<_>>(), [EVENTS]);
     }
 
     #[test]
@@ -3905,7 +3987,8 @@ mod store_tests {
         super::saves::write(&dir, "v", None, &e, &|_, _| None, &mut Default::default()).unwrap();
         // The game changed an event no edit touches.
         let (_new, layers, map) = voice_game("save-new", &hero_events_with(3.0));
-        let back = load_saved(&dir, &layers, || Arc::new(map)).unwrap();
+        let (back, notes) = load_saved(&dir, &layers, || Arc::new(map)).unwrap();
+        assert!(notes.is_empty(), "{notes:?}");
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(durations(&back.voice_events[EVENTS]), [("a_line".to_string(), Some(0.5)), ("b_line".to_string(), Some(3.0))]);
     }
@@ -3936,10 +4019,10 @@ mod store_tests {
         assert_eq!(e.voice_events.len(), 1);
         // A swap that brings another file leaves the events file as it is.
         let other = drop_built_on(&mut e, &Default::default(), &[B.to_string()].into());
-        resync_dropped(&mut e, &voice.0, map, &other).unwrap();
+        resync_dropped(&mut e, &voice.0, map, &other);
         assert_eq!(e.voice_events.len(), 1);
         let dropped = drop_built_on(&mut e, &Default::default(), &[A.to_string()].into());
-        resync_dropped(&mut e, &voice.0, map, &dropped).unwrap();
+        resync_dropped(&mut e, &voice.0, map, &dropped);
         assert_eq!(dropped.iter().map(|d| (d.kind, d.path.as_str())).collect::<Vec<_>>(), [("voice", A)]);
         assert!(e.voice_edits.is_empty() && e.voice_events.is_empty());
     }

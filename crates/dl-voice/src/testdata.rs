@@ -78,6 +78,14 @@ pub fn events(events: Vec<(&str, Value)>) -> Vec<u8> {
     buf.encode()
 }
 
+/// The same with a damaged `RED2` block: the events can be read, the file cannot be rebuilt.
+pub fn torn_events(events: Vec<(&str, Value)>) -> Vec<u8> {
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::RED2, b"torn".to_vec()).unwrap();
+    buf.push(FourCC::DATA, kv3(&obj(events))).unwrap();
+    buf.encode()
+}
+
 /// Half a second of a mono tone as MP3 at `rate`: VBR or constant bitrate, with or without the tag frame.
 #[cfg(test)]
 pub fn mp3(rate: u32, constant: bool, tag: bool) -> Vec<u8> {

@@ -1,9 +1,9 @@
 //! What a creator does, through the commands the page calls, on a small made-up game.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use dl_voice::testdata::clip;
+use dl_voice::testdata::{clip, events, torn_events};
 use serde_json::{json, Value};
 
 use super::command_golden::harness::{Harness, Reply};
@@ -48,7 +48,7 @@ impl Files {
 
     /// Writes the game's archive.
     fn game(&self, files: Vec<(String, Vec<u8>)>) {
-        s2_vpk::write_vpk(&self.game_vpk(), &files).unwrap();
+        s2_vpk::write_vpk(self.game_vpk(), &files).unwrap();
     }
 
     /// A mod holding one file of its own.
@@ -59,13 +59,13 @@ impl Files {
     }
 }
 
-fn open_with(h: &Harness, f: &Files, path: &PathBuf, more: Value) -> Reply {
+fn open_with(h: &Harness, f: &Files, path: &Path, more: Value) -> Reply {
     let mut args = json!({ "path": path, "gamePath": f.game_vpk() });
     args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     h.call("open_vpk", args)
 }
 
-fn open(h: &Harness, f: &Files, path: &PathBuf) {
+fn open(h: &Harness, f: &Files, path: &Path) {
     open_with(h, f, path, json!({})).ok();
 }
 
@@ -167,7 +167,7 @@ fn a_save_that_was_not_restored_is_never_replaced_by_itself() {
     assert_eq!(h.state().edits().voice_edits.keys().collect::<Vec<_>>(), [OTHER_LINE]);
 }
 
-fn paths(vpk: &PathBuf) -> Vec<String> {
+fn paths(vpk: &Path) -> Vec<String> {
     s2_vpk::VpkArchive::open(vpk).unwrap().entries().iter().map(|e| e.path().to_string()).collect()
 }
 
@@ -285,4 +285,126 @@ fn every_change_is_counted_once_and_the_same_everywhere() {
         }),
         "anim_edits 1, clip_edits 1"
     );
+}
+
+const EVENTS: &str = "soundevents/vo/generated_vo_hero_a.vsndevts_c";
+
+/// One line per clip, `length` seconds each.
+fn lines(clips: &[&str], length: f64) -> Vec<(&'static str, s2_kv3::Value)> {
+    use s2_kv3::Value as V;
+    let names = ["a_one_01", "a_two_01"];
+    let event = |c: &str| V::Object(vec![("vsnd_files".into(), V::String(c.trim_end_matches("_c").into())), ("vsnd_duration".into(), V::Double(length))]);
+    names.into_iter().zip(clips).map(|(n, c)| (n, event(c))).collect()
+}
+
+/// Lengths in the events file as it would be packed now; `None` when no edit makes one.
+fn packed_lengths(h: &Harness) -> Option<Vec<f64>> {
+    let bytes = h.state().edits().voice_events.get(EVENTS)?.clone();
+    let file = s2_sound::SoundEvents::parse(&bytes).unwrap();
+    let out = file.events().filter_map(|e| e.vsnd_duration()).map(|d| (d * 100.0).round() / 100.0).collect();
+    Some(out)
+}
+
+const SILENCE: f64 = 0.52;
+
+impl Files {
+    /// Another game archive: both clips unless `gone`, and this events file.
+    fn other_game(&self, name: &str, gone: Option<&str>, events: Vec<u8>) -> PathBuf {
+        let p = self.0.join("mods").join(name);
+        let mut files = vec![(LINE.to_string(), clip(1, 44100, -1)), (OTHER_LINE.to_string(), clip(1, 88200, -1)), (EVENTS.to_string(), events)];
+        files.retain(|(p, _)| Some(p.as_str()) != gone);
+        s2_vpk::write_vpk(&p, &files).unwrap();
+        p
+    }
+}
+
+#[test]
+fn a_damaged_events_file_costs_no_saved_edit() {
+    let f = Files::new();
+    let one = f.a_mod("one_dir.vpk");
+    let good = f.other_game("good_dir.vpk", None, events(lines(&[LINE, OTHER_LINE], 1.0)));
+    let noise = f.other_game("noise_dir.vpk", None, vec![0; 40]);
+    let torn = f.other_game("torn_dir.vpk", None, torn_events(lines(&[OTHER_LINE], 1.0)));
+    {
+        let h = Harness::new();
+        open_with(&h, &f, &one, json!({ "gamePath": good })).ok();
+        mute(&h, LINE);
+        held(&h.state().store).tex_edits.insert("m/t.vtex_c".into(), TexEdit { bytes: Blob::from_static(b"x"), transparent: 0.0 });
+        h.call("edits_save", json!({})).ok();
+    }
+    let h = Harness::new();
+    open_with(&h, &f, &one, json!({ "gamePath": noise })).ok();
+    let back = h.call("edits_load", json!({})).ok().clone();
+    assert_eq!(back["edits"], 2);
+    let notes = back["notes"].as_array().unwrap();
+    assert!(notes.len() == 1 && notes[0].as_str().unwrap().starts_with(EVENTS), "{notes:?}");
+    // Nothing is known about a file of noise: new voice edits are refused, taking back is not.
+    let mute_it = |c: &str, on: bool| edit(&h, "voice_mute_clips", json!({ "clips": [c], "mute": on }));
+    assert!(error(mute_it(OTHER_LINE, true)).starts_with(EVENTS));
+    mute_it(LINE, false).ok();
+    assert_eq!(h.call("edit_state", json!({})).ok()["edits"], 1);
+    // One that still tells its clips stands in the way of those only.
+    h.call("set_game_vpk", json!({ "path": torn })).ok();
+    mute_it(LINE, true).ok();
+    assert!(error(mute_it(OTHER_LINE, true)).starts_with(EVENTS));
+    edit(&h, "voice_revert", json!({ "clip": LINE })).ok();
+    assert!(h.state().edits().voice_edits.is_empty());
+}
+
+#[test]
+fn events_files_follow_the_archive_under_the_edits() {
+    let f = Files::new();
+    let first = f.other_game("first_dir.vpk", None, events(lines(&[LINE, OTHER_LINE], 1.0)));
+    let second = f.other_game("second_dir.vpk", None, events(lines(&[LINE, OTHER_LINE], 3.0)));
+    let h = Harness::new();
+    open_with(&h, &f, &f.a_mod("one_dir.vpk"), json!({ "gamePath": first })).ok();
+    mute(&h, LINE);
+    assert_eq!(packed_lengths(&h), Some(vec![SILENCE, 1.0]));
+    mute(&h, OTHER_LINE);
+    edit(&h, "voice_revert", json!({ "clip": OTHER_LINE })).ok();
+    h.call("set_game_vpk", json!({ "path": second })).ok();
+    assert_eq!(packed_lengths(&h), Some(vec![SILENCE, 3.0]));
+    // Steps from before the change are built again too.
+    h.call("undo", json!({})).ok();
+    assert_eq!(packed_lengths(&h), Some(vec![SILENCE, SILENCE]));
+    h.call("undo", json!({})).ok();
+    assert_eq!(packed_lengths(&h), Some(vec![SILENCE, 3.0]));
+    h.call("undo", json!({})).ok();
+    assert_eq!(packed_lengths(&h), None);
+    h.call("redo", json!({})).ok();
+    assert_eq!(packed_lengths(&h), Some(vec![SILENCE, 3.0]));
+    h.call("voice_revert", json!({ "clip": LINE })).ok();
+    assert_eq!(packed_lengths(&h), None);
+}
+
+#[test]
+fn the_events_map_is_that_of_the_archive_asked_about() {
+    let f = Files::new();
+    let layers = |p: PathBuf| std::sync::Arc::new(super::Layers::new(super::VpkArchive::open(p).unwrap(), None));
+    let (a, b) = (layers(f.game_vpk()), layers(f.other_game("b_dir.vpk", None, events(lines(&[LINE], 1.0)))));
+    let h = Harness::new();
+    let state = h.state();
+    assert_eq!(super::events_map(&state, &a).clips(), 0);
+    let of_b = super::events_map(&state, &b);
+    assert_eq!(of_b.clips(), 1);
+    assert!(std::sync::Arc::ptr_eq(&of_b, &super::events_map(&state, &b)));
+}
+
+#[test]
+fn a_line_the_game_no_longer_has_is_named_when_it_comes_back() {
+    let f = Files::new();
+    let one = f.a_mod("one_dir.vpk");
+    let names = || events(lines(&[LINE, OTHER_LINE], 1.0));
+    let (before, after) = (f.other_game("before_dir.vpk", None, names()), f.other_game("after_dir.vpk", Some(LINE), names()));
+    let h = Harness::new();
+    open_with(&h, &f, &one, json!({ "gamePath": before })).ok();
+    mute(&h, LINE);
+    mute(&h, OTHER_LINE);
+    h.call("edits_save", json!({})).ok();
+    assert!(h.call("edits_load", json!({})).ok().get("notes").is_none());
+    open_with(&h, &f, &one, json!({ "gamePath": after })).ok();
+    let back = h.call("edits_load", json!({})).ok().clone();
+    assert_eq!(back["edits"], 2);
+    let notes = back["notes"].as_array().unwrap();
+    assert!(notes.len() == 1 && notes[0].as_str().unwrap().starts_with(LINE), "{notes:?}");
 }

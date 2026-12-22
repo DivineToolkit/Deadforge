@@ -12,7 +12,7 @@ use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
 use tauri::{Emitter, State};
 
-use super::{events_map, held, load_saved, open_archive, saves, view_of, AppState, Edits, VpkResolver};
+use super::{events_map, held, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver};
 
 // ---- Undo -----------------------------------------------------------------------------------
 
@@ -25,13 +25,20 @@ pub struct History {
     pub names: Mutex<saves::Names>,
     /// The save on disk was loaded or written since the mod was opened, so writing over it loses nothing.
     pub save_known: AtomicBool,
+    /// The files under the edits changed since the mod was opened, so events files in older steps are out of date.
+    pub archive_changed: AtomicBool,
     /// The game VPK opened by the model extractor (separate from the opened mod).
     pub extractor: Mutex<Option<Arc<Layers>>>,
     /// Extractor previews built lately (path, details, mesh), newest last.
     pub ex_cache: Mutex<Vec<(String, Arc<(dl_preview::SessionSummary, Vec<u8>)>)>>,
 }
 
-fn restore(s: &AppState, v: Edits) {
+fn restore(s: &AppState, mut v: Edits) {
+    if s.history.archive_changed.load(Ordering::Relaxed) {
+        if let Some(l) = held(&s.vpk).clone() {
+            rebuild_all_events(&mut v, &l, || events_map(s, &l));
+        }
+    }
     *held(&s.store) = v;
     s.preview_cache.lock().unwrap().clear();
 }
@@ -111,6 +118,7 @@ pub fn redo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>)
 
 pub fn clear_history(s: &AppState) {
     s.history.save_known.store(false, Ordering::Relaxed);
+    s.history.archive_changed.store(false, Ordering::Relaxed);
     held(&s.history.steps).clear();
 }
 
@@ -162,11 +170,20 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<EditS
     Ok(edit_state_of(&state))
 }
 
+#[derive(Serialize)]
+pub struct Loaded {
+    #[serde(flatten)]
+    state: EditState,
+    /// What came back only in part, in words.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
+}
+
 /// Bring back the edits saved for the opened VPK (they replace the current ones).
 #[tauri::command(async)]
-pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<EditState, String> {
+pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<Loaded, String> {
     let layers = open_archive(&state)?;
-    let s = load_saved(&save_dir_for(layers.top().dir_path()), &layers, || events_map(&state, &layers))?;
+    let (s, notes) = load_saved(&save_dir_for(layers.top().dir_path()), &layers, || events_map(&state, &layers))?;
     let before = state.edits();
     {
         let mut h = held(&state.history.steps);
@@ -176,7 +193,7 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     restore(&state, s);
     state.history.save_known.store(true, Ordering::Relaxed);
     let _ = app.emit_to("viewer", "textures-changed", ());
-    Ok(edit_state_of(&state))
+    Ok(Loaded { state: edit_state_of(&state), notes })
 }
 
 // ---- Sound library --------------------------------------------------------------------------

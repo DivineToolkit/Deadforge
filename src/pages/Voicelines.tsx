@@ -129,7 +129,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     if (!picked) {
       const p = await openDialog({
         multiple: false,
-        title: "Pick the new audio (MP3, or WAV/OGG/FLAC/M4A if ffmpeg is installed)",
+        title: "Pick the new audio (MP3, WAV, OGG, FLAC or M4A)",
         filters: [{ name: "Audio", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus"] }],
       });
       if (typeof p !== "string") return;

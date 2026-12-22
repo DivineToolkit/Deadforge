@@ -2,18 +2,43 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use s2_kv3::Value;
 use s2_sound::{Sound, SoundEvents};
 use s2_vpk::Layers;
 
-use crate::{compiled_clip, VoiceError};
+use crate::{clip_key, VoiceError};
 
 /// Which events files name each clip, over every `.vsndevts_c` of the merged view (mod over game).
 #[derive(Debug, Default)]
 pub struct EventsMap {
     files: Vec<String>,
     by_clip: BTreeMap<String, Vec<usize>>,
-    /// Files that could not be read or parsed, with why.
-    unreadable: Vec<(String, String)>,
+    unreadable: Vec<Unreadable>,
+}
+
+/// An events file whose durations cannot be updated.
+#[derive(Debug)]
+pub struct Unreadable {
+    pub file: String,
+    pub why: String,
+    /// The clips it names; `None` when not even those can be read.
+    clips: Option<BTreeSet<String>>,
+}
+
+/// Every sound path in an events file, read as leniently as possible.
+fn clips_in(bytes: &[u8]) -> Option<BTreeSet<String>> {
+    fn walk(v: &Value, out: &mut BTreeSet<String>) {
+        match v {
+            Value::String(s) if clip_key(s).ends_with(".vsnd_c") => drop(out.insert(clip_key(s))),
+            Value::Array(items) => items.iter().for_each(|x| walk(x, out)),
+            Value::Object(members) => members.iter().for_each(|(_, x)| walk(x, out)),
+            _ => {}
+        }
+    }
+    let doc = s2_resource::kv3::data_document(bytes, s2_kv3::DecodeOptions::lenient(None)).ok()?;
+    let mut out = BTreeSet::new();
+    walk(&doc.to_value(), &mut out);
+    Some(out)
 }
 
 impl EventsMap {
@@ -29,16 +54,18 @@ impl EventsMap {
 
     /// Adds one events file, or why it could not be read.
     pub fn add(&mut self, path: &str, bytes: Result<Vec<u8>, String>) {
-        let file = match bytes.and_then(|b| SoundEvents::parse(&b).map_err(|e| format!("cannot update its durations: {e}"))) {
+        let mut damaged = |why: String, clips| self.unreadable.push(Unreadable { file: path.to_string(), why, clips });
+        let bytes = match bytes {
+            Ok(b) => b,
+            Err(e) => return damaged(e, None),
+        };
+        let file = match SoundEvents::parse(&bytes) {
             Ok(f) => f,
-            Err(e) => {
-                self.unreadable.push((path.to_string(), e));
-                return;
-            }
+            Err(e) => return damaged(format!("cannot update its durations: {e}"), clips_in(&bytes)),
         };
         let at = self.files.len();
         self.files.push(path.to_string());
-        for c in file.events().flat_map(|e| e.vsnd_files()).map(compiled_clip) {
+        for c in file.events().flat_map(|e| e.vsnd_files()).map(clip_key) {
             let list = self.by_clip.entry(c).or_default();
             if list.last() != Some(&at) {
                 list.push(at);
@@ -46,15 +73,14 @@ impl EventsMap {
         }
     }
 
-    /// The events files that name any of `clips`; a file that could not be read refuses, as it may name one.
-    pub fn files_naming(&self, clips: &BTreeSet<String>) -> Result<BTreeSet<&str>, VoiceError> {
-        if clips.is_empty() {
-            return Ok(BTreeSet::new());
-        }
-        if let Some((file, e)) = self.unreadable.first() {
-            return Err(VoiceError(format!("{file}: {e}")));
-        }
-        Ok(clips.iter().filter_map(|c| self.by_clip.get(c)).flatten().map(|&i| self.files[i].as_str()).collect())
+    /// The readable events files that name any of `clips`.
+    pub fn files_naming(&self, clips: &BTreeSet<String>) -> BTreeSet<&str> {
+        clips.iter().filter_map(|c| self.by_clip.get(&clip_key(c))).flatten().map(|&i| self.files[i].as_str()).collect()
+    }
+
+    /// The unreadable events files that name any of `clips`, or may name one.
+    pub fn unreadable_naming<'a>(&'a self, clips: &'a BTreeSet<String>) -> impl Iterator<Item = &'a Unreadable> {
+        self.unreadable.iter().filter(move |u| !clips.is_empty() && u.clips.as_ref().is_none_or(|named| clips.iter().any(|c| named.contains(&clip_key(c)))))
     }
 
     pub fn files(&self) -> &[String] {
@@ -73,10 +99,11 @@ pub type ReadClip<'a> = dyn Fn(&str) -> Result<Option<Vec<u8>>, String> + 'a;
 /// length of its longest clip; `None` when no byte changes. `read` gives the clips that are not edited.
 pub fn update_durations<B: AsRef<[u8]>>(events: &[u8], edited: &BTreeMap<String, B>, read: &ReadClip<'_>) -> Result<Option<Vec<u8>>, VoiceError> {
     let err = |e: s2_sound::Error| VoiceError(format!("cannot update its durations: {e}"));
+    let edited: BTreeMap<String, &B> = edited.iter().map(|(c, b)| (clip_key(c), b)).collect();
     let mut file = SoundEvents::parse(events).map_err(err)?;
     let touched: Vec<(String, Vec<String>)> = file
         .events()
-        .map(|e| (e.name.to_owned(), e.vsnd_files().into_iter().map(compiled_clip).collect::<Vec<_>>()))
+        .map(|e| (e.name.to_owned(), e.vsnd_files().into_iter().map(clip_key).collect::<Vec<_>>()))
         .filter(|(_, clips)| clips.iter().any(|c| edited.contains_key(c)))
         .collect();
     for (name, clips) in touched {
@@ -101,8 +128,7 @@ pub fn update_durations<B: AsRef<[u8]>>(events: &[u8], edited: &BTreeMap<String,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testdata::{clip, events};
-    use s2_kv3::Value;
+    use crate::testdata::{clip, events, torn_events};
 
     fn event(files: Value, duration: f64) -> Value {
         Value::Object(vec![("vsnd_files".into(), files), ("vsnd_duration".into(), Value::Double(duration))])
@@ -159,5 +185,50 @@ mod tests {
         let edited = BTreeMap::from([("sounds/vo/a.vsnd_c".to_string(), vec![1u8, 2, 3])]);
         assert!(update_durations(&file, &edited, &|_| Ok(None)).unwrap_err().0.starts_with("sounds/vo/a.vsnd_c: "));
         assert!(update_durations(&[0u8; 40], &edited, &|_| Ok(None)).unwrap_err().0.starts_with("cannot update its durations: "));
+    }
+
+    fn set(paths: &[&str]) -> BTreeSet<String> {
+        paths.iter().map(|p| p.to_string()).collect()
+    }
+
+    #[test]
+    fn a_map_finds_every_file_that_names_a_clip_in_a_list_or_alone() {
+        let mut m = EventsMap::default();
+        m.add("mod.vsndevts_c", Ok(events(vec![("pool", event(pool(&["sounds/vo/a.vsnd", "sounds/vo/c.vsnd"]), 1.5))])));
+        m.add("game.vsndevts_c", Ok(events(vec![("c", event(one("sounds/vo/c.vsnd"), 1.5)), ("d", event(one("sounds/vo/d.vsnd"), 1.5))])));
+        let naming = |c: &str| m.files_naming(&set(&[c])).into_iter().collect::<Vec<_>>();
+        assert_eq!(naming("sounds/vo/a.vsnd_c"), ["mod.vsndevts_c"]);
+        assert_eq!(naming("sounds/vo/c.vsnd_c"), ["game.vsndevts_c", "mod.vsndevts_c"]);
+        assert_eq!(naming("sounds/vo/d.vsnd_c"), ["game.vsndevts_c"]);
+        assert!(naming("sounds/vo/z.vsnd_c").is_empty());
+    }
+
+    #[test]
+    fn a_damaged_file_stands_in_the_way_of_the_clips_it_names_only() {
+        let mut m = EventsMap::default();
+        let torn = torn_events(vec![("pool", event(pool(&["Sounds/vo/a.vsnd", "sounds/vo/b.vsnd"]), 1.5))]);
+        assert!(SoundEvents::parse(&torn).is_err());
+        m.add("torn.vsndevts_c", Ok(torn));
+        let blocks = |m: &EventsMap, c: &str| m.unreadable_naming(&set(&[c])).map(|u| u.file.clone()).collect::<Vec<_>>();
+        assert_eq!(blocks(&m, "sounds/vo/a.vsnd_c"), ["torn.vsndevts_c"]);
+        assert_eq!(blocks(&m, "sounds/vo/b.vsnd_c"), ["torn.vsndevts_c"]);
+        assert!(blocks(&m, "sounds/vo/z.vsnd_c").is_empty());
+        m.add("noise.vsndevts_c", Ok(vec![0; 40]));
+        m.add("lost.vsndevts_c", Err("archive is damaged".into()));
+        assert_eq!(blocks(&m, "sounds/vo/z.vsnd_c"), ["noise.vsndevts_c", "lost.vsndevts_c"]);
+        assert_eq!(m.unreadable_naming(&set(&[])).count(), 0);
+    }
+
+    #[test]
+    fn a_clip_is_the_same_clip_in_any_spelling() {
+        let file = events(vec![("a_line", event(one("Sounds\\VO\\A.vsnd"), 1.5))]);
+        let mut m = EventsMap::default();
+        m.add("x.vsndevts_c", Ok(file.clone()));
+        for c in ["sounds/vo/a.vsnd_c", "SOUNDS/vo/A.vsnd_c"] {
+            assert_eq!(m.files_naming(&set(&[c])).len(), 1);
+            let edited = BTreeMap::from([(c.to_string(), clip(1, 22050, -1))]);
+            let out = update_durations(&file, &edited, &|_| Ok(None)).unwrap().unwrap();
+            assert_eq!(duration(&out, "a_line"), Some(0.5));
+        }
     }
 }
