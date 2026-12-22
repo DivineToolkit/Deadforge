@@ -16,6 +16,7 @@ dl-preview = { path = "crates/dl-preview" }
 dl-vfx = { path = "crates/dl-vfx" }
 dl-voice = { path = "crates/dl-voice" }
 dl-workspace = { path = "crates/dl-workspace" }
+s2-anim = { path = "../DTK/deadlock-toolkit/crates/s2-anim" }
 s2-kv3 = { path = "../DTK/deadlock-toolkit/crates/s2-kv3" }
 s2-loc = { path = "../DTK/deadlock-toolkit/crates/s2-loc" }
 s2-material = { path = "../DTK/deadlock-toolkit/crates/s2-material" }

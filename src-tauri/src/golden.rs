@@ -214,7 +214,7 @@ fn animation(layers: &Layers, run: &mut Run) {
     run.put("anim_soften", &compiled(&b.clip), dl_vfx::anim::soften_neck(&src, &skel, &rest, 0.35).unwrap());
     let model = info.skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).unwrap();
     let vm = layers.read(&model).unwrap();
-    run.put("anim_place", &compiled(&placed_copy_name(&a.clip, &b.clip)), dl_vfx::anim::place_clip(&src, &reference, &skel, &vm).unwrap());
+    run.put("anim_place", &compiled(&placed_copy_name(&a.clip, &b.clip)), dl_vfx::anim::place_clip(&src, &reference, &skel).unwrap());
     match dl_vfx::anim::embedded_names(&vm).first() {
         Some((name, _)) => {
             let dir = info.skeleton.rsplit_once('/').map(|(d, _)| d).unwrap_or("");

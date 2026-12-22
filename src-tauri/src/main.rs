@@ -2117,9 +2117,7 @@ fn refresh_placed(layers: &Arc<Layers>, state: &AppState) -> Result<(), String> 
         };
         let reference = game_clip(layers, &slot)?;
         let skel = dl_vfx::anim::decode_skeleton(&layers.read(&format!("{skeleton}_c")).map_err(|e| format!("{skeleton}: {e}"))?)?;
-        let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).ok_or("unexpected skeleton path")?;
-        let vm = layers.read(&model).map_err(|e| format!("{model}: {e}"))?;
-        let out = dl_vfx::anim::place_clip(&src, &reference, &skel, &vm)?;
+        let out = dl_vfx::anim::place_clip(&src, &reference, &skel)?;
         held(&state.store).clip_edits.insert(copy, out.into());
     }
     Ok(())
