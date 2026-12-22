@@ -1839,7 +1839,6 @@ struct CameraReport {
 
 /// Physics on `models` tuned again with its own settings after an edit below it changed (the
 /// camera repair added or reverted); dropped when it no longer applies.
-/// Says which edits were dropped because they failed, and why.
 fn retune_physics(state: &AppState, models: &[String]) -> Vec<String> {
     let e = state.edits();
     let v = match view(state) {

@@ -1094,8 +1094,7 @@ pub(crate) fn one_physics(bytes: &[u8]) -> R<()> {
     }
 }
 
-/// A model the older physics reader may be given: s2-model reads it and its physics block decodes.
-/// That reader trusts sizes in the file, and a few broken bytes can end the whole app.
+/// A model the old reader may be given (it trusts sizes in the file): s2-model reads it and its physics block decodes.
 pub(crate) fn checked(bytes: &[u8]) -> R<()> {
     one_physics(bytes)?;
     let Ok(res) = s2_resource::Resource::parse(bytes) else { return Ok(()) };
