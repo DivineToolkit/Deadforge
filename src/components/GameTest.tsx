@@ -1,22 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
+import { editTotal, packChoice, packLine, type AddonsInfo, type Choice } from "../lib/pack";
 
-type AddonsInfo = {
-  dir: string | null;
-  enabled: boolean;
-  paks: { name: string; bytes: number }[];
-  opened: string | null;
-  free: string | null;
-  running: boolean;
-  voice_edits: number;
-  vfx_edits: number;
-  tex_edits?: number;
-  anim_edits?: number;
-  model_edits?: number;
-};
 type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; launched: boolean };
 
 const mb = (b: number) => (b / 1024 / 1024).toFixed(1) + " MB";
@@ -28,13 +16,19 @@ const mb = (b: number) => (b / 1024 / 1024).toFixed(1) + " MB";
 export default function GameTest({ refresh = 0, bare = false }: { refresh?: number; bare?: boolean }) {
   const [info, setInfo] = useState<AddonsInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [name, setName] = useState<string>("");
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const name = choice?.name ?? "";
   const [launch, setLaunch] = useState(true);
   // What the mod is called in the Mod Library: asked every time you pack.
   const [modName, setModName] = useState("");
+  const vpk = choice?.vpk;
+  const named = useRef(vpk);
   useEffect(() => {
-    if (name) setModName((cur) => modTitle(name) ?? cur);
-  }, [name]);
+    // A name typed for one mod is not the name of the next one.
+    const same = named.current === vpk;
+    named.current = vpk;
+    setModName((cur) => (name && modTitle(name)) || (same ? cur : ""));
+  }, [vpk, name]);
   const [busy, setBusy] = useState(false);
   // A model swap that leaves voice and UI to the game or to other mods. Off every time: it drops files.
   const [omitMedia, setOmitMedia] = useState(false);
@@ -48,14 +42,14 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       .then((i) => {
         setInfo(i);
         setErr(null);
-        // Default: replace the mod you opened when it is already in the game (it is what the
-        // game loads now), otherwise the first free pak number.
-        setName((cur) => (cur && (i.paks.some((p) => p.name === cur) || cur === i.free) ? cur : i.opened ?? i.free ?? ""));
+        setChoice((cur) => packChoice(cur, i));
       })
       .catch((e) => setErr(String(e)));
 
   useEffect(() => {
     void load();
+    window.addEventListener("df-edits", load);
+    return () => window.removeEventListener("df-edits", load);
   }, [refresh]);
 
   /** A .zip for Deadlock Mod Manager ("Add Local Mod"). */
@@ -104,7 +98,8 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   const title = bare ? null : <h3 className="sec-title">Test in game</h3>;
   if (err) return <div className={box}>{title}<p className="small status">{err}</p></div>;
   if (!info) return null;
-  const edits = info.voice_edits + info.vfx_edits + (info.tex_edits ?? 0) + (info.anim_edits ?? 0) + (info.model_edits ?? 0);
+  const edits = editTotal(info);
+  const nothing = info.game && !edits;
   const existing = info.paks.find((p) => p.name === name);
   // It would take the files out of the mod you have open, not out of a copy.
   const strips = omitMedia && !!info.opened && name === info.opened;
@@ -114,11 +109,11 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     <div className={box}>
       {title}
       {!info.dir ? (
-        <p className="small status">The game's addons folder was not found. Open your mod with the game VPK under it (Browser page).</p>
+        <p className="small status">The game's addons folder was not found. It is the folder "addons" next to the game's pak01_dir.vpk: make it if it is not there, then open the game's pak01_dir.vpk or your mod.</p>
       ) : (
         <>
           <p className="small muted" title="Packs your mod with every edit into the game's addons folder, then starts Deadlock.">
-            {edits ? `${[info.voice_edits ? `${info.voice_edits} voiceline edit${info.voice_edits === 1 ? "" : "s"}` : "", info.vfx_edits ? `${info.vfx_edits} recolored effect${info.vfx_edits === 1 ? "" : "s"}` : "", info.tex_edits ? `${info.tex_edits} image or title change${info.tex_edits === 1 ? "" : "s"}` : "", info.anim_edits ? `${info.anim_edits} animation graph${info.anim_edits === 1 ? "" : "s"} with swapped clips` : "", info.model_edits ? `${info.model_edits} replaced model${info.model_edits === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ")} go into the game.` : "No new edits. Installs the existing mod files."}
+            {packLine(info)}
           </p>
           <p className="small muted">Files identical to the linked game are left out.</p>
           <label className="small gt-save">
@@ -127,18 +122,18 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           </label>
           <label className="small gt-save">
             Save as{" "}
-            <select value={name} onChange={(e) => setName(e.target.value)}>
+            <select value={name} onChange={(e) => setChoice({ vpk: info.vpk, name: e.target.value })}>
               {info.opened && <option value={info.opened}>{info.opened} (replace, backup kept)</option>}
               {info.free && <option value={info.free}>{info.free} (new)</option>}
               {others.map((p) => (
                 <option key={p.name} value={p.name}>
-                  {p.name} (replace other mod, {mb(p.bytes)})
+                  {p.name} ({p.mine ? "you packed this, replace it" : "replace other mod"}, {mb(p.bytes)})
                 </option>
               ))}
             </select>
           </label>
-          {existing && existing.name !== info.opened && (
-            <p className="small status">That file is another mod in your game. It is kept as {existing.name}.bak, but the mod stops loading until you put it back.</p>
+          {existing && existing.name !== info.opened && !existing.mine && (
+            <p className="small status">That file is another mod in your game. A copy of it is kept next to it (.bak), but the mod stops loading until you put it back.</p>
           )}
           {!info.opened && name === info.free && info.paks.length > 0 && (
             <p className="small muted">If another pak in addons changes the same files, the lower number wins.</p>
@@ -158,19 +153,19 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
             </div>
           )}
           <div className="gt-row">
-            <button className="primary" disabled={busy || unsaved || strips || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
+            <button className="primary" disabled={busy || unsaved || nothing || strips || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
             {busy ? "Packing…" : launch ? "Pack and start Deadlock" : "Pack into addons"}
           </button>
   <label className="small">
             <input type="checkbox" checked={launch} onChange={(e) => setLaunch(e.target.checked)} /> start Deadlock after
           </label>
           </div>
-          <button className="ghost" disabled={busy || unsaved} onClick={exportDmm} title={unsaved ? "Save your changes first (Ctrl+S)" : "A .zip with your mod's VPK inside, for Deadlock Mod Manager's Add Local Mod (or to share)"}>
+          <button className="ghost" disabled={busy || unsaved || nothing} onClick={exportDmm} title={unsaved ? "Save your changes first (Ctrl+S)" : "A .zip with your mod's VPK inside, for Deadlock Mod Manager's Add Local Mod (or to share)"}>
             Export for Mod Manager (.zip)…
           </button>
         </>
       )}
-      {note && <p className={"small " + (note.ok ? "" : "status")}>{note.text}</p>}
+      {note && <p className={"small gt-note " + (note.ok ? "" : "status")}>{note.text}</p>}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke, useExternalEdits } from "../lib/edits";
+import type { AddonsInfo } from "../lib/pack";
 import { heroLabel, useHeroNames } from "../lib/heroes";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
@@ -101,9 +102,9 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
   }, [graph]);
 
   const refreshEdits = () =>
-    invoke<{ anim_edits?: number }>("game_addons")
+    invoke<AddonsInfo>("game_addons")
       .then((i) => {
-        setEdits(i.anim_edits ?? 0);
+        setEdits(i.anim_edits + i.clip_edits + i.camera_edits);
         setBump((n) => n + 1);
       })
       .catch(() => {});
@@ -357,7 +358,7 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
         <div className="vfx-card">
           <div className="step-head"><span className="step-n">5</span> Try it in the game</div>
           <p className="small" style={{ marginTop: 0 }}>
-            {edits ? `${edits} animation graph${edits === 1 ? "" : "s"} changed, waiting to be packed. ` : "Nothing changed yet. "}
+            {edits ? `${edits} animation change${edits === 1 ? "" : "s"} waiting to be packed. ` : "Nothing changed yet. "}
             {edits > 0 && (
               <button className="link-btn" onClick={revertAll}>
                 <RotateCcw size={12} /> Undo all animation changes

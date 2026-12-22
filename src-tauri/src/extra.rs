@@ -37,15 +37,7 @@ fn restore(s: &AppState, v: Edits) {
 }
 
 fn count(s: &AppState) -> usize {
-    let e = s.edits();
-    e.voice_edits.len()
-        + e.vfx_edits.len()
-        + crate::select::edit_count(e.tex_edits.keys())
-        + e.mat_edits.len()
-        + e.anim_edits.len()
-        + e.clip_edits.len()
-        + e.model_edits.len()
-        + e.phys_edits.len()
+    crate::EditCounts::of(&s.edits()).total()
 }
 
 #[derive(Serialize)]

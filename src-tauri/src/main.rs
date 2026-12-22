@@ -65,6 +65,8 @@ struct AppState {
     cache: Arc<cache::Cache>,
     /// The page holds changes it has not applied yet (sliders).
     page_pending: std::sync::atomic::AtomicBool,
+    /// Files in the addons folder this app backed up or wrote since it started.
+    packed: Mutex<std::collections::HashMap<std::path::PathBuf, Packed>>,
 }
 
 impl AppState {
@@ -1354,6 +1356,8 @@ fn voice_replace_spread(
 mod seams {
     pub static SPREAD_SEED: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
     pub static ADDONS: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+    /// Held by tests that set `ADDONS` and by tests that need the real rule.
+    pub static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 }
 
 /// The shuffle seed of `voice_replace_spread`: the clock.
@@ -1454,15 +1458,22 @@ fn write_pack(
     Ok((count, edited, bytes))
 }
 
+/// Whether a pack holds just the edits: when asked for, and always over the game's own archive.
+fn packs_only_edits(layers: &Layers, edits: &dl_workspace::Files, asked: bool) -> Result<bool, String> {
+    let only = asked || layers.opened_game();
+    if only && edits.is_empty() {
+        return Err("No edits to pack yet.".into());
+    }
+    Ok(only)
+}
+
 /// Write a VPK with the opened VPK's files plus the edits (voice and recolors; edits win), or
 /// with just the edits. The result is one `*_dir.vpk` to copy into the game's addons folder.
 #[tauri::command(async)]
 fn pack_vpk(output: String, only_edits: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<PackResult, String> {
     let layers = open_archive(&state)?;
     let edits = view(&state)?.edits();
-    if only_edits && edits.is_empty() {
-        return Err("No edits to pack yet.".into());
-    }
+    let only_edits = packs_only_edits(&layers, &edits, only_edits)?;
     let out = std::path::Path::new(&output);
     if !output.to_lowercase().ends_with("_dir.vpk") {
         return Err("the file name must end with _dir.vpk (for example pak99_dir.vpk)".into());
@@ -1553,11 +1564,12 @@ fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Opti
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
     let edits = view(&state)?.edits();
+    let only_edits = packs_only_edits(&layers, &edits, false)?;
     let pak = dmm_pak_name(pak_name)?;
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let tmp = tmp_dir.join(&pak);
-    let res = write_pack(&tmp, &layers, packed(edits), false, omit_bundled_media.unwrap_or(false));
+    let res = write_pack(&tmp, &layers, packed(edits), only_edits, omit_bundled_media.unwrap_or(false));
     let out = res.and_then(|(files, edited, _)| {
         let data = std::fs::read(&tmp).map_err(|e| e.to_string())?;
         let out = std::path::Path::new(&output);
@@ -2370,6 +2382,9 @@ fn anim_revert(graph: Option<String>, state: State<AppState>) -> Vec<String> {
 struct AddonPak {
     name: String,
     bytes: u64,
+    /// This app packed it since it started.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    mine: bool,
 }
 
 #[derive(Serialize)]
@@ -2382,16 +2397,56 @@ struct AddonsInfo {
     paks: Vec<AddonPak>,
     /// The VPK you opened, when it is one of those.
     opened: Option<String>,
+    /// The VPK you opened.
+    vpk: String,
+    /// It is the game's own archive: only the edits are packed.
+    game: bool,
     /// First free `pakNN_dir.vpk` name.
     free: Option<String>,
     /// Deadlock is running (it only reads addons when it starts).
     running: bool,
-    /// Edits waiting: voice clips and recolored particle files.
+    #[serde(flatten)]
+    edits: EditCounts,
+}
+
+/// The changes waiting to be packed, as a person counts them.
+#[derive(Serialize)]
+struct EditCounts {
     voice_edits: usize,
+    /// Recoloured or hidden effect files.
     vfx_edits: usize,
+    /// Pictures, titles and names; a patched material with its textures is one.
     tex_edits: usize,
+    /// Graphs with swapped clips or changed looping.
     anim_edits: usize,
+    /// Clips changed themselves; the copies a swap makes belong to the swap.
+    clip_edits: usize,
+    /// Models with their camera points put back.
+    camera_edits: usize,
     model_edits: usize,
+    phys_edits: usize,
+}
+
+impl EditCounts {
+    fn of(e: &Edits) -> EditCounts {
+        let patched: std::collections::BTreeSet<&String> = e.mat_edits.values().flat_map(|m| &m.textures).collect();
+        let models = e.clip_edits.keys().filter(|p| p.ends_with(".vmdl_c")).count();
+        let copies = e.clip_edits.keys().filter(|p| e.placed_clips.contains_key(*p) && !e.soft_clips.contains(*p)).count();
+        EditCounts {
+            voice_edits: e.voice_edits.len(),
+            vfx_edits: e.vfx_edits.len(),
+            tex_edits: select::edit_count(e.tex_edits.keys().filter(|p| !patched.contains(p))) + e.mat_edits.len(),
+            anim_edits: e.anim_edits.len(),
+            clip_edits: e.clip_edits.len() - models - copies,
+            camera_edits: models,
+            model_edits: e.model_edits.len(),
+            phys_edits: e.phys_edits.len(),
+        }
+    }
+
+    fn total(&self) -> usize {
+        self.voice_edits + self.vfx_edits + self.tex_edits + self.anim_edits + self.clip_edits + self.camera_edits + self.model_edits + self.phys_edits
+    }
 }
 
 /// Whether the install around `dir` (its `game/citadel/addons`) mounts it as a `GAME` search path.
@@ -2410,7 +2465,8 @@ fn addons_dir(layers: &Layers) -> Option<std::path::PathBuf> {
     let from_base = layers.base().and_then(|b| b.dir_path().parent()).map(|d| d.join("addons"));
     let from_top =
         layers.top().dir_path().parent().filter(|d| d.file_name().map(|n| n.eq_ignore_ascii_case("addons")).unwrap_or(false)).map(|d| d.to_path_buf());
-    from_base.filter(|d| d.is_dir()).or(from_top)
+    let own = layers.opened_game().then(|| layers.top().dir_path().parent().map(|d| d.join("addons"))).flatten();
+    own.or(from_base).filter(|d| d.is_dir()).or(from_top)
 }
 
 /// The order the game searches addon paks in: on NTFS the lower number first.
@@ -2572,52 +2628,73 @@ fn deadlock_running() -> bool {
 #[tauri::command(async)]
 fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     let layers = open_archive(&state)?;
-    let e = state.edits();
-    let voice_edits = e.voice_edits.len();
-    let vfx_edits = e.vfx_edits.len();
-    let tex_edits = select::edit_count(e.tex_edits.keys());
-    let anim_edits = e.anim_edits.len() + e.clip_edits.len();
-    let model_edits = e.model_edits.len();
-    let Some(dir) = addons_dir(&layers) else {
-        return Ok(AddonsInfo {
-            dir: None,
-            enabled: false,
-            paks: vec![],
-            opened: None,
-            free: None,
-            running: deadlock_running(),
-            voice_edits,
-            vfx_edits,
-            tex_edits,
-            anim_edits,
-            model_edits,
-        });
+    let mut info = AddonsInfo {
+        dir: None,
+        enabled: false,
+        paks: vec![],
+        opened: None,
+        vpk: layers.top().dir_path().display().to_string(),
+        game: layers.opened_game(),
+        free: None,
+        running: deadlock_running(),
+        edits: EditCounts::of(&state.edits()),
     };
-    let enabled = reads_addons(&dir);
-    let mut paks: Vec<AddonPak> = std::fs::read_dir(&dir)
+    let Some(dir) = addons_dir(&layers) else { return Ok(info) };
+    info.enabled = reads_addons(&dir);
+    let written = held(&state.packed).clone();
+    info.paks = std::fs::read_dir(&dir)
         .map_err(|e| format!("{}: {e}", dir.display()))?
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            is_pak_name(&name).then(|| AddonPak { bytes: e.metadata().map(|m| m.len()).unwrap_or(0), name })
+            let mine = written.get(&e.path()).is_some_and(|w| w.mine && w.stamp == stamp(&e.path()));
+            is_pak_name(&name).then(|| AddonPak { bytes: e.metadata().map(|m| m.len()).unwrap_or(0), name, mine })
         })
         .collect();
-    in_search_order(&mut paks);
-    let opened = paks.iter().find(|p| is_same_file(&dir.join(&p.name), layers.top().dir_path())).map(|p| p.name.clone());
-    let free = (1..=99).map(|n| format!("pak{n:02}_dir.vpk")).find(|n| !paks.iter().any(|p| p.name.eq_ignore_ascii_case(n)));
-    Ok(AddonsInfo {
-        dir: Some(dir.display().to_string()),
-        enabled,
-        paks,
-        opened,
-        free,
-        running: deadlock_running(),
-        voice_edits,
-        vfx_edits,
-        tex_edits,
-        anim_edits,
-        model_edits,
-    })
+    in_search_order(&mut info.paks);
+    info.opened = info.paks.iter().find(|p| is_same_file(&dir.join(&p.name), layers.top().dir_path())).map(|p| p.name.clone());
+    info.free = (1..=99).map(|n| format!("pak{n:02}_dir.vpk")).find(|n| !info.paks.iter().any(|p| p.name.eq_ignore_ascii_case(n)));
+    info.dir = Some(dir.display().to_string());
+    Ok(info)
+}
+
+/// Size and time of a file, to see whether it is still the one that was written.
+type Stamp = Option<(u64, std::time::SystemTime)>;
+
+fn stamp(p: &std::path::Path) -> Stamp {
+    let m = std::fs::metadata(p).ok()?;
+    Some((m.len(), m.modified().ok()?))
+}
+
+/// A file in addons as this app last left it, and the backup of what was there first.
+#[derive(Clone)]
+struct Packed {
+    stamp: Stamp,
+    /// This app wrote it.
+    mine: bool,
+    backup: Option<String>,
+}
+
+/// Keeps a copy of the pack at `out` before it is replaced. A backup of another mod is never written over;
+/// a pack of our own needs no second one.
+fn keep_backup(state: &AppState, out: &std::path::Path, opened: bool) -> Result<Option<String>, String> {
+    if !out.exists() {
+        return Ok(None);
+    }
+    if let Some(w) = held(&state.packed).get(out).filter(|w| w.stamp == stamp(out)) {
+        return Ok(w.backup.clone());
+    }
+    let named = |n: u32| {
+        let mut s = out.as_os_str().to_owned();
+        s.push(if n == 1 { ".bak".to_string() } else { format!(".bak{n}") });
+        std::path::PathBuf::from(s)
+    };
+    let bak = if opened { named(1) } else { (1..).map(named).find(|p| !p.exists()).unwrap_or_else(|| named(1)) };
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    std::fs::copy(out, &bak).map_err(|e| format!("could not keep a copy of {name}: {e}"))?;
+    let backup = Some(bak.display().to_string());
+    held(&state.packed).insert(out.to_path_buf(), Packed { stamp: stamp(out), mine: false, backup: backup.clone() });
+    Ok(backup)
 }
 
 #[derive(Serialize)]
@@ -2648,14 +2725,11 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         // The opened mod would lose those files, and packing twice would lose its backup too.
         return Err("Leaving out voice and UI files would remove them from the mod you have open. Choose another pak name.".into());
     }
-    let mut backup = None;
-    if out.exists() {
-        let bak = dir.join(format!("{name}.bak"));
-        std::fs::copy(&out, &bak).map_err(|e| format!("could not keep a copy of {name}: {e}"))?;
-        backup = Some(bak.display().to_string());
-    }
     let edits = view(&state)?.edits();
-    let (files, edited, bytes) = write_pack(&out, &layers, packed(edits), false, omit)?;
+    let only_edits = packs_only_edits(&layers, &edits, false)?;
+    let backup = keep_backup(&state, &out, replacing_opened)?;
+    let (files, edited, bytes) = write_pack(&out, &layers, packed(edits), only_edits, omit)?;
+    held(&state.packed).insert(out.clone(), Packed { stamp: stamp(&out), mine: true, backup: backup.clone() });
     if replacing_opened {
         // The old file is gone: read the new one, so the app keeps working on what is in the game.
         let top = VpkArchive::open(&out).map_err(|e| e.to_string())?;
@@ -3265,6 +3339,7 @@ mod seam_tests {
 
     #[test]
     fn test_in_game_uses_the_recording_folder_only_when_one_is_set() {
+        let _alone = super::held(&super::seams::ALONE);
         let d = std::env::temp_dir().join(format!("df-addons-seam-{}", std::process::id()));
         std::fs::create_dir_all(d.join("addons")).unwrap();
         let mod_vpk = d.join("addons").join("pak01_dir.vpk");
@@ -3332,7 +3407,7 @@ mod gameinfo_tests {
     #[test]
     fn addon_paks_are_listed_in_the_order_the_game_searches_them() {
         let mut paks: Vec<super::AddonPak> =
-            ["pak10_dir.vpk", "PAK05_dir.vpk", "pak04_dir.vpk"].map(|n| super::AddonPak { name: n.into(), bytes: 0 }).into_iter().collect();
+            ["pak10_dir.vpk", "PAK05_dir.vpk", "pak04_dir.vpk"].map(|n| super::AddonPak { name: n.into(), bytes: 0, mine: false }).into_iter().collect();
         super::in_search_order(&mut paks);
         assert_eq!(paks.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["pak04_dir.vpk", "PAK05_dir.vpk", "pak10_dir.vpk"]);
     }

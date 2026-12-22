@@ -371,6 +371,7 @@ button.primary:disabled { opacity: .45; }
 .vfx-colors-left .vfx-tweak button { align-self: flex-start; }
 .vfx-colors-left input[type=range] { max-width: 420px; width: 100%; }
 .game-test > button { align-self: flex-start; }
+.gt-note { overflow-wrap: anywhere; }
 
 /* ================================================================
    App-wide pass (v3): one look for every page.

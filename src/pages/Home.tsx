@@ -4,20 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { recentVpks, type Opened, type Recent } from "./Browser";
 import { HeroArt } from "../components/ThemeArt";
 import { useSettings } from "../lib/settings";
-
-type AddonsInfo = {
-  dir: string | null;
-  enabled: boolean;
-  paks: { name: string; bytes: number }[];
-  opened: string | null;
-  free: string | null;
-  running: boolean;
-  voice_edits: number;
-  vfx_edits: number;
-  tex_edits?: number;
-  anim_edits?: number;
-  model_edits?: number;
-};
+import { editList, editTotal, type AddonsInfo } from "../lib/pack";
 
 type Go = "browser" | "voicelines" | "vfx" | "mods";
 
@@ -90,7 +77,7 @@ export default function Home({
       .catch(() => setGame(null));
   }, [active, opened]);
 
-  const edits = game ? game.voice_edits + game.vfx_edits + (game.tex_edits ?? 0) + (game.anim_edits ?? 0) + (game.model_edits ?? 0) : 0;
+  const edits = game ? editTotal(game) : 0;
 
   return (
     <div className="home">
@@ -149,7 +136,7 @@ export default function Home({
             {edits} edit{edits === 1 ? "" : "s"}
           </div>
           <div className="stat-sub">
-            {game ? `${game.voice_edits} voiceline · ${game.vfx_edits} effect · ${game.tex_edits ?? 0} texture · ${game.anim_edits ?? 0} animation · ${game.model_edits ?? 0} model` : "Open a mod to see your edits."}
+            {!game ? "Open a mod to see your edits." : edits ? editList(game) : "Nothing changed yet."}
           </div>
         </div>
         <div className="stat">
