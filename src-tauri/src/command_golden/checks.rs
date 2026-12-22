@@ -200,7 +200,8 @@ fn every_hero_previews_its_clips_on_its_own_model() {
             assert_eq!(models[hero], format!("models/{model}.vmdl_c"));
         }
         let without: Vec<_> = models.iter().filter(|(_, m)| m.is_empty()).map(|(h, _)| h.as_str()).collect();
-        assert_eq!(without, ["haze_wip"]);
+        // The game has graphs of these, but neither skeleton nor model.
+        assert_eq!(without, ["boho", "druid", "fortuna", "haze_wip", "viscous"]);
     });
 }
 
