@@ -682,6 +682,7 @@ dependencies = [
  "morphic",
  "s2-kv3",
  "s2-loc",
+ "s2-material",
  "s2-panorama",
  "s2-resource",
  "s2-sound",

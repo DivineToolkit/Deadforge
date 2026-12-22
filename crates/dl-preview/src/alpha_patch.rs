@@ -100,7 +100,12 @@ pub struct MaterialPatch {
     /// The metalness texture the material names now (`.vtex_c`), and its bytes when built here (`None` for the
     /// game's zero texture).
     pub metalness: Option<(String, Option<Vec<u8>>)>,
+    /// The rebuilt outline mask (`.vtex_c`): its own path, or a new one when other materials share it.
+    pub outline: Option<(String, Vec<u8>)>,
 }
+
+/// The slot of the outline mask an alpha patch rebuilds.
+const OUTLINE_SLOT: &str = "g_tNprOutlineMask";
 
 fn refused(text: String) -> PreviewError {
     PreviewError::Refused(format!("{text}; nothing was written"))
@@ -127,24 +132,30 @@ pub fn texture_users<B: AsRef<[u8]>>(materials: impl Iterator<Item = (String, B)
     users
 }
 
-/// `base` with `.vtex_c`, or with `_2`, `_3`, ... while `free` says another file holds it.
-fn new_texture_path(base: &str, free: &dyn Fn(&str) -> bool) -> String {
+/// `base` with `.vtex_c`, else the first of `_2`, `_3`, ... that `free` says no other file holds.
+fn new_texture_path(base: &str, free: &dyn Fn(&str) -> bool) -> Result<String, PreviewError> {
     (1..1000)
         .map(|n| if n == 1 { format!("{base}.vtex_c") } else { format!("{base}_{n}.vtex_c") })
         .find(|p| free(p))
-        .unwrap_or_else(|| format!("{base}.vtex_c"))
+        .ok_or_else(|| refused(format!("no free name for {base}.vtex_c")))
+}
+
+/// Whether materials other than `path` are among `users`.
+fn shared_with_others(users: &s2_material::alpha::TextureUsers, texture: &str, path: &str) -> bool {
+    users.users(texture).iter().any(|p| !p.eq_ignore_ascii_case(path))
 }
 
 /// Patches the alpha of the colour texture of `vmat_c` (at `material_path`) from `png`, and makes the material show
 /// it: the alpha plan for its mode (alpha test for an opaque one), the colour texture with the plan's mips, the old
 /// colour alpha moved to a metalness texture, and a colour texture of its own when `users` says others share it.
 /// `read` gives a texture's bytes; `free` says no other file holds a path. Refused when the material cannot be
-/// planned for.
+/// planned for. `outline` rebuilds the outline mask too.
 pub fn patch_material_alpha(
     vmat_c: &[u8],
     material_path: &str,
     read: &dyn Fn(&str) -> Result<Vec<u8>, String>,
     png: &[u8],
+    outline: bool,
     users: &dyn Fn(&str) -> s2_material::alpha::TextureUsers,
     free: &dyn Fn(&str) -> bool,
 ) -> Result<MaterialPatch, PreviewError> {
@@ -163,12 +174,27 @@ pub fn patch_material_alpha(
         return Err(refused(format!("its shader forbids {} with translucency", plan.blockers.join(", "))));
     }
     let texture = plan.color.texture.clone().ok_or_else(|| refused(format!("this material names no {}", plan.color.slot)))?;
+    let mask = match m.get(s2_material::Kind::Texture, OUTLINE_SLOT) {
+        Some(s2_material::Value::Texture(t)) if outline && !t.to_ascii_lowercase().starts_with("materials/default/") => Some(t.to_owned()),
+        _ => None,
+    };
     let orig_path = format!("{texture}_c");
     let orig = read(&orig_path).map_err(|e| refused(format!("{orig_path}: {e}")))?;
     let color = patch_alpha(&orig, png, plan.color.packing.texture_filters())?;
     let stem = material_path.strip_suffix(".vmat_c").unwrap_or(material_path).to_ascii_lowercase();
     let shared = plan.notes.iter().any(|n| matches!(n, PlanNote::SharedColorTexture { .. }));
-    let color_path = if shared { new_texture_path(&format!("{stem}_color"), free) } else { orig_path };
+    let color_path = if shared { new_texture_path(&format!("{stem}_color"), free)? } else { orig_path };
+    // A mask other materials name is written under a new name, as the colour texture.
+    let mut mask_moved = false;
+    let outline = match &mask {
+        None => None,
+        Some(t) => {
+            let at = format!("{t}_c");
+            let bytes = outline_mask(&read(&at).map_err(|e| refused(format!("{at}: {e}")))?, &color.alpha)?;
+            mask_moved = shared_with_others(&users(t), t, material_path);
+            Some((if mask_moved { new_texture_path(&format!("{stem}_outline"), free)? } else { at }, bytes))
+        }
+    };
     let metalness = match &plan.metalness {
         None => None,
         Some(mp) => {
@@ -180,7 +206,7 @@ pub fn patch_material_alpha(
                 let red: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[3], 0, 0, 255]).collect();
                 let img = Image::rgba8(w, h, red).map_err(failed("metalness texture"))?;
                 let bytes = s2_texture::ati1n_texture(&img).map_err(failed("metalness texture"))?;
-                Some((new_texture_path(&format!("{stem}_metal"), free), Some(bytes)))
+                Some((new_texture_path(&format!("{stem}_metal"), free)?, Some(bytes)))
             }
         }
     };
@@ -189,8 +215,11 @@ pub fn patch_material_alpha(
     if shared {
         m.set_texture_as(plan.color.slot, &unc(&color_path), TextureOrigin::Standalone).map_err(|e| refused(e.to_string()))?;
     }
-    let material = if plan.edits.is_empty() && !shared { None } else { Some(m.to_bytes().map_err(|e| refused(e.to_string()))?) };
-    Ok(MaterialPatch { mode, material, color_path, color, metalness })
+    if let Some((p, _)) = outline.as_ref().filter(|_| mask_moved) {
+        m.set_texture_as(OUTLINE_SLOT, &unc(p), TextureOrigin::Standalone).map_err(|e| refused(e.to_string()))?;
+    }
+    let material = if plan.edits.is_empty() && !shared && !mask_moved { None } else { Some(m.to_bytes().map_err(|e| refused(e.to_string()))?) };
+    Ok(MaterialPatch { mode, material, color_path, color, metalness, outline })
 }
 
 /// The rebuilt texture and how much of it is now see-through.
@@ -723,7 +752,7 @@ mod filter_tests {
     fn patched(vmat_c: &[u8], alpha: u8, users: Option<&TextureUsers>, taken: &[&str]) -> Result<MaterialPatch, PreviewError> {
         let color = texture_alpha(16, 16, alpha);
         let read = |p: &str| if p == "m/a.vtex_c" { Ok(color.clone()) } else { Err(format!("{p}: not here")) };
-        patch_material_alpha(vmat_c, "m/a.vmat_c", &read, &half_clear(16, 16), &|_| users.cloned().unwrap_or_default(), &|p| !taken.contains(&p))
+        patch_material_alpha(vmat_c, "m/a.vmat_c", &read, &half_clear(16, 16), false, &|_| users.cloned().unwrap_or_default(), &|p| !taken.contains(&p))
     }
 
     fn reread(m: &MaterialPatch) -> Vec<u8> {

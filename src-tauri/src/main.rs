@@ -356,13 +356,6 @@ fn preview_texture(path: String, max_dim: Option<u32>, opaque: Option<bool>, sta
     })
 }
 
-/// One named texture (`g_tNprOutlineMask`, ...) of a compiled material, as a `.vtex_c` path.
-fn material_texture(vmat_c: &[u8], name: &str) -> Option<String> {
-    let (v, k) = (material_json(vmat_c)?, &dl_data::newest().keys.material);
-    let t = v.get(&k.textures)?.as_array()?.iter().find(|p| p.get(&k.name).and_then(|n| n.as_str()) == Some(name))?.get(&k.value)?.as_str()?;
-    Some(if t.ends_with("_c") { t.to_string() } else { format!("{t}_c") })
-}
-
 /// The color texture (`g_tColor`, else the first texture) of a compiled material, as a `.vtex_c` path.
 /// Every texture of a material that holds its main picture: the color texture and the copies
 /// the toon shader samples too (`g_tNprTransmissiveColor`). Engine defaults are left out.
@@ -415,11 +408,54 @@ struct TexAlpha {
     written: Vec<String>,
 }
 
-/// Which materials of the mod, the game and the edits name `texture` (a `.vtex` reference).
+/// Which materials name `texture` (a `.vtex` reference), now or before any texture edit.
 fn material_users(v: &View, texture: &str) -> dl_preview::TextureUsers {
     let mut paths: std::collections::BTreeSet<String> = v.layers().entries().map(|(_, e)| e.path().to_owned()).filter(|p| p.ends_with(".vmat_c")).collect();
     paths.extend(v.edits().into_keys().filter(|p| p.ends_with(".vmat_c")));
-    dl_preview::texture_users(paths.into_iter().filter_map(|p| v.current(&p).ok().map(|b| (p, b))), texture)
+    let versions = |p: String| {
+        let mut out: Vec<Blob> = vec![];
+        let reads = if v.is_edited(&p) { vec![v.original(&p), v.below(Kind::Texture, &p), v.current(&p)] } else { vec![v.original(&p)] };
+        for b in reads.into_iter().flatten() {
+            if !out.contains(&b) {
+                out.push(b);
+            }
+        }
+        out.into_iter().map(move |b| (p.clone(), b))
+    };
+    dl_preview::texture_users(paths.into_iter().flat_map(versions), texture)
+}
+
+/// The alpha patch of the material at `path`, read from `v`, the view of the store `e`.
+fn material_patch(v: &View, e: &Edits, path: &str, png: &[u8], outline: bool) -> Result<dl_preview::MaterialPatch, String> {
+    let m = v.below(Kind::Texture, path).map_err(|e| e.to_string())?;
+    let read = |p: &str| v.below(Kind::Texture, p).map(Vec::from).map_err(|e| e.to_string());
+    // The material's last patch is replaced, so its files are free again.
+    let own = e.mat_edits.get(path).map(|x| x.textures.clone()).unwrap_or_default();
+    let free = |p: &str| !v.layers().contains(p) && (own.contains(p) || !v.is_edited(p));
+    dl_preview::patch_material_alpha(&m, path, &read, png, outline, &|t| material_users(v, t), &free).map_err(|e| e.to_string())
+}
+
+/// Puts `mp` in the store in place of the last patch of the material at `path`; returns every file written.
+fn store_patch(e: &mut Edits, path: &str, mp: dl_preview::MaterialPatch) -> Vec<String> {
+    let mut files = vec![(mp.color_path, TexEdit { bytes: mp.color.vtex_c.into(), transparent: mp.color.transparent })];
+    if let Some((p, bytes)) = mp.outline {
+        files.push((p, TexEdit { bytes: bytes.into(), transparent: 0.0 }));
+    }
+    if let Some((p, Some(bytes))) = mp.metalness {
+        files.push((p, TexEdit { bytes: bytes.into(), transparent: 0.0 }));
+    }
+    let mut written: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    if let Some(old) = e.mat_edits.get(path).map(|x| x.textures.iter().cloned().collect::<Vec<_>>()) {
+        revert_textures(e, Some(&old));
+    }
+    if let Some(bytes) = mp.material {
+        e.mat_edits.insert(path.to_owned(), MatEdit { bytes: bytes.into(), textures: written.iter().cloned().collect() });
+        written.push(path.to_owned());
+    }
+    for (p, x) in files {
+        e.tex_edits.insert(p, x);
+    }
+    written
 }
 
 /// Give a texture (or a material's color texture) the alpha of a PNG, keeping the texture's own
@@ -434,7 +470,8 @@ fn texture_alpha<R: tauri::Runtime>(
     outline: Option<bool>,
     state: State<AppState>,
 ) -> Result<TexAlpha, String> {
-    let v = view(&state)?;
+    let e = state.edits();
+    let v = view_of(open_archive(&state)?, &e);
     let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
     if !path.ends_with(".vmat_c") {
         // Always start from the original, so doing it again replaces the last patch.
@@ -455,50 +492,14 @@ fn texture_alpha<R: tauri::Runtime>(
             written,
         });
     }
-    let m = v.below(Kind::Texture, &path).map_err(|e| e.to_string())?;
-    let read = |p: &str| v.below(Kind::Texture, p).map(Vec::from).map_err(|e| e.to_string());
-    let free = |p: &str| !v.layers().contains(p);
-    let mp = dl_preview::patch_material_alpha(&m, &path, &read, &png, &|t| material_users(&v, t), &free).map_err(|e| e.to_string())?;
+    let mp = material_patch(&v, &e, &path, &png, outline.unwrap_or(true))?;
     let p = &mp.color;
-    let mut files = vec![(mp.color_path.clone(), TexEdit { bytes: p.vtex_c.clone().into(), transparent: p.transparent })];
-    let d = dl_data::newest();
-    let outline_path =
-        material_texture(&m, &d.keys.material.outline_mask).filter(|p| outline.unwrap_or(true) && !p.starts_with(d.paths.materials.defaults.as_str()));
-    if let Some(op) = &outline_path {
-        let mask = v.below(Kind::Texture, op).map_err(|e| format!("{op}: {e}"))?;
-        let bytes = dl_preview::outline_mask(&mask, &p.alpha).map_err(|e| e.to_string())?;
-        files.push((op.clone(), TexEdit { bytes: bytes.into(), transparent: 0.0 }));
-    }
-    if let Some((mp_path, Some(bytes))) = &mp.metalness {
-        files.push((mp_path.clone(), TexEdit { bytes: bytes.clone().into(), transparent: 0.0 }));
-    }
-    let mut written: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
-    {
-        let mut g = held(&state.store);
-        // Doing it again replaces the last patch of this material, whatever it wrote.
-        if let Some(old) = g.mat_edits.get(&path).map(|x| x.textures.iter().cloned().collect::<Vec<_>>()) {
-            revert_textures(&mut g, Some(&old));
-        }
-        if let Some(bytes) = mp.material {
-            g.mat_edits.insert(path.clone(), MatEdit { bytes: bytes.into(), textures: written.iter().cloned().collect() });
-            written.push(path.clone());
-        }
-        for (p, x) in files {
-            g.tex_edits.insert(p, x);
-        }
-    }
+    let (texture, outline) = (mp.color_path.clone(), mp.outline.as_ref().map(|(p, _)| p.clone()));
+    let (width, height, png_width, png_height, transparent) = (p.width, p.height, p.png_width, p.png_height, p.transparent);
+    let written = store_patch(&mut held(&state.store), &path, mp);
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ()); // the viewer may not be open
-    Ok(TexAlpha {
-        texture: mp.color_path,
-        outline: outline_path,
-        width: p.width,
-        height: p.height,
-        png_width: p.png_width,
-        png_height: p.png_height,
-        transparent: p.transparent,
-        written,
-    })
+    Ok(TexAlpha { texture, outline, width, height, png_width, png_height, transparent, written })
 }
 
 #[derive(Serialize)]
@@ -3062,7 +3063,6 @@ mod material_tests {
     fn materials_name_their_textures() {
         let m = material(&[("g_tNormal", "materials/n.vtex"), ("g_tColor", "materials/c.vtex"), ("g_tNprOutlineMask", "materials/o.vtex")]);
         assert_eq!(super::material_color_texture(&m).as_deref(), Some("materials/c.vtex_c"));
-        assert_eq!(super::material_texture(&m, "g_tNprOutlineMask").as_deref(), Some("materials/o.vtex_c"));
         assert_eq!(super::material_picture_textures(&m), ["materials/c.vtex_c"]);
         assert_eq!(super::material_json(&m).and_then(|v| v["m_textureParams"].as_array().map(|a| a.len())), Some(3));
     }
@@ -3189,8 +3189,8 @@ mod gameinfo_tests {
 #[cfg(test)]
 mod store_tests {
     use super::{
-        clear_for_swap, drop_built_on, load_saved, physics::PhysEdit, resync_dropped, revert_textures, sync_voice_events, view_of, AnimEdit, Blob, Edits,
-        EventsMap, Kind, Layers, MatEdit, ModelEdit, TexEdit, VfxEdit, VpkArchive,
+        clear_for_swap, drop_built_on, load_saved, material_patch, physics::PhysEdit, resync_dropped, revert_textures, store_patch, sync_voice_events, view_of,
+        AnimEdit, Blob, Edits, EventsMap, Kind, Layers, MatEdit, ModelEdit, TexEdit, VfxEdit, VpkArchive,
     };
     use dl_voice::testdata::{clip, events};
     use s2_kv3::Value;
@@ -3406,6 +3406,139 @@ mod store_tests {
         assert!(back.mat_edits.is_empty() && !back.same_as(&after));
         let (_, again) = history.redo(back).unwrap();
         assert!(again.same_as(&after));
+    }
+
+    const HEAD: &str = "m/head.vmat_c";
+    const INVIS: &str = "m/invis.vmat_c";
+    const SHARED: &str = "m/shared.vtex_c";
+    const MASK: &str = "m/mask.vtex_c";
+
+    fn png_of(img: &image::RgbaImage) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    // A 16x16 picture whose left half is clear.
+    fn cut() -> Vec<u8> {
+        png_of(&image::RgbaImage::from_fn(16, 16, |x, _| image::Rgba([90, 160, 40, if x < 8 { 0 } else { 255 }])))
+    }
+
+    // An opaque pbr material naming the shared colour texture and outline mask.
+    fn pbr_material(name: &str) -> Vec<u8> {
+        use s2_kv3::{Compression, Document, Guid, Header, Node, Version};
+        let item = |n: &str, t: &str| Value::Object(vec![("m_name".into(), Value::String(n.into())), ("m_pValue".into(), Value::String(t.into()))]);
+        let v = Value::Object(vec![
+            ("m_materialName".into(), Value::String(name.into())),
+            ("m_shaderName".into(), Value::String("pbr.vfx".into())),
+            ("m_intParams".into(), Value::Array(vec![])),
+            ("m_floatParams".into(), Value::Array(vec![])),
+            ("m_textureParams".into(), Value::Array(vec![item("g_tColor", "m/shared.vtex"), item("g_tNprOutlineMask", "m/mask.vtex")])),
+        ]);
+        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+        let mut buf = s2_resource::ResourceBuf::new(1);
+        buf.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap()).unwrap();
+        buf.encode()
+    }
+
+    // Two opaque materials sharing a colour texture (metalness 200 in its alpha) and an outline mask, and `extra`.
+    fn shared_game(tag: &str, extra: &[&str]) -> (Game, Arc<Layers>) {
+        let texture =
+            |a: u8| s2_texture::png_texture_from(&png_of(&image::RgbaImage::from_pixel(16, 16, image::Rgba([10, 20, 30, a]))), s2_texture::Flags(0)).unwrap();
+        let mask = s2_texture::ati1n_texture(&s2_texture::Image::rgba8(16, 16, [255, 0, 0, 255].repeat(256)).unwrap()).unwrap();
+        let mut files =
+            vec![(HEAD.into(), pbr_material("m/head.vmat")), (INVIS.into(), pbr_material("m/invis.vmat")), (SHARED.into(), texture(200)), (MASK.into(), mask)];
+        files.extend(extra.iter().map(|p| (p.to_string(), texture(255))));
+        game_with(tag, files)
+    }
+
+    // A patch as `texture_alpha` makes it: the colour texture and outline mask its reply names.
+    fn alpha(layers: &Arc<Layers>, e: &mut Edits, path: &str) -> Vec<String> {
+        let mp = material_patch(&view_of(layers.clone(), e), e, path, &cut(), true).unwrap();
+        let reply = std::iter::once(mp.color_path.clone()).chain(mp.outline.as_ref().map(|o| o.0.clone())).collect();
+        store_patch(e, path, mp);
+        reply
+    }
+
+    fn alpha_at(vtex_c: &[u8], x: usize) -> u8 {
+        let s2_texture::Pixels::Rgba8(px) = s2_texture::Texture::parse(vtex_c).unwrap().decode(0, 0).unwrap().pixels else { panic!("8-bit pixels") };
+        px[x * 4 + 3]
+    }
+
+    // Every material names textures whose content is right for it.
+    fn right(layers: &Arc<Layers>, e: &Edits, step: &str) {
+        use s2_material::{Kind as M, Material, Value as V};
+        let v = view_of(layers.clone(), e);
+        for path in [HEAD, INVIS] {
+            let b = v.current(path).unwrap();
+            let m = Material::parse(&b).unwrap();
+            let tex = |slot: &str| match m.get(M::Texture, slot) {
+                Some(V::Texture(t)) => v.current(&format!("{t}_c")).unwrap(),
+                _ => panic!("{step}: {path} names no {slot}"),
+            };
+            if m.get(M::Int, "F_ALPHA_TEST") == Some(V::Int(1)) {
+                let color = tex("g_tColor");
+                assert_eq!((alpha_at(&color, 0), alpha_at(&color, 15)), (0, 255), "{step}: {path} shows its cut-out");
+                assert!(s2_texture::Texture::parse(&tex("g_tMetalness")).unwrap().decode(0, 0).is_ok(), "{step}: {path} metalness");
+                assert_ne!(tex("g_tNprOutlineMask"), v.original(MASK).unwrap(), "{step}: {path} outline follows the cut-out");
+            } else {
+                assert_eq!(tex("g_tColor"), v.original(SHARED).unwrap(), "{step}: {path} keeps the game's colour and metalness");
+                assert_eq!(tex("g_tNprOutlineMask"), v.original(MASK).unwrap(), "{step}: {path} keeps the game's outline");
+            }
+        }
+    }
+
+    #[test]
+    fn a_patch_never_writes_a_texture_another_material_names() {
+        for (first, second) in [(HEAD, INVIS), (INVIS, HEAD)] {
+            let (_game, layers) = shared_game(&format!("shared-{}", first.len()), &[]);
+            let mut e = Edits::default();
+            let mut history = dl_workspace::History::new(30);
+            history.checkpoint("first".into(), e.clone());
+            let undo_first = alpha(&layers, &mut e, first);
+            right(&layers, &e, "first patch");
+            history.checkpoint("second".into(), e.clone());
+            alpha(&layers, &mut e, second);
+            right(&layers, &e, "second patch");
+            let both = e.clone();
+            // History undo and redo of the second.
+            let (_, back) = history.undo(e).unwrap();
+            right(&layers, &back, "undo");
+            let (_, again) = history.redo(back).unwrap();
+            right(&layers, &again, "redo");
+            // The page's undo of the first.
+            let mut e = again;
+            revert_textures(&mut e, Some(&undo_first));
+            right(&layers, &e, "page undo of the first");
+            assert!(e.mat_edits.contains_key(second));
+            // A swap bringing the first material drops its patch.
+            let mut e = both.clone();
+            drop_built_on(&mut e, &[first.to_string()].into(), &Default::default());
+            right(&layers, &e, "swap over the first");
+            assert!(e.mat_edits.contains_key(second) && !e.mat_edits.contains_key(first));
+            // Patching the first again after the second.
+            let mut e = both;
+            alpha(&layers, &mut e, first);
+            right(&layers, &e, "first again");
+        }
+    }
+
+    #[test]
+    fn new_texture_names_go_around_game_mod_and_edit_files() {
+        let (_game, layers) = shared_game("names", &["m/head_color.vtex_c"]);
+        let mut e = Edits::default();
+        e.tex_edits.insert("m/head_metal.vtex_c".into(), tex());
+        let mut written = alpha(&layers, &mut e, HEAD);
+        written.extend(e.mat_edits[HEAD].textures.iter().cloned());
+        written.sort();
+        written.dedup();
+        assert_eq!(written, ["m/head_color_2.vtex_c", "m/head_metal_2.vtex_c", "m/head_outline.vtex_c"]);
+        assert_eq!(e.tex_edits["m/head_metal.vtex_c"].bytes, Blob::from_static(b"t"));
+        // Patching it again takes its own names back.
+        alpha(&layers, &mut e, HEAD);
+        let mut again: Vec<&String> = e.mat_edits[HEAD].textures.iter().collect();
+        again.sort();
+        assert_eq!(again, ["m/head_color_2.vtex_c", "m/head_metal_2.vtex_c", "m/head_outline.vtex_c"]);
     }
 
     #[test]

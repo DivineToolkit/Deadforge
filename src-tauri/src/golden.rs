@@ -122,10 +122,10 @@ fn alpha_patch(layers: &Layers, material: &str, workflow: &str, run: &mut Run) -
     let materials = || layers.entries().map(|(_, e)| e.path().to_owned()).filter(|p| p.ends_with(".vmat_c")).collect::<Vec<_>>();
     let users = |t: &str| dl_preview::texture_users(materials().into_iter().filter_map(|p| layers.read(&p).ok().map(|b| (p, b))), t);
     let read = |p: &str| layers.read(p).map_err(|e| e.to_string());
-    let mp = dl_preview::patch_material_alpha(&m, material, &read, &png(), &users, &|p| !layers.contains(p)).unwrap();
+    let mp = dl_preview::patch_material_alpha(&m, material, &read, &png(), true, &users, &|p| !layers.contains(p)).unwrap();
     run.note(format!("{workflow}: {material} {:?}, colour {}, metalness {:?}", mp.mode, mp.color_path, mp.metalness.as_ref().map(|x| &x.0)));
-    if let Some(op) = material_texture(&m, "g_tNprOutlineMask").filter(|p| !p.starts_with("materials/default/")) {
-        run.put(workflow, &op, dl_preview::outline_mask(&layers.read(&op).unwrap(), &mp.color.alpha).unwrap());
+    if let Some((op, b)) = &mp.outline {
+        run.put(workflow, op, b.clone());
     }
     run.put(workflow, &mp.color_path, mp.color.vtex_c.clone());
     if let Some((p, Some(b))) = &mp.metalness {

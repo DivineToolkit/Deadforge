@@ -33,6 +33,7 @@ usvg.workspace = true
 [dev-dependencies]
 dl-voice = { workspace = true, features = ["testdata"] }
 image = { workspace = true, features = ["png"] }
+s2-material.workspace = true
 s2-testkit.workspace = true
 tauri = { workspace = true, features = ["test"] }
 
