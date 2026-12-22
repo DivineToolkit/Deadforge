@@ -129,7 +129,7 @@ Project layout:
 - `src-tauri/`: the desktop app's backend.
 - `src/`: the user interface (React).
 
-Format references: ValveResourceFormat (MIT) and vpkmerge (MIT).
+Format references: ValveResourceFormat (MIT). The voiceline index follows vpkmerge (MIT).
 
 ## Credits
 

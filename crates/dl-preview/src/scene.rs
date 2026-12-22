@@ -287,6 +287,14 @@ mod tests {
     }
 
     #[test]
+    fn only_the_finest_level_of_detail_is_drawn() {
+        let far = Triangle { lods: 2, ..triangle("far", "m/far.vmat", 0) };
+        let both = Triangle { lods: 3, ..triangle("both", "m/both.vmat", 0) };
+        let s = scene(&model(&BONES, &[triangle("near", "m/near.vmat", 0), far, both], &[]));
+        assert_eq!(s.parts().map(|p| p.material.as_str()).collect::<Vec<_>>(), ["m/near.vmat", "m/both.vmat"]);
+    }
+
+    #[test]
     fn a_model_that_draws_nothing_is_only_bones() {
         let s = scene(&model(&BONES, &[], &[]));
         let g = gltf::Gltf::from_slice(&s.glb(&Nothing, 64).unwrap()).unwrap();

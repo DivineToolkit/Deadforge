@@ -258,10 +258,12 @@ pub struct Triangle {
     pub inverse: [f32; 12],
     pub color: [u8; 4],
     pub index: [u16; 3],
+    /// The mask of the levels of detail it is drawn at.
+    pub lods: u64,
 }
 
 pub fn triangle(mesh: &'static str, material: &'static str, bone: i64) -> Triangle {
-    Triangle { mesh, material, bone, inverse: moved([0.0; 3]), color: [255; 4], index: [0, 1, 2] }
+    Triangle { mesh, material, bone, inverse: moved([0.0; 3]), color: [255; 4], index: [0, 1, 2], lods: 1 }
 }
 
 /// A row-major 3x4 that only moves.
@@ -352,7 +354,7 @@ pub fn model(bones: &[(&str, i64, [f32; 3])], meshes: &[Triangle], more: &[(Four
         ("m_modelInfo", obj(vec![("m_keyValueText", s(""))])),
         ("m_refMeshes", Value::Array(vec![])),
         ("m_refMeshGroupMasks", list(0..n, |_| Value::UInt(u64::MAX))),
-        ("m_refLODGroupMasks", list(0..n, |_| Value::UInt(1))),
+        ("m_refLODGroupMasks", list(meshes, |m| Value::UInt(m.lods))),
         ("m_meshGroups", list(["body"], s)),
         ("m_nDefaultMeshGroupMask", Value::UInt(u64::MAX)),
         (

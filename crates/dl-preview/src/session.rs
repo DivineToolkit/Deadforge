@@ -344,7 +344,7 @@ impl ModelSession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{animations, ball, bob_and_spin, model, stored, triangle};
+    use crate::testing::{anim, animations, ball, bob_and_spin, model, stored, triangle};
     use crate::tests::{Fixtures, Nothing};
 
     /// The values of the named materials were written by another reader.
@@ -411,6 +411,21 @@ mod tests {
     fn node_names(glb: &[u8]) -> Set<String> {
         let g = gltf::Gltf::from_slice(glb).unwrap();
         g.document.nodes().filter_map(|n| n.name().map(str::to_string)).collect()
+    }
+
+    #[test]
+    fn a_stored_clip_keeps_its_rate_and_says_whether_it_adds() {
+        let bent = s2_anim::Transform { rotation: [1.0, 0.0, 0.0, 0.0], ..s2_anim::Transform::IDENTITY };
+        let pose = |p| anim(p, 24.0, vec![vec![bent]; 3]);
+        let add = anim("add", 24.0, vec![vec![s2_anim::Transform::IDENTITY]; 3]);
+        let clips = animations(&[("root", bent)], &[pose("whole"), add]);
+        let s = ModelSession::from_parts(ball(4, 4), Some(clips), "models/h/h.vmdl_c", &Fixtures);
+        let listed: Vec<_> = s.clips().iter().take(2).map(|c| (c.fps, c.duration, c.additive)).collect();
+        assert_eq!(listed, [(Some(24.0), Some(2.0 / 24.0), Some(false)), (Some(24.0), Some(2.0 / 24.0), Some(true))]);
+        let played = s.clip_glb(0, &Fixtures).unwrap();
+        let file = gltf::Gltf::from_slice(&played.glb).unwrap();
+        let times = file.document.animations().next().unwrap().samplers().next().unwrap().input();
+        assert_eq!((played.info.fps, times.max()), (Some(24.0), Some(serde_json::json!([2.0f32 / 24.0]))));
     }
 
     #[test]

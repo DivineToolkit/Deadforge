@@ -759,7 +759,7 @@ mod tests {
             assert!(c.get("p", &l, &none).is_some());
         }
         // What an older version kept is made again.
-        let old = ["t:a/x.vtex_c", "m:a/x.vmdl_c", "d:a/x.vmdl_c", "i:00", "m3:a/x.vmdl_c", "d3:a/x.vmdl_c"];
+        let old = ["t:a/x.vtex_c", "m:a/x.vmdl_c", "d:a/x.vmdl_c", "i:00", "m2:a/x.vmdl_c", "d2:a/x.vmdl_c", "i2:00", "m3:a/x.vmdl_c", "d3:a/x.vmdl_c"];
         c.open_writer().unwrap();
         for k in old {
             c.put(k.into(), b"old", vec![]).unwrap();
