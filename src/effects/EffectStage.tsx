@@ -30,6 +30,9 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
   const [grid, setGrid] = useState(true);
   const [exposure, setExposure] = useState(1);
   const session = info.session;
+  // Opening another effect closes this one at once.
+  const closing = useRef(busy);
+  closing.current = busy;
 
   useEffect(() => {
     let s: EffectScene;
@@ -97,7 +100,7 @@ export default function EffectStage({ info, active, busy }: { info: EffectInfo; 
       last = now;
       since += passed;
       const [p, s] = [player.current, scene.current];
-      if (!s) return;
+      if (!s || closing.current) return;
       if (p?.advance(passed)) s.show(p.frame);
       s.draw();
       if (!p || since < HUD) return;

@@ -88,7 +88,8 @@ export class Player {
     const want = seconds * this.rate * this.speed;
     if (!this.show()) {
       this.fill();
-      if (this.playing) this.measure(want, 0);
+      // The first frame after a jump may take a moment.
+      if (this.playing && !this.fresh) this.measure(want, 0);
       return;
     }
     if (this.fresh) this.fresh = false;
