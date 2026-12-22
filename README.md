@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/CeerelXP/Deadforge/releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/DivineToolkit/Deadforge/releases/latest"><b>Download</b></a> ·
   <a href="https://ko-fi.com/ceerel"><b>Support on Ko-fi</b></a>
 </p>
 
@@ -18,7 +18,7 @@
 
 ## Download and install
 
-1. Go to [Releases](https://github.com/CeerelXP/Deadforge/releases/latest) and download **Deadforge Setup.exe**.
+1. Go to [Releases](https://github.com/DivineToolkit/Deadforge/releases/latest) and download **Deadforge Setup.exe**.
 2. Run it. It installs for your Windows user and adds Start menu and desktop shortcuts.
 3. Windows may show **"Windows protected your PC"** because the installer isn't code-signed. Click **More info**, then **Run anyway**.
 
