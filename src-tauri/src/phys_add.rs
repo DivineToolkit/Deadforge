@@ -7,10 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-// Bind poses and skin weights are still read here.
-use morphic::model::{decode_skeleton, Skeleton};
 use s2_kv3::{Compression, Document, Node, Path, Val, Value};
-use s2_model::{Limits, Model};
+use s2_model::{BonePose, BufferAt, BufferList, Limits, Model, Vertices};
 use serde::{Deserialize, Serialize};
 
 /// Bones to make move. Two or more: a chain, its first bone is held by the body and turns with
@@ -475,25 +473,73 @@ fn off_limits(b: &str) -> bool {
         || ["camera", "aim", "eye_target", "iktarget", "_offset", "weapon", "muzzle", "attach"].iter().any(|x| b.contains(x))
 }
 
+/// The model's skeleton: each bone's name, parent and bind pose in model space.
+pub(crate) struct Skel {
+    pub(crate) names: Vec<String>,
+    pub(crate) parents: Vec<Option<usize>>,
+    pub(crate) poses: Vec<BonePose>,
+}
+
+impl Skel {
+    pub(crate) fn read(m: &Model) -> R<Skel> {
+        let bad = |e: s2_model::Error| format!("this model's skeleton does not read: {e}");
+        let bones = m.skeleton().map_err(bad)?;
+        // Refuses a parent past the skeleton or a loop, so the walk below ends.
+        m.bind_pose().map_err(bad)?;
+        let parents: Vec<Option<usize>> = bones.iter().map(|b| usize::try_from(b.parent).ok()).collect();
+        // Parent scale left out of child positions: the meshes' stored inverse bind poses match that.
+        let mut poses: Vec<Option<BonePose>> = vec![None; bones.len()];
+        for start in 0..bones.len() {
+            let mut chain = vec![start];
+            while let Some(p) = parents[*chain.last().unwrap_or(&start)].filter(|&p| poses[p].is_none()) {
+                chain.push(p);
+            }
+            for &i in chain.iter().rev() {
+                let local = BonePose { position: bones[i].position, rotation: bones[i].rotation, scale: 1.0 };
+                poses[i] = Some(parents[i].and_then(|p| poses[p]).map_or(local, |up| up.then(&local)));
+            }
+        }
+        let poses = poses.into_iter().map(|p| p.unwrap_or(BonePose::IDENTITY)).collect();
+        Ok(Skel { names: bones.into_iter().map(|b| b.name).collect(), parents, poses })
+    }
+
+    fn position(&self, name: &str) -> Option<usize> {
+        self.names.iter().position(|n| n == name)
+    }
+
+    /// The bone of this name, else the only one whose name differs in case alone.
+    fn find(&self, name: &str) -> Option<usize> {
+        self.position(name).or_else(|| {
+            let mut folded = self.names.iter().enumerate().filter(|(_, n)| n.eq_ignore_ascii_case(name));
+            match (folded.next(), folded.next()) {
+                (Some((i, _)), None) => Some(i),
+                _ => None,
+            }
+        })
+    }
+}
+
 /// Per bone: it, or any bone below it, is a body part (`parts`) or off limits. Those never move,
 /// so physics can only ever change loose decoration, not the body, the aim or the camera.
-fn locked_bones(sk: &Skeleton, parts: &HashSet<String>) -> Vec<bool> {
-    let mut out: Vec<bool> = sk.bones.iter().map(|b| parts.contains(&b.name) || off_limits(&b.name)).collect();
+fn locked_bones(sk: &Skel, parts: &HashSet<String>) -> Vec<bool> {
+    let mut out: Vec<bool> = sk.names.iter().map(|b| parts.contains(b) || off_limits(b)).collect();
     for i in 0..out.len() {
         if !out[i] {
             continue;
         }
-        let mut p = sk.bones[i].parent;
-        while let Some(k) = p {
+        // Bounded: a skeleton that read has no loop, but the walk never trusts that.
+        let mut p = sk.parents[i];
+        for _ in 0..out.len() {
+            let Some(k) = p.filter(|&k| k < out.len()) else { break };
             out[k] = true;
-            p = sk.bones[k].parent;
+            p = sk.parents[k];
         }
     }
     out
 }
 
 /// The chains fit the skeleton, each other and what already moves.
-fn check(chains: &[AddChain], sk: &Skeleton, fe: &Value, parts: &HashSet<String>) -> R<()> {
+fn check(chains: &[AddChain], sk: &Skel, fe: &Value, parts: &HashSet<String>) -> R<()> {
     let s = num(fe, "m_nStaticNodes");
     let nodes: HashMap<&str, usize> = list(fe, "m_CtrlName").iter().enumerate().map(|(i, n)| (text(n), i)).collect();
     let (mut loose, mut tops): (HashSet<&str>, HashSet<&str>) = Default::default();
@@ -503,12 +549,12 @@ fn check(chains: &[AddChain], sk: &Skeleton, fe: &Value, parts: &HashSet<String>
             return Err("pick at least one bone".into());
         }
         for (k, b) in c.bones.iter().enumerate() {
-            let i = sk.bones.iter().position(|x| &x.name == b).ok_or_else(|| format!("this model has no bone named {b}"))?;
+            let i = sk.position(b).ok_or_else(|| format!("this model has no bone named {b}"))?;
             if locked[i] {
                 return Err(format!("{b} carries the body, a weapon or the camera, so it can't be made loose"));
             }
             let held = k == 0 && c.bones.len() > 1;
-            if k > 0 && sk.bones[i].parent.map(|p| &sk.bones[p].name) != Some(&c.bones[k - 1]) {
+            if k > 0 && sk.parents[i].and_then(|p| sk.names.get(p)) != Some(&c.bones[k - 1]) {
                 return Err(format!("{b} is not the next bone after {}", c.bones[k - 1]));
             }
             match nodes.get(b.as_str()) {
@@ -529,9 +575,9 @@ fn check(chains: &[AddChain], sk: &Skeleton, fe: &Value, parts: &HashSet<String>
     }
     // What holds a chain (or jiggles) follows the body, so it can't hang from a loose bone.
     for c in chains {
-        let mut i = sk.bones.iter().position(|x| x.name == c.bones[0]);
-        while let Some(p) = i.and_then(|i| sk.bones[i].parent) {
-            let n = &sk.bones[p].name;
+        let mut i = sk.position(&c.bones[0]);
+        while let Some(p) = i.and_then(|i| sk.parents[i]).filter(|&p| p < sk.names.len()) {
+            let n = &sk.names[p];
             if loose.contains(n.as_str()) || nodes.get(n.as_str()).is_some_and(|&n| n >= s) {
                 return Err(format!("{} already moves along with {n}", c.bones[0]));
             }
@@ -541,18 +587,11 @@ fn check(chains: &[AddChain], sk: &Skeleton, fe: &Value, parts: &HashSet<String>
     Ok(())
 }
 
-fn pose(sk: &Skeleton, bone: &str) -> R<([f64; 3], [f64; 4])> {
-    let b = sk.bones.iter().find(|b| b.name == bone).ok_or_else(|| format!("no bone {bone}"))?;
-    let m = &b.global_bind.m;
-    let m = |r: usize, c: usize| f64::from(m[r * 4 + c]);
-    // Rows are the bone's axes (row vectors): take the scale out, then make a quaternion.
-    let mut a = [[0.0; 3]; 3];
-    for (r, row) in a.iter_mut().enumerate() {
-        let l = (0..3).map(|c| m(r, c) * m(r, c)).sum::<f64>().sqrt().max(1e-9);
-        for (c, x) in row.iter_mut().enumerate() {
-            *x = m(r, c) / l;
-        }
-    }
+fn pose(sk: &Skel, bone: &str) -> R<([f64; 3], [f64; 4])> {
+    let p = sk.position(bone).map(|i| &sk.poses[i]).ok_or_else(|| format!("no bone {bone}"))?;
+    // The quaternion of the rotation matrix, in the sign the game's own node rest poses mostly have.
+    let m = p.matrix().map(f64::from);
+    let a: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| m[4 * c + r]));
     let t = a[0][0] + a[1][1] + a[2][2];
     let q = if t > 0.0 {
         let s = (t + 1.0).sqrt() * 2.0;
@@ -567,7 +606,7 @@ fn pose(sk: &Skeleton, bone: &str) -> R<([f64; 3], [f64; 4])> {
         let s = (1.0 + a[2][2] - a[0][0] - a[1][1]).sqrt() * 2.0;
         [(a[0][2] + a[2][0]) / s, (a[1][2] + a[2][1]) / s, 0.25 * s, (a[0][1] - a[1][0]) / s]
     };
-    Ok(([m(3, 0), m(3, 1), m(3, 2)], q))
+    Ok((p.position.map(f64::from), q))
 }
 
 /// Bone name -> its ragdoll shapes: a capsule is two `[x, y, z, r]`, a sphere one.
@@ -627,7 +666,7 @@ const RIGIDS: [&str; 3] = ["m_TaperedCapsuleRigids", "m_SphereRigids", "m_BoxRig
 
 /// Merge `chains` and `body` colliders into the physics model `fe`. Returns the bones whose
 /// skeleton flags must change (name, may turn).
-fn merge(fe: &mut Value, phys: &Value, sk: &Skeleton, chains: &[AddChain], body: &[String]) -> R<Vec<(String, bool)>> {
+fn merge(fe: &mut Value, phys: &Value, sk: &Skel, chains: &[AddChain], body: &[String]) -> R<Vec<(String, bool)>> {
     let parts: HashSet<String> = list(phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
     check(chains, sk, fe, &parts)?;
     let (n0, s0, r0) = (num(fe, "m_nNodeCount"), num(fe, "m_nStaticNodes"), num(fe, "m_nRotLockStaticNodes"));
@@ -1165,7 +1204,7 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     }
     checked(bytes)?;
     let mut model = parse(bytes)?;
-    let sk = decode_skeleton(bytes).map_err(e)?;
+    let sk = Skel::read(&model)?;
     let donors: Vec<Document> =
         donors.iter().filter_map(|d| phys_doc(d)).filter(|d| member(&d.root, "m_pFeModel").is_some_and(|f| matches!(f.value, Val::Object(_)))).collect();
     let donor = donors.first().ok_or("the game's own models are needed to add physics: set the Deadlock folder first")?;
@@ -1205,7 +1244,7 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     if back.len() != nodes || back.rods.len() != rods {
         return Err("the model does not read back the same with its new physics".into());
     }
-    decode_skeleton(&model).map_err(e)?;
+    Skel::read(&parse(&model)?)?;
     Ok(model)
 }
 
@@ -1285,34 +1324,29 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
 /// The bones and body shapes that "Add physics" offers.
 pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     checked(bytes)?;
-    let sk = decode_skeleton(bytes).map_err(|e| e.to_string())?;
+    let model = parse(bytes)?;
+    let sk = Skel::read(&model)?;
     let phys = phys_doc(bytes).map_or(Value::Null, |d| d.to_value());
     let mut parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
     // Hero swaps can skin the torso to constrained copies absent from PHYS.
     // Keep these as animation anchors when suggesting new chains.
-    let names: Vec<_> = sk.bones.iter().map(|b| b.name.clone()).collect();
-    parts.extend(dl_preview::constraints::model_constraints(bytes, &names).into_iter().map(|c| c.slave));
+    parts.extend(dl_preview::constraints::model_constraints(bytes, &sk.names).into_iter().map(|c| c.slave));
     let locked = locked_bones(&sk, &parts);
     let null = Value::Null;
     let fe = get(&phys, "m_pFeModel").unwrap_or(&null);
     let s = num(fe, "m_nStaticNodes");
     let names = list(fe, "m_CtrlName");
     let cloth = |n: &str| names.iter().position(|x| text(x) == n).map(|i| if i < s { "fixed" } else { "moving" });
-    let skinned = skinned_bones(bytes);
-    let bones = sk
-        .bones
-        .iter()
+    let skinned = skinned_bones(&body_vertices(&model)?, &sk.names);
+    let bones = (0..sk.names.len())
         .zip(locked)
-        .map(|(b, body)| {
-            let m = &b.global_bind.m;
-            AddBone {
-                name: b.name.clone(),
-                parent: b.parent.map_or(-1, |p| p as i32),
-                pos: [m[12], m[13], m[14]],
-                cloth: cloth(&b.name),
-                body,
-                skinned: skinned.as_ref().is_none_or(|s| s.contains(&b.name)),
-            }
+        .map(|(i, body)| AddBone {
+            name: sk.names[i].clone(),
+            parent: sk.parents[i].map_or(-1, |p| p as i32),
+            pos: sk.poses[i].position,
+            cloth: cloth(&sk.names[i]),
+            body,
+            skinned: skinned.as_ref().is_none_or(|s| s.contains(&sk.names[i])),
         })
         .collect();
     let used: HashSet<&str> = RIGIDS.iter().flat_map(|k| list(fe, k)).filter_map(|c| names.get(num(c, "nNode"))).map(text).collect();
@@ -1320,16 +1354,44 @@ pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     Ok(AddInfo { bones, body })
 }
 
-/// The bones the mesh is attached to (none when the mesh can't be read).
-fn skinned_bones(bytes: &[u8]) -> Option<HashSet<String>> {
-    let m = morphic::model::decode(bytes).ok()?;
-    let mut ids: HashSet<u16> = HashSet::new();
-    for vb in m.meshes.iter().flat_map(|p| &p.vertex_buffers) {
-        for (j, w) in vb.joints.iter().zip(&vb.weights) {
-            ids.extend((0..4).filter(|&k| w[k] > 0.05).map(|k| j[k]));
+/// The vertex buffers of the meshes the game draws by default: LOD 0 of the default body group, without the
+/// inflated forms. Meshes kept in other files have none here.
+pub(crate) fn body_vertices(m: &Model) -> R<Vec<Vertices>> {
+    let bad = |e: s2_model::Error| format!("this model's mesh does not read: {e}");
+    let lods = m.lods().map_err(bad)?.mesh_masks;
+    let groups = m.body_groups().map_err(bad)?;
+    let shown = |i: usize| match groups.default_mask.filter(|&d| d != 0 && !groups.mesh_masks.is_empty()) {
+        Some(d) => groups.mesh_masks.get(i).is_none_or(|m| m & d != 0),
+        None => true,
+    };
+    let inflated = |i: usize| {
+        m.mesh(i).is_some_and(|x| {
+            let n = x.entry().name.to_ascii_lowercase();
+            n == "inflated" || n.contains("viscous_ball")
+        })
+    };
+    let mut out = Vec::new();
+    for b in m.buffers().map_err(bad)? {
+        let mesh = match b.at {
+            BufferAt::List { mesh, list: BufferList::Vertex, .. } | BufferAt::Vbib { mesh, index: false, .. } => mesh,
+            _ => continue,
+        };
+        if lods.get(mesh).is_some_and(|l| l & 1 != 0) && shown(mesh) && !inflated(mesh) {
+            out.push(m.vertices(b.at).map_err(bad)?);
         }
     }
-    let out: HashSet<String> = ids.into_iter().filter_map(|i| m.skeleton.bones.get(i as usize)).map(|b| b.name.clone()).collect();
+    Ok(out)
+}
+
+/// The bones the mesh moves with (none when no vertex says).
+fn skinned_bones(verts: &[Vertices], names: &[String]) -> Option<HashSet<String>> {
+    let mut ids: HashSet<usize> = HashSet::new();
+    for v in verts {
+        for i in 0..v.len() {
+            ids.extend((0..v.influences).filter_map(|k| v.influence(i, k)).filter(|(_, w)| *w > 0.05).filter_map(|(b, _)| b));
+        }
+    }
+    let out: HashSet<String> = ids.into_iter().filter_map(|i| names.get(i)).cloned().collect();
     (!out.is_empty()).then_some(out)
 }
 
@@ -1390,25 +1452,24 @@ fn round_shapes(fe: &Value) -> Vec<([f64; 3], [f64; 3], f64)> {
 
 /// Two balls behind the pelvis that fill out the mesh's own backside, which the ragdoll's thin
 /// pelvis shape leaves open: skirts sink into it otherwise.
-fn add_hips(fe: &mut Value, bytes: &[u8]) -> R<()> {
+fn add_hips(fe: &mut Value, verts: &[Vertices], names: &[String]) -> R<()> {
     let Some(node) = list(fe, "m_CtrlName").iter().position(|n| text(n) == "pelvis") else { return Ok(()) };
     if node >= num(fe, "m_nStaticNodes") || list(fe, RIGIDS[1]).iter().any(|s| num(s, "nNode") == node) {
         return Ok(());
     }
     let pose = floats(&list(fe, "m_InitPose")[node]);
     let [px, py, pz, _, a, b, c, d] = pose[..] else { return Ok(()) };
-    let Ok(m) = morphic::model::decode(bytes) else { return Ok(()) };
-    let hip: HashSet<usize> = (0..m.skeleton.bones.len())
+    let hip: HashSet<usize> = (0..names.len())
         .filter(|&i| {
-            let n = m.skeleton.bones[i].name.to_lowercase();
+            let n = names[i].to_lowercase();
             n.starts_with("pelvis") || n.starts_with("leg_upper") || n.contains("glute") || n.contains("butt")
         })
         .collect();
     // Points of the body itself around the pelvis, deepest behind first (heroes face +X).
     let mut back: Vec<[f64; 3]> = Vec::new();
-    for vb in m.meshes.iter().flat_map(|p| &p.vertex_buffers) {
-        for ((p, j), w) in vb.positions.iter().zip(&vb.joints).zip(&vb.weights) {
-            let on: f32 = (0..4).filter(|&k| hip.contains(&(j[k] as usize))).map(|k| w[k]).sum();
+    for v in verts {
+        for (i, p) in v.positions.iter().enumerate() {
+            let on: f32 = (0..v.influences).filter_map(|k| v.influence(i, k)).filter(|(b, _)| b.is_some_and(|b| hip.contains(&b))).map(|(_, w)| w).sum();
             let p = p.map(f64::from);
             let y = (p[1] - py).abs();
             if on > 0.6 && (pz - 8.0..pz + 2.0).contains(&p[2]) && (1.0..7.0).contains(&y) && p[0] < px {
@@ -1446,7 +1507,7 @@ fn add_hips(fe: &mut Value, bytes: &[u8]) -> R<()> {
 
 /// A hair or skirt bone held still by the animation although the bone above it swings: let it
 /// swing too. Returns the node's new number.
-fn unfreeze(fe: &mut Value, sk: &Skeleton, i: usize, parent: usize) -> R<()> {
+fn unfreeze(fe: &mut Value, sk: &Skel, i: usize, parent: usize) -> R<()> {
     let (n, s) = (num(fe, "m_nNodeCount"), num(fe, "m_nStaticNodes"));
     let map: Vec<usize> = (0..n)
         .map(|j| {
@@ -1523,7 +1584,7 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
     let e = |e: &dyn std::fmt::Display| e.to_string();
     checked(bytes)?;
     let mut model = parse(bytes)?;
-    let sk = decode_skeleton(bytes).map_err(|x| e(&x))?;
+    let sk = Skel::read(&model)?;
     let mut doc = repaired(model.physics().ok_or("this model has no physics")?)?;
     let mut phys = doc.to_value();
     let mut fe = match get(&phys, "m_pFeModel") {
@@ -1540,7 +1601,7 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
             if pick(&all[i]).is_none() || held.contains(&i) {
                 return None;
             }
-            let up = &sk.bones[sk.bones[sk.find_bone(&all[i])?].parent?].name;
+            let up = sk.names.get(sk.parents[sk.find(&all[i])?]?)?;
             let p = all.iter().position(|n| n == up).filter(|&p| p >= s)?;
             (pick(up).is_some() && list(&fe, "m_NodeInvMasses").get(i).is_some_and(|m| float(m) == 0.0)).then_some((i, p))
         });
@@ -1553,7 +1614,7 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
     if !(s..all.len()).any(|i| pick(&all[i]).is_some()) {
         return Ok(bytes.to_vec());
     }
-    add_hips(&mut fe, bytes)?;
+    add_hips(&mut fe, &body_vertices(&model)?, &sk.names)?;
     let shapes = round_shapes(&fe);
     let up: Vec<i64> = list(&fe, "m_SkelParents").iter().map(|p| int(p).unwrap_or(-1)).collect();
     let depth = |mut i: usize| {

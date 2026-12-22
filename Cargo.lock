@@ -3233,6 +3233,7 @@ dependencies = [
  "s2-kv3",
  "s2-resource",
  "thiserror 2.0.21",
+ "zstd-safe",
 ]
 
 [[package]]
