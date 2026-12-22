@@ -81,7 +81,7 @@ export function differences(info: EffectInfo): string[] {
   if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so it does not play." : "The game's random number table was not found. It plays with other numbers, so sizes, places and times differ.");
   if (info.table.state === "new_build") out.push("The game was updated: its random numbers were found, but the rules were checked with the version before.");
   if (kids) out.push(kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`);
-  if (info.points.length) out.push(`It reads ${pointNames(info.points)}, which the game sets while the ability runs, such as its radius. Here ${info.points.length > 1 ? "they are" : "it is"} zero.`);
+  if (info.points.length) out.push(`It reads ${pointNames(info.points)}, which the game sets while the ability runs, such as a place or a radius. Here ${info.points.length > 1 ? "they are" : "it is"} zero.`);
   if (info.probe?.lit) out.push("The map lights it in the game. Here the light is white from all sides.");
   return [...out, ...info.system];
 }

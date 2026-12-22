@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use s2_kv3::Node;
+
 use crate::info::{Part, PartState, TableState};
 use crate::testutil::*;
 use crate::{Cast, Change, Effect, Files, Tables};
@@ -116,6 +118,27 @@ fn values_the_game_would_set_are_a_difference() {
     e.play().unwrap();
     let p = e.info.probe.unwrap();
     assert_eq!((p.most_alive, p.most_drawn), (3, 0));
+}
+
+#[test]
+fn a_point_the_effect_places_itself_is_no_difference() {
+    let points = |placed: Vec<Node>| {
+        let mut members = burst(3, GLOW);
+        members.retain(|(k, _)| *k != "m_Initializers");
+        let place = class("C_INIT_CreateWithinBox", vec![("m_nControlPointNumber", int(1))]);
+        let scaled = class("C_INIT_RemapParticleCountToScalar", vec![("m_nScaleControlPoint", int(3)), ("m_nScaleControlPointField", int(2))]);
+        members.push(("m_Initializers", arr(vec![place, scaled])));
+        members.push(("m_PreEmissionOperators", arr(placed)));
+        open(files(members)).info.points
+    };
+    let puts = |mut m: Vec<(&'static str, Node)>, n| {
+        m.push(("m_nCP1", int(n)));
+        class("C_OP_SetSingleControlPointPosition", m)
+    };
+    assert_eq!(points(vec![]), [1, 3]);
+    assert_eq!(points(vec![puts(vec![], 1)]), [3]);
+    assert_eq!(points(vec![puts(vec![("m_bDisableOperator", yes())], 1)]), [1, 3]);
+    assert_eq!(points(vec![class("C_OP_SetControlPointOrientation", vec![("m_nCP", int(1)), ("m_nHeadLocation", int(5))])]), [1, 3, 5]);
 }
 
 #[test]
