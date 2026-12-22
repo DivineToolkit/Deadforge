@@ -48,27 +48,17 @@ mod tests {
 
     #[test]
     #[ignore = "reads every model of the installed game"]
-    fn every_game_model_the_reader_opens_passes() {
-        let corpus = s2_testkit::Corpus::open().expect("the game");
+    fn every_game_model_passes() {
+        let Some(corpus) = s2_testkit::Corpus::open() else { return };
         let vpk = s2_vpk::VpkArchive::open(corpus.install().game_vpk()).unwrap();
-        let (mut models, mut both, mut old, mut new) = (0, 0, std::time::Duration::ZERO, std::time::Duration::ZERO);
-        let mut refused = Vec::new();
+        let (mut models, mut refused) = (0, Vec::new());
         for e in vpk.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
-            let b = vpk.read(e).unwrap();
             models += 1;
-            let t = std::time::Instant::now();
-            let opens = contained(|| morphic::model::decode(&b).map(|_| ()).map_err(|e| PreviewError::Decode(e.to_string()))).is_ok();
-            old += t.elapsed();
-            let t = std::time::Instant::now();
-            let r = check_model(&b, None);
-            new += t.elapsed();
-            match r {
-                Ok(_) => both += usize::from(opens),
-                Err(x) if opens => refused.push(format!("{}: {x}", e.path())),
-                Err(_) => {}
+            if let Err(x) = check_model(&vpk.read(e).unwrap(), None) {
+                refused.push(format!("{}: {x}", e.path()));
             }
         }
-        eprintln!("{models} models, {both} open; reader {old:?}, guard {new:?}; refused {refused:#?}");
-        assert!(models > 5_000 && both > 5_000 && refused.is_empty());
+        println!("{models} models");
+        assert!(models >= 6_634 && refused.is_empty(), "{models} models; refused {refused:#?}");
     }
 }

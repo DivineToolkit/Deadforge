@@ -343,31 +343,25 @@ mod tests {
     use crate::testing::{animations, ball, bob_and_spin, model, stored, triangle};
     use crate::tests::{Fixtures, Nothing};
 
+    /// The values of the named materials were written by another reader.
     #[test]
     #[ignore = "reads every material of the installed game"]
-    fn the_material_panel_reads_every_game_material_as_before() {
-        let corpus = s2_testkit::Corpus::open().expect("the game");
+    fn the_material_panel_reads_every_game_material() {
+        let Some(corpus) = s2_testkit::Corpus::open() else { return };
         let vpk = s2_vpk::VpkArchive::open(corpus.install().game_vpk()).unwrap();
-        let (mut n, mut found, mut newly) = (0, 0, Vec::new());
+        let pins: serde_json::Value = serde_json::from_str(include_str!("../tests/pins/materials.json")).unwrap();
+        let mut pins = pins.as_object().unwrap().clone();
+        let mut n = 0;
         for e in vpk.entries().iter().filter(|e| e.path().ends_with(".vmat_c")) {
-            let b = vpk.read(e).unwrap();
-            let old = morphic::material::parse(&b).ok().map(|m| MaterialParts {
-                shader: m.shader_name.clone(),
-                features: m.int_params.iter().filter(|(k, v)| k.starts_with("F_") && **v != 0).map(|(k, _)| k.clone()).collect(),
-                textures: m.texture_params.into_iter().collect(),
-            });
-            found += usize::from(old.is_some());
-            let new = material_parts(&b);
-            match &old {
-                Some(_) => assert_eq!(new, old, "{}", e.path()),
-                // The old read refused these game files; the panel now lists them.
-                None => newly.push((e.path().to_string(), new.is_some())),
-            }
+            let m = material_parts(&vpk.read(e).unwrap()).unwrap_or_else(|| panic!("{}", e.path()));
             n += 1;
+            if let Some(want) = pins.remove(e.path()) {
+                let textures: std::collections::BTreeMap<_, _> = m.textures.into_iter().collect();
+                assert_eq!(serde_json::json!({ "features": m.features, "shader": m.shader, "textures": textures }), want, "{}", e.path());
+            }
         }
-        eprintln!("{found} of {n} materials read before, {} more now", newly.iter().filter(|(_, now)| *now).count());
-        assert!(found > 1000);
-        assert!(newly.iter().all(|(_, now)| *now), "{newly:?}");
+        println!("{n} materials");
+        assert!(n >= 4_601 && pins.is_empty(), "{n} materials; not found: {pins:?}");
     }
     use std::collections::BTreeSet as Set;
 
