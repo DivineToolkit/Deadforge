@@ -408,3 +408,53 @@ fn a_line_the_game_no_longer_has_is_named_when_it_comes_back() {
     let notes = back["notes"].as_array().unwrap();
     assert!(notes.len() == 1 && notes[0].as_str().unwrap().starts_with(LINE), "{notes:?}");
 }
+
+/// A compiled file that names `refs`, with `mark` in its data.
+fn resource(refs: &[&str], mark: u8) -> Vec<u8> {
+    use s2_resource::{rerl, FourCC, ResourceBuf};
+    let mut buf = ResourceBuf::new(0);
+    buf.push(FourCC::RERL, rerl::write(&refs.iter().map(|n| rerl::ExtRef::named(n)).collect::<Vec<_>>())).unwrap();
+    buf.push(FourCC::DATA, vec![mark; 8]).unwrap();
+    buf.encode()
+}
+
+impl Files {
+    /// A mod with the models `a` and `b`, both using the texture `m/skin.vtex_c`.
+    fn models(&self, name: &str, skin: u8) -> PathBuf {
+        let p = self.0.join("mods").join(name);
+        let model = |n: u8| resource(&["m/skin.vtex"], n);
+        s2_vpk::write_vpk(&p, &[("m/a.vmdl_c".into(), model(1)), ("m/b.vmdl_c".into(), model(2)), ("m/skin.vtex_c".into(), resource(&[], skin))]).unwrap();
+        p
+    }
+}
+
+#[test]
+fn swaps_of_one_skin_live_together_and_undo_brings_back_a_dropped_one() {
+    let f = Files::new();
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    let (one, two) = (f.models("one_skin_dir.vpk", 1), f.models("two_skin_dir.vpk", 2));
+    let swap =
+        |target: &str, source: &PathBuf| edit(&h, "model_replace", json!({ "target": target, "source": source, "model": target })).ok()["dropped"].clone();
+    let targets = || h.state().edits().model_edits.keys().cloned().collect::<Vec<_>>();
+    assert_eq!(swap("m/a.vmdl_c", &one), json!([]));
+    held(&h.state().store).tex_edits.insert("m/skin.vtex_c".into(), TexEdit { bytes: Blob::from_static(b"x"), transparent: 0.0 });
+    assert_eq!(swap("m/b.vmdl_c", &one), json!([]));
+    assert_eq!(targets(), ["m/a.vmdl_c", "m/b.vmdl_c"]);
+    // One of the two goes back: the other still brings the skin.
+    assert_eq!(edit(&h, "model_revert", json!({ "targets": ["m/b.vmdl_c"] })).ok(), &json!([]));
+    assert_eq!(h.state().edits().tex_edits.len(), 1);
+    // Another skin under the same name: the first swap goes, with the picture on it.
+    let before = h.state().edits();
+    let gone = json!([{ "kind": "model", "path": "m/a.vmdl_c" }, { "kind": "texture", "path": "m/skin.vtex_c" }]);
+    assert_eq!(swap("m/b.vmdl_c", &two), gone);
+    assert_eq!(targets(), ["m/b.vmdl_c"]);
+    h.call("undo", json!({})).ok();
+    assert!(h.state().edits().same_as(&before));
+    h.call("redo", json!({})).ok();
+    assert_eq!(targets(), ["m/b.vmdl_c"]);
+    assert!(h.state().edits().tex_edits.is_empty());
+    // The last one that brings it.
+    edit(&h, "model_revert", json!({ "targets": null })).ok();
+    assert!(targets().is_empty());
+}

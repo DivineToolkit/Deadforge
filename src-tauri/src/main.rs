@@ -3043,26 +3043,36 @@ fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>, brin
     out
 }
 
-/// Drops what a swap of `target` bringing `files` replaces: an older swap bringing one of them goes too.
-fn clear_for_swap(e: &mut Edits, target: &str, files: &std::collections::BTreeSet<String>) -> Vec<Dropped> {
-    let mut paths = files.clone();
+/// Drops what a swap of `target` bringing `files` replaces. An older swap that brings other bytes for one of
+/// them goes too; a file both bring byte for byte stays as it is, with the edits made on it.
+fn clear_for_swap(e: &mut Edits, target: &str, files: &std::collections::BTreeMap<String, Blob>) -> Vec<Dropped> {
+    let mut paths: std::collections::BTreeSet<String> = files.keys().cloned().collect();
     paths.insert(target.to_owned());
     if let Some(old) = e.model_edits.get(target) {
         paths.extend(old.files.keys().cloned());
     }
-    let older: Vec<String> =
-        e.model_edits.iter().filter(|(t, m)| t.as_str() != target && m.files.keys().any(|p| files.contains(p))).map(|(t, _)| t.clone()).collect();
+    let differs = |m: &ModelEdit| m.files.iter().any(|(p, b)| files.get(p).is_some_and(|new| new != b));
+    let older: Vec<String> = e.model_edits.iter().filter(|(t, m)| t.as_str() != target && differs(m)).map(|(t, _)| t.clone()).collect();
     for t in &older {
         if let Some(m) = e.model_edits.remove(t) {
             paths.insert(t.clone());
             paths.extend(m.files.into_keys());
         }
     }
-    let mut dropped = drop_built_on(e, &paths, files);
+    keep_shared(e, Some(target), &mut paths);
+    let brings = files.keys().filter(|p| paths.contains(*p)).cloned().collect();
+    let mut dropped = drop_built_on(e, &paths, &brings);
     // Pack order: the swaps go after voice and particle edits.
     let at = dropped.iter().take_while(|d| matches!(d.kind, "voice" | "particle")).count();
     dropped.splice(at..at, older.into_iter().map(|path| Dropped { kind: "model", path }));
     dropped
+}
+
+/// Leaves out of `paths` what a swap other than that of `target` still brings: swaps that stay agree on the bytes.
+fn keep_shared(e: &Edits, target: Option<&str>, paths: &mut std::collections::BTreeSet<String>) {
+    for (_, m) in e.model_edits.iter().filter(|(t, _)| Some(t.as_str()) != target) {
+        paths.retain(|p| !m.files.contains_key(p));
+    }
 }
 
 /// Rebuilds the sound event files of the voice edits in `dropped`; `map` is asked for only when there are some.
@@ -3134,8 +3144,7 @@ fn model_replace<R: tauri::Runtime>(
     let dropped = {
         let mut g = held(&state.store);
         let mut next = g.clone();
-        let brings = edit.files.keys().cloned().collect();
-        let dropped = clear_for_swap(&mut next, &target, &brings);
+        let dropped = clear_for_swap(&mut next, &target, &edit.files);
         resync_dropped(&mut next, &vpk, || map.unwrap_or_else(|| events_map(&state, &vpk)), &dropped);
         next.model_edits.insert(target, edit);
         *g = next;
@@ -3164,7 +3173,8 @@ fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec
             Some(t) => t.into_iter().filter_map(|x| next.model_edits.remove(&x).map(|e| (x, e))).collect(),
             None => std::mem::take(&mut next.model_edits).iter().map(|(t, e)| (t.clone(), e.clone())).collect(),
         };
-        let paths = gone.iter().flat_map(|(t, e)| std::iter::once(t.clone()).chain(e.files.keys().cloned())).collect();
+        let mut paths = gone.iter().flat_map(|(t, e)| std::iter::once(t.clone()).chain(e.files.keys().cloned())).collect();
+        keep_shared(&next, None, &mut paths);
         let dropped = drop_built_on(&mut next, &paths, &Default::default());
         if let Some(layers) = &layers {
             resync_dropped(&mut next, layers, || map.unwrap_or_else(|| events_map(&state, layers)), &dropped);
@@ -3595,7 +3605,7 @@ mod store_tests {
     };
     use dl_voice::testdata::{clip, events};
     use s2_kv3::Value;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
     const EVENTS: &str = "soundevents/vo/hero_a.vsndevts_c";
@@ -3737,13 +3747,12 @@ mod store_tests {
         assert_eq!(e.vfx_edits.keys().collect::<Vec<_>>(), ["p/b.vpcf_c"]);
     }
 
-    fn swap(files: &[&str]) -> ModelEdit {
-        ModelEdit {
-            source: "s.vpk".into(),
-            model: "m".into(),
-            files: files.iter().map(|f| (f.to_string(), Blob::from_static(b"m"))).collect(),
-            missing: vec![],
-        }
+    fn files(bytes: &'static [u8], paths: &[&str]) -> BTreeMap<String, Blob> {
+        paths.iter().map(|f| (f.to_string(), Blob::from_static(bytes))).collect()
+    }
+
+    fn swap(paths: &[&str]) -> ModelEdit {
+        ModelEdit { source: "s.vpk".into(), model: "m".into(), files: files(b"m", paths), missing: vec![] }
     }
 
     #[test]
@@ -3755,8 +3764,7 @@ mod store_tests {
         e.tex_edits.insert("m/c.vtex_c".into(), tex());
         let mut history = dl_workspace::History::new(30);
         history.checkpoint("replace model".into(), e.clone());
-        let files: BTreeSet<String> = ["m/b.vmdl_c", "m/shared.vtex_c"].map(String::from).into();
-        let dropped = clear_for_swap(&mut e, "m/b.vmdl_c", &files);
+        let dropped = clear_for_swap(&mut e, "m/b.vmdl_c", &files(b"other", &["m/b.vmdl_c", "m/shared.vtex_c"]));
         e.model_edits.insert("m/b.vmdl_c".into(), swap(&["m/b.vmdl_c", "m/shared.vtex_c"]));
         let gone: Vec<(&str, &str)> = dropped.iter().map(|d| (d.kind, d.path.as_str())).collect();
         assert_eq!(gone, [("model", "m/a.vmdl_c"), ("texture", "m/a.vtex_c")]);
@@ -3776,9 +3784,54 @@ mod store_tests {
         e.model_edits.insert("m/a.vmdl_c".into(), swap(&["m/a.vmdl_c", "m/a.vtex_c"]));
         e.tex_edits.insert("m/a.vtex_c".into(), tex());
         let kept = e.clone();
-        let files: BTreeSet<String> = ["m/b.vmdl_c", "m/b.vtex_c"].map(String::from).into();
-        assert!(clear_for_swap(&mut e, "m/b.vmdl_c", &files).is_empty());
+        assert!(clear_for_swap(&mut e, "m/b.vmdl_c", &files(b"other", &["m/b.vmdl_c", "m/b.vtex_c"])).is_empty());
         assert!(e.same_as(&kept));
+    }
+
+    fn gone(dropped: &[super::Dropped]) -> Vec<(&str, &str)> {
+        dropped.iter().map(|d| (d.kind, d.path.as_str())).collect()
+    }
+
+    #[test]
+    fn swaps_that_share_a_file_byte_for_byte_stay_with_the_edits_on_it() {
+        let mut e = Edits::default();
+        e.model_edits.insert("m/a.vmdl_c".into(), swap(&["m/a.vmdl_c", "m/shared.vtex_c", "m/a.vtex_c"]));
+        for t in ["m/shared.vtex_c", "m/a.vtex_c", "m/b.vtex_c"] {
+            e.tex_edits.insert(t.into(), tex());
+        }
+        let new = files(b"m", &["m/b.vmdl_c", "m/shared.vtex_c", "m/b.vtex_c"]);
+        assert_eq!(gone(&clear_for_swap(&mut e, "m/b.vmdl_c", &new)), [("texture", "m/b.vtex_c")]);
+        e.model_edits.insert("m/b.vmdl_c".into(), swap(&["m/b.vmdl_c", "m/shared.vtex_c", "m/b.vtex_c"]));
+        assert_eq!(e.tex_edits.keys().collect::<Vec<_>>(), ["m/a.vtex_c", "m/shared.vtex_c"]);
+        // Another model for the same target: the other swap still brings the shared file.
+        let again = files(b"new", &["m/b.vmdl_c", "m/new.vtex_c"]);
+        assert!(clear_for_swap(&mut e, "m/b.vmdl_c", &again).is_empty());
+        assert_eq!(e.model_edits.keys().collect::<Vec<_>>(), ["m/a.vmdl_c", "m/b.vmdl_c"]);
+        assert!(e.tex_edits.contains_key("m/shared.vtex_c"));
+    }
+
+    #[test]
+    fn a_swap_drops_every_older_swap_it_disagrees_with_and_every_kind_in_pack_order() {
+        let mut e = Edits::default();
+        e.model_edits.insert("m/a.vmdl_c".into(), swap(&["m/a.vmdl_c", "m/one.vtex_c"]));
+        e.model_edits.insert("m/b.vmdl_c".into(), swap(&["m/b.vmdl_c", "m/two.vtex_c"]));
+        e.model_edits.insert("m/c.vmdl_c".into(), swap(&["m/c.vmdl_c", "m/same.vtex_c"]));
+        e.voice_edits.insert("s/v.vsnd_c".into(), Blob::from_static(b"v"));
+        e.vfx_edits.insert("p/e.vpcf_c".into(), VfxEdit { bytes: Blob::from_static(b"p"), changed: 1, skipped: 0, hidden: false });
+        e.tex_edits.insert("m/one.vtex_c".into(), tex());
+        e.phys_edits.insert("m/b.vmdl_c".into(), phys());
+        let mut new = files(b"other", &["m/d.vmdl_c", "m/one.vtex_c", "m/two.vtex_c", "s/v.vsnd_c", "p/e.vpcf_c"]);
+        new.extend(files(b"m", &["m/same.vtex_c"]));
+        let want = [
+            ("voice", "s/v.vsnd_c"),
+            ("particle", "p/e.vpcf_c"),
+            ("model", "m/a.vmdl_c"),
+            ("model", "m/b.vmdl_c"),
+            ("texture", "m/one.vtex_c"),
+            ("physics", "m/b.vmdl_c"),
+        ];
+        assert_eq!(gone(&clear_for_swap(&mut e, "m/d.vmdl_c", &new)), want);
+        assert_eq!(e.model_edits.keys().collect::<Vec<_>>(), ["m/c.vmdl_c"]);
     }
 
     fn mat(textures: &[&str]) -> MatEdit {

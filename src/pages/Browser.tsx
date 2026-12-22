@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, leaveMod, offerSaved, useExternalEdits } from "../lib/edits";
+import { invoke, leaveMod, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
+import { cardUndo, droppedHead, droppedText, type Dropped } from "../lib/dropped";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import FolderTree, { folderLabel } from "../components/FolderTree";
@@ -952,7 +953,7 @@ function AlphaCard({
 }
 
 type ModelEditInfo = { target: string; source: string; model: string; files: number; bytes: number; missing: string[] };
-type ModelReplaced = ModelEditInfo & { dropped: { kind: string; path: string }[] };
+type ModelReplaced = ModelEditInfo & { dropped: Dropped[] };
 
 /** Put another model (from a VPK, or a compiled .vmdl_c on disk) in place of this one. */
 function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (texture: string, outline: string | null) => void }) {
@@ -960,25 +961,38 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
   const [choices, setChoices] = useState<{ source: string; models: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [note, setNote] = useState("");
+  // What went with the last swap or revert; gone after any later change.
+  const [note, setNote] = useState<{ head: string; list: Dropped[] } | null>(null);
   const [showMissing, setShowMissing] = useState(false);
-  useEffect(() => {
-    setNote("");
+  const load = () =>
     invoke<ModelEditInfo[]>("model_edits")
       .then((l) => setEdit(l.find((e) => e.target === file.path) ?? null))
       .catch(() => {});
+  useEffect(() => {
+    setNote(null);
+    void load();
   }, [file.path]);
+  useExternalEdits(load);
+  useEffect(() => {
+    if (!note) return;
+    const clear = () => setNote(null);
+    window.addEventListener("df-edits", clear);
+    window.addEventListener("df-undo", clear);
+    return () => {
+      window.removeEventListener("df-edits", clear);
+      window.removeEventListener("df-undo", clear);
+    };
+  }, [note]);
+  const tell = (list: Dropped[], by: "replace" | "revert") => {
+    const head = droppedHead(list, by);
+    setNote(head ? { head, list } : null);
+  };
   async function replace(source: string, model?: string) {
     setBusy(true);
     setErr("");
     try {
       const r = await invoke<ModelReplaced>("model_replace", { target: file.path, source, model: model ?? null });
-      const older = r.dropped.filter((d) => d.kind === "model").map((d) => baseName(d.path));
-      setNote(
-        older.length
-          ? `The earlier swap of ${older.join(", ")} brought some of the same files, so it was removed with the edits made on it. Undo brings it back.`
-          : "",
-      );
+      tell(r.dropped, "replace");
       setEdit(r);
       setChoices(null);
       onChanged("", null);
@@ -1009,7 +1023,13 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
   async function undo() {
     setErr("");
     try {
-      await invoke("model_revert", { targets: [file.path] });
+      if (cardUndo(!!note) === "step") {
+        await undoLast();
+        onChanged("", null);
+        return;
+      }
+      const gone = await invoke<Dropped[]>("model_revert", { targets: [file.path] });
+      tell(gone, "revert");
     } catch (e) {
       setErr(String(e));
       return;
@@ -1062,9 +1082,9 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
         <button className={edit ? "" : "primary"} onClick={pick} disabled={busy}>
           <Boxes size={14} /> {busy ? "Gathering files…" : edit ? "Use another model…" : "Replace with…"}
         </button>
-        {edit && !busy && (
+        {(edit || note) && !busy && (
           <button className="ghost" onClick={undo}>
-            <Undo2 size={14} /> Undo
+            <Undo2 size={14} /> {note ? "Undo" : "Back to the original model"}
           </button>
         )}
       </div>
@@ -1073,7 +1093,18 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: (textu
           <GameTest refresh={edit.files + edit.bytes} bare />
         </div>
       )}
-      {note && <p className="status small">{note}</p>}
+      {note && (
+        <div className="status small dropped">
+          {note.head}
+          <ul>
+            {note.list.map((d) => (
+              <li key={d.kind + d.path} title={d.path}>
+                {droppedText(d)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {err && <p className="status small">{err}</p>}
     </div>
   );
