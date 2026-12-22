@@ -1461,7 +1461,7 @@ fn add_hips(fe: &mut Value, verts: &[Vertices], names: &[String]) -> R<()> {
     if node >= num(fe, "m_nStaticNodes") || list(fe, RIGIDS[1]).iter().any(|s| num(s, "nNode") == node) {
         return Ok(());
     }
-    let pose = floats(&list(fe, "m_InitPose")[node]);
+    let pose = list(fe, "m_InitPose").get(node).map(floats).unwrap_or_default();
     let [px, py, pz, _, a, b, c, d] = pose[..] else { return Ok(()) };
     let hip: HashSet<usize> = (0..names.len())
         .filter(|&i| {

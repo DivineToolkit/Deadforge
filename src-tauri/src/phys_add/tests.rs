@@ -1057,6 +1057,15 @@ fn hidden_bones_say_why() {
 }
 
 #[test]
+fn hip_balls_need_the_pelvis_rest_pose() {
+    let mut fe = fe_value(&small_model(1)).unwrap();
+    *slot(&mut fe, "m_InitPose").unwrap() = Value::Array(vec![]);
+    let before = fe.clone();
+    add_hips(&mut fe, &[], &["pelvis".into()]).unwrap();
+    assert_eq!(fe, before);
+}
+
+#[test]
 fn tune_refuses_physics_the_control_block_does_not_name() {
     let settings: crate::physics::PhysSettings = serde_json::from_value(serde_json::json!({ "groups": { "b:skirt": { "stiffness": 0.5 } } })).unwrap();
     assert!(crate::physics::tune(small_model_with(1, true), &settings, &[]).unwrap().is_some());
