@@ -1,4 +1,19 @@
 use super::*;
+use s2_kv3::WireType;
+use s2_resource::{FourCC, Resource};
+
+/// The model file with these blocks replaced, or added at the end.
+fn rebuild(res: &Resource, put: Vec<(FourCC, Vec<u8>)>) -> R<Vec<u8>> {
+    let mut buf = res.to_buf();
+    for (kind, data) in put {
+        match buf.find(kind) {
+            Some(i) => buf.replace(i, data),
+            None => buf.push(kind, data).map(|_| ()),
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(buf.encode())
+}
 
 const GAME: &str = "C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk";
 
@@ -882,7 +897,7 @@ fn blender_jiggle_limits() {
     }
 }
 
-/// DF_GAME=1: a preview build holds the same physics as the saved one, only uncompressed.
+/// DF_GAME=1: a preview build holds the same physics as the saved one, only uncompressed; the skeleton keeps its compression.
 #[test]
 fn preview_is_the_saved_physics_uncompressed() {
     if std::env::var("DF_GAME").is_err() {
@@ -902,7 +917,8 @@ fn preview_is_the_saved_physics_uncompressed() {
         let doc = |r: &Resource| s2_kv3::decode(r.find(kind).unwrap().1).unwrap();
         let (g, k, f) = (doc(&game), doc(&k), doc(&f));
         assert_eq!(k.root, f.root, "{kind}");
-        assert_eq!((k.header.compression, f.header.compression), (g.header.compression, Compression::None), "{kind}");
+        let fast = if kind == FourCC::PHYS { Compression::None } else { g.header.compression };
+        assert_eq!((k.header.compression, f.header.compression), (g.header.compression, fast), "{kind}");
     }
 }
 
@@ -919,11 +935,7 @@ fn heal_turns_empty_typed_lists_into_plain_ones() {
     let count = (0..one.len()).find(|&i| one[i] != two[i]).unwrap();
     let mut empty = one.clone();
     empty[count] = 0;
-    let model = |phys: Vec<u8>| {
-        let mut buf = s2_resource::ResourceBuf::new(0);
-        buf.push(FourCC::PHYS, phys).unwrap();
-        buf.encode()
-    };
+    let model = |phys: Vec<u8>| rebuild(&Resource::parse(&small_model(1)).unwrap(), vec![(FourCC::PHYS, phys)]).unwrap();
     assert_eq!(heal(&model(one)), None);
     let healed = heal(&model(empty)).unwrap();
     let d = s2_kv3::decode(Resource::parse(&healed).unwrap().find(FourCC::PHYS).unwrap().1).unwrap();
@@ -966,6 +978,8 @@ fn small_model_with(rods: usize, with_ctrl: bool) -> Vec<u8> {
         ("m_nFlag", Value::Array(vec![u(0), u(0)])),
         ("m_bonePosParent", Value::Array(vec![fs(&[0.0, 0.0, 0.0]), fs(&[0.0, 0.0, -10.0])])),
         ("m_boneRotParent", Value::Array(vec![fs(&[0.0, 0.0, 0.0, 1.0]), fs(&[0.0, 0.0, 0.0, 1.0])])),
+        ("m_boneScaleParent", fs(&[1.0, 1.0])),
+        ("m_boneSphere", fs(&[0.0, 0.0])),
     ]);
     let data = Document::new(header, Node::from_value(&obj(vec![("m_modelSkeleton", skeleton)]), s2_kv3::Version::V5).unwrap()).encode().unwrap();
     let mut buf = s2_resource::ResourceBuf::new(0);
@@ -980,6 +994,29 @@ fn small_model_with(rods: usize, with_ctrl: bool) -> Vec<u8> {
 
 fn small_model(rods: usize) -> Vec<u8> {
     small_model_with(rods, true)
+}
+
+/// `small_model` without physics: DATA and a block map that names none.
+fn bare_model() -> Vec<u8> {
+    let small = small_model(1);
+    let res = Resource::parse(&small).unwrap();
+    let header = s2_kv3::Header { version: s2_kv3::Version::V5, format: s2_kv3::Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+    let ctrl = Document::new(header, Node::from_value(&obj(vec![("embedded_meshes", Value::Array(vec![]))]), s2_kv3::Version::V5).unwrap());
+    let mut buf = s2_resource::ResourceBuf::new(0);
+    buf.push(FourCC::DATA, res.data().unwrap().to_vec()).unwrap();
+    buf.push(FourCC::CTRL, ctrl.encode().unwrap()).unwrap();
+    buf.encode()
+}
+
+#[test]
+fn new_physics_goes_just_before_the_block_map() {
+    let out = add(&bare_model(), &[chain(&["pelvis", "skirt_1"])], &[], &[small_model(1)], Output::Kept).unwrap();
+    let res = Resource::parse(&out).unwrap();
+    assert_eq!(res.blocks().iter().map(|b| b.kind).collect::<Vec<_>>(), [FourCC::DATA, FourCC::PHYS, FourCC::CTRL]);
+    let ctrl = s2_kv3::decode(res.find(FourCC::CTRL).unwrap().1).unwrap();
+    assert_eq!(ctrl.get(&Path::root().key("embedded_physics").key("phys_data_block")).and_then(|n| n.as_f64()), Some(1.0));
+    let flags = s2_model::Model::parse(&out).unwrap().skeleton().unwrap().iter().map(|b| b.flags).collect::<Vec<_>>();
+    assert!(flags.iter().all(|f| f & 8 != 0), "{flags:?}");
 }
 
 #[test]
