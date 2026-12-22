@@ -81,7 +81,7 @@ export default function ViewerWindow() {
       </header>
       {!path && <p className="muted vw-msg">Pick a .vmdl_c in the VPK Browser and press “Open in viewer window”.</p>}
       {loading && <p className="muted vw-msg">Building model (first one can take a few seconds)…</p>}
-      {error && <p className="status vw-msg">Could not open model: {error}</p>}
+      {error && <p className="vfx-err vw-msg">Could not open model: {error}</p>}
       {summary && glb && <Loaded key={path} summary={summary} glb={glb} />}
     </div>
   );
@@ -219,7 +219,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
 
       <section className="vw-main">
         <ModelViewer ref={viewer} glb={glb} constraints={summary.constraints} onPlayState={setPs} onFinished={onFinished} />
-        {clipError && <p className="status small vw-pad">Cannot play {clipError}</p>}
+        {clipError && <p className="vfx-err small vw-pad">Cannot play {clipError}</p>}
         {cur?.additive && (
           <p className="muted small vw-pad">
             This additive clip plays over the bind pose. In game, the base animation can vary.
@@ -383,7 +383,7 @@ function Lightbox({ title, file, onClose }: { title: string; file: string; onClo
           {data && ` · ${data.source_width}×${data.source_height}`}
           <button className="vw-close" onClick={onClose}>Close</button>
         </div>
-        {err && <p className="status small">{err}</p>}
+        {err && <p className="vfx-err small">{err}</p>}
         {!data && !err && <p className="muted small">Decoding…</p>}
         {data && (
           <div className="checker vw-lbimg">
