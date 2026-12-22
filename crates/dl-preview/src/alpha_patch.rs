@@ -190,6 +190,22 @@ fn new_texture_path(base: &str, free: &dyn Fn(&str) -> bool) -> Result<String, P
         .ok_or_else(|| refused(format!("no free name for {base}.vtex_c")))
 }
 
+/// The image the compiler's default metalness is made from.
+const DEFAULT_METAL_INPUT: &str = "materials/default/default_metal.tga";
+
+/// Whether the edit info of a colour texture names the default metalness image among its inputs; `None` without inputs.
+fn default_metal_input(vtex_c: &[u8]) -> Option<bool> {
+    let r = s2_resource::Resource::parse(vtex_c).ok()?;
+    let v = s2_kv3::decode(r.find(s2_resource::FourCC::RED2)?.1).ok()?.to_value();
+    let files: Vec<&str> = ["m_InputDependencies", "m_AdditionalInputDependencies"]
+        .iter()
+        .filter_map(|k| v.get(k).and_then(|a| a.as_array()))
+        .flatten()
+        .filter_map(|o| o.get("m_RelativeFilename").and_then(|s| s.as_str()))
+        .collect();
+    (!files.is_empty()).then(|| files.iter().any(|f| f.replace('\\', "/").eq_ignore_ascii_case(DEFAULT_METAL_INPUT)))
+}
+
 /// Whether materials other than `path` are among `users`.
 fn shared_with_others(users: &s2_material::alpha::TextureUsers, texture: &str, path: &str) -> bool {
     users.users(texture).iter().any(|p| !p.eq_ignore_ascii_case(path))
@@ -264,7 +280,9 @@ pub fn patch_material_alpha(
         Some(mp) => {
             let tex = parsed(&orig, "HDR textures cannot take a PNG alpha")?;
             let (rgba, w, h) = stored(&tex, "HDR textures cannot take a PNG alpha")?;
-            if rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0) {
+            // The compiler names the default where the input was its default image, whatever compression left.
+            let default = default_metal_input(&orig).unwrap_or_else(|| rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0));
+            if default {
                 Some((format!("{}_c", mp.zero_texture), None))
             } else {
                 let red: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[3], 0, 0, 255]).collect();
@@ -276,6 +294,10 @@ pub fn patch_material_alpha(
     };
     let unc = |p: &str| p.strip_suffix("_c").unwrap_or(p).to_owned();
     plan.apply(&mut m, metalness.as_ref().map(|(p, _)| unc(p)).as_deref()).map_err(|e| refused(e.to_string()))?;
+    // The game's alpha-tested materials list the default as a child, as the compiler built it for them.
+    if let (Some(mp), Some((_, None))) = (&plan.metalness, &metalness) {
+        m.set_texture_as(mp.slot, mp.zero_texture, TextureOrigin::Compiled).map_err(|e| refused(e.to_string()))?;
+    }
     if shared {
         m.set_texture_as(plan.color.slot, &unc(&color_path), TextureOrigin::Standalone).map_err(|e| refused(e.to_string()))?;
     }
@@ -756,13 +778,23 @@ mod filter_tests {
     }
 
     fn texture_alpha(w: u16, h: u16, alpha: u8) -> Vec<u8> {
+        texture_inputs(w, h, alpha, &[])
+    }
+
+    // As `texture_alpha`, built from these input files.
+    fn texture_inputs(w: u16, h: u16, alpha: u8, inputs: &[&str]) -> Vec<u8> {
+        let input = |f: &&str| Value::Object(vec![("m_RelativeFilename".into(), Value::String((*f).into())), ("m_nFileCRC".into(), Value::Int(1))]);
         let dep = Value::Object(vec![
             ("m_String".into(), Value::String("Texture Compiler Version Mip Box".into())),
             ("m_CompilerIdentifier".into(), Value::String("CompileTexture".into())),
             ("m_nFingerprint".into(), Value::Int(1)),
             ("m_nUserData".into(), Value::Int(0)),
         ]);
-        let red2 = kv3(Value::Object(vec![("m_SpecialDependencies".into(), Value::Array(vec![dep]))]));
+        let mut red2 = vec![("m_SpecialDependencies".into(), Value::Array(vec![dep]))];
+        if !inputs.is_empty() {
+            red2.insert(0, ("m_AdditionalInputDependencies".into(), Value::Array(inputs.iter().map(input).collect())));
+        }
+        let red2 = kv3(Value::Object(red2));
         let (mut sizes, mut s) = (vec![], (u32::from(w), u32::from(h)));
         loop {
             sizes.push(s);
@@ -826,7 +858,10 @@ mod filter_tests {
     }
 
     fn patched_with(vmat_c: &[u8], input: ColorInput<'_>, alpha: u8, users: Option<&TextureUsers>, taken: &[&str]) -> Result<MaterialPatch, PreviewError> {
-        let color = texture_alpha(16, 16, alpha);
+        patched_on(vmat_c, input, texture_alpha(16, 16, alpha), users, taken)
+    }
+
+    fn patched_on(vmat_c: &[u8], input: ColorInput<'_>, color: Vec<u8>, users: Option<&TextureUsers>, taken: &[&str]) -> Result<MaterialPatch, PreviewError> {
         let read = |p: &str| if p == "m/a.vtex_c" { Ok(color.clone()) } else { Err(format!("{p}: not here")) };
         patch_material_alpha(vmat_c, "m/a.vmat_c", &read, input, false, &|_| users.cloned().unwrap_or_default(), &|p| !taken.contains(&p))
     }
@@ -857,6 +892,52 @@ mod filter_tests {
         // A path another file holds is not taken.
         let p = patched(&material(&[]), 200, None, &["m/a_metal.vtex_c"]).unwrap();
         assert_eq!(p.metalness.unwrap().0, "m/a_metal_2.vtex_c");
+    }
+
+    // A pbr material whose edit info lists its colour texture as a child.
+    fn material_listed() -> Vec<u8> {
+        let mut buf = s2_resource::ResourceBuf::new(1);
+        let red2 = kv3(Value::Object(vec![("m_ChildResourceList".into(), Value::Array(vec![Value::String("m/a.vtex".into())]))]));
+        let m = material(&[]);
+        let data = s2_resource::Resource::parse(&m).unwrap().find(s2_resource::FourCC::DATA).unwrap().1.to_vec();
+        buf.push(s2_resource::FourCC::RED2, red2).unwrap();
+        buf.push(s2_resource::FourCC::DATA, data).unwrap();
+        buf.encode()
+    }
+
+    #[test]
+    fn metalness_built_from_the_default_input_names_the_default() {
+        use s2_material::{alpha::DEFAULT_METAL, Kind, Material, Value as MValue};
+        let png = half_clear(16, 16);
+        let input = ColorInput::Alpha(&png);
+        // Compression noise over the default input: named as the game's alpha-tested materials name it.
+        let noisy = texture_inputs(16, 16, 3, &["m/a_color.png", "materials/default/default_metal.tga"]);
+        let p = patched_on(&material_listed(), input, noisy, None, &[]).unwrap();
+        assert_eq!(p.metalness, Some((format!("{DEFAULT_METAL}_c"), None)));
+        let m = Material::parse(p.material.as_ref().unwrap()).unwrap().to_bytes().unwrap();
+        let m = Material::parse(&m).unwrap();
+        assert_eq!(m.get(Kind::Texture, "g_tMetalness"), Some(MValue::Texture(DEFAULT_METAL)));
+        assert_eq!(m.child_resources(), ["m/a.vtex", DEFAULT_METAL]);
+        // A real input is carried over, zero or not.
+        let real = texture_inputs(16, 16, 0, &["m/a_color.png", "m/a_metal.tga"]);
+        let p = patched_on(&material_listed(), input, real, None, &[]).unwrap();
+        let (path, built) = p.metalness.unwrap();
+        assert_eq!((path.as_str(), built.is_some()), ("m/a_metal.vtex_c", true));
+        // Without inputs to read, a zero alpha is the default too.
+        let p = patched_on(&material_listed(), input, texture_alpha(16, 16, 0), None, &[]).unwrap();
+        assert!(Material::parse(p.material.as_ref().unwrap()).unwrap().child_resources().contains(&DEFAULT_METAL));
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn the_recorded_heroes_name_the_default_metalness() {
+        use s2_material::alpha::DEFAULT_METAL;
+        for path in ["models/heroes_staging/hornet_v3/materials/vindicta_headv2.vmat_c", "models/heroes_staging/haze/materials/hazev2_head.vmat_c"] {
+            let Some(vmat_c) = crate::tests::game_file(path) else { return };
+            let read = |p: &str| crate::tests::game_file(p).ok_or_else(|| "no game".to_string());
+            let p = patch_material_alpha(&vmat_c, path, &read, ColorInput::Alpha(&half_clear(64, 64)), false, &|_| TextureUsers::new(), &|_| true).unwrap();
+            assert_eq!(p.metalness, Some((format!("{DEFAULT_METAL}_c"), None)), "{path}");
+        }
     }
 
     #[test]
