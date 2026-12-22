@@ -886,3 +886,29 @@ fn the_preview_can_show_an_effect_with_and_without_its_edit() {
     let emitters = |args: Value| data(args)["m_Emitters"].as_array().map_or(0, Vec::len);
     assert_eq!((emitters(edited), emitters(json!({ "edited": false }))), (0, 1));
 }
+
+#[test]
+fn a_search_counts_and_filters_types_before_it_stops() {
+    let f = Files::new();
+    let own = f.0.join("mods").join("many_dir.vpk");
+    let mut files: Vec<(String, Vec<u8>)> = (0..2100).map(|i| (format!("a/haze_{i}.vsnd_c"), vec![0])).collect();
+    files.push(("z/haze/body.vtex_c".into(), vec![0]));
+    files.push(("z/haze/body.vmat_c".into(), vec![0]));
+    s2_vpk::write_vpk(&own, &files).unwrap();
+    f.game(vec![("z/haze/face.vtex_c".into(), vec![0])]);
+    let h = Harness::new();
+    open(&h, &f, &own);
+    let search = |args: Value| h.call("search_vpk", args).ok().clone();
+    let paths = |r: &Value| r["rows"].as_array().unwrap().iter().map(|x| x["path"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let all = search(json!({ "query": "haze" }));
+    assert_eq!((all["matches"].as_u64(), paths(&all).len()), (Some(2102), 2000));
+    assert_eq!(all["exts"], json!({ "vsnd_c": 2100, "vtex_c": 1, "vmat_c": 1 }));
+    let textures = search(json!({ "query": "haze", "exts": ["vtex_c", "vmat_c"] }));
+    assert_eq!((textures["matches"].as_u64(), paths(&textures)), (Some(2), vec!["z/haze/body.vmat_c".into(), "z/haze/body.vtex_c".into()]));
+    assert_eq!(textures["exts"], all["exts"]);
+    let game = search(json!({ "query": "haze", "exts": ["vtex_c"], "game": true }));
+    assert_eq!(paths(&game), ["z/haze/body.vtex_c", "z/haze/face.vtex_c"]);
+    // Every word, in any order and any case.
+    assert_eq!(paths(&search(json!({ "query": " .VTEX_C  Haze" }))), ["z/haze/body.vtex_c"]);
+    assert_eq!(search(json!({ "query": "haze nothing" }))["matches"], 0);
+}

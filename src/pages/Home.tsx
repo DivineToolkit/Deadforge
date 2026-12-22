@@ -8,6 +8,14 @@ import { editList, editTotal, type AddonsInfo } from "../lib/pack";
 
 type Go = "browser" | "voicelines" | "vfx" | "mods";
 
+const mods = (n: number) => `${n} mod${n === 1 ? "" : "s"} in addons`;
+const gameVpk = () => {
+  try {
+    return localStorage.getItem("dl.gameVpk");
+  } catch {
+    return null;
+  }
+};
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const folderOf = (p: string) => p.split(/[\\/]/).slice(0, -1).join("/");
 function ago(t: number) {
@@ -68,13 +76,20 @@ export default function Home({
   const [recent, setRecent] = useState<Recent[]>([]);
   const [game, setGame] = useState<AddonsInfo | null>(null);
 
+  // The addons folder, found without an open mod.
+  const [found, setFound] = useState<{ dir: string | null; mods: number } | null>(null);
+
   // Refresh only while Home is on screen: cheap, and nothing polls in the background.
   useEffect(() => {
     if (!active) return;
     setRecent(recentVpks());
     invoke<AddonsInfo>("game_addons")
       .then(setGame)
-      .catch(() => setGame(null));
+      .catch(() => {
+        setGame(null);
+        return invoke<{ dir: string | null; paks: { enabled: boolean }[] }>("library_scan", { gameVpk: gameVpk() }).then((l) => setFound({ dir: l.dir, mods: l.paks.filter((p) => p.enabled).length }));
+      })
+      .catch(() => setFound(null));
   }, [active, opened]);
 
   const edits = game ? editTotal(game) : 0;
@@ -141,13 +156,15 @@ export default function Home({
         </div>
         <div className="stat">
           <div className="stat-label">
-            <span className={"dot" + (game?.dir ? (game.running ? " warn" : " on") : "")} /> Game
+            <span className={"dot" + (game?.dir ? (game.running ? " warn" : " on") : found?.dir ? " on" : "")} /> Game
           </div>
-          <div className="stat-value">{game?.dir ? (game.running ? "Deadlock is running" : "Ready to test") : "Not found yet"}</div>
+          <div className="stat-value">{game?.dir ? (game.running ? "Deadlock is running" : "Ready to test") : found?.dir ? "Deadlock found" : "Not found yet"}</div>
           <div className="stat-sub">
             {game?.dir
-              ? `${game.paks.length} mod${game.paks.length === 1 ? "" : "s"} in addons${game.enabled ? "" : " · addons not enabled in gameinfo.gi"}`
-              : "Found once a mod with the game's files is open."}
+              ? `${mods(game.paks.length)}${game.enabled ? "" : " · addons not enabled in gameinfo.gi"}`
+              : found?.dir
+                ? `${mods(found.mods)} · open one to change and test it`
+                : "Found once a mod with the game's files is open."}
           </div>
         </div>
       </section>

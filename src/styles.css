@@ -1005,7 +1005,7 @@ code { background: rgba(255,255,255,.05); border: none; border-radius: 6px; padd
 /* home */
 .home { gap: 16px; }
 .hero {
-  border-radius: 20px; padding: 34px 34px; min-height: 0;
+  flex: none; border-radius: 20px; padding: 34px 34px; min-height: 0;
   background:
     radial-gradient(520px 260px at 100% 0%, rgba(var(--accent-rgb),.30), transparent 70%),
     linear-gradient(rgba(255,255,255,.025) 1px, transparent 1px) 0 0 / 28px 28px,
@@ -1102,7 +1102,9 @@ input.grad-range::-moz-range-track { background: transparent; }
 .crumb-step { display: inline-flex; align-items: center; }
 .crumb-sep { color: var(--text-3); }
 .crumb-search { display: inline-flex; align-items: center; gap: 6px; padding-left: 4px; color: var(--muted); }
-.crumb-search svg { color: var(--icon); }
+.crumb-search { min-width: 0; }
+.crumb-search svg { color: var(--icon); flex: none; }
+.crumb-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumb-search b { color: var(--text); }
 
 /* type filter chips */

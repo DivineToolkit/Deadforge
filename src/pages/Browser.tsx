@@ -19,7 +19,7 @@ import VpkOverview from "../components/VpkOverview";
 import type { LayerInfo } from "../types";
 
 type EntryInfo = { path: string; size: number; ext: string; origin: "mod" | "game" };
-type SearchResult = { total_files: number; matches: number; rows: EntryInfo[]; layers: LayerInfo };
+type SearchResult = { total_files: number; matches: number; exts: Record<string, number>; rows: EntryInfo[]; layers: LayerInfo };
 
 const GAME_KEY = "dl.gameVpk";
 const saved = () => {
@@ -110,6 +110,19 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
   // Changed textures (path -> share see-through).
   const [texEdits, setTexEdits] = useState<Map<string, number>>(new Map());
   const [previewVer, setPreviewVer] = useState(0);
+  // Every file changed in the mod, in lowercase.
+  const [changed, setChanged] = useState<Set<string>>(new Set());
+  const loadChanged = () =>
+    void invoke<string[]>("edited_paths")
+      .then((l) => setChanged(new Set(l.map((p) => p.toLowerCase()))))
+      .catch(() => {});
+  useEffect(() => {
+    window.addEventListener("df-edits", loadChanged);
+    return () => window.removeEventListener("df-edits", loadChanged);
+  }, []);
+  const isChanged = (path: string) => changed.has(path.toLowerCase());
+  // Bumped when the opened file is another one: the folder tree starts over.
+  const [reloads, setReloads] = useState(0);
   const loadTexEdits = useCallback(async () => {
     try {
       const l = await invoke<{ path: string; transparent: number }[]>("texture_edits");
@@ -138,6 +151,7 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
   useEffect(() => {
     const un = listen("vpk-changed", () => {
       void loadDir(dirRef.current);
+      setReloads((n) => n + 1);
       setPreviewVer((v) => v + 1);
       setUndoVer((v) => v + 1);
       setStatus("The VPK changed on disk: reloaded.");
@@ -152,6 +166,7 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
   const loadDir = useCallback(async (d: string) => {
     try {
       setListing(await invoke<DirResult>("list_dir", { dir: d, game: gameRef.current }));
+      if (d !== dirRef.current) setFocused(null);
       setDir(d);
       dirRef.current = d;
       setKind(null);
@@ -191,6 +206,8 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
       if (r.layers.game_path) remember(r.layers.game_path);
       setLayers(r.layers);
       setVpkPath(picked);
+      setReloads((n) => n + 1);
+      loadChanged();
       setTotalFiles(r.total_files);
       setQuery("");
       setSearch(null);
@@ -204,6 +221,7 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
       void offerSaved().catch((e) => toast(String(e)));
     } catch (e) {
       setStatus(`Error: ${e}`);
+      toast(`Could not open ${fileName(picked)}: ${e}`); // seen from every page
     }
   }
 
@@ -224,8 +242,9 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
       const r = await afterPending(() => invoke<SearchResult>("set_game_vpk", { path: picked }));
       if (picked) remember(picked);
       setLayers(r.layers);
+      setReloads((n) => n + 1);
       setTotalFiles(r.total_files);
-      setSearch(query.trim() ? await invoke<SearchResult>("search_vpk", { query, game: gameRef.current }) : null);
+      setSearch(query.trim() ? await find(query, kind) : null);
       setFocused(null);
       await loadDir(dir);
       setStatus("");
@@ -248,6 +267,13 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
 
+  /** Files with every word of `q`; `only` = of one type. */
+  const find = async (q: string, only: string | null) => {
+    const all = await invoke<SearchResult>("search_vpk", { query: q, game: gameRef.current });
+    const exts = only ? Object.keys(all.exts).filter((x) => fileKind(x).id === only) : [];
+    return exts.length ? await invoke<SearchResult>("search_vpk", { query: q, exts, game: gameRef.current }) : all;
+  };
+
   // Debounced global search. Empty query = back to folder view.
   useEffect(() => {
     if (!vpkPath) return;
@@ -258,14 +284,14 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
     const id = ++reqId.current;
     const t = setTimeout(async () => {
       try {
-        const r = await invoke<SearchResult>("search_vpk", { query, game: gameRef.current });
+        const r = await find(query, kind);
         if (id === reqId.current) setSearch(r);
       } catch (e) {
         setStatus(`Error: ${e}`);
       }
     }, 150);
     return () => clearTimeout(t);
-  }, [query, vpkPath, gameFiles]);
+  }, [query, kind, vpkPath, gameFiles, reloads]);
 
   function toggle(path: string) {
     setSelected((prev) => {
@@ -292,10 +318,9 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
   const allRows: EntryInfo[] = searching ? (search?.rows ?? []) : (listing?.files ?? []);
   // Types present here, for the filter chips.
   const kindCounts = new Map<string, number>();
-  for (const r of allRows) {
-    const k = fileKind(r.ext).id;
-    kindCounts.set(k, (kindCounts.get(k) ?? 0) + 1);
-  }
+  const count = (ext: string, n: number) => kindCounts.set(fileKind(ext).id, (kindCounts.get(fileKind(ext).id) ?? 0) + n);
+  if (searching) for (const [ext, n] of Object.entries(search?.exts ?? {})) count(ext, n);
+  else for (const r of allRows) count(r.ext, 1);
   const kinds = KIND_ORDER.filter((k) => kindCounts.has(k.id));
   const activeKind = kind && kindCounts.has(kind) ? kind : null;
   const unsorted = activeKind ? allRows.filter((r) => fileKind(r.ext).id === activeKind) : allRows;
@@ -453,18 +478,21 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
       {vpkPath && (
         <div className="panes">
           <aside className="tree">
-            <FolderTree key={gameFiles ? "game" : "mod"} selected={dir} onSelect={loadDir} loadChildren={(d) => listDirFolders(d, gameFiles)} />
+            <FolderTree key={`${reloads} ${gameFiles ? "game" : "mod"}`} selected={dir} onSelect={loadDir} loadChildren={(d) => listDirFolders(d, gameFiles)} />
           </aside>
 
           <section className="files">
             <div className="crumbs">
               {searching ? (
                 <span className="crumb-search">
-                  <Search size={14} /> {search ? search.matches.toLocaleString() : "…"} result
+                  <Search size={14} />
+                  <span className="crumb-text">
+                  {search ? search.matches.toLocaleString() : "…"} result
                   {search?.matches === 1 ? "" : "s"} for <b>“{query.trim()}”</b>
                   {search && search.matches > search.rows.length && (
                     <span className="muted"> · first {search.rows.length.toLocaleString()} shown</span>
                   )}
+                  </span>
                 </span>
               ) : (
                 <>
@@ -534,7 +562,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
             {kinds.length > 1 && (
               <div className="kind-chips">
                 <button className={"kchip" + (!activeKind ? " on" : "")} onClick={() => setKind(null)}>
-                  All <span>{allRows.length}</span>
+                  All <span>{[...kindCounts.values()].reduce((a, b) => a + b, 0)}</span>
                 </button>
                 {kinds.map((k) => (
                   <button
@@ -616,7 +644,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                       <span className="fcard-name">{baseName(r.path).replace(`.${r.ext}`, "")}</span>
                       <span className="fcard-sub">
                         <span className={`tbadge ft-${k.tone}`}>{k.label}</span> {fmtSize(r.size)}
-                        {texEdits.has(r.path) && <span className="tbadge ft-purple">edited</span>}
+                        {isChanged(r.path) && <span className="tbadge ft-purple">edited</span>}
                       </span>
                     </div>
                   );
@@ -672,8 +700,8 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                     </span>
                     <span className="tbadge-cell">
                       <span className={`tbadge ft-${k.tone}`}>{k.label}</span>
-                      {texEdits.has(r.path) && (
-                        <span className="tbadge ft-purple" title="Alpha added from your PNG, not packed yet">
+                      {isChanged(r.path) && (
+                        <span className="tbadge ft-purple" title="Changed in your mod">
                           edited
                         </span>
                       )}

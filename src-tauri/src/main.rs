@@ -272,35 +272,53 @@ fn layer_info(l: &Layers) -> LayerInfo {
 #[derive(Serialize)]
 struct SearchResult {
     total_files: usize,
+    /// Files that match, of the asked types.
     matches: usize,
+    /// How many files of each extension match, whatever types were asked for.
+    exts: std::collections::BTreeMap<String, usize>,
     rows: Vec<EntryInfo>,
     layers: LayerInfo,
 }
 
 fn to_result(layers: &Layers, query: &str) -> SearchResult {
-    to_result_with(layers, query, false)
+    to_result_with(layers, query, None, false)
 }
 
-/// `game` = the game's own files too, not only the opened mod's.
-fn to_result_with(layers: &Layers, query: &str, game: bool) -> SearchResult {
-    let mut matches = 0usize;
-    let mut rows = Vec::new();
-    if game && layers.has_base() {
-        for (o, e) in layers.search(query) {
-            matches += 1;
-            if rows.len() < MAX_ROWS {
-                rows.push(entry_info(o, e));
+/// Files whose path holds every word of `query`, of the types `exts`. `game` = the game's own files too, not only the opened mod's.
+fn to_result_with(layers: &Layers, query: &str, exts: Option<&[String]>, game: bool) -> SearchResult {
+    let mut words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    // The longest word finds the fewest files.
+    words.sort_by_key(|w| std::cmp::Reverse(w.len()));
+    let first = words.first().cloned().unwrap_or_default();
+    let mut r = SearchResult { total_files: 0, matches: 0, exts: Default::default(), rows: Vec::new(), layers: layer_info(layers) };
+    let mut take = |origin: Origin, e: VpkEntry<'_>| {
+        if words.len() > 1 {
+            let path = e.path().to_lowercase();
+            if !words[1..].iter().all(|w| path.contains(w)) {
+                return;
             }
         }
-        return SearchResult { total_files: layers.total(), matches, rows, layers: layer_info(layers) };
-    }
-    for e in layers.top().search(query) {
-        matches += 1;
-        if rows.len() < MAX_ROWS {
-            rows.push(entry_info(Origin::Mod, e));
+        let ext = e.extension();
+        match r.exts.get_mut(ext) {
+            Some(n) => *n += 1,
+            None => drop(r.exts.insert(ext.to_string(), 1)),
         }
+        if exts.is_some_and(|x| !x.iter().any(|x| x == ext)) {
+            return;
+        }
+        r.matches += 1;
+        if r.rows.len() < MAX_ROWS {
+            r.rows.push(entry_info(origin, e));
+        }
+    };
+    if game && layers.has_base() {
+        layers.search(&first).for_each(|(o, e)| take(o, e));
+        r.total_files = layers.total();
+    } else {
+        layers.top().search(&first).for_each(|e| take(Origin::Mod, e));
+        r.total_files = layers.top().entries().len();
     }
-    SearchResult { total_files: layers.top().entries().len(), matches, rows, layers: layer_info(layers) }
+    r
 }
 
 #[derive(Serialize)]
@@ -1082,10 +1100,10 @@ fn set_game_vpk(path: Option<String>, state: State<AppState>) -> Result<SearchRe
 }
 
 #[tauri::command]
-fn search_vpk(query: String, game: Option<bool>, state: State<AppState>) -> Result<SearchResult, String> {
+fn search_vpk(query: String, exts: Option<Vec<String>>, game: Option<bool>, state: State<AppState>) -> Result<SearchResult, String> {
     let guard = state.vpk.lock().unwrap();
     let vpk = guard.as_ref().ok_or("no VPK open")?;
-    Ok(to_result_with(vpk, &query, game == Some(true)))
+    Ok(to_result_with(vpk, &query, exts.as_deref(), game == Some(true)))
 }
 
 /// Extract the given entry paths into `out_dir`. Returns how many were written.
