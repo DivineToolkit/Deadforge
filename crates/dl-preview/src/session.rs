@@ -158,6 +158,30 @@ fn embedded_info(index: usize, c: &Clip) -> ClipInfo {
     }
 }
 
+/// What the material panel shows of one material file.
+#[derive(Debug, PartialEq)]
+pub(crate) struct MaterialParts {
+    shader: String,
+    /// `F_*` int params that are not 0, by name.
+    features: Vec<String>,
+    /// Texture slot and `.vtex` path, by slot.
+    textures: Vec<(String, String)>,
+}
+
+pub(crate) fn material_parts(bytes: &[u8]) -> Option<MaterialParts> {
+    use s2_material::{Kind, Value};
+    use std::collections::BTreeMap;
+    let m = s2_material::Material::parse(bytes).ok()?;
+    // By name, the last of a name winning, as the panel always listed them.
+    let ints: BTreeMap<&str, i32> = m.params(Kind::Int).filter_map(|p| if let Value::Int(v) = p.value { Some((p.name, v)) } else { None }).collect();
+    let textures: BTreeMap<&str, &str> = m.textures().collect();
+    Some(MaterialParts {
+        shader: m.shader().to_string(),
+        features: ints.into_iter().filter(|(k, v)| k.starts_with("F_") && *v != 0).map(|(k, _)| k.to_string()).collect(),
+        textures: textures.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+    })
+}
+
 impl ModelSession {
     /// Decode a `.vmdl_c` and find its clips. `model_path` is its path inside the game.
     pub fn open(vmdl_c: &[u8], model_path: &str, src: &dyn ResourceSource) -> Result<Self, PreviewError> {
@@ -265,18 +289,17 @@ impl ModelSession {
             .into_iter()
             .map(|path| {
                 let file = compiled(path);
-                let parsed = src.resolve(&file).and_then(|b| morphic::material::parse(&b).ok());
-                match parsed {
+                match src.resolve(&file).and_then(|b| material_parts(&b)) {
                     Some(m) => MaterialInfo {
                         path: path.to_string(),
                         file,
                         found: true,
-                        shader: m.shader_name.clone(),
-                        features: m.int_params.iter().filter(|(k, v)| k.starts_with("F_") && **v != 0).map(|(k, _)| k.clone()).collect(),
+                        shader: m.shader,
+                        features: m.features,
                         textures: m
-                            .texture_params
-                            .iter()
-                            .map(|(slot, p)| TextureRef { slot: slot.clone(), path: p.clone(), file: compiled(p), found: src.contains(&compiled(p)) })
+                            .textures
+                            .into_iter()
+                            .map(|(slot, p)| TextureRef { slot, file: compiled(&p), found: src.contains(&compiled(&p)), path: p })
                             .collect(),
                     },
                     None => MaterialInfo { path: path.to_string(), file, found: false, shader: String::new(), features: Vec::new(), textures: Vec::new() },
@@ -294,6 +317,33 @@ impl ModelSession {
 mod tests {
     use super::*;
     use crate::tests::{game_file, sphere_model, Fixtures, Nothing};
+
+    #[test]
+    #[ignore = "reads every material of the installed game"]
+    fn the_material_panel_reads_every_game_material_as_before() {
+        let corpus = s2_testkit::Corpus::open().expect("the game");
+        let vpk = s2_vpk::VpkArchive::open(corpus.install().game_vpk()).unwrap();
+        let (mut n, mut found, mut newly) = (0, 0, Vec::new());
+        for e in vpk.entries().iter().filter(|e| e.path().ends_with(".vmat_c")) {
+            let b = vpk.read(e).unwrap();
+            let old = morphic::material::parse(&b).ok().map(|m| MaterialParts {
+                shader: m.shader_name.clone(),
+                features: m.int_params.iter().filter(|(k, v)| k.starts_with("F_") && **v != 0).map(|(k, _)| k.clone()).collect(),
+                textures: m.texture_params.into_iter().collect(),
+            });
+            found += usize::from(old.is_some());
+            let new = material_parts(&b);
+            match &old {
+                Some(_) => assert_eq!(new, old, "{}", e.path()),
+                // The old read refused these game files; the panel now lists them.
+                None => newly.push((e.path().to_string(), new.is_some())),
+            }
+            n += 1;
+        }
+        eprintln!("{found} of {n} materials read before, {} more now", newly.iter().filter(|(_, now)| *now).count());
+        assert!(found > 1000);
+        assert!(newly.iter().all(|(_, now)| *now), "{newly:?}");
+    }
     use morphic::model::{BoneTrack, Quat, Vec3};
     use std::collections::BTreeSet as Set;
 
