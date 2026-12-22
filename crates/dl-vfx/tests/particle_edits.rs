@@ -288,3 +288,51 @@ fn black_with_no_channel_above_one_is_not_a_colour() {
     let black = |alpha| ColorValue::Bytes(Color { rgb: [0, 0, 0], alpha });
     assert_eq!(got, [black(None), black(Some(0)), orange, ColorValue::Unit([0.0; 3]), ColorValue::Unit([1.0, 120.0 / 255.0, 0.0])]);
 }
+
+// White in whole numbers up to 1 is a scale in the game's files, never a colour.
+#[test]
+fn whole_ones_are_not_a_colour() {
+    let f = file(
+        66,
+        vec![
+            ("m_nBehaviorVersion", int(12)),
+            ("m_ConstantColor", ints(&[1, 1, 1])),
+            ("m_Initializers", list(vec![class("C_INIT_RandomColor", vec![("m_ColorMin", ints(&[1, 0, 0, 1])), ("m_ColorMax", ints(&[2, 0, 0]))])])),
+            (
+                "m_Operators",
+                list(vec![
+                    class("C_OP_SetVec", vec![("m_InputValue", dbls(&[1.0, 1.0, 1.0]))]),
+                    class("C_OP_SetVec", vec![("m_InputValue", dbls(&[1.0, 0.0, 0.0]))]),
+                    class("C_OP_SetVec", vec![("m_InputValue", dbls(&[0.5, 0.0, 1.5]))]),
+                ]),
+            ),
+        ],
+    );
+    let paths: Vec<String> = dl_vfx::scan_vpcf(&f).unwrap().into_iter().map(|s| s.path).collect();
+    assert_eq!(paths, ["/m_Initializers/0/m_ColorMax"]);
+}
+
+// Read back without the crate that wrote it, by the names the game's own files use.
+#[test]
+fn the_written_heat_operator_is_what_the_game_stores() {
+    let (bytes, _) = heat_vpcf(&with_operators(66, vec![class("C_OP_Decay", vec![])]), &stops()).unwrap();
+    let data = s2_resource::Resource::parse(&bytes).unwrap().data().unwrap().to_vec();
+    let root = s2_kv3::decode(&data).unwrap().to_value();
+    let Some(s2_kv3::Value::Array(ops)) = root.get("m_Operators") else { panic!("no operators") };
+    let json = |v: &s2_kv3::Value| dl_vfx::to_json(v);
+    assert_eq!(ops.len(), 2);
+    assert_eq!(
+        json(&ops[1]),
+        serde_json::json!({
+            "_class": "C_OP_SetVec",
+            "m_InputValue": {
+                "m_nType": "PVEC_TYPE_FLOAT_INTERP_GRADIENT",
+                "m_FloatInterp": { "m_nType": "PF_TYPE_PARTICLE_AGE_NORMALIZED" },
+                "m_Gradient": { "m_Stops": [
+                    { "m_flPosition": 0.0, "m_Color": [255.0, 255.0, 255.0] },
+                    { "m_flPosition": 1.0, "m_Color": [128.0, 0.0, 0.0] },
+                ] },
+            },
+        })
+    );
+}
