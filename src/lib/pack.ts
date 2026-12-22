@@ -57,7 +57,13 @@ export type OwnPack = { at?: number; from?: string; has_saved: boolean; base: bo
 const ADDS = "Start from this file as it is: further changes add to what is in it.";
 
 /** What to ask after a mod was opened; null = nothing. `restore` brings the saved changes back. */
-export function savedQuestion(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack }): Question | null {
+export function savedQuestion(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack; dirty?: boolean }): Question | null {
+  const q = questionOf(s);
+  if (!s.dirty || !q?.choices.some((c) => c.id === "restore")) return q;
+  return { ...q, text: `${q.text}\n\nThey take the place of the changes made since you opened the mod, which are not saved. Undo brings those back.` };
+}
+
+function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack }): Question | null {
   const own = s.own_pack;
   const on = own?.at ? ` on ${when(own.at)}` : "";
   const start = { id: "start", label: "Start from this file as it is" };

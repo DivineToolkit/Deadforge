@@ -80,3 +80,10 @@ test("a pack with your saved changes in it offers to go on with them or to start
   assert.match(q(undefined, { other_mod: true }).text, /another mod/);
   assert.equal(savedQuestion({}), null);
 });
+
+test("restoring over newer changes says what happens to them", () => {
+  assert.doesNotMatch(savedQuestion({ unloaded_save: true }).text, /take the place/);
+  assert.match(savedQuestion({ unloaded_save: true, dirty: true }).text, /take the place of the changes made since.*Undo brings those back/);
+  const bare = { at: AT, has_saved: true, base: false, newer: false };
+  assert.doesNotMatch(savedQuestion({ unloaded_save: true, dirty: true, own_pack: bare }).text, /take the place/);
+});

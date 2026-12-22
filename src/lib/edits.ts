@@ -228,9 +228,10 @@ export async function offerSaved(): Promise<void> {
   }
 }
 
-/** The Restore button: asks first when the file has the saved changes in it already. */
+/** The Restore button: asks first when the file has the saved changes in it already, or there are newer ones that are not saved. */
 export async function restoreSaved(): Promise<void> {
-  if ((await coreInvoke<EditState>("edit_state")).own_pack) return offerSaved();
+  const now = await coreInvoke<EditState>("edit_state");
+  if (now.own_pack || now.dirty) return offerSaved();
   await restoreEdits();
   toast("Saved changes restored");
 }

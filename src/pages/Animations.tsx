@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { invoke, useExternalEdits } from "../lib/edits";
+import { invoke, notifyEdits, useExternalEdits } from "../lib/edits";
 import type { AddonsInfo } from "../lib/pack";
 import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { clipFolder, clipName, graphLabel, homeFolder, screenOf, words } from "../lib/animNames";
@@ -47,6 +47,8 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const loadHeroes = async () => {
     const id = ++request.current;
     const hs = await invoke<AnimHero[]>("anim_heroes");
+    // A repair is a change of the mod: the bar shows it as not saved.
+    if (hs.some((x) => x.cameras?.changed.length || x.physics_dropped?.length)) notifyEdits();
     // A drop is told only once, so keep it even from a reply that came too late.
     const gone = mod.current === epoch ? hs.flatMap((x) => x.physics_dropped ?? []) : [];
     if (gone.length) setLost((cur) => [...new Set([...cur, ...gone])]);

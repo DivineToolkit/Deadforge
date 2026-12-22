@@ -69,19 +69,20 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
     return () => window.removeEventListener("df-do", h);
   });
   if (!opened || !st) return toast ? <div className="edit-toast">{toast}</div> : null;
-  const restoreOffer = st.saved && (st.unloaded_save || st.edits === 0) && !st.dirty;
+  const canRestore = st.saved && (st.unloaded_save || (st.edits === 0 && !st.dirty));
   const none = !st.edits && !st.dirty;
   return (
     <>
       <div className={"edit-bar" + (st.dirty ? " dirty" : "")}>
-        {restoreOffer ? (
+        {canRestore && (
           <>
             <span title="You saved changes for this mod before">Saved changes</span>
-            <button className="small-btn primary" disabled={busy} onClick={() => restoreSaved().catch((e) => say(String(e)))}>
+            <button className={"small-btn" + (st.dirty ? " ghost" : " primary")} disabled={busy} onClick={() => restoreSaved().catch((e) => say(String(e)))}>
               <RotateCcw size={13} /> Restore
             </button>
           </>
-        ) : (
+        )}
+        {(!canRestore || st.dirty) && (
           <>
             <span className="edit-dot" />
             <span>
