@@ -10,7 +10,7 @@ use s2_vpk::Layers;
 use serde::{Deserialize, Serialize};
 
 use super::physics::{PhysEdit, PhysSettings};
-use super::{AnimEdit, Edits, ModelEdit, TexEdit, VfxEdit};
+use super::{AnimEdit, Edits, MatEdit, ModelEdit, TexEdit, VfxEdit};
 
 /// The format this build writes and reads.
 pub const FORMAT: u64 = 2;
@@ -53,6 +53,7 @@ enum Saved {
     Particle { path: String, changed: usize, skipped: usize, hidden: bool },
     ModelSwap { target: String, source: String, model: String, missing: Vec<String> },
     Texture { path: String, transparent: f32 },
+    Material { path: String, textures: BTreeSet<String> },
     Graph { path: String, swaps: BTreeMap<String, String>, loops: Vec<(usize, bool)> },
     Clip { path: String, soft: bool, template: Option<String>, placed: Option<(String, String, String)> },
     Physics { path: String, settings: PhysSettings, skipped: usize },
@@ -161,6 +162,9 @@ fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, belo
     for (p, x) in e.tex_edits.iter() {
         add(Kind::Texture, Saved::Texture { path: p.clone(), transparent: x.transparent }, vec![(p, &x.bytes)])?;
     }
+    for (p, x) in e.mat_edits.iter() {
+        add(Kind::Texture, Saved::Material { path: p.clone(), textures: x.textures.clone() }, vec![(p, &x.bytes)])?;
+    }
     for (p, x) in e.anim_edits.iter() {
         let graph = Saved::Graph { path: p.clone(), swaps: x.swaps.clone(), loops: x.loops.iter().map(|(k, v)| (*k, *v)).collect() };
         add(Kind::Graph, graph, vec![(p, &x.bytes)])?;
@@ -214,6 +218,10 @@ fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, Strin
             Saved::Texture { path, transparent } => {
                 let bytes = blob(one(&path)?)?;
                 e.tex_edits.insert(path, TexEdit { bytes, transparent });
+            }
+            Saved::Material { path, textures } => {
+                let bytes = blob(one(&path)?)?;
+                e.mat_edits.insert(path, MatEdit { bytes, textures });
             }
             Saved::Graph { path, swaps, loops } => {
                 let bytes = blob(one(&path)?)?;
@@ -281,6 +289,7 @@ mod tests {
         let swap = ModelEdit { source: "C:/src_dir.vpk".into(), model: "models/s.vmdl_c".into(), files, missing: vec!["models/gone.vmat_c".into()] };
         e.model_edits.insert("models/t.vmdl_c".into(), swap);
         e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("shared"), transparent: 0.3 });
+        e.mat_edits.insert("models/a.vmat_c".into(), MatEdit { bytes: b("material"), textures: ["panorama/i.vtex_c".to_string()].into() });
         let swaps = BTreeMap::from([("x".to_string(), "y".to_string())]);
         e.anim_edits.insert("models/g.vnmgraph_c".into(), AnimEdit { swaps, loops: BTreeMap::from([(2, true), (5, false)]), bytes: b("graph") });
         e.clip_edits.insert("models/c.vnmclip_c".into(), b("clip"));
@@ -310,10 +319,11 @@ mod tests {
         let m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         assert_eq!((&m["format"], &m["game_build"], &m["vpk"]), (&json!(2), &json!(27334807), &json!("C:/mods/pak99_dir.vpk")));
         let kinds: Vec<&str> = m["edits"].as_array().unwrap().iter().map(|x| x["kind"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["voice", "voice", "voice", "particle", "model_swap", "texture", "graph", "clip", "clip", "physics"]);
+        assert_eq!(kinds, ["voice", "voice", "voice", "particle", "model_swap", "texture", "material", "graph", "clip", "clip", "physics"]);
         assert!(back.voice_events.is_empty());
-        assert_eq!(blobs(&dir).len(), 8, "one blob per content");
-        assert_eq!(names.0.len(), 9, "one name per blob the edits hold");
+        assert_eq!(back.mat_edits["models/a.vmat_c"].textures, ["panorama/i.vtex_c".to_string()].into());
+        assert_eq!(blobs(&dir).len(), 9, "one blob per content");
+        assert_eq!(names.0.len(), 10, "one name per blob the edits hold");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -329,7 +339,7 @@ mod tests {
         let first = std::fs::metadata(&graph).unwrap().modified().unwrap();
         e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit { bytes: b("new picture"), transparent: 0.0 });
         write(&dir, "v", None, &e, &none, &mut names).unwrap();
-        let mut want: Vec<String> = ["voice a", "silence", "recolored", "model", "shared", "graph", "clip", "physics", "new picture"]
+        let mut want: Vec<String> = ["voice a", "silence", "recolored", "model", "shared", "material", "graph", "clip", "physics", "new picture"]
             .iter()
             .map(|s| format!("{}.bin", BlobStore::name(s.as_bytes())))
             .collect();
@@ -348,7 +358,9 @@ mod tests {
         let graph = BlobStore::name(b"graph");
         std::fs::write(dir.join("blobs").join(format!("{graph}.bin")), b"grapH").unwrap();
         assert_eq!(read(&dir).err().unwrap(), format!("blobs/{graph}.bin: the bytes do not match the name: the blob is damaged"));
-        for (at, want) in [(3, "edit 4 has no blob for particles/p.vpcf_c"), (5, "edit 6 has no blob for panorama/i.vtex_c")] {
+        for (at, want) in
+            [(3, "edit 4 has no blob for particles/p.vpcf_c"), (5, "edit 6 has no blob for panorama/i.vtex_c"), (6, "edit 7 has no blob for models/a.vmat_c")]
+        {
             let mut m: Value = serde_json::from_slice(&text).unwrap();
             m["edits"][at]["out"] = json!({});
             std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();

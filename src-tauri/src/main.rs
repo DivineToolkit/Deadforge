@@ -85,6 +85,8 @@ struct Edits {
     /// Textures given a new alpha or picture, hero titles and name files: path -> the rebuilt file
     /// and how much of it is see-through.
     tex_edits: Shared<std::collections::BTreeMap<String, TexEdit>>,
+    /// Materials rewritten by an alpha patch: `.vmat_c` path -> the new file and the texture edits made with it.
+    mat_edits: Shared<std::collections::BTreeMap<String, MatEdit>>,
     /// Animation graph variations with swapped clips: graph path -> swaps (original clip -> new
     /// clip) and the rebuilt file.
     anim_edits: Shared<std::collections::BTreeMap<String, AnimEdit>>,
@@ -113,6 +115,7 @@ impl Edits {
             && Shared::ptr_eq(&self.voice_events, &other.voice_events)
             && Shared::ptr_eq(&self.vfx_edits, &other.vfx_edits)
             && Shared::ptr_eq(&self.tex_edits, &other.tex_edits)
+            && Shared::ptr_eq(&self.mat_edits, &other.mat_edits)
             && Shared::ptr_eq(&self.anim_edits, &other.anim_edits)
             && Shared::ptr_eq(&self.clip_edits, &other.clip_edits)
             && Shared::ptr_eq(&self.soft_clips, &other.soft_clips)
@@ -146,6 +149,13 @@ struct AnimEdit {
 struct TexEdit {
     bytes: Blob,
     transparent: f32,
+}
+
+/// A material and the texture edits that go with it: reverting or dropping one drops them all.
+#[derive(Clone)]
+struct MatEdit {
+    bytes: Blob,
+    textures: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -200,6 +210,7 @@ fn view_of(layers: Arc<Layers>, e: &Edits) -> View {
         .with(Kind::Particle, files(&e.vfx_edits, |x| &x.bytes))
         .with(Kind::ModelSwap, models)
         .with(Kind::Texture, files(&e.tex_edits, |x| &x.bytes))
+        .with(Kind::Texture, files(&e.mat_edits, |x| &x.bytes))
         .with(Kind::Graph, files(&e.anim_edits, |x| &x.bytes))
         .with(Kind::Clip, files(&e.clip_edits, |b| b))
         .with(Kind::Physics, files(&e.phys_edits, |x| &x.bytes))
@@ -531,19 +542,31 @@ fn texture_edits(state: State<AppState>) -> Vec<TexEditInfo> {
     state.edits().tex_edits.iter().map(|(p, e)| TexEditInfo { path: p.clone(), transparent: e.transparent }).collect()
 }
 
+/// Drops `paths` (`None` = every texture), with the materials made with them and their other textures.
+fn revert_textures(e: &mut Edits, paths: Option<&[String]>) {
+    let Some(paths) = paths else {
+        e.tex_edits.clear();
+        e.mat_edits.clear();
+        return;
+    };
+    let mut gone: std::collections::BTreeSet<String> = paths.iter().cloned().collect();
+    let mats: Vec<String> = e.mat_edits.iter().filter(|(_, m)| m.textures.iter().any(|t| gone.contains(t))).map(|(p, _)| p.clone()).collect();
+    for m in mats {
+        if let Some(x) = e.mat_edits.remove(&m) {
+            gone.extend(x.textures);
+        }
+    }
+    for p in gone {
+        if e.tex_edits.contains_key(&p) {
+            e.tex_edits.remove(&p);
+        }
+    }
+}
+
 /// Drop patched textures (`None` = all of them).
 #[tauri::command]
 fn texture_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, paths: Option<Vec<String>>, state: State<AppState>) {
-    {
-        let mut g = held(&state.store);
-        let edits = &mut g.tex_edits;
-        match paths {
-            Some(p) => p.iter().for_each(|x| {
-                edits.remove(x);
-            }),
-            None => edits.clear(),
-        }
-    }
+    revert_textures(&mut held(&state.store), paths.as_deref());
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
 }
@@ -2534,7 +2557,7 @@ struct ModelEditInfo {
 /// An edit dropped because the file it was made on was swapped or the swap reverted.
 #[derive(Serialize)]
 struct Dropped {
-    /// `voice`, `particle`, `model` (an older swap), `texture`, `graph`, `clip` or `physics`.
+    /// `voice`, `particle`, `model` (an older swap), `texture`, `material`, `graph`, `clip` or `physics`.
     kind: &'static str,
     path: String,
 }
@@ -2575,7 +2598,16 @@ fn drop_built_on(e: &mut Edits, paths: &std::collections::BTreeSet<String>, brin
         out.push(Dropped { kind: "voice", path });
     }
     take(&mut e.vfx_edits, brings, "particle", &mut out);
-    take(&mut e.tex_edits, paths, "texture", &mut out);
+    // A material goes with its textures, whichever of them the swap touches.
+    let mats: Vec<String> =
+        e.mat_edits.iter().filter(|(p, m)| paths.contains(*p) || m.textures.iter().any(|t| paths.contains(t))).map(|(p, _)| p.clone()).collect();
+    let mut tex = paths.clone();
+    tex.extend(mats.iter().filter_map(|m| e.mat_edits.get(m)).flat_map(|m| m.textures.iter().cloned()));
+    take(&mut e.tex_edits, &tex, "texture", &mut out);
+    for path in mats {
+        e.mat_edits.remove(&path);
+        out.push(Dropped { kind: "material", path });
+    }
     take(&mut e.anim_edits, paths, "graph", &mut out);
     // A clip goes with its soft, template and placed entries.
     let clips: std::collections::BTreeSet<String> = e
@@ -3120,8 +3152,8 @@ mod gameinfo_tests {
 #[cfg(test)]
 mod store_tests {
     use super::{
-        clear_for_swap, drop_built_on, load_saved, physics::PhysEdit, resync_dropped, sync_voice_events, view_of, AnimEdit, Blob, Edits, EventsMap, Kind,
-        Layers, ModelEdit, TexEdit, VfxEdit, VpkArchive,
+        clear_for_swap, drop_built_on, load_saved, physics::PhysEdit, resync_dropped, revert_textures, sync_voice_events, view_of, AnimEdit, Blob, Edits,
+        EventsMap, Kind, Layers, MatEdit, ModelEdit, TexEdit, VfxEdit, VpkArchive,
     };
     use dl_voice::testdata::{clip, events};
     use s2_kv3::Value;
@@ -3290,6 +3322,53 @@ mod store_tests {
         let files: BTreeSet<String> = ["m/b.vmdl_c", "m/b.vtex_c"].map(String::from).into();
         assert!(clear_for_swap(&mut e, "m/b.vmdl_c", &files).is_empty());
         assert!(e.same_as(&kept));
+    }
+
+    fn mat(textures: &[&str]) -> MatEdit {
+        MatEdit { bytes: Blob::from_static(b"m"), textures: textures.iter().map(|t| t.to_string()).collect() }
+    }
+
+    #[test]
+    fn a_material_edit_goes_with_its_textures() {
+        let mut e = Edits::default();
+        for t in ["m/a.vtex_c", "m/a_metal.vtex_c", "m/b.vtex_c", "m/c.vtex_c"] {
+            e.tex_edits.insert(t.into(), tex());
+        }
+        e.mat_edits.insert("m/a.vmat_c".into(), mat(&["m/a.vtex_c", "m/a_metal.vtex_c"]));
+        e.mat_edits.insert("m/c.vmat_c".into(), mat(&["m/c.vtex_c"]));
+        // The swap brings the material: the patch goes whole, textures first.
+        let dropped = drop_built_on(&mut e.clone(), &["m/a.vmat_c".to_string()].into(), &Default::default());
+        let gone: Vec<(&str, &str)> = dropped.iter().map(|d| (d.kind, d.path.as_str())).collect();
+        assert_eq!(gone, [("texture", "m/a.vtex_c"), ("texture", "m/a_metal.vtex_c"), ("material", "m/a.vmat_c")]);
+        // It brings one of its textures: the same.
+        let dropped = drop_built_on(&mut e, &["m/a_metal.vtex_c".to_string()].into(), &Default::default());
+        assert_eq!(dropped.len(), 3);
+        assert_eq!(e.tex_edits.keys().collect::<Vec<_>>(), ["m/b.vtex_c", "m/c.vtex_c"]);
+        assert_eq!(e.mat_edits.keys().collect::<Vec<_>>(), ["m/c.vmat_c"]);
+        // Reverting one texture of a patch reverts all of it.
+        revert_textures(&mut e, Some(&["m/c.vtex_c".to_string()]));
+        assert_eq!(e.tex_edits.keys().collect::<Vec<_>>(), ["m/b.vtex_c"]);
+        assert!(e.mat_edits.is_empty());
+        e.mat_edits.insert("m/a.vmat_c".into(), mat(&["m/b.vtex_c"]));
+        revert_textures(&mut e, None);
+        assert!(e.tex_edits.is_empty() && e.mat_edits.is_empty());
+    }
+
+    #[test]
+    fn a_material_edit_is_packed_and_undone() {
+        let (_game, layers) = game_with("material", vec![("m/a.vmat_c".into(), b"old".to_vec())]);
+        let mut e = Edits::default();
+        let mut history = dl_workspace::History::new(30);
+        history.checkpoint("add transparency".into(), e.clone());
+        e.mat_edits.insert("m/a.vmat_c".into(), mat(&[]));
+        assert_eq!(view_of(layers.clone(), &e).current("m/a.vmat_c").unwrap(), Blob::from_static(b"m"));
+        assert_eq!(view_of(layers.clone(), &e).below(Kind::Texture, "m/a.vmat_c").unwrap(), Blob::from_static(b"old"));
+        assert!(view_of(layers.clone(), &e).edits().contains_key("m/a.vmat_c"));
+        let after = e.clone();
+        let (_, back) = history.undo(e).unwrap();
+        assert!(back.mat_edits.is_empty() && !back.same_as(&after));
+        let (_, again) = history.redo(back).unwrap();
+        assert!(again.same_as(&after));
     }
 
     #[test]

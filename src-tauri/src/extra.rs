@@ -38,6 +38,7 @@ fn count(s: &AppState) -> usize {
     e.voice_edits.len()
         + e.vfx_edits.len()
         + crate::select::edit_count(e.tex_edits.keys())
+        + e.mat_edits.len()
         + e.anim_edits.len()
         + e.clip_edits.len()
         + e.model_edits.len()
