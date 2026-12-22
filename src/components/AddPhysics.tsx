@@ -5,7 +5,7 @@ import type { AddChain, PhysSettings } from "./PhysicsViewer";
 import { JIGGLES, jiggleGuess, kindGuess, KINDS, presetOr } from "./physPresets";
 import KindPicker from "./KindPicker";
 
-export type AddBone = { name: string; parent: number; pos: [number, number, number]; cloth: "moving" | "fixed" | null; body: boolean; /** Some of the mesh moves with it. */ skinned?: boolean };
+export type AddBone = { name: string; parent: number; pos: [number, number, number]; cloth: "moving" | "fixed" | null; body: boolean; /** Some of the mesh moves with it. */ skinned?: boolean; /** Why it is not listed on its own. */ hidden?: string };
 export type AddInfo = { bones: AddBone[]; body: { bone: string; used: boolean }[] };
 
 /** Names that are usually meant to swing: listed first. */
@@ -97,6 +97,12 @@ export function AddPhysicsList({
     const shown = new Set(offer.bones.filter((b) => b.skinned !== false).map((b) => b.name));
     return chainsOf(offer.bones).filter((c) => c.some((b) => shown.has(b)));
   }, [offer]);
+  const unlisted = useMemo(() => {
+    const listed = new Set(chains.flat());
+    const why = new Map<string, number>();
+    for (const b of offer.bones) if (b.hidden && !listed.has(b.name)) why.set(b.hidden, (why.get(b.hidden) ?? 0) + 1);
+    return [...why].map(([reason, n]) => `${reason} (${n})`).join("; ");
+  }, [offer, chains]);
   const taken = new Set(settings.added.flatMap((c) => c.bones));
   const q = find.trim().toLowerCase();
   // A side branch of something that swings just rides along with it.
@@ -180,6 +186,7 @@ export function AddPhysicsList({
             show {hidden} other bones
           </button>
         )}
+        {unlisted && <p className="muted small">Bones not listed: {unlisted}.</p>}
       </div>
       {bodyFree.length > 0 && (
         <>

@@ -1044,6 +1044,19 @@ fn new_physics_goes_just_before_the_block_map() {
 }
 
 #[test]
+fn hidden_bones_say_why() {
+    let sk = |names: &[&str]| -> Vec<String> { names.iter().map(|n| n.to_string()).collect() };
+    let names = sk(&["pelvis", "skirt_1"]);
+    let bone = |i: usize| offer(&small_model(1)).unwrap().bones.swap_remove(i);
+    assert_eq!((bone(0).name, bone(0).hidden), (names[0].clone(), Some("already holds physics in place")));
+    assert_eq!((bone(1).name, bone(1).hidden), (names[1].clone(), Some("already has physics")));
+    // The first reason that applies: the body, then physics, then the mesh.
+    assert_eq!(why_hidden(true, Some("moving"), false), Some("carries the body, a weapon or the camera"));
+    assert_eq!(why_hidden(false, None, false), Some("moves no part of the mesh"));
+    assert_eq!(why_hidden(false, None, true), None);
+}
+
+#[test]
 fn tune_refuses_physics_the_control_block_does_not_name() {
     let settings: crate::physics::PhysSettings = serde_json::from_value(serde_json::json!({ "groups": { "b:skirt": { "stiffness": 0.5 } } })).unwrap();
     assert!(crate::physics::tune(small_model_with(1, true), &settings, &[]).unwrap().is_some());

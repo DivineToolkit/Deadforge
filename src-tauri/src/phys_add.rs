@@ -104,6 +104,9 @@ pub struct AddBone {
     body: bool,
     /// Some of the mesh moves with it (moving a bone that carries none shows nothing).
     skinned: bool,
+    /// Why the list does not offer it by itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hidden: Option<&'static str>,
 }
 
 /// A body shape (from the model's own ragdoll) that cloth can be made to hit.
@@ -1314,6 +1317,16 @@ pub fn preview_extras(bytes: &[u8]) -> (usize, Vec<Jiggle>, Vec<Twist>) {
     (num(&fe, "m_nRotLockStaticNodes"), jiggles, twists)
 }
 
+/// The first reason that keeps a bone off the "Add physics" list.
+fn why_hidden(body: bool, cloth: Option<&str>, skinned: bool) -> Option<&'static str> {
+    match (body, cloth) {
+        (true, _) => Some("carries the body, a weapon or the camera"),
+        (_, Some("fixed")) => Some("already holds physics in place"),
+        (_, Some(_)) => Some("already has physics"),
+        _ => (!skinned).then_some("moves no part of the mesh"),
+    }
+}
+
 /// The bones and body shapes that "Add physics" offers.
 pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     one_physics(bytes)?;
@@ -1333,13 +1346,11 @@ pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     let skinned = skinned_bones(&body_vertices(&model)?, &sk.names);
     let bones = (0..sk.names.len())
         .zip(locked)
-        .map(|(i, body)| AddBone {
-            name: sk.names[i].clone(),
-            parent: sk.parents[i].map_or(-1, |p| p as i32),
-            pos: sk.poses[i].position,
-            cloth: cloth(&sk.names[i]),
-            body,
-            skinned: skinned.as_ref().is_none_or(|s| s.contains(&sk.names[i])),
+        .map(|(i, body)| {
+            let name = sk.names[i].clone();
+            let (cloth, skinned) = (cloth(&name), skinned.as_ref().is_none_or(|s| s.contains(&name)));
+            let hidden = why_hidden(body, cloth, skinned);
+            AddBone { name, parent: sk.parents[i].map_or(-1, |p| p as i32), pos: sk.poses[i].position, cloth, body, skinned, hidden }
         })
         .collect();
     let used: HashSet<&str> = RIGIDS.iter().flat_map(|k| list(fe, k)).filter_map(|c| names.get(num(c, "nNode"))).map(text).collect();
