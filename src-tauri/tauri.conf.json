@@ -32,6 +32,10 @@
     "targets": ["nsis"],
     "publisher": "ceerel",
     "copyright": "Made by ceerel",
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
     "category": "Utility",
     "shortDescription": "Deadlock mod editor",
     "longDescription": "Deadforge: edit, recolor, extract and pack Deadlock mods. Made by ceerel.",

@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Heart } from "lucide-react";
 import { CacheSettings } from "../components/GameCache";
 import logoUrl from "../assets/logo.png";
 import { Check } from "lucide-react";
+import { toast } from "../lib/toast";
 import { forget, LAYOUTS, resetSettings, setSettings, THEMES, useSettings, type Settings as S } from "../lib/settings";
 
 function Toggle({ k, title, text }: { k: keyof S; title: string; text: string }) {
@@ -21,6 +23,11 @@ function Toggle({ k, title, text }: { k: keyof S; title: string; text: string })
 
 export default function Settings({ startTour }: { startTour: () => void }) {
   const s = useSettings();
+  const [notices, setNotices] = useState<string | null>(null);
+  const showNotices = () => {
+    if (notices != null) return setNotices(null);
+    import("../../THIRD-PARTY-NOTICES.txt?raw").then((m) => setNotices(m.default)).catch((e) => toast(String(e)));
+  };
   return (
     <div className="settings">
       <div>
@@ -141,11 +148,17 @@ export default function Settings({ startTour }: { startTour: () => void }) {
           <span>
             Made by <b>ceerel</b>. If it saved you time, you can chip in for a new guitar.
           </span>
+          <span>Uses LAME (LGPL) for MP3 encoding.</span>
+          <span>Not affiliated with or endorsed by Valve. Deadlock's assets belong to Valve.</span>
         </div>
+        <button aria-expanded={notices != null} onClick={showNotices}>
+          Licences
+        </button>
         <button className="primary" onClick={() => invoke("open_kofi").catch(() => {})}>
           <Heart size={14} /> Support on Ko-fi
         </button>
       </section>
+      {notices != null && <pre className="set-card notices">{notices}</pre>}
 
       <section className="set-card">
         <h2>Help</h2>
