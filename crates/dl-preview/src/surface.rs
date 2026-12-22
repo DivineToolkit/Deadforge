@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{DynamicImage, RgbaImage};
+use s2_material::alpha::{color_alpha, AlphaMeaning, AlphaMode};
 use s2_material::{Kind, Material, Value};
 use s2_texture::{Pixels, Texture};
 use serde_json::{json, Map, Value as Json};
@@ -73,6 +74,10 @@ struct Sheen {
 struct Look {
     tint: [f32; 3],
     alpha: Alpha,
+    /// The alpha a cut-out starts at.
+    cutoff: f32,
+    opacity: f32,
+    both_sides: bool,
     metal: f32,
     rough: f32,
     unlit: bool,
@@ -93,6 +98,9 @@ impl Default for Look {
         Look {
             tint: [1.0; 3],
             alpha: Alpha::Opaque,
+            cutoff: 0.5,
+            opacity: 1.0,
+            both_sides: false,
             metal: 0.0,
             rough: 1.0,
             unlit: false,
@@ -153,13 +161,19 @@ fn look(m: &Material) -> Look {
     let p = Params(m);
     let shader = m.shader().to_ascii_lowercase();
     let (pbr, layered) = (shader == "pbr.vfx", shader.starts_with("environment_"));
-    let alpha = if ["F_ADVANCED_TRANSLUCENCY", "F_ADDITIVE_BLEND", "F_TRANSLUCENT"].iter().any(|f| p.on(f)) {
-        Alpha::Blend
-    } else if p.on("F_ALPHA_TEST") {
-        Alpha::Mask
-    } else {
-        Alpha::Opaque
+    let known = color_alpha(m);
+    let alpha = match known.as_ref().map(|k| k.meaning) {
+        Some(AlphaMeaning::Translucency(AlphaMode::AlphaTest)) => Alpha::Mask,
+        Some(AlphaMeaning::Translucency(_) | AlphaMeaning::Conflicting) => Alpha::Blend,
+        _ if p.on("F_ADVANCED_TRANSLUCENCY") || p.on("F_ADDITIVE_BLEND") => Alpha::Blend,
+        Some(_) => Alpha::Opaque,
+        None if p.on("F_TRANSLUCENT") => Alpha::Blend,
+        None if p.on("F_ALPHA_TEST") => Alpha::Mask,
+        None => Alpha::Opaque,
     };
+    let number = |name: Option<&str>| name.and_then(|n| p.float(n));
+    let cutoff = number(known.as_ref().map_or(Some("g_flAlphaTestReference"), |k| k.reference)).unwrap_or(0.5);
+    let opacity = number(known.as_ref().and_then(|k| k.opacity)).filter(|_| alpha == Alpha::Blend).unwrap_or(1.0);
     let sheen = p.on("F_SHEEN").then(|| Sheen {
         tint: p.rgb("g_vSheenColorTint1").unwrap_or([1.0; 3]),
         color: p.rgb("TextureSheenColor1").unwrap_or([1.0; 3]),
@@ -205,6 +219,9 @@ fn look(m: &Material) -> Look {
     Look {
         tint: p.rgb("g_vColorTint1").unwrap_or([1.0; 3]),
         alpha,
+        cutoff,
+        opacity,
+        both_sides: p.on("F_RENDER_BACKFACES"),
         metal: p.vector("TextureMetalness1").map(|v| v[0]).or(p.float("g_flMetalness")).unwrap_or(0.0),
         rough: p.vector("TextureRoughness1").map_or(1.0, |v| v[0]),
         unlit: p.on("F_UNLIT"),
@@ -229,7 +246,7 @@ impl Look {
         let index = |t: usize| json!({ "index": t });
         let fraction = |c: [f32; 3]| c.map(|x| x.clamp(0.0, 1.0));
         let [r, gr, b] = fraction(self.tint);
-        let mut pbr = json!({ "baseColorFactor": [r, gr, b, 1.0] });
+        let mut pbr = json!({ "baseColorFactor": [r, gr, b, self.opacity.clamp(0.0, 1.0)] });
         if let Some(t) = texture("color") {
             pbr["baseColorTexture"] = index(t);
         }
@@ -251,7 +268,8 @@ impl Look {
         let mut extensions = Map::new();
         if let Some(t) = texture("glow") {
             m["emissiveTexture"] = index(t);
-            m["emissiveFactor"] = fraction(self.glow).to_vec().into();
+            // The extension only makes it brighter.
+            m["emissiveFactor"] = fraction(self.glow.map(|c| c * self.glow_scale.clamp(0.0, 1.0))).to_vec().into();
             if self.glow_scale > 1.0 {
                 extensions.insert("KHR_materials_emissive_strength".into(), json!({ "emissiveStrength": self.glow_scale }));
             }
@@ -279,9 +297,15 @@ impl Look {
         if self.glass.is_none() {
             match self.alpha {
                 Alpha::Opaque => {}
-                Alpha::Mask => m["alphaMode"] = "MASK".into(),
+                Alpha::Mask => {
+                    m["alphaMode"] = "MASK".into();
+                    m["alphaCutoff"] = self.cutoff.clamp(0.0, 1.0).into();
+                }
                 Alpha::Blend => m["alphaMode"] = "BLEND".into(),
             }
+        }
+        if self.both_sides {
+            m["doubleSided"] = true.into();
         }
         let textures: Map<String, Json> = EXTRA_TEXTURES.iter().filter_map(|n| Some((n.to_string(), texture(n)?.into()))).collect();
         if !(self.ints.is_empty() && self.vectors.is_empty() && textures.is_empty()) {
@@ -504,8 +528,12 @@ mod tests {
         assert!(of("pbr.vfx", &[]).at("alphaMode").is_null());
         assert_eq!(of("pbr.vfx", &[("F_ALPHA_TEST", 1)]).at("alphaMode"), "MASK");
         for f in ["F_TRANSLUCENT", "F_ADDITIVE_BLEND", "F_ADVANCED_TRANSLUCENCY"] {
-            assert_eq!(of("pbr.vfx", &[(f, 1), ("F_ALPHA_TEST", 1)]).at("alphaMode"), "BLEND", "{f}");
+            assert_eq!(of("other.vfx", &[(f, 1), ("F_ALPHA_TEST", 1)]).at("alphaMode"), "BLEND", "{f}");
+            assert_eq!(of("pbr.vfx", &[(f, 1)]).at("alphaMode"), "BLEND", "{f}");
         }
+        assert_eq!(of("other.vfx", &[("F_ALPHA_TEST", 1)]).at("alphaMode"), "MASK");
+        assert_eq!(of("pbr.vfx", &[("F_RENDER_BACKFACES", 1)]).at("doubleSided"), true);
+        assert!(of("pbr.vfx", &[("F_RENDER_BACKFACES", 0)]).at("doubleSided").is_null());
         for m in [of("pbr.vfx", &[("F_GLASS", 1), ("F_TRANSLUCENT", 1)]), of("some_glass.vfx", &[])] {
             assert!(m.at("alphaMode").is_null());
             m.near("extensions/KHR_materials_transmission/transmissionFactor", &[0.9]);
@@ -513,6 +541,32 @@ mod tests {
             assert_eq!(m.0["extensionsUsed"], json!(["KHR_materials_ior", "KHR_materials_transmission"]));
         }
         assert!(of("pbr.vfx", &[("F_UNLIT", 1)]).at("extensions/KHR_materials_unlit").is_object());
+    }
+
+    #[test]
+    fn cutoff_and_opacity_are_the_materials_own() {
+        let of = |shader: &str, flag: &str, floats: &[(&str, f32)]| made(material(shader, &[(flag, 1)], floats, &[], &[]), &[]);
+        let own = [("g_flAlphaTestReference1", 0.25), ("g_flOpacityScale1", 0.75), ("g_flAlphaTestReference", 0.125)];
+        for (shader, floats, want) in [("pbr.vfx", &own[..], 0.25), ("generic.vfx", &own[..], 0.125), ("other.vfx", &own[..], 0.125), ("pbr.vfx", &[][..], 0.5)]
+        {
+            let m = of(shader, "F_ALPHA_TEST", floats);
+            m.near("alphaCutoff", &[want]);
+            m.near("pbrMetallicRoughness/baseColorFactor", &[1.0; 4]);
+        }
+        let m = of("pbr.vfx", "F_TRANSLUCENT", &own);
+        assert!(m.at("alphaCutoff").is_null());
+        m.near("pbrMetallicRoughness/baseColorFactor", &[1.0, 1.0, 1.0, 0.75]);
+        of("pbr.vfx", "F_NOTHING", &own).near("pbrMetallicRoughness/baseColorFactor", &[1.0; 4]);
+    }
+
+    #[test]
+    fn alpha_that_is_no_opacity_is_left_out() {
+        // A tint mask, and a channel nothing fills: these shaders have no cut-outs or no flag set.
+        for (shader, slot, flags) in [("environment_texture_set.vfx", "g_tColor1", &[("F_ALPHA_TEST", 1)][..]), ("generic.vfx", "g_tColor", &[][..])] {
+            let m = made(material(shader, flags, &[], &[], &[(slot, "t.vtex")]), &[("t", 8, RED)]);
+            assert_eq!((m.picture(COLOR), m.at("alphaMode")), (Some((8, [200, 0, 0, 255])), &Json::Null), "{shader}");
+            assert_eq!(m.picture(BOTH), None, "{shader}");
+        }
     }
 
     #[test]
@@ -525,6 +579,7 @@ mod tests {
         m.near("emissiveFactor", &[0.5, 1.0, 0.25]);
         m.near("extensions/KHR_materials_emissive_strength/emissiveStrength", &[3.0]);
         assert!(of(8, 1.0).at("extensions").is_null());
+        of(8, 0.5).near("emissiveFactor", &[0.25, 0.5, 0.125]);
         assert!(of(4, 3.0).at("emissiveFactor").is_null() && of(4, 3.0).at("extensions").is_null());
     }
 

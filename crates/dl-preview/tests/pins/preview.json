@@ -180,7 +180,7 @@
     "alpha": "MASK",
     "color": [1.0,1.0,1.0,1.0],
     "cutoff": 0.5,
-    "double": false,
+    "double": true,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
@@ -195,7 +195,7 @@
     "alpha": "MASK",
     "color": [1.0,1.0,1.0,1.0],
     "cutoff": 0.5,
-    "double": false,
+    "double": true,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
@@ -210,7 +210,7 @@
     "alpha": "MASK",
     "color": [1.0,1.0,1.0,1.0],
     "cutoff": 0.5,
-    "double": false,
+    "double": true,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
@@ -667,7 +667,7 @@
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
-    "double": false,
+    "double": true,
     "extensions": {
      "KHR_materials_sheen": {
       "sheenColorFactor": [1.0,1.0,1.0],
@@ -1137,8 +1137,8 @@
     "TextureRimLightMask1": [0.0,0.0,0.0,0.0],
     "alpha": "MASK",
     "color": [1.0,1.0,1.0,1.0],
-    "cutoff": 0.5,
-    "double": false,
+    "cutoff": 0.599,
+    "double": true,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
@@ -2123,7 +2123,7 @@
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
-    "double": false,
+    "double": true,
     "extensions": {
      "KHR_materials_ior": {
       "ior": 1.5
@@ -2201,7 +2201,7 @@
       "transmissionFactor": 0.9
      }
     },
-    "glow": [0.0,1.0,0.765],
+    "glow": [0.0,0.629,0.481],
     "metal": 1.0,
     "pictures": {
      "color": [4,4,[42.0,189.0,54.0,255.0]],
@@ -2390,7 +2390,7 @@
     "TextureRimLightMask1": [0.0,0.0,0.0,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
-    "double": false,
+    "double": true,
     "extensions": {
      "KHR_materials_ior": {
       "ior": 1.5
@@ -3172,7 +3172,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "glow": [0.0,1.0,1.0],
+    "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
      "color": [256,256,[62.0,76.0,85.0,255.0]],
@@ -3194,7 +3194,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "glow": [0.329,0.412,0.729],
+    "glow": [0.28,0.35,0.62],
     "metal": 1.0,
     "pictures": {
      "color": [256,256,[34.0,37.0,38.0,255.0]],
@@ -3491,9 +3491,9 @@
     "TextureRimLightMask1": [0.535,0.535,0.535,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
-    "double": false,
+    "double": true,
     "extensions": {},
-    "glow": [0.035,0.659,0.149],
+    "glow": [0.009,0.165,0.037],
     "metal": 1.0,
     "pictures": {
      "color": [4,4,[50.0,201.0,78.0,255.0]],
@@ -3510,7 +3510,7 @@
    "geist_armglow.vmat": {
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "BLEND",
-    "color": [1.0,1.0,1.0,1.0],
+    "color": [1.0,1.0,1.0,0.392],
     "double": false,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
@@ -3533,7 +3533,7 @@
     "TextureRimLightMask1": [1.0,1.0,1.0,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
-    "double": false,
+    "double": true,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
@@ -3597,7 +3597,7 @@
     "alpha": "MASK",
     "color": [1.0,1.0,1.0,1.0],
     "cutoff": 0.5,
-    "double": false,
+    "double": true,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
@@ -3819,7 +3819,7 @@
     "TextureRimLightMask1": [0.248,0.248,0.248,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
-    "double": false,
+    "double": true,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
@@ -3984,7 +3984,7 @@
    "amber_hand_avatar.vmat": {
     "alpha": "BLEND",
     "color": [1.0,1.0,1.0,1.0],
-    "double": false,
+    "double": true,
     "extensions": {
      "KHR_materials_unlit": {}
     },
@@ -4046,7 +4046,7 @@
    "br_wall_cylinder.vmat": {
     "alpha": "BLEND",
     "color": [1.0,1.0,1.0,1.0],
-    "double": false,
+    "double": true,
     "extensions": {
      "KHR_materials_unlit": {}
     },
