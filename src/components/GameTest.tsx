@@ -3,7 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
-import { editTotal, packChoice, packLine, type AddonsInfo, type Choice } from "../lib/pack";
+import { ask } from "../lib/ask";
+import { backupChoices, editTotal, packChoice, packLine, type AddonsInfo, type Choice } from "../lib/pack";
 
 type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; launched: boolean };
 
@@ -94,6 +95,29 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     }
   }
 
+  async function putBack(pak: string, backup: string, original: boolean) {
+    const answer = await ask({
+      title: `Put ${original ? "the original" : backup} back?`,
+      text: `${backup} becomes ${pak} again. The backup stays, and the file that is there now is kept as a backup too, unless Deadforge packed it.`,
+      choices: [
+        { id: "yes", label: "Put it back", primary: true },
+        { id: "cancel", label: "Cancel" },
+      ],
+    });
+    if (answer !== "yes") return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await invoke<{ kept: string | null }>("backup_restore", { pak, backup });
+      setNote({ ok: true, text: `${pak} is ${backup} again.` + (r.kept ? ` The file that was there is kept as ${r.kept}.` : "") });
+      void load();
+    } catch (e) {
+      setNote({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const box = bare ? "game-test" : "vo-pack game-test";
   const title = bare ? null : <h3 className="sec-title">Test in game</h3>;
   if (err) return <div className={box}>{title}<p className="small vfx-err">{err}</p></div>;
@@ -103,6 +127,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   const existing = info.paks.find((p) => p.name === name);
   // It would take the files out of the mod you have open, not out of a copy.
   const strips = omitMedia && !!info.opened && name === info.opened;
+  const kept = backupChoices(info);
   const others = info.paks.filter((p) => p.name !== info.opened);
 
   return (
@@ -133,7 +158,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
             </select>
           </label>
           {existing && existing.name !== info.opened && !existing.mine && (
-            <p className="small status">That file is another mod in your game. A copy of it is kept next to it (.bak), but the mod stops loading until you put it back.</p>
+            <p className="small status">That file is another mod in your game. A copy of it is kept (see Backups below), but the mod stops loading until you put it back.</p>
           )}
           {!info.opened && name === info.free && info.paks.length > 0 && (
             <p className="small muted">If another pak in addons changes the same files, the lower number wins.</p>
@@ -164,6 +189,23 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
             Export for Mod Manager (.zip)…
           </button>
         </>
+      )}
+      {kept.length > 0 && (
+        <details className="small">
+          <summary>Backups ({kept.length})</summary>
+          <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Deadforge never overwrites or deletes them.</p>
+          {kept.map((b) => (
+            <div key={b.name} className="gt-row">
+              <span>
+                {b.name} ({b.original ? "the original, " : ""}
+                {mb(b.bytes)})
+              </span>
+              <button className="ghost" disabled={busy} onClick={() => putBack(b.pak, b.name, b.original)}>
+                Put back
+              </button>
+            </div>
+          ))}
+        </details>
       )}
       {note && <p className={"small gt-note " + (note.ok ? "" : "vfx-err")}>{note.text}</p>}
     </div>

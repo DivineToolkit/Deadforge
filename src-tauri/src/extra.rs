@@ -12,7 +12,7 @@ use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
 use tauri::{Emitter, State};
 
-use super::{events_map, held, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver};
+use super::{backups, clear_voice, events_map, held, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver};
 
 // ---- Undo -----------------------------------------------------------------------------------
 
@@ -25,6 +25,8 @@ pub struct History {
     pub names: Mutex<saves::Names>,
     /// The save on disk was loaded or written since the mod was opened, so writing over it loses nothing.
     pub save_known: AtomicBool,
+    /// Whether the save on disk was made on another file than these layers of the mod.
+    pub other_mod: Mutex<Option<(std::sync::Weak<Layers>, bool)>>,
     /// The files under the edits changed since the mod was opened, so events files in older steps are out of date.
     pub archive_changed: AtomicBool,
     /// The game VPK opened by the model extractor (separate from the opened mod).
@@ -62,15 +64,33 @@ pub struct EditState {
     /// That save was neither loaded nor written since the mod was opened: saving now would replace it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     unloaded_save: bool,
+    /// The save was made on another file of this name.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    other_mod: bool,
+}
+
+/// Whether the save in `dir` was made on another file than the one of `layers`. Asked once per file.
+fn of_another_mod(s: &AppState, layers: &Arc<Layers>, opened: &Path) -> bool {
+    let mut known = held(&s.history.other_mod);
+    if let Some((_, other)) = known.as_ref().filter(|(l, _)| l.as_ptr() == Arc::as_ptr(layers)) {
+        return *other;
+    }
+    let dir = save_dir_for(opened);
+    let other = saves::made_on(&dir).is_some_and(|m| matches!(backups::fits(&dir, &m, layers.top(), opened), backups::Fits::No));
+    *known = Some((Arc::downgrade(layers), other));
+    other
 }
 
 pub fn edit_state_of(s: &AppState) -> EditState {
-    let saved = s.vpk.lock().unwrap().clone().map(|l| save_dir_for(l.top().dir_path()).join("manifest.json").is_file()).unwrap_or(false);
+    let open = held(&s.vpk).clone().map(|l| (backups::opened_path(s, &l), l));
+    let saved = open.as_ref().is_some_and(|(p, _)| save_dir_for(p).join("manifest.json").is_file());
+    let unloaded_save = saved && !s.history.save_known.load(Ordering::Relaxed);
+    let other_mod = unloaded_save && open.is_some_and(|(p, l)| of_another_mod(s, &l, &p));
     let (dirty, undo, redo) = {
         let h = held(&s.history.steps);
         (h.dirty(), h.next_undo().map(str::to_string), h.next_redo().map(str::to_string))
     };
-    EditState { edits: count(s), dirty, undo, redo, saved, unloaded_save: saved && !s.history.save_known.load(Ordering::Relaxed) }
+    EditState { edits: count(s), dirty, undo, redo, saved, unloaded_save, other_mod }
 }
 
 #[tauri::command]
@@ -132,7 +152,7 @@ fn data_root() -> PathBuf {
     base.join("Deadforge")
 }
 
-fn save_dir_for(vpk: &Path) -> PathBuf {
+pub fn save_dir_for(vpk: &Path) -> PathBuf {
     let key = vpk.canonicalize().unwrap_or_else(|_| vpk.to_path_buf()).to_string_lossy().to_ascii_lowercase();
     // FNV-1a: stable across runs (std's hasher is not).
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -161,15 +181,13 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<EditS
     if edit_state_of(&state).unloaded_save && replace != Some(true) {
         return Err("You saved changes for this mod before and did not restore them. Nothing was saved, so they are still there.".into());
     }
-    let (of, layers, snap) = {
-        let g = held(&state.store);
-        (state.mod_no(), open_archive(&state)?, g.clone())
-    };
-    let dir = save_dir_for(layers.top().dir_path());
+    let (of, layers, snap) = state.now()?;
+    let opened = backups::opened_path(&state, &layers);
+    let dir = save_dir_for(&opened);
     let v = view_of(layers.clone(), &snap);
     let below = |k: Kind, p: &str| v.below(k, p).ok().map(|b| (crc32fast::hash(&b), b.len()));
-    let vpk = layers.top().dir_path().display().to_string();
-    saves::write(&dir, &vpk, saves::game_build(&layers), &snap, &below, &mut held(&state.history.names))?;
+    let made_on = saves::MadeOn { vpk: opened.display().to_string(), content: Some(backups::content_of(layers.top())), game_build: saves::game_build(&layers) };
+    saves::write(&dir, made_on, &snap, &below, &mut held(&state.history.names))?;
     #[cfg(test)]
     state.let_happen();
     let g = held(&state.store);
@@ -192,13 +210,39 @@ pub struct Loaded {
     notes: Vec<String>,
 }
 
+const OTHER_MOD: &str =
+    "This is not the file you saved these changes for: another one of the same name is there now, or it was updated. Look at your changes before you pack.";
+
 /// Bring back the edits saved for the opened VPK (they replace the current ones).
 #[tauri::command(async)]
 pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<Loaded, String> {
     let of = state.mod_no();
-    let layers = open_archive(&state)?;
-    let (s, notes) = load_saved(&save_dir_for(layers.top().dir_path()), &layers, || events_map(&state, &layers))?;
+    let mut layers = open_archive(&state)?;
+    let opened = backups::opened_path(&state, &layers);
+    let dir = save_dir_for(&opened);
+    let fits = saves::made_on(&dir).map_or(backups::Fits::Yes, |m| backups::fits(&dir, &m, layers.top(), &opened));
+    let under = if let backups::Fits::Under(original) = &fits {
+        let base = layers.base().and_then(|b| VpkArchive::open(b.dir_path()).ok());
+        let r = backups::Replaced { opened, original: original.clone() };
+        backups::known_pack(&state, &layers, layers.top(), &r);
+        layers = Arc::new(Layers::new(VpkArchive::open(original).map_err(|e| e.to_string())?, base));
+        Some((layers.clone(), r))
+    } else {
+        None
+    };
+    let (s, mut notes) = load_saved(&dir, &layers, || events_map(&state, &layers))?;
+    if matches!(fits, backups::Fits::No) {
+        notes.insert(0, OTHER_MOD.into());
+    }
+    let swapped = under.is_some();
     let mut g = state.edits_of(of)?;
+    if let Some((layers, r)) = under {
+        // The opened file has these edits in it: they go on the mod under it.
+        *held(&state.vpk) = Some(layers);
+        *held(&state.replaced) = Some(r);
+        state.history.archive_changed.store(true, Ordering::Relaxed);
+        clear_voice(&state);
+    }
     {
         let mut h = held(&state.history.steps);
         h.push("load saved changes".into(), g.clone());
@@ -207,6 +251,9 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     *g = restored(&state, s);
     drop(g);
     state.history.save_known.store(true, Ordering::Relaxed);
+    if swapped {
+        let _ = app.emit("vpk-changed", "");
+    }
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(Loaded { state: edit_state_of(&state), notes })
 }

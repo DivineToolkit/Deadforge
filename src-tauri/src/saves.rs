@@ -31,7 +31,18 @@ struct Save {
     /// The game build it was made on, when the game was found.
     game_build: Option<u64>,
     vpk: String,
+    /// What was in that file (`backups::content_of`).
+    #[serde(default, rename = "mod", skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
     edits: Vec<Entry>,
+}
+
+/// The file a save is made on.
+#[derive(Default)]
+pub struct MadeOn {
+    pub vpk: String,
+    pub content: Option<String>,
+    pub game_build: Option<u64>,
 }
 
 /// One edit: its kind and fields, the blob of each path it writes, and the fingerprint of what
@@ -109,14 +120,7 @@ pub fn game_build(layers: &Layers) -> Option<u64> {
 
 /// Writes `e` into `dir`: the blobs not there yet, then the manifest in one rename, then the
 /// blobs it no longer names. `below` gives what a path holds under a kind.
-pub fn write(
-    dir: &Path,
-    vpk: &str,
-    game_build: Option<u64>,
-    e: &Edits,
-    below: &dyn Fn(Kind, &str) -> Option<Fingerprint>,
-    names: &mut Names,
-) -> Result<(), String> {
+pub fn write(dir: &Path, on: MadeOn, e: &Edits, below: &dyn Fn(Kind, &str) -> Option<Fingerprint>, names: &mut Names) -> Result<(), String> {
     let err = |e: std::io::Error| e.to_string();
     let store = BlobStore::new(dir.join("blobs"));
     std::fs::create_dir_all(dir.join("blobs")).map_err(err)?;
@@ -132,7 +136,7 @@ pub fn write(
         },
         below,
     )?;
-    let m = Save { format: FORMAT, app: env!("CARGO_PKG_VERSION").to_string(), game_build, vpk: vpk.to_string(), edits };
+    let m = Save { format: FORMAT, app: env!("CARGO_PKG_VERSION").to_string(), game_build: on.game_build, vpk: on.vpk, content: on.content, edits };
     unreadable(&m)?;
     let text = serde_json::to_vec_pretty(&m).map_err(|e| e.to_string())?;
     let tmp = dir.join("manifest.json.writing");
@@ -156,6 +160,16 @@ fn unreadable(m: &Save) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// What was in the file the save in `dir` was made on; an older save does not say.
+pub fn made_on(dir: &Path) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Head {
+        #[serde(rename = "mod")]
+        content: Option<String>,
+    }
+    serde_json::from_slice::<Head>(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?.content
 }
 
 /// The edits saved in `dir`.
@@ -361,10 +375,11 @@ mod tests {
         let dir = scratch("every-kind");
         let e = every_kind();
         let mut names = Names::default();
-        write(&dir, "C:/mods/pak99_dir.vpk", Some(27334807), &e, &none, &mut names).unwrap();
+        write(&dir, MadeOn { vpk: "C:/mods/pak99_dir.vpk".into(), content: Some("9-1f".into()), game_build: Some(27334807) }, &e, &none, &mut names).unwrap();
         let back = read(&dir).unwrap();
         assert_eq!(digest(&back), digest(&e));
         assert_eq!(back.tex_edits["panorama/i.vtex_c"].bytes, b("shared"));
+        assert_eq!(made_on(&dir).as_deref(), Some("9-1f"));
         let m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         assert_eq!((&m["format"], &m["game_build"], &m["vpk"]), (&json!(2), &json!(27334807), &json!("C:/mods/pak99_dir.vpk")));
         let kinds: Vec<&str> = m["edits"].as_array().unwrap().iter().map(|x| x["kind"].as_str().unwrap()).collect();
@@ -383,11 +398,11 @@ mod tests {
         std::fs::write(dir.join("blobs").join("1.bin"), b"left by an older save").unwrap();
         let mut e = every_kind();
         let mut names = Names::default();
-        write(&dir, "v", None, &e, &none, &mut names).unwrap();
+        write(&dir, MadeOn::default(), &e, &none, &mut names).unwrap();
         let graph = dir.join("blobs").join(format!("{}.bin", BlobStore::name(b"graph")));
         let first = std::fs::metadata(&graph).unwrap().modified().unwrap();
         e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit::new(b("new picture"), 0.0));
-        write(&dir, "v", None, &e, &none, &mut names).unwrap();
+        write(&dir, MadeOn::default(), &e, &none, &mut names).unwrap();
         let mut want: Vec<String> = ["voice a", "silence", "recolored", "model", "shared", "material", "graph", "clip", "physics", "new picture"]
             .iter()
             .map(|s| format!("{}.bin", BlobStore::name(s.as_bytes())))
@@ -402,7 +417,7 @@ mod tests {
     #[test]
     fn a_damaged_blob_or_entry_is_refused() {
         let dir = scratch("damaged");
-        write(&dir, "v", None, &every_kind(), &none, &mut Names::default()).unwrap();
+        write(&dir, MadeOn::default(), &every_kind(), &none, &mut Names::default()).unwrap();
         let text = std::fs::read(dir.join("manifest.json")).unwrap();
         let graph = BlobStore::name(b"graph");
         std::fs::write(dir.join("blobs").join(format!("{graph}.bin")), b"grapH").unwrap();
@@ -429,11 +444,11 @@ mod tests {
         let dir = scratch("truncated");
         let e = every_kind();
         let mut names = Names::default();
-        write(&dir, "v", None, &e, &none, &mut names).unwrap();
+        write(&dir, MadeOn::default(), &e, &none, &mut names).unwrap();
         for cut in [2, 0] {
             let file = dir.join("blobs").join(format!("{}.bin", BlobStore::name(b"graph")));
             std::fs::write(&file, &b"graph"[..cut]).unwrap();
-            write(&dir, "v", None, &e, &none, &mut names).unwrap();
+            write(&dir, MadeOn::default(), &e, &none, &mut names).unwrap();
             assert_eq!(digest(&read(&dir).unwrap()), digest(&e), "cut to {cut}");
             assert_eq!(read(&dir).unwrap().anim_edits["models/g.vnmgraph_c"].bytes, b("graph"));
         }
@@ -444,14 +459,14 @@ mod tests {
     fn a_number_that_is_not_finite_is_refused_and_the_old_save_stays() {
         let dir = scratch("nan");
         let mut e = every_kind();
-        write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap();
+        write(&dir, MadeOn::default(), &e, &none, &mut Names::default()).unwrap();
         e.phys_edits.get_mut("models/t.vmdl_c").unwrap().settings.loose = f64::NAN;
-        let err = write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap_err();
+        let err = write(&dir, MadeOn::default(), &e, &none, &mut Names::default()).unwrap_err();
         assert!(err.starts_with("cannot save physics edit of models/t.vmdl_c"), "{err}");
         e.phys_edits.get_mut("models/t.vmdl_c").unwrap().settings.loose = 0.25;
         assert_eq!(digest(&read(&dir).unwrap()), digest(&e));
         e.tex_edits.get_mut("panorama/i.vtex_c").unwrap().transparent = f32::INFINITY;
-        let err = write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap_err();
+        let err = write(&dir, MadeOn::default(), &e, &none, &mut Names::default()).unwrap_err();
         assert!(err.starts_with("cannot save texture edit of panorama/i.vtex_c"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -460,12 +475,12 @@ mod tests {
     fn a_manifest_write_that_fails_leaves_the_old_save_loadable() {
         let dir = scratch("failed-manifest");
         let mut e = every_kind();
-        write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap();
+        write(&dir, MadeOn::default(), &e, &none, &mut Names::default()).unwrap();
         let before = digest(&e);
         // The temporary manifest cannot be created: a folder holds its name.
         std::fs::create_dir(dir.join("manifest.json.writing")).unwrap();
         e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit::new(b("new picture"), 0.0));
-        assert!(write(&dir, "v", None, &e, &none, &mut Names::default()).is_err());
+        assert!(write(&dir, MadeOn::default(), &e, &none, &mut Names::default()).is_err());
         assert_eq!(digest(&read(&dir).unwrap()), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -476,12 +491,12 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = scratch("late-cleanup");
         let mut e = every_kind();
-        write(&dir, "v", None, &e, &none, &mut Names::default()).unwrap();
+        write(&dir, MadeOn::default(), &e, &none, &mut Names::default()).unwrap();
         let before = digest(&e);
         e.anim_edits.get_mut("models/g.vnmgraph_c").unwrap().bytes = b("a new graph");
         // A reader that does not share deletes makes the rename over the old manifest fail.
         let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(dir.join("manifest.json")).unwrap();
-        assert!(write(&dir, "v", None, &e, &none, &mut Names::default()).is_err());
+        assert!(write(&dir, MadeOn::default(), &e, &none, &mut Names::default()).is_err());
         drop(held);
         assert_eq!(digest(&read(&dir).unwrap()), before);
         let _ = std::fs::remove_dir_all(&dir);

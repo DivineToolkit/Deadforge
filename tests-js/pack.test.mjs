@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { editList, editTotal, packChoice, packLine } from "../src/lib/pack.ts";
+import { backupChoices, editList, editTotal, packChoice, packLine } from "../src/lib/pack.ts";
 
 const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0 };
 const info = (more) => ({ paks: [{ name: "pak01_dir.vpk" }, { name: "pak05_dir.vpk" }], opened: null, free: "pak02_dir.vpk", vpk: "C:/a.vpk", game: false, ...none, ...more });
@@ -31,4 +31,18 @@ test("the card says what goes into the game when nothing changed", () => {
   assert.match(packLine(info({})), /Installs the mod as it is/);
   assert.match(packLine(info({ game: true })), /Change something first/);
   assert.match(packLine(info({ game: true, voice_edits: 1 })), /not the game's own files/);
+});
+
+test("the first backup of a pak is offered first, as the original", () => {
+  const kept = (...names) => names.map((name) => ({ name, bytes: 3 }));
+  const backups = { "pak05_dir.vpk": kept("pak05_dir.vpk.bak", "pak05_dir.vpk.bak2"), "pak07_dir.vpk": kept("pak07_dir.vpk.bak") };
+  assert.deepEqual(
+    backupChoices({ backups }).map((b) => [b.pak, b.name, b.original]),
+    [
+      ["pak05_dir.vpk", "pak05_dir.vpk.bak", true],
+      ["pak05_dir.vpk", "pak05_dir.vpk.bak2", false],
+      ["pak07_dir.vpk", "pak07_dir.vpk.bak", true],
+    ],
+  );
+  assert.deepEqual(backupChoices({}), []);
 });

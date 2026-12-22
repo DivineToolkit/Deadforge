@@ -6,6 +6,8 @@ export type AddonsInfo = {
   enabled: boolean;
   /** `mine`: packed by this app since it started. */
   paks: { name: string; bytes: number; mine?: boolean }[];
+  /** Pak -> the files kept of what stood there before, the first one first. */
+  backups?: Record<string, Backup[]>;
   /** The mod you have open, when it is one of `paks`. */
   opened: string | null;
   free: string | null;
@@ -23,6 +25,12 @@ export type AddonsInfo = {
   model_edits: number;
   phys_edits: number;
 };
+
+export type Backup = { name: string; bytes: number };
+
+/** Every backup as a choice, the first one of each pak marked as the original. */
+export const backupChoices = (i: Pick<AddonsInfo, "backups">): (Backup & { pak: string; original: boolean })[] =>
+  Object.entries(i.backups ?? {}).flatMap(([pak, list]) => list.map((b, n) => ({ ...b, pak, original: n === 0 })));
 
 export type Choice = { vpk: string; name: string };
 

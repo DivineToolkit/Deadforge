@@ -37,7 +37,7 @@ const EDIT_LABELS: Record<string, string> = {
   phys_revert: "undo physics",
 };
 
-export type EditState = { edits: number; dirty: boolean; undo: string | null; redo?: string | null; saved: boolean; unloaded_save?: boolean };
+export type EditState = { edits: number; dirty: boolean; undo: string | null; redo?: string | null; saved: boolean; unloaded_save?: boolean; other_mod?: boolean };
 
 /** The app's edits changed (an edit, undo, save, restore). `external` = not by the page itself. */
 export function notifyEdits(external = false) {
@@ -173,7 +173,9 @@ export async function offerSaved(): Promise<void> {
   if (!now.unloaded_save) return;
   const answer = await ask({
     title: "Restore your saved changes?",
-    text: "You saved changes for this mod. Restore them?",
+    text: now.other_mod
+      ? "You saved changes for a file of this name, but this is not that file: it is another mod, or it was updated. Restore them anyway?"
+      : "You saved changes for this mod. Restore them?",
     choices: [
       { id: "restore", label: "Restore", primary: true },
       { id: "later", label: "Not now" },
