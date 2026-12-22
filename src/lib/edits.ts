@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { ask } from "./ask";
 import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
-import { forgetSteps, noteEdit, redoStep, undoStep } from "./undo";
+import { asOneStep, forgetSteps, noteEdit, redoStep, refuseHalfDone, undoStep } from "./undo";
 
 const EDIT_LABELS: Record<string, string> = {
   voice_replace: "replace voiceline",
@@ -77,6 +77,7 @@ export const undoLast = () => undoStep(history);
 export const redoLast = () => redoStep(history);
 
 export async function saveEdits(): Promise<EditState> {
+  refuseHalfDone();
   const now = await coreInvoke<EditState>("edit_state");
   if (now.unloaded_save) {
     const answer = await ask({
@@ -176,19 +177,21 @@ export function useEditState(epoch = 0): EditState | null {
 }
 
 /** Several edits that count as one step for Ctrl+Z. */
-export async function invokeGroup(label: string, run: (call: typeof coreInvoke) => Promise<void>): Promise<void> {
-  await coreInvoke("undo_checkpoint", { label }).catch(() => {});
-  let done = false;
-  try {
-    await run((async (cmd: string, args?: InvokeArgs, options?: InvokeOptions) => {
-      const r = await coreInvoke(cmd, args, options);
-      if (cmd in EDIT_LABELS) done = true;
-      return r;
-    }) as typeof coreInvoke);
-  } finally {
-    if (done) {
-      noteEdit();
-      notifyEdits();
-    } else await coreInvoke("undo_discard").catch(() => {});
-  }
+export function invokeGroup(label: string, run: (call: typeof coreInvoke) => Promise<void>): Promise<void> {
+  return asOneStep(async () => {
+    await coreInvoke("undo_checkpoint", { label }).catch(() => {});
+    let done = false;
+    try {
+      await run((async (cmd: string, args?: InvokeArgs, options?: InvokeOptions) => {
+        const r = await coreInvoke(cmd, args, options);
+        if (cmd in EDIT_LABELS) done = true;
+        return r;
+      }) as typeof coreInvoke);
+    } finally {
+      if (done) {
+        noteEdit();
+        notifyEdits();
+      } else await coreInvoke("undo_discard").catch(() => {});
+    }
+  });
 }

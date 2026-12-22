@@ -30,9 +30,25 @@ export function forgetSteps(owner?: object) {
   changed();
 }
 
+// Several changes that count as one step are being made.
+let running = 0;
+/** Undo, redo and saving wait until `run` is over. */
+export async function asOneStep<T>(run: () => Promise<T>): Promise<T> {
+  running++;
+  try {
+    return await run();
+  } finally {
+    running--;
+  }
+}
+export function refuseHalfDone() {
+  if (running) throw "Wait until the images are done.";
+}
+
 export type Backend = { undo: () => Promise<string | null>; redo: () => Promise<string | null> };
 
 export async function undoStep(b: Backend): Promise<string | null> {
+  refuseHalfDone();
   const e = done.pop();
   // Edits made before this list began (a reload) are still known to the backend.
   if (e === undefined || e === null) {
@@ -47,6 +63,7 @@ export async function undoStep(b: Backend): Promise<string | null> {
   return e.label;
 }
 export async function redoStep(b: Backend): Promise<string | null> {
+  refuseHalfDone();
   const e = undone.pop();
   if (e === undefined) return null;
   if (e === null) {
