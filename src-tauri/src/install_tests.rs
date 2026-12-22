@@ -247,7 +247,8 @@ fn a_restored_save_lies_on_the_mod_as_it_was_downloaded() {
     mute(&h, LINE);
     install(&h, "pak05_dir.vpk");
     assert_eq!(packed_color(&pak), shifted);
-    assert_eq!(backups(&pak, &original), [("pak05_dir.vpk.bak".to_string(), true)], "one copy is enough");
+    // The pack of the session before is kept too, once.
+    assert_eq!(backups(&pak, &original), [("pak05_dir.vpk.bak".to_string(), true), ("pak05_dir.vpk.bak2".to_string(), false)]);
     edit(&h, "vfx_revert", json!({ "paths": null })).ok();
     assert_eq!(color(&h), own());
 }
@@ -643,4 +644,40 @@ fn a_file_put_back_under_the_edits_is_what_they_go_on_from() {
     h.call("edits_load", json!({})).ok();
     edit(&h, "vfx_revert", json!({ "paths": null })).ok();
     assert_eq!(color(&h), other.map(|c| c as f64));
+}
+
+#[test]
+fn undoing_keep_editing_and_installing_keeps_the_pack_with_the_change() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let shifted = installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_load", json!({})).ok();
+        h.call("undo", json!({})).ok();
+        assert_eq!(color(h), own());
+        h.call("edits_save", json!({})).ok();
+        pack_now(h);
+    });
+    assert_eq!(packed_color(&pak), own());
+    assert!(super::backups::of(&pak).iter().any(|p| packed_color(p) == shifted), "the change is nowhere");
+}
+
+#[test]
+fn saving_no_changes_sets_the_saved_ones_aside() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    let aside = session(&f, &pak, |h| {
+        h.call("edits_load", json!({})).ok();
+        h.call("undo", json!({})).ok();
+        let saved = h.call("edits_save", json!({})).ok().clone();
+        assert_eq!(h.call("edits_save", json!({})).ok().get("set_aside"), None, "nothing to set aside twice");
+        PathBuf::from(saved["set_aside"].as_str().unwrap())
+    });
+    assert!(aside.join("manifest.json").is_file());
+    // The pack that is still there is known for what it is.
+    let s = session(&f, &pak, state);
+    assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["base"]), (&json!(true), &json!(true)));
 }

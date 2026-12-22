@@ -246,6 +246,15 @@ pub fn note_installed(save_dir: &Path, pack: &Path, original: &VpkArchive, backu
     std::fs::write(save_dir.join(INSTALLED), text).map_err(|e| e.to_string())
 }
 
+/// The save in `from` was moved from `to`: what is noted about the pack stays with the mod.
+pub fn note_stays(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.join(INSTALLED).is_file() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to)?;
+    std::fs::copy(from.join(INSTALLED), to.join(INSTALLED)).map(drop)
+}
+
 /// What a save made on the mod `saved` finds in the file that is open now.
 pub enum Fits {
     Yes,
@@ -306,15 +315,6 @@ pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: 
     let newer = has_saved && installed(save_dir).is_some_and(|i| i.save != save_sum(save_dir));
     let from = known.as_ref().map(|k| k.from.clone()).filter(|f| !is_same_file(Path::new(f), opened));
     Some(OwnPack { at: known.map(|k| k.at), from, has_saved, base: matches!(fits, Some(Fits::Under(_))), newer })
-}
-
-/// The opened file holds the pack that was opened as `pack`, made by this app in an earlier session: it needs no copy.
-pub fn known_pack(state: &AppState, layers: &Layers, pack: &VpkArchive, r: &Replaced) {
-    let out = super::addons_dir(layers).map(|d| d.join(file_name(&r.opened))).filter(|p| is_same_file(p, &r.opened));
-    let at = stamp(&r.opened);
-    if let Some(out) = out.filter(|p| VpkArchive::open(p).is_ok_and(|v| content_of(&v) == content_of(pack))) {
-        held(&state.packed).insert(out, super::Packed { stamp: at, mine: true, backup: Some(r.original.display().to_string()) });
-    }
 }
 
 #[derive(Serialize)]

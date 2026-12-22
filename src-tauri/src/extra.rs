@@ -233,7 +233,13 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<Saved
     let v = view_of(layers.clone(), &snap);
     let below = |k: Kind, p: &str| v.below(k, p).ok().map(|b| (crc32fast::hash(&b), b.len()));
     let made_on = saves::MadeOn { vpk: opened.display().to_string(), content: Some(backups::content_of(layers.top())), game_build: saves::game_build(&layers) };
-    let set_aside = if old.start_here { Some(saves::set_aside(&dir)?.display().to_string()) } else { None };
+    // A save with nothing in it takes no saved work away.
+    let emptied = crate::EditCounts::of(&snap).total() == 0 && saves::count(&dir) != Some(0);
+    let aside = if old.start_here || emptied { Some(saves::set_aside(&dir)?) } else { None };
+    if let Some(from) = aside.as_ref().filter(|_| !old.start_here) {
+        backups::note_stays(from, &dir).map_err(|e| e.to_string())?;
+    }
+    let set_aside = aside.map(|d| d.display().to_string());
     let told = |e: String| match &set_aside {
         Some(at) => format!("{e}. The changes you saved before are in {at}."),
         None => e,
@@ -277,7 +283,6 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     let under = if let backups::Fits::Under(original) = &fits {
         let base = layers.base().and_then(|b| VpkArchive::open(b.dir_path()).ok());
         let r = backups::Replaced { opened, original: original.clone() };
-        backups::known_pack(&state, &layers, layers.top(), &r);
         layers = Arc::new(Layers::new(VpkArchive::open(original).map_err(|e| e.to_string())?, base));
         Some((layers.clone(), r))
     } else {

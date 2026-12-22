@@ -174,6 +174,18 @@ pub fn set_aside(dir: &Path) -> Result<std::path::PathBuf, String> {
     Ok(to)
 }
 
+/// How many edits the save in `dir` holds; 0 without a save, None when it can't be read.
+pub fn count(dir: &Path) -> Option<usize> {
+    #[derive(Deserialize)]
+    struct Head {
+        edits: Vec<serde::de::IgnoredAny>,
+    }
+    match std::fs::read(dir.join("manifest.json")) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(0),
+        r => Some(serde_json::from_slice::<Head>(&r.ok()?).ok()?.edits.len()),
+    }
+}
+
 /// What was in the file the save in `dir` was made on; an older save does not say.
 pub fn made_on(dir: &Path) -> Option<String> {
     #[derive(Deserialize)]
