@@ -147,8 +147,7 @@ pub struct MaterialPatch {
     /// Where the colour texture goes (`.vtex_c`): its own path, or a new one when other materials share it.
     pub color_path: String,
     pub color: AlphaPatch,
-    /// The metalness texture the material names now (`.vtex_c`), and its bytes when built here (`None` for the
-    /// game's zero texture).
+    /// The metalness texture the material names now (`.vtex_c`), with its bytes when built here.
     pub metalness: Option<(String, Option<Vec<u8>>)>,
     /// The rebuilt outline mask (`.vtex_c`): its own path, or a new one when other materials share it.
     pub outline: Option<(String, Vec<u8>)>,
@@ -161,8 +160,7 @@ fn refused(text: String) -> PreviewError {
     PreviewError::Refused(format!("{text}; nothing was written"))
 }
 
-/// Which of `materials` (path, bytes) name `texture` (a `.vtex` reference). A file is parsed only when its
-/// reference list names the texture's file or it has no reference list.
+/// Which of `materials` (path, bytes) name `texture` (a `.vtex` reference).
 pub fn texture_users<B: AsRef<[u8]>>(materials: impl Iterator<Item = (String, B)>, texture: &str) -> s2_material::alpha::TextureUsers {
     let mut users = s2_material::alpha::TextureUsers::new();
     let name = texture.rsplit('/').next().unwrap_or(texture).to_ascii_lowercase();
@@ -211,11 +209,7 @@ fn shared_with_others(users: &s2_material::alpha::TextureUsers, texture: &str, p
     users.users(texture).iter().any(|p| !p.eq_ignore_ascii_case(path))
 }
 
-/// Patches the alpha of the colour texture of `vmat_c` (at `material_path`) from `png`, and makes the material show
-/// it: the alpha plan for its mode (alpha test for an opaque one), the colour texture with the plan's mips, the old
-/// colour alpha moved to a metalness texture, and a colour texture of its own when `users` says others share it.
-/// `read` gives a texture's bytes; `free` says no other file holds a path. Refused when the material cannot be
-/// planned for. `outline` rebuilds the outline mask too.
+/// Gives the colour texture of `vmat_c` a new alpha and applies the material's alpha plan so it shows in game.
 pub fn patch_material_alpha(
     vmat_c: &[u8],
     material_path: &str,
@@ -244,6 +238,9 @@ pub fn patch_material_alpha(
         Some(s2_material::Value::Texture(t)) if outline && !t.to_ascii_lowercase().starts_with("materials/default/") => Some(t.to_owned()),
         _ => None,
     };
+    if mask.as_ref().is_some_and(|t| t.eq_ignore_ascii_case(&texture)) {
+        return Err(refused(format!("this material names {texture} as its colour texture and its outline mask")));
+    }
     let orig_path = format!("{texture}_c");
     let orig = read(&orig_path).map_err(|e| refused(format!("{orig_path}: {e}")))?;
     let color = match input {
@@ -994,6 +991,31 @@ mod filter_tests {
         // Missing defaults are added.
         let p = patched(&material(&[("F_ALPHA_TEST", 1)]), 0, None, &[]).unwrap();
         assert!(p.material.is_some());
+    }
+
+    #[test]
+    fn a_colour_texture_that_is_also_the_outline_mask_is_refused() {
+        let named = |slot: &str| item(slot, "m_pValue", Value::String("m/a.vtex".into()));
+        let v = Value::Object(vec![
+            ("m_materialName".into(), Value::String("m/a.vmat".into())),
+            ("m_shaderName".into(), Value::String("pbr.vfx".into())),
+            ("m_intParams".into(), Value::Array(vec![])),
+            ("m_floatParams".into(), Value::Array(vec![])),
+            ("m_textureParams".into(), Value::Array(vec![named("g_tColor"), named("g_tNprOutlineMask")])),
+        ]);
+        let mut buf = s2_resource::ResourceBuf::new(1);
+        buf.push(s2_resource::FourCC::DATA, kv3(v)).unwrap();
+        let vmat_c = buf.encode();
+        let color = texture_alpha(16, 16, 0);
+        let read = |p: &str| if p == "m/a.vtex_c" { Ok(color.clone()) } else { Err(format!("{p}: not here")) };
+        let png = half_clear(16, 16);
+        let patch = |outline| patch_material_alpha(&vmat_c, "m/a.vmat_c", &read, ColorInput::Alpha(&png), outline, &|_| TextureUsers::new(), &|_| true);
+        match patch(true) {
+            Err(PreviewError::Refused(t)) => assert!(t.contains("as its colour texture and its outline mask"), "{t}"),
+            Err(e) => panic!("not refused: {e}"),
+            Ok(p) => panic!("not refused: wrote {:?}", p.outline.map(|o| o.0)),
+        }
+        assert!(patch(false).is_ok());
     }
 
     #[test]

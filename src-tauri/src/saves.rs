@@ -247,6 +247,11 @@ fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, Strin
             }
         }
     }
+    for (p, m) in e.mat_edits.iter() {
+        if let Some(t) = m.textures.iter().find(|t| !e.tex_edits.contains_key(*t)) {
+            return Err(format!("the save is damaged: material {p} names {t}, which the save does not hold"));
+        }
+    }
     Ok(e)
 }
 
@@ -366,6 +371,12 @@ mod tests {
             std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();
             assert_eq!(read(&dir).err().unwrap(), format!("the save is damaged: {want}"));
         }
+        // A material naming a texture the save does not hold.
+        std::fs::write(dir.join("blobs").join(format!("{graph}.bin")), b"graph").unwrap();
+        let mut m: Value = serde_json::from_slice(&text).unwrap();
+        m["edits"].as_array_mut().unwrap().remove(5);
+        std::fs::write(dir.join("manifest.json"), serde_json::to_vec(&m).unwrap()).unwrap();
+        assert_eq!(read(&dir).err().unwrap(), "the save is damaged: material models/a.vmat_c names panorama/i.vtex_c, which the save does not hold");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
