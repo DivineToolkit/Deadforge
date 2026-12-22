@@ -640,11 +640,6 @@ pub fn decode_skeleton(vnmskel_c: &[u8]) -> Result<NmSkeleton, String> {
 
 // ---- Menu camera repair ---------------------------------------------------------------------
 
-fn is_menu_camera(n: &str) -> bool {
-    let n = n.to_ascii_lowercase();
-    ["near_", "far_", "gunaim_", "portrait_camera"].iter().any(|p| n.starts_with(p))
-}
-
 fn kv_f32s(v: Option<&Kv>) -> Option<Vec<f32>> {
     match v? {
         Kv::Array(a) => a
@@ -660,23 +655,17 @@ fn kv_f32s(v: Option<&Kv>) -> Option<Vec<f32>> {
     }
 }
 
-/// Menu camera attachments in a model: (block index, attachment index, name, offset).
-fn camera_points(vmdl_c: &[u8]) -> Result<Vec<(usize, usize, String, [f32; 3])>, String> {
+/// Attachment offsets in the mesh blocks `blocks`: (block index, attachment index, name, offset).
+fn camera_points(vmdl_c: &[u8], blocks: &[usize]) -> Result<Vec<(usize, usize, String, [f32; 3])>, String> {
     let res = s2_resource::Resource::parse(vmdl_c).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
-    for (bi, b) in res.blocks().iter().enumerate() {
-        if b.kind != s2_resource::FourCC::MDAT && b.kind != s2_resource::FourCC::DATA {
-            continue;
-        }
+    for &bi in blocks {
         let Some(bytes) = res.block(bi) else { continue };
         let Ok(v) = s2_kv3::decode_with(bytes, s2_kv3::DecodeOptions::lenient(None)).map(|d| d.to_value()) else { continue };
         let Some(Kv::Array(list)) = v.get("m_attachments") else { continue };
         for (ai, a) in list.iter().enumerate() {
             let Some(v) = a.get("value") else { continue };
             let Some(name) = v.get("m_name").and_then(|n| n.as_str()) else { continue };
-            if !is_menu_camera(name) {
-                continue;
-            }
             let Some(Kv::Array(offs)) = v.get("m_vInfluenceOffsets") else { continue };
             let Some(o) = kv_f32s(offs.first()) else { continue };
             if o.len() >= 3 {
@@ -687,20 +676,17 @@ fn camera_points(vmdl_c: &[u8]) -> Result<Vec<(usize, usize, String, [f32; 3])>,
     Ok(out)
 }
 
-/// Put a mod model's menu camera points back where the game's model has them (an earlier
-/// Deadforge build could move them). `None` when they already match.
-pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<Vec<u8>>, String> {
+// Kept from before s2-model: its attachment edit refuses meshes that disagree, so each mesh's offset is set alone.
+fn restore_offsets_by_block(vmdl_c: &[u8], blocks: &[usize], want: &[(String, [f32; 3])]) -> Result<Option<Vec<u8>>, String> {
     use s2_kv3::{Number, Path};
-    let game = camera_points(game_vmdl)?;
-    let mine = camera_points(mod_vmdl)?;
-    let res = s2_resource::Resource::parse(mod_vmdl).map_err(|e| e.to_string())?;
+    let res = s2_resource::Resource::parse(vmdl_c).map_err(|e| e.to_string())?;
     let mut per_block: std::collections::BTreeMap<usize, Vec<(Path, Number)>> = Default::default();
-    for (bi, ai, name, off) in &mine {
-        let Some(want) = game.iter().find(|g| &g.2 == name).map(|g| g.3) else { continue };
+    for (bi, ai, name, off) in camera_points(vmdl_c, blocks)? {
+        let Some((_, to)) = want.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) else { continue };
         for axis in 0..3 {
-            if (off[axis] - want[axis]).abs() > 1e-3 {
-                let path = Path::root().key("m_attachments").index(*ai).key("value").key("m_vInfluenceOffsets").index(0).index(axis);
-                per_block.entry(*bi).or_default().push((path, Number::Double(want[axis].into())));
+            if (off[axis] - to[axis]).abs() > OFFSET_EPS {
+                let path = Path::root().key("m_attachments").index(ai).key("value").key("m_vInfluenceOffsets").index(0).index(axis);
+                per_block.entry(bi).or_default().push((path, Number::Double(to[axis].into())));
             }
         }
     }
@@ -718,6 +704,70 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<
         buf.replace(*bi, patched.bytes).map_err(|e| e.to_string())?;
     }
     Ok(Some(buf.encode()))
+}
+
+const OFFSET_EPS: f32 = 1e-3;
+const ROTATION_EPS: f32 = 1e-4;
+
+fn far<const N: usize>(a: &[f32; N], b: &[f32; N], eps: f32) -> bool {
+    a.iter().zip(b).any(|(x, y)| (x - y).abs() > eps)
+}
+
+// The edit that brings `have` to `want`, `None` when they already match.
+fn camera_edit(k: usize, want: &s2_model::Influence, have: &s2_model::Influence) -> Option<s2_model::AttachmentEdit> {
+    let e = s2_model::AttachmentEdit {
+        influence: k,
+        bone: (want.bone != have.bone).then(|| want.bone.clone()),
+        offset: far(&want.offset, &have.offset, OFFSET_EPS).then_some(want.offset),
+        rotation: far(&want.rotation, &have.rotation, ROTATION_EPS).then_some(want.rotation),
+        ..Default::default()
+    };
+    (e.bone.is_some() || e.offset.is_some() || e.rotation.is_some()).then_some(e)
+}
+
+/// Put a mod model's camera attachments (those a camera of the game's model reads) back where the
+/// game's model has them, in every mesh. `None` when they already match.
+pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<Option<Vec<u8>>, String> {
+    use s2_model::{Limits, Model};
+    let lenient = Limits::default().with_lenient(true);
+    let err = |e: s2_model::Error| e.to_string();
+    let game = Model::parse_with(game_vmdl, lenient).map_err(err)?;
+    let mut mine = Model::parse_with(mod_vmdl, lenient).map_err(err)?;
+    let theirs = game.attachments().map_err(err)?;
+    let names: Vec<String> = game.camera_attachments().map_err(err)?.attachments.into_iter().filter(|c| c.present).map(|c| c.name).collect();
+    let meshes: Vec<Vec<s2_model::Attachment>> = mine.meshes().map(|m| m.attachments()).collect::<Result<_, _>>().map_err(err)?;
+    let blocks: Vec<usize> = mine.meshes().map(|m| m.block()).collect();
+    let mut changed = false;
+    let mut by_block = Vec::new();
+    for name in &names {
+        let Some(want) = theirs.iter().find(|a| a.key.eq_ignore_ascii_case(name)) else { continue };
+        let mut edits = Vec::new();
+        for have in meshes.iter().filter_map(|m| m.iter().find(|a| a.key.eq_ignore_ascii_case(name))) {
+            for (k, (w, h)) in want.influences.iter().zip(&have.influences).enumerate() {
+                if let Some(e) = camera_edit(k, w, h).filter(|e| !edits.contains(e)) {
+                    edits.push(e);
+                }
+            }
+        }
+        for e in &edits {
+            match mine.set_attachment(name, e) {
+                Ok(()) => changed = true,
+                Err(s2_model::Error::AttachmentsDisagree(_)) => {
+                    if let Some(i) = want.influences.first() {
+                        by_block.push((name.clone(), i.offset));
+                    }
+                    break;
+                }
+                Err(e) => return Err(format!("camera {name}: {e}")),
+            }
+        }
+    }
+    let out = if changed { Some(mine.to_bytes().map_err(err)?) } else { None };
+    if by_block.is_empty() {
+        return Ok(out);
+    }
+    let base = out.clone().unwrap_or_else(|| mod_vmdl.to_vec());
+    Ok(restore_offsets_by_block(&base, &blocks, &by_block)?.or(out))
 }
 
 #[cfg(test)]
@@ -833,56 +883,84 @@ mod tests {
         assert_eq!(v.get("m_nodes").and_then(Value::as_array).and_then(|n| n[0].get("m_bAllowLooping")), Some(&Value::Bool(true)));
     }
 
-    #[test]
-    fn menu_cameras_go_back_where_the_game_has_them() {
+    // A camera attachment in the saver's shape: one influence on `root_motion`, three slots.
+    fn camera(name: &str, offset: [f64; 3], rotation: [f64; 4]) -> Value {
+        let d = |v: &[f64]| Value::Array(v.iter().map(|x| Value::Double(*x)).collect());
+        let value = Value::Object(vec![
+            ("m_name".into(), Value::String(name.into())),
+            ("m_influenceNames".into(), Value::Array(vec![Value::String("root_motion".into()), Value::String(String::new()), Value::String(String::new())])),
+            ("m_vInfluenceRotations".into(), Value::Array(vec![d(&rotation), d(&[0.0, 0.0, 0.0, 1.0]), d(&[0.0, 0.0, 0.0, 1.0])])),
+            ("m_vInfluenceOffsets".into(), Value::Array(vec![d(&offset), d(&[0.0; 3]), d(&[0.0; 3])])),
+            ("m_influenceWeights".into(), d(&[1.0, 0.0, 0.0])),
+            ("m_bInfluenceRootTransform".into(), Value::Array(vec![Value::Bool(false); 3])),
+            ("m_nInfluences".into(), Value::UInt(1)),
+            ("m_bIgnoreRotation".into(), Value::Bool(false)),
+        ]);
+        Value::Object(vec![("key".into(), Value::String(name.into())), ("value".into(), value)])
+    }
+
+    const UP: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
+
+    // A model of two meshes; `moved(mesh)` gives each mesh's (portrait x, pivot z, pivot rotation).
+    fn camera_model(moved: impl Fn(usize) -> (f64, f64, [f64; 4])) -> Vec<u8> {
         let lz4 = Compression::Lz4 { frame_size: 16384 };
-        let model = |x: f64| {
-            let offsets = Value::Array(vec![Value::Array(vec![Value::Double(x), Value::Double(2.0), Value::Double(3.0)])]);
-            let camera = Value::Object(vec![("m_name".into(), Value::String("near_cam".into())), ("m_vInfluenceOffsets".into(), offsets)]);
-            let v = Value::Object(vec![("m_attachments".into(), Value::Array(vec![Value::Object(vec![("value".into(), camera)])]))]);
-            let header = Header { version: Version::V5, format: Guid::GENERIC, compression: lz4, dict_id: 0 };
-            let mut buf = ResourceBuf::new(0);
-            buf.push(FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap()).unwrap();
-            buf.encode()
+        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: lz4, dict_id: 0 };
+        let enc = |v: &Value| Document::new(header, Node::from_value(v, Version::V5).unwrap()).encode().unwrap();
+        let mdat = |m: usize| {
+            let (x, z, r) = moved(m);
+            let list = vec![
+                camera("portrait_camera", [x, -95.0, 28.0], [0.0, 0.0, 0.98, 0.2]),
+                camera("standing_pivot", [0.0, 0.0, z], r),
+                camera("near_00", [-16.0, -16.0, 86.0], UP),
+                camera("head_fx", [1.0, 2.0, 3.0], UP),
+            ];
+            enc(&Value::Object(vec![("m_attachments".into(), Value::Array(list))]))
         };
-        let (game, moved) = (model(1.5), model(9.0));
-        assert_eq!(restore_menu_cameras(&game, &game).unwrap(), None);
-        let fixed = restore_menu_cameras(&moved, &game).unwrap().unwrap();
-        assert_eq!(camera_points(&fixed).unwrap(), camera_points(&game).unwrap());
-        assert_eq!(s2_kv3::decode(Resource::parse(&fixed).unwrap().data().unwrap()).unwrap().header.compression, lz4);
+        let entry = |m: usize, block: i64| {
+            let buf = Value::Object(vec![("m_nBlockIndex".into(), Value::Int(block)), ("m_nElementCount".into(), Value::UInt(0))]);
+            Value::Object(vec![("m_nDataBlock".into(), Value::Int(1 + 2 * m as i64)), ("m_vertexBuffers".into(), Value::Array(vec![buf]))])
+        };
+        let ctrl = Value::Object(vec![("embedded_meshes".into(), Value::Array(vec![entry(0, 0), entry(1, 2)]))]);
+        let mut buf = ResourceBuf::new(0);
+        for (k, b) in [(FourCC::MVTX, vec![0u8; 4]), (FourCC::MDAT, mdat(0)), (FourCC::MVTX, vec![0u8; 4]), (FourCC::MDAT, mdat(1))] {
+            buf.push(k, b).unwrap();
+        }
+        buf.push(FourCC::CTRL, enc(&ctrl)).unwrap();
+        buf.push(FourCC::DATA, enc(&Value::Object(vec![("m_name".into(), Value::String("t".into()))]))).unwrap();
+        buf.encode()
+    }
+
+    fn mesh_attachments(model: &[u8]) -> Vec<Vec<s2_model::Attachment>> {
+        let m = s2_model::Model::parse(model).unwrap();
+        m.meshes().map(|x| x.attachments().unwrap()).collect()
     }
 
     #[test]
-    fn menu_cameras_are_found_in_a_model_with_an_empty_typed_list() {
-        let block = |items: usize| {
-            let offsets = Value::Array(vec![Value::Array(vec![Value::Double(1.5), Value::Double(2.0), Value::Double(3.0)])]);
-            let camera = Value::Object(vec![("m_name".into(), Value::String("near_cam".into())), ("m_vInfluenceOffsets".into(), offsets)]);
-            let v = Value::Object(vec![("m_attachments".into(), Value::Array(vec![Value::Object(vec![("value".into(), camera)])]))]);
-            let mut root = Node::from_value(&v, Version::V4).unwrap();
-            if let s2_kv3::Val::Object(m) = &mut root.value {
-                let list = s2_kv3::Typed { elem: s2_kv3::WireType::True, flag: None, items: vec![s2_kv3::Val::None; items] };
-                m.push(("m_extra".into(), Node::new(s2_kv3::WireType::ArrayTypedByteLength, s2_kv3::Val::Typed(list))));
-            }
-            let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
-            Document::new(header, root).encode().unwrap()
-        };
-        // The count is the only byte that differs between one item and two: zero it.
-        let (one, two) = (block(1), block(2));
-        let at = (0..one.len()).find(|&i| one[i] != two[i]).unwrap();
-        let mut empty = one;
-        empty[at] = 0;
-        assert!(s2_kv3::decode(&empty).is_err());
-        let mut model = ResourceBuf::new(0);
-        model.push(FourCC::DATA, empty).unwrap();
-        assert_eq!(camera_points(&model.encode()).unwrap(), [(0, 0, "near_cam".to_string(), [1.5, 2.0, 3.0])]);
+    fn menu_cameras_go_back_where_the_game_has_them() {
+        let game = camera_model(|_| (255.0, 86.0, UP));
+        assert_eq!(restore_menu_cameras(&game, &game).unwrap(), None);
+        // Offset, pivot and rotation moved in both meshes.
+        let moved = camera_model(|_| (265.0, 90.0, [0.0, 0.5, 0.0, 0.866]));
+        let fixed = restore_menu_cameras(&moved, &game).unwrap().unwrap();
+        assert_eq!(mesh_attachments(&fixed), mesh_attachments(&game));
+        assert_eq!(fixed, game);
+    }
+
+    #[test]
+    fn menu_cameras_go_back_in_meshes_that_disagree() {
+        let game = camera_model(|_| (255.0, 86.0, UP));
+        let moved = camera_model(|m| (if m == 0 { 265.0 } else { 255.0 }, 86.0, UP));
+        let fixed = restore_menu_cameras(&moved, &game).unwrap().unwrap();
+        assert_eq!(mesh_attachments(&fixed), mesh_attachments(&game));
     }
 
     #[test]
     fn menu_cameras_are_restored_in_a_model_with_an_empty_typed_list() {
-        let block = |x: f64, items: usize| {
-            let offsets = Value::Array(vec![Value::Array(vec![Value::Double(x), Value::Double(2.0), Value::Double(3.0)])]);
-            let camera = Value::Object(vec![("m_name".into(), Value::String("near_cam".into())), ("m_vInfluenceOffsets".into(), offsets)]);
-            let v = Value::Object(vec![("m_attachments".into(), Value::Array(vec![Value::Object(vec![("value".into(), camera)])]))]);
+        let game = camera_model(|_| (255.0, 86.0, UP));
+        let moved = camera_model(|_| (265.0, 86.0, UP));
+        // An empty typed list in the first mesh: its count is the only byte that differs from one item.
+        let mesh = |items: usize| {
+            let v = s2_kv3::decode(Resource::parse(&moved).unwrap().block(1).unwrap()).unwrap().to_value();
             let mut root = Node::from_value(&v, Version::V4).unwrap();
             if let s2_kv3::Val::Object(m) = &mut root.value {
                 let list = s2_kv3::Typed { elem: s2_kv3::WireType::True, flag: None, items: vec![s2_kv3::Val::None; items] };
@@ -891,20 +969,32 @@ mod tests {
             let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
             Document::new(header, root).encode().unwrap()
         };
-        let model = |data: Vec<u8>| {
-            let mut buf = ResourceBuf::new(0);
-            buf.push(FourCC::DATA, data).unwrap();
-            buf.encode()
-        };
-        // The count is the only byte that differs between one item and two: zero it.
-        let (one, two) = (block(9.0, 1), block(9.0, 2));
+        let (one, two) = (mesh(1), mesh(2));
         let at = (0..one.len()).find(|&i| one[i] != two[i]).unwrap();
         let mut empty = one;
         empty[at] = 0;
-        let (moved, game) = (model(empty), model(block(1.5, 1)));
-        let fixed = restore_menu_cameras(&moved, &game).unwrap().unwrap();
-        assert_eq!(camera_points(&fixed).unwrap(), camera_points(&game).unwrap());
-        assert!(s2_kv3::decode(Resource::parse(&fixed).unwrap().data().unwrap()).is_ok());
+        assert!(s2_kv3::decode(&empty).is_err());
+        let mut buf = Resource::parse(&moved).unwrap().to_buf();
+        buf.replace(1, empty).unwrap();
+        let fixed = restore_menu_cameras(&buf.encode(), &game).unwrap().unwrap();
+        assert_eq!(mesh_attachments(&fixed), mesh_attachments(&game));
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn a_game_hero_with_moved_cameras_is_repaired_to_the_game_file() {
+        let a = s2_vpk::VpkArchive::open("C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk").unwrap();
+        for p in ["models/heroes_staging/haze/haze.vmdl_c", "models/heroes_staging/digger/digger.vmdl_c"] {
+            let game = a.read(a.get(p).unwrap()).unwrap();
+            let mut m = s2_model::Model::parse(&game).unwrap();
+            let e = s2_model::AttachmentEdit { offset: Some([1.0, 2.0, 3.0]), rotation: Some([0.0, 0.6, 0.0, 0.8]), ..Default::default() };
+            for name in ["portrait_camera", "standing_pivot", "near_01", "portrait_camera_attach"] {
+                m.set_attachment(name, &e).unwrap();
+            }
+            let moved = m.to_bytes().unwrap();
+            assert_ne!(moved, game);
+            assert!(restore_menu_cameras(&moved, &game).unwrap().unwrap() == game, "{p}");
+        }
     }
 
     #[test]

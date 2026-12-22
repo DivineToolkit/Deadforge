@@ -858,6 +858,7 @@ version = "0.2.0"
 dependencies = [
  "morphic",
  "s2-kv3",
+ "s2-model",
  "s2-particle",
  "s2-resource",
  "s2-testkit",
