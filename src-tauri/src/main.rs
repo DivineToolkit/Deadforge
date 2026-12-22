@@ -1856,6 +1856,18 @@ fn write_pack(
     only_edits: bool,
     omit_bundled_media: bool,
 ) -> Result<(usize, usize, u64), String> {
+    write_pack_noted(out, layers, edits, only_edits, omit_bundled_media, |_| ())
+}
+
+/// `write_pack` that shows the checked pack to `note` before it is moved into place.
+fn write_pack_noted(
+    out: &std::path::Path,
+    layers: &Layers,
+    edits: std::collections::BTreeMap<String, Vec<u8>>,
+    only_edits: bool,
+    omit_bundled_media: bool,
+    note: impl FnOnce(&VpkArchive),
+) -> Result<(usize, usize, u64), String> {
     // Edits are compared with the game's lowercase paths; spellings that differ by case merge here.
     let edits: std::collections::BTreeMap<String, Vec<u8>> = edits.into_iter().map(|(p, b)| (packing::game_path(&p), b)).collect();
     let (mut files, edited) = layers
@@ -1891,6 +1903,7 @@ fn write_pack(
         for e in check.entries() {
             check.read_verified(e).map_err(|err| format!("packed file failed its check: {err}"))?;
         }
+        note(&check);
         drop(check);
         std::fs::rename(&tmp, out).map_err(|e| format!("{}: {e}", out.display()))
     })();
@@ -3330,23 +3343,28 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
     let base = replacing_opened && held(&state.replaced).is_none();
     // A save that was not restored keeps its own note.
     let noted = replacing_opened && !extra::has_unloaded_save(&state, &opened);
+    let saves = extra::save_dir_for(&opened);
+    let save = backups::save_sum(&saves);
     let backup = keep_backup(&state, &out, base)?;
-    let (files, edited, bytes) = write_pack(&out, &layers, packed(edits), only_edits, omit)?;
+    let original = if base { backup.clone().map(Into::into) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
+    let mut unrecorded = None;
+    // Before the pack is there: a pack nobody noted could get its changes twice.
+    let (files, edited, bytes) = write_pack_noted(&out, &layers, packed(edits), only_edits, omit, |pack| {
+        let content = backups::content_of(pack);
+        let on = original.as_ref().filter(|_| noted);
+        let noted = on.map_or(Ok(()), |b| backups::note_installed(&saves, content.clone(), &out, layers.top(), b, save));
+        unrecorded = noted.and(backups::remember(content, &out, layers.top(), &opened)).err();
+    })?;
     held(&state.packed).insert(out.clone(), Packed { stamp: stamp(&out), mine: true, backup: backup.clone() });
     if replacing_opened {
         let _edits = held(&state.store);
         let mut r = held(&state.replaced);
         if state.mod_no() == of {
             if let Some(b) = backup.as_ref().filter(|_| base) {
-                *r = Some(backups::Replaced { opened: opened.clone(), original: b.into() });
-            }
-            if let Some(r) = r.as_ref().filter(|_| noted) {
-                // Without the note the next session only says that this is not the file the save was made on.
-                let _ = backups::note_installed(&extra::save_dir_for(&opened), &out, layers.top(), &r.original);
+                *r = Some(backups::Replaced { opened, original: b.into() });
             }
         }
     }
-    let unrecorded = backups::remember(&out, layers.top(), &opened).err();
     let dropped = backups::drop_old(&state, &out);
     let mut launched = false;
     if launch {

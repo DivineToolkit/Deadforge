@@ -112,8 +112,10 @@ enum Saved {
 
 /// Where a save keeps the image file given to the texture at `path`: no path of the game.
 fn picture_of(path: &str) -> String {
-    format!("{path}#picture")
+    format!("{path}{PICTURE}")
 }
+
+const PICTURE: &str = "#picture";
 
 /// The build of the game under `layers`, when it is an install Steam keeps.
 pub fn game_build(layers: &Layers) -> Option<u64> {
@@ -194,6 +196,16 @@ pub fn asides(dir: &Path) -> Vec<PathBuf> {
     let mut found: Vec<(u32, PathBuf)> = all.filter_map(|p| Some((aside_no(dir, &p)?, p))).collect();
     found.sort();
     found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Whether the edits saved in `dir` are in the files of `v`. A file that is not there says nothing: a pack leaves out what the game has.
+pub fn packed_in(dir: &Path, v: &s2_vpk::VpkArchive) -> bool {
+    let Some(m) = std::fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice::<Save>(&b).ok()) else { return false };
+    // The last edit of a path is the one that is packed.
+    let files: BTreeMap<String, String> = m.edits.into_iter().flat_map(|e| e.out).filter(|(p, _)| !p.ends_with(PICTURE)).collect();
+    let there = files.iter().filter_map(|(p, name)| Some((v.get(&super::packing::game_path(p))?, name)));
+    let same: Vec<bool> = there.map(|(e, name)| v.read(e).is_ok_and(|b| BlobStore::name(&b) == *name)).collect();
+    !same.is_empty() && same.into_iter().all(|s| s)
 }
 
 /// How many edits the save in `dir` holds; 0 without a save, None when it can't be read.

@@ -738,3 +738,55 @@ fn what_was_saved_while_a_mod_was_off_wins_when_it_is_on_again() {
     let edits = session(&f, &pak, |h| h.call("edits_load", json!({})).ok()["edits"].clone());
     assert_eq!(edits, 2);
 }
+
+#[test]
+fn a_pack_whose_notes_were_lost_is_known_by_the_changes_in_it() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    std::fs::remove_file(crate::extra::save_dir_for(&pak).join("installed.json")).unwrap();
+    std::fs::remove_file(f.addons().join("test-saves").join("packs.json")).unwrap();
+    goes_on_from(&f, &pak, &once, OWN);
+}
+
+#[test]
+fn a_pack_that_never_arrived_leaves_the_notes_of_the_one_that_is_there() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    h.call("edits_load", json!({})).ok();
+    mute(&h, LINE);
+    h.call("edits_save", json!({})).ok();
+    {
+        // Read by another program that lets nobody replace it.
+        let _busy = std::fs::OpenOptions::new().read(true).share_mode(1).open(&pak).unwrap();
+        error(h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })));
+    }
+    assert_eq!(packed_color(&pak), once);
+    let packs: Value = serde_json::from_slice(&std::fs::read(f.addons().join("test-saves").join("packs.json")).unwrap()).unwrap();
+    assert_eq!(packs.as_object().unwrap().len(), 2, "noted before the pack is there");
+    let s = session(&f, &pak, state);
+    assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["newer"]), (&json!(true), &json!(true)));
+    goes_on_from(&f, &pak, &once, OWN);
+}
+
+#[test]
+fn an_earlier_pack_put_back_is_still_known_after_a_restart() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_load", json!({})).ok();
+        mute(h, LINE);
+        install(h, "pak05_dir.vpk");
+        h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak2" })).ok();
+    });
+    assert_eq!(packed_color(&pak), once);
+    goes_on_from(&f, &pak, &once, OWN);
+}

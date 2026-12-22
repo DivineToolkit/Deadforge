@@ -1,7 +1,7 @@
 //! What a pack replaced in the addons folder (`.bak`, `.bak2`, ...), and which files there are this app's own packs.
 
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 use s2_vpk::{Layers, VpkArchive};
@@ -185,9 +185,22 @@ fn ms(t: std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Records the file at `pak` as a pack of ours, made from the mod `top` that was opened as `opened`.
-pub fn remember(pak: &Path, top: &VpkArchive, opened: &Path) -> Result<(), String> {
-    let content = content_at(pak).ok_or("the pack does not open")?;
+/// Writes a whole file or none of it, also when the power goes.
+fn write_whole(to: &Path, text: &[u8]) -> Result<(), String> {
+    let tmp = to.with_extension("json.writing");
+    let write = || {
+        std::fs::create_dir_all(to.parent().unwrap_or(to))?;
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(text)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&tmp, to)
+    };
+    write().map_err(|e| format!("{}: {e}", to.display()))
+}
+
+/// Records `content`, about to be put at `pak`, as a pack of ours, made from the mod `top` that was opened as `opened`.
+pub fn remember(content: String, pak: &Path, top: &VpkArchive, opened: &Path) -> Result<(), String> {
     // A record that cannot be read now must not be written over.
     let mut all = Packs::load(pak).map_err(|e| e.to_string())?;
     // With nothing changed it is still that mod, and the mod is not ours.
@@ -196,10 +209,7 @@ pub fn remember(pak: &Path, top: &VpkArchive, opened: &Path) -> Result<(), Strin
         return Ok(());
     }
     all.0.insert(content, Pack { at: now(), from: opened.display().to_string() });
-    let (to, text) = (packs_file(pak), serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?);
-    let tmp = to.with_extension("json.writing");
-    let dir = to.parent().map_or(Ok(()), std::fs::create_dir_all);
-    dir.and_then(|()| std::fs::write(&tmp, text)).and_then(|()| std::fs::rename(&tmp, &to)).map_err(|e| format!("{}: {e}", to.display()))
+    write_whole(&packs_file(pak), &serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?)
 }
 
 /// How many of our own earlier packs are kept for each pak.
@@ -211,14 +221,14 @@ pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
     let mut own: Vec<(u64, usize, PathBuf)> = of(pak).into_iter().enumerate().filter_map(|(n, p)| Some((all.0.get(&content_at(&p)?)?.at, n, p))).collect();
     own.sort();
     let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
-    let saved = installed(&extra::save_dir_for(pak)).map(|i| pak.with_file_name(i.backup));
-    let needed = |p: &Path| [&base, &saved].into_iter().flatten().any(|b| is_same_file(b, p));
+    let saved: Vec<PathBuf> = installed(&extra::save_dir_for(pak)).into_iter().map(|i| pak.with_file_name(i.backup)).collect();
+    let needed = |p: &Path| base.iter().chain(&saved).any(|b| is_same_file(b, p));
     let old = own.len().saturating_sub(OWN_KEPT);
     let old = own.into_iter().take(old).map(|(_, _, p)| p).filter(|p| !needed(p));
     old.filter(|p| std::fs::remove_file(p).is_ok()).map(|p| file_name(&p)).collect()
 }
 
-/// Beside the save of a mod: what was installed over it, so the next session finds the mod under the pack.
+/// Beside the save of a mod: a pack made of it, so the next session finds the mod under the pack.
 #[derive(Serialize, Deserialize)]
 struct Installed {
     pack: String,
@@ -228,27 +238,30 @@ struct Installed {
     save: Option<u32>,
 }
 
-fn installed(save_dir: &Path) -> Option<Installed> {
-    serde_json::from_slice(&std::fs::read(save_dir.join(INSTALLED)).ok()?).ok()
+/// The newest one last.
+fn installed(save_dir: &Path) -> Vec<Installed> {
+    std::fs::read(save_dir.join(INSTALLED)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-fn save_sum(save_dir: &Path) -> Option<u32> {
+/// Which save is in `save_dir` now.
+pub fn save_sum(save_dir: &Path) -> Option<u32> {
     std::fs::read(save_dir.join("manifest.json")).ok().map(|b| crc32fast::hash(&b))
 }
 
 const INSTALLED: &str = "installed.json";
 
-pub fn note_installed(save_dir: &Path, pack: &Path, original: &VpkArchive, backup: &Path) -> Result<(), String> {
-    let pack = content_at(pack).ok_or("the pack does not open")?;
-    let i = Installed { pack, original: content_of(original), backup: file_name(backup), save: save_sum(save_dir) };
-    std::fs::create_dir_all(save_dir).map_err(|e| e.to_string())?;
-    let text = serde_json::to_vec_pretty(&i).map_err(|e| e.to_string())?;
-    std::fs::write(save_dir.join(INSTALLED), text).map_err(|e| e.to_string())
+/// Notes that `pack` is about to be put at `pak`. The packs that are still there keep their notes.
+pub fn note_installed(save_dir: &Path, pack: String, pak: &Path, original: &VpkArchive, backup: &Path, save: Option<u32>) -> Result<(), String> {
+    let there: Vec<String> = of(pak).iter().map(PathBuf::as_path).chain([pak]).filter_map(content_at).collect();
+    let mut all = installed(save_dir);
+    all.retain(|i| i.pack != pack && there.contains(&i.pack));
+    all.push(Installed { pack, original: content_of(original), backup: file_name(backup), save });
+    write_whole(&save_dir.join(INSTALLED), &serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?)
 }
 
 /// Whether the save in `dir` belongs to a file with this content: it was made on it, or its changes were packed into it.
 pub fn is_about(dir: &Path, content: &str) -> bool {
-    super::saves::made_on(dir).as_deref() == Some(content) || installed(dir).is_some_and(|i| i.pack == content)
+    super::saves::made_on(dir).as_deref() == Some(content) || installed(dir).iter().any(|i| i.pack == content)
 }
 
 /// The save in `from` was moved from `to`: what is noted about the pack stays with the mod.
@@ -277,18 +290,23 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
     }
     // A mod that changed under saved edits was installed without a new save: then the save is the very same.
     let made_with = |i: &Installed| i.original == saved || i.save == save_sum(save_dir);
-    let Some(i) = installed(save_dir).filter(|i| i.pack == now && made_with(i)) else { return Fits::No };
+    let note = installed(save_dir).into_iter().find(|i| i.pack == now && made_with(i));
+    // Without a note, the changes themselves tell.
+    if note.is_none() && !super::saves::packed_in(save_dir, top) {
+        return Fits::No;
+    }
+    let (original, backup) = note.map_or_else(|| (saved.to_string(), String::new()), |i| (i.original, i.backup));
     let whole = |p: &PathBuf| {
         let v = VpkArchive::open(p).ok();
-        v.is_some_and(|v| content_of(&v) == i.original && in_one_file(&v))
+        v.is_some_and(|v| content_of(&v) == original && in_one_file(&v))
     };
     let mut found = of(opened);
     // A mod that was turned off or got another number left its backups where it was installed.
-    if let Some((pak, _)) = i.backup.split_once(".bak") {
+    if let Some((pak, _)) = backup.split_once(".bak") {
         let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(super::DISABLED)) { 2 } else { 1 });
         found.extend(folders.map(|d| d.join(pak)).filter(|p| p != opened).flat_map(|p| of(&p)));
     }
-    found.sort_by_key(|p| file_name(p) != i.backup);
+    found.sort_by_key(|p| file_name(p) != backup);
     found.into_iter().find(whole).map_or(Fits::Bare, Fits::Under)
 }
 
@@ -322,7 +340,8 @@ pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: 
     if matches!(fits, Some(Fits::Yes)) || (known.is_none() && !has_saved) {
         return None;
     }
-    let newer = has_saved && installed(save_dir).is_some_and(|i| i.save != save_sum(save_dir));
+    let now = content_of(top);
+    let newer = has_saved && installed(save_dir).iter().any(|i| i.pack == now && i.save != save_sum(save_dir));
     let from = known.as_ref().map(|k| k.from.clone()).filter(|f| !is_same_file(Path::new(f), opened));
     Some(OwnPack { at: known.map(|k| k.at), from, has_saved, base: matches!(fits, Some(Fits::Under(_))), newer })
 }
