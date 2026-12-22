@@ -788,6 +788,8 @@ fn moved_cameras_go_back_again_after_every_undo_and_name_the_physics_they_cost()
     for x in &first {
         assert_eq!((&x["cameras"]["changed"], &x["cameras"]["skipped"]), (&both, &json!([])), "{x}");
     }
+    // Told as a change that is not saved.
+    assert_eq!(h.call("edit_state", json!({})).ok()["dirty"], true);
     // The physics of the second hero goes in a field of its own.
     assert!(first[0].get("physics_dropped").is_none());
     assert!(first[1]["physics_dropped"][0].as_str().unwrap().contains(&b));

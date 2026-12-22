@@ -2313,19 +2313,20 @@ fn retune_physics(state: &AppState, of: u64, models: &[String]) -> Vec<String> {
     for m in models {
         let Some(p) = e.phys_edits.get(m) else { continue };
         let redone = physics::retune(&v, m, &p.settings);
-        let Ok(mut g) = state.edits_of(of) else { break };
-        match redone {
-            Ok(Some(x)) => {
-                g.phys_edits.insert(m.clone(), x);
-            }
-            Ok(None) => {
-                g.phys_edits.remove(m);
-            }
+        let written = match redone {
+            Ok(Some(x)) => put(state, of, |g| drop(g.phys_edits.insert(m.clone(), x))),
+            Ok(None) => put(state, of, |g| drop(g.phys_edits.remove(m))),
             Err(physics::NotTuned::NoFit(x)) => {
-                g.phys_edits.remove(m);
                 notes.push(format!("physics of {m} dropped, it no longer applies: {x}"));
+                put(state, of, |g| drop(g.phys_edits.remove(m)))
             }
-            Err(physics::NotTuned::Unread(x)) => notes.push(format!("physics of {m} not tuned again, save it once more on the Physics page: {x}")),
+            Err(physics::NotTuned::Unread(x)) => {
+                notes.push(format!("physics of {m} not tuned again, save it once more on the Physics page: {x}"));
+                Ok(())
+            }
+        };
+        if written.is_err() {
+            break;
         }
     }
     notes
@@ -2354,10 +2355,12 @@ fn repair_menu_cameras(layers: &Layers, state: &AppState, of: u64, model: &str) 
     let stored = e.clip_edits.get(model);
     if r.bytes.as_deref() != stored.map(|b| &b[..]) {
         {
-            let Ok(mut g) = state.edits_of(of) else { return (None, vec![]) };
-            match r.bytes {
+            let put = put(state, of, |g| match r.bytes {
                 Some(fixed) => drop(g.clip_edits.insert(model.to_string(), fixed.into())),
                 None => drop(g.clip_edits.remove(model)),
+            });
+            if put.is_err() {
+                return (None, vec![]);
             }
         }
         dropped = retune_physics(state, of, &[model.to_string()]);
