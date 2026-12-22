@@ -3,6 +3,7 @@ name = "dl-vfx"
 description = "Find and recolor colors inside particle (vpcf) data"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 serde.workspace = true

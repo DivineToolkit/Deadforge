@@ -7,6 +7,7 @@ default-members = ["crates/*"]
 [workspace.package]
 edition = "2021"
 version = "0.2.0"
+license = "Apache-2.0"
 
 [workspace.dependencies]
 dl-audio = { path = "crates/dl-audio" }

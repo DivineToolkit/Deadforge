@@ -3,6 +3,7 @@ name = "dl-audio"
 description = "Audio editing for Deadlock voicelines: decode, trim/cut/split, gain, fades, speed, echo, radio, reverse, MP3 encode"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 serde.workspace = true

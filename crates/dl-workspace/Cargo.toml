@@ -3,6 +3,7 @@ name = "dl-workspace"
 description = "The edits of an opened mod: one view of each path's bytes, shared snapshots, undo, saved blobs"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 blake3.workspace = true

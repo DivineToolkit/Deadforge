@@ -3,6 +3,7 @@ name = "df-golden"
 description = "Manifest and comparison of recorded Deadforge outputs"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]

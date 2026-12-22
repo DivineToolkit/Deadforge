@@ -3,6 +3,7 @@ name = "dl-preview"
 description = "Turn Source 2 resources (vtex_c, later vmdl_c / vsnd_c) into things a UI can show"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 lz4_flex.workspace = true
