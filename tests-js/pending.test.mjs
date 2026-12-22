@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { afterPending, hasPending, onPending, setPending } from "../src/lib/pending.ts";
+import { afterPending, hasPending, notPut, onPending, setPending } from "../src/lib/pending.ts";
 
 test("saving puts a page's changes in first", async () => {
   const did = [];
@@ -39,4 +39,9 @@ test("only the first and the last page with changes are told", () => {
   setPending(a, async () => {});
   setPending(a, null);
   assert.equal(told.length, 2);
+});
+
+test("a change that stops the save says where it is and what to do", () => {
+  const said = notPut("Physics", "The physics of Geist", "no such bone.");
+  assert.match(said, /^Nothing was saved\. The physics of Geist could not be put into the mod: no such bone\. Open the Physics page/);
 });

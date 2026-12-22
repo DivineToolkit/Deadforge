@@ -3,7 +3,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke as coreInvoke } from "@tauri-apps/api/core";
 import { Loader2, Pause, Play, RotateCcw, Save, Undo2, Wind, PackagePlus } from "lucide-react";
 import type { BoneConstraint, ClipInfo } from "../types";
-import { invoke, useExternalEdits, usePending } from "../lib/edits";
+import { invoke, useExternalEdits, useModelSwaps, usePending } from "../lib/edits";
+import { notPut } from "../lib/pending";
+import { toast } from "../lib/toast";
 import { ask } from "../lib/ask";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { decideLeave } from "../lib/leave";
@@ -134,6 +136,8 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     return q ? list.filter((c) => c.name.toLowerCase().includes(q) || c.index === clipIdx) : list;
   }, [clips, clipFilter, clipIdx]);
 
+  const dirty = JSON.stringify(clean(settings)) !== JSON.stringify(clean(whole(JSON.parse(saved || "{}"))));
+
   const modelRequest = useRef(0);
   /** Show no model, or another one. */
   const clear = (p: string | null) => {
@@ -218,9 +222,8 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       if (request === modelRequest.current) setBusy("");
     }
   };
-  // Undo / load elsewhere: read the model's saved tuning again.
-  useExternalEdits(() => {
-    setNote("");
+  /** Reads the model's saved tuning again. Changes not saved yet stay on the page. */
+  const reread = () => {
     if (!path) return;
     coreInvoke<PhysInfo>("phys_read", { path })
       .then((inf) => {
@@ -229,12 +232,20 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
         setInfo((i) => (i ? { ...i, edited: inf.edited } : inf));
         if (JSON.stringify(clean(whole(JSON.parse(saved || "{}")))) === JSON.stringify(clean(s))) return;
         setSaved(json);
-        // Saved changes brought back: show them. An undone save stays on the page, so Ctrl+Z
-        // can go on with the changes made before it.
-        if (JSON.stringify(clean(settings)) === JSON.stringify(emptySettings())) resetSettings(s);
+        // Else an undone or dropped change would go back in with the next Save.
+        if (!dirty) resetSettings(s);
       })
       .catch(() => {});
+  };
+  useExternalEdits(() => {
+    setNote("");
+    reread();
   });
+  // A camera repair on another page may have dropped the model's physics.
+  useEffect(() => {
+    if (active) reread();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
 
   // Physics added or taken away: build it, so the preview shows it.
   const wanted = addedKey(settings);
@@ -262,8 +273,6 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const setGroup = (id: string, g: GroupSetting) => setSettings((s) => ({ ...s, groups: { ...s.groups, [id]: g } }));
   const setCollider = (id: string, m: number) => setSettings((s) => ({ ...s, colliders: { ...s.colliders, [id]: m } }));
 
-  const dirty = JSON.stringify(clean(settings)) !== JSON.stringify(clean(whole(JSON.parse(saved || "{}"))));
-
   /** Puts the changes into the mod; throws when it can't, after showing why. */
   const apply = async () => {
     if (!path) return;
@@ -277,7 +286,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       setNote(
         r.changed === 0
           ? "Back to the model's own physics."
-          : "Physics saved to the mod." + (r.skipped ? " Some values can't change in this model and stay as they were." : ""),
+          : "Physics applied to the mod." + (r.skipped ? " Some values can't change in this model and stay as they were." : ""),
       );
       loadModels();
     } catch (e) {
@@ -287,7 +296,17 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       setBusy("");
     }
   };
-  usePending(dirty && !!path, apply);
+  usePending(dirty && !!path, () =>
+    apply().catch((e) => {
+      throw notPut("Physics", `The physics of ${modelLabel(path!, names)}`, String(e));
+    }),
+  );
+  // The changes were made for the model that was there before.
+  useModelSwaps((targets) => {
+    if (!path || (targets && !targets.includes(path))) return;
+    if (dirty) toast(`The physics changes you had not saved for ${modelLabel(path, names)} were dropped: its model was replaced.`);
+    clear(null);
+  });
   const revert = async () => {
     if (!path) return;
     await invoke("phys_revert", { path }).catch((e) => setErr(String(e)));

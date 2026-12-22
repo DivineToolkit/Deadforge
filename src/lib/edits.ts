@@ -60,6 +60,10 @@ export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: Invoke
     const r = await coreInvoke<T>(cmd, args, options);
     noteEdit();
     notifyEdits();
+    if (cmd === "model_replace" || cmd === "model_revert") {
+      const a = args as { target?: string; targets?: string[] | null };
+      window.dispatchEvent(new CustomEvent("df-models", { detail: a.target ? [a.target] : (a.targets ?? null) }));
+    }
     return r;
   } catch (e) {
     await coreInvoke("undo_discard").catch(() => {});
@@ -177,6 +181,15 @@ export function useExternalEdits(f: () => void) {
     };
     window.addEventListener("df-edits", h);
     return () => window.removeEventListener("df-edits", h);
+  });
+}
+
+/** Run `f` when models were swapped or put back; `null` = all of them. */
+export function useModelSwaps(f: (targets: string[] | null) => void) {
+  useEffect(() => {
+    const h = (e: Event) => f((e as CustomEvent).detail);
+    window.addEventListener("df-models", h);
+    return () => window.removeEventListener("df-models", h);
   });
 }
 
