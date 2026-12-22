@@ -1077,6 +1077,16 @@ fn flag_bones(model: &mut Model, bones: &[(String, bool)]) -> R<()> {
     Ok(())
 }
 
+/// Refuses a model with more than one physics block: no game model has two, and values read from one could be written to the other.
+pub(crate) fn one_physics(bytes: &[u8]) -> R<()> {
+    // A file that is no resource has no physics to mix up.
+    let Ok(res) = s2_resource::Resource::parse(bytes) else { return Ok(()) };
+    match res.blocks().iter().filter(|b| b.kind == s2_resource::FourCC::PHYS).count() {
+        n @ 2.. => Err(format!("this model has {n} physics blocks; game models have one, so it is left as it is")),
+        _ => Ok(()),
+    }
+}
+
 /// A model as s2-model reads it; map and mesh blocks older builds left with empty typed lists are mended.
 fn parse(bytes: &[u8]) -> R<Model<'_>> {
     Model::parse_with(bytes, Limits::default().with_lenient(true)).map_err(|e| e.to_string())
@@ -1122,6 +1132,7 @@ pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>
     fn e(e: impl std::fmt::Display) -> String {
         e.to_string()
     }
+    one_physics(bytes)?;
     let mut model = parse(bytes)?;
     let sk = decode_skeleton(bytes).map_err(e)?;
     let donors: Vec<Document> =
@@ -1473,6 +1484,7 @@ fn unfreeze(fe: &mut Value, sk: &Skeleton, i: usize, parent: usize) -> R<()> {
 /// body. `skip`: bones with added physics, which have settings of their own.
 pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>], out: Output) -> R<Vec<u8>> {
     let e = |e: &dyn std::fmt::Display| e.to_string();
+    one_physics(bytes)?;
     let mut model = parse(bytes)?;
     let sk = decode_skeleton(bytes).map_err(|x| e(&x))?;
     let mut doc = repaired(model.physics().ok_or("this model has no physics")?)?;

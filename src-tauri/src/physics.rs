@@ -541,6 +541,7 @@ pub struct PhysApplied {
 
 /// The model `phys_apply` keeps for `bytes` and `settings`; `None` drops the edit.
 pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) -> Result<Option<(Vec<u8>, PhysApplied)>, String> {
+    phys_add::one_physics(&bytes)?;
     let added = settings.builds();
     if !added && decode_fe_model(&bytes).is_none() {
         // Physics was added to a model without any, and taken off again.

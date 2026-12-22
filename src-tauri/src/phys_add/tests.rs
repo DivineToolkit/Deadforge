@@ -1085,3 +1085,33 @@ fn tune_repairs_a_model_with_an_empty_typed_list() {
     assert_eq!(node_value(&out, "flAnimationVertexAttraction"), 0.25);
     assert!(phys_of(&out).is_ok());
 }
+
+/// `small_model` with a second physics block, the one its block map names.
+fn two_physics_model() -> Vec<u8> {
+    let small = small_model(1);
+    let res = Resource::parse(&small).unwrap();
+    let header = s2_kv3::Header { version: s2_kv3::Version::V5, format: s2_kv3::Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+    let ctrl = obj(vec![("embedded_physics", obj(vec![("phys_data_block", u(2))]))]);
+    let phys = res.find(FourCC::PHYS).unwrap().1.to_vec();
+    let mut buf = s2_resource::ResourceBuf::new(0);
+    buf.push(FourCC::DATA, res.data().unwrap().to_vec()).unwrap();
+    buf.push(FourCC::PHYS, phys.clone()).unwrap();
+    buf.push(FourCC::PHYS, phys).unwrap();
+    buf.push(FourCC::CTRL, Document::new(header, Node::from_value(&ctrl, s2_kv3::Version::V5).unwrap()).encode().unwrap()).unwrap();
+    buf.encode()
+}
+
+#[test]
+fn a_model_with_two_physics_blocks_is_refused() {
+    let model = two_physics_model();
+    assert!(s2_model::Model::parse(&model).is_ok());
+    let settings: crate::physics::PhysSettings = serde_json::from_value(serde_json::json!({ "groups": { "b:skirt": { "stiffness": 0.5 } } })).unwrap();
+    let errors = [
+        crate::physics::tune(model.clone(), &settings, &[]).map(|_| ()),
+        add(&model, &[chain(&["pelvis", "skirt_1"])], &[], &[small_model(1)], Output::Kept).map(|_| ()),
+        loosen(&model, 0.5, &HashSet::new(), &[small_model(1)], Output::Kept).map(|_| ()),
+    ];
+    for e in errors {
+        assert!(e.as_ref().is_err_and(|e| e.contains("2 physics blocks")), "{e:?}");
+    }
+}
