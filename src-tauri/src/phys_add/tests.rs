@@ -1050,6 +1050,43 @@ fn tune_refuses_physics_the_control_block_does_not_name() {
     assert!(crate::physics::tune(small_model_with(1, false), &settings, &[]).is_err());
 }
 
+/// A ragdoll-only physics block (no cloth model) that the block map names.
+fn ragdoll_only_model() -> Vec<u8> {
+    let header = s2_kv3::Header { version: s2_kv3::Version::V5, format: s2_kv3::Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+    let phys = Document::new(header, Node::from_value(&obj(vec![("m_parts", Value::Array(vec![]))]), s2_kv3::Version::V5).unwrap()).encode().unwrap();
+    rebuild(&Resource::parse(&small_model(1)).unwrap(), vec![(FourCC::PHYS, phys)]).unwrap()
+}
+
+#[test]
+fn default_settings_drop_the_edit_on_physics_without_a_cloth_model() {
+    let none = crate::physics::PhysSettings::default();
+    assert!(crate::physics::tune(ragdoll_only_model(), &none, &[]).unwrap().is_none());
+    assert!(crate::physics::tune(small_model_with(1, false), &none, &[]).is_err());
+}
+
+/// DF_GAME=1: on heroes whose physics has no cloth model, add a chain, then save defaults: the edit goes.
+#[test]
+fn ragdoll_only_heroes_save_a_chain_then_defaults() {
+    if std::env::var("DF_GAME").is_err() {
+        return;
+    }
+    let v = s2_vpk::VpkArchive::open(GAME).unwrap();
+    let don = donors(&v);
+    for path in ["models/heroes_staging/digger/digger.vmdl_c", "models/heroes_staging/wrecker/wrecker.vmdl_c"] {
+        let b = v.read(v.get(path).unwrap_or_else(|| panic!("{path}"))).unwrap();
+        let m = s2_model::Model::parse(&b).unwrap();
+        assert!(m.physics().is_some() && m.fe_model().unwrap().is_none(), "{path}");
+        let o = offer(&b).unwrap().bones;
+        let free = |i: usize| o[i].cloth.is_none() && !o[i].body;
+        let tip = (0..o.len()).find(|&i| free(i) && o[i].parent >= 0 && free(o[i].parent as usize) && o[i].pos != o[o[i].parent as usize].pos).unwrap();
+        let bones = [&o[o[tip].parent as usize].name, &o[tip].name];
+        let with: crate::physics::PhysSettings = serde_json::from_value(serde_json::json!({ "added": [{ "bones": bones }] })).unwrap();
+        assert!(crate::physics::tune(b.clone(), &with, &don).unwrap().is_some(), "{path}");
+        let back = crate::physics::tune(b, &crate::physics::PhysSettings::default(), &don);
+        assert!(matches!(back, Ok(None)), "{path}: {:?}", back.map(|o| o.is_some()));
+    }
+}
+
 /// `small_model` with its typed list emptied: the count is the only byte that differs from one with two items.
 fn emptied_model() -> Vec<u8> {
     let (one, two) = (small_model(1), small_model(2));

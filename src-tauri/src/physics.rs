@@ -585,10 +585,11 @@ pub(crate) fn tune(bytes: Vec<u8>, settings: &PhysSettings, donors: &[Vec<u8>]) 
     phys_add::one_physics(&bytes)?;
     let added = settings.builds();
     if !added && fe_read(&bytes)?.is_none() {
-        if s2_resource::Resource::parse(&bytes).is_ok_and(|r| r.find(s2_resource::FourCC::PHYS).is_some()) {
+        let has_block = s2_resource::Resource::parse(&bytes).is_ok_and(|r| r.find(s2_resource::FourCC::PHYS).is_some());
+        if has_block && phys_add::parse(&bytes)?.physics().is_none() {
             return Err(UNNAMED.into());
         }
-        // Physics was added to a model without any, and taken off again.
+        // Physics was added to a model without cloth of its own, and taken off again.
         return Ok(None);
     }
     let bytes = if added { build(bytes, settings, donors, Output::Kept)? } else { bytes };
