@@ -2038,13 +2038,19 @@ struct AnimHero {
     /// The camera repair of that model, when it had something to do or say.
     #[serde(skip_serializing_if = "Option::is_none")]
     cameras: Option<CameraReport>,
+    /// Physics changes that the camera repair took along, with why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    physics_dropped: Vec<String>,
 }
 
 /// Camera points put back as the game has them, and those that could not be, with why.
-#[derive(Serialize)]
+#[derive(Debug, Default, PartialEq, Serialize)]
 struct CameraReport {
     changed: Vec<String>,
     skipped: Vec<String>,
+    /// What could not be checked.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unread: Vec<String>,
     error: Option<String>,
 }
 
@@ -2068,42 +2074,52 @@ fn retune_physics(state: &AppState, models: &[String]) -> Vec<String> {
             Ok(None) => {
                 g.phys_edits.remove(m);
             }
-            Err(x) => {
+            Err(physics::NotTuned::NoFit(x)) => {
                 g.phys_edits.remove(m);
                 notes.push(format!("physics of {m} dropped, it no longer applies: {x}"));
             }
+            Err(physics::NotTuned::Unread(x)) => notes.push(format!("physics of {m} not tuned again, save it once more on the Physics page: {x}")),
         }
     }
     notes
 }
 
 /// An earlier build could move the menu camera points in a hero's model; put them back to the
-/// game's own values so packs made from such a mod frame the hero as the game does.
-fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) -> Option<CameraReport> {
+/// game's own values so packs made from such a mod frame the hero as the game does. Second: the
+/// physics changes that no longer fit the repaired model.
+fn repair_menu_cameras(layers: &Layers, state: &AppState, model: &str) -> (Option<CameraReport>, Vec<String>) {
     // A swapped model is packed as the swap brought it.
     let e = state.edits();
     if e.model_edits.contains_key(model) {
-        return None;
+        return (None, vec![]);
     }
-    // Repaired before: the same repair again, only for its report.
-    let stored = e.clip_edits.contains_key(model);
-    let base = layers.base()?;
-    let game = base.get(model)?;
-    let failed = |e: String| Some(CameraReport { changed: Vec::new(), skipped: Vec::new(), error: Some(e) });
+    let failed = |e: String| (Some(CameraReport { error: Some(e), ..Default::default() }), vec![]);
+    let Some(base) = layers.base() else { return failed("no game files are linked, so there is nothing to compare them with".into()) };
+    let Some(game) = base.get(model) else { return (None, vec![]) };
     let (game, mine) = match (base.read(game), layers.read(model)) {
         (Ok(g), Ok(m)) => (g, m),
         (Err(e), _) | (_, Err(e)) => return failed(e.to_string()),
     };
-    let mut r = match dl_vfx::anim::restore_menu_cameras(&mine, &game) {
+    let r = match dl_vfx::anim::restore_menu_cameras(&mine, &game) {
         Ok(r) => r,
         Err(e) => return failed(e),
     };
-    if let (Some(fixed), false) = (r.bytes.take(), stored) {
-        held(&state.store).clip_edits.insert(model.to_string(), fixed.into());
-        r.skipped.extend(retune_physics(state, &[model.to_string()]));
+    let mut dropped = vec![];
+    // The report is always about the bytes that get packed.
+    let stored = e.clip_edits.get(model);
+    if r.bytes.as_deref() != stored.map(|b| &b[..]) {
+        {
+            let mut g = held(&state.store);
+            match r.bytes {
+                Some(fixed) => drop(g.clip_edits.insert(model.to_string(), fixed.into())),
+                None => drop(g.clip_edits.remove(model)),
+            }
+        }
+        dropped = retune_physics(state, &[model.to_string()]);
         held(&state.preview_cache).clear();
     }
-    (!r.repaired.is_empty() || !r.skipped.is_empty()).then_some(CameraReport { changed: r.repaired, skipped: r.skipped, error: None })
+    let report = CameraReport { changed: r.repaired, skipped: r.skipped, unread: r.unread, error: None };
+    ((report != CameraReport::default()).then_some(report), dropped)
 }
 
 /// Every hero with an animation graph, the ones the opened mod changes first.
@@ -2120,11 +2136,11 @@ fn anim_heroes(state: State<AppState>) -> Result<Vec<AnimHero>, String> {
         let Some((skeleton, variation)) = dl_vfx::anim::graph_skeleton(&b) else { continue };
         let model = skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).filter(|m| layers.contains(m));
         let in_mod = model.as_ref().map(|m| layers.top().entries().iter().any(|x| x.path() == m)).unwrap_or(false);
-        let cameras = match (in_mod, &model) {
+        let (cameras, physics_dropped) = match (in_mod, &model) {
             (true, Some(m)) => repair_menu_cameras(&layers, &state, m),
-            _ => None,
+            _ => (None, vec![]),
         };
-        out.push(AnimHero { variation, skeleton, model, in_mod, cameras });
+        out.push(AnimHero { variation, skeleton, model, in_mod, cameras, physics_dropped });
     }
     out.sort_by(|a, b| b.in_mod.cmp(&a.in_mod).then(a.variation.cmp(&b.variation)));
     out.dedup_by(|a, b| a.variation == b.variation);
@@ -3789,6 +3805,12 @@ mod store_tests {
         let notes = super::retune_physics(&state, &["models/x.vmdl_c".into()]);
         assert!(state.edits().phys_edits.is_empty());
         assert!(notes.len() == 1 && notes[0].contains("models/x.vmdl_c"), "{notes:?}");
+        // A model that cannot be read says nothing about the settings, so they stay.
+        let settings = serde_json::from_value(serde_json::json!({ "loose": 1.0 })).unwrap();
+        super::held(&state.store).phys_edits.insert("models/gone.vmdl_c".into(), PhysEdit { bytes: Blob::from_static(b"p"), settings, skipped: 0 });
+        let notes = super::retune_physics(&state, &["models/gone.vmdl_c".into()]);
+        assert!(state.edits().phys_edits.contains_key("models/gone.vmdl_c"));
+        assert!(notes.len() == 1 && notes[0].contains("not tuned again"), "{notes:?}");
     }
 
     #[test]

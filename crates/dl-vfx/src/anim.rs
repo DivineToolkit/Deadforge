@@ -425,6 +425,7 @@ pub fn embedded_names(vmdl_c: &[u8]) -> Vec<(String, f32)> {
 
 const OFFSET_EPS: f32 = 1e-3;
 const ROTATION_EPS: f32 = 1e-4;
+const WEIGHT_EPS: f32 = 1e-4;
 
 // client.dll reads the near, far and aim poses only after both pivots load near identity and off the origin.
 const PIVOT_NOTE: &str = "the game uses this model's camera poses only when both pivots sit where it expects, so the third-person cameras may not apply";
@@ -453,8 +454,15 @@ fn has_bone(bones: &Option<Vec<String>>, b: &str) -> bool {
     b.is_empty() || bones.as_ref().is_some_and(|n| n.is_empty() || n.iter().any(|x| x == b))
 }
 
-fn kept_bone(b: &str) -> String {
-    format!("kept the mod's bone, the game's {b:?} is not in this model's skeleton")
+fn no_bone(bones: &Option<Vec<String>>, b: &str) -> String {
+    match bones {
+        Some(_) => format!("the game's {b:?} is not in this model's skeleton"),
+        None => "this model's skeleton could not be read".into(),
+    }
+}
+
+fn kept_bone(bones: &Option<Vec<String>>, b: &str) -> String {
+    format!("kept the mod's bone, {}", no_bone(bones, b))
 }
 
 // What could not be put back for one attachment, as the reply says it.
@@ -489,7 +497,7 @@ fn whole(want: &s2_model::Attachment, meshes: &[Vec<s2_model::Attachment>], bone
         k += 1;
         let keep = k <= slots || has_bone(bones, &i.bone);
         if !keep {
-            notes.add(name, format!("left out what followed the game's {:?}, which is not in this model's skeleton", i.bone));
+            notes.add(name, format!("left out one part, {}", no_bone(bones, &i.bone)));
         }
         keep
     });
@@ -497,7 +505,7 @@ fn whole(want: &s2_model::Attachment, meshes: &[Vec<s2_model::Attachment>], bone
         if has_bone(bones, &i.bone) {
             continue;
         }
-        notes.add(name, kept_bone(&i.bone));
+        notes.add(name, kept_bone(bones, &i.bone));
         let theirs: Vec<&str> = mine.iter().map(|m| m.influences.get(k).map_or("", |x| x.bone.as_str())).collect();
         let first = theirs.first().copied().unwrap_or_default();
         if theirs.iter().any(|b| *b != first) {
@@ -520,14 +528,28 @@ fn camera_edit(k: usize, want: &s2_model::Influence, have: &s2_model::Influence)
     (e.bone.is_some() || e.offset.is_some() || e.rotation.is_some()).then_some(e)
 }
 
+// Whether `have` is as `goal` (from [`whole`]) for the game's `want`; a bone the mod's skeleton lacks may be any.
+fn is_back(have: &s2_model::Attachment, goal: &s2_model::Attachment, want: &s2_model::Attachment) -> bool {
+    let same = |(g, h): (&s2_model::Influence, &s2_model::Influence)| {
+        !far(&g.offset, &h.offset, OFFSET_EPS)
+            && !far(&g.rotation, &h.rotation, ROTATION_EPS)
+            && (g.weight - h.weight).abs() <= WEIGHT_EPS
+            && g.root_transform == h.root_transform
+            && (g.bone == h.bone || !want.influences.iter().any(|w| w.bone == g.bone))
+    };
+    have.ignore_rotation == goal.ignore_rotation && have.influences.len() == goal.influences.len() && goal.influences.iter().zip(&have.influences).all(same)
+}
+
 /// What the camera repair did to a mod model.
 #[derive(Debug, Default, PartialEq)]
 pub struct CameraRepair {
     /// The repaired file; `None` when nothing changed.
     pub bytes: Option<Vec<u8>>,
     pub repaired: Vec<String>,
-    /// What could not be put back, and why.
+    /// Camera points that could not be put back, and why.
     pub skipped: Vec<String>,
+    /// What could not be checked.
+    pub unread: Vec<String>,
 }
 
 /// Put the camera attachments of a mod model back where the game's model has them, one attachment at a time.
@@ -544,7 +566,7 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraR
     for (who, m) in [("game's", &game), ("mod's", &mine)] {
         let cams = m.camera_attachments().map_err(err)?;
         if let Some(e) = cams.text_problem {
-            out.skipped.push(format!("scene cameras named in the {who} model text: not checked, {e}"));
+            out.unread.push(format!("scene cameras named in the {who} model text: not checked, {e}"));
         }
         for c in cams.attachments.into_iter().filter(|c| c.present) {
             if !names.iter().any(|n| n.eq_ignore_ascii_case(&c.name)) {
@@ -553,7 +575,9 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraR
         }
     }
     let bones = bone_names(&mine);
-    let meshes: Vec<Vec<s2_model::Attachment>> = mine.meshes().map(|m| m.attachments()).collect::<Result<_, _>>().map_err(err)?;
+    let of = |m: &Model| m.meshes().map(|x| x.attachments()).collect::<Result<Vec<Vec<s2_model::Attachment>>, _>>().map_err(err);
+    let has = |m: &[s2_model::Attachment], name: &str| m.iter().any(|a| a.key.eq_ignore_ascii_case(name));
+    let (meshes, stock) = (of(&mine)?, of(&game)?);
     let mut notes = Notes::default();
     for name in &names {
         let Some(want) = theirs.iter().find(|a| a.key.eq_ignore_ascii_case(name)) else {
@@ -572,7 +596,7 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraR
         for e in &edits {
             let mut e = e.clone();
             if let Some(b) = e.bone.take_if(|b| !has_bone(&bones, b)) {
-                notes.add(name, kept_bone(&b));
+                notes.add(name, kept_bone(&bones, &b));
                 if e.offset.is_none() && e.rotation.is_none() {
                     continue;
                 }
@@ -593,6 +617,31 @@ pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraR
         }
         if done {
             out.repaired.push(name.clone());
+        }
+    }
+    // What the edits do not reach: points a mesh lacks, weights and the other switches.
+    let now = of(&mine)?;
+    for (name, want) in names.iter().filter_map(|n| Some((n, theirs.iter().find(|a| a.key.eq_ignore_ascii_case(n))?))) {
+        let mut said = Notes::default();
+        let goal = whole(want, &meshes, &bones, &mut said);
+        // A mesh may lack it where one of the game's own does.
+        let needed = stock.iter().all(|m| has(m, name)) || !now.iter().any(|m| has(m, name));
+        let back = |m: &Vec<s2_model::Attachment>| m.iter().find(|a| a.key.eq_ignore_ascii_case(name)).map_or(!needed, |a| is_back(a, &goal, want));
+        if !now.is_empty() && now.iter().all(back) {
+            continue;
+        }
+        let failed = match mine.put_attachment(&goal) {
+            Ok(()) => {
+                if !out.repaired.contains(name) {
+                    out.repaired.push(name.clone());
+                }
+                None
+            }
+            Err(_) if !now.iter().any(|m| has(m, name)) => Some("the mod has no such camera point, and it could not be added".to_string()),
+            Err(x) => Some(x.to_string()),
+        };
+        for note in said.0.into_iter().flat_map(|(_, v)| v).chain(failed) {
+            notes.add(name, note);
         }
     }
     out.bytes = if out.repaired.is_empty() { None } else { Some(mine.to_bytes().map_err(err)?) };
@@ -860,6 +909,65 @@ mod tests {
         assert_eq!(fixed[1][1..].iter().map(|a| a.influences[0].bone.as_str()).collect::<Vec<_>>(), ["root"; 3]);
         assert!(r.skipped.iter().any(|s| s.starts_with("standing_pivot") && s.contains("may not")), "{:?}", r.skipped);
         assert!(r.skipped.iter().any(|s| s.starts_with("portrait_camera") && s.contains("different bones")), "{:?}", r.skipped);
+    }
+
+    // `model` without the attachment `key` in these meshes.
+    fn without(model: &[u8], key: &str, meshes: &[usize]) -> Vec<u8> {
+        let mut buf = Resource::parse(model).unwrap().to_buf();
+        for m in meshes {
+            let block = 1 + 2 * m;
+            let mut v = s2_kv3::decode(Resource::parse(model).unwrap().block(block).unwrap()).unwrap().to_value();
+            let Value::Object(root) = &mut v else { panic!("no object") };
+            for (_, list) in root.iter_mut().filter(|(k, _)| k == "m_attachments") {
+                let Value::Array(list) = list else { panic!("no list") };
+                list.retain(|a| a.get("key").and_then(Value::as_str) != Some(key));
+            }
+            buf.replace(block, kv3(&v)).unwrap();
+        }
+        buf.encode()
+    }
+
+    #[test]
+    fn a_camera_point_the_mod_lacks_is_added_or_named() {
+        let on = |bone: &'static str, bones: &[&str], x: f64| camera_model_on(|_| bone, Some(bones), |_| (x, 86.0, UP));
+        let game = on("root_motion", &["root_motion"], 255.0);
+        let sorted = |b: &[u8]| {
+            let mut all = mesh_attachments(b);
+            all.iter_mut().for_each(|m| m.sort_by(|a, b| a.key.cmp(&b.key)));
+            all
+        };
+        for meshes in [&[0, 1][..], &[1]] {
+            let moved = without(&on("root_motion", &["root_motion"], 265.0), "standing_pivot", meshes);
+            let r = restore_menu_cameras(&moved, &game).unwrap();
+            assert_eq!(sorted(&r.bytes.unwrap()), sorted(&game));
+            assert_eq!((r.repaired, r.skipped), (vec!["standing_pivot".to_string(), "portrait_camera".into()], vec![]));
+        }
+        // On a skeleton without the game's bone it cannot be made.
+        let r = restore_menu_cameras(&without(&on("root", &["root"], 255.0), "standing_pivot", &[0, 1]), &game).unwrap();
+        let said = r.skipped.iter().find(|s| s.starts_with("standing_pivot: ")).unwrap();
+        assert!(said.contains("the mod has no such camera point") && said.contains(PIVOT_NOTE), "{said}");
+        assert!(!r.repaired.contains(&"standing_pivot".to_string()));
+    }
+
+    #[test]
+    fn a_camera_point_with_another_weight_or_switch_goes_back() {
+        let game = camera_model(|_| (255.0, 86.0, UP));
+        let mut m = s2_model::Model::parse(&game).unwrap();
+        let mut a = mesh_attachments(&game)[0][0].clone();
+        a.influences[0].weight = 0.5;
+        m.put_attachment(&a).unwrap();
+        let mut a = mesh_attachments(&game)[0][1].clone();
+        (a.ignore_rotation, a.influences[0].root_transform) = (true, true);
+        m.put_attachment(&a).unwrap();
+        let r = restore_menu_cameras(&m.to_bytes().unwrap(), &game).unwrap();
+        assert_eq!(mesh_attachments(&r.bytes.unwrap()), mesh_attachments(&game));
+        assert_eq!((r.repaired, r.skipped), (vec!["standing_pivot".to_string(), "portrait_camera".into()], vec![]));
+    }
+
+    #[test]
+    fn a_skeleton_that_cannot_be_read_is_called_that() {
+        assert_eq!(kept_bone(&None, "root"), "kept the mod's bone, this model's skeleton could not be read");
+        assert!(kept_bone(&Some(vec!["a".into()]), "root").contains("\"root\" is not in this model's skeleton"));
     }
 
     #[test]

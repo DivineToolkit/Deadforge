@@ -140,11 +140,23 @@ fn model_of(v: &View, path: &str) -> Result<Vec<u8>, String> {
     v.below(Kind::Physics, path).map(Vec::from).map_err(|e| format!("{path}: {e}"))
 }
 
+/// Why physics was not tuned again.
+pub(crate) enum NotTuned {
+    /// The model could not be read just now.
+    Unread(String),
+    /// The settings no longer fit the model.
+    NoFit(String),
+}
+
 /// Physics tuned with `settings` again, on the model as the edits before physics now leave it.
-pub(crate) fn retune(v: &View, path: &str, settings: &PhysSettings) -> Result<Option<PhysEdit>, String> {
-    let bytes = model_of(v, path)?;
+pub(crate) fn retune(v: &View, path: &str, settings: &PhysSettings) -> Result<Option<PhysEdit>, NotTuned> {
+    let bytes = model_of(v, path).map_err(NotTuned::Unread)?;
     let donors = if settings.builds() { donor_models(v.layers().base().unwrap_or(v.layers().top())) } else { Vec::new() };
-    Ok(tune(bytes, settings, &donors)?.map(|(bytes, a)| PhysEdit { bytes: bytes.into(), settings: settings.clone(), skipped: a.skipped }))
+    Ok(tune(bytes, settings, &donors).map_err(NotTuned::NoFit)?.map(|(bytes, a)| PhysEdit {
+        bytes: bytes.into(),
+        settings: settings.clone(),
+        skipped: a.skipped,
+    }))
 }
 
 fn current_model(path: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {

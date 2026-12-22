@@ -476,7 +476,7 @@ fn solid([r, g, b]: [u8; 3]) -> Vec<u8> {
 
 /// A pbr material with these switches and textures.
 fn material(features: &[&str], textures: &[(&str, &str)]) -> Vec<u8> {
-    use s2_kv3::{Compression, Document, Guid, Header, Node, Value as V, Version};
+    use s2_kv3::Value as V;
     let item = |n: &str, k: &str, v: V| V::Object(vec![("m_name".into(), V::String(n.into())), (k.into(), v)]);
     let v = V::Object(vec![
         ("m_materialName".into(), V::String("m/x.vmat".into())),
@@ -485,9 +485,19 @@ fn material(features: &[&str], textures: &[(&str, &str)]) -> Vec<u8> {
         ("m_floatParams".into(), V::Array(vec![])),
         ("m_textureParams".into(), V::Array(textures.iter().map(|(n, t)| item(n, "m_pValue", V::String((*t).into()))).collect())),
     ]);
+    data_file(&v)
+}
+
+fn kv3(v: &s2_kv3::Value) -> Vec<u8> {
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Version};
     let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    Document::new(header, Node::from_value(v, Version::V5).unwrap()).encode().unwrap()
+}
+
+/// A compiled file of one data block.
+fn data_file(v: &s2_kv3::Value) -> Vec<u8> {
     let mut buf = s2_resource::ResourceBuf::new(1);
-    buf.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap()).unwrap();
+    buf.push(s2_resource::FourCC::DATA, kv3(v)).unwrap();
     buf.encode()
 }
 
@@ -704,4 +714,102 @@ fn a_renamed_hero_goes_by_the_new_name_at_once() {
     assert_eq!(name(), "Doc");
     h.call("undo", json!({})).ok();
     assert_eq!(name(), "Holliday");
+}
+
+/// A model of one mesh whose camera points stand at this height.
+fn camera_model(z: f64) -> Vec<u8> {
+    use s2_kv3::Value as V;
+    use s2_resource::{FourCC, ResourceBuf};
+    let list = |v: &[f64]| V::Array(v.iter().map(|x| V::Double(*x)).collect());
+    let text = |s: &str| V::String(s.into());
+    let object = |v: Vec<(&str, V)>| V::Object(v.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+    let camera = |name: &str| {
+        let value = object(vec![
+            ("m_name", text(name)),
+            ("m_influenceNames", V::Array(["root_motion", "", ""].map(text).into())),
+            ("m_vInfluenceRotations", V::Array(vec![list(&[0.0, 0.0, 0.0, 1.0]); 3])),
+            ("m_vInfluenceOffsets", V::Array(vec![list(&[0.0, 0.0, z]), list(&[0.0; 3]), list(&[0.0; 3])])),
+            ("m_influenceWeights", list(&[1.0, 0.0, 0.0])),
+            ("m_bInfluenceRootTransform", V::Array(vec![V::Bool(false); 3])),
+            ("m_nInfluences", V::UInt(1)),
+            ("m_bIgnoreRotation", V::Bool(false)),
+        ]);
+        object(vec![("key", text(name)), ("value", value)])
+    };
+    let mesh = object(vec![("m_attachments", V::Array(vec![camera("portrait_camera"), camera("standing_pivot")]))]);
+    let vertices = object(vec![("m_nBlockIndex", V::Int(0)), ("m_nElementCount", V::UInt(0))]);
+    let entry = object(vec![("m_nDataBlock", V::Int(1)), ("m_vertexBuffers", V::Array(vec![vertices]))]);
+    let one = |v: V| V::Array(vec![v]);
+    let skeleton = object(vec![
+        ("m_boneName", one(text("root_motion"))),
+        ("m_nParent", one(V::Int(-1))),
+        ("m_bonePosParent", one(list(&[0.0; 3]))),
+        ("m_boneRotParent", one(list(&[0.0, 0.0, 0.0, 1.0]))),
+        ("m_boneScaleParent", one(V::Double(1.0))),
+        ("m_boneSphere", one(V::Double(0.0))),
+        ("m_nFlag", one(V::UInt(0))),
+    ]);
+    let mut info = vec![("m_nFlags", V::UInt(0)), ("m_keyValueText", text("")), ("m_sSurfaceProperty", text(""))];
+    info.extend(["m_vHullMin", "m_vHullMax", "m_vViewMin", "m_vViewMax", "m_vEyePosition"].map(|k| (k, list(&[0.0; 3]))));
+    let data = object(vec![("m_name", text("t")), ("m_modelInfo", object(info)), ("m_modelSkeleton", skeleton)]);
+    let mut buf = ResourceBuf::new(0);
+    let ctrl = object(vec![("embedded_meshes", one(entry))]);
+    for (k, b) in [(FourCC::MVTX, vec![0u8; 4]), (FourCC::MDAT, kv3(&mesh)), (FourCC::CTRL, kv3(&ctrl)), (FourCC::DATA, kv3(&data))] {
+        buf.push(k, b).unwrap();
+    }
+    buf.encode()
+}
+
+#[test]
+fn moved_cameras_go_back_again_after_every_undo_and_name_the_physics_they_cost() {
+    use s2_kv3::Value as V;
+    let f = Files::new();
+    let hero = |n: &str| format!("models/heroes/{n}/{n}.vmdl_c");
+    let graph = |n: &str| {
+        let id = V::Object(vec![("m_skeleton".into(), V::String(format!("models/heroes/{n}/{n}.vnmskel"))), ("m_variationID".into(), V::String(n.into()))]);
+        (format!("{}{n}.vnmgraph_c", dl_data::newest().paths.animation.hero_graph), data_file(&id))
+    };
+    let (a, b) = (hero("a"), hero("b"));
+    f.game(vec![graph("a"), graph("b"), (a.clone(), camera_model(86.0)), (b.clone(), camera_model(86.0))]);
+    let vpk = f.0.join("mods").join("moved_dir.vpk");
+    s2_vpk::write_vpk(&vpk, &[(a.clone(), camera_model(90.0)), (b.clone(), camera_model(91.0))]).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &vpk);
+    let settings = serde_json::from_value(json!({ "loose": 1.0 })).unwrap();
+    held(&h.state().store).phys_edits.insert(b.clone(), PhysEdit { bytes: Blob::from_static(b"x"), settings, skipped: 0 });
+    let list = || h.call("anim_heroes", json!({})).ok().as_array().unwrap().clone();
+    let first = list();
+    let both = json!(["standing_pivot", "portrait_camera"]);
+    for x in &first {
+        assert_eq!((&x["cameras"]["changed"], &x["cameras"]["skipped"]), (&both, &json!([])), "{x}");
+    }
+    // The physics of the second hero goes in a field of its own.
+    assert!(first[0].get("physics_dropped").is_none());
+    assert!(first[1]["physics_dropped"][0].as_str().unwrap().contains(&b));
+    assert!(h.state().edits().phys_edits.is_empty());
+    let packed = || now(&h, &a) == camera_model(86.0);
+    assert!(packed());
+    // Told again, the same report.
+    assert_eq!(list()[0], first[0]);
+    // Everything undone, the mod's own cameras are back; the next listing repairs them and says so.
+    h.call("anim_revert", json!({ "graph": null })).ok();
+    assert!(!packed());
+    assert_eq!(list()[0], first[0]);
+    assert!(packed());
+    // A repair kept from before that differs is made new.
+    held(&h.state().store).clip_edits.insert(a.clone(), Blob::from_static(b"old"));
+    assert_eq!(list()[0], first[0]);
+    assert!(packed());
+}
+
+#[test]
+fn cameras_without_a_game_to_compare_with_say_so() {
+    let f = Files::new();
+    let vpk = f.0.join("mods").join("alone_dir.vpk");
+    s2_vpk::write_vpk(&vpk, &[("models/heroes/a/a.vmdl_c".into(), camera_model(90.0))]).unwrap();
+    let h = Harness::new();
+    let layers = std::sync::Arc::new(super::Layers::new(super::VpkArchive::open(&vpk).unwrap(), None));
+    let state = h.state();
+    let (report, _) = super::repair_menu_cameras(&layers, &state, "models/heroes/a/a.vmdl_c");
+    assert!(report.unwrap().error.unwrap().contains("no game files are linked"));
 }

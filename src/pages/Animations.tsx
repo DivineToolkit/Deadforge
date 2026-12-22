@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke, useExternalEdits } from "../lib/edits";
 import type { AddonsInfo } from "../lib/pack";
 import { heroLabel, useHeroNames } from "../lib/heroes";
+import { clipName, graphLabel, screenOf, words } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
 
-type CameraReport = { changed: string[]; skipped: string[]; error: string | null };
-type AnimHero = { variation: string; skeleton: string; model: string | null; in_mod: boolean; cameras?: CameraReport };
+type CameraReport = { changed: string[]; skipped: string[]; unread?: string[]; error: string | null };
+type AnimHero = { variation: string; skeleton: string; model: string | null; in_mod: boolean; cameras?: CameraReport; physics_dropped?: string[] };
 type GraphRow = { path: string; name: string; edited: number };
 type Slot = { index: number; clip: string; used_by: string[]; looping: boolean };
 type GraphView = { info: { variation: string; skeleton: string; slots: Slot[] }; swaps: Record<string, string>; loops?: Record<string, boolean>; own_pose: number[]; model: string | null };
@@ -15,33 +16,7 @@ type Clip = { clip: string; name: string; duration: number; frames: number; addi
 /** Head turns past this twist a bare neck visibly (most gameplay clips stay under 25°). */
 const BIG_TURN = 45;
 
-/** What each graph drives, in plain words (the rest show their file name). */
-const GRAPH_NAMES: Record<string, string> = {
-  hero: "Main (in a match)",
-  hero_ui: "Menus & hero select",
-  hero_locomotion: "Moving around",
-  hero_melee: "Melee",
-  hero_aim: "Aiming",
-  hero_weapon: "Weapon",
-  hero_abilities: "Abilities",
-  hero_emotes: "Emotes",
-};
-
-const words = (s: string) => s.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
-const clipName = (clip: string) => (clip.split("/").pop() ?? clip).replace(/\.vnmclip$/, "");
-const graphLabel = (name: string) => {
-  const [base, extra] = name.split(" (");
-  const nice = GRAPH_NAMES[base] ?? words(base);
-  const EXTRA: Record<string, string> = { "ooc)": "out of combat)" };
-  return extra ? `${nice} (${EXTRA[extra] ?? extra}` : nice;
-};
-/** "Hero_UI/Hero_Select/ui_hero_select" -> "Hero Select" (the state that plays the clip). */
-const screenOf = (node: string) => {
-  const parts = node.split("/");
-  return words(parts.length > 1 ? parts[parts.length - 2] : parts[0]);
-};
-
-export default function Animations({ epoch }: { active?: boolean; epoch: number }) {
+export default function Animations({ active = true, epoch }: { active?: boolean; epoch: number }) {
   const [heroes, setHeroes] = useState<AnimHero[] | null>(null);
   const [hero, setHero] = useState<string>("");
   const [graphs, setGraphs] = useState<GraphRow[] | null>(null);
@@ -53,6 +28,9 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
   const [err, setErr] = useState("");
   const [edits, setEdits] = useState(0);
   const [bump, setBump] = useState(0);
+  // Physics changes a camera repair took along, shown until the creator has read them.
+  const [lost, setLost] = useState<string[]>([]);
+  const [softening, setSoftening] = useState<string | null>(null);
 
   const h = heroes?.find((x) => x.variation === hero) ?? null;
 
@@ -61,20 +39,23 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
     if (h?.model) invoke("model_prepare", { path: h.model }).catch(() => {});
   }, [h?.model]);
 
-  // Heroes, once the page is first shown and whenever another VPK is opened.
+  // Reading the heroes also puts moved menu cameras back, so it is done again after every undo.
+  const request = useRef(0);
+  const loadHeroes = async () => {
+    const id = ++request.current;
+    const hs = await invoke<AnimHero[]>("anim_heroes");
+    if (id !== request.current) return;
+    setHeroes(hs);
+    setHero((cur) => (hs.some((x) => x.variation === cur) ? cur : hs[0]?.variation ?? ""));
+    const gone = hs.flatMap((x) => x.physics_dropped ?? []);
+    if (gone.length) setLost((cur) => [...new Set([...cur, ...gone])]);
+  };
   useEffect(() => {
-    let live = true;
     setErr("");
-    invoke<AnimHero[]>("anim_heroes")
-      .then((hs) => {
-        if (!live) return;
-        setHeroes(hs);
-        setHero((cur) => (hs.some((x) => x.variation === cur) ? cur : hs[0]?.variation ?? ""));
-      })
-      .catch((e) => live && setErr(String(e)));
-    return () => {
-      live = false;
-    };
+    setLost([]);
+    loadHeroes()
+      .then(refreshEdits)
+      .catch((e) => setErr(String(e)));
   }, [epoch]);
 
   const heroNames = useHeroNames();
@@ -94,8 +75,10 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
 
   // A hero's helper (a bird, a turret) moves with its own skeleton, and only its own clips play on it.
   const skeleton = view?.info.skeleton ?? "";
+  const listed = useRef("");
   useEffect(() => {
-    setClips([]);
+    if (listed.current !== skeleton) setClips([]);
+    listed.current = skeleton;
     if (!skeleton) return;
     let live = true;
     invoke<Clip[]>("anim_clips", { skeleton })
@@ -119,13 +102,22 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
         setBump((n) => n + 1);
       })
       .catch(() => {});
-  useEffect(() => {
-    void refreshEdits();
-  }, [epoch]);
+  /** After an undo or a revert everything on the page may be another. */
+  const reload = async () => {
+    await loadHeroes();
+    await Promise.all([loadView(), refreshEdits()]);
+  };
+  const stale = useRef(false);
   useExternalEdits(() => {
-    void refreshEdits();
-    void loadView().catch(() => {});
+    setErr("");
+    if (active) void reload().catch((e) => setErr(String(e)));
+    else stale.current = true;
   });
+  useEffect(() => {
+    if (!active || !stale.current) return;
+    stale.current = false;
+    void reload().catch((e) => setErr(String(e)));
+  }, [active]);
 
   const clipAt = (path: string) => clips.find((c) => c.clip.toLowerCase() === path.toLowerCase());
   const NO_VIEW = "The 3D viewer can't play this one yet: its file lies in another folder of the game";
@@ -157,19 +149,23 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
 
   async function soften(c: Clip, on: boolean) {
     setErr("");
+    setSoftening(c.clip);
     try {
       await invoke("anim_soften", { skeleton, clip: c.clip, on, embedded: c.embedded });
       setClips(await invoke<Clip[]>("anim_clips", { skeleton }));
       await refreshEdits();
     } catch (e) {
       setErr(String(e));
+    } finally {
+      setSoftening(null);
     }
   }
 
   async function revertAll() {
     const dropped = await invoke<string[]>("anim_revert", { graph: null });
-    setErr(dropped.join(" · "));
-    await Promise.all([loadView(), loadGraphs(), refreshEdits()]);
+    setErr("");
+    if (dropped.length) setLost((cur) => [...new Set([...cur, ...dropped])]);
+    await reload().catch((e) => setErr(String(e)));
   }
 
   const shown = useMemo(() => {
@@ -200,9 +196,18 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
           ))}
         </select>
         {h && !h.model && <p className="muted small">No model found for this hero, so preview is off.</p>}
-        {h?.cameras?.changed.length ? <p className="muted small">Camera points put back as the game has them: {h.cameras.changed.join(", ")}.</p> : null}
-        {h?.cameras?.skipped.length ? <p className="vfx-err small">{h.cameras.skipped.length} camera point(s) not fully put back: {h.cameras.skipped.join(" · ")}</p> : null}
-        {h?.cameras?.error && <p className="vfx-err small">Could not check the camera points: {h.cameras.error}</p>}
+        {h?.cameras?.changed.length ? (
+          <p className="muted small" title={h.cameras.changed.join(", ")}>
+            {h.cameras.skipped.length ? "Most of this hero's menu camera was moved by your mod and is back as the game has it." : "This hero's menu camera was moved by your mod. It is back as the game has it."}
+          </p>
+        ) : null}
+        {h?.cameras?.skipped.length ? (
+          <p className="vfx-err small" title={h.cameras.skipped.join("\n")}>
+            {h.cameras.skipped.length} camera point{h.cameras.skipped.length === 1 ? "" : "s"} could not be put back fully, so the hero may stand differently in the menus.
+          </p>
+        ) : null}
+        {h?.cameras?.unread?.length ? <p className="vfx-err small" title={h.cameras.unread.join("\n")}>Some camera points of this model could not be checked.</p> : null}
+        {h?.cameras?.error && <p className="vfx-err small">Could not check the menu camera: {h.cameras.error}.</p>}
         <div className="step-head" style={{ marginTop: 8 }}><span className="step-n">2</span> Pick when it plays</div>
         <ul>
           {graphs?.map((x) => (
@@ -222,6 +227,13 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
           <span className="muted small">{graph}</span>
         </div>
         {err && !pickFor && <p className="vfx-err">{err}</p>}
+        {lost.length > 0 && (
+          <div className="vfx-err small">
+            Putting the menu cameras back changed models you had tuned the physics of:
+            <ul>{lost.map((x) => <li key={x}>{x}</li>)}</ul>
+            <button className="small-btn" onClick={() => setLost([])}>OK</button>
+          </div>
+        )}
 
         <div className="vfx-card">
           <div className="step-head"><span className="step-n">3</span> What plays where</div>
@@ -255,7 +267,7 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
                           return (
                             <div className="small anim-warn">
                               Turns the head {Math.round(c.head_turn)}°, a bare neck will twist.{" "}
-                              <button className="link-btn" onClick={() => soften(c, true)}>Soften neck twist</button>
+                              <button className="link-btn" disabled={!!softening} onClick={() => soften(c, true)}>{softening === c.clip ? "Softening…" : "Soften neck twist"}</button>
                             </div>
                           );
                         })()}
@@ -327,8 +339,8 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
                     </span>
                   )}
                   {c.softened ? (
-                    <button className="tag ok anim-tagbtn" title="Neck twist softened. Click to put the original back." onClick={() => soften(c, false)}>
-                      softened ×
+                    <button className="tag ok anim-tagbtn" title="Neck twist softened. Click to put the original back." disabled={!!softening} onClick={() => soften(c, false)}>
+                      {softening === c.clip ? "Putting back…" : "softened ×"}
                     </button>
                   ) : c.additive ? null : (
                     <button
@@ -337,9 +349,10 @@ export default function Animations({ epoch }: { active?: boolean; epoch: number 
                         (c.head_turn != null ? `Turns the head up to ${Math.round(c.head_turn)}° against the neck. ` : "") +
                         "Click to spread the head turn over the neck and upper back (the head still faces the same way)."
                       }
+                      disabled={!!softening}
                       onClick={() => soften(c, true)}
                     >
-                      {c.head_turn != null ? `head ${Math.round(c.head_turn)}° · ` : ""}soften
+                      {softening === c.clip ? "Softening…" : `${c.head_turn != null ? `head ${Math.round(c.head_turn)}° · ` : ""}soften`}
                     </button>
                   )}
                   <span className="muted small">{c.duration.toFixed(1)}s</span>
