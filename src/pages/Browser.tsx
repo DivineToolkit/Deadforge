@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, leaveMod, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
+import { afterPending } from "../lib/pending";
 import { cardUndo, droppedHead, droppedText, type Dropped } from "../lib/dropped";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -220,7 +221,7 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
     }
     try {
       setStatus("Updating…");
-      const r = await invoke<SearchResult>("set_game_vpk", { path: picked });
+      const r = await afterPending(() => invoke<SearchResult>("set_game_vpk", { path: picked }));
       if (picked) remember(picked);
       setLayers(r.layers);
       setTotalFiles(r.total_files);

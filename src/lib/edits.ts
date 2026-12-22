@@ -4,10 +4,11 @@
 // mod's edits first ask the backend to remember the edits as they are (one undo step), and
 // tell the rest of the app that something changed.
 import { invoke as coreInvoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ask } from "./ask";
 import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
+import { afterPending, hasPending, onPending, setPending } from "./pending";
 import { asOneStep, forgetSteps, noteEdit, redoStep, refuseHalfDone, undoStep } from "./undo";
 
 const EDIT_LABELS: Record<string, string> = {
@@ -47,7 +48,7 @@ export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: Invoke
   const label = EDIT_LABELS[cmd];
   if (cmd === "pack_vpk" || cmd === "test_in_game") {
     const s = await coreInvoke<EditState>("edit_state").catch(() => null);
-    if (s?.dirty) throw "Save your changes first (the Save button at the top, or Ctrl+S).";
+    if (s?.dirty || hasPending()) throw "Save your changes first (the Save button at the top, or Ctrl+S).";
   }
   if (!label) {
     const r = await coreInvoke<T>(cmd, args, options);
@@ -76,8 +77,30 @@ const history = { undo: backend("undo"), redo: backend("redo") };
 export const undoLast = () => undoStep(history);
 export const redoLast = () => redoStep(history);
 
+// Closing the window asks about them too.
+const tellPending = () => void coreInvoke("page_pending", { on: hasPending() }).catch(() => {});
+tellPending();
+onPending(tellPending);
+
+/** While `on`, the page has changes that `apply` puts into the mod; `apply` throws when it can't. */
+export function usePending(on: boolean, apply: () => Promise<unknown>) {
+  const now = useRef(apply);
+  now.current = apply;
+  const me = useRef({}).current;
+  useEffect(() => {
+    if (!on) return;
+    setPending(me, () => now.current());
+    return () => setPending(me, null);
+  }, [on, me]);
+}
+
+/** Saves the mod's changes, with those a page has not put in yet. */
 export async function saveEdits(): Promise<EditState> {
   refuseHalfDone();
+  return afterPending(saveNow);
+}
+
+async function saveNow(): Promise<EditState> {
   const now = await coreInvoke<EditState>("edit_state");
   if (now.unloaded_save) {
     const answer = await ask({
@@ -98,7 +121,7 @@ export async function saveEdits(): Promise<EditState> {
 /** Before the opened mod is closed: asks what to do with changes that are not saved. */
 export function leaveMod(why: "open" | "close"): Promise<Leave> {
   return decideLeave({
-    unsaved: async () => (await coreInvoke<EditState>("edit_state")).dirty,
+    unsaved: async () => hasPending() || (await coreInvoke<EditState>("edit_state")).dirty,
     ask: () =>
       ask({
         title: "Save your changes first?",
@@ -173,7 +196,9 @@ export function useEditState(epoch = 0): EditState | null {
       window.removeEventListener("df-edits", load);
     };
   }, [epoch]);
-  return s;
+  const [pending, setPendingNow] = useState(hasPending);
+  useEffect(() => onPending(() => setPendingNow(hasPending())), []);
+  return s && pending ? { ...s, dirty: true } : s;
 }
 
 /** Several edits that count as one step for Ctrl+Z. */

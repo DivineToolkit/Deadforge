@@ -84,7 +84,7 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
           <>
             <span className="edit-dot" />
             <span>
-              {st.edits} change{st.edits === 1 ? "" : "s"}
+              {st.edits || !st.dirty ? `${st.edits} change${st.edits === 1 ? "" : "s"}` : "Changes"}
               {st.dirty ? " · not saved" : " · saved"}
             </span>
             <button className="small-btn ghost" disabled={!st.undo && !next.undo} title={next.undo && next.undo !== "edit" ? `Undo ${next.undo} (Ctrl+Z)` : st.undo ? `Undo ${st.undo} (Ctrl+Z)` : "Nothing to undo"} onClick={() => undo()}>

@@ -3,9 +3,12 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke as coreInvoke } from "@tauri-apps/api/core";
 import { Loader2, Pause, Play, RotateCcw, Save, Undo2, Wind, PackagePlus } from "lucide-react";
 import type { BoneConstraint, ClipInfo } from "../types";
-import { invoke, useExternalEdits } from "../lib/edits";
+import { invoke, useExternalEdits, usePending } from "../lib/edits";
+import { ask } from "../lib/ask";
+import { heroCode, useHeroNames } from "../lib/heroes";
+import { decideLeave } from "../lib/leave";
 import { useUndoable } from "../lib/undo";
-import { AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
+import { AddedPhysics, AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
 import ShaderToggle from "../components/ShaderToggle";
 import KindPicker from "../components/KindPicker";
 import { asKind, FEELS, KINDS, kindGuess } from "../components/physPresets";
@@ -47,6 +50,15 @@ const whole = (s: Partial<PhysSettings>): PhysSettings => ({ groups: s.groups ??
 const addedKey = (s: PhysSettings) => JSON.stringify([s.added, s.added_body, s.loose]);
 
 const modelName = (p: string) => p.split("/").pop()!.replace(".vmdl_c", "");
+/** "Geist (geist)" for a hero's main model, "Geist: hat" for another file of the hero, else the file's name. */
+function modelLabel(path: string, names: Record<string, string>): string {
+  const file = modelName(path);
+  const folder = path.match(/^models\/heroes[^/]*\/([^/]+)\//)?.[1];
+  const hero = folder && names[heroCode(folder, names)];
+  if (!hero) return file;
+  return file === folder || heroCode(file, names) === heroCode(folder, names) ? `${hero} (${file})` : `${hero}: ${file}`;
+}
+const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 const isDefault = (g: GroupSetting) => g.on && SLIDERS.every((s) => Math.abs(g[s.key] - 1) < 1e-6);
 
 // Settings to send: drop groups and colliders left at their defaults.
@@ -64,6 +76,8 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const [glb, setGlb] = useState<ArrayBuffer | null>(null);
   const [settings, setSettings, resetSettings] = useUndoable<PhysSettings>(emptySettings, "physics change");
   const [offer, setOffer] = useState<AddInfo | null>(null);
+  const [bonesErr, setBonesErr] = useState(""); // why nothing can be added
+  const names = useHeroNames();
   const builtFor = useRef(""); // added physics that `info` was built with
   const [saved, setSaved] = useState<string>(""); // settings JSON as last saved
   const [sel, setSel] = useState<string | null>(null);
@@ -87,13 +101,14 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const viewer = useRef<PhysicsViewerHandle>(null);
 
   const loadModels = () => {
-    setModels(null);
     coreInvoke<PhysModel[]>("phys_models", { game: withGame })
       .then(setModels)
       .catch((e) => (setErr(String(e)), setModels([])));
   };
   useEffect(() => {
-    if (active) loadModels();
+    if (!active) return;
+    setModels(null);
+    loadModels();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch, withGame]);
 
@@ -120,22 +135,57 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   }, [clips, clipFilter, clipIdx]);
 
   const modelRequest = useRef(0);
-  const openModel = async (p: string) => {
-    const request = ++modelRequest.current;
+  /** Show no model, or another one. */
+  const clear = (p: string | null) => {
+    modelRequest.current++;
+    clipRequest.current++;
     setClips([]);
     setClipIdx(null);
     setClipErr("");
     setConstraints([]);
-    clipRequest.current++;
     setClipGlb(null);
     setPath(p);
     setErr("");
+    setBonesErr("");
     setNote("");
     setSel(null);
     setInfo(null);
     setOffer(null);
     resetSettings(emptySettings());
+    setSaved("");
     setGlb(null);
+    setBusy("");
+  };
+  // Another mod was opened: its files may differ, and changes for the last one were asked about.
+  const shownEpoch = useRef(epoch);
+  useEffect(() => {
+    if (shownEpoch.current === epoch) return;
+    shownEpoch.current = epoch;
+    clear(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [epoch]);
+  /** Before the model's changes are left behind: false = stay. */
+  const mayLeave = async () => {
+    const leave = await decideLeave({
+      unsaved: async () => dirty,
+      ask: () =>
+        ask({
+          title: "Keep the physics you changed?",
+          text: `You changed the physics of ${modelLabel(path!, names)} and did not save it to the mod.`,
+          choices: [
+            { id: "save", label: "Save", primary: true },
+            { id: "discard", label: "Discard changes" },
+            { id: "cancel", label: "Stay here" },
+          ],
+        }),
+      save: apply,
+    }).catch(() => "stay"); // `apply` shows why
+    return leave !== "stay";
+  };
+  const openModel = async (p: string) => {
+    if (dirty && (p === path || !(await mayLeave()))) return;
+    clear(p);
+    const request = modelRequest.current;
     setBusy("Reading the physics…");
     try {
       const inf = await coreInvoke<PhysInfo>("phys_read", { path: p });
@@ -144,7 +194,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       builtFor.current = addedKey(s);
       setInfo(inf);
       const bones = await coreInvoke<AddInfo>("phys_bones", { path: p }).catch((e) => {
-        if (request === modelRequest.current) setErr(`Can't add physics to this model: ${e}`);
+        if (request === modelRequest.current) setBonesErr(String(e));
         return null;
       });
       if (request !== modelRequest.current) return;
@@ -170,6 +220,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   };
   // Undo / load elsewhere: read the model's saved tuning again.
   useExternalEdits(() => {
+    setNote("");
     if (!path) return;
     coreInvoke<PhysInfo>("phys_read", { path })
       .then((inf) => {
@@ -213,6 +264,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
 
   const dirty = JSON.stringify(clean(settings)) !== JSON.stringify(clean(whole(JSON.parse(saved || "{}"))));
 
+  /** Puts the changes into the mod; throws when it can't, after showing why. */
   const apply = async () => {
     if (!path) return;
     setBusy("Saving the physics…");
@@ -225,15 +277,17 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       setNote(
         r.changed === 0
           ? "Back to the model's own physics."
-          : `Saved: ${r.changed} values changed.` + (r.skipped ? ` ${r.skipped} could not change in this model (stored as fixed values) and stay as they were.` : "") + " Pack the VPK to use it in game.",
+          : "Physics saved to the mod." + (r.skipped ? " Some values can't change in this model and stay as they were." : ""),
       );
       loadModels();
     } catch (e) {
       setErr(String(e));
+      throw e;
     } finally {
       setBusy("");
     }
   };
+  usePending(dirty && !!path, apply);
   const revert = async () => {
     if (!path) return;
     await invoke("phys_revert", { path }).catch((e) => setErr(String(e)));
@@ -278,8 +332,8 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
         <div className="phys-models">
           {models?.map((m) => (
             <button key={m.path} className={`phys-model${m.path === path ? " on" : ""}`} onClick={() => openModel(m.path)} title={m.path}>
-              <span className="phys-model-name">{modelName(m.path)}</span>
-              <span className="muted small">{m.dynamic ? `${m.dynamic} moving points` : "no physics yet"}</span>
+              <span className="phys-model-name">{modelLabel(m.path, names)}</span>
+              <span className="muted small">{m.dynamic ? count(m.dynamic, "moving point") : "no physics yet"}</span>
               {m.origin === "mod" && <span className="tag">mod</span>}
               {m.error && <span className="tag bad" title={m.error}>!</span>}
             </button>
@@ -328,7 +382,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                       onChange={(e) => setGroup(g.id, { ...gs, on: e.target.checked })}
                     />
                     <span className="phys-group-name">{g.label}</span>
-                    <span className="muted small">{g.kind === "cloth" ? `${g.nodes.length} pts` : `${g.nodes.length} bones`}</span>
+                    <span className="muted small">{count(g.nodes.length, g.kind === "cloth" ? "point" : "bone")}</span>
                     {!isDefault(gs) && <span className="tag ok">changed</span>}
                   </div>
                 );
@@ -348,12 +402,21 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                 </div>
               </>
             )}
-            {offer && (
+            {(offer || bonesErr) && (
               <>
                 <div className="step-head">
                   <span className="step-n">3</span> Add physics to more bones
                 </div>
-                <AddPhysicsList offer={offer} settings={settings} onChange={setSettings} sel={sel} onSel={setSel} />
+                {offer ? (
+                  <AddPhysicsList offer={offer} settings={settings} onChange={setSettings} sel={sel} onSel={setSel} />
+                ) : (
+                  <>
+                    <AddedPhysics settings={settings} onChange={setSettings} sel={sel} onSel={setSel} />
+                    <p className="vfx-err small" title={bonesErr}>
+                      This model's bones can't be read, so no physics can be added to it.
+                    </p>
+                  </>
+                )}
               </>
             )}
           </>
@@ -375,14 +438,14 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
         {path && (
           <>
             <div className="phys-head">
-              <strong>{modelName(path)}</strong>
+              <strong>{modelLabel(path, names)}</strong>
               <ShaderToggle />
               <span className="muted small" title={path}>
                 {path.split("/").slice(0, -1).join("/")}
               </span>
               {stats && (
                 <span className="muted small">
-                  {stats.dyn} moving points · {stats.rods} links · {stats.colliders} colliders
+                  {count(stats.dyn, "moving point")} · {count(stats.rods, "link")} · {count(stats.colliders, "collider")}
                 </span>
               )}
               {clipGlb?.additive && <span className="muted small">Additive clip over bind pose</span>}
@@ -531,7 +594,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
             </div>
 
             <div className="phys-actions">
-              <button className="primary" disabled={!dirty || !!busy} onClick={apply}>
+              <button className="primary" disabled={!dirty || !!busy} onClick={() => void apply().catch(() => {})}>
                 <Save size={15} /> Save physics to the mod
               </button>
               <button className="ghost" disabled={!info?.edited || !!busy} onClick={revert} title="Remove this model's physics changes">

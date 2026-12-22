@@ -4,6 +4,7 @@ import { Plus, X } from "lucide-react";
 import type { AddChain, PhysSettings } from "./PhysicsViewer";
 import { JIGGLES, jiggleGuess, kindGuess, KINDS, presetOr } from "./physPresets";
 import KindPicker from "./KindPicker";
+import { whyNotListed } from "../lib/boneSearch";
 
 export type AddBone = { name: string; parent: number; pos: [number, number, number]; cloth: "moving" | "fixed" | null; body: boolean; /** Some of the mesh moves with it. */ skinned?: boolean; /** Why it is not listed on its own. */ hidden?: string };
 export type AddInfo = { bones: AddBone[]; body: { bone: string; used: boolean }[] };
@@ -76,6 +77,38 @@ export function chainsOf(bones: AddBone[]): string[][] {
 
 const label = (c: string[]) => (c.length > 1 ? `${c[0]} → ${c[c.length - 1]}` : c[0]);
 
+/** The physics added so far, each with a button to remove it. */
+export function AddedPhysics({ settings, onChange, sel, onSel }: { settings: PhysSettings; onChange: (s: PhysSettings) => void; sel: string | null; onSel: (id: string | null) => void }) {
+  const remove = (k: number) => {
+    onSel(null);
+    onChange({ ...settings, added: settings.added.filter((_, i) => i !== k) });
+  };
+  if (!settings.added.length) return null;
+  return (
+    <div className="phys-groups">
+      {settings.added.map((c, k) => (
+        <div key={c.bones[0]} className={`phys-group${sel === `add:${c.bones[0]}` ? " on" : ""}`} onClick={() => onSel(`add:${c.bones[0]}`)}>
+          <span className="phys-dot add" />
+          <span className="phys-group-name" title={c.bones.join(" → ")}>
+            {label(c.bones)}
+          </span>
+          <span className="muted small">{c.bones.length > 1 ? `${c.bones.length} bones` : "jiggle"}</span>
+          <button
+            className="icon-btn"
+            title="Remove this physics"
+            onClick={(e) => {
+              e.stopPropagation();
+              remove(k);
+            }}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function AddPhysicsList({
   offer,
   settings,
@@ -112,6 +145,7 @@ export function AddPhysicsList({
     for (let i = offer.bones[at.get(name) ?? -1]?.parent ?? -1; i >= 0; i = offer.bones[i].parent) if (loose.has(offer.bones[i].name)) return true;
     return false;
   };
+  const searched = offer.bones.map(({ name, hidden }) => ({ name, hidden: hidden ?? (taken.has(name) ? "already has physics you added" : rides(name) ? "already swings with the part above it" : undefined) }));
   const open = chains.filter((c) => !c.some((b) => taken.has(b)) && !rides(c[0]));
   const match = open.filter((c) => (q ? c.some((b) => b.toLowerCase().includes(q)) : all || c.some((b) => LIKELY.test(b) && !HELPER.test(b))));
   const hidden = q || all ? 0 : open.length - match.length;
@@ -130,37 +164,10 @@ export function AddPhysicsList({
     addAll([bones]);
     onSel(`add:${bones[0]}`);
   };
-  const remove = (k: number) => {
-    onSel(null);
-    const added = settings.added.filter((_, i) => i !== k);
-    onChange({ ...settings, added });
-  };
   const setBody = (list: string[]) => onChange({ ...settings, added_body: list });
   return (
     <>
-      {settings.added.length > 0 && (
-        <div className="phys-groups">
-          {settings.added.map((c, k) => (
-            <div key={c.bones[0]} className={`phys-group${sel === `add:${c.bones[0]}` ? " on" : ""}`} onClick={() => onSel(`add:${c.bones[0]}`)}>
-              <span className="phys-dot add" />
-              <span className="phys-group-name" title={c.bones.join(" → ")}>
-                {label(c.bones)}
-              </span>
-              <span className="muted small">{c.bones.length > 1 ? `${c.bones.length} bones` : "jiggle"}</span>
-              <button
-                className="icon-btn"
-                title="Remove this physics"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  remove(k);
-                }}
-              >
-                <X size={13} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      <AddedPhysics settings={settings} onChange={onChange} sel={sel} onSel={onSel} />
       {easy.length > 0 && (
         <button className="primary small" title={easy.map(label).join("\n")} onClick={() => addAll(easy)}>
           Add all hair and skirts ({easy.length})
@@ -180,7 +187,7 @@ export function AddPhysicsList({
             <span className="muted small">{c.length > 1 ? `${c.length} bones` : "1 bone"}</span>
           </div>
         ))}
-        {match.length === 0 && <p className="muted small">{q ? "No free bone with that name." : "No hair, cloth or tail bones without physics."}</p>}
+        {match.length === 0 && <p className="muted small">{q ? (whyNotListed(q, searched) ?? "No bone with that name.") : "No hair, cloth or tail bones without physics."}</p>}
         {hidden > 0 && (
           <button className="ghost small" onClick={() => setAll(true)}>
             show {hidden} other bones
