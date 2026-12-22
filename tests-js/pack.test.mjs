@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backupChoices, editList, editTotal, packChoice, packLine, putBackMoves, savedQuestion, withoutOriginal } from "../src/lib/pack.ts";
+import { backupChoices, editList, editTotal, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion, withoutOriginal } from "../src/lib/pack.ts";
 
 const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0 };
 const info = (more) => ({ paks: [{ name: "pak01_dir.vpk" }, { name: "pak05_dir.vpk" }], opened: null, free: "pak02_dir.vpk", vpk: "C:/a.vpk", game: false, ...none, ...more });
@@ -62,18 +62,18 @@ test("a pack with your saved changes in it offers to go on with them or to start
   const ids = (x) => x.choices.map((c) => c.id);
   const full = q(own);
   assert.equal(full.title, "This file already contains your saved changes");
-  assert.deepEqual(full.choices.map((c) => c.label), ["Keep editing them", "Start from this file as it is"]);
+  assert.deepEqual(full.choices.map((c) => c.label), ["Keep editing them", "Start from this file as it is", "Not now"]);
   assert.match(full.text, /further changes add to what is in it.*stay on disk/);
   // No copy of the mod under it: said, and not offered.
   const bare = q({ ...own, base: false });
-  assert.deepEqual(ids(bare), ["start"]);
+  assert.deepEqual(ids(bare), ["start", "later"]);
   assert.match(bare.text, /no whole copy/);
   // What was saved after the install is never out of reach.
-  assert.deepEqual(ids(q({ ...own, base: false, newer: true })), ["restore", "start"]);
+  assert.deepEqual(ids(q({ ...own, base: false, newer: true })), ["restore", "start", "later"]);
   assert.match(q({ ...own, newer: true }).text, /saved after that is not in it/);
   // A pack of another mod, with and without a save for the file that was here.
   const other = { at: AT, from: "C:/mods/a.vpk", has_saved: false, base: false, newer: false };
-  assert.deepEqual(ids(savedQuestion({ own_pack: other })), ["start"]);
+  assert.deepEqual(ids(savedQuestion({ own_pack: other })), ["start", "later"]);
   assert.match(savedQuestion({ own_pack: other }).text, /open C:\/mods\/a\.vpk instead/);
   assert.deepEqual(ids(q(other, { other_mod: true })), ["restore", "later"]);
   assert.match(q(other, { other_mod: true }).text, /not made on it/);
@@ -86,4 +86,11 @@ test("restoring over newer changes says what happens to them", () => {
   assert.match(savedQuestion({ unloaded_save: true, dirty: true }).text, /take the place of the changes made since.*Undo brings those back/);
   const bare = { at: AT, has_saved: true, base: false, newer: false };
   assert.doesNotMatch(savedQuestion({ unloaded_save: true, dirty: true, own_pack: bare }).text, /take the place/);
+});
+
+test("a save over changes that were not restored offers to keep both first", () => {
+  const q = saveOverQuestion({ at: AT, has_saved: true, base: true, newer: false });
+  assert.deepEqual([q.choices[0].id, q.choices[0].primary], ["keep", true]);
+  assert.match(q.text, /has them in it already/);
+  assert.doesNotMatch(saveOverQuestion().text, /has them in it already/);
 });

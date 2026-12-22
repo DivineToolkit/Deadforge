@@ -67,6 +67,7 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
   const own = s.own_pack;
   const on = own?.at ? ` on ${when(own.at)}` : "";
   const start = { id: "start", label: "Start from this file as it is" };
+  const notNow = { id: "later", label: "Not now" };
   if (own?.has_saved) {
     const text = [`It is the pack Deadforge installed${on}.${own.newer ? " What you saved after that is not in it." : ""}`];
     if (own.base) text.push("Keep editing them: your changes go on the file as it was before them. Nothing is applied twice, and you can undo them.");
@@ -74,13 +75,13 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
     if (own.newer && !own.base) text.push("Restore them on this file: what you saved later comes back too. Undo goes back to what is in the file now.");
     text.push(`${ADDS} Your saved changes are set aside and stay on disk.`);
     const restore = own.base ? "Keep editing them" : own.newer ? "Restore them on this file" : null;
-    const choices = restore ? [{ id: "restore", label: restore, primary: true }, start] : [{ ...start, primary: true }];
+    const choices = restore ? [{ id: "restore", label: restore, primary: true }, start, notNow] : [{ ...start, primary: true }, notNow];
     return { title: "This file already contains your saved changes", text: text.join("\n\n"), choices };
   }
   const from = own?.from ? ` from ${own.from}` : "";
   const later = [
     { id: "restore", label: "Restore", primary: true },
-    { id: "later", label: "Not now" },
+    notNow,
   ];
   if (own && s.unloaded_save) {
     const text = `You saved changes for the file that was here before. This one is the pack Deadforge installed${on}${from}, and they were not made on it. Restore them anyway?`;
@@ -89,7 +90,7 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
   if (own) {
     const text = [`It is the pack Deadforge installed${on}${from}.`, ADDS];
     if (own.from) text.push(`To go on with the changes you made, open ${own.from} instead.`);
-    return { title: "This file already contains your changes", text: text.join("\n\n"), choices: [{ ...start, primary: true }] };
+    return { title: "This file already contains your changes", text: text.join("\n\n"), choices: [{ ...start, primary: true }, notNow] };
   }
   if (!s.unloaded_save) return null;
   const text = s.other_mod
@@ -97,6 +98,21 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
     : "You saved changes for this mod. Restore them?";
   return { title: "Restore your saved changes?", text, choices: later };
 }
+
+/** What to ask before a save over saved changes that were not restored. */
+export const saveOverQuestion = (own?: OwnPack): Question => ({
+  title: "You saved changes for this mod before",
+  text: [
+    `You did not restore them.${own?.has_saved ? " The file you have open has them in it already, and what you changed now adds to that." : ""}`,
+    "Keep both: the earlier changes are set aside, and you can bring them back under Backups, where you pack.",
+    "Replace them: only what you changed now is saved, and the earlier changes are deleted.",
+  ].join("\n\n"),
+  choices: [
+    { id: "keep", label: "Keep both", primary: true },
+    { id: "replace", label: "Replace them" },
+    { id: "cancel", label: "Cancel" },
+  ],
+});
 
 export type Choice = { vpk: string; name: string };
 

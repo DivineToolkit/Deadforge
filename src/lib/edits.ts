@@ -10,7 +10,7 @@ import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
 import { afterPending, hasPending, onPending, setPending } from "./pending";
 import { LEFT, asOneStep, askNow, editsRunning, forgetSteps, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, undoStep } from "./undo";
-import { savedQuestion, type OwnPack } from "./pack";
+import { savedQuestion, saveOverQuestion, type OwnPack } from "./pack";
 
 export { askNow };
 
@@ -178,20 +178,16 @@ export async function saveEdits(lost?: string): Promise<EditState> {
 
 async function saveNow(): Promise<EditState> {
   const now = await coreInvoke<EditState>("edit_state");
+  let replace = false;
   if (now.unloaded_save && !now.start_here) {
-    const answer = await ask({
-      title: "Replace the changes you saved before?",
-      text: "You saved changes for this mod before and did not restore them. Saving now replaces them for good.",
-      choices: [
-        { id: "replace", label: "Replace them" },
-        { id: "cancel", label: "Cancel", primary: true },
-      ],
-    });
-    if (answer !== "replace") throw "Not saved. The changes you saved before are still there.";
+    const answer = await ask(saveOverQuestion(now.own_pack));
+    if (answer === "keep") await coreInvoke("edits_start_here");
+    else if (answer !== "replace") throw "Not saved. The changes you saved before are still there.";
+    replace = answer === "replace";
   }
-  const r = await coreInvoke<EditState>("edits_save", { replace: !!now.unloaded_save && !now.start_here });
+  const r = await coreInvoke<EditState>("edits_save", { replace });
   notifyEdits();
-  if (r.set_aside) toast(`Saved. The changes you saved before are kept in ${r.set_aside}`);
+  if (r.set_aside) toast("Saved. The changes you saved before are set aside: bring them back under Backups, where you pack.");
   return r;
 }
 
@@ -213,7 +209,7 @@ export function leaveMod(why: "open" | "close"): Promise<Leave> {
   });
 }
 
-/** After a mod was opened: offers the changes saved for it before, and says when the file has them already. */
+/** After a mod was opened: offers the changes saved for it before, and says when the file has them already. Without an answer nothing happens. */
 export async function offerSaved(): Promise<void> {
   const now = await coreInvoke<EditState>("edit_state");
   const q = savedQuestion(now);
@@ -222,8 +218,8 @@ export async function offerSaved(): Promise<void> {
   if (answer === "restore") {
     await restoreEdits();
     toast("Saved changes restored");
-  } else if (now.own_pack) {
-    if (now.own_pack.has_saved) await coreInvoke("edits_start_here");
+  } else if (answer === "start") {
+    if (now.own_pack?.has_saved) await coreInvoke("edits_start_here");
     toast("You start from this file as it is. Further changes add to what is in it.");
   }
 }
