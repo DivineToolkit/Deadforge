@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { effectFiles, effectFolder, effectName, filterEffects, visibleRows } from "../src/effects/list.ts";
+
+const list = {
+  mod_files: ["particles/abilities/astro/astro_glow.vpcf_c"],
+  game_files: ["particles/abilities/astro/astro_marksman_projectile_impact_flash.vpcf_c", "particles/abilities/disarm_projectile_impact_flash.vpcf_c", "particles/ui/click.vpcf_c"],
+};
+const files = effectFiles(list, (folder) => (folder.includes("astro") ? "Holliday" : undefined));
+const names = (f) => f.map((x) => effectName(x.path));
+
+test("a search finds every word in any order, in the path or the hero's name", () => {
+  assert.deepEqual(names(filterEffects(files, "flash astro")), ["astro marksman projectile impact flash"]);
+  assert.deepEqual(names(filterEffects(files, "HOLLIDAY")), ["astro glow", "astro marksman projectile impact flash"]);
+  assert.deepEqual(names(filterEffects(files, "particles\\ui")), ["click"]);
+  assert.equal(filterEffects(files, "abilities/disarm_projectile_impact_flash.vpcf").length, 1, "a name pasted from a file");
+  assert.equal(filterEffects(files, "nothing here").length, 0);
+  assert.equal(filterEffects(files, "  "), files, "no search, no work");
+});
+
+test("the mod's own effects come first and can be shown alone", () => {
+  assert.deepEqual([files[0].mod, files[1].mod], [true, false]);
+  assert.deepEqual(names(filterEffects(files, "", true)), ["astro glow"]);
+  assert.equal(filterEffects(files, "disarm", true).length, 0);
+});
+
+test("a file is shown by its name and folder", () => {
+  assert.equal(effectFolder(files[0].path), "abilities/astro");
+  assert.equal(effectFolder("particles/a.vpcf_c"), "particles");
+});
+
+test("only the rows on screen are drawn", () => {
+  const rows = visibleRows(18079, 42, 420000, 600);
+  assert.ok(rows.from <= 10000 && rows.to >= 10015 && rows.to - rows.from < 40, JSON.stringify(rows));
+  assert.deepEqual(visibleRows(3, 42, 0, 600), { from: 0, to: 3 });
+  // The search got shorter while the list was scrolled down.
+  assert.deepEqual(visibleRows(3, 42, 420000, 600), { from: 3, to: 3 });
+});

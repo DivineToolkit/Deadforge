@@ -1,0 +1,79 @@
+/* The Effects page. */
+.efx { flex: 1; min-height: 0; display: flex; }
+.efx-list { width: 280px; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 10px 0 0; border-right: 1px solid var(--line); background: var(--panel); }
+.efx-list .search { margin: 0 10px; }
+.efx-count { display: flex; align-items: center; justify-content: space-between; min-height: 34px; padding: 0 12px; }
+.efx-rows { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); }
+.efx-rows:focus-visible, .efx-view:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.efx-row { position: absolute; left: 0; right: 0; padding: 4px 12px; display: flex; flex-direction: column; justify-content: center; cursor: pointer; }
+.efx-row:hover { background: var(--hover); }
+.efx-row.on { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); }
+.efx-name, .efx-where > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.efx-name { font-size: 13px; line-height: 18px; }
+.efx-where { display: flex; align-items: center; gap: 6px; font-size: 11px; line-height: 15px; color: var(--muted); min-width: 0; }
+.efx-where b { color: var(--lilac, var(--accent)); flex: none; }
+.efx-none { padding: 12px; margin: 0; }
+
+.efx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.efx-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 10px 14px; }
+.efx-head h1 { font-size: 17px; margin: 0; overflow-wrap: anywhere; }
+.efx-head .small-btn { display: inline-flex; align-items: center; gap: 4px; }
+.efx-path { flex-basis: 100%; overflow-wrap: anywhere; user-select: text; }
+.efx-badge { padding: 1px 10px; border-radius: 999px; font-size: 12px; font-weight: 650; }
+.efx-badge.exact { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.efx-badge.not { color: var(--bad); background: color-mix(in srgb, var(--bad) 15%, transparent); }
+
+.efx-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.efx-view { position: relative; flex: 1; min-height: 160px; overflow: hidden; background: #0b0a10; }
+.efx-canvas, .efx-canvas canvas { position: absolute; inset: 0; display: block; }
+.efx-over { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; pointer-events: none; }
+.efx-over p { max-width: 440px; margin: 0; padding: 12px 16px; border-radius: 10px; text-align: center; background: var(--panel); border: 1px solid var(--line); }
+.efx-slow { position: absolute; left: 10px; top: 10px; padding: 3px 10px; border-radius: 6px; font-size: 12px; color: var(--bad); background: var(--panel); border: 1px solid var(--line); }
+.efx-tools { position: absolute; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
+.efx .seg button { padding: 3px 9px; font-size: 12px; }
+.efx-icon { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; }
+.efx-icon.on { color: var(--accent); border-color: var(--accent); }
+.efx-icon.main { width: 36px; height: 32px; }
+.efx-field { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.efx-field select, .efx-field input[type="number"] { padding: 3px 6px; font-size: 12px; color: var(--text); }
+.efx-field input[type="number"] { width: 64px; }
+.efx-field input[type="range"] { width: 90px; padding: 0; }
+.efx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px 0; }
+.efx-more { padding-bottom: 10px; }
+.efx-play { display: flex; align-items: center; gap: 4px; }
+.efx-time { flex: 1; min-width: 120px; padding: 0; }
+.efx-num { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; white-space: nowrap; }
+.efx-dice { display: inline-flex; align-items: center; gap: 6px; }
+
+.efx-report { width: 320px; flex: none; overflow: auto; padding: 12px 14px 20px; border-left: 1px solid var(--line); background: var(--panel); user-select: text; }
+.efx-report section + section { margin-top: 18px; }
+.efx-report h3 { display: flex; gap: 6px; margin: 0 0 4px; font-size: 13px; font-weight: 650; }
+.efx-report ul { list-style: none; margin: 0; padding: 0; }
+.efx-report p { margin: 0 0 6px; }
+.efx-verdict { padding: 12px 14px; border-radius: 10px; font-size: 12.5px; overflow-wrap: anywhere; }
+.efx-verdict.exact { background: color-mix(in srgb, var(--ok) 11%, transparent); }
+.efx-verdict.not { background: color-mix(in srgb, var(--bad) 11%, transparent); }
+.efx-verdict h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 17px; }
+.efx-verdict.exact h2 { color: var(--ok); }
+.efx-verdict.not h2 { color: var(--bad); }
+.efx-verdict ul { list-style: disc; padding-left: 16px; margin-bottom: 6px; }
+.efx-verdict .primary { display: block; margin: 8px 0; }
+.efx-help { padding: 0; border: 0; background: none !important; box-shadow: none; font-size: 12px; color: var(--muted); text-decoration: underline; }
+.efx-verdict dl { margin: 8px 0 0; }
+.efx-verdict dt { font-weight: 650; margin-top: 4px; }
+.efx-verdict dd { margin: 0; color: var(--text-2, var(--muted)); }
+.efx-part { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.efx-class { flex: 1 1 0; min-width: 160px; font-size: 12px; overflow-wrap: anywhere; }
+.efx-part.off .efx-class { color: var(--muted); }
+.efx-reason { flex-basis: 100%; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.efx-reason::first-letter { text-transform: uppercase; }
+.efx-link { flex: 1 1 0; min-width: 160px; padding: 0; border: 0; background: none !important; box-shadow: none; text-align: left; font-size: 12.5px; color: var(--lilac, var(--accent)); overflow-wrap: anywhere; }
+.efx-link:hover { text-decoration: underline; }
+.efx-facts { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; margin: 0; font-size: 12px; }
+.efx-facts dt { color: var(--muted); }
+.efx-facts dd { margin: 0; text-align: right; max-width: 150px; }
+
+@media (max-width: 1100px) {
+  .efx-list { width: 220px; }
+  .efx-report { width: 260px; }
+}

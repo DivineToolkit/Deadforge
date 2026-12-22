@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AudioLines, Clapperboard, FolderOpen, House, IdCard, Image as ImageIcon, LayoutGrid, PackageOpen, Palette, Settings as SettingsIcon, Wind, type LucideIcon } from "lucide-react";
+import { AudioLines, Clapperboard, FolderOpen, House, IdCard, Image as ImageIcon, LayoutGrid, PackageOpen, Palette, Settings as SettingsIcon, Sparkles, Wind, type LucideIcon } from "lucide-react";
 import Browser, { type Opened, type OpenRequest } from "./pages/Browser";
 import Home from "./pages/Home";
 import logoUrl from "./assets/logo.png";
@@ -26,8 +26,9 @@ import { beginCache, useCache } from "./lib/gameCache";
 import { invoke, leaveMod } from "./lib/edits";
 import { toast } from "./lib/toast";
 import { getSettings, memory, remember, setSettings, useSettings } from "./lib/settings";
-// three.js is big; only the viewer window needs it.
+// three.js is big; only the viewer window and the Effects page need it.
 const ViewerWindow = lazy(() => import("./viewer/ViewerWindow"));
+const Effects = lazy(() => import("./pages/Effects"));
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 
@@ -42,13 +43,14 @@ function isViewerWindow() {
 }
 const VIEWER = isViewerWindow();
 
-type PageId = "home" | "browser" | "voicelines" | "vfx" | "anims" | "images" | "select" | "physics" | "extract" | "mods" | "settings";
+type PageId = "home" | "browser" | "voicelines" | "vfx" | "effects" | "anims" | "images" | "select" | "physics" | "extract" | "mods" | "settings";
 
 const PAGES: { id: PageId; label: string; hint: string; needsVpk: boolean; ready: boolean; blurb?: string }[] = [
   { id: "home", label: "Home", hint: "Start here", needsVpk: false, ready: true },
   { id: "browser", label: "VPK Browser", hint: "Open a mod, look at its files", needsVpk: false, ready: true },
   { id: "voicelines", label: "Voicelines", hint: "Listen, replace or mute lines", needsVpk: true, ready: true },
   { id: "vfx", label: "Recolor", hint: "Change ability effect colors", needsVpk: true, ready: true },
+  { id: "effects", label: "Effects", hint: "Watch a game effect and see its parts", needsVpk: false, ready: true },
   { id: "anims", label: "Animations", hint: "See and swap what plays when", needsVpk: true, ready: true },
   { id: "images", label: "Icons & HUD", hint: "Change hero icons, HUD and item images", needsVpk: true, ready: true },
   { id: "select", label: "Hero select", hint: "Change a hero's title, name and art on the select screen", needsVpk: true, ready: true },
@@ -64,6 +66,7 @@ const ICONS: Record<PageId, LucideIcon> = {
   browser: FolderOpen,
   voicelines: AudioLines,
   vfx: Palette,
+  effects: Sparkles,
   anims: Clapperboard,
   images: ImageIcon,
   select: IdCard,
@@ -275,6 +278,13 @@ function MainApp() {
         {show("vfx") && (
           <div className="page" hidden={page !== "vfx"}>
             <VfxRecolor active={page === "vfx"} epoch={epoch} />
+          </div>
+        )}
+        {visited.has("effects") && (
+          <div className="page" hidden={page !== "effects"}>
+            <Suspense fallback={<p className="muted">Loading…</p>}>
+              <Effects active={page === "effects"} epoch={epoch} />
+            </Suspense>
           </div>
         )}
         {show("anims") && (
