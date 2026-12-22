@@ -819,7 +819,17 @@ function FileDetails({
 function ImageCard({ file, patched, onPatched }: { file: EntryInfo; patched: boolean; onPatched: (texture: string, outline: string | null) => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [done, setDone] = useState<{ texture: string; also?: string[]; width: number; height: number; png_width: number; png_height: number; png_alpha: boolean } | null>(null);
+  const [done, setDone] = useState<{
+    texture: string;
+    also?: string[];
+    width: number;
+    height: number;
+    png_width: number;
+    png_height: number;
+    png_alpha: boolean;
+    material?: string;
+    written?: string[];
+  } | null>(null);
   async function pick() {
     const img = await open({ multiple: false, title: "New image for this texture", filters: [{ name: "Image", extensions: ["png", "jpg", "jpeg", "tga", "bmp", "webp"] }] });
     if (typeof img !== "string") return;
@@ -850,7 +860,7 @@ function ImageCard({ file, patched, onPatched }: { file: EntryInfo; patched: boo
       </div>
       <p className="muted small">
         {done
-          ? `Your image is in, at the texture's size (${done.width}×${done.height}${done.png_width !== done.width || done.png_height !== done.height ? `, scaled from ${done.png_width}×${done.png_height}` : ""}). ${done.png_alpha ? "Its transparency came along." : "The texture kept its own transparency."} The viewer shows it now; it goes into the game when you test or save the mod.`
+          ? `Your image is in, at the texture's size (${done.width}×${done.height}${done.png_width !== done.width || done.png_height !== done.height ? `, scaled from ${done.png_width}×${done.png_height}` : ""}). ${done.material ? `Its transparency came along: ${baseName(done.material)} was opaque, so it now cuts the clear parts out (written: ${(done.written ?? []).map(baseName).join(", ")}).` : done.png_alpha ? "Its transparency came along." : "The texture kept its own transparency."} The viewer shows it now; it goes into the game when you test or save the mod.`
           : file.ext === "vmat_c"
             ? "Swap this material's main picture (its color texture) for your own PNG or JPG. Use the same layout as the original (same UVs)."
             : "Swap this texture's picture for your own PNG or JPG. It is scaled to the texture's size and kept in the same format."}

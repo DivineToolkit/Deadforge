@@ -89,6 +89,56 @@ pub fn color_mip_filters(vmat_c: &[u8], texture: &str) -> Option<MipFilters> {
     c.packing?.texture_filters()
 }
 
+/// What gives the colour texture its new alpha: a PNG's alpha alone, or a whole new picture.
+#[derive(Clone, Copy)]
+pub enum ColorInput<'a> {
+    Alpha(&'a [u8]),
+    Picture(&'a [u8]),
+}
+
+/// Whether `png` has transparency a patch keeps (an alpha below 250 somewhere).
+pub fn picture_has_alpha(png: &[u8]) -> bool {
+    image::load_from_memory(png).is_ok_and(|src| src.color().has_alpha() && src.to_rgba8().pixels().any(|p| p.0[3] < 250))
+}
+
+/// The colour alpha of the material, when `texture` is its colour texture.
+fn color_of<'m>(m: &'m s2_material::Material<'_>, texture: &str) -> Option<s2_material::alpha::ColorAlpha<'m>> {
+    let c = s2_material::alpha::color_alpha(m)?;
+    c.texture.is_some_and(|t| t.eq_ignore_ascii_case(texture.strip_suffix("_c").unwrap_or(texture))).then_some(c)
+}
+
+/// An alpha that holds something other than transparency.
+fn opaque_meaning(c: &s2_material::alpha::ColorAlpha<'_>) -> bool {
+    use s2_material::alpha::AlphaMeaning;
+    !matches!(c.meaning, AlphaMeaning::Translucency(_) | AlphaMeaning::Conflicting)
+}
+
+/// Whether `texture` is the colour texture of `vmat_c` and its alpha means no transparency there.
+pub fn opaque_color(vmat_c: &[u8], texture: &str) -> bool {
+    s2_material::Material::parse(vmat_c).is_ok_and(|m| color_of(&m, texture).is_some_and(|c| opaque_meaning(&c)))
+}
+
+/// Materials whose colour texture is `texture` with an alpha that is no transparency, and whether the patch takes each.
+pub fn opaque_color_users<B: AsRef<[u8]>>(materials: impl Iterator<Item = (String, B)>, texture: &str) -> Vec<(String, bool)> {
+    use s2_material::alpha::{plan, AlphaMode};
+    let mut out = std::collections::BTreeMap::<String, bool>::new();
+    let name = texture.rsplit('/').next().unwrap_or(texture).to_ascii_lowercase();
+    for (path, bytes) in materials {
+        let b = bytes.as_ref();
+        if !b.windows(name.len().max(1)).any(|w| w.eq_ignore_ascii_case(name.as_bytes()))
+            && s2_resource::Resource::parse(b).is_ok_and(|r| r.find(s2_resource::FourCC::RERL).is_some())
+        {
+            continue;
+        }
+        let Ok(m) = s2_material::Material::parse(b) else { continue };
+        if color_of(&m, texture).is_some_and(|c| opaque_meaning(&c)) {
+            let can = plan(&m, AlphaMode::AlphaTest).is_ok_and(|p| p.blockers.is_empty());
+            *out.entry(path).or_insert(true) &= can;
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// An alpha patch on a material: the material as its alpha plan leaves it and the textures the plan asks for.
 pub struct MaterialPatch {
     pub mode: s2_material::alpha::AlphaMode,
@@ -154,7 +204,7 @@ pub fn patch_material_alpha(
     vmat_c: &[u8],
     material_path: &str,
     read: &dyn Fn(&str) -> Result<Vec<u8>, String>,
-    png: &[u8],
+    input: ColorInput<'_>,
     outline: bool,
     users: &dyn Fn(&str) -> s2_material::alpha::TextureUsers,
     free: &dyn Fn(&str) -> bool,
@@ -180,7 +230,21 @@ pub fn patch_material_alpha(
     };
     let orig_path = format!("{texture}_c");
     let orig = read(&orig_path).map_err(|e| refused(format!("{orig_path}: {e}")))?;
-    let color = patch_alpha(&orig, png, plan.color.packing.texture_filters())?;
+    let color = match input {
+        ColorInput::Alpha(png) => patch_alpha(&orig, png, plan.color.packing.texture_filters())?,
+        ColorInput::Picture(png) => {
+            let (p, alpha) = replaced(&orig, png, true, plan.color.packing.texture_filters())?;
+            AlphaPatch {
+                vtex_c: p.vtex_c,
+                width: p.width,
+                height: p.height,
+                png_width: p.png_width,
+                png_height: p.png_height,
+                transparent: p.transparent,
+                alpha,
+            }
+        }
+    };
     let stem = material_path.strip_suffix(".vmat_c").unwrap_or(material_path).to_ascii_lowercase();
     let shared = plan.notes.iter().any(|n| matches!(n, PlanNote::SharedColorTexture { .. }));
     let color_path = if shared { new_texture_path(&format!("{stem}_color"), free)? } else { orig_path };
@@ -311,6 +375,11 @@ pub fn replace_image_shaped(vtex_c: &[u8], png: &[u8], keep_shape: bool) -> Resu
 
 /// [`replace_image_shaped`] with the mips its material asks for (`filters`), else its own.
 pub fn replace_image_filtered(vtex_c: &[u8], png: &[u8], keep_shape: bool, filters: Option<MipFilters>) -> Result<ImagePatch, PreviewError> {
+    replaced(vtex_c, png, keep_shape, filters).map(|(p, _)| p)
+}
+
+/// [`replace_image_filtered`] and the new alpha at the texture's size.
+fn replaced(vtex_c: &[u8], png: &[u8], keep_shape: bool, filters: Option<MipFilters>) -> Result<(ImagePatch, GrayImage), PreviewError> {
     let hdr = "HDR textures cannot take a PNG";
     let tex = parsed(vtex_c, hdr)?;
     let src = image::load_from_memory(png).map_err(|e| PreviewError::Png(format!("could not read the image: {e}")))?;
@@ -348,9 +417,11 @@ pub fn replace_image_filtered(vtex_c: &[u8], png: &[u8], keep_shape: bool, filte
     if clear > 0 {
         bleed_colors(&mut rgba, w, h);
     }
+    let alpha = GrayImage::from_fn(w, h, |x, y| image::Luma([rgba[((y * w + x) * 4 + 3) as usize]]));
     // A few pictures (Vindicta's small portrait) are a PNG inside: they get a new inline PNG.
     let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?, filters)?;
-    Ok(ImagePatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, png_alpha, transparent: clear as f32 / (aw * ah) as f32 })
+    let p = ImagePatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, png_alpha, transparent: clear as f32 / (aw * ah) as f32 };
+    Ok((p, alpha))
 }
 
 /// See-through pixels usually hold black. Mip levels and texture filtering blend that black
@@ -666,12 +737,13 @@ mod filter_tests {
     }
 
     fn material_of(shader: &str, features: &[(&str, i64)], floats: &[(&str, f64)]) -> Vec<u8> {
+        let slot = if shader == "environment_texture_set.vfx" { "g_tColor1" } else { "g_tColor" };
         let v = Value::Object(vec![
             ("m_materialName".into(), Value::String("m/a.vmat".into())),
             ("m_shaderName".into(), Value::String(shader.into())),
             ("m_intParams".into(), Value::Array(features.iter().map(|(n, v)| item(n, "m_nValue", Value::Int(*v))).collect())),
             ("m_floatParams".into(), Value::Array(floats.iter().map(|(n, v)| item(n, "m_flValue", Value::Double(*v))).collect())),
-            ("m_textureParams".into(), Value::Array(vec![item("g_tColor", "m_pValue", Value::String("m/a.vtex".into()))])),
+            ("m_textureParams".into(), Value::Array(vec![item(slot, "m_pValue", Value::String("m/a.vtex".into()))])),
         ]);
         let mut buf = s2_resource::ResourceBuf::new(1);
         buf.push(s2_resource::FourCC::DATA, kv3(v)).unwrap();
@@ -750,9 +822,13 @@ mod filter_tests {
 
     // The patch of `m/a.vmat_c` over a colour texture of 16x16 with `alpha`; `taken` paths hold other files.
     fn patched(vmat_c: &[u8], alpha: u8, users: Option<&TextureUsers>, taken: &[&str]) -> Result<MaterialPatch, PreviewError> {
+        patched_with(vmat_c, ColorInput::Alpha(&half_clear(16, 16)), alpha, users, taken)
+    }
+
+    fn patched_with(vmat_c: &[u8], input: ColorInput<'_>, alpha: u8, users: Option<&TextureUsers>, taken: &[&str]) -> Result<MaterialPatch, PreviewError> {
         let color = texture_alpha(16, 16, alpha);
         let read = |p: &str| if p == "m/a.vtex_c" { Ok(color.clone()) } else { Err(format!("{p}: not here")) };
-        patch_material_alpha(vmat_c, "m/a.vmat_c", &read, &half_clear(16, 16), false, &|_| users.cloned().unwrap_or_default(), &|p| !taken.contains(&p))
+        patch_material_alpha(vmat_c, "m/a.vmat_c", &read, input, false, &|_| users.cloned().unwrap_or_default(), &|p| !taken.contains(&p))
     }
 
     fn reread(m: &MaterialPatch) -> Vec<u8> {
@@ -851,5 +927,57 @@ mod filter_tests {
         assert!(refused(&material_of("environment_texture_set.vfx", &[], &[])).contains("tint mask"));
         assert!(refused(&material(&[("F_ALPHA_TEST", 1), ("F_TRANSLUCENT", 1)])).contains("both"));
         assert!(refused(&material(&[("F_TRANSLUCENT", 1), ("F_SHEEN", 1)])).contains("F_SHEEN"));
+    }
+
+    #[test]
+    fn a_picture_on_an_opaque_material_brings_its_colours_and_its_cut() {
+        use s2_material::{alpha, Material};
+        let picture = half_clear(16, 16);
+        let p = patched_with(&material(&[]), ColorInput::Picture(&picture), 200, None, &[]).unwrap();
+        let m = Material::parse(p.material.as_ref().unwrap()).unwrap();
+        assert_eq!(alpha::color_alpha(&m).unwrap().meaning, alpha::AlphaMeaning::Translucency(AlphaMode::AlphaTest));
+        let Pixels::Rgba8(px) = Texture::parse(&p.color.vtex_c).unwrap().decode(0, 0).unwrap().pixels else { panic!("8-bit pixels") };
+        assert_eq!((&px[15 * 4..16 * 4], px[3]), (&[90, 160, 40, 255][..], 0));
+        assert_eq!(p.color.alpha.get_pixel(0, 0).0[0], 0);
+        // The old alpha is still the metalness.
+        assert!(p.metalness.unwrap().1.is_some());
+    }
+
+    #[test]
+    fn transparency_is_an_alpha_below_250() {
+        let png = |a: u8| {
+            let mut out = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([1, 2, 3, a])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+            out.into_inner()
+        };
+        assert!(picture_has_alpha(&half_clear(16, 16)) && picture_has_alpha(&png(249)));
+        assert!(!picture_has_alpha(&png(250)) && !picture_has_alpha(&png(255)) && !picture_has_alpha(b"not a picture"));
+    }
+
+    #[test]
+    fn an_opaque_colour_is_one_whose_alpha_means_no_transparency() {
+        assert!(opaque_color(&material(&[]), "m/a.vtex_c"));
+        assert!(opaque_color(&material_of("generic.vfx", &[], &[]), "M/A.vtex_c"));
+        assert!(!opaque_color(&material(&[("F_ALPHA_TEST", 1)]), "m/a.vtex_c"));
+        assert!(!opaque_color(&material(&[("F_TRANSLUCENT", 1)]), "m/a.vtex_c"));
+        assert!(!opaque_color(&material(&[]), "m/b.vtex_c"));
+        assert!(!opaque_color(&material_of("ui.vfx", &[], &[]), "m/a.vtex_c"));
+        assert!(!opaque_color(b"not a material", "m/a.vtex_c"));
+    }
+
+    #[test]
+    fn opaque_colour_users_say_whether_the_patch_can_take_them() {
+        let all = [
+            ("m/opaque.vmat_c", material(&[])),
+            ("m/tested.vmat_c", material(&[("F_ALPHA_TEST", 1)])),
+            ("m/tint.vmat_c", material_of("environment_texture_set.vfx", &[], &[])),
+            ("m/ui.vmat_c", material_of("ui.vfx", &[], &[])),
+            // A material seen before and after an edit counts once, as opaque.
+            ("m/both.vmat_c", material(&[("F_ALPHA_TEST", 1)])),
+            ("m/both.vmat_c", material(&[])),
+        ];
+        let users = opaque_color_users(all.iter().map(|(p, b)| (p.to_string(), b.clone())), "m/a.vtex");
+        assert_eq!(users, [("m/both.vmat_c".to_string(), true), ("m/opaque.vmat_c".to_string(), true), ("m/tint.vmat_c".to_string(), false)]);
+        assert!(opaque_color_users(all.iter().map(|(p, b)| (p.to_string(), b.clone())), "m/other.vtex").is_empty());
     }
 }

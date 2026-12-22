@@ -408,11 +408,11 @@ struct TexAlpha {
     written: Vec<String>,
 }
 
-/// Which materials name `texture` (a `.vtex` reference), now or before any texture edit.
-fn material_users(v: &View, texture: &str) -> dl_preview::TextureUsers {
+/// Every material of the mod, the game and the edits, as it is now and as it was before any texture edit.
+fn material_versions(v: &View) -> impl Iterator<Item = (String, Blob)> + '_ {
     let mut paths: std::collections::BTreeSet<String> = v.layers().entries().map(|(_, e)| e.path().to_owned()).filter(|p| p.ends_with(".vmat_c")).collect();
     paths.extend(v.edits().into_keys().filter(|p| p.ends_with(".vmat_c")));
-    let versions = |p: String| {
+    let versions = move |p: String| {
         let mut out: Vec<Blob> = vec![];
         let reads = if v.is_edited(&p) { vec![v.original(&p), v.below(Kind::Texture, &p), v.current(&p)] } else { vec![v.original(&p)] };
         for b in reads.into_iter().flatten() {
@@ -422,17 +422,35 @@ fn material_users(v: &View, texture: &str) -> dl_preview::TextureUsers {
         }
         out.into_iter().map(move |b| (p.clone(), b))
     };
-    dl_preview::texture_users(paths.into_iter().flat_map(versions), texture)
+    paths.into_iter().flat_map(versions)
+}
+
+/// Which materials name `texture` (a `.vtex` reference), now or before any texture edit.
+fn material_users(v: &View, texture: &str) -> dl_preview::TextureUsers {
+    dl_preview::texture_users(material_versions(v), texture)
+}
+
+/// The refusal of a transparency given to `texture` by its path while materials read its alpha as something else.
+fn opaque_users_refusal(v: &View, texture: &str) -> Option<String> {
+    let users = dl_preview::opaque_color_users(material_versions(v), texture.strip_suffix("_c").unwrap_or(texture));
+    let names = users.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>().join(", ");
+    match users.iter().all(|(_, can)| *can) {
+        _ if users.is_empty() => None,
+        true => Some(format!(
+            "{names} read this texture's alpha as something other than transparency, so it would not show there; give the picture to the material instead, which makes it see-through; nothing was written"
+        )),
+        false => Some(format!("{names} read this texture's alpha as something other than transparency, so it would not show there; nothing was written")),
+    }
 }
 
 /// The alpha patch of the material at `path`, read from `v`, the view of the store `e`.
-fn material_patch(v: &View, e: &Edits, path: &str, png: &[u8], outline: bool) -> Result<dl_preview::MaterialPatch, String> {
+fn material_patch(v: &View, e: &Edits, path: &str, input: dl_preview::ColorInput<'_>, outline: bool) -> Result<dl_preview::MaterialPatch, String> {
     let m = v.below(Kind::Texture, path).map_err(|e| e.to_string())?;
     let read = |p: &str| v.below(Kind::Texture, p).map(Vec::from).map_err(|e| e.to_string());
     // The material's last patch is replaced, so its files are free again.
     let own = e.mat_edits.get(path).map(|x| x.textures.clone()).unwrap_or_default();
     let free = |p: &str| !v.layers().contains(p) && (own.contains(p) || !v.is_edited(p));
-    dl_preview::patch_material_alpha(&m, path, &read, png, outline, &|t| material_users(v, t), &free).map_err(|e| e.to_string())
+    dl_preview::patch_material_alpha(&m, path, &read, input, outline, &|t| material_users(v, t), &free).map_err(|e| e.to_string())
 }
 
 /// Puts `mp` in the store in place of the last patch of the material at `path`; returns every file written.
@@ -474,6 +492,9 @@ fn texture_alpha<R: tauri::Runtime>(
     let v = view_of(open_archive(&state)?, &e);
     let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
     if !path.ends_with(".vmat_c") {
+        if let Some(refusal) = if dl_preview::picture_has_alpha(&png) { opaque_users_refusal(&v, &path) } else { None } {
+            return Err(refusal);
+        }
         // Always start from the original, so doing it again replaces the last patch.
         let orig = v.below(Kind::Texture, &path).map_err(|e| format!("{path}: {e}"))?;
         let p = dl_preview::patch_alpha(&orig, &png, None).map_err(|e| e.to_string())?;
@@ -492,7 +513,7 @@ fn texture_alpha<R: tauri::Runtime>(
             written,
         });
     }
-    let mp = material_patch(&v, &e, &path, &png, outline.unwrap_or(true))?;
+    let mp = material_patch(&v, &e, &path, dl_preview::ColorInput::Alpha(&png), outline.unwrap_or(true))?;
     let p = &mp.color;
     let (texture, outline) = (mp.color_path.clone(), mp.outline.as_ref().map(|(p, _)| p.clone()));
     let (width, height, png_width, png_height, transparent) = (p.width, p.height, p.png_width, p.png_height, p.transparent);
@@ -513,6 +534,12 @@ struct TexImage {
     png_height: u32,
     png_alpha: bool,
     transparent: f32,
+    /// The material made to show the picture's transparency, when it was opaque.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    material: Option<String>,
+    /// Every file the alpha patch wrote, the material last.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    written: Vec<String>,
 }
 
 /// Replace a texture's picture (or a material's color texture) with a PNG/JPG. Builds on the
@@ -526,7 +553,10 @@ fn texture_image<R: tauri::Runtime>(
     keep_shape: Option<bool>,
     state: State<AppState>,
 ) -> Result<TexImage, String> {
-    let v = view(&state)?;
+    let e = state.edits();
+    let v = view_of(open_archive(&state)?, &e);
+    let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
+    let see_through = dl_preview::picture_has_alpha(&png);
     let (texture, extra, filters) = if path.ends_with(".vmat_c") {
         // The material as an alpha patch left it: its colour texture may have moved.
         let m = v.upto(Kind::Texture, &path).map_err(|e| e.to_string())?;
@@ -535,24 +565,30 @@ fn texture_image<R: tauri::Runtime>(
             return Err(format!("{path}: no color texture in this material"));
         }
         let main = all.remove(0);
+        // On an opaque material the transparency shows only once the material tests alpha.
+        if see_through && dl_preview::opaque_color(&m, &main) {
+            let mp = material_patch(&v, &e, &path, dl_preview::ColorInput::Picture(&png), true)?;
+            let c = &mp.color;
+            let (texture, width, height, png_width, png_height, transparent) =
+                (mp.color_path.clone(), c.width, c.height, c.png_width, c.png_height, c.transparent);
+            let also = image_copies(&v, &state, &all, &png);
+            let written = store_patch(&mut held(&state.store), &path, mp);
+            let material = written.contains(&path).then_some(path);
+            held(&state.preview_cache).clear();
+            let _ = app.emit_to("viewer", "textures-changed", ());
+            return Ok(TexImage { texture, also, width, height, png_width, png_height, png_alpha: true, transparent, material, written });
+        }
         let filters = dl_preview::color_mip_filters(&m, &main);
         (main, all, filters)
     } else {
+        if let Some(refusal) = if see_through { opaque_users_refusal(&v, &path) } else { None } {
+            return Err(refusal);
+        }
         (path, vec![], None)
     };
     let cur = v.upto(Kind::Texture, &texture).map_err(|e| format!("{texture}: {e}"))?;
-    let png = std::fs::read(&png_path).map_err(|e| format!("{png_path}: {e}"))?;
     let p = dl_preview::replace_image_filtered(&cur, &png, keep_shape.unwrap_or(true), filters).map_err(|e| e.to_string())?;
-    // The shader's other copies of the picture get it too, or the old one shows through in game.
-    let mut also = vec![];
-    for t in &extra {
-        if let Ok(b) = v.upto(Kind::Texture, t) {
-            if let Ok(x) = dl_preview::replace_image(&b, &png) {
-                held(&state.store).tex_edits.insert(t.clone(), TexEdit { bytes: x.vtex_c.into(), transparent: x.transparent });
-                also.push(t.clone());
-            }
-        }
-    }
+    let also = image_copies(&v, &state, &extra, &png);
     held(&state.store).tex_edits.insert(texture.clone(), TexEdit { bytes: p.vtex_c.into(), transparent: p.transparent });
     state.preview_cache.lock().unwrap().clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
@@ -565,7 +601,23 @@ fn texture_image<R: tauri::Runtime>(
         png_height: p.png_height,
         png_alpha: p.png_alpha,
         transparent: p.transparent,
+        material: None,
+        written: vec![],
     })
+}
+
+/// The shader's other copies of the picture get it too, or the old one shows through in game; returns those written.
+fn image_copies(v: &View, state: &AppState, copies: &[String], png: &[u8]) -> Vec<String> {
+    let mut also = vec![];
+    for t in copies {
+        if let Ok(b) = v.upto(Kind::Texture, t) {
+            if let Ok(x) = dl_preview::replace_image(&b, png) {
+                held(&state.store).tex_edits.insert(t.clone(), TexEdit { bytes: x.vtex_c.into(), transparent: x.transparent });
+                also.push(t.clone());
+            }
+        }
+    }
+    also
 }
 
 #[derive(Serialize)]
@@ -3189,8 +3241,8 @@ mod gameinfo_tests {
 #[cfg(test)]
 mod store_tests {
     use super::{
-        clear_for_swap, drop_built_on, load_saved, material_patch, physics::PhysEdit, resync_dropped, revert_textures, store_patch, sync_voice_events, view_of,
-        AnimEdit, Blob, Edits, EventsMap, Kind, Layers, MatEdit, ModelEdit, TexEdit, VfxEdit, VpkArchive,
+        clear_for_swap, drop_built_on, load_saved, material_patch, opaque_users_refusal, physics::PhysEdit, resync_dropped, revert_textures, store_patch,
+        sync_voice_events, view_of, AnimEdit, Blob, Edits, EventsMap, Kind, Layers, MatEdit, ModelEdit, TexEdit, VfxEdit, VpkArchive,
     };
     use dl_voice::testdata::{clip, events};
     use s2_kv3::Value;
@@ -3454,7 +3506,7 @@ mod store_tests {
 
     // A patch as `texture_alpha` makes it: the colour texture and outline mask its reply names.
     fn alpha(layers: &Arc<Layers>, e: &mut Edits, path: &str) -> Vec<String> {
-        let mp = material_patch(&view_of(layers.clone(), e), e, path, &cut(), true).unwrap();
+        let mp = material_patch(&view_of(layers.clone(), e), e, path, dl_preview::ColorInput::Alpha(&cut()), true).unwrap();
         let reply = std::iter::once(mp.color_path.clone()).chain(mp.outline.as_ref().map(|o| o.0.clone())).collect();
         store_patch(e, path, mp);
         reply
@@ -3521,6 +3573,24 @@ mod store_tests {
             alpha(&layers, &mut e, first);
             right(&layers, &e, "first again");
         }
+    }
+
+    #[test]
+    fn a_transparency_by_path_is_refused_where_opaque_materials_read_the_alpha() {
+        let (_game, layers) = shared_game("by-path", &[]);
+        let mut e = Edits::default();
+        let refusal = opaque_users_refusal(&view_of(layers.clone(), &e), SHARED).unwrap_or_default();
+        assert!(refusal.contains("m/head.vmat_c, m/invis.vmat_c") && refusal.contains("give the picture to the material"), "{refusal}");
+        // Patched, both still read it opaque before the patch.
+        alpha(&layers, &mut e, HEAD);
+        alpha(&layers, &mut e, INVIS);
+        assert!(opaque_users_refusal(&view_of(layers.clone(), &e), SHARED).is_some());
+        // The mask is no colour texture.
+        assert_eq!(opaque_users_refusal(&view_of(layers.clone(), &e), MASK), None);
+        // A picture given to the material goes through the patch.
+        let mp = material_patch(&view_of(layers.clone(), &e), &e, HEAD, dl_preview::ColorInput::Picture(&cut()), true).unwrap();
+        store_patch(&mut e, HEAD, mp);
+        right(&layers, &e, "picture on the material");
     }
 
     #[test]

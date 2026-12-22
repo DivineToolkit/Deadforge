@@ -3,8 +3,8 @@
 
 pub mod constraints;
 pub use alpha_patch::{
-    color_mip_filters, outline_mask, patch_alpha, patch_material_alpha, replace_image, replace_image_filtered, replace_image_shaped, texture_users, AlphaPatch,
-    ImagePatch, MaterialPatch,
+    color_mip_filters, opaque_color, opaque_color_users, outline_mask, patch_alpha, patch_material_alpha, picture_has_alpha, replace_image,
+    replace_image_filtered, replace_image_shaped, texture_users, AlphaPatch, ColorInput, ImagePatch, MaterialPatch,
 };
 use std::fmt;
 use std::io::Cursor;
