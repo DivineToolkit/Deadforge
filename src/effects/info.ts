@@ -48,6 +48,8 @@ export type EffectInfo = {
   /** What the system itself asks for and does not get. */
   system: string[];
   children: Child[];
+  /** Control points past 0 it reads. The game sets them; here they are zero. */
+  points: number[];
   textures: { name: string; error: string | null }[];
   renderers: RendererInfo[];
   max_particles: number;
@@ -70,6 +72,8 @@ export function countText(n: Counts): string {
   return [`${n.exact} of ${all} parts run as in the game`, n.about && `${n.about} about right`, n.missing && `${n.missing} missing`].filter(Boolean).join(", ") + ".";
 }
 
+const pointNames = (p: number[]) => `control point${p.length > 1 ? "s" : ""} ${words(p.map(String))}`;
+
 /** What keeps the preview from being the game's effect, the parts of the lists aside. */
 export function differences(info: EffectInfo): string[] {
   const out: string[] = [];
@@ -77,6 +81,7 @@ export function differences(info: EffectInfo): string[] {
   if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so it does not play." : "The game's random number table was not found. It plays with other numbers, so sizes, places and times differ.");
   if (info.table.state === "new_build") out.push("The game was updated: its random numbers were found, but the rules were checked with the version before.");
   if (kids) out.push(kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`);
+  if (info.points.length) out.push(`It reads ${pointNames(info.points)}, which the game sets while the ability runs, such as its radius. Here ${info.points.length > 1 ? "they are" : "it is"} zero.`);
   if (info.probe?.lit) out.push("The map lights it in the game. Here the light is white from all sides.");
   return [...out, ...info.system];
 }
@@ -101,6 +106,7 @@ export function nothingSeen(info: EffectInfo): string | null {
   if (!emitters.length) return `This file has no emitter that runs, so no particles are made.${kids}`;
   if (lacks("Emitters").length === emitters.length) return `The preview cannot run ${words(lacks("Emitters"))} yet, so no particles are made.${kids}`;
   if (!info.probe) return null;
+  if (info.probe.most_alive > 0 && info.points.length) return `Particles live, but nothing is drawn: sizes or other values come from ${pointNames(info.points)}, which the game sets while the ability runs.${kids}`;
   return info.probe.most_alive > 0 ? `Particles live, but nothing is drawn in the first seconds.${kids}` : `No particles are made in the first seconds.${kids}`;
 }
 

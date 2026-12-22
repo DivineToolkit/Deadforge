@@ -7,7 +7,7 @@ use s2_particle::ParticleFile;
 use crate::info::{Child, EffectInfo, Part, PartState, Renderer, Table, TableState, Texture, TextureUse};
 use crate::session::Session;
 use crate::sim::{Drawer, Program, Sheets, Tables};
-use crate::{compiled, texture, Files};
+use crate::{compiled, points, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
@@ -54,7 +54,8 @@ impl Effect {
         let active = || lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
         let whole = children.iter().all(|c| c.disabled);
         let system = program.system();
-        let exact = state == TableState::Verified && whole && system.is_empty() && active().all(|p| p.state == PartState::Exact);
+        let points = points::read(&file);
+        let exact = state == TableState::Verified && whole && points.is_empty() && system.is_empty() && active().all(|p| p.state == PartState::Exact);
         let info = EffectInfo {
             path: path.to_owned(),
             table: Table { state, why },
@@ -62,6 +63,7 @@ impl Effect {
             lists,
             system,
             children,
+            points,
             textures: textures.list,
             renderers,
             max_particles: program.max_particles(),

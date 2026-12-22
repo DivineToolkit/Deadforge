@@ -7,12 +7,12 @@ license.workspace = true
 
 [dependencies]
 serde.workspace = true
+s2-kv3.workspace = true
 s2-particle.workspace = true
 s2-particle-sim.workspace = true
 s2-texture.workspace = true
 
 [dev-dependencies]
-s2-kv3.workspace = true
 s2-resource.workspace = true
 s2-testkit.workspace = true
 s2-vpk.workspace = true

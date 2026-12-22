@@ -111,6 +111,8 @@ pub struct EffectInfo {
     /// What the system itself asks for and does not get.
     pub system: Vec<String>,
     pub children: Vec<Child>,
+    /// Control points past 0 it reads. The game sets them; here they are zero.
+    pub points: Vec<i64>,
     pub textures: Vec<Texture>,
     pub renderers: Vec<Renderer>,
     pub max_particles: usize,

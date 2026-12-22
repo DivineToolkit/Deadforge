@@ -100,6 +100,25 @@ fn missing_parts_are_named_and_the_rest_plays() {
 }
 
 #[test]
+fn values_the_game_would_set_are_a_difference() {
+    let input = |point| obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(point))]);
+    let mut members = burst(3, GLOW);
+    let init = |point, more| {
+        let mut m = vec![("m_nOutputField", int(3)), ("m_InputValue", input(point))];
+        m.extend(more);
+        class("C_INIT_InitFloat", m)
+    };
+    members.retain(|(k, _)| *k != "m_Initializers");
+    members.push(("m_Initializers", arr(vec![init(0, vec![]), init(4, vec![]), init(7, vec![("m_bDisableOperator", yes())])])));
+    let mut e = open(files(members));
+    assert_eq!(e.info.points, [4]);
+    // The size it would get is zero.
+    e.play().unwrap();
+    let p = e.info.probe.unwrap();
+    assert_eq!((p.most_alive, p.most_drawn), (3, 0));
+}
+
+#[test]
 fn a_texture_that_is_not_there_is_a_difference() {
     let e = open(files(burst(1, "materials/gone.vtex")));
     let sprite = &e.info.lists[6].parts[0];

@@ -12,6 +12,7 @@ const info = (more = {}) => ({
   ],
   system: [],
   children: [],
+  points: [],
   probe: { ends: 1, most_alive: 3, most_drawn: 3, reach: 10, distance: 40, lit: false },
   ...more,
 });
@@ -31,6 +32,7 @@ test("everything that differs from the game is said", () => {
   assert.match(differences(info({ table: { state: "missing", why: "x" }, session: null })).join(), /does not play/);
   assert.match(differences(info({ table: { state: "missing", why: "x" } })).join(), /random number table was not found. It plays with other numbers/);
   assert.match(differences(info({ table: { state: "new_build", why: null } })).join(), /updated/);
+  assert.match(differences(info({ points: [1, 4] })).join(), /control points 1 and 4, .* they are zero/);
   assert.match(differences(info({ probe: { ...info().probe, lit: true } })).join(), /map lights it/);
 });
 
@@ -43,4 +45,5 @@ test("an empty picture has a reason", () => {
   assert.match(why([part("C_OP_NoiseEmitter", "missing")], [part("R")]), /cannot run NoiseEmitter yet/);
   assert.match(why([], [part("R")]), /no emitter/);
   assert.match(why([part("E")], [part("R")]), /No particles are made/);
+  assert.match(nothingSeen(info({ probe: { ...unseen, most_alive: 1 }, points: [1] })), /come from control point 1,/);
 });

@@ -4,6 +4,7 @@
 pub mod info;
 mod open;
 pub mod packet;
+mod points;
 mod session;
 mod sim;
 mod texture;

@@ -13,10 +13,10 @@ const STATE: Record<PartState, { text: string; tag: string; hint: string }> = {
 
 const LEVELS = [
   ["Exact", "the same rules and the same random numbers as the game. Every cast in the game still rolls its own."],
-  ["Close up", "the game fades a sprite that fills the view. Zoom out when an effect vanishes."],
   ["About right", "the rules are the game's except for what is named."],
   ["Missing", "left out here. The game does more than you see."],
   ["Never shown here", "light of the map, fog, bloom and the final colour grading, so the game looks brighter and softer."],
+  ["Close up", "the game fades a sprite that fills the view. Zoom out when an effect vanishes."],
 ];
 
 /** Starts with a capital, unless it starts with the name of a field. */

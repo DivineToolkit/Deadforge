@@ -221,7 +221,7 @@ impl Drawn {
     /// Calls `each` with every sprite's distance from the centre to its far edge, its radius, and its batch's start fade size.
     pub fn measure(&self, mut each: impl FnMut(f32, f32, f32)) {
         for b in &self.list.sprites {
-            for r in b.records.iter().filter(|r| r.color[3] > 0) {
+            for r in b.records.iter().filter(|r| r.color[3] > 0 && (r.radius > 0.0 || b.params.min_size > 0.0)) {
                 let [x, y, z] = r.position;
                 each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, b.params.start_fade_size);
             }
