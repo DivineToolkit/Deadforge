@@ -1,14 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fieldName, isNamed, NAMED, plainName, plainWhat } from "../src/effects/classes.ts";
+import { fieldName, NAMED, plainName, plainWhat } from "../src/effects/classes.ts";
 import { cssGradient, curvePath, lineOf, textureIndex, unitOf } from "../src/effects/settings.ts";
 
-test("every class the simulation runs has a plain name", () => {
-  const rust = readFileSync(new URL("../crates/dl-effect/src/points.rs", import.meta.url), "utf8");
-  const runs = [...new Set(rust.split("#[cfg(test)]")[0].match(/"C_(?:OP|INIT)_\w+"/g))].map((c) => c.slice(1, -1));
-  assert.ok(runs.length >= 38, String(runs.length));
-  assert.deepEqual(runs.filter((c) => !isNamed(c)), []);
+test("a plain line is short and has no full stop", () => {
   for (const c of NAMED) assert.ok(plainWhat(c).length < 80 && !/\.$/.test(plainWhat(c)), c);
   assert.equal(plainName("C_OP_NobodyKnows"), "NobodyKnows");
 });

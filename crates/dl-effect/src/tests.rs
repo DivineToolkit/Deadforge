@@ -481,3 +481,11 @@ fn points_begin_where_the_file_says() {
     assert_eq!(sizes(vec![(1, 12.0)]), (vec![Origin::File, Origin::Child], vec![12.0, 30.0]));
     assert_eq!(sizes(vec![(1, 12.0), (2, 4.0)]), (vec![Origin::File; 2], vec![12.0, 4.0]));
 }
+
+#[test]
+fn every_class_that_runs_has_a_plain_name() {
+    let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/effects/classes.ts")).unwrap();
+    let named = |class: &str| page.contains(&format!("\n  {class}: ["));
+    let without: Vec<&str> = s2_particle_sim::REGISTRY.iter().map(|d| d.name).filter(|c| !named(c)).collect();
+    assert_eq!(without, Vec::<&str>::new());
+}
