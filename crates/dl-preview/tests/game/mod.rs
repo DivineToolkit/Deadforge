@@ -1,6 +1,6 @@
 //! The installed game as a source of files, and the parts of a `.glb`.
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "each test file uses a part")]
 
 use dl_preview::{FileResolver, ResourceSource};
 use serde_json::Value;

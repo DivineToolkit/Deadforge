@@ -99,7 +99,7 @@ fn bitangents_run_up_the_picture() {
             }
             let [at, n, t, uv] = ["POSITION", "NORMAL", "TANGENT", "TEXCOORD_0"].map(|x| accessor(&j, bin, &a[x]));
             let corners: Vec<usize> = accessor(&j, bin, &p["indices"]).iter().map(|i| i[0] as usize).collect();
-            for c in corners.chunks_exact(3) {
+            for c in corners.as_chunks::<3>().0 {
                 let (e, f) = (sub(&at[c[1]], &at[c[0]]), sub(&at[c[2]], &at[c[0]]));
                 let [eu, ev, fu, fv] = [(1, 0), (1, 1), (2, 0), (2, 1)].map(|(i, k)| uv[c[i]][k] - uv[c[0]][k]);
                 let det = eu * fv - fu * ev;
