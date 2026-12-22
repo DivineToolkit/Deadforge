@@ -12,6 +12,8 @@ use super::*;
 const PARTICLES: &str = "particles/abilities/abrams/";
 const MATERIAL: &str = "models/heroes_staging/hornet_v3/materials/vindicta_headv2.vmat_c";
 const ALPHA_TEST_MATERIAL: &str = "models/heroes_wip/artist/materials/artist_hair_cards.vmat_c";
+// Its colour texture is shared with `hazev2_head_invis`.
+const SHARED_COLOR_MATERIAL: &str = "models/heroes_staging/haze/materials/hazev2_head.vmat_c";
 const SWAP_TARGET: &str = "models/heroes_staging/haze/haze.vmdl_c";
 const SWAP_SOURCE: &str = "models/abilities/ice_dome.vmdl_c";
 const GRAPH: &str = "animgraphs/animgraph2/hero/hero_melee.vnmgraph+abrams.vnmgraph_c";
@@ -139,6 +141,7 @@ fn textures(layers: &Layers, run: &mut Run) {
     let png = png();
     let (m, mp) = alpha_patch(layers, MATERIAL, "texture_alpha", run);
     alpha_patch(layers, ALPHA_TEST_MATERIAL, "texture_alpha_tested", run);
+    alpha_patch(layers, SHARED_COLOR_MATERIAL, "texture_alpha_shared", run);
     let mut all = material_picture_textures(&m);
     let main = all.remove(0);
     let filters = dl_preview::color_mip_filters(&m, &main);
