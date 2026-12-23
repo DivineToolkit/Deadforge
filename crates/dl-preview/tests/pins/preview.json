@@ -63,13 +63,13 @@
   "materials": {
    "broadway_sign_frame_01.vmat": {
     "alpha": "OPAQUE",
-    "color": [0.223,0.216,0.216,1.0],
+    "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[158.0,157.0,150.0,255.0]],
+     "color": [256,256,[73.0,71.0,68.0,255.0]],
      "metal and rough": [256,256,[0.0,128.0,0.0,255.0]],
      "normal": [4,4,[128.0,128.0,255.0,255.0]]
     },
@@ -272,7 +272,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[103.0,91.0,87.0,255.0]],
+     "color": [256,256,[93.0,82.0,78.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -293,7 +293,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[101.0,92.0,94.0,255.0]],
+     "color": [256,256,[89.0,82.0,85.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -635,13 +635,13 @@
    "ghost2_arm.vmat": {
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
-    "color": [0.413,0.638,0.617,1.0],
+    "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[66.0,174.0,120.0,255.0]],
+     "color": [256,256,[37.0,169.0,120.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -1112,7 +1112,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[65.0,47.0,39.0,255.0]],
+     "color": [256,256,[73.0,52.0,41.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[85.0,50.0,27.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -1153,6 +1153,7 @@
     "cutoff": 0.599,
     "double": true,
     "extensions": {},
+    "g_flAlphaAnglePower1": -0.176,
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1398,14 +1399,14 @@
     "double": false,
     "extensions": {
      "KHR_materials_emissive_strength": {
-      "emissiveStrength": 10.0
+      "emissiveStrength": 4.004
      }
     },
     "g_vSolidOutlineTint1": [0.173,0.267,0.478,0.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[111.0,101.0,88.0,255.0]],
+     "color": [256,256,[98.0,88.0,74.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[19.0,22.0,45.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -1467,7 +1468,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[125.0,128.0,131.0,255.0]],
+     "color": [256,256,[109.0,112.0,115.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[19.0,22.0,45.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -1488,7 +1489,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[109.0,110.0,114.0,255.0]],
+     "color": [256,256,[94.0,96.0,100.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[19.0,22.0,45.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -1665,7 +1666,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[31.0,29.0,28.0,255.0]],
+     "color": [256,256,[27.0,25.0,24.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[25.0,19.0,19.0,0.0]],
      "g_tTintMaskRimLightMask": [256,256,[255.0,7.0,0.0,255.0]],
@@ -1686,7 +1687,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[114.0,60.0,49.0,255.0]],
+     "color": [256,256,[119.0,71.0,63.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[84.0,51.0,51.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -1707,7 +1708,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[88.0,67.0,51.0,255.0]],
+     "color": [256,256,[68.0,51.0,38.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -1789,7 +1790,7 @@
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[81.0,19.0,19.0,255.0]],
+     "color": [256,256,[81.0,13.0,13.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -1811,7 +1812,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[196.0,87.0,65.0,255.0]],
+     "color": [256,256,[200.0,103.0,86.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[56.0,38.0,38.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -2143,6 +2144,9 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": true,
     "extensions": {
+     "KHR_materials_emissive_strength": {
+      "emissiveStrength": 1.6
+     },
      "KHR_materials_ior": {
       "ior": 1.5
      },
@@ -2153,7 +2157,7 @@
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [4,4,[96.0,190.0,101.0,255.0]],
+     "color": [4,4,[120.0,234.0,126.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -2193,6 +2197,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flAlphaAnglePower1": -2.739,
     "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
@@ -2215,6 +2220,9 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {
+     "KHR_materials_emissive_strength": {
+      "emissiveStrength": 1.6
+     },
      "KHR_materials_ior": {
       "ior": 1.5
      },
@@ -2225,7 +2233,7 @@
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [4,4,[42.0,189.0,54.0,255.0]],
+     "color": [256,256,[52.0,233.0,68.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -2415,6 +2423,9 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": true,
     "extensions": {
+     "KHR_materials_emissive_strength": {
+      "emissiveStrength": 1.6
+     },
      "KHR_materials_ior": {
       "ior": 1.5
      },
@@ -2425,7 +2436,7 @@
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [4,4,[96.0,190.0,101.0,255.0]],
+     "color": [4,4,[120.0,234.0,126.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -2480,7 +2491,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[115.0,100.0,76.0,255.0]],
+     "color": [256,256,[103.0,89.0,67.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[19.0,79.0,34.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -2496,14 +2507,14 @@
     "TextureNprOutlineMask1": [0.908,0.908,0.908,0.0],
     "TextureRimLightMask1": [0.345,0.345,0.345,0.0],
     "alpha": "OPAQUE",
-    "color": [0.839,0.88,1.0,1.0],
+    "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
     "g_vSolidOutlineTint1": [0.776,0.337,0.082,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[41.0,70.0,104.0,255.0]],
+     "color": [256,256,[41.0,66.0,102.0,255.0]],
      "g_tNprOutlineMask": [4,4,[232.0,232.0,232.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[96.0,96.0,20.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,88.0,0.0,255.0]],
@@ -2526,7 +2537,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[96.0,94.0,90.0,255.0]],
+     "color": [256,256,[74.0,74.0,72.0,255.0]],
      "g_tNprOutlineMask": [4,4,[234.0,234.0,234.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[39.0,53.0,15.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,95.0,0.0,255.0]],
@@ -2544,12 +2555,16 @@
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
-    "extensions": {},
+    "extensions": {
+     "KHR_materials_emissive_strength": {
+      "emissiveStrength": 1.018
+     }
+    },
     "g_vSolidOutlineTint1": [0.776,0.337,0.082,0.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[59.0,82.0,103.0,255.0]],
+     "color": [256,256,[68.0,96.0,120.0,255.0]],
      "g_tNprOutlineMask": [4,4,[224.0,224.0,224.0,255.0]],
      "g_tNprTransmissiveColor": [256,256,[59.0,82.0,103.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,83.0,0.0,255.0]],
@@ -2573,7 +2588,7 @@
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[58.0,59.0,58.0,255.0]],
+     "color": [256,256,[53.0,54.0,53.0,255.0]],
      "g_tNprOutlineMask": [4,4,[230.0,230.0,230.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[75.0,75.0,17.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,83.0,0.0,255.0]],
@@ -3225,15 +3240,17 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumFresnelMaskExponent1": 0.5,
+    "g_vSelfIllumFresnelMaskTint1": [0.0,0.0,0.0,1.0],
     "g_vSolidOutlineTint1": [0.365,0.404,0.937,1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[34.0,37.0,38.0,255.0]],
+     "color": [256,256,[31.0,34.0,38.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
-     "glow": [256,256,[9.0,10.0,11.0,255.0]],
+     "glow": [256,256,[9.0,10.0,11.0,67.0]],
      "metal and rough": [256,256,[0.0,255.0,0.0,255.0]],
      "normal": [4,4,[128.0,128.0,255.0,255.0]],
      "occlusion": [256,256,[202.0,202.0,202.0,255.0]]
@@ -3273,7 +3290,7 @@
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [4,4,[129.0,129.0,129.0,255.0]],
+     "color": [4,4,[142.0,241.0,255.0,255.0]],
      "glow": [4,4,[142.0,241.0,255.0,255.0]],
      "metal and rough": [4,4,[0.0,218.0,0.0,255.0]],
      "normal": [4,4,[128.0,128.0,255.0,255.0]],
@@ -3292,15 +3309,17 @@
       "emissiveStrength": 1.131
      }
     },
+    "g_flSelfIllumFresnelMaskExponent1": 1.0,
+    "g_vSelfIllumFresnelMaskTint1": [0.275,0.0,0.588,1.0],
     "g_vSolidOutlineTint1": [0.365,0.404,0.937,1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [256,256,[37.0,42.0,53.0,255.0]],
+     "color": [256,256,[35.0,40.0,53.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
-     "glow": [256,256,[5.0,7.0,15.0,255.0]],
+     "glow": [256,256,[5.0,7.0,15.0,36.0]],
      "metal and rough": [256,256,[0.0,255.0,0.0,255.0]],
      "normal": [4,4,[128.0,128.0,255.0,255.0]],
      "occlusion": [256,256,[193.0,193.0,193.0,255.0]]
@@ -3536,7 +3555,7 @@
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [4,4,[50.0,201.0,78.0,255.0]],
+     "color": [256,256,[50.0,201.0,78.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[20.0,145.0,22.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,136.0,0.0,255.0]],
@@ -3553,15 +3572,20 @@
     "alpha": "BLEND",
     "color": [1.0,1.0,1.0,0.392],
     "double": false,
-    "extensions": {},
+    "extensions": {
+     "KHR_materials_emissive_strength": {
+      "emissiveStrength": 4.002
+     }
+    },
+    "g_flAlphaAnglePower1": -0.409,
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
-     "color": [4,4,[0.0,0.0,0.0,255.0]],
+     "color": [4,4,[42.0,209.0,106.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
-     "glow": [4,4,[33.0,172.0,87.0,255.0]],
+     "glow": [4,4,[42.0,209.0,106.0,255.0]],
      "metal and rough": [4,4,[0.0,128.0,0.0,255.0]],
      "normal": [4,4,[128.0,128.0,255.0,255.0]],
      "occlusion": [4,4,[255.0,255.0,255.0,255.0]]
@@ -4037,6 +4061,7 @@
     "extensions": {
      "KHR_materials_unlit": {}
     },
+    "g_flAlphaAnglePower1": -0.033,
     "glow": [0.0,0.0,0.0],
     "metal": 0.0,
     "pictures": {

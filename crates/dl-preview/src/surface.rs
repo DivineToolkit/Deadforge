@@ -841,7 +841,7 @@ mod tests {
             let (_, edge, color) = self.1.iter().find(|t| path == format!("{}.vtex_c", t.0))?;
             let mut file = vtex(4, 0, (*edge, *edge), 1, &[], &color.repeat(usize::from(*edge).pow(2)));
             if path == "mean.vtex_c" {
-                let at = s2_resource::Resource::parse(&file).ok()?.blocks()[0].offset? as usize + 4;
+                let at = s2_resource::Resource::parse(&file).ok()?.blocks()[0].offset? + 4;
                 file[at..at + 12].copy_from_slice(&[0.25f32.to_le_bytes(); 3].concat());
             }
             Some(file)

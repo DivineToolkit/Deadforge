@@ -158,7 +158,13 @@ fn material(j: &Value, bin: &[u8], m: &Value) -> Value {
                 out.insert(name.into(), v.clone());
             }
         }
-        for name in ["g_vSolidOutlineTint1", "TextureNprOutlineMask1", "TextureRimLightMask1"] {
+        for name in ["g_flSelfIllumFresnelMaskExponent1", "g_flAlphaAnglePower1"] {
+            if let Some(v) = x["floats"][name].as_f64() {
+                out.insert(name.into(), json!(round(v, 3)));
+            }
+        }
+        for name in ["g_vSolidOutlineTint1", "TextureNprOutlineMask1", "TextureRimLightMask1", "g_vSelfIllumFresnelMaskTint1", "g_vSelfIllumFresnelMaskRange1"]
+        {
             if x["vectors"][name].is_array() {
                 out.insert(name.into(), rounded(&floats(&x["vectors"][name], &[]), 3));
             }
