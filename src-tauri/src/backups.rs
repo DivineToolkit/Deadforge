@@ -8,7 +8,7 @@ use s2_vpk::{Layers, VpkArchive, VpkEntry};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use super::{extra, held, is_pak_name, is_same_file, open_archive, stamp, AppState, EditCounts};
+use super::{extra, held, is_pak_name, is_same_file, open_archive, stamp, AppState, EditCounts, Stamp};
 
 /// The opened file, once a pack of it with its edits went over it.
 #[derive(Clone)]
@@ -73,6 +73,11 @@ fn copying(pak: &Path) -> PathBuf {
     pak.with_file_name(format!("{}.{}.copying", file_name(pak), std::process::id()))
 }
 
+/// The same for a copy that goes to `pak` itself. No process has this number: they are multiples of 4.
+fn copying_back(pak: &Path) -> PathBuf {
+    pak.with_file_name(format!("{}.{}.copying", file_name(pak), std::process::id() | 1))
+}
+
 /// Copies `from` to `tmp`, down to the disk.
 fn copy_whole(from: &Path, tmp: &Path) -> std::io::Result<()> {
     std::fs::copy(from, tmp)?;
@@ -93,10 +98,16 @@ fn clean_up(dir: &Path) {
     }
 }
 
-/// Puts a copy of `from` in place of `to`; one cut short never has the name.
-fn copy_over(from: &Path, to: &Path) -> std::io::Result<()> {
-    let tmp = copying(to);
-    copy_whole(from, &tmp).and_then(|()| std::fs::rename(&tmp, to)).inspect_err(|_| drop(std::fs::remove_file(&tmp)))
+/// Puts a copy of `from` in place of `to`, after `last`; one cut short never has the name.
+fn copy_over(from: &Path, to: &Path, last: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    let tmp = copying_back(to);
+    let copied = copy_whole(from, &tmp).map_err(|e| e.to_string()).and_then(|()| {
+        #[cfg(test)]
+        super::seams::before_rename();
+        last()?;
+        std::fs::rename(&tmp, to).map_err(|e| e.to_string())
+    });
+    copied.inspect_err(|_| drop(std::fs::remove_file(&tmp)))
 }
 
 /// Copies `pak` to its first free backup name from number `n` on; one cut short never has such a name.
@@ -133,6 +144,20 @@ pub fn keep(pak: &Path) -> Result<PathBuf, String> {
         });
     }
     Ok(new)
+}
+
+/// A copy of what another program put at `pak` since it was `seen`, if it did.
+pub fn keep_late(pak: &Path, mut seen: Stamp) -> Result<Option<PathBuf>, String> {
+    let mut kept = None;
+    for _ in 0..5 {
+        let now = stamp(pak);
+        if now == seen || now.is_none() {
+            return Ok(kept);
+        }
+        kept = Some(keep(pak)?);
+        seen = now;
+    }
+    Err(format!("another program is still writing {}. Try again when it is done", file_name(pak)))
 }
 
 /// What is in an archive, whatever its name and the order of its files: every path, size and checksum.
@@ -607,16 +632,18 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     let content = content_of(&v);
     #[cfg(test)]
     super::seams::not_the_games(&dir);
-    let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == stamp(&out)) && !has_saves_on(&out);
-    let kept = if out.exists() && !ours { Some(keep(&out)?.display().to_string()) } else { None };
-    copy_over(&from, &out).map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
+    let seen = stamp(&out);
+    let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == seen) && !has_saves_on(&out);
+    let mut kept = if out.exists() && !ours { Some(keep(&out)?) } else { None };
+    let last = || keep_late(&out, seen).map(|late| kept = late.or(kept.take()));
+    copy_over(&from, &out, last).map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
     held(&state.packed).remove(&out);
     let opened = is_same_file(&out, &opened_path(&state, &layers));
     if opened {
         super::read_opened_again(&state, &layers, &out)?;
     }
     let moved = opened && EditCounts::of(&state.edits()).total() > 0 && content != content_of(layers.top());
-    Ok(Restored { kept, moved, ours: moved && Packs::read(&out).packs.contains_key(&content) })
+    Ok(Restored { kept: kept.map(|k| k.display().to_string()), moved, ours: moved && Packs::read(&out).packs.contains_key(&content) })
 }
 
 #[cfg(test)]

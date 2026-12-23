@@ -1365,6 +1365,37 @@ fn work_saved_after_a_pack_without_notes_is_told_as_newer() {
 }
 
 #[test]
+fn a_build_that_lands_while_packing_is_kept() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, original) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    save(&h);
+    let built = f.addons().join("build_dir.vpk");
+    let lands = |color: i64| {
+        s2_vpk::write_vpk(&built, &[(EFFECT.into(), effect([color, 9, 9])), ("built.txt".into(), b"v2".to_vec())]).unwrap();
+        let v2 = std::fs::read(&built).unwrap();
+        let (from, to) = (built.clone(), pak.clone());
+        *held(&seams::BEFORE_RENAME) = Some(Box::new(move || std::fs::rename(from, to).unwrap()));
+        v2
+    };
+    let v2 = lands(9);
+    let r = pack_now(&h);
+    let there: Vec<bool> = super::backups::of(&pak).iter().map(|p| std::fs::read(p).unwrap() == v2).collect();
+    assert!(there.contains(&true), "the build is gone");
+    assert!(std::fs::read(r["late"].as_str().unwrap()).unwrap() == v2, "it is told where");
+    assert!(backups(&pak, &original).iter().any(|b| b.1));
+    assert_eq!(pack_now(&h).get("late"), None);
+    // The same while a backup is put back.
+    let v3 = lands(10);
+    let r = h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })).ok().clone();
+    assert!(std::fs::read(r["kept"].as_str().unwrap()).unwrap() == v3);
+    assert!(std::fs::read(&pak).unwrap() == original);
+}
+
+#[test]
 fn a_save_brought_back_after_another_number_finds_its_mod() {
     let _alone = held(&seams::ALONE);
     let f = Files::new();

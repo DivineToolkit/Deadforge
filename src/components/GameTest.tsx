@@ -5,7 +5,7 @@ import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
 import { asideLine, backupChoices, backupsSize, editTotal, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
 
-type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; dropped?: string[]; unrecorded?: string; launched: boolean };
+type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; late?: string; dropped?: string[]; unrecorded?: string; launched: boolean };
 
 type Kept = ReturnType<typeof backupChoices>[number];
 
@@ -84,6 +84,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
         text:
           `Installed ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).` +
           (r.backup ? ` The old file is kept as ${r.backup}.` : "") +
+          (r.late ? ` Another program wrote ${name} while Deadforge was packing. Its file is not in your pack: it is kept as ${r.late}.` : "") +
           (r.dropped ? ` Deleted from your older packs: ${r.dropped.join(", ")}.` : "") +
           (r.unrecorded ? ` Deadforge could not note that this pack is yours, so it will be listed as another file (${r.unrecorded}).` : "") +
           (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : ""),

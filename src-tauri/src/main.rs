@@ -1786,6 +1786,16 @@ mod seams {
     /// The time an install is recorded with, in ms since 1970.
     pub static NOW: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
 
+    /// Run once right before a pack or a backup goes over the file at its place.
+    pub static BEFORE_RENAME: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> = std::sync::Mutex::new(None);
+
+    pub fn before_rename() {
+        let f = super::held(&BEFORE_RENAME).take();
+        if let Some(f) = f {
+            f();
+        }
+    }
+
     /// No test reads or writes the creator's own files.
     pub fn in_a_sandbox(dir: &std::path::Path) {
         let ok = super::held(&HOME).as_ref().is_some_and(|h| dir.starts_with(h));
@@ -1861,10 +1871,10 @@ fn write_pack(
     only_edits: bool,
     omit_bundled_media: bool,
 ) -> Result<(usize, usize, u64), String> {
-    write_pack_noted(out, layers, edits, only_edits, omit_bundled_media, |_| ())
+    write_pack_noted(out, layers, edits, only_edits, omit_bundled_media, |_| (), || Ok(()))
 }
 
-/// `write_pack` that shows the checked pack to `note` before it is moved into place.
+/// `write_pack` that shows the checked pack to `note`, and calls `last` right before it is moved into place.
 fn write_pack_noted(
     out: &std::path::Path,
     layers: &Layers,
@@ -1872,6 +1882,7 @@ fn write_pack_noted(
     only_edits: bool,
     omit_bundled_media: bool,
     note: impl FnOnce(&VpkArchive),
+    last: impl FnOnce() -> Result<(), String>,
 ) -> Result<(usize, usize, u64), String> {
     // Edits are compared with the game's lowercase paths; spellings that differ by case merge here.
     let edits: std::collections::BTreeMap<String, Vec<u8>> = edits.into_iter().map(|(p, b)| (packing::game_path(&p), b)).collect();
@@ -1910,6 +1921,9 @@ fn write_pack_noted(
         }
         note(&check);
         drop(check);
+        #[cfg(test)]
+        seams::before_rename();
+        last()?;
         std::fs::rename(&tmp, out).map_err(|e| format!("{}: {e}", out.display()))
     })();
     if let Err(e) = checked {
@@ -3380,6 +3394,9 @@ struct TestResult {
     bytes: u64,
     /// Where the old file was kept, when one was replaced.
     backup: Option<String>,
+    /// Where the file is kept that another program put there while this was packed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    late: Option<String>,
     /// Older packs of ours that were deleted from the backups.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     dropped: Vec<String>,
@@ -3415,16 +3432,20 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
     let noted = replacing_opened && !extra::has_unloaded_save(&state, &opened);
     let saves = extra::save_dir_for(&opened);
     let save = backups::save_sum(&saves);
+    let seen = stamp(&out);
     let backup = keep_backup(&state, &out, base)?;
+    let mut late = None;
     let original = if base { backup.clone().map(Into::into) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
     let mut unrecorded = None;
     // Before the pack is there: a pack nobody noted could get its changes twice.
-    let (files, edited, bytes) = write_pack_noted(&out, &layers, packed(edits), only_edits, omit, |pack| {
+    let note = |pack: &VpkArchive| {
         let content = backups::content_of(pack);
         let on = original.as_ref().filter(|_| noted);
         let noted = on.map_or(Ok(()), |b| backups::note_installed(&saves, content.clone(), &out, layers.top(), b, save));
         unrecorded = noted.and(backups::remember(content, &out, layers.top(), &opened)).err();
-    })?;
+    };
+    let last = || backups::keep_late(&out, seen).map(|b| late = b.map(|b| b.display().to_string()));
+    let (files, edited, bytes) = write_pack_noted(&out, &layers, packed(edits), only_edits, omit, note, last)?;
     held(&state.packed).insert(out.clone(), Packed { stamp: stamp(&out), mine: true, backup: backup.clone() });
     if replacing_opened {
         let _edits = held(&state.store);
@@ -3441,7 +3462,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         let url = format!("steam://rungameid/{}", dl_game::APP_ID);
         launched = std::process::Command::new("explorer").arg(&url).spawn().is_ok();
     }
-    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, dropped, unrecorded, launched })
+    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, late, dropped, unrecorded, launched })
 }
 
 // ---- Replacing a model ------------------------------------------------------------------
