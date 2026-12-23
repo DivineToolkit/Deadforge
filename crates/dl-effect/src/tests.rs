@@ -78,7 +78,11 @@ fn an_order_that_is_not_proven_is_said() {
     assert_eq!(judged(vec![], 3), PartState::Exact, "far to near is proven");
     assert_eq!(judged(vec![unsorted()], 1), PartState::Exact, "one sprite has no order");
     assert_eq!(judged(vec![unsorted(), ("m_nOutputBlendMode", int(1))], 3), PartState::Exact, "nor have sums");
-    assert_eq!(judged(vec![unsorted(), ("m_nFeatheringMode", s("PARTICLE_DEPTH_FEATHERING_ON_REQUIRED"))], 3), PartState::About, "a known difference weighs more");
+    assert_eq!(
+        judged(vec![unsorted(), ("m_nFeatheringMode", s("PARTICLE_DEPTH_FEATHERING_ON_REQUIRED"))], 3),
+        PartState::About,
+        "a known difference weighs more"
+    );
     let joint = |blend| {
         let mut parent = sprite(vec![("m_nOutputBlendMode", int(blend)), ("m_flDiffuseAmount", num(0.0))]);
         let kid = parent.clone();
@@ -613,7 +617,8 @@ fn driver(point: i64, kind: &str, x: f64, more: Vec<(&'static str, Node)>) -> No
 fn looks(points: &[i64]) -> Vec<(&'static str, Node)> {
     let mut m = burst(1, GLOW);
     m.retain(|(k, _)| *k != "m_Operators");
-    let look = |p: &i64| class("C_OP_PositionLock", vec![("m_TransformInput", obj(vec![("m_nType", s("PT_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(*p))]))]);
+    let look =
+        |p: &i64| class("C_OP_PositionLock", vec![("m_TransformInput", obj(vec![("m_nType", s("PT_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(*p))]))]);
     m.push(("m_Operators", arr(points.iter().map(look).collect())));
     m
 }
@@ -663,7 +668,8 @@ fn what_looks_at_point_0_later_is_named() {
 #[test]
 fn a_point_that_is_set_only_in_part_is_still_asked_for() {
     let asked = |fields: &[i64]| {
-        let sets = |f: &i64| class("C_OP_RemapSpeedtoCP", vec![("m_nInControlPointNumber", int(0)), ("m_nOutControlPointNumber", int(1)), ("m_nField", int(*f))]);
+        let sets =
+            |f: &i64| class("C_OP_RemapSpeedtoCP", vec![("m_nInControlPointNumber", int(0)), ("m_nOutControlPointNumber", int(1)), ("m_nField", int(*f))]);
         let mut m = looks(&[1]);
         m.push(("m_PreEmissionOperators", arr(fields.iter().map(sets).collect())));
         numbers(&open(files(m)).info.points)
@@ -678,7 +684,8 @@ fn a_child_is_not_asked_for_what_its_parent_sets_for_it() {
         let mut parent = burst(1, GLOW);
         parent.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
         parent.retain(|(k, _)| *k != "m_Operators");
-        let gives = class("C_OP_SetPerChildControlPoint", vec![("m_nChildGroupID", int(group)), ("m_nFirstControlPoint", int(2)), ("m_nNumControlPoints", int(1))]);
+        let gives =
+            class("C_OP_SetPerChildControlPoint", vec![("m_nChildGroupID", int(group)), ("m_nFirstControlPoint", int(2)), ("m_nNumControlPoints", int(1))]);
         parent.push(("m_Operators", arr(vec![gives])));
         let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
         all.0.insert("particles/kid.vpcf_c".into(), effect(looks(&[2, 3])));

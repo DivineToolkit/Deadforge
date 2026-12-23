@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::info::Probe;
 use crate::open::Picture;
 use crate::packet::{Frames, Head};
-use crate::sim::{Cast, self, Drawn, Play, Sheets, Source, Start, Tables};
+use crate::sim::{self, Cast, Drawn, Play, Sheets, Source, Start, Tables};
 use crate::{texture, Files};
 
 /// A reply stops growing here; one frame always fits.

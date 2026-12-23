@@ -136,7 +136,10 @@ pub(crate) fn of(o: &ObjectRef<'_>, field: &str) -> Option<Unit> {
         ("C_INIT_RemapTransformToVector", "m_vInputMin" | "m_vInputMax") => Inches,
         ("C_INIT_DistanceToCPInit" | "C_OP_DistanceToTransform", "m_flInputMin" | "m_flInputMax" | "m_flMaxTraceLength") => Inches,
 
-        ("C_INIT_RemapInitialDirectionToTransformToVector" | "C_INIT_RemapInitialTransformDirectionToRotation" | "C_OP_RemapDirectionToCPToVector", "m_flOffsetRot")
+        (
+            "C_INIT_RemapInitialDirectionToTransformToVector" | "C_INIT_RemapInitialTransformDirectionToRotation" | "C_OP_RemapDirectionToCPToVector",
+            "m_flOffsetRot",
+        )
         | ("C_INIT_Orient2DRelToCP" | "C_OP_Orient2DRelToCP", "m_flRotOffset")
         | ("C_INIT_RemapTransformOrientationToRotations" | "C_OP_RemapTransformOrientationToRotations", "m_vecRotation")
         | ("C_OP_SetControlPointOrientation", "m_vecRotation" | "m_vecRotationB") => Degrees,
@@ -160,7 +163,9 @@ pub(crate) fn of(o: &ObjectRef<'_>, field: &str) -> Option<Unit> {
 
         ("C_INIT_InitFloat" | "C_OP_SetFloat", "m_InputValue") => return set(o, attribute(o, "m_nOutputField", true)),
         ("C_INIT_InitVec" | "C_OP_SetVec", "m_InputValue") => return set(o, attribute(o, "m_nOutputField", false)),
-        ("C_INIT_CreationNoise", "m_flOutputMin" | "m_flOutputMax") => return attribute(o, "m_nFieldOutput", number(o, "m_nFieldOutput") != Some(ROLL_SPEED as f64)),
+        ("C_INIT_CreationNoise", "m_flOutputMin" | "m_flOutputMax") => {
+            return attribute(o, "m_nFieldOutput", number(o, "m_nFieldOutput") != Some(ROLL_SPEED as f64))
+        }
         ("C_OP_ClampScalar", "m_flOutputMin" | "m_flOutputMax") | ("C_OP_LerpScalar" | "C_OP_LerpEndCapScalar", "m_flOutput") => {
             return attribute(o, "m_nFieldOutput", false);
         }

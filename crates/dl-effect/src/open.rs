@@ -215,7 +215,11 @@ fn order_of_systems(renderers: &[Renderer]) -> Vec<String> {
     let several = renderers.iter().any(|r| Some(r.system) != first);
     let matters = several && renderers.iter().any(|r| !ANY_ORDER.contains(&r.blend));
     let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
-    if matters { vec![reason.into()] } else { Vec::new() }
+    if matters {
+        vec![reason.into()]
+    } else {
+        Vec::new()
+    }
 }
 
 /// The light of a map is not there, and what the game draws without a number was not looked at.
