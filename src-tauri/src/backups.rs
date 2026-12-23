@@ -1,10 +1,10 @@
 //! What a pack replaced in the addons folder (`.bak`, `.bak2`, ...), and which files there are this app's own packs.
 
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use s2_vpk::{Layers, VpkArchive};
+use s2_vpk::{Layers, VpkArchive, VpkEntry};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -353,6 +353,8 @@ pub enum Fits {
     Yes,
     /// The opened file is that mod with its changes packed over it; the mod itself is this backup.
     Under(PathBuf),
+    /// The same, but that mod comes in several files: its changes go on it once it is put back.
+    InParts,
     /// The same, but no whole copy of that mod is left.
     Bare,
     No,
@@ -371,18 +373,53 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
         return Fits::No;
     }
     let (original, backup) = note.map_or_else(|| (saved.to_string(), String::new()), |i| (i.original, i.backup));
-    let whole = |p: &PathBuf| {
-        let v = VpkArchive::open(p).ok();
-        v.is_some_and(|v| content_of(&v) == original && in_one_file(&v))
-    };
-    let mut found = of(opened);
+    let that = |p: &PathBuf| VpkArchive::open(p).ok().filter(|v| content_of(v) == original);
+    let whole = |p: &PathBuf| that(p).is_some_and(|v| in_one_file(&v));
+    let here = of(opened);
+    let mut found = here.clone();
     // A mod that was turned off or got another number left its backups where it was installed.
     if let Some((pak, _)) = backup.split_once(".bak") {
         let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(super::DISABLED)) { 2 } else { 1 });
         found.extend(folders.map(|d| d.join(pak)).filter(|p| p != opened).flat_map(|p| of(&p)));
     }
     found.sort_by_key(|p| file_name(p) != backup);
-    found.into_iter().find(whole).map_or(Fits::Bare, Fits::Under)
+    if let Some(p) = found.into_iter().find(whole) {
+        return Fits::Under(p);
+    }
+    let there = here.iter().filter_map(that).any(|v| missing_parts(&v, opened, false).is_empty());
+    if there {
+        Fits::InParts
+    } else {
+        Fits::Bare
+    }
+}
+
+/// The numbered parts of the mod `v` that are not beside `pak`, or are not its own. Without `every`, one file is read of each part.
+fn missing_parts(v: &VpkArchive, pak: &Path, every: bool) -> Vec<String> {
+    let mut parts: BTreeMap<u16, Vec<VpkEntry>> = BTreeMap::new();
+    for e in v.entries().iter().filter(|e| e.archive_index() != s2_vpk::EMBEDDED_ARCHIVE) {
+        parts.entry(e.archive_index()).or_default().push(e);
+    }
+    let name = file_name(pak);
+    let stem = name.strip_suffix("_dir.vpk").unwrap_or(&name);
+    let is_there = |part: &Path, files: &[VpkEntry]| -> std::io::Result<bool> {
+        let mut f = std::fs::File::open(part)?;
+        for e in files.iter().filter(|e| e.length() > 0).take(if every { usize::MAX } else { 1 }) {
+            let mut data = vec![0; e.length() as usize];
+            f.seek(SeekFrom::Start(e.offset().into()))?;
+            f.read_exact(&mut data)?;
+            let mut sum = crc32fast::Hasher::new();
+            sum.update(e.preload());
+            sum.update(&data);
+            // Some programs write no checksums.
+            if e.crc() != 0 && sum.finalize() != e.crc() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let named = parts.into_iter().map(|(n, files)| (format!("{stem}_{n:03}.vpk"), files));
+    named.filter(|(part, files)| !is_there(&pak.with_file_name(part), files).unwrap_or(false)).map(|(part, _)| part).collect()
 }
 
 /// The numbered parts of an archive go by its name, which a backup has not.
@@ -403,13 +440,16 @@ pub struct OwnPack {
     has_saved: bool,
     /// The file as it was before them is still there.
     base: bool,
+    /// It is there, but in several files: it has to be put back first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    parts: bool,
     /// More was saved after it was installed.
     newer: bool,
 }
 
 /// What a creator is told of the file open now; `fits` is what its save finds in it, when there is one.
 pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: &Path) -> Option<OwnPack> {
-    let has_saved = matches!(fits, Some(Fits::Under(_) | Fits::Bare));
+    let has_saved = matches!(fits, Some(Fits::Under(_) | Fits::InParts | Fits::Bare));
     let known = Packs::read(opened).packs.remove(&content_of(top));
     // Saved changes made on this very pack go on top of it as they were.
     if matches!(fits, Some(Fits::Yes)) || (known.is_none() && !has_saved) {
@@ -418,7 +458,7 @@ pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: 
     let now = content_of(top);
     let newer = has_saved && installed(save_dir).iter().any(|i| i.pack == now && i.save != save_sum(save_dir));
     let from = known.as_ref().map(|k| k.from.clone()).filter(|f| !is_same_file(Path::new(f), opened));
-    Some(OwnPack { at: known.map(|k| k.at), from, has_saved, base: matches!(fits, Some(Fits::Under(_))), newer })
+    Some(OwnPack { at: known.map(|k| k.at), from, has_saved, base: matches!(fits, Some(Fits::Under(_))), parts: matches!(fits, Some(Fits::InParts)), newer })
 }
 
 #[derive(Serialize)]
@@ -475,7 +515,17 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     let out = dir.join(&pak);
     let from = of(&out).into_iter().find(|p| file_name(p) == backup).filter(|_| is_pak_name(&pak));
     let from = from.ok_or_else(|| format!("{backup}: there is no such backup of {pak}"))?;
-    let content = content_of(&VpkArchive::open(&from).map_err(|e| format!("{backup}: {e}"))?);
+    let v = VpkArchive::open(&from).map_err(|e| format!("{backup}: {e}"))?;
+    let missing = missing_parts(&v, &out, true);
+    if !missing.is_empty() {
+        let missing = missing.join(", ");
+        return Err(format!(
+            "{backup} was not put back: its mod comes in several files, and these are missing in {}, damaged or from another mod: {missing}. When you turned the mod off, they are in {}.",
+            dir.display(),
+            super::DISABLED
+        ));
+    }
+    let content = content_of(&v);
     #[cfg(test)]
     super::seams::not_the_games(&dir);
     let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == stamp(&out));

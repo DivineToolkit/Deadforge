@@ -887,3 +887,53 @@ fn no_file_is_missed_where_the_pak_was_free() {
     assert_eq!(session(&f, &mine, said), [(true, None), (true, None)]);
     assert_eq!(session(&f, &mine, lost), json!([]));
 }
+
+#[test]
+fn a_mod_with_parts_missing_is_not_put_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        install(h, "pak05_dir.vpk");
+    });
+    let pack = std::fs::read(&pak).unwrap();
+    let part = f.addons().join("pak05_000.vpk");
+    let whole = std::fs::read(&part).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    let back = || h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" }));
+    // Gone, cut short, and the part of another mod.
+    for bytes in [None, Some(whole[1..].to_vec()), Some(vec![7; whole.len()])] {
+        std::fs::remove_file(&part).ok();
+        if let Some(b) = bytes {
+            std::fs::write(&part, b).unwrap();
+        }
+        assert!(error(back()).contains("pak05_000.vpk"));
+        assert!(std::fs::read(&pak).unwrap() == pack, "nothing is changed");
+        assert_eq!(state(&h)["own_pack"].get("parts"), None);
+    }
+    std::fs::write(&part, &whole).unwrap();
+    back().ok();
+    assert_eq!(packed_color(&pak), own());
+}
+
+#[test]
+fn changes_on_a_mod_in_several_files_go_on_once_it_is_put_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    let s = state(&h);
+    assert_eq!((&s["own_pack"]["base"], &s["own_pack"]["parts"]), (&json!(false), &json!(true)));
+    h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })).ok();
+    let s = state(&h);
+    assert_eq!((&s["unloaded_save"], s.get("own_pack"), s.get("other_mod")), (&json!(true), None, None));
+    assert_eq!(h.call("edits_load", json!({})).ok().get("notes"), None);
+    shift(&h);
+    assert_eq!(color(&h), once);
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), own());
+}

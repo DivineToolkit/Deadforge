@@ -53,7 +53,7 @@ export const movedText = (ours?: boolean) =>
   " Your changes stay, but they lie on this file then: Undo and Revert go back to what is in it." + (ours ? " It has earlier changes of yours in it, so doing one of them again adds to it." : "");
 
 /** The opened file is a pack this app installed: it has changes in it already. */
-export type OwnPack = { at?: number; from?: string; has_saved: boolean; base: boolean; newer: boolean };
+export type OwnPack = { at?: number; from?: string; has_saved: boolean; base: boolean; parts?: boolean; newer: boolean };
 
 const ADDS = "Start from this file as it is: further changes add to what is in it.";
 
@@ -72,10 +72,11 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
   if (own?.has_saved) {
     const text = [`It is the pack Deadforge installed${on}.${own.newer ? " What you saved after that is not in it." : ""}`];
     if (own.base) text.push("Keep editing them: your changes go on the file as it was before them. Nothing is applied twice, and you can undo them.");
+    else if (own.parts) text.push("The file from before them comes in several files. To keep editing your changes, choose Not now, put that file back (Backups, where you pack), then press Restore.");
     else text.push("There is no whole copy of the file from before your changes, so they can't be taken out of it again.");
-    if (own.newer && !own.base) text.push("Restore them on this file: what you saved later comes back too. Undo goes back to what is in the file now.");
+    if (own.newer && !own.base && !own.parts) text.push("Restore them on this file: what you saved later comes back too. Undo goes back to what is in the file now.");
     text.push(`${ADDS} Your saved changes are set aside and stay on disk.`);
-    const restore = own.base ? "Keep editing them" : own.newer ? "Restore them on this file" : null;
+    const restore = own.base ? "Keep editing them" : own.newer && !own.parts ? "Restore them on this file" : null;
     const choices = restore ? [{ id: "restore", label: restore, primary: true }, start, notNow] : [{ ...start, primary: true }, notNow];
     return { title: "This file already contains your saved changes", text: text.join("\n\n"), choices };
   }

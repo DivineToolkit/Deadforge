@@ -66,6 +66,11 @@ test("a pack with your saved changes in it offers to go on with them or to start
   const bare = q({ ...own, base: false });
   assert.deepEqual(ids(bare), ["start", "later"]);
   assert.match(bare.text, /no whole copy/);
+  // The mod under it comes in several files: how to get to it is said.
+  const parts = q({ ...own, base: false, parts: true, newer: true });
+  assert.deepEqual(ids(parts), ["start", "later"]);
+  assert.match(parts.text, /put that file back/);
+  assert.doesNotMatch(parts.text, /no whole copy|on this file:/);
   // What was saved after the install is never out of reach.
   assert.deepEqual(ids(q({ ...own, base: false, newer: true })), ["restore", "start", "later"]);
   assert.match(q({ ...own, newer: true }).text, /saved after that is not in it/);

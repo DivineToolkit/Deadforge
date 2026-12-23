@@ -312,6 +312,8 @@ const OTHER_MOD: &str =
     "This is not the file you saved these changes for: another one of the same name is there now, or it was updated. Look at your changes before you pack.";
 const BARE: &str =
     "There is no whole copy of this file from before your changes. Undo and Revert go back to what is in the pack now, and doing a change again adds to it.";
+const IN_PARTS: &str =
+    "The file from before your changes comes in several files. To go on from it, put it back first (Backups, where you pack), then restore your changes again. Until then they lie on the pack, and doing one of them again adds to it.";
 
 /// Bring back the edits saved for the opened VPK (they replace the current ones).
 #[tauri::command(async)]
@@ -335,6 +337,9 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     }
     if matches!(fits, backups::Fits::Bare) {
         notes.insert(0, BARE.into());
+    }
+    if matches!(fits, backups::Fits::InParts) {
+        notes.insert(0, IN_PARTS.into());
     }
     let swapped = under.is_some();
     let mut g = state.edits_of(of)?;
