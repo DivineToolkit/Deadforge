@@ -27,9 +27,11 @@ pub enum Unit {
     PerSecond,
     /// Times what is there.
     Times,
+    /// Degrees a second in the file; the engine turns a whole circle in radians (2π) times as fast.
+    Spin,
 }
 
-use Unit::{Degrees, DegreesPerSecond, Inches, Life, PerSecond, Pull, Radians, RadiansPerSecond, Radii, Seconds, Speed, Times};
+use Unit::{Degrees, DegreesPerSecond, Inches, Life, PerSecond, Pull, Radians, RadiansPerSecond, Radii, Seconds, Speed, Spin, Times};
 
 const LIFETIME: i64 = 1;
 const ROLL_SPEED: i64 = 5;
@@ -153,6 +155,7 @@ pub(crate) fn of(o: &ObjectRef<'_>, field: &str) -> Option<Unit> {
         ) => return share(is(o, "m_bProportionalOp")),
         ("C_OP_EndCapTimedDecay", "m_flDecayTime") | ("C_OP_LerpEndCapScalar", "m_flLerpTime") | ("C_OP_StopAfterCPDuration", "m_flDuration") => Seconds,
 
+        ("C_OP_Spin", "m_nSpinRateDegrees" | "m_nSpinRateMinDegrees") => Spin,
         ("C_OP_Spin", "m_fSpinRateStopTime") => Life,
 
         ("C_INIT_InitFloat" | "C_OP_SetFloat", "m_InputValue") => return set(o, attribute(o, "m_nOutputField", true)),
@@ -232,6 +235,12 @@ mod tests {
         let fade = ["m_flOpEndFadeInTime", "m_flOpTimeOffsetMax"];
         assert_eq!(units("C_OP_Decay", vec![], &fade), [Some(Seconds); 2]);
         assert_eq!(units("C_OP_Decay", vec![("m_flOpFadeOscillatePeriod", num(2.0))], &fade), [Some(Unit::Period), Some(Seconds)]);
+    }
+
+    #[test]
+    fn a_spin_is_a_rate() {
+        let all = ["m_nSpinRateDegrees", "m_nSpinRateMinDegrees", "m_fSpinRateStopTime"];
+        assert_eq!(units("C_OP_Spin", vec![], &all), [Some(Spin), Some(Spin), Some(Life)]);
     }
 
     #[test]

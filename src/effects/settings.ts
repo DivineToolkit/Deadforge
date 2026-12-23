@@ -18,12 +18,12 @@ export type Shown =
   | { kind: "group"; fields: Setting[] }
   | { kind: "list"; items: Shown[] };
 /** Shapes of `crates/dl-effect/src/units.rs`, which knows them by class. */
-export type Unit = "life" | "period" | "seconds" | "inches" | "speed" | "pull" | "radii" | "degrees" | "degrees_per_second" | "radians" | "radians_per_second" | "per_second" | "times";
+export type Unit = "life" | "period" | "seconds" | "inches" | "speed" | "pull" | "radii" | "degrees" | "degrees_per_second" | "radians" | "radians_per_second" | "per_second" | "times" | "spin";
 export type Setting = { field: string; value: Shown; unit?: Unit };
 
 export const digits = (v: number) => String(Number(v.toFixed(Math.abs(v) < 0.1 ? 4 : 3)));
 
-const SUFFIX: Record<Exclude<Unit, "life" | "period">, string> = {
+const SUFFIX: Record<Exclude<Unit, "life" | "period" | "spin">, string> = {
   seconds: " s",
   inches: " in",
   speed: " in/s",
@@ -47,8 +47,12 @@ export function measured(values: number[][], unit?: Unit): string {
     const most = Math.max(...values.flat().map(Math.abs));
     return most > 1 ? `${join(values)} times ${OF[unit]}` : `${join(values.map((v) => v.map((n) => n * 100)))}% of ${OF[unit]}`;
   }
+  if (unit === "spin") return `${join(values)}, turns ${join(values.map((v) => v.map((n) => Math.round(n * SPIN))))}° a second`;
   return join(values) + (unit ? SUFFIX[unit] : "");
 }
+
+/** How much faster `C_OP_Spin` turns than its file says. */
+export const SPIN = 2 * Math.PI;
 
 /** One line for values that fit in one; null for those that need more. */
 export function lineOf(v: Shown, unit?: Unit): string | null {

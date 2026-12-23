@@ -13,6 +13,7 @@ export default function Settings({ settings, textures }: { settings: Setting[]; 
       {settings.map((s) => (
         <Row key={s.field} name={fieldName(s.field)} field={s.field} value={s.value} unit={s.unit} textures={textures} />
       ))}
+      {settings.some((s) => s.unit === "spin") && <p className="muted small">The engine turns particles about 6.3 times as fast as the number in the file says.</p>}
     </dl>
   );
 }

@@ -21,6 +21,7 @@ test("values are read out with what they are measured in", () => {
   assert.equal(lineOf({ kind: "number", value: 0.75 }, "life"), "75% of its life");
   assert.equal(lineOf({ kind: "number", value: 1000 }, "life"), "1000 times its life");
   assert.equal(lineOf({ kind: "number", value: 90 }, "degrees"), "90°");
+  assert.equal(lineOf({ kind: "number", value: 120 }, "spin"), "120, turns 754° a second");
   assert.equal(lineOf({ kind: "vector", value: [0, 0, -9] }, "pull"), "0, 0, -9 in/s²");
   assert.equal(measured([[1], [2]]), "1 to 2");
   assert.equal(lineOf({ kind: "number", value: 0.1 + 0.2 }), "0.3");
