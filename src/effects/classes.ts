@@ -52,6 +52,7 @@ const TABLE: Record<string, [name: string, what: string]> = {
   C_INIT_CreateFromParentParticles: ["Start at the parent's particles", "Places new particles where the parent effect's are"],
   C_INIT_PositionPlaceOnGround: ["Start on the ground", "Drops new particles onto the ground"],
   C_INIT_RemapTransformOrientationToRotations: ["Turn like a control point", "Gives new particles the turn of a control point"],
+  C_INIT_RemapInitialTransformDirectionToRotation: ["Turn where a point faces", "Turns new particles by the direction a control point faces"],
   C_INIT_PositionWarpScalar: ["Stretch the start", "Scales the starting places by a number"],
   C_INIT_PositionWarp: ["Stretch the start by axis", "Scales the starting places along each axis"],
   C_INIT_CreationNoise: ["Noise at birth", "Gives new particles a value from smooth noise"],
