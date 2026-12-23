@@ -104,6 +104,8 @@ export type JointInfo = Playable & {
   exact: boolean;
   /** The parts of all systems. */
   counts: Counts;
+  /** Why some of those parts are not as in the game. */
+  lowered: { class: string; state: PartState; reason: string; parts: number }[];
   /** Rules nobody proved that decide how the systems look together. */
   unproven: string[];
   /** Files it starts that are not there. */
@@ -143,13 +145,14 @@ function pointNotes(points: PointUse[]): string[] {
   return out;
 }
 
-export type Verdict = "exact" | "unsure" | "not" | "edited";
+export type Verdict = "exact" | "seeded" | "unsure" | "not" | "edited";
 /** One word for what is seen: one system, or all together. Nothing changed by hand, and nothing nobody checked, is ever
- *  called exact. `ended`: it is told to end, which abilities do in a way that is inferred. */
-export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, ended = false): Verdict {
+ *  called exact. `ended`: it is told to end, which abilities do in a way that is inferred. `seeded`: with a seed, which
+ *  the game does not give its effects. */
+export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, ended = false, seeded = false): Verdict {
   if (!info) return "not";
   if (edited) return "edited";
-  if (info.exact) return ended ? "unsure" : "exact";
+  if (info.exact) return ended ? "unsure" : seeded ? "seeded" : "exact";
   const n = "counts" in info ? info.counts : countParts(info);
   const others = "counts" in info ? jointNotes({ ...info, unproven: [] }) : differences(info);
   const open = n.unsure || ("counts" in info && info.unproven.length);

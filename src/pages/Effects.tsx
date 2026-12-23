@@ -44,6 +44,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const [hand, setHand] = useState(NOTHING_PLACED);
   const [shown, setShown] = useState<Shown>(ALL_SHOWN);
   const [ends, setEnds] = useState<number | null>(null);
+  const [seeded, setSeeded] = useState(false);
   const [live] = useState(() => new Live<number[]>([]));
 
   // Once allowed, other random numbers are fine for every effect until the app closes.
@@ -70,6 +71,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setHand(NOTHING_PLACED);
       setShown(ALL_SHOWN);
       setEnds(null);
+      setSeeded(false);
       setPicked({ ...at, place });
       setOpen({ at: { ...at, place }, tree: root, info, joint });
       remember({ effect: at.path });
@@ -179,7 +181,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     [joint, shown],
   );
   const edited = off.length > 0 || Object.keys(hand).length > 0 || !allShown(shown);
-  const word = verdict(play, edited, ends != null);
+  const word = verdict(play, edited, ends != null, seeded);
   const none = joint ? (joint.session == null ? "The game's random number table was not found, so nothing plays." : joint.probe?.most_drawn ? null : "Nothing is drawn in the first seconds.") : info && nothingSeen(info);
   const parents = useMemo(() => (path && known ? (known.get(path)?.parents ?? []) : null), [path, known]);
   const setPlace = useCallback((point: number, at: Vec3) => setHand((h) => ({ ...h, [point]: at })), []);
@@ -245,7 +247,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             </div>
           </div>
         ) : play ? (
-          <EffectStage info={play} alone={info} active={active} busy={busy} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} live={live} />
+          <EffectStage info={play} alone={info} active={active} busy={busy} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} />
         ) : (
           !picked && (
             <div className="empty-page">
@@ -278,7 +280,9 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                 joint={joint}
                 node={node}
                 ended={ends != null}
+                seeded={seeded}
                 edited={edited}
+                cut={off.length > 0}
                 busy={busy}
                 playAnyway={() => {
                   inexact.current = true;

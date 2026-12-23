@@ -130,8 +130,9 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         </select>
         <select aria-label="How much of it plays here" value={plays} disabled={!known} title={known ? undefined : "Reading what the effects are made of…"} onChange={(e) => setPlays(e.target.value as Plays | "")}>
           <option value="">Plays or not</option>
-          <option value="fully">Plays fully</option>
-          <option value="partly">Plays partly</option>
+          <option value="alike">Every part as in the game</option>
+          <option value="fully">Every part, some about right</option>
+          <option value="partly">Some parts missing</option>
           <option value="nothing">Nothing to see yet</option>
         </select>
       </div>

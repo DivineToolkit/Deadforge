@@ -36,11 +36,14 @@ type Props = {
   /** The frame at which the effect is told to end. */
   ends: number | null;
   setEnds: (tick: number | null) => void;
+  /** The random values come from a seed, not as the game deals them. */
+  seeded: boolean;
+  setSeeded: (on: boolean) => void;
   /** Takes the particles alive in each system. */
   live: Live<number[]>;
 };
 
-export default function EffectStage({ info, alone, active, busy, none, seen, off: without, hand, place, ends, setEnds, live: alive }: Props) {
+export default function EffectStage({ info, alone, active, busy, none, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -49,7 +52,6 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   const [rate, setRate] = useState(60);
   const [speed, setSpeed] = useState(1);
   const [cast, setCast] = useState(1);
-  const [seeded, setSeeded] = useState(false);
   const [backdrop, setBackdrop] = useState<Backdrop>("dark");
   const [grid, setGrid] = useState(true);
   const [exposure, setExposure] = useState(1);
@@ -132,7 +134,6 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
     setFault(null);
     setRate(60);
     setCast(1);
-    setSeeded(false);
     scene.current?.clear();
     if (session == null) return;
     const gone: string[] = [];

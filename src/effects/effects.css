@@ -21,7 +21,7 @@
 .efx-head .small-btn { display: inline-flex; align-items: center; gap: 4px; }
 .efx-path { flex-basis: 100%; overflow-wrap: anywhere; user-select: text; }
 .efx-badge { padding: 1px 10px; border-radius: 999px; font-size: 12px; font-weight: 650; }
-.efx-badge.exact { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.efx-badge.exact, .efx-badge.seeded { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
 .efx-badge.not { color: var(--bad); background: color-mix(in srgb, var(--bad) 15%, transparent); }
 
 .efx-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -55,12 +55,14 @@
 .efx-report ul { list-style: none; margin: 0; padding: 0; }
 .efx-report p { margin: 0 0 6px; }
 .efx-verdict { padding: 12px 14px; border-radius: 10px; font-size: 12.5px; overflow-wrap: anywhere; }
-.efx-verdict.exact { background: color-mix(in srgb, var(--ok) 11%, transparent); }
+.efx-verdict.exact, .efx-verdict.seeded { background: color-mix(in srgb, var(--ok) 11%, transparent); }
 .efx-verdict.not { background: color-mix(in srgb, var(--bad) 11%, transparent); }
 .efx-verdict h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 17px; }
-.efx-verdict.exact h2 { color: var(--ok); }
+.efx-verdict.exact h2, .efx-verdict.seeded h2 { color: var(--ok); }
 .efx-verdict.not h2 { color: var(--bad); }
 .efx-verdict ul { list-style: disc; padding-left: 16px; margin-bottom: 6px; }
+.efx-verdict details { margin-bottom: 6px; }
+.efx-verdict summary { cursor: pointer; }
 .efx-verdict .primary { display: block; margin: 8px 0; }
 .efx-help { padding: 0; border: 0; background: none !important; box-shadow: none; font-size: 12px; color: var(--muted); text-decoration: underline; }
 .efx-verdict dl { margin: 8px 0 0; }

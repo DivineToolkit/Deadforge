@@ -45,6 +45,9 @@ test("only what is checked and untouched is called exact", () => {
   assert.equal(of({ exact: true }), "exact");
   assert.equal(of({ exact: true }, true), "edited");
   assert.equal(verdict(info({ exact: true }), false, true), "unsure", "how abilities end an effect is inferred");
+  assert.equal(verdict(info({ exact: true }), false, false, true), "seeded", "the game gives its effects no seed");
+  assert.equal(verdict(info({ exact: true }), false, true, true), "unsure");
+  assert.equal(verdict(info({ exact: false, points: [point(1)] }), false, false, true), "not");
   const guess = { exact: false, lists: [{ name: "Operators", parts: [part("C_OP_New", "unsure")] }] };
   assert.equal(of(guess), "unsure");
   assert.equal(of({ ...guess, points: [point(1)] }), "not");
