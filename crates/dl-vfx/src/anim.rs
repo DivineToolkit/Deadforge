@@ -936,19 +936,11 @@ mod tests {
         };
         let last = Value::Int(frames.len() as i64 - 1);
         let block = obj(vec![("m_nStartFrame", Value::Int(0)), ("m_nEndFrame", last), ("m_segmentIndexArray", ints(0..3))]);
-        let data = obj(vec![
-            ("m_nFrames", Value::Int(frames.len() as i64)),
-            ("m_nFramesPerBlock", Value::Int(0)),
-            ("m_frameblockArray", Value::Array(vec![block])),
-        ]);
+        let data =
+            obj(vec![("m_nFrames", Value::Int(frames.len() as i64)), ("m_nFramesPerBlock", Value::Int(0)), ("m_frameblockArray", Value::Array(vec![block]))]);
         let flags = obj(vec![("m_bLooping", Value::Bool(false)), ("m_bDelta", Value::Bool(false)), ("m_bHidden", Value::Bool(false))]);
-        let one = obj(vec![
-            ("m_name", text("x")),
-            ("fps", Value::Double(30.0)),
-            ("m_flags", flags),
-            ("m_pData", data),
-            ("m_movementArray", Value::Array(vec![])),
-        ]);
+        let one =
+            obj(vec![("m_name", text("x")), ("fps", Value::Double(30.0)), ("m_flags", flags), ("m_pData", data), ("m_movementArray", Value::Array(vec![]))]);
         let anim = obj(vec![
             ("m_animArray", Value::Array(vec![one])),
             ("m_decoderArray", arr(&kinds, |k| obj(vec![("m_szName", text(k.1))]))),
