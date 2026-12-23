@@ -369,8 +369,12 @@ const INSTALLED: &str = "installed.json";
 pub fn note_installed(save_dir: &Path, pack: String, pak: &Path, original: &VpkArchive, backup: &Path, save: Option<u32>) -> Result<(), String> {
     let there: Vec<String> = of(pak).iter().map(PathBuf::as_path).chain([pak]).filter_map(content_at).collect();
     let mut all = installed(save_dir);
+    // The same pack again, from an earlier pack put back under the edits: they were still made on the mod.
+    let on = super::saves::made_on(save_dir);
+    let known = all.iter().position(|i| i.pack == pack && Some(&i.original) == on.as_ref()).map(|n| all.remove(n));
     all.retain(|i| i.pack != pack && there.contains(&i.pack));
-    all.push(Installed { pack, original: content_of(original), backup: file_name(backup), save });
+    let (original, backup) = known.map_or_else(|| (content_of(original), file_name(backup)), |i| (i.original, i.backup));
+    all.push(Installed { pack, original, backup, save });
     write_whole(&save_dir.join(INSTALLED), &serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?)
 }
 

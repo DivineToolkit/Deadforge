@@ -1311,6 +1311,22 @@ fn a_pack_of_this_session_that_changes_were_saved_on_is_kept() {
 }
 
 #[test]
+fn an_earlier_pack_put_back_and_installed_again_applies_nothing_twice() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_load", json!({})).ok();
+        mute(h, LINE);
+        install(h, "pak05_dir.vpk");
+        h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak2" })).ok();
+        pack_now(h);
+    });
+    goes_on_from(&f, &pak, &once, OWN);
+}
+
+#[test]
 fn our_pack_with_something_added_by_another_program_is_not_ours() {
     let _alone = held(&seams::ALONE);
     let f = Files::new();
