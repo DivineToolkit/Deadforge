@@ -1,7 +1,7 @@
 // A part's settings as the file stores them: numbers, ranges, curves, gradients and textures.
 import { fieldName } from "./classes";
 import type { TextureInfo } from "./info";
-import { cssColor, cssGradient, curvePath, digits, lineOf, textureIndex, unitOf, type CurveKey, type Setting, type Shown } from "./settings";
+import { cssColor, cssGradient, curvePath, digits, lineOf, measured, textureIndex, type CurveKey, type Setting, type Shown, type Unit } from "./settings";
 import TextureThumb from "./TextureThumb";
 
 export type Textures = { session: number | null; list: TextureInfo[] };
@@ -11,24 +11,24 @@ export default function Settings({ settings, textures }: { settings: Setting[]; 
   return (
     <dl className="efx-settings">
       {settings.map((s) => (
-        <Row key={s.field} name={fieldName(s.field)} field={s.field} value={s.value} unit={unitOf(s.field, settings)} textures={textures} />
+        <Row key={s.field} name={fieldName(s.field)} field={s.field} value={s.value} unit={s.unit} textures={textures} />
       ))}
     </dl>
   );
 }
 
-function Row({ name, field, value, unit, textures }: { name: string; field?: string; value: Shown; unit?: string; textures: Textures }) {
+function Row({ name, field, value, unit, textures }: { name: string; field?: string; value: Shown; unit?: Unit; textures: Textures }) {
   const line = lineOf(value, unit);
   const wide = line == null && !["color", "input", "gradient"].includes(value.kind);
   return (
     <div className={wide ? "wide" : undefined}>
       <dt title={field}>{name}</dt>
-      <dd>{line ?? <Value value={value} textures={textures} />}</dd>
+      <dd>{line ?? <Value value={value} unit={unit} textures={textures} />}</dd>
     </div>
   );
 }
 
-function Value({ value, textures }: { value: Shown; textures: Textures }) {
+function Value({ value, unit, textures }: { value: Shown; unit?: Unit; textures: Textures }) {
   switch (value.kind) {
     case "color":
       return (
@@ -50,7 +50,7 @@ function Value({ value, textures }: { value: Shown; textures: Textures }) {
     case "input":
       return (
         <>
-          {value.curve && <Curve keys={value.curve} />}
+          {value.curve && <Curve keys={value.curve} unit={unit} />}
           <span className="muted">by {[value.from, value.map].filter(Boolean).join(", ")}</span>
         </>
       );
@@ -91,16 +91,15 @@ export function textureFacts(t: TextureInfo): string {
 }
 
 const [W, H] = [120, 32];
-function Curve({ keys }: { keys: CurveKey[] }) {
+function Curve({ keys, unit }: { keys: CurveKey[]; unit?: Unit }) {
   const { path, x, y } = curvePath(keys, W, H);
-  const range = (r: [number, number]) => `${digits(r[0])} to ${digits(r[1])}`;
   return (
     <span className="efx-curve">
       <svg viewBox={`-2 -2 ${W + 4} ${H + 4}`} width={W} height={H} role="img" aria-label={`Curve from ${digits(keys[0]?.[1] ?? 0)} to ${digits(keys[keys.length - 1]?.[1] ?? 0)}`}>
         <path d={path} />
       </svg>
       <span className="muted">
-        {range(y)} over {range(x)}
+        {measured([[y[0]], [y[1]]], unit)} over {measured([[x[0]], [x[1]]])}
       </span>
     </span>
   );

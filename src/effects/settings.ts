@@ -17,44 +17,52 @@ export type Shown =
   | { kind: "file"; name: string }
   | { kind: "group"; fields: Setting[] }
   | { kind: "list"; items: Shown[] };
-export type Setting = { field: string; value: Shown };
+/** Shapes of `crates/dl-effect/src/units.rs`, which knows them by class. */
+export type Unit = "life" | "period" | "seconds" | "inches" | "speed" | "pull" | "radii" | "degrees" | "degrees_per_second" | "radians" | "radians_per_second" | "per_second" | "times";
+export type Setting = { field: string; value: Shown; unit?: Unit };
 
 export const digits = (v: number) => String(Number(v.toFixed(Math.abs(v) < 0.1 ? 4 : 3)));
 
-const OF_ATTRIBUTE: Record<string, string> = { lifetime: "s", radius: "in", position: "in", roll: "°", yaw: "°", pitch: "°", "roll speed": "°/s" };
-/** What a field is measured in, from its name or from the attribute its part sets. */
-export function unitOf(field: string, all: Setting[] = []): string {
-  if (/^m_(InputValue|flInputValue)$/.test(field)) {
-    const out = all.find((s) => /^m_n(OutputField|FieldOutput)$/.test(s.field))?.value;
-    const own = all.find((s) => s.field === field)?.value;
-    const isNumber = own?.kind === "number" || (own?.kind === "random" && own.min.length === 1);
-    // Files leave the field out where it is the usual one: the radius for a number, the colour for a vector.
-    const name = out ? (out.kind === "text" ? out.text : "") : isNumber ? "radius" : "";
-    return OF_ATTRIBUTE[name] ?? "";
-  }
-  if (/(Time|Duration|Lifetime|Delay)(Min|Max|Start|End)?$/.test(field) && !/Scale|Proportional/.test(field)) return "s";
-  if (/Rate$/.test(field) && /Emit/.test(field)) return "a second";
-  if (/(Degrees|Rotation)(Min|Max)?$/.test(field)) return "°";
-  if (/(Radius|Distance|Offset)(Min|Max)?$/.test(field) && !/Scale|Texture/.test(field)) return "in";
-  return "";
-}
-
-const withUnit = (text: string, unit: string) => (unit ? `${text}${unit.startsWith("°") ? "" : " "}${unit}` : text);
+const SUFFIX: Record<Exclude<Unit, "life" | "period">, string> = {
+  seconds: " s",
+  inches: " in",
+  speed: " in/s",
+  pull: " in/s²",
+  radii: " times its radius",
+  degrees: "°",
+  degrees_per_second: "° a second",
+  radians: " rad",
+  radians_per_second: " rad a second",
+  per_second: " a second",
+  times: " times",
+};
+const OF: Partial<Record<Unit, string>> = { life: "its life", period: "each round" };
 const vector = (v: number[]) => (v.length === 1 ? digits(v[0]) : v.map(digits).join(", "));
 
+/** Numbers with what they are measured in: "0.5 s", "25 to 75% of its life". */
+export function measured(values: number[][], unit?: Unit): string {
+  const join = (all: number[][]) => all.map(vector).join(" to ");
+  if (unit === "life" || unit === "period") {
+    // The engine has no upper end for these: 1000 means "never", not 100000%.
+    const most = Math.max(...values.flat().map(Math.abs));
+    return most > 1 ? `${join(values)} times ${OF[unit]}` : `${join(values.map((v) => v.map((n) => n * 100)))}% of ${OF[unit]}`;
+  }
+  return join(values) + (unit ? SUFFIX[unit] : "");
+}
+
 /** One line for values that fit in one; null for those that need more. */
-export function lineOf(v: Shown, unit = ""): string | null {
+export function lineOf(v: Shown, unit?: Unit): string | null {
   switch (v.kind) {
     case "flag":
       return v.on ? "yes" : "no";
     case "number":
-      return withUnit(digits(v.value), unit);
+      return measured([[v.value]], unit);
     case "text":
       return v.text;
     case "vector":
-      return withUnit(vector(v.value), unit);
+      return measured([v.value], unit);
     case "random":
-      return `${withUnit(`${vector(v.min)} to ${vector(v.max)}`, unit)}, random`;
+      return `${measured([v.min, v.max], unit)}, random`;
     case "point":
       return `${v.what} control point ${v.point}`;
     case "input":

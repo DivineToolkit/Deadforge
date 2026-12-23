@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fieldName, NAMED, plainName, plainWhat } from "../src/effects/classes.ts";
-import { cssGradient, curvePath, lineOf, textureIndex, unitOf } from "../src/effects/settings.ts";
+import { cssGradient, curvePath, lineOf, measured, textureIndex } from "../src/effects/settings.ts";
 
 test("a plain line is short and has no full stop", () => {
   for (const c of NAMED) assert.ok(plainWhat(c).length < 80 && !/\.$/.test(plainWhat(c)), c);
@@ -16,11 +16,13 @@ test("a field's name loses its prefix", () => {
 
 test("values are read out with what they are measured in", () => {
   const random = { kind: "random", min: [0.1], max: [0.2] };
-  const lifetime = [{ field: "m_nOutputField", value: { kind: "text", text: "lifetime" } }, { field: "m_InputValue", value: random }];
-  assert.equal(lineOf(random, unitOf("m_InputValue", lifetime)), "0.1 to 0.2 s, random");
-  assert.equal(unitOf("m_InputValue", lifetime.slice(1)), "in", "the radius is the usual one");
-  assert.equal(unitOf("m_InputValue", [{ field: "m_InputValue", value: { kind: "vector", value: [1, 1, 1] } }]), "");
-  assert.equal(lineOf({ kind: "number", value: 90 }, "°"), "90°");
+  assert.equal(lineOf(random, "seconds"), "0.1 to 0.2 s, random");
+  assert.equal(lineOf(random, "life"), "10 to 20% of its life, random");
+  assert.equal(lineOf({ kind: "number", value: 0.75 }, "life"), "75% of its life");
+  assert.equal(lineOf({ kind: "number", value: 1000 }, "life"), "1000 times its life");
+  assert.equal(lineOf({ kind: "number", value: 90 }, "degrees"), "90°");
+  assert.equal(lineOf({ kind: "vector", value: [0, 0, -9] }, "pull"), "0, 0, -9 in/s²");
+  assert.equal(measured([[1], [2]]), "1 to 2");
   assert.equal(lineOf({ kind: "number", value: 0.1 + 0.2 }), "0.3");
   assert.equal(lineOf({ kind: "input", from: "control point 1, x", map: "times 2", curve: null }), "control point 1, x, times 2");
   assert.equal(lineOf({ kind: "point", point: 3, what: "place of" }), "place of control point 3");

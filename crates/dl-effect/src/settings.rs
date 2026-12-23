@@ -6,10 +6,14 @@ use s2_particle::typed::{Color, Curve, EnumValue, FloatInput, FloatMap, FloatSou
 use s2_particle::Function;
 use serde::Serialize;
 
+use crate::units::{self, Unit};
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Setting {
     pub field: String,
     pub value: Shown,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<Unit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -69,25 +73,27 @@ const MOST_NESTED: usize = 8;
 /// The stored fields of a function.
 pub(crate) fn of(f: &Function<'_>) -> Vec<Setting> {
     match f.typed() {
-        Ok(o) => object(&o, 0),
-        Err(_) => f.fields().map(|(k, n)| Setting { field: k.to_owned(), value: raw(n, 0) }).collect(),
+        Ok(o) => object(&o, &o, 0),
+        Err(_) => f.fields().map(|(k, n)| Setting { field: k.to_owned(), value: raw(n, 0), unit: None }).collect(),
     }
 }
 
-fn object(o: &ObjectRef<'_>, depth: usize) -> Vec<Setting> {
-    o.stored().filter(|(k, _)| *k != "_class").map(|(k, n)| Setting { field: k.to_owned(), value: field(o, k, n, depth) }).collect()
+/// `top` is the function `o` is of, or itself.
+fn object(top: &ObjectRef<'_>, o: &ObjectRef<'_>, depth: usize) -> Vec<Setting> {
+    let one = |(k, n): (&str, _)| Setting { field: k.to_owned(), value: field(top, o, k, n, depth), unit: units::of(top, k) };
+    o.stored().filter(|(k, _)| *k != "_class").map(one).collect()
 }
 
-fn field(o: &ObjectRef<'_>, key: &str, n: NodeRef<'_>, depth: usize) -> Shown {
+fn field(top: &ObjectRef<'_>, o: &ObjectRef<'_>, key: &str, n: NodeRef<'_>, depth: usize) -> Shown {
     if depth >= MOST_NESTED {
         return text("…");
     }
     let Ok(f) = o.field(key) else { return raw(n, depth) };
     match f.field.ty {
         Type::AttributeIndex => text(attribute(n.as_i64().unwrap_or(-1))),
-        Type::Class(_) | Type::Pointer(_) => o.object(key).map_or_else(|_| raw(n, depth), |o| Shown::Group { fields: object(&o, depth + 1) }),
+        Type::Class(_) | Type::Pointer(_) => o.object(key).map_or_else(|_| raw(n, depth), |o| Shown::Group { fields: object(top, &o, depth + 1) }),
         Type::Vec(Type::Class(_) | Type::Pointer(_)) => {
-            let items = |list: Vec<ObjectRef<'_>>| list.iter().map(|o| Shown::Group { fields: object(o, depth + 1) }).collect();
+            let items = |list: Vec<ObjectRef<'_>>| list.iter().map(|o| Shown::Group { fields: object(top, o, depth + 1) }).collect();
             o.objects(key).map_or_else(|_| raw(n, depth), |l| Shown::List { items: items(l) })
         }
         ty => Value::read(ty, n).ok().and_then(|v| value(v, ty)).unwrap_or_else(|| raw(n, depth)),
@@ -318,7 +324,7 @@ fn raw(n: NodeRef<'_>, depth: usize) -> Shown {
     if let Some(value) = n.as_f64() {
         return Shown::Number { value };
     }
-    let fields: Vec<Setting> = n.members().map(|(k, n)| Setting { field: k.to_owned(), value: raw(n, depth + 1) }).collect();
+    let fields: Vec<Setting> = n.members().map(|(k, n)| Setting { field: k.to_owned(), value: raw(n, depth + 1), unit: None }).collect();
     if !fields.is_empty() {
         return Shown::Group { fields };
     }
