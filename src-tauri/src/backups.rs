@@ -567,7 +567,7 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     if !missing.is_empty() {
         let missing = missing.join(", ");
         return Err(format!(
-            "{backup} was not put back: its mod comes in several files, and these are missing in {}, damaged or from another mod: {missing}. When you turned the mod off, they are in {}.",
+            "{backup} was not put back: its mod comes in several files, and these are missing in {}, damaged or from another mod: {missing}. If you turned the mod off, they are in {}.",
             dir.display(),
             super::DISABLED
         ));
