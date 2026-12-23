@@ -3238,7 +3238,8 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
         ));
     }
     std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
-    let taken = |n: &str| to.join(format!("pak{n}_dir.vpk")).exists();
+    // Also by a part alone: it may belong to a backup.
+    let taken = |n: &str| !pak_files(&to, n).is_empty();
     let new_num = if !taken(&num) { num.clone() } else { (1..=99).map(|n| format!("{n:02}")).find(|n| !taken(n)).ok_or("no free pak number left")? };
     for f in pak_files(&from, &num) {
         let target = format!("pak{new_num}{}", &f[5..]);

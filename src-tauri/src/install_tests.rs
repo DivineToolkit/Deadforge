@@ -1365,6 +1365,20 @@ fn work_saved_after_a_pack_without_notes_is_told_as_newer() {
 }
 
 #[test]
+fn a_part_of_another_mod_is_not_written_over() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    in_parts(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    // pak05 is another mod in several files; our pack over it was deleted, its backup and its part are there.
+    let theirs = f.addons().join("pak05_000.vpk");
+    std::fs::write(&theirs, b"the only copy of somebody's part").unwrap();
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    assert_eq!(std::fs::read(&theirs).unwrap(), b"the only copy of somebody's part");
+}
+
+#[test]
 fn a_build_that_lands_while_packing_is_kept() {
     let _alone = held(&seams::ALONE);
     let f = Files::new();
