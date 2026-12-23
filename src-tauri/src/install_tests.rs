@@ -1265,3 +1265,89 @@ fn a_newer_save_made_on_the_mod_under_the_pack_wins_and_knows_the_pack() {
     let own = &s["own_pack"];
     assert_eq!((&own["has_saved"], &own["newer"], &own["base"]), (&json!(true), &json!(true), &json!(true)));
 }
+
+#[test]
+fn our_pack_with_something_added_by_another_program_is_not_ours() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    let v = s2_vpk::VpkArchive::open(&pak).unwrap();
+    let mut files: Vec<(String, Vec<u8>)> = v.entries().iter().map(|e| (e.path().to_string(), v.read(e).unwrap())).collect();
+    drop(v);
+    files.push(("scripts/new_work.txt".into(), b"made elsewhere".to_vec()));
+    s2_vpk::write_vpk(&pak, &files).unwrap();
+    let theirs = std::fs::read(&pak).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    let s = state(&h);
+    assert_eq!((s.get("own_pack"), &s["other_mod"]), (None, &json!(true)));
+    h.call("edits_load", json!({})).ok();
+    pack_now(&h);
+    assert!(paths(&pak).iter().any(|p| p.contains("new_work")), "the other program's work is out of the pak, and nothing said so");
+    assert!(backups(&pak, &theirs).iter().any(|b| b.1), "their file is kept");
+}
+
+#[test]
+fn work_saved_after_a_pack_without_notes_is_told_as_newer() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_load", json!({})).ok();
+        mute(h, LINE);
+        save(h);
+    });
+    std::fs::remove_file(crate::extra::save_dir_for(&pak).join("installed.json")).unwrap();
+    let own = session(&f, &pak, state)["own_pack"].clone();
+    assert_eq!((&own["has_saved"], &own["newer"]), (&json!(true), &json!(true)));
+}
+
+#[test]
+fn a_save_brought_back_after_another_number_finds_its_mod() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_start_here", json!({})).ok();
+        shift(h);
+        save(h);
+        pack_now(h);
+    });
+    let h = Harness::new();
+    let new = renumbered(&h, &f);
+    open(&h, &f, &new);
+    let a = asides(&h);
+    h.call("aside_bring_back", json!({ "name": a[0].0 })).ok();
+    let l = h.call("edits_load", json!({})).ok().clone();
+    assert_eq!(l.get("notes"), None, "the mod it was made on is still in the backups");
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), own());
+}
+
+#[test]
+fn a_save_brought_back_learns_of_the_packs_from_the_other_save() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    // The recolour was never installed, so only the other save knows a pack.
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+    });
+    session(&f, &pak, |h| {
+        started_from_the_pack(h);
+        pack_now(h);
+    });
+    let h = Harness::new();
+    let new = renumbered(&h, &f);
+    open(&h, &f, &new);
+    let name = asides(&h)[0].0.clone();
+    h.call("aside_bring_back", json!({ "name": name })).ok();
+    let l = h.call("edits_load", json!({})).ok().clone();
+    assert_eq!((&l["edits"], l.get("notes")), (&json!(1), None));
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), own());
+}

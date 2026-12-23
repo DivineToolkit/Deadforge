@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use dl_workspace::{Blob, BlobStore, Kind};
-use s2_vpk::Layers;
+use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 
 use super::physics::{PhysEdit, PhysSettings};
@@ -198,14 +198,31 @@ pub fn asides(dir: &Path) -> Vec<PathBuf> {
     found.into_iter().map(|(_, p)| p).collect()
 }
 
-/// Whether the edits saved in `dir` are in the files of `v`. A file that is not there says nothing: a pack leaves out what the game has.
-pub fn packed_in(dir: &Path, v: &s2_vpk::VpkArchive) -> bool {
-    let Some(m) = std::fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice::<Save>(&b).ok()) else { return false };
+/// The files the edits saved in `dir` write, as a pack names them, and the blob of each.
+fn files_of(dir: &Path) -> BTreeMap<String, String> {
+    let m = std::fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice::<Save>(&b).ok());
     // The last edit of a path is the one that is packed.
-    let files: BTreeMap<String, String> = m.edits.into_iter().flat_map(|e| e.out).filter(|(p, _)| !p.ends_with(PICTURE)).collect();
-    let there = files.iter().filter_map(|(p, name)| Some((v.get(&super::packing::game_path(p))?, name)));
-    let same: Vec<bool> = there.map(|(e, name)| v.read(e).is_ok_and(|b| BlobStore::name(&b) == *name)).collect();
-    !same.is_empty() && same.into_iter().all(|s| s)
+    let files = m.into_iter().flat_map(|m| m.edits).flat_map(|e| e.out).filter(|(p, _)| !p.ends_with(PICTURE));
+    files.map(|(p, name)| (super::packing::game_path(&p), name)).collect()
+}
+
+/// Whether `v` is `original` with edits saved in `dir` packed over it, and nothing else.
+pub fn packed_in(dir: &Path, v: &VpkArchive, original: &VpkArchive) -> bool {
+    let files = files_of(dir);
+    let mut edited = false;
+    let ours = v.entries().iter().all(|e| {
+        if original.get(e.path()).is_some_and(|o| (o.size(), o.crc()) == (e.size(), e.crc())) {
+            return true;
+        }
+        edited = true;
+        files.get(&super::packing::game_path(e.path())).is_some_and(|name| v.read(e).is_ok_and(|b| BlobStore::name(&b) == *name))
+    });
+    ours && edited
+}
+
+/// Whether every file the edits saved in `dir` write is in `v`.
+pub fn all_in(dir: &Path, v: &VpkArchive) -> bool {
+    files_of(dir).iter().all(|(p, name)| v.get(p).is_some_and(|e| v.read(e).is_ok_and(|b| BlobStore::name(&b) == *name)))
 }
 
 /// How many edits the save in `dir` holds; 0 without a save, None when it can't be read.

@@ -1,6 +1,6 @@
 //! What a pack replaced in the addons folder (`.bak`, `.bak2`, ...), and which files there are this app's own packs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
@@ -407,6 +407,15 @@ pub enum Fits {
     No,
 }
 
+/// The backups of `opened`, and those of the numbers it had: a mod that was turned off or moved left them there.
+fn near(save_dir: &Path, opened: &Path) -> Vec<PathBuf> {
+    let noted = installed(save_dir).into_iter().filter_map(|i| Some(i.backup.split_once(".bak")?.0.to_string()));
+    let paks: BTreeSet<String> = noted.chain([file_name(opened)]).collect();
+    let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(super::DISABLED)) { 2 } else { 1 });
+    let others = folders.flat_map(|d| paks.iter().map(|p| d.join(p))).filter(|p| p != opened).flat_map(|p| of(&p));
+    of(opened).into_iter().chain(others).collect()
+}
+
 pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fits {
     let now = content_of(top);
     if now == saved {
@@ -415,28 +424,23 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
     // A mod that changed under saved edits was installed without a new save: then the save is the very same.
     let made_with = |i: &Installed| i.original == saved || i.save == save_sum(save_dir);
     let note = installed(save_dir).into_iter().find(|i| i.pack == now && made_with(i));
-    // Without a note, the changes themselves tell.
-    if note.is_none() && !super::saves::packed_in(save_dir, top) {
+    let mut found = near(save_dir, opened);
+    let holds = |p: &PathBuf, content: &str| VpkArchive::open(p).ok().filter(|v| content_of(v) == content);
+    // Without a note, the files themselves tell: something else in it makes it somebody else's.
+    let ours = note.is_some() || found.iter().find_map(|p| holds(p, saved)).is_some_and(|o| super::saves::packed_in(save_dir, top, &o));
+    if !ours {
         let ours = !is_same_file(top.dir_path(), opened) || Packs::read(opened).packs.contains_key(&now);
-        let that = |p: &PathBuf| VpkArchive::open(p).is_ok_and(|v| content_of(&v) == saved && (p == opened || in_one_file(&v)));
-        let made_on = ours.then(|| std::iter::once(opened.to_path_buf()).chain(of(opened)).find(that));
+        let that = |p: &PathBuf| holds(p, saved).is_some_and(|v| p == opened || in_one_file(&v));
+        let made_on = ours.then(|| std::iter::once(opened.to_path_buf()).chain(found).find(that));
         return made_on.flatten().map_or(Fits::No, Fits::Beside);
     }
     let (original, backup) = note.map_or_else(|| (saved.to_string(), String::new()), |i| (i.original, i.backup));
-    let that = |p: &PathBuf| VpkArchive::open(p).ok().filter(|v| content_of(v) == original);
-    let whole = |p: &PathBuf| that(p).is_some_and(|v| in_one_file(&v));
-    let here = of(opened);
-    let mut found = here.clone();
-    // A mod that was turned off or got another number left its backups where it was installed.
-    if let Some((pak, _)) = backup.split_once(".bak") {
-        let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(super::DISABLED)) { 2 } else { 1 });
-        found.extend(folders.map(|d| d.join(pak)).filter(|p| p != opened).flat_map(|p| of(&p)));
-    }
+    let whole = |p: &&PathBuf| holds(p, &original).is_some_and(|v| in_one_file(&v));
     found.sort_by_key(|p| file_name(p) != backup);
-    if let Some(p) = found.into_iter().find(whole) {
-        return Fits::Under(p);
+    if let Some(p) = found.iter().find(whole) {
+        return Fits::Under(p.clone());
     }
-    let there = here.iter().filter_map(that).any(|v| missing_parts(&v, opened, false).is_empty());
+    let there = found.iter().filter_map(|p| holds(p, &original)).any(|v| missing_parts(&v, opened, false).is_empty());
     if there {
         Fits::InParts
     } else {
@@ -506,7 +510,9 @@ pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: 
         return None;
     }
     let now = content_of(top);
-    let newer = has_saved && installed(save_dir).iter().any(|i| i.pack == now && i.save != save_sum(save_dir));
+    let noted: Vec<Installed> = installed(save_dir).into_iter().filter(|i| i.pack == now).collect();
+    let all_in = if noted.is_empty() { super::saves::all_in(save_dir, top) } else { noted.iter().all(|i| i.save == save_sum(save_dir)) };
+    let newer = has_saved && !all_in;
     let from = known.as_ref().map(|k| k.from.clone()).filter(|f| !is_same_file(Path::new(f), opened));
     Some(OwnPack {
         at: known.map(|k| k.at),
