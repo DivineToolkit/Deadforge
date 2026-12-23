@@ -608,6 +608,7 @@ fn a_save_restored_on_an_updated_mod_goes_on_from_that_mod() {
 fn a_mod_built_again_under_its_edits_is_what_they_go_on_from() {
     let _alone = held(&seams::ALONE);
     let f = Files::new();
+    let built = [90, 10, 200];
     let (pak, _) = downloaded(&f, "pak05_dir.vpk");
     let once = session(&f, &pak, |h| {
         shift(h);
@@ -615,13 +616,19 @@ fn a_mod_built_again_under_its_edits_is_what_they_go_on_from() {
         watch.look(&h.state());
         install(h, "pak05_dir.vpk");
         watch.look(&h.state());
-        s2_vpk::write_vpk(&pak, &[(EFFECT.into(), effect(OWN)), ("new.txt".into(), b"v2".to_vec())]).unwrap();
+        s2_vpk::write_vpk(&pak, &[(EFFECT.into(), effect(built)), ("new.txt".into(), b"v2".to_vec())]).unwrap();
         assert!((0..3).any(|_| watch.look(&h.state()).is_some()));
         assert_eq!(state(h)["dirty"], false);
         pack_now(h);
         color(h)
     });
-    goes_on_from(&f, &pak, &once, OWN);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    assert_eq!((&state(&h)["own_pack"]["has_saved"], &state(&h)["own_pack"]["base"]), (&json!(true), &json!(true)));
+    h.call("edits_load", json!({})).ok();
+    assert_eq!(color(&h), once);
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), built.map(|c| c as f64), "they lie on the older build");
 }
 
 #[test]
@@ -1459,6 +1466,20 @@ fn a_save_brought_back_learns_of_the_packs_from_the_other_save() {
     assert_eq!((&l["edits"], l.get("notes")), (&json!(1), None));
     edit(&h, "vfx_revert", json!({ "paths": null })).ok();
     assert_eq!(color(&h), own());
+}
+
+#[test]
+fn a_save_set_aside_before_a_crash_comes_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    super::saves::set_aside(&crate::extra::save_dir_for(&pak)).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    bring_back(&h, &asides(&h)[0].0);
+    shift(&h);
+    assert_eq!(color(&h), once);
 }
 
 #[test]
