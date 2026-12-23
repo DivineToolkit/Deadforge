@@ -3348,7 +3348,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     info.free = every().find(|n| !info.paks.iter().any(|p| p.name.eq_ignore_ascii_case(n)));
     // Also of a pak that is gone.
     info.backups = every().map(|n| (backups::listed(&state, &packs, &dir.join(&n)), n)).filter(|(b, _)| !b.is_empty()).map(|(b, n)| (n, b)).collect();
-    info.lost = info.backups.iter().filter(|(n, b)| packs.lost(&dir.join(n), b)).map(|(n, _)| n.clone()).collect();
+    info.lost = info.backups.iter().filter(|(n, b)| packs.lost(&state, &dir.join(n), b)).map(|(n, _)| n.clone()).collect();
     info.dir = Some(dir.display().to_string());
     Ok(info)
 }

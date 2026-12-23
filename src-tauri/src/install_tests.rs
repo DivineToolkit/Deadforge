@@ -679,7 +679,9 @@ fn saving_no_changes_sets_the_saved_ones_aside() {
     assert!(aside.join("manifest.json").is_file());
     // The pack that is still there is known for what it is.
     let s = session(&f, &pak, state);
-    assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["base"]), (&json!(true), &json!(true)));
+    let own = &s["own_pack"];
+    assert_eq!((&own["has_saved"], &own["emptied"], &own["base"]), (&json!(false), &json!(true), &json!(true)));
+    assert_eq!(s.get("unloaded_save"), None, "a save with nothing in it asks for nothing");
 }
 
 #[test]
@@ -945,17 +947,19 @@ fn copies_cut_short_by_a_crash_are_cleaned_up() {
     let (pak, _) = downloaded(&f, "pak05_dir.vpk");
     let at = |n: &str| f.addons().join(n);
     let names = ["pak07_dir.vpk.4242.copying", "pak07_dir.vpk.mine.copying", "notes.4242.copying", "pak07_dir.vpk.bak"];
-    for n in names {
-        std::fs::write(at(n), b"half a co").unwrap();
+    let packs = ["pak07.writing_dir.vpk", "pak07_dir.vpk.bak2", "mine.writing_dir.vpk", "notes.bak2"];
+    let names = [names, packs].concat();
+    for n in &names {
+        std::fs::write(at(n), if n.ends_with("bak2") { "" } else { "half a co" }).unwrap();
     }
-    let left = || names.map(|n| at(n).is_file());
+    let left = || names.iter().map(|n| at(n).is_file()).collect::<Vec<_>>();
     super::backups::keep(&pak).unwrap();
-    assert_eq!(left(), [true; 4], "one may still be made");
+    assert_eq!(left(), [true; 8], "one may still be made");
     let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 2 * 3_600_000;
     *held(&seams::NOW) = Some(later);
     super::backups::keep(&pak).unwrap();
     *held(&seams::NOW) = None;
-    assert_eq!(left(), [false, true, true, true]);
+    assert_eq!(left(), [false, true, true, true, false, false, true, true]);
 }
 
 /// The saves set aside for the open mod: name and number of changes.
@@ -1455,4 +1459,54 @@ fn a_save_brought_back_learns_of_the_packs_from_the_other_save() {
     assert_eq!((&l["edits"], l.get("notes")), (&json!(1), None));
     edit(&h, "vfx_revert", json!({ "paths": null })).ok();
     assert_eq!(color(&h), own());
+}
+
+#[test]
+fn a_save_with_nothing_in_it_is_not_told_as_saved_changes() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_load", json!({})).ok();
+        h.call("undo", json!({})).ok();
+        save(h);
+    });
+    let (s, n) = session(&f, &pak, |h| (state(h), edits_after_load(h)));
+    assert!(!(s["own_pack"]["has_saved"] == true && n == 0), "'contains your saved changes', and there are none");
+}
+
+#[test]
+fn a_mod_in_several_files_with_another_number_says_how_to_put_it_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    let h = Harness::new();
+    let new = renumbered(&h, &f);
+    let name = new.file_name().unwrap().to_str().unwrap().to_string();
+    open(&h, &f, &new);
+    assert_eq!(state(&h)["own_pack"]["parts"], true);
+    let e = error(h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })));
+    assert!(e.contains(&format!("Rename pak05_dir.vpk.bak to {name}.bak")), "{e}");
+    // What it says works.
+    std::fs::rename(f.addons().join("pak05_dir.vpk.bak"), f.addons().join(format!("{name}.bak"))).unwrap();
+    h.call("backup_restore", json!({ "pak": name, "backup": format!("{name}.bak") })).ok();
+    assert_eq!(packed_color(&new), own());
+}
+
+#[test]
+fn a_first_file_that_is_back_in_its_place_is_not_called_lost() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let mine = with_effect(&f, "one_dir.vpk");
+    super::backups::begin(&pak, true);
+    pack_again(&f, &mine, 1);
+    pack_again(&f, &mine, 2);
+    session(&f, &mine, |h| {
+        h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })).ok();
+        std::fs::remove_file(f.addons().join("pak05_dir.vpk.bak")).unwrap();
+        assert_eq!(lost(h), json!([]));
+    });
 }

@@ -218,7 +218,7 @@ export async function offerSaved(): Promise<void> {
   const answer = await ask(q);
   if (answer === "restore") {
     await restoreEdits();
-    toast("Saved changes restored");
+    toast(now.own_pack?.emptied ? "You go on from the file as it was before your changes." : "Saved changes restored");
   } else if (answer === "start") {
     if (now.own_pack?.has_saved) await coreInvoke("edits_start_here");
     toast("You start from this file as it is. Further changes add to what is in it.");

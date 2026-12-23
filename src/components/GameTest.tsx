@@ -220,7 +220,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       {kept.length + asides.length > 0 && (
         <details className="small">
           <summary>Backups{kept.length > 0 && ` (${backupsSize(kept)})`}</summary>
-          {kept.length > 0 && <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Files that are not from Deadforge are never deleted. Of your own earlier packs the newest 3 stay for each pak; packing again deletes older ones.</p>}
+          {kept.length > 0 && <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Files that are not from Deadforge are never deleted. Of your own earlier packs the newest 3 stay for each pak; packing again deletes older ones, but not the one your saved changes were made on.</p>}
           {(info.lost ?? []).map((pak) => (
             <p key={pak} className="small status">{pak}: no copy of what was here before Deadforge.</p>
           ))}

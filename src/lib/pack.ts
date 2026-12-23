@@ -62,8 +62,8 @@ export function putBackMoves(i: AddonsInfo, b: Backup & { pak: string }): string
 export const movedText = (ours?: boolean) =>
   " Your changes stay, but they lie on this file then: Undo and Revert go back to what is in it." + (ours ? " It has earlier changes of yours in it, so doing one of them again adds to it." : "");
 
-/** The opened file is a pack this app installed: it has changes in it already. */
-export type OwnPack = { at?: number; from?: string; has_saved: boolean; base: boolean; parts?: boolean; newer: boolean };
+/** The opened file is a pack this app installed: it has changes in it already. `emptied`: you saved without them since, so they are set aside. */
+export type OwnPack = { at?: number; from?: string; has_saved: boolean; emptied?: boolean; base: boolean; parts?: boolean; newer: boolean };
 
 const ADDS = "Start from this file as it is: further changes add to what is in it.";
 
@@ -71,7 +71,9 @@ const ADDS = "Start from this file as it is: further changes add to what is in i
 export function savedQuestion(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack; dirty?: boolean }): Question | null {
   const q = questionOf(s);
   if (!s.dirty || !q?.choices.some((c) => c.id === "restore")) return q;
-  return { ...q, text: `${q.text}\n\nYour saved changes take the place of the changes made since you opened the mod, which are not saved. Undo brings those back.` };
+  const goes = s.own_pack?.emptied ? "The file from before them has none of the changes made since you opened the mod" : "Your saved changes take the place of the changes made since you opened the mod";
+  const back = s.own_pack?.base ? "Undo brings those back, but they lie on that other file then, not on this pack." : "Undo brings those back.";
+  return { ...q, text: `${q.text}\n\n${goes}, which are not saved. ${back}` };
 }
 
 function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack }): Question | null {
@@ -87,8 +89,15 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
     if (own.newer && !own.base && !own.parts) text.push("Restore them on this file: what you saved later comes back too. Undo goes back to what is in the file now.");
     text.push(`${ADDS} Your saved changes are set aside and stay on disk.`);
     const restore = own.base ? "Keep editing them" : own.newer && !own.parts ? "Restore them on this file" : null;
-    const choices = restore ? [{ id: "restore", label: restore, primary: true }, start, notNow] : [{ ...start, primary: true }, notNow];
+    const choices = restore ? [{ id: "restore", label: restore, primary: true }, start, notNow] : own.parts ? [{ ...notNow, primary: true }, start] : [{ ...start, primary: true }, notNow];
     return { title: "This file already contains your saved changes", text: text.join("\n\n"), choices };
+  }
+  if (own?.emptied) {
+    const text = [`It is the pack Deadforge installed${on}. After that you saved with no changes left, so the changes in it were set aside. You can bring them back under Backups, where you pack.`];
+    if (own.base) text.push("Go on without them: you go on from the file as it was before your changes.");
+    text.push(ADDS);
+    const without = own.base ? [{ id: "restore", label: "Go on without them" }] : [];
+    return { title: "This file already contains your changes", text: text.join("\n\n"), choices: [{ ...notNow, primary: true }, ...without, start] };
   }
   const from = own?.from ? ` from ${own.from}` : "";
   const later = [

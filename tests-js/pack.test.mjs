@@ -69,7 +69,8 @@ test("a pack with your saved changes in it offers to go on with them or to start
   assert.match(bare.text, /no whole copy/);
   // The mod under it comes in several files: how to get to it is said.
   const parts = q({ ...own, base: false, parts: true, newer: true });
-  assert.deepEqual(ids(parts), ["start", "later"]);
+  assert.deepEqual(ids(parts), ["later", "start"]);
+  assert.equal(parts.choices.find((c) => c.primary).id, "later", "Enter does what the text advises");
   assert.match(parts.text, /put that file back/);
   assert.doesNotMatch(parts.text, /no whole copy|on this file:/);
   // What was saved after the install is never out of reach.
@@ -91,6 +92,22 @@ test("restoring over newer changes says what happens to them", () => {
   assert.match(savedQuestion({ unloaded_save: true, dirty: true }).text, /Your saved changes take the place of the changes made since.*Undo brings those back/);
   const bare = { at: AT, has_saved: true, base: false, newer: false };
   assert.doesNotMatch(savedQuestion({ unloaded_save: true, dirty: true, own_pack: bare }).text, /take the place/);
+});
+
+test("undoing a restore over a pack says what the newer changes lie on then", () => {
+  const own = { at: AT, has_saved: true, base: true, newer: false };
+  assert.match(savedQuestion({ unloaded_save: true, dirty: true, own_pack: own }).text, /Undo brings those back, but they lie on that other file then, not on this pack/);
+});
+
+test("a pack whose changes were set aside says where they are", () => {
+  const own = { at: AT, has_saved: false, emptied: true, base: true, newer: false };
+  const q = savedQuestion({ own_pack: own });
+  assert.equal(q.title, "This file already contains your changes");
+  assert.match(q.text, /set aside.*under Backups/);
+  assert.doesNotMatch(q.text, /your saved changes/i);
+  assert.deepEqual([q.choices.map((c) => c.id), q.choices[0].primary], [["later", "restore", "start"], true]);
+  assert.match(savedQuestion({ own_pack: own, dirty: true }).text, /none of the changes made since.*Undo brings those back/);
+  assert.deepEqual(savedQuestion({ own_pack: { ...own, base: false } }).choices.map((c) => c.id), ["later", "start"]);
 });
 
 test("a save over changes that were not restored offers to keep both first", () => {

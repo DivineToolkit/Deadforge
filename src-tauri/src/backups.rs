@@ -85,15 +85,24 @@ fn copy_whole(from: &Path, tmp: &Path) -> std::io::Result<()> {
     std::fs::OpenOptions::new().write(true).open(tmp).map_or(Ok(()), |f| f.sync_all())
 }
 
-/// Deletes copies cut short by a crash; one an hour old is not being made any more.
+/// Deletes what a crash left half made; what is an hour old is not being made any more.
 fn clean_up(dir: &Path) {
-    let cut = |n: &str| {
+    let cut = |e: &std::fs::DirEntry| {
+        let n = e.file_name().to_string_lossy().into_owned();
+        // A pack being written, and the name of a backup before its copy has it.
+        if n.strip_suffix(".writing_dir.vpk").is_some_and(|p| is_pak_name(&format!("{p}_dir.vpk"))) {
+            return true;
+        }
+        if n.rsplit_once(".bak").is_some_and(|(p, _)| is_pak_name(p)) {
+            return e.metadata().is_ok_and(|m| m.is_file() && m.len() == 0);
+        }
         let mut it = n.rsplitn(3, '.');
         let (end, id, pak) = (it.next(), it.next(), it.next());
         end == Some("copying") && id.is_some_and(|i| i.parse::<u32>().is_ok()) && pak.is_some_and(is_pak_name)
     };
-    let old = |e: &std::fs::DirEntry| e.metadata().and_then(|m| m.created()).is_ok_and(|t| now() > ms(t) + 3_600_000);
-    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| cut(&e.file_name().to_string_lossy()) && old(e)) {
+    let touched = |m: std::fs::Metadata| Some(m.created().ok()?.max(m.modified().ok()?));
+    let old = |e: &std::fs::DirEntry| e.metadata().ok().and_then(touched).is_some_and(|t| now() > ms(t) + 3_600_000);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| cut(e) && old(e)) {
         let _ = std::fs::remove_file(e.path());
     }
 }
@@ -273,9 +282,10 @@ impl Packs {
         self.first || self.since.is_some_and(|s| written >= s)
     }
 
-    /// What was at `pak` before Deadforge is known, and is in none of its backups.
-    pub fn lost(&self, pak: &Path, backups: &[Backup]) -> bool {
-        matches!(self.before.get(&place(pak)), Some(Some(_))) && !backups.iter().any(|b| b.from == Some(BEFORE))
+    /// What was at `pak` before Deadforge is known, and is neither there nor in its backups.
+    pub fn lost(&self, state: &AppState, pak: &Path, backups: &[Backup]) -> bool {
+        let Some(Some(before)) = self.before.get(&place(pak)) else { return false };
+        !backups.iter().any(|b| b.from == Some(BEFORE)) && content_known(state, pak).as_ref() != Some(before)
     }
 }
 
@@ -516,6 +526,12 @@ fn missing_parts(v: &VpkArchive, pak: &Path, every: bool) -> Vec<String> {
     named.filter(|(part, files)| !is_there(&pak.with_file_name(part), files).unwrap_or(false)).map(|(part, _)| part).collect()
 }
 
+/// The pak beside `pak` that the numbered parts of the mod `v` go by now.
+fn with_parts_of(v: &VpkArchive, pak: &Path) -> Option<PathBuf> {
+    let all = std::fs::read_dir(pak.parent()?).ok()?.flatten().map(|e| e.path());
+    all.filter(|p| p != pak && is_pak_name(&file_name(p))).find(|p| missing_parts(v, p, true).is_empty())
+}
+
 /// The numbered parts of an archive go by its name, which a backup has not.
 pub fn in_one_file(v: &VpkArchive) -> bool {
     v.entries().iter().all(|e| e.archive_index() == s2_vpk::EMBEDDED_ARCHIVE)
@@ -532,6 +548,9 @@ pub struct OwnPack {
     from: Option<String>,
     /// The saved changes are in it.
     has_saved: bool,
+    /// Changes that were saved are in it, but the save has none now: they were set aside.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    emptied: bool,
     /// The file as it was before them, or the one they were made on, is still there.
     base: bool,
     /// It is there, but in several files: it has to be put back first.
@@ -541,12 +560,13 @@ pub struct OwnPack {
     newer: bool,
 }
 
-/// What a creator is told of the file open now; `fits` is what its save finds in it, when there is one.
-pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: &Path) -> Option<OwnPack> {
-    let has_saved = matches!(fits, Some(Fits::Under(_) | Fits::InParts | Fits::Bare));
+/// What a creator is told of the file open now; `fits` is what its save finds in it, when there is one. `empty`: that save has no changes.
+pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, empty: bool, top: &VpkArchive, opened: &Path) -> Option<OwnPack> {
+    let packed = matches!(fits, Some(Fits::Under(_) | Fits::InParts | Fits::Bare));
+    let has_saved = packed && !empty;
     let known = Packs::read(opened).packs.remove(&content_of(top));
     // Saved changes made on this very pack go on top of it as they were.
-    if matches!(fits, Some(Fits::Yes)) || (known.is_none() && !has_saved) {
+    if matches!(fits, Some(Fits::Yes)) || (known.is_none() && !packed) {
         return None;
     }
     let now = content_of(top);
@@ -558,6 +578,7 @@ pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: 
         at: known.map(|k| k.at),
         from,
         has_saved,
+        emptied: packed && empty,
         base: matches!(fits, Some(Fits::Under(_) | Fits::Beside(_))),
         parts: matches!(fits, Some(Fits::InParts)),
         newer,
@@ -622,6 +643,14 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     let v = VpkArchive::open(&from).map_err(|e| format!("{backup}: {e}"))?;
     let missing = missing_parts(&v, &out, true);
     if !missing.is_empty() {
+        if let Some(other) = with_parts_of(&v, &out) {
+            let to = file_name(&(1..).map(|n| named(&other, n)).find(|p| !p.exists()).unwrap_or_default());
+            return Err(format!(
+                "{backup} was not put back: its mod comes in several files, and they belong to {} now, because the mod got another number when it was turned on. Rename {backup} to {to} in {}, then put it back from there.",
+                file_name(&other),
+                dir.display()
+            ));
+        }
         let missing = missing.join(", ");
         return Err(format!(
             "{backup} was not put back: its mod comes in several files, and these are missing in {}, damaged or from another mod: {missing}. If you turned the mod off, they are in {}.",

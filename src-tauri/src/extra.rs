@@ -84,6 +84,8 @@ pub struct EditState {
 #[derive(Clone)]
 struct Found {
     other_mod: bool,
+    /// The save has no changes in it.
+    empty: bool,
     own_pack: Option<backups::OwnPack>,
 }
 
@@ -95,7 +97,9 @@ fn found(s: &AppState, layers: &Arc<Layers>, opened: &Path) -> Found {
     }
     let dir = save_dir_for(opened);
     let fits = saves::made_on(&dir).map(|m| backups::fits(&dir, &m, layers.top(), opened));
-    let f = Found { other_mod: matches!(fits, Some(backups::Fits::No)), own_pack: backups::own_pack(&dir, fits.as_ref(), layers.top(), opened) };
+    let empty = saves::count(&dir) == Some(0);
+    let own_pack = backups::own_pack(&dir, fits.as_ref(), empty, layers.top(), opened);
+    let f = Found { other_mod: matches!(fits, Some(backups::Fits::No)), empty, own_pack };
     *known = Some((Arc::downgrade(layers), f.clone()));
     f
 }
@@ -108,12 +112,16 @@ pub fn has_unloaded_save(s: &AppState, opened: &Path) -> bool {
 pub fn edit_state_of(s: &AppState) -> EditState {
     let open = held(&s.vpk).clone().map(|l| (backups::opened_path(s, &l), l));
     let saved = open.as_ref().is_some_and(|(p, _)| save_dir_for(p).join("manifest.json").is_file());
-    let unloaded_save = open.as_ref().is_some_and(|(p, _)| has_unloaded_save(s, p));
+    let unloaded = open.as_ref().is_some_and(|(p, _)| has_unloaded_save(s, p));
     // While the edits lie on a backup, or were saved or loaded, there is nothing left to ask.
     let asked = s.history.save_known.load(Ordering::Relaxed) || held(&s.replaced).is_some();
     let f = open.filter(|_| !asked).map(|(p, l)| found(s, &l, &p));
+    // A save with nothing in it has nothing to restore, and nothing to lose.
+    let empty = f.as_ref().is_some_and(|f| f.empty);
+    let unloaded_save = unloaded && !empty;
     let other_mod = unloaded_save && f.as_ref().is_some_and(|f| f.other_mod);
     let own_pack = f.and_then(|f| f.own_pack);
+    let saved = saved && !empty;
     let start_here = unloaded_save && s.history.start_here.load(Ordering::Relaxed);
     let (dirty, undo, redo) = {
         let h = held(&s.history.steps);
