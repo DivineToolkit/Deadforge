@@ -302,6 +302,8 @@ const EXTRA_VECTORS: [&str; 3] = ["g_vSolidOutlineTint1", "TextureNprOutlineMask
 /// These too when a glow's colour changes with the view.
 const EXTRA_FRESNEL: [&str; 2] = ["g_vSelfIllumFresnelMaskTint1", "g_vSelfIllumFresnelMaskRange1"];
 const EXTRA_EXPONENT: &str = "g_flSelfIllumFresnelMaskExponent1";
+/// This one when alpha thins the material out by the angle of view.
+const EXTRA_ANGLE: &str = "g_flAlphaAnglePower1";
 const EXTRA_TEXTURES: [&str; 3] = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"];
 
 struct Params<'a>(&'a Material<'a>);
@@ -458,7 +460,8 @@ fn look(m: &Material) -> Look {
         put(name, p.texture(&[name]).map(Picture::Plain));
     }
     let turns = lit.as_ref().is_some_and(|g| g.turns);
-    let floats = [EXTRA_EXPONENT].into_iter().filter(|_| turns);
+    let thins = pbr && alpha != Alpha::Opaque && p.float(EXTRA_ANGLE).is_some_and(|v| v != 0.0);
+    let floats = [(EXTRA_EXPONENT, turns), (EXTRA_ANGLE, thins)].into_iter().filter(|(_, on)| *on).map(|(n, _)| n);
     let vectors = EXTRA_VECTORS.iter().chain(EXTRA_FRESNEL.iter().filter(|_| turns));
     Look {
         tint,
@@ -1135,6 +1138,17 @@ mod tests {
         let white = of([1.0; 4], 1);
         assert_eq!(white.picture("emissiveTexture").unwrap().1[3], 255);
         assert!(white.at("extras").is_null() && of([0.0; 4], 0).at("extras").is_null());
+    }
+
+    #[test]
+    fn opacity_by_the_angle_of_view_needs_a_use_for_alpha() {
+        let of = |shader: &str, flag: &str, power: f32| {
+            let m = made(material(shader, &[(flag, 1)], &[("g_flAlphaAnglePower1", power)], &[], &[]), &[]);
+            m.at("extras/source2/floats/g_flAlphaAnglePower1").as_f64()
+        };
+        assert_eq!(of("pbr.vfx", "F_TRANSLUCENT", -2.0), Some(-2.0));
+        assert_eq!(of("pbr.vfx", "F_ALPHA_TEST", 0.5), Some(0.5));
+        assert_eq!([of("pbr.vfx", "F_TRANSLUCENT", 0.0), of("pbr.vfx", "F_NOTHING", 2.0), of("other.vfx", "F_TRANSLUCENT", 2.0)], [None; 3]);
     }
 
     #[test]

@@ -32,9 +32,25 @@ function fresnel(mat: MeshStandardMaterial, params: SourceMaterial) {
   };
 }
 
+// Opacity by the angle between the surface and the camera's direction: a power below 0 thins out what faces it.
+function thin(params: SourceMaterial) {
+  const power = params.floats?.g_flAlphaAnglePower1;
+  if (!power) return;
+  return {
+    uniforms: { dfThin: { value: new Vector3(power < 0 ? -1 : 1, power < 0 ? 1 : 0, Math.abs(power)) } },
+    head: "uniform vec3 dfThin;\n",
+    body: `
+      diffuseColor.a *= pow(max(dfThin.x * abs(normal.z) + dfThin.y, 0.001), dfThin.z);
+      #ifdef USE_ALPHATEST
+        if (diffuseColor.a < alphaTest) discard;
+      #endif
+    `,
+  };
+}
+
 // What the game does by the angle of view, on any material.
 function turn(mat: MeshStandardMaterial, params: SourceMaterial) {
-  const parts = [fresnel(mat, params)].filter(p => !!p);
+  const parts = [fresnel(mat, params), thin(params)].filter(p => !!p);
   if (!parts.length) return;
   const { onBeforeCompile, customProgramCacheKey } = mat;
   const key = customProgramCacheKey.call(mat);
@@ -117,7 +133,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       if (!(mat instanceof MeshStandardMaterial) || materials.has(mat)) continue;
       for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
       const params: SourceMaterial = mat.userData.source2 ?? {};
-      if (!params.ints?.F_USE_NPR_LIGHTING && !fresnel(mat, params)) continue;
+      if (!params.ints?.F_USE_NPR_LIGHTING && !fresnel(mat, params) && !thin(params)) continue;
       materials.set(mat, { compile: mat.onBeforeCompile, key: mat.customProgramCacheKey, params, maps: {} });
     }
   });

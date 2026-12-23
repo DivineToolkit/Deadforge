@@ -111,3 +111,14 @@ test("a glow takes its tint towards the edges, with or without character lightin
   }
   assert.equal((await compiled({}, vectors)).touched, false);
 });
+
+test("opacity follows the angle of view, with or without character lighting", async () => {
+  for (const [power, want] of [[-2, [-1, 1, 2]], [0.5, [1, 0, 0.5]]]) {
+    for (const ints of [{}, { F_USE_NPR_LIGHTING: 1 }]) {
+      const { shader } = await compiled(ints, {}, { g_flAlphaAnglePower1: power });
+      assert.deepEqual(shader.uniforms.dfThin.value.toArray(), want);
+      assert.match(shader.fragmentShader, /diffuseColor\.a \*= pow\(max\(dfThin\.x \* abs\(normal\.z\) \+ dfThin\.y, 0\.001\), dfThin\.z\)/);
+    }
+  }
+  assert.equal((await compiled({}, {}, { g_flAlphaAnglePower1: 0 })).touched, false);
+});
