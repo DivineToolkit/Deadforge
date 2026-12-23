@@ -184,6 +184,12 @@ fn data_root() -> PathBuf {
     super::app_folder("APPDATA")
 }
 
+/// Whether no Deadforge ran here before: neither its own folder nor that of its window (`identifier`) is there.
+pub fn never_ran(identifier: &str) -> bool {
+    let window = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(identifier));
+    !data_root().exists() && !window.is_some_and(|w| w.exists())
+}
+
 /// The folder of the save for the mod at `vpk`, whether that file is there now or not.
 pub fn save_dir_for(vpk: &Path) -> PathBuf {
     let by_folder = vpk.parent().zip(vpk.file_name()).and_then(|(d, n)| Some(d.canonicalize().ok()?.join(n)));

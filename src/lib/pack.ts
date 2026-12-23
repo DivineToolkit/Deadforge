@@ -9,6 +9,8 @@ export type AddonsInfo = {
   paks: { name: string; bytes: number; mine?: boolean }[];
   /** Pak -> the files kept of what stood there before, the first one first. */
   backups?: Record<string, Backup[]>;
+  /** The paks whose file from before Deadforge is in no backup. */
+  lost?: string[];
   /** The mod you have open, when it is one of `paks`. */
   opened: string | null;
   free: string | null;
@@ -27,21 +29,20 @@ export type AddonsInfo = {
   phys_edits: number;
 };
 
-/** `ours`: a pack this app installed, `at` that time; else `at` is when the file was written. `base`: your changes lie on it. */
-export type Backup = { name: string; bytes: number; ours: boolean; at: number; base?: boolean };
+/**
+ * `ours`: a pack this app installed, `at` that time; else `at` is when the file was written, and `from` says "before" when it was
+ * there before Deadforge, "earlier" when nobody knows whose it is. `base`: your changes lie on it.
+ */
+export type Backup = { name: string; bytes: number; ours: boolean; from?: "before" | "earlier"; at: number; base?: boolean };
 
 const when = (ms: number) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
-/** Every backup as a choice, and what it is: only a file that is not from Deadforge can be the original. */
-export const backupChoices = (i: Pick<AddonsInfo, "backups">): (Backup & { pak: string; what: string })[] =>
-  Object.entries(i.backups ?? {}).flatMap(([pak, list]) => {
-    const original = list.find((b) => !b.ours);
-    return list.map((b) => ({ ...b, pak, what: `${b === original ? "the original" : b.ours ? "your earlier pack" : "another file"}, ${when(b.at)}` }));
-  });
+const whose = (b: Backup) =>
+  b.ours ? "your earlier pack" : b.from === "before" ? "the oldest copy from before Deadforge" : b.from === "earlier" ? "an earlier copy" : "another file";
 
-/** The paks whose backups are all packs of ours. */
-export const withoutOriginal = (i: Pick<AddonsInfo, "backups">): string[] =>
-  Object.entries(i.backups ?? {}).flatMap(([pak, list]) => (list.every((b) => b.ours) ? [pak] : []));
+/** Every backup as a choice, and what it is. */
+export const backupChoices = (i: Pick<AddonsInfo, "backups">): (Backup & { pak: string; what: string })[] =>
+  Object.entries(i.backups ?? {}).flatMap(([pak, list]) => list.map((b) => ({ ...b, pak, what: `${whose(b)}, ${when(b.at)}` })));
 
 /** What putting `b` back does to the changes you have made; "" when nothing. */
 export function putBackMoves(i: AddonsInfo, b: Backup & { pak: string }): string {

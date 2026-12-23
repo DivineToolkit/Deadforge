@@ -3,7 +3,7 @@ import { invoke, saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
-import { backupChoices, editTotal, movedText, packChoice, packLine, putBackMoves, withoutOriginal, type AddonsInfo, type Choice } from "../lib/pack";
+import { backupChoices, editTotal, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Choice } from "../lib/pack";
 
 type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; dropped?: string[]; unrecorded?: string; launched: boolean };
 
@@ -198,7 +198,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
         <details className="small">
           <summary>Backups ({kept.length})</summary>
           <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Files that are not from Deadforge are never deleted. Of your own earlier packs the newest 3 stay for each pak; packing again deletes older ones.</p>
-          {withoutOriginal(info).map((pak) => (
+          {(info.lost ?? []).map((pak) => (
             <p key={pak} className="small status">{pak}: no copy of what was here before Deadforge.</p>
           ))}
           {kept.map((b) => (

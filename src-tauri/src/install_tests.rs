@@ -825,3 +825,65 @@ fn a_damaged_record_is_kept_and_deletes_nothing() {
     let ours = session(&f, &mine, told).into_iter().map(|(_, o)| o).collect::<Vec<_>>();
     assert_eq!(ours, [false, false, false, false, true, true, true]);
 }
+
+/// Each backup of `pak05_dir.vpk` with what the page may say of one that is not ours.
+fn said(h: &Harness) -> Vec<(bool, Option<String>)> {
+    let list = h.call("game_addons", json!({})).ok()["backups"]["pak05_dir.vpk"].clone();
+    list.as_array().into_iter().flatten().map(|b| (b["ours"] == true, b["from"].as_str().map(Into::into))).collect()
+}
+
+fn lost(h: &Harness) -> Value {
+    h.call("game_addons", json!({})).ok().get("lost").cloned().unwrap_or(json!([]))
+}
+
+#[test]
+fn only_a_recorded_first_file_is_from_before_deadforge() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let mine = with_effect(&f, "one_dir.vpk");
+    // An older version of the app wrote no record: these two may be packs of its own.
+    std::fs::copy(&pak, f.addons().join("pak05_dir.vpk.bak")).unwrap();
+    s2_vpk::write_vpk(&pak, &[("other.txt".into(), b"who knows".to_vec())]).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    pack_again(&f, &mine, 1);
+    pack_again(&f, &mine, 2);
+    let earlier = || (false, Some("earlier".to_string()));
+    assert_eq!(session(&f, &mine, said), [earlier(), earlier(), (true, None)]);
+    // What comes now is another program's.
+    s2_vpk::write_vpk(&pak, &[("other.txt".into(), b"another program".to_vec())]).unwrap();
+    pack_again(&f, &mine, 3);
+    assert_eq!(session(&f, &mine, said)[3], (false, None));
+    std::fs::remove_file(f.addons().join("pak05_dir.vpk.bak")).unwrap();
+    assert_eq!(session(&f, &mine, lost), json!([]), "it proves nothing about that file");
+}
+
+#[test]
+fn the_first_file_is_known_when_no_deadforge_ran_before() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let mine = with_effect(&f, "one_dir.vpk");
+    super::backups::begin(&pak, true);
+    pack_again(&f, &mine, 1);
+    pack_again(&f, &mine, 2);
+    assert_eq!(session(&f, &mine, said), [(false, Some("before".to_string())), (true, None)]);
+    assert_eq!(session(&f, &mine, lost), json!([]));
+    // A second start changes nothing about it.
+    super::backups::begin(&pak, false);
+    std::fs::remove_file(f.addons().join("pak05_dir.vpk.bak")).unwrap();
+    assert_eq!(session(&f, &mine, lost), json!(["pak05_dir.vpk"]));
+}
+
+#[test]
+fn no_file_is_missed_where_the_pak_was_free() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    super::backups::begin(&f.addons().join("pak05_dir.vpk"), true);
+    for n in 1..=3 {
+        pack_again(&f, &mine, n);
+    }
+    assert_eq!(session(&f, &mine, said), [(true, None), (true, None)]);
+    assert_eq!(session(&f, &mine, lost), json!([]));
+}

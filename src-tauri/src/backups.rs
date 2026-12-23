@@ -159,6 +159,14 @@ pub struct Packs {
     /// The backups it made, and what is in each.
     #[serde(default)]
     kept: BTreeMap<String, String>,
+    /// When the record began, in ms since 1970: a file older than that may be a pack of an earlier version.
+    since: Option<u64>,
+    /// No Deadforge ran here before it.
+    #[serde(default)]
+    first: bool,
+    /// What was at each pak before our first pack there; none where it was free, or where that is not sure.
+    #[serde(default)]
+    before: BTreeMap<String, Option<String>>,
 }
 
 /// A file by its folder and name, however its path is written.
@@ -196,6 +204,7 @@ impl Packs {
             }
             r => r.map_err(|e| format!("{}: {e}", to.display()))?,
         };
+        all.since.get_or_insert_with(now);
         how(&mut all);
         write_whole(&to, &serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?)
     }
@@ -206,6 +215,26 @@ impl Packs {
 
     fn of(&self, state: &AppState, p: &Path) -> Option<&Pack> {
         self.packs.get(&content_known(state, p)?)
+    }
+
+    /// Whether a file of this age that is not in the record is no pack of an earlier version.
+    fn proves(&self, written: u64) -> bool {
+        self.first || self.since.is_some_and(|s| written >= s)
+    }
+
+    /// What was at `pak` before Deadforge is known, and is in none of its backups.
+    pub fn lost(&self, pak: &Path, backups: &[Backup]) -> bool {
+        matches!(self.before.get(&place(pak)), Some(Some(_))) && !backups.iter().any(|b| b.from == Some(BEFORE))
+    }
+}
+
+const BEFORE: &str = "before";
+const EARLIER: &str = "earlier";
+
+/// Begins the record when there is none. `first`: no Deadforge ran here before.
+pub fn begin(pak: &Path, first: bool) {
+    if !packs_file(pak).exists() {
+        let _ = Packs::change(pak, |all| all.first = first);
     }
 }
 
@@ -219,6 +248,10 @@ fn now() -> u64 {
 
 fn ms(t: std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+fn written(p: &Path) -> u64 {
+    std::fs::metadata(p).and_then(|m| m.modified()).map_or(0, ms)
 }
 
 /// Writes a whole file or none of it, also when the power goes.
@@ -239,7 +272,13 @@ fn write_whole(to: &Path, text: &[u8]) -> Result<(), String> {
 pub fn remember(content: String, pak: &Path, top: &VpkArchive, opened: &Path) -> Result<(), String> {
     // With nothing changed it is still that mod, and the mod is not ours.
     let same = content_of(top) == content || of(pak).iter().any(|b| content_at(b).as_ref() == Some(&content));
+    let there = content_at(pak);
+    let only = of(pak).iter().all(|b| content_at(b) == there);
     Packs::change(pak, |all| {
+        if !all.before.contains_key(&place(pak)) {
+            let sure = all.first || (only && all.proves(written(pak)));
+            all.before.insert(place(pak), there.filter(|c| sure && !all.packs.contains_key(c)));
+        }
         if !same || all.packs.contains_key(&content) {
             all.packs.insert(content, Pack { at: now(), from: opened.display().to_string() });
         }
@@ -388,6 +427,9 @@ pub struct Backup {
     bytes: u64,
     /// A pack this app installed.
     ours: bool,
+    /// Of a file that is not: "before" = what was there before Deadforge, "earlier" = it is not known whose it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<&'static str>,
     /// When it was installed, else when the file was last written; ms since 1970.
     at: u64,
     /// The edits lie on it now.
@@ -398,11 +440,17 @@ pub struct Backup {
 /// The backups of the pak at `pak`, for the page: the first is the oldest.
 pub fn listed(state: &AppState, packs: &Packs, pak: &Path) -> Vec<Backup> {
     let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
+    let before = packs.before.get(&place(pak)).and_then(Option::as_ref);
     let one = |p: PathBuf| {
         let m = std::fs::metadata(&p).ok().filter(|m| m.len() > 0)?;
         let own = packs.of(state, &p);
-        let at = own.map_or_else(|| m.modified().map_or(0, ms), |k| k.at);
-        Some(Backup { name: file_name(&p), bytes: m.len(), ours: own.is_some(), at, base: base.as_ref().is_some_and(|b| is_same_file(b, &p)) })
+        let at = own.map_or_else(|| written(&p), |k| k.at);
+        let from = match before {
+            _ if own.is_some() => None,
+            Some(b) if content_known(state, &p).as_ref() == Some(b) => Some(BEFORE),
+            _ => (!packs.proves(at)).then_some(EARLIER),
+        };
+        Some(Backup { name: file_name(&p), bytes: m.len(), ours: own.is_some(), from, at, base: base.as_ref().is_some_and(|b| is_same_file(b, &p)) })
     };
     of(pak).into_iter().filter_map(one).collect()
 }

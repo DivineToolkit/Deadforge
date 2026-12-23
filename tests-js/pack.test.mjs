@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backupChoices, editList, editTotal, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion, withoutOriginal } from "../src/lib/pack.ts";
+import { backupChoices, editList, editTotal, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
 
 const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0 };
 const info = (more) => ({ paks: [{ name: "pak01_dir.vpk" }, { name: "pak05_dir.vpk" }], opened: null, free: "pak02_dir.vpk", vpk: "C:/a.vpk", game: false, ...none, ...more });
@@ -36,14 +36,12 @@ test("the card says what goes into the game when nothing changed", () => {
 const AT = new Date(2026, 11, 22, 14, 5).getTime();
 const kept = (...ours) => ours.map((o, n) => ({ name: `pak05_dir.vpk.bak${n ? n + 1 : ""}`, bytes: 3, ours: o, at: AT }));
 
-test("only a file that is not from Deadforge is called the original", () => {
-  const told = (...ours) => backupChoices({ backups: { "pak05_dir.vpk": kept(...ours) } }).map((b) => b.what.replace(/, 22 December 2026.*/, ""));
-  assert.deepEqual(told(true, true), ["your earlier pack", "your earlier pack"]);
-  assert.deepEqual(told(false, true, false), ["the original", "your earlier pack", "another file"]);
-  assert.deepEqual(told(true, false), ["your earlier pack", "the original"]);
+test("a backup is called what the record proves", () => {
+  const files = [{ from: "before" }, { from: "earlier" }, {}, { ours: true }].map((b) => ({ ...kept(false)[0], ...b }));
+  const told = backupChoices({ backups: { "pak05_dir.vpk": files } }).map((b) => b.what.replace(/, 22 December 2026.*/, ""));
+  assert.deepEqual(told, ["the oldest copy from before Deadforge", "an earlier copy", "another file", "your earlier pack"]);
   assert.match(backupChoices({ backups: { "pak05_dir.vpk": kept(true) } })[0].what, /22 December 2026.*14:05/);
-  assert.deepEqual(withoutOriginal({ backups: { "pak05_dir.vpk": kept(true, true), "pak07_dir.vpk": kept(true, false) } }), ["pak05_dir.vpk"]);
-  assert.deepEqual([backupChoices({}), withoutOriginal({})], [[], []]);
+  assert.deepEqual(backupChoices({}), []);
 });
 
 test("putting a file back says when your changes will lie on it", () => {

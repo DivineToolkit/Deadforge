@@ -3011,6 +3011,9 @@ struct AddonsInfo {
     /// Pak -> the files kept of what stood there before, the first one first.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     backups: std::collections::BTreeMap<String, Vec<backups::Backup>>,
+    /// The paks whose file from before Deadforge is in no backup.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    lost: Vec<String>,
     /// The VPK you opened, when it is one of those.
     opened: Option<String>,
     /// The VPK you opened.
@@ -3254,6 +3257,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
         enabled: false,
         paks: vec![],
         backups: Default::default(),
+        lost: vec![],
         opened: None,
         vpk: opened.display().to_string(),
         game: layers.opened_game(),
@@ -3278,6 +3282,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     info.free = every().find(|n| !info.paks.iter().any(|p| p.name.eq_ignore_ascii_case(n)));
     // Also of a pak that is gone.
     info.backups = every().map(|n| (backups::listed(&state, &packs, &dir.join(&n)), n)).filter(|(b, _)| !b.is_empty()).map(|(b, n)| (n, b)).collect();
+    info.lost = info.backups.iter().filter(|(n, b)| packs.lost(&dir.join(n), b)).map(|(n, _)| n.clone()).collect();
     info.dir = Some(dir.display().to_string());
     Ok(info)
 }
@@ -3980,7 +3985,10 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
 }
 
 fn main() {
-    app(tauri::Builder::default()).run(tauri::generate_context!()).expect("error while running Deadforge");
+    let context = tauri::generate_context!();
+    // Before the window makes its folder.
+    backups::begin(std::path::Path::new(""), extra::never_ran(&context.config().identifier));
+    app(tauri::Builder::default()).run(context).expect("error while running Deadforge");
 }
 
 #[cfg(test)]
