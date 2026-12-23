@@ -48,6 +48,18 @@ fn the_first_two_effects_are_exact() {
     }
 }
 
+/// The numbers stay the same, a rule may not.
+#[test]
+#[ignore = "reads the installed game"]
+fn a_changed_library_is_a_new_build() {
+    let install = Corpus::open().unwrap().install().clone();
+    let mut dll = std::fs::read(install.root().join("game/bin/win64/particles.dll")).unwrap();
+    println!("{} {}", dll.len(), blake3::hash(&dll));
+    assert_eq!(Tables::from_game(&dll).unwrap().state(), TableState::Verified);
+    dll[0x1000] ^= 1;
+    assert_eq!(Tables::from_game(&dll).unwrap().state(), TableState::NewBuild);
+}
+
 /// Every effect opens and gives a frame; what it costs is printed.
 #[test]
 #[ignore = "reads every effect of the installed game"]

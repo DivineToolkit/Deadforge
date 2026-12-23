@@ -13,6 +13,13 @@ use crate::compiled;
 use crate::info::{Part, PartList, PartState, Runs, TableState};
 use crate::packet::{put_f32s, put_u32, PARAMS};
 
+/// The `particles.dll` the rules were worked out from: its length and hash.
+const TRACED: (usize, &str) = (6_125_720, "6b5fc218b59281c028a17bdce96c0199e0cf1c97d6b5664804de428cc41f8302");
+
+fn is_traced(dll: &[u8]) -> bool {
+    dll.len() == TRACED.0 && blake3::hash(dll).to_hex().as_str() == TRACED.1
+}
+
 /// The engine's random numbers and noise.
 #[derive(Clone)]
 pub struct Tables {
@@ -21,10 +28,12 @@ pub struct Tables {
 }
 
 impl Tables {
-    /// From the bytes of the installed game's `particles.dll`.
+    /// From the bytes of the installed game's `particles.dll`. The rules count as checked for the traced file alone: an
+    /// update can change them and leave the numbers as they are.
     pub fn from_game(dll: &[u8]) -> Result<Tables, String> {
         let tables = engine::Tables::from_particles_dll(dll).map_err(|e| e.to_string())?;
-        let checked = [tables.random_source(), tables.noise_source()].iter().all(|s| *s == engine::Source::Verified);
+        let known = [tables.random_source(), tables.noise_source()].iter().all(|s| *s == engine::Source::Verified);
+        let checked = known && is_traced(dll);
         Ok(Tables { tables: Arc::new(tables), state: if checked { TableState::Verified } else { TableState::NewBuild } })
     }
 
@@ -33,7 +42,7 @@ impl Tables {
         Tables { tables: Arc::new(engine::Tables::substitute()), state: TableState::Missing }
     }
 
-    pub(crate) fn state(&self) -> TableState {
+    pub fn state(&self) -> TableState {
         self.state
     }
 }
@@ -454,6 +463,11 @@ mod tests {
 
     use super::*;
     use crate::packet::{Frames, Head};
+
+    #[test]
+    fn another_library_of_the_same_size_is_not_the_traced_one() {
+        assert!(!is_traced(&vec![0; TRACED.0]) && !is_traced(b"MZ"));
+    }
 
     /// The page's test reads the same file. `DL_EFFECT_WRITE=1` writes it anew.
     #[test]

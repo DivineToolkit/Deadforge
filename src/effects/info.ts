@@ -42,7 +42,7 @@ export type RendererInfo = {
   fade_dot: [number, number];
   textures: TextureUse[];
 };
-/** The random numbers: read from the game, from a changed game, or not found. */
+/** The random numbers: read from the game the rules were checked with, from a changed one, or not found. */
 export type Table = { state: "verified" | "new_build" | "missing"; why: string | null };
 export type Probe = {
   /** Seconds after which nothing lives or comes any more. */

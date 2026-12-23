@@ -89,9 +89,9 @@ pub struct Renderer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TableState {
-    /// The numbers the rules were checked with.
+    /// The game's, from the file the rules were checked with.
     Verified,
-    /// The game's, after an update changed them.
+    /// The game's, but an update changed that file.
     NewBuild,
     Missing,
 }
