@@ -3014,6 +3014,9 @@ struct AddonsInfo {
     /// The paks whose file from before Deadforge is in no backup.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     lost: Vec<String>,
+    /// Saves of the opened mod that were set aside.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    asides: Vec<extra::Aside>,
     /// The VPK you opened, when it is one of those.
     opened: Option<String>,
     /// The VPK you opened.
@@ -3258,6 +3261,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
         paks: vec![],
         backups: Default::default(),
         lost: vec![],
+        asides: extra::asides(&opened),
         opened: None,
         vpk: opened.display().to_string(),
         game: layers.opened_game(),
@@ -3903,6 +3907,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             extra::undo,
             extra::edits_save,
             extra::edits_start_here,
+            extra::aside_bring_back,
             extra::edits_load,
             extra::sounds_list,
             extra::sounds_mkdir,

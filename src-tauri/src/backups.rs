@@ -271,7 +271,7 @@ fn ms(t: std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-fn written(p: &Path) -> u64 {
+pub fn written(p: &Path) -> u64 {
     std::fs::metadata(p).and_then(|m| m.modified()).map_or(0, ms)
 }
 
@@ -317,8 +317,11 @@ pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
     let mut own: Vec<(u64, usize, PathBuf)> = of(pak).into_iter().enumerate().filter_map(|(n, p)| Some((at(&p)?, n, p))).collect();
     own.sort();
     let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
-    let saved: Vec<PathBuf> = installed(&extra::save_dir_for(pak)).into_iter().map(|i| pak.with_file_name(i.backup)).collect();
-    let needed = |p: &Path| base.iter().chain(&saved).any(|b| is_same_file(b, p));
+    let dir = extra::save_dir_for(pak);
+    let saved: Vec<PathBuf> = installed(&dir).into_iter().map(|i| pak.with_file_name(i.backup)).collect();
+    // Also what the newest saves that were set aside were made on.
+    let made_on: Vec<String> = super::saves::asides(&dir).iter().rev().take(OWN_KEPT).filter_map(|d| super::saves::made_on(d)).collect();
+    let needed = |p: &Path| base.iter().chain(&saved).any(|b| is_same_file(b, p)) || content_at(p).is_some_and(|c| made_on.contains(&c));
     let old = own.len().saturating_sub(OWN_KEPT);
     let old = own.into_iter().take(old).map(|(_, _, p)| p).filter(|p| !needed(p));
     old.filter(|p| std::fs::remove_file(p).is_ok()).map(|p| file_name(&p)).collect()
@@ -360,6 +363,17 @@ pub fn is_about(dir: &Path, content: &str) -> bool {
     super::saves::made_on(dir).as_deref() == Some(content) || installed(dir).iter().any(|i| i.pack == content)
 }
 
+/// Adds what is noted beside the save in `from` to the notes in `to`: the packs are still there, whichever save counts.
+pub fn join_notes(from: &Path, to: &Path) -> Result<(), String> {
+    let mut all = installed(to);
+    let more: Vec<Installed> = installed(from).into_iter().filter(|i| !all.iter().any(|a| a.pack == i.pack)).collect();
+    if more.is_empty() {
+        return Ok(());
+    }
+    all.extend(more);
+    write_whole(&to.join(INSTALLED), &serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?)
+}
+
 /// The save in `from` was moved from `to`: what is noted about the pack stays with the mod.
 pub fn note_stays(from: &Path, to: &Path) -> std::io::Result<()> {
     if !from.join(INSTALLED).is_file() {
@@ -374,6 +388,8 @@ pub enum Fits {
     Yes,
     /// The opened file is that mod with its changes packed over it; the mod itself is this backup.
     Under(PathBuf),
+    /// The opened file is another pack of ours, or lies over a backup; the file it was made on is still there, here.
+    Beside(PathBuf),
     /// The same, but that mod comes in several files: its changes go on it once it is put back.
     InParts,
     /// The same, but no whole copy of that mod is left.
@@ -391,7 +407,10 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
     let note = installed(save_dir).into_iter().find(|i| i.pack == now && made_with(i));
     // Without a note, the changes themselves tell.
     if note.is_none() && !super::saves::packed_in(save_dir, top) {
-        return Fits::No;
+        let ours = !is_same_file(top.dir_path(), opened) || Packs::read(opened).packs.contains_key(&now);
+        let that = |p: &PathBuf| VpkArchive::open(p).is_ok_and(|v| content_of(&v) == saved && (p == opened || in_one_file(&v)));
+        let made_on = ours.then(|| std::iter::once(opened.to_path_buf()).chain(of(opened)).find(that));
+        return made_on.flatten().map_or(Fits::No, Fits::Beside);
     }
     let (original, backup) = note.map_or_else(|| (saved.to_string(), String::new()), |i| (i.original, i.backup));
     let that = |p: &PathBuf| VpkArchive::open(p).ok().filter(|v| content_of(v) == original);
@@ -459,7 +478,7 @@ pub struct OwnPack {
     from: Option<String>,
     /// The saved changes are in it.
     has_saved: bool,
-    /// The file as it was before them is still there.
+    /// The file as it was before them, or the one they were made on, is still there.
     base: bool,
     /// It is there, but in several files: it has to be put back first.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -479,7 +498,14 @@ pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: 
     let now = content_of(top);
     let newer = has_saved && installed(save_dir).iter().any(|i| i.pack == now && i.save != save_sum(save_dir));
     let from = known.as_ref().map(|k| k.from.clone()).filter(|f| !is_same_file(Path::new(f), opened));
-    Some(OwnPack { at: known.map(|k| k.at), from, has_saved, base: matches!(fits, Some(Fits::Under(_))), parts: matches!(fits, Some(Fits::InParts)), newer })
+    Some(OwnPack {
+        at: known.map(|k| k.at),
+        from,
+        has_saved,
+        base: matches!(fits, Some(Fits::Under(_) | Fits::Beside(_))),
+        parts: matches!(fits, Some(Fits::InParts)),
+        newer,
+    })
 }
 
 #[derive(Serialize)]

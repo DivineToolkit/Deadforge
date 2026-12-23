@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backupChoices, backupsSize, editList, editTotal, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
+import { asideLine, backupChoices, backupsSize, editList, editTotal, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
 
 const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0 };
 const info = (more) => ({ paks: [{ name: "pak01_dir.vpk" }, { name: "pak05_dir.vpk" }], opened: null, free: "pak02_dir.vpk", vpk: "C:/a.vpk", game: false, ...none, ...more });
@@ -81,6 +81,7 @@ test("a pack with your saved changes in it offers to go on with them or to start
   assert.match(savedQuestion({ own_pack: other }).text, /open C:\/mods\/a\.vpk instead/);
   assert.deepEqual(ids(q(other, { other_mod: true })), ["restore", "later"]);
   assert.match(q(other, { other_mod: true }).text, /not made on it/);
+  assert.match(q({ ...other, base: true }).text, /still in your backups.*lie on it/);
   assert.match(q(undefined, { other_mod: true }).text, /another mod/);
   assert.equal(savedQuestion({}), null);
 });
@@ -97,4 +98,10 @@ test("a save over changes that were not restored offers to keep both first", () 
   assert.deepEqual([q.choices[0].id, q.choices[0].primary], ["keep", true]);
   assert.match(q.text, /has them in it already/);
   assert.doesNotMatch(saveOverQuestion().text, /has them in it already/);
+});
+
+test("a save that was set aside is told by its size and time", () => {
+  assert.match(asideLine({ name: "a", at: AT, edits: 1 }), /^1 change, saved 22 December 2026.*14:05$/);
+  assert.match(asideLine({ name: "a", at: AT, edits: 3 }), /^3 changes,/);
+  assert.match(asideLine({ name: "a", at: AT }), /can't be read/);
 });

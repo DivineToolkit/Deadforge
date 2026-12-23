@@ -11,6 +11,8 @@ export type AddonsInfo = {
   backups?: Record<string, Backup[]>;
   /** The paks whose file from before Deadforge is in no backup. */
   lost?: string[];
+  /** Saved changes of the open mod that were set aside, oldest first. */
+  asides?: Aside[];
   /** The mod you have open, when it is one of `paks`. */
   opened: string | null;
   free: string | null;
@@ -37,6 +39,10 @@ export type Backup = { name: string; bytes: number; ours: boolean; from?: "befor
 
 export const mb = (b: number) => (b < 1024 * 1024 ? Math.ceil(b / 1024) + " KB" : (b / 1024 / 1024).toFixed(1) + " MB");
 const when = (ms: number) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** `edits` is missing when the save can't be read. */
+export type Aside = { name: string; at: number; edits?: number };
+export const asideLine = (a: Aside) => `${a.edits === undefined ? "changes that can't be read" : `${a.edits} change${a.edits === 1 ? "" : "s"}`}, saved ${when(a.at)}`;
 
 const whose = (b: Backup) =>
   b.ours ? "your earlier pack" : b.from === "before" ? "the oldest copy from before Deadforge" : b.from === "earlier" ? "an earlier copy" : "another file";
@@ -90,7 +96,7 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
     notNow,
   ];
   if (own && s.unloaded_save) {
-    const text = `You saved changes for the file that was here before. This one is the pack Deadforge installed${on}${from}, and they were not made on it. Restore them anyway?`;
+    const text = `You saved changes for the file that was here before. This one is the pack Deadforge installed${on}${from}, and they were not made on it. ${own.base ? "That file is still in your backups: restored, they lie on it, and what this pack has besides is left out. Restore them?" : "Restore them anyway?"}`;
     return { title: "Restore your saved changes?", text, choices: later };
   }
   if (own) {

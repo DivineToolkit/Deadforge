@@ -957,3 +957,123 @@ fn copies_cut_short_by_a_crash_are_cleaned_up() {
     *held(&seams::NOW) = None;
     assert_eq!(left(), [false, true, true, true]);
 }
+
+/// The saves set aside for the open mod: name and number of changes.
+fn asides(h: &Harness) -> Vec<(String, u64)> {
+    let list = h.call("game_addons", json!({})).ok().get("asides").cloned().unwrap_or(json!([]));
+    list.as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap().to_string(), a["edits"].as_u64().unwrap())).collect()
+}
+
+fn bring_back(h: &Harness, name: &str) {
+    h.call("aside_bring_back", json!({ "name": name })).ok();
+    h.call("edits_load", json!({})).ok();
+}
+
+/// The pack opened as it is, with one muted line saved on it: the recolour in it was set aside.
+fn started_from_the_pack(h: &Harness) {
+    h.call("edits_start_here", json!({})).ok();
+    mute(h, LINE);
+    h.call("edits_save", json!({})).ok();
+}
+
+#[test]
+fn a_save_set_aside_can_be_brought_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    assert_eq!(asides(&h), []);
+    started_from_the_pack(&h);
+    let first = asides(&h);
+    assert_eq!(first.len(), 1);
+    // It goes on the mod it was made on, and the other save is set aside.
+    bring_back(&h, &first[0].0);
+    let revert = || edit(&h, "vfx_revert", json!({ "paths": null })).ok().clone();
+    assert_eq!((color(&h), state(&h)["dirty"].clone()), (once.clone(), json!(false)));
+    let second = asides(&h);
+    assert_eq!(second.iter().map(|a| a.1).collect::<Vec<_>>(), [1]);
+    assert_ne!(first[0].0, second[0].0);
+    revert();
+    assert_eq!(color(&h), own());
+    // Work that is not saved is not lost.
+    assert!(error(h.call("aside_bring_back", json!({ "name": second[0].0 }))).contains("Save your changes first"));
+    h.call("undo", json!({})).ok();
+    h.call("edits_save", json!({})).ok();
+    // And that one on the pack it was made on, which is the opened file.
+    bring_back(&h, &second[0].0);
+    assert_eq!((color(&h), state(&h)["edits"].clone()), (once, json!(1)));
+}
+
+#[test]
+fn a_save_brought_back_after_more_packs_goes_on_the_file_it_was_made_on() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_start_here", json!({})).ok();
+        shift(h);
+        h.call("edits_save", json!({})).ok();
+        pack_now(h);
+    });
+    let twice = packed_color(&pak);
+    assert_ne!(twice, once);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    let aside = asides(&h)[0].0.clone();
+    h.call("aside_bring_back", json!({ "name": aside })).ok();
+    let s = state(&h);
+    assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["base"]), (&json!(false), &json!(true)));
+    h.call("edits_load", json!({})).ok();
+    shift(&h);
+    assert_eq!(color(&h), once, "shifted twice");
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), own());
+    // The other one still knows the pack it was made on.
+    h.call("edits_save", json!({})).ok();
+    let other = asides(&h).into_iter().find(|a| a.0 != aside).unwrap().0;
+    bring_back(&h, &other);
+    assert_eq!(color(&h), twice);
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), once);
+}
+
+#[test]
+fn a_damaged_save_is_not_brought_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    started_from_the_pack(&h);
+    let (name, _) = asides(&h)[0].clone();
+    let dir = crate::extra::save_dir_for(&pak);
+    std::fs::remove_dir_all(dir.with_file_name(&name).join("blobs")).unwrap();
+    let back = |n: &str| error(h.call("aside_bring_back", json!({ "name": n })));
+    assert!(back(&name).contains("blobs"));
+    assert!(back("../saves").contains("no such"));
+    assert_eq!(asides(&h).len(), 1);
+    assert_eq!(state(&h)["saved"], true);
+}
+
+#[test]
+fn the_pack_that_a_save_set_aside_was_made_on_is_not_deleted() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_start_here", json!({})).ok();
+        shift(h);
+        h.call("edits_save", json!({})).ok();
+        bring_back(h, &asides(h)[0].0);
+    });
+    for n in 1..=6 {
+        pack_again(&f, &with_effect(&f, "one_dir.vpk"), n);
+    }
+    let left = super::backups::of(&pak);
+    assert!(left.iter().any(|p| packed_color(p) == once) && left.len() < 7, "{left:?}");
+}

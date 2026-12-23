@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke, saveEdits, useEditState } from "../lib/edits";
+import { bringBack, invoke, saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
-import { backupChoices, backupsSize, editTotal, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Choice } from "../lib/pack";
+import { asideLine, backupChoices, backupsSize, editTotal, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
 
 type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; dropped?: string[]; unrecorded?: string; launched: boolean };
 
@@ -120,6 +120,29 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     }
   }
 
+  async function bringSaveBack(a: Aside) {
+    const answer = await ask({
+      title: "Bring these changes back?",
+      text: `This is ${asideLine(a)}. It takes the place of the changes you have now. Those are set aside when they were saved, so you can bring them back the same way.`,
+      choices: [
+        { id: "yes", label: "Bring them back", primary: true },
+        { id: "cancel", label: "Cancel" },
+      ],
+    });
+    if (answer !== "yes") return;
+    setBusy(true);
+    setNote(null);
+    try {
+      await bringBack(a.name);
+      setNote({ ok: true, text: "Your changes are back. They are not in the game until you pack again." });
+    } catch (e) {
+      setNote({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+      void load();
+    }
+  }
+
   const box = bare ? "game-test" : "vo-pack game-test";
   const title = bare ? null : <h3 className="sec-title">Test in game</h3>;
   if (err) return <div className={box}>{title}<p className="small vfx-err">{err}</p></div>;
@@ -130,6 +153,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   // It would take the files out of the mod you have open, not out of a copy.
   const strips = omitMedia && !!info.opened && name === info.opened;
   const kept = backupChoices(info);
+  const asides = info.asides ?? [];
   const others = info.paks.filter((p) => p.name !== info.opened);
 
   return (
@@ -192,10 +216,10 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           </button>
         </>
       )}
-      {kept.length > 0 && (
+      {kept.length + asides.length > 0 && (
         <details className="small">
-          <summary>Backups ({backupsSize(kept)})</summary>
-          <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Files that are not from Deadforge are never deleted. Of your own earlier packs the newest 3 stay for each pak; packing again deletes older ones.</p>
+          <summary>Backups{kept.length > 0 && ` (${backupsSize(kept)})`}</summary>
+          {kept.length > 0 && <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Files that are not from Deadforge are never deleted. Of your own earlier packs the newest 3 stay for each pak; packing again deletes older ones.</p>}
           {(info.lost ?? []).map((pak) => (
             <p key={pak} className="small status">{pak}: no copy of what was here before Deadforge.</p>
           ))}
@@ -206,6 +230,15 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
               </span>
               <button className="ghost" disabled={busy} onClick={() => putBack(b)}>
                 Put back
+              </button>
+            </div>
+          ))}
+          {asides.length > 0 && <p className="small muted">Changes of this mod that you saved and that were set aside:</p>}
+          {asides.map((a) => (
+            <div key={a.name} className="gt-backup">
+              <span>{asideLine(a)}</span>
+              <button className="ghost" disabled={busy || unsaved} title={unsaved ? "Save your changes first (Ctrl+S)" : ""} onClick={() => bringSaveBack(a)}>
+                Bring back
               </button>
             </div>
           ))}

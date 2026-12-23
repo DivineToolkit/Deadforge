@@ -299,6 +299,52 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<Saved
     Ok(SavedNow { state: edit_state_of(&state), set_aside })
 }
 
+/// A save that was set aside.
+#[derive(Serialize)]
+pub struct Aside {
+    name: String,
+    /// When it was made, in ms since 1970.
+    at: u64,
+    /// None when it can't be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    edits: Option<usize>,
+}
+
+/// The saves with changes in them that were set aside for the mod at `opened`, oldest first.
+pub fn asides(opened: &Path) -> Vec<Aside> {
+    let one = |d: PathBuf| {
+        let edits = saves::count(&d);
+        let name = d.file_name()?.to_string_lossy().into_owned();
+        (edits != Some(0)).then(|| Aside { name, at: backups::written(&d.join("manifest.json")), edits })
+    };
+    saves::asides(&save_dir_for(opened)).into_iter().filter_map(one).collect()
+}
+
+/// Makes a save that was set aside the save of the open mod again; the one there is now is set aside for it.
+#[tauri::command(async)]
+pub fn aside_bring_back(name: String, state: State<AppState>) -> Result<EditState, String> {
+    let layers = open_archive(&state)?;
+    let dir = save_dir_for(&backups::opened_path(&state, &layers));
+    let from = saves::asides(&dir).into_iter().find(|p| p.file_name().is_some_and(|n| n == name.as_str()));
+    let from = from.ok_or_else(|| format!("{name}: there is no such save of this mod"))?;
+    if is_dirty(&state) {
+        return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
+    }
+    saves::read(&from)?;
+    backups::join_notes(&dir, &from)?;
+    let now = if dir.exists() { Some(saves::set_aside(&dir)?) } else { None };
+    if let Err(e) = std::fs::rename(&from, &dir) {
+        if let Some(n) = now {
+            let _ = std::fs::rename(n, &dir);
+        }
+        return Err(format!("{name} could not be brought back: {e}"));
+    }
+    state.history.save_known.store(false, Ordering::Relaxed);
+    state.history.start_here.store(false, Ordering::Relaxed);
+    *held(&state.history.found) = None;
+    Ok(edit_state_of(&state))
+}
+
 #[derive(Serialize)]
 pub struct Loaded {
     #[serde(flatten)]
@@ -323,9 +369,9 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     let opened = backups::opened_path(&state, &layers);
     let dir = save_dir_for(&opened);
     let fits = saves::made_on(&dir).map_or(backups::Fits::Yes, |m| backups::fits(&dir, &m, layers.top(), &opened));
-    let under = if let backups::Fits::Under(original) = &fits {
+    let under = if let backups::Fits::Under(original) | backups::Fits::Beside(original) = &fits {
         let base = layers.base().and_then(|b| VpkArchive::open(b.dir_path()).ok());
-        let r = backups::Replaced { opened, original: original.clone() };
+        let r = (*original != opened).then(|| backups::Replaced { opened, original: original.clone() });
         layers = Arc::new(Layers::new(VpkArchive::open(original).map_err(|e| e.to_string())?, base));
         Some((layers.clone(), r))
     } else {
@@ -346,7 +392,7 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     if let Some((layers, r)) = under {
         // The opened file has these edits in it: they go on the mod under it.
         *held(&state.vpk) = Some(layers);
-        *held(&state.replaced) = Some(r);
+        *held(&state.replaced) = r;
         state.history.archive_changed.store(true, Ordering::Relaxed);
         clear_voice(&state);
     }

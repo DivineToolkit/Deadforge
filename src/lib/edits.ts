@@ -50,10 +50,11 @@ export function notifyEdits(external = false) {
 export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   const label = EDIT_LABELS[cmd];
   if (cmd === "backup_restore") await finished("Put it back");
-  if (cmd === "pack_vpk" || cmd === "test_in_game") {
+  const pack = cmd === "pack_vpk" || cmd === "test_in_game";
+  if (pack || cmd === "aside_bring_back") {
     // Only a change that a save left out can be left out here too.
     await allSaved();
-    await finished("Pack");
+    await finished(pack ? "Pack" : "Bring them back");
     await allSaved();
   }
   if (cmd === "open_vpk") {
@@ -230,6 +231,13 @@ export async function restoreSaved(): Promise<void> {
   if (now.own_pack || now.dirty) return offerSaved();
   await restoreEdits();
   toast("Saved changes restored");
+}
+
+/** Makes a save that was set aside the one of the open mod again, and loads it. */
+export async function bringBack(name: string): Promise<void> {
+  await invoke("aside_bring_back", { name });
+  notifyEdits();
+  await restoreEdits();
 }
 
 export async function restoreEdits(): Promise<EditState> {
