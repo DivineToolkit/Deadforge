@@ -242,8 +242,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
       if (player.current !== p) return;
       setEnds(at);
       if (at != null) p.playing = true;
-      // Of two quick changes the later one counts.
-      if (generation > p.generation) p.changed(generation, at ?? p.tick);
+      p.changed(generation, at ?? p.tick);
     } catch (e) {
       setFault(text(e));
     }

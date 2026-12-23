@@ -144,7 +144,7 @@ pub struct Opened<T> {
 fn play<T>(state: &AppState, start: impl FnOnce() -> Result<(Option<Session>, T), String>) -> Result<Opened<T>, String> {
     let playing = &state.effect;
     let id = playing.count.fetch_add(1, Ordering::Relaxed) + 1;
-    playing.latest.store(id, Ordering::Relaxed);
+    playing.latest.fetch_max(id, Ordering::Relaxed);
     held(&playing.session).take();
     let (session, info) = start()?;
     let mut open = held(&playing.session);

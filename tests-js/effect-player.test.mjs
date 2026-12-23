@@ -68,6 +68,19 @@ test("a slow simulation is told, and nothing is skipped", async () => {
   seen.forEach((t, i) => i && assert.equal(t, seen[i - 1] + 1));
 });
 
+test("a reply that comes after a later one does not hold the picture", async () => {
+  const b = backend();
+  const p = new Player(b.fetch);
+  await run(p, 0.1);
+  b.generation = 2;
+  p.changed(2, 10);
+  p.changed(1, 0);
+  assert.equal(p.generation, 2);
+  await run(p, 0.2);
+  assert.ok(p.tick > 10 && !p.waits, `${p.tick}`);
+  assert.equal(p.fault, null);
+});
+
 test("frames of an older cast are not shown", async () => {
   const b = backend();
   const p = new Player(b.fetch);

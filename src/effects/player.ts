@@ -66,8 +66,9 @@ export class Player {
     this.fill();
   }
 
-  /** The backend changed the effect: older frames no longer count. */
+  /** The backend changed the effect: older frames no longer count. A late reply to an earlier change does nothing. */
   changed(generation: number, tick: number) {
+    if (generation < this.generation) return;
     this.generation = generation;
     this.seek(tick);
   }
