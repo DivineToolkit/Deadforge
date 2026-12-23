@@ -34,18 +34,51 @@ function sheetTexture(t: TexturePacket): THREE.DataTexture | null {
   return out;
 }
 
+/** Every texture of an effect once, however many renderers draw with it. */
+export class Uploads {
+  readonly all = new Map<string, THREE.DataTexture>();
+  private packets: (TexturePacket | null)[];
+
+  constructor(packets: (TexturePacket | null)[]) {
+    this.packets = packets;
+  }
+
+  private once(key: string, make: () => THREE.DataTexture | null) {
+    const t = this.all.get(key) ?? make();
+    if (t) this.all.set(key, t);
+    return t;
+  }
+
+  picture(index: number, srgb: boolean, clamp: boolean) {
+    const t = this.packets[index];
+    // A half float holds linear light either way.
+    return t ? this.once(`${index} ${srgb && !t.half} ${clamp}`, () => graphicsTexture(t, srgb, clamp)) : null;
+  }
+
+  sheet(index: number) {
+    const t = this.packets[index];
+    return t ? this.once(`${index} sheet`, () => sheetTexture(t)) : null;
+  }
+
+  dispose() {
+    this.all.forEach((t) => t.dispose());
+    this.all.clear();
+  }
+}
+
 const CORNERS = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
 
 /** One renderer of the effect: one draw call. */
-class SpriteLayer {
+export class SpriteLayer {
+  readonly info: RendererInfo;
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial>;
   private room = 0;
   private records!: THREE.InstancedInterleavedBuffer;
   private colors!: THREE.InstancedBufferAttribute;
   private batch: Batch | null = null;
-  private owned: THREE.Texture[] = [];
 
-  constructor(readonly info: RendererInfo, textures: (TexturePacket | null)[]) {
+  constructor(info: RendererInfo, uploads: Uploads) {
+    this.info = info;
     const uses = info.textures.slice(0, MAX_TEXTURES);
     const uniforms: Record<string, THREE.IUniform> = {
       clip: { value: new THREE.Matrix4() },
@@ -66,10 +99,8 @@ class SpriteLayer {
     };
     for (const u of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation"]) uniforms[u] = { value: 0 };
     uses.forEach((use, i) => {
-      const t = use.texture == null ? null : textures[use.texture];
-      const map = t && graphicsTexture(t, info.blend !== "mod2x", use.clamp);
-      const sheet = t && sheetTexture(t);
-      this.owned.push(...[map, sheet].filter((x) => x != null));
+      const map = use.texture == null ? null : uploads.picture(use.texture, info.blend !== "mod2x", use.clamp);
+      const sheet = use.texture == null ? null : uploads.sheet(use.texture);
       uniforms[`map${i}`] = { value: map };
       uniforms[`sheet${i}`] = { value: sheet };
       uniforms[`hasSheet${i}`] = { value: sheet != null };
@@ -178,7 +209,6 @@ class SpriteLayer {
   }
 
   dispose() {
-    this.owned.forEach((t) => t.dispose());
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }
@@ -195,11 +225,14 @@ export class EffectScene {
   private grid = new THREE.GridHelper(20, 20);
   private screen: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
   private layers: SpriteLayer[] = [];
+  private uploads: Uploads | null = null;
   private frame: Frame | null = null;
   private seen: (renderer: number) => boolean = () => true;
   private watch: ResizeObserver;
+  private host: HTMLElement;
 
-  constructor(private host: HTMLElement) {
+  constructor(host: HTMLElement) {
+    this.host = host;
     this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.sortObjects = false;
@@ -294,7 +327,8 @@ export class EffectScene {
 
   load(info: Playable, textures: (TexturePacket | null)[]) {
     this.clear();
-    this.layers = info.renderers.map((r) => new SpriteLayer(r, textures));
+    const uploads = (this.uploads = new Uploads(textures));
+    this.layers = info.renderers.map((r) => new SpriteLayer(r, uploads));
     this.layers.forEach((l) => this.scene.add(l.mesh));
     this.stale = true;
   }
@@ -305,6 +339,8 @@ export class EffectScene {
       l.dispose();
     }
     this.layers = [];
+    this.uploads?.dispose();
+    this.uploads = null;
     this.frame = null;
     this.stale = true;
   }
