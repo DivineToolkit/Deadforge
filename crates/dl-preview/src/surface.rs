@@ -79,13 +79,10 @@ impl Tint {
         match self.mode {
             0 => std::array::from_fn(|k| c[k] * t[k]),
             1 => {
-                let luma = [0.2125f32, 0.7154, 0.0721];
-                let long: f32 = luma.iter().map(|x| x * x).sum();
-                let y = |v: [f32; 3]| (0..3).map(|k| v[k] * luma[k] * luma[k] / long).sum::<f32>();
                 let (hi, lo) = (t[0].max(t[1]).max(t[2]), t[0].min(t[1]).min(t[2]));
                 let chroma = if hi == 0.0 { 0.0 } else { (hi - lo) / hi };
                 let light = 0.85 * chroma * chroma;
-                let (of_c, of_t) = (y(c), y(t));
+                let (of_c, of_t) = (grey(c), grey(t));
                 std::array::from_fn(|k| (1.0 - chroma) * (c[k] - of_c) + (1.0 - light) * of_c + chroma * (t[k] - of_t) + light * of_t)
             }
             2 => std::array::from_fn(|k| c[k] * t[k] * 2.0),
@@ -95,6 +92,31 @@ impl Tint {
 
     fn changes_nothing(self) -> bool {
         self.mode != 2 && self.rgb.map(f32::from_bits) == [1.0; 3]
+    }
+}
+
+/// The engine's grey of a linear colour.
+fn grey(v: [f32; 3]) -> f32 {
+    let luma = [0.2125f32, 0.7154, 0.0721];
+    let long: f32 = luma.iter().map(|x| x * x).sum();
+    (0..3).map(|k| v[k] * luma[k] * luma[k] / long).sum()
+}
+
+/// A colour texture's contrast, saturation and brightness, linear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Levels {
+    by: [Bits; 3],
+    /// The texture's mean colour, where contrast changes nothing.
+    mean: [Bits; 3],
+}
+
+impl Levels {
+    /// What `MatrixColorCorrect2(by, mean)` makes of a linear colour.
+    fn apply(self, c: [f32; 3]) -> [f32; 3] {
+        let ([contrast, saturation, brightness], mean) = (self.by.map(f32::from_bits), self.mean.map(f32::from_bits));
+        let c: [f32; 3] = std::array::from_fn(|k| (c[k] - mean[k]) * contrast + mean[k]);
+        let y = grey(c);
+        c.map(|v| (y + (v - y) * saturation) * brightness)
     }
 }
 
@@ -118,6 +140,7 @@ fn encoded(v: f32) -> u8 {
 struct Coat {
     /// White when there is none.
     file: Option<String>,
+    levels: Option<Levels>,
     tint: Tint,
     mask: Option<Mask>,
 }
@@ -131,13 +154,15 @@ struct Glow {
     /// How much of the glow takes the colour under it.
     albedo: Bits,
     scale: Bits,
+    /// The most the colour under it reaches, 1 or more.
+    peak: Bits,
 }
 
 impl Glow {
     /// What the emissive factor multiplies the picture by, so that no texel leaves it.
     fn strength(&self) -> f32 {
         let tint = self.tint.map(f32::from_bits).into_iter().fold(1.0, f32::max);
-        f32::from_bits(self.scale).max(1.0) * tint
+        f32::from_bits(self.scale).max(1.0) * tint * f32::from_bits(self.peak)
     }
 
     /// Linear light off a texel of this colour and mask: `lerp(albedo, G, saturate(scale) * mask) * scale * mask`.
@@ -205,6 +230,8 @@ struct Look {
     mask: Option<Mask>,
     /// The colour texture the tint goes on.
     color: Option<String>,
+    /// Contrast, saturation and brightness of that texture, when they change it.
+    levels: Option<[f32; 3]>,
     alpha: Alpha,
     /// The alpha a cut-out starts at.
     cutoff: f32,
@@ -233,6 +260,7 @@ impl Default for Look {
             tint: Tint::new([1.0; 3], 0),
             mask: None,
             color: None,
+            levels: None,
             alpha: Alpha::Opaque,
             cutoff: 0.5,
             opacity: 1.0,
@@ -375,6 +403,7 @@ fn look(m: &Material) -> Look {
         albedo: p.float("g_flSelfIllumAlbedoFactor1").unwrap_or(1.0).to_bits(),
         // The engine clamps it; the shader has none of its own.
         scale: p.played("g_flSelfIllumScale1", [0.0, 10.0]).unwrap_or_else(|| p.float("g_flSelfIllumScale1").unwrap_or(0.0).clamp(0.0, 10.0)).to_bits(),
+        peak: 1f32.to_bits(),
     });
     // The shaders that declare a tint mode and a tint mask.
     let masked = pbr || shader == "environment_layer.vfx" || shader == "environment_blend.vfx";
@@ -413,6 +442,7 @@ fn look(m: &Material) -> Look {
         tint,
         mask,
         color: tinted,
+        levels: p.rgb("g_vAlbedoContrastSaturationBrightness1").filter(|v| pbr && *v != [1.0; 3]),
         alpha,
         cutoff,
         opacity,
@@ -441,14 +471,18 @@ impl Look {
         if !tinted || self.mask.as_ref().is_some_and(|m| m.pixels(files, edge).is_none_or(|i| i.pixels().all(|p| p.0[0] == 255))) {
             self.mask = None;
         }
-        let coat = Coat { file: self.color.clone(), tint: self.tint, mask: self.mask.clone() };
-        if let Some(glow) = self.lit.take() {
+        let levels = self.levels.zip(self.color.as_deref().and_then(|f| mean(f, files)));
+        let levels = levels.map(|(by, mean)| Levels { by: by.map(f32::to_bits), mean: mean.map(f32::to_bits) });
+        let coat = Coat { file: self.color.clone(), levels, tint: self.tint, mask: self.mask.clone() };
+        if let Some(mut glow) = self.lit.take() {
+            glow.peak = coat.peak().to_bits();
+            self.glow_scale = glow.strength();
             self.pictures.insert("glow", Picture::Glow { coat: coat.clone(), glow });
         }
-        if !tinted {
+        if !tinted && levels.is_none() {
             return white;
         }
-        if self.mask.is_none() && (self.tint.mode == 0 || self.color.is_none()) {
+        if levels.is_none() && self.mask.is_none() && (self.tint.mode == 0 || self.color.is_none()) {
             return self.tint.apply(white);
         }
         self.pictures.insert("color", Picture::Tinted { coat, opaque: self.alpha == Alpha::Opaque });
@@ -578,9 +612,17 @@ impl Coat {
         (color, mask, size)
     }
 
-    /// The tinted linear colour at `(x, y)`.
+    /// The most a channel can reach, 1 or more.
+    fn peak(&self) -> f32 {
+        let Some(levels) = self.levels else { return 1.0 };
+        let corners = (0..8u8).map(|i| levels.apply([0, 1, 2].map(|k| f32::from(i >> k & 1))));
+        corners.flat_map(|c| [c, self.tint.apply(c)]).flatten().fold(1.0, f32::max)
+    }
+
+    /// The finished linear colour of a texel.
     fn at(&self, color: [u8; 4], mask: Option<u8>, lin: &[f32; 256]) -> [f32; 3] {
         let c = [0, 1, 2].map(|k| lin[usize::from(color[k])]);
+        let c = self.levels.map_or(c, |l| l.apply(c));
         let m = mask.map_or(1.0, |m| f32::from(m) / 255.0);
         let t = self.tint.apply(c);
         std::array::from_fn(|k| c[k] + (t[k] - c[k]) * m)
@@ -601,6 +643,12 @@ fn pixels(file: &str, files: &dyn FileResolver, edge: u32) -> Option<RgbaImage> 
     // All that is stored: a mesh's coordinates cover the padding too.
     let img = tex.decode(mip, 0).ok()?;
     matches!(img.pixels, Pixels::Rgba8(_)).then(|| sized(&img, edge, false).ok()).flatten()
+}
+
+/// The mean linear colour a texture's header gives.
+fn mean(file: &str, files: &dyn FileResolver) -> Option<[f32; 3]> {
+    let [r, g, b, _] = Texture::parse(&files.resolve(file)?).ok()?.header().reflectivity;
+    Some([r, g, b])
 }
 
 /// A picture this small stands for "none".
@@ -753,7 +801,12 @@ mod tests {
                 return Some(vtex(10, 0, (8, 8), 1, &[], &[0; 512]));
             }
             let (_, edge, color) = self.1.iter().find(|t| path == format!("{}.vtex_c", t.0))?;
-            Some(vtex(4, 0, (*edge, *edge), 1, &[], &color.repeat(usize::from(*edge).pow(2))))
+            let mut file = vtex(4, 0, (*edge, *edge), 1, &[], &color.repeat(usize::from(*edge).pow(2)));
+            if path == "mean.vtex_c" {
+                let at = s2_resource::Resource::parse(&file).ok()?.blocks()[0].offset? as usize + 4;
+                file[at..at + 12].copy_from_slice(&[0.25f32.to_le_bytes(); 3].concat());
+            }
+            Some(file)
         }
     }
 
@@ -898,6 +951,41 @@ mod tests {
         near(of([0.5; 3], 1).apply([0.3, 0.2, 0.1]), [0.3, 0.2, 0.1]);
         near(of([0.2, 0.6, 0.9], 0).apply([0.5; 3]), [0.1, 0.3, 0.45]);
         near(of([0.2, 0.6, 0.9], 2).apply([0.5; 3]), [0.2, 0.6, 0.9]);
+    }
+
+    /// Vectors from the game's own `MatrixColorCorrect2`, `materialsystem2.dll`.
+    #[test]
+    fn levels_are_the_engines() {
+        let of = |by: [f32; 3], mean: [f32; 3], c, want: [f32; 3]| {
+            let got = Levels { by: by.map(f32::to_bits), mean: mean.map(f32::to_bits) }.apply(c);
+            assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 2e-5), "{got:?}, not {want:?}");
+        };
+        of([1.4, 0.6, 1.2], [0.2, 0.3, 0.4], [0.5, 0.25, 0.125], [0.570883, 0.290083, 0.135283]);
+        of([0.8, 1.5, 0.7], [0.1, 0.05, 0.02], [0.9, 0.2, 0.4], [0.700976, 0.102476, 0.264176]);
+    }
+
+    #[test]
+    fn levels_go_into_the_picture_before_the_tint() {
+        const GREY: [u8; 4] = [188, 188, 188, 90];
+        let of = |shader: &str, by: [f32; 3], tint: f32, ints: &[(&str, i64)], floats: &[(&str, f32)]| {
+            let vectors = [("g_vAlbedoContrastSaturationBrightness1", [by[0], by[1], by[2], 0.0]), ("g_vColorTint1", [tint; 4])];
+            let slots = [("g_tColor", "mean.vtex"), ("g_tSelfIllumMask", "m.vtex")];
+            made(material(shader, ints, floats, &vectors, &slots), &[("mean", 8, GREY), ("m", 4, [255; 4])])
+        };
+        // 0.503 at half the brightness is 0.2515, sRGB 137; the mean of this texture is 0.25.
+        assert_eq!(of("pbr.vfx", [1.0, 1.0, 0.5], 1.0, &[], &[]).picture(COLOR), Some((8, [137, 137, 137, 255])));
+        assert_eq!(of("pbr.vfx", [0.0, 1.0, 1.0], 1.0, &[], &[]).picture(COLOR), Some((8, [137, 137, 137, 255])));
+        // The tint goes on what the levels leave.
+        let m = of("pbr.vfx", [1.0, 1.0, 2.0], 0.5, &[], &[]);
+        assert_eq!(m.picture(COLOR), Some((8, [128, 128, 128, 255])));
+        m.near("pbrMetallicRoughness/baseColorFactor", &[1.0; 4]);
+        for m in [of("pbr.vfx", [1.0; 3], 1.0, &[], &[]), of("other.vfx", [1.0, 1.0, 0.5], 1.0, &[], &[])] {
+            assert_eq!(m.picture(COLOR), Some((8, [188, 188, 188, 255])));
+        }
+        // A glow keeps what a picture cannot hold: 1.006 of a peak of 2.
+        let m = of("pbr.vfx", [1.0, 1.0, 2.0], 1.0, &[("F_SELF_ILLUM", 1)], &[("g_flSelfIllumScale1", 1.0)]);
+        m.near("extensions/KHR_materials_emissive_strength/emissiveStrength", &[2.0]);
+        assert_eq!(m.picture("emissiveTexture"), Some((8, [188, 188, 188, 255])));
     }
 
     #[test]
