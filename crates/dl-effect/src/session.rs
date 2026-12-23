@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::info::Probe;
 use crate::open::Picture;
 use crate::packet::{Frames, Head};
-use crate::sim::{Cast, Drawn, OffByFile, Play, Sheets, Source, Start, Tables};
+use crate::sim::{Cast, self, Drawn, Play, Sheets, Source, Start, Tables};
 use crate::{texture, Files};
 
 /// A reply stops growing here; one frame always fits.
@@ -44,7 +44,7 @@ pub struct Placed {
     pub at: [f32; 3],
 }
 
-/// A part to play without, in every system of the same file: the system, the member of the file with its list, and its position there.
+/// A part to play without: the system, the member of the file with its list, and its position there.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Off {
     pub system: usize,
@@ -54,7 +54,6 @@ pub struct Off {
 
 /// One system that runs, and what the page draws it with.
 pub(crate) struct System {
-    pub path: String,
     pub sheets: Sheets,
     /// What the numbers of its renderers begin with.
     pub first: usize,
@@ -232,7 +231,7 @@ impl Runner {
         }
         let cast = change.cast.unwrap_or(self.cast);
         let playing = match &change.off {
-            Some(off) => self.source.without(&by_file(&self.systems, off)?)?,
+            Some(off) => self.source.without(&off.iter().map(named).collect::<Result<Vec<_>, _>>()?)?,
             None => self.playing.clone(),
         };
         let hand = change.points.unwrap_or_else(|| self.hand.clone());
@@ -349,12 +348,7 @@ impl Runner {
     }
 }
 
-fn by_file(systems: &[System], off: &[Off]) -> Result<OffByFile, String> {
-    let mut out = OffByFile::new();
-    for o in off {
-        let list = List::from_key(&o.list).ok_or_else(|| format!("{} is no list of an effect.", o.list))?;
-        let system = systems.get(o.system).ok_or("The effect has no such system.")?;
-        out.entry(system.path.clone()).or_default().push((list, o.index));
-    }
-    Ok(out)
+fn named(o: &Off) -> Result<sim::Off, String> {
+    let list = List::from_key(&o.list).ok_or_else(|| format!("{} is no list of an effect.", o.list))?;
+    Ok((o.system, list, o.index))
 }

@@ -275,7 +275,7 @@ fn sequence_numbers_past_the_sheet_are_the_first() {
     members.push(("m_Renderers", arr(vec![sprite])));
     let file = s2_particle::ParticleFile::read(&effect(members)).unwrap();
     let program = crate::sim::Program::build(&file).unwrap();
-    let source = crate::sim::Source::One { path: PATH.into(), file: Box::new(file), program };
+    let source = crate::sim::Source::One { file: Box::new(file), program };
     let mut play = crate::sim::Play::new(&source, &Tables::stand_in(), Cast::Game(1)).unwrap();
     play.step(1.0 / 60.0);
     let sequence = |sheets| {
@@ -310,6 +310,21 @@ fn a_part_can_be_left_out_without_the_file_changing() {
     assert!(s.change(off("m_Operators", 9)).is_err());
     assert!(s.change(off("m_Nothing", 0)).is_err());
     assert_eq!(frame(&s, 10).alive, [3]);
+}
+
+#[test]
+fn a_part_is_left_out_only_in_the_system_named() {
+    let mut parent = burst(1, GLOW);
+    let kid = || obj(vec![("m_ChildRef", res("particles/kid.vpcf"))]);
+    parent.push(("m_Children", arr(vec![kid(), kid()])));
+    let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+    all.0.insert("particles/kid.vpcf_c".into(), effect(burst(2, GLOW)));
+    let s = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None).unwrap().play().unwrap().unwrap();
+    let off = |system| Change { off: Some(vec![Off { system, list: "m_Operators".into(), index: 0 }]), ..Change::default() };
+    assert_eq!(frame(&s, 60).alive, [0, 0, 0]);
+    s.change(off(2)).unwrap();
+    assert_eq!(frame(&s, 60).alive, [0, 0, 2]);
+    assert!(s.change(off(3)).is_err());
 }
 
 #[test]

@@ -67,19 +67,8 @@ pub(crate) struct Drawer {
 /// The texels of a gradient that stands for a texture: one row, as stored in a texture.
 pub(crate) type Row = Box<[[u8; 4]; 64]>;
 
-/// `file` with the switch of some functions, by list and position, turned off.
-fn switched_off(file: &ParticleFile, off: &[(List, usize)]) -> Result<ParticleFile, String> {
-    let mut file = file.clone();
-    file.upgrade().map_err(|e| e.to_string())?;
-    for (list, index) in off {
-        let mut f = file.function_mut(*list, *index).map_err(|e| e.to_string())?;
-        f.set("m_bDisableOperator", &Value::Bool(true)).map_err(|e| e.to_string())?;
-    }
-    Ok(file)
-}
-
-/// Functions to play without, by the path of their file.
-pub(crate) type OffByFile = BTreeMap<String, Vec<(List, usize)>>;
+/// Functions to play without: the system, the list and the position there.
+pub(crate) type Off = (usize, List, usize);
 
 /// An effect with everything it starts, ready to run.
 #[derive(Clone)]
@@ -159,28 +148,28 @@ impl Whole {
 /// What runs: one system on its own, or an effect with everything it starts.
 #[derive(Clone)]
 pub(crate) enum Source {
-    One { path: String, file: Box<ParticleFile>, program: Program },
+    One { file: Box<ParticleFile>, program: Program },
     All(Whole),
 }
 
 impl Source {
-    /// The same without some functions. The files that hold them are not changed.
-    pub fn without(&self, off: &OffByFile) -> Result<Source, String> {
+    /// The same without some functions. The files that hold them are not changed, and a file that plays twice loses them
+    /// only in the systems named.
+    pub fn without(&self, off: &[Off]) -> Result<Source, String> {
         if off.is_empty() {
             return Ok(self.clone());
         }
         match self {
-            Source::One { path, file, .. } => {
-                let program = Program::build(&switched_off(file, off.get(path).map_or(&[], Vec::as_slice))?)?;
-                Ok(Source::One { path: path.clone(), file: file.clone(), program })
+            Source::One { file, .. } => {
+                let own = off.iter().map(|(system, list, index)| (*system == 0).then_some((*list, *index)));
+                let own: Vec<(List, usize)> = own.collect::<Option<_>>().ok_or("The effect has no such system.")?;
+                let program = engine::Program::build_without(file, &own).map_err(|e| e.to_string())?;
+                Ok(Source::One { file: file.clone(), program: Program(Arc::new(program)) })
             }
             Source::All(whole) => {
-                let mut files = BTreeMap::clone(&whole.files);
-                for (path, off) in off {
-                    let file = files.get_mut(path).ok_or("The effect has no such system.")?;
-                    *file = switched_off(file, off)?;
-                }
-                Whole::load(&whole.path, |path| files.get(path).cloned()).map(Source::All)
+                let load = |name: &str| whole.files.get(&compiled(name)).cloned();
+                let effect = engine::Effect::load_without(&whole.path, load, engine::EffectLimits::default(), off).map_err(|e| e.to_string())?;
+                Ok(Source::All(Whole { effect: Arc::new(effect), ..whole.clone() }))
             }
         }
     }

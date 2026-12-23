@@ -39,7 +39,7 @@ fn read(path: &str, files: &dyn Files) -> Result<ParticleFile, String> {
 }
 
 /// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
-fn open(path: &str, file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, number: usize, first: usize) -> Opened {
+fn open(file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, number: usize, first: usize) -> Opened {
     let mut lists = program.lists(file);
     let now = up_to_date(file);
     let mut renderers = Vec::new();
@@ -62,7 +62,7 @@ fn open(path: &str, file: &ParticleFile, program: &Program, textures: &mut Textu
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
     }
-    Opened { system: System { path: path.to_owned(), sheets, first }, lists, renderers }
+    Opened { system: System { sheets, first }, lists, renderers }
 }
 
 impl Effect {
@@ -71,7 +71,7 @@ impl Effect {
         let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
         let file = read(path, &*files)?;
         let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
-        let Opened { system, mut lists, renderers } = open(path, &file, &program, &mut textures, 0, 0);
+        let Opened { system, mut lists, renderers } = open(&file, &program, &mut textures, 0, 0);
         add_settings(&file, &mut lists);
         let children: Vec<Child> = file.system().children().iter().map(|c| child(c, &*files)).collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
@@ -97,7 +97,7 @@ impl Effect {
             probe: None,
         };
         let begins = all_starts(begins, &info.points);
-        let source = Source::One { path: path.to_owned(), file: Box::new(file), program };
+        let source = Source::One { file: Box::new(file), program };
         Ok(Effect { info, source: Some((source, system)), begins, tables, files, pictures })
     }
 
@@ -140,7 +140,7 @@ impl Joint {
             let file = whole.file(&s.path).ok_or("A system of this effect has no file.")?;
             // A renderer's number is its place in the file, so a list with holes needs more room.
             let first = renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
-            let o = open(&s.path, file, &s.program, &mut textures, i, first);
+            let o = open(file, &s.program, &mut textures, i, first);
             // The game places points as the first file says and looks into no other.
             let own = points::of(file, &s.program).begin(&s.program.starts(), Origin::Child);
             followers.extend(points::followers(&s.program));
