@@ -57,7 +57,8 @@ fn open(file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, num
             judge_drawing(p, &d, program);
         }
         let lit = r.blend != "mod2x" && is_lit(&now, d.index);
-        renderers.push(Renderer { index: first + r.index, system: number, lit, ..r });
+        let glow = matches!(stored(&now, d.index, GLOW_ONLY), Some(Value::Bool(true)));
+        renderers.push(Renderer { index: first + r.index, system: number, lit, glow, ..r });
     }
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
@@ -248,9 +249,13 @@ fn up_to_date(file: &ParticleFile) -> ParticleFile {
 
 /// Whether the light of the map falls on a renderer at some time; without a stored amount it does.
 fn is_lit(file: &ParticleFile, index: usize) -> bool {
+    !matches!(stored(file, index, "m_flDiffuseAmount"), Some(Value::FloatInput(i)) if i.source == FloatSource::Literal(0.0))
+}
+
+/// What a renderer stores for a field.
+fn stored(file: &ParticleFile, index: usize, field: &str) -> Option<Value> {
     let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index);
-    let amount = renderer.and_then(|f| f.typed().ok()?.get("m_flDiffuseAmount").ok()?);
-    !matches!(amount, Some(Value::FloatInput(i)) if i.source == FloatSource::Literal(0.0))
+    renderer.and_then(|f| f.typed().ok()?.get(field).ok()?)
 }
 
 fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
@@ -285,8 +290,19 @@ fn lower(p: &mut Part, to: PartState, reason: String) {
 /// Blends whose result does not depend on what is drawn first.
 const ANY_ORDER: [&str; 2] = ["add", "lighten"];
 
+/// Drawn into the glow round bright things and nowhere else.
+const GLOW_ONLY: &str = "m_bOnlyRenderInEffectsBloomPass";
+
 /// Names what the page's own drawing does otherwise than the game, or by a rule that is not proven.
 pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
+    let all = p.reasons.len();
+    p.reasons.retain(|r| !r.contains(GLOW_ONLY));
+    if p.reasons.len() < all {
+        if p.reasons.is_empty() && p.state == PartState::About {
+            p.state = PartState::Exact;
+        }
+        lower(p, PartState::Unsure, "it is seen only as a glow: how the game brings it there is likely, not proven".into());
+    }
     if d.is_feathered() {
         lower(p, PartState::About, "soft edges where it touches the world are not drawn".into());
     }
@@ -380,6 +396,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         sorted: d.is_sorted(),
         gamma_colors: s.gamma_correct_colors,
         lit: false,
+        glow: false,
         animation_rate: s.animation_rate,
         animate_in_fps: s.animate_in_fps,
         blend_frames: s.blend_frames,

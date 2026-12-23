@@ -38,6 +38,8 @@ export type RendererInfo = {
   /** Far to near, else as stored. */
   sorted: boolean;
   gamma_colors: boolean;
+  /** Seen as a glow alone, never sharp. */
+  glow: boolean;
   /** The light of the map falls on it in the game. */
   lit: boolean;
   animation_rate: number;
@@ -174,7 +176,7 @@ function sharedNotes(info: Playable): string[] {
   if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so it does not play." : "The game's random number table was not found. It plays with other numbers, so sizes, places and times differ.");
   if (info.table.state === "new_build") out.push("The game was updated: its random numbers were found, but the rules were checked with the version before.");
   out.push(...pointNotes(info.points));
-  if (info.probe?.lit) out.push("The map lights it in the game. Here the light is white from all sides.");
+  if (info.probe?.lit) out.push("The map lights it in the game. Here it gets one light from all sides: a dim blue as at one place of a map at night, or white.");
   if (info.probe?.broken) out.push(brokenText(info.points.length > 0));
   return out;
 }

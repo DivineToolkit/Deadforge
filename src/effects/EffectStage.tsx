@@ -1,12 +1,12 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
-import { Crosshair, Dices, Grid3x3, MapPin, Pause, Play, RotateCcw, Square, StepBack, StepForward, X } from "lucide-react";
+import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, X } from "lucide-react";
 import { changeEffect, fetchFrames, fetchTexture, stopEffect, type Change, type Off } from "./api";
 import { brokenText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { Player } from "./player";
 import { placedPoints, pointRows, pointSource, type Hand } from "./points";
-import { BACKDROPS, EffectScene, type Backdrop } from "./scene";
+import { BACKDROPS, EffectScene, type Backdrop, type Light } from "./scene";
 
 const RATES = [30, 60, 144, 240];
 const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
@@ -57,6 +57,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   const [backdrop, setBackdrop] = useState<Backdrop>("dark");
   const [grid, setGrid] = useState(true);
   const [exposure, setExposure] = useState(1);
+  const [light, setLight] = useState<Light>("map");
   const [marks, setMarks] = useState(true);
   const rows = pointRows(info, hand).filter((r) => r.is_place && (r.point > 0 || r.byHand));
   const places = useRef(rows);
@@ -92,6 +93,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   useEffect(() => scene.current?.backdrop(backdrop), [backdrop]);
   useEffect(() => scene.current?.floor(grid), [grid]);
   useEffect(() => scene.current?.exposure(exposure), [exposure]);
+  useEffect(() => scene.current?.lit(light), [light]);
   useEffect(() => {
     if (player.current) player.current.speed = speed;
   }, [speed, info]);
@@ -323,6 +325,11 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
           {rows.length > 0 && (
             <button className={"efx-icon" + (marks ? " on" : "")} aria-pressed={marks} aria-label="Control points" title="Show the control points" onClick={() => setMarks(!marks)}>
               <MapPin size={15} />
+            </button>
+          )}
+          {info.probe?.lit && (
+            <button className={"efx-icon" + (light === "map" ? " on" : "")} aria-pressed={light === "map"} aria-label="Light of the map" title={light === "map" ? "Lit dimly, as on a map at night. Click for white light" : "Lit white. Click for the light of a map at night"} onClick={() => setLight(light === "map" ? "white" : "map")}>
+              <Moon size={15} />
             </button>
           )}
           <button className="efx-icon" aria-label="Reset the view" title="Reset the view" onClick={() => scene.current?.aim(info.probe)}>

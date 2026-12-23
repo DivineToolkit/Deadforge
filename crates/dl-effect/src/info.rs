@@ -82,6 +82,8 @@ pub struct Renderer {
     pub gamma_colors: bool,
     /// The light of the map falls on it in the game.
     pub lit: bool,
+    /// Seen as a glow alone, never sharp.
+    pub glow: bool,
     pub animation_rate: f32,
     pub animate_in_fps: bool,
     pub blend_frames: bool,

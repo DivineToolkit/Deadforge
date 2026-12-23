@@ -64,6 +64,23 @@ fn an_effect_that_a_map_lights_is_not_exact() {
 }
 
 #[test]
+fn a_renderer_for_the_glow_alone_is_known() {
+    let opened = |more: Vec<(&'static str, Node)>| {
+        let mut all = vec![("m_nOutputBlendMode", int(1)), ("m_flDiffuseAmount", num(0.0))];
+        all.extend(more);
+        let e = open(files(sprite(all)));
+        let p = &e.info.lists[6].parts[0];
+        (e.info.renderers[0].glow, p.state, p.reasons.clone())
+    };
+    assert_eq!(opened(vec![]), (false, PartState::Exact, vec![]));
+    let (glow, state, reasons) = opened(vec![("m_bOnlyRenderInEffectsBloomPass", yes())]);
+    assert_eq!((glow, state), (true, PartState::Unsure));
+    assert!(matches!(&reasons[..], [r] if r.contains("glow")), "{reasons:?}");
+    let (_, state, reasons) = opened(vec![("m_bOnlyRenderInEffectsBloomPass", yes()), ("m_bRefract", yes())]);
+    assert_eq!((state, reasons.len()), (PartState::About, 2), "{reasons:?}");
+}
+
+#[test]
 fn an_order_that_is_not_proven_is_said() {
     let judged = |more: Vec<(&'static str, Node)>, count| {
         let mut members = sprite(more);

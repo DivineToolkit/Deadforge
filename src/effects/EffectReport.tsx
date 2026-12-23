@@ -22,7 +22,8 @@ const LEVELS = [
   ["Cannot say", "it runs, but by a rule that is not proven from the game yet."],
   ["Missing", "left out here. The game does more than you see."],
   ["Edited preview", "you turned parts off, hid them or moved control points. Your mod does not change."],
-  ["Never shown here", "light of the map, fog, bloom and the final colour grading, so the game looks brighter and softer."],
+  ["Never shown here", "the light of the place where it is cast, fog, and soft edges at walls."],
+  ["The picture itself", "the game's glow and tone curve, as read from its files and shaders. How bright the frame goes into them is worked out, not proven."],
   ["Close up", "the game fades a sprite that fills the view. Zoom out when an effect vanishes."],
 ];
 

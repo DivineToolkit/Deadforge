@@ -3,7 +3,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Playable, Probe, RendererInfo, Vec3 } from "./info";
 import { COLOR_AT, drawOrder, framing, RECORD_BYTES, RECORD_FLOATS, SHEET_SLOTS, type Batch, type Frame, type TexturePacket } from "./packet.ts";
-import { BLEND, MAX_TEXTURES, OUTPUT_FRAGMENT, OUTPUT_VERTEX, spriteFragment, spriteVertex } from "./shaders.ts";
+import { Finish } from "./finish.ts";
+import { beforeCurve, BLEND, MAX_TEXTURES, spriteFragment, spriteVertex } from "./shaders.ts";
 
 /** Metres in an inch: the page's space is in metres. */
 const INCH = 0.0254;
@@ -13,6 +14,16 @@ const toGame = (v: THREE.Vector3, scale = 1) => new THREE.Vector3(v.z, v.x, v.y)
 
 export const BACKDROPS = { dark: 0x0b0a10, grey: 0x6e6e74, light: 0xe6e6ea } as const;
 export type Backdrop = keyof typeof BACKDROPS;
+
+/** What lights a sprite that the map lights. The map's is measured from pictures of one place at night. */
+export const LIGHTS = { map: [0.12, 0.28, 0.47], white: [1, 1, 1] } as const;
+export type Light = keyof typeof LIGHTS;
+
+/** A colour that is seen as `hex` when the picture is finished. */
+function seenAs(hex: number): THREE.Color {
+  const c = new THREE.Color(hex);
+  return c.setRGB(beforeCurve(c.r), beforeCurve(c.g), beforeCurve(c.b));
+}
 
 function graphicsTexture(t: TexturePacket, srgb: boolean, clamp: boolean): THREE.DataTexture {
   const first = t.mips[0];
@@ -93,7 +104,7 @@ export class SpriteLayer {
       sheetFps: { value: info.animate_in_fps },
       sheetBlend: { value: info.blend_frames },
       sheetRate: { value: info.animation_rate },
-      light: { value: new THREE.Vector3(1, 1, 1) },
+      light: { value: new THREE.Vector3(...LIGHTS.map) },
       alphaWindow: { value: new THREE.Vector2(0, 1) },
       blendMode: { value: BLEND[info.blend] },
     };
@@ -177,6 +188,10 @@ export class SpriteLayer {
     }
   }
 
+  lit(by: Light) {
+    this.mesh.material.uniforms.light.value.set(...LIGHTS[by]);
+  }
+
   /** Puts the records on the graphics card in the order for this camera. */
   place(clip: THREE.Matrix4, eye: THREE.Vector3, forward: THREE.Vector3, up: THREE.Vector3) {
     const b = this.batch;
@@ -218,12 +233,14 @@ export class EffectScene {
   /** Something other than a new frame changed the picture. */
   stale = true;
   private renderer: THREE.WebGLRenderer;
-  private target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false });
+  private finish = new Finish();
   private scene = new THREE.Scene();
+  /** What the game draws into the glow alone. */
+  private glow = new THREE.Scene();
+  private light: Light = "map";
   private camera = new THREE.PerspectiveCamera(50, 1, 0.01, 2000);
   private controls: OrbitControls;
   private grid = new THREE.GridHelper(20, 20);
-  private screen: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;
   private layers: SpriteLayer[] = [];
   private uploads: Uploads | null = null;
   private frame: Frame | null = null;
@@ -244,21 +261,6 @@ export class EffectScene {
     const lines = this.grid.material as THREE.LineBasicMaterial;
     Object.assign(lines, { transparent: true, opacity: 0.5, depthWrite: false, depthTest: false });
     this.scene.add(this.grid);
-    const whole = new THREE.BufferGeometry();
-    whole.setAttribute("corner", new THREE.BufferAttribute(CORNERS, 2));
-    whole.setIndex([0, 1, 2, 2, 1, 3]);
-    this.screen = new THREE.Mesh(
-      whole,
-      new THREE.RawShaderMaterial({
-        glslVersion: THREE.GLSL3,
-        uniforms: { map: { value: this.target.texture }, exposure: { value: 1 } },
-        vertexShader: OUTPUT_VERTEX,
-        fragmentShader: OUTPUT_FRAGMENT,
-        depthTest: false,
-        depthWrite: false,
-      }),
-    );
-    this.screen.frustumCulled = false;
     this.backdrop("dark");
     this.watch = new ResizeObserver(() => this.resize());
     this.watch.observe(host);
@@ -270,17 +272,17 @@ export class EffectScene {
     if (!w || !h) return;
     this.renderer.setSize(w, h);
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    this.target.setSize(size.x, size.y);
+    this.finish.setSize(size.x, size.y);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.stale = true;
   }
 
   backdrop(b: Backdrop) {
-    this.scene.background = new THREE.Color(BACKDROPS[b]);
+    this.scene.background = seenAs(BACKDROPS[b]);
     const lines = this.grid.material as THREE.LineBasicMaterial;
     lines.vertexColors = false;
-    lines.color.set(b === "dark" ? 0x5a4b78 : b === "grey" ? 0x46464c : 0x9a9aa6);
+    lines.color.copy(seenAs(b === "dark" ? 0x5a4b78 : b === "grey" ? 0x46464c : 0x9a9aa6));
     lines.needsUpdate = true;
     this.stale = true;
   }
@@ -291,7 +293,13 @@ export class EffectScene {
   }
 
   exposure(v: number) {
-    this.screen.material.uniforms.exposure.value = v;
+    this.finish.exposure = v;
+    this.stale = true;
+  }
+
+  lit(by: Light) {
+    this.light = by;
+    this.layers.forEach((l) => l.lit(by));
     this.stale = true;
   }
 
@@ -329,13 +337,14 @@ export class EffectScene {
     this.clear();
     const uploads = (this.uploads = new Uploads(textures));
     this.layers = info.renderers.map((r) => new SpriteLayer(r, uploads));
-    this.layers.forEach((l) => this.scene.add(l.mesh));
+    this.layers.forEach((l) => (l.info.glow ? this.glow : this.scene).add(l.mesh));
+    this.lit(this.light);
     this.stale = true;
   }
 
   clear() {
     for (const l of this.layers) {
-      this.scene.remove(l.mesh);
+      l.mesh.removeFromParent();
       l.dispose();
     }
     this.layers = [];
@@ -386,10 +395,11 @@ export class EffectScene {
     const forward = toGame(this.camera.getWorldDirection(new THREE.Vector3())).normalize();
     const up = toGame(new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion)).normalize();
     for (const l of this.layers) l.place(clip, eye, forward, up);
-    this.renderer.setRenderTarget(this.target);
+    this.renderer.setRenderTarget(this.finish.frame);
     this.renderer.render(this.scene, this.camera);
-    this.renderer.setRenderTarget(null);
-    this.renderer.render(this.screen, this.camera);
+    this.renderer.setRenderTarget(this.finish.glow);
+    this.renderer.render(this.glow, this.camera);
+    this.finish.show(this.renderer);
   }
 
   dispose() {
@@ -397,9 +407,7 @@ export class EffectScene {
     this.watch.disconnect();
     this.controls.dispose();
     this.grid.dispose();
-    this.screen.geometry.dispose();
-    this.screen.material.dispose();
-    this.target.dispose();
+    this.finish.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

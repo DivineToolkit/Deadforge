@@ -225,13 +225,59 @@ in vec2 corner;
 out vec2 uv;
 void main() { uv = corner; gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0); }`;
 
-/** Linear light to the screen: brighter than white is cut off. */
-export const OUTPUT_FRAGMENT = `precision highp float;
+/** How much each size of the glow gives, from narrow to wide. */
+export const BLOOM_WEIGHTS = [0, 0.0703, 0.1811, 0.3, 0.4487];
+const BLOOM_STRENGTH = 0.5;
+
+/** What glows: the part of the frame above white, and `glow` as it is. */
+export const BLOOM_SOURCE = `precision highp float;
+uniform sampler2D map, glow;
+uniform vec2 texel;
+in vec2 uv;
+out vec4 shown;
+void main() {
+  vec3 c = 0.25 * (min(texture(map, uv - texel).rgb, 65000.0) + min(texture(map, uv + texel).rgb, 65000.0)
+    + min(texture(map, uv + vec2(texel.x, 0.0 - texel.y)).rgb, 65000.0) + min(texture(map, uv + vec2(0.0 - texel.x, texel.y)).rgb, 65000.0));
+  float bright = clamp((dot(c, vec3(0.3, 0.59, 0.11)) - 1.0) / 0.999, 0.0, 1.0);
+  shown = vec4(min(c * bright + texture(glow, uv).rgb, 65000.0), 1.0);
+}`;
+
+export const BLOOM_BLUR = `precision highp float;
 uniform sampler2D map;
+uniform vec2 along;
+in vec2 uv;
+out vec4 shown;
+void main() {
+  shown = texture(map, uv - 2.196197 * along) * 0.121597 + texture(map, uv - 0.430063 * along) * 0.529213
+    + texture(map, uv + along) * 0.227595 + texture(map, uv + 2.196197 * along) * 0.121597;
+}`;
+
+export const BLOOM_JOIN = `precision highp float;
+uniform sampler2D own, wider;
+uniform vec2 weights;
+in vec2 uv;
+out vec4 shown;
+void main() { shown = texture(own, uv) * weights.x + texture(wider, uv) * weights.y; }`;
+
+/** The game's curve on the normal map. That the frame is taken times 2^0.8992 and white is the curve's end is inferred. */
+const CURVE = { a: 0.3538, b: 0.3258, cb: 0.082362, df: 0.544672, white: 3.9996, end: 0.797756, bloom: 2.8, frame: 5.22209 };
+
+/** The linear light that the curve turns into `seen`, also linear and below 1. */
+export function beforeCurve(seen: number): number {
+  const y = seen * CURVE.end;
+  const [p, q] = [CURVE.a * (1 - y), CURVE.cb - y * CURVE.b];
+  return (Math.sqrt(q * q + 4 * p * y * CURVE.df) - q) / (2 * p) / CURVE.frame;
+}
+
+/** Linear light to the screen as the game does it, for each channel on its own. */
+export const OUTPUT_FRAGMENT = `precision highp float;
+uniform sampler2D map, bloom;
 uniform float exposure;
 in vec2 uv;
 out vec4 shown;
 void main() {
-  vec3 c = clamp(texture(map, uv).rgb * exposure, 0.0, 1.0);
+  vec3 x = exposure * (${CURVE.frame} * min(texture(map, uv).rgb, 65000.0) + ${CURVE.bloom * BLOOM_STRENGTH} * texture(bloom, uv).rgb);
+  x = clamp(x, 0.0, ${CURVE.white});
+  vec3 c = clamp(x * (${CURVE.a} * x + ${CURVE.cb}) / (x * (${CURVE.a} * x + ${CURVE.b}) + ${CURVE.df}) / ${CURVE.end}, 0.0, 1.0);
   shown = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);
 }`;

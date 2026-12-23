@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { PARAMS, RECORD_BYTES, RECORD_FLOATS } from "../src/effects/packet.ts";
-import { SpriteLayer, Uploads } from "../src/effects/scene.ts";
+import { LIGHTS, SpriteLayer, Uploads } from "../src/effects/scene.ts";
 
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
 const use = (texture, over = {}) => ({ texture, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, ...over });
@@ -60,4 +60,13 @@ test("far sprites are drawn first, each with its own colour", () => {
   for (const i of [0, 30, 69]) assert.deepEqual([g.attributes.origin.getX(i), g.attributes.color.array[i * 4]], [69 - i, 69 - i]);
   layer.show(null);
   assert.equal(g.instanceCount, 0);
+});
+
+test("the light of the map is dim, and white on demand", () => {
+  const layer = new SpriteLayer(renderer(), new Uploads([picture()]));
+  const light = () => uniforms(layer).light.value.toArray();
+  assert.deepEqual(light(), LIGHTS.map);
+  assert.ok(Math.max(...LIGHTS.map) < 1.5 && LIGHTS.map[2] > LIGHTS.map[0], "bluish");
+  layer.lit("white");
+  assert.deepEqual(light(), [1, 1, 1]);
 });
