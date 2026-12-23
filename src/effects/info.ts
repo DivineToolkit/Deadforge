@@ -72,11 +72,14 @@ export type PointUse = {
   /** Read as a place, and as a number or colour. */
   is_place: boolean;
   is_value: boolean;
+  /** Who reads it; of point 0 only who does so while particles live. */
   classes: string[];
   start: Vec3;
   from: Origin;
   /** What the game attaches it to, such as "follows the origin of the hero". */
   attach: string | null;
+  /** It goes on moving with that. */
+  follows: boolean;
 };
 export type TextureInfo = { name: string; error: string | null; width: number; height: number; sequences: number; frames: number };
 /** What the viewport needs, for one system or for several that play together. */
@@ -175,6 +178,10 @@ function sharedNotes(info: Playable): string[] {
   if (info.probe?.broken) out.push(brokenText(info.points.length > 0));
   return out;
 }
+
+/** What an effect that is carried around does otherwise in the game: said even when all of it is exact. */
+export const standText = ({ stand }: Pick<Playable, "stand">): string | null =>
+  stand.follows && stand.classes.length ? "In the game it moves with what it is attached to. Here it stands still, so trails and spread can look different." : null;
 
 /** Why sprites are left out. */
 export const brokenText = (hasPoints: boolean) =>

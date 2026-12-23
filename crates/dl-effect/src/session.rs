@@ -11,8 +11,7 @@ use serde::Deserialize;
 use crate::info::Probe;
 use crate::open::Picture;
 use crate::packet::{Frames, Head};
-use crate::sim::{Cast, Drawn, OffByFile, Play, Sheets, Source, Tables};
-use crate::starts::Start;
+use crate::sim::{Cast, Drawn, OffByFile, Play, Sheets, Source, Start, Tables};
 use crate::{texture, Files};
 
 /// A reply stops growing here; one frame always fits.
@@ -163,12 +162,10 @@ impl Saved {
 /// The effect at its begin.
 fn begin(source: &Source, tables: &Tables, cast: Cast, starts: &[Start], hand: &[Placed]) -> Result<Play, String> {
     let mut play = Play::new(source, tables, cast)?;
-    // The game always says where an effect stands.
-    play.place(0, [0.0; 3], [0.0; 3]);
-    starts.iter().for_each(|s| play.place(s.point, s.at, s.angles));
+    starts.iter().for_each(|s| play.place(s));
     for p in hand {
-        let angles = starts.iter().find(|s| s.point == p.point).map_or([0.0; 3], |s| s.angles);
-        play.place(p.point, p.at, angles);
+        let start = starts.iter().find(|s| s.point == p.point);
+        play.place(&start.map_or_else(|| Start::new(p.point, p.at), |s| s.moved(p.at)));
     }
     Ok(play)
 }

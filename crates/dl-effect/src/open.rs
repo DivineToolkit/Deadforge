@@ -1,6 +1,5 @@
 //! Opening an effect: what it is made of, and what the preview can show of it.
 
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use s2_particle::typed::{FloatSource, Value};
@@ -10,8 +9,7 @@ use crate::info::{
     Child, Counts, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Table, TableState, Texture, TextureUse,
 };
 use crate::session::{Session, System};
-use crate::sim::{Drawer, Program, Row, Sheets, Source, Tables, Whole};
-use crate::starts::{self, Start};
+use crate::sim::{Drawer, Program, Row, Sheets, Source, Start, Tables, Whole};
 use crate::{compiled, points, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
@@ -80,7 +78,7 @@ impl Effect {
         let mut active = lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
         let whole = children.iter().all(|c| c.disabled);
         let asks = program.system();
-        let begins = starts::of(&file);
+        let begins = program.starts();
         let points = points::of(&file, &program).begin(&begins, Origin::File).needed();
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
         let Textures { list, pictures, .. } = textures;
@@ -92,7 +90,7 @@ impl Effect {
             system: asks,
             children,
             points,
-            stand: points::stand(&begins),
+            stand: points::stand(&begins, points::followers(&program)),
             textures: list,
             renderers,
             max_particles: program.max_particles(),
@@ -133,23 +131,24 @@ impl Joint {
         let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
         let mut points = points::Points::default();
         let (mut systems, mut members, mut renderers) = (Vec::new(), Vec::<Member>::new(), Vec::<Renderer>::new());
-        let (mut counts, mut asks, mut begins, mut lowered) = (Counts::default(), Vec::new(), Vec::new(), Vec::new());
-        // The points each system or one above it places.
-        let mut placed = Vec::<BTreeSet<i64>>::new();
+        let (mut counts, mut asks, mut lowered) = (Counts::default(), Vec::new(), Vec::new());
+        // What each system or one above it sets of points.
+        let mut placed = Vec::<points::Parts>::new();
+        let begins = whole.starts();
+        let mut followers = Vec::new();
         for (i, s) in whole.systems().into_iter().enumerate() {
             let file = whole.file(&s.path).ok_or("A system of this effect has no file.")?;
             // A renderer's number is its place in the file, so a list with holes needs more room.
             let first = renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
             let o = open(&s.path, file, &s.program, &mut textures, i, first);
-            if i == 0 {
-                // The game places points as the first file says and looks into no other.
-                begins = starts::of(file);
-            }
-            let own = points::of(file, &s.program).begin(&starts::of(file), Origin::Child);
+            // The game places points as the first file says and looks into no other.
+            let own = points::of(file, &s.program).begin(&s.program.starts(), Origin::Child);
+            followers.extend(points::followers(&s.program));
             let above = s.parent.and_then(|p| Some((placed.get(p)?, members.get(p)?)));
-            let known: BTreeSet<i64> = above.map(|(p, _)| p).into_iter().flatten().chain(&own.places).copied().collect();
+            let mut known = above.map(|(p, _)| p.clone()).unwrap_or_default();
+            points::add_parts(&mut known, own.places.clone().into_iter().chain(whole.given(i)));
             let place = above.map(|(_, m)| m.place.iter().copied().chain([s.child]).collect()).unwrap_or_default();
-            own.reads.into_values().filter(|p| !known.contains(&p.point)).for_each(|p| points.merge(p));
+            own.beyond(&known).into_iter().for_each(|p| points.merge(p));
             placed.push(known);
             counts.add(&Counts::of(&o.lists));
             why_lowered(&o.lists, &mut lowered);
@@ -160,6 +159,8 @@ impl Joint {
         }
         asks.sort();
         asks.dedup();
+        followers.sort();
+        followers.dedup();
         let points: Vec<PointUse> = points.begin(&begins, Origin::File).reads.into_values().collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
@@ -173,7 +174,7 @@ impl Joint {
             unproven,
             missing: whole.missing(),
             system: asks,
-            stand: points::stand(&begins),
+            stand: points::stand(&begins, followers),
             textures: textures.list,
             renderers,
             probe: None,
@@ -226,7 +227,7 @@ pub(crate) fn settle(exact: &mut bool, probe: &mut Probe, renderers: &[Renderer]
 /// The points the file places, and a place for those it reads without.
 fn all_starts(mut begins: Vec<Start>, points: &[PointUse]) -> Vec<Start> {
     for p in points.iter().filter(|p| p.from != Origin::File) {
-        begins.extend(usize::try_from(p.point).map(|point| Start { point, at: p.start, angles: [0.0; 3], attach: None }));
+        begins.extend(usize::try_from(p.point).map(|point| Start::new(point, p.start)));
     }
     begins
 }

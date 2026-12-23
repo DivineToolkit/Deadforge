@@ -1,7 +1,7 @@
 // Whether what plays is the game's effect, and why not.
 import { useState } from "react";
 import { CircleCheck, CircleHelp, Pencil, TriangleAlert } from "lucide-react";
-import { countParts, countText, differences, jointNotes, type EffectInfo, type JointInfo, type Verdict } from "./info";
+import { countParts, countText, differences, jointNotes, standText, type EffectInfo, type JointInfo, type Verdict } from "./info";
 import { plainName } from "./classes";
 import { STATE } from "./EffectParts";
 import { leftOut, rowsOf, type Node } from "./tree";
@@ -52,6 +52,8 @@ export default function EffectReport({ verdict, info, joint, node, ended, seeded
   const out = joint && node ? rowsOf(node).flatMap((r) => ((why) => (why ? [`${effectName(r.node.path) || "A child"}: ${why}.`] : []))(leftOut(node, r.place))) : [];
   const notes = joint ? [...jointNotes(joint), ...(out.length ? [`Not played: ${out.join(" ")}`] : [])] : info ? differences(info) : [];
   if (seeded) notes.push("You chose a fixed seed. The game deals its random values without one, so no cast in the game looks exactly like this.");
+  const carried = (joint ?? info) && standText((joint ?? info)!);
+  if (carried) notes.push(carried);
   if (ended) notes.push("You told it to end. How abilities do that was read from the game's code only in part, so the ending may differ.");
   const missing = info?.lists.flatMap((l) => l.parts).filter((p) => p.state === "missing") ?? [];
   const session = (joint ?? info)?.session;

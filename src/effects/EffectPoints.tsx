@@ -52,7 +52,7 @@ function PointFields({ row, set }: { row: PointRow; set: (at: Vec3 | null) => vo
       </div>
       <p className="muted small">
           {pointSource(row)}
-          {names.length > 0 && ` Read by: ${names.join(", ")}.`}
+          {names.length > 0 && ` ${row.point ? "Read by" : "Read while it plays by"}: ${names.join(", ")}.`}
       </p>
     </li>
   );

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countParts, countText, differences, jointNotes, nothingSeen, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, differences, jointNotes, nothingSeen, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
 const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "guess", attach: null });
@@ -66,6 +66,14 @@ test("an effect with what it starts is judged by all its systems", () => {
   assert.equal(verdict({ ...order, missing: ["a"] }, false), "not");
   const gone = joint({ missing: ["particles/a/gone.vpcf_c"], system: ["a snapshot"] });
   assert.deepEqual([verdict(gone, false), jointNotes(gone)], ["not", ["Not in the game's files: gone.", "a snapshot"]]);
+});
+
+test("an effect that is carried around says that it stands still here", () => {
+  const stand = (classes, follows) => ({ stand: { ...point(0), classes, follows } });
+  assert.match(standText(stand(["C_OP_PositionLock"], true)), /moves with what it is attached to/);
+  assert.equal(standText(stand([], true)), null);
+  assert.equal(standText(stand(["C_OP_PositionLock"], false)), null, "it is put somewhere in the world");
+  assert.equal(verdict(info({ exact: true, ...stand(["C_OP_PositionLock"], true) }), false), "exact");
 });
 
 test("an empty picture has a reason", () => {

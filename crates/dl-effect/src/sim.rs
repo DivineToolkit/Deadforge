@@ -12,6 +12,7 @@ use s2_particle_sim::draw::{BlendMode, DrawList, Feathering, Orientation, Render
 use crate::compiled;
 use crate::info::{Part, PartList, PartState, Runs, TableState};
 use crate::packet::{put_f32s, put_u32, PARAMS, TEXTURE_PARAMS};
+use crate::points;
 
 /// The `particles.dll` the rules were worked out from: its length and hash.
 const TRACED: (usize, &str) = (6_125_720, "6b5fc218b59281c028a17bdce96c0199e0cf1c97d6b5664804de428cc41f8302");
@@ -132,6 +133,20 @@ impl Whole {
         self.effect.systems().iter().enumerate().map(below).collect()
     }
 
+    pub fn starts(&self) -> Vec<Start> {
+        Start::all(self.effect.start(Some(CONFIGURATION)))
+    }
+
+    /// The parts of points that the one above system `i` sets for it alone.
+    pub fn given(&self, i: usize) -> Vec<(i64, u8)> {
+        let runs = |p: &engine::ChildPoint| {
+            let above = self.effect.systems().get(p.system).map(|s| s.program.report());
+            above.and_then(|r| r.functions.iter().find(|f| f.path == p.function)).is_some_and(|f| !matches!(f.state, engine::State::Missing(_)))
+        };
+        let of_it = self.effect.child_points().into_iter().filter(|p| p.child == i && runs(p));
+        of_it.map(|p| (p.point as i64, points::part(None, p.kind, true))).collect()
+    }
+
     pub fn missing(&self) -> Vec<String> {
         self.effect.missing().iter().map(|n| compiled(n)).collect()
     }
@@ -189,6 +204,10 @@ impl Program {
 
     pub fn max_particles(&self) -> usize {
         self.0.definition().max_particles
+    }
+
+    pub fn starts(&self) -> Vec<Start> {
+        Start::all(self.0.start(Some(CONFIGURATION)))
     }
 
     /// The seven lists of `file`, which it was built from, with how each function runs.
@@ -304,6 +323,69 @@ impl Drawer {
     }
 }
 
+/// The set of control points that the game takes when an ability names none.
+const CONFIGURATION: &str = "game";
+
+/// A control point at the begin. There is no hero here: what is attached to one stands as if it were at the origin.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Start {
+    pub point: usize,
+    place: engine::ControlPoint,
+    /// The effect's file says it.
+    pub filed: bool,
+    /// What the game attaches it to; `None` for a fixed place.
+    pub attach: Option<String>,
+    /// It goes on moving with that.
+    pub follows: bool,
+}
+
+impl Start {
+    pub fn new(point: usize, at: [f32; 3]) -> Start {
+        Start { point, place: engine::ControlPoint::at(at), filed: false, attach: None, follows: false }
+    }
+
+    /// Those that are somewhere, by what the file or the game's habit says.
+    fn all(start: engine::Start) -> Vec<Start> {
+        let known = start.points.into_iter().filter(|p| p.origin != engine::Origin::Unknown);
+        let one = |p: engine::StartPoint| Start {
+            point: p.point,
+            place: p.at(&engine::ControlPoint::default()),
+            filed: p.origin == engine::Origin::File,
+            attach: attached(&p),
+            follows: p.follows && p.anchor != engine::Anchor::Scene,
+        };
+        known.map(one).collect()
+    }
+
+    pub fn at(&self) -> [f32; 3] {
+        self.place.position
+    }
+
+    /// Turned as it is, at another place.
+    pub fn moved(&self, at: [f32; 3]) -> Start {
+        Start { place: engine::ControlPoint { position: at, ..self.place }, ..self.clone() }
+    }
+}
+
+fn attached(p: &engine::StartPoint) -> Option<String> {
+    let whose = if p.entity.eq_ignore_ascii_case("parent") { "the owner's parent" } else { "the hero" };
+    let what = match &p.anchor {
+        engine::Anchor::Scene => return None,
+        engine::Anchor::Model if p.origin == engine::Origin::Default => "what the effect plays on".into(),
+        engine::Anchor::Model => format!("the origin of {whose}"),
+        engine::Anchor::RootBone => format!("the root bone of {whose}"),
+        engine::Anchor::Attachment(name) => format!("\"{name}\" on {whose}"),
+        engine::Anchor::Eyes => format!("the eyes of {whose}"),
+        engine::Anchor::Overhead => format!("a point above {whose}"),
+        engine::Anchor::Center => format!("the centre of {whose}"),
+        engine::Anchor::Camera => "the camera".into(),
+        engine::Anchor::Water => format!("the water below {whose}"),
+        engine::Anchor::HealthBar => format!("the health bar of {whose}"),
+        _ => "a place only the game knows".into(),
+    };
+    Some(format!("{} {what}", if p.follows { "follows" } else { "begins at" }))
+}
+
 /// How the random values of one play are dealt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cast {
@@ -316,8 +398,6 @@ pub enum Cast {
 /// A running effect. A clone runs on as the original does.
 #[derive(Clone)]
 pub(crate) struct Play(engine::Sim);
-
-pub(crate) const POINTS: usize = engine::POINTS;
 
 /// One frame as the simulation gives it; its buffers are reused.
 #[derive(Default)]
@@ -360,10 +440,8 @@ impl Play {
         self.0.is_finished()
     }
 
-    /// Puts a control point somewhere, turned by pitch, yaw and roll in degrees.
-    pub fn place(&mut self, point: usize, at: [f32; 3], angles: [f32; 3]) {
-        let p = engine::ControlPoint::at(at);
-        self.0.set_point(point, if angles == [0.0; 3] { p } else { p.turned(engine::math::from_angles(angles)) });
+    pub fn place(&mut self, p: &Start) {
+        self.0.set_point(p.point, p.place);
     }
 
     /// Tells it to end, as abilities do; what it started hears of it as in the game.

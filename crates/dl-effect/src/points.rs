@@ -1,15 +1,14 @@
 //! The control points an effect needs from outside, by the toolkit's report, and where the preview begins them.
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use s2_kv3::NodeRef;
-use s2_particle::ParticleFile;
+use s2_particle::{List, ParticleFile};
 use s2_particle_sim::{FunctionReport, PointKind, Reason, State};
 
 use crate::info::{Origin, PointUse};
-use crate::sim::Program;
-use crate::starts::Start;
+use crate::sim::{Program, Start};
 
 /// Whose points are those the system itself names.
 const SYSTEM: &str = "CParticleSystemDefinition";
@@ -17,25 +16,55 @@ const SYSTEM: &str = "CParticleSystemDefinition";
 /// Two metres: where a target stands when nothing says where it is.
 const AHEAD: f32 = 78.74;
 
+/// Which parts of points are meant, by point: a bit for each number of its place, for the way it is turned, and for what
+/// it carries.
+pub(crate) type Parts = BTreeMap<i64, u8>;
+const PLACE: u8 = 0b111;
+const TURN: u8 = 0b1000;
+const CARRIED: u8 = 0b1_0000;
+
+/// What a use reads or sets of a point.
+pub(crate) fn part(component: Option<usize>, kind: PointKind, sets: bool) -> u8 {
+    match (component, kind) {
+        (Some(c), _) => 1 << c.min(2),
+        (None, PointKind::Snapshot | PointKind::Model) => CARRIED,
+        (None, PointKind::Orientation) => TURN,
+        (None, PointKind::Placement) if sets => PLACE | TURN,
+        _ => PLACE,
+    }
+}
+
+pub(crate) fn add_parts(to: &mut Parts, more: impl IntoIterator<Item = (i64, u8)>) {
+    more.into_iter().for_each(|(p, parts)| *to.entry(p).or_default() |= parts);
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Points {
     pub reads: BTreeMap<i64, PointUse>,
-    /// Points it puts somewhere itself.
-    pub places: BTreeSet<i64>,
+    needs: Parts,
+    /// What it sets of points itself.
+    pub places: Parts,
 }
 
 impl Points {
     /// The points it needs from outside.
     pub fn needed(&self) -> Vec<PointUse> {
-        self.reads.values().filter(|p| !self.places.contains(&p.point)).cloned().collect()
+        self.beyond(&self.places)
+    }
+
+    /// The points of which it reads a part that nobody has set.
+    pub fn beyond(&self, set: &Parts) -> Vec<PointUse> {
+        let is_open = |p: &i64| self.needs.get(p).copied().unwrap_or(0) & !set.get(p).copied().unwrap_or(0) != 0;
+        self.reads.values().filter(|p| is_open(&p.point)).cloned().collect()
     }
 
     /// Puts the points it reads where a file says.
     pub fn begin(mut self, starts: &[Start], from: Origin) -> Points {
-        for s in starts {
+        for s in starts.iter().filter(|s| s.filed) {
             if let Some(p) = self.reads.get_mut(&(s.point as i64)) {
-                (p.start, p.from) = (s.at, from);
+                (p.start, p.from) = (s.at(), from);
                 p.attach = s.attach.clone().filter(|_| from == Origin::File);
+                p.follows = s.follows && p.attach.is_some();
             }
         }
         self
@@ -66,7 +95,7 @@ impl Points {
         if !(1..64).contains(&point) {
             return;
         }
-        let new = || PointUse { point, is_place, is_value: !is_place, classes: Vec::new(), start, from: Origin::Guess, attach: None };
+        let new = || PointUse { point, is_place, is_value: !is_place, classes: Vec::new(), start, from: Origin::Guess, attach: None, follows: false };
         let p = self.reads.entry(point).or_insert_with(new);
         if is_place && !p.is_place {
             p.start = start;
@@ -79,26 +108,49 @@ impl Points {
     }
 }
 
-/// Point 0, where the effect stands.
-pub(crate) fn stand(starts: &[Start]) -> PointUse {
+/// Classes that look at point 0 while particles live, so that the effect looks otherwise when it moves.
+pub(crate) fn followers(program: &Program) -> Vec<String> {
+    let functions = || program.report().functions.iter().filter(runs);
+    let of = |f: &FunctionReport, l: List| f.path.to_string().starts_with(&format!("{}[", l.key()));
+    let lasts = functions().any(|f| of(f, List::Emitters) && f.class != "C_OP_InstantaneousEmitter");
+    let later = |f: &&FunctionReport| match () {
+        () if of(f, List::Emitters) => false,
+        () if of(f, List::Initializers) => lasts || f.class == "C_INIT_InheritVelocity",
+        () => true,
+    };
+    let reads = |f: &&FunctionReport| f.points.iter().any(|u| u.point == 0 && u.reads && !u.of_children);
+    let mut out: Vec<String> = Vec::new();
+    for f in functions().filter(reads).filter(later) {
+        if !out.contains(&f.class) {
+            out.push(f.class.clone());
+        }
+    }
+    out
+}
+
+fn runs(f: &&FunctionReport) -> bool {
+    !f.disabled && f.state != State::Missing(Reason::Dropped)
+}
+
+/// Point 0, where the effect stands. `classes` are its [`followers`].
+pub(crate) fn stand(starts: &[Start], classes: Vec<String>) -> PointUse {
     let start = starts.iter().find(|s| s.point == 0);
     PointUse {
         point: 0,
         is_place: true,
         is_value: false,
-        classes: Vec::new(),
-        start: start.map_or([0.0; 3], |s| s.at),
-        from: if start.is_some() { Origin::File } else { Origin::Guess },
+        classes,
+        start: start.map_or([0.0; 3], Start::at),
+        from: if start.is_some_and(|s| s.filed) { Origin::File } else { Origin::Guess },
         attach: start.and_then(|s| s.attach.clone()),
+        follows: start.is_some_and(|s| s.follows),
     }
 }
 
-/// What `file`, from which `program` was built, reads and places. What it places for its children only is not looked at, so
-/// a child then still asks for it.
+/// What `file`, from which `program` was built, reads and places. What it places for its children only is not looked at.
 pub(crate) fn of(file: &ParticleFile, program: &Program) -> Points {
     let mut out = Points::default();
     let report = program.report();
-    let runs = |f: &&FunctionReport| !f.disabled && f.state != State::Missing(Reason::Dropped);
     let own = report.points.iter().map(|p| (SYSTEM, None, p));
     let parts = report.functions.iter().filter(runs).flat_map(|f| f.points.iter().map(move |p| (f.class.as_str(), Some(f), p)));
     for (class, f, u) in own.chain(parts).filter(|(.., u)| !u.of_children) {
@@ -111,8 +163,9 @@ pub(crate) fn of(file: &ParticleFile, program: &Program) -> Points {
                 kind => kind.usual(),
             };
             out.add(point, is_place, start, class);
+            add_parts(&mut out.needs, [(point, part(u.component, u.kind, false))]);
         } else if u.sets && !f.is_some_and(|f| matches!(f.state, State::Missing(_))) {
-            out.places.insert(point);
+            add_parts(&mut out.places, [(point, part(u.component, u.kind, true))]);
         }
     }
     out

@@ -7,7 +7,7 @@ export type Hand = Record<number, Vec3>;
 /** The engine has this many. */
 export const POINTS = 64;
 
-const ADDED: Omit<PointUse, "point"> = { is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "guess", attach: null };
+const ADDED: Omit<PointUse, "point"> = { is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "guess", attach: null, follows: false };
 
 type Pointed = Pick<Playable, "points" | "stand">;
 export type PointRow = PointUse & { at: Vec3; byHand: boolean };

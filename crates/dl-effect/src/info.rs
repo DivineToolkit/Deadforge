@@ -143,13 +143,15 @@ pub struct PointUse {
     /// Read as a place, and as a number or colour.
     pub is_place: bool,
     pub is_value: bool,
-    /// Who reads it.
+    /// Who reads it; of point 0 only who does so after a particle is made.
     pub classes: Vec<String>,
     /// Where it is when the effect begins.
     pub start: [f32; 3],
     pub from: Origin,
     /// What the game attaches it to, when its file says so.
     pub attach: Option<String>,
+    /// It goes on moving with that.
+    pub follows: bool,
 }
 
 /// Who says where a control point begins.

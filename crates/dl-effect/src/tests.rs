@@ -584,6 +584,94 @@ fn points_begin_where_the_file_says() {
     assert_eq!(sizes(vec![(1, 12.0), (2, 4.0)]), (vec![Origin::File; 2], vec![12.0, 4.0]));
 }
 
+/// A driver of the configuration `name`.
+fn driver(point: i64, kind: &str, x: f64, more: Vec<(&'static str, Node)>) -> Node {
+    let mut m = vec![("m_iControlPoint", int(point)), ("m_vecOffset", arr(vec![num(x), num(0.0), num(0.0)]))];
+    if !kind.is_empty() {
+        m.push(("m_iAttachType", s(kind)));
+    }
+    m.extend(more);
+    obj(m)
+}
+
+/// Operators that look at these points.
+fn looks(points: &[i64]) -> Vec<(&'static str, Node)> {
+    let mut m = burst(1, GLOW);
+    m.retain(|(k, _)| *k != "m_Operators");
+    let look = |p: &i64| class("C_OP_PositionLock", vec![("m_TransformInput", obj(vec![("m_nType", s("PT_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(*p))]))]);
+    m.push(("m_Operators", arr(points.iter().map(look).collect())));
+    m
+}
+
+#[test]
+fn a_point_says_what_it_follows() {
+    let at = |configs: Vec<(&str, Vec<Node>)>| {
+        let mut m = looks(&[1, 2, 3, 4]);
+        m.push(("m_controlPointConfigurations", arr(configs.into_iter().map(|(n, d)| obj(vec![("m_name", s(n)), ("m_drivers", arr(d))])).collect())));
+        let i = open(files(m)).info;
+        i.points.into_iter().filter(|p| p.from == Origin::File).map(|p| (p.point, p.start[0], p.attach, p.follows)).collect::<Vec<_>>()
+    };
+    let fixed = |x| vec![driver(1, "PATTACH_WORLDORIGIN", x, vec![])];
+    assert_eq!(at(vec![("preview", fixed(2.0)), ("GAME", fixed(3.0))]), [(1, 3.0, None, false)], "the game's own goes first");
+    assert_eq!(at(vec![("anim", fixed(1.0)), ("Preview", fixed(2.0))]), [(1, 2.0, None, false)]);
+    assert_eq!(at(vec![("anim", fixed(1.0))]), []);
+    let bone = || vec![("m_attachmentName", s("hand_r"))];
+    let all = vec![
+        driver(1, "PATTACH_POINT", 5.0, bone()),
+        driver(2, "PATTACH_WORLDORIGIN", 5.0, vec![]),
+        driver(2, "PATTACH_POINT_FOLLOW", 6.0, bone()),
+        driver(3, "", 7.0, vec![("m_entityName", s("parent"))]),
+        driver(4, "PATTACH_ROOTBONE_FOLLOW", 8.0, vec![]),
+    ];
+    let expected = [
+        (1, 5.0, "begins at \"hand_r\" on the hero", false),
+        (2, 6.0, "follows \"hand_r\" on the hero", true),
+        (3, 7.0, "follows the origin of the owner's parent", true),
+        (4, 0.0, "follows the root bone of the hero", true),
+    ];
+    assert_eq!(at(vec![("preview", all)]), expected.map(|(p, x, t, f)| (p, x, Some(t.to_owned()), f)));
+}
+
+#[test]
+fn what_looks_at_point_0_later_is_named() {
+    let stand = |m| open(files(m)).info.stand;
+    let (still, moves) = (stand(burst(1, GLOW)), stand(looks(&[0])));
+    // The sphere looks once, when all are made.
+    assert_eq!((still.classes, still.follows), (vec![], true));
+    assert_eq!((moves.classes, moves.attach.as_deref()), (vec!["C_OP_PositionLock".to_owned()], Some("follows what the effect plays on")));
+    let mut lasting = burst(1, GLOW);
+    lasting.retain(|(k, _)| *k != "m_Emitters");
+    lasting.push(("m_Emitters", arr(vec![class("C_OP_ContinuousEmitter", vec![])])));
+    assert_eq!(stand(lasting).classes, ["C_INIT_CreateWithinSphereTransform"], "it leaves a trail");
+}
+
+#[test]
+fn a_point_that_is_set_only_in_part_is_still_asked_for() {
+    let asked = |fields: &[i64]| {
+        let sets = |f: &i64| class("C_OP_RemapSpeedtoCP", vec![("m_nInControlPointNumber", int(0)), ("m_nOutControlPointNumber", int(1)), ("m_nField", int(*f))]);
+        let mut m = looks(&[1]);
+        m.push(("m_PreEmissionOperators", arr(fields.iter().map(sets).collect())));
+        numbers(&open(files(m)).info.points)
+    };
+    // All three numbers of it are read.
+    assert_eq!((asked(&[0]), asked(&[0, 1]), asked(&[0, 1, 2])), (vec![1], vec![1], vec![]));
+}
+
+#[test]
+fn a_child_is_not_asked_for_what_its_parent_sets_for_it() {
+    let asked = |group| {
+        let mut parent = burst(1, GLOW);
+        parent.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
+        parent.retain(|(k, _)| *k != "m_Operators");
+        let gives = class("C_OP_SetPerChildControlPoint", vec![("m_nChildGroupID", int(group)), ("m_nFirstControlPoint", int(2)), ("m_nNumControlPoints", int(1))]);
+        parent.push(("m_Operators", arr(vec![gives])));
+        let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+        all.0.insert("particles/kid.vpcf_c".into(), effect(looks(&[2, 3])));
+        numbers(&Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None).unwrap().info.points)
+    };
+    assert_eq!((asked(0), asked(7)), (vec![3], vec![2, 3]));
+}
+
 #[test]
 fn every_class_that_runs_has_a_plain_name() {
     let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/effects/classes.ts")).unwrap();
