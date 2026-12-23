@@ -6,6 +6,7 @@ version.workspace = true
 license.workspace = true
 
 [dependencies]
+dl-vfx.workspace = true
 lz4_flex.workspace = true
 s2-anim.workspace = true
 s2-kv3.workspace = true

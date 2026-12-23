@@ -360,10 +360,49 @@ fn inverse(t: &Transform) -> Transform {
     Transform { translation: back.map(|c| -c), ..turn }
 }
 
+/// The angle between two rotations.
+fn angle(a: [f32; 4], b: [f32; 4]) -> f64 {
+    let dot = |a: [f32; 4], b: [f32; 4]| (0..4).map(|k| f64::from(a[k]) * f64::from(b[k])).sum::<f64>();
+    let long = (dot(a, a) * dot(b, b)).sqrt();
+    if long > 0.0 {
+        2.0 * (dot(a, b).abs() / long).min(1.0).acos()
+    } else {
+        0.0
+    }
+}
+
+/// Whether a stored animation holds offsets from the rest pose. No flag says so: on bones that rest well away from
+/// identity, the samples of an offset lie far nearer to identity than to the rest rotation.
+pub fn holds_offsets(all: &EmbeddedAnimations, index: usize) -> bool {
+    let Some(last) = all.animations().get(index).and_then(|a| a.frame_count.checked_sub(1)) else { return false };
+    let (mut samples, mut to_identity, mut to_rest) = (0, 0.0, 0.0);
+    for f in [0, last.div_ceil(2), last] {
+        let Ok(pose) = all.frame(index, f) else { continue };
+        for (bone, sample) in all.bones().iter().zip(&pose) {
+            let rest = bone.pose.rotation;
+            if let Some(q) = sample.rotation.filter(|_| rest[3].abs() < 0.97) {
+                samples += 1;
+                to_identity += angle(q, Transform::IDENTITY.rotation);
+                to_rest += angle(q, rest);
+            }
+        }
+    }
+    samples >= 3 && to_identity < 0.5 * to_rest
+}
+
+/// Model-space rest rotations of bones listed parents first.
+fn rest_turns(bones: impl Iterator<Item = (Option<usize>, AnimQuat)>) -> Vec<AnimQuat> {
+    let mut out: Vec<AnimQuat> = Vec::new();
+    for (parent, local) in bones {
+        out.push(parent.and_then(|p| out.get(p)).map_or(local, |&up| qmul(up, local)));
+    }
+    out
+}
+
 /// Turn one of a model's embedded (old-format) animations into an AnimGraph2 clip for
 /// `skel`, using `template` (any clip of that skeleton) for the file's references, its
 /// legacy events and the place to stand. Bones the old animation lacks hold the skeleton's
-/// reference pose.
+/// reference pose. Stored offsets become an additive clip.
 pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], name: &str) -> Result<Vec<u8>, String> {
     let missing = || format!("the model has no animation named {name}");
     let old = EmbeddedAnimations::parse(vmdl_c).map_err(e)?.ok_or_else(missing)?;
@@ -386,8 +425,42 @@ pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], n
     if size > s2_anim::Limits::default().max_kv3_heap {
         return Err(format!("{name} has too many frames ({})", anim.frame_count));
     }
+    let offsets = holds_offsets(&old, at);
+    let (old_rest, new_rest) = if offsets {
+        let mut new = rest_turns(bones.iter().map(|b| (b.parent, b.parent_space.rotation)));
+        // The clip keeps its root still.
+        if let Some(root) = bones.first() {
+            let undo = qconj(root.parent_space.rotation);
+            new = new.into_iter().map(|q| qmul(undo, q)).collect();
+        }
+        (rest_turns(keys.iter().map(|k| (k.parent, k.pose.rotation))), new)
+    } else {
+        Default::default()
+    };
     let mut frames = Vec::with_capacity(anim.frame_count as usize);
     for f in 0..anim.frame_count {
+        if offsets {
+            let sample = old.frame(at, f).map_err(e)?;
+            let frame = bones.iter().enumerate().map(|(i, b)| {
+                // An additive clip keeps 0 where nothing is scaled; a stored offset keeps 1.
+                let mut local = Transform { scale: 0.0, ..Transform::IDENTITY };
+                let Some(k) = key_of[i].filter(|_| i > 0) else { return local };
+                let s = &sample[k];
+                local.rotation = s.rotation.map_or(local.rotation, qnorm);
+                local.scale = s.scale.map_or(0.0, |s| s - 1.0);
+                local.translation = s.position.unwrap_or_default();
+                // The move is in the parent's frame, which the two skeletons may turn differently.
+                if !same_parent[i] {
+                    let was = keys[k].parent.map_or(Transform::IDENTITY.rotation, |p| old_rest[p]);
+                    let is = b.parent.map_or(Transform::IDENTITY.rotation, |p| new_rest[p]);
+                    let turn = Transform { rotation: qnorm(qmul(qconj(is), was)), ..Transform::IDENTITY };
+                    local.translation = turn.then(&Transform { translation: local.translation, ..Transform::IDENTITY }).translation;
+                }
+                local
+            });
+            frames.push(frame.collect());
+            continue;
+        }
         let pose = old.pose(at, f).map_err(e)?;
         let (mut from, mut to): (Vec<Transform>, Vec<Transform>) = (Vec::new(), Vec::new());
         for (k, t) in keys.iter().zip(&pose) {
@@ -408,11 +481,11 @@ pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], n
         }
         frames.push(frame);
     }
-    if let Some(way) = frames.first().map(|f| way_to(f, &template, skel)).transpose()?.flatten() {
+    if let Some(way) = frames.first().filter(|_| !offsets).map(|f| way_to(f, &template, skel)).transpose()?.flatten() {
         go(&mut frames, &way, skel);
     }
     let fps = if anim.fps > 0.0 { anim.fps } else { 30.0 };
-    let mut clip = Clip::from_poses(&template, skel, &frames, duration_for(anim.frame_count, fps), false).map_err(e)?;
+    let mut clip = Clip::from_poses(&template, skel, &frames, duration_for(anim.frame_count, fps), offsets).map_err(e)?;
     // Sounds and footsteps belong to the template's own animation; menu clips use a legacy event to hold cloth still.
     clip.events_mut().extend(template.events().iter().filter(|x| matches!(x.kind, EventKind::Legacy { .. })).cloned());
     clip.to_bytes().map_err(e)
@@ -477,11 +550,11 @@ pub fn place_clip(clip_bytes: &[u8], reference_bytes: &[u8], skel: &AnimSkeleton
     clip.to_bytes().map_err(e)
 }
 
-/// Names and lengths (seconds) of a model's embedded (old-format) animations.
-pub fn embedded_names(vmdl_c: &[u8]) -> Vec<(String, f32)> {
+/// Names, lengths (seconds) and whether it only adds motion, of a model's embedded (old-format) animations.
+pub fn embedded_names(vmdl_c: &[u8]) -> Vec<(String, f32, bool)> {
     let old = EmbeddedAnimations::parse(vmdl_c).ok().flatten();
     let length = |a: &s2_anim::EmbeddedAnimation| if a.fps > 0.0 { duration_for(a.frame_count, a.fps) } else { 0.0 };
-    old.iter().flat_map(|o| o.animations()).map(|a| (a.name.clone(), length(a))).collect()
+    old.iter().flat_map(|o| o.animations().iter().enumerate().map(move |(i, a)| (a.name.clone(), length(a), a.delta || holds_offsets(o, i)))).collect()
 }
 
 // ---- Menu camera repair ---------------------------------------------------------------------

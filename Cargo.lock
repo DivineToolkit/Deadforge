@@ -815,6 +815,7 @@ dependencies = [
 name = "dl-preview"
 version = "0.2.0"
 dependencies = [
+ "dl-vfx",
  "gltf",
  "half",
  "image",

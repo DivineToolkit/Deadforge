@@ -302,12 +302,18 @@ fn an_embedded_animation_keeps_its_poses_as_a_clip() {
             if let Err(e) = out.check() {
                 refused.push(format!("{what}: {e}"));
             }
-            assert_eq!((out.frame_count(), out.is_additive(), out.skeleton()), (a.frame_count, false, sk.id()), "{what}");
+            let adds = anim::holds_offsets(&em, i);
+            assert_eq!((out.frame_count(), out.is_additive(), out.skeleton()), (a.frame_count, adds, sk.id()), "{what}");
             assert!((out.duration() - s2_anim::duration_for(a.frame_count, a.fps)).abs() < 1e-4, "{what}");
             let slot = Clip::parse(&template).unwrap();
             let legacy: Vec<_> = slot.events().iter().filter(|e| matches!(e.kind, EventKind::Legacy { .. })).cloned().collect();
             assert_eq!(out.events(), legacy, "{what}");
             events += legacy.len();
+            // Offsets are held against the game's own additive clips below.
+            if adds {
+                done += 1;
+                continue;
+            }
             let first = out.frame(0).unwrap();
             for (b, t) in sk.bones().iter().zip(&first).skip(1).filter(|(b, _)| !em.bones().iter().any(|k| k.name.eq_ignore_ascii_case(&b.name))) {
                 // A bone beside the pelvis moves along with the body.
@@ -355,4 +361,47 @@ fn an_embedded_animation_keeps_its_poses_as_a_clip() {
     eprintln!("bones that are not: {} {off:?}\nrefused {}: {:?}", off.len(), refused.len(), &refused[..refused.len().min(5)]);
     eprintln!("legacy events kept {events}, bones the animation lacks {lacking}, frames with a turned or moved root {roots}, head off the template's by at most {stands:.4}");
     assert!(done > 100 && refused.is_empty() && off.is_empty() && stands < 0.1);
+}
+
+/// A stored offset written as a clip says what the game's own additive clip of that name says.
+#[test]
+#[ignore = "reads the installed game"]
+fn a_stored_offset_becomes_an_additive_clip() {
+    let v = game();
+    let (mut done, mut agree, mut samples, mut scaled) = (0, 0, 0, 0.0f32);
+    let mut off = Vec::new();
+    for rig in rigs(&v) {
+        let model = rig.model(&v);
+        let skel = anim::decode_skeleton(&rig.skeleton(&v)).unwrap();
+        let sk = Skeleton::parse(&rig.skeleton(&v)).unwrap();
+        let listed = anim::embedded_names(&model);
+        for (name, _, adds) in &listed {
+            let file = format!("/clips/{}.vnmclip_c", name.trim_start_matches('@'));
+            let Some(path) = rig.clips.iter().find(|c| c.ends_with(&file)).filter(|_| *adds) else { continue };
+            let Some(game) = Clip::parse(&read(&v, path)).ok().filter(|c| c.is_additive() && c.skeleton() == sk.id()) else { continue };
+            let made = Clip::parse(&anim::clip_from_embedded(&read(&v, path), &skel, &model, name).unwrap()).unwrap();
+            assert!(made.is_additive(), "{path}");
+            if made.frame_count() != game.frame_count() {
+                continue;
+            }
+            let (mut worst, mut turn) = (0.0f32, 0.0f32);
+            for f in 0..made.frame_count() {
+                for (a, b) in made.frame(f).unwrap().iter().zip(&game.frame(f).unwrap()).skip(1) {
+                    (worst, turn) = (worst.max(apart(a.translation, b.translation)), turn.max(rotation_difference(a.rotation, b.rotation)));
+                    scaled = scaled.max(a.scale.abs().min((a.scale - b.scale).abs()));
+                    samples += 1;
+                }
+            }
+            done += 1;
+            if worst < 0.1 && turn < 1.0 {
+                agree += 1;
+            } else {
+                off.push(format!("{path} {worst:.2} {turn:.1}"));
+            }
+        }
+    }
+    eprintln!("offsets {done}, as the game's own {agree}, bone samples {samples}, scale off {scaled:.3}: {:?}", &off[..off.len().min(12)]);
+    // Exact for the game build of 2026-12. In the other six the stored numbers are not the clip file's.
+    assert_eq!((done, agree), (24, 18));
+    assert!(scaled < 0.01);
 }

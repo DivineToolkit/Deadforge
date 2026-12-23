@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use dl_vfx::anim::holds_offsets;
 use s2_anim::{Clip, EmbeddedAnimation, EmbeddedAnimations, Skeleton, Transform};
 use s2_resource::{FourCC, Resource};
 use serde_json::json;
@@ -71,36 +72,6 @@ fn offset_over_rest(rig: &Rig, track: &mut Track) {
     track.translation.iter_mut().flatten().for_each(|p| *p = std::array::from_fn(|k| rest.position[k] + p[k]));
     track.rotation.iter_mut().flatten().for_each(|q| *q = turned(rest.rotation, *q));
     track.scale.iter_mut().flatten().for_each(|s| *s *= rest.scale);
-}
-
-/// The angle between two rotations.
-fn apart(a: [f32; 4], b: [f32; 4]) -> f64 {
-    let dot = |a: [f32; 4], b: [f32; 4]| (0..4).map(|k| f64::from(a[k]) * f64::from(b[k])).sum::<f64>();
-    let long = (dot(a, a) * dot(b, b)).sqrt();
-    if long > 0.0 {
-        2.0 * (dot(a, b).abs() / long).min(1.0).acos()
-    } else {
-        0.0
-    }
-}
-
-/// Whether a stored animation holds offsets from the rest pose. No flag says so: on bones that rest well away from
-/// identity, the samples of an offset lie far nearer to identity than to the rest rotation.
-pub(crate) fn holds_offsets(all: &EmbeddedAnimations, index: usize) -> bool {
-    let Some(last) = all.animations().get(index).and_then(|a| a.frame_count.checked_sub(1)) else { return false };
-    let (mut samples, mut to_identity, mut to_rest) = (0, 0.0, 0.0);
-    for f in [0, last.div_ceil(2), last] {
-        let Ok(pose) = all.frame(index, f) else { continue };
-        for (bone, sample) in all.bones().iter().zip(&pose) {
-            let rest = bone.pose.rotation;
-            if let Some(q) = sample.rotation.filter(|_| rest[3].abs() < 0.97) {
-                samples += 1;
-                to_identity += apart(q, Transform::IDENTITY.rotation);
-                to_rest += apart(q, rest);
-            }
-        }
-    }
-    samples >= 3 && to_identity < 0.5 * to_rest
 }
 
 /// A clip or skeleton file; what the game refuses only for an empty list, as older tools wrote them, reads too.

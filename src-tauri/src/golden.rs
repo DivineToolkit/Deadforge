@@ -219,7 +219,7 @@ fn animation(layers: &Layers, run: &mut Run) {
     let vm = layers.read(&model).unwrap();
     run.put("anim_place", &compiled(&placed_copy_name(&a.clip, &b.clip)), dl_vfx::anim::place_clip(&src, &reference, &skel).unwrap());
     match dl_vfx::anim::embedded_names(&vm).first() {
-        Some((name, _)) => {
+        Some((name, ..)) => {
             let dir = info.skeleton.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
             let clip = dl_vfx::anim::clip_from_embedded(&reference, &skel, &vm, name).unwrap();
             run.put("anim_embedded", &format!("{dir}/clips/{name}.vnmclip_c"), clip);

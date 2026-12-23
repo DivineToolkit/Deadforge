@@ -2643,7 +2643,7 @@ fn anim_clips(skeleton: String, model: Option<String>, state: State<AppState>) -
             let playable: Option<std::collections::BTreeSet<String>> = (shown != model)
                 .then(|| layers.read(&shown).map_or_else(|_| Default::default(), |b| dl_vfx::anim::embedded_names(&b).into_iter().map(|x| x.0).collect()));
             let taken: std::collections::BTreeSet<String> = out.iter().map(|c| c.name.clone()).collect();
-            for (name, duration) in dl_vfx::anim::embedded_names(&vm) {
+            for (name, duration, additive) in dl_vfx::anim::embedded_names(&vm) {
                 let file = if taken.contains(&name) { format!("{name}_legacy") } else { name.clone() };
                 let path = format!("{dir}/{}/{file}.vnmclip_c", dl_data::newest().paths.animation.clips);
                 let copy = || placed.iter().find(|(_, from)| from.0 == path).and_then(|(copy, _)| edited.get(copy));
@@ -2653,7 +2653,7 @@ fn anim_clips(skeleton: String, model: Option<String>, state: State<AppState>) -
                     name: file,
                     duration,
                     frames: 0,
-                    additive: false,
+                    additive,
                     head_turn,
                     softened: soft.contains(&path),
                     viewable: playable.as_ref().is_none_or(|p| p.contains(&name)),
@@ -2792,23 +2792,17 @@ fn anim_swap(
         if skeleton.is_some_and(|s| !s.eq_ignore_ascii_case(&sk)) {
             return Err(foreign(n));
         }
-        // Where a slot's own clip stands the hero is framed: what plays there gets a copy that stands the same.
-        let mut placed = slot_file.is_some();
-        if let Some(name) = &embedded {
+        let adds = if let Some(name) = &embedded {
             made = Some((source.clone(), name.clone()));
+            embedded_adds(&state, &layers, &sk, name)
         } else {
             let meta = dl_vfx::anim::clip_meta(&game_clip(&layers, &source)?)?;
             if skel.map_err(|_| "The game has no skeleton for this graph, so no clip can play here.")?.id() != meta.skeleton {
                 return Err(foreign(n));
             }
-            if meta.additive && is_menu(&graph) && takes_only_poses(slot_file.as_deref()) {
-                return Err(format!(
-                    "\"{}\" only adds motion on top of another animation, so it can't play here by itself. Pick one without the \"additive\" tag.",
-                    clip_stem(n)
-                ));
-            }
-            placed &= is_menu(&graph) && !meta.additive;
-        }
+            meta.additive
+        };
+        let placed = slot_copy(&graph, slot_file.as_deref(), n, adds, embedded.is_some())?;
         copy = placed.then(|| (format!("{}_c", placed_copy_name(&original, n)), (source, slot, sk.clone())));
     }
     change(&state, of, |e| {
@@ -2837,6 +2831,24 @@ fn anim_swap(
         }
         Ok(n)
     })
+}
+
+/// Whether the model's old-format animation `name` only adds motion.
+fn embedded_adds(state: &AppState, layers: &Arc<Layers>, skeleton: &str, name: &str) -> bool {
+    let model = model_of(state, layers, skeleton).and_then(|m| layers.read(&m).ok());
+    model.is_some_and(|vm| dl_vfx::anim::embedded_names(&vm).iter().any(|(n, _, adds)| *adds && n == name))
+}
+
+/// Whether the slot gets its own placed copy of `clip`. One that only adds motion is refused where a pose is needed.
+fn slot_copy(graph: &str, slot_file: Option<&[u8]>, clip: &str, adds: bool, embedded: bool) -> Result<bool, String> {
+    if adds && is_menu(graph) && takes_only_poses(slot_file) {
+        return Err(format!(
+            "\"{}\" only adds motion on top of another animation, so it can't play here by itself. Pick one without the \"additive\" tag.",
+            clip_stem(clip)
+        ));
+    }
+    // Where a slot's own clip stands the hero is framed: what plays there gets a copy that stands the same.
+    Ok(slot_file.is_some() && !adds && (embedded || is_menu(graph)))
 }
 
 /// The model's old-format animation `name` as a clip that stands where `slot` does; without a slot, in the shape of any clip.
@@ -3973,6 +3985,20 @@ fn main() {
 
 #[cfg(test)]
 mod zip_tests {
+    #[test]
+    fn a_clip_that_only_adds_is_not_placed_as_a_pose() {
+        let menu = format!("models/{}.vnmgraph", dl_data::newest().paths.animation.menu_graph);
+        let game = "models/heroes/x/x.vnmgraph";
+        let own: Option<&[u8]> = Some(b"not a clip");
+        for embedded in [true, false] {
+            assert!(super::slot_copy(&menu, own, "a/b_add.vnmclip_c", true, embedded).unwrap_err().starts_with("\"b_add\" only adds"));
+            assert_eq!(super::slot_copy(game, own, "b", true, embedded), Ok(false));
+            assert_eq!(super::slot_copy(&menu, own, "b", false, embedded), Ok(true));
+        }
+        assert_eq!(super::slot_copy(game, own, "b", false, true), Ok(true));
+        assert_eq!(super::slot_copy(game, own, "b", false, false), Ok(false));
+    }
+
     #[test]
     fn stored_zip_writes() {
         let p = std::env::temp_dir().join("df_zip_test.zip");
