@@ -80,6 +80,8 @@ struct AppState {
     packed: Mutex<std::collections::HashMap<std::path::PathBuf, Packed>>,
     /// The opened file, while the edits lie on the backup of it and not on the pack that is there now.
     replaced: Mutex<Option<backups::Replaced>>,
+    /// Held by a command that moves or replaces the opened file or its save.
+    files: Mutex<()>,
     /// What is in the packs of the addons folder and their backups, for each state of a file.
     contents: Mutex<std::collections::HashMap<std::path::PathBuf, (Stamp, Option<String>)>>,
     /// The Effects page's effect.
@@ -1275,6 +1277,7 @@ fn open_mod(state: &AppState, path: String, game_path: Option<String>, discard: 
 /// Attach, change or (with `None`) remove the game VPK under the open VPK.
 #[tauri::command(async)]
 fn set_game_vpk(path: Option<String>, state: State<AppState>) -> Result<SearchResult, String> {
+    let _one = held(&state.files);
     let of = state.mod_no();
     let current = open_archive(&state)?;
     let opened = backups::opened_path(&state, &current);
@@ -3194,9 +3197,9 @@ fn pak_files(dir: &std::path::Path, num: &str) -> Vec<String> {
 }
 
 /// Turn a mod off (move it to addons/_disabled) or on (move it back, to its old number when
-/// that is free, else the first free one). Returns its new library id.
+/// that is free, else the first free one). Returns its new library id. The open mod stays open.
 #[tauri::command(async)]
-fn library_toggle(dir: String, id: String, enable: bool) -> Result<String, String> {
+fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: String, enable: bool, state: State<AppState>) -> Result<String, String> {
     // No test touches the folder of a real game.
     if cfg!(not(test)) && deadlock_running() {
         return Err("Deadlock is running: close it first, it holds the mods open.".into());
@@ -3211,6 +3214,15 @@ fn library_toggle(dir: String, id: String, enable: bool) -> Result<String, Strin
     }
     let num = name[3..5].to_string();
     let (from, to) = if enable { (off.clone(), addons.clone()) } else { (addons.clone(), off.clone()) };
+    let _one = held(&state.files);
+    let was = from.join(&name);
+    let open = open_archive(&state).ok().filter(|l| backups::same_place(&backups::opened_path(&state, l), &was));
+    if open.is_some_and(|l| held(&state.replaced).is_some() && !backups::in_one_file(l.top())) {
+        let what = if enable { "on" } else { "off" };
+        return Err(format!(
+            "{name} was not turned {what}: you have it open, it comes in several files, and your pack lies over it. Open it again, then turn it {what}."
+        ));
+    }
     std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
     let taken = |n: &str| to.join(format!("pak{n}_dir.vpk")).exists();
     let new_num = if !taken(&num) { num.clone() } else { (1..=99).map(|n| format!("{n:02}")).find(|n| !taken(n)).ok_or("no free pak number left")? };
@@ -3219,8 +3231,41 @@ fn library_toggle(dir: String, id: String, enable: bool) -> Result<String, Strin
         std::fs::rename(from.join(&f), to.join(&target)).map_err(|e| format!("could not move {f}: {e}"))?;
     }
     let new_name = format!("pak{new_num}_dir.vpk");
-    extra::save_goes_along(&from.join(&name), &to.join(&new_name)).map_err(|e| format!("{name} was moved to {new_name}, but not its saved changes: {e}"))?;
+    let now = to.join(&new_name);
+    let save = backups::save_sum(&extra::save_dir_for(&was));
+    let along = extra::save_goes_along(&was, &now);
+    let gone = |e| format!("{name} was moved to {new_name}, but could not be read there: {e}. Save your changes, then open it again.");
+    if follow(&state, &was, &now).map_err(gone)? {
+        extra::save_moved(&state, save, &now);
+        let _ = app.emit("mod-moved", now.display().to_string());
+    }
+    along.map_err(|e| format!("{name} was moved to {new_name}, but not its saved changes: {e}"))?;
     Ok(if enable { new_name } else { format!("{DISABLED}/{new_name}") })
+}
+
+/// The file at `was` is at `now`: when it is the open mod, the edits go on there. False when it is not.
+fn follow(state: &AppState, was: &std::path::Path, now: &std::path::Path) -> Result<bool, String> {
+    {
+        let mut packed = held(&state.packed);
+        let old = packed.keys().find(|p| backups::same_place(p, was)).cloned();
+        if let Some(w) = old.and_then(|p| packed.remove(&p)) {
+            packed.insert(now.to_path_buf(), w);
+        }
+    }
+    loop {
+        let Some(cur) = held(&state.vpk).clone() else { return Ok(false) };
+        if !backups::same_place(&backups::opened_path(state, &cur), was) {
+            return Ok(false);
+        }
+        if let Some(r) = held(&state.replaced).as_mut() {
+            // What is shown is its backup, which stays where it is.
+            r.opened = now.to_path_buf();
+            return Ok(true);
+        }
+        if read_opened_again(state, &cur, now)? {
+            return Ok(true);
+        }
+    }
 }
 
 /// The author's Ko-fi page, in the default browser. A fixed address: the page can't open others.
@@ -3347,6 +3392,7 @@ struct TestResult {
 /// Packs the opened mod with every edit into addons as `name`; over the opened file, the edits stay on the mod as it was.
 #[tauri::command(async)]
 fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<TestResult, String> {
+    let _one = held(&state.files);
     let (of, layers, store) = state.now()?;
     if !is_pak_name(&name) {
         return Err("the name must look like pak05_dir.vpk (the game only loads pak01..pak99 from addons)".into());
@@ -3768,6 +3814,11 @@ impl Watch {
         // Our own pack of this mod: what is shown is the same.
         if held(&state.packed).iter().any(|(p, w)| w.mine && w.stamp == stamp(&path) && is_same_file(p, &path)) {
             self.last = Some((path, sig));
+            return None;
+        }
+        // Turned off or packed since: the next look.
+        let _one = held(&state.files);
+        if backups::opened_path(state, &cur) != path || vpk_signature(&path).as_ref() != Some(&sig) {
             return None;
         }
         // Half-written: the next look.

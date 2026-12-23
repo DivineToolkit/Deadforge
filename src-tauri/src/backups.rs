@@ -196,6 +196,11 @@ fn place(p: &Path) -> String {
     dir.map_or_else(|| p.to_path_buf(), |d| d.join(file_name(p))).to_string_lossy().to_lowercase()
 }
 
+/// Whether both are the same file by folder and name; it need not be there.
+pub fn same_place(a: &Path, b: &Path) -> bool {
+    place(a) == place(b)
+}
+
 fn packs_file(pak: &Path) -> PathBuf {
     extra::data_for(pak).join("packs.json")
 }
@@ -361,6 +366,11 @@ pub fn note_installed(save_dir: &Path, pack: String, pak: &Path, original: &VpkA
 /// Whether the save in `dir` belongs to a file with this content: it was made on it, or its changes were packed into it.
 pub fn is_about(dir: &Path, content: &str) -> bool {
     super::saves::made_on(dir).as_deref() == Some(content) || installed(dir).iter().any(|i| i.pack == content)
+}
+
+/// Whether the save in `dir` was made on the mod that lies under the pack with this content, by the notes in `notes`.
+pub fn is_under(notes: &Path, dir: &Path, content: &str) -> bool {
+    super::saves::made_on(dir).is_some_and(|m| installed(notes).iter().any(|i| i.pack == content && i.original == m))
 }
 
 /// Adds what is noted beside the save in `from` to the notes in `to`: the packs are still there, whichever save counts.
@@ -557,6 +567,7 @@ pub struct Restored {
 /// Puts a backup back in place of its pak. The pak that stood there is kept too, unless this app packed it.
 #[tauri::command(async)]
 pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Result<Restored, String> {
+    let _one = held(&state.files);
     let layers = open_archive(&state)?;
     let dir = super::addons_dir(&layers).ok_or("the game's addons folder was not found")?;
     let out = dir.join(&pak);

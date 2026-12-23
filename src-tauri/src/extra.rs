@@ -238,11 +238,15 @@ pub fn save_goes_along(from: &Path, to: &Path) -> Result<(), String> {
     let content = VpkArchive::open(to).ok().map(|v| backups::content_of(&v));
     let rank = |d: &Path| {
         let at = std::fs::metadata(d.join("manifest.json")).and_then(|m| m.modified()).ok();
-        (at.is_some() && content.as_ref().is_some_and(|c| backups::is_about(d, c)), at)
+        // A pack is noted beside one of the two, and the other may have been made on the mod under it.
+        let about = |c: &String| backups::is_about(d, c) || [&old, &new].iter().any(|n| backups::is_under(n, d, c));
+        (at.is_some() && content.as_ref().is_some_and(about), at)
     };
     let stays = new.is_dir() && rank(&new) >= rank(&old);
     if old.is_dir() {
         if new.is_dir() {
+            let (gone, counts) = if stays { (&old, &new) } else { (&new, &old) };
+            backups::join_notes(gone, counts)?;
             saves::move_aside(if stays { &old } else { &new }, &new)?;
         }
         if !stays {
@@ -253,6 +257,14 @@ pub fn save_goes_along(from: &Path, to: &Path) -> Result<(), String> {
         saves::move_aside(&a, &new)?;
     }
     Ok(())
+}
+
+/// The open mod is at `now`; its save was `before`. Another one may count there, which the creator has not seen.
+pub fn save_moved(s: &AppState, before: Option<u32>, now: &Path) {
+    if backups::save_sum(&save_dir_for(now)) != before {
+        s.history.save_known.store(false, Ordering::Relaxed);
+    }
+    *held(&s.history.found) = None;
 }
 
 #[derive(Serialize)]
@@ -268,6 +280,7 @@ pub struct SavedNow {
 /// Refuses to replace a save that was not loaded, unless `replace`. An edit that ends meanwhile stays unsaved.
 #[tauri::command(async)]
 pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<SavedNow, String> {
+    let _one = held(&state.files);
     let old = edit_state_of(&state);
     if old.unloaded_save && !old.start_here && replace != Some(true) {
         return Err("You saved changes for this mod before and did not restore them. Nothing was saved, so they are still there.".into());
@@ -329,6 +342,7 @@ pub fn asides(opened: &Path) -> Vec<Aside> {
 /// Makes a save that was set aside the save of the open mod again; the one there is now is set aside for it.
 #[tauri::command(async)]
 pub fn aside_bring_back(name: String, state: State<AppState>) -> Result<EditState, String> {
+    let _one = held(&state.files);
     let layers = open_archive(&state)?;
     let dir = save_dir_for(&backups::opened_path(&state, &layers));
     let from = saves::asides(&dir).into_iter().find(|p| p.file_name().is_some_and(|n| n == name.as_str()));
@@ -370,6 +384,7 @@ const IN_PARTS: &str =
 /// Bring back the edits saved for the opened VPK (they replace the current ones).
 #[tauri::command(async)]
 pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<Loaded, String> {
+    let _one = held(&state.files);
     let of = state.mod_no();
     let mut layers = open_archive(&state)?;
     let opened = backups::opened_path(&state, &layers);

@@ -1082,11 +1082,22 @@ fn save(h: &Harness) -> Value {
     h.call("edits_save", json!({ "replace": false })).ok().clone()
 }
 
+fn edits_after_load(h: &Harness) -> Value {
+    h.call("edits_load", json!({})).ok()["edits"].clone()
+}
+
 /// What is in every save for the mod at `pak`, the current one first: (effects, lines).
 fn in_the_saves(pak: &Path) -> Vec<(usize, usize)> {
     let dir = crate::extra::save_dir_for(pak);
     let all = std::iter::once(dir.clone()).chain(super::saves::asides(&dir));
     all.map(|d| super::saves::read(&d).unwrap()).map(|e| (e.vfx_edits.len(), e.voice_edits.len())).collect()
+}
+
+/// `pak05` turned off, its number taken by another mod, and turned on again: where it is then.
+fn renumbered(h: &Harness, f: &Files) -> PathBuf {
+    toggle(h, f, "pak05_dir.vpk", false);
+    s2_vpk::write_vpk(f.addons().join("pak05_dir.vpk"), &[("x.txt".into(), b"other".to_vec())]).unwrap();
+    f.addons().join(toggle(h, f, "_disabled/pak05_dir.vpk", true))
 }
 
 #[test]
@@ -1136,4 +1147,121 @@ fn undoing_a_bring_back_and_saving_keeps_what_was_brought_back() {
     save(&h);
     let has = in_the_saves(&pak);
     assert!(has.iter().any(|x| x.0 > 0), "the recolour is in no save");
+}
+
+#[test]
+fn what_was_saved_while_an_installed_mod_was_off_wins() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        install(h, "pak05_dir.vpk");
+        toggle(h, &f, "pak05_dir.vpk", false);
+        mute(h, LINE);
+        save(h);
+        toggle(h, &f, "_disabled/pak05_dir.vpk", true);
+    });
+    let n = session(&f, &pak, edits_after_load);
+    assert_eq!(n, 2, "the newer save was set aside");
+}
+
+#[test]
+fn what_was_saved_while_a_mod_was_off_is_found_where_it_is() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+        toggle(h, &f, "pak05_dir.vpk", false);
+        mute(h, LINE);
+        save(h);
+    });
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    let n = session(&f, &off, edits_after_load);
+    assert_eq!(n, 2, "the newer save is not found, and nothing says so");
+}
+
+#[test]
+fn what_was_saved_after_a_mod_was_turned_on_is_found() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    session(&f, &off, |h| {
+        toggle(h, &f, "_disabled/pak05_dir.vpk", true);
+        shift(h);
+        save(h);
+    });
+    let s = session(&f, &pak, state);
+    assert_eq!(s["saved"], true);
+}
+
+#[test]
+fn the_open_mod_is_followed_to_its_new_number() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    h.call("edits_load", json!({})).ok();
+    mute(&h, LINE); // not saved
+    let new = renumbered(&h, &f);
+    assert_ne!(new, pak);
+    let info = h.call("game_addons", json!({})).ok().clone();
+    assert_eq!((&info["vpk"], &info["opened"]), (&json!(new), &json!(new.file_name().unwrap().to_str())));
+    assert_eq!((&state(&h)["edits"], &state(&h)["dirty"]), (&json!(2), &json!(true)));
+    save(&h);
+    h.call("test_in_game", json!({ "name": new.file_name().unwrap().to_str(), "launch": false })).ok();
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), own());
+    goes_on_from(&f, &new, &once, OWN);
+}
+
+#[test]
+fn a_mod_in_several_files_is_read_where_it_is_now() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), own());
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    // Its files are read by the name it was opened with: moved, they would be lost to it.
+    let no = h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false }));
+    assert!(error(no).contains("Open it again"));
+    assert!(pak.is_file() && f.addons().join("pak05_000.vpk").is_file());
+}
+
+/// Two windows: one turns the mod off and on, the other has it open and saves meanwhile.
+#[test]
+fn a_newer_save_made_on_the_mod_under_the_pack_wins_and_knows_the_pack() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let other = Harness::new();
+    session(&f, &pak, |h| {
+        shift(h);
+        install(h, "pak05_dir.vpk");
+        toggle(&other, &f, "pak05_dir.vpk", false);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let recolor = json!({ "mode": "pick", "color": [1, 20, 200], "keepBrightness": false });
+        edit(h, "vfx_apply", json!({ "paths": [EFFECT], "recolor": recolor })).ok();
+        mute(h, LINE);
+        save(h);
+        toggle(&other, &f, "_disabled/pak05_dir.vpk", true);
+    });
+    let (s, n) = session(&f, &pak, |h| (state(h), edits_after_load(h)));
+    assert_eq!(n, 2, "the newer save was set aside");
+    let own = &s["own_pack"];
+    assert_eq!((&own["has_saved"], &own["newer"], &own["base"]), (&json!(true), &json!(true), &json!(true)));
 }

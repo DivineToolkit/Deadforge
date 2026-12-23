@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, leaveMod, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
+import { invoke, leaveMod, notifyEdits, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
 import { afterPending } from "../lib/pending";
 import { cardUndo, droppedHead, droppedText, type Dropped } from "../lib/dropped";
 import { listen } from "@tauri-apps/api/event";
@@ -64,6 +64,15 @@ function addRecent(path: string, files: number) {
   }
 }
 
+function moveRecent(from: string, to: string) {
+  try {
+    const list = recentVpks().filter((r) => r.path !== to);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.map((r) => (r.path === from ? { ...r, path: to } : r))));
+  } catch {
+    /* storage is optional */
+  }
+}
+
 /** Ask the browser to open a VPK: `path` opens that file, none shows the file picker. `n` makes each ask new. */
 export type OpenRequest = { n: number; path?: string };
 
@@ -84,7 +93,7 @@ function playSound(path: string) {
     .catch((e) => toast(`Can't play it: ${e}`));
 }
 
-export default function Browser({ onChanged, request }: { onChanged: (o: Opened) => void; request?: OpenRequest }) {
+export default function Browser({ onChanged, onMoved, request }: { onChanged: (o: Opened) => void; onMoved: (path: string) => void; request?: OpenRequest }) {
   const [vpkPath, setVpkPath] = useState<string | null>(null);
   const [, setTotalFiles] = useState(0);
   const [layers, setLayers] = useState<LayerInfo | null>(null);
@@ -163,6 +172,20 @@ export default function Browser({ onChanged, request }: { onChanged: (o: Opened)
       void un.then((f) => f());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The open mod was turned off or on in the Library: it stays open where it is now, with its changes.
+  const moved = useRef<(path: string) => void>(() => {});
+  moved.current = (path) => {
+    if (vpkPath) moveRecent(vpkPath, path);
+    setVpkPath(path);
+    setLayers((l) => l && { ...l, mod_path: path });
+    onMoved(path);
+    notifyEdits();
+  };
+  useEffect(() => {
+    const un = listen<string>("mod-moved", (e) => moved.current(e.payload));
+    return () => void un.then((f) => f());
   }, []);
 
   const loadDir = useCallback(async (d: string) => {

@@ -269,6 +269,10 @@ function MainApp() {
               remember({ lastVpk: o.path });
               setEpoch((n) => n + 1);
             }}
+            onMoved={(path) => {
+              setOpened((o) => o && { ...o, path });
+              remember({ lastVpk: path });
+            }}
           />
         </div>
         {show("voicelines") && (
