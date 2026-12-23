@@ -2,8 +2,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Playable, Probe, RendererInfo, Vec3 } from "./info";
-import { COLOR_AT, drawOrder, framing, RECORD_BYTES, RECORD_FLOATS, SHEET_SLOTS, type Batch, type Frame, type TexturePacket } from "./packet";
-import { BLEND, MAX_TEXTURES, OUTPUT_FRAGMENT, OUTPUT_VERTEX, spriteFragment, spriteVertex } from "./shaders";
+import { COLOR_AT, drawOrder, framing, RECORD_BYTES, RECORD_FLOATS, SHEET_SLOTS, type Batch, type Frame, type TexturePacket } from "./packet.ts";
+import { BLEND, MAX_TEXTURES, OUTPUT_FRAGMENT, OUTPUT_VERTEX, spriteFragment, spriteVertex } from "./shaders.ts";
 
 /** Metres in an inch: the page's space is in metres. */
 const INCH = 0.0254;
@@ -77,6 +77,8 @@ class SpriteLayer {
       uniforms[`turn${i}`] = { value: 0 };
       uniforms[`scatter${i}`] = { value: use.scatter };
       uniforms[`amount${i}`] = { value: 1 };
+      uniforms[`zoom${i}`] = { value: 0 };
+      uniforms[`distort${i}`] = { value: 0 };
     });
     // A texture that did not arrive draws nothing for its entry.
     const drawn = { ...info, textures: uses.map((u, i) => ({ ...u, texture: uniforms[`map${i}`].value ? u.texture : null })) };
@@ -135,11 +137,12 @@ class SpriteLayer {
     u.alphaWindow.value.set(p.alphaToZero, p.alphaToOne);
     for (const k of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation"] as const) u[k].value = p[k];
     for (let i = 0; i < Math.min(MAX_TEXTURES, this.info.textures.length); i++) {
-      const [amount, su, sv, ou, ov, turn] = batch.textures.subarray(i * 8, i * 8 + 8);
+      const [amount, su, sv, ou, ov, turn, zoom, distort] = batch.textures.subarray(i * 8, i * 8 + 8);
       u[`amount${i}`].value = amount;
       u[`place${i}`].value.set(su || 1, sv || 1, ou, ov);
-      // Files hold 90 and 180: degrees.
-      u[`turn${i}`].value = THREE.MathUtils.degToRad(turn);
+      u[`turn${i}`].value = turn;
+      u[`zoom${i}`].value = zoom;
+      u[`distort${i}`].value = distort;
     }
   }
 

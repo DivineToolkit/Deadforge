@@ -61,6 +61,8 @@ pub struct Child {
 pub struct TextureUse {
     /// Index into [`EffectInfo::textures`]; `None` draws nothing for this entry.
     pub texture: Option<usize>,
+    /// 1 grows, 2 is a table of colours, 3 bends the base texture, 4 does both 1 and 3.
+    pub kind: i64,
     pub channels: i64,
     pub blend_mode: i64,
     pub scatter: bool,

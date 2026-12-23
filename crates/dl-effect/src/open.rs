@@ -277,6 +277,9 @@ impl Textures<'_> {
     }
 }
 
+/// The last kind of texture entry that the page draws.
+const LAST_KIND: i64 = 4;
+
 fn renderer(d: &Drawer, textures: &mut Textures<'_>, reasons: &mut Vec<String>) -> Renderer {
     let s = &d.settings;
     if d.is_feathered() {
@@ -286,9 +289,11 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, reasons: &mut Vec<String>) 
         reasons.push(format!("only the first {MAX_TEXTURES} of its {} textures are drawn", s.textures.len()));
     }
     let uses = s.textures.iter().map(|t| {
-        // Types past the zoom do not simply lay their picture over the others.
         let mut texture = match (&t.gradient, &t.name) {
-            _ if t.kind > 1 => None,
+            _ if t.kind > LAST_KIND => {
+                reasons.push(format!("a texture of kind {} is not drawn", t.kind));
+                None
+            }
             (Some(row), _) => Some(textures.gradient(row)),
             (None, name) => Some(textures.index(name.as_deref().unwrap_or(PLAIN_SPRITE))),
         };
@@ -298,7 +303,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, reasons: &mut Vec<String>) 
                 texture = None;
             }
         }
-        TextureUse { texture, channels: t.channels, blend_mode: t.blend_mode, scatter: t.randomize_offsets, clamp: t.clamp_uvs }
+        TextureUse { texture, kind: t.kind, channels: t.channels, blend_mode: t.blend_mode, scatter: t.randomize_offsets, clamp: t.clamp_uvs }
     });
     let textures = uses.collect();
     Renderer {

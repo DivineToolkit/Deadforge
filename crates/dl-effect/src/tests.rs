@@ -416,6 +416,19 @@ fn a_gradient_stands_for_a_texture() {
 }
 
 #[test]
+fn a_texture_that_bends_or_colours_the_others_is_drawn() {
+    let entry = |kind| obj(vec![("m_hTexture", res(GLOW)), ("m_nTextureType", int(kind))]);
+    let mut members = burst(1, GLOW);
+    members.retain(|(k, _)| *k != "m_Renderers");
+    let all = (0..5).map(entry).collect();
+    members.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_nOutputBlendMode", int(1)), ("m_vecTexturesInput", arr(all))])])));
+    let e = open(files(members));
+    let sprite = &e.info.lists[6].parts[0];
+    assert_eq!((sprite.state, &sprite.reasons), (PartState::Exact, &vec![]));
+    assert_eq!(e.info.renderers[0].textures.iter().map(|t| (t.texture, t.kind)).collect::<Vec<_>>(), [0, 1, 2, 3, 4].map(|k| (Some(0), k)));
+}
+
+#[test]
 fn a_sprite_without_a_number_is_left_out_alone() {
     // Only batches of 16 and more run in the form that does not guard against no length.
     let mut members = burst(16, GLOW);

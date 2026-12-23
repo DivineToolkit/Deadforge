@@ -38,8 +38,6 @@ test("everything that differs from the game is said", () => {
   assert.match(filed[0], /control point 1\. It begins where the effect's file says/);
   assert.match(filed[1], /control point 4, which its file does not place/);
   assert.match(differences(info({ probe: { ...info().probe, lit: true } })).join(), /map lights it/);
-  const warps = { ...part("C_OP_RenderSprites", "about"), reasons: ["m_vecTexturesInput[1].m_nTextureType is set and not run"] };
-  assert.match(differences(info({ lists: [{ name: "Renderers", parts: [warps] }] })).join(), /bends or recolours/);
 });
 
 test("only what is checked and untouched is called exact", () => {

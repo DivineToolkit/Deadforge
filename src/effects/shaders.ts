@@ -50,6 +50,7 @@ Cell cell(sampler2D sheet, float number, float at) {
 
 vec2 within(vec2 q, vec4 crop, vec4 rect) { return rect.xy + (q - crop.xy) / (crop.zw - crop.xy) * (rect.zw - rect.xy); }
 
+// About the middle, which is 0 afterwards.
 vec2 turned(vec2 q, float angle) {
   float s = sin(angle), c = cos(angle);
   q -= 0.5;
@@ -61,12 +62,13 @@ void main() {
   Cell c;
 ${list(layers, (i) => `
   if (hasSheet${i}) {
-    c = cell(sheet${i}, sequence.x, turn${i} != 0.0 ? age * turn${i} : age);
-    ${i === 0 ? "q = mix(c.crop.xy, c.crop.zw, corner);" : ""}
-    uv${i} = vec4(within(q, c.crop, c.first), within(q, c.crop, c.second));
+    c = cell(sheet${i}, ${i === 0 ? "sequence.x" : "sequence.y"}, turn${i} != 0.0 ? age * turn${i} : age);
+    ${i === 0 ? "if (place0 == vec4(1.0, 1.0, 0.0, 0.0)) q = mix(c.crop.xy, c.crop.zw, corner);" : ""}
+    vec2 t = q / place${i}.xy + place${i}.zw;
+    uv${i} = vec4(within(t, c.crop, c.first), within(t, c.crop, c.second));
     mix${i} = c.mixed;
   } else {
-    vec2 t = turned(q, turn${i}) / place${i}.xy + 0.5 + place${i}.zw;
+    vec2 t = turned(q, radians(turn${i})) / place${i}.xy + fract(place${i}.zw + 0.5);
     if (scatter${i}) t += fract(aRandom * vec2(1718.436, 1271.890));
     uv${i} = t.xyxy;
     mix${i} = 0.0;
@@ -102,20 +104,23 @@ ${list(layers, (i) => `
 }`;
 }
 
-const CHANNELS: Record<number, string> = {
-  0: "vec4(c.rgb, 1.0)",
-  2: "vec4(1.0, 1.0, 1.0, c.a)",
-  4: "vec4(mix(vec3(1.0), c.rgb, c.a), 1.0)",
-  5: "vec4(mix(vec3(1.0), c.rgb, dot(c.rgb, LUM601)), 1.0)",
-  6: "vec4(c.rgb, dot(c.rgb, LUM601))",
-  7: "vec4(vec3(1.0), dot(c.rgb, LUM601))",
-  8: "vec4(vec3(1.0), dot(c.rgb, LUM601))",
-  9: "vec4(c.rrr, 1.0)",
-  10: "vec4(c.ggg, 1.0)",
-  11: "vec4(c.bbb, 1.0)",
-  12: "c.rrrr",
-  13: "c.gggg",
-  14: "c.bbbb",
+const SUBTRACT = 4;
+/** What a texel `c` gives over the colour `p` so far; `k` is 0 for a texture that is taken away, else 1. */
+const CHANNELS: Record<number, (k: string) => string> = {
+  0: (k) => `vec4(c.rgb, p.a * ${k})`,
+  2: (k) => `vec4(p.rgb * ${k}, c.a)`,
+  3: () => "vec4(c.rgb, p.a * c.a)",
+  4: () => "vec4(mix(p.rgb, c.rgb, c.a), p.a)",
+  5: () => "vec4(mix(p.rgb, c.rgb, dot(c.rgb, LUM601)), p.a)",
+  6: () => "vec4(c.rgb, dot(c.rgb, LUM601))",
+  7: (k) => `vec4(p.rgb * ${k}, dot(c.rgb, LUM601))`,
+  8: () => "vec4(p.rgb, p.a * dot(c.rgb, LUM601))",
+  9: (k) => `vec4(c.r, vec3(c.rr, p.a) * ${k})`,
+  10: (k) => `vec4(c.g * ${k}, c.g, vec2(c.g, p.a) * ${k})`,
+  11: (k) => `vec4(c.bb * ${k}, c.b, p.a * ${k})`,
+  12: (k) => `vec4(c.r, c.rr * ${k}, c.r)`,
+  13: (k) => `vec4(c.g * ${k}, c.g, c.g * ${k}, c.g)`,
+  14: (k) => `vec4(c.bb * ${k}, c.bb)`,
 };
 const OVER: Record<number, string> = {
   0: "p * c",
@@ -124,12 +129,43 @@ const OVER: Record<number, string> = {
   3: "p + c",
   4: "p - c",
   5: "0.5 * (p + c)",
-  6: "p * dot(c.rgb, LUM709)",
+  6: "vec4(p.rgb * dot(c.rgb, LUM709), c.a)",
 };
+
+/** Only the colour under it, only its alpha, or both make the place in a colour table. */
+const TABLE_COLOR = [0, 4, 5, 9, 10, 11];
+const TABLE_ALPHA = [2, 7];
+
+/** `c` of the texture entry `i`, by its kind. */
+function texel(i: number, t: RendererInfo["textures"][number], mod2x: boolean): string {
+  const own = `c = mix(texture(map${i}, uv${i}.xy), texture(map${i}, uv${i}.zw), mix${i});${mod2x && i === 0 ? " c.rgb -= vec3(1.5, 2.5, 1.5) / 256.0;" : ""}`;
+  const keep = t.channels !== 3 ? "" : i === 0 ? " c.a = b.a;" : " c.a = p.a;";
+  const grown = `${keep && i === 0 ? `${own} b = c; ` : ""}c = grown(map${i}, uv${i}.xy, zoom${i});${keep}`;
+  const bend = `c = texture(map0, uv0.xy - (2.0 * toScreen(c.rgb).rg - 1.0) * 0.125 * distort${i} * c.a);`;
+  switch (t.kind) {
+    case 1:
+      return grown;
+    case 2: {
+      const from = TABLE_COLOR.includes(t.channels) ? "b.rgb" : TABLE_ALPHA.includes(t.channels) ? "b.aaa" : "b.rgb * b.a";
+      const alpha = TABLE_ALPHA.includes(t.channels) ? "dot(c.rgb, LUM601)" : "b.a";
+      return `${i === 0 ? `${own} b = c;` : "b = p;"}
+  c = texture(map${i}, vec2(dot(toScreen(${from}), LUM709) + place${i}.z, place${i}.w) / place${i}.xy);
+  c.a = ${alpha};`;
+    }
+    case 3:
+      return `${own} ${bend}`;
+    case 4:
+      return `${grown} ${bend}`;
+    default:
+      return own;
+  }
+}
 
 /** `null` for a texture entry that is left out. */
 export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames">): string {
   const used = r.textures.slice(0, MAX_TEXTURES);
+  // What bends the base needs it.
+  const drawn = (t: (typeof used)[number]) => t.texture != null && (t.kind < 3 || used[0].texture != null);
   return `precision highp float;
 precision highp int;
 const vec3 LUM709 = vec3(0.2125, 0.7154, 0.0721);
@@ -137,31 +173,44 @@ const vec3 LUM601 = vec3(0.299, 0.587, 0.114);
 uniform vec3 light;
 uniform float selfIllum, diffuse, overbright, addSelf, desaturation, blendMode;
 uniform vec2 alphaWindow; // zero, one
-${list(used.length, (i) => `uniform sampler2D map${i}; uniform float amount${i}; in vec4 uv${i}; in float mix${i};`)}
+${list(used.length, (i) => `uniform sampler2D map${i}; uniform vec4 place${i}; uniform float amount${i}, zoom${i}, distort${i}; in vec4 uv${i}; in float mix${i};`)}
 in vec4 tint;
 out vec4 shown;
 
+vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
+vec3 grey(vec3 c) { return mix(c, vec3(dot(c, LUM709)), desaturation); }
+
+// Two samples that grow: the one from afar fades into the near one.
+vec4 grown(sampler2D map, vec2 uv, float zoom) {
+  float t = fract(zoom);
+  t = t / (1.0 - 0.4 * (1.0 - t));
+  float far = 4.0 - 3.0 * t, near = 1.0 - 0.9375 * t;
+  vec2 x = dFdx(uv), y = dFdy(uv);
+  vec4 a = textureGrad(map, (uv - 0.5) * far + 0.5, x * far, y * far);
+  vec4 b = textureGrad(map, (uv - 0.5) * near + 0.5, x * near, y * near);
+  return mix(b, a, t * t);
+}
+
 void main() {
-  vec4 p = vec4(1.0), c;
+  vec4 p = vec4(1.0), c, b;
 ${used
   .map((t, i) =>
-    t.texture == null
-      ? ""
-      : `  c = mix(texture(map${i}, uv${i}.xy), texture(map${i}, uv${i}.zw), mix${i});
-  c = ${CHANNELS[t.channels] ?? "c"};
-  p = clamp(mix(p, ${OVER[t.blend_mode] ?? OVER[0]}, amount${i}), 0.0, 1.0);`,
+    drawn(t)
+      ? `  ${texel(i, t, r.blend === "mod2x")}
+  c = ${CHANNELS[t.channels]?.(t.blend_mode === SUBTRACT ? "0.0" : "1.0") ?? "c"};
+  p = clamp(mix(p, ${OVER[t.blend_mode] ?? "c"}, amount${i}), 0.0, 1.0);`
+      : "",
   )
   .join("\n")}
   float a = p.a / (alphaWindow.y - alphaWindow.x) - alphaWindow.x;
   ${r.blend_frames ? "a = clamp(a, 0.0, 1.0);" : ""}
   float alpha = a * tint.a;
   if (!(alpha > 0.0)) discard;
+  vec3 rgb = grey(p.rgb * tint.rgb) * overbright;
 ${
   r.blend === "mod2x"
-    ? "  shown = vec4(clamp(alpha * (overbright * p.rgb - 0.5) * tint.rgb + 0.5, 0.0, 1.0), 1.0);"
-    : `  vec3 rgb = p.rgb * tint.rgb;
-  rgb = mix(rgb, vec3(dot(rgb, LUM709)), desaturation) * overbright;
-  rgb *= light * diffuse + selfIllum;
+    ? "  shown = vec4(clamp(alpha * (rgb - 0.5) * grey(tint.rgb) + 0.5, 0.0, 1.0), 1.0);"
+    : `  rgb *= light * diffuse + selfIllum;
   rgb *= 1.0 + addSelf;
   shown = vec4(min(rgb * mix(alpha, 1.0, clamp(-blendMode, 0.0, 1.0)), 65000.0), alpha * abs(blendMode));`
 }
