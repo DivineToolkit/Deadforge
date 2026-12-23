@@ -71,7 +71,7 @@ const ADDS = "Start from this file as it is: further changes add to what is in i
 export function savedQuestion(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack; dirty?: boolean }): Question | null {
   const q = questionOf(s);
   if (!s.dirty || !q?.choices.some((c) => c.id === "restore")) return q;
-  return { ...q, text: `${q.text}\n\nThey take the place of the changes made since you opened the mod, which are not saved. Undo brings those back.` };
+  return { ...q, text: `${q.text}\n\nYour saved changes take the place of the changes made since you opened the mod, which are not saved. Undo brings those back.` };
 }
 
 function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack }): Question | null {

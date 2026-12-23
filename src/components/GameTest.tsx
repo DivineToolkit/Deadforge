@@ -123,7 +123,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   async function bringSaveBack(a: Aside) {
     const answer = await ask({
       title: "Bring these changes back?",
-      text: `This is ${asideLine(a)}. It takes the place of the changes you have now. Those are set aside when they were saved, so you can bring them back the same way.`,
+      text: `This is ${asideLine(a)}. The saved changes you have now are set aside, and you can bring them back the same way.`,
       choices: [
         { id: "yes", label: "Bring them back", primary: true },
         { id: "cancel", label: "Cancel" },

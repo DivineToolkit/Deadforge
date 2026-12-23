@@ -409,7 +409,7 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .welcome-choice:hover { border-color: rgba(var(--lilac-rgb), .5) !important; }
 .welcome-choice.primary-choice { border-color: rgba(var(--lilac-rgb), .4) !important; box-shadow: 0 10px 30px -12px rgba(var(--accent-rgb), .7); }
 .ask-dim { position: fixed; inset: 0; z-index: 95; display: grid; place-items: center; background: rgba(0, 0, 0, .55); }
-.ask-card { width: min(440px, 90vw); padding: 20px 22px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
+.ask-card { width: min(520px, 90vw); padding: 20px 22px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
 .ask-card h3 { margin: 0 0 8px; font-size: 17px; }
 .ask-card p { margin: 0 0 16px; color: var(--text-2); font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .ask-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
