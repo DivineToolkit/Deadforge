@@ -156,6 +156,8 @@ struct Glow {
     scale: Bits,
     /// The most the colour under it reaches, 1 or more.
     peak: Bits,
+    /// Its colour changes with the view: the page needs the mask, in the picture's alpha.
+    turns: bool,
 }
 
 impl Glow {
@@ -260,6 +262,7 @@ struct Look {
     sheen: Option<Sheen>,
     paint: Paint,
     ints: Map<String, Json>,
+    floats: Map<String, Json>,
     vectors: Map<String, Json>,
     /// Use and picture.
     pictures: BTreeMap<&'static str, Picture>,
@@ -286,6 +289,7 @@ impl Default for Look {
             sheen: None,
             paint: Paint::Tint { strength: 1.0, opacity: false },
             ints: Map::new(),
+            floats: Map::new(),
             vectors: Map::new(),
             pictures: BTreeMap::new(),
         }
@@ -295,6 +299,9 @@ impl Default for Look {
 /// The names the page's character shading reads.
 const EXTRA_INTS: [&str; 3] = ["F_USE_NPR_LIGHTING", "F_SOLID_COLOR_OUTLINE", "F_DISABLE_NPR_OUTLINE"];
 const EXTRA_VECTORS: [&str; 3] = ["g_vSolidOutlineTint1", "TextureNprOutlineMask1", "TextureRimLightMask1"];
+/// These too when a glow's colour changes with the view.
+const EXTRA_FRESNEL: [&str; 2] = ["g_vSelfIllumFresnelMaskTint1", "g_vSelfIllumFresnelMaskRange1"];
+const EXTRA_EXPONENT: &str = "g_flSelfIllumFresnelMaskExponent1";
 const EXTRA_TEXTURES: [&str; 3] = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"];
 
 struct Params<'a>(&'a Material<'a>);
@@ -415,6 +422,7 @@ fn look(m: &Material) -> Look {
         // The engine clamps it; the shader has none of its own.
         scale: p.played("g_flSelfIllumScale1", [0.0, 10.0]).unwrap_or_else(|| p.float("g_flSelfIllumScale1").unwrap_or(0.0).clamp(0.0, 10.0)).to_bits(),
         peak: 1f32.to_bits(),
+        turns: p.rgb(EXTRA_FRESNEL[0]).is_some_and(|v| v != [1.0; 3]),
     });
     // The shaders that declare a tint mode and a tint mask.
     let masked = pbr || shader == "environment_layer.vfx" || shader == "environment_blend.vfx";
@@ -449,6 +457,9 @@ fn look(m: &Material) -> Look {
     for name in EXTRA_TEXTURES {
         put(name, p.texture(&[name]).map(Picture::Plain));
     }
+    let turns = lit.as_ref().is_some_and(|g| g.turns);
+    let floats = [EXTRA_EXPONENT].into_iter().filter(|_| turns);
+    let vectors = EXTRA_VECTORS.iter().chain(EXTRA_FRESNEL.iter().filter(|_| turns));
     Look {
         tint,
         mask,
@@ -469,7 +480,8 @@ fn look(m: &Material) -> Look {
         sheen,
         paint,
         ints: EXTRA_INTS.iter().filter_map(|n| Some((n.to_string(), p.int(n)?.into()))).collect(),
-        vectors: EXTRA_VECTORS.iter().filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into()))).collect(),
+        floats: floats.filter_map(|n| Some((n.to_string(), p.float(n)?.into()))).collect(),
+        vectors: vectors.filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into()))).collect(),
         pictures,
     }
 }
@@ -573,8 +585,12 @@ impl Look {
             m["doubleSided"] = true.into();
         }
         let textures: Map<String, Json> = EXTRA_TEXTURES.iter().filter_map(|n| Some((n.to_string(), texture(n)?.into()))).collect();
-        if !(self.ints.is_empty() && self.vectors.is_empty() && textures.is_empty()) {
-            m["extras"] = json!({ "source2": { "ints": self.ints, "vectors": self.vectors, "textures": textures } });
+        if !(self.ints.is_empty() && self.floats.is_empty() && self.vectors.is_empty() && textures.is_empty()) {
+            let mut x = json!({ "ints": self.ints, "vectors": self.vectors, "textures": textures });
+            if !self.floats.is_empty() {
+                x["floats"] = self.floats.into();
+            }
+            m["extras"] = json!({ "source2": x });
         }
         for name in EXTENSIONS {
             if extensions.contains_key(name) {
@@ -703,7 +719,7 @@ impl Picture {
                     let albedo = coat.at(c, mask.as_ref().map(|i| sample(i, x, y, w, h)[0]), &lin);
                     let m = f32::from(sample(&lit, x, y, w, h)[0]) / 255.0;
                     let [r, g, b] = glow.emitted(albedo, m).map(|v| encoded(v / strength));
-                    image::Rgba([r, g, b, 255])
+                    image::Rgba([r, g, b, if glow.turns { (m * 255.0).round() as u8 } else { 255 }])
                 });
                 // Nothing gives off light.
                 if img.pixels().all(|p| p.0[..3] == [0; 3]) {
@@ -1102,6 +1118,23 @@ mod tests {
         for same in [of(5.0, red, 1.0, 0), of(0.0, red, 1.0, 255), of(5.0, [1.0; 4], 1.0, 255)] {
             assert_eq!(same, Some((8, [188, 188, 188, 255])));
         }
+    }
+
+    #[test]
+    fn a_glow_that_turns_with_the_view_carries_its_mask() {
+        let of = |tint: [f32; 4], on: i64| {
+            let vectors = [("g_vSelfIllumFresnelMaskTint1", tint), ("g_vSelfIllumFresnelMaskRange1", [0.25, 0.75, 0.0, 0.0])];
+            let floats = [("g_flSelfIllumScale1", 1.0), ("g_flSelfIllumFresnelMaskExponent1", 2.0)];
+            made(material("pbr.vfx", &[("F_SELF_ILLUM", on)], &floats, &vectors, &[("g_tSelfIllumMask", "m.vtex")]), &[("m", 4, [128, 0, 0, 255])])
+        };
+        let m = of([0.0, 0.0, 1.0, 0.0], 1);
+        assert_eq!(m.picture("emissiveTexture").unwrap().1[3], 128);
+        let x = m.at("extras/source2");
+        assert_eq!(x["floats"], json!({ "g_flSelfIllumFresnelMaskExponent1": 2.0 }));
+        assert_eq!(x["vectors"], json!({ "g_vSelfIllumFresnelMaskTint1": [0.0, 0.0, 1.0, 0.0], "g_vSelfIllumFresnelMaskRange1": [0.25, 0.75, 0.0, 0.0] }));
+        let white = of([1.0; 4], 1);
+        assert_eq!(white.picture("emissiveTexture").unwrap().1[3], 255);
+        assert!(white.at("extras").is_null() && of([0.0; 4], 0).at("extras").is_null());
     }
 
     #[test]

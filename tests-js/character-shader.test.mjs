@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { Color, Mesh, MeshStandardMaterial, Scene, ShaderLib, SRGBColorSpace, Texture } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
 
-function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}) {
-  const mat = new MeshStandardMaterial({ map: new Texture() });
-  mat.userData.source2 = { ints, vectors, textures: { g_tNprOutlineMask: 0, g_tTintMaskRimLightMask: 1, g_tNprTransmissiveColor: 2 } };
+function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, floats = {}, own = {}) {
+  const mat = new MeshStandardMaterial({ map: new Texture(), ...own });
+  mat.userData.source2 = { ints, vectors, floats, textures: { g_tNprOutlineMask: 0, g_tTintMaskRimLightMask: 1, g_tNprTransmissiveColor: 2 } };
   const scene = new Scene();
   scene.add(new Mesh(undefined, [mat, mat]), new Mesh(undefined, mat));
   const parser = { json: { textures: [{}, {}, {}] }, getDependency };
@@ -61,13 +61,13 @@ test("model replacement releases late masks without redrawing the old model", as
   assert.equal(draws(), 0);
 });
 
-async function compiled(ints, vectors) {
-  const { mat, effect } = fixture(async () => null, ints, vectors);
+async function compiled(ints, vectors, floats, own) {
+  const { mat, effect } = fixture(async () => null, ints, vectors, floats, own);
   const original = mat.onBeforeCompile;
   await effect.set(true);
   const shader = { ...ShaderLib.standard, uniforms: {} };
   mat.onBeforeCompile(shader);
-  return { touched: mat.onBeforeCompile !== original, shader };
+  return { touched: mat.onBeforeCompile !== original, shader, mat, effect };
 }
 
 test("a material without character lighting is left as it is", async () => {
@@ -93,4 +93,21 @@ test("only a solid outline takes the material's tint, read as sRGB", async () =>
   assert.equal(off.shader.fragmentShader, own.shader.fragmentShader);
   const unset = await compiled({ F_USE_NPR_LIGHTING: 1, F_SOLID_COLOR_OUTLINE: 1 });
   assert.equal(unset.shader.uniforms.dfTint.value.r, new Color().setRGB(0.1, 0.1, 0.1, SRGBColorSpace).r);
+});
+
+test("a glow takes its tint towards the edges, with or without character lighting", async () => {
+  const vectors = { g_vSelfIllumFresnelMaskTint1: [0, 0.5, 1], g_vSelfIllumFresnelMaskRange1: [0.25, 0.75] };
+  for (const ints of [{}, { F_USE_NPR_LIGHTING: 1 }]) {
+    const { shader, mat, effect } = await compiled(ints, vectors, { g_flSelfIllumFresnelMaskExponent1: 2 }, { emissiveMap: new Texture() });
+    assert.deepEqual(shader.uniforms.dfGlowTint.value.toArray(), [0, 0.5, 1]);
+    assert.deepEqual(shader.uniforms.dfGlowCurve.value.toArray(), [2, 0.25, 2]);
+    const at = text => shader.fragmentShader.indexOf(text);
+    assert.ok(at("#include <emissivemap_fragment>") < at("totalEmissiveRadiance *= dfTurn"));
+    // The character lighting starts from the turned colour.
+    if (ints.F_USE_NPR_LIGHTING) assert.ok(at("diffuseColor.rgb *= dfTurn") < at("vec3 dfBase"));
+    const key = mat.customProgramCacheKey();
+    await effect.set(false);
+    assert.notEqual(mat.customProgramCacheKey(), key);
+  }
+  assert.equal((await compiled({}, vectors)).touched, false);
 });

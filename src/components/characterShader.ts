@@ -1,8 +1,9 @@
-import { Color, Mesh, MeshStandardMaterial, SRGBColorSpace, Texture } from "three";
+import { Color, Mesh, MeshStandardMaterial, SRGBColorSpace, Texture, Vector3 } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 type SourceMaterial = {
   ints?: Record<string, number>;
+  floats?: Record<string, number>;
   vectors?: Record<string, number[]>;
   textures?: Record<string, number>;
 };
@@ -10,7 +11,42 @@ type SourceMaterial = {
 const slots = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"] as const;
 type Maps = Partial<Record<typeof slots[number], Texture>>;
 
-// Parameters and transfer curves from the Blender add-on's shader_preview.py.
+// The game's glow takes a tint towards the edges. Exact where the glow's mask is 0 or 1.
+function fresnel(mat: MeshStandardMaterial, params: SourceMaterial) {
+  const tint = params.vectors?.g_vSelfIllumFresnelMaskTint1;
+  if (!tint || !mat.emissiveMap) return;
+  const [lo, hi] = params.vectors?.g_vSelfIllumFresnelMaskRange1 ?? [0, 1];
+  return {
+    uniforms: {
+      dfGlowTint: { value: new Color(tint[0], tint[1], tint[2]) },
+      dfGlowCurve: { value: new Vector3(params.floats?.g_flSelfIllumFresnelMaskExponent1 ?? 5, lo, 1 / (hi - lo || 1e-6)) },
+    },
+    head: "uniform vec3 dfGlowTint, dfGlowCurve;\n",
+    body: `
+      float dfFront = pow(max(dot(normal, normalize(vViewPosition)), 1e-6), dfGlowCurve.x);
+      vec3 dfTurn = mix(dfGlowTint, vec3(1.0), clamp((dfFront - dfGlowCurve.y) * dfGlowCurve.z, 0.0, 1.0));
+      dfTurn = mix(vec3(1.0), dfTurn, texture2D(emissiveMap, vEmissiveMapUv).a);
+      diffuseColor.rgb *= dfTurn;
+      totalEmissiveRadiance *= dfTurn;
+    `,
+  };
+}
+
+// What the game does by the angle of view, on any material.
+function turn(mat: MeshStandardMaterial, params: SourceMaterial) {
+  const parts = [fresnel(mat, params)].filter(p => !!p);
+  if (!parts.length) return;
+  const { onBeforeCompile, customProgramCacheKey } = mat;
+  const key = customProgramCacheKey.call(mat);
+  mat.customProgramCacheKey = () => key + "|" + parts.map(p => p.head).join("");
+  mat.onBeforeCompile = (shader, renderer) => {
+    onBeforeCompile.call(mat, shader, renderer);
+    Object.assign(shader.uniforms, ...parts.map(p => p.uniforms));
+    shader.fragmentShader = parts.map(p => p.head).join("") + shader.fragmentShader.replace(
+      "#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n" + parts.map(p => p.body).join(""));
+  };
+}
+
 // Keep the glTF material's normal maps, skinning, alpha test, AO, metallic response
 // and emission. The packed tint/rim map stores the rim mask in green.
 function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
@@ -80,8 +116,9 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
     for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
       if (!(mat instanceof MeshStandardMaterial) || materials.has(mat)) continue;
       for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
-      if (!mat.userData.source2?.ints?.F_USE_NPR_LIGHTING) continue;
-      materials.set(mat, { compile: mat.onBeforeCompile, key: mat.customProgramCacheKey, params: mat.userData.source2 ?? {}, maps: {} });
+      const params: SourceMaterial = mat.userData.source2 ?? {};
+      if (!params.ints?.F_USE_NPR_LIGHTING && !fresnel(mat, params)) continue;
+      materials.set(mat, { compile: mat.onBeforeCompile, key: mat.customProgramCacheKey, params, maps: {} });
     }
   });
   let active = false;
@@ -115,8 +152,10 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       if (on) await (ready ??= load());
       if (disposed || on !== active) return;
       for (const [mat, data] of materials) {
-        if (on) shade(mat, data.params, data.maps);
-        else {
+        if (on) {
+          if (data.params.ints?.F_USE_NPR_LIGHTING) shade(mat, data.params, data.maps);
+          turn(mat, data.params);
+        } else {
           mat.onBeforeCompile = data.compile;
           mat.customProgramCacheKey = data.key;
         }
