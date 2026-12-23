@@ -165,14 +165,24 @@ impl Glow {
         f32::from_bits(self.scale).max(1.0) * tint * f32::from_bits(self.peak)
     }
 
-    /// Linear light off a texel of this colour and mask: `lerp(albedo, G, saturate(scale) * mask) * scale * mask`.
-    fn emitted(&self, albedo: [f32; 3], mask: f32) -> [f32; 3] {
+    /// Whether the glow has another colour than what it lies on.
+    fn covers(&self) -> bool {
+        f32::from_bits(self.scale) > 0.0 && (self.tint.map(f32::from_bits) != [1.0; 3] || f32::from_bits(self.albedo) != 1.0)
+    }
+
+    /// The colour that is lit, of a texel of this colour and mask: `lerp(albedo, G, saturate(scale) * mask)`.
+    fn under(&self, albedo: [f32; 3], mask: f32) -> [f32; 3] {
         let (tint, share, scale) = (self.tint.map(f32::from_bits), f32::from_bits(self.albedo), f32::from_bits(self.scale));
         let t = scale.clamp(0.0, 1.0) * mask;
         std::array::from_fn(|k| {
             let glow = tint[k] + (tint[k] * albedo[k] - tint[k]) * share;
-            (albedo[k] + (glow - albedo[k]) * t) * scale * mask
+            albedo[k] + (glow - albedo[k]) * t
         })
+    }
+
+    /// Linear light off that texel.
+    fn emitted(&self, albedo: [f32; 3], mask: f32) -> [f32; 3] {
+        self.under(albedo, mask).map(|c| c * f32::from_bits(self.scale) * mask)
     }
 }
 
@@ -182,9 +192,10 @@ enum Picture {
     Plain(String),
     /// Without its alpha, which holds something else.
     Opaque(String),
-    /// A tinted colour, without its alpha when `opaque`.
-    Tinted {
+    /// A finished colour, a glow's mixed in, without its alpha when `opaque`.
+    Finished {
         coat: Coat,
+        glow: Option<Glow>,
         opaque: bool,
     },
     Glow {
@@ -474,18 +485,20 @@ impl Look {
         let levels = self.levels.zip(self.color.as_deref().and_then(|f| mean(f, files)));
         let levels = levels.map(|(by, mean)| Levels { by: by.map(f32::to_bits), mean: mean.map(f32::to_bits) });
         let coat = Coat { file: self.color.clone(), levels, tint: self.tint, mask: self.mask.clone() };
+        let covers = self.lit.clone().filter(Glow::covers);
         if let Some(mut glow) = self.lit.take() {
             glow.peak = coat.peak().to_bits();
             self.glow_scale = glow.strength();
             self.pictures.insert("glow", Picture::Glow { coat: coat.clone(), glow });
         }
-        if !tinted && levels.is_none() {
+        let plain = levels.is_none() && covers.is_none();
+        if !tinted && plain {
             return white;
         }
-        if levels.is_none() && self.mask.is_none() && (self.tint.mode == 0 || self.color.is_none()) {
+        if plain && self.mask.is_none() && (self.tint.mode == 0 || self.color.is_none()) {
             return self.tint.apply(white);
         }
-        self.pictures.insert("color", Picture::Tinted { coat, opaque: self.alpha == Alpha::Opaque });
+        self.pictures.insert("color", Picture::Finished { coat, glow: covers, opaque: self.alpha == Alpha::Opaque });
         white
     }
 
@@ -698,8 +711,10 @@ impl Picture {
                 }
                 img
             }
-            Picture::Tinted { coat, opaque } => {
+            Picture::Finished { coat, glow, opaque } => {
                 let (color, mask, (w, h)) = coat.sources(files, edge);
+                let lit = glow.as_ref().and_then(|g| Some((g, pixels(&g.mask, files, edge)?)));
+                let (w, h) = lit.as_ref().map_or((w, h), |(_, i)| (w.max(i.width()), h.max(i.height())));
                 // A colour that cannot be read leaves its place empty.
                 if coat.file.is_some() && color.is_none() {
                     return None;
@@ -707,7 +722,11 @@ impl Picture {
                 let lin = decoded();
                 RgbaImage::from_fn(w, h, |x, y| {
                     let c = color.as_ref().map_or([255; 4], |i| sample(i, x, y, w, h));
-                    let [r, g, b] = coat.at(c, mask.as_ref().map(|i| sample(i, x, y, w, h)[0]), &lin).map(encoded);
+                    let mut out = coat.at(c, mask.as_ref().map(|i| sample(i, x, y, w, h)[0]), &lin);
+                    if let Some((glow, i)) = &lit {
+                        out = glow.under(out, f32::from(sample(i, x, y, w, h)[0]) / 255.0);
+                    }
+                    let [r, g, b] = out.map(encoded);
                     image::Rgba([r, g, b, if *opaque { 255 } else { c[3] }])
                 })
             }
@@ -1063,6 +1082,26 @@ mod tests {
         let slots = [("g_tColor", "t.vtex"), ("g_tSelfIllumMask", "m.vtex")];
         let m = made(material("pbr.vfx", &on, &[("g_flSelfIllumScale1", 1.0)], &vectors, &slots), &[("t", 8, GREY), ("m", 4, HALF)]);
         assert_eq!(m.picture("emissiveTexture"), Some((8, [0, 138, 138, 255])));
+    }
+
+    #[test]
+    fn a_glow_lies_over_the_lit_colour() {
+        const GREY: [u8; 4] = [188, 188, 188, 90];
+        let of = |scale: f32, tint: [f32; 4], share: f32, mask: u8| {
+            let floats = [("g_flSelfIllumScale1", scale), ("g_flSelfIllumAlbedoFactor1", share)];
+            let slots = [("g_tColor", "t.vtex"), ("g_tSelfIllumMask", "m.vtex")];
+            let vmat = material("pbr.vfx", &[("F_SELF_ILLUM", 1)], &floats, &[("g_vSelfIllumTint1", tint)], &slots);
+            made(vmat, &[("t", 8, GREY), ("m", 4, [mask, 0, 0, 255])]).picture(COLOR)
+        };
+        let red = [1.0, 0.0, 0.0, 0.0];
+        assert_eq!(of(5.0, red, 0.0, 255), Some((8, [255, 0, 0, 255])));
+        assert_eq!(of(5.0, red, 1.0, 255), Some((8, [188, 0, 0, 255])));
+        // Half the mask, half the way.
+        assert_eq!(of(5.0, red, 1.0, 128), Some((8, [188, 137, 137, 255])));
+        assert_eq!(of(0.5, red, 1.0, 255), Some((8, [188, 137, 137, 255])));
+        for same in [of(5.0, red, 1.0, 0), of(0.0, red, 1.0, 255), of(5.0, [1.0; 4], 1.0, 255)] {
+            assert_eq!(same, Some((8, [188, 188, 188, 255])));
+        }
     }
 
     #[test]
