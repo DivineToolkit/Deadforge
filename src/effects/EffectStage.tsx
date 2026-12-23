@@ -49,6 +49,8 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   const player = useRef<Player | null>(null);
   const [hud, setHud] = useState<Hud>(EMPTY);
   const [fault, setFault] = useState<string | null>(null);
+  /** Its textures are on their way; nothing can be played yet. */
+  const [loading, setLoading] = useState(false);
   const [rate, setRate] = useState(60);
   const [speed, setSpeed] = useState(1);
   const [cast, setCast] = useState(1);
@@ -63,6 +65,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   const session = info.session;
   /** Why it still runs long after its end. */
   const [stuck, setStuck] = useState<string | null>(null);
+  const [withEnding, setWithEnding] = useState(true);
   const waiting = useRef<{ until: number; alone: EffectInfo | null } | null>(null);
   useEffect(() => {
     waiting.current = ends == null ? null : { until: ends + PATIENCE * rate, alone };
@@ -135,12 +138,14 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
     setRate(60);
     setCast(1);
     scene.current?.clear();
+    setLoading(session != null);
     if (session == null) return;
     const gone: string[] = [];
     const load = info.textures.map((t, i) => (t.error ? null : fetchTexture(session, i).catch((e) => (gone.push(text(e)), null))));
     void Promise.all(load).then((textures) => {
       const s = scene.current;
       if (!live || !s) return;
+      setLoading(false);
       try {
         s.load(info, textures);
       } catch (e) {
@@ -235,13 +240,14 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
     if (to.rate) setEnds(null);
     send({ cast, seeded, ...to }, true);
   };
-  const stop = async (at: number | null) => {
+  const stop = async (at: number | null, ending = true) => {
     const p = player.current;
     if (!p || session == null) return;
     try {
-      const generation = await stopEffect(session, at);
+      const generation = await stopEffect(session, at, ending);
       if (player.current !== p) return;
       setEnds(at);
+      setWithEnding(ending);
       if (at != null) p.playing = true;
       p.changed(generation, at ?? p.tick);
     } catch (e) {
@@ -264,7 +270,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   };
 
   const end = info.probe?.ends != null ? Math.max(1, Math.round(info.probe.ends * rate)) : null;
-  const off = session == null || busy;
+  const off = session == null || busy || loading;
   return (
     <div className="efx-stage" onKeyDown={keys}>
       <div className="efx-view" tabIndex={0} aria-label="Effect. Drag to turn, right drag to move, wheel to zoom. Space plays and pauses.">
@@ -292,6 +298,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
           </div>
         )}
         <div className="efx-notes" role="status">
+          {loading && <div className="efx-note">Loading its textures…</div>}
           {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
           {stuck && (
             <div className="efx-note">
@@ -341,12 +348,15 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
           <button className="efx-icon" disabled={off} aria-label="One frame on" title="One frame on (.)" onClick={() => step(1)}>
             <StepForward size={15} />
           </button>
-          <button className="small-btn efx-stop" disabled={off} title="Tells the effect to end now and plays its ending. That abilities end effects this way is worked out from the game's code, not checked in the game." onClick={() => void stop(player.current?.tick ?? 0)}>
+          <button className="small-btn efx-stop" disabled={off} title="Ends the effect now and plays its ending, if it has one. The ending was compared with the game. That abilities end effects this way is worked out from the game's code, not checked." onClick={() => void stop(player.current?.tick ?? 0)}>
             <Square size={12} /> End it now
+          </button>
+          <button className="small-btn efx-stop" disabled={off} title="Ends the effect now without its ending: nothing new appears, and what lives plays out." onClick={() => void stop(player.current?.tick ?? 0, false)}>
+            End without its ending
           </button>
           {ends != null && (
             <button className="small-btn efx-stop" disabled={off} title="Let it play without being told to end" onClick={() => void stop(null)}>
-              <X size={12} /> Ends at {(ends / rate).toFixed(2)} s
+              <X size={12} /> Ends at {(ends / rate).toFixed(2)} s{withEnding ? "" : ", no ending"}
             </button>
           )}
         </div>

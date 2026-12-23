@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use dl_effect::{read_entries, Cast, Change, Effect, EffectInfo, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Session, Tables, MOST_PIXELS};
+use dl_effect::{read_entries, Cast, Change, Effect, EffectInfo, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Session, Stop, Tables, MOST_PIXELS};
 use s2_kv3::Value;
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
@@ -318,8 +318,8 @@ pub fn effect_change(session: u32, change: ChangeArg, state: State<AppState>) ->
 
 /// Tells the effect to end at frame `at`, or not at all; returns the number its frames carry now.
 #[tauri::command(async)]
-pub fn effect_stop(session: u32, at: Option<u32>, state: State<AppState>) -> Result<u32, String> {
-    self::session(&state, session)?.stop(at)
+pub fn effect_stop(session: u32, at: Option<u32>, with_ending: bool, state: State<AppState>) -> Result<u32, String> {
+    self::session(&state, session)?.stop(at.map(|at| Stop { at, with_ending }))
 }
 
 /// A texture, no side longer than `most`.

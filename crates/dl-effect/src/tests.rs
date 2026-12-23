@@ -4,7 +4,7 @@ use s2_kv3::Node;
 
 use crate::info::{Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
 use crate::testutil::*;
-use crate::{read_entries, tree, Cast, Change, Effect, Files, Index, Joint, Off, Placed, Tables};
+use crate::{read_entries, tree, Cast, Change, Effect, Files, Index, Joint, Off, Placed, Stop, Tables};
 
 fn open(files: Arc<Memory>) -> Effect {
     Effect::open(PATH, files, Some(Tables::stand_in()), None).unwrap()
@@ -399,6 +399,10 @@ fn a_parent_plays_together_with_what_it_starts() {
     assert_eq!(frame(&s, 20).alive, [2, 0, 0]);
 }
 
+fn ending(at: u32) -> Option<Stop> {
+    Some(Stop { at, with_ending: true })
+}
+
 #[test]
 fn an_effect_that_is_told_to_end_ends() {
     // It emits for ever and nothing lives longer than half a second.
@@ -408,7 +412,7 @@ fn an_effect_that_is_told_to_end_ends() {
     let s = open(files(members)).play().unwrap().unwrap();
     assert!(frame(&s, 200).alive[0] > 20 && !frame(&s, 200).ended);
     let before: Vec<_> = [0, 50, 89].iter().map(|t| s.frames(*t, 1).unwrap()[8..].to_vec()).collect();
-    assert_eq!(s.stop(Some(90)), Ok(1));
+    assert_eq!(s.stop(ending(90)), Ok(1));
     assert_eq!(before, [0, 50, 89].iter().map(|t| s.frames(*t, 1).unwrap()[8..].to_vec()).collect::<Vec<_>>());
     assert!(frame(&s, 100).alive[0] > 10 && !frame(&s, 100).ended);
     assert!(frame(&s, 130).alive == [0] && frame(&s, 130).ended);
@@ -417,7 +421,7 @@ fn an_effect_that_is_told_to_end_ends() {
     s.stop(None).unwrap();
     assert!(!frame(&s, 130).ended);
     // Another frame rate makes frame 90 another moment.
-    s.stop(Some(90)).unwrap();
+    s.stop(ending(90)).unwrap();
     s.change(Change { rate: Some(144.0), ..Change::default() }).unwrap();
     assert!(!frame(&s, 400).ended);
 }
@@ -426,11 +430,15 @@ fn an_effect_that_is_told_to_end_ends() {
 fn what_waits_for_the_end_begins_then() {
     let mut j = Joint::open(PATH, family(false), Some(Tables::stand_in()), None).unwrap();
     let s = j.play().unwrap().unwrap();
-    s.stop(Some(6)).unwrap();
+    s.stop(ending(6)).unwrap();
     assert_eq!(frame(&s, 6).alive, [2, 0, 0]);
     // The child that had not begun is stopped before it emits.
     assert_eq!(frame(&s, 8).alive, [2, 0, 5]);
     assert_eq!((frame(&s, 20).alive, frame(&s, 20).ended), (vec![2, 0, 5], false));
+    assert!(frame(&s, 60).ended);
+    // Without its ending, it never begins.
+    s.stop(Some(Stop { at: 6, with_ending: false })).unwrap();
+    assert_eq!(frame(&s, 8).alive, [2, 0, 0]);
     assert!(frame(&s, 60).ended);
 }
 

@@ -433,9 +433,9 @@ impl Play {
         self.0.set_point(p.point, p.place);
     }
 
-    /// Tells it to end, as abilities do; what it started hears of it as in the game.
-    pub fn stop(&mut self) {
-        self.0.stop_now(engine::Stop { wake_on_stop: true, play_endcap: true, ..engine::Stop::default() });
+    /// Tells it to end; what it started hears of it as in the game.
+    pub fn stop(&mut self, with_ending: bool) {
+        self.0.stop_now(engine::Stop { wake_on_stop: with_ending, play_endcap: with_ending, ..engine::Stop::default() });
     }
 
     /// Draws each system into its own list.

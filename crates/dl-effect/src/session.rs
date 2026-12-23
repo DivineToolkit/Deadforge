@@ -59,10 +59,19 @@ pub(crate) struct System {
     pub first: usize,
 }
 
+/// How a running effect is told to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stop {
+    /// The frame at which it is told.
+    pub at: u32,
+    /// It plays its ending. Without, nothing new comes and what waits for the ending never starts.
+    pub with_ending: bool,
+}
+
 enum Ask {
     Frames { from: u32, count: u32, reply: SyncSender<Result<Vec<u8>, String>> },
     Change { change: Change, reply: SyncSender<Result<u32, String>> },
-    Stop { at: Option<u32>, reply: SyncSender<Result<u32, String>> },
+    Stop { stop: Option<Stop>, reply: SyncSender<Result<u32, String>> },
 }
 
 /// Dropping it ends the thread.
@@ -106,10 +115,9 @@ impl Session {
         self.ask(|reply| Ask::Change { change, reply })
     }
 
-    /// Tells the effect to end at frame `at`, as the game does when an ability is over, or not at all. Returns the number
-    /// its frames carry from now on.
-    pub fn stop(&self, at: Option<u32>) -> Result<u32, String> {
-        self.ask(|reply| Ask::Stop { at, reply })
+    /// Tells the effect to end, or not at all. Returns the number its frames carry from now on.
+    pub fn stop(&self, stop: Option<Stop>) -> Result<u32, String> {
+        self.ask(|reply| Ask::Stop { stop, reply })
     }
 
     /// A texture of [`crate::EffectInfo::textures`], no side longer than `most`.
@@ -182,8 +190,7 @@ struct Runner {
     cast: Cast,
     generation: u32,
     tick: u32,
-    /// The frame at which it is told to end.
-    stop: Option<u32>,
+    stop: Option<Stop>,
     state: Play,
     saved: Saved,
     drawn: Vec<Drawn>,
@@ -219,7 +226,7 @@ impl Runner {
             match ask {
                 Ask::Frames { from, count, reply } => drop(reply.send(self.frames(from, count))),
                 Ask::Change { change, reply } => drop(reply.send(self.change(change))),
-                Ask::Stop { at, reply } => drop(reply.send(self.stop(at))),
+                Ask::Stop { stop, reply } => drop(reply.send(self.stop(stop))),
             }
         }
     }
@@ -244,15 +251,15 @@ impl Runner {
         Ok(self.generation)
     }
 
-    fn stop(&mut self, at: Option<u32>) -> Result<u32, String> {
+    fn stop(&mut self, stop: Option<Stop>) -> Result<u32, String> {
         // What was played after either moment no longer counts.
-        let kept = self.stop.into_iter().chain(at).min().unwrap_or(0);
+        let kept = self.stop.into_iter().chain(stop).map(|s| s.at).min().unwrap_or(0);
         self.saved.states.retain(|(t, _)| *t <= kept);
         if self.tick > kept {
             let Some((t, state)) = self.saved.before(kept).cloned() else { return Err(GONE.into()) };
             (self.tick, self.state) = (t, state);
         }
-        self.stop = at;
+        self.stop = stop;
         self.generation = self.generation.wrapping_add(1);
         Ok(self.generation)
     }
@@ -298,8 +305,8 @@ impl Runner {
     }
 
     fn step(&mut self) {
-        if self.stop == Some(self.tick) {
-            self.state.stop();
+        if let Some(stop) = self.stop.filter(|s| s.at == self.tick) {
+            self.state.stop(stop.with_ending);
         }
         self.state.step(1.0 / self.rate);
         self.tick += 1;

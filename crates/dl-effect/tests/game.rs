@@ -115,7 +115,7 @@ fn every_effect_plays_with_what_it_starts() {
             }
         }
         let s = j.play().unwrap_or_else(|e| panic!("{path}: {e}")).unwrap();
-        s.stop(Some(20)).unwrap();
+        s.stop(Some(dl_effect::Stop { at: 20, with_ending: true })).unwrap();
         s.frames(40, 1).unwrap_or_else(|e| panic!("{path}: {e}"));
         slow.push((started.elapsed().as_millis(), path));
         most = most.max(j.info.members.len());

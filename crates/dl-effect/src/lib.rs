@@ -14,7 +14,7 @@ mod units;
 
 pub use info::{EffectInfo, JointInfo};
 pub use open::{Effect, Joint};
-pub use session::{Change, Off, Placed, Session};
+pub use session::{Change, Off, Placed, Session, Stop};
 pub use sim::{Cast, Tables};
 pub use texture::MOST_PIXELS;
 pub use tree::{read_entries, tree, Entry, Index, Node};

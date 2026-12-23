@@ -27,4 +27,4 @@ export type Change = { rate?: number; cast?: number; seeded: boolean; points?: P
 /** Starts the effect over; returns the number its frames carry from now on. `seeded` says how `cast` is meant. */
 export const changeEffect = (session: number, change: Change) => invoke<number>("effect_change", { session, change });
 /** Tells the effect to end at frame `at`, or not at all; returns the number its frames carry from now on. */
-export const stopEffect = (session: number, at: number | null) => invoke<number>("effect_stop", { session, at });
+export const stopEffect = (session: number, at: number | null, withEnding: boolean) => invoke<number>("effect_stop", { session, at, withEnding });
