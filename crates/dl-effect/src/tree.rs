@@ -8,7 +8,7 @@ use s2_particle::{List, ParticleFile};
 use serde::Serialize;
 
 use crate::info::{Child, Counts, PartState, Plays};
-use crate::open::{child, mark_undrawn};
+use crate::open::{child, judge_drawing, mark_undrawn};
 use crate::sim::Program;
 use crate::Files;
 
@@ -42,8 +42,12 @@ fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
     let file = ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))?;
     let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
     let mut lists = program.lists(&file);
-    let drawn: Vec<usize> = program.drawers().iter().map(|d| d.index).collect();
+    let drawers = program.drawers();
+    let drawn: Vec<usize> = drawers.iter().map(|d| d.index).collect();
     if let Some(l) = lists.last_mut() {
+        for d in &drawers {
+            l.parts.iter_mut().filter(|p| p.index == d.index).for_each(|p| judge_drawing(p, d, &program));
+        }
         mark_undrawn(&mut l.parts, |i| drawn.contains(&i));
     }
     let counts = Counts::of(&lists);
@@ -51,6 +55,7 @@ fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
     let draws: Vec<String> = file.system().functions(List::Renderers).into_iter().filter_map(|e| Some(e.function()?.class().to_owned())).collect();
     let plays = match (counts.missing, runs(List::Emitters) && runs(List::Renderers)) {
         (0, false) if draws.is_empty() => None,
+        (0, true) if counts.about + counts.unsure == 0 => Some(Plays::Alike),
         (0, true) => Some(Plays::Fully),
         (_, true) => Some(Plays::Partly),
         (_, false) => Some(Plays::Nothing),
@@ -63,7 +68,12 @@ fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
 fn together(own: Option<Plays>, below: impl Iterator<Item = Option<Plays>>) -> Option<Plays> {
     let all: Vec<Plays> = own.into_iter().chain(below.flatten()).collect();
     let first = *all.first()?;
-    Some(if all.iter().all(|p| *p == first) { first } else { Plays::Partly })
+    let whole = |p: &Plays| matches!(p, Plays::Alike | Plays::Fully);
+    Some(match () {
+        () if all.iter().all(|p| *p == first) => first,
+        () if all.iter().all(whole) => Plays::Fully,
+        () => Plays::Partly,
+    })
 }
 
 /// The systems of the effect at `path`.

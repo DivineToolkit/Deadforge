@@ -7,7 +7,8 @@ import Still from "./Still";
 import { leftOut, rowsOf, type Node } from "./tree";
 
 const PLAYS = {
-  fully: { text: "plays fully", tag: "ok", hint: "Every part of it and of what it starts runs here" },
+  alike: { text: "plays as in the game", tag: "ok", hint: "Every part of it and of what it starts runs here by the game's rules" },
+  fully: { text: "about right", tag: "warn", hint: "Every part of it and of what it starts runs here, but some only about right" },
   partly: { text: "plays partly", tag: "warn", hint: "Some parts of it, or of what it starts, are missing here" },
   nothing: { text: "nothing to see yet", tag: "bad", hint: "The preview cannot draw what this draws, or makes no particles of it" },
 };
@@ -72,7 +73,7 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
                   <span>{node.path ? effectName(node.path) : "No file named"}</span>
                 )}
                 <span className="efx-node-more">
-                  {node.found && node.plays !== "fully" && (
+                  {node.found && node.plays !== "alike" && (
                     <span className={"tag " + plays.tag} title={plays.hint}>
                       {plays.text}
                     </span>

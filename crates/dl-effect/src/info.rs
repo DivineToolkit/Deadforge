@@ -213,7 +213,9 @@ impl Counts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Plays {
-    /// No part is missing.
+    /// Every part runs as in the game.
+    Alike,
+    /// No part is missing, but some are only about right.
     Fully,
     Partly,
     Nothing,
@@ -252,6 +254,15 @@ pub struct Member {
     pub at_end: bool,
 }
 
+/// Parts of one class that differ from the game for one reason.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Lowered {
+    pub class: String,
+    pub state: PartState,
+    pub reason: String,
+    pub parts: usize,
+}
+
 /// An effect that plays with everything it starts.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct JointInfo {
@@ -261,6 +272,8 @@ pub struct JointInfo {
     pub members: Vec<Member>,
     /// The parts of all systems.
     pub counts: Counts,
+    /// Why some of those parts are not as in the game.
+    pub lowered: Vec<Lowered>,
     /// Rules nobody proved that decide how the systems look together.
     pub unproven: Vec<String>,
     /// Files it starts that are not there.

@@ -7,7 +7,7 @@ use s2_particle::typed::{FloatSource, Value};
 use s2_particle::{Entry, List, ParticleFile};
 
 use crate::info::{
-    Child, Counts, EffectInfo, JointInfo, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Table, TableState, Texture, TextureUse,
+    Child, Counts, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Table, TableState, Texture, TextureUse,
 };
 use crate::session::{Session, System};
 use crate::sim::{Drawer, Program, Row, Sheets, Source, Tables, Whole};
@@ -133,7 +133,7 @@ impl Joint {
         let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
         let mut points = points::Points::default();
         let (mut systems, mut members, mut renderers) = (Vec::new(), Vec::<Member>::new(), Vec::<Renderer>::new());
-        let (mut counts, mut asks, mut begins) = (Counts::default(), Vec::new(), Vec::new());
+        let (mut counts, mut asks, mut begins, mut lowered) = (Counts::default(), Vec::new(), Vec::new(), Vec::new());
         // The points each system or one above it places.
         let mut placed = Vec::<BTreeSet<i64>>::new();
         for (i, s) in whole.systems().into_iter().enumerate() {
@@ -152,6 +152,7 @@ impl Joint {
             own.reads.into_values().filter(|p| !known.contains(&p.point)).for_each(|p| points.merge(p));
             placed.push(known);
             counts.add(&Counts::of(&o.lists));
+            why_lowered(&o.lists, &mut lowered);
             asks.extend(s.asks);
             members.push(Member { path: s.path, place, delay: s.delay, at_end: s.at_end });
             renderers.extend(o.renderers);
@@ -168,6 +169,7 @@ impl Joint {
             exact: whole.is_exact() && checked && unproven.is_empty() && state == TableState::Verified && points.is_empty(),
             members,
             counts,
+            lowered,
             unproven,
             missing: whole.missing(),
             system: asks,
@@ -190,6 +192,19 @@ impl Joint {
         settle(&mut self.info.exact, &mut probe, &self.info.renderers);
         self.info.probe = Some(probe);
         Ok(Some(session))
+    }
+}
+
+/// Adds the reasons of one system, each once for a class.
+fn why_lowered(lists: &[PartList], out: &mut Vec<Lowered>) {
+    let of_page = |p: &&Part| !matches!(p.state, PartState::Exact | PartState::Off);
+    for p in lists.iter().flat_map(|l| &l.parts).filter(of_page) {
+        for reason in &p.reasons {
+            match out.iter_mut().find(|l| l.class == p.class && l.state == p.state && l.reason == *reason) {
+                Some(l) => l.parts += 1,
+                None => out.push(Lowered { class: p.class.clone(), state: p.state, reason: reason.clone(), parts: 1 }),
+            }
+        }
     }
 }
 

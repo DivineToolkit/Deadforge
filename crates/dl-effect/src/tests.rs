@@ -92,6 +92,27 @@ fn an_order_that_is_not_proven_is_said() {
 }
 
 #[test]
+fn what_is_only_about_right_is_said_for_all_that_play() {
+    let soft = || sprite(vec![("m_nFeatheringMode", s("PARTICLE_DEPTH_FEATHERING_ON_REQUIRED"))]);
+    let family = |mut parent: Vec<(&'static str, Node)>| {
+        let kid = || obj(vec![("m_ChildRef", res("particles/kid.vpcf"))]);
+        parent.push(("m_Children", arr(vec![kid(), kid()])));
+        let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+        all.0.insert("particles/kid.vpcf_c".into(), effect(soft()));
+        Arc::new(all)
+    };
+    let all = family(burst(1, GLOW));
+    let t = tree(PATH, &*all).unwrap();
+    assert_eq!((t.plays, t.children[0].plays), (Plays::Fully, Plays::Fully), "nothing is missing");
+    let i = Joint::open(PATH, all, Some(Tables::stand_in()), None).unwrap().info;
+    assert_eq!(i.lowered.iter().map(|l| (l.class.as_str(), l.state, l.parts)).collect::<Vec<_>>(), [("C_OP_RenderSprites", PartState::About, 2)]);
+    assert!(i.lowered[0].reason.contains("soft edges"), "{:?}", i.lowered);
+    let mut gone = burst(1, GLOW);
+    gone.push(("m_ForceGenerators", arr(vec![class("C_OP_NobodyKnowsThis", vec![])])));
+    assert_eq!(tree(PATH, &*family(gone)).unwrap().plays, Plays::Partly);
+}
+
+#[test]
 fn an_effect_with_sprites_without_a_number_is_not_exact() {
     let settled = |broken| {
         let mut exact = true;
@@ -331,7 +352,7 @@ fn the_tree_shows_every_system_once_in_its_place() {
     let kid = "particles/kid.vpcf_c";
     // The file that names itself ends there.
     assert_eq!(kids, [(kid, true, false, false, 0.25), (kid, true, true, false, 0.0), (kid, true, false, true, 0.0), (PATH, false, false, false, 0.0)]);
-    assert_eq!(t.children[0].plays, Plays::Fully);
+    assert_eq!(t.children[0].plays, Plays::Alike);
 }
 
 #[test]
@@ -446,7 +467,7 @@ fn an_index_says_what_uses_what_and_what_plays() {
     let row = |p: &str| i.files.iter().position(|f| f.path == p).unwrap();
     let (kid, parent, gone) = (row("particles/kid.vpcf_c"), row(PATH), row("particles/gone.vpcf_c"));
     assert_eq!(i.files[parent].children, [kid as u32, kid as u32, parent as u32]);
-    assert_eq!((i.files[kid].plays, i.files[parent].plays, i.files[gone].plays), (Plays::Fully, Plays::Fully, Plays::Nothing));
+    assert_eq!((i.files[kid].plays, i.files[parent].plays, i.files[gone].plays), (Plays::Alike, Plays::Alike, Plays::Nothing));
     let names: Vec<&str> = i.files[kid].classes.iter().map(|c| i.classes[*c as usize].as_str()).collect();
     assert!(names.contains(&"C_OP_Decay") && names.contains(&"C_OP_RenderSprites"), "{names:?}");
 }
