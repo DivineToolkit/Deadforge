@@ -80,6 +80,8 @@ pub struct Renderer {
     /// Far to near, else as stored.
     pub sorted: bool,
     pub gamma_colors: bool,
+    /// The light of the map falls on it in the game.
+    pub lit: bool,
     pub animation_rate: f32,
     pub animate_in_fps: bool,
     pub blend_frames: bool,

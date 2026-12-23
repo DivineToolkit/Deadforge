@@ -38,6 +38,8 @@ export type RendererInfo = {
   /** Far to near, else as stored. */
   sorted: boolean;
   gamma_colors: boolean;
+  /** The light of the map falls on it in the game. */
+  lit: boolean;
   animation_rate: number;
   animate_in_fps: boolean;
   blend_frames: boolean;

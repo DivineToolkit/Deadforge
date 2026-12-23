@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use s2_kv3::Node;
 
-use crate::info::{Origin, Part, PartState, Plays, Runs, Shown, TableState};
+use crate::info::{Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
 use crate::testutil::*;
 use crate::{read_entries, tree, Cast, Change, Effect, Files, Index, Joint, Off, Placed, Tables};
 
@@ -31,6 +31,46 @@ fn an_effect_opens_plays_and_closes() {
     assert!((frames[2].seconds - 2.0 / 60.0).abs() < 1e-6);
     let late = read(&s.frames(40, 1).unwrap()).1;
     assert!(late[0].ended && late[0].alive == [0]);
+}
+
+/// A burst whose sprite has more fields.
+fn sprite(more: Vec<(&'static str, Node)>) -> Vec<(&'static str, Node)> {
+    let mut members = burst(3, GLOW);
+    members.retain(|(k, _)| *k != "m_Renderers");
+    let mut all = vec![("m_vecTexturesInput", arr(vec![obj(vec![("m_hTexture", res(GLOW))])]))];
+    all.extend(more);
+    members.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", all)])));
+    members
+}
+
+#[test]
+fn an_effect_that_a_map_lights_is_not_exact() {
+    let played = |more| {
+        let files = files(sprite(more));
+        let mut e = Effect::open(PATH, files.clone(), Some(Tables::as_if_checked()), None).unwrap();
+        let mut j = Joint::open(PATH, files, Some(Tables::as_if_checked()), None).unwrap();
+        assert!(e.info.exact && j.info.exact, "{:?}", e.info.lists[6]);
+        assert!(e.play().unwrap().is_some() && j.play().unwrap().is_some());
+        let (one, all) = (e.info.probe.unwrap(), j.info.probe.unwrap());
+        assert_eq!((e.info.exact, one.lit), (j.info.exact, all.lit));
+        (e.info.exact, one.lit)
+    };
+    let add = || ("m_nOutputBlendMode", int(1));
+    assert_eq!(played(vec![add(), ("m_flDiffuseAmount", num(0.0))]), (true, false));
+    assert_eq!(played(vec![add()]), (false, true), "the usual amount is 1");
+    // It may be unlit when it begins.
+    let later = obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE"))]);
+    assert_eq!(played(vec![add(), ("m_flDiffuseAmount", later)]), (false, true));
+}
+
+#[test]
+fn an_effect_with_sprites_without_a_number_is_not_exact() {
+    let settled = |broken| {
+        let mut exact = true;
+        crate::open::settle(&mut exact, &mut Probe { broken, ..Probe::default() }, &[]);
+        exact
+    };
+    assert_eq!((settled(false), settled(true)), (true, false));
 }
 
 #[test]

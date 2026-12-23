@@ -42,6 +42,12 @@ impl Tables {
         Tables { tables: Arc::new(engine::Tables::substitute()), state: TableState::Missing }
     }
 
+    /// The same, taken for the game's in a test.
+    #[cfg(test)]
+    pub fn as_if_checked() -> Tables {
+        Tables { state: TableState::Verified, ..Tables::stand_in() }
+    }
+
     pub fn state(&self) -> TableState {
         self.state
     }
@@ -421,10 +427,6 @@ impl Drawn {
     /// How many sprites were left out for a value that is no number.
     pub fn broken(&self) -> usize {
         self.broken
-    }
-
-    pub fn is_lit(&self) -> bool {
-        self.list.sprites.iter().any(|b| b.params.diffuse != 0.0)
     }
 }
 

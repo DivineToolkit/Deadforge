@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use s2_particle::typed::{FloatSource, Value};
 use s2_particle::{Entry, List, ParticleFile};
 
 use crate::info::{
-    Child, Counts, EffectInfo, JointInfo, Member, Origin, Part, PartList, PartState, PointUse, Renderer, Table, TableState, Texture, TextureUse,
+    Child, Counts, EffectInfo, JointInfo, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Table, TableState, Texture, TextureUse,
 };
 use crate::session::{Session, System};
 use crate::sim::{Drawer, Program, Row, Sheets, Source, Tables, Whole};
@@ -42,6 +43,7 @@ fn read(path: &str, files: &dyn Files) -> Result<ParticleFile, String> {
 /// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
 fn open(path: &str, file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, number: usize, first: usize) -> Opened {
     let mut lists = program.lists(file);
+    let now = up_to_date(file);
     let mut renderers = Vec::new();
     let mut sheets = Sheets::new();
     for d in program.drawers() {
@@ -55,7 +57,8 @@ fn open(path: &str, file: &ParticleFile, program: &Program, textures: &mut Textu
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {
             add_reasons(p, reasons);
         }
-        renderers.push(Renderer { index: first + r.index, system: number, ..r });
+        let lit = r.blend != "mod2x" && is_lit(&now, d.index);
+        renderers.push(Renderer { index: first + r.index, system: number, lit, ..r });
     }
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
@@ -104,9 +107,8 @@ impl Effect {
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let (Some(tables), Some((source, system))) = (self.tables.clone(), self.source.take()) else { return Ok(None) };
         let pictures = std::mem::take(&mut self.pictures);
-        let (session, probe) = Session::start(source, vec![system], tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
-        // The light of a map is not there, and what the game draws without a number was not looked at.
-        self.info.exact &= !probe.lit && !probe.broken;
+        let (session, mut probe) = Session::start(source, vec![system], tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
+        settle(&mut self.info.exact, &mut probe, &self.info.renderers);
         self.info.probe = Some(probe);
         Ok(Some(session))
     }
@@ -181,11 +183,17 @@ impl Joint {
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let (Some(tables), Some((source, systems))) = (self.tables.clone(), self.source.take()) else { return Ok(None) };
         let pictures = std::mem::take(&mut self.pictures);
-        let (session, probe) = Session::start(source, systems, tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
-        self.info.exact &= !probe.lit && !probe.broken;
+        let (session, mut probe) = Session::start(source, systems, tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
+        settle(&mut self.info.exact, &mut probe, &self.info.renderers);
         self.info.probe = Some(probe);
         Ok(Some(session))
     }
+}
+
+/// The light of a map is not there, and what the game draws without a number was not looked at.
+pub(crate) fn settle(exact: &mut bool, probe: &mut Probe, renderers: &[Renderer]) {
+    probe.lit = renderers.iter().any(|r| r.lit);
+    *exact &= !probe.lit && !probe.broken;
 }
 
 /// The points the file places, and a place for those it reads without.
@@ -196,10 +204,25 @@ fn all_starts(mut begins: Vec<Start>, points: &[PointUse]) -> Vec<Start> {
     begins
 }
 
-/// Reads the fields as the engine does: after it has brought the file up to date.
-fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
+/// `file` as the engine reads it.
+fn up_to_date(file: &ParticleFile) -> ParticleFile {
     let mut now = file.clone();
-    let file = if now.upgrade().is_ok() { &now } else { file };
+    if now.upgrade().is_ok() {
+        now
+    } else {
+        file.clone()
+    }
+}
+
+/// Whether the light of the map falls on a renderer at some time; without a stored amount it does.
+fn is_lit(file: &ParticleFile, index: usize) -> bool {
+    let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index);
+    let amount = renderer.and_then(|f| f.typed().ok()?.get("m_flDiffuseAmount").ok()?);
+    !matches!(amount, Some(Value::FloatInput(i)) if i.source == FloatSource::Literal(0.0))
+}
+
+fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
+    let file = &up_to_date(file);
     for l in lists {
         let Some(list) = List::from_key(l.key) else { continue };
         for f in file.system().functions(list).into_iter().filter_map(Entry::function) {
@@ -313,6 +336,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, reasons: &mut Vec<String>) 
         orientation: d.orientation(),
         sorted: d.is_sorted(),
         gamma_colors: s.gamma_correct_colors,
+        lit: false,
         animation_rate: s.animation_rate,
         animate_in_fps: s.animate_in_fps,
         blend_frames: s.blend_frames,

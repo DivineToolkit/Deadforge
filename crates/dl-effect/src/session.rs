@@ -327,7 +327,6 @@ impl Runner {
             p.most_alive = p.most_alive.max(self.state.alive().iter().sum());
             let (mut drawn, mut shown) = (0, 0.0);
             for d in &self.drawn {
-                p.lit |= d.is_lit();
                 p.broken |= d.broken() > 0;
                 d.measure(|far, radius, opacity, start| {
                     drawn += 1;
