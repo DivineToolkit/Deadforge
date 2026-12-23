@@ -488,7 +488,7 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
             ..SpriteRecord::default()
         };
-        let batch = SpriteBatch { renderer: 3, params, textures: vec![texture], records: vec![record(1), record(2)] };
+        let batch = SpriteBatch { renderer: 3, params, lit: true, textures: vec![texture], records: vec![record(1), record(2)] };
         let drawn = Drawn { list: DrawList { sprites: vec![batch] }, ..Drawn::default() };
         let mut f = Frames::new(7);
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0 }, |_| 0);
