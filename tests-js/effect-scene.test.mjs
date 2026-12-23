@@ -46,6 +46,15 @@ test("a batch's values arrive as the file has them", () => {
   assert.deepEqual([u.sizes.value.toArray(), u.alphaWindow.value.toArray()], [[1, 0, 0, 2], [0, 1]]);
 });
 
+test("the edge of a cut is half as wide with a window", () => {
+  const edge = (window) => {
+    const layer = new Layer(renderer({ cut: { by: 3, window, opaque_texture: false, opaque_particle: false } }), new Uploads([picture()]));
+    layer.show(batch(0, Array(8).fill(1), { alphaSoftness: 0.5 }));
+    return uniforms(layer).softness.value;
+  };
+  assert.deepEqual([edge(0), edge(3)], [0.5, 0.25]);
+});
+
 test("far sprites are drawn first, each with its own colour", () => {
   const layer = new Layer(renderer(), new Uploads([picture()]));
   const b = batch(70, Array(8).fill(0));

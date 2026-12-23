@@ -81,9 +81,10 @@ fn what_a_particle_changes_of_its_textures_is_known() {
     assert_eq!(opened(controls, vec![]), (vec![[0, 6, 0, 0, 0, 0, 13]], None, PartState::Exact, vec![]), "an entry that is off does not count");
     let cut = |softness| vec![("m_nPerParticleAlphaReference", int(5)), ("m_nPerParticleAlphaRefWindow", int(3)), ("m_flAlphaReferenceSoftness", softness)];
     let (_, found, state, reasons) = opened(vec![], cut(num(0.25)));
-    assert_eq!((found, state, reasons), (Some(Cut { by: 5, window: 3, kind: 0, softness: 0.25 }), PartState::Exact, vec![]));
-    let (_, found, state, reasons) = opened(vec![], cut(obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE"))])));
-    assert_eq!((found.map(|c| c.softness), state, reasons.len()), (Some(0.0), PartState::About, 1), "{reasons:?}");
+    assert_eq!((found, state, reasons), (Some(Cut { by: 5, window: 3, opaque_texture: false, opaque_particle: false }), PartState::Exact, vec![]));
+    let kind =
+        |n| opened(vec![], vec![("m_nPerParticleAlphaReference", int(5)), ("m_nAlphaReferenceType", int(n))]).1.map(|c| (c.opaque_texture, c.opaque_particle));
+    assert_eq!([0, 1, 2, 3].map(kind), [(false, false), (true, false), (false, true), (true, true)].map(Some));
 }
 
 #[test]

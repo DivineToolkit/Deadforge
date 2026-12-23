@@ -19,6 +19,7 @@ function by(source: number, salt: string): string {
 /** In the order of a texture's `by`. */
 const SALTS = ["4574.431152", "5657.411133", "1231.67041", "1542.870605", "2969.861816", "1944.345215", "2704.225342"];
 const bends = (kind: number) => kind === 3 || kind === 4;
+/** With a sheet only the rotation is the particle's. */
 const varies = (t: Look["textures"][number]) => t.by.some(Boolean);
 
 const HEAD = (r: Look) => `precision highp float;
@@ -93,7 +94,7 @@ function placed(r: Look, shrink: boolean): string {
     uv${i} = t.xyxy;
     mix${i} = 0.0;
   }`
-    }${varies(t) ? `\n  by${i} = vec2(${of(5)}, ${strength});` : ""}`;
+    }${varies(t) ? `\n  by${i} = hasSheet${i} ? vec2(1.0) : vec2(${of(5)}, ${strength});` : ""}`;
   });
   const cut = r.cut ? `\n  cut = vec2(1.0 - ${by(r.cut.by, "238.839996")}, ${by(r.cut.window, "84.745598")});` : "";
   return each.join("\n") + cut;
@@ -279,8 +280,8 @@ function texel(i: number, t: RendererInfo["textures"][number], mod2x: boolean): 
 }
 
 /** What is left of the texture's alpha `a` over the cut. */
-function cutAlpha({ window, kind }: NonNullable<RendererInfo["cut"]>): string {
-  const [own, particle] = [kind % 2 ? "1.0" : "a", kind >= 2 ? "1.0" : "tint.a"];
+function cutAlpha({ window, opaque_texture, opaque_particle }: NonNullable<RendererInfo["cut"]>): string {
+  const [own, particle] = [opaque_texture ? "1.0" : "a", opaque_particle ? "1.0" : "tint.a"];
   const above = "(softness > 0.0 ? clamp((a - cut.x) / softness, 0.0, 1.0) : a >= cut.x ? 1.0 : 0.0)";
   const below = "(softness > 0.0 ? clamp((cut.x + cut.y - a) / softness, 0.0, 1.0) : a <= cut.x + cut.y ? 1.0 : 0.0)";
   return `${own} * ${particle} * ${window ? `min(${above}, ${below})` : above}`;
@@ -326,7 +327,7 @@ ${used
     drawn(t)
       ? `  ${texel(i, t, r.blend === "mod2x")}
   c = ${CHANNELS[t.channels]?.(t.blend_mode === SUBTRACT ? "0.0" : "1.0") ?? "c"};
-  p = clamp(mix(p, ${OVER[t.blend_mode] ?? "c"}, amount${i}${t.by[0] ? ` * by${i}.y` : ""}), 0.0, 1.0);`
+  p = clamp(mix(p, ${OVER[t.blend_mode] ?? "c"}, amount${i}${t.by[0] && !bends(t.kind) ? ` * by${i}.y` : ""}), 0.0, 1.0);`
       : "",
   )
   .join("\n")}

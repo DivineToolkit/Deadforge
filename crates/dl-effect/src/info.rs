@@ -85,14 +85,14 @@ pub struct Strip {
 }
 
 /// Cuts a texture by its alpha where a value of the particle says.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Cut {
     pub by: u8,
     /// Another value, for how much stays above the cut; 0 is all.
     pub window: u8,
-    /// Odd leaves no alpha of the texture, 2 and 3 none of the particle.
-    pub kind: u8,
-    pub softness: f32,
+    /// What stays has no alpha of the texture, or none of the particle.
+    pub opaque_texture: bool,
+    pub opaque_particle: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

@@ -18,7 +18,7 @@ test("the page reads the frames the backend packs", () => {
   assert.deepEqual([f.tick, f.time, f.alive, f.finished, f.broken, f.systems], [1, 0.5, 3, true, 5, [1, 2]]);
   const [b] = f.batches;
   assert.deepEqual([f.batches.length, b.renderer, b.count, b.strip], [2, 7, 2, null]);
-  assert.deepEqual(PARAMS.map((p) => b.params[p]), Array.from({ length: 17 }, (_, i) => i + 1));
+  assert.deepEqual(PARAMS.map((p) => b.params[p]), Array.from({ length: 18 }, (_, i) => i + 1));
   assert.deepEqual([...b.textures], [1, 2, 3, 4, 5, 6, 7, 8]);
   for (const i of [0, 1]) {
     const r = b.floats.subarray(i * RECORD_FLOATS, (i + 1) * RECORD_FLOATS);

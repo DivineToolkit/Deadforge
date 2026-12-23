@@ -8,9 +8,8 @@ use s2_particle::{Entry, List, ParticleFile};
 use crate::info::{
     Child, Counts, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Table, TableState, Texture, TextureUse,
 };
-use crate::looks::{self, By, GLOW_ONLY};
 use crate::session::{Session, System};
-use crate::sim::{Drawer, Program, Row, Sheets, Source, Start, Tables, Whole};
+use crate::sim::{factors, Drawer, Program, Row, Sheets, Source, Start, Tables, Whole};
 use crate::{compiled, points, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
@@ -46,9 +45,8 @@ fn open(file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, num
     let mut renderers = Vec::new();
     let mut sheets = Sheets::new();
     for d in program.drawers() {
-        let looks = looks::of(&now, d.index);
-        let mut faults = looks.faults;
-        let r = renderer(&d, &looks.by, textures, &mut faults);
+        let mut faults = Vec::new();
+        let r = renderer(&d, textures, &mut faults);
         let rows = r.textures.first().and_then(|t| textures.list.get(t.texture?)).map_or(0, |t| t.sequences as i32);
         if rows > 0 {
             sheets.insert(d.index, (0..rows).collect());
@@ -58,8 +56,9 @@ fn open(file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, num
             faults.into_iter().for_each(|f| lower(p, PartState::About, f));
             judge_drawing(p, &d, program);
         }
+        let glow = matches!(stored(&now, d.index, GLOW_ONLY), Some(Value::Bool(true)));
         let lit = r.blend != "mod2x" && is_lit(&now, d.index);
-        renderers.push(Renderer { index: first + r.index, system: number, lit, glow: looks.glow, cut: looks.cut, ..r });
+        renderers.push(Renderer { index: first + r.index, system: number, lit, glow, ..r });
     }
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
@@ -291,15 +290,19 @@ fn lower(p: &mut Part, to: PartState, reason: String) {
 /// Blends whose result does not depend on what is drawn first.
 const ANY_ORDER: [&str; 2] = ["add", "lighten"];
 
+/// Drawn into the glow round bright things and nowhere else.
+const GLOW_ONLY: &str = "m_bOnlyRenderInEffectsBloomPass";
+/// Where the values of a particle begin that are random.
+const RANDOM: u8 = 10;
+
 /// Names what the page's own drawing does otherwise than the game, or by a rule that is not proven.
 pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
     let all = p.reasons.len();
-    let glows = p.reasons.iter().any(|r| r.contains(GLOW_ONLY));
-    p.reasons.retain(|r| !r.contains(GLOW_ONLY) && !looks::is_drawn(r));
-    if p.reasons.len() < all && p.reasons.is_empty() && p.state == PartState::About {
-        p.state = PartState::Exact;
-    }
-    if glows {
+    p.reasons.retain(|r| !r.contains(GLOW_ONLY));
+    if p.reasons.len() < all {
+        if p.reasons.is_empty() && p.state == PartState::About {
+            p.state = PartState::Exact;
+        }
         lower(p, PartState::Unsure, "it is seen only as a glow: how the game brings it there is likely, not proven".into());
     }
     if d.is_feathered() {
@@ -308,6 +311,9 @@ pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
     let textures = &d.settings.textures;
     if textures.len() > MAX_TEXTURES {
         lower(p, PartState::About, format!("only the first {MAX_TEXTURES} of its {} textures are drawn", textures.len()));
+    }
+    if textures.iter().skip(1).any(|t| factors(t).iter().any(|by| *by >= RANDOM)) {
+        lower(p, PartState::About, "a random value of a texture above the first is dealt otherwise than in the game".into());
     }
     for t in textures.iter().filter(|t| t.kind > LAST_KIND) {
         lower(p, PartState::About, format!("a texture of kind {} is not drawn", t.kind));
@@ -370,9 +376,9 @@ impl Textures<'_> {
 /// The last kind of texture entry that the page draws.
 const LAST_KIND: i64 = 4;
 
-fn renderer(d: &Drawer, by: &[By], textures: &mut Textures<'_>, faults: &mut Vec<String>) -> Renderer {
+fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -> Renderer {
     let s = &d.settings;
-    let uses = s.textures.iter().enumerate().map(|(i, t)| {
+    let uses = s.textures.iter().map(|t| {
         let mut texture = match (&t.gradient, &t.name) {
             _ if t.kind > LAST_KIND => None,
             (Some(row), _) => Some(textures.gradient(row)),
@@ -384,15 +390,7 @@ fn renderer(d: &Drawer, by: &[By], textures: &mut Textures<'_>, faults: &mut Vec
                 texture = None;
             }
         }
-        TextureUse {
-            texture,
-            kind: t.kind,
-            channels: t.channels,
-            blend_mode: t.blend_mode,
-            scatter: t.randomize_offsets,
-            clamp: t.clamp_uvs,
-            by: by.get(i).copied().unwrap_or_default(),
-        }
+        TextureUse { texture, kind: t.kind, channels: t.channels, blend_mode: t.blend_mode, scatter: t.randomize_offsets, clamp: t.clamp_uvs, by: factors(t) }
     });
     let textures = uses.collect();
     Renderer {
@@ -404,7 +402,7 @@ fn renderer(d: &Drawer, by: &[By], textures: &mut Textures<'_>, faults: &mut Vec
         gamma_colors: s.gamma_correct_colors,
         lit: false,
         glow: false,
-        cut: None,
+        cut: d.cut(),
         strip: d.strip,
         animation_rate: s.animation_rate,
         animate_in_fps: s.animate_in_fps,

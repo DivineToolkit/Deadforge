@@ -12,7 +12,7 @@
 pub const FRAMES: u32 = u32::from_le_bytes(*b"DFX4");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
 /// Floats a batch holds for its renderer.
-pub const PARAMS: usize = 17;
+pub const PARAMS: usize = 18;
 /// Floats a batch holds for each texture.
 pub const TEXTURE_PARAMS: usize = 8;
 

@@ -12,7 +12,7 @@ export type Layout = typeof SPRITE | typeof STRIP;
 /** The order of a batch's values. */
 export const PARAMS = [
   "selfIllum", "diffuse", "overbright", "addSelf", "desaturation", "minSize", "maxSize", "startFade", "endFade",
-  "centerX", "centerY", "depthBias", "featherMin", "featherMax", "featherFilter", "alphaToZero", "alphaToOne",
+  "centerX", "centerY", "depthBias", "featherMin", "featherMax", "featherFilter", "alphaToZero", "alphaToOne", "alphaSoftness",
 ] as const;
 export type Param = (typeof PARAMS)[number];
 export const TEXTURE_PARAMS = 8;

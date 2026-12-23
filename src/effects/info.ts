@@ -31,7 +31,7 @@ export type TextureUse = {
   by: number[];
 };
 /** Cuts a texture by its alpha where a value of the particle says. */
-export type Cut = { by: number; window: number; kind: number; softness: number };
+export type Cut = { by: number; window: number; opaque_texture: boolean; opaque_particle: boolean };
 /** What only ropes and trails have. */
 export type StripInfo = {
   limited: boolean;

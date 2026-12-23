@@ -8,12 +8,12 @@ use s2_particle::typed::Value;
 use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
 use s2_particle_sim::draw::{
-    BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, StripBatch, StripRecord, StripSettings,
-    StripTexture, TextureParams,
+    AlphaReference, BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, StripBatch,
+    StripRecord, StripSettings, StripTexture, TextureParams,
 };
 
 use crate::compiled;
-use crate::info::{Part, PartList, PartState, Runs, Strip, TableState};
+use crate::info::{Cut, Part, PartList, PartState, Runs, Strip, TableState};
 use crate::packet::{put_f32s, put_u32, PARAMS, TEXTURE_PARAMS};
 use crate::points;
 
@@ -284,6 +284,12 @@ fn name(l: List) -> &'static str {
     }
 }
 
+/// Which value of the particle multiplies a texture's strength, scale, offset u and v, rotation, zoom and bend; 0 is none.
+pub(crate) fn factors(t: &SpriteTexture) -> [u8; 7] {
+    let f = &t.factors;
+    [f.blend, f.scale, f.offset[0], f.offset[1], f.rotation, f.zoom, f.distortion].map(|f| f.0)
+}
+
 impl Drawer {
     fn of_strip(index: usize, s: StripSettings) -> Drawer {
         let strip = Strip { limited: s.limits_size, clamp_v: s.clamp_v, along: s.texture == StripTexture::Along, steps: s.steps, step_scale: s.step_scale };
@@ -301,8 +307,14 @@ impl Drawer {
             end_fade_dot: s.end_fade_dot,
             feathering: s.feathering,
             disable_depth_test: s.disable_depth_test,
+            alpha_reference: s.alpha_reference,
         };
         Drawer { index, settings, strip: Some(strip) }
+    }
+
+    pub fn cut(&self) -> Option<Cut> {
+        let of = |a: AlphaReference| Cut { by: a.reference.0, window: a.window.0, opaque_texture: a.opaque_texture, opaque_particle: a.opaque_particle };
+        self.settings.alpha_reference.map(of)
     }
 
     pub fn is_rope(&self) -> bool {
@@ -597,6 +609,7 @@ fn params(p: &SpriteParams) -> [f32; PARAMS] {
         p.feather_filter,
         p.alpha_to_zero,
         p.alpha_to_one,
+        p.alpha_softness,
     ]
 }
 
@@ -659,6 +672,7 @@ mod tests {
                     end_fade_dot: 2.0,
                     feathering: Feathering::Off,
                     disable_depth_test: false,
+                    alpha_reference: None,
                     limits_size: true,
                     clamp_v: false,
                     texture,
@@ -690,6 +704,7 @@ mod tests {
             feather_filter: 15.0,
             alpha_to_zero: 16.0,
             alpha_to_one: 17.0,
+            alpha_softness: 18.0,
         };
         let texture = TextureParams { blend: 1.0, scale: [2.0, 3.0], offset: [4.0, 5.0], rotation: 6.0, zoom: 7.0, distortion: 8.0 };
         let record = |i: u8| SpriteRecord {

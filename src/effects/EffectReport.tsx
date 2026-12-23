@@ -24,6 +24,7 @@ const LEVELS = [
   ["Edited preview", "you turned parts off, hid them or moved control points. Your mod does not change."],
   ["Never shown here", "the light of the place where it is cast, fog, and soft edges at walls."],
   ["The picture itself", "the game's glow and tone curve, as read from its files and shaders. How bright the frame goes into them is worked out, not proven."],
+  ["Textures by chance", "where a file turns or moves a texture by chance for each particle, it is by other random numbers than the game's on the textures above the first, and may be on the first."],
   ["Close up", "the game fades a sprite that fills the view. Zoom out when an effect vanishes."],
 ];
 

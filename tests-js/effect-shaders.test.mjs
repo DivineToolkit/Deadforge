@@ -210,6 +210,7 @@ test("on a sheet only its speed is the particle's", () => {
   const by = (use, source) => vertex({ ...on, angles: [2, 0, 0], place0: [2, 1, 0.25, 0] }, 1, { by: [none0.map((_, i) => (i === use ? source : 0))] }).uv0;
   near(by(1, 7), by(0, 0));
   near(by(2, 7), by(0, 0));
+  near(vertex({ ...on, angles: [2, 0, 0] }, 1, { by: [[7, 0, 0, 0, 0, 7, 7]] }).by0, [1, 1], "its strength, growth and bend stay");
   near([by(4, 7)[0] - by(0, 0)[0]], [0.5], "the next frame");
 });
 
@@ -219,7 +220,7 @@ test("a table gets its place from the particle", () => {
 });
 
 test("a value of the particle cuts the texture by its alpha", () => {
-  const cut = (over = {}) => ({ by: 5, window: 0, kind: 0, softness: 0, ...over });
+  const cut = (over = {}) => ({ by: 5, window: 0, opaque_texture: false, opaque_particle: false, ...over });
   near(vertex({ color: [1, 1, 1, 0.25] }, 1, { cut: cut({ window: 6 }) }).cut, [0.75, 10]);
   const alpha = (a, at, over = {}, softness = 0) => {
     const r = pixel([{}], { map0: () => [1, 1, 1, a], cut: at, softness, tint: [1, 1, 1, 0.5] }, "alpha", cut(over));
@@ -227,7 +228,7 @@ test("a value of the particle cuts the texture by its alpha", () => {
   };
   near([alpha(0.6, [0.5, 1]), alpha(0.4, [0.5, 1])], [0.3, 0], "hard");
   near([alpha(0.6, [0.5, 1], {}, 0.4)], [0.6 * 0.25 * 0.5], "soft");
-  near([alpha(0.6, [0.5, 1], { kind: 1 }), alpha(0.6, [0.5, 1], { kind: 2 }), alpha(0.6, [0.5, 1], { kind: 3 })], [0.5, 0.6, 1]);
+  near([alpha(0.6, [0.5, 1], { opaque_texture: true }), alpha(0.6, [0.5, 1], { opaque_particle: true }), alpha(0.6, [0.5, 1], { opaque_texture: true, opaque_particle: true })], [0.5, 0.6, 1]);
   near([alpha(0.6, [0.2, 0.3], { window: 5 }), alpha(0.4, [0.2, 0.3], { window: 5 })], [0, 0.2], "and what is above the window");
 });
 
@@ -236,6 +237,8 @@ test("a value of the particle gives a texture its strength, growth and bend", ()
   const by = (use) => none0.map((_, i) => (i === use ? 3 : 0));
   near(mixed([{}, { by: by(0) }], { by1: [1, 0.5] }), P.map((p, i) => p + (p * C[i] - p) * 0.5));
   near(mixed([{}, { kind: 3, blend_mode: 2, by: by(6) }], { map0, distort1: 1, by1: [1, 2] }), mixed([{}, { kind: 3, blend_mode: 2 }], { map0, distort1: 2 }));
+  near(mixed([{}, { kind: 3, blend_mode: 2, by: by(0) }], { map0, distort1: 1, by1: [1, 2] }), mixed([{}, { kind: 3, blend_mode: 2 }], { map0, distort1: 2 }), "the strength of one that bends is how far");
+  near(vertex({ color: [1, 1, 1, 0.5] }, 1, { kinds: [3], by: [[5, 0, 0, 0, 0, 0, 3]] }).by0, [1, 0.75]);
   near(mixed([{ kind: 1, by: by(5) }], { map0, zoom0: 1, uv0: [0.75, 0.5, 0, 0], by0: [0.5, 1] }), mixed([{ kind: 1 }], { map0, zoom0: 0.5, uv0: [0.75, 0.5, 0, 0] }));
 });
 
@@ -275,7 +278,7 @@ test("a rope's texture runs along all of it, a trail has the whole", () => {
 });
 
 test("the texture stays straight where a strip narrows, but not under a cut", () => {
-  const cut = { by: 1, window: 0, kind: 0, softness: 0 };
+  const cut = { by: 1, window: 0, opaque_texture: false, opaque_particle: false };
   assert.deepEqual([strip().width, strip({ corner: [1, 2] }).width, strip({}, { cut }).width], [2, 4, 1]);
   let asked;
   pixel([{}], { map0: (uv) => ((asked = uv), P), uv0: [1.5, 0.25, 1.5, 0.25], width: 3 }, "alpha", null, true);
