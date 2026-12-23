@@ -54,7 +54,6 @@ const TABLE: Record<string, [name: string, what: string]> = {
   C_INIT_RemapTransformOrientationToRotations: ["Turn like a control point", "Gives new particles the turn of a control point"],
   C_INIT_RemapInitialTransformDirectionToRotation: ["Turn where a point faces", "Turns new particles by the direction a control point faces"],
   C_INIT_RemapTransformToVector: ["Value by a point's place", "Gives new particles a value by where a control point is"],
-  C_INIT_PositionWarp: ["Stretch the shape", "Moves new particles apart or together around a control point"],
   C_INIT_PositionWarpScalar: ["Stretch the start", "Scales the starting places by a number"],
   C_INIT_PositionWarp: ["Stretch the start by axis", "Scales the starting places along each axis"],
   C_INIT_CreationNoise: ["Noise at birth", "Gives new particles a value from smooth noise"],
