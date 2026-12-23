@@ -7,11 +7,11 @@ use s2_kv3::Seg;
 use s2_particle::typed::Value;
 use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
-use s2_particle_sim::draw::{BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteSettings};
+use s2_particle_sim::draw::{BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteSettings, TextureParams};
 
 use crate::compiled;
 use crate::info::{Part, PartList, PartState, Runs, TableState};
-use crate::packet::{put_f32s, put_u32, PARAMS};
+use crate::packet::{put_f32s, put_u32, PARAMS, TEXTURE_PARAMS};
 
 /// The `particles.dll` the rules were worked out from: its length and hash.
 const TRACED: (usize, &str) = (6_125_720, "6b5fc218b59281c028a17bdce96c0199e0cf1c97d6b5664804de428cc41f8302");
@@ -382,19 +382,25 @@ fn draw(sim: &engine::Sim, out: &mut Drawn) {
     out.broken = 0;
     let particles = sim.particles();
     for b in &mut out.list.sprites {
-        // The game's own rules can give no number, such as the direction of a vector without length.
-        let mut i = 0;
-        let all = b.records.len();
-        b.records.retain(|r| {
-            i += 1;
-            let color = if all == particles.len() { particles.vector(engine::Attribute::TINT, i - 1) } else { [0.0; 3] };
-            color.into_iter().chain(r.position).chain(r.normal).chain([r.radius, r.roll]).all(f32::is_finite)
-        });
-        out.broken += all - b.records.len();
+        let known = b.records.len() == particles.len();
+        out.broken += drop_broken(b, |i| if known { particles.vector(engine::Attribute::TINT, i) } else { [0.0; 3] });
         if let Some(rows) = out.sheets.get(&b.renderer) {
             b.map_sequences(rows);
         }
     }
+}
+
+/// Leaves out what holds a value that is no number, and says how many: the game's own rules can give one, such as the
+/// direction of a vector without length. A record's colour is in bytes, so `color` gives the one it was made of.
+fn drop_broken(b: &mut SpriteBatch, color: impl Fn(usize) -> [f32; 3]) -> usize {
+    let whole = params(b).into_iter().chain(b.textures.iter().flat_map(texture_values)).all(f32::is_finite);
+    let all = b.records.len();
+    let mut i = 0;
+    b.records.retain(|r| {
+        i += 1;
+        whole && color(i - 1).into_iter().chain(r.position).chain(r.normal).chain([r.radius, r.roll, r.yaw]).all(f32::is_finite)
+    });
+    all - b.records.len()
 }
 
 impl Drawn {
@@ -432,8 +438,18 @@ impl Drawn {
 
 fn write_batch(b: &SpriteBatch, first: usize, out: &mut Vec<u8>) {
     [first + b.renderer, b.textures.len(), b.records.len()].into_iter().for_each(|v| put_u32(out, v as u32));
+    put_f32s(out, &params(b));
+    b.textures.iter().for_each(|t| put_f32s(out, &texture_values(t)));
+    b.write(out);
+}
+
+fn texture_values(t: &TextureParams) -> [f32; TEXTURE_PARAMS] {
+    [t.blend, t.scale[0], t.scale[1], t.offset[0], t.offset[1], t.rotation, t.zoom, t.distortion]
+}
+
+fn params(b: &SpriteBatch) -> [f32; PARAMS] {
     let p = &b.params;
-    let values: [f32; PARAMS] = [
+    [
         p.self_illum,
         p.diffuse,
         p.overbright,
@@ -451,17 +467,12 @@ fn write_batch(b: &SpriteBatch, first: usize, out: &mut Vec<u8>) {
         p.feather_filter,
         p.alpha_to_zero,
         p.alpha_to_one,
-    ];
-    put_f32s(out, &values);
-    for t in &b.textures {
-        put_f32s(out, &[t.blend, t.scale[0], t.scale[1], t.offset[0], t.offset[1], t.rotation, t.zoom, t.distortion]);
-    }
-    b.write(out);
+    ]
 }
 
 #[cfg(test)]
 mod tests {
-    use s2_particle_sim::draw::{SpriteParams, SpriteRecord, TextureParams};
+    use s2_particle_sim::draw::{SpriteParams, SpriteRecord};
 
     use super::*;
     use crate::packet::{Frames, Head};
@@ -469,6 +480,21 @@ mod tests {
     #[test]
     fn another_library_of_the_same_size_is_not_the_traced_one() {
         assert!(!is_traced(&vec![0; TRACED.0]) && !is_traced(b"MZ"));
+    }
+
+    #[test]
+    fn what_holds_no_number_is_left_out() {
+        let batch = |change: fn(&mut SpriteBatch)| {
+            let mut b = SpriteBatch { textures: vec![TextureParams::default()], records: vec![SpriteRecord::default(); 3], ..SpriteBatch::default() };
+            change(&mut b);
+            let gone = drop_broken(&mut b, |i| [if i == 2 { f32::NAN } else { 1.0 }, 0.0, 0.0]);
+            (gone, b.records.len())
+        };
+        assert_eq!(batch(|_| ()), (1, 2), "a colour");
+        assert_eq!(batch(|b| b.records[0].yaw = f32::NAN), (2, 1));
+        assert_eq!(batch(|b| b.records[1].radius = f32::INFINITY), (2, 1));
+        assert_eq!(batch(|b| b.params.overbright = f32::NAN), (3, 0), "all share it");
+        assert_eq!(batch(|b| b.textures[0].offset[1] = f32::NAN), (3, 0));
     }
 
     /// The page's test reads the same file. `DL_EFFECT_WRITE=1` writes it anew.

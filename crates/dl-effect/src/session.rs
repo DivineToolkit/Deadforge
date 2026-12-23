@@ -330,7 +330,7 @@ impl Runner {
                 p.broken |= d.broken() > 0;
                 d.measure(|far, radius, opacity, start| {
                     drawn += 1;
-                    p.reach = p.reach.max(far);
+                    p.reach = p.reach.max(far.min(f32::MAX));
                     shown += radius * opacity;
                     if start > 0.0 {
                         unfaded = unfaded.max(radius / start);
