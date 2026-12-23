@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use dl_preview::ModelSession;
@@ -25,6 +25,10 @@ pub struct History {
     pub names: Mutex<saves::Names>,
     /// The save on disk was loaded or written since the mod was opened, so writing over it loses nothing.
     pub save_known: AtomicBool,
+    /// Counts the saves that were loaded.
+    lines: AtomicU64,
+    /// The `line` of the edits in the save on disk: writing others over it would lose them.
+    saved_line: AtomicU64,
     /// The creator starts from the opened pack as it is: the next save moves the save on disk aside.
     pub start_here: AtomicBool,
     /// What the save on disk finds in these layers of the mod.
@@ -274,9 +278,10 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<Saved
     let v = view_of(layers.clone(), &snap);
     let below = |k: Kind, p: &str| v.below(k, p).ok().map(|b| (crc32fast::hash(&b), b.len()));
     let made_on = saves::MadeOn { vpk: opened.display().to_string(), content: Some(backups::content_of(layers.top())), game_build: saves::game_build(&layers) };
-    // A save with nothing in it takes no saved work away.
-    let emptied = crate::EditCounts::of(&snap).total() == 0 && saves::count(&dir) != Some(0);
-    let aside = if old.start_here || emptied { Some(saves::set_aside(&dir)?) } else { None };
+    // A save with nothing in it takes no saved work away, nor does one from before or after a restore.
+    let other_work = state.history.save_known.load(Ordering::Relaxed) && snap.line != state.history.saved_line.load(Ordering::Relaxed);
+    let loses = (other_work || crate::EditCounts::of(&snap).total() == 0) && saves::count(&dir) != Some(0);
+    let aside = if old.start_here || loses { Some(saves::set_aside(&dir)?) } else { None };
     if let Some(from) = aside.as_ref().filter(|_| !old.start_here) {
         backups::note_stays(from, &dir).map_err(|e| e.to_string())?;
     }
@@ -291,6 +296,7 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<Saved
     let g = held(&state.store);
     if state.mod_no() == of {
         state.history.save_known.store(true, Ordering::Relaxed);
+        state.history.saved_line.store(snap.line, Ordering::Relaxed);
         if g.same_as(&snap) {
             held(&state.history.steps).saved();
         }
@@ -377,7 +383,7 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     } else {
         None
     };
-    let (s, mut notes) = load_saved(&dir, &layers, || events_map(&state, &layers))?;
+    let (mut s, mut notes) = load_saved(&dir, &layers, || events_map(&state, &layers))?;
     if matches!(fits, backups::Fits::No) {
         notes.insert(0, OTHER_MOD.into());
     }
@@ -401,6 +407,8 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
         h.push("load saved changes".into(), g.clone());
         h.saved();
     }
+    s.line = state.history.lines.fetch_add(1, Ordering::Relaxed) + 1;
+    state.history.saved_line.store(s.line, Ordering::Relaxed);
     *g = restored(&state, s);
     drop(g);
     state.history.save_known.store(true, Ordering::Relaxed);

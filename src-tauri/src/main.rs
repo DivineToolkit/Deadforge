@@ -168,6 +168,8 @@ struct Edits {
     model_edits: Shared<std::collections::BTreeMap<String, ModelEdit>>,
     /// Models with tuned physics: `.vmdl_c` path -> the rebuilt model and its settings.
     phys_edits: Shared<std::collections::BTreeMap<String, physics::PhysEdit>>,
+    /// Which loaded save they go on from; 0 = none. An undo step keeps its own.
+    line: u64,
 }
 
 impl Edits {

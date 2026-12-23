@@ -1077,3 +1077,63 @@ fn the_pack_that_a_save_set_aside_was_made_on_is_not_deleted() {
     let left = super::backups::of(&pak);
     assert!(left.iter().any(|p| packed_color(p) == once) && left.len() < 7, "{left:?}");
 }
+
+fn save(h: &Harness) -> Value {
+    h.call("edits_save", json!({ "replace": false })).ok().clone()
+}
+
+/// What is in every save for the mod at `pak`, the current one first: (effects, lines).
+fn in_the_saves(pak: &Path) -> Vec<(usize, usize)> {
+    let dir = crate::extra::save_dir_for(pak);
+    let all = std::iter::once(dir.clone()).chain(super::saves::asides(&dir));
+    all.map(|d| super::saves::read(&d).unwrap()).map(|e| (e.vfx_edits.len(), e.voice_edits.len())).collect()
+}
+
+#[test]
+fn undoing_a_restore_and_saving_keeps_what_was_saved() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+    });
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    mute(&h, LINE); // not saved
+    h.call("edits_load", json!({})).ok(); // "Undo brings those back"
+    h.call("undo", json!({})).ok();
+    let saved = save(&h);
+    assert!(saved["set_aside"].is_string());
+    assert_eq!(in_the_saves(&pak), [(0, 1), (1, 0)]);
+    // Redone and saved: now the other one would be written over.
+    h.call("redo", json!({})).ok();
+    save(&h);
+    assert_eq!(in_the_saves(&pak), [(1, 0), (1, 0), (0, 1)]);
+    // Saving the same work again sets nothing aside.
+    mute(&h, LINE);
+    assert_eq!(save(&h).get("set_aside"), None);
+}
+
+#[test]
+fn undoing_a_bring_back_and_saving_keeps_what_was_brought_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+    });
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    h.call("edits_start_here", json!({})).ok(); // Esc, then "Keep both"
+    mute(&h, LINE);
+    save(&h);
+    let a = asides(&h);
+    bring_back(&h, &a[0].0);
+    assert_ne!(color(&h), own());
+    h.call("undo", json!({})).ok();
+    save(&h);
+    let has = in_the_saves(&pak);
+    assert!(has.iter().any(|x| x.0 > 0), "the recolour is in no save");
+}
