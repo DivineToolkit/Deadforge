@@ -67,6 +67,32 @@ pub struct TextureUse {
     pub blend_mode: i64,
     pub scatter: bool,
     pub clamp: bool,
+    /// Which value of the particle multiplies strength, scale, offset u and v, rotation, zoom and bend; 0 is none.
+    pub by: [u8; 7],
+}
+
+/// What only ropes and trails have.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Strip {
+    /// The sizes of a batch bound it.
+    pub limited: bool,
+    pub clamp_v: bool,
+    /// The texture runs over the whole rope; a trail has all of it.
+    pub along: bool,
+    /// The least and most straight pieces of a segment.
+    pub steps: [i32; 2],
+    pub step_scale: f32,
+}
+
+/// Cuts a texture by its alpha where a value of the particle says.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Cut {
+    pub by: u8,
+    /// Another value, for how much stays above the cut; 0 is all.
+    pub window: u8,
+    /// Odd leaves no alpha of the texture, 2 and 3 none of the particle.
+    pub kind: u8,
+    pub softness: f32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -84,6 +110,9 @@ pub struct Renderer {
     pub lit: bool,
     /// Seen as a glow alone, never sharp.
     pub glow: bool,
+    pub cut: Option<Cut>,
+    /// `None` for sprites.
+    pub strip: Option<Strip>,
     pub animation_rate: f32,
     pub animate_in_fps: bool,
     pub blend_frames: bool,

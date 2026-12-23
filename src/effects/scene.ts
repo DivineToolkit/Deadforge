@@ -1,10 +1,10 @@
-// The viewport: draws frames of sprite records in the game's space, in linear light, into a 16-bit float picture.
+// The viewport: draws frames of sprite and strip records in the game's space, in linear light, into a 16-bit float picture.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Playable, Probe, RendererInfo, Vec3 } from "./info";
-import { COLOR_AT, drawOrder, framing, RECORD_BYTES, RECORD_FLOATS, SHEET_SLOTS, type Batch, type Frame, type TexturePacket } from "./packet.ts";
+import { bounds, drawOrder, framing, SHEET_SLOTS, SPRITE, STRIP, type Batch, type Frame, type TexturePacket } from "./packet.ts";
 import { Finish } from "./finish.ts";
-import { beforeCurve, BLEND, MAX_TEXTURES, spriteFragment, spriteVertex } from "./shaders.ts";
+import { beforeCurve, BLEND, MAX_STEPS, MAX_TEXTURES, ropeSteps, spriteFragment, spriteVertex, stripVertex } from "./shaders.ts";
 
 /** Metres in an inch: the page's space is in metres. */
 const INCH = 0.0254;
@@ -25,7 +25,10 @@ function seenAs(hex: number): THREE.Color {
   return c.setRGB(beforeCurve(c.r), beforeCurve(c.g), beforeCurve(c.b));
 }
 
-function graphicsTexture(t: TexturePacket, srgb: boolean, clamp: boolean): THREE.DataTexture {
+/** Past its edge a picture begins again, or stays as the edge is: both ways, or only up and down. */
+type Clamp = boolean | "v";
+
+function graphicsTexture(t: TexturePacket, srgb: boolean, clamp: Clamp): THREE.DataTexture {
   const first = t.mips[0];
   const out = new THREE.DataTexture(first.data, first.width, first.height, THREE.RGBAFormat, t.half ? THREE.HalfFloatType : THREE.UnsignedByteType);
   out.mipmaps = t.mips as unknown as THREE.DataTexture["mipmaps"];
@@ -33,7 +36,8 @@ function graphicsTexture(t: TexturePacket, srgb: boolean, clamp: boolean): THREE
   out.colorSpace = srgb && !t.half ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   out.minFilter = t.mips.length > 1 ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
   out.magFilter = THREE.LinearFilter;
-  out.wrapS = out.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  out.wrapS = clamp === true ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  out.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   out.needsUpdate = true;
   return out;
 }
@@ -60,7 +64,7 @@ export class Uploads {
     return t;
   }
 
-  picture(index: number, srgb: boolean, clamp: boolean) {
+  picture(index: number, srgb: boolean, clamp: Clamp) {
     const t = this.packets[index];
     // A half float holds linear light either way.
     return t ? this.once(`${index} ${srgb && !t.half} ${clamp}`, () => graphicsTexture(t, srgb, clamp)) : null;
@@ -77,19 +81,40 @@ export class Uploads {
   }
 }
 
-const CORNERS = new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]);
+/** What each kind of record gives the shader: name, numbers, place in floats; and the same in bytes, from which place. */
+const INPUTS = {
+  sprite: {
+    layout: SPRITE,
+    floats: [["aData", 4, 0], ["sequence", 2, 4], ["origin", 3, 9], ["angles", 3, 12], ["radius", 1, 15], ["normal", 3, 16]],
+    bytes: [["color", 8]],
+  },
+  strip: {
+    layout: STRIP,
+    floats: [["aData", 4, 0], ["flow", 4, 4], ["p0", 4, 9], ["p1", 4, 13], ["p2", 4, 17], ["p3", 4, 21], ["rest", 4, 25], ["normal", 3, 31], ["normal1", 3, 34]],
+    bytes: [["color", 8], ["color1", 29], ["lies", 30]],
+  },
+} as const;
+
+/** Two corners for each step, and the triangles between them. */
+function ladder(steps: number): [Float32Array, number[]] {
+  const corners = Array.from({ length: steps + 1 }, (_, y) => [0, y, 1, y]).flat();
+  const faces = Array.from({ length: steps }, (_, y) => [0, 2, 1, 1, 2, 3].map((v) => v + 2 * y)).flat();
+  return [new Float32Array(corners), faces];
+}
 
 /** One renderer of the effect: one draw call. */
-export class SpriteLayer {
+export class Layer {
   readonly info: RendererInfo;
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial>;
   private room = 0;
   private records!: THREE.InstancedInterleavedBuffer;
-  private colors!: THREE.InstancedBufferAttribute;
+  private bytes!: THREE.InstancedInterleavedBuffer;
+  private readonly inputs: (typeof INPUTS)["sprite" | "strip"];
   private batch: Batch | null = null;
 
   constructor(info: RendererInfo, uploads: Uploads) {
     this.info = info;
+    this.inputs = info.strip ? INPUTS.strip : INPUTS.sprite;
     const uses = info.textures.slice(0, MAX_TEXTURES);
     const uniforms: Record<string, THREE.IUniform> = {
       clip: { value: new THREE.Matrix4() },
@@ -107,10 +132,16 @@ export class SpriteLayer {
       light: { value: new THREE.Vector3(...LIGHTS.map) },
       alphaWindow: { value: new THREE.Vector2(0, 1) },
       blendMode: { value: BLEND[info.blend] },
+      // With a window the shader's edge is half as wide.
+      softness: { value: (info.cut?.softness ?? 0) * (info.cut?.window ? 0.5 : 1) },
+      steps: { value: 1 },
+      limited: { value: info.strip?.limited ?? false },
+      alongV: { value: info.strip?.along ?? false },
+      vWorld: { value: new THREE.Vector2(0, 1) },
     };
     for (const u of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation"]) uniforms[u] = { value: 0 };
     uses.forEach((use, i) => {
-      const map = use.texture == null ? null : uploads.picture(use.texture, info.blend !== "mod2x", use.clamp);
+      const map = use.texture == null ? null : uploads.picture(use.texture, info.blend !== "mod2x", use.clamp || (info.strip?.clamp_v ? "v" : false));
       const sheet = use.texture == null ? null : uploads.sheet(use.texture);
       uniforms[`map${i}`] = { value: map };
       uniforms[`sheet${i}`] = { value: sheet };
@@ -129,8 +160,8 @@ export class SpriteLayer {
     const material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       uniforms,
-      vertexShader: spriteVertex(uses.length),
-      fragmentShader: spriteFragment(drawn),
+      vertexShader: info.strip ? stripVertex({ ...info, textures: uses }) : spriteVertex({ ...info, textures: uses }),
+      fragmentShader: spriteFragment(drawn, info.strip != null),
       transparent: true,
       side: THREE.DoubleSide,
       // Nothing solid stands in this scene.
@@ -145,8 +176,9 @@ export class SpriteLayer {
       blendDstAlpha: THREE.OneFactor,
     });
     const geometry = new THREE.InstancedBufferGeometry();
-    geometry.setAttribute("corner", new THREE.BufferAttribute(CORNERS, 2));
-    geometry.setIndex([0, 2, 1, 1, 2, 3]);
+    const [corners, faces] = ladder(info.strip?.along ? MAX_STEPS : 1);
+    geometry.setAttribute("corner", new THREE.BufferAttribute(corners, 2));
+    geometry.setIndex(faces);
     geometry.instanceCount = 0;
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.frustumCulled = false;
@@ -156,14 +188,14 @@ export class SpriteLayer {
   private grow(room: number) {
     this.room = room;
     const g = this.mesh.geometry;
-    this.records = new THREE.InstancedInterleavedBuffer(new Float32Array(room * RECORD_FLOATS), RECORD_FLOATS).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedInterleavedBuffer;
-    this.colors = new THREE.InstancedBufferAttribute(new Uint8Array(room * 4), 4, true).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
-    // The record's layout, in floats.
-    const parts: [string, number, number][] = [["aRandom", 1, 0], ["age", 1, 2], ["sequence", 2, 4], ["origin", 3, 9], ["angles", 2, 12], ["radius", 1, 15], ["normal", 3, 16]];
+    const { layout, floats, bytes } = this.inputs;
+    const buffer = (all: Float32Array | Uint8Array, each: number) => new THREE.InstancedInterleavedBuffer(all, each).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedInterleavedBuffer;
+    this.records = buffer(new Float32Array(room * layout.floats), layout.floats);
+    this.bytes = buffer(new Uint8Array(room * bytes.length * 4), bytes.length * 4);
     // Else the old buffers stay on the graphics card.
     g.dispose();
-    for (const [name, size, at] of parts) g.setAttribute(name, new THREE.InterleavedBufferAttribute(this.records, size, at));
-    g.setAttribute("color", this.colors);
+    for (const [name, size, at] of floats) g.setAttribute(name, new THREE.InterleavedBufferAttribute(this.records, size, at));
+    bytes.forEach(([name], i) => g.setAttribute(name, new THREE.InterleavedBufferAttribute(this.bytes, 4, i * 4, true)));
   }
 
   show(batch: Batch | null) {
@@ -176,6 +208,7 @@ export class SpriteLayer {
     const p = batch.params;
     u.sizes.value.set(p.minSize, p.maxSize, p.startFade, p.endFade);
     u.center.value.set(p.centerX, p.centerY);
+    if (batch.strip) u.vWorld.value.set(batch.strip.add, batch.strip.times);
     u.alphaWindow.value.set(p.alphaToZero, p.alphaToOne);
     for (const k of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation"] as const) u[k].value = p[k];
     for (let i = 0; i < Math.min(MAX_TEXTURES, this.info.textures.length); i++) {
@@ -192,8 +225,8 @@ export class SpriteLayer {
     this.mesh.material.uniforms.light.value.set(...LIGHTS[by]);
   }
 
-  /** Puts the records on the graphics card in the order for this camera. */
-  place(clip: THREE.Matrix4, eye: THREE.Vector3, forward: THREE.Vector3, up: THREE.Vector3) {
+  /** Puts the records on the graphics card in the order for this camera; `focal` is how large it shows things. */
+  place(clip: THREE.Matrix4, eye: THREE.Vector3, forward: THREE.Vector3, up: THREE.Vector3, focal = 1) {
     const b = this.batch;
     if (!b?.count) {
       this.mesh.geometry.instanceCount = 0;
@@ -205,21 +238,30 @@ export class SpriteLayer {
     u.eye.value.copy(eye);
     u.forward.value.copy(forward);
     u.up.value.copy(up);
+    if (b.strip && this.info.strip?.along) {
+      const all = bounds(b);
+      const size = (all.radius * focal) / Math.max(eye.distanceTo(new THREE.Vector3(...all.center)), 1e-6);
+      u.steps.value = ropeSteps(size, b.strip.particles, this.info.strip.step_scale, this.info.strip.steps);
+      this.mesh.geometry.setDrawRange(0, u.steps.value * 6);
+    }
     const order = drawOrder(b.floats, b.count, this.info, [eye.x, eye.y, eye.z]);
-    const [floats, colors] = [this.records.array as Float32Array, this.colors.array as Uint8Array];
+    const { layout, bytes: parts } = this.inputs;
+    const [floats, bytes] = [this.records.array as Float32Array, this.bytes.array as Uint8Array];
     if (!order) floats.set(b.floats);
     for (let i = 0; i < b.count; i++) {
       const from = order ? order[i] : i;
-      if (order) floats.set(b.floats.subarray(from * RECORD_FLOATS, (from + 1) * RECORD_FLOATS), i * RECORD_FLOATS);
-      const at = from * RECORD_BYTES + COLOR_AT;
-      for (let k = 0; k < 4; k++) colors[i * 4 + k] = b.bytes[at + k];
+      if (order) floats.set(b.floats.subarray(from * layout.floats, (from + 1) * layout.floats), i * layout.floats);
+      for (let p = 0; p < parts.length; p++) {
+        const at = (from * layout.floats + parts[p][1]) * 4;
+        for (let k = 0; k < 4; k++) bytes[(i * parts.length + p) * 4 + k] = b.bytes[at + k];
+      }
     }
     this.records.clearUpdateRanges();
-    this.records.addUpdateRange(0, b.count * RECORD_FLOATS);
+    this.records.addUpdateRange(0, b.count * layout.floats);
     this.records.needsUpdate = true;
-    this.colors.clearUpdateRanges();
-    this.colors.addUpdateRange(0, b.count * 4);
-    this.colors.needsUpdate = true;
+    this.bytes.clearUpdateRanges();
+    this.bytes.addUpdateRange(0, b.count * parts.length * 4);
+    this.bytes.needsUpdate = true;
     this.mesh.geometry.instanceCount = b.count;
   }
 
@@ -241,7 +283,7 @@ export class EffectScene {
   private camera = new THREE.PerspectiveCamera(50, 1, 0.01, 2000);
   private controls: OrbitControls;
   private grid = new THREE.GridHelper(20, 20);
-  private layers: SpriteLayer[] = [];
+  private layers: Layer[] = [];
   private uploads: Uploads | null = null;
   private frame: Frame | null = null;
   private seen: (renderer: number) => boolean = () => true;
@@ -336,7 +378,7 @@ export class EffectScene {
   load(info: Playable, textures: (TexturePacket | null)[]) {
     this.clear();
     const uploads = (this.uploads = new Uploads(textures));
-    this.layers = info.renderers.map((r) => new SpriteLayer(r, uploads));
+    this.layers = info.renderers.map((r) => new Layer(r, uploads));
     this.layers.forEach((l) => (l.info.glow ? this.glow : this.scene).add(l.mesh));
     this.lit(this.light);
     this.stale = true;
@@ -394,7 +436,7 @@ export class EffectScene {
     const eye = toGame(this.camera.position, 1 / INCH);
     const forward = toGame(this.camera.getWorldDirection(new THREE.Vector3())).normalize();
     const up = toGame(new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion)).normalize();
-    for (const l of this.layers) l.place(clip, eye, forward, up);
+    for (const l of this.layers) l.place(clip, eye, forward, up, this.camera.projectionMatrix.elements[5]);
     this.renderer.setRenderTarget(this.finish.frame);
     this.renderer.render(this.scene, this.camera);
     this.renderer.setRenderTarget(this.finish.glow);

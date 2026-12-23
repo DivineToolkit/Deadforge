@@ -1,13 +1,15 @@
 //! The binary replies to the page, little-endian and 4-byte aligned; `src/effects/packet.ts` reads them.
 //!
 //! Frames: magic, generation, number of frames; per frame: tick, seconds (f32), particles alive, 1 when ended, sprites
-//! left out for a value that is no number, number of systems, particles alive in each, number of batches; per batch: renderer, number of textures, number of records, [`PARAMS`] floats, [`TEXTURE_PARAMS`] floats a
-//! texture, then the records, 76 bytes each.
+//! and strips left out for a value that is no number, number of systems, particles alive in each, number of batches; per
+//! batch: 1 for strips, renderer, number of textures, number of records, [`PARAMS`] floats, for strips the number of
+//! particles and what is added to and multiplies v, [`TEXTURE_PARAMS`] floats a texture, then the records: 76 bytes each,
+//! 148 for strips.
 //!
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
-pub const FRAMES: u32 = u32::from_le_bytes(*b"DFX3");
+pub const FRAMES: u32 = u32::from_le_bytes(*b"DFX4");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
 /// Floats a batch holds for its renderer.
 pub const PARAMS: usize = 17;

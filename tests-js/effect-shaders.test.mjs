@@ -1,7 +1,7 @@
 // The page's own shader text, run on numbers. What is expected is what the game's compiled sprite shader does.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BLEND, spriteFragment, spriteVertex } from "../src/effects/shaders.ts";
+import { BLEND, ropeSteps, spriteFragment, spriteVertex, stripVertex } from "../src/effects/shaders.ts";
 import { run } from "./glsl.mjs";
 
 const near = (got, want, why) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 2e-4, `${why ?? ""} ${got} is not ${want}`));
@@ -10,11 +10,14 @@ const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 
 /** Seen along x from far away, so that y is left and z is up. */
 const camera = { clip: ONE, eye: [-1000, 0, 0], forward: [1, 0, 0], up: [0, 0, 1] };
-const vertex = (over = {}, layers = 1) => {
+const none0 = [0, 0, 0, 0, 0, 0, 0];
+/** `look`: `by` of each texture, `kinds`, and the cut. */
+const looks = (layers, { by = [], kinds = [], cut = null } = {}) => ({ textures: Array.from({ length: layers }, (_, i) => ({ kind: kinds[i] ?? 0, by: by[i] ?? none0 })), cut });
+const vertex = ({ aRandom = 0, age = 0, ...over } = {}, layers = 1, look = {}) => {
   const none = {};
   for (let i = 0; i < layers; i++) Object.assign(none, { [`hasSheet${i}`]: false, [`place${i}`]: [1, 1, 0, 0], [`turn${i}`]: 0, [`scatter${i}`]: false });
-  return run(spriteVertex(layers), {
-    ...camera, corner: [1, 0], aRandom: 0, age: 0, sequence: [0, 0], color: [1, 1, 1, 1], origin: [0, 0, 0], angles: [0, 0], radius: 10, normal: [0, 0, 1],
+  return run(spriteVertex(looks(layers, look)), {
+    ...camera, corner: [1, 0], aData: [aRandom, 1.5, age, 2.5], sequence: [0, 0], color: [1, 1, 1, 1], origin: [0, 0, 0], angles: [0, 0, 0], radius: 10, normal: [0, 0, 1],
     sizes: [0, 100, 100, 200], center: [0, 0], fadeDot: [0, 0], orientation: 0, gammaColors: false, sheetFps: false, sheetBlend: false, sheetRate: 1, ...none, ...over,
   });
 };
@@ -27,9 +30,9 @@ test("the picture's upper right is on the right and up", () => {
 });
 
 test("a roll turns against the clock, a yaw about the way up", () => {
-  near(at({ angles: [Math.PI / 2, 0] }), [0, 10, 10]);
-  near(at({ corner: [1, 1], angles: [Math.PI / 6, 0] }), [0, -10 * (Math.cos(Math.PI / 6) + 0.5), 10 * (0.5 - Math.cos(Math.PI / 6))]);
-  near(at({ angles: [0, Math.PI / 2] }), [10, 0, 10], "the right side goes away");
+  near(at({ angles: [Math.PI / 2, 0, 0] }), [0, 10, 10]);
+  near(at({ corner: [1, 1], angles: [Math.PI / 6, 0, 0] }), [0, -10 * (Math.cos(Math.PI / 6) + 0.5), 10 * (0.5 - Math.cos(Math.PI / 6))]);
+  near(at({ angles: [0, Math.PI / 2, 0] }), [10, 0, 10], "the right side goes away");
 });
 
 test("each way to face stands on its own axes", () => {
@@ -100,11 +103,11 @@ const C = [0.5, 0.25, 0.125, 0.4];
 const lum601 = (c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
 const lum709 = (c) => 0.2125 * c[0] + 0.7154 * c[1] + 0.0721 * c[2];
 const screen = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
-const plain = { texture: 0, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false };
-const pixel = (textures, over = {}, blend = "alpha") => {
+const plain = { texture: 0, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, by: none0 };
+const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false) => {
   const each = {};
-  textures.forEach((_, i) => Object.assign(each, { [`map${i}`]: () => [P, C][i], [`uv${i}`]: [0.5, 0.5, 0.5, 0.5], [`mix${i}`]: 0, [`amount${i}`]: 1, [`place${i}`]: [1, 1, 0, 0], [`zoom${i}`]: 0, [`distort${i}`]: 0 }));
-  return run(spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false }), {
+  textures.forEach((_, i) => Object.assign(each, { [`map${i}`]: () => [P, C][i], [`uv${i}`]: [0.5, 0.5, 0.5, 0.5], [`mix${i}`]: 0, [`amount${i}`]: 1, [`zoom${i}`]: 0, [`distort${i}`]: 0 }));
+  return run(spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut }, strip), {
     light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], ...each, ...over,
   });
 };
@@ -152,7 +155,7 @@ test("every way to lay a texture over the others", () => {
 test("a texture that is a table takes its place from the colour under it", () => {
   let asked;
   const map1 = (uv) => ((asked = uv), C);
-  const table = (channels) => mixed([{}, { kind: 2, channels, blend_mode: 2 }], { map1, place1: [2, 4, 0.5, 1] });
+  const table = (channels) => mixed([{}, { kind: 2, channels, blend_mode: 2 }], { map1, uv1: [0.5, 1, 2, 4] });
   near(table(0), [...C.slice(0, 3), P[3]]);
   near(asked, [(lum709(P.slice(0, 3).map(screen)) + 0.5) / 2, 0.25]);
   near(table(1), [...C.slice(0, 3), P[3]]);
@@ -186,4 +189,108 @@ test("what is seen of a pixel", () => {
   assert.ok(pixel([{}], { map0: () => [1, 1, 1, 0] }).discarded);
   const c = 1 - 1.5 / 256;
   near(pixel([{}], white, "mod2x").shown.slice(0, 1), [0.25 * (c * 0.5 - 0.5) * 0.5 + 0.5]);
+});
+
+test("a value of the particle multiplies how a texture lies", () => {
+  const of = (use, source, over = {}) => vertex({ age: 0.5, color: [1, 1, 1, 0.5], angles: [2, 3, 4], ...over }, 1, { by: [none0.map((_, i) => (i === use ? source : 0))] });
+  const u = (source, over) => 0.5 / (of(1, source, over).uv0[0] - 0.5);
+  // Source by source: age, the sheet's age, both extra data, alpha, radius, the angles.
+  [1, 1.5, 2, 1.5, 2.5, 0.5, 10, 2, 3, 4].forEach((want, source) => near([u(source, { sheetRate: 2 })], [want], `source ${source}:`));
+  const h = (0.3 * 5657.411133) % 1;
+  near([u(10, { aRandom: 0.3 }), u(12, { aRandom: 0.3 })], [h, 0.5 * h + 1], "random");
+  near([u(11, { aRandom: 0.3 }), u(13, { aRandom: 0.3 })], [2 * h - 1, (2 * h - 1) * 0.5 + (h < 0.5 ? -1 : 1)], "random about 0");
+  near(of(2, 5, { place0: [1, 1, 0.5, 0.25] }).uv0.slice(0, 2), [0.5 + 0.75, 0.25], "u alone");
+  near(of(3, 5, { place0: [1, 1, 0.5, 0.25] }).uv0.slice(0, 2), [0.5, 0.125], "v alone");
+  near(of(4, 7, { turn0: 45 }).uv0, [1, 1, 1, 1], "twice as far round");
+  near([...of(5, 6).by0, ...of(0, 5).by0], [10, 1, 1, 0.5], "zoom, and strength");
+});
+
+test("on a sheet only its speed is the particle's", () => {
+  const on = { hasSheet0: true, sheet0: sheet, age: 0.3, turn0: 1 };
+  const by = (use, source) => vertex({ ...on, angles: [2, 0, 0], place0: [2, 1, 0.25, 0] }, 1, { by: [none0.map((_, i) => (i === use ? source : 0))] }).uv0;
+  near(by(1, 7), by(0, 0));
+  near(by(2, 7), by(0, 0));
+  near([by(4, 7)[0] - by(0, 0)[0]], [0.5], "the next frame");
+});
+
+test("a table gets its place from the particle", () => {
+  const v = vertex({ place1: [2, 4, 0.5, 1], color: [1, 1, 1, 0.5] }, 2, { kinds: [0, 2], by: [none0, [0, 5, 5, 0, 0, 0, 0]] });
+  near(v.uv1, [0.25, 1, 1, 2]);
+});
+
+test("a value of the particle cuts the texture by its alpha", () => {
+  const cut = (over = {}) => ({ by: 5, window: 0, kind: 0, softness: 0, ...over });
+  near(vertex({ color: [1, 1, 1, 0.25] }, 1, { cut: cut({ window: 6 }) }).cut, [0.75, 10]);
+  const alpha = (a, at, over = {}, softness = 0) => {
+    const r = pixel([{}], { map0: () => [1, 1, 1, a], cut: at, softness, tint: [1, 1, 1, 0.5] }, "alpha", cut(over));
+    return r.discarded ? 0 : r.shown[3];
+  };
+  near([alpha(0.6, [0.5, 1]), alpha(0.4, [0.5, 1])], [0.3, 0], "hard");
+  near([alpha(0.6, [0.5, 1], {}, 0.4)], [0.6 * 0.25 * 0.5], "soft");
+  near([alpha(0.6, [0.5, 1], { kind: 1 }), alpha(0.6, [0.5, 1], { kind: 2 }), alpha(0.6, [0.5, 1], { kind: 3 })], [0.5, 0.6, 1]);
+  near([alpha(0.6, [0.2, 0.3], { window: 5 }), alpha(0.4, [0.2, 0.3], { window: 5 })], [0, 0.2], "and what is above the window");
+});
+
+test("a value of the particle gives a texture its strength, growth and bend", () => {
+  const map0 = (uv) => [uv[0], uv[1], 0, 1];
+  const by = (use) => none0.map((_, i) => (i === use ? 3 : 0));
+  near(mixed([{}, { by: by(0) }], { by1: [1, 0.5] }), P.map((p, i) => p + (p * C[i] - p) * 0.5));
+  near(mixed([{}, { kind: 3, blend_mode: 2, by: by(6) }], { map0, distort1: 1, by1: [1, 2] }), mixed([{}, { kind: 3, blend_mode: 2 }], { map0, distort1: 2 }));
+  near(mixed([{ kind: 1, by: by(5) }], { map0, zoom0: 1, uv0: [0.75, 0.5, 0, 0], by0: [0.5, 1] }), mixed([{ kind: 1 }], { map0, zoom0: 0.5, uv0: [0.75, 0.5, 0, 0] }));
+});
+
+/** A segment that goes up along z, seen along x. */
+const strip = (over = {}, look = {}) =>
+  run(stripVertex(looks(1, look)), {
+    ...camera, corner: [1, 0], steps: 2, aData: [0, 0, 0, 0], flow: [0, 0, 0, 0], p0: [0, 0, -10, 2], p1: [0, 0, 0, 2], p2: [0, 0, 10, 4], p3: [0, 0, 20, 4],
+    rest: [1, 0, 0, 0], color: [1, 0, 0, 1], color1: [0, 1, 0, 0.5], lies: [0, 0, 0, 0], normal: [0, 1, 0], normal1: [0, 1, 0],
+    sizes: [0, 100, 100, 200], center: [0, 0], fadeDot: [1, 2], orientation: 0, gammaColors: false, sheetFps: false, sheetBlend: false, sheetRate: 1, limited: false, alongV: true, vWorld: [0, 1],
+    hasSheet0: false, place0: [1, 1, 0, 0], turn0: 0, scatter0: false, ...over,
+  });
+const stripAt = (over) => strip(over).gl_Position.slice(0, 3);
+
+test("a strip goes from the second point to the third, bent by all four", () => {
+  near([Math.abs(stripAt({})[1]), stripAt({})[2]], [2, 0]);
+  near([Math.abs(stripAt({ corner: [1, 2] })[1]), stripAt({ corner: [1, 2] })[2]], [4, 10]);
+  near(stripAt({ corner: [1, 9] }), stripAt({ corner: [1, 2] }), "what is past the last step folds up there");
+  const bent = strip({ corner: [0.5, 1], p0: [0, 8, -10, 2], p3: [0, 0, 20, 4] });
+  near(bent.gl_Position.slice(0, 3), [0, -0.5, 5], "half way: 9/16 of the two, less 1/16 of the outer ones");
+  near(bent.tint, [0.5, 0.5, 0, 0.75]);
+  near(strip({ color: [0.5, 0, 0, 1], color1: [0, 0, 0, 1], corner: [1, 1], gammaColors: true }).tint, [linear(0.5) / 2, 0, 0, 1], "mixed in linear light");
+});
+
+test("a strip's width lies across its way and what it faces", () => {
+  near(stripAt({}), [0, -2, 0], "cross of up and the way to the camera, which is -x");
+  near(stripAt({ orientation: 3 }), [-2, 0, 0], "of up and y");
+  near(stripAt({ orientation: 2, p0: [0, -10, 0, 2], p2: [0, 10, 0, 2], p3: [0, 20, 0, 2] }), [2, 0, 0], "flat on the ground");
+});
+
+test("a rope's texture runs along all of it, a trail has the whole", () => {
+  const uv = (over) => { const s = strip(over); return [s.uv0[0] / s.width, s.uv0[1]]; };
+  near(uv({ flow: [0, 0, 3, 0], rest: [5, 0, 0, 0], vWorld: [1, 0.5], corner: [0, 1] }), [1, 2.5], "mirrored across");
+  const trail = { alongV: false, lies: [0, 0, 1, 1] };
+  near(uv({ ...trail, corner: [1, 0] }), [1, 1]);
+  near(uv({ ...trail, corner: [0, 2] }), [0, 0]);
+  near(uv({ ...trail, lies: [0.5, 0.25, 1, 1], corner: [1, 0] }), [0.75, 0.875], "cropped about its middle");
+});
+
+test("the texture stays straight where a strip narrows, but not under a cut", () => {
+  const cut = { by: 1, window: 0, kind: 0, softness: 0 };
+  assert.deepEqual([strip().width, strip({ corner: [1, 2] }).width, strip({}, { cut }).width], [2, 4, 1]);
+  let asked;
+  pixel([{}], { map0: (uv) => ((asked = uv), P), uv0: [1.5, 0.25, 1.5, 0.25], width: 3 }, "alpha", null, true);
+  near(asked, [0.5, 0.25]);
+});
+
+test("a strip fades where it points at the camera, and by its size only when told", () => {
+  const away = { p0: [0, 0, 0, 2], p1: [10, 0, 0, 2], p2: [20, 0, 0, 2], p3: [30, 0, 0, 2], color1: [1, 0, 0, 1] };
+  near([strip({ ...away, fadeDot: [0.5, 1] }).tint[3], strip({ ...away, fadeDot: [0.5, 1.5] }).tint[3], strip(away).tint[3]], [0, 0.5, 1]);
+  near([strip({ fadeDot: [0.5, 1], p0: [0, 0, 0, 2] }).tint[3]], [1], "no way to go by");
+  const sizes = { sizes: [0.01, 100, 0.001, 0.003] };
+  near([strip(sizes).tint[3], strip({ ...sizes, limited: true }).tint[3]], [1, 0.5]);
+  near([stripAt({ ...sizes, limited: true })[1]], [-10]);
+});
+
+test("a rope has a power of two of steps", () => {
+  assert.deepEqual([ropeSteps(1, 10, 1, [1, 128]), ropeSteps(9, 1, 1, [1, 128]), ropeSteps(0, 5, 1, [0, 128]), ropeSteps(1, 10, 1, [0, 3]), ropeSteps(0, 5, 1, [5, 999])], [16, 128, 1, 4, 8]);
 });

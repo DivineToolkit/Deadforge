@@ -7,10 +7,13 @@ use s2_kv3::Seg;
 use s2_particle::typed::Value;
 use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
-use s2_particle_sim::draw::{BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteSettings, TextureParams};
+use s2_particle_sim::draw::{
+    BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, StripBatch, StripRecord, StripSettings,
+    StripTexture, TextureParams,
+};
 
 use crate::compiled;
-use crate::info::{Part, PartList, PartState, Runs, TableState};
+use crate::info::{Part, PartList, PartState, Runs, Strip, TableState};
 use crate::packet::{put_f32s, put_u32, PARAMS, TEXTURE_PARAMS};
 use crate::points;
 
@@ -61,7 +64,9 @@ pub(crate) struct Program(Arc<engine::Program>);
 /// A renderer that draws, with what the page needs of its settings.
 pub(crate) struct Drawer {
     pub index: usize,
+    /// What sprites and strips share.
     pub settings: SpriteSettings,
+    pub strip: Option<Strip>,
 }
 
 /// The texels of a gradient that stands for a texture: one row, as stored in a texture.
@@ -232,7 +237,8 @@ impl Program {
 
     pub fn drawers(&self) -> Vec<Drawer> {
         let drawer = |(index, settings)| match settings {
-            RendererSettings::Sprite(settings) => Some(Drawer { index, settings }),
+            RendererSettings::Sprite(settings) => Some(Drawer { index, settings, strip: None }),
+            RendererSettings::Strip(s) => Some(Drawer::of_strip(index, s)),
             _ => None,
         };
         self.0.renderers().filter_map(drawer).collect()
@@ -279,6 +285,30 @@ fn name(l: List) -> &'static str {
 }
 
 impl Drawer {
+    fn of_strip(index: usize, s: StripSettings) -> Drawer {
+        let strip = Strip { limited: s.limits_size, clamp_v: s.clamp_v, along: s.texture == StripTexture::Along, steps: s.steps, step_scale: s.step_scale };
+        let settings = SpriteSettings {
+            blend: s.blend,
+            orientation: s.orientation,
+            sort: s.sort,
+            textures: s.textures,
+            gamma_correct_colors: s.gamma_correct_colors,
+            animation: s.animation,
+            animation_rate: s.animation_rate,
+            animate_in_fps: s.animate_in_fps,
+            blend_frames: s.blend_frames,
+            start_fade_dot: s.start_fade_dot,
+            end_fade_dot: s.end_fade_dot,
+            feathering: s.feathering,
+            disable_depth_test: s.disable_depth_test,
+        };
+        Drawer { index, settings, strip: Some(strip) }
+    }
+
+    pub fn is_rope(&self) -> bool {
+        self.strip.is_some_and(|s| s.along)
+    }
+
     pub fn blend(&self) -> &'static str {
         match self.settings.blend {
             BlendMode::Alpha => "alpha",
@@ -304,7 +334,7 @@ impl Drawer {
     }
 
     pub fn is_sorted(&self) -> bool {
-        self.settings.sort == Sort::Nearest
+        self.settings.sort == Sort::Nearest && !self.is_rope()
     }
 
     pub fn is_feathered(&self) -> bool {
@@ -455,12 +485,30 @@ fn draw(sim: &engine::Sim, out: &mut Drawn) {
             b.map_sequences(rows);
         }
     }
+    for b in &mut out.list.strips {
+        out.broken += drop_broken_strips(b);
+        if let Some(rows) = out.sheets.get(&b.renderer) {
+            b.map_sequences(rows);
+        }
+    }
+}
+
+fn is_whole(params: &SpriteParams, textures: &[TextureParams]) -> bool {
+    self::params(params).into_iter().chain(textures.iter().flat_map(texture_values)).all(f32::is_finite)
+}
+
+fn drop_broken_strips(b: &mut StripBatch) -> usize {
+    let whole = is_whole(&b.params, &b.textures) && b.v.iter().all(|v| v.is_finite());
+    let place = |r: &StripRecord| r.points.iter().all(|p| p.position.into_iter().chain([p.radius]).all(f32::is_finite));
+    let all = b.records.len();
+    b.records.retain(|r| whole && place(r) && r.normals.into_iter().flatten().chain(r.v).chain([r.roll, r.yaw, r.pitch]).all(f32::is_finite));
+    all - b.records.len()
 }
 
 /// Leaves out what holds a value that is no number, and says how many: the game's own rules can give one, such as the
 /// direction of a vector without length. A record's colour is in bytes, so `color` gives the one it was made of.
 fn drop_broken(b: &mut SpriteBatch, color: impl Fn(usize) -> [f32; 3]) -> usize {
-    let whole = params(b).into_iter().chain(b.textures.iter().flat_map(texture_values)).all(f32::is_finite);
+    let whole = is_whole(&b.params, &b.textures);
     let all = b.records.len();
     let mut i = 0;
     b.records.retain(|r| {
@@ -477,17 +525,33 @@ impl Drawn {
 
     /// Appends every batch, its renderer's number `first` higher, and returns how many.
     pub fn write(&self, first: usize, out: &mut Vec<u8>) -> usize {
-        self.list.sprites.iter().for_each(|b| write_batch(b, first, out));
-        self.list.sprites.len()
+        for b in &self.list.sprites {
+            write_head(out, [0, first + b.renderer, b.textures.len(), b.records.len()], &b.params, &[], &b.textures);
+            b.write(out);
+        }
+        for b in &self.list.strips {
+            write_head(out, [1, first + b.renderer, b.textures.len(), b.records.len()], &b.params, &[b.particles as f32, b.v[0], b.v[1]], &b.textures);
+            b.write(out);
+        }
+        self.list.sprites.len() + self.list.strips.len()
     }
 
-    /// Calls `each` with every sprite's distance from the centre to its far edge, its radius, its opacity, and its batch's
+    /// Calls `each` with every sprite's and strip's distance from the centre to its far edge, its radius, its opacity, and its batch's
     /// start fade size.
     pub fn measure(&self, mut each: impl FnMut(f32, f32, f32, f32)) {
         for b in &self.list.sprites {
             for r in b.records.iter().filter(|r| r.color[3] > 0 && (r.radius > 0.0 || b.params.min_size > 0.0)) {
                 let [x, y, z] = r.position;
                 each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, f32::from(r.color[3]) / 255.0, b.params.start_fade_size);
+            }
+        }
+        for b in &self.list.strips {
+            for r in &b.records {
+                for (p, color) in r.points[1..3].iter().zip(r.colors).filter(|(p, c)| c[3] > 0 && p.radius > 0.0) {
+                    let [x, y, z] = p.position;
+                    // The renderer alone knows whether it fades near the camera.
+                    each((x * x + y * y + z * z).sqrt() + p.radius, p.radius, f32::from(color[3]) / 255.0, 0.0);
+                }
             }
         }
     }
@@ -503,19 +567,18 @@ impl Drawn {
     }
 }
 
-fn write_batch(b: &SpriteBatch, first: usize, out: &mut Vec<u8>) {
-    [first + b.renderer, b.textures.len(), b.records.len()].into_iter().for_each(|v| put_u32(out, v as u32));
-    put_f32s(out, &params(b));
-    b.textures.iter().for_each(|t| put_f32s(out, &texture_values(t)));
-    b.write(out);
+fn write_head(out: &mut Vec<u8>, head: [usize; 4], p: &SpriteParams, strip: &[f32], textures: &[TextureParams]) {
+    head.into_iter().for_each(|v| put_u32(out, v as u32));
+    put_f32s(out, &params(p));
+    put_f32s(out, strip);
+    textures.iter().for_each(|t| put_f32s(out, &texture_values(t)));
 }
 
 fn texture_values(t: &TextureParams) -> [f32; TEXTURE_PARAMS] {
     [t.blend, t.scale[0], t.scale[1], t.offset[0], t.offset[1], t.rotation, t.zoom, t.distortion]
 }
 
-fn params(b: &SpriteBatch) -> [f32; PARAMS] {
-    let p = &b.params;
+fn params(p: &SpriteParams) -> [f32; PARAMS] {
     [
         p.self_illum,
         p.diffuse,
@@ -539,7 +602,7 @@ fn params(b: &SpriteBatch) -> [f32; PARAMS] {
 
 #[cfg(test)]
 mod tests {
-    use s2_particle_sim::draw::{SpriteParams, SpriteRecord};
+    use s2_particle_sim::draw::{SpriteRecord, StripPoint};
 
     use super::*;
     use crate::packet::{Frames, Head};
@@ -562,6 +625,49 @@ mod tests {
         assert_eq!(batch(|b| b.records[1].radius = f32::INFINITY), (2, 1));
         assert_eq!(batch(|b| b.params.overbright = f32::NAN), (3, 0), "all share it");
         assert_eq!(batch(|b| b.textures[0].offset[1] = f32::NAN), (3, 0));
+    }
+
+    #[test]
+    fn a_strip_without_numbers_is_left_out() {
+        let batch = |change: fn(&mut StripBatch)| {
+            let mut b = StripBatch { records: vec![StripRecord::default(); 3], ..StripBatch::default() };
+            change(&mut b);
+            (drop_broken_strips(&mut b), b.records.len())
+        };
+        assert_eq!(batch(|_| ()), (0, 3));
+        assert_eq!(batch(|b| b.records[1].points[3].radius = f32::NAN), (1, 2));
+        assert_eq!(batch(|b| b.records[0].normals[1][2] = f32::NAN), (1, 2));
+        assert_eq!(batch(|b| b.v[1] = f32::INFINITY), (3, 0), "all share it");
+    }
+
+    #[test]
+    fn a_rope_is_never_sorted() {
+        let of = |texture| {
+            Drawer::of_strip(
+                0,
+                StripSettings {
+                    blend: BlendMode::Add,
+                    orientation: Orientation::ScreenAligned,
+                    sort: Sort::Nearest,
+                    textures: Vec::new(),
+                    gamma_correct_colors: true,
+                    animation: s2_particle_sim::draw::Animation::FixedRate,
+                    animation_rate: 1.0,
+                    animate_in_fps: false,
+                    blend_frames: false,
+                    start_fade_dot: 1.0,
+                    end_fade_dot: 2.0,
+                    feathering: Feathering::Off,
+                    disable_depth_test: false,
+                    limits_size: true,
+                    clamp_v: false,
+                    texture,
+                    steps: [1, 128],
+                    step_scale: 1.0,
+                },
+            )
+        };
+        assert!(!of(StripTexture::Along).is_sorted() && of(StripTexture::HeadToTail).is_sorted());
     }
 
     /// The page's test reads the same file. `DL_EFFECT_WRITE=1` writes it anew.
@@ -598,12 +704,23 @@ mod tests {
             ..SpriteRecord::default()
         };
         let batch = SpriteBatch { renderer: 3, params, lit: true, textures: vec![texture], records: vec![record(1), record(2)] };
-        let drawn = Drawn { list: DrawList { sprites: vec![batch] }, ..Drawn::default() };
+        let point = |n: f32| StripPoint { position: [n, n + 1.0, n + 2.0], radius: n + 3.0 };
+        let strip = StripBatch {
+            renderer: 1,
+            params,
+            particles: 9,
+            v: [0.25, 2.0],
+            textures: vec![texture],
+            records: vec![StripRecord { colors: [[1, 2, 3, 4], [5, 6, 7, 8]], points: [10.0, 20.0, 30.0, 40.0].map(point), ..StripRecord::default() }],
+            ..StripBatch::default()
+        };
+        let list = DrawList { sprites: vec![batch], strips: vec![strip], ..DrawList::default() };
+        let drawn = Drawn { list, ..Drawn::default() };
         let mut f = Frames::new(7);
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0 }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5 }, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v3.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v4.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

@@ -1,25 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
-import { PARAMS, RECORD_BYTES, RECORD_FLOATS } from "../src/effects/packet.ts";
-import { LIGHTS, SpriteLayer, Uploads } from "../src/effects/scene.ts";
+import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
+import { LIGHTS, Layer, Uploads } from "../src/effects/scene.ts";
 
+const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
-const use = (texture, over = {}) => ({ texture, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, ...over });
+const use = (texture, over = {}) => ({ texture, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, by: Array(7).fill(0), ...over });
 const renderer = (over = {}) => ({
-  index: 0, system: 0, blend: "alpha", orientation: 0, sorted: true, gamma_colors: false, animation_rate: 1, animate_in_fps: false, blend_frames: false, fade_dot: [1, 2],
+  index: 0, system: 0, blend: "alpha", orientation: 0, sorted: true, gamma_colors: false, animation_rate: 1, animate_in_fps: false, blend_frames: false, fade_dot: [1, 2], cut: null, strip: null,
   textures: [use(0)], ...over,
 });
 const uniforms = (layer) => layer.mesh.material.uniforms;
 
 test("a texture is uploaded once for all that draw with it", () => {
   const up = new Uploads([picture({ sequences: 1, data: new Float32Array(256 * 16) }), picture(null, true), null]);
-  const [a, b] = [new SpriteLayer(renderer(), up), new SpriteLayer(renderer({ textures: [use(0), use(1), use(2)] }), up)].map(uniforms);
+  const [a, b] = [new Layer(renderer(), up), new Layer(renderer({ textures: [use(0), use(1), use(2)] }), up)].map(uniforms);
   assert.ok(a.map0.value && a.map0.value === b.map0.value && a.sheet0.value === b.sheet0.value);
   assert.equal(b.map2.value, null, "one that did not arrive");
   assert.equal(up.all.size, 3);
   // Its colours are read otherwise, and past its edge it goes on otherwise.
-  const c = uniforms(new SpriteLayer(renderer({ blend: "mod2x", textures: [use(0), use(0, { clamp: true }), use(1)] }), up));
+  const c = uniforms(new Layer(renderer({ blend: "mod2x", textures: [use(0), use(0, { clamp: true }), use(1)] }), up));
   assert.deepEqual([a.map0.value.colorSpace, c.map0.value.colorSpace], [THREE.SRGBColorSpace, THREE.NoColorSpace]);
   assert.deepEqual([c.map0.value.wrapS, c.map1.value.wrapS], [THREE.RepeatWrapping, THREE.ClampToEdgeWrapping]);
   assert.equal(c.map2.value, b.map1.value, "a half float holds linear light either way");
@@ -30,14 +31,14 @@ test("a texture is uploaded once for all that draw with it", () => {
   assert.deepEqual([gone, up.all.size], [many, 0]);
 });
 
-const batch = (count, textures, params = {}) => {
-  const floats = new Float32Array(count * RECORD_FLOATS);
+const batch = (count, textures, params = {}, layout = SPRITE) => {
+  const floats = new Float32Array(count * layout.floats);
   const all = Object.fromEntries(PARAMS.map((p) => [p, 0]));
-  return { renderer: 0, params: { ...all, ...params }, textures: new Float32Array(textures), count, floats, bytes: new Uint8Array(floats.buffer) };
+  return { renderer: 0, params: { ...all, ...params }, textures: new Float32Array(textures), layout, strip: layout === STRIP ? { particles: count + 1, add: 0.5, times: 3 } : null, count, floats, bytes: new Uint8Array(floats.buffer) };
 };
 
 test("a batch's values arrive as the file has them", () => {
-  const layer = new SpriteLayer(renderer(), new Uploads([picture()]));
+  const layer = new Layer(renderer(), new Uploads([picture()]));
   layer.show(batch(0, [0.5, 2, 0, 0.25, 0.75, 90, 1.5, 3], { selfIllum: 4, minSize: 1, endFade: 2, alphaToOne: 1 }));
   const u = uniforms(layer);
   assert.deepEqual([u.amount0, u.turn0, u.zoom0, u.distort0, u.selfIllum].map((x) => x.value), [0.5, 90, 1.5, 3, 4]);
@@ -46,7 +47,7 @@ test("a batch's values arrive as the file has them", () => {
 });
 
 test("far sprites are drawn first, each with its own colour", () => {
-  const layer = new SpriteLayer(renderer(), new Uploads([picture()]));
+  const layer = new Layer(renderer(), new Uploads([picture()]));
   const b = batch(70, Array(8).fill(0));
   for (let i = 0; i < 70; i++) {
     b.floats[i * RECORD_FLOATS + 9] = i;
@@ -62,8 +63,30 @@ test("far sprites are drawn first, each with its own colour", () => {
   assert.equal(g.instanceCount, 0);
 });
 
+test("a rope is bent in as many steps as it is large", () => {
+  const strip = { limited: true, clamp_v: true, along: true, steps: [1, 128], step_scale: 1 };
+  const layer = new Layer(renderer({ strip }), new Uploads([picture()]));
+  const b = batch(2, Array(8).fill(1), {}, STRIP);
+  [[0, 13, 10], [0, 17, 20], [1, 13, 20], [1, 17, 40]].forEach(([i, at, x]) => (b.floats[i * STRIP.floats + at] = x));
+  b.bytes.set([1, 2, 3, 4], (STRIP.floats + 30) * 4);
+  layer.show(b);
+  const g = layer.mesh.geometry;
+  const stand = (x) => {
+    layer.place(new THREE.Matrix4(), new THREE.Vector3(x, 0, 0), new THREE.Vector3(), new THREE.Vector3(), 2);
+    return [uniforms(layer).steps.value, g.drawRange.count];
+  };
+  // Three particles: sqrt(size) * 1024 / 3 * 0.1, raised to a power of two.
+  assert.deepEqual(stand(26), [64, 384]);
+  assert.deepEqual(stand(25 + 15 * 2 * 16), [8, 48], "a sixteenth of the picture: 8.5, cut to 8");
+  assert.deepEqual([g.attributes.p1.getX(1), g.attributes.p2.getX(0), uniforms(layer).vWorld.value.toArray()], [20, 20, [0.5, 3]]);
+  assert.deepEqual([...g.attributes.lies.array.subarray(12 + 8, 12 + 12)], [1, 2, 3, 4]);
+  const map = uniforms(layer).map0.value;
+  assert.deepEqual([map.wrapS, map.wrapT], [THREE.RepeatWrapping, THREE.ClampToEdgeWrapping], "clamped along alone");
+  assert.ok(Object.keys(g.attributes).length <= 16);
+});
+
 test("the light of the map is dim, and white on demand", () => {
-  const layer = new SpriteLayer(renderer(), new Uploads([picture()]));
+  const layer = new Layer(renderer(), new Uploads([picture()]));
   const light = () => uniforms(layer).light.value.toArray();
   assert.deepEqual(light(), LIGHTS.map);
   assert.ok(Math.max(...LIGHTS.map) < 1.5 && LIGHTS.map[2] > LIGHTS.map[0], "bluish");

@@ -27,6 +27,19 @@ export type TextureUse = {
   blend_mode: number;
   scatter: boolean;
   clamp: boolean;
+  /** Which value of the particle multiplies strength, scale, offset u and v, rotation, zoom and bend; 0 is none. */
+  by: number[];
+};
+/** Cuts a texture by its alpha where a value of the particle says. */
+export type Cut = { by: number; window: number; kind: number; softness: number };
+/** What only ropes and trails have. */
+export type StripInfo = {
+  limited: boolean;
+  clamp_v: boolean;
+  /** The texture runs over the whole rope. */
+  along: boolean;
+  steps: [number, number];
+  step_scale: number;
 };
 export type RendererInfo = {
   /** The number its batches carry. */
@@ -40,6 +53,9 @@ export type RendererInfo = {
   gamma_colors: boolean;
   /** Seen as a glow alone, never sharp. */
   glow: boolean;
+  cut: Cut | null;
+  /** Null for sprites. */
+  strip: StripInfo | null;
   /** The light of the map falls on it in the game. */
   lit: boolean;
   animation_rate: number;

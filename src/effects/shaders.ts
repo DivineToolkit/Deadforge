@@ -1,24 +1,30 @@
-// How the game's sprite shader places and colours a sprite. Everything is in the game's space and in linear light.
+// How the game's sprite shader places and colours sprites and strips. Everything is in the game's space and in linear light.
 import type { RendererInfo } from "./info";
 
 /** Layers over the base texture that the game's shader takes. */
 export const MAX_TEXTURES = 5;
 
+type Look = Pick<RendererInfo, "textures" | "cut">;
+
 const list = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join("\n");
 
-export function spriteVertex(layers: number): string {
-  return `precision highp float;
+/** What multiplies a value of a texture for each particle. `salt` gives each use its own random number. */
+function by(source: number, salt: string): string {
+  const random = `fract(aData.x * ${salt})`;
+  return [
+    "1.0", "(age + 1.0)", "(age * sheetRate + 1.0)", "aData.y", "aData.w", "own.x", "own.y", "ownAngles.x", "ownAngles.y", "ownAngles.z",
+    random, `(2.0 * (${random} - 0.5))`, `(age * ${random} + 1.0)`, `(2.0 * (${random} - 0.5) * age + (${random} < 0.5 ? -1.0 : 1.0))`,
+  ][source] ?? "1.0";
+}
+/** In the order of a texture's `by`. */
+const SALTS = ["4574.431152", "5657.411133", "1231.67041", "1542.870605", "2969.861816", "1944.345215", "2704.225342"];
+const bends = (kind: number) => kind === 3 || kind === 4;
+const varies = (t: Look["textures"][number]) => t.by.some(Boolean);
+
+const HEAD = (r: Look) => `precision highp float;
 precision highp int;
 in vec2 corner;
-in float aRandom;
-in float age;
-in vec2 sequence;
-in vec4 color;
-in vec3 origin;
-in vec2 angles;
-in float radius;
-in vec3 normal;
-
+in vec4 aData; // random, extra data 1, age, extra data 2
 uniform mat4 clip;
 uniform vec3 eye, forward, up;
 uniform vec4 sizes; // min, max, start fade, end fade: radius over distance
@@ -26,9 +32,10 @@ uniform vec2 center, fadeDot;
 uniform int orientation;
 uniform bool gammaColors, sheetFps, sheetBlend;
 uniform float sheetRate;
-${list(layers, (i) => `uniform sampler2D sheet${i}; uniform bool hasSheet${i}; uniform vec4 place${i}; uniform float turn${i}; uniform bool scatter${i};
-out vec4 uv${i}; out float mix${i};`)}
+${list(r.textures.length, (i) => `uniform sampler2D sheet${i}; uniform bool hasSheet${i}; uniform vec4 place${i}; uniform float turn${i}; uniform bool scatter${i};
+out vec4 uv${i}; out float mix${i};${varies(r.textures[i]) ? ` out vec2 by${i};` : ""}`)}
 out vec4 tint;
+${r.cut ? "out vec2 cut;" : ""}
 
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 
@@ -56,32 +63,70 @@ vec2 turned(vec2 q, float angle) {
   q -= 0.5;
   return vec2(q.x * c - q.y * s, q.x * s + q.y * c);
 }
+`;
 
-void main() {
-  vec2 q = vec2(corner.x, corner.y);
-  Cell c;
-${list(layers, (i) => `
-  if (hasSheet${i}) {
-    c = cell(sheet${i}, ${i === 0 ? "sequence.x" : "sequence.y"}, turn${i} != 0.0 ? age * turn${i} : age);
-    ${i === 0 ? "if (place0 == vec4(1.0, 1.0, 0.0, 0.0)) q = mix(c.crop.xy, c.crop.zw, corner);" : ""}
+/** The place in every texture for the place `q` on the quad; `shrink` for a quad as small as what a frame holds. */
+function placed(r: Look, shrink: boolean): string {
+  const each = r.textures.map((t, i) => {
+    const of = (k: number) => by(t.by[k], SALTS[k]);
+    const at = `place${i}.zw * vec2(${of(2)}, ${of(3)})`;
+    const scatter = `if (scatter${i}) t += fract(aData.x * vec2(1718.436, 1271.890));`;
+    const strength = `${of(0)}${bends(t.kind) ? ` * ${of(6)}` : ""}`;
+    return `${
+      t.kind === 2
+        ? `  {
+    vec2 t = ${at};
+    ${scatter}
+    uv${i} = vec4(t, place${i}.xy * ${of(1)});
+    mix${i} = 0.0;
+  }`
+        : `  if (hasSheet${i}) {
+    float rate = turn${i} * ${by(t.by[4], "1.347")};
+    c = cell(sheet${i}, ${i === 0 ? "sequence.x" : "sequence.y"}, rate != 0.0 ? age * rate : age);
+    ${shrink && i === 0 ? "if (place0 == vec4(1.0, 1.0, 0.0, 0.0)) q = mix(c.crop.xy, c.crop.zw, corner);" : ""}
     vec2 t = q / place${i}.xy + place${i}.zw;
     uv${i} = vec4(within(t, c.crop, c.first), within(t, c.crop, c.second));
     mix${i} = c.mixed;
   } else {
-    vec2 t = turned(q, radians(turn${i})) / place${i}.xy + fract(place${i}.zw + 0.5);
-    if (scatter${i}) t += fract(aRandom * vec2(1718.436, 1271.890));
+    vec2 t = turned(q, radians(turn${i} * ${of(4)})) / (place${i}.xy * ${of(1)}) + fract(${at} + 0.5);
+    ${scatter}
     uv${i} = t.xyxy;
     mix${i} = 0.0;
-  }`)}
+  }`
+    }${varies(t) ? `\n  by${i} = vec2(${of(5)}, ${strength});` : ""}`;
+  });
+  const cut = r.cut ? `\n  cut = vec2(1.0 - ${by(r.cut.by, "238.839996")}, ${by(r.cut.window, "84.745598")});` : "";
+  return each.join("\n") + cut;
+}
+
+/** Fades what is near the camera; `wide` becomes the half width that is drawn. */
+const SIZED = `  if (wide > sizes.z * d) tint *= max(0.0, 1.0 - (wide - sizes.z * d) / ((sizes.w - sizes.z) * d));
+  if (wide > sizes.w * d) tint = vec4(0.0);
+  wide = clamp(wide, sizes.x * d, sizes.y * d);`;
+
+export function spriteVertex(r: Look): string {
+  return `${HEAD(r)}
+in vec2 sequence;
+in vec4 color;
+in vec3 origin;
+in vec3 angles;
+in float radius;
+in vec3 normal;
+
+void main() {
+  vec2 q = vec2(corner.x, corner.y);
+  float age = aData.z;
+  vec2 own = vec2(color.a, radius);
+  vec3 ownAngles = angles;
+  Cell c;
+${placed(r, true)}
 
   vec3 toEye = eye - origin;
   float d = length(toEye);
-  float r = radius;
+  float wide = radius;
   tint = vec4(gammaColors ? toLinear(color.rgb) : color.rgb, color.a);
-  if (r > sizes.z * d) tint *= max(0.0, 1.0 - (r - sizes.z * d) / ((sizes.w - sizes.z) * d));
-  if (r > sizes.w * d) tint = vec4(0.0);
-  r = clamp(r, sizes.x * d, sizes.y * d);
-  if (tint.a < 1.0 / 255.0) r = 0.0;
+${SIZED}
+  if (tint.a < 1.0 / 255.0) wide = 0.0;
 
   vec3 right, top;
   if (orientation == 1) { right = vec3(-forward.y, forward.x, 0.0); top = vec3(0.0, 0.0, 1.0); }
@@ -100,9 +145,80 @@ ${list(layers, (i) => `
   top = top * k - right * s;
   side = side * cos(angles.y) + cross(top, side) * sin(angles.y);
   vec2 at = vec2(2.0 * q.x - 1.0, 1.0 - 2.0 * q.y) + center;
-  gl_Position = clip * vec4(origin + r * (at.x * side + at.y * top), 1.0);
+  gl_Position = clip * vec4(origin + wide * (at.x * side + at.y * top), 1.0);
 }`;
 }
+
+/** A piece of a rope or a trail: from p1 to p2 on the curve through all four points. A corner's y is its step. */
+export function stripVertex(r: Look): string {
+  return `${HEAD(r)}
+in vec4 flow; // sequence, sequence 1, v at the start
+in vec4 p0, p1, p2, p3; // place and half width
+in vec4 rest; // v at the end, roll, yaw, pitch
+in vec4 color, color1;
+in vec4 lies; // cut off across and along, the way it lies across and along
+in vec3 normal, normal1;
+uniform float steps;
+uniform bool limited, alongV;
+uniform vec2 vWorld; // added, times
+out float width;
+
+vec4 curve(float t) {
+  return 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t);
+}
+vec3 way(float t) {
+  return (0.5 * (p2 - p0) + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t + 1.5 * (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t).xyz;
+}
+vec3 unit(vec3 v) { return dot(v, v) > 0.0 ? normalize(v) : vec3(0.0); }
+float seen(vec3 along, vec3 from) {
+  float x = (abs(dot(along, unit(eye - from))) - fadeDot.x) / (fadeDot.y - fadeDot.x);
+  x = x > 0.0 ? min(x, 1.0) : 0.0;
+  return 1.0 - x * x * (3.0 - 2.0 * x);
+}
+
+void main() {
+  float along = min(corner.y / steps, 1.0);
+  float x = 2.0 * corner.x - 1.0;
+  vec2 sequence = flow.xy;
+  float age = aData.z;
+  vec2 own = vec2(color.a, p1.w);
+  vec3 ownAngles = rest.yzw;
+  vec2 kept = (2.0 * lies.zw - 1.0) * (1.0 - lies.xy);
+  vec2 q = vec2(0.5 + 0.5 * x * kept.x, 0.5 - 0.5 * (2.0 * along - 1.0) * kept.y);
+  ${r.textures.length ? "if (alongV && !hasSheet0 && vWorld.y > 0.0) q.y = (mix(flow.z, rest.x, along) + vWorld.x) * vWorld.y;" : ""}
+  Cell c;
+${placed(r, false)}
+
+  vec4 middle = curve(along);
+  vec3 toEye = eye - middle.xyz;
+  float d = length(toEye);
+  float wide = middle.w;
+  // The texture stays straight where a strip gets thinner.
+  width = ${r.cut ? "1.0" : "wide"};
+${list(r.textures.length, (i) => `  uv${i} = vec4(uv${i}.x * width, uv${i}.y, uv${i}.z * width, uv${i}.w);`)}
+  vec4 from = vec4(gammaColors ? toLinear(color.rgb) : color.rgb, color.a);
+  vec4 to = vec4(gammaColors ? toLinear(color1.rgb) : color1.rgb, color1.a);
+  tint = mix(from, to, along);
+  bool byNormal = orientation == 3;
+  float begin = seen(byNormal ? unit(normal) : unit((p0 - p1).xyz), p0.xyz);
+  float end = seen(byNormal ? unit(normal1) : unit((p1 - p2).xyz), p1.xyz);
+  tint.a *= mix(begin, end, along);
+  if (limited) {
+${SIZED}
+  }
+  vec3 faces = byNormal ? unit(mix(normal, normal1, along)) : orientation == 2 ? vec3(0.0, 0.0, 1.0) : toEye;
+  vec3 side = unit(cross(way(along), faces));
+  gl_Position = clip * vec4(middle.xyz + side * wide * x, 1.0);
+}`;
+}
+
+/** How many straight pieces a segment of a rope has; `size` is how much of the picture the whole system takes. */
+export function ropeSteps(size: number, particles: number, scale: number, [least, most]: readonly [number, number]): number {
+  const n = Math.trunc(((Math.sqrt(Math.min(1, size)) * 1024) / Math.max(1, particles)) * scale * 0.1);
+  const wanted = Math.min(Math.max(Math.min(Math.max(n, least), most), 1), MAX_STEPS);
+  return 2 ** Math.ceil(Math.log2(wanted));
+}
+export const MAX_STEPS = 128;
 
 const SUBTRACT = 4;
 /** What a texel `c` gives over the colour `p` so far; `k` is 0 for a texture that is taken away, else 1. */
@@ -138,10 +254,11 @@ const TABLE_ALPHA = [2, 7];
 
 /** `c` of the texture entry `i`, by its kind. */
 function texel(i: number, t: RendererInfo["textures"][number], mod2x: boolean): string {
-  const own = `c = mix(texture(map${i}, uv${i}.xy), texture(map${i}, uv${i}.zw), mix${i});${mod2x && i === 0 ? " c.rgb -= vec3(1.5, 2.5, 1.5) / 256.0;" : ""}`;
+  const [uv, zoom] = [`at${i}`, `zoom${i}${varies(t) ? ` * by${i}.x` : ""}`];
+  const own = `c = mix(texture(map${i}, ${uv}.xy), texture(map${i}, ${uv}.zw), mix${i});${mod2x && i === 0 ? " c.rgb -= vec3(1.5, 2.5, 1.5) / 256.0;" : ""}`;
   const keep = t.channels !== 3 ? "" : i === 0 ? " c.a = b.a;" : " c.a = p.a;";
-  const grown = `${keep && i === 0 ? `${own} b = c; ` : ""}c = grown(map${i}, uv${i}.xy, zoom${i});${keep}`;
-  const bend = `c = texture(map0, uv0.xy - (2.0 * toScreen(c.rgb).rg - 1.0) * 0.125 * distort${i} * c.a);`;
+  const grown = `${keep && i === 0 ? `${own} b = c; ` : ""}c = grown(map${i}, ${uv}.xy, ${zoom});${keep}`;
+  const bend = `c = texture(map0, at0.xy - (2.0 * toScreen(c.rgb).rg - 1.0) * 0.125 * distort${i}${varies(t) ? ` * by${i}.y` : ""} * c.a);`;
   switch (t.kind) {
     case 1:
       return grown;
@@ -149,7 +266,7 @@ function texel(i: number, t: RendererInfo["textures"][number], mod2x: boolean): 
       const from = TABLE_COLOR.includes(t.channels) ? "b.rgb" : TABLE_ALPHA.includes(t.channels) ? "b.aaa" : "b.rgb * b.a";
       const alpha = TABLE_ALPHA.includes(t.channels) ? "dot(c.rgb, LUM601)" : "b.a";
       return `${i === 0 ? `${own} b = c;` : "b = p;"}
-  c = texture(map${i}, vec2(dot(toScreen(${from}), LUM709) + place${i}.z, place${i}.w) / place${i}.xy);
+  c = texture(map${i}, vec2(dot(toScreen(${from}), LUM709) + ${uv}.x, ${uv}.y) / ${uv}.zw);
   c.a = ${alpha};`;
     }
     case 3:
@@ -161,8 +278,16 @@ function texel(i: number, t: RendererInfo["textures"][number], mod2x: boolean): 
   }
 }
 
+/** What is left of the texture's alpha `a` over the cut. */
+function cutAlpha({ window, kind }: NonNullable<RendererInfo["cut"]>): string {
+  const [own, particle] = [kind % 2 ? "1.0" : "a", kind >= 2 ? "1.0" : "tint.a"];
+  const above = "(softness > 0.0 ? clamp((a - cut.x) / softness, 0.0, 1.0) : a >= cut.x ? 1.0 : 0.0)";
+  const below = "(softness > 0.0 ? clamp((cut.x + cut.y - a) / softness, 0.0, 1.0) : a <= cut.x + cut.y ? 1.0 : 0.0)";
+  return `${own} * ${particle} * ${window ? `min(${above}, ${below})` : above}`;
+}
+
 /** `null` for a texture entry that is left out. */
-export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames">): string {
+export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut">, strip = false): string {
   const used = r.textures.slice(0, MAX_TEXTURES);
   // What bends the base needs it.
   const drawn = (t: (typeof used)[number]) => t.texture != null && (t.kind < 3 || used[0].texture != null);
@@ -173,8 +298,10 @@ const vec3 LUM601 = vec3(0.299, 0.587, 0.114);
 uniform vec3 light;
 uniform float selfIllum, diffuse, overbright, addSelf, desaturation, blendMode;
 uniform vec2 alphaWindow; // zero, one
-${list(used.length, (i) => `uniform sampler2D map${i}; uniform vec4 place${i}; uniform float amount${i}, zoom${i}, distort${i}; in vec4 uv${i}; in float mix${i};`)}
+${list(used.length, (i) => `uniform sampler2D map${i}; uniform float amount${i}, zoom${i}, distort${i}; in vec4 uv${i}; in float mix${i};${varies(used[i]) ? ` in vec2 by${i};` : ""}`)}
 in vec4 tint;
+${r.cut ? "in vec2 cut; // where, and how much stays above\nuniform float softness;" : ""}
+${strip ? "in float width;" : ""}
 out vec4 shown;
 
 vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -193,18 +320,19 @@ vec4 grown(sampler2D map, vec2 uv, float zoom) {
 
 void main() {
   vec4 p = vec4(1.0), c, b;
+${list(used.length, (i) => `  vec4 at${i} = uv${i};${strip ? ` at${i} = vec4(at${i}.x / max(width, 1e-6), at${i}.y, at${i}.z / max(width, 1e-6), at${i}.w);` : ""}`)}
 ${used
   .map((t, i) =>
     drawn(t)
       ? `  ${texel(i, t, r.blend === "mod2x")}
   c = ${CHANNELS[t.channels]?.(t.blend_mode === SUBTRACT ? "0.0" : "1.0") ?? "c"};
-  p = clamp(mix(p, ${OVER[t.blend_mode] ?? "c"}, amount${i}), 0.0, 1.0);`
+  p = clamp(mix(p, ${OVER[t.blend_mode] ?? "c"}, amount${i}${t.by[0] ? ` * by${i}.y` : ""}), 0.0, 1.0);`
       : "",
   )
   .join("\n")}
   float a = p.a / (alphaWindow.y - alphaWindow.x) - alphaWindow.x;
   ${r.blend_frames ? "a = clamp(a, 0.0, 1.0);" : ""}
-  float alpha = a * tint.a;
+  float alpha = ${r.cut ? cutAlpha(r.cut) : "a * tint.a"};
   if (!(alpha > 0.0)) discard;
   vec3 rgb = grey(p.rgb * tint.rgb) * overbright;
 ${

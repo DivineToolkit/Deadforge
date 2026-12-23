@@ -106,6 +106,7 @@ const TABLE: Record<string, [name: string, what: string]> = {
   C_OP_MaintainSequentialPath: ["Keep in line", "Holds particles on a line between control points"],
   C_OP_LockToSavedSequentialPathV2: ["Keep on their place in the line", "Holds each particle on its own place of a line"],
   C_OP_SetChildControlPoints: ["Lead child effects", "Puts control points of child effects on particles"],
+  C_OP_SetControlPointsToParticle: ["Put control points on particles", "Keeps control points where particles are"],
   C_OP_SetPerChildControlPoint: ["Lead each child effect", "Gives every child effect the place of one particle"],
   C_OP_CalculateVectorAttribute: ["Work out a vector", "Sets a vector from others"],
   C_OP_SetVectorAttributeToVectorExpression: ["Work out a vector", "Sets a vector from a sum of others"],

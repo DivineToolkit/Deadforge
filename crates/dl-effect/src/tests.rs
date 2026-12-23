@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use s2_kv3::Node;
+use s2_kv3::{Node, Val, WireType};
 
-use crate::info::{Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
+use crate::info::{Cut, Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
 use crate::testutil::*;
 use crate::{read_entries, tree, Cast, Change, Effect, Files, Index, Joint, Off, Placed, Stop, Tables};
 
@@ -61,6 +61,29 @@ fn an_effect_that_a_map_lights_is_not_exact() {
     // It may be unlit when it begins.
     let later = obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE"))]);
     assert_eq!(played(vec![add(), ("m_flDiffuseAmount", later)]), (false, true));
+}
+
+#[test]
+fn what_a_particle_changes_of_its_textures_is_known() {
+    let opened = |controls: Vec<(&'static str, Node)>, more: Vec<(&'static str, Node)>| {
+        let mut members = burst(3, GLOW);
+        members.retain(|(k, _)| *k != "m_Renderers");
+        let first = obj(vec![("m_hTexture", res(GLOW)), ("m_bEnabled", Node::new(WireType::False, Val::None))]);
+        let second = obj(vec![("m_hTexture", res(GLOW)), ("m_TextureControls", obj(controls))]);
+        let mut all = vec![("m_nOutputBlendMode", int(1)), ("m_flDiffuseAmount", num(0.0)), ("m_vecTexturesInput", arr(vec![first, second]))];
+        all.extend(more);
+        members.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", all)])));
+        let e = open(files(members));
+        let p = &e.info.lists[6].parts[0];
+        (e.info.renderers[0].textures.iter().map(|t| t.by).collect::<Vec<_>>(), e.info.renderers[0].cut, p.state, p.reasons.clone())
+    };
+    let controls = vec![("m_nPerParticleScale", int(6)), ("m_nPerParticleDistortion", int(13))];
+    assert_eq!(opened(controls, vec![]), (vec![[0, 6, 0, 0, 0, 0, 13]], None, PartState::Exact, vec![]), "an entry that is off does not count");
+    let cut = |softness| vec![("m_nPerParticleAlphaReference", int(5)), ("m_nPerParticleAlphaRefWindow", int(3)), ("m_flAlphaReferenceSoftness", softness)];
+    let (_, found, state, reasons) = opened(vec![], cut(num(0.25)));
+    assert_eq!((found, state, reasons), (Some(Cut { by: 5, window: 3, kind: 0, softness: 0.25 }), PartState::Exact, vec![]));
+    let (_, found, state, reasons) = opened(vec![], cut(obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE"))])));
+    assert_eq!((found.map(|c| c.softness), state, reasons.len()), (Some(0.0), PartState::About, 1), "{reasons:?}");
 }
 
 #[test]

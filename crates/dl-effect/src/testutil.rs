@@ -116,6 +116,7 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
         let batches = next();
         let (mut found, mut sizes) = (Vec::new(), Vec::new());
         for _ in 0..batches {
+            assert_eq!(next(), 0, "only sprites");
             let (renderer, textures, records) = (next(), next(), next());
             (0..PARAMS + textures as usize * TEXTURE_PARAMS).for_each(|_| _ = next());
             sizes.extend((0..records).map(|_| f32::from_bits((0..19).map(|_| next()).collect::<Vec<_>>()[15])));
