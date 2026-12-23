@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{DynamicImage, RgbaImage};
 use s2_material::alpha::{color_alpha, AlphaMeaning, AlphaMode};
+use s2_material::expr::{evaluate, Inputs, Slot, Want};
 use s2_material::packing::{normal_slot, unpack_normal_alpha_green, unpack_normal_roughness, NormalPacking};
 use s2_material::{Kind, Material, Value};
 use s2_texture::{Pixels, Texture};
@@ -284,6 +285,18 @@ impl Params<'_> {
     fn rgb(&self, name: &str) -> Option<[f32; 3]> {
         self.vector(name).map(|[r, g, b, _]| [r, g, b])
     }
+    /// What the material's expression makes of a number, within `range` and averaged over time. `None` without one,
+    /// or where it needs what only the game knows.
+    fn played(&self, name: &str, range: [f32; 2]) -> Option<f32> {
+        const TIMES: usize = 1000;
+        let Some(Value::Expression(code)) = self.0.get(Kind::Dynamic, name) else { return None };
+        // A step that no usual period is a multiple of.
+        let values = (0..TIMES).map(|i| match evaluate(code, &Inputs::with_material(self.0).time(i as f32 * 0.0971), Want::Value).ok()?.value {
+            Slot::Value([v, ..]) if v.is_finite() => Some(v.clamp(range[0], range[1])),
+            _ => None,
+        });
+        Some(values.sum::<Option<f32>>()? / TIMES as f32)
+    }
     /// The first of these slots that the material fills.
     fn texture(&self, slots: &[&str]) -> Option<String> {
         slots.iter().find_map(|s| match self.0.get(Kind::Texture, s) {
@@ -361,7 +374,7 @@ fn look(m: &Material) -> Look {
         tint: p.rgb("g_vSelfIllumTint1").unwrap_or([1.0; 3]).map(f32::to_bits),
         albedo: p.float("g_flSelfIllumAlbedoFactor1").unwrap_or(1.0).to_bits(),
         // The engine clamps it; the shader has none of its own.
-        scale: p.float("g_flSelfIllumScale1").unwrap_or(0.0).clamp(0.0, 10.0).to_bits(),
+        scale: p.played("g_flSelfIllumScale1", [0.0, 10.0]).unwrap_or_else(|| p.float("g_flSelfIllumScale1").unwrap_or(0.0).clamp(0.0, 10.0)).to_bits(),
     });
     // The shaders that declare a tint mode and a tint mask.
     let masked = pbr || shader == "environment_layer.vfx" || shader == "environment_blend.vfx";
@@ -726,7 +739,7 @@ pub(crate) fn surfaces(g: &mut Glb, paths: &[&str], files: &dyn FileResolver, ed
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::material;
+    use crate::testing::{material, moving};
     use crate::tests::vtex;
 
     /// One material, and textures as their edge and one colour.
@@ -962,6 +975,56 @@ mod tests {
         let slots = [("g_tColor", "t.vtex"), ("g_tSelfIllumMask", "m.vtex")];
         let m = made(material("pbr.vfx", &on, &[("g_flSelfIllumScale1", 1.0)], &vectors, &slots), &[("t", 8, GREY), ("m", 4, HALF)]);
         assert_eq!(m.picture("emissiveTexture"), Some((8, [0, 138, 138, 255])));
+    }
+
+    #[test]
+    fn glow_follows_the_materials_expression() {
+        use s2_material::expr::{attribute_hash, Expr, Function, Op};
+        let call = |name| Op::Func(Function::by_name(name).unwrap());
+        let of = |ops: &[Op]| {
+            let code = Expr::from_ops(ops.iter().copied()).encode();
+            let slots = [("g_tSelfIllumMask", "m.vtex")];
+            let vmat = moving("pbr.vfx", &[("F_SELF_ILLUM", 1)], &[("g_flSelfIllumScale1", 3.0)], &[], &slots, &[("g_flSelfIllumScale1", &code)]);
+            let m = made(vmat, &[("m", 4, [255; 4])]);
+            m.at("extensions/KHR_materials_emissive_strength/emissiveStrength").as_f64().or_else(|| m.at("emissiveFactor/0").as_f64())
+        };
+        let near = |a: Option<f64>, b: f64| assert!(a.is_some_and(|a| (a - b).abs() < 0.03), "{a:?}, not {b}");
+        // 4 + 2 sin(10 t)
+        near(of(&[Op::Float(4.0), Op::Float(2.0), call("time"), Op::Float(10.0), Op::Mul, call("sin"), Op::Mul, Op::Add, Op::End]), 4.0);
+        // Each moment is clamped, not the average.
+        near(of(&[call("time"), Op::Float(1.0), Op::Mod, Op::Float(0.5), Op::Lt, Op::Float(40.0), Op::Mul, Op::End]), 5.0);
+        assert_eq!(of(&[Op::Float(0.0), Op::End]), None);
+        // What only the game knows leaves the constant.
+        near(of(&[Op::Attribute(attribute_hash("$SELFILLUM")), Op::End]), 3.0);
+    }
+
+    /// Numbers of the game build of 2026-12.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn the_games_glows_follow_their_expressions() {
+        let Some(corpus) = s2_testkit::Corpus::open() else { return };
+        let vpk = s2_vpk::VpkArchive::open(corpus.install().game_vpk()).unwrap();
+        // Their constants are 10, 10, 10, 2.5 and 0.
+        let want =
+            [("t2_sunwalker", 0.0), ("boss_defense_rocket_launcher", 1.0), ("boss_defense_rocket_new", 1.0), ("pocket_body", 0.3), ("doorman_doubledoor", 3.0)];
+        let (mut played, mut kept, mut seen) = (0, 0, BTreeMap::new());
+        for e in vpk.entries().iter().filter(|e| e.path().ends_with(".vmat_c")) {
+            let bytes = vpk.read(e).unwrap();
+            let Ok(m) = Material::parse(&bytes) else { continue };
+            let (p, Some(lit)) = (Params(&m), look(&m).lit) else { continue };
+            let scale = f32::from_bits(lit.scale);
+            if p.played("g_flSelfIllumScale1", [0.0, 10.0]).is_some() {
+                played += 1;
+            } else if m.get(Kind::Dynamic, "g_flSelfIllumScale1").is_some() {
+                kept += 1;
+                assert_eq!(scale, p.float("g_flSelfIllumScale1").unwrap_or(0.0).clamp(0.0, 10.0), "{}", e.path());
+            }
+            if let Some((name, near)) = want.iter().find(|w| file_name(e.path()).split('.').next() == Some(w.0)) {
+                assert!((scale - near).abs() < 0.02, "{name}: {scale}, not {near}");
+                seen.insert(*name, scale);
+            }
+        }
+        assert_eq!((played, kept, seen.len()), (57, 349, want.len()));
     }
 
     #[test]

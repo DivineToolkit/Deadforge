@@ -200,7 +200,19 @@ pub fn animations(bones: &[(&str, Transform)], anims: &[Anim]) -> EmbeddedAnimat
 }
 
 /// A `.vmat_c`.
-pub fn material(shader: &str, ints: &[(&str, i64)], floats_: &[(&str, f32)], vectors: &[(&str, [f32; 4])], textures: &[(&str, &str)]) -> Vec<u8> {
+pub fn material(shader: &str, ints: &[(&str, i64)], floats: &[(&str, f32)], vectors: &[(&str, [f32; 4])], textures: &[(&str, &str)]) -> Vec<u8> {
+    moving(shader, ints, floats, vectors, textures, &[])
+}
+
+/// A `.vmat_c` with expressions.
+pub fn moving(
+    shader: &str,
+    ints: &[(&str, i64)],
+    floats_: &[(&str, f32)],
+    vectors: &[(&str, [f32; 4])],
+    textures: &[(&str, &str)],
+    expressions: &[(&str, &[u8])],
+) -> Vec<u8> {
     fn of<T: Copy>(items: &[(&str, T)], key: &str, f: impl Fn(T) -> Value) -> Value {
         list(items, |(n, v)| obj(vec![("m_name", s(n)), (key, f(*v))]))
     }
@@ -212,7 +224,7 @@ pub fn material(shader: &str, ints: &[(&str, i64)], floats_: &[(&str, f32)], vec
         ("m_floatParams", of(floats_, "m_flValue", d)),
         ("m_vectorParams", of(vectors, "m_value", |v| floats(&v))),
         ("m_textureParams", of(textures, "m_pValue", s)),
-        ("m_dynamicParams", none()),
+        ("m_dynamicParams", of(expressions, "m_value", |b| Value::Blob(b.to_vec()))),
         ("m_dynamicTextureParams", none()),
         ("m_intAttributes", none()),
         ("m_floatAttributes", none()),
