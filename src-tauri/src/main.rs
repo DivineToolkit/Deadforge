@@ -3355,13 +3355,13 @@ struct Packed {
     backup: Option<String>,
 }
 
-/// Keeps a copy of the file at `out` before it is replaced. This session's own pack needs none, unless it is the `base` of the edits.
+/// Keeps a copy of the file at `out` before it is replaced. This session's own pack needs none, unless edits lie on it: these (`base`) or saved ones.
 fn keep_backup(state: &AppState, out: &std::path::Path, base: bool) -> Result<Option<String>, String> {
     if !out.exists() {
         return Ok(None);
     }
     let known = held(&state.packed).get(out).filter(|w| w.stamp == stamp(out)).cloned();
-    if let Some(w) = known.filter(|w| !(base && w.mine)) {
+    if let Some(w) = known.filter(|w| !(w.mine && (base || backups::has_saves_on(out)))) {
         let there = w.backup.filter(|b| std::path::Path::new(b).is_file());
         if w.mine || there.is_some() {
             return Ok(there);

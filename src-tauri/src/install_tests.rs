@@ -1267,6 +1267,50 @@ fn a_newer_save_made_on_the_mod_under_the_pack_wins_and_knows_the_pack() {
 }
 
 #[test]
+fn the_pack_that_the_current_save_was_made_on_is_not_deleted() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_start_here", json!({})).ok();
+        mute(h, LINE);
+        save(h);
+    });
+    for n in 1..=5 {
+        pack_again(&f, &with_effect(&f, "one_dir.vpk"), n);
+    }
+    let left = super::backups::of(&pak);
+    assert!(left.iter().any(|p| packed_color(p) == once), "the pack the saved changes were made on was deleted");
+}
+
+#[test]
+fn a_pack_of_this_session_that_changes_were_saved_on_is_kept() {
+    let _alone = held(&seams::ALONE);
+    for put_back in [false, true] {
+        let f = Files::new();
+        let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+        let h = Harness::new();
+        open(&h, &f, &pak);
+        shift(&h);
+        let once = color(&h);
+        install(&h, "pak05_dir.vpk");
+        open(&h, &f, &pak);
+        h.call("edits_start_here", json!({})).ok();
+        mute(&h, LINE);
+        save(&h);
+        if put_back {
+            h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })).ok();
+        } else {
+            open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+            pack_now(&h);
+        }
+        let left = super::backups::of(&pak);
+        assert!(left.iter().any(|p| packed_color(p) == once), "put back: {put_back}");
+    }
+}
+
+#[test]
 fn our_pack_with_something_added_by_another_program_is_not_ours() {
     let _alone = held(&seams::ALONE);
     let f = Files::new();

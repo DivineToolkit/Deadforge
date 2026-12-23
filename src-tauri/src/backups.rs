@@ -314,6 +314,18 @@ pub fn remember(content: String, pak: &Path, top: &VpkArchive, opened: &Path) ->
 /// How many of our own earlier packs are kept for each pak.
 const OWN_KEPT: usize = 3;
 
+/// What the saves in and beside `save_dir` were made on: the current one and the newest that were set aside.
+fn made_on(save_dir: &Path) -> Vec<String> {
+    let asides = super::saves::asides(save_dir);
+    let newest = asides.iter().rev().take(OWN_KEPT).map(PathBuf::as_path);
+    newest.chain([save_dir]).filter_map(super::saves::made_on).collect()
+}
+
+/// Whether saved changes were made on the file that is at `pak` now.
+pub fn has_saves_on(pak: &Path) -> bool {
+    content_at(pak).is_some_and(|c| made_on(&extra::save_dir_for(pak)).contains(&c))
+}
+
 /// Deletes our own older backups of `pak`, but never what edits lie on. Returns the names of those deleted.
 pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
     let all = Packs::read(pak);
@@ -324,8 +336,7 @@ pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
     let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
     let dir = extra::save_dir_for(pak);
     let saved: Vec<PathBuf> = installed(&dir).into_iter().map(|i| pak.with_file_name(i.backup)).collect();
-    // Also what the newest saves that were set aside were made on.
-    let made_on: Vec<String> = super::saves::asides(&dir).iter().rev().take(OWN_KEPT).filter_map(|d| super::saves::made_on(d)).collect();
+    let made_on = made_on(&dir);
     let needed = |p: &Path| base.iter().chain(&saved).any(|b| is_same_file(b, p)) || content_at(p).is_some_and(|c| made_on.contains(&c));
     let old = own.len().saturating_sub(OWN_KEPT);
     let old = own.into_iter().take(old).map(|(_, _, p)| p).filter(|p| !needed(p));
@@ -592,7 +603,7 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     let content = content_of(&v);
     #[cfg(test)]
     super::seams::not_the_games(&dir);
-    let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == stamp(&out));
+    let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == stamp(&out)) && !has_saves_on(&out);
     let kept = if out.exists() && !ours { Some(keep(&out)?.display().to_string()) } else { None };
     copy_over(&from, &out).map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
     held(&state.packed).remove(&out);
