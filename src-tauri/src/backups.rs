@@ -94,7 +94,7 @@ fn copy_to_free(pak: &Path, mut n: u32) -> std::io::Result<PathBuf> {
     named.inspect_err(|_| drop(std::fs::remove_file(&tmp)))
 }
 
-/// A copy of the file at `pak`: the one there is with the same bytes, or a new one.
+/// A copy of the file at `pak`: the one there is with the same bytes, or a new one, which is recorded.
 pub fn keep(pak: &Path) -> Result<PathBuf, String> {
     let fail = |e: std::io::Error| format!("could not keep a copy of {}: {e}", file_name(pak));
     let there = list(pak).map_err(fail)?;
@@ -103,7 +103,15 @@ pub fn keep(pak: &Path) -> Result<PathBuf, String> {
     }
     // After the newest one, so the numbers stay in the order of age.
     let last = there.last().map_or(0, |p| file_name(p).rsplit(".bak").next().and_then(|n| n.parse().ok()).unwrap_or(1));
-    copy_to_free(pak, last + 1).map_err(fail)
+    let new = copy_to_free(pak, last + 1).map_err(fail)?;
+    if let Some(content) = content_at(&new) {
+        // One that could not be recorded is never deleted.
+        let _ = Packs::change(pak, |all| {
+            all.kept.retain(|p, _| Path::new(p).is_file());
+            all.kept.insert(place(&new), content);
+        });
+    }
+    Ok(new)
 }
 
 /// What is in an archive, whatever its name and the order of its files: every path, size and checksum.
@@ -143,9 +151,21 @@ struct Pack {
     from: String,
 }
 
-/// Every pack this app installed, by its content. A file that is not in it is never called ours, and never deleted.
+/// What this app did in addons. A file that is not in it is never called ours, and never deleted.
 #[derive(Default, Serialize, Deserialize)]
-pub struct Packs(BTreeMap<String, Pack>);
+pub struct Packs {
+    /// Every pack it installed, by its content.
+    packs: BTreeMap<String, Pack>,
+    /// The backups it made, and what is in each.
+    #[serde(default)]
+    kept: BTreeMap<String, String>,
+}
+
+/// A file by its folder and name, however its path is written.
+fn place(p: &Path) -> String {
+    let dir = p.parent().and_then(|d| d.canonicalize().ok());
+    dir.map_or_else(|| p.to_path_buf(), |d| d.join(file_name(p))).to_string_lossy().to_lowercase()
+}
 
 fn packs_file(pak: &Path) -> PathBuf {
     extra::data_for(pak).join("packs.json")
@@ -160,8 +180,24 @@ impl Packs {
     fn load(pak: &Path) -> std::io::Result<Packs> {
         match std::fs::read(packs_file(pak)) {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Packs::default()),
-            r => Ok(serde_json::from_slice(&r?).unwrap_or_default()),
+            r => Ok(serde_json::from_slice(&r?)?),
         }
+    }
+
+    /// Changes the record. A damaged one is put away and a new one begins; one that can't be read now stays as it is.
+    fn change(pak: &Path, how: impl FnOnce(&mut Packs)) -> Result<(), String> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = held(&ONE);
+        let to = packs_file(pak);
+        let mut all = match Self::load(pak) {
+            Err(e) if matches!(e.kind(), ErrorKind::InvalidData | ErrorKind::UnexpectedEof) => {
+                std::fs::rename(&to, to.with_extension("json.damaged")).map_err(|e| e.to_string())?;
+                Packs::default()
+            }
+            r => r.map_err(|e| format!("{}: {e}", to.display()))?,
+        };
+        how(&mut all);
+        write_whole(&to, &serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?)
     }
 
     pub fn has(&self, state: &AppState, p: &Path) -> bool {
@@ -169,7 +205,7 @@ impl Packs {
     }
 
     fn of(&self, state: &AppState, p: &Path) -> Option<&Pack> {
-        self.0.get(&content_known(state, p)?)
+        self.packs.get(&content_known(state, p)?)
     }
 }
 
@@ -201,15 +237,13 @@ fn write_whole(to: &Path, text: &[u8]) -> Result<(), String> {
 
 /// Records `content`, about to be put at `pak`, as a pack of ours, made from the mod `top` that was opened as `opened`.
 pub fn remember(content: String, pak: &Path, top: &VpkArchive, opened: &Path) -> Result<(), String> {
-    // A record that cannot be read now must not be written over.
-    let mut all = Packs::load(pak).map_err(|e| e.to_string())?;
     // With nothing changed it is still that mod, and the mod is not ours.
-    let same = || content_of(top) == content || of(pak).iter().any(|b| content_at(b).as_ref() == Some(&content));
-    if !all.0.contains_key(&content) && same() {
-        return Ok(());
-    }
-    all.0.insert(content, Pack { at: now(), from: opened.display().to_string() });
-    write_whole(&packs_file(pak), &serde_json::to_vec_pretty(&all).map_err(|e| e.to_string())?)
+    let same = content_of(top) == content || of(pak).iter().any(|b| content_at(b).as_ref() == Some(&content));
+    Packs::change(pak, |all| {
+        if !same || all.packs.contains_key(&content) {
+            all.packs.insert(content, Pack { at: now(), from: opened.display().to_string() });
+        }
+    })
 }
 
 /// How many of our own earlier packs are kept for each pak.
@@ -218,7 +252,9 @@ const OWN_KEPT: usize = 3;
 /// Deletes our own older backups of `pak`, but never what edits lie on. Returns the names of those deleted.
 pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
     let all = Packs::read(pak);
-    let mut own: Vec<(u64, usize, PathBuf)> = of(pak).into_iter().enumerate().filter_map(|(n, p)| Some((all.0.get(&content_at(&p)?)?.at, n, p))).collect();
+    // Only what is a pack of ours and was copied by us; a creator may make such a file too.
+    let at = |p: &Path| content_at(p).filter(|c| all.kept.get(&place(p)) == Some(c)).and_then(|c| Some(all.packs.get(&c)?.at));
+    let mut own: Vec<(u64, usize, PathBuf)> = of(pak).into_iter().enumerate().filter_map(|(n, p)| Some((at(&p)?, n, p))).collect();
     own.sort();
     let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
     let saved: Vec<PathBuf> = installed(&extra::save_dir_for(pak)).into_iter().map(|i| pak.with_file_name(i.backup)).collect();
@@ -335,7 +371,7 @@ pub struct OwnPack {
 /// What a creator is told of the file open now; `fits` is what its save finds in it, when there is one.
 pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, top: &VpkArchive, opened: &Path) -> Option<OwnPack> {
     let has_saved = matches!(fits, Some(Fits::Under(_) | Fits::Bare));
-    let known = Packs::read(opened).0.remove(&content_of(top));
+    let known = Packs::read(opened).packs.remove(&content_of(top));
     // Saved changes made on this very pack go on top of it as they were.
     if matches!(fits, Some(Fits::Yes)) || (known.is_none() && !has_saved) {
         return None;
@@ -403,7 +439,7 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
         super::read_opened_again(&state, &layers, &out)?;
     }
     let moved = opened && EditCounts::of(&state.edits()).total() > 0 && content != content_of(layers.top());
-    Ok(Restored { kept, moved, ours: moved && Packs::read(&out).0.contains_key(&content) })
+    Ok(Restored { kept, moved, ours: moved && Packs::read(&out).packs.contains_key(&content) })
 }
 
 #[cfg(test)]

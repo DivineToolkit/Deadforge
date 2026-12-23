@@ -769,7 +769,7 @@ fn a_pack_that_never_arrived_leaves_the_notes_of_the_one_that_is_there() {
     }
     assert_eq!(packed_color(&pak), once);
     let packs: Value = serde_json::from_slice(&std::fs::read(f.addons().join("test-saves").join("packs.json")).unwrap()).unwrap();
-    assert_eq!(packs.as_object().unwrap().len(), 2, "noted before the pack is there");
+    assert_eq!(packs["packs"].as_object().unwrap().len(), 2, "noted before the pack is there");
     let s = session(&f, &pak, state);
     assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["newer"]), (&json!(true), &json!(true)));
     goes_on_from(&f, &pak, &once, OWN);
@@ -789,4 +789,39 @@ fn an_earlier_pack_put_back_is_still_known_after_a_restart() {
     });
     assert_eq!(packed_color(&pak), once);
     goes_on_from(&f, &pak, &once, OWN);
+}
+
+#[test]
+fn a_copy_the_creator_made_by_hand_is_never_deleted() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    let pak = f.addons().join("pak05_dir.vpk");
+    pack_again(&f, &mine, 1);
+    let by_hand = f.addons().join("pak05_dir.vpk.bak");
+    std::fs::copy(&pak, &by_hand).unwrap();
+    for n in 2..=7 {
+        pack_again(&f, &mine, n);
+    }
+    assert!(by_hand.is_file());
+    // Beside it the newest three of those the app kept.
+    assert_eq!(session(&f, &mine, told), [bak("", true), bak("4", true), bak("5", true), bak("6", true)]);
+}
+
+#[test]
+fn a_damaged_record_is_kept_and_deletes_nothing() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    for n in 1..=4 {
+        pack_again(&f, &mine, n);
+    }
+    let record = f.addons().join("test-saves").join("packs.json");
+    std::fs::write(&record, b"{ \"packs\": {").unwrap();
+    for n in 5..=9 {
+        pack_again(&f, &mine, n);
+    }
+    assert_eq!(std::fs::read(record.with_extension("json.damaged")).unwrap(), b"{ \"packs\": {");
+    let ours = session(&f, &mine, told).into_iter().map(|(_, o)| o).collect::<Vec<_>>();
+    assert_eq!(ours, [false, false, false, false, true, true, true]);
 }

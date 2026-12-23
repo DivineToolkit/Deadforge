@@ -3177,7 +3177,8 @@ fn pak_files(dir: &std::path::Path, num: &str) -> Vec<String> {
 /// that is free, else the first free one). Returns its new library id.
 #[tauri::command(async)]
 fn library_toggle(dir: String, id: String, enable: bool) -> Result<String, String> {
-    if deadlock_running() {
+    // No test touches the folder of a real game.
+    if cfg!(not(test)) && deadlock_running() {
         return Err("Deadlock is running: close it first, it holds the mods open.".into());
     }
     let addons = std::path::PathBuf::from(&dir);
