@@ -88,7 +88,7 @@ test("only a solid outline takes the material's tint, read as sRGB", async () =>
   assert.match(solid.shader.fragmentShader, /mix\(outgoingLight, dfTint, dfEdge\)/);
   const own = await compiled({ F_USE_NPR_LIGHTING: 1 }, tint);
   assert.doesNotMatch(own.shader.fragmentShader, /dfTint, dfEdge/);
-  assert.match(own.shader.fragmentShader, /diffuseColor\.rgb \* \(1\.0 - 0\.75 \* dfEdge\)/);
+  assert.match(own.shader.fragmentShader, /mix\(diffuseColor\.rgb, vec3\(0\.012, 0\.012, 0\.039\), 0\.75 \* dfEdge\)/);
   const off = await compiled({ F_USE_NPR_LIGHTING: 1, F_SOLID_COLOR_OUTLINE: 0 }, tint);
   assert.equal(off.shader.fragmentShader, own.shader.fragmentShader);
   const unset = await compiled({ F_USE_NPR_LIGHTING: 1, F_SOLID_COLOR_OUTLINE: 1 });

@@ -42,8 +42,8 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
       float dfInk = ${inkMap ? "texture2D(dfInkMap, dfUv).r" : "dfOutline"};
       float dfEdge = clamp((dfFacing - 0.9) * 10.0, 0.0, 1.0) * dfInk;
       float dfLight = ${rimMap ? "texture2D(dfRimMap, dfUv).g" : "dfRim"};
-      // How dark the game draws the material's own colour is set by the renderer: a quarter is a guess.
-      vec3 dfBase = diffuseColor.rgb${solid ? "" : " * (1.0 - 0.75 * dfEdge)"};
+      // Approximate: the renderer sets the ink's colour; this one is fitted to pictures of the game.
+      vec3 dfBase = ${solid ? "diffuseColor.rgb" : "mix(diffuseColor.rgb, vec3(0.012, 0.012, 0.039), 0.75 * dfEdge)"};
       vec3 dfPigment = ${shadowMap ? "sRGBTransferEOTF(texture2D(dfShadowMap, dfUv)).rgb" : "vec3(0.32, 0.30, 0.36)"};
       // White diffuse illumination in view space, independent of the surface albedo.
       float dfLux = 0.06;

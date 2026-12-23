@@ -23,7 +23,7 @@ export function useDeadlockShader() {
 export default function ShaderToggle() {
   const checked = useDeadlockShader();
   return (
-    <label className="shader-toggle" title="Preview painted shadows, rim lighting and outlines using the model’s material settings. How dark the outlines are is approximate.">
+    <label className="shader-toggle" title="Preview painted shadows, rim lighting and outlines using the model’s material settings. The outlines’ darkness and colour are approximate.">
       <input type="checkbox" checked={checked} onChange={event => {
         const value = event.target.checked;
         update(value);
