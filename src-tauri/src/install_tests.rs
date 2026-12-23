@@ -937,3 +937,23 @@ fn changes_on_a_mod_in_several_files_go_on_once_it_is_put_back() {
     edit(&h, "vfx_revert", json!({ "paths": null })).ok();
     assert_eq!(color(&h), own());
 }
+
+#[test]
+fn copies_cut_short_by_a_crash_are_cleaned_up() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let at = |n: &str| f.addons().join(n);
+    let names = ["pak07_dir.vpk.4242.copying", "pak07_dir.vpk.mine.copying", "notes.4242.copying", "pak07_dir.vpk.bak"];
+    for n in names {
+        std::fs::write(at(n), b"half a co").unwrap();
+    }
+    let left = || names.map(|n| at(n).is_file());
+    super::backups::keep(&pak).unwrap();
+    assert_eq!(left(), [true; 4], "one may still be made");
+    let later = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 + 2 * 3_600_000;
+    *held(&seams::NOW) = Some(later);
+    super::backups::keep(&pak).unwrap();
+    *held(&seams::NOW) = None;
+    assert_eq!(left(), [false, true, true, true]);
+}

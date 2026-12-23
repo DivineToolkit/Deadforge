@@ -3,13 +3,11 @@ import { invoke, saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
-import { backupChoices, editTotal, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Choice } from "../lib/pack";
+import { backupChoices, backupsSize, editTotal, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Choice } from "../lib/pack";
 
 type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; dropped?: string[]; unrecorded?: string; launched: boolean };
 
 type Kept = ReturnType<typeof backupChoices>[number];
-
-const mb = (b: number) => (b < 1024 * 1024 ? Math.ceil(b / 1024) + " KB" : (b / 1024 / 1024).toFixed(1) + " MB");
 
 /**
  * Pack the opened mod with every edit (voicelines and recolors) straight into the game's
@@ -196,7 +194,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       )}
       {kept.length > 0 && (
         <details className="small">
-          <summary>Backups ({kept.length})</summary>
+          <summary>Backups ({backupsSize(kept)})</summary>
           <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Files that are not from Deadforge are never deleted. Of your own earlier packs the newest 3 stay for each pak; packing again deletes older ones.</p>
           {(info.lost ?? []).map((pak) => (
             <p key={pak} className="small status">{pak}: no copy of what was here before Deadforge.</p>

@@ -73,16 +73,36 @@ fn copying(pak: &Path) -> PathBuf {
     pak.with_file_name(format!("{}.{}.copying", file_name(pak), std::process::id()))
 }
 
+/// Copies `from` to `tmp`, down to the disk.
+fn copy_whole(from: &Path, tmp: &Path) -> std::io::Result<()> {
+    std::fs::copy(from, tmp)?;
+    // A read-only copy can't be opened for this.
+    std::fs::OpenOptions::new().write(true).open(tmp).map_or(Ok(()), |f| f.sync_all())
+}
+
+/// Deletes copies cut short by a crash; one an hour old is not being made any more.
+fn clean_up(dir: &Path) {
+    let cut = |n: &str| {
+        let mut it = n.rsplitn(3, '.');
+        let (end, id, pak) = (it.next(), it.next(), it.next());
+        end == Some("copying") && id.is_some_and(|i| i.parse::<u32>().is_ok()) && pak.is_some_and(is_pak_name)
+    };
+    let old = |e: &std::fs::DirEntry| e.metadata().and_then(|m| m.created()).is_ok_and(|t| now() > ms(t) + 3_600_000);
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| cut(&e.file_name().to_string_lossy()) && old(e)) {
+        let _ = std::fs::remove_file(e.path());
+    }
+}
+
 /// Puts a copy of `from` in place of `to`; one cut short never has the name.
 fn copy_over(from: &Path, to: &Path) -> std::io::Result<()> {
     let tmp = copying(to);
-    std::fs::copy(from, &tmp).and_then(|_| std::fs::rename(&tmp, to)).inspect_err(|_| drop(std::fs::remove_file(&tmp)))
+    copy_whole(from, &tmp).and_then(|()| std::fs::rename(&tmp, to)).inspect_err(|_| drop(std::fs::remove_file(&tmp)))
 }
 
 /// Copies `pak` to its first free backup name from number `n` on; one cut short never has such a name.
 fn copy_to_free(pak: &Path, mut n: u32) -> std::io::Result<PathBuf> {
     let tmp = copying(pak);
-    let named = std::fs::copy(pak, &tmp).and_then(|_| loop {
+    let named = copy_whole(pak, &tmp).and_then(|()| loop {
         let to = named(pak, n);
         match std::fs::File::create_new(&to).map(drop) {
             // The name is ours: nobody else's file is written over.
@@ -97,6 +117,7 @@ fn copy_to_free(pak: &Path, mut n: u32) -> std::io::Result<PathBuf> {
 /// A copy of the file at `pak`: the one there is with the same bytes, or a new one, which is recorded.
 pub fn keep(pak: &Path) -> Result<PathBuf, String> {
     let fail = |e: std::io::Error| format!("could not keep a copy of {}: {e}", file_name(pak));
+    clean_up(pak.parent().unwrap_or(pak));
     let there = list(pak).map_err(fail)?;
     if let Some(b) = there.iter().rev().find(|b| same_bytes(pak, b).unwrap_or(false)) {
         return Ok(b.clone());

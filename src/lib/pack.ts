@@ -35,6 +35,7 @@ export type AddonsInfo = {
  */
 export type Backup = { name: string; bytes: number; ours: boolean; from?: "before" | "earlier"; at: number; base?: boolean };
 
+export const mb = (b: number) => (b < 1024 * 1024 ? Math.ceil(b / 1024) + " KB" : (b / 1024 / 1024).toFixed(1) + " MB");
 const when = (ms: number) => new Date(ms).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
 const whose = (b: Backup) =>
@@ -43,6 +44,9 @@ const whose = (b: Backup) =>
 /** Every backup as a choice, and what it is. */
 export const backupChoices = (i: Pick<AddonsInfo, "backups">): (Backup & { pak: string; what: string })[] =>
   Object.entries(i.backups ?? {}).flatMap(([pak, list]) => list.map((b) => ({ ...b, pak, what: `${whose(b)}, ${when(b.at)}` })));
+
+/** "3, 41.2 MB" */
+export const backupsSize = (list: Backup[]) => `${list.length}, ${mb(list.reduce((n, b) => n + b.bytes, 0))}`;
 
 /** What putting `b` back does to the changes you have made; "" when nothing. */
 export function putBackMoves(i: AddonsInfo, b: Backup & { pak: string }): string {
