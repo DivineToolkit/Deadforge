@@ -261,6 +261,8 @@ pub struct JointInfo {
     pub members: Vec<Member>,
     /// The parts of all systems.
     pub counts: Counts,
+    /// Rules nobody proved that decide how the systems look together.
+    pub unproven: Vec<String>,
     /// Files it starts that are not there.
     pub missing: Vec<String>,
     /// What its systems ask for and do not get.

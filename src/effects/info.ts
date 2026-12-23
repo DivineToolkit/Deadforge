@@ -104,6 +104,8 @@ export type JointInfo = Playable & {
   exact: boolean;
   /** The parts of all systems. */
   counts: Counts;
+  /** Rules nobody proved that decide how the systems look together. */
+  unproven: string[];
   /** Files it starts that are not there. */
   missing: string[];
   /** What its systems ask for and do not get. */
@@ -149,8 +151,9 @@ export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, en
   if (edited) return "edited";
   if (info.exact) return ended ? "unsure" : "exact";
   const n = "counts" in info ? info.counts : countParts(info);
-  const others = "counts" in info ? jointNotes(info) : differences(info);
-  return n.unsure && !n.about && !n.missing && !others.length ? "unsure" : "not";
+  const others = "counts" in info ? jointNotes({ ...info, unproven: [] }) : differences(info);
+  const open = n.unsure || ("counts" in info && info.unproven.length);
+  return open && !n.about && !n.missing && !others.length ? "unsure" : "not";
 }
 
 /** What keeps the preview from being the game's effect, the parts of the lists aside. */
@@ -195,7 +198,7 @@ export function whyNotOver(info: EffectInfo | null, alive: number): string {
 /** What keeps an effect that plays with everything it starts from being the game's. */
 export function jointNotes(info: JointInfo): string[] {
   const gone = info.missing.map((p) => p.split("/").pop()!.replace(/\.vpcf_c$/, ""));
-  return [...sharedNotes(info), ...(gone.length ? [`Not in the game's files: ${words(gone)}.`] : []), ...info.system];
+  return [...sharedNotes(info), ...(gone.length ? [`Not in the game's files: ${words(gone)}.`] : []), ...info.unproven, ...info.system];
 }
 
 /** The effect only darkens or brightens what is behind it, so it needs a background to work on. */

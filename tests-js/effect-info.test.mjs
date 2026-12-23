@@ -53,11 +53,14 @@ test("only what is checked and untouched is called exact", () => {
 
 test("an effect with what it starts is judged by all its systems", () => {
   const counts = { exact: 9, about: 0, unsure: 0, missing: 0, off: 1 };
-  const joint = (more = {}) => ({ ...info(), exact: false, counts, missing: [], system: [], members: [], ...more });
+  const joint = (more = {}) => ({ ...info(), exact: false, counts, unproven: [], missing: [], system: [], members: [], ...more });
   assert.equal(verdict(joint({ exact: true }), false), "exact");
   assert.equal(verdict(joint({ exact: true }), true), "edited");
   assert.equal(verdict(joint({ counts: { ...counts, unsure: 1 } }), false), "unsure");
   assert.equal(verdict(joint({ counts: { ...counts, missing: 1 } }), false), "not");
+  const order = joint({ unproven: ["Which lies on top is not proven."] });
+  assert.deepEqual([verdict(order, false), jointNotes(order)], ["unsure", order.unproven]);
+  assert.equal(verdict({ ...order, missing: ["a"] }, false), "not");
   const gone = joint({ missing: ["particles/a/gone.vpcf_c"], system: ["a snapshot"] });
   assert.deepEqual([verdict(gone, false), jointNotes(gone)], ["not", ["Not in the game's files: gone.", "a snapshot"]]);
 });

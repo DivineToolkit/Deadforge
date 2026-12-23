@@ -64,6 +64,34 @@ fn an_effect_that_a_map_lights_is_not_exact() {
 }
 
 #[test]
+fn an_order_that_is_not_proven_is_said() {
+    let judged = |more: Vec<(&'static str, Node)>, count| {
+        let mut members = sprite(more);
+        members.retain(|(k, _)| *k != "m_nMaxParticles");
+        members.push(("m_nMaxParticles", int(count)));
+        let p = open(files(members)).info.lists[6].parts[0].clone();
+        assert_eq!(p.reasons.is_empty(), p.state == PartState::Exact, "{p:?}");
+        p.state
+    };
+    let unsorted = || ("m_nSortMethod", s("PARTICLE_SORTING_CREATION_TIME"));
+    assert_eq!(judged(vec![unsorted()], 3), PartState::Unsure);
+    assert_eq!(judged(vec![], 3), PartState::Exact, "far to near is proven");
+    assert_eq!(judged(vec![unsorted()], 1), PartState::Exact, "one sprite has no order");
+    assert_eq!(judged(vec![unsorted(), ("m_nOutputBlendMode", int(1))], 3), PartState::Exact, "nor have sums");
+    assert_eq!(judged(vec![unsorted(), ("m_nFeatheringMode", s("PARTICLE_DEPTH_FEATHERING_ON_REQUIRED"))], 3), PartState::About, "a known difference weighs more");
+    let joint = |blend| {
+        let mut parent = sprite(vec![("m_nOutputBlendMode", int(blend)), ("m_flDiffuseAmount", num(0.0))]);
+        let kid = parent.clone();
+        parent.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
+        let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+        all.0.insert("particles/kid.vpcf_c".into(), effect(kid));
+        let i = Joint::open(PATH, Arc::new(all), Some(Tables::as_if_checked()), None).unwrap().info;
+        (i.exact, i.unproven.len())
+    };
+    assert_eq!((joint(1), joint(0)), ((true, 0), (false, 1)));
+}
+
+#[test]
 fn an_effect_with_sprites_without_a_number_is_not_exact() {
     let settled = |broken| {
         let mut exact = true;

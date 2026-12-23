@@ -47,15 +47,16 @@ fn open(path: &str, file: &ParticleFile, program: &Program, textures: &mut Textu
     let mut renderers = Vec::new();
     let mut sheets = Sheets::new();
     for d in program.drawers() {
-        let mut reasons = Vec::new();
-        let r = renderer(&d, textures, &mut reasons);
+        let mut faults = Vec::new();
+        let r = renderer(&d, textures, &mut faults);
         let rows = r.textures.first().and_then(|t| textures.list.get(t.texture?)).map_or(0, |t| t.sequences as i32);
         if rows > 0 {
             sheets.insert(d.index, (0..rows).collect());
         }
         // The renderers are the last list.
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {
-            add_reasons(p, reasons);
+            faults.into_iter().for_each(|f| lower(p, PartState::About, f));
+            judge_drawing(p, &d, program);
         }
         let lit = r.blend != "mod2x" && is_lit(&now, d.index);
         renderers.push(Renderer { index: first + r.index, system: number, lit, ..r });
@@ -161,11 +162,13 @@ impl Joint {
         let points: Vec<PointUse> = points.begin(&begins, Origin::File).reads.into_values().collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
+        let unproven = order_of_systems(&renderers);
         let info = JointInfo {
             table: Table { state, why },
-            exact: whole.is_exact() && checked && state == TableState::Verified && points.is_empty(),
+            exact: whole.is_exact() && checked && unproven.is_empty() && state == TableState::Verified && points.is_empty(),
             members,
             counts,
+            unproven,
             missing: whole.missing(),
             system: asks,
             stand: points::stand(&begins),
@@ -188,6 +191,15 @@ impl Joint {
         self.info.probe = Some(probe);
         Ok(Some(session))
     }
+}
+
+/// Several systems over each other: the trace says which begins, not that it holds in the main view.
+fn order_of_systems(renderers: &[Renderer]) -> Vec<String> {
+    let first = renderers.first().map(|r| r.system);
+    let several = renderers.iter().any(|r| Some(r.system) != first);
+    let matters = several && renderers.iter().any(|r| !ANY_ORDER.contains(&r.blend));
+    let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
+    if matters { vec![reason.into()] } else { Vec::new() }
 }
 
 /// The light of a map is not there, and what the game draws without a number was not looked at.
@@ -243,11 +255,31 @@ pub(crate) fn mark_undrawn(parts: &mut [Part], drawn: impl Fn(usize) -> bool) {
     }
 }
 
-fn add_reasons(p: &mut Part, reasons: Vec<String>) {
-    if !reasons.is_empty() && p.state == PartState::Exact {
-        p.state = PartState::About;
+fn lower(p: &mut Part, to: PartState, reason: String) {
+    if matches!((p.state, to), (PartState::Exact, _) | (PartState::Unsure, PartState::About)) {
+        p.state = to;
     }
-    p.reasons.extend(reasons);
+    p.reasons.push(reason);
+}
+
+/// Blends whose result does not depend on what is drawn first.
+const ANY_ORDER: [&str; 2] = ["add", "lighten"];
+
+/// Names what the page's own drawing does otherwise than the game, or by a rule that is not proven.
+pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
+    if d.is_feathered() {
+        lower(p, PartState::About, "soft edges where it touches the world are not drawn".into());
+    }
+    let textures = &d.settings.textures;
+    if textures.len() > MAX_TEXTURES {
+        lower(p, PartState::About, format!("only the first {MAX_TEXTURES} of its {} textures are drawn", textures.len()));
+    }
+    for t in textures.iter().filter(|t| t.kind > LAST_KIND) {
+        lower(p, PartState::About, format!("a texture of kind {} is not drawn", t.kind));
+    }
+    if !d.is_sorted() && !ANY_ORDER.contains(&d.blend()) && program.max_particles() > 1 {
+        lower(p, PartState::Unsure, "it does not sort its sprites, and that the last one is drawn first is likely, not proven".into());
+    }
 }
 
 pub(crate) fn child(c: &s2_particle::Child<'_>, files: &dyn Files) -> Child {
@@ -303,26 +335,17 @@ impl Textures<'_> {
 /// The last kind of texture entry that the page draws.
 const LAST_KIND: i64 = 4;
 
-fn renderer(d: &Drawer, textures: &mut Textures<'_>, reasons: &mut Vec<String>) -> Renderer {
+fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -> Renderer {
     let s = &d.settings;
-    if d.is_feathered() {
-        reasons.push("soft edges where it touches the world are not drawn".into());
-    }
-    if s.textures.len() > MAX_TEXTURES {
-        reasons.push(format!("only the first {MAX_TEXTURES} of its {} textures are drawn", s.textures.len()));
-    }
     let uses = s.textures.iter().map(|t| {
         let mut texture = match (&t.gradient, &t.name) {
-            _ if t.kind > LAST_KIND => {
-                reasons.push(format!("a texture of kind {} is not drawn", t.kind));
-                None
-            }
+            _ if t.kind > LAST_KIND => None,
             (Some(row), _) => Some(textures.gradient(row)),
             (None, name) => Some(textures.index(name.as_deref().unwrap_or(PLAIN_SPRITE))),
         };
         if let Some(t) = texture.and_then(|i| textures.list.get(i)) {
             if let Some(e) = &t.error {
-                reasons.push(format!("its texture {} is not drawn: {e}", t.name));
+                faults.push(format!("its texture {} is not drawn: {e}", t.name));
                 texture = None;
             }
         }
