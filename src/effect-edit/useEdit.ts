@@ -12,8 +12,8 @@ export type Edit = {
   notes: string[];
   forget: () => void;
   read: (at: At) => Promise<Setting[]>;
-  /** One undo step. Gives the refusal, if any. */
-  apply: (label: string, ops: Op[], shownThere?: boolean) => Promise<Refusal | null>;
+  /** One undo step. Gives the refusal, if any. `tell` gets the notes instead of the panel. */
+  apply: (label: string, ops: Op[], shownThere?: boolean, tell?: (notes: string[]) => void) => Promise<Refusal | null>;
 };
 
 /** `version` changes with every edit made anywhere. */
@@ -43,12 +43,12 @@ export function useEdit(path: string, version: string): Edit {
   const read = useCallback((at: At) => readSettings(path, at), [path]);
   const forget = useCallback(() => (setRefused(null), setNotes([])), []);
   const apply = useCallback(
-    async (label: string, ops: Op[], shownThere = false) => {
+    async (label: string, ops: Op[], shownThere = false, tell: (notes: string[]) => void = setNotes) => {
       const mine = ++turn.current;
       try {
         const r = await applyEdit(path, label, ops);
         if (mine === turn.current) setDoc(r.effect);
-        setNotes(r.notes);
+        tell(r.notes);
         setRefused(null);
         return null;
       } catch (e) {

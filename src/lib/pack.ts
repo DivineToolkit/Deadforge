@@ -84,7 +84,10 @@ export const movedText = (ours?: boolean) =>
 export type OwnPack = { at?: number; from?: string; has_saved: boolean; emptied?: boolean; base: boolean; parts?: boolean; newer: boolean };
 
 /** What `test_in_game` answers. `put_back`: files that were not in your pack any more, because something had changed it. */
-export type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; late?: string; put_back?: string[]; dropped?: string[]; unrecorded?: string; launched: boolean };
+export type TestResult = { path: string; files: number; edited: number; bytes: number; left_out?: number; backup: string | null; late?: string; put_back?: string[]; dropped?: string[]; unrecorded?: string; launched: boolean };
+
+/** Effects copied into the mod that nothing starts any more. */
+export const leftOutText = (r: { left_out?: number }) => (r.left_out ? ` ${r.left_out === 1 ? "One copied effect" : `${r.left_out} copied effects`} that nothing starts any more ${r.left_out === 1 ? "was" : "were"} left out.` : "");
 
 /** What the pack to `name` did. */
 export function installedText(r: TestResult, name: string): string {
@@ -92,6 +95,7 @@ export function installedText(r: TestResult, name: string): string {
   const more = back.length - 3;
   return (
     `Installed ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).` +
+    leftOutText(r) +
     (r.backup ? ` The old file is kept as ${r.backup}.` : "") +
     (back.length ? ` ${name} was changed after Deadforge installed it. These files were not in it any more, and are again: ${back.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}.` : "") +
     (r.late ? ` Another program wrote ${name} while Deadforge was packing. What it wrote is not in your pack: it is kept as ${r.late}.` : "") +

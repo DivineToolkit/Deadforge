@@ -299,7 +299,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       </div>
       {tree && open && (
         <aside className="efx-report" key={open.at.path}>
-          <EffectEditor root={tree} place={place} info={info} known={known} version={`${epoch}/${edits}`} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} />
+          <EffectEditor root={tree} place={place} infos={joint?.members ?? (info ? [info] : [])} files={files} known={known} version={`${epoch}/${edits}`} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} />
           <EffectTree
             root={tree}
             hero={hero}

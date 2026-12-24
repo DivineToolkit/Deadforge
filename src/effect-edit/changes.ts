@@ -17,6 +17,7 @@ export const settingLabel = (at: At): string => `change ${pathName(at.path).toLo
 export function changeText(c: Change): string {
   switch (c.op) {
     case "set": {
+      if (c.at.on === "child" && c.value.kind === "file") return c.value.name.startsWith("particles/deadforge/") ? `${targetName(c.at)} made this effect's own` : `${targetName(c.at)} replaced by ${fileName(c.value.name)}`;
       const was = c.was?.state === "stored" ? `${brief(c.was.value)} → ` : "";
       return `${targetName(c.at)}: ${pathName(c.at.path).toLowerCase()} ${was}${brief(c.value)}`;
     }
@@ -31,7 +32,7 @@ export function changeText(c: Change): string {
     case "move":
       return `${targetName(c.target)} moved to place ${c.to + 1}`;
     case "insert":
-      return `A part added at place ${c.index + 1}`;
+      return `${(c.part_class && plainName(c.part_class)) || "A part"} added at place ${c.index + 1}`;
     case "insert_child":
       return `An emitter added at place ${c.index + 1}`;
     case "add_child":

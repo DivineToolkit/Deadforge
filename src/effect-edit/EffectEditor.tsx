@@ -1,29 +1,35 @@
 // Changing an effect: its emitters, the parts of each, and every setting. What is changed goes into the mod.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Copy, Pencil, Power, Trash2, Undo2 } from "lucide-react";
 import { plainName, plainWhat } from "../effects/classes";
 import type { EffectInfo } from "../effects/info";
-import { effectName } from "../effects/list";
+import { effectName, type EffectFile } from "../effects/list";
 import { measured, type Unit } from "../effects/settings";
 import { placeKey } from "../effects/shown";
 import { rowsOf, wayTo, type Known, type Node } from "../effects/tree";
-import { openEdit, revertEdit } from "./api";
+import { toast } from "../lib/toast";
+import { AddEmitter, AddPart, type Others } from "./Adding";
+import { duplicateEmitter, makeOwn, openEdit, replayEdit, revertEdit } from "./api";
 import { basicParts, basicsOf } from "./basics";
+import { othersOf, sharedText, timesIn } from "./parts";
 import { changeText } from "./changes";
 import { Small } from "./Controls";
 import { marksOf, marksOn, type Mark } from "./marks";
-import { sharedText, timesIn } from "./parts";
-import { onChild, onPart, refusalOf, SYSTEM, at, type Child, type Doc, type Need, type On, type Op, type Part, type PartList, type Problem, type Refusal, type Setting } from "./model";
+import { onChild, onPart, refusalOf, SYSTEM, at, type Child, type Doc, type Lost, type Need, type On, type Op, type Part, type PartList, type Problem, type Refusal, type Setting } from "./model";
+import { stepped, switched } from "./ops";
 import SettingRows, { SettingRow, useSettings, type Units } from "./SettingRows";
 import { useEdit, type Edit } from "./useEdit";
 import "./effect-edit.css";
 
+type Info = Pick<EffectInfo, "path" | "lists">;
 type Props = {
   /** The effect with everything it starts. */
   root: Node;
   /** The system the page shows. */
   place: number[];
-  info: EffectInfo | null;
+  /** The settings of what plays, with their units. */
+  infos: Info[];
+  files: EffectFile[];
   known: Map<string, Known> | null;
   /** Changes with every edit made anywhere, and with every opened mod. */
   version: string;
@@ -47,7 +53,19 @@ export default function EffectEditor(props: Props) {
   );
 }
 
-function Editor({ root, place, info, known, version, show }: Props) {
+/** Duplicates an emitter that `above` starts, so that each can be changed alone. */
+async function duplicate(above: string, child: Child, say: (r: Refusal | null) => void) {
+  try {
+    const made = await duplicateEmitter(above, onChild(child));
+    say(null);
+    const name = effectName(child.name);
+    toast([made.path ? `“${name}” duplicated. The copy has a file of its own, so each can be changed alone.` : `“${name}” duplicated.`, ...made.notes].join(" "));
+  } catch (e) {
+    say(refusalOf(e));
+  }
+}
+
+function Editor({ root, place, infos, files, known, version, show }: Props) {
   const [chosen, setChosen] = useState(place);
   // What is edited is what plays.
   const choose = (to: number[]) => (setChosen(to), show?.(to));
@@ -60,9 +78,7 @@ function Editor({ root, place, info, known, version, show }: Props) {
   const at = chosen.slice(0, way.length - 1);
   const edit = useEdit(node.path, version);
   const { doc } = edit;
-  const parents = known?.get(node.path)?.parents ?? [];
-  const inside = new Set(rows.map((r) => r.node.path));
-  const others = parents.filter((p) => !inside.has(p));
+  const others = useMemo(() => othersOf(root, chosen, known), [root, chosen, known]);
   const shared = sharedText(timesIn(root, chosen));
   const [stopped, setStopped] = useState<Refusal | null>(null);
   useEffect(() => setStopped(null), [node.path, version]);
@@ -83,49 +99,77 @@ function Editor({ root, place, info, known, version, show }: Props) {
           ))}
         </select>
       </label>
-      {above && <Itself key={placeKey(at)} above={above.path} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} gone={() => choose(at.slice(0, -1))} />}
+      {above && <Itself key={placeKey(at)} above={above.path} version={version} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} gone={() => choose(at.slice(0, -1))} />}
       {stopped && <Refused why={stopped} close={() => setStopped(null)} />}
       {others.length > 0 && (
         <p className="fxe-note">
           {others.length === 1 ? `“${effectName(others[0])}” starts this emitter too` : `${others.length} other effects start this emitter too`}. What you change here changes there as well.
+          {at.length > 0 && <MakeOwn root={root.path} place={at} name={effectName(node.path)} say={setStopped} />}
         </p>
       )}
-      {shared && <p className="fxe-note">{shared}</p>}
+      {shared && <p className="fxe-note">{shared} To change one alone, duplicate it and remove the first one.</p>}
+      {!known && <p className="muted small">Still looking up which other effects start this emitter…</p>}
+      {known && !others.length && node.path.startsWith("particles/deadforge/") && <p className="muted small">Your mod's own copy: no other effect starts it.</p>}
       {edit.fault && <Refused why={edit.fault} />}
-      {doc && <Body key={doc.path} doc={doc} edit={edit} info={info?.path === doc.path ? info : null} choose={(i) => choose([...at, i])} />}
+      {doc && <Body key={doc.path} doc={doc} edit={edit} info={infos.find((i) => i.path === doc.path) ?? null} others={{ files, known }} say={setStopped} choose={(i) => choose([...at, i])} />}
       {!doc && !edit.fault && <p className="muted small">Reading…</p>}
     </>
   );
 }
 
+/** Gives this effect a copy of an emitter that others start too. */
+function MakeOwn({ root, place, name, say }: { root: string; place: number[]; name: string; say: (r: Refusal | null) => void }) {
+  const [busy, setBusy] = useState(false);
+  const act = async () => {
+    setBusy(true);
+    try {
+      const made = await makeOwn(root, place);
+      say(null);
+      toast([`Your mod has its own “${name}” now. What you change in it changes no other effect.`, ...made.notes].join(" "));
+    } catch (e) {
+      say(refusalOf(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <button className="small-btn" disabled={busy} onClick={() => void act()}>
+      <Copy size={12} /> Make it this effect's own
+    </button>
+  );
+}
+
 /** Turns the chosen emitter off, copies or removes it, in the file above it. */
-function Itself({ above, index, name, say, gone }: { above: string; index: number; name: string; say: (r: Refusal | null) => void; gone: () => void }) {
+function Itself({ above, version, index, name, say, gone }: { above: string; version: string; index: number; name: string; say: (r: Refusal | null) => void; gone: () => void }) {
   const [child, setChild] = useState<Child | null>(null);
   const [n, setN] = useState(0);
-  const edit = useEdit(above, String(n));
+  const edit = useEdit(above, `${version}/${n}`);
   useEffect(() => setChild(edit.doc?.children.find((c) => c.index === index) ?? null), [edit.doc, index]);
-  const act = async (label: string, op: (on: On) => Op, after?: () => void) => {
+  // The panel may show another emitter by then.
+  const tell = (notes: string[]) => notes.length > 0 && toast(notes.join(" "));
+  const act = async (run: (now: Child) => Promise<Refusal | null | void>, after?: () => void) => {
     try {
       // Something else may have changed the file above.
       const now = (await openEdit(above)).children[index];
       if (!now || !child || now.name !== child.name) return setN(n + 1);
-      const why = await edit.apply(`${label} ${name}`, [op(onChild(now))], true);
+      const why = await run(now);
+      if (why === undefined) return;
       say(why);
       if (!why) after?.();
     } catch (e) {
       say(refusalOf(e));
     }
   };
+  const change = (label: string, op: (on: On) => Op) => (now: Child) => edit.apply(`${label} ${name}`, [op(onChild(now))], true, tell);
   if (!child) return null;
   return (
     <div className="fxe-line">
-      <button className="small-btn" aria-pressed={!child.enabled} onClick={() => void act(child.enabled ? "turn off" : "turn on", (target) => ({ op: "turn", target, enabled: !child.enabled }))}>
+      <button className="small-btn" aria-pressed={!child.enabled} onClick={() => void act(change(child.enabled ? "turn off" : "turn on", (target) => switched(target, child)))}>
         <Power size={12} /> {child.enabled ? "Turn off" : "Turn on"}
       </button>
-      <button className="small-btn" onClick={() => void act("copy", (target) => ({ op: "duplicate", target }))}>
+      <button className="small-btn" onClick={() => void act((now) => duplicate(above, now, say))}>
         <Copy size={12} /> Duplicate
       </button>
-      <button className="small-btn" onClick={() => void act("remove", (target) => ({ op: "remove", target }), gone)}>
+      <button className="small-btn" onClick={() => void act(change("remove", (target) => ({ op: "remove", target })), gone)}>
         <Trash2 size={12} /> Remove
       </button>
     </div>
@@ -159,12 +203,12 @@ function unitText(unit: Unit | undefined): string | undefined {
   if (unit === "spin") return "(turns 6.3 times as fast)";
   return measured([[0]], unit).slice(1).trim();
 }
-function unitsOf(info: EffectInfo | null, list: string, index: number): Units {
+function unitsOf(info: Info | null, list: string, index: number): Units {
   const settings = info?.lists.find((l) => l.key === list)?.parts.find((p) => p.index === index)?.settings ?? [];
   return (field) => unitText(settings.find((s) => s.field === field)?.unit);
 }
 
-function Body({ doc, edit, info, choose }: { doc: Doc; edit: Edit; info: EffectInfo | null; choose: (child: number) => void }) {
+function Body({ doc, edit, info, others, say, choose }: { doc: Doc; edit: Edit; info: Info | null; others: Others; say: (r: Refusal | null) => void; choose: (child: number) => void }) {
   const marks = useMemo(() => marksOf(doc.changes), [doc.changes]);
   const act = (label: string, op: Op) => void edit.apply(label, [op]);
   return (
@@ -177,16 +221,66 @@ function Body({ doc, edit, info, choose }: { doc: Doc; edit: Edit; info: EffectI
       ))}
       {doc.hidden && <p className="fxe-note">This emitter is hidden on the Recolor page, so nothing of it is drawn. Your changes are kept.</p>}
       {doc.recolored && <p className="fxe-note">The Recolor page changed its colours. That lies on top of what you change here: the stage shows both.</p>}
-      {doc.other_start && <p className="fxe-note">The game or your mod has another version of this file by now. Your changes stay on the one they were made on.</p>}
+      <Newer doc={doc} />
       <Problems problems={doc.problems} doc={doc} />
       <Changes doc={doc} />
       <Basics doc={doc} edit={edit} marks={marks} info={info} />
       {doc.lists.map((l) => (
-        <Parts key={l.list} list={l} edit={edit} marks={marks} info={info} act={act} />
+        <Parts key={l.list} list={l} edit={edit} marks={marks} info={info} act={act} add={<AddPart key={doc.path} doc={doc} list={l} edit={edit} others={others} />} />
       ))}
-      <Children all={doc.children} marks={marks} act={act} choose={choose} />
+      <Children all={doc.children} marks={marks} act={act} copy={(c) => void duplicate(doc.path, c, say)} choose={choose} add={<AddEmitter path={doc.path} others={others} say={say} />} />
       <Needs doc={doc} />
       <Emitter edit={edit} marks={marks} />
+    </>
+  );
+}
+
+/** The file under the changes is not the newest: offers to make them again on that. */
+function Newer({ doc }: { doc: Doc }) {
+  const [lost, setLost] = useState<Lost[]>([]);
+  const [why, setWhy] = useState<Refusal | null>(null);
+  const [busy, setBusy] = useState(false);
+  const act = async () => {
+    setBusy(true);
+    try {
+      const r = await replayEdit(doc.path);
+      setLost(r.lost);
+      setWhy(null);
+      toast(r.lost.length ? "Your changes are on the new version, but not all of them fit it." : "All your changes are on the new version now.");
+    } catch (e) {
+      setWhy(refusalOf(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <>
+      {doc.other_start && (
+        <div className="fxe-note">
+          <p>The game or your mod has a newer version of this file. Your changes are on the one they were made on, so what is new is missing.</p>
+          {doc.changes.length > 0 && (
+            <button className="small-btn" disabled={busy} onClick={() => void act()}>
+              Make my changes on the new version
+            </button>
+          )}
+        </div>
+      )}
+      {why && <Refused why={why} close={() => setWhy(null)} />}
+      {!doc.other_start && lost.length > 0 && (
+        <div className="fxe-note bad" role="alert">
+          <p>{lost.length === 1 ? "One change does" : `${lost.length} changes do`} not fit the new version and {lost.length === 1 ? "was" : "were"} left out. Undo brings the old version back.</p>
+          <ol>
+            {lost.map((l, i) => (
+              <li key={i}>
+                {changeText(l.change)}
+                <p className="muted small">{l.why.said}</p>
+              </li>
+            ))}
+          </ol>
+          <button className="small-btn" onClick={() => setLost([])}>
+            OK
+          </button>
+        </div>
+      )}
     </>
   );
 }
@@ -197,7 +291,9 @@ function Changes({ doc }: { doc: Doc }) {
   if (!n) return null;
   return (
     <details className="fxe-changes">
-      <summary>Changed by you · {n}</summary>
+      <summary>
+        {n} change{n === 1 ? "" : "s"} in this effect
+      </summary>
       <ol>
         {doc.changes.map((c, i) => (
           <li key={i}>{changeText(c)}</li>
@@ -211,7 +307,7 @@ function Changes({ doc }: { doc: Doc }) {
   );
 }
 
-function Basics({ doc, edit, marks, info }: { doc: Doc; edit: Edit; marks: Mark[]; info: EffectInfo | null }) {
+function Basics({ doc, edit, marks, info }: { doc: Doc; edit: Edit; marks: Mark[]; info: Info | null }) {
   const system = useSettings(edit, at(SYSTEM)).settings;
   const [parts, setParts] = useState<{ on: On; class: string; settings: Setting[] }[] | null>(null);
   const { read } = edit;
@@ -248,8 +344,9 @@ function Basics({ doc, edit, marks, info }: { doc: Doc; edit: Edit; marks: Mark[
   );
 }
 
-function Parts({ list, edit, marks, info, act }: { list: PartList; edit: Edit; marks: Mark[]; info: EffectInfo | null; act: (label: string, op: Op) => void }) {
-  if (!list.parts.length) return null;
+function Parts({ list, edit, marks, info, act, add }: { list: PartList; edit: Edit; marks: Mark[]; info: Info | null; act: (label: string, op: Op) => void; add: ReactNode }) {
+  // Few effects have these.
+  if (!list.parts.length && list.list === "m_PreEmissionOperators") return null;
   return (
     <div className="fxe-list">
       <h3>
@@ -260,6 +357,7 @@ function Parts({ list, edit, marks, info, act }: { list: PartList; edit: Edit; m
           <PartRow key={`${i}/${p.class}`} part={p} at={i} list={list} edit={edit} marks={marksOn(marks, onPart(list, p))} units={unitsOf(info, list.list, p.index)} act={act} />
         ))}
       </ul>
+      {add}
     </div>
   );
 }
@@ -268,7 +366,8 @@ function PartRow({ part: p, at: i, list, edit, marks, units, act }: { part: Part
   const [open, setOpen] = useState(false);
   const target = onPart(list, p);
   const name = plainName(p.class);
-  const to = (step: number) => list.parts[i + step];
+  const up = stepped(target, list.parts, i, -1);
+  const down = stepped(target, list.parts, i, 1);
   return (
     <li className={"efx-part" + (p.enabled ? "" : " gone")}>
       <div className="efx-part-head">
@@ -282,7 +381,7 @@ function PartRow({ part: p, at: i, list, edit, marks, units, act }: { part: Part
             <span className="efx-what">{p.enabled ? plainWhat(p.class) : "Turned off"}</span>
           </span>
         </button>
-        <Small label={p.enabled ? `Turn ${name} off in your mod` : `Turn ${name} on`} icon={<Power size={13} />} on={!p.enabled} act={() => act(`turn ${name} ${p.enabled ? "off" : "on"}`, { op: "turn", target, enabled: !p.enabled })} />
+        <Small label={p.enabled ? `Turn ${name} off in your mod` : `Turn ${name} on`} icon={<Power size={13} />} on={!p.enabled} act={() => act(`turn ${name} ${p.enabled ? "off" : "on"}`, switched(target, p))} />
         <Small label={`Remove ${name}`} icon={<Trash2 size={13} />} act={() => act(`remove ${name}`, { op: "remove", target })} />
       </div>
       {open && (
@@ -293,8 +392,8 @@ function PartRow({ part: p, at: i, list, edit, marks, units, act }: { part: Part
               <Copy size={12} /> Duplicate
             </button>
             {/* The order of parts counts: later ones work on what earlier ones left. */}
-            <Small label={`Move ${name} up`} icon={<ArrowUp size={13} />} disabled={!to(-1)} act={() => act(`move ${name}`, { op: "move", target, to: to(-1).index })} />
-            <Small label={`Move ${name} down`} icon={<ArrowDown size={13} />} disabled={!to(1)} act={() => act(`move ${name}`, { op: "move", target, to: to(1).index })} />
+            <Small label={`Move ${name} up`} icon={<ArrowUp size={13} />} disabled={!up} act={() => up && act(`move ${name}`, up)} />
+            <Small label={`Move ${name} down`} icon={<ArrowDown size={13} />} disabled={!down} act={() => down && act(`move ${name}`, down)} />
           </div>
         </div>
       )}
@@ -302,8 +401,7 @@ function PartRow({ part: p, at: i, list, edit, marks, units, act }: { part: Part
   );
 }
 
-function Children({ all, marks, act, choose }: { all: Child[]; marks: Mark[]; act: (label: string, op: Op) => void; choose: (i: number) => void }) {
-  if (!all.length) return null;
+function Children({ all, marks, act, copy, choose, add }: { all: Child[]; marks: Mark[]; copy: (c: Child) => void; act: (label: string, op: Op) => void; choose: (i: number) => void; add: ReactNode }) {
   return (
     <div className="fxe-list">
       <h3>
@@ -326,14 +424,15 @@ function Children({ all, marks, act, choose }: { all: Child[]; marks: Mark[]; ac
                     <span className="efx-what">{[!c.enabled && "Turned off", c.delay > 0 && `after ${Number(c.delay.toFixed(2))} s`, c.end_cap && "at the end"].filter(Boolean).join(", ")}</span>
                   </span>
                 </button>
-                <Small label={c.enabled ? `Turn ${name} off in your mod` : `Turn ${name} on`} icon={<Power size={13} />} on={!c.enabled} act={() => act(`turn ${name} ${c.enabled ? "off" : "on"}`, { op: "turn", target, enabled: !c.enabled })} />
-                <Small label={`Duplicate ${name}`} icon={<Copy size={13} />} act={() => act(`copy ${name}`, { op: "duplicate", target })} />
+                <Small label={c.enabled ? `Turn ${name} off in your mod` : `Turn ${name} on`} icon={<Power size={13} />} on={!c.enabled} act={() => act(`turn ${name} ${c.enabled ? "off" : "on"}`, switched(target, c))} />
+                <Small label={`Duplicate ${name}`} icon={<Copy size={13} />} act={() => copy(c)} />
                 <Small label={`Remove ${name}`} icon={<Trash2 size={13} />} act={() => act(`remove ${name}`, { op: "remove", target })} />
               </div>
             </li>
           );
         })}
       </ul>
+      {add}
     </div>
   );
 }

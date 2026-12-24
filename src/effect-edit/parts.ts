@@ -1,5 +1,12 @@
-// Where the systems of an effect come from.
-import { rowsOf, wayTo, type Node } from "../effects/tree.ts";
+// What the game's effects are made of.
+import { rowsOf, wayTo, type Known, type Node } from "../effects/tree.ts";
+
+/** How many effects have a part of each class. */
+export function usesOf(known: Map<string, Known> | null): Map<string, number> {
+  const uses = new Map<string, number>();
+  for (const k of known?.values() ?? []) for (const c of new Set(k.classes)) uses.set(c, (uses.get(c) ?? 0) + 1);
+  return uses;
+}
 
 /** How often `root` starts the file of the system at `place`. */
 export function timesIn(root: Node, place: number[]): number {
@@ -11,4 +18,13 @@ export function timesIn(root: Node, place: number[]): number {
 export function sharedText(times: number): string | null {
   if (times < 2) return null;
   return times === 2 ? "This effect starts this emitter twice. What you change here changes the other one as well." : `This effect starts this emitter ${times} times. What you change here changes all of them.`;
+}
+
+/** The effects outside `root` that a change of the system at `place` changes too: they start it, or one above it. */
+export function othersOf(root: Node, place: number[], known: Map<string, Known> | null): string[] {
+  const way = wayTo(root, place);
+  const inside = new Set(rowsOf(root).map((r) => r.node.path));
+  // What starts the effect itself plays all of it.
+  const shared = way.length > 1 ? way.slice(1) : way;
+  return [...new Set(shared.flatMap((n) => known?.get(n.path)?.parents ?? []))].filter((p) => !inside.has(p));
 }

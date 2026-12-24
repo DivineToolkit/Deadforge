@@ -3,7 +3,7 @@ import { bringBack, invoke, saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
-import { asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice, type TestResult } from "../lib/pack";
+import { leftOutText, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice, type TestResult } from "../lib/pack";
 
 type Kept = ReturnType<typeof backupChoices>[number];
 
@@ -58,11 +58,11 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<{ path: string; files: number; edited: number; bytes: number }>("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
+      const r = await invoke<{ path: string; files: number; edited: number; bytes: number; left_out?: number }>("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
       if (name) setModTitle(name, modName.trim());
       setNote({
         ok: true,
-        text: `Exported ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}). In Deadlock Mod Manager: Add Local Mod, drop this zip in, give it a name.`,
+        text: `Exported ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).${leftOutText(r)} In Deadlock Mod Manager: Add Local Mod, drop this zip in, give it a name.`,
       });
     } catch (e) {
       setNote({ ok: false, text: String(e) });

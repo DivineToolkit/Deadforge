@@ -84,8 +84,9 @@ export function howOf(f: FloatInput): How {
 export function rangeOf(f: FloatInput): [number, number] {
   if (f.map.map === "remap" || f.map.map === "remap_biased") return f.map.output;
   if (f.map.map === "curve" && f.map.curve.keys.length) return [f.map.curve.keys[0].y, f.map.curve.keys[f.map.curve.keys.length - 1].y];
-  if (f.source.from === "literal") return [f.source.value, f.source.value];
-  if (f.source.from === "random" || f.source.from === "random_biased") return [f.source.min, f.source.max];
+  const times = f.map.map === "times" ? f.map.factor : 1;
+  if (f.source.from === "literal") return [f.source.value * times, f.source.value * times];
+  if (f.source.from === "random" || f.source.from === "random_biased") return [f.source.min * times, f.source.max * times];
   if (f.source.from === "noise") return f.source.output;
   return [0, 1];
 }
@@ -188,6 +189,13 @@ export function withVecHow(v: VecInput, how: Exclude<VecHow, "other">): VecInput
   return { from: "point", point: 1, scale: [1, 1, 1] };
 }
 
+/** Whether every slope is that of a straight line to the next point. */
+export function isStraight(c: Curve): boolean {
+  const s = straight(c.keys.map((k) => [k.x, k.y])).keys;
+  const near = (a: number, b: number) => Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(b));
+  return c.keys.every((k, i) => (i === 0 || near(k.slope_in, s[i].slope_in)) && (i === s.length - 1 || near(k.slope_out, s[i].slope_out)));
+}
+
 /** A curve through these points: straight between them. */
 export function straight(points: [number, number][]): Curve {
   const p = [...points].sort((a, b) => a[0] - b[0]);
@@ -224,7 +232,7 @@ export function brief(v: Value): string {
       const [a, b] = rangeOf(v).map(digits);
       const how = howOf(v);
       const times = v.map.map === "times" ? ` times ${digits(v.map.factor)}` : "";
-      if (v.source.from === "literal" && times) return a + times;
+      if (v.source.from === "literal" && times) return digits(v.source.value) + times;
       if (how === "point" && v.source.from === "point") return `control point ${v.source.point}${times}`;
       return how === "fixed" ? a : how === "other" ? sourceName(v.source).toLowerCase() + times : `${a} to ${b}${how === "random" ? ", random" : ` ${HOW[how]}`}`;
     }

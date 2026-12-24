@@ -7,7 +7,7 @@ import { usePending } from "../lib/edits";
 import type { Rgb } from "../vfx/color";
 import type { Choice, Color, Curve, FloatInput, Pair, Setting, Stop, Value, Vec3, VecInput } from "./model";
 import { commit as commitTyped, exact, type Typed } from "./typed";
-import { attributes, choiceNames, HOW, howOf, sourceName, straight, VEC_HOW, vecHowOf, vecSourceName, withHow, withVecHow } from "./words";
+import { attributes, choiceNames, HOW, howOf, isStraight, sourceName, straight, VEC_HOW, vecHowOf, vecSourceName, withHow, withVecHow } from "./words";
 
 /** Puts a value into the effect; it fails when the backend refuses it. */
 export type Put<T> = (v: T) => Promise<unknown> | void;
@@ -45,8 +45,8 @@ function useTyped<T>(shown: string, read: Typed<T>["read"], show: Typed<T>["show
   };
 }
 
-export function Num({ label, value, set, whole, unit, tag }: { label: string; value: number; set: Put<number>; whole?: boolean; unit?: string; /** Shown before the field. */ tag?: string }) {
-  const typed = useTyped(exact(value), (t) => (t.trim() && Number.isFinite(Number(t)) && (!whole || Number.isInteger(Number(t))) ? Number(t) : null), exact, set);
+export function Num({ label, value, set, whole, most, unit, tag }: { label: string; value: number; set: Put<number>; whole?: boolean; /** It goes from 0 to this. */ most?: number; unit?: string; /** Shown before the field. */ tag?: string }) {
+  const typed = useTyped(exact(value), (t) => (t.trim() && Number.isFinite(Number(t)) && (!whole || Number.isInteger(Number(t))) && (most == null || (Number(t) >= 0 && Number(t) <= most)) ? Number(t) : null), exact, set);
   const step = useRef<ReturnType<typeof setTimeout>>();
   return (
     <span className="fxe-num">
@@ -65,7 +65,7 @@ export function Num({ label, value, set, whole, unit, tag }: { label: string; va
         }}
       />
       {unit && <span className="muted">{unit}</span>}
-      {typed.bad && <span className="fxe-bad">{whole ? "This must be a whole number." : "This must be a number."}</span>}
+      {typed.bad && <span className="fxe-bad">{most != null ? `This must be a whole number from 0 to ${most}.` : whole ? "This must be a whole number." : "This must be a number."}</span>}
     </span>
   );
 }
@@ -213,6 +213,7 @@ function CurveField({ label, curve, set }: { label: string; curve: Curve; set: P
           {points.length > 2 && <Small label={`Remove point ${i + 1}`} icon={<X size={12} />} act={() => set(straight(points.filter((_, k) => k !== i)))} />}
         </span>
       ))}
+      {!isStraight(curve) && <span className="muted">Changing a point makes this curve straight between its points.</span>}
       <Add text="Add a point" act={() => set(straight([...points, points.length ? [points[points.length - 1][0] + 0.1, points[points.length - 1][1]] : [0, 0]]))} />
     </span>
   );
@@ -236,7 +237,7 @@ const COMPONENTS: [number, string][] = [
   [1, "y"],
   [2, "z"],
 ];
-const Point = ({ label, value, set }: { label: string; value: number; set: Put<number> }) => <Num label={label} tag="control point" whole value={value} set={set} />;
+const Point = ({ label, value, set }: { label: string; value: number; set: Put<number> }) => <Num label={label} tag="control point" whole most={63} value={value} set={set} />;
 
 /** What the number is made of, below how it is decided. */
 function SourceFields({ label, input, set }: { label: string; input: FloatInput; set: Put<FloatInput> }) {

@@ -119,7 +119,11 @@ export type Op =
   | { op: "renumber"; points: Pair[] };
 
 /** `was`, for a changed value: what was stored before. */
-export type Change = Op & { was?: { state: "unset" } | { state: "unreadable" } | { state: "stored"; value: Value } };
+export type Change = Op & { was?: { state: "unset" } | { state: "unreadable" } | { state: "stored"; value: Value }; /** The class of a part that was put in. */ part_class?: string };
+/** A part of a class that sets nothing yet. */
+export type NewPart = { class: string; name: string; part: PartData };
+/** A change that does not fit the new version of the file. */
+export type Lost = { change: Change; why: Refusal };
 
 export type Part = { index: number; class: string; name: string; enabled: boolean };
 export type PartList = { list: string; name: string; parts: Part[] };

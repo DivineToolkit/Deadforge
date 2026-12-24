@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { basicParts, basicsOf } from "../src/effect-edit/basics.ts";
 import { changeText, settingLabel } from "../src/effect-edit/changes.ts";
 import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
-import { sharedText, timesIn } from "../src/effect-edit/parts.ts";
+import { appended, backTo, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
+import { othersOf, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
-import { blank, brief, choiceNames, howOf, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
+import { blank, brief, choiceNames, howOf, isStraight, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const part = (index, cls = "C_OP_Decay", list = "m_Operators") => ({ on: "part", list, index, class: cls });
@@ -16,11 +18,54 @@ const fixed = (value) => ({ source: { from: "literal", value }, map: { map: "dir
 test("every command that changes an effect counts as an edit, so it can be undone and the stage reloads", () => {
   const labels = source("lib/edits.ts").match(/const EDIT_LABELS[^}]*}/)[0];
   const calls = readdirSync(new URL("../src/effect-edit", import.meta.url)).flatMap((f) => source(`effect-edit/${f}`).match(/"effect_edit_\w+"/g) ?? []);
-  const changing = [...new Set(calls)].filter((c) => !/_(open|fields)"/.test(c)).map((c) => c.slice(1, -1));
-  assert.deepEqual(changing.sort(), ["effect_edit_apply", "effect_edit_revert"]);
+  const changing = [...new Set(calls)].filter((c) => !/_(open|fields|new_parts|part)"/.test(c)).map((c) => c.slice(1, -1));
+  assert.deepEqual(changing.sort(), ["effect_edit_apply", "effect_edit_borrow", "effect_edit_duplicate", "effect_edit_own", "effect_edit_replay", "effect_edit_revert"]);
   for (const c of changing) assert.match(labels, new RegExp(`\\b${c}: "`));
   // Reading is none.
-  assert.doesNotMatch(labels, /effect_edit_(open|fields)/);
+  assert.doesNotMatch(labels, /effect_edit_(open|fields|new_parts|part)/);
+});
+
+test("the buttons ask for what they say", () => {
+  const target = part(3);
+  assert.deepEqual(switched(target, { enabled: true }), { op: "turn", target, enabled: false });
+  assert.deepEqual(switched(target, { enabled: false }), { op: "turn", target, enabled: true });
+  // Positions in the file, not in the list shown.
+  const parts = [{ index: 1 }, { index: 3 }, { index: 7 }];
+  assert.deepEqual(stepped(target, parts, 1, -1), { op: "move", target, to: 1 });
+  assert.deepEqual(stepped(target, parts, 1, 1), { op: "move", target, to: 7 });
+  assert.equal(stepped(target, parts, 0, -1), null);
+  assert.equal(stepped(target, parts, 2, 1), null);
+  assert.deepEqual(appended({ list: "m_Operators", parts }, "data"), { op: "insert", list: "m_Operators", index: 8, part: "data" });
+  assert.equal(appended({ list: "m_Operators", parts: [] }, "data").index, 0);
+  const at = { ...target, path: ["m_flX"] };
+  const one = { kind: "float", value: 1 };
+  const two = { kind: "float", value: 2 };
+  assert.deepEqual(backTo(at, { state: "stored", value: one }), { op: "set", at, value: one });
+  assert.deepEqual(backTo(at, { state: "unset" }), { op: "reset", at });
+  assert.deepEqual(withItem(at, [one, one], 1, two), { op: "set", at, value: { kind: "list", items: [one, two] } });
+});
+
+test("a step sends all its changes under its own name", async () => {
+  const sent = (globalThis.sentEdits = []);
+  const fakes = {
+    "@tauri-apps/api/core": "export const invoke = async () => {};",
+    "../lib/edits": `export const invoke = async (cmd, args) => void sentEdits.push([cmd, args]);
+      export const invokeGroup = (label, run) => run(async (cmd, args) => (sentEdits.push([label, cmd, args]), { changed: true }));`,
+  };
+  const hooks = registerHooks({
+    resolve: (name, context, next) => (fakes[name] ? { url: `data:text/javascript,${encodeURIComponent(fakes[name])}`, shortCircuit: true } : next(name, context)),
+  });
+  const { applyEdit, borrow, duplicateEmitter, makeOwn } = await import("../src/effect-edit/api.ts");
+  hooks.deregister();
+  const ops = [switched(part(3), { enabled: true }), { op: "remove", target: part(1) }];
+  assert.deepEqual(await applyEdit("a.vpcf_c", "turn it off", ops), { changed: true });
+  assert.deepEqual(sent, [["turn it off", "effect_edit_apply", { path: "a.vpcf_c", label: "turn it off", ops }]]);
+  sent.length = 0;
+  const target = { on: "child", index: 0, name: "b.vpcf" };
+  await makeOwn("a.vpcf_c", [0, 2]);
+  await duplicateEmitter("a.vpcf_c", target);
+  await borrow("a.vpcf_c", "b.vpcf_c");
+  assert.deepEqual(sent, [["effect_edit_own", { root: "a.vpcf_c", place: [0, 2] }], ["effect_edit_duplicate", { path: "a.vpcf_c", target }], ["effect_edit_borrow", { path: "a.vpcf_c", from: "b.vpcf_c" }]]);
 });
 
 test("a mark stays on its part when others are removed, copied, added or moved", () => {
@@ -147,6 +192,21 @@ test("another way to decide a colour keeps the colour", () => {
   assert.deepEqual(withVecHow({ from: "literal", value: [-4, 1.5, 0.5] }, "color").color, [0, 255, 128, 255]);
 });
 
+test("fixed keeps what the number comes to, and brief still tells its parts", () => {
+  const f = { source: { from: "literal", value: 10 }, map: { map: "times", factor: 0.5 } };
+  assert.deepEqual(withHow(f, "fixed"), fixed(5));
+  assert.equal(brief({ kind: "float_input", ...f }), "10 times 0.5");
+  assert.deepEqual(withHow({ source: { from: "random", min: 2, max: 4 }, map: f.map }, "life").map.output, [1, 2]);
+});
+
+test("a bent curve is told from a straight one", () => {
+  const c = straight([[0, 4], [0.5, 6], [1, 0]]);
+  assert.ok(isStraight(c));
+  assert.ok(!isStraight({ ...c, keys: c.keys.map((k) => ({ ...k, slope_out: 0 })) }));
+  // Before the first point and after the last nothing is drawn.
+  assert.ok(isStraight({ ...c, keys: c.keys.map((k, i) => ({ ...k, slope_in: i ? k.slope_in : 99 })) }));
+});
+
 test("a curve goes straight between its points, whatever order they come in", () => {
   const c = straight([[1, 0], [0, 4], [0.5, 6]]);
   assert.deepEqual(c.keys.map((k) => [k.x, k.y, k.slope_in, k.slope_out]), [[0, 4, 4, 4], [0.5, 6, 4, -12], [1, 0, -12, -12]]);
@@ -190,6 +250,11 @@ test("changes read as sentences", () => {
   assert.equal(changeText(set(sprites, ["m_flRadiusScale"], 2, { state: "stored", value: { kind: "float", value: 1 } })), "Sprites: radius scale 1 → 2");
   assert.equal(changeText({ op: "reset", at: { on: "system", path: ["m_nMaxParticles"] } }), "this emitter: max particles as the game has it");
   assert.equal(changeText({ op: "remove", target: { on: "child", index: 2, name: "particles/a/my_dust.vpcf" } }), "my dust removed");
+  assert.equal(changeText({ op: "insert", list: "m_Renderers", index: 1, part: "", part_class: "C_OP_RenderSprites" }), "Sprites added at place 2");
+  const child = { on: "child", index: 0, name: "particles/a/spark.vpcf", path: ["m_ChildRef"] };
+  const file = (name) => ({ op: "set", at: child, value: { kind: "file", name }, was: { state: "stored", value: { kind: "file", name: child.name } } });
+  assert.equal(changeText(file("particles/deadforge/hat_1/hat/spark.vpcf")), "spark made this effect's own");
+  assert.equal(changeText(file("particles/b/my_dust.vpcf")), "spark replaced by my dust");
   assert.equal(settingLabel({ ...sprites, path: ["m_vecTexturesInput", 0, "m_hTexture"] }), "change textures 1, texture of Sprites");
   assert.equal(brief({ kind: "float_input", ...withHow(fixed(5), "random") }), "5 to 5, random");
   assert.equal(brief({ kind: "vec_input", input: { from: "color", color: [1, 2, 3, 255] } }), "1, 2, 3");
@@ -203,4 +268,21 @@ test("a value the file does not have can be begun, but for those only the game k
   assert.deepEqual(blank({ takes: "choice", choices: ["A_ONE"] }), { kind: "choice", choice: "A_ONE" });
   assert.equal(blank({ takes: "choice", choices: [] }), null);
   assert.equal(blank({ takes: "object" }), null);
+});
+
+test("a class counts once for each effect that has it", () => {
+  const known = new Map([["a", { classes: ["C_OP_Decay", "C_OP_Decay"] }], ["b", { classes: ["C_OP_Decay", "C_OP_SpinUpdate"] }]]);
+  assert.deepEqual([...usesOf(known)], [["C_OP_Decay", 2], ["C_OP_SpinUpdate", 1]]);
+  assert.equal(usesOf(null).size, 0);
+});
+
+test("an emitter is shared when others start it, or one above it", () => {
+  const node = (path, ...children) => ({ path, children });
+  const root = node("hat", node("mid", node("spark")), node("dust"));
+  const known = new Map(Object.entries({ hat: ["boss"], mid: ["hat", "other"], spark: ["mid"], dust: ["hat", "mid"] }).map(([p, parents]) => [p, { parents }]));
+  assert.deepEqual(othersOf(root, [0], known), ["other"]);
+  assert.deepEqual(othersOf(root, [0, 0], known), ["other"]);
+  assert.deepEqual(othersOf(root, [1], known), []);
+  assert.deepEqual(othersOf(root, [], known), ["boss"]);
+  assert.deepEqual(othersOf(root, [0], null), []);
 });

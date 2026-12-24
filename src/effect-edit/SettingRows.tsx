@@ -6,6 +6,7 @@ import { settingLabel } from "./changes";
 import { Add, Small, ValueField } from "./Controls";
 import { markAt, type Mark } from "./marks";
 import { at, refusalOf, type At, type On, type Op, type Setting, type Value } from "./model";
+import { backTo, withItem } from "./ops";
 import type { Edit } from "./useEdit";
 import { blank } from "./words";
 
@@ -94,7 +95,7 @@ export function SettingRow({ edit, on, marks, path, setting: s, name = fieldName
         </span>
         {of && <span className="muted">{of}</span>}
         <span className="fxe-acts">
-          {back && <Small label={`${name}: back to what it was`} icon={<Undo2 size={12} />} act={() => quiet([back.state === "stored" ? { op: "set", at: here, value: back.value } : { op: "reset", at: here }])} />}
+          {back && <Small label={`${name}: back to what it was`} icon={<Undo2 size={12} />} act={() => quiet([backTo(here, back)])} />}
           {s.state === "stored" && !back && <Small label={`${name}: use the game's own value`} icon={<RotateCcw size={12} />} act={() => quiet([{ op: "reset", at: here }])} />}
         </span>
       </div>
@@ -164,7 +165,7 @@ function Items({ edit, on, marks, path, setting: s, items, put }: Of & { path: A
               label={`${fieldName(s.field)} ${i + 1}`}
               value={v}
               about={{ takes: s.items ?? "unknown", choices: s.choices, per_particle: s.per_particle }}
-              set={(value) => put([{ op: "set", at: at(on, ...path, i), value }])}
+              set={(value) => put([withItem(here, items, i, value)])}
             />
           )}
           <span className="fxe-acts">
