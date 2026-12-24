@@ -16,6 +16,9 @@ test("a number stays, a formula follows the clock", () => {
   near(valueAt([50, 0, 10, "clamp"], 0), 10);
   near(valueAt([1, 3, 0.25, "lerp"], 0), 1.5);
   near(valueAt([-2.25, "frac"], 0), 0.75);
+  // A range without width is a step.
+  const step = v => valueAt([v, 1, 1, 7, 10, "RemapVal"], 0);
+  assert.deepEqual([step(0.5), step(1), step(2)], [7, 10, 10]);
 });
 
 test("a texture scrolls by the clock, in steps when the material says so", () => {
@@ -26,6 +29,9 @@ test("a texture scrolls by the clock, in steps when the material says so", () =>
   // Every half second: 1.2 rounds to 1, 1.3 to 1.5.
   near(at({ speed: [0.5, 0], every: 0.5 }, 1.2).x, 0.5);
   near(at({ speed: [0.5, 0], every: 0.5 }, 1.3).x, 0.75);
+  // Halves go to the even step: 2.5 to 2, 3.5 to 4.
+  near(at({ speed: [0.5, 0], every: 0.5 }, 1.25).x, 0.5);
+  near(at({ speed: [0.3, 0], every: 0.5 }, 1.75).x, 0.6);
 });
 
 test("a texture turns and grows around its middle, after the scroll", () => {
@@ -38,6 +44,8 @@ test("a texture turns and grows around its middle, after the scroll", () => {
   near(quarter.y, 1);
   // The scroll is scaled with the rest.
   near(at({ scale: [2, 1], speed: [0.1, 0], shift: [0.3, 0] }, 1, 0.5, 0.5).x, 0.5 + 0.2 + 0.3);
+  // As the game: whole rounds go off before the scale, so another than a whole one jumps.
+  near(at({ scale: [1.5, 1], speed: [1.25, 0] }, 1, 0.5, 0.5).x, 0.5 + 1.5 * 0.25);
 });
 
 test("only a scroll or a formula needs frames", () => {

@@ -1428,7 +1428,8 @@ mod tests {
         assert_eq!(m.picture(COLOR), Some((8, [255; 4])));
         let (_, [r, ..]) = m.picture("extras/source2/over/map").unwrap();
         let scale = m.at("extras/source2/over/scale").as_f64().unwrap() as f32;
-        assert!((linear(f32::from(r) / 255.0) * scale - 3.0).abs() < 0.05, "{r} of {scale}");
+        // The brightest texel uses the whole range.
+        assert!(r == 255 && (scale - 3.0).abs() < 0.001, "{r} of {scale}");
         assert!(of(&levels(0.5)).at("extras").is_null());
     }
 

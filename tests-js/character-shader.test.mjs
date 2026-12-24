@@ -118,6 +118,8 @@ test("a glow is mixed on the page, with or without character lighting", async ()
 test("colours above 1 come before the painted vertices", async () => {
   const { shader } = await compiled({}, {}, { over: { map: 3, scale: 2 } });
   assert.deepEqual([shader.uniforms.dfOverScale.value, shader.uniforms.dfOver.value.colorSpace], [2, SRGBColorSpace]);
+  // The colour's own factor counts for both parts.
+  assert.ok(shader.fragmentShader.includes("diffuseColor.rgb += diffuse * texture2D(dfOver, vMapUv).rgb * dfOverScale;"));
   const at = text => shader.fragmentShader.indexOf(text);
   assert.ok(at("#include <map_fragment>") < at("texture2D(dfOver, vMapUv)") && at("texture2D(dfOver, vMapUv)") < at("#include <color_fragment>"));
 });
@@ -141,7 +143,11 @@ test("textures move on copies, and the shown colour comes back", async () => {
   const at = tex => [tex.matrix.elements[6], tex.matrix.elements[7]];
   assert.deepEqual([at(mat.map), at(mat.metalnessMap), at(mat.normalMap), at(mat.roughnessMap)], [[0.25, 0], [0.25, 0], [0, 0.5], [0, 0.5]]);
   assert.equal(mat.map.colorSpace, SRGBColorSpace);
+  const freed = [];
+  for (const slot of ["map", "metalnessMap", "normalMap", "roughnessMap"]) mat[slot].addEventListener("dispose", () => freed.push(slot));
+  for (const tex of [map, normalMap, rough]) tex.addEventListener("dispose", () => assert.fail("freed the model's own texture"));
   await effect.set(false);
+  assert.deepEqual(freed.sort(), ["map", "metalnessMap", "normalMap", "roughnessMap"]);
   assert.ok(mat.map === map && mat.normalMap === normalMap && mat.roughnessMap === rough && mat.metalnessMap === rough);
 });
 
