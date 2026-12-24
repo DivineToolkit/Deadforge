@@ -73,6 +73,12 @@ export class Player {
     this.seek(tick);
   }
 
+  /** The effect is another one now: it plays from its first moment, also when it was paused. */
+  again(generation: number) {
+    this.changed(generation, 0);
+    this.playing = true;
+  }
+
   step(by: number) {
     this.playing = false;
     const to = Math.max(0, this.tick + by);

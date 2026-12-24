@@ -93,6 +93,28 @@ test("frames of an older cast are not shown", async () => {
   assert.equal(p.fault, null);
 });
 
+test("frames that carry an older number are left out, even when they were asked for after the change", async () => {
+  const b = backend();
+  const p = new Player(b.fetch);
+  b.generation = 1;
+  p.changed(2, 0);
+  await run(p, 0.2);
+  assert.equal(p.frame, null);
+});
+
+test("a changed effect plays from its start, also when it was paused late", async () => {
+  const b = backend();
+  const p = new Player(b.fetch);
+  p.seek(50_000);
+  await run(p, 0.1);
+  p.playing = false;
+  [b.asked, b.generation] = [[], 1];
+  p.again(1);
+  const seen = await run(p, 0.2);
+  assert.deepEqual([seen[0], p.playing, p.fault], [0, true, null]);
+  assert.ok(b.asked.every(([from]) => from < 100), "nothing is caught up with");
+});
+
 test("stepping stops the clock and moves one frame either way", async () => {
   const p = new Player(backend().fetch);
   await run(p, 0.2);

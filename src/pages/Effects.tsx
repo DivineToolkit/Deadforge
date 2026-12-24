@@ -14,6 +14,7 @@ import { nothingSeen, verdict, wantsHero, type EffectInfo, type JointInfo, type 
 import { effectFiles, effectName, type EffectFile } from "../effects/list";
 import { Live } from "../effects/live";
 import type { Hand } from "../effects/points";
+import { forgetStills } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
 import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
 import { useOf, type Use } from "../effects/uses";
@@ -40,6 +41,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const [known, setKnown] = useState<Map<string, Known> | null>(null);
   const [indexFault, setIndexFault] = useState<string | null>(null);
   const [abilities, setAbilities] = useState<Ability[]>([]);
+  const [abilityFault, setAbilityFault] = useState<string | null>(null);
   const [search, setSearch] = useState("");
 
   const [picked, setPicked] = useState<At | null>(null);
@@ -52,6 +54,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const [shown, setShown] = useState<Shown>(ALL_SHOWN);
   const [ends, setEnds] = useState<number | null>(null);
   const [seeded, setSeeded] = useState(false);
+  /** A value that is no number came up after the first seconds were looked at. */
+  const [broken, setBroken] = useState(false);
   const [live] = useState(() => new Live<number[]>([]));
 
   // Once allowed, other random numbers are fine for every effect until the app closes.
@@ -80,11 +84,14 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setShown(ALL_SHOWN);
       setEnds(null);
       setSeeded(false);
+      setBroken(false);
       setPicked({ ...at, place });
       setOpen({ at: { ...at, place }, tree: root, info, joint });
       remember({ effect: at.path });
     } catch (e) {
       if (mine !== turn.current) return;
+      // It may still play when only the tree of the new one could not be read.
+      if (session.current != null) void closeEffect(session.current).catch(() => {});
       session.current = null;
       // The tree stays, to go back to a system that opens.
       setOpen((o) => (o && tree ? { at, tree, info: null, joint: null } : null));
@@ -105,7 +112,10 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     window.addEventListener("df-edits", changed);
     return () => window.removeEventListener("df-edits", changed);
   }, []);
-  useEffect(() => void (old.current = true), [epoch]);
+  useEffect(() => {
+    old.current = true;
+    forgetStills();
+  }, [epoch]);
 
   useEffect(() => {
     let live = true;
@@ -114,8 +124,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       (e) => live && (setList(null), setListFault(String(e))),
     );
     listAbilities().then(
-      (a) => live && setAbilities(a),
-      () => live && setAbilities([]),
+      (a) => live && (setAbilities(a), setAbilityFault(null)),
+      (e) => live && (setAbilities([]), setAbilityFault(`The abilities could not be read, so effects cannot be found by them: ${e}`)),
     );
     return () => void (live = false);
   }, [epoch]);
@@ -189,7 +199,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     [joint, shown],
   );
   const edited = off.length > 0 || Object.keys(hand).length > 0 || !allShown(shown);
-  const word = verdict(play, edited, ends != null, seeded);
+  const word = broken && !edited ? "not" : verdict(play, edited, ends != null, seeded);
   const none = joint ? (joint.session == null ? "The game's random number table was not found, so nothing plays." : joint.probe?.most_drawn ? null : wantsHero(joint) ?? "Nothing is drawn in the first seconds.") : info && nothingSeen(info);
   const parents = useMemo(() => (path && known ? (known.get(path)?.parents ?? []) : null), [path, known]);
   const setPlace = useCallback((point: number, at: Vec3) => setHand((h) => ({ ...h, [point]: at })), []);
@@ -202,7 +212,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           <p className="efx-none vfx-err">{listFault}</p>
         </div>
       ) : list ? (
-        <EffectList files={files} picked={picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault} abilities={abilities} heroes={names} />
+        <EffectList files={files} picked={picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} abilities={abilities} heroes={names} />
       ) : (
         <div className="efx-list">
           <p className="efx-none muted">
@@ -255,7 +265,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             </div>
           </div>
         ) : play ? (
-          <EffectStage info={play} alone={info} active={active} busy={busy} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} />
+          <EffectStage info={play} alone={info} active={active} busy={busy} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
         ) : (
           !picked && (
             <div className="empty-page">

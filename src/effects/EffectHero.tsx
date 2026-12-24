@@ -20,7 +20,7 @@ export default function EffectHero({ hero, names, choose, busy }: Props) {
       </select>
       <p className="muted small">
         {hero?.fault
-          ? `This hero's model cannot be read, so nobody stands there. ${hero.fault}`
+          ? `This hero cannot be shown, so nobody stands there. ${hero.fault}`
           : hero
             ? "The hero stands still, as the model was built. In the game the effect moves along."
             : "The effect puts something on a hero's body, a bone or a hand. Pick a hero to see where."}

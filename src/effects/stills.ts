@@ -1,5 +1,5 @@
 // Small pictures of effects at the moment they show the most. Made one after another, kept until files change.
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { closeEffect, fetchFrames, fetchParts, fetchTexture, openStill } from "./api";
 import { EffectScene } from "./scene";
 
@@ -11,7 +11,18 @@ const BRIGHT = 150;
 const made = new Map<string, Promise<string | null>>();
 let last: Promise<unknown> = Promise.resolve();
 let scene: EffectScene | null = null;
-window.addEventListener("df-edits", () => made.clear());
+/** Raised when every picture has to be made again. */
+let round = 0;
+const askers = new Set<() => void>();
+
+/** The files are others now. */
+export function forgetStills() {
+  made.clear();
+  round++;
+  askers.forEach((ask) => ask());
+}
+window.addEventListener("df-edits", forgetStills);
+const listen = (ask: () => void) => (askers.add(ask), () => void askers.delete(ask));
 
 function studio(): EffectScene {
   if (scene) return scene;
@@ -76,6 +87,7 @@ function still(path: string): Promise<string | null> {
   if (known) return known;
   const job: Promise<string | null> = last.then(() => {
     // Nobody looks any more when its turn comes.
+    if (made.get(path) !== job) return null;
     if (!wanted.get(path)) return void made.delete(path), null;
     return make(path).catch(() => null);
   });
@@ -86,6 +98,7 @@ function still(path: string): Promise<string | null> {
 
 /** The picture of an effect: undefined while it is made, null when there is nothing to see. */
 export function useStill(path: string | null): string | null | undefined {
+  const now = useSyncExternalStore(listen, () => round);
   const [got, setGot] = useState<{ path: string; url: string | null } | null>(null);
   useEffect(() => {
     if (!path) return;
@@ -96,6 +109,6 @@ export function useStill(path: string | null): string | null | undefined {
       live = false;
       want(path, -1);
     };
-  }, [path]);
+  }, [path, now]);
   return got && got.path === path ? got.url : undefined;
 }
