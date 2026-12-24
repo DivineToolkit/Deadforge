@@ -18,6 +18,7 @@ mod golden;
 #[cfg(test)]
 mod install_tests;
 
+mod moves;
 mod packing;
 mod panorama;
 mod phys_add;
@@ -1913,10 +1914,10 @@ fn write_pack(
     only_edits: bool,
     omit_bundled_media: bool,
 ) -> Result<(usize, usize, u64), String> {
-    write_pack_noted(out, layers, edits, only_edits, omit_bundled_media, |_| (), || Ok(()))
+    write_pack_noted(out, layers, edits, only_edits, omit_bundled_media, |_| (), |tmp| std::fs::rename(tmp, out).map_err(|e| format!("{}: {e}", out.display())))
 }
 
-/// `write_pack` that shows the checked pack to `note`, and calls `last` right before it is moved into place.
+/// `write_pack` that shows the checked pack to `note`, and moves it into place with `place`.
 fn write_pack_noted(
     out: &std::path::Path,
     layers: &Layers,
@@ -1924,7 +1925,7 @@ fn write_pack_noted(
     only_edits: bool,
     omit_bundled_media: bool,
     note: impl FnOnce(&VpkArchive),
-    last: impl FnOnce() -> Result<(), String>,
+    place: impl FnOnce(&std::path::Path) -> Result<(), String>,
 ) -> Result<(usize, usize, u64), String> {
     // Edits are compared with the game's lowercase paths; spellings that differ by case merge here.
     let edits: std::collections::BTreeMap<String, Vec<u8>> = edits.into_iter().map(|(p, b)| (packing::game_path(&p), b)).collect();
@@ -1965,8 +1966,7 @@ fn write_pack_noted(
         drop(check);
         #[cfg(test)]
         seams::before_rename();
-        last()?;
-        std::fs::rename(&tmp, out).map_err(|e| format!("{}: {e}", out.display()))
+        place(&tmp)
     })();
     if let Err(e) = checked {
         let _ = std::fs::remove_file(&tmp);
@@ -3261,9 +3261,9 @@ fn move_all(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), St
     for (n, (from, to)) in files.iter().enumerate() {
         #[cfg(test)]
         seams::step();
-        if let Err(e) = std::fs::rename(from, to) {
+        if let Err(e) = moves::move_new(from, to) {
             let name = from.file_name().unwrap_or_default().to_string_lossy();
-            return Err(format!("could not move {name}: {e}. {}", move_back(&files[..n])));
+            return Err(format!("could not move {name}: {}. {}", moves::why(&e), move_back(&files[..n])));
         }
     }
     #[cfg(test)]
@@ -3273,7 +3273,7 @@ fn move_all(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), St
 
 /// Takes the move of `files` back, and says so.
 fn move_back(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> String {
-    let stay: Vec<String> = files.iter().rev().filter(|(from, to)| std::fs::rename(to, from).is_err()).map(|(_, to)| to.display().to_string()).collect();
+    let stay: Vec<String> = files.iter().rev().filter(|(from, to)| moves::move_new(to, from).is_err()).map(|(_, to)| to.display().to_string()).collect();
     if stay.is_empty() {
         return "The mod is where it was".into();
     }
@@ -3525,8 +3525,8 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         let noted = on.map_or(Ok(()), |b| backups::note_installed(&save_dir, content.clone(), &out, layers.top(), b, save));
         unrecorded = noted.and(backups::remember(content, &out, layers.top(), &opened)).err();
     };
-    let last = || backups::keep_late(&out, seen).map(|kept| late = kept);
-    let wrote = write_pack_noted(&out, &layers, packed(edits), only_edits, omit, note, last);
+    let place = |tmp: &std::path::Path| backups::put_over(tmp, &out, seen, &mut late).map_err(|e| format!("{}: {e}", out.display()));
+    let wrote = write_pack_noted(&out, &layers, packed(edits), only_edits, omit, note, place);
     let (files, edited, bytes) = wrote.map_err(|e| backups::with_late(e, &late))?;
     held(&state.packed).insert(out.clone(), Packed { stamp: stamp(&out), mine: true, backup: backup.clone() });
     if replacing_opened {

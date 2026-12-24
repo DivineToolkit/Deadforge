@@ -2063,3 +2063,81 @@ fn the_watcher_looks_again_after_a_switch() {
     let open = held(&s.vpk).clone().unwrap();
     assert_eq!(super::backups::opened_path(s, &open), off);
 }
+
+/// Writes `bytes` to `p` at step `at` of what comes next.
+fn lands_at(at: usize, p: &Path, bytes: &'static [u8]) -> Steps {
+    let (p, mut n) = (p.to_path_buf(), 0);
+    at_each_step(move || {
+        if n == at {
+            std::fs::write(&p, bytes).unwrap();
+        }
+        n += 1;
+    })
+}
+
+#[test]
+fn a_switch_writes_over_no_file_that_lands_in_between() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let to = f.addons().join("_disabled").join("pak05_dir.vpk");
+    let steps = lands_at(0, &to, b"somebody's file");
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    drop(steps);
+    assert!(e.contains("pak05_dir.vpk") && e.contains("another file has that name"), "{e}");
+    assert!(std::fs::read(&to).unwrap() == b"somebody's file" && pak.is_file(), "written over");
+}
+
+#[test]
+fn a_file_that_lands_after_the_last_look_is_kept() {
+    let _alone = held(&seams::ALONE);
+    for free in [false, true] {
+        let f = Files::new();
+        let pak = f.addons().join("pak05_dir.vpk");
+        let h = Harness::new();
+        open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+        shift(&h);
+        save(&h);
+        if !free {
+            downloaded(&f, "pak05_dir.vpk");
+        }
+        let there = |p: &str| std::fs::read(p).unwrap() == b"somebody's file";
+        let steps = lands_at(1, &pak, b"somebody's file");
+        let r = pack_now(&h);
+        drop(steps);
+        assert!(there(r["late"].as_str().unwrap()), "{r}");
+        assert_eq!(packed_color(&pak), color(&h));
+        // The same while a backup is put back.
+        std::fs::remove_file(&pak).unwrap();
+        s2_vpk::write_vpk(f.addons().join("pak05_dir.vpk.bak9"), &[(EFFECT.into(), effect([1, 2, 3]))]).unwrap();
+        if !free {
+            downloaded(&f, "pak05_dir.vpk");
+        }
+        let steps = lands_at(1, &pak, b"somebody's file");
+        let r = h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak9" })).ok().clone();
+        drop(steps);
+        assert!(there(r["kept"].as_str().unwrap()), "{r}");
+        assert_eq!(packed_color(&pak), [1.0, 2.0, 3.0]);
+        assert!(files_in(&f.addons()).iter().all(|n| !n.contains("copying") && !n.contains("writing")));
+    }
+}
+
+#[test]
+fn putting_a_mod_together_writes_over_no_file() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let off = f.addons().join("_disabled");
+    in_parts(&f, "pak05_dir.vpk");
+    std::fs::create_dir_all(&off).unwrap();
+    let part = f.addons().join("pak05_000.vpk");
+    std::fs::rename(&part, off.join("pak05_000.vpk")).unwrap();
+    let look = || drop(Harness::new().call("library_scan", json!({ "gameVpk": f.game_vpk() })));
+    let steps = lands_at(0, &part, b"somebody's file");
+    look();
+    drop(steps);
+    let as_it_was = || std::fs::read(&part).unwrap() == b"somebody's file" && off.join("pak05_000.vpk").is_file();
+    assert!(as_it_was(), "written over");
+    // Nor when it was there before.
+    look();
+    assert!(as_it_was());
+}

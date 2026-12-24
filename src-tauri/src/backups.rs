@@ -8,7 +8,7 @@ use s2_vpk::{Layers, VpkArchive, VpkEntry};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use super::{extra, held, is_pak_name, is_same_file, open_archive, stamp, AppState, EditCounts, Stamp};
+use super::{extra, held, is_pak_name, is_same_file, moves, open_archive, stamp, AppState, EditCounts, Stamp};
 
 /// The opened file, once a pack of it with its edits went over it.
 #[derive(Clone)]
@@ -107,30 +107,21 @@ fn clean_up(dir: &Path) {
     }
 }
 
-/// Puts a copy of `from` in place of `to`, after `last`; one cut short never has the name.
-fn copy_over(from: &Path, to: &Path, last: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+/// Puts a copy of `from` in place of `to`, which was `seen`; one cut short never has the name.
+fn copy_over(from: &Path, to: &Path, seen: Stamp, late: &mut Vec<PathBuf>) -> Result<(), String> {
     let tmp = copying_back(to);
     let copied = copy_whole(from, &tmp).map_err(|e| e.to_string()).and_then(|()| {
         #[cfg(test)]
         super::seams::before_rename();
-        last()?;
-        std::fs::rename(&tmp, to).map_err(|e| e.to_string())
+        put_over(&tmp, to, seen, late)
     });
     copied.inspect_err(|_| drop(std::fs::remove_file(&tmp)))
 }
 
 /// Copies `pak` to its first free backup name from number `n` on; one cut short never has such a name.
-fn copy_to_free(pak: &Path, mut n: u32) -> std::io::Result<PathBuf> {
+fn copy_to_free(pak: &Path, n: u32) -> std::io::Result<PathBuf> {
     let tmp = copying(pak);
-    let named = copy_whole(pak, &tmp).and_then(|()| loop {
-        let to = named(pak, n);
-        match std::fs::File::create_new(&to).map(drop) {
-            // The name is ours: nobody else's file is written over.
-            Ok(()) => break std::fs::rename(&tmp, &to).inspect_err(|_| drop(std::fs::remove_file(&to))).map(|()| to),
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => n += 1,
-            Err(e) => break Err(e),
-        }
-    });
+    let named = copy_whole(pak, &tmp).and_then(|()| moves::move_to_free(&tmp, (n..).map(|n| named(pak, n))));
     named.inspect_err(|_| drop(std::fs::remove_file(&tmp)))
 }
 
@@ -142,9 +133,7 @@ pub fn keep(pak: &Path) -> Result<PathBuf, String> {
     if let Some(b) = there.iter().rev().find(|b| same_bytes(pak, b).unwrap_or(false)) {
         return Ok(b.clone());
     }
-    // After the newest one, so the numbers stay in the order of age.
-    let last = there.last().map_or(0, |p| file_name(p).rsplit(".bak").next().and_then(|n| n.parse().ok()).unwrap_or(1));
-    let new = copy_to_free(pak, last + 1).map_err(fail)?;
+    let new = copy_to_free(pak, next_no(&there)).map_err(fail)?;
     if let Some(content) = content_at(&new) {
         // One that could not be recorded is never deleted.
         let _ = Packs::change(pak, |all| {
@@ -155,20 +144,61 @@ pub fn keep(pak: &Path) -> Result<PathBuf, String> {
     Ok(new)
 }
 
-/// Copies of what another program put at `pak` since it was `seen`.
-pub fn keep_late(pak: &Path, mut seen: Stamp) -> Result<Vec<PathBuf>, String> {
-    let mut kept = Vec::new();
+/// The number after the newest of these backups, so the numbers stay in the order of age.
+fn next_no(there: &[PathBuf]) -> u32 {
+    there.last().map_or(0, |p| file_name(p).rsplit(".bak").next().and_then(|n| n.parse().ok()).unwrap_or(1)) + 1
+}
+
+/// Moves `new` to `pak`, in place of the file that was `seen` there. What another program put there since is kept, and named in `late`.
+pub fn put_over(new: &Path, pak: &Path, seen: Stamp, late: &mut Vec<PathBuf>) -> Result<(), String> {
+    let seen = keep_late(pak, seen, late)?;
+    #[cfg(test)]
+    super::seams::step();
+    // The old file goes to a backup name first: a crash in between leaves it where it can be put back from.
+    let mut old = None;
+    let mut put = Err(ErrorKind::AlreadyExists.into());
+    for _ in 0..5 {
+        put = moves::move_new(new, pak);
+        if !put.as_ref().is_err_and(|e| e.kind() == ErrorKind::AlreadyExists) {
+            break;
+        }
+        match moves::move_to_free(pak, (next_no(&of(pak))..).map(|n| named(pak, n))) {
+            Ok(p) if old.is_none() && stamp(&p) == seen => old = Some(p),
+            Ok(p) => late.push(p),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => {
+                put = Err(e);
+                break;
+            }
+        }
+    }
+    let Some(old) = old else { return put.map_err(|e| moves::why(&e)) };
+    match put {
+        // Its own copy was made before, where it needs one.
+        Ok(()) => {
+            let _ = std::fs::remove_file(&old);
+            Ok(())
+        }
+        Err(e) => match moves::move_new(&old, pak) {
+            Ok(()) => Err(moves::why(&e)),
+            Err(_) => Err(format!("{}. The file that was there is {} now", moves::why(&e), old.display())),
+        },
+    }
+}
+
+/// Keeps copies of what another program put at `pak` since it was `seen`, and returns how it is seen now.
+fn keep_late(pak: &Path, mut seen: Stamp, late: &mut Vec<PathBuf>) -> Result<Stamp, String> {
     for _ in 0..5 {
         #[cfg(test)]
         super::seams::step();
         let now = stamp(pak);
         if now == seen || now.is_none() {
-            return Ok(kept);
+            return Ok(now);
         }
-        kept.push(keep(pak)?);
+        late.push(keep(pak)?);
         seen = now;
     }
-    Err(with_late(format!("another program is still writing {}. Try again when it is done", file_name(pak)), &kept))
+    Err(format!("another program is still writing {}. Try again when it is done", file_name(pak)))
 }
 
 /// The paths as they are told, one after another.
@@ -745,8 +775,7 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == seen) && !lie_on_it && !has_saves_on(&out);
     let kept = if out.exists() && !ours { vec![keep(&out)?] } else { Vec::new() };
     let mut late = Vec::new();
-    let last = || keep_late(&out, seen).map(|kept| late = kept);
-    let put = copy_over(&from, &out, last).map_err(|e| with_late(e, &late));
+    let put = copy_over(&from, &out, seen, &mut late).map_err(|e| with_late(e, &late));
     put.map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
     held(&state.packed).remove(&out);
     let opened = is_same_file(&out, &opened_path(&state, &layers));
