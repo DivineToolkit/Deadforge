@@ -1153,7 +1153,6 @@
     "cutoff": 0.599,
     "double": true,
     "extensions": {},
-    "g_flAlphaAnglePower1": -0.176,
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2197,7 +2196,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_flAlphaAnglePower1": -2.739,
     "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
@@ -3240,8 +3238,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_flSelfIllumFresnelMaskExponent1": 0.5,
-    "g_vSelfIllumFresnelMaskTint1": [0.0,0.0,0.0,1.0],
     "g_vSolidOutlineTint1": [0.365,0.404,0.937,1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
@@ -3250,7 +3246,7 @@
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
-     "glow": [256,256,[9.0,10.0,11.0,67.0]],
+     "glow": [256,256,[9.0,10.0,11.0,255.0]],
      "metal and rough": [256,256,[0.0,255.0,0.0,255.0]],
      "normal": [4,4,[128.0,128.0,255.0,255.0]],
      "occlusion": [256,256,[202.0,202.0,202.0,255.0]]
@@ -3309,8 +3305,6 @@
       "emissiveStrength": 1.131
      }
     },
-    "g_flSelfIllumFresnelMaskExponent1": 1.0,
-    "g_vSelfIllumFresnelMaskTint1": [0.275,0.0,0.588,1.0],
     "g_vSolidOutlineTint1": [0.365,0.404,0.937,1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
@@ -3319,7 +3313,7 @@
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [4,4,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
-     "glow": [256,256,[5.0,7.0,15.0,36.0]],
+     "glow": [256,256,[5.0,7.0,15.0,255.0]],
      "metal and rough": [256,256,[0.0,255.0,0.0,255.0]],
      "normal": [4,4,[128.0,128.0,255.0,255.0]],
      "occlusion": [256,256,[193.0,193.0,193.0,255.0]]
@@ -3577,7 +3571,6 @@
       "emissiveStrength": 4.002
      }
     },
-    "g_flAlphaAnglePower1": -0.409,
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -4061,7 +4054,6 @@
     "extensions": {
      "KHR_materials_unlit": {}
     },
-    "g_flAlphaAnglePower1": -0.033,
     "glow": [0.0,0.0,0.0],
     "metal": 0.0,
     "pictures": {
