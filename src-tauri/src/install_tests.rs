@@ -2473,3 +2473,49 @@ fn only_our_own_changed_pack_is_told_as_missing_files() {
     s2_vpk::write_vpk(&pak, &[(EFFECT.into(), e), ("info.txt".into(), b"x".to_vec())]).unwrap();
     assert_eq!(install(&h, "pak05_dir.vpk")["put_back"], json!([MODEL]));
 }
+
+/// No save and no note names the file: only the edits that lie on it now.
+#[test]
+fn the_file_unsaved_changes_lie_on_is_not_deleted() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    let pak = f.addons().join("pak05_dir.vpk");
+    for n in 1..=5 {
+        pack_again(&f, &mine, n);
+    }
+    let oldest = super::backups::of(&pak)[0].clone();
+    let on = packed_color(&oldest);
+    // Another save for this place, so the pack is not noted.
+    session(&f, &pak, |h| {
+        mute(h, LINE);
+        save(h);
+    });
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": oldest.file_name().unwrap().to_str() })).ok();
+    open(&h, &f, &pak);
+    shift(&h);
+    assert_ne!(color(&h), on);
+    pack_now(&h);
+    assert!(oldest.is_file(), "the file the edits lie on is deleted");
+    edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+    assert_eq!(color(&h), on);
+}
+
+/// The first mod is gone, so its save is looked at, and it is not for this one.
+#[test]
+fn a_save_whose_mod_is_gone_goes_to_no_other_mod() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+    });
+    std::fs::remove_file(&pak).unwrap();
+    let other = f.addons().join("pak07_dir.vpk");
+    s2_vpk::write_vpk(&other, &[(EFFECT.into(), effect([1, 2, 3]))]).unwrap();
+    assert_eq!(session(&f, &other, state)["saved"], false);
+    assert_eq!(in_the_saves(&pak), [(1, 0)], "the save left its place");
+}
