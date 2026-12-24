@@ -515,6 +515,8 @@ export class EffectScene {
     this.grid.dispose();
     this.finish.dispose();
     this.renderer.dispose();
+    // Browsers keep only so many pictures; a removed one still counts until it is collected.
+    this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
 }

@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
-import { Statues, surfaceFragment } from "../src/effects/solids.ts";
+import { Cable, Statues, surfaceFragment } from "../src/effects/solids.ts";
 import { lampUniforms } from "../src/effects/shaders.ts";
-import { setLamps } from "../src/effects/floor.ts";
-import { faint, LIGHTS, Layer, Uploads } from "../src/effects/scene.ts";
+import { Floor, setLamps } from "../src/effects/floor.ts";
+import { EffectScene, faint, LIGHTS, Layer, Uploads } from "../src/effects/scene.ts";
 
 const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
@@ -151,6 +151,50 @@ test("of too many lights the strongest count", () => {
   const lamp = (x, red) => Float32Array.from({ length: 15 }, (_, i) => ({ 0: x, 3: 10, 4: red, 13: -2, 14: -2 })[i] ?? 0);
   setLamps(u, Array.from({ length: 12 }, (_, i) => lamp(i, i)));
   assert.deepEqual([u.lampCount.value, u.lampAt.value[0], u.lampColor.value[0], u.lampFades.value[3]], [8, 11, 11, -2]);
+  setLamps(u, [Float32Array.from({ length: 15 }, (_, i) => i)]);
+  assert.deepEqual([[...u.lampColor.value.subarray(0, 4)], [...u.lampFades.value.subarray(0, 4)]], [[4, 5, 6, 13], [7, 8, 9, 14]], "the inner angle, then the outer one");
   setLamps(u, []);
   assert.equal(u.lampCount.value, 0);
+});
+
+test("only what reaches the floor is laid on it", () => {
+  const floor = new Floor(lampUniforms());
+  const decal = { name: "d", textures: [null, null], upright: false, multiplies: false, left_out: [] };
+  floor.load([decal], () => null);
+  const mark = (z, reach) => ({ decal: 0, values: Float32Array.from({ length: 28 }, (_, i) => ({ 2: z, 3: reach })[i] ?? 0) });
+  floor.show([mark(0, 10), mark(9, 10), mark(11, 10), mark(-11, 10)]);
+  floor.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
+  assert.equal(floor.group.children.filter((m) => m.visible).length, 2);
+});
+
+/** How often the graphics card gives something back. */
+const freed = (...all) => {
+  const n = { count: 0 };
+  all.forEach((g) => g.addEventListener("dispose", () => n.count++));
+  return n;
+};
+
+test("models and cables give their memory back", () => {
+  const s = new Statues([[piece, piece]], [surface()], () => null, lampUniforms());
+  s.show([item(0, 1), item(0, 2, { piece: 1 })]);
+  s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
+  const pieces = freed(...s.group.children.map((m) => m.geometry));
+  s.dispose();
+  assert.equal(pieces.count, 2);
+  const cable = new Cable(renderer({ draws: "cables" }), surface(), () => null, lampUniforms());
+  const buffers = freed(cable.mesh.geometry);
+  const b = { ...batch(1, [], {}, STRIP), values: new Float32Array(55), lies: [1, 1, 0, 0] };
+  cable.show(b);
+  cable.show(b);
+  assert.equal(buffers.count, 2, "each frame's before the next");
+  cable.dispose();
+  assert.equal(buffers.count, 3);
+});
+
+test("the light of an effect goes with it", () => {
+  const lamps = lampUniforms();
+  setLamps(lamps, [new Float32Array(15)]);
+  const scene = Object.assign(Object.create(EffectScene.prototype), { layers: [], cables: [], statues: [], ground: new Floor(lamps), lamps, uploads: null });
+  scene.clear();
+  assert.equal(lamps.lampCount.value, 0);
 });
