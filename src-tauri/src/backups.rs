@@ -548,10 +548,10 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
     }
 }
 
-/// The files of the mod `v` in each of its numbered parts.
+/// The files of the mod `v` in each of its numbered parts. An empty file needs no part.
 fn parts_of(v: &VpkArchive) -> BTreeMap<u16, Vec<VpkEntry<'_>>> {
     let mut parts: BTreeMap<u16, Vec<VpkEntry>> = BTreeMap::new();
-    for e in v.entries().iter().filter(|e| e.archive_index() != s2_vpk::EMBEDDED_ARCHIVE) {
+    for e in v.entries().iter().filter(|e| e.archive_index() != s2_vpk::EMBEDDED_ARCHIVE && e.length() > 0) {
         parts.entry(e.archive_index()).or_default().push(e);
     }
     parts
@@ -561,7 +561,7 @@ fn parts_of(v: &VpkArchive) -> BTreeMap<u16, Vec<VpkEntry<'_>>> {
 fn is_part(part: &Path, files: &[VpkEntry], every: bool) -> bool {
     let read = || -> std::io::Result<bool> {
         let mut f = std::fs::File::open(part)?;
-        for e in files.iter().filter(|e| e.length() > 0).take(if every { usize::MAX } else { 1 }) {
+        for e in files.iter().take(if every { usize::MAX } else { 1 }) {
             let mut data = vec![0; e.length() as usize];
             f.seek(SeekFrom::Start(e.offset().into()))?;
             f.read_exact(&mut data)?;
@@ -576,6 +576,11 @@ fn is_part(part: &Path, files: &[VpkEntry], every: bool) -> bool {
         Ok(true)
     };
     read().unwrap_or(false)
+}
+
+/// Whether the checksums can prove that a part holds `files`.
+fn proven(files: &[VpkEntry]) -> bool {
+    files.iter().all(|e| e.crc() != 0)
 }
 
 fn part_name(pak: &Path, n: u16) -> String {
@@ -595,12 +600,17 @@ fn files_in(dir: &Path) -> Vec<PathBuf> {
 
 /// The numbered parts in addons, and among the mods that are off, without a mod beside them.
 fn parts_alone(addons: &Path) -> Vec<PathBuf> {
-    let alone = |p: &PathBuf| {
-        let n = file_name(p).to_ascii_lowercase();
-        let pak = n.strip_suffix(".vpk").and_then(|n| n.rsplit_once('_')).filter(|(_, x)| x.parse::<u16>().is_ok());
-        pak.map(|(pak, _)| format!("{pak}_dir.vpk")).is_some_and(|d| is_pak_name(&d) && !p.with_file_name(d).exists())
+    let alone_in = |d: &PathBuf| {
+        let all = files_in(d);
+        let names: Vec<String> = all.iter().map(|p| file_name(p).to_ascii_lowercase()).collect();
+        let alone = |n: &String| {
+            let pak = n.strip_suffix(".vpk").and_then(|n| n.rsplit_once('_')).filter(|(_, x)| x.parse::<u16>().is_ok());
+            // Other programs turn a mod off by giving its list another name, and our backups are lists too.
+            pak.map(|(pak, _)| format!("{pak}_dir.vpk")).is_some_and(|d| is_pak_name(&d) && !names.iter().any(|n| n.contains(&d)))
+        };
+        all.iter().zip(&names).filter(|(_, n)| alone(n)).map(|(p, _)| p.clone()).collect::<Vec<_>>()
     };
-    [addons.to_path_buf(), addons.join(super::DISABLED)].iter().flat_map(|d| files_in(d)).filter(alone).collect()
+    [addons.to_path_buf(), addons.join(super::DISABLED)].iter().flat_map(alone_in).collect()
 }
 
 /// A crash in the middle of a move tears a mod in several files: the parts that lie alone somewhere come back beside `pak`.
@@ -611,8 +621,9 @@ pub fn put_together(addons: &Path, pak: &Path) -> Result<(), String> {
         return Ok(());
     }
     let alone = parts_alone(addons);
-    let from =
-        |n: u16, files: &[VpkEntry]| alone.iter().find(|p| file_name(p).to_ascii_lowercase().ends_with(&format!("_{n:03}.vpk")) && is_part(p, files, true));
+    let from = |n: u16, files: &[VpkEntry]| {
+        alone.iter().find(|p| file_name(p).to_ascii_lowercase().ends_with(&format!("_{n:03}.vpk")) && proven(files) && is_part(p, files, true))
+    };
     let found = missing.iter().map(|(n, files)| Some((from(*n, files)?.clone(), pak.with_file_name(part_name(pak, *n))))).collect::<Option<Vec<_>>>();
     let Some(found) = found.filter(|f| !f.iter().any(|(_, to)| to.exists())) else { return Ok(()) };
     #[cfg(test)]

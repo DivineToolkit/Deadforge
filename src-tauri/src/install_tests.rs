@@ -2141,3 +2141,83 @@ fn putting_a_mod_together_writes_over_no_file() {
     look();
     assert!(as_it_was());
 }
+
+/// A mod in several files: each of `files` is its name, what is in it and the number of its part. Without `sums` it lists no checksums.
+fn a_mod_of(dir: &Path, name: &str, files: &[(&str, Vec<u8>, u16)], sums: bool) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let mut tree = b"vpcf_c\0particles\0".to_vec();
+    let mut parts: std::collections::BTreeMap<u16, Vec<u8>> = Default::default();
+    for (stem, data, n) in files {
+        let part = parts.entry(*n).or_default();
+        tree.extend(stem.as_bytes());
+        tree.push(0);
+        tree.extend(if sums { crc32fast::hash(data) } else { 0 }.to_le_bytes());
+        tree.extend(0u16.to_le_bytes());
+        tree.extend(n.to_le_bytes());
+        tree.extend((part.len() as u32).to_le_bytes());
+        tree.extend((data.len() as u32).to_le_bytes());
+        tree.extend([0xff, 0xff]);
+        part.extend(data);
+    }
+    tree.extend([0, 0, 0]);
+    let mut d = [0x55aa_1234u32, 1, tree.len() as u32].map(u32::to_le_bytes).concat();
+    d.extend(tree);
+    let p = dir.join(name);
+    for (n, b) in parts {
+        std::fs::write(p.with_file_name(name.replace("_dir", &format!("_{n:03}"))), b).unwrap();
+    }
+    std::fs::write(&p, d).unwrap();
+    p
+}
+
+/// What is in `particles/<stem>.vpcf_c` of the mod at `p`, when it can be read.
+fn read_in(p: &Path, stem: &str) -> Option<Vec<u8>> {
+    let v = s2_vpk::VpkArchive::open(p).ok()?;
+    v.read(v.get(&format!("particles/{stem}.vpcf_c"))?).ok()
+}
+
+fn library(f: &Files) -> Value {
+    Harness::new().call("library_scan", json!({ "gameVpk": f.game_vpk() })).ok().clone()
+}
+
+/// Every file in addons and among the mods that are off.
+fn all_files(f: &Files) -> [Vec<String>; 2] {
+    [f.addons(), f.addons().join("_disabled")].map(|d| files_in(&d))
+}
+
+/// B is torn: its part is in addons, its list is off. The mod at `pak03` misses its own part, and can't prove that this is it.
+#[test]
+fn a_mod_never_gets_the_part_of_another_mod() {
+    let _alone = held(&seams::ALONE);
+    // Without checksums, and complete but for the part of an empty file.
+    for (files, sums) in [(vec![("a", vec![1; 500], 0)], false), (vec![("a", vec![], 0), ("c", vec![5; 40], 1)], true)] {
+        let f = Files::new();
+        let (on, off) = (f.addons(), f.addons().join("_disabled"));
+        let b = a_mod_of(&off, "pak07_dir.vpk", &[("b", vec![2; 900], 0)], true);
+        std::fs::rename(off.join("pak07_000.vpk"), on.join("pak07_000.vpk")).unwrap();
+        a_mod_of(&on, "pak03_dir.vpk", &files, sums);
+        std::fs::remove_file(on.join("pak03_000.vpk")).unwrap();
+        library(&f);
+        assert_eq!(read_in(&b, "b"), Some(vec![2; 900]), "the part of B went to another mod: {:?}", all_files(&f));
+    }
+}
+
+/// Another program turned a mod off by giving its list another name, or it is our own backup: the part still belongs to that.
+#[test]
+fn a_part_beside_a_list_with_another_name_is_not_alone() {
+    let _alone = held(&seams::ALONE);
+    for other in ["local-1_pak07_dir.vpk", "pak07_dir.vpk.alice-disabled", "pak07_dir.vpk.bak", "PAK07_DIR.vpk.off"] {
+        for sums in [true, false] {
+            let f = Files::new();
+            let on = f.addons();
+            let files = [("b", vec![2; 900], 0)];
+            let whole = a_mod_of(&on, "pak07_dir.vpk", &files, true);
+            std::fs::rename(&whole, on.join(other)).unwrap();
+            a_mod_of(&on, "pak03_dir.vpk", &files, sums);
+            std::fs::remove_file(on.join("pak03_000.vpk")).unwrap();
+            let before = all_files(&f);
+            library(&f);
+            assert_eq!(all_files(&f), before, "{other}");
+        }
+    }
+}
