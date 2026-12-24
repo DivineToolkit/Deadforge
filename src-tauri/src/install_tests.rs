@@ -1862,3 +1862,71 @@ fn a_mod_that_cannot_be_read_after_the_move_goes_back() {
     drop(h);
     assert_eq!(session(&f, &pak, edits_after_load), 2, "saved as told, opened again as told, and the change is not there");
 }
+
+/// Five other files in a row while a pack or a backup is put in place.
+#[test]
+fn a_file_written_again_and_again_stops_the_pack_and_names_the_copies() {
+    let _alone = held(&seams::ALONE);
+    for put_back in [false, true] {
+        let f = Files::new();
+        let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+        let h = Harness::new();
+        open(&h, &f, &pak);
+        shift(&h);
+        save(&h);
+        if put_back {
+            pack_now(&h);
+        }
+        let (p, mut n) = (pak.clone(), 0);
+        let steps = at_each_step(move || {
+            n += 1;
+            std::fs::write(&p, vec![n; 1000 + usize::from(n)]).unwrap();
+        });
+        let e = error(match put_back {
+            false => h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })),
+            true => h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })),
+        });
+        drop(steps);
+        assert!(e.contains("still writing"), "{e}");
+        let copies = files_in(&f.addons()).into_iter().filter(|n| std::fs::metadata(f.addons().join(n)).unwrap().len() < 1006 && n.contains(".bak"));
+        let copies: Vec<String> = copies.collect();
+        assert_eq!(copies.len(), 5);
+        assert!(copies.iter().all(|n| e.contains(n)), "{copies:?} are not all in: {e}");
+        assert_eq!(std::fs::metadata(&pak).unwrap().len(), 1005, "nothing went over the file");
+    }
+}
+
+#[test]
+fn a_file_that_lands_on_a_free_number_is_named_also_when_the_pack_fails() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let h = Harness::new();
+    open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+    shift(&h);
+    save(&h);
+    let pak = f.addons().join("pak05_dir.vpk");
+    let p = pak.clone();
+    *held(&seams::BEFORE_RENAME) = Some(Box::new(move || std::fs::write(p, b"theirs").unwrap()));
+    let r = pack_now(&h);
+    assert!(std::fs::read(r["late"].as_str().unwrap()).unwrap() == b"theirs");
+    std::fs::remove_file(f.addons().join("pak05_dir.vpk.bak")).unwrap();
+    let lock = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let lands = || {
+        let (p, l) = (pak.clone(), lock.clone());
+        *held(&seams::BEFORE_RENAME) = Some(Box::new(move || {
+            std::fs::write(&p, b"theirs again").unwrap();
+            *l.lock().unwrap() = Some(hold(&p));
+        }));
+    };
+    lands();
+    let e = error(h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })));
+    assert!(e.contains("kept as") && e.contains("pak05_dir.vpk.bak"), "{e}");
+    *lock.lock().unwrap() = None;
+    std::fs::write(&pak, b"another").unwrap();
+    let theirs = f.addons().join("pak05_dir.vpk.bak9");
+    s2_vpk::write_vpk(&theirs, &[("x.txt".into(), b"x".to_vec())]).unwrap();
+    std::fs::remove_file(f.addons().join("pak05_dir.vpk.bak")).unwrap();
+    lands();
+    let e = error(h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak9" })));
+    assert!(e.contains("kept as") && e.contains("pak05_dir.vpk.bak11"), "{e}");
+}

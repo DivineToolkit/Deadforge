@@ -155,18 +155,30 @@ pub fn keep(pak: &Path) -> Result<PathBuf, String> {
     Ok(new)
 }
 
-/// A copy of what another program put at `pak` since it was `seen`, if it did.
-pub fn keep_late(pak: &Path, mut seen: Stamp) -> Result<Option<PathBuf>, String> {
-    let mut kept = None;
+/// Copies of what another program put at `pak` since it was `seen`.
+pub fn keep_late(pak: &Path, mut seen: Stamp) -> Result<Vec<PathBuf>, String> {
+    let mut kept = Vec::new();
     for _ in 0..5 {
+        #[cfg(test)]
+        super::seams::step();
         let now = stamp(pak);
         if now == seen || now.is_none() {
             return Ok(kept);
         }
-        kept = Some(keep(pak)?);
+        kept.push(keep(pak)?);
         seen = now;
     }
-    Err(format!("another program is still writing {}. Try again when it is done", file_name(pak)))
+    Err(with_late(format!("another program is still writing {}. Try again when it is done", file_name(pak)), &kept))
+}
+
+/// The paths as they are told, one after another.
+pub fn listing(files: &[PathBuf]) -> Option<String> {
+    (!files.is_empty()).then(|| files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))
+}
+
+/// The error `e`, with where the files are that another program put there meanwhile.
+pub fn with_late(e: String, late: &[PathBuf]) -> String {
+    listing(late).map_or(e.clone(), |l| format!("{e}. What was put there meanwhile is kept as {l}"))
 }
 
 /// What is in an archive, whatever its name and the order of its files: every path, size and checksum.
@@ -675,7 +687,7 @@ pub fn listed(state: &AppState, packs: &Packs, pak: &Path) -> Vec<Backup> {
 
 #[derive(Serialize)]
 pub struct Restored {
-    /// Where the file that stood there is kept now.
+    /// Where the file that stood there is kept now, or those that came while this was done.
     kept: Option<String>,
     /// The edits lie on this other file now.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -717,16 +729,18 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     super::seams::not_the_games(&dir);
     let seen = stamp(&out);
     let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == seen) && !has_saves_on(&out);
-    let mut kept = if out.exists() && !ours { Some(keep(&out)?) } else { None };
-    let last = || keep_late(&out, seen).map(|late| kept = late.or(kept.take()));
-    copy_over(&from, &out, last).map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
+    let kept = if out.exists() && !ours { vec![keep(&out)?] } else { Vec::new() };
+    let mut late = Vec::new();
+    let last = || keep_late(&out, seen).map(|kept| late = kept);
+    let put = copy_over(&from, &out, last).map_err(|e| with_late(e, &late));
+    put.map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
     held(&state.packed).remove(&out);
     let opened = is_same_file(&out, &opened_path(&state, &layers));
     if opened {
         super::read_opened_again(&state, &layers, &out)?;
     }
     let moved = opened && EditCounts::of(&state.edits()).total() > 0 && content != content_of(layers.top());
-    Ok(Restored { kept: kept.map(|k| k.display().to_string()), moved, ours: moved && Packs::read(&out).packs.contains_key(&content) })
+    Ok(Restored { kept: listing(if late.is_empty() { &kept } else { &late }), moved, ours: moved && Packs::read(&out).packs.contains_key(&content) })
 }
 
 #[cfg(test)]

@@ -3465,7 +3465,7 @@ struct TestResult {
     bytes: u64,
     /// Where the old file was kept, when one was replaced.
     backup: Option<String>,
-    /// Where the file is kept that another program put there while this was packed.
+    /// Where the files are kept that another program put there while this was packed.
     #[serde(skip_serializing_if = "Option::is_none")]
     late: Option<String>,
     /// Older packs of ours that were deleted from the backups.
@@ -3505,7 +3505,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
     let save = saves::sum(&save_dir);
     let seen = stamp(&out);
     let backup = keep_backup(&state, &out, base)?;
-    let mut late = None;
+    let mut late = Vec::new();
     let original = if base { backup.clone().map(Into::into) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
     let mut unrecorded = None;
     // Before the pack is there: a pack nobody noted could get its changes twice.
@@ -3515,8 +3515,9 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         let noted = on.map_or(Ok(()), |b| backups::note_installed(&save_dir, content.clone(), &out, layers.top(), b, save));
         unrecorded = noted.and(backups::remember(content, &out, layers.top(), &opened)).err();
     };
-    let last = || backups::keep_late(&out, seen).map(|b| late = b.map(|b| b.display().to_string()));
-    let (files, edited, bytes) = write_pack_noted(&out, &layers, packed(edits), only_edits, omit, note, last)?;
+    let last = || backups::keep_late(&out, seen).map(|kept| late = kept);
+    let wrote = write_pack_noted(&out, &layers, packed(edits), only_edits, omit, note, last);
+    let (files, edited, bytes) = wrote.map_err(|e| backups::with_late(e, &late))?;
     held(&state.packed).insert(out.clone(), Packed { stamp: stamp(&out), mine: true, backup: backup.clone() });
     if replacing_opened {
         let _edits = held(&state.store);
@@ -3533,7 +3534,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         let url = format!("steam://rungameid/{}", dl_game::APP_ID);
         launched = std::process::Command::new("explorer").arg(&url).spawn().is_ok();
     }
-    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, late, dropped, unrecorded, launched })
+    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, late: backups::listing(&late), dropped, unrecorded, launched })
 }
 
 // ---- Replacing a model ------------------------------------------------------------------
