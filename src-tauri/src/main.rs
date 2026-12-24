@@ -3282,10 +3282,17 @@ fn move_back(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> String {
     format!("Not moved back: {}. Close the program that has it open, then turn the mod off or on again: that puts its files together", stay.join(", "))
 }
 
+/// What a switch did: the mod's new library id, and which files went where.
+#[derive(Serialize)]
+struct Toggled {
+    id: String,
+    moved: String,
+}
+
 /// Turn a mod off (move it to addons/_disabled) or on (move it back, to its old number when
-/// that is free, else the first free one). Returns its new library id. The open mod stays open.
+/// that is free, else the first free one). The open mod stays open.
 #[tauri::command(async)]
-fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: String, enable: bool, state: State<AppState>) -> Result<String, String> {
+fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: String, enable: bool, state: State<AppState>) -> Result<Toggled, String> {
     // No test touches the folder of a real game.
     if cfg!(not(test)) && deadlock_running() {
         return Err("Deadlock is running: close it first, it holds the mods open.".into());
@@ -3330,7 +3337,8 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
         let _ = app.emit("mod-moved", now.display().to_string());
     }
     along.map_err(|e| format!("{name} was moved to {new_name}, but not its saved changes: {e}"))?;
-    Ok(if enable { new_name } else { format!("{DISABLED}/{new_name}") })
+    let moved = format!("Turned {what}. {}", torn::moved(&files));
+    Ok(Toggled { id: if enable { new_name } else { format!("{DISABLED}/{new_name}") }, moved })
 }
 
 /// Moves the files of a mod that lies in two places together, as `library_scan` told. Returns what was moved.

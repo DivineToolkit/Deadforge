@@ -70,7 +70,7 @@ pub fn s09_extractor_library(c: &Ctx) {
     let off = s.call("library_toggle", json!({ "dir": dir, "id": "pak05_dir.vpk", "enable": false }));
     pin_times(&c.sb.addons());
     s.call("library_scan", json!({ "gameVpk": game_vpk }));
-    s.call("library_toggle", json!({ "dir": dir, "id": off.ok(), "enable": true }));
+    s.call("library_toggle", json!({ "dir": dir, "id": off.ok()["id"], "enable": true }));
     pin_times(&c.sb.addons());
     s.call("library_scan", json!({ "gameVpk": game_vpk }));
     c.done(s);

@@ -707,7 +707,7 @@ fn a_save_made_while_the_mod_is_turned_off_is_found_again() {
 }
 
 fn toggle(h: &Harness, f: &Files, id: &str, enable: bool) -> String {
-    h.call("library_toggle", json!({ "dir": f.addons(), "id": id, "enable": enable })).ok().as_str().unwrap().to_string()
+    h.call("library_toggle", json!({ "dir": f.addons(), "id": id, "enable": enable })).ok()["id"].as_str().unwrap().to_string()
 }
 
 #[test]
@@ -2356,4 +2356,14 @@ fn a_torn_mod_is_not_turned_on_without_its_data() {
     let e = error(Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "_disabled/pak05_dir.vpk", "enable": true })));
     assert!(e.contains(r"addons\pak05_dir.vpk may need it") && e.contains("pak05_000.vpk"), "{e}");
     assert_eq!(all_files(&f), before);
+}
+
+#[test]
+fn a_switch_tells_which_files_it_moved() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    in_parts(&f, "pak05_dir.vpk");
+    let r = Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })).ok().clone();
+    let went = ["pak05_000.vpk", "pak05_dir.vpk"].map(|n| format!(r"addons\{n} to addons\_disabled\{n}"));
+    assert_eq!(r["moved"], json!(format!("Turned off. Moved {}.", went.join(", "))));
 }

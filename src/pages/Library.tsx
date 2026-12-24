@@ -174,7 +174,8 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     setBusy(was);
     setErr(null);
     try {
-      const id = await invoke<string>("library_toggle", { dir: info?.dir, id: was, enable });
+      const { id, moved } = await invoke<{ id: string; moved: string }>("library_toggle", { dir: info?.dir, id: was, enable });
+      setNote(moved);
       // The file moved: its name and thumbnail move with it.
       setMeta((m) => {
         const next = { ...m };
