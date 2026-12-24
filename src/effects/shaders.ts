@@ -14,14 +14,13 @@ export const lampUniforms = (): LampUniforms => ({
   lampAt: { value: new Float32Array(LAMP_LIMIT * 4) },
   lampColor: { value: new Float32Array(LAMP_LIMIT * 4) },
   lampFades: { value: new Float32Array(LAMP_LIMIT * 4) },
-  lampWay: { value: new Float32Array(LAMP_LIMIT * 3) },
+  lampWay: { value: new Float32Array(LAMP_LIMIT * 4) },
   lampCount: { value: 0 },
 });
 /** What a surface gives back of a light that shines straight on it, spread evenly: 1 / pi. Likely, not proven. */
 const LAMP_SHARE = 0.3183;
 /** Light at a place of a surface that faces `n`; of something round and `wide` when `n` is 0. */
-export const LAMPS = `uniform vec4 lampAt[${LAMP_LIMIT}], lampColor[${LAMP_LIMIT}], lampFades[${LAMP_LIMIT}];
-uniform vec3 lampWay[${LAMP_LIMIT}];
+export const LAMPS = `uniform vec4 lampAt[${LAMP_LIMIT}], lampColor[${LAMP_LIMIT}], lampFades[${LAMP_LIMIT}], lampWay[${LAMP_LIMIT}];
 uniform int lampCount;
 vec3 lamps(vec3 at, vec3 n, float wide) {
   vec3 sum = vec3(0.0);
@@ -32,7 +31,9 @@ vec3 lamps(vec3 at, vec3 n, float wide) {
     vec3 way = to / max(length(to), 1e-6);
     float falls = n == vec3(0.0) ? 1.0 : max(dot(n, way), 0.0);
     float inner = lampColor[i].w, outer = lampFades[i].w;
-    if (outer > -1.5) falls *= clamp((dot(-way, lampWay[i]) - outer) / max(inner - outer, 1e-5), 0.0, 1.0);
+    if (outer > -1.5) falls *= clamp((dot(-way, lampWay[i].xyz) - outer) / max(inner - outer, 1e-5), 0.0, 1.0);
+    float fade = clamp((lampAt[i].w - d) / max(lampAt[i].w - lampWay[i].w, 1e-5), 0.0, 1.0);
+    if (lampWay[i].w < lampAt[i].w) falls *= fade * fade * (3.0 - 2.0 * fade);
     sum += lampColor[i].rgb * falls / max(lampFades[i].x + d * (lampFades[i].y + d * lampFades[i].z), 1e-6);
   }
   return sum * ${LAMP_SHARE};

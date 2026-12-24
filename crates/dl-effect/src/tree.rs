@@ -8,7 +8,7 @@ use s2_particle::{List, ParticleFile};
 use serde::Serialize;
 
 use crate::info::{Child, Counts, PartState, Plays};
-use crate::open::{child, judge_drawing, lower, mark_undrawn};
+use crate::open::{child, judge_drawing, lower, mark_undrawn, DARK};
 use crate::sim::Program;
 use crate::Files;
 
@@ -48,7 +48,7 @@ fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
         for d in &drawers {
             l.parts.iter_mut().filter(|p| p.index == d.index).for_each(|p| judge_drawing(p, d, &program));
         }
-        for p in l.parts.iter_mut().filter(|p| solids.contains(&p.index)) {
+        for p in l.parts.iter_mut().filter(|p| p.class != DARK && solids.contains(&p.index)) {
             lower(p, PartState::About, "how it looks is told once the effect is open".into());
         }
         mark_undrawn(&mut l.parts, |i| solids.contains(&i) || drawers.iter().any(|d| d.index == i));

@@ -150,6 +150,9 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     }
     for (index, s) in program.lights() {
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
+            if p.class == DARK {
+                continue;
+            }
             lower(p, PartState::About, "it lights the floor, the hero and models; how bright those are is only about right, without highlights".into());
             if s.kind == LightKind::Capsule {
                 lower(p, PartState::About, "a light that is a line shines from one point".into());
@@ -167,7 +170,6 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     for (index, s) in program.round_lights() {
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
             lower(p, PartState::About, "it lights the floor, the hero and models; how bright those are is only about right, without highlights".into());
-            lower(p, PartState::About, "its light ends at once where the game lets it fade out".into());
             if s.shadows {
                 lower(p, PartState::About, "its shadows are not drawn".into());
             }
@@ -483,9 +485,12 @@ fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
     }
 }
 
+/// Makes no light in this game: nothing of it is missing.
+pub(crate) const DARK: &str = "C_OP_RenderDeferredLight";
+
 /// A renderer that runs is still not seen when the page has no way to draw it.
 pub(crate) fn mark_undrawn(parts: &mut [Part], drawn: impl Fn(usize) -> bool) {
-    for p in parts.iter_mut().filter(|p| !drawn(p.index)) {
+    for p in parts.iter_mut().filter(|p| p.class != DARK && !drawn(p.index)) {
         if matches!(p.state, PartState::Exact | PartState::About | PartState::Unsure) {
             p.state = PartState::Missing;
             p.reasons = vec!["the preview does not draw this yet".into()];

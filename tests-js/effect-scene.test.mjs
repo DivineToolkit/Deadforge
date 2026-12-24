@@ -148,11 +148,11 @@ test("a surface names only what it needs", () => {
 
 test("of too many lights the strongest count", () => {
   const u = lampUniforms();
-  const lamp = (x, red) => Float32Array.from({ length: 15 }, (_, i) => ({ 0: x, 3: 10, 4: red, 13: -2, 14: -2 })[i] ?? 0);
+  const lamp = (x, red) => Float32Array.from({ length: 16 }, (_, i) => ({ 0: x, 3: 10, 4: red, 13: -2, 14: -2 })[i] ?? 0);
   setLamps(u, Array.from({ length: 12 }, (_, i) => lamp(i, i)));
   assert.deepEqual([u.lampCount.value, u.lampAt.value[0], u.lampColor.value[0], u.lampFades.value[3]], [8, 11, 11, -2]);
-  setLamps(u, [Float32Array.from({ length: 15 }, (_, i) => i)]);
-  assert.deepEqual([[...u.lampColor.value.subarray(0, 4)], [...u.lampFades.value.subarray(0, 4)]], [[4, 5, 6, 13], [7, 8, 9, 14]], "the inner angle, then the outer one");
+  setLamps(u, [Float32Array.from({ length: 16 }, (_, i) => i)]);
+  assert.deepEqual([[...u.lampColor.value.subarray(0, 4)], [...u.lampFades.value.subarray(0, 4)], [...u.lampWay.value.subarray(0, 4)]], [[4, 5, 6, 13], [7, 8, 9, 14], [10, 11, 12, 15]], "the inner angle, the outer one, then where it fades");
   setLamps(u, []);
   assert.equal(u.lampCount.value, 0);
 });
@@ -193,7 +193,7 @@ test("models and cables give their memory back", () => {
 
 test("the light of an effect goes with it", () => {
   const lamps = lampUniforms();
-  setLamps(lamps, [new Float32Array(15)]);
+  setLamps(lamps, [new Float32Array(16)]);
   const scene = Object.assign(Object.create(EffectScene.prototype), { layers: [], cables: [], statues: [], ground: new Floor(lamps), lamps, uploads: null });
   scene.clear();
   assert.equal(lamps.lampCount.value, 0);

@@ -748,14 +748,14 @@ fn lamp(s: &LightSettings, p: &LightParams, r: &LightRecord) -> [f32; LAMP] {
     };
     let [inner, outer] = if s.kind == LightKind::Spot { p.cone.map(|a| a.to_radians().cos()) } else { [-2.0; 2] };
     let ([x, y, z], [red, green, blue], [a, b, e]) = (r.position, r.color, if s.kind == LightKind::Spot { r.to } else { [0.0; 3] });
-    [x, y, z, r.range, red, green, blue, c, l, q, a, b, e, inner, outer]
+    [x, y, z, r.range, red, green, blue, c, l, q, a, b, e, inner, outer, r.range]
 }
 
 /// One that fades with the square of the distance.
 fn round_lamp(r: &OmniRecord) -> [f32; LAMP] {
     let [inner, outer] = if r.cone[1] < 180.0 { r.cone.map(|a| a.to_radians().cos()) } else { [-2.0; 2] };
     let ([x, y, z], [red, green, blue], [a, b, e]) = (r.position, r.color, r.direction);
-    [x, y, z, r.range, red, green, blue, 0.0, 0.0, 1.0, a, b, e, inner, outer]
+    [x, y, z, r.range, red, green, blue, 0.0, 0.0, 1.0, a, b, e, inner, outer, r.fade]
 }
 
 /// The numbers and vectors of a cable by the names its material reads them by.
@@ -1022,7 +1022,7 @@ mod tests {
             let s = LightSettings::default();
             let mut p = LightParams::default();
             p.linearity = linearity;
-            let [.., c, l, q, _, _, _, inner, _] = lamp(&s, &p, &r);
+            let [.., c, l, q, _, _, _, inner, _, _] = lamp(&s, &p, &r);
             assert!((1.0 / (c + 100.0 * l + 10_000.0 * q) - 1.0).abs() < 1e-5 && inner < -1.0);
         }
     }
@@ -1088,11 +1088,19 @@ mod tests {
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0 }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5 }, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v6.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v7.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();
         }
         assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_round_light_carries_its_fade() {
+        let l = round_lamp(&OmniRecord { range: 10.0, fade: 4.0, cone: [180.0; 2], ..OmniRecord::default() });
+        assert_eq!((l[3], &l[7..10], l[14], l[15]), (10.0, &[0.0, 0.0, 1.0][..], -2.0, 4.0));
+        let spot = round_lamp(&OmniRecord { cone: [0.0, 90.0], ..OmniRecord::default() });
+        assert!(spot[13] == 1.0 && spot[14].abs() < 1e-6);
     }
 }

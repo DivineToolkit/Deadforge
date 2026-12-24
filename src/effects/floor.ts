@@ -168,7 +168,7 @@ void main() { shown = vec4(color * 0.045 + min(lamps(at, normalize(faces), 0.0) 
   });
 }
 
-/** The lights of a frame, the strongest first when there are too many. Each is 15 numbers. */
+/** The lights of a frame, the strongest first when there are too many. Each is 16 numbers. */
 export function setLamps(u: LampUniforms, lamps: Float32Array[]) {
   const strength = (l: Float32Array) => Math.max(l[4], l[5], l[6]) * l[3];
   const used = (lamps.length > LAMP_LIMIT ? [...lamps].sort((a, b) => strength(b) - strength(a)) : lamps).slice(0, LAMP_LIMIT);
@@ -177,6 +177,6 @@ export function setLamps(u: LampUniforms, lamps: Float32Array[]) {
     u.lampAt.value.set(l.subarray(0, 4), i * 4);
     u.lampColor.value.set([l[4], l[5], l[6], l[13]], i * 4);
     u.lampFades.value.set([l[7], l[8], l[9], l[14]], i * 4);
-    u.lampWay.value.set(l.subarray(10, 13), i * 3);
+    u.lampWay.value.set([l[10], l[11], l[12], l[15]], i * 4);
   });
 }

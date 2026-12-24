@@ -1,6 +1,6 @@
 // The binary replies of `crates/dl-effect`: frames of records, textures and models. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x36584644; // "DFX6"
+const FRAMES = 0x37584644; // "DFX7"
 const TEXTURE = 0x31544644; // "DFT1"
 const MODEL = 0x314d4644; // "DFM1"
 
@@ -58,7 +58,7 @@ export type CableBatch = Pick<Batch, "renderer" | "count" | "floats" | "bytes"> 
   values: Float32Array<ArrayBuffer>;
 };
 /** Floats of one light: place, range, colour, c, l and q of its fall, direction, cosines of a spot. */
-export const LAMP_VALUES = 15;
+export const LAMP_VALUES = 16;
 export type LampBatch = { renderer: number; lamps: Float32Array<ArrayBuffer>[] };
 /** Middle and reach, three rows into its box, colour, glow, edge, cut, softness, strength of colour and glow, mask, greyness. */
 export const MARK_VALUES = 28;

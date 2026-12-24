@@ -214,11 +214,6 @@ fn a_change_goes_on_from_the_moment_shown_when_that_costs_little() {
     // Too far on: from the start, and no refusal.
     assert_eq!(s.change(change(1e9, 60.0)), Ok(Changed { generation: 3, tick: 0, caught_up: false }));
     assert_eq!(read(&s.frames(0, 1).unwrap()).0, 3);
-    // Few steps, each with much to do.
-    let mut many = burst(20_000, GLOW);
-    many.retain(|(k, _)| *k != "m_Operators");
-    let s = open(files(many)).play().unwrap().unwrap();
-    assert_eq!(s.change(change(60.0, 60.0)), Ok(Changed { generation: 1, tick: 0, caught_up: false }));
 }
 
 #[test]
@@ -606,7 +601,12 @@ fn an_index_says_what_uses_what_and_what_plays() {
 
 #[test]
 fn what_draws_models_and_lights_is_not_listed_as_missing() {
-    for (renderer, plays) in [("C_OP_RenderModels", Plays::Fully), ("C_OP_RenderStandardLight", Plays::Fully), ("C_OP_RenderText", Plays::Nothing)] {
+    for (renderer, plays) in [
+        ("C_OP_RenderModels", Plays::Fully),
+        ("C_OP_RenderStandardLight", Plays::Fully),
+        ("C_OP_RenderDeferredLight", Plays::Alike),
+        ("C_OP_RenderText", Plays::Nothing),
+    ] {
         let mut m = burst(1, GLOW);
         m.retain(|(k, _)| *k != "m_Renderers");
         m.push(("m_Renderers", arr(vec![class(renderer, vec![])])));

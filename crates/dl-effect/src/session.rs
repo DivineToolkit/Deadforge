@@ -453,3 +453,23 @@ fn named(o: &Off) -> Result<sim::Off, String> {
     let list = List::from_key(&o.list).ok_or_else(|| format!("{} is no list of an effect.", o.list))?;
     Ok((o.system, list, o.index))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sim::{Program, Sizes};
+    use crate::testutil::{burst, effect, files, GLOW};
+
+    #[test]
+    fn what_takes_too_long_to_catch_up_with_starts_over() {
+        let file = s2_particle::ParticleFile::read(&effect(burst(5, GLOW))).unwrap();
+        let program = Program::build(&file).unwrap();
+        let source = Source::One { file: Box::new(file), program, sizes: Sizes::default() };
+        let scene = Scene::new(files(burst(5, GLOW)));
+        let mut r = Runner::new(source, Vec::new(), Tables::stand_in(), Vec::new(), Stand::default(), scene).unwrap();
+        let long = Duration::from_secs(3600);
+        assert!(!r.catch_up(10, (100, Duration::ZERO)) && r.tick == 0);
+        assert!(!r.catch_up(101, (100, long)) && r.tick == 0);
+        assert!(r.catch_up(100, (100, long)) && r.tick == 100);
+    }
+}
