@@ -7,14 +7,13 @@ async function build(): Promise<Kit> {
   const THREE = await import("three");
   const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
   const { characterShader } = await import("./characterShader");
+  const { gameLight } = await import("./gameLight");
   const { RoomEnvironment } = await import("three/examples/jsm/environments/RoomEnvironment.js");
   const SIZE = 320;
   const canvas = new OffscreenCanvas(SIZE, SIZE);
   const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
   r.setSize(SIZE, SIZE, false);
   r.outputColorSpace = THREE.SRGBColorSpace;
-  r.toneMapping = THREE.ACESFilmicToneMapping;
-  r.toneMappingExposure = 1.1;
   r.setClearColor(0, 0);
   const scene = new THREE.Scene();
   const pm = new THREE.PMREMGenerator(r);
@@ -27,6 +26,7 @@ async function build(): Promise<Kit> {
   const rim = new THREE.DirectionalLight(0xb27cff, 1.4);
   rim.position.set(-3, 2.5, -3.5);
   scene.add(rim);
+  gameLight(r, scene, 1.05);
   const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 5000);
   const loader = new GLTFLoader();
   return {

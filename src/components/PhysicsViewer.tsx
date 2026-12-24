@@ -4,6 +4,7 @@
 //
 // This replays a single clip. Runtime graph blending and world interactions can still differ.
 import { characterShader } from "./characterShader";
+import { gameLight } from "./gameLight";
 import { useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import * as THREE from "three";
@@ -135,7 +136,6 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.setClearColor(0x000000, 0);
   hostEl.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
@@ -150,6 +150,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   const rim = new THREE.DirectionalLight(0xb27cff, 1.0);
   rim.position.set(-3, 2.5, -3.5);
   scene.add(rim);
+  gameLight(renderer, scene, 0.95);
   const grid = new THREE.GridHelper(6, 30, 0x4a2f6e, 0x221c2e);
   (grid.material as THREE.Material).transparent = true;
   (grid.material as THREE.Material).opacity = 0.6;

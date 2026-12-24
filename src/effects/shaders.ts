@@ -17,26 +17,28 @@ export const lampUniforms = (): LampUniforms => ({
   lampWay: { value: new Float32Array(LAMP_LIMIT * 4) },
   lampCount: { value: 0 },
 });
-/** What a surface gives back of a light that shines straight on it, spread evenly: 1 / pi. Likely, not proven. */
+/** What a surface gives back of a standard light, spread evenly: 1 / pi. Likely, not proven. Of a round light it is all. */
 const LAMP_SHARE = 0.3183;
-/** Light at a place of a surface that faces `n`; of something round and `wide` when `n` is 0. */
+/** Light at a place of a surface that faces `n`. The game's sprites have no `n` and only get round lights. */
 export const LAMPS = `uniform vec4 lampAt[${LAMP_LIMIT}], lampColor[${LAMP_LIMIT}], lampFades[${LAMP_LIMIT}], lampWay[${LAMP_LIMIT}];
 uniform int lampCount;
 vec3 lamps(vec3 at, vec3 n, float wide) {
   vec3 sum = vec3(0.0);
   for (int i = 0; i < lampCount; i++) {
+    bool omni = lampFades[i].xyz == vec3(0.0, 0.0, 1.0);
+    if (!omni && n == vec3(0.0)) continue;
     vec3 to = lampAt[i].xyz - at;
     float d = max(length(vec2(length(to), wide)), 1.0);
     if (d > lampAt[i].w) continue;
     vec3 way = to / max(length(to), 1e-6);
-    float falls = n == vec3(0.0) ? 1.0 : max(dot(n, way), 0.0);
+    float falls = (n == vec3(0.0) ? 1.0 : max(dot(n, way), 0.0)) * (omni ? 1.0 : ${LAMP_SHARE});
     float inner = lampColor[i].w, outer = lampFades[i].w;
     if (outer > -1.5) falls *= clamp((dot(-way, lampWay[i].xyz) - outer) / max(inner - outer, 1e-5), 0.0, 1.0);
     float fade = clamp((lampAt[i].w - d) / max(lampAt[i].w - lampWay[i].w, 1e-5), 0.0, 1.0);
     if (lampWay[i].w < lampAt[i].w) falls *= fade * fade * (3.0 - 2.0 * fade);
     sum += lampColor[i].rgb * falls / max(lampFades[i].x + d * (lampFades[i].y + d * lampFades[i].z), 1e-6);
   }
-  return sum * ${LAMP_SHARE};
+  return sum;
 }`;
 
 const list = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join("\n");
@@ -441,7 +443,7 @@ out vec4 shown;
 void main() { shown = texture(own, uv) * weights.x + texture(wider, uv) * weights.y; }`;
 
 /** The game's curve on the normal map, measured there on 19 greys and 3 brighter squares. */
-const CURVE = { a: 0.3538, b: 0.3258, cb: 0.082362, df: 0.544672, white: 15.998, end: 0.953906, bloom: 2.8, frame: 5.22209 };
+export const CURVE = { a: 0.3538, b: 0.3258, cb: 0.082362, df: 0.544672, white: 15.998, end: 0.953906, bloom: 2.8, frame: 5.22209 };
 
 /** The linear light that the curve turns into `seen`, also linear and below 1. */
 export function beforeCurve(seen: number): number {

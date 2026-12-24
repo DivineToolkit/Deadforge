@@ -1,4 +1,5 @@
 import { characterShader } from "./characterShader";
+import { gameLight } from "./gameLight";
 import ShaderToggle, { useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
@@ -67,9 +68,6 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  // Film-like tone mapping keeps bright highlights from clipping to flat white.
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
   renderer.setClearColor(0x000000, 0);
   host.appendChild(renderer.domElement);
 
@@ -91,6 +89,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   const rim = new THREE.DirectionalLight(0xb27cff, 1.1);
   rim.position.set(-3, 2.5, -3.5);
   scene.add(rim);
+  gameLight(renderer, scene);
 
   // Soft contact shadow: one blurred disc under the feet (no shadow maps to render).
   const shadowTex = (() => {

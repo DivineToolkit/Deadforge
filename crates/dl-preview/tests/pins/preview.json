@@ -241,13 +241,11 @@
   "listed": ["models/heroes_staging/digger/materials/digger_rider_gun.vmat","models/heroes_staging/digger/materials/digger_rider_shape.vmat","models/heroes_staging/digger/materials/digger_shape.vmat"],
   "materials": {
    "digger_rider_gun.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.059,0.02,0.02,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -262,13 +260,11 @@
     "rough": 1.0
    },
    "digger_rider_shape.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.055,0.016,0.016,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -283,13 +279,11 @@
     "rough": 1.0
    },
    "digger_shape.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.082,0.027,0.027,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1058,14 +1052,12 @@
   "listed": ["models/heroes_staging/haze/materials/haze_backpack.vmat","models/heroes_staging/haze/materials/hazev2.vmat","models/heroes_staging/haze/materials/hazev2_head.vmat","models/heroes_staging/haze/materials/hazev2_headsmoke.vmat","models/heroes_staging/haze_v2/materials/haze_v2_gun.vmat"],
   "materials": {
    "haze_backpack.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureRimLightMask1": [0.581,0.581,0.581,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.039,0.016,0.016,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1080,14 +1072,12 @@
     "rough": 1.0
    },
    "haze_v2_gun.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureRimLightMask1": [0.453,0.453,0.453,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1102,13 +1092,12 @@
     "rough": 1.0
    },
    "hazev2.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.447,0.208,0.071,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1123,14 +1112,13 @@
     "rough": 1.0
    },
    "hazev2_head.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureRimLightMask1": [0.0,0.0,0.0,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1146,6 +1134,7 @@
    },
    "hazev2_headsmoke.vmat": {
     "F_DISABLE_NPR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureRimLightMask1": [0.0,0.0,0.0,0.0],
     "alpha": "MASK",
@@ -1391,7 +1380,6 @@
   "listed": ["models/heroes_staging/kelvin/materials/kelvin_gun.vmat","models/heroes_staging/kelvin_explorer/materials/kelvin_explorer_backpack.vmat","models/heroes_staging/kelvin_explorer/materials/kelvin_explorer_eye.vmat","models/heroes_staging/kelvin_explorer/materials/kelvin_explorer_head.vmat","models/heroes_staging/kelvin_explorer/materials/kelvin_explorer_lower.vmat","models/heroes_staging/kelvin_explorer/materials/kelvin_explorer_upper.vmat"],
   "materials": {
    "kelvin_explorer_backpack.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
@@ -1401,7 +1389,6 @@
       "emissiveStrength": 4.004
      }
     },
-    "g_vSolidOutlineTint1": [0.173,0.267,0.478,0.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -1436,13 +1423,11 @@
     "rough": 1.0
    },
    "kelvin_explorer_head.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.039,0.098,0.161,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1457,13 +1442,11 @@
     "rough": 1.0
    },
    "kelvin_explorer_lower.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.173,0.267,0.478,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1478,13 +1461,11 @@
     "rough": 1.0
    },
    "kelvin_explorer_upper.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.173,0.267,0.478,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1612,13 +1593,11 @@
   "listed": ["models/heroes_staging/shiv/materials/shiv_body.vmat","models/heroes_staging/shiv/materials/shiv_gun.vmat","models/heroes_staging/shiv/materials/shiv_hair.vmat","models/heroes_staging/shiv/materials/shiv_head.vmat","models/heroes_staging/shiv/materials/shiv_jacket.vmat","models/heroes_staging/shiv/materials/shiv_legs.vmat","models/heroes_staging/shiv/materials/shiv_mods.vmat","models/heroes_staging/shiv/materials/shiv_reliquary.vmat","models/heroes_staging/shiv/materials/shiv_reliquary_gem.vmat","models/heroes_staging/shiv/materials/shiv_skin.vmat"],
   "materials": {
    "shiv_body.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.078,0.027,0.027,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1633,13 +1612,11 @@
     "rough": 1.0
    },
    "shiv_gun.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.055,0.024,0.024,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1654,14 +1631,12 @@
     "rough": 1.0
    },
    "shiv_hair.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [1.0,1.0,1.0,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.047,0.012,0.012,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1676,13 +1651,11 @@
     "rough": 1.0
    },
    "shiv_head.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.082,0.027,0.027,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1697,13 +1670,11 @@
     "rough": 1.0
    },
    "shiv_jacket.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.086,0.031,0.031,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1718,13 +1689,11 @@
     "rough": 1.0
    },
    "shiv_legs.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.09,0.031,0.031,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1739,13 +1708,11 @@
     "rough": 1.0
    },
    "shiv_mods.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.043,0.012,0.012,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1760,13 +1727,11 @@
     "rough": 1.0
    },
    "shiv_reliquary.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1801,13 +1766,11 @@
     "rough": 1.0
    },
    "shiv_skin.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.071,0.02,0.02,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2116,14 +2079,12 @@
   "listed": ["models/heroes_staging/viscous/materials/black.vmat","models/heroes_staging/viscous/materials/viscous_body.vmat","models/heroes_staging/viscous/materials/viscous_eyes.vmat","models/heroes_staging/viscous/materials/viscous_glass.vmat","models/heroes_staging/viscous/materials/viscous_head.vmat","models/heroes_staging/viscous/materials/viscous_outline.vmat","models/heroes_staging/viscous/materials/viscous_swatches.vmat"],
   "materials": {
    "black.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureRimLightMask1": [0.556,0.556,0.556,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2157,6 +2118,7 @@
     "metal": 1.0,
     "pictures": {
      "color": [4,4,[120.0,234.0,126.0,255.0]],
+     "g_tGlass": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -2174,7 +2136,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2196,7 +2157,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2232,6 +2192,7 @@
     "metal": 1.0,
     "pictures": {
      "color": [256,256,[52.0,233.0,68.0,255.0]],
+     "g_tGlass": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -2248,7 +2209,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2392,14 +2352,12 @@
   "listed": ["models/heroes_staging/viscous/materials/black.vmat","models/heroes_staging/viscous/materials/viscous_ball.vmat","models/heroes_staging/viscous/materials/viscous_outline.vmat","models/heroes_staging/viscous/materials/viscous_swatches.vmat"],
   "materials": {
    "black.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureRimLightMask1": [0.556,0.556,0.556,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2435,6 +2393,7 @@
     "metal": 1.0,
     "pictures": {
      "color": [4,4,[120.0,234.0,126.0,255.0]],
+     "g_tGlass": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprOutlineMask": [4,4,[255.0,255.0,255.0,255.0]],
      "g_tNprTransmissiveColor": [16,16,[0.0,0.0,0.0,0.0]],
      "g_tTintMaskRimLightMask": [4,4,[255.0,255.0,0.0,255.0]],
@@ -2451,7 +2410,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2480,12 +2438,12 @@
   "listed": ["models/heroes_wip/abrams/abrams_book/materials/abrams_book.vmat","models/heroes_wip/abrams/materials/abrams_coat.vmat","models/heroes_wip/abrams/materials/abrams_gun.vmat","models/heroes_wip/abrams/materials/abrams_head.vmat","models/heroes_wip/abrams/materials/abrams_lower_body.vmat","models/heroes_wip/abrams/materials/abrams_teeth.vmat","models/heroes_wip/abrams/materials/abrams_upper_body.vmat"],
   "materials": {
    "abrams_book.vmat": {
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2500,7 +2458,7 @@
     "rough": 1.0
    },
    "abrams_coat.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [0.908,0.908,0.908,0.0],
     "TextureRimLightMask1": [0.345,0.345,0.345,0.0],
@@ -2508,7 +2466,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.776,0.337,0.082,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2523,7 +2480,7 @@
     "rough": 1.0
    },
    "abrams_gun.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [0.916,0.916,0.916,0.0],
     "TextureRimLightMask1": [0.373,0.373,0.373,0.0],
@@ -2531,7 +2488,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.506,0.22,0.055,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2546,7 +2502,7 @@
     "rough": 1.0
    },
    "abrams_head.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [0.877,0.877,0.877,0.0],
     "TextureRimLightMask1": [0.327,0.327,0.327,0.0],
@@ -2558,7 +2514,6 @@
       "emissiveStrength": 1.018
      }
     },
-    "g_vSolidOutlineTint1": [0.776,0.337,0.082,0.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -2574,7 +2529,7 @@
     "rough": 1.0
    },
    "abrams_lower_body.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [0.9,0.9,0.9,0.0],
     "TextureRimLightMask1": [0.325,0.325,0.325,0.0],
@@ -2582,7 +2537,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.776,0.337,0.082,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -2618,7 +2572,7 @@
     "rough": 1.0
    },
    "abrams_upper_body.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [0.907,0.907,0.907,0.0],
     "TextureRimLightMask1": [0.365,0.365,0.365,0.0],
@@ -2626,7 +2580,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.776,0.337,0.082,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3210,13 +3163,11 @@
   "listed": ["models/heroes_wip/familiar/materials/familiar_accessories.vmat","models/heroes_wip/familiar/materials/familiar_body.vmat","models/heroes_wip/familiar/materials/familiar_clothes.vmat","models/heroes_wip/familiar/materials/familiar_eyes.vmat","models/heroes_wip/familiar/materials/familiar_head.vmat"],
   "materials": {
    "familiar_accessories.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.412,0.412,0.412,1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3231,14 +3182,12 @@
     "rough": 1.0
    },
    "familiar_body.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [1.0,1.0,1.0,0.0],
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.365,0.404,0.937,1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -3254,13 +3203,11 @@
     "rough": 1.0
    },
    "familiar_clothes.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.718,0.388,0.431,1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3295,7 +3242,6 @@
     "rough": 1.0
    },
    "familiar_head.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
@@ -3305,7 +3251,6 @@
       "emissiveStrength": 1.131
      }
     },
-    "g_vSolidOutlineTint1": [0.365,0.404,0.937,1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -3537,7 +3482,6 @@
   "listed": ["models/heroes_staging/ghost/materials/ghost3_pistol.vmat","models/heroes_wip/geist/materials/geist_arm.vmat","models/heroes_wip/geist/materials/geist_armglow.vmat","models/heroes_wip/geist/materials/geist_clothes.vmat","models/heroes_wip/geist/materials/geist_hair.vmat","models/heroes_wip/geist/materials/geist_head.vmat","models/heroes_wip/geist/materials/geist_shawl_base.vmat","models/heroes_wip/geist/materials/geist_shawl_test.vmat"],
   "materials": {
    "geist_arm.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [1.0,1.0,1.0,0.0],
     "TextureRimLightMask1": [0.535,0.535,0.535,0.0],
@@ -3545,7 +3489,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": true,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.016,0.224,0.039,0.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -3586,7 +3529,6 @@
     "rough": 1.0
    },
    "geist_clothes.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [0.783,0.783,0.783,0.0],
     "TextureRimLightMask1": [1.0,1.0,1.0,0.0],
@@ -3594,7 +3536,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": true,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.145,0.063,0.063,1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3609,7 +3550,6 @@
     "rough": 1.0
    },
    "geist_hair.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [1.0,1.0,1.0,0.0],
     "TextureRimLightMask1": [1.0,1.0,1.0,0.0],
@@ -3617,7 +3557,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.431,0.2,0.2,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3639,7 +3578,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3698,13 +3636,11 @@
     "rough": 1.0
    },
    "ghost3_pistol.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
     "F_USE_NPR_LIGHTING": 1,
     "alpha": "OPAQUE",
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.102,0.102,0.102,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3878,7 +3814,7 @@
   "listed": ["models/heroes_wip/ratking/materials/ratking_vc.vmat"],
   "materials": {
    "ratking_vc.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [0.902,0.902,0.902,0.0],
     "TextureRimLightMask1": [0.248,0.248,0.248,0.0],
@@ -3886,7 +3822,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": true,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.698,0.231,0.075,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -4027,6 +3962,7 @@
     "metal": 1.0,
     "pictures": {
      "color": [4,4,[255.0,255.0,255.0,255.0]],
+     "g_tGlass": [4,4,[255.0,255.0,255.0,255.0]],
      "metal and rough": [256,256,[0.0,56.0,0.0,255.0]],
      "normal": [256,256,[128.0,128.0,255.0,255.0]],
      "occlusion": [4,4,[255.0,255.0,255.0,255.0]]
@@ -4140,7 +4076,7 @@
   "listed": ["materials/dev/vertcolor_gradient_glow.vmat","models/props_gameplay/powerup_tomes/materials/powerup_weapon_tome.vmat"],
   "materials": {
    "powerup_weapon_tome.vmat": {
-    "F_SOLID_COLOR_OUTLINE": 1,
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1,
     "F_USE_NPR_LIGHTING": 1,
     "TextureNprOutlineMask1": [0.902,0.902,0.902,0.0],
     "TextureRimLightMask1": [0.136,0.136,0.136,0.0],
@@ -4148,7 +4084,6 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
-    "g_vSolidOutlineTint1": [0.463,0.145,0.031,0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {

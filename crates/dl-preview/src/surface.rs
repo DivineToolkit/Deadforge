@@ -314,9 +314,13 @@ impl Default for Look {
 }
 
 /// The names the page's character shading reads.
-const EXTRA_INTS: [&str; 3] = ["F_USE_NPR_LIGHTING", "F_SOLID_COLOR_OUTLINE", "F_DISABLE_NPR_OUTLINE"];
-const EXTRA_VECTORS: [&str; 3] = ["g_vSolidOutlineTint1", "TextureNprOutlineMask1", "TextureRimLightMask1"];
+const EXTRA_INTS: [&str; 3] = ["F_USE_NPR_LIGHTING", "F_DISABLE_NPR_OUTLINE", "F_NO_SPECULAR_AT_FULL_ROUGHNESS"];
+/// Of the outline, when the material sets its own.
+const THICKNESS: &str = "g_flOverrideNprOutlineThickness1";
+const EXTRA_VECTORS: [&str; 2] = ["TextureNprOutlineMask1", "TextureRimLightMask1"];
 const EXTRA_TEXTURES: [&str; 3] = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"];
+/// How much of a glass is glass.
+const GLASS: &str = "g_tGlass";
 
 /// The functions the page's `valueAt` knows.
 const PAGE_FUNCTIONS: [&str; 10] = ["sin", "cos", "abs", "frac", "floor", "saturate", "clamp", "lerp", "min", "max"];
@@ -551,6 +555,7 @@ fn look(m: &Material) -> Look {
     for name in EXTRA_TEXTURES {
         put(name, p.texture(&[name]).map(Picture::Plain));
     }
+    put(GLASS, p.texture(&[GLASS]).filter(|_| p.on("F_GLASS")).map(Picture::Plain));
     let (unlit, additive) = (p.on("F_UNLIT"), pbr && p.on("F_ADDITIVE_BLEND"));
     let mut moving = Map::new();
     let mut live = None;
@@ -601,7 +606,11 @@ fn look(m: &Material) -> Look {
         ints: EXTRA_INTS.iter().filter_map(|n| Some((n.to_string(), p.int(n)?.into()))).collect(),
         moving,
         over: 0.0,
-        vectors: EXTRA_VECTORS.iter().filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into()))).collect(),
+        vectors: EXTRA_VECTORS
+            .iter()
+            .filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into())))
+            .chain(p.on("F_OVERRIDE_NPR_OUTLINE").then(|| (THICKNESS.to_string(), json!([p.float(THICKNESS).unwrap_or(0.2)]))))
+            .collect(),
         pictures,
     }
 }
@@ -737,7 +746,7 @@ impl Look {
         if self.both_sides {
             m["doubleSided"] = true.into();
         }
-        let textures: Map<String, Json> = EXTRA_TEXTURES.iter().filter_map(|n| Some((n.to_string(), texture(n)?.into()))).collect();
+        let textures: Map<String, Json> = EXTRA_TEXTURES.iter().chain([&GLASS]).filter_map(|n| Some((n.to_string(), texture(n)?.into()))).collect();
         if let Some(mut glow) = self.live.take() {
             if let Some(mask) = texture("glow mask") {
                 glow["mask"] = mask.into();
@@ -1538,20 +1547,28 @@ mod tests {
 
     #[test]
     fn extras_hold_only_what_the_page_reads() {
-        let ints = [("F_USE_NPR_LIGHTING", 1), ("F_DISABLE_NPR_OUTLINE", 1), ("F_GLASS", 0)];
+        let ints = [("F_USE_NPR_LIGHTING", 1), ("F_DISABLE_NPR_OUTLINE", 1), ("F_NO_SPECULAR_AT_FULL_ROUGHNESS", 1), ("F_GLASS", 0)];
         let vectors =
             [("g_vSolidOutlineTint1", [0.5; 4]), ("TextureNprOutlineMask1", [1.0; 4]), ("TextureRimLightMask1", [0.0; 4]), ("g_vColorTint1", [1.0; 4])];
         let slots = [("g_tNprOutlineMask", "t.vtex"), ("g_tTintMaskRimLightMask", "t.vtex"), ("g_tNprTransmissiveColor", "n.vtex"), ("g_tColor", "t.vtex")];
         let m = made(material("pbr.vfx", &ints, &[], &vectors, &slots), &[("t", 8, RED), ("n", 8, FLAT)]);
         let x = m.at("extras/source2");
-        assert_eq!(x["ints"], json!({ "F_USE_NPR_LIGHTING": 1, "F_DISABLE_NPR_OUTLINE": 1 }));
-        assert_eq!(x["vectors"]["g_vSolidOutlineTint1"], json!([0.5, 0.5, 0.5, 0.5]));
-        assert_eq!(x["vectors"].as_object().unwrap().len(), 3);
+        assert_eq!(x["ints"], json!({ "F_USE_NPR_LIGHTING": 1, "F_DISABLE_NPR_OUTLINE": 1, "F_NO_SPECULAR_AT_FULL_ROUGHNESS": 1 }));
+        assert_eq!(x["vectors"]["TextureNprOutlineMask1"], json!([1.0, 1.0, 1.0, 1.0]));
+        assert_eq!(x["vectors"].as_object().unwrap().len(), 2);
         assert_eq!(x["textures"].as_object().unwrap().len(), 3);
         assert_eq!(m.picture("extras/source2/textures/g_tNprTransmissiveColor"), Some((8, FLAT)));
         // One picture for both masks.
         assert_eq!(x["textures"]["g_tNprOutlineMask"], x["textures"]["g_tTintMaskRimLightMask"]);
         assert!(made(material("pbr.vfx", &[], &[], &[], &[]), &[]).at("extras").is_null());
+        let glass = |on| made(material("pbr.vfx", &[("F_GLASS", on)], &[], &[], &[(GLASS, "t.vtex")]), &[("t", 8, RED)]).at("extras/source2/textures").clone();
+        assert_eq!((glass(1).as_object().map(Map::len), glass(0).as_object().map_or(0, Map::len)), (Some(1), 0));
+        // The outline's thickness counts with its flag only.
+        let thick = |on, set: &[(&str, f32)]| {
+            let ints = [("F_USE_NPR_LIGHTING", 1), ("F_OVERRIDE_NPR_OUTLINE", on)];
+            made(material("pbr.vfx", &ints, set, &[], &[]), &[]).at("extras/source2")["vectors"][THICKNESS].clone()
+        };
+        assert_eq!((thick(1, &[(THICKNESS, 0.5)]), thick(1, &[]), thick(0, &[(THICKNESS, 0.5)])), (json!([0.5]), json!([0.2_f32]), Json::Null));
     }
 
     #[test]

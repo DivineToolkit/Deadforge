@@ -148,12 +148,12 @@ fn material(j: &Value, bin: &[u8], m: &Value) -> Value {
     }
     // What the character shading reads, under whichever name it is kept.
     if let Some(x) = m["extras"].as_object().and_then(|o| o.values().next()) {
-        for slot in ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"] {
+        for slot in ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor", "g_tGlass"] {
             if !x["textures"][slot].is_null() {
                 pictures.insert(slot.into(), picture(j, bin, &x["textures"][slot]));
             }
         }
-        for name in ["F_USE_NPR_LIGHTING", "F_SOLID_COLOR_OUTLINE", "F_DISABLE_NPR_OUTLINE"] {
+        for name in ["F_USE_NPR_LIGHTING", "F_DISABLE_NPR_OUTLINE", "F_NO_SPECULAR_AT_FULL_ROUGHNESS"] {
             if let Some(v) = x["ints"].get(name) {
                 out.insert(name.into(), v.clone());
             }
@@ -163,8 +163,13 @@ fn material(j: &Value, bin: &[u8], m: &Value) -> Value {
                 out.insert(name.into(), json!(round(v, 3)));
             }
         }
-        for name in ["g_vSolidOutlineTint1", "TextureNprOutlineMask1", "TextureRimLightMask1", "g_vSelfIllumFresnelMaskTint1", "g_vSelfIllumFresnelMaskRange1"]
-        {
+        for name in [
+            "g_flOverrideNprOutlineThickness1",
+            "TextureNprOutlineMask1",
+            "TextureRimLightMask1",
+            "g_vSelfIllumFresnelMaskTint1",
+            "g_vSelfIllumFresnelMaskRange1",
+        ] {
             if x["vectors"][name].is_array() {
                 out.insert(name.into(), rounded(&floats(&x["vectors"][name], &[]), 3));
             }

@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Color, CustomBlending, Mesh, MeshBasicMaterial, MeshStandardMaterial, OneFactor, Scene, ShaderLib, SRGBColorSpace, Texture } from "three";
+import { BackSide, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, Scene, ShaderChunk, ShaderLib, SRGBColorSpace, Texture } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
+import { gameLight, LIGHT } from "../src/components/gameLight.ts";
 
 function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, more = {}, own = {}, Kind = MeshStandardMaterial) {
   const mat = new Kind({ map: new Texture(), ...own });
@@ -11,7 +12,7 @@ function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, 
   const parser = { json: { textures: [{}, {}, {}, {}, {}] }, getDependency };
   let draws = 0;
   const effect = characterShader({ scene, parser }, () => draws++);
-  return { mat, effect, draws: () => draws };
+  return { mat, effect, scene, draws: () => draws };
 }
 
 test("shared material loads once, tolerates missing maps and restores its hooks", async () => {
@@ -31,7 +32,6 @@ test("shared material loads once, tolerates missing maps and restores its hooks"
   mat.onBeforeCompile(shader);
   assert.match(shader.fragmentShader, /texture2D\(dfRimMap, vMapUv\).g/);
   assert.doesNotMatch(shader.fragmentShader, /texture2D\(dfShadowMap/);
-  assert.equal(shader.uniforms.dfInkMap.value, mask);
   await effect.set(false);
   assert.equal(mat.onBeforeCompile, onBeforeCompile);
   assert.equal(mat.customProgramCacheKey, customProgramCacheKey);
@@ -39,6 +39,15 @@ test("shared material loads once, tolerates missing maps and restores its hooks"
   assert.equal(calls, 3);
   effect.dispose();
   assert.equal(disposals, 1);
+});
+
+test("a fully rough material that says so has no shine", async () => {
+  const shine = async ints => (await compiled({ F_USE_NPR_LIGHTING: 1, ...ints }, {}, {})).shader.fragmentShader.replace(/\s+/g, " ");
+  const matte = await shine({ F_NO_SPECULAR_AT_FULL_ROUGHNESS: 1 });
+  // As the game: none at 1, all of it from 254 / 255 down.
+  assert.ok(matte.includes("#include <lights_fragment_end> reflectedLight.directSpecular *= dfShine; reflectedLight.indirectSpecular *= dfShine;"));
+  assert.ok(matte.includes("float dfShine = clamp(255.0 - 255.0 * roughnessFactor, 0.0, 1.0); material.diffuseColor = diffuseColor.rgb * (1.0 - metalnessFactor * dfShine);"));
+  assert.ok(!(await shine({})).includes("dfShine"));
 });
 
 test("disabling while masks load leaves the original material intact", async () => {
@@ -72,27 +81,68 @@ async function compiled(ints, vectors, more, own, Kind = MeshStandardMaterial) {
 
 test("a material without character lighting is left as it is", async () => {
   assert.equal((await compiled({})).touched, false);
-  assert.equal((await compiled({ F_SOLID_COLOR_OUTLINE: 1 })).touched, false);
+  assert.equal((await compiled({ F_DISABLE_NPR_OUTLINE: 1 })).touched, false);
 });
 
-test("an outline is off when the material says so", async () => {
-  const { shader } = await compiled({ F_USE_NPR_LIGHTING: 1, F_DISABLE_NPR_OUTLINE: 1 }, { TextureNprOutlineMask1: [0.9] });
-  assert.equal(shader.uniforms.dfOutline.value, 0);
-  assert.equal(shader.uniforms.dfInkMap.value, false);
+const inks = scene => scene.children.flatMap(o => o.children).map(o => o.material).flat();
+
+async function outlined(ints, vectors, own, mask = null) {
+  const { mat, effect, scene } = fixture(async (_, index) => (index ? null : mask), { F_USE_NPR_LIGHTING: 1, ...ints }, vectors, {}, own);
+  await effect.set(true);
+  const [ink] = inks(scene);
+  const shader = ink && { ...ShaderLib.standard, uniforms: {} };
+  ink?.onBeforeCompile(shader);
+  return { mat, effect, scene, ink, shader };
+}
+
+test("an outline is a second model around the first, gone with the shader", async () => {
+  const { effect, scene, ink, mat } = await outlined();
+  assert.equal(ink.side, BackSide);
+  assert.equal(inks(scene).length, 3);
+  assert.equal(scene.children[0].children[0].geometry, scene.children[0].geometry);
+  // A picture put in place of the first shows in the outline too.
+  mat.map = new Texture();
+  ink.onBeforeRender();
+  assert.equal(ink.map, mat.map);
+  await effect.set(false);
+  assert.equal(inks(scene).length, 0);
 });
 
-test("only a solid outline takes the material's tint, read as sRGB", async () => {
-  const tint = { g_vSolidOutlineTint1: [0.5, 0.25, 1] };
-  const solid = await compiled({ F_USE_NPR_LIGHTING: 1, F_SOLID_COLOR_OUTLINE: 1 }, tint);
-  assert.deepEqual(solid.shader.uniforms.dfTint.value, new Color().setRGB(0.5, 0.25, 1, SRGBColorSpace));
-  assert.match(solid.shader.fragmentShader, /mix\(outgoingLight, dfTint, dfEdge\)/);
-  const own = await compiled({ F_USE_NPR_LIGHTING: 1 }, tint);
-  assert.doesNotMatch(own.shader.fragmentShader, /dfTint, dfEdge/);
-  assert.match(own.shader.fragmentShader, /mix\(diffuseColor\.rgb, vec3\(0\.012, 0\.012, 0\.039\), 0\.75 \* dfEdge\)/);
-  const off = await compiled({ F_USE_NPR_LIGHTING: 1, F_SOLID_COLOR_OUTLINE: 0 }, tint);
-  assert.equal(off.shader.fragmentShader, own.shader.fragmentShader);
-  const unset = await compiled({ F_USE_NPR_LIGHTING: 1, F_SOLID_COLOR_OUTLINE: 1 });
-  assert.equal(unset.shader.uniforms.dfTint.value.r, new Color().setRGB(0.1, 0.1, 0.1, SRGBColorSpace).r);
+test("no outline without character lighting, for what is see-through, or when the material says so", async () => {
+  assert.equal((await outlined({ F_USE_NPR_LIGHTING: 0 })).ink, undefined);
+  assert.equal((await outlined({ F_DISABLE_NPR_OUTLINE: 1 })).ink, undefined);
+  assert.equal((await outlined({}, {}, { transparent: true })).ink, undefined);
+});
+
+test("an outline is as thick as in the game: 0.1 or the material's own, by its mask", async () => {
+  const thick = async (...a) => (await outlined(...a)).shader.uniforms.dfThick.value;
+  assert.equal(await thick({}, {}, {}, new Texture()), 0.1);
+  assert.equal(await thick({}, { TextureNprOutlineMask1: [0.5] }), 0.05);
+  assert.equal(await thick({}, { g_flOverrideNprOutlineThickness1: [0.3] }, {}, new Texture()), 0.3);
+  assert.match((await outlined({}, {}, {}, new Texture())).shader.vertexShader, /dfThick \* texture2D\(dfMask, uv\)\.r/);
+});
+
+test("an outline is a quarter of the material's colour and the game's ink", async () => {
+  const { shader } = await outlined({ F_SOLID_COLOR_OUTLINE: 1 }, { g_vSolidOutlineTint1: [0.5, 0.25, 1] });
+  assert.deepEqual(shader.uniforms.dfInk.value, new Color().setRGB(10 / 255, 1 / 255, 1 / 255, SRGBColorSpace));
+  assert.match(shader.fragmentShader, /mix\(diffuseColor\.rgb, dfInk, 191\.0 \/ 255\.0\)/);
+});
+
+test("glass colours what lies behind it and gets its own way back", async () => {
+  const { shader, mat, effect } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
+  assert.match(shader.fragmentShader, /dfGlass \* \(dfBehind .* - totalDiffuse\)/);
+  assert.equal(mat.transmission, 0);
+  await effect.set(false);
+  assert.equal(mat.transmission, 0.9);
+});
+
+test("the page shows light through the game's curve", () => {
+  const scene = new Scene().add(new DirectionalLight(0xffffff, 2));
+  const renderer = {};
+  gameLight(renderer, scene);
+  assert.equal(renderer.toneMapping, CustomToneMapping);
+  assert.equal(scene.children[0].intensity, 2 * LIGHT);
+  assert.match(ShaderChunk.tonemapping_pars_fragment, /toneMappingExposure \* 5\.22209 \* color/);
 });
 
 const glow = { mask: 3, tint: [1, 0.5, 0], albedo: 0.25, scale: 2 };
@@ -182,6 +232,9 @@ test("an unlit material gets the angle of view and mixes its glow without adding
 test("an additive material adds its light whatever the switch says", () => {
   for (const Kind of [MeshStandardMaterial, MeshBasicMaterial]) {
     const { mat } = fixture(async () => null, {}, {}, { additive: true, gain: 3 }, { color: new Color(0.5, 0.5, 0.5) }, Kind);
+    // Thinned out before the curve.
+    assert.ok("DF_ADDS" in mat.defines && mat.blendSrc === OneFactor);
+    assert.match(ShaderChunk.tonemapping_fragment, /^#ifdef DF_ADDS\n  gl_FragColor.rgb \*= gl_FragColor.a;/);
     assert.deepEqual([mat.blending, mat.blendDst, mat.blendDstAlpha, mat.depthWrite, mat.transparent], [CustomBlending, OneFactor, OneFactor, false, true]);
     assert.equal(mat.color.r, 1.5);
   }
