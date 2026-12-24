@@ -38,6 +38,7 @@ pub struct Session {
     path: String,
     starts: Starts,
     start: Bytes,
+    start_hash: String,
     file: ParticleFile,
     /// What the check of `file` said.
     report: Arc<Report>,
@@ -52,6 +53,7 @@ pub struct Session {
 #[derive(Debug)]
 pub struct Planned {
     label: String,
+    start: String,
     state: State,
     file: ParticleFile,
     report: Arc<Report>,
@@ -75,6 +77,16 @@ impl Planned {
         self.state.changes.len()
     }
 
+    /// The changes with this step made, to keep beside the bytes.
+    pub fn saved(&self) -> Saved {
+        Saved { start: self.start.clone(), changes: self.state.changes.clone() }
+    }
+
+    /// Whether nothing is different from the start any more, as far as the list of changes shows.
+    pub fn is_back(&self) -> bool {
+        listed(&self.state.changes).is_empty()
+    }
+
     /// What the creator should know about it.
     pub fn notes(&self) -> &[String] {
         &self.notes
@@ -86,7 +98,7 @@ impl Planned {
 pub struct Saved {
     /// BLAKE3 of the file they start from.
     start: String,
-    changes: Vec<Change>,
+    changes: Vec<Arc<Change>>,
 }
 
 /// A saved change that does not fit the file any more.
@@ -126,7 +138,19 @@ impl Session {
         // One the game does not load as it is cannot be judged after a change either.
         let report = checks::loads(&file).map_err(|w| w.refuse(NOT_OPENED))?.into();
         let now = State { bytes: bytes.clone(), changes: Vec::new() };
-        Ok(Session { path: path.to_owned(), starts, start: bytes, file, report, now, undo: Vec::new(), redo: Vec::new() })
+        Ok(Session { path: path.to_owned(), starts, start_hash: hash(&bytes), start: bytes, file, report, now, undo: Vec::new(), redo: Vec::new() })
+    }
+
+    /// Goes on where a session left off: `saved` turned `start` into `now`. Steps from before cannot be undone here.
+    pub fn resume(path: &str, start: Bytes, now: Bytes, starts: Starts, saved: &Saved) -> Result<Session, Refusal> {
+        let mut s = Session::open(path, start, starts)?;
+        if !saved.starts_from(&s.start) {
+            return Err(Why::plain("The list of changes belongs to another file.").refuse(NOT_OPENED));
+        }
+        s.file = read(&now).map_err(|w| w.refuse(NOT_OPENED))?;
+        s.report = checks::loads(&s.file).map_err(|w| w.refuse(NOT_OPENED))?.into();
+        s.now = State { bytes: now, changes: saved.changes.clone() };
+        Ok(s)
     }
 
     /// Makes saved changes again on `bytes`, which may be another version of the file. Those that do not fit are left out
@@ -134,7 +158,7 @@ impl Session {
     pub fn restore(path: &str, bytes: Bytes, starts: Starts, saved: Saved, files: &dyn Files) -> Result<(Session, Vec<Lost>), Refusal> {
         let mut s = Session::open(path, bytes, starts)?;
         let (mut file, mut lost, mut made) = (s.file.clone(), Vec::new(), Vec::new());
-        for change in saved.changes {
+        for change in saved.changes.into_iter().map(Arc::unwrap_or_clone) {
             let mut next = file.clone();
             match change.op.apply(&mut next, starts) {
                 // Another version of the file may have held another value.
@@ -175,7 +199,7 @@ impl Session {
     fn finish(&self, label: &str, file: ParticleFile, made: Vec<Change>, files: &dyn Files) -> Result<Planned, Why> {
         if same_values(&self.file.document().root, &file.document().root) {
             let (state, file, report) = (self.now.clone(), self.file.clone(), self.report.clone());
-            return Ok(Planned { label: label.to_owned(), state, file, report, changed: false, notes: Vec::new() });
+            return Ok(Planned { label: label.to_owned(), start: self.start_hash.clone(), state, file, report, changed: false, notes: Vec::new() });
         }
         let report = checks::file(&self.report, &file)?.into();
         let mut notes = checks::between(&self.path, &self.file, &file, files)?;
@@ -188,7 +212,7 @@ impl Session {
         let (bytes, file) = write(&file)?;
         let mut changes = self.now.changes.clone();
         changes.extend(made.into_iter().map(Arc::new));
-        Ok(Planned { label: label.to_owned(), state: State { bytes, changes }, file, report, changed: true, notes })
+        Ok(Planned { label: label.to_owned(), start: self.start_hash.clone(), state: State { bytes, changes }, file, report, changed: true, notes })
     }
 
     /// Makes a planned step. It must be the last one planned from the state there is now.
@@ -288,33 +312,41 @@ impl Session {
 
     /// Everything done since the start, in order.
     pub fn saved(&self) -> Saved {
-        Saved { start: hash(&self.start), changes: self.now.changes.iter().map(|c| (**c).clone()).collect() }
+        Saved { start: self.start_hash.clone(), changes: self.now.changes.clone() }
     }
 
     /// What is different now, for a creator: a value changed twice is one change, and one that is back is none.
     pub fn changes(&self) -> Vec<Change> {
-        let mut out: Vec<Change> = Vec::new();
-        // Positions before a part came, went or moved mean other parts.
-        let mut settled = 0;
-        for c in &self.now.changes {
-            let Some(at) = c.op.value_at() else {
-                out.push((**c).clone());
-                settled = out.len();
-                continue;
-            };
-            match out.iter().skip(settled).position(|o| o.op.value_at() == Some(at)).map(|i| i + settled) {
-                Some(i) => {
-                    let was = out.remove(i).was;
-                    if !was.as_ref().is_some_and(|w| c.op.restores(w)) {
-                        out.insert(i, Change { op: c.op.clone(), was });
-                    }
-                }
-                None if c.was.as_ref().is_some_and(|w: &Original| c.op.restores(w)) => {}
-                None => out.push((**c).clone()),
-            }
-        }
-        out
+        listed(&self.now.changes)
     }
+
+    pub(crate) fn report(&self) -> &Report {
+        &self.report
+    }
+}
+
+fn listed(all: &[Arc<Change>]) -> Vec<Change> {
+    let mut out: Vec<Change> = Vec::new();
+    // Positions before a part came, went or moved mean other parts.
+    let mut settled = 0;
+    for c in all {
+        let Some(at) = c.op.value_at() else {
+            out.push((**c).clone());
+            settled = out.len();
+            continue;
+        };
+        match out.iter().skip(settled).position(|o| o.op.value_at() == Some(at)).map(|i| i + settled) {
+            Some(i) => {
+                let was = out.remove(i).was;
+                if !was.as_ref().is_some_and(|w| c.op.restores(w)) {
+                    out.insert(i, Change { op: c.op.clone(), was });
+                }
+            }
+            None if c.was.as_ref().is_some_and(|w: &Original| c.op.restores(w)) => {}
+            None => out.push((**c).clone()),
+        }
+    }
+    out
 }
 
 impl Saved {
@@ -323,7 +355,11 @@ impl Saved {
         self.start == hash(bytes)
     }
 
-    pub fn changes(&self) -> &[Change] {
-        &self.changes
+    pub fn len(&self) -> usize {
+        self.changes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty()
     }
 }

@@ -25,6 +25,8 @@ const EDIT_LABELS: Record<string, string> = {
   vfx_revert: "undo recolor",
   vfx_hide: "hide effect",
   vfx_heat: "recolor",
+  effect_edit_apply: "change effect",
+  effect_edit_revert: "undo effect changes",
   texture_alpha: "add transparency",
   texture_image: "replace image",
   texture_revert: "undo texture",

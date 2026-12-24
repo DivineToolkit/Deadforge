@@ -89,6 +89,8 @@ pub struct FieldView {
     /// What the items of a list are.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<&'static str>,
+    /// It is decided for each particle, so a particle's age and values can decide it.
+    pub per_particle: bool,
     pub state: ValueState,
     pub value: Option<Field>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -129,6 +131,10 @@ fn takes(ty: Type) -> &'static str {
         Type::Class(_) | Type::Pointer(_) => "object",
         _ => "unknown",
     }
+}
+
+fn per_particle(ty: Type) -> bool {
+    matches!(ty, Type::FloatInput(c) | Type::VecInput(c) if c.starts_with("CPerParticle"))
 }
 
 fn choices(ty: Type) -> Vec<&'static str> {
@@ -203,7 +209,16 @@ impl Session {
                 // Stored as something this version has no form for.
                 let state = if value.is_none() && state != ValueState::Unknown { ValueState::Unreadable } else { state };
                 let items = if let Type::Vec(item) = f.ty { Some(takes(*item)) } else { None };
-                out.push(FieldView { field: f.name, name: field_name(f.name), takes: takes(f.ty), items, state, value, choices: choices(f.ty) });
+                out.push(FieldView {
+                    field: f.name,
+                    name: field_name(f.name),
+                    takes: takes(f.ty),
+                    items,
+                    per_particle: per_particle(f.ty),
+                    state,
+                    value,
+                    choices: choices(f.ty),
+                });
             }
             out
         })

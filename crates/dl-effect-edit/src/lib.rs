@@ -9,6 +9,7 @@ mod refusal;
 mod session;
 mod view;
 
+pub use checks::{NeedView, ProblemView};
 pub use field::{Bias, Choice, Curve, Field, FloatIn, Key, Map, Noise, Source, Stop, VecIn};
 pub use op::{At, Change, On, Op, Original, PartData, Step};
 pub use refusal::{field_name, part_name, Refusal};

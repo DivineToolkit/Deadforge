@@ -16,7 +16,7 @@ type List = { heroes: string[]; detected: string[]; all_heroes: string[]; files:
 /** A color slot and the particle file (the effect or one of its child effects) it is in. */
 type FileSlot = ColorSlot & { file: string };
 /** An effect changed in the mod: how many colors it changed, and how many could not be written. */
-type Saved = { path: string; changed: number; skipped: number; error: string | null; hidden?: boolean };
+type Saved = { path: string; changed: number; skipped: number; error: string | null; hidden?: boolean; /** Changed on this page, not only in the effect editor. */ look?: boolean };
 
 const PAGE = 12;
 
@@ -230,7 +230,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const changed = !changesNothing(recolor);
 
   const here = layerPaths.length ? layerPaths : file ? [file] : [];
-  const savedHere = here.filter((p) => saved.has(p)).length;
+  const looks = [...saved.values()].filter((x) => x.look).length;
+  const savedHere = here.filter((p) => saved.get(p)?.look).length;
   const hiddenHere = here.length > 0 && here.every((p) => saved.get(p)?.hidden || !saved.has(p)) && here.some((p) => saved.get(p)?.hidden);
   const tableSlots: FileSlot[] = layerSlots.length > 0 ? layerSlots : slots.map((x) => ({ ...x, file: file ?? "" }));
 
@@ -443,9 +444,9 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                     >
                       {hiddenHere ? "Hidden in game ✓" : "Hide in game"}
                     </button>
-                    {saved.size > 0 && <button onClick={() => void filesToVpk("recolor", { paths: [...saved.keys()] })} title="Every effect you recolored, in a VPK of its own">Extract to VPK…</button>}
+                    {saved.size > 0 && <button onClick={() => void filesToVpk("recolor", { paths: [...saved.keys()] })} title="Every effect you changed, in a VPK of its own">Extract to VPK…</button>}
                     {savedHere > 0 && <button onClick={() => revert(here)}>Undo for this effect</button>}
-                    {saved.size > 0 && <button onClick={() => revert(null)}>Undo all ({saved.size})</button>}
+                    {looks > 0 && <button onClick={() => revert(null)}>Undo all ({looks})</button>}
                   </div>
                   <p className="muted small">
                     {!changed

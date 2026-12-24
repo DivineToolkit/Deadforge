@@ -12,7 +12,8 @@ crc32fast.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# A saved number reads back as the very same one.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 s2-vpk.workspace = true
 dl-data.workspace = true
 dl-effect.workspace = true

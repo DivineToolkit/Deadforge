@@ -364,6 +364,54 @@ fn saved_changes_are_made_again() {
 }
 
 #[test]
+fn a_session_goes_on_from_its_saved_list() {
+    let (files, mut s) = (files(), session());
+    s.apply("most", vec![most(9)], &files).unwrap();
+    s.apply("end", vec![Op::Remove { target: part(List::Operators, 0, "C_OP_Decay") }], &files).unwrap();
+    let text = serde_json::to_string(&s.saved()).unwrap();
+    let saved: Saved = serde_json::from_str(&text).unwrap();
+    let mut back = Session::resume(PATH, s.start().clone(), s.bytes().clone(), Starts::ByGame, &saved).unwrap();
+    assert_eq!((back.changes(), back.bytes(), back.saved()), (s.changes(), s.bytes(), s.saved()));
+    back.apply("most", vec![most(12)], &files).unwrap();
+    assert_eq!(back.saved().len(), 3);
+    // Another start is not the one the list tells of.
+    let other = Session::resume(PATH, s.bytes().clone(), s.bytes().clone(), Starts::ByGame, &saved);
+    assert_eq!(other.err().unwrap().said, "This effect cannot be edited. The list of changes belongs to another file.");
+}
+
+#[test]
+fn open_points_come_first_and_missing_files_are_told() {
+    let smoke = file(&[(List::Initializers, "C_INIT_CreateWithinSphereTransform")], &[]);
+    let mut m = files();
+    let mut s = session();
+    let far = Field::Transform {
+        kind: Choice::Name("PT_TYPE_CONTROL_POINT".into()),
+        point: 7,
+        use_orientation: true,
+        range_max: 0,
+        growth_time: 0.0,
+        name: String::new(),
+    };
+    s.apply("far", vec![set(sphere(), &["m_TransformInput"], far)], &m).unwrap();
+    let (problems, needs) = s.judge(&m);
+    assert_eq!(problems, []);
+    let seven = needs.iter().find(|n| n.point == 7).unwrap();
+    assert_eq!(
+        (seven.is_open, seven.is_value, seven.code, seven.classes.as_slice()),
+        (true, false, None, &["C_INIT_CreateWithinSphereTransform".to_owned()][..])
+    );
+    assert!(needs.windows(2).all(|n| n[0].is_open >= n[1].is_open), "{needs:?}");
+    m.0.remove(&compiled(SMOKE));
+    let (problems, _) = s.judge(&m);
+    assert!(
+        problems.iter().any(|p| p.is_error && p.said == "The effect would need “particles/smoke.vpcf”, and neither the game nor your mod has it."),
+        "{problems:?}"
+    );
+    m.0.insert(compiled(SMOKE), smoke.write().unwrap());
+    assert_eq!(s.judge(&m).0, []);
+}
+
+#[test]
 fn it_follows_an_undo_made_elsewhere() {
     let (mut s, files) = (session(), files());
     let start = s.bytes().clone();

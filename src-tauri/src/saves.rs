@@ -4,13 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use dl_workspace::{Blob, BlobStore, Kind};
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 
+use super::particle_edit::{Look, Own, VfxEdit};
 use super::physics::{PhysEdit, PhysSettings};
-use super::{AnimEdit, Edits, MatEdit, ModelEdit, TexEdit, VfxEdit};
+use super::{AnimEdit, Edits, MatEdit, ModelEdit, TexEdit};
 
 /// The format this build writes and reads.
 pub const FORMAT: u64 = 2;
@@ -69,6 +71,12 @@ enum Saved {
         changed: usize,
         skipped: usize,
         hidden: bool,
+        /// How the recolor page made it; a save from before the effect editor does not say.
+        #[serde(default, skip_serializing_if = "Look::is_none")]
+        look: Look,
+        /// The effect editor's changes. The file they start from and the one they give are under names of their own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        changes: Option<Arc<dl_effect_edit::Saved>>,
     },
     ModelSwap {
         target: String,
@@ -116,6 +124,9 @@ fn picture_of(path: &str) -> String {
 }
 
 const PICTURE: &str = "#picture";
+/// The files the effect editor began with and made, before the recolor.
+const START: &str = "#start";
+const EDITED: &str = "#edited";
 
 /// The build of the game under `layers`, when it is an install Steam keeps.
 pub fn game_build(layers: &Layers) -> Option<u64> {
@@ -225,7 +236,7 @@ pub fn asides(dir: &Path) -> Vec<PathBuf> {
 fn files_of(dir: &Path) -> BTreeMap<String, String> {
     let m = std::fs::read(dir.join("manifest.json")).ok().and_then(|b| serde_json::from_slice::<Save>(&b).ok());
     // The last edit of a path is the one that is packed.
-    let files = m.into_iter().flat_map(|m| m.edits).flat_map(|e| e.out).filter(|(p, _)| !p.ends_with(PICTURE));
+    let files = m.into_iter().flat_map(|m| m.edits).flat_map(|e| e.out).filter(|(p, _)| ![PICTURE, START, EDITED].iter().any(|x| p.ends_with(x)));
     files.map(|(p, name)| (super::packing::game_path(&p), name)).collect()
 }
 
@@ -307,7 +318,11 @@ fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, belo
         add(Kind::Voice, Saved::Voice { path: p.clone(), muted: e.voice_muted.contains(p) }, e.voice_edits.get_key_value(p).into_iter().collect())?;
     }
     for (p, x) in e.vfx_edits.iter() {
-        add(Kind::Particle, Saved::Particle { path: p.clone(), changed: x.changed, skipped: x.skipped, hidden: x.hidden }, vec![(p, &x.bytes)])?;
+        let changes = x.own.as_ref().map(|o| o.changes.clone());
+        let particle = Saved::Particle { path: p.clone(), changed: x.changed, skipped: x.skipped, hidden: x.look.hidden, look: x.look.clone(), changes };
+        let (start, edited) = (format!("{p}{START}"), format!("{p}{EDITED}"));
+        let own = x.own.iter().flat_map(|o| [(&start, &o.start), (&edited, &o.bytes)]);
+        add(Kind::Particle, particle, std::iter::once((p, &x.bytes)).chain(own).collect())?;
     }
     for (t, x) in e.model_edits.iter() {
         let swap = Saved::ModelSwap { target: t.clone(), source: x.source.clone(), model: x.model.clone(), missing: x.missing.clone() };
@@ -360,9 +375,14 @@ fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, Strin
                     e.voice_muted.insert(path);
                 }
             }
-            Saved::Particle { path, changed, skipped, hidden } => {
+            Saved::Particle { path, changed, skipped, hidden, mut look, changes } => {
                 let bytes = blob(one(&path)?)?;
-                e.vfx_edits.insert(path, VfxEdit { bytes, changed, skipped, hidden });
+                let own = match changes {
+                    Some(changes) => Some(Own { start: blob(one(&format!("{path}{START}"))?)?, bytes: blob(one(&format!("{path}{EDITED}"))?)?, changes }),
+                    None => None,
+                };
+                look.hidden |= hidden;
+                e.vfx_edits.insert(path, VfxEdit { bytes, changed, skipped, look, own });
             }
             Saved::ModelSwap { target, source, model, missing } => {
                 let mut files = BTreeMap::new();
@@ -446,7 +466,10 @@ mod tests {
         e.voice_muted.insert("sounds/b.vsnd_c".into());
         e.voice_muted.insert("sounds/c.vsnd_c".into());
         e.voice_events.insert("soundevents/vo/a.vsndevts_c".into(), b("events"));
-        e.vfx_edits.insert("particles/p.vpcf_c".into(), VfxEdit { bytes: b("recolored"), changed: 3, skipped: 1, hidden: true });
+        e.vfx_edits.insert(
+            "particles/p.vpcf_c".into(),
+            VfxEdit { bytes: b("recolored"), changed: 3, skipped: 1, look: Look { hidden: true, ..Default::default() }, own: None },
+        );
         let files = BTreeMap::from([("models/t.vmdl_c".to_string(), b("model")), ("models/m.vtex_c".to_string(), b("shared"))]);
         let swap = ModelEdit { source: "C:/src_dir.vpk".into(), model: "models/s.vmdl_c".into(), files, missing: vec!["models/gone.vmat_c".into()] };
         e.model_edits.insert("models/t.vmdl_c".into(), swap);
@@ -487,6 +510,65 @@ mod tests {
         assert_eq!(back.mat_edits["models/a.vmat_c"].textures, ["panorama/i.vtex_c".to_string()].into());
         assert_eq!(blobs(&dir).len(), 9, "one blob per content");
         assert_eq!(names.0.len(), 10, "one name per blob the edits hold");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A changed and recolored effect.
+    fn changed_effect() -> VfxEdit {
+        let changes = json!({ "start": "x", "changes": [{ "op": "set", "at": { "on": "system", "path": ["m_flA"] }, "value": { "kind": "float", "value": 0.1 }, "was": { "state": "unset" } }] });
+        let own = Own { start: b("start"), bytes: b("changed"), changes: Arc::new(serde_json::from_value(changes).unwrap()) };
+        let look = serde_json::from_value(
+            json!({ "recolor": { "mode": "shift", "t": { "hue": 0.1, "sat": 1.7, "val": 0.30000000000000004 } }, "heat": [{ "pos": 0.7, "rgb": [1, 2, 3] }] }),
+        )
+        .unwrap();
+        VfxEdit { bytes: b("changed and recolored"), changed: 2, skipped: 0, look, own: Some(own) }
+    }
+
+    #[test]
+    fn a_changed_effect_comes_back_with_its_list_and_its_look() {
+        let dir = scratch("effect");
+        let mut e = Edits::default();
+        e.vfx_edits.insert("particles/p.vpcf_c".into(), changed_effect());
+        write(&dir, MadeOn::default(), &e, &none, &mut Names::default()).unwrap();
+        let back = read(&dir).unwrap();
+        assert_eq!(digest(&back), digest(&e));
+        let (x, was) = (&back.vfx_edits["particles/p.vpcf_c"], changed_effect());
+        let (own, before) = (x.own.as_ref().unwrap(), was.own.unwrap());
+        assert_eq!((&own.start, &own.bytes, &own.changes), (&before.start, &before.bytes, &before.changes));
+        assert!(x.look == was.look && x.bytes == was.bytes);
+        assert_eq!(files_of(&dir).keys().collect::<Vec<_>>(), ["particles/p.vpcf_c"], "the others are not packed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_without_the_list_opens_and_one_with_an_unreadable_list_is_refused() {
+        let dir = scratch("effect-old");
+        let mut e = Edits::default();
+        e.vfx_edits.insert("particles/p.vpcf_c".into(), changed_effect());
+        write(&dir, MadeOn::default(), &e, &none, &mut Names::default()).unwrap();
+        let new: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        let put = |m: &Value| std::fs::write(dir.join("manifest.json"), serde_json::to_vec(m).unwrap()).unwrap();
+        // As it was written before the effect editor.
+        let mut old = new.clone();
+        let fields = old["edits"][0]["edit"].as_object_mut().unwrap();
+        assert!(fields.remove("look").is_some() && fields.remove("changes").is_some());
+        fields["hidden"] = json!(true);
+        old["edits"][0]["out"].as_object_mut().unwrap().retain(|p, _| !p.contains('#'));
+        put(&old);
+        let back = read(&dir).unwrap();
+        let x = &back.vfx_edits["particles/p.vpcf_c"];
+        assert!(x.own.is_none() && x.look.hidden && x.look.recolor.is_none() && x.bytes == b("changed and recolored"));
+        for (at, bad) in [("changes", json!(5)), ("changes", json!({ "start": "x", "changes": [{ "op": "fly" }] })), ("look", json!("red"))] {
+            let mut m = new.clone();
+            m["edits"][0]["edit"][at] = bad;
+            put(&m);
+            let why = read(&dir).err().unwrap();
+            assert!(why.contains("save"), "{why}");
+        }
+        let mut m = new;
+        m["edits"][0]["out"].as_object_mut().unwrap().remove("particles/p.vpcf_c#start");
+        put(&m);
+        assert_eq!(read(&dir).err().unwrap(), "the save is damaged: edit 1 has no blob for particles/p.vpcf_c#start");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

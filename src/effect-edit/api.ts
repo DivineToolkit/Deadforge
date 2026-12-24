@@ -1,6 +1,6 @@
 // The effect editor's calls to the backend (`src-tauri/src/effect_edit.rs`).
 import { invoke } from "@tauri-apps/api/core";
-import { invokeGroup } from "../lib/edits";
+import { invoke as edit, invokeGroup } from "../lib/edits";
 import type { At, Doc, Op, Setting } from "./model";
 
 /** The effect as it is now, with what was changed. Ask again after an undo or any other edit. */
@@ -16,3 +16,5 @@ export async function applyEdit(path: string, label: string, ops: Op[]): Promise
   });
   return r!;
 }
+/** Takes back everything the editor changed. A recolor stays. */
+export const revertEdit = (path: string) => edit<void>("effect_edit_revert", { path });

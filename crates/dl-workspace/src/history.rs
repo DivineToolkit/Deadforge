@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 /// Undo steps kept by default.
-pub const LEVELS: usize = 30;
+pub const LEVELS: usize = 200;
 
 /// Undo and redo steps, each a label and the snapshot from before it, and whether anything
 /// changed since the last save.

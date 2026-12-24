@@ -119,7 +119,7 @@ export type Op =
   | { op: "renumber"; points: Pair[] };
 
 /** `was`, for a changed value: what was stored before. */
-export type Change = Op & { was?: { state: "unset" | "unreadable" } | { state: "stored"; value: Value } };
+export type Change = Op & { was?: { state: "unset" } | { state: "unreadable" } | { state: "stored"; value: Value } };
 
 export type Part = { index: number; class: string; name: string; enabled: boolean };
 export type PartList = { list: string; name: string; parts: Part[] };
@@ -137,9 +137,20 @@ export type Doc = {
   lists: PartList[];
   children: Child[];
   points: Point[];
-  /** It had changes when editing began, which are not among `changes`. */
-  had_changes: boolean;
+  /** The file it began with is not the one the mod or the game has now. */
+  other_start: boolean;
+  /** The recolor page changed its colours; that lies on top of the changes. */
+  recolored: boolean;
+  /** Hidden on the recolor page: it draws nothing in the game. */
+  hidden: boolean;
+  problems: Problem[];
+  /** The control points it reads and does not surely set, open ones first. */
+  needs: Need[];
 };
+/** `part`: its list and position. `is_error`: the game leaves something out because of it. */
+export type Problem = { said: string; detail: string; part: [string, number] | null; is_error: boolean };
+/** `is_open`: nothing in the effect sets it. `is_value`: read for numbers, not as a place. `code`: what the game's code sets it to. */
+export type Need = { point: number; is_open: boolean; is_value: boolean; code: string | null; classes: string[] };
 
 /** The kinds of value, and "attribute": a whole number that names a particle attribute. */
 export type Takes = Exclude<Value["kind"], "null"> | "attribute" | "unknown";
@@ -149,6 +160,8 @@ export type Setting = {
   takes: Takes;
   /** What the items of a list are. */
   items?: Takes;
+  /** It is decided for each particle, so the age and values of a particle can decide it. */
+  per_particle: boolean;
   /** `unknown`: not stored, and the game's default is not known. `unreadable`: it can only be replaced. */
   state: "stored" | "default" | "unknown" | "unreadable";
   value: Value | null;

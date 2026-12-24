@@ -77,7 +77,7 @@ fn particles(game: &VpkArchive, run: &mut Run) {
         dl_vfx::heat::Stop { pos: 1.0, rgb: [128, 0, 0] },
     ];
     // The same argument shapes the page sends to `vfx_apply`.
-    let recolors: Vec<(&str, RecolorArg)> = [
+    let recolors: Vec<(&str, Recolor)> = [
         ("recolor_shift", serde_json::json!({ "mode": "shift", "t": { "hue": 120.0, "sat": 1.2, "val": 0.9 } })),
         ("recolor_pick", serde_json::json!({ "mode": "pick", "color": [40, 160, 255], "keepBrightness": true })),
         ("recolor_palette", serde_json::json!({ "mode": "palette", "colors": [[255, 240, 200], [255, 120, 0], [120, 0, 0]], "by": "warm", "lo": 0.0, "hi": 1.0, "keepBrightness": false })),

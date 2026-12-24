@@ -6,7 +6,7 @@ use s2_particle::{Function, List};
 use crate::particle::{open, write_checked};
 
 /// One color of the gradient: `pos` 0..=1 over the particle's life, `rgb` 0..=255.
-#[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Stop {
     pub pos: f64,
     pub rgb: [u8; 3],

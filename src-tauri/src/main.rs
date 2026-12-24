@@ -21,6 +21,7 @@ mod install_tests;
 mod moves;
 mod packing;
 mod panorama;
+mod particle_edit;
 mod phys_add;
 mod physics;
 mod saves;
@@ -32,6 +33,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::ModelSession;
 use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
+use particle_edit::{Recolor, VfxEdit};
 use s2_vpk::{write_vpk, Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -254,15 +256,6 @@ fn give(e: &mut Edits, material: &str, main: &str, path: String, mut x: TexEdit)
 struct MatEdit {
     bytes: Blob,
     textures: std::collections::BTreeSet<String>,
-}
-
-#[derive(Clone)]
-struct VfxEdit {
-    bytes: Blob,
-    changed: usize,
-    skipped: usize,
-    /// Switched off (draws nothing in game) rather than recolored.
-    hidden: bool,
 }
 
 /// Lets the model exporter find materials and textures: the files as they are now, every edit included.
@@ -2216,51 +2209,6 @@ fn vfx_data(path: String, edited: Option<bool>, state: State<AppState>) -> Resul
     dl_vfx::preview_json(&bytes).map_err(|e| format!("{path}: {e}"))
 }
 
-/// The recolor the page shows (same shape as `Recolor` in src/vfx/color.ts).
-#[derive(serde::Deserialize)]
-#[serde(tag = "mode", rename_all = "lowercase")]
-enum RecolorArg {
-    Shift {
-        t: ShiftArg,
-    },
-    Pick {
-        color: [u8; 3],
-        #[serde(rename = "keepBrightness")]
-        keep_brightness: bool,
-    },
-    /// Map every color onto a palette by how hot or cold it is.
-    Palette {
-        colors: Vec<[u8; 3]>,
-        /// "bright" or "warm".
-        by: String,
-        lo: f64,
-        hi: f64,
-        #[serde(rename = "keepBrightness")]
-        keep_brightness: bool,
-    },
-}
-
-#[derive(serde::Deserialize)]
-struct ShiftArg {
-    hue: f64,
-    sat: f64,
-    val: f64,
-}
-
-impl RecolorArg {
-    fn apply(&self, rgb: [u8; 3]) -> [u8; 3] {
-        match self {
-            RecolorArg::Shift { t } => dl_vfx::tweak_rgb(rgb, &dl_vfx::Tweak { hue_shift: t.hue, saturation: t.sat, brightness: t.val, tint: None }),
-            RecolorArg::Pick { color, keep_brightness } => {
-                let (ph, ps, pv) = dl_vfx::rgb_to_hsv(*color);
-                let (_, _, v) = dl_vfx::rgb_to_hsv(rgb);
-                dl_vfx::hsv_to_rgb(ph, ps, if *keep_brightness { v } else { pv })
-            }
-            RecolorArg::Palette { colors, by, lo, hi, keep_brightness } => dl_vfx::palette_rgb(rgb, colors, by == "warm", *lo, *hi, *keep_brightness),
-        }
-    }
-}
-
 #[derive(Serialize)]
 struct VfxApplied {
     path: String,
@@ -2268,94 +2216,54 @@ struct VfxApplied {
     skipped: usize,
     error: Option<String>,
     hidden: bool,
+    /// Made by the recolor page, not only by the effect editor.
+    look: bool,
 }
 
-/// Recolor these particle files (from their original colors, so applying again replaces the
-/// last recolor) and keep the new files until packed. A file whose colors do not change is
-/// left out (and a recolor saved for it before is dropped).
-#[tauri::command(async)]
-fn vfx_apply(paths: Vec<String>, recolor: RecolorArg, state: State<AppState>) -> Result<Vec<VfxApplied>, String> {
-    let of = state.mod_no();
-    let layers = open_archive(&state)?;
-    let mut out = Vec::new();
-    for path in paths {
-        let res = layers.read(&path).map_err(|e| e.to_string()).and_then(|b| dl_vfx::recolor_vpcf(&b, |c| recolor.apply(c)));
-        match res {
-            Ok(p) => {
-                let edit = (p.changed > 0).then(|| VfxEdit { bytes: p.bytes.into(), changed: p.changed, skipped: p.skipped, hidden: false });
-                put(&state, of, |e| match edit {
-                    Some(x) => e.vfx_edits.insert(path.clone(), x),
-                    None => e.vfx_edits.remove(&path),
-                })?;
-                out.push(VfxApplied { path, changed: p.changed, skipped: p.skipped, error: None, hidden: false });
-            }
-            Err(e) => out.push(VfxApplied { path, changed: 0, skipped: 0, error: Some(e), hidden: false }),
-        }
+impl VfxApplied {
+    /// Nothing is different.
+    fn none(path: &str) -> Self {
+        Self { path: path.to_owned(), changed: 0, skipped: 0, error: None, hidden: false, look: false }
     }
-    Ok(out)
+}
+
+/// Recolor these particle files (applying again replaces the last recolor) and keep the new files
+/// until packed. A file whose colors do not change is left out.
+#[tauri::command(async)]
+fn vfx_apply(paths: Vec<String>, recolor: Recolor, state: State<AppState>) -> Result<Vec<VfxApplied>, String> {
+    particle_edit::set_look(&state, paths, |l| (l.recolor, l.heat) = (Some(recolor.clone()), None))
 }
 
 /// Give these particle files a color that changes over each particle's life ("temperature":
 /// white-hot, yellow, orange, red...). Builds on a recolor already saved for the file.
 #[tauri::command(async)]
 fn vfx_heat(paths: Vec<String>, stops: Vec<dl_vfx::heat::Stop>, state: State<AppState>) -> Result<Vec<VfxApplied>, String> {
-    let of = state.mod_no();
-    let v = view(&state)?;
-    let mut out = Vec::new();
-    for path in paths {
-        // On a recolor, not on a hidden effect.
-        let current = state.edits().vfx_edits.get(&path).filter(|e| !e.hidden).map(|e| e.bytes.clone());
-        let res = match current {
-            Some(b) => Ok(b),
-            None => v.below(Kind::Particle, &path).map_err(|e| e.to_string()),
-        }
-        .and_then(|b| dl_vfx::heat::heat_vpcf(&b, &stops));
-        match res {
-            Ok((bytes, _)) => {
-                let edit = VfxEdit { bytes: bytes.into(), changed: stops.len(), skipped: 0, hidden: false };
-                put(&state, of, |e| e.vfx_edits.insert(path.clone(), edit))?;
-                out.push(VfxApplied { path, changed: stops.len(), skipped: 0, error: None, hidden: false });
-            }
-            Err(e) => out.push(VfxApplied { path, changed: 0, skipped: 0, error: Some(e), hidden: false }),
-        }
-    }
-    Ok(out)
+    particle_edit::set_look(&state, paths, |l| l.heat = Some(stops.clone()))
 }
 
 /// Recolors waiting to be packed.
 #[tauri::command]
 fn vfx_edits(state: State<AppState>) -> Vec<VfxApplied> {
-    state.edits().vfx_edits.iter().map(|(p, e)| VfxApplied { path: p.clone(), changed: e.changed, skipped: e.skipped, error: None, hidden: e.hidden }).collect()
+    state.edits().vfx_edits.iter().map(|(p, e)| e.applied(p)).collect()
 }
 
 /// Switch these particle files off: they still load, but draw nothing in game. Kept until
 /// packed like a recolor (and undone the same way, with `vfx_revert`).
 #[tauri::command(async)]
 fn vfx_hide(paths: Vec<String>, state: State<AppState>) -> Result<Vec<VfxApplied>, String> {
-    let of = state.mod_no();
-    let layers = open_archive(&state)?;
-    let mut out = Vec::new();
-    for path in paths {
-        match layers.read(&path).map_err(|e| e.to_string()).and_then(|b| dl_vfx::hide_vpcf(&b)) {
-            Ok(p) => {
-                if p.changed > 0 {
-                    let edit = VfxEdit { bytes: p.bytes.into(), changed: p.changed, skipped: p.skipped, hidden: true };
-                    put(&state, of, |e| e.vfx_edits.insert(path.clone(), edit))?;
-                }
-                out.push(VfxApplied { path, changed: p.changed, skipped: p.skipped, error: None, hidden: p.changed > 0 });
-            }
-            Err(e) => out.push(VfxApplied { path, changed: 0, skipped: 0, error: Some(e), hidden: false }),
-        }
-    }
-    Ok(out)
+    particle_edit::hide(&state, paths)
 }
 
-/// Drop saved recolors (`None` = all of them).
+/// Drop saved recolors and show hidden effects again (`None` = all of them). What the effect editor changed stays.
 #[tauri::command]
 fn vfx_revert(paths: Option<Vec<String>>, state: State<AppState>) -> Result<(), String> {
-    put(&state, state.mod_no(), |e| match paths {
-        Some(p) => p.iter().for_each(|x| drop(e.vfx_edits.remove(x))),
-        None => e.vfx_edits.clear(),
+    put(&state, state.mod_no(), |e| {
+        let paths = paths.unwrap_or_else(|| e.vfx_edits.keys().cloned().collect());
+        for p in paths {
+            if let Some(own) = e.vfx_edits.remove(&p).and_then(|x| x.own) {
+                e.vfx_edits.insert(p, own.alone());
+            }
+        }
     })
 }
 
@@ -4149,6 +4057,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect_edit::effect_edit_open,
             effect_edit::effect_edit_fields,
             effect_edit::effect_edit_apply,
+            effect_edit::effect_edit_revert,
             page_pending,
             quit
         ])
@@ -4539,8 +4448,8 @@ mod store_tests {
         e.voice_edits.insert("s/c.vsnd_c".into(), Blob::from_static(b"v"));
         e.voice_muted.insert("s/a.vsnd_c".into());
         e.voice_muted.insert("s/b.vsnd_c".into());
-        e.vfx_edits.insert("p/a.vpcf_c".into(), VfxEdit { bytes: Blob::from_static(b"f"), changed: 1, skipped: 0, hidden: false });
-        e.vfx_edits.insert("p/b.vpcf_c".into(), VfxEdit { bytes: Blob::from_static(b"f"), changed: 1, skipped: 0, hidden: false });
+        e.vfx_edits.insert("p/a.vpcf_c".into(), VfxEdit { bytes: Blob::from_static(b"f"), changed: 1, skipped: 0, look: Default::default(), own: None });
+        e.vfx_edits.insert("p/b.vpcf_c".into(), VfxEdit { bytes: Blob::from_static(b"f"), changed: 1, skipped: 0, look: Default::default(), own: None });
         let paths: std::collections::BTreeSet<String> = ["s/a.vsnd_c", "s/b.vsnd_c", "p/a.vpcf_c"].map(String::from).into();
         // A revert unhides them.
         let kept = e.clone();
@@ -4624,7 +4533,7 @@ mod store_tests {
         e.model_edits.insert("m/b.vmdl_c".into(), swap(&["m/b.vmdl_c", "m/two.vtex_c"]));
         e.model_edits.insert("m/c.vmdl_c".into(), swap(&["m/c.vmdl_c", "m/same.vtex_c"]));
         e.voice_edits.insert("s/v.vsnd_c".into(), Blob::from_static(b"v"));
-        e.vfx_edits.insert("p/e.vpcf_c".into(), VfxEdit { bytes: Blob::from_static(b"p"), changed: 1, skipped: 0, hidden: false });
+        e.vfx_edits.insert("p/e.vpcf_c".into(), VfxEdit { bytes: Blob::from_static(b"p"), changed: 1, skipped: 0, look: Default::default(), own: None });
         e.tex_edits.insert("m/one.vtex_c".into(), tex());
         e.phys_edits.insert("m/b.vmdl_c".into(), phys());
         let mut new = files(b"other", &["m/d.vmdl_c", "m/one.vtex_c", "m/two.vtex_c", "s/v.vsnd_c", "p/e.vpcf_c"]);

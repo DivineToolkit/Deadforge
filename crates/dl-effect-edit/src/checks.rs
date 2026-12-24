@@ -4,13 +4,14 @@ use std::collections::BTreeSet;
 
 use s2_kv3::Seg;
 use s2_particle::typed::PointPlace;
-use s2_particle::validate::{validate, validate_effect, EffectReport, EffectRule, Report, Rule, Severity};
+use s2_particle::validate::{validate, validate_effect, EffectProblem, EffectReport, EffectRule, Report, Rule, Severity};
 use s2_particle::{List, ParticleFile};
 use s2_particle_sim::{Effect, EffectLimits};
 
 use crate::refusal::{file_name, missing, quoted, Why};
 use crate::view::code_point;
-use crate::{compiled, Files};
+use crate::{compiled, Files, Session};
+use serde::Serialize;
 
 const CONFIGURATIONS: &str = "m_controlPointConfigurations";
 
@@ -64,23 +65,8 @@ pub(crate) fn between(path: &str, before: &ParticleFile, after: &ParticleFile, f
     if let Some(p) = new.iter().find(|p| p.severity == Severity::Error) {
         return Err(Why::effect(&p.rule, &p.path));
     }
-    let part = |p: &s2_kv3::Path| {
-        let class = List::at(p).and_then(|(l, i)| Some(after.system().functions(l).get(i)?.function()?.class().to_owned()));
-        class.map_or("A part".into(), |c| quoted(&c))
-    };
     // Those of other files are not this step's.
-    let mut notes: Vec<String> = new
-        .iter()
-        .filter(|p| p.file == 0)
-        .filter_map(|p| match &p.rule {
-            EffectRule::GroupEmpty { group } => Some(format!("{} moves the emitters of group {group}, and none is in it, so it does nothing.", part(&p.path))),
-            EffectRule::GroupFull { children, served, .. } => {
-                Some(format!("{} places {served} emitters and there are {}. The last ones will not get their place.", part(&p.path), children.len()))
-            }
-            EffectRule::Missing { name } => Some(format!("“{}” is missing, but it is turned off.", file_name(name))),
-            _ => None,
-        })
-        .collect();
+    let mut notes: Vec<String> = new.iter().filter(|p| p.file == 0).filter_map(|p| in_words(p, after)).collect();
     let mut left = was;
     for (name, off) in now {
         match left.iter().position(|(n, _)| *n == name) {
@@ -90,6 +76,97 @@ pub(crate) fn between(path: &str, before: &ParticleFile, after: &ParticleFile, f
         }
     }
     Ok(notes)
+}
+
+/// A problem that keeps no change from being made; `file` is the effect's own.
+fn in_words(p: &EffectProblem, file: &ParticleFile) -> Option<String> {
+    let part = || {
+        let class = List::at(&p.path).and_then(|(l, i)| Some(file.system().functions(l).get(i)?.function()?.class().to_owned()));
+        class.map_or("A part".into(), |c| quoted(&c))
+    };
+    Some(match &p.rule {
+        EffectRule::GroupEmpty { group } => format!("{} moves the emitters of group {group}, and none is in it, so it does nothing.", part()),
+        EffectRule::GroupFull { children, served, .. } => {
+            format!("{} places {served} emitters and there are {}. The last ones will not get their place.", part(), children.len())
+        }
+        EffectRule::Missing { name } if p.severity != Severity::Error => format!("“{}” is missing, but it is turned off.", file_name(name)),
+        _ => return None,
+    })
+}
+
+/// Something a creator should know about the effect as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProblemView {
+    pub said: String,
+    pub detail: String,
+    /// The part's list and position, when it is about one.
+    pub part: Option<(&'static str, usize)>,
+    /// The game leaves something out because of it.
+    pub is_error: bool,
+}
+
+/// A control point the effect reads and does not surely set itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NeedView {
+    pub point: usize,
+    /// Nothing in the effect sets it: it stays at 0 unless the game's code or an effect above does.
+    pub is_open: bool,
+    /// Read for numbers, such as a radius or a color, not as a place.
+    pub is_value: bool,
+    /// What the game's code sets it to, as a rule.
+    pub code: Option<&'static str>,
+    /// The classes that read it, each once.
+    pub classes: Vec<String>,
+}
+
+impl Session {
+    /// What is wrong with the effect as it is now, and what it needs from outside. The open control points come first.
+    pub fn judge(&self, files: &dyn Files) -> (Vec<ProblemView>, Vec<NeedView>) {
+        let (path, file) = (self.path(), self.file());
+        // Settings the game never reads and parts turned off are in many files of the game.
+        let mut problems: Vec<ProblemView> = self
+            .report()
+            .errors()
+            .map(|p| {
+                let w = Why::problem(p, file).refuse("");
+                let part = p.function().map(|(l, i)| (l.key(), i));
+                ProblemView { said: w.said.trim().to_owned(), detail: p.to_string(), part, is_error: true }
+            })
+            .collect();
+        if let Ok(r) = report(path, file, files) {
+            problems.extend(r.problems.iter().filter_map(|p| {
+                let of = r.files.get(p.file).filter(|_| p.file != 0);
+                let is_error = p.severity == Severity::Error;
+                let said = match of {
+                    None => in_words(p, file),
+                    // Its own page tells the rest.
+                    Some(_) if !is_error => return None,
+                    Some(_) => None,
+                };
+                let said = said.unwrap_or_else(|| Why::effect(&p.rule, &p.path).refuse("").said.trim().to_owned());
+                let said = of.map_or(said.clone(), |f| format!("In “{}”: {said}", file_name(&f.name)));
+                let part = List::at(&p.path).filter(|_| of.is_none()).map(|(l, i)| (l.key(), i));
+                Some(ProblemView { said, detail: format!("{}: {:?}", p.path, p.rule), part, is_error })
+            }));
+        }
+        let effect = Effect::load(path.trim_end_matches("_c"), |n| read(path, file, files, n)?.ok(), EffectLimits::default());
+        let mut needs: Vec<NeedView> = effect.map_or(Vec::new(), |e| {
+            let view = |n: &s2_particle_sim::Need| {
+                let class = |u: &s2_particle_sim::NeedUse| {
+                    let report = e.systems().get(u.system)?.program.report();
+                    let at = u.function.as_ref()?;
+                    report.functions.iter().find(|f| f.path == *at).map(|f| f.class.to_string())
+                };
+                let mut classes: Vec<String> = n.uses.iter().filter_map(class).collect();
+                classes.sort_unstable();
+                classes.dedup();
+                NeedView { point: n.point, is_open: n.is_open(), is_value: n.is_value(), code: code_point(n.point as i64), classes }
+            };
+            e.needs().iter().map(view).collect()
+        });
+        needs.sort_by_key(|n| (!n.is_open, n.point));
+        (problems, needs)
+    }
 }
 
 /// The points a new child needs that nothing in its new parent sets.
