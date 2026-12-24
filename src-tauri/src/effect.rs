@@ -34,8 +34,8 @@ pub struct Playing {
     entries: Mutex<Option<(Stamp, HashMap<String, Entry>)>>,
     /// The game's scripts, and the packs they were read from.
     scripts: Mutex<Option<(Vec<Stamp>, Arc<Vec<Value>>)>>,
-    /// The game alone, while no VPK is open.
-    game: Mutex<Option<Arc<Layers>>>,
+    /// The game alone, while no VPK is open, and its pack as it was.
+    game: Mutex<Option<(Option<Stamp>, Arc<Layers>)>>,
     /// The random numbers and the file they were read from.
     tables: Mutex<Option<(Stamp, Tables)>>,
 }
@@ -67,13 +67,14 @@ fn layers(state: &AppState) -> Result<(Arc<Layers>, Edits), String> {
         return Ok((l, state.edits()));
     }
     let mut game = held(&state.effect.game);
-    if let Some(l) = game.as_ref() {
+    // After an update of the game its old places in the pack hold something else.
+    if let Some((_, l)) = game.as_ref().filter(|(s, l)| *s == stamp(l.top())) {
         return Ok((l.clone(), Edits::default()));
     }
     let path = extra::game_pak().ok_or("Deadlock was not found on this computer. Open a mod or the game's pak01_dir.vpk first.")?;
     let v = VpkArchive::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let l = Arc::new(Layers::new(v, None));
-    *game = Some(l.clone());
+    *game = Some((stamp(l.top()), l.clone()));
     Ok((l, Edits::default()))
 }
 
@@ -157,16 +158,21 @@ pub struct OnHero {
 
 /// The hero `code`, or the one that has the ability `by`. An empty code is nobody.
 fn hero(state: &AppState, files: &Now, code: Option<&str>, by: Option<&driving::Use>) -> Option<(OnHero, Option<Body>)> {
-    let scripts = scripts(state).ok()?;
+    let nobody = |why: String| code.filter(|c| !c.is_empty()).map(|c| (OnHero { code: c.to_owned(), model: String::new(), fault: Some(why) }, None));
+    let scripts = match scripts(state) {
+        Ok(s) => s,
+        Err(e) => return nobody(format!("The game's scripts cannot be read: {e}")),
+    };
     // Abilities have no such map, and a hero's own entry names its model.
     let heroes = || scripts.iter().filter_map(Value::as_object).flatten().filter(|(_, h)| h.get("m_mapBoundAbilities").is_some());
     let has = |h: &Value, a: &str| h.get("m_mapBoundAbilities").and_then(Value::as_object).unwrap_or_default().iter().any(|(_, x)| x.as_str() == Some(a));
-    let (name, entry) = match (code, by) {
+    let found = match (code, by) {
         (Some(code), _) => heroes().find(|(n, _)| n.strip_prefix("hero_") == Some(code)),
         (None, Some(by)) => heroes().find(|(n, h)| *n == by.by || has(h, &by.by)),
         _ => None,
-    }?;
-    let model = entry.get("m_strModelName").and_then(Value::as_str)?;
+    };
+    let Some((name, entry)) = found else { return nobody("The game's scripts have no such hero.".into()) };
+    let Some(model) = entry.get("m_strModelName").and_then(Value::as_str) else { return nobody("The game's scripts name no model for it.".into()) };
     let model = format!("{}_c", model.rsplit(':').next().unwrap_or(model).trim_matches('"'));
     let (body, fault) = match files.read(&model).and_then(|b| Body::read(&b)) {
         Ok(b) => (Some(b), None),
