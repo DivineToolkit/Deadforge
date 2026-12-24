@@ -191,7 +191,7 @@ impl Paint {
             particle_first: int("g_bApplyTintToVertexColors1").is_some_and(|v| v != 0),
             painted: on("F_VERTEX_COLOR") || on("F_PAINT_VERTEX_COLORS"),
             levels: false,
-            left_out: LEFT_OUT.iter().filter(|(f, _)| on(f)).map(|(_, why)| *why).collect(),
+            left_out: LEFT_OUT.iter().filter(|(f, _)| on(f)).map(|(_, why)| (*why).into()).collect(),
         };
         let levels = paint.param(LEVELS.0).is_some_and(|p| p.code.is_some() || paint.number(LEVELS, &[], 0.0)[..3] != [1.0; 3]);
         if paint.is_still() {

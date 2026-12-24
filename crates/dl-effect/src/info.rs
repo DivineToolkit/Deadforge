@@ -112,8 +112,8 @@ pub struct Surface {
     pub painted: bool,
     /// Contrast, saturation or brightness change it.
     pub levels: bool,
-    /// What the preview does not do.
-    pub left_out: Vec<&'static str>,
+    /// What the preview does not do, and the textures that are not there.
+    pub left_out: Vec<String>,
 }
 
 /// A material that is laid on the floor.
@@ -126,7 +126,7 @@ pub struct Decal {
     pub upright: bool,
     /// Its colour is multiplied onto the floor's.
     pub multiplies: bool,
-    pub left_out: Vec<&'static str>,
+    pub left_out: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

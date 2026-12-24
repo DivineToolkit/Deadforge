@@ -3,7 +3,7 @@ use std::sync::Arc;
 use s2_kv3::{Node, Val, WireType};
 
 use crate::driving::{Ends, Kind, Set, Use};
-use crate::info::{Cut, Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
+use crate::info::{Cut, EffectInfo, Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
 use crate::testutil::*;
 use crate::{read_entries, tree, Cast, Change, Effect, Ending, Files, Index, Joint, Off, Placed, Role, Stop, Tables};
 
@@ -288,6 +288,38 @@ fn a_texture_that_is_not_there_is_a_difference() {
     assert_eq!(e.info.renderers[0].textures[0].texture, None);
 }
 
+/// An effect with this renderer, beside its material `m.vmat`.
+fn with_material(renderer: Node, material: Vec<u8>) -> EffectInfo {
+    let mut members = burst(3, GLOW);
+    members.retain(|(k, _)| *k != "m_Renderers");
+    members.push(("m_Renderers", arr(vec![renderer])));
+    let mut files = Memory([(PATH.to_owned(), effect(members)), (format!("{GLOW}_c"), texture())].into());
+    files.0.insert("m.vmat_c".into(), material);
+    Effect::open(PATH, Arc::new(files), Some(Tables::as_if_checked()), None, Role::default()).unwrap().info
+}
+
+#[test]
+fn a_material_says_what_is_missing_of_it() {
+    let cable = |ints: &[(&str, i64)], texture: &str| {
+        let renderer = class("C_OP_RenderCables", vec![("m_hMaterial", res("m.vmat"))]);
+        let info = with_material(renderer, material("cables.vfx", ints, &[("g_tColor", texture)]));
+        (info.exact, info.lists[6].parts[0].clone())
+    };
+    let unlit = ("F_UNLIT", 1);
+    let (exact, whole) = cable(&[unlit], GLOW);
+    assert!(exact && whole.state == PartState::Exact, "{whole:?}");
+    // A picture that is not there, and what the page does not do.
+    for (ints, texture, says) in [(vec![unlit], "materials/gone.vtex", "materials/gone.vtex_c"), (vec![unlit, ("F_DETAIL", 1)], GLOW, "texture of details")] {
+        let (exact, part) = cable(&ints, texture);
+        assert_eq!((exact, part.state), (false, PartState::About), "{part:?}");
+        assert!(part.reasons.iter().any(|r| r.contains(says)), "{part:?}");
+    }
+    let decal = class("C_OP_RenderProjected", vec![("m_vecProjectedMaterials", arr(vec![obj(vec![("m_hMaterial", res("m.vmat"))])]))]);
+    let info = with_material(decal, material("projected_decals.vfx", &[("g_bRipples", 1)], &[("g_tColor", "materials/gone.vtex")]));
+    let reasons = info.lists[6].parts[0].reasons.join("; ");
+    assert!(reasons.contains("materials/gone.vtex_c") && reasons.contains("ripples"), "{reasons}");
+}
+
 #[test]
 fn textures_arrive_with_their_pixels() {
     let s = open(files(burst(1, GLOW))).play().unwrap().unwrap();
@@ -296,6 +328,8 @@ fn textures_arrive_with_their_pixels() {
     assert_eq!(words, [crate::packet::TEXTURE, 0, 2, 1, 1, 0]);
     assert_eq!(t[24..], [1, 2, 3, 4, 5, 6, 7, 8]);
     assert!(s.texture(1, 64).is_err());
+    // No smaller picture is stored: the mean of its two texels.
+    assert_eq!(s.texture(0, 1).unwrap()[8..], [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 3, 4, 5, 6]);
 }
 
 #[test]

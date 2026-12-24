@@ -114,10 +114,10 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
             faults.into_iter().for_each(|(to, why)| lower(p, to, why));
             judge_glow(p);
-            let mut left: Vec<&str> = surfaces().flat_map(|s| s.left_out.iter().copied()).collect();
+            let mut left: Vec<&String> = surfaces().flat_map(|s| &s.left_out).collect();
             left.sort_unstable();
             left.dedup();
-            left.into_iter().for_each(|why| lower(p, PartState::About, why.into()));
+            left.into_iter().for_each(|why| lower(p, PartState::About, why.clone()));
             if lit {
                 lower(p, PartState::About, "the light on it is only about right, without highlights, relief and shadows".into());
             }
@@ -164,6 +164,16 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         renderers.push(Renderer { index: first + index, system: number, draws: Draws::Lights, ..PLAIN });
         props.lights.insert(index, s);
     }
+    for (index, s) in program.round_lights() {
+        if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
+            lower(p, PartState::About, "it lights the floor, the hero and models; how bright those are is only about right, without highlights".into());
+            lower(p, PartState::About, "its light ends at once where the game lets it fade out".into());
+            if s.shadows {
+                lower(p, PartState::About, "its shadows are not drawn".into());
+            }
+        }
+        renderers.push(Renderer { index: first + index, system: number, draws: Draws::Lights, ..PLAIN });
+    }
     for (index, s) in program.decals() {
         let read = s.materials.iter().map(|m| stock.decal(m.as_deref().ok_or("it names no material")?));
         let decals: Vec<Result<usize, String>> = read.collect();
@@ -171,7 +181,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
             for d in &decals {
                 match d {
-                    Ok(d) => stock.decals.get(*d).iter().flat_map(|d| &d.left_out).for_each(|why| lower(p, PartState::About, (*why).into())),
+                    Ok(d) => stock.decals.get(*d).iter().flat_map(|d| &d.left_out).for_each(|why| lower(p, PartState::About, why.clone())),
                     Err(why) => lower(p, if any { PartState::About } else { PartState::Missing }, why.clone()),
                 }
             }
@@ -624,10 +634,9 @@ impl<'a> Stock<'a> {
     }
 
     fn read_surface(&mut self, name: &str) -> Result<usize, String> {
-        let textures = &mut self.textures;
-        // One that cannot be read counts as none.
-        let number = |t: &str| Some(textures.index(t)).filter(|i| textures.list.get(*i).is_some_and(|t| t.error.is_none()));
-        let (paint, mut surface) = Paint::read(name, &self.files.read(name)?, number)?;
+        let mut gone = Vec::new();
+        let (paint, mut surface) = Paint::read(name, &self.files.read(name)?, |t| self.textures.usable(t, &mut gone))?;
+        surface.left_out.extend(gone);
         if let Some(t) = surface.textures[0].filter(|_| surface.levels).and_then(|i| self.textures.list.get(i)) {
             surface.mean = self.files.read(&t.name).ok().and_then(|b| texture::mean(&b)).unwrap_or(surface.mean);
         }
@@ -716,10 +725,10 @@ impl<'a> Stock<'a> {
         if let Some(known) = self.decals.iter().position(|d| d.name == name) {
             return Ok(known);
         }
-        let textures = &mut self.textures;
-        let number = |t: &str| Some(textures.index(t)).filter(|i| textures.list.get(*i).is_some_and(|t| t.error.is_none()));
-        let read = self.files.read(&name).and_then(|b| decal::read(&name, &b, number));
-        let (paint, decal) = read.map_err(|e| format!("its material {name} is not drawn: {e}"))?;
+        let mut gone = Vec::new();
+        let read = self.files.read(&name).and_then(|b| decal::read(&name, &b, |t| self.textures.usable(t, &mut gone)));
+        let (paint, mut decal) = read.map_err(|e| format!("its material {name} is not drawn: {e}"))?;
+        decal.left_out.extend(gone);
         self.stamps.push(paint);
         self.decals.push(decal);
         Ok(self.decals.len() - 1)
@@ -752,6 +761,17 @@ impl Textures<'_> {
         self.list.len() - 1
     }
 
+    /// The number of a texture that can be drawn with; `gone` takes why another cannot.
+    fn usable(&mut self, name: &str, gone: &mut Vec<String>) -> Option<usize> {
+        let i = self.index(name);
+        let t = self.list.get(i)?;
+        match &t.error {
+            None => return Some(i),
+            Some(e) => gone.push(t.lost(e)),
+        }
+        None
+    }
+
     fn gradient(&mut self, row: &Row) -> usize {
         let picture = Picture::Gradient(row.clone());
         if let Some(i) = self.pictures.iter().position(|p| *p == picture) {
@@ -760,6 +780,12 @@ impl Textures<'_> {
         self.pictures.push(picture);
         self.list.push(Texture { name: "a gradient of the file".into(), error: None, width: row.len() as u32, height: 1, sequences: 0, frames: 0 });
         self.list.len() - 1
+    }
+}
+
+impl Texture {
+    fn lost(&self, why: &str) -> String {
+        format!("its texture {} is not drawn: {why}", self.name)
     }
 }
 
@@ -776,7 +802,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         };
         if let Some(t) = texture.and_then(|i| textures.list.get(i)) {
             if let Some(e) = &t.error {
-                faults.push(format!("its texture {} is not drawn: {e}", t.name));
+                faults.push(t.lost(e));
                 texture = None;
             }
         }

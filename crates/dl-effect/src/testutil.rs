@@ -80,6 +80,20 @@ pub fn texture() -> Vec<u8> {
     s2_texture::png_texture(&image, s2_texture::Flags(0)).unwrap()
 }
 
+/// A material with these switches and textures.
+pub fn material(shader: &str, ints: &[(&str, i64)], textures: &[(&str, &str)]) -> Vec<u8> {
+    let ints = ints.iter().map(|(n, v)| obj(vec![("m_name", s(n)), ("m_nValue", int(*v))])).collect();
+    let textures = textures.iter().map(|(n, t)| obj(vec![("m_name", s(n)), ("m_pValue", res(t))])).collect();
+    let mut all = vec![("m_materialName", s("test.vmat")), ("m_shaderName", s(shader)), ("m_intParams", arr(ints)), ("m_textureParams", arr(textures))];
+    let empty = ["m_floatParams", "m_vectorParams", "m_dynamicParams", "m_dynamicTextureParams", "m_intAttributes", "m_floatAttributes"];
+    let rest = ["m_vectorAttributes", "m_textureAttributes", "m_stringAttributes", "m_renderAttributesUsed"];
+    all.extend(empty.into_iter().chain(rest).map(|n| (n, arr(Vec::new()))));
+    let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::DATA, Document::new(header, obj(all)).encode().unwrap()).unwrap();
+    buf.encode()
+}
+
 /// The effect at [`PATH`] beside the texture [`GLOW`].
 pub fn files(members: Vec<(&str, Node)>) -> Arc<Memory> {
     Arc::new(Memory(BTreeMap::from([(PATH.to_owned(), effect(members)), (format!("{GLOW}_c"), texture())])))

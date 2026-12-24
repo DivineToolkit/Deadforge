@@ -43,7 +43,7 @@ pub(crate) fn read(name: &str, bytes: &[u8], mut texture: impl FnMut(&str) -> Op
         textures: ["g_tColor", "g_tSelfIllum"].map(|t| paint.texture(t).and_then(|t| texture(&t))),
         upright: on("F_BIPLANAR_PROJECTION"),
         multiplies: on("F_MULTIPLY_ALBEDO") || on("g_bMultiplyAlbedo"),
-        left_out: left.into_iter().filter_map(|(on, why)| on.then_some(why)).collect(),
+        left_out: left.into_iter().filter_map(|(on, why)| on.then(|| why.into())).collect(),
     };
     Ok((paint, decal))
 }
@@ -72,6 +72,10 @@ impl Marks {
         for (i, r) in b.records.iter().enumerate() {
             let Some(decal) = usize::try_from(r.material).ok().and_then(|m| *self.decals.get(m)?) else { continue };
             let Some(paint) = paints.get(decal) else { continue };
+            // One without a size covers nothing.
+            if volume(&r.transform) == 0.0 {
+                continue;
+            }
             let variables = b.variables.iter().skip(i * self.names.len()).copied();
             let attributes: Vec<_> = self.names.iter().copied().zip(variables).collect();
             match values(r, paint, &attributes, time) {
@@ -88,10 +92,14 @@ impl Marks {
     }
 }
 
+fn volume([[a, b, c, _], [d, e, f, _], [g, h, i, _]]: &[[f32; 4]; 3]) -> f32 {
+    a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+}
+
 fn values(r: &ProjectedRecord, paint: &Paint, attributes: &[(u32, [f32; 4])], time: f32) -> Option<[f32; VALUES]> {
     let get = |n: Number| paint.number(n, attributes, time);
     let [[a, b, c, x], [d, e, f, y], [g, h, i, z]] = r.transform;
-    let volume = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    let volume = volume(&r.transform);
     let rows = [[e * i - f * h, c * h - b * i, b * f - c * e], [f * g - d * i, a * i - c * g, c * d - a * f], [d * h - e * g, b * g - a * h, a * e - b * d]];
     // The floor faces up.
     let (facing, [slope]) = (i / (c * c + f * f + i * i).sqrt(), [SLOPE].map(|n| get(n)[0]));
@@ -122,6 +130,11 @@ mod tests {
         assert_eq!(at([5.0, 6.0, 7.0]), [0.0; 3]);
         assert_eq!(at([-15.0, 6.0, 7.0]), [0.0, 0.5, 0.0]);
         assert_eq!(v[16..20], [1.0, 0.0, 0.0, 1.0]);
-        assert!(values(&ProjectedRecord::default(), &Paint::empty(), &[], 0.0).is_none(), "a box without room");
+        let nan = ProjectedRecord { transform: [[f32::NAN; 4]; 3], ..r };
+        let mut batch = ProjectedBatch::default();
+        batch.records = vec![r, ProjectedRecord { transform: [[0.0; 4]; 3], ..r }, nan];
+        let marks = Marks { decals: vec![Some(0)], names: Vec::new(), flip: false };
+        let (drawn, broken) = marks.play(&batch, &[Paint::empty()], 0.0);
+        assert_eq!((drawn.len(), broken), (1, 1), "a box without room is not drawn, and nothing is wrong with it");
     }
 }

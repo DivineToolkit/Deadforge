@@ -48,6 +48,36 @@ fn the_first_two_effects_are_exact() {
     }
 }
 
+/// The game's files with one of them gone.
+struct Without(Arc<Game>, &'static str);
+
+impl Files for Without {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        if path.contains(self.1) {
+            Err("not found".into())
+        } else {
+            self.0.read(path)
+        }
+    }
+    fn has(&self, path: &str) -> bool {
+        !path.contains(self.1) && self.0.has(path)
+    }
+}
+
+/// Its texture belongs to the material of a model.
+#[test]
+#[ignore = "reads the installed game"]
+fn a_model_without_its_texture_is_not_exact() {
+    const SPHERE: &str = "particles/abilities/fathom/fathom_ult_projectile_impact_sphere.vpcf_c";
+    let (files, tables) = game();
+    let open = |files: Arc<dyn Files>| Effect::open(SPHERE, files, Some(tables.clone()), None, Role::default()).unwrap().info;
+    let (whole, gone) = (open(files.clone()), open(Arc::new(Without(files, "voronoi_stretched"))));
+    let drawn = |i: &dl_effect::EffectInfo| i.lists.last().unwrap().parts.iter().map(|p| (p.state, p.reasons.clone())).collect::<Vec<_>>();
+    println!("{} {:?}\n{} {:?}", whole.exact, drawn(&whole), gone.exact, drawn(&gone));
+    assert!(whole.exact && !gone.exact);
+    assert!(drawn(&gone).iter().any(|(s, r)| *s == PartState::About && r.iter().any(|r| r.contains("voronoi_stretched"))));
+}
+
 /// The numbers stay the same, a rule may not.
 #[test]
 #[ignore = "reads the installed game"]

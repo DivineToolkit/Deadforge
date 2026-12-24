@@ -41,12 +41,14 @@ pub(crate) fn packet(bytes: &[u8], most: u32) -> Result<Vec<u8>, String> {
             Err(e) if mips.is_empty() => return Err(e.to_string()),
             Err(_) => break,
         };
+        // Nothing smaller is stored.
+        let mip = if m == last && mips.is_empty() { shrunk(mip.width, mip.height, mip.pixels, most) } else { (mip.width, mip.height, mip.pixels) };
         // Each must be half the one before, or the graphics card refuses them all.
-        let fits = mips.last().is_none_or(|(w, h, _)| (mip.width, mip.height) == ((w / 2).max(1), (h / 2).max(1)));
+        let fits = mips.last().is_none_or(|(w, h, _)| (mip.0, mip.1) == ((w / 2).max(1), (h / 2).max(1)));
         if !fits {
             break;
         }
-        mips.push((mip.width, mip.height, mip.pixels));
+        mips.push(mip);
     }
     let sheet: Vec<Sequence> = t.sheet().and_then(Result::ok).map(|s| s.sequences).unwrap_or_default();
     let (width, height, half) = mips.first().map_or((0, 0, false), |(w, h, p)| (*w, *h, matches!(p, Pixels::Rgba16F(_))));
@@ -61,6 +63,26 @@ pub(crate) fn packet(bytes: &[u8], most: u32) -> Result<Vec<u8>, String> {
         }
     }
     Ok(out)
+}
+
+/// Halved until no side is longer than `most`.
+fn shrunk(mut w: u32, mut h: u32, mut pixels: Pixels, most: u32) -> (u32, u32, Pixels) {
+    while w.max(h) > most.max(1) {
+        pixels = match pixels {
+            Pixels::Rgba8(p) => Pixels::Rgba8(halved(&p, w, h, |all| (all.iter().map(|v| u32::from(*v)).sum::<u32>() / 4) as u8)),
+            // The mean of half floats is not worth its own arithmetic.
+            Pixels::Rgba16F(p) => Pixels::Rgba16F(halved(&p, w, h, |[first, ..]| first)),
+            other => return (w, h, other),
+        };
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+    }
+    (w, h, pixels)
+}
+
+fn halved<T: Copy>(p: &[T], w: u32, h: u32, mean: impl Fn([T; 4]) -> T) -> Vec<T> {
+    let at = |x: u32, y: u32, c: usize| p[(y.min(h - 1) as usize * w as usize + x.min(w - 1) as usize) * 4 + c];
+    let texels = (0..(h / 2).max(1)).flat_map(|y| (0..(w / 2).max(1)).map(move |x| (x * 2, y * 2)));
+    texels.flat_map(|(x, y)| [0, 1, 2, 3].map(|c| mean([at(x, y, c), at(x + 1, y, c), at(x, y + 1, c), at(x + 1, y + 1, c)]))).collect()
 }
 
 /// The mean colour, linear, from its smallest size.

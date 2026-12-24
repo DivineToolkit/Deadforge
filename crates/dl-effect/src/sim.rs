@@ -12,8 +12,8 @@ use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
 use s2_particle_sim::draw::{
     falloff_curve, AlphaReference, BlendMode, CableBatch, CableSettings, DrawList, Falloff, Feathering, LightKind, LightParams, LightRecord, LightSettings,
-    ModelSettings, Orientation, ProjectedSettings, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, StripBatch, StripRecord,
-    StripSettings, StripTexture, TextureParams, FACTOR_SEEDS, SHEET_RATE_SEEDS,
+    ModelSettings, OmniRecord, OmniSettings, Orientation, ProjectedSettings, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture,
+    StripBatch, StripRecord, StripSettings, StripTexture, TextureParams, FACTOR_SEEDS, SHEET_RATE_SEEDS,
 };
 
 use crate::body::Body;
@@ -282,6 +282,10 @@ impl Program {
 
     pub fn lights(&self) -> Vec<(usize, LightSettings)> {
         self.0.renderers().filter_map(|(i, s)| if let RendererSettings::Light(s) = s { Some((i, s)) } else { None }).collect()
+    }
+
+    pub fn round_lights(&self) -> Vec<(usize, OmniSettings)> {
+        self.0.renderers().filter_map(|(i, s)| if let RendererSettings::Omni(s) = s { Some((i, s)) } else { None }).collect()
     }
 
     pub fn decals(&self) -> Vec<(usize, ProjectedSettings)> {
@@ -634,6 +638,12 @@ fn draw(sim: &engine::Sim, out: &mut Drawn) {
         *broken += b.records.len() - all.len();
         lamps.push((b.renderer, all));
     }
+    for b in &list.omni {
+        let mut all: Vec<_> = b.records.iter().map(round_lamp).collect();
+        all.retain(|l| l.iter().all(|v| v.is_finite()));
+        *broken += b.records.len() - all.len();
+        lamps.push((b.renderer, all));
+    }
     pieces.clear();
     for b in &list.models {
         if let Some(t) = props.troupes.get(&b.renderer) {
@@ -683,6 +693,13 @@ fn lamp(s: &LightSettings, p: &LightParams, r: &LightRecord) -> [f32; LAMP] {
     let [inner, outer] = if s.kind == LightKind::Spot { p.cone.map(|a| a.to_radians().cos()) } else { [-2.0; 2] };
     let ([x, y, z], [red, green, blue], [a, b, e]) = (r.position, r.color, if s.kind == LightKind::Spot { r.to } else { [0.0; 3] });
     [x, y, z, r.range, red, green, blue, c, l, q, a, b, e, inner, outer]
+}
+
+/// One that fades with the square of the distance.
+fn round_lamp(r: &OmniRecord) -> [f32; LAMP] {
+    let [inner, outer] = if r.cone[1] < 180.0 { r.cone.map(|a| a.to_radians().cos()) } else { [-2.0; 2] };
+    let ([x, y, z], [red, green, blue], [a, b, e]) = (r.position, r.color, r.direction);
+    [x, y, z, r.range, red, green, blue, 0.0, 0.0, 1.0, a, b, e, inner, outer]
 }
 
 /// The numbers and vectors of a cable by the names its material reads them by.
