@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+mod anim_graphs;
 mod anim_models;
 mod backups;
 mod cache;
@@ -65,6 +66,8 @@ struct AppState {
     clip_files: Mutex<Option<(Arc<Layers>, Arc<ClipFiles>)>>,
     /// What the models of heroes and their helpers name (built when an animation page or a model first asks).
     anim_models: Mutex<Option<(Arc<Layers>, Arc<anim_models::AnimModels>)>>,
+    /// The animation graphs of every hero (built when the Animations page first asks).
+    anim_graphs: Mutex<Option<(Arc<Layers>, Arc<anim_graphs::AnimGraphs>)>>,
     /// Heroes the user chose for the voice list (`None` = use the detected ones).
     voice_scope: Mutex<Option<Vec<String>>>,
     /// Every edit of the opened mod, kept in memory until packed. One lock, so a snapshot of the
@@ -2396,35 +2399,38 @@ struct AnimGraphRow {
     /// `hero_ui`, `hero_melee`, ... (with the variation's suffix, e.g. `hero_aim (ooc)`).
     name: String,
     edited: usize,
+    /// What plays it: `Idle`, `HasPath`, `Reload`, ...
+    roles: Vec<String>,
+    helper: bool,
+    /// Other heroes a change reaches too.
+    shared: Vec<String>,
 }
 
-/// The animation graph variations of one hero.
+/// The animation graphs one hero plays, those of its helpers too.
 #[tauri::command(async)]
 fn anim_graphs(variation: String, state: State<AppState>) -> Result<Vec<AnimGraphRow>, String> {
     let layers = open_archive(&state)?;
     let edits = state.edits().anim_edits;
-    // Graphs name some heroes with capitals (`Bookworm`); file paths have none.
-    let variation = variation.to_lowercase();
-    let exact = format!(".vnmgraph+{variation}.vnmgraph_c");
-    let prefixed = format!(".vnmgraph+{variation}_");
-    let graphs = dl_data::newest().paths.animation.graphs.as_str();
-    let mut out: Vec<AnimGraphRow> = layers
-        .entries()
-        .map(|(_, e)| e.path().to_owned())
-        .filter(|p| p.starts_with(graphs) && p.ends_with(".vnmgraph_c") && (p.ends_with(&exact) || p.contains(&prefixed)))
-        .map(|p| {
-            let file = p.rsplit('/').next().unwrap_or(&p);
-            let base = file.split(".vnmgraph+").next().unwrap_or(file).to_string();
-            let var = file.split(".vnmgraph+").nth(1).unwrap_or("").trim_end_matches(".vnmgraph_c");
-            let extra = var.strip_prefix(&variation).unwrap_or("").trim_start_matches('_');
-            let name = if extra.is_empty() { base } else { format!("{base} ({extra})") };
-            let edited = edits.get(&p).map(|e| e.swaps.len()).unwrap_or(0);
-            AnimGraphRow { path: p, name, edited }
-        })
-        .collect();
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    out.dedup_by(|a, b| a.path == b.path);
-    Ok(out)
+    let row = |g: &anim_graphs::HeroGraph| AnimGraphRow {
+        path: g.path.clone(),
+        name: g.name.clone(),
+        edited: edits.get(&g.path).map_or(0, |e| e.swaps.len()),
+        roles: g.roles.clone(),
+        helper: g.helper,
+        shared: g.shared.clone(),
+    };
+    Ok(all_graphs(&state, &layers).of_hero(&variation).iter().map(row).collect())
+}
+
+fn all_graphs(state: &AppState, layers: &Arc<Layers>) -> Arc<anim_graphs::AnimGraphs> {
+    let models = anim_models(state, layers);
+    let mut g = held(&state.anim_graphs);
+    if let Some((_, all)) = g.as_ref().filter(|(of, _)| Arc::ptr_eq(of, layers)) {
+        return all.clone();
+    }
+    let all = Arc::new(anim_graphs::AnimGraphs::read(layers, &models));
+    *g = Some((layers.clone(), all.clone()));
+    all
 }
 
 #[derive(Serialize)]

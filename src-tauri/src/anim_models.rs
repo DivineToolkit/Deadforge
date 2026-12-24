@@ -62,6 +62,16 @@ impl AnimModels {
         hero.as_deref().and_then(plays).or_else(|| plays(&graph)).or_else(|| self.of_skeleton(&skeleton))
     }
 
+    /// The graphs a model names.
+    pub fn graphs(&self, model: &str) -> &[String] {
+        self.0.iter().find(|m| m.model == model).map_or(&[], |m| &m.graphs)
+    }
+
+    /// Those of every model.
+    pub fn all_graphs(&self) -> impl Iterator<Item = &[String]> {
+        self.0.iter().map(|m| m.graphs.as_slice())
+    }
+
     /// The skeletons a model names.
     pub fn skeletons(&self, model: &str) -> &[String] {
         self.0.iter().find(|m| m.model == model).map_or(&[], |m| &m.skeletons)

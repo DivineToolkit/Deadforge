@@ -2,13 +2,13 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, notifyEdits, useExternalEdits } from "../lib/edits";
 import type { AddonsInfo } from "../lib/pack";
 import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
-import { clipFolder, clipName, graphLabel, homeFolder, screenOf, words } from "../lib/animNames";
+import { clipFolder, clipName, graphGroups, homeFolder, screenOf, words } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
 
 type CameraReport = { changed: string[]; skipped: string[]; unread?: string[]; error: string | null };
 type AnimHero = { variation: string; skeleton: string; model: string | null; in_mod: boolean; cameras?: CameraReport; physics_dropped?: string[] };
-type GraphRow = { path: string; name: string; edited: number };
+type GraphRow = { path: string; name: string; edited: number; roles: string[]; helper: boolean; shared: string[] };
 type Slot = { index: number; clip: string; used_by: string[]; looping: boolean; linked: number[] };
 type GraphView = { info: { variation: string; skeleton: string; slots: Slot[] }; swaps: Record<string, string>; loops?: Record<string, boolean>; own_pose: number[]; model: string | null };
 type Clip = { clip: string; name: string; duration: number; frames: number; additive: boolean; head_turn: number | null; softened: boolean; embedded: string | null; viewable: boolean };
@@ -84,7 +84,8 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
 
   // A hero's helper (a bird, a turret) moves with its own skeleton, and only its own clips play on it.
   const skeleton = view?.info.skeleton ?? "";
-  const viewed = view?.model ?? null;
+  // Heroes may share a graph and a skeleton: show this one.
+  const viewed = (skeleton && h?.skeleton === skeleton && h.model) || (view?.model ?? null);
   const listed = useRef("");
   useEffect(() => {
     if (listed.current !== skeleton) (setClips([]), setNoClips(false));
@@ -132,8 +133,8 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const clipAt = (path: string) => clips.find((c) => c.clip.toLowerCase() === path.toLowerCase());
   const NO_VIEW = "The 3D viewer can't play this one: this hero's model does not have it";
   const preview = (name: string) => {
-    if (!view?.model) return;
-    invoke("open_viewer_window", { path: view.model, clip: name }).catch((e) => setErr(String(e)));
+    if (!viewed) return;
+    invoke("open_viewer_window", { path: viewed, clip: name }).catch((e) => setErr(String(e)));
   };
 
   async function swap(slot: Slot, to: string | null, from?: Clip) {
@@ -178,6 +179,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     await reload().catch((e) => setErr(String(e)));
   }
 
+  const menu = useMemo(() => graphGroups(graphs ?? []), [graphs]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? clips.filter((c) => c.name.toLowerCase().includes(q) || words(c.name).toLowerCase().includes(q)) : clips;
@@ -194,11 +196,14 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   if (!heroes) return <p className="muted" style={{ padding: 20 }}>Looking for hero animations…</p>;
   if (!heroes.length) return <p className="muted" style={{ padding: 20 }}>No hero animation graphs found. Link the game VPK in the VPK Browser.</p>;
 
-  const g = graphs?.find((x) => x.path === graph);
+  const g = menu.flatMap((x) => x.list).find((x) => x.path === graph);
+  const others = (x: GraphRow) => x.shared.map((v) => heroLabel(v, heroNames)).join(", ");
   const noGraphs = graphs?.length === 0;
   // A menu slot shows the hero by itself, so a clip that only adds motion cannot play there.
   const refused = (c: Clip) => !!pickFor && c.additive && !!view?.own_pose.includes(pickFor.index);
   const slots = view?.info.slots ?? [];
+  // Some slots hand over to another graph, which has a row of its own.
+  const playing = slots.filter((s) => s.clip.endsWith(".vnmclip"));
 
   return (
     <div className="vfx anim">
@@ -233,22 +238,29 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
         {h?.cameras?.error && <p className="vfx-err small">Could not check the menu camera: {h.cameras.error}.</p>}
         <div className="step-head" style={{ marginTop: 8 }}><span className="step-n">2</span> Pick when it plays</div>
         <ul>
-          {graphs?.map((x) => (
-            <li key={x.path}>
-              <button className={"vfx-file" + (x.path === graph ? " active" : "")} onClick={() => setGraph(x.path)} title={x.path}>
-                <span className="vfx-file-name">{graphLabel(x.name)}</span>
-                {x.edited > 0 && <span className="tag warn">{x.edited} changed</span>}
-              </button>
-            </li>
+          {menu.map((group) => (
+            <Fragment key={group.title}>
+              <li className="anim-group muted small">{group.title}</li>
+              {group.list.map((x) => (
+                <li key={x.path}>
+                  <button className={"vfx-file" + (x.path === graph ? " active" : "")} onClick={() => setGraph(x.path)} title={x.path}>
+                    <span className="vfx-file-name">{x.label}</span>
+                    {x.shared.length > 0 && <span className="tag" title={`Also changes ${others(x)}`}>shared</span>}
+                    {x.edited > 0 && <span className="tag warn">{x.edited} changed</span>}
+                  </button>
+                </li>
+              ))}
+            </Fragment>
           ))}
         </ul>
       </aside>
 
       <main className="vfx-main">
         <div className="vfx-head">
-          <h2>{g ? graphLabel(g.name) : noGraphs ? "No animations to change" : "Reading…"}</h2>
+          <h2>{g ? g.label : noGraphs ? "No animations to change" : "Reading…"}</h2>
           <span className="muted small">{graph}</span>
         </div>
+        {g && g.shared.length > 0 && <p className="small anim-note">The game plays the same animations for {others(g)}, so a change here changes {g.shared.length === 1 ? "that hero" : "those heroes"} too.</p>}
         {err && !pickFor && <p className="vfx-err">{err}</p>}
         {lost.length > 0 && (
           <div className="vfx-err small">
@@ -260,7 +272,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
 
         <div className="vfx-card">
           <div className="step-head"><span className="step-n">3</span> What plays where</div>
-          {slots.length === 0 ? (
+          {playing.length === 0 ? (
             <p className="muted small">{view ? "This graph plays no clips of its own." : noGraphs ? "The game has no animation graph for this hero." : "Reading…"}</p>
           ) : (
             <table className="vfx-table anim-table">
@@ -268,7 +280,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                 <tr><th>Screen / state</th><th>Plays</th><th /></tr>
               </thead>
               <tbody>
-                {slots.map((s) => {
+                {playing.map((s) => {
                   const now = view?.swaps[s.clip] ?? s.clip;
                   const swapped = now !== s.clip;
                   const screens = [...new Set(s.used_by.map(screenOf))];
@@ -318,7 +330,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                         })()}
                         <button
                           title={clipAt(now)?.viewable === false ? NO_VIEW : "Play this in the 3D viewer"}
-                          disabled={!view?.model || clipAt(now)?.viewable === false}
+                          disabled={!viewed || clipAt(now)?.viewable === false}
                           onClick={() => preview(clipAt(now)?.embedded ?? clipName(now))}
                         >
                           <Eye size={14} /> Preview
@@ -396,7 +408,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                         </button>
                       )}
                       <span className="muted small">{c.duration.toFixed(1)}s</span>
-                      <button disabled={!view?.model || !c.viewable} onClick={() => preview(c.embedded ?? c.name)} title={c.viewable ? "Play in the 3D viewer" : NO_VIEW}>
+                      <button disabled={!viewed || !c.viewable} onClick={() => preview(c.embedded ?? c.name)} title={c.viewable ? "Play in the 3D viewer" : NO_VIEW}>
                         <Eye size={14} />
                       </button>
                       {pickFor && (

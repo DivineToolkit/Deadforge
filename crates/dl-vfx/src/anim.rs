@@ -42,6 +42,32 @@ pub fn graph_skeleton(bytes: &[u8]) -> Option<(String, String)> {
     Some((v.get("m_skeleton")?.as_str()?.to_string(), v.get("m_variationID")?.as_str()?.to_string()))
 }
 
+/// What a graph plays itself, and the graphs it hands over to.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GraphLinks {
+    pub skeleton: String,
+    pub clips: usize,
+    /// Each with the path of the node that plays it.
+    pub graphs: Vec<(String, String)>,
+}
+
+pub fn graph_links(bytes: &[u8]) -> Result<GraphLinks, String> {
+    let doc = s2_resource::kv3::data_document(bytes, s2_kv3::DecodeOptions::default()).map_err(|e| e.to_string())?.to_value();
+    let list = |k: &str| doc.get(k).and_then(Kv::as_array).unwrap_or_default();
+    let resources = list("m_resources");
+    let at = |of: &Kv, k: &str| of.get(k).and_then(Kv::as_f64).filter(|i| *i >= 0.0).map(|i| i as usize);
+    let named = |s: &Kv| {
+        let graph = resources.get(at(s, "m_dataSlotIdx")?)?.as_str()?.to_lowercase();
+        let node = at(s, "m_nNodeIdx").and_then(|i| list("m_nodePaths").get(i)?.as_str()).unwrap_or("");
+        graph.ends_with(".vnmgraph").then(|| (graph, node.to_string()))
+    };
+    Ok(GraphLinks {
+        skeleton: doc.get("m_skeleton").and_then(Kv::as_str).unwrap_or("").to_string(),
+        clips: resources.iter().filter_map(Kv::as_str).filter(|r| r.ends_with(".vnmclip")).count(),
+        graphs: list("m_referencedGraphSlots").iter().filter_map(named).collect(),
+    })
+}
+
 pub fn graph_info(bytes: &[u8]) -> Result<GraphInfo, String> {
     let v = decode(bytes)?;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();

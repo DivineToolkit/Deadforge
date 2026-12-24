@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { clipFolder, graphLabel, homeFolder, screenOf } from "../src/lib/animNames.ts";
+import { clipFolder, graphGroups, graphLabel, homeFolder, screenOf } from "../src/lib/animNames.ts";
 
 test("graphs are named in plain words", () => {
   for (const [name, label] of [
@@ -14,6 +14,26 @@ test("graphs are named in plain words", () => {
     ["hero_aim (big_gun)", "Aiming (big gun)"],
   ]) assert.equal(graphLabel(name), label);
   assert.equal(screenOf("Hero_UI/Hero_Select/ui_hero_select"), "Hero Select");
+});
+
+test("a hero's graphs stand under plain headings", () => {
+  const g = (name, roles, helper = false) => ({ name, roles, helper });
+  const groups = graphGroups([
+    g("knockdown_x", ["Knockdown"]), g("hero_jump_inair", ["InAir"]), g("upperbodyreplace", ["InAir", "Slide", "Turns"]), g("hero_jump_inair (invis)", ["InAir"]),
+    g("abilityset", ["HasPath", "Slide", "Idle"]), g("hero_reload_default", ["Reload"]), g("reload_override", ["Reload"]), g("abilitymask", ["AbilityMask"]),
+    g("hero_ui", ["Menu"]), g("something_new", ["Swim"]), g("hero_ui (bird_02)", [], true),
+  ]);
+  assert.deepEqual(groups.map((x) => [x.title, ...x.list.map((r) => r.label)]), [
+    ["Menus", "Menus & hero select"],
+    ["Standing", "Standing, walking & running, sliding"],
+    ["Moving", "Jumping & in the air", "Jumping & in the air (while invisible)", "Upper body during moves"],
+    ["Abilities & items", "Abilities"],
+    ["Fighting", "Reloading: hero reload default", "Reloading: reload override"],
+    ["Getting hit", "Knocked down"],
+    ["Other", "something new"],
+    ["Helpers", "Menus & hero select (bird 02)"],
+  ]);
+  assert.deepEqual(graphGroups([]), []);
 });
 
 test("clips kept in another character's folder are told apart from the hero's own", () => {
