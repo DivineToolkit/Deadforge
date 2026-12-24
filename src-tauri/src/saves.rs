@@ -193,6 +193,11 @@ fn work(dir: &Path) -> Option<serde_json::Value> {
     Some([m["mod"].take(), m["edits"].take()].into_iter().collect())
 }
 
+/// A checksum of the work saved in `dir`.
+pub fn sum(dir: &Path) -> Option<u32> {
+    work(dir).map(|w| crc32fast::hash(w.to_string().as_bytes()))
+}
+
 /// Whether the save in `aside` can be read and holds the same work as the one in `dir`.
 fn is_copy(aside: &Path, dir: &Path) -> bool {
     work(dir).is_some_and(|w| work(aside) == Some(w)) && read(aside).is_ok()

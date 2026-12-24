@@ -3312,7 +3312,7 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
     move_all(&files).map_err(|e| format!("{name} was not turned {what}: Deadforge {e}."))?;
     let new_name = format!("pak{new_num}_dir.vpk");
     let now = to.join(&new_name);
-    let save = backups::save_sum(&extra::save_dir_for(&was));
+    let save = saves::sum(&extra::save_dir_for(&was));
     let along = extra::save_goes_along(&was, &now);
     let gone = |e| format!("{name} was moved to {new_name}, but could not be read there: {e}. Save your changes, then open it again.");
     if follow(&state, &was, &now).map_err(gone)? {
@@ -3496,8 +3496,8 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
     let base = replacing_opened && held(&state.replaced).is_none();
     // A save that was not restored keeps its own note.
     let noted = replacing_opened && !extra::has_unloaded_save(&state, &opened);
-    let saves = extra::save_dir_for(&opened);
-    let save = backups::save_sum(&saves);
+    let save_dir = extra::save_dir_for(&opened);
+    let save = saves::sum(&save_dir);
     let seen = stamp(&out);
     let backup = keep_backup(&state, &out, base)?;
     let mut late = None;
@@ -3507,7 +3507,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
     let note = |pack: &VpkArchive| {
         let content = backups::content_of(pack);
         let on = original.as_ref().filter(|_| noted);
-        let noted = on.map_or(Ok(()), |b| backups::note_installed(&saves, content.clone(), &out, layers.top(), b, save));
+        let noted = on.map_or(Ok(()), |b| backups::note_installed(&save_dir, content.clone(), &out, layers.top(), b, save));
         unrecorded = noted.and(backups::remember(content, &out, layers.top(), &opened)).err();
     };
     let last = || backups::keep_late(&out, seen).map(|b| late = b.map(|b| b.display().to_string()));

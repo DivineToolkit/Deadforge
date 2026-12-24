@@ -393,11 +393,6 @@ fn installed(save_dir: &Path) -> Vec<Installed> {
     std::fs::read(save_dir.join(INSTALLED)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-/// Which save is in `save_dir` now.
-pub fn save_sum(save_dir: &Path) -> Option<u32> {
-    std::fs::read(save_dir.join("manifest.json")).ok().map(|b| crc32fast::hash(&b))
-}
-
 const INSTALLED: &str = "installed.json";
 
 /// Notes that `pack` is about to be put at `pak`. The packs that are still there keep their notes.
@@ -472,7 +467,8 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
         return Fits::Yes;
     }
     // A mod that changed under saved edits was installed without a new save: then the save is the very same.
-    let made_with = |i: &Installed| i.original == saved || i.save == save_sum(save_dir);
+    let save = super::saves::sum(save_dir);
+    let made_with = |i: &Installed| i.original == saved || i.save == save;
     let note = installed(save_dir).into_iter().find(|i| i.pack == now && made_with(i));
     let mut found = near(save_dir, opened);
     let holds = |p: &PathBuf, content: &str| VpkArchive::open(p).ok().filter(|v| content_of(v) == content);
@@ -628,7 +624,8 @@ pub fn own_pack(save_dir: &Path, fits: Option<&Fits>, empty: bool, top: &VpkArch
     }
     let now = content_of(top);
     let noted: Vec<Installed> = installed(save_dir).into_iter().filter(|i| i.pack == now).collect();
-    let all_in = if noted.is_empty() { super::saves::all_in(save_dir, top) } else { noted.iter().all(|i| i.save == save_sum(save_dir)) };
+    let save = super::saves::sum(save_dir);
+    let all_in = if noted.is_empty() { super::saves::all_in(save_dir, top) } else { noted.iter().all(|i| i.save == save) };
     let newer = has_saved && !all_in;
     let from = known.as_ref().map(|k| k.from.clone()).filter(|f| !is_same_file(Path::new(f), opened));
     Some(OwnPack {

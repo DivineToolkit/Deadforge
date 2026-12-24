@@ -269,7 +269,7 @@ pub fn save_goes_along(from: &Path, to: &Path) -> Result<(), String> {
 
 /// The open mod is at `now`; its save was `before`. Another one may count there, which the creator has not seen.
 pub fn save_moved(s: &AppState, before: Option<u32>, now: &Path) {
-    if backups::save_sum(&save_dir_for(now)) != before {
+    if saves::sum(&save_dir_for(now)) != before {
         s.history.save_known.store(false, Ordering::Relaxed);
     }
     *held(&s.history.found) = None;

@@ -1764,3 +1764,28 @@ fn copies_of_the_same_save_push_no_pack_out() {
     }
     assert!(super::backups::of(&pak).iter().any(|p| packed_color(p) == once), "the pack a set-aside save was made on is deleted");
 }
+
+#[test]
+fn a_save_made_again_at_another_place_is_not_told_as_newer() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    mute(&h, LINE);
+    h.call("undo", json!({})).ok();
+    save(&h);
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    let s = session(&f, &off, state);
+    assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["newer"]), (&json!(true), &json!(false)));
+    // A change taken away since is one.
+    session(&f, &off, |h| {
+        h.call("edits_load", json!({})).ok();
+        mute(h, LINE);
+        save(h);
+    });
+    assert_eq!(session(&f, &off, state)["own_pack"]["newer"], true);
+}
