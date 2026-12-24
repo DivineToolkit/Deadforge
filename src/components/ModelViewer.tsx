@@ -126,8 +126,11 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
 
   // Idle viewer costs no GPU: draw only when something changed.
   let raf = 0;
+  // Nor does one on a hidden page, whatever moves: the observer below wakes it.
+  let seen = true;
   const render = () => {
     raf = 0;
+    if (!seen) return;
     const alive = shader?.tick(performance.now() / 1000);
     renderer.render(scene, camera);
     // While a clip plays, its own loop draws.
@@ -141,11 +144,13 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   const ro = new ResizeObserver(() => {
     const w = host.clientWidth;
     const h = host.clientHeight;
-    if (!w || !h) return;
+    seen = !!(w && h);
+    if (!seen) return;
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     requestRender();
+    if (playing) startLoop();
   });
   ro.observe(host);
 
@@ -229,7 +234,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
 
   function tick(ts: number) {
     animRaf = 0;
-    if (!mixer || !playing) return;
+    if (!mixer || !playing || !seen) return;
     const dt = lastTs ? Math.min((ts - lastTs) / 1000, 0.1) : 0; // cap: tab was hidden
     lastTs = ts;
     mixer.update(dt);
@@ -242,8 +247,9 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   }
 
   function startLoop() {
+    if (animRaf) return;
     lastTs = 0;
-    if (!animRaf) animRaf = requestAnimationFrame(tick);
+    animRaf = requestAnimationFrame(tick);
   }
 
   function dropAnimation() {

@@ -20,7 +20,8 @@ type Props = {
 export default function ModelPreview({ id, load, opening, constraints, height = 320 }: Props) {
   const [viewer, setViewer] = useState<ViewerHandle | null>(null);
   const [clip, setClip] = useState<Clip | null>(null);
-  const [rest, setRest] = useState(false);
+  // Undefined until the creator picks a pose.
+  const [rest, setRest] = useState<boolean>();
   const [glb, setGlb] = useState<ArrayBuffer | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,6 +30,7 @@ export default function ModelPreview({ id, load, opening, constraints, height = 
     setErr("");
     setBusy(true);
     setClip(null);
+    setRest((r) => r || undefined);
     load()
       .then((b) => {
         if (!live) return;
@@ -47,7 +49,7 @@ export default function ModelPreview({ id, load, opening, constraints, height = 
   useEffect(() => {
     if (!viewer || !clip) return;
     if (rest) viewer.bindPose();
-    else viewer.playClip(clip.glb, { loop: !!clip.info.looping, frame: true }).catch(() => {});
+    else viewer.playClip(clip.glb, { loop: !!clip.info.looping, frame: rest === undefined }).catch(() => {});
   }, [viewer, clip, rest]);
 
   return (
@@ -61,7 +63,7 @@ export default function ModelPreview({ id, load, opening, constraints, height = 
             bar={
               clip && (
                 <label title="Without an animation, as the model was made">
-                  <input type="checkbox" checked={rest} onChange={(e) => setRest(e.target.checked)} /> rest pose
+                  <input type="checkbox" checked={!!rest} onChange={(e) => setRest(e.target.checked)} /> rest pose
                 </label>
               )
             }
