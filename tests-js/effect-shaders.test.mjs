@@ -178,6 +178,17 @@ test("a texture that bends samples the base again", () => {
   for (const kind of [3, 4]) near(mixed([{}, { kind, blend_mode: 2 }], { map0, distort1: 2 }), [x, y, 0, 1]);
 });
 
+test("a later texture that bends samples the one before it, at that one's place", () => {
+  const map0 = () => [0.1, 0.1, 0.1, 1];
+  const map1 = (uv) => [uv[0], uv[1], 0, 1];
+  const map2 = () => C;
+  const far = (v) => (2 * screen(v) - 1) * 0.125 * 2 * C[3];
+  const all = { map0, map1, map2, uv1: [0.6, 0.7, 0.6, 0.7], distort2: 2 };
+  for (const kind of [3, 4]) near(mixed([{}, { blend_mode: 2 }, { kind, blend_mode: 2 }], all), [0.6 - far(C[0]), 0.7 - far(C[1]), 0, 1]);
+  near(mixed([{}, { texture: null }, { kind: 3, blend_mode: 2 }], all), map0(), "nothing to bend");
+  near(mixed([{ texture: null }, { blend_mode: 2 }, { kind: 3, blend_mode: 2 }], all), [0.6 - far(C[0]), 0.7 - far(C[1]), 0, 1]);
+});
+
 test("a texture that grows is two samples, one fading into the other", () => {
   const seen = [];
   const map0 = (uv) => (seen.push(uv[0]), [uv[0], 0, 0, 1]);

@@ -21,7 +21,7 @@ export type Child = { path: string; found: boolean; disabled: boolean; end_cap: 
 export type TextureUse = {
   /** Index into `EffectInfo.textures`; null draws nothing for this entry. */
   texture: number | null;
-  /** 1 grows, 2 is a table of colours, 3 bends the base texture, 4 does both 1 and 3. */
+  /** 1 grows, 2 is a table of colours, 3 bends the entry before it, 4 does both 1 and 3. */
   kind: number;
   channels: number;
   blend_mode: number;

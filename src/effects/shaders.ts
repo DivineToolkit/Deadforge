@@ -294,7 +294,9 @@ function texel(i: number, t: RendererInfo["textures"][number], mod2x: boolean): 
   const own = `c = mix(texture(map${i}, ${uv}.xy), texture(map${i}, ${uv}.zw), mix${i});${mod2x && i === 0 ? " c.rgb -= vec3(1.5, 2.5, 1.5) / 256.0;" : ""}`;
   const keep = t.channels !== 3 ? "" : i === 0 ? " c.a = b.a;" : " c.a = p.a;";
   const grown = `${keep && i === 0 ? `${own} b = c; ` : ""}c = grown(map${i}, ${uv}.xy, ${zoom});${keep}`;
-  const bend = `c = texture(map0, at0.xy - (2.0 * toScreen(c.rgb).rg - 1.0) * 0.125 * distort${i}${varies(t) ? ` * by${i}.y` : ""} * c.a);`;
+  // What bends samples the entry before it again, at that one's own place.
+  const before = Math.max(i - 1, 0);
+  const bend = `c = texture(map${before}, at${before}.xy - (2.0 * toScreen(c.rgb).rg - 1.0) * 0.125 * distort${i}${varies(t) ? ` * by${i}.y` : ""} * c.a);`;
   switch (t.kind) {
     case 1:
       return grown;
@@ -325,8 +327,8 @@ function cutAlpha({ window, opaque_texture, opaque_particle }: NonNullable<Rende
 /** `null` for a texture entry that is left out. */
 export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit">, strip = false): string {
   const used = r.textures.slice(0, MAX_TEXTURES);
-  // What bends the base needs it.
-  const drawn = (t: (typeof used)[number]) => t.texture != null && (t.kind < 3 || used[0].texture != null);
+  // What bends the entry before it needs that one.
+  const drawn = (t: (typeof used)[number], i: number) => t.texture != null && (t.kind < 3 || used[Math.max(i - 1, 0)].texture != null);
   return `precision highp float;
 precision highp int;
 const vec3 LUM709 = vec3(0.2125, 0.7154, 0.0721);
@@ -373,7 +375,7 @@ void main() {
 ${list(used.length, (i) => `  vec4 at${i} = uv${i};${strip ? ` at${i} = vec4(at${i}.x / max(width, 1e-6), at${i}.y, at${i}.z / max(width, 1e-6), at${i}.w);` : ""}`)}
 ${used
   .map((t, i) =>
-    drawn(t)
+    drawn(t, i)
       ? `  ${texel(i, t, r.blend === "mod2x")}
   c = ${CHANNELS[t.channels]?.(t.blend_mode === SUBTRACT ? "0.0" : "1.0") ?? "c"};
   p = clamp(mix(p, ${OVER[t.blend_mode] ?? "c"}, amount${i}${t.by[0] && !bends(t.kind) ? ` * by${i}.y` : ""}), 0.0, 1.0);`
