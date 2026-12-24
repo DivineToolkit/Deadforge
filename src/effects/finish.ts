@@ -2,14 +2,14 @@
 import * as THREE from "three";
 import { BLOOM_BLUR, BLOOM_JOIN, BLOOM_SOURCE, BLOOM_WEIGHTS, OUTPUT_FRAGMENT, OUTPUT_VERTEX } from "./shaders.ts";
 
-const target = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false });
+const target = (depthBuffer = false) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer, generateMipmaps: false });
 type Level = { ready: THREE.WebGLRenderTarget; half: THREE.WebGLRenderTarget };
 
 export class Finish {
   /** The frame in linear light. */
-  readonly frame = target();
+  readonly frame = target(true);
   /** What is only seen as glow, a quarter as wide. */
-  readonly glow = target();
+  readonly glow = target(true);
   /** Each half as wide as the one before; the first is a quarter of the frame. */
   private levels: Level[] = BLOOM_WEIGHTS.map(() => ({ ready: target(), half: target() }));
   private mesh: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>;

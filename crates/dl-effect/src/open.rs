@@ -1,19 +1,25 @@
 //! Opening an effect: what it is made of, and what the preview can show of it.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use s2_particle::snapshot::Snapshot;
 use s2_particle::typed::{FloatSource, Value};
 use s2_particle::{Entry, List, ParticleFile};
+use s2_particle_sim::draw::{CableSettings, LightKind, ModelSettings};
 
 use crate::body::Body;
+use crate::decal::{self, Marks};
 use crate::driving::Use;
+use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Child, Counts, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Table, TableState, Texture, TextureUse,
+    Alpha, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Surface, Table,
+    TableState, Texture, TextureUse,
 };
+use crate::paint::{named, Paint};
 use crate::session::{Session, Stand, System};
-use crate::sim::{factors, Drawer, Program, Row, Sheets, Source, Start, Tables, Whole};
-use crate::{compiled, points, settings, texture, Files};
+use crate::sim::{factors, Cable, Drawer, Program, Props, Row, Source, Start, Tables, Whole};
+use crate::{compiled, figure, points, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
@@ -62,7 +68,7 @@ pub struct Effect {
     stand: Stand,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
-    pictures: Vec<Picture>,
+    goods: Goods,
 }
 
 /// What a system is made of, and what the page draws it with.
@@ -81,40 +87,145 @@ fn snapshot(path: &str, files: &dyn Files) -> Option<Snapshot> {
 }
 
 /// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
-fn open(file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, number: usize, first: usize) -> Opened {
+fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: usize, first: usize) -> Opened {
     let mut lists = program.lists(file);
     let now = up_to_date(file);
     let mut renderers = Vec::new();
-    let mut sheets = Sheets::new();
+    let mut props = Props::default();
     for d in program.drawers() {
         let mut faults = Vec::new();
-        let r = renderer(&d, textures, &mut faults);
-        let rows = r.textures.first().and_then(|t| textures.list.get(t.texture?)).map_or(0, |t| t.sequences as i32);
+        let r = renderer(&d, &mut stock.textures, &mut faults);
+        let rows = r.textures.first().and_then(|t| stock.textures.list.get(t.texture?)).map_or(0, |t| t.sequences as i32);
         if rows > 0 {
-            sheets.insert(d.index, (0..rows).collect());
+            props.sheets.insert(d.index, (0..rows).collect());
         }
         // The renderers are the last list.
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {
             faults.into_iter().for_each(|f| lower(p, PartState::About, f));
             judge_drawing(p, &d, program);
         }
-        let glow = matches!(stored(&now, d.index, GLOW_ONLY), Some(Value::Bool(true)));
+        let glow = is_glow(&now, d.index);
         let lit = r.blend != "mod2x" && is_lit(&now, d.index);
         renderers.push(Renderer { index: first + r.index, system: number, lit, glow, ..r });
     }
+    let mut solid = |index: usize, own: Renderer, surfaces: Vec<usize>, faults: Vec<(PartState, String)>, stock: &Stock<'_>| {
+        let surfaces = || surfaces.iter().filter_map(|s| stock.surfaces.get(*s));
+        let (lit, glow) = (surfaces().any(|s| s.lit), is_glow(&now, index));
+        if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
+            faults.into_iter().for_each(|(to, why)| lower(p, to, why));
+            judge_glow(p);
+            let mut left: Vec<&str> = surfaces().flat_map(|s| s.left_out.iter().copied()).collect();
+            left.sort_unstable();
+            left.dedup();
+            left.into_iter().for_each(|why| lower(p, PartState::About, why.into()));
+            if lit {
+                lower(p, PartState::About, "the light on it is only about right, without highlights, relief and shadows".into());
+            }
+            if surfaces().any(|s| s.alpha == Alpha::Blend && !s.additive) {
+                lower(p, PartState::Unsure, "that it lies below the sprites it does not hide is likely, not proven".into());
+            }
+        }
+        if surfaces().next().is_some() {
+            renderers.push(Renderer { index: first + index, system: number, lit, glow, ..own });
+        }
+    };
+    for (index, s) in program.models() {
+        let mut faults = Vec::new();
+        let troupe = stock.troupe(&s, &stored(&now, index, "m_nSkin"), &mut faults);
+        let mut surfaces: Vec<usize> = troupe.models.iter().flatten().chain(&troupe.own).flat_map(|d| d.paints.iter().copied().flatten()).collect();
+        surfaces.sort_unstable();
+        surfaces.dedup();
+        solid(index, PLAIN, surfaces, faults, stock);
+        props.troupes.insert(index, troupe);
+    }
+    for (index, s) in program.cables() {
+        let mut faults = Vec::new();
+        let surface = stock.cable(&s, &mut faults);
+        let own = Renderer { draws: Draws::Cables, surface, sides: s.sides, ..PLAIN };
+        solid(index, own, surface.into_iter().collect(), faults, stock);
+        let hash = |names: &[String]| names.iter().map(|n| named(n)).collect();
+        if let Some(surface) = surface {
+            props.cables.insert(index, Cable { surface, floats: hash(&s.floats), vectors: hash(&s.vectors) });
+        }
+    }
+    for (index, s) in program.lights() {
+        if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
+            lower(p, PartState::About, "it lights the floor, the hero and models; how bright those are is only about right, without highlights".into());
+            if s.kind == LightKind::Capsule {
+                lower(p, PartState::About, "a light that is a line shines from one point".into());
+            }
+            if s.shadows {
+                lower(p, PartState::About, "its shadows are not drawn".into());
+            }
+        }
+        renderers.push(Renderer { index: first + index, system: number, draws: Draws::Lights, ..PLAIN });
+        props.lights.insert(index, s);
+    }
+    for (index, s) in program.decals() {
+        let read = s.materials.iter().map(|m| stock.decal(m.as_deref().ok_or("it names no material")?));
+        let decals: Vec<Result<usize, String>> = read.collect();
+        let any = decals.iter().any(Result::is_ok);
+        if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
+            for d in &decals {
+                match d {
+                    Ok(d) => stock.decals.get(*d).iter().flat_map(|d| &d.left_out).for_each(|why| lower(p, PartState::About, (*why).into())),
+                    Err(why) => lower(p, if any { PartState::About } else { PartState::Missing }, why.clone()),
+                }
+            }
+            let sheet = |d: &usize| stock.decals.get(*d).and_then(|d| stock.textures.list.get(d.textures[0]?)).is_some_and(|t| t.sequences > 0);
+            if decals.iter().flatten().any(sheet) {
+                lower(p, PartState::About, "its picture is a sheet, and all of it is drawn at once".into());
+            }
+            lower(p, PartState::About, "it lies on the flat floor alone, and how brightly that is lit is only about right".into());
+        }
+        if any {
+            renderers.push(Renderer { index: first + index, system: number, draws: Draws::Decals, ..PLAIN });
+            let decals = decals.into_iter().map(Result::ok).collect();
+            props.marks.insert(index, Marks { decals, names: s.variables.iter().map(|n| named(n)).collect(), flip: s.flip });
+        }
+    }
+    renderers.sort_by_key(|r| r.index);
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
     }
-    Opened { system: System { sheets, first }, lists, renderers }
+    Opened { system: System { props, first }, lists, renderers }
 }
+
+/// Seen as a glow alone.
+fn is_glow(file: &ParticleFile, index: usize) -> bool {
+    matches!(stored(file, index, GLOW_ONLY), Some(Value::Bool(true)))
+}
+
+/// A renderer without textures of its own.
+const PLAIN: Renderer = Renderer {
+    index: 0,
+    system: 0,
+    blend: "alpha",
+    orientation: 0,
+    sorted: false,
+    gamma_colors: true,
+    lit: false,
+    glow: false,
+    draws: Draws::Models,
+    depth_test: true,
+    surface: None,
+    sides: None,
+    cut: None,
+    strip: None,
+    animation_rate: 0.0,
+    animate_in_fps: false,
+    blend_frames: false,
+    fade_dot: [1.0, 2.0],
+    textures: Vec::new(),
+};
 
 impl Effect {
     /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none.
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Effect, String> {
-        let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
+        let mut stock = Stock::new(&*files, role.on);
         let file = read(path, &*files)?;
         let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?.with_snapshot(|path| snapshot(path, &*files));
-        let Opened { system, mut lists, renderers } = open(&file, &program, &mut textures, 0, 0);
+        let Opened { mut system, mut lists, renderers } = open(&file, &program, &mut stock, 0, 0);
         add_settings(&file, &mut lists);
         let children: Vec<Child> = file.system().children().iter().map(|c| child(c, &*files)).collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
@@ -130,7 +241,8 @@ impl Effect {
         let hero = role.stand(points::heroes(&program), &begins);
         let on_hero = on_hero(&hero, &begins, &points, &mut asks);
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
-        let Textures { list, pictures, .. } = textures;
+        let (goods, list, models, surfaces, decals) = stock.done();
+        goods.lend(&mut system.props);
         let info = EffectInfo {
             path: path.to_owned(),
             table: Table { state, why },
@@ -142,12 +254,15 @@ impl Effect {
             stand,
             on_hero,
             textures: list,
+            models,
+            surfaces,
+            decals,
             renderers,
             max_particles: program.max_particles(),
             probe: None,
         };
         let source = Source::One { file: Box::new(file), program };
-        Ok(Effect { info, source: Some((source, system)), begins, stand: hero, tables, files, pictures })
+        Ok(Effect { info, source: Some((source, system)), begins, stand: hero, tables, files, goods })
     }
 
     /// Gives the points that nothing places numbers that may show something, for a small picture.
@@ -160,9 +275,16 @@ impl Effect {
     /// time.
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let (Some(tables), Some((source, system))) = (self.tables.clone(), self.source.take()) else { return Ok(None) };
-        let pictures = std::mem::take(&mut self.pictures);
-        let (session, mut probe) =
-            Session::start(source, vec![system], tables, std::mem::take(&mut self.begins), std::mem::take(&mut self.stand), Arc::clone(&self.files), pictures)?;
+        let Goods { pictures, statues, .. } = std::mem::take(&mut self.goods);
+        let (session, mut probe) = Session::start(
+            source,
+            vec![system],
+            tables,
+            std::mem::take(&mut self.begins),
+            std::mem::take(&mut self.stand),
+            Arc::clone(&self.files),
+            (pictures, statues),
+        )?;
         settle(&mut self.info.exact, &mut probe, &self.info.renderers);
         self.info.probe = Some(probe);
         Ok(Some(session))
@@ -177,7 +299,7 @@ pub struct Joint {
     stand: Stand,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
-    pictures: Vec<Picture>,
+    goods: Goods,
 }
 
 impl Joint {
@@ -185,7 +307,7 @@ impl Joint {
         // Says why, when the effect itself cannot be read.
         read(path, &*files)?;
         let whole = Whole::load(path, |path| read(path, &*files).ok(), |path| snapshot(path, &*files))?;
-        let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
+        let mut stock = Stock::new(&*files, role.on);
         let mut points = points::Points::default();
         let (mut systems, mut members, mut renderers) = (Vec::new(), Vec::<Member>::new(), Vec::<Renderer>::new());
         let (mut counts, mut asks, mut lowered) = (Counts::default(), Vec::new(), Vec::new());
@@ -197,7 +319,7 @@ impl Joint {
             let file = whole.file(&s.path).ok_or("A system of this effect has no file.")?;
             // A renderer's number is its place in the file, so a list with holes needs more room.
             let first = renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
-            let o = open(file, &s.program, &mut textures, i, first);
+            let o = open(file, &s.program, &mut stock, i, first);
             // The game places points as the first file says and looks into no other.
             let own = points::of(file, &s.program).begin(&s.program.starts(role.configuration(), role.on), Origin::Child);
             followers.extend(points::followers(&s.program));
@@ -231,6 +353,8 @@ impl Joint {
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
         let unproven = order_of_systems(&renderers);
+        let (goods, textures, models, surfaces, decals) = stock.done();
+        systems.iter_mut().for_each(|s| goods.lend(&mut s.props));
         let info = JointInfo {
             table: Table { state, why },
             exact: whole.is_exact() && asks.is_empty() && checked && unproven.is_empty() && state == TableState::Verified && points.is_empty(),
@@ -242,21 +366,30 @@ impl Joint {
             system: asks,
             stand,
             on_hero,
-            textures: textures.list,
+            textures,
+            models,
+            surfaces,
+            decals,
             renderers,
             probe: None,
             points,
         };
-        let pictures = textures.pictures;
-        Ok(Joint { info, source: Some((Source::All(whole), systems)), begins, stand: hero, tables, files, pictures })
+        Ok(Joint { info, source: Some((Source::All(whole), systems)), begins, stand: hero, tables, files, goods })
     }
 
     /// Like [`Effect::play`].
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let (Some(tables), Some((source, systems))) = (self.tables.clone(), self.source.take()) else { return Ok(None) };
-        let pictures = std::mem::take(&mut self.pictures);
-        let (session, mut probe) =
-            Session::start(source, systems, tables, std::mem::take(&mut self.begins), std::mem::take(&mut self.stand), Arc::clone(&self.files), pictures)?;
+        let Goods { pictures, statues, .. } = std::mem::take(&mut self.goods);
+        let (session, mut probe) = Session::start(
+            source,
+            systems,
+            tables,
+            std::mem::take(&mut self.begins),
+            std::mem::take(&mut self.stand),
+            Arc::clone(&self.files),
+            (pictures, statues),
+        )?;
         settle(&mut self.info.exact, &mut probe, &self.info.renderers);
         self.info.probe = Some(probe);
         Ok(Some(session))
@@ -278,9 +411,10 @@ fn why_lowered(lists: &[PartList], out: &mut Vec<Lowered>) {
 
 /// Several systems over each other: the trace says which begins, not that it holds in the main view.
 fn order_of_systems(renderers: &[Renderer]) -> Vec<String> {
-    let first = renderers.first().map(|r| r.system);
-    let several = renderers.iter().any(|r| Some(r.system) != first);
-    let matters = several && renderers.iter().any(|r| !ANY_ORDER.contains(&r.blend));
+    let flat = || renderers.iter().filter(|r| matches!(r.draws, Draws::Sprites | Draws::Strips));
+    let first = flat().next().map(|r| r.system);
+    let several = flat().any(|r| Some(r.system) != first);
+    let matters = several && flat().any(|r| !ANY_ORDER.contains(&r.blend));
     let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
     if matters {
         vec![reason.into()]
@@ -339,7 +473,8 @@ pub(crate) fn mark_undrawn(parts: &mut [Part], drawn: impl Fn(usize) -> bool) {
 }
 
 fn lower(p: &mut Part, to: PartState, reason: String) {
-    if matches!((p.state, to), (PartState::Exact, _) | (PartState::Unsure, PartState::About)) {
+    let order = |s| [PartState::Exact, PartState::Unsure, PartState::About, PartState::Missing].iter().position(|o| *o == s);
+    if order(p.state) < order(to) && p.state != PartState::Off {
         p.state = to;
     }
     p.reasons.push(reason);
@@ -353,8 +488,7 @@ const GLOW_ONLY: &str = "m_bOnlyRenderInEffectsBloomPass";
 /// Where the values of a particle begin that are random.
 const RANDOM: u8 = 10;
 
-/// Names what the page's own drawing does otherwise than the game, or by a rule that is not proven.
-pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
+fn judge_glow(p: &mut Part) {
     let all = p.reasons.len();
     p.reasons.retain(|r| !r.contains(GLOW_ONLY));
     if p.reasons.len() < all {
@@ -363,6 +497,11 @@ pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
         }
         lower(p, PartState::Unsure, "it is seen only as a glow: how the game brings it there is likely, not proven".into());
     }
+}
+
+/// Names what the page's own drawing does otherwise than the game, or by a rule that is not proven.
+pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
+    judge_glow(p);
     if d.is_feathered() {
         lower(p, PartState::About, "soft edges where it touches the world are not drawn".into());
     }
@@ -397,6 +536,183 @@ pub(crate) fn child(c: &s2_particle::Child<'_>, files: &dyn Files) -> Child {
 pub(crate) enum Picture {
     File(String),
     Gradient(Row),
+}
+
+/// Where a model is.
+pub(crate) enum Statue {
+    File(String),
+    /// The one the effect plays on.
+    Hero(Arc<[u8]>),
+}
+
+/// What the page asks for later, and what the simulation draws with.
+#[derive(Default)]
+struct Goods {
+    pictures: Vec<Picture>,
+    statues: Vec<Statue>,
+    paints: Paints,
+    stamps: Paints,
+}
+
+impl Goods {
+    fn lend(&self, props: &mut Props) {
+        (props.paints, props.stamps) = (Arc::clone(&self.paints), Arc::clone(&self.stamps));
+    }
+}
+
+/// Textures, models and surfaces of the effect, once each.
+struct Stock<'a> {
+    files: &'a dyn Files,
+    hero: Option<&'a Body>,
+    textures: Textures<'a>,
+    figures: Figures,
+    models: Vec<String>,
+    statues: Vec<Statue>,
+    surfaces: Vec<Surface>,
+    paints: Vec<Paint>,
+    /// By material, or why it is not drawn.
+    known: BTreeMap<String, Result<usize, String>>,
+    decals: Vec<Decal>,
+    stamps: Vec<Paint>,
+}
+
+/// The name of the hero among the models.
+const HERO: &str = "the hero";
+
+impl<'a> Stock<'a> {
+    fn new(files: &'a dyn Files, hero: Option<&'a Body>) -> Stock<'a> {
+        let textures = Textures { files, list: Vec::new(), pictures: Vec::new() };
+        Stock {
+            files,
+            hero,
+            textures,
+            figures: Figures::default(),
+            models: Vec::new(),
+            statues: Vec::new(),
+            surfaces: Vec::new(),
+            paints: Vec::new(),
+            known: BTreeMap::new(),
+            decals: Vec::new(),
+            stamps: Vec::new(),
+        }
+    }
+
+    fn done(self) -> (Goods, Vec<Texture>, Vec<String>, Vec<Surface>, Vec<Decal>) {
+        let goods = Goods { pictures: self.textures.pictures, statues: self.statues, paints: Arc::new(self.paints), stamps: Arc::new(self.stamps) };
+        (goods, self.textures.list, self.models, self.surfaces, self.decals)
+    }
+
+    fn surface(&mut self, material: &str) -> Result<usize, String> {
+        let name = compiled(material);
+        if let Some(known) = self.known.get(&name) {
+            return known.clone();
+        }
+        let read = self.read_surface(&name).map_err(|e| format!("its material {name} is not drawn: {e}"));
+        self.known.insert(name, read.clone());
+        read
+    }
+
+    fn read_surface(&mut self, name: &str) -> Result<usize, String> {
+        let textures = &mut self.textures;
+        // One that cannot be read counts as none.
+        let number = |t: &str| Some(textures.index(t)).filter(|i| textures.list.get(*i).is_some_and(|t| t.error.is_none()));
+        let (paint, mut surface) = Paint::read(name, &self.files.read(name)?, number)?;
+        if let Some(t) = surface.textures[0].filter(|_| surface.levels).and_then(|i| self.textures.list.get(i)) {
+            surface.mean = self.files.read(&t.name).ok().and_then(|b| texture::mean(&b)).unwrap_or(surface.mean);
+        }
+        self.surfaces.push(surface);
+        self.paints.push(paint);
+        Ok(self.surfaces.len() - 1)
+    }
+
+    /// Whether a material takes no other in its place unless told to.
+    fn refuses(&self, material: &str) -> bool {
+        let has = |b: Vec<u8>| s2_material::Material::parse(&b).is_ok_and(|m| m.get(s2_material::Kind::IntAttribute, "IgnoreMaterialOverride").is_some());
+        self.files.read(&compiled(material)).is_ok_and(has)
+    }
+
+    fn dressed(&mut self, name: &str, s: &ModelSettings, skin: usize, faults: &mut Vec<(PartState, String)>) -> Option<Dressed> {
+        let hero = self.hero.filter(|_| name == HERO);
+        let (files, models, statues) = (self.files, &mut self.models, &mut self.statues);
+        let number = || {
+            models.push(name.to_owned());
+            statues.push(hero.map_or_else(|| Statue::File(name.to_owned()), |h| Statue::Hero(Arc::clone(&h.file))));
+            models.len() - 1
+        };
+        let read = || match hero {
+            Some(h) => Figure::read(&h.file),
+            None => Figure::read(&files.read(name)?),
+        };
+        let (number, figure) = match self.figures.get(name, number, read) {
+            Ok(known) => known,
+            Err(e) => {
+                faults.push((PartState::About, format!("its model {name} is not drawn: {e}")));
+                return None;
+            }
+        };
+        let mut paints = Vec::new();
+        for i in 0..figure.pieces.len() {
+            let own = figure.material(i, skin).unwrap_or_default();
+            let other = s.material.as_deref().filter(|_| {
+                s.replaces_all || {
+                    let surface = self.surface(own).ok();
+                    figure::replaces(surface.and_then(|i| self.surfaces.get(i)), self.refuses(own))
+                }
+            });
+            let surface = self.surface(other.unwrap_or(own));
+            paints.push(surface.map_err(|e| faults.push((PartState::About, e))).ok());
+        }
+        Some(Dressed { number, figure, paints })
+    }
+
+    /// What a model renderer draws with; `skin` is what its file has for that.
+    fn troupe(&mut self, s: &ModelSettings, skin: &Option<Value>, faults: &mut Vec<(PartState, String)>) -> Troupe {
+        let skin = match skin {
+            None => 0,
+            Some(Value::Int(v)) => usize::try_from(*v).unwrap_or(0),
+            Some(Value::FloatInput(i)) => match i.source {
+                FloatSource::Literal(v) => v as usize,
+                _ => {
+                    faults.push((PartState::About, "it always wears its first skin".into()));
+                    0
+                }
+            },
+            Some(_) => 0,
+        };
+        let models: Vec<Option<Dressed>> = s.models.iter().map(|m| self.dressed(&compiled(m.as_deref()?), s, skin, faults)).collect();
+        let own = self.hero.filter(|_| s.point.is_some()).and_then(|_| self.dressed(HERO, s, skin, faults));
+        if s.animated {
+            faults.push((PartState::About, "its animation does not play: it stands as it was built".into()));
+        }
+        faults.sort_by(|a, b| a.1.cmp(&b.1));
+        faults.dedup();
+        let none = !models.iter().flatten().chain(&own).any(|d| d.paints.iter().any(Option::is_some));
+        if none {
+            let why = if s.point.is_some() && self.hero.is_none() { "it is drawn as the hero, and none is chosen" } else { "nothing of it is drawn" };
+            faults.push((PartState::Missing, why.into()));
+        }
+        Troupe { models, own, center: s.center, meshes: s.meshes, names: s.variables.iter().map(|n| named(n)).collect() }
+    }
+
+    /// The number of a material on the floor.
+    fn decal(&mut self, material: &str) -> Result<usize, String> {
+        let name = compiled(material);
+        if let Some(known) = self.decals.iter().position(|d| d.name == name) {
+            return Ok(known);
+        }
+        let textures = &mut self.textures;
+        let number = |t: &str| Some(textures.index(t)).filter(|i| textures.list.get(*i).is_some_and(|t| t.error.is_none()));
+        let read = self.files.read(&name).and_then(|b| decal::read(&name, &b, number));
+        let (paint, decal) = read.map_err(|e| format!("its material {name} is not drawn: {e}"))?;
+        self.stamps.push(paint);
+        self.decals.push(decal);
+        Ok(self.decals.len() - 1)
+    }
+
+    fn cable(&mut self, s: &CableSettings, faults: &mut Vec<(PartState, String)>) -> Option<usize> {
+        let surface = s.material.as_deref().ok_or("it names no material".to_owned()).and_then(|m| self.surface(m));
+        surface.map_err(|e| faults.push((PartState::Missing, e))).ok()
+    }
 }
 
 /// Every texture of the effect, once each.
@@ -460,6 +776,10 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         gamma_colors: s.gamma_correct_colors,
         lit: false,
         glow: false,
+        draws: if d.strip.is_some() { Draws::Strips } else { Draws::Sprites },
+        depth_test: !s.disable_depth_test,
+        surface: None,
+        sides: None,
         cut: d.cut(),
         strip: d.strip,
         animation_rate: s.animation_rate,

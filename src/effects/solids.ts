@@ -1,0 +1,291 @@
+// Models that particles are drawn as, and cables: the game's model shader for what effects use of it.
+import * as THREE from "three";
+import type { RendererInfo, Surface } from "./info";
+import { STRIP, SURFACE_VALUES, type CableBatch, type Item, type PiecePacket } from "./packet.ts";
+import { LAMPS, type LampUniforms } from "./shaders.ts";
+
+/** Where the values of a surface begin; the order is that of `crates/dl-effect/src/paint.rs`. */
+export const SURFACE = { tint: 0, levels: 12, particle: 15, glowTint: 16, glow: 19, share: 20, edgeTint: 21, range: 24, exponent: 26, cut: 27, opacity: 28, gain: 29, angle: 30, flows: 31 } as const;
+const v = (i: number) => `s[${i >> 2}].${"xyzw"[i & 3]}`;
+const v3 = (i: number) => `vec3(${v(i)}, ${v(i + 1)}, ${v(i + 2)})`;
+/** The place in the texture that flow `f` moves. */
+const flow = (f: number) => {
+  const at = SURFACE.flows + f * 6;
+  return `vec2(dot(${v3(at)}, vec3(uv, 1.0)), dot(${v3(at + 3)}, vec3(uv, 1.0)))`;
+};
+
+export const MODEL_VERTEX = `precision highp float;
+in vec3 position, normal;
+in vec2 uv0;
+in vec4 color;
+uniform mat4 clip;
+uniform vec4 rows[3];
+out vec3 at, faces;
+out vec2 uv;
+out vec4 painted, tint;
+uniform vec4 particle;
+void main() {
+  vec4 p = vec4(position, 1.0);
+  at = vec3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));
+  mat3 m = transpose(mat3(rows[0].xyz, rows[1].xyz, rows[2].xyz));
+  // A squeezed model keeps its normals upright.
+  vec3 n = normal / max(vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])), 1e-12);
+  faces = m * n;
+  uv = uv0;
+  painted = color;
+  tint = particle;
+  gl_Position = clip * vec4(at, 1.0);
+}`;
+
+/** A tube round the curve that a strip lies on; a corner's x is its way round, its y its step. */
+export const CABLE_VERTEX = `precision highp float;
+in vec2 corner;
+in vec4 flow, p0, p1, p2, p3, rest, color, color1;
+in vec3 normal, normal1;
+uniform mat4 clip;
+uniform vec4 lies; // repeats round and along, added round and along
+out vec3 at, faces;
+out vec2 uv;
+out vec4 painted, tint;
+vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+vec3 unit(vec3 v, vec3 other) { return dot(v, v) > 1e-12 ? normalize(v) : other; }
+void main() {
+  float t = corner.y;
+  vec4 middle = 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t);
+  vec3 way = (0.5 * (p2 - p0) + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t + 1.5 * (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t).xyz;
+  way = unit(way, unit(p2.xyz - p1.xyz, vec3(0.0, 0.0, 1.0)));
+  vec3 first = mix(normal, normal1, t);
+  first = unit(first - way * dot(first, way), unit(cross(way, abs(way.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)), vec3(1.0, 0.0, 0.0)));
+  float round = corner.x * 6.2831853;
+  faces = cos(round) * first + sin(round) * cross(way, first);
+  at = middle.xyz + faces * max(middle.w, 0.0);
+  uv = vec2(corner.x, mix(flow.z, rest.x, t)) * lies.xy + lies.zw;
+  painted = vec4(1.0);
+  tint = mix(vec4(toLinear(color.rgb), color.a), vec4(toLinear(color1.rgb), color1.a), t);
+  gl_Position = clip * vec4(at, 1.0);
+}`;
+
+const TWO: Record<number, string> = { 0: "a * second", 1: "clamp(a + second, 0.0, 1.0)", 2: "clamp(a - second, 0.0, 1.0)" };
+
+/** `has`: which of the four textures arrived. */
+export function surfaceFragment(s: Surface, has: readonly boolean[]): string {
+  const tinted = (k: string) => `c = mix(c, c * by.rgb, ${k} * ${v(SURFACE.particle)});`;
+  const [tint, particle] = [s.masks_tint ? "mask" : "1.0", s.masks_particle ? "mask" : "1.0"];
+  const alpha = s.alpha === "none" ? "" : `  float a = ${has[0] ? `texture(map0, ${flow(s.two_alphas == null ? 0 : 1)}).a` : "1.0"};
+${s.two_alphas == null || !has[1] ? "" : `  float second = texture(map1, ${flow(2)}).r;\n  a = ${TWO[s.two_alphas] ?? TWO[0]};`}
+  float turned = abs(dot(n, toEye)), power = ${v(SURFACE.angle)};
+  if (power != 0.0) a *= pow(max(power > 0.0 ? turned : 1.0 - turned, 0.001), abs(power));
+  a *= by.a;`;
+  return `precision highp float;
+uniform sampler2D map0, map1, map2, map3;
+uniform vec4 s[${Math.ceil(SURFACE_VALUES / 4)}];
+uniform vec3 eye, light, mean;
+in vec3 at, faces;
+in vec2 uv;
+in vec4 painted, tint;
+out vec4 shown;
+${s.lit ? LAMPS : ""}
+void main() {
+  vec4 by = tint${s.painted ? " * painted" : ""};
+  if (by.a <= 0.0) discard;
+  vec3 toEye = normalize(eye - at);
+  vec3 n = normalize(faces) * (gl_FrontFacing ? 1.0 : -1.0);
+${alpha}
+${s.alpha === "cut" ? `  if (a < ${v(SURFACE.cut)}) discard;` : ""}
+  vec3 c = ${has[0] ? `texture(map0, ${flow(0)}).rgb` : "vec3(1.0)"};
+  float mask = ${has[2] ? "texture(map2, uv).r" : "1.0"};
+  ${s.particle_first ? tinted(particle) : ""}
+${s.levels ? `  c = (c - mean) * ${v(12)} + mean;
+  vec3 share = vec3(0.2125, 0.7154, 0.0721) * max(c, vec3(0.0));
+  float grey = dot(share, max(c, vec3(0.0))) / max(share.r + share.g + share.b, 1e-6);
+  c = max((grey + (c - grey) * ${v(13)}) * ${v(14)}, vec3(0.0));` : ""}
+  c = mix(c, vec3(dot(vec4(c, 1.0), vec4(${v3(0)}, ${v(3)})), dot(vec4(c, 1.0), vec4(${v3(4)}, ${v(7)})), dot(vec4(c, 1.0), vec4(${v3(8)}, ${v(11)}))), ${tint});
+  ${s.particle_first ? "" : tinted(particle)}
+${s.glows ? `  float where = ${has[3] ? `texture(map3, ${flow(3)}).r` : "1.0"}, scale = ${v(SURFACE.glow)};
+  vec3 glow = ${v3(SURFACE.glowTint)} * mix(vec3(1.0), c, ${v(SURFACE.share)});
+  float edge = pow(max(dot(toEye, n), 0.0), ${v(SURFACE.exponent)}), wide = ${v(SURFACE.range + 1)} - ${v(SURFACE.range)};
+  edge = clamp((edge - ${v(SURFACE.range)}) / (wide == 0.0 ? 1e-6 : wide), 0.0, 1.0);
+  vec3 inner = mix(${v3(SURFACE.edgeTint)}, vec3(1.0), edge);
+  glow *= inner;
+  c *= mix(vec3(1.0), inner, where);
+  c = mix(c, glow, clamp(scale, 0.0, 1.0) * where);` : ""}
+  vec3 rgb = ${s.lit ? `c * (light * (0.6 + 0.4 * n.z) + lamps(at, n, 0.0))${s.glows ? " + c * scale * where" : ""}` : `c${s.additive ? ` * ${v(SURFACE.gain)}` : ""}`};
+${s.alpha === "blend" ? `  a = clamp(a * ${v(SURFACE.opacity)}, 0.0, 1.0);
+  if (a <= 0.0) discard;
+  shown = vec4(min(max(rgb, 0.0) * a, 65000.0), ${s.additive ? "0.0" : "a"});` : "  shown = vec4(min(max(rgb, 0.0), 65000.0), 1.0);"}
+}`;
+}
+
+/** Where a camera of the game's space stands. */
+export type View = { clip: THREE.Matrix4; eye: THREE.Vector3 };
+
+type Pictures = (texture: number, srgb: boolean) => THREE.Texture | null;
+
+/** The material of a surface; `picture` gives a texture of the effect. */
+export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictures, lamps: LampUniforms, first = false): THREE.RawShaderMaterial {
+  const maps = [0, 1, 2, 3].map((i) => (s.textures[i] == null ? null : picture(s.textures[i]!, i === 0)));
+  const blend = s.alpha === "blend";
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: {
+      ...lamps,
+      ...Object.fromEntries(maps.map((value, i) => [`map${i}`, { value }])),
+      s: { value: new Float32Array(Math.ceil(SURFACE_VALUES / 4) * 4) },
+      rows: { value: new Float32Array(12) },
+      particle: { value: new THREE.Vector4() },
+      lies: { value: new THREE.Vector4() },
+      clip: { value: new THREE.Matrix4() },
+      eye: { value: new THREE.Vector3() },
+      light: { value: new THREE.Vector3(1, 1, 1) },
+      mean: { value: new THREE.Vector3(...s.mean) },
+    },
+    vertexShader,
+    fragmentShader: surfaceFragment(s, maps.map(Boolean)),
+    side: s.both_sides ? THREE.DoubleSide : THREE.FrontSide,
+    transparent: blend,
+    depthWrite: first || !s.keeps_depth,
+    colorWrite: !first,
+    ...(blend && { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor }),
+  });
+}
+
+const values = (m: THREE.RawShaderMaterial, from: Float32Array) => (m.uniforms.s.value as Float32Array).set(from);
+
+type Shown = { item: Item; surface: Surface };
+type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null };
+
+/** Every model of the effect, one draw call for each piece of each particle. */
+export class Statues {
+  /** What hides others first, then what is seen through, the farthest first. */
+  readonly group = new THREE.Group();
+  private pieces: (THREE.BufferGeometry | null)[][];
+  private surfaces: Surface[];
+  private dress: Dress[];
+  private pool: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>[] = [];
+  private items: Shown[] = [];
+
+  constructor(models: (PiecePacket[] | null)[], surfaces: Surface[], picture: Pictures, lamps: LampUniforms) {
+    this.surfaces = surfaces;
+    this.pieces = models.map((m) => (m ?? []).map((p) => {
+      if (!p.faces.length) return null;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(p.places, 3));
+      g.setAttribute("normal", new THREE.BufferAttribute(p.normals, 3));
+      g.setAttribute("uv0", new THREE.BufferAttribute(p.uvs, 2));
+      g.setAttribute("color", new THREE.BufferAttribute(p.colors, 4, true));
+      g.setIndex(new THREE.BufferAttribute(p.faces, 1));
+      return g;
+    }));
+    this.dress = surfaces.map((s) => ({ color: surfaceMaterial(s, MODEL_VERTEX, picture, lamps), depth: s.depth_first ? surfaceMaterial(s, MODEL_VERTEX, picture, lamps, true) : null }));
+    this.group.matrixWorldAutoUpdate = false;
+  }
+
+  light(by: readonly [number, number, number]) {
+    for (const { color } of this.dress) color.uniforms.light.value.set(...by);
+  }
+
+  show(items: Item[]) {
+    this.items = items.flatMap((item) => (this.surfaces[item.surface] && this.pieces[item.model]?.[item.piece] ? [{ item, surface: this.surfaces[item.surface] }] : []));
+  }
+
+  place({ clip, eye }: View) {
+    const far = ({ item: { around: a } }: Shown) => (a[0] - eye.x) ** 2 + (a[1] - eye.y) ** 2 + (a[2] - eye.z) ** 2;
+    const [solid, clear] = [this.items.filter((i) => i.surface.alpha !== "blend"), this.items.filter((i) => i.surface.alpha === "blend")];
+    clear.sort((a, b) => far(b) - far(a));
+    let used = 0;
+    for (const { item } of [...solid, ...clear]) {
+      const { color, depth } = this.dress[item.surface];
+      if (depth) this.draw(used++, item, depth);
+      this.draw(used++, item, color);
+    }
+    this.pool.forEach((m, i) => (m.visible = i < used));
+    for (const { color, depth } of this.dress)
+      for (const m of depth ? [color, depth] : [color]) {
+        m.uniforms.clip.value.copy(clip);
+        m.uniforms.eye.value.copy(eye);
+      }
+  }
+
+  private draw(at: number, item: Item, material: THREE.RawShaderMaterial) {
+    let mesh = this.pool[at];
+    if (!mesh) {
+      mesh = this.pool[at] = new THREE.Mesh(this.pieces[item.model][item.piece]!, material);
+      Object.assign(mesh, { frustumCulled: false, matrixAutoUpdate: false, matrixWorldAutoUpdate: false });
+      this.group.add(mesh);
+    }
+    mesh.geometry = this.pieces[item.model][item.piece]!;
+    mesh.material = material;
+    // One that is turned inside out shows its other side.
+    const [a, b, c, , d, e, f, , g, h, i] = item.matrix;
+    mesh.matrixWorld.makeScale(a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) < 0 ? -1 : 1, 1, 1);
+    mesh.onBeforeRender = () => {
+      values(material, item.values);
+      (material.uniforms.rows.value as Float32Array).set(item.matrix);
+      material.uniforms.particle.value.fromArray(item.tint);
+      material.uniformsNeedUpdate = true;
+    };
+  }
+
+  dispose() {
+    this.group.clear();
+    this.pieces.flat().forEach((g) => g?.dispose());
+    this.dress.forEach((d) => (d.color.dispose(), d.depth?.dispose()));
+  }
+}
+
+/** Steps of a segment's curve, and corners round the tube when the file sets none. */
+const [STEPS, SIDES] = [16, 16];
+
+function tube(sides: number): THREE.InstancedBufferGeometry {
+  const g = new THREE.InstancedBufferGeometry();
+  const corners = Array.from({ length: (STEPS + 1) * (sides + 1) }, (_, i) => [(i % (sides + 1)) / sides, Math.floor(i / (sides + 1)) / STEPS]).flat();
+  const faces = Array.from({ length: STEPS * sides }, (_, i) => {
+    const a = Math.floor(i / sides) * (sides + 1) + (i % sides);
+    return [a, a + 1, a + sides + 1, a + 1, a + sides + 2, a + sides + 1];
+  }).flat();
+  g.setAttribute("corner", new THREE.BufferAttribute(new Float32Array(corners), 2));
+  g.setIndex(faces);
+  g.instanceCount = 0;
+  return g;
+}
+
+/** One cable renderer. */
+export class Cable {
+  readonly info: RendererInfo;
+  readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial>;
+
+  constructor(info: RendererInfo, surface: Surface, picture: Pictures, lamps: LampUniforms) {
+    this.info = info;
+    this.mesh = new THREE.Mesh(tube(Math.min(Math.max(info.sides ?? SIDES, 3), 64)), surfaceMaterial(surface, CABLE_VERTEX, picture, lamps));
+    this.mesh.frustumCulled = false;
+  }
+
+  light(by: readonly [number, number, number]) {
+    this.mesh.material.uniforms.light.value.set(...by);
+  }
+
+  show(b: CableBatch | null) {
+    const g = this.mesh.geometry;
+    g.instanceCount = b?.count ?? 0;
+    if (!b?.count) return;
+    const u = this.mesh.material.uniforms;
+    values(this.mesh.material, b.values);
+    u.lies.value.fromArray(b.lies);
+    // Else the old buffers stay on the graphics card.
+    g.dispose();
+    const [floats, bytes] = [new THREE.InstancedInterleavedBuffer(b.floats, STRIP.floats), new THREE.InstancedInterleavedBuffer(b.bytes, STRIP.floats * 4)];
+    for (const [name, size, at] of [["flow", 4, 4], ["p0", 4, 9], ["p1", 4, 13], ["p2", 4, 17], ["p3", 4, 21], ["rest", 4, 25], ["normal", 3, 31], ["normal1", 3, 34]] as const)
+      g.setAttribute(name, new THREE.InterleavedBufferAttribute(floats, size, at));
+    [["color", 8], ["color1", 29]].forEach(([name, at]) => g.setAttribute(name as string, new THREE.InterleavedBufferAttribute(bytes, 4, (at as number) * 4, true)));
+  }
+
+  place({ clip, eye }: View) {
+    this.mesh.material.uniforms.clip.value.copy(clip);
+    this.mesh.material.uniforms.eye.value.copy(eye);
+  }
+
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+  }
+}

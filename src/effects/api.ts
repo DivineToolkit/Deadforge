@@ -1,7 +1,7 @@
 // The Effects page's calls to the backend (`src-tauri/src/effect.rs`).
 import { invoke } from "@tauri-apps/api/core";
 import type { EffectInfo, JointInfo, Vec3 } from "./info";
-import { readFrames, readTexture } from "./packet";
+import { readFrames, readModel, readTexture } from "./packet";
 import type { Ability, EffectIndex, Node } from "./tree";
 import type { Use } from "./uses";
 
@@ -24,6 +24,8 @@ export const closeEffect = (session: number) => invoke<void>("effect_close", { s
 export const fetchFrames = async (session: number, from: number, count: number) => readFrames(await invoke<ArrayBuffer>("effect_frames", { session, from, count }));
 /** `most`: no side longer than this. */
 export const fetchTexture = async (session: number, index: number, most?: number) => readTexture(await invoke<ArrayBuffer>("effect_texture", { session, index, most }));
+/** A model that particles are drawn as. */
+export const fetchParts = async (session: number, model: number) => readModel(await invoke<ArrayBuffer>("effect_model", { session, model }));
 
 /** A part to play without: the system, the member of the file with its list, and its position there. */
 export type Off = { system: number; list: string; index: number };

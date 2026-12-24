@@ -1,10 +1,12 @@
-// The viewport: draws frames of sprite and strip records in the game's space, in linear light, into a 16-bit float picture.
+// The viewport: draws frames of sprites, strips, models and cables in the game's space, in linear light, into a 16-bit float picture.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Playable, Probe, RendererInfo, Vec3 } from "./info";
-import { bounds, drawOrder, framing, SHEET_SLOTS, SPRITE, STRIP, type Batch, type Frame, type TexturePacket } from "./packet.ts";
+import { bounds, drawOrder, framing, SHEET_SLOTS, SPRITE, STRIP, type Batch, type Frame, type PiecePacket, type TexturePacket } from "./packet.ts";
 import { Finish } from "./finish.ts";
-import { beforeCurve, BLEND, MAX_STEPS, MAX_TEXTURES, ropeSteps, spriteFragment, spriteVertex, stripVertex } from "./shaders.ts";
+import { Floor, setLamps, shade } from "./floor.ts";
+import { Cable, Statues } from "./solids.ts";
+import { beforeCurve, BLEND, lampUniforms, type LampUniforms, MAX_STEPS, MAX_TEXTURES, ropeSteps, spriteFragment, spriteVertex, stripVertex } from "./shaders.ts";
 
 /** Metres in an inch: the page's space is in metres. */
 const INCH = 0.0254;
@@ -112,11 +114,12 @@ export class Layer {
   private readonly inputs: (typeof INPUTS)["sprite" | "strip"];
   private batch: Batch | null = null;
 
-  constructor(info: RendererInfo, uploads: Uploads) {
+  constructor(info: RendererInfo, uploads: Uploads, lamps: LampUniforms = lampUniforms()) {
     this.info = info;
     this.inputs = info.strip ? INPUTS.strip : INPUTS.sprite;
     const uses = info.textures.slice(0, MAX_TEXTURES);
     const uniforms: Record<string, THREE.IUniform> = {
+      ...(info.lit && lamps),
       clip: { value: new THREE.Matrix4() },
       eye: { value: new THREE.Vector3() },
       forward: { value: new THREE.Vector3() },
@@ -163,8 +166,8 @@ export class Layer {
       fragmentShader: spriteFragment(drawn, info.strip != null),
       transparent: true,
       side: THREE.DoubleSide,
-      // Nothing solid stands in this scene.
-      depthTest: false,
+      // Only models hide sprites.
+      depthTest: info.depth_test,
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendEquation: lighten ? THREE.MaxEquation : THREE.AddEquation,
@@ -273,14 +276,14 @@ export class Layer {
 }
 
 /** The model as a shadow of itself: every surface lets nearly all through. */
-export function faint(model: THREE.Object3D): THREE.Object3D {
+export function faint(model: THREE.Object3D, lamps: LampUniforms = lampUniforms()): THREE.Object3D {
   model.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     for (const m of [o.material].flat() as THREE.MeshStandardMaterial[]) {
       m.map?.dispose();
       m.dispose();
     }
-    o.material = new THREE.MeshBasicMaterial({ color: 0x8f86b0, transparent: true, opacity: 0.045, depthTest: false, depthWrite: false });
+    o.material = shade(lamps, INCH);
     o.frustumCulled = false;
   });
   return model;
@@ -301,8 +304,16 @@ export class EffectScene {
   /** Whom the effect plays on, faint and behind it. */
   private hero = new THREE.Group();
   private layers: Layer[] = [];
+  private cables: Cable[] = [];
+  /** The models of what is seen, and of what only glows. */
+  private statues: Statues[] = [];
+  /** The lights of the frame, for all that they fall on. */
+  private lamps = lampUniforms();
+  private ground = new Floor(this.lamps);
   private uploads: Uploads | null = null;
   private frame: Frame | null = null;
+  /** Renderers seen as a glow alone. */
+  private glows = new Set<number>();
   private seen: (renderer: number) => boolean = () => true;
   private watch: ResizeObserver;
   private host: HTMLElement;
@@ -318,8 +329,8 @@ export class EffectScene {
     this.controls.screenSpacePanning = true;
     this.controls.addEventListener("change", () => (this.stale = true));
     const lines = this.grid.material as THREE.LineBasicMaterial;
-    Object.assign(lines, { transparent: true, opacity: 0.5, depthWrite: false, depthTest: false });
-    this.scene.add(this.grid, this.hero);
+    Object.assign(lines, { transparent: true, opacity: 0.5, depthWrite: false });
+    this.scene.add(this.ground.group, this.grid, this.hero);
     this.backdrop("dark");
     this.watch = new ResizeObserver(() => this.resize());
     this.watch.observe(host);
@@ -355,7 +366,7 @@ export class EffectScene {
   stands(model: THREE.Object3D | null) {
     this.hero.traverse((o) => o instanceof THREE.Mesh && (o.geometry.dispose(), (o.material as THREE.Material).dispose()));
     this.hero.clear();
-    if (model) this.hero.add(faint(model));
+    if (model) this.hero.add(faint(model, this.lamps));
     this.stale = true;
   }
 
@@ -367,6 +378,7 @@ export class EffectScene {
   lit(by: Light) {
     this.light = by;
     this.layers.forEach((l) => l.lit(by));
+    [...this.statues, ...this.cables, this.ground].forEach((s) => s.light(LIGHTS[by]));
     this.stale = true;
   }
 
@@ -400,21 +412,37 @@ export class EffectScene {
     return this.grid.scale.x;
   }
 
-  load(info: Playable, textures: (TexturePacket | null)[]) {
+  load(info: Playable, textures: (TexturePacket | null)[], models: (PiecePacket[] | null)[] = []) {
     this.clear();
     const uploads = (this.uploads = new Uploads(textures));
-    this.layers = info.renderers.map((r) => new Layer(r, uploads));
-    this.layers.forEach((l) => (l.info.glow ? this.glow : this.scene).add(l.mesh));
+    const picture = (texture: number, srgb: boolean) => uploads.picture(texture, srgb, false);
+    // Models before sprites: those lie over what is seen through.
+    if (info.models.length) this.statues = [this.scene, this.glow].map((scene) => {
+      const s = new Statues(models, info.surfaces, picture, this.lamps);
+      scene.add(s.group);
+      return s;
+    });
+    this.glows = new Set(info.renderers.filter((r) => r.glow).map((r) => r.index));
+    this.cables = info.renderers.flatMap((r) => (r.draws === "cables" && r.surface != null ? [new Cable(r, info.surfaces[r.surface], picture, this.lamps)] : []));
+    this.layers = info.renderers.filter((r) => r.draws === "sprites" || r.draws === "strips").map((r) => new Layer(r, uploads, this.lamps));
+    this.ground.load(info.decals, picture);
+    [...this.cables, ...this.layers].forEach((l) => (l.info.glow ? this.glow : this.scene).add(l.mesh));
     this.lit(this.light);
     this.stale = true;
   }
 
   clear() {
-    for (const l of this.layers) {
+    for (const l of [...this.layers, ...this.cables]) {
       l.mesh.removeFromParent();
       l.dispose();
     }
-    this.layers = [];
+    for (const s of this.statues) {
+      s.group.removeFromParent();
+      s.dispose();
+    }
+    [this.layers, this.cables, this.statues] = [[], [], []];
+    this.ground.clear();
+    this.lamps.lampCount.value = 0;
     this.uploads?.dispose();
     this.uploads = null;
     this.frame = null;
@@ -423,7 +451,13 @@ export class EffectScene {
 
   show(frame: Frame | null) {
     this.frame = frame;
-    for (const l of this.layers) l.show((this.seen(l.info.index) && frame?.batches.find((b) => b.renderer === l.info.index)) || null);
+    const own = <B extends { renderer: number }>(all: B[] | undefined, index: number) => (this.seen(index) && all?.find((b) => b.renderer === index)) || null;
+    for (const l of this.layers) l.show(own(frame?.batches, l.info.index));
+    for (const c of this.cables) c.show(own(frame?.cables, c.info.index));
+    const all = <B extends { renderer: number }>(b: B[] | undefined) => (b ?? []).filter((b) => this.seen(b.renderer));
+    setLamps(this.lamps, all(frame?.lights).flatMap((l) => l.lamps));
+    this.ground.show(all(frame?.decals).flatMap((d) => d.marks));
+    this.statues.forEach((s, glow) => s.show(all(frame?.models).filter((m) => this.glows.has(m.renderer) === !!glow).flatMap((m) => m.items)));
     this.stale = true;
   }
 
@@ -461,6 +495,7 @@ export class EffectScene {
     const eye = toGame(this.camera.position, 1 / INCH);
     const forward = toGame(this.camera.getWorldDirection(new THREE.Vector3())).normalize();
     const up = toGame(new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion)).normalize();
+    for (const s of [this.ground, ...this.statues, ...this.cables]) s.place({ clip, eye });
     for (const l of this.layers) l.place(clip, eye, forward, up, this.camera.projectionMatrix.elements[5]);
     this.renderer.setRenderTarget(this.finish.frame);
     this.renderer.render(this.scene, this.camera);
@@ -472,6 +507,7 @@ export class EffectScene {
   dispose() {
     this.clear();
     this.stands(null);
+    this.ground.dispose();
     this.watch.disconnect();
     this.controls.dispose();
     this.grid.dispose();

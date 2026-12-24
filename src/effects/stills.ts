@@ -1,6 +1,6 @@
 // Small pictures of effects at the moment they show the most. Made one after another, kept until files change.
 import { useEffect, useState } from "react";
-import { closeEffect, fetchFrames, fetchTexture, openStill } from "./api";
+import { closeEffect, fetchFrames, fetchParts, fetchTexture, openStill } from "./api";
 import { EffectScene } from "./scene";
 
 const [WIDTH, HEIGHT] = [112, 84];
@@ -45,9 +45,10 @@ async function make(path: string): Promise<string | null> {
   try {
     if (!info.probe?.most_drawn) return null;
     const textures = await Promise.all(info.textures.map((t, i) => (t.error ? null : fetchTexture(session, i, MOST).catch(() => null))));
+    const models = await Promise.all(info.models.map((_, i) => fetchParts(session, i).catch(() => null)));
     const { frames } = await fetchFrames(session, info.probe.best, 1);
     const s = studio();
-    s.load(info, textures);
+    s.load(info, textures, models);
     s.aim(info.probe);
     if (frames[0]) s.aimAt(frames[0]);
     s.show(frames[0] ?? null);

@@ -1,9 +1,10 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
-import { changeEffect, fetchFrames, fetchModel, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
+import { changeEffect, fetchFrames, fetchModel, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { brokenText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
+import { drawnIn } from "./packet";
 import { Player } from "./player";
 import { placedPoints, pointRows, pointSource, type Hand } from "./points";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
@@ -167,13 +168,15 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
     setLoading(session != null);
     if (session == null) return;
     const gone: string[] = [];
-    const load = info.textures.map((t, i) => (t.error ? null : fetchTexture(session, i).catch((e) => (gone.push(text(e)), null))));
-    void Promise.all(load).then((textures) => {
+    const lost = (e: unknown) => (gone.push(text(e)), null);
+    const load = Promise.all(info.textures.map((t, i) => (t.error ? null : fetchTexture(session, i).catch(lost))));
+    const models = Promise.all(info.models.map((_, i) => fetchParts(session, i).catch(lost)));
+    void Promise.all([load, models]).then(([textures, models]) => {
       const s = scene.current;
       if (!live || !s) return;
       setLoading(false);
       try {
-        s.load(info, textures);
+        s.load(info, textures, models);
       } catch (e) {
         setFault(`The effect cannot be drawn: ${text(e)}`);
         return;
@@ -236,7 +239,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
         tick: f?.tick ?? 0,
         seconds: f?.time ?? 0,
         alive: f?.alive ?? 0,
-        drawn: f?.batches.reduce((n, b) => n + b.count, 0) ?? 0,
+        drawn: f ? drawnIn(f) : 0,
         slow: p.slow,
         broken: !!f?.broken,
         fault: p.fault,
@@ -324,7 +327,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
           </div>
         )}
         <div className="efx-notes" role="status">
-          {loading && <div className="efx-note">Loading its textures…</div>}
+          {loading && <div className="efx-note">Loading its textures and models…</div>}
           {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
           {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen === "no VPK open" ? "open a mod or the game's pak01_dir.vpk first" : unseen}.</div>}
           {stuck && (
@@ -420,7 +423,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
         <span className="efx-num" title={`Frame ${hud.tick}`}>
           {hud.seconds.toFixed(2)} s
         </span>
-        <span className="efx-num muted" title={`${hud.drawn} sprites drawn`}>
+        <span className="efx-num muted" title={`${hud.drawn} sprites, strips and models drawn`}>
           {hud.alive.toLocaleString("en")} {hud.alive === 1 ? "particle" : "particles"}
         </span>
       </div>

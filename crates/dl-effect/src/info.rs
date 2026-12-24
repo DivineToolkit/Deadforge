@@ -71,6 +71,73 @@ pub struct TextureUse {
     pub by: [u8; 7],
 }
 
+/// What the alpha of a surface does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Alpha {
+    None,
+    /// Nothing is drawn below a value.
+    Cut,
+    Blend,
+}
+
+/// A material on models and cables, without the numbers that can change.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Surface {
+    pub name: String,
+    /// Indices into [`EffectInfo::textures`]: colour, second alpha, where the tint takes hold, where it glows.
+    pub textures: [Option<usize>; 4],
+    /// The mean of the colour texture, linear; contrast turns about it.
+    pub mean: [f32; 3],
+    pub alpha: Alpha,
+    /// Adds to what lies behind it.
+    pub additive: bool,
+    pub both_sides: bool,
+    /// It hides nothing that is drawn later.
+    pub keeps_depth: bool,
+    /// Its own front hides its back.
+    pub depth_first: bool,
+    pub lit: bool,
+    pub glows: bool,
+    /// How the second alpha is taken: 0 times, 1 plus, 2 minus.
+    pub two_alphas: Option<i32>,
+    /// The mask holds back the tint, and the colour of the particle.
+    pub masks_tint: bool,
+    pub masks_particle: bool,
+    /// The colour of the particle comes before the tint.
+    pub particle_first: bool,
+    /// The colours of the vertices count.
+    pub painted: bool,
+    /// Contrast, saturation or brightness change it.
+    pub levels: bool,
+    /// What the preview does not do.
+    pub left_out: Vec<&'static str>,
+}
+
+/// A material that is laid on the floor.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Decal {
+    pub name: String,
+    /// Indices into [`EffectInfo::textures`]: colour, and where it glows.
+    pub textures: [Option<usize>; 2],
+    /// The picture is not turned upside down.
+    pub upright: bool,
+    /// Its colour is multiplied onto the floor's.
+    pub multiplies: bool,
+    pub left_out: Vec<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Draws {
+    Sprites,
+    Strips,
+    Models,
+    Cables,
+    Lights,
+    Decals,
+}
+
 /// What only ropes and trails have.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Strip {
@@ -111,6 +178,13 @@ pub struct Renderer {
     /// Seen as a glow alone, never sharp.
     pub glow: bool,
     pub cut: Option<Cut>,
+    pub draws: Draws,
+    /// Models that stand before it hide it.
+    pub depth_test: bool,
+    /// Of cables: an index into the surfaces.
+    pub surface: Option<usize>,
+    /// Of cables: corners round the tube, when they are set.
+    pub sides: Option<u32>,
     /// `None` for sprites.
     pub strip: Option<Strip>,
     pub animation_rate: f32,
@@ -286,6 +360,10 @@ pub struct EffectInfo {
     /// It plays on a hero: on the hitboxes, the bones or an attachment.
     pub on_hero: bool,
     pub textures: Vec<Texture>,
+    /// The files of the models that its particles are drawn as.
+    pub models: Vec<String>,
+    pub surfaces: Vec<Surface>,
+    pub decals: Vec<Decal>,
     pub renderers: Vec<Renderer>,
     pub max_particles: usize,
     /// `None` when it does not play.
@@ -336,6 +414,10 @@ pub struct JointInfo {
     /// It plays on a hero: on the hitboxes, the bones or an attachment.
     pub on_hero: bool,
     pub textures: Vec<Texture>,
+    /// The files of the models that its particles are drawn as.
+    pub models: Vec<String>,
+    pub surfaces: Vec<Surface>,
+    pub decals: Vec<Decal>,
     pub renderers: Vec<Renderer>,
     pub probe: Option<Probe>,
 }

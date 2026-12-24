@@ -94,6 +94,7 @@ test("sprites without a number are explained", () => {
   assert.match(differences(info({ probe: broken, points: [point(4)] })).join(), /not a number here. That happens when a control point stands at zero/);
   assert.doesNotMatch(differences(info({ probe: broken })).join(), /control point/);
   assert.match(nothingSeen(info({ probe: { ...broken, most_drawn: 0 } })), /left out/);
+  assert.match(nothingSeen(info({ on_hero: true, hero: null, probe: { ...unseen, most_alive: 1 }, points: [point(1)] })), /Pick a hero/);
 });
 
 test("a dot says which number may make it greater", () => {

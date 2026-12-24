@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { bounds, drawOrder, framing, PARAMS, readFrames, readTexture, SPRITE, STRIP } from "../src/effects/packet.ts";
+import { bounds, drawOrder, framing, PARAMS, drawnIn, readFrames, readModel, readTexture, SPRITE, STRIP } from "../src/effects/packet.ts";
 
+const none = { models: [], cables: [], lights: [], decals: [] };
 const [RECORD_FLOATS, RECORD_BYTES, POSITION_AT, COLOR_AT] = [SPRITE.floats, SPRITE.floats * 4, SPRITE.places[0], SPRITE.colors[0] * 4];
 
 // Written by the tests of `crates/dl-effect`.
-const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v4.bin", import.meta.url));
+const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v5.bin", import.meta.url));
 const fixture = () => file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
 
 test("the page reads the frames the backend packs", () => {
@@ -42,8 +43,8 @@ test("the page reads a strip where the backend puts it", () => {
 
 test("a small picture stands before what is seen", () => {
   const frame = readFrames(fixture()).frames[1];
-  const f = framing({ ...frame, batches: frame.batches.slice(0, 1) });
-  const both = framing({ ...frame, batches: frame.batches.slice(1) });
+  const f = framing({ ...frame, batches: frame.batches.slice(0, 1), ...none });
+  const both = framing({ ...frame, batches: frame.batches.slice(1), ...none });
   assert.ok(both.center[0] > 20 && both.center[0] < 30 && both.distance > 50, JSON.stringify(both));
   // Two sprites of radius 12 an inch apart; a start fade of 8 asks for no more room.
   assert.ok(Math.abs(f.center[0] - 1.5) < 1e-3 && f.center[1] === 100 && f.center[2] === -200, JSON.stringify(f));
@@ -83,4 +84,25 @@ test("sprites are drawn far to near where their blend needs it", () => {
   strips[STRIP.floats + STRIP.places[0]] = 90;
   assert.deepEqual([...drawOrder(strips, 2, { sorted: true, blend: "alpha", strip: { along: false } }, [0, 0, 0])], [1, 0], "a trail by its head");
   assert.equal(drawOrder(strips, 2, { sorted: false, blend: "alpha", strip: { along: true } }, [0, 0, 0]), null, "a rope keeps its order");
+});
+
+test("the page reads models and cables where the backend puts them", () => {
+  const f = readFrames(fixture()).frames[1];
+  assert.deepEqual([f.models.length, f.models[0].renderer, f.cables[0].renderer, f.lights[0].renderer, f.decals[0].renderer, drawnIn(f)], [1, 8, 9, 10, 11, 6]);
+  const [i] = f.models[0].items;
+  assert.deepEqual([i.model, i.piece, i.surface, i.matrix[0], i.matrix[11], [...i.tint], [...i.around]], [1, 2, 3, 100, 111, [0.25, 0.5, 0.75, 1], [50, 60, 70, 8]]);
+  assert.deepEqual([...i.values], Array.from({ length: 55 }, (_, k) => k));
+  const [c] = f.cables;
+  assert.deepEqual([[...c.lies], c.values[54], c.count, c.floats[STRIP.places[0]]], [[2, 0.5, 0.25, 0.75], 54, 1, 2]);
+  assert.deepEqual([f.lights[0].lamps[0][0], f.lights[0].lamps[0][14], f.decals[0].marks[0].decal, f.decals[0].marks[0].values[27]], [200, 214, 4, 327]);
+});
+
+test("a model arrives in pieces", () => {
+  const buf = new ArrayBuffer(16 + 3 * (12 + 12 + 8 + 4) + 12);
+  const v = new DataView(buf);
+  [0x314d4644, 1, 3, 3].forEach((n, i) => v.setUint32(i * 4, n, true));
+  v.setFloat32(16, 7, true);
+  v.setUint32(buf.byteLength - 4, 2, true);
+  const [p] = readModel(buf);
+  assert.deepEqual([p.places[0], p.uvs.length, p.colors.length, [...p.faces]], [7, 6, 12, [0, 0, 2]]);
 });

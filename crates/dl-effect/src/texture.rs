@@ -3,6 +3,7 @@
 use s2_texture::{Pixels, Sequence, Texture, SHEET_SLOTS};
 
 use crate::packet::{put_f32s, put_u32, TEXTURE};
+use crate::paint::linear;
 
 /// The longest side the page is sent to draw with; a larger texture starts at a smaller mip.
 pub const MOST_PIXELS: u32 = 2048;
@@ -60,6 +61,16 @@ pub(crate) fn packet(bytes: &[u8], most: u32) -> Result<Vec<u8>, String> {
         }
     }
     Ok(out)
+}
+
+/// The mean colour, linear, from its smallest size.
+pub(crate) fn mean(bytes: &[u8]) -> Option<[f32; 3]> {
+    let t = Texture::parse(bytes).ok()?;
+    let h = t.header();
+    let last = if h.format.is_inline() { 0 } else { h.mip_count.saturating_sub(1) };
+    let Pixels::Rgba8(p) = t.decode(last, 0).ok()?.pixels else { return None };
+    let all = (p.len() / 4).max(1) as f32;
+    Some([0, 1, 2].map(|k| p.as_chunks::<4>().0.iter().map(|c| linear(f32::from(c[k]) / 255.0)).sum::<f32>() / all))
 }
 
 /// One row of texels without smaller sizes.

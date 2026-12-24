@@ -2,13 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
+import { Statues, surfaceFragment } from "../src/effects/solids.ts";
+import { lampUniforms } from "../src/effects/shaders.ts";
+import { setLamps } from "../src/effects/floor.ts";
 import { faint, LIGHTS, Layer, Uploads } from "../src/effects/scene.ts";
 
 const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
 const use = (texture, over = {}) => ({ texture, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, by: Array(7).fill(0), ...over });
 const renderer = (over = {}) => ({
-  index: 0, system: 0, blend: "alpha", orientation: 0, sorted: true, gamma_colors: false, animation_rate: 1, animate_in_fps: false, blend_frames: false, fade_dot: [1, 2], cut: null, strip: null,
+  index: 0, system: 0, blend: "alpha", orientation: 0, sorted: true, gamma_colors: false, animation_rate: 1, animate_in_fps: false, blend_frames: false, fade_dot: [1, 2], cut: null, strip: null, draws: "sprites", depth_test: true, surface: null, sides: null, lit: true,
   textures: [use(0)], ...over,
 });
 const uniforms = (layer) => layer.mesh.material.uniforms;
@@ -103,13 +106,51 @@ test("the light of the map is dim, and white on demand", () => {
   assert.deepEqual(light(), [1, 1, 1]);
 });
 
-test("a hero is seen faintly and hides nothing", () => {
+test("a hero is seen faintly and hides nothing, but models hide it", () => {
   const old = new THREE.MeshStandardMaterial();
   let gone = 0;
   old.addEventListener("dispose", () => gone++);
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(), old);
   faint(new THREE.Group().add(mesh));
   const m = mesh.material;
-  assert.deepEqual([gone, m.transparent, m.depthWrite, m.depthTest], [1, true, false, false]);
-  assert.ok(m.opacity < 0.2);
+  assert.deepEqual([gone, m.transparent, m.depthWrite, m.depthTest], [1, true, false, true]);
+  assert.ok(m.fragmentShader.includes("lamps("), "the light of the effect falls on it");
+});
+
+const surface = (over = {}) => ({
+  name: "m", textures: [0, null, null, null], mean: [0.5, 0.5, 0.5], alpha: "none", additive: false, both_sides: false, keeps_depth: false, depth_first: false, lit: true, glows: false,
+  two_alphas: null, masks_tint: true, masks_particle: true, particle_first: false, painted: false, levels: false, left_out: [], ...over,
+});
+const piece = { places: new Float32Array(9), normals: new Float32Array(9), uvs: new Float32Array(6), colors: new Uint8Array(12), faces: new Uint32Array([0, 1, 2]) };
+const item = (surface, x, over = {}) => ({
+  model: 0, piece: 0, surface, matrix: new Float32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]), tint: new Float32Array([1, 1, 1, 1]), around: new Float32Array([x, 0, 0, 1]), values: new Float32Array(55), ...over,
+});
+
+test("what hides others is drawn first, then what is seen through, far to near", () => {
+  const s = new Statues([[piece]], [surface({ alpha: "blend", depth_first: true }), surface()], () => null, lampUniforms());
+  s.show([item(0, 5), item(0, 90), item(1, 50), item(1, 1, { piece: 7 })]);
+  const drawn = () => s.group.children.filter((m) => m.visible).map((m) => (m.onBeforeRender(), [m.material.uniforms.rows.value[3], m.material.transparent, m.material.colorWrite]));
+  s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
+  assert.deepEqual(drawn(), [[50, false, true], [90, true, false], [90, true, true], [5, true, false], [5, true, true]]);
+  s.show([item(1, 3, { matrix: new Float32Array([-1, 0, 0, 3, 0, 1, 0, 0, 0, 0, 1, 0]) })]);
+  s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
+  assert.deepEqual(drawn(), [[3, false, true]], "the others are put away");
+  assert.ok(s.group.children[0].matrixWorld.determinant() < 0, "a mirrored one shows its other side");
+});
+
+test("a surface names only what it needs", () => {
+  const plain = surfaceFragment(surface({ lit: false }), [true, false, false, false]);
+  assert.ok(!plain.includes("light *") && !plain.includes("lamps(") && !plain.includes("map3,") && plain.includes("1.0);"));
+  const rich = surfaceFragment(surface({ alpha: "blend", additive: true, glows: true, two_alphas: 2, levels: true }), [true, true, true, true]);
+  for (const part of ["a - second", "texture(map3", "- mean", "65000.0), 0.0)"]) assert.ok(rich.includes(part), part);
+  for (const f of [plain, rich]) assert.equal(f.split("{").length, f.split("}").length);
+});
+
+test("of too many lights the strongest count", () => {
+  const u = lampUniforms();
+  const lamp = (x, red) => Float32Array.from({ length: 15 }, (_, i) => ({ 0: x, 3: 10, 4: red, 13: -2, 14: -2 })[i] ?? 0);
+  setLamps(u, Array.from({ length: 12 }, (_, i) => lamp(i, i)));
+  assert.deepEqual([u.lampCount.value, u.lampAt.value[0], u.lampColor.value[0], u.lampFades.value[3]], [8, 11, 11, -2]);
+  setLamps(u, []);
+  assert.equal(u.lampCount.value, 0);
 });

@@ -63,6 +63,50 @@ export type RendererInfo = {
   blend_frames: boolean;
   fade_dot: [number, number];
   textures: TextureUse[];
+  draws: "sprites" | "strips" | "models" | "cables" | "lights" | "decals";
+  /** Models before it hide it. */
+  depth_test: boolean;
+  /** Of cables: an index into the surfaces, and the corners round the tube when they are set. */
+  surface: number | null;
+  sides: number | null;
+};
+/** The material of models and cables; what can change comes with each frame. */
+export type Surface = {
+  name: string;
+  /** Indices into the textures: colour, second alpha, where the tint takes hold, where it glows. */
+  textures: (number | null)[];
+  /** The mean of its colour texture, linear. */
+  mean: [number, number, number];
+  alpha: "none" | "cut" | "blend";
+  additive: boolean;
+  both_sides: boolean;
+  /** It hides nothing that is drawn later. */
+  keeps_depth: boolean;
+  /** Its own front hides its back. */
+  depth_first: boolean;
+  lit: boolean;
+  glows: boolean;
+  /** How the second alpha is taken: 0 times, 1 plus, 2 minus. */
+  two_alphas: number | null;
+  masks_tint: boolean;
+  masks_particle: boolean;
+  particle_first: boolean;
+  /** The colours of the vertices count. */
+  painted: boolean;
+  /** Contrast, saturation or brightness change it. */
+  levels: boolean;
+  left_out: string[];
+};
+/** A material that is laid on the floor. */
+export type Decal = {
+  name: string;
+  /** Indices into the textures: colour, and where it glows. */
+  textures: (number | null)[];
+  /** The picture is not turned upside down. */
+  upright: boolean;
+  /** Its colour is multiplied onto the floor's. */
+  multiplies: boolean;
+  left_out: string[];
 };
 /** The random numbers: read from the game the rules were checked with, from a changed one, or not found. */
 export type Table = { state: "verified" | "new_build" | "missing"; why: string | null };
@@ -122,6 +166,10 @@ export type Playable = {
   hero: OnHero | null;
   textures: TextureInfo[];
   renderers: RendererInfo[];
+  /** Files of the models that particles are drawn as. */
+  models: string[];
+  surfaces: Surface[];
+  decals: Decal[];
   probe: Probe | null;
 };
 export type EffectInfo = Playable & {
@@ -246,6 +294,10 @@ export function jointNotes(info: JointInfo): string[] {
 /** The effect only darkens or brightens what is behind it, so it needs a background to work on. */
 export const needsBackdrop = (info: Playable) => info.renderers.length > 0 && info.renderers.every((r) => r.blend === "mod2x");
 
+/** An effect that shows nothing may only want somebody to stand on. */
+export const wantsHero = (info: Playable): string | null =>
+  info.on_hero && !info.hero && !info.probe?.most_drawn ? "This effect plays on a hero, and nobody stands here. Pick a hero on the right to see it." : null;
+
 /** Why there is nothing to see, or null when something is drawn. */
 export function nothingSeen(info: EffectInfo): string | null {
   if (info.session == null) return "The game's random number table was not found, so the effect does not play. You can play it with other numbers: see the right side.";
@@ -260,6 +312,7 @@ export function nothingSeen(info: EffectInfo): string | null {
   if (!emitters.length) return `This file has no emitter that runs, so no particles are made.${kids}`;
   if (lacks("Emitters").length === emitters.length) return `The preview cannot run ${words(lacks("Emitters"))} yet, so no particles are made.${kids}`;
   if (!info.probe) return null;
+  if (wantsHero(info)) return wantsHero(info);
   if (info.probe.most_alive > 0 && info.points.length) return `Particles live, but nothing is drawn: sizes or other values come from ${pointNames(info.points)}, which the game sets while the ability runs. Try other values on the right.${kids}`;
   return info.probe.most_alive > 0 ? `Particles live, but nothing is drawn in the first seconds.${kids}` : `No particles are made in the first seconds.${kids}`;
 }

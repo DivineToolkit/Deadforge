@@ -1,6 +1,7 @@
 //! A running effect on its own thread, alone or with the systems it starts. The page asks for frames by number; the
 //! thread steps to them, or goes back to a saved state first.
 
+use std::collections::BTreeMap;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,10 +10,11 @@ use s2_particle::List;
 use serde::Deserialize;
 
 use crate::body::Body;
+use crate::figure;
 use crate::info::Probe;
-use crate::open::Picture;
+use crate::open::{Picture, Statue};
 use crate::packet::{Frames, Head};
-use crate::sim::{self, Cast, Drawn, Ending, Play, Sheets, Source, Start, Tables};
+use crate::sim::{self, Cast, Drawn, Ending, Play, Props, Source, Start, Tables};
 use crate::{texture, Files};
 
 /// A reply stops growing here; one frame always fits.
@@ -55,7 +57,7 @@ pub struct Off {
 
 /// One system that runs, and what the page draws it with.
 pub(crate) struct System {
-    pub sheets: Sheets,
+    pub props: Props,
     /// What the numbers of its renderers begin with.
     pub first: usize,
 }
@@ -86,6 +88,7 @@ pub struct Session {
     asks: SyncSender<Ask>,
     files: Arc<dyn Files>,
     pictures: Vec<Picture>,
+    statues: Vec<Statue>,
 }
 
 impl Session {
@@ -96,7 +99,7 @@ impl Session {
         starts: Vec<Start>,
         stand: Stand,
         files: Arc<dyn Files>,
-        pictures: Vec<Picture>,
+        (pictures, statues): (Vec<Picture>, Vec<Statue>),
     ) -> Result<(Session, Probe), String> {
         let (asks, waiting) = sync_channel(8);
         let (ready, probed) = sync_channel(1);
@@ -110,7 +113,7 @@ impl Session {
         };
         std::thread::Builder::new().name("effect".into()).spawn(run).map_err(|e| format!("The simulation could not start: {e}"))?;
         let probe = probed.recv().map_err(|_| GONE.to_string())??;
-        Ok((Session { asks, files, pictures }, probe))
+        Ok((Session { asks, files, pictures, statues }, probe))
     }
 
     /// Up to `count` frames from `from` on, fewer when they are large: see [`crate::packet`].
@@ -133,6 +136,14 @@ impl Session {
         match self.pictures.get(index).ok_or("The effect has no such texture.")? {
             Picture::File(name) => texture::packet(&self.files.read(name)?, most).map_err(|e| format!("{name}: {e}")),
             Picture::Gradient(row) => Ok(texture::row_packet(&row[..])),
+        }
+    }
+
+    /// A model of [`crate::EffectInfo::models`].
+    pub fn model(&self, index: usize) -> Result<Vec<u8>, String> {
+        match self.statues.get(index).ok_or("The effect has no such model.")? {
+            Statue::File(name) => figure::packet(&self.files.read(name)?).map_err(|e| format!("{name}: {e}")),
+            Statue::Hero(file) => figure::packet(file),
         }
     }
 
@@ -212,7 +223,7 @@ impl Runner {
     fn new(source: Source, systems: Vec<System>, tables: Tables, starts: Vec<Start>, stand: Stand) -> Result<Runner, String> {
         let state = begin(&source, &tables, FIRST_CAST, &starts, &stand, &[])?;
         let saved = Saved::new(state.clone(), source.max_particles());
-        let drawn = systems.iter().map(|s| Drawn::new(s.sheets.clone())).collect();
+        let drawn = systems.iter().map(|s| Drawn::new(s.props.clone())).collect();
         let playing = source.clone();
         Ok(Runner {
             source,
@@ -335,6 +346,7 @@ impl Runner {
         let mut p = Probe::default();
         // Radius over distance at which fading for being near starts.
         let mut unfaded = 0.0_f32;
+        let mut spread = Spread::default();
         let (mut tick, mut most_shown) = (0, 0.0_f32);
         // On a busy machine, what draws late needs longer.
         let patience = |p: &Probe| if p.most_drawn == 0 { BUDGET * 5 } else { BUDGET };
@@ -350,6 +362,7 @@ impl Runner {
                     drawn += 1;
                     p.reach = p.reach.max(far.min(f32::MAX));
                     shown += radius * opacity;
+                    spread.add(far, radius * opacity);
                     if start > 0.0 {
                         unfaded = unfaded.max(radius / start);
                     }
@@ -365,8 +378,31 @@ impl Runner {
             }
         }
         self.state = first;
-        p.distance = (p.reach * 2.6).max(unfaded).clamp(6.0, 4000.0);
+        p.distance = (p.reach * 2.6).min(spread.most() * 3.2).max(unfaded).clamp(6.0, 4000.0);
         p
+    }
+}
+
+/// How much is drawn at which distance from the centre, in steps of an eighth of a power of two.
+#[derive(Default)]
+struct Spread(BTreeMap<i32, f32>);
+
+impl Spread {
+    fn add(&mut self, far: f32, weight: f32) {
+        if far > 0.0 && far.is_finite() && weight.is_finite() {
+            *self.0.entry((far.log2() * 8.0).ceil() as i32).or_default() += weight;
+        }
+    }
+
+    /// Within this lies nearly all: a column to the sky that is soon gone does not count.
+    fn most(&self) -> f32 {
+        let wanted = self.0.values().sum::<f32>() * 0.9;
+        let mut sum = 0.0;
+        let edge = self.0.iter().find(|(_, w)| {
+            sum += **w;
+            sum >= wanted
+        });
+        edge.map_or(f32::INFINITY, |(step, _)| (*step as f32 / 8.0).exp2())
     }
 }
 

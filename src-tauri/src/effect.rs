@@ -414,6 +414,12 @@ pub fn effect_texture(session: u32, index: usize, most: Option<u32>, state: Stat
     self::session(&state, session)?.texture(index, most.unwrap_or(MOST_PIXELS)).map(Response::new)
 }
 
+/// A model that particles are drawn as, by its number in the effect's `models`.
+#[tauri::command(async)]
+pub fn effect_model(session: u32, model: usize, state: State<AppState>) -> Result<Response, String> {
+    self::session(&state, session)?.model(model).map(Response::new)
+}
+
 #[tauri::command]
 pub fn effect_close(session: u32, state: State<AppState>) {
     held(&state.effect.session).take_if(|(id, _)| *id == session);

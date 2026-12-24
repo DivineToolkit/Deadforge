@@ -2,19 +2,37 @@
 //!
 //! Frames: magic, generation, number of frames; per frame: tick, seconds (f32), particles alive, 1 when ended, sprites
 //! and strips left out for a value that is no number, number of systems, particles alive in each, number of batches; per
-//! batch: 1 for strips, renderer, number of textures, number of records, [`PARAMS`] floats, for strips the number of
-//! particles and what is added to and multiplies v, [`TEXTURE_PARAMS`] floats a texture, then the records: 76 bytes each,
-//! 148 for strips.
+//! batch: its kind, renderer, number of textures, number of records. Sprites (0) and strips (1): [`PARAMS`] floats, for strips
+//! the number of particles and what is added to and multiplies v, [`TEXTURE_PARAMS`] floats a texture, then the records: 76
+//! bytes each, 148 for strips. Models (2), a record for each piece of a model: model, piece, surface, 0, then as floats its
+//! place (three rows of four), its colour, the middle and reach of the model, [`SURFACE_VALUES`] of the surface. Cables (3):
+//! repeats round and along, what is added round and along, `SURFACE_VALUES`, then records as for strips. Lights (4), [`LAMP`] floats a record:
+//! place, range, linear colour, c, l and q of the falloff 1 / (c + l d + q d²), direction, cosines of the inner and outer half
+//! angle of a spot (-2 for what shines all round). Decals (5): the material as a number, then [`DECAL_VALUES`] floats: middle
+//! and reach, three rows from the world into the box of side 1, linear colour and alpha, glow, width of the edge, whether and
+//! how softly the alpha cuts, strength of colour and glow, whether only what faces the middle has it, greyness.
+//!
+//! Model: magic, number of pieces; for each piece: number of vertices and of indices, places, normals and texture coordinates
+//! as floats, colours in bytes, indices.
 //!
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
-pub const FRAMES: u32 = u32::from_le_bytes(*b"DFX4");
+pub const FRAMES: u32 = u32::from_le_bytes(*b"DFX5");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
+pub const MODEL: u32 = u32::from_le_bytes(*b"DFM1");
 /// Floats a batch holds for its renderer.
 pub const PARAMS: usize = 18;
 /// Floats a batch holds for each texture.
 pub const TEXTURE_PARAMS: usize = 8;
+/// Floats that a surface has for one piece or one cable.
+pub const SURFACE_VALUES: usize = crate::paint::VALUES;
+
+/// Floats of one light.
+pub const LAMP: usize = 15;
+
+/// Floats of one decal.
+pub const DECAL_VALUES: usize = crate::decal::VALUES;
 
 const COUNT_AT: usize = 8;
 

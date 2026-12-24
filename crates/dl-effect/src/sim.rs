@@ -11,14 +11,17 @@ use s2_particle::typed::Value;
 use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
 use s2_particle_sim::draw::{
-    AlphaReference, BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, StripBatch,
-    StripRecord, StripSettings, StripTexture, TextureParams,
+    falloff_curve, AlphaReference, BlendMode, CableBatch, CableSettings, DrawList, Falloff, Feathering, LightKind, LightParams, LightRecord, LightSettings,
+    ModelSettings, Orientation, ProjectedSettings, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, StripBatch, StripRecord,
+    StripSettings, StripTexture, TextureParams,
 };
 
 use crate::body::Body;
 use crate::compiled;
+use crate::decal::{Mark, Marks};
+use crate::figure::{Item, Paints, Troupe};
 use crate::info::{Cut, Part, PartList, PartState, Runs, Strip, TableState};
-use crate::packet::{put_f32s, put_u32, PARAMS, TEXTURE_PARAMS};
+use crate::packet::{put_f32s, put_u32, LAMP, PARAMS, SURFACE_VALUES, TEXTURE_PARAMS};
 use crate::points;
 
 /// The `particles.dll` the rules were worked out from: its length and hash.
@@ -268,6 +271,22 @@ impl Program {
         };
         self.0.renderers().filter_map(drawer).collect()
     }
+
+    pub fn models(&self) -> Vec<(usize, ModelSettings)> {
+        self.0.renderers().filter_map(|(i, s)| if let RendererSettings::Model(s) = s { Some((i, s)) } else { None }).collect()
+    }
+
+    pub fn lights(&self) -> Vec<(usize, LightSettings)> {
+        self.0.renderers().filter_map(|(i, s)| if let RendererSettings::Light(s) = s { Some((i, s)) } else { None }).collect()
+    }
+
+    pub fn decals(&self) -> Vec<(usize, ProjectedSettings)> {
+        self.0.renderers().filter_map(|(i, s)| if let RendererSettings::Projected(s) = s { Some((i, s)) } else { None }).collect()
+    }
+
+    pub fn cables(&self) -> Vec<(usize, CableSettings)> {
+        self.0.renderers().filter_map(|(i, s)| if let RendererSettings::Cable(s) = s { Some((i, s)) } else { None }).collect()
+    }
 }
 
 /// Classes that wait for the end by themselves, whatever the file says.
@@ -370,8 +389,9 @@ impl Drawer {
         }
     }
 
+    /// Trails always are, ropes never.
     pub fn is_sorted(&self) -> bool {
-        self.settings.sort == Sort::Nearest && !self.is_rope()
+        !self.is_rope() && (self.strip.is_some() || self.settings.sort == Sort::Nearest)
     }
 
     pub fn is_feathered(&self) -> bool {
@@ -473,11 +493,38 @@ pub enum Ending {
 #[derive(Clone)]
 pub(crate) struct Play(engine::Sim);
 
+/// What a cable renderer draws with: its surface, and the hashes of the names of its numbers and of its vectors.
+#[derive(Clone)]
+pub(crate) struct Cable {
+    pub surface: usize,
+    pub floats: Vec<u32>,
+    pub vectors: Vec<u32>,
+}
+
+/// What the renderers of a system draw with, by their position.
+#[derive(Clone, Default)]
+pub(crate) struct Props {
+    pub sheets: Sheets,
+    pub troupes: BTreeMap<usize, Troupe>,
+    pub cables: BTreeMap<usize, Cable>,
+    pub lights: BTreeMap<usize, LightSettings>,
+    pub marks: BTreeMap<usize, Marks>,
+    /// Those of the whole effect, for surfaces and for decals.
+    pub paints: Paints,
+    pub stamps: Paints,
+}
+
 /// One frame as the simulation gives it; its buffers are reused.
 #[derive(Default)]
 pub(crate) struct Drawn {
     list: DrawList,
-    sheets: Sheets,
+    props: Props,
+    /// The pieces of each model renderer.
+    pieces: Vec<(usize, Vec<Item>)>,
+    /// The numbers of each cable's surface.
+    values: Vec<[f32; SURFACE_VALUES]>,
+    lamps: Vec<(usize, Vec<[f32; LAMP]>)>,
+    marks: Vec<(usize, Vec<Mark>)>,
     broken: usize,
 }
 
@@ -539,20 +586,91 @@ impl Play {
 fn draw(sim: &engine::Sim, out: &mut Drawn) {
     sim.draw(&mut out.list);
     out.broken = 0;
+    let time = sim.time().target;
+    let Drawn { list, props, pieces, values, lamps, marks, broken } = out;
+    marks.clear();
+    for b in &list.projected {
+        if let Some(m) = props.marks.get(&b.renderer) {
+            let (all, lost) = m.play(b, &props.stamps, time);
+            marks.push((b.renderer, all));
+            *broken += lost;
+        }
+    }
+    lamps.clear();
+    for b in &list.lights {
+        let Some(s) = props.lights.get(&b.renderer) else { continue };
+        let mut all: Vec<_> = b.records.iter().map(|r| lamp(s, &b.params, r)).collect();
+        all.retain(|l| l.iter().all(|v| v.is_finite()));
+        *broken += b.records.len() - all.len();
+        lamps.push((b.renderer, all));
+    }
+    pieces.clear();
+    for b in &list.models {
+        if let Some(t) = props.troupes.get(&b.renderer) {
+            let (items, lost) = t.play(b, &props.paints, time);
+            pieces.push((b.renderer, items));
+            *broken += lost;
+        }
+    }
+    list.cables.retain(|b| props.cables.contains_key(&b.renderer));
+    values.clear();
+    for b in &mut list.cables {
+        let of = props.cables.get(&b.renderer).and_then(|c| Some(props.paints.get(c.surface)?.values(&given(c, b), time)));
+        let of = of.unwrap_or([f32::NAN; SURFACE_VALUES]);
+        values.push(of);
+        *broken += drop_broken_cables(b, &of);
+    }
     let particles = sim.particles();
     for b in &mut out.list.sprites {
         let known = b.records.len() == particles.len();
         out.broken += drop_broken(b, |i| if known { particles.vector(engine::Attribute::TINT, i) } else { [0.0; 3] });
-        if let Some(rows) = out.sheets.get(&b.renderer) {
+        if let Some(rows) = out.props.sheets.get(&b.renderer) {
             b.map_sequences(rows);
         }
     }
     for b in &mut out.list.strips {
         out.broken += drop_broken_strips(b);
-        if let Some(rows) = out.sheets.get(&b.renderer) {
+        if let Some(rows) = out.props.sheets.get(&b.renderer) {
             b.map_sequences(rows);
         }
     }
+}
+
+/// Both falloffs as one: 1 / (c + l * d + q * d * d).
+fn lamp(s: &LightSettings, p: &LightParams, r: &LightRecord) -> [f32; LAMP] {
+    let [c, l, q] = match s.falloff {
+        Falloff::Old => {
+            let far = 10_000.0 * (1.0 - p.linearity) + 100.0 * p.linearity;
+            [0.0, p.linearity / far, (1.0 - p.linearity) / far]
+        }
+        Falloff::New => falloff_curve(p.half * r.range, p.zero * r.range),
+    };
+    let [inner, outer] = if s.kind == LightKind::Spot { p.cone.map(|a| a.to_radians().cos()) } else { [-2.0; 2] };
+    let ([x, y, z], [red, green, blue], [a, b, e]) = (r.position, r.color, if s.kind == LightKind::Spot { r.to } else { [0.0; 3] });
+    [x, y, z, r.range, red, green, blue, c, l, q, a, b, e, inner, outer]
+}
+
+/// The numbers and vectors of a cable by the names its material reads them by.
+fn given(c: &Cable, b: &CableBatch) -> Vec<(u32, [f32; 4])> {
+    let floats = c.floats.iter().zip(&b.floats).map(|(n, v)| (*n, [*v; 4]));
+    floats.chain(c.vectors.iter().zip(&b.vectors).map(|(n, [x, y, z])| (*n, [*x, *y, *z, 0.0]))).collect()
+}
+
+fn cable_params(b: &CableBatch) -> [f32; 4] {
+    let ([round, along], [u, v]) = (b.params.repeats, b.params.color_offset);
+    [round, along, u, v]
+}
+
+fn drop_broken_cables(b: &mut CableBatch, values: &[f32]) -> usize {
+    let whole = values.iter().chain(&cable_params(b)).all(|v| v.is_finite());
+    let all = b.records.len();
+    b.records.retain(|r| whole && is_placed(r));
+    all - b.records.len()
+}
+
+fn is_placed(r: &StripRecord) -> bool {
+    let places = r.points.iter().flat_map(|p| p.position.into_iter().chain([p.radius]));
+    places.chain(r.normals.into_iter().flatten()).chain(r.v).chain([r.roll, r.yaw, r.pitch]).all(f32::is_finite)
 }
 
 fn is_whole(params: &SpriteParams, textures: &[TextureParams]) -> bool {
@@ -561,9 +679,8 @@ fn is_whole(params: &SpriteParams, textures: &[TextureParams]) -> bool {
 
 fn drop_broken_strips(b: &mut StripBatch) -> usize {
     let whole = is_whole(&b.params, &b.textures) && b.v.iter().all(|v| v.is_finite());
-    let place = |r: &StripRecord| r.points.iter().all(|p| p.position.into_iter().chain([p.radius]).all(f32::is_finite));
     let all = b.records.len();
-    b.records.retain(|r| whole && place(r) && r.normals.into_iter().flatten().chain(r.v).chain([r.roll, r.yaw, r.pitch]).all(f32::is_finite));
+    b.records.retain(|r| whole && is_placed(r));
     all - b.records.len()
 }
 
@@ -581,8 +698,8 @@ fn drop_broken(b: &mut SpriteBatch, color: impl Fn(usize) -> [f32; 3]) -> usize 
 }
 
 impl Drawn {
-    pub fn new(sheets: Sheets) -> Drawn {
-        Drawn { list: DrawList::default(), sheets, broken: 0 }
+    pub fn new(props: Props) -> Drawn {
+        Drawn { props, ..Drawn::default() }
     }
 
     /// Appends every batch, its renderer's number `first` higher, and returns how many.
@@ -595,10 +712,37 @@ impl Drawn {
             write_head(out, [1, first + b.renderer, b.textures.len(), b.records.len()], &b.params, &[b.particles as f32, b.v[0], b.v[1]], &b.textures);
             b.write(out);
         }
-        self.list.sprites.len() + self.list.strips.len()
+        for (renderer, items) in &self.pieces {
+            [2, first + renderer, 0, items.len()].into_iter().for_each(|v| put_u32(out, v as u32));
+            for i in items {
+                [i.model, i.piece, i.surface, 0].into_iter().for_each(|v| put_u32(out, v as u32));
+                put_f32s(out, &i.matrix);
+                put_f32s(out, &i.tint);
+                put_f32s(out, &i.around);
+                put_f32s(out, &i.values);
+            }
+        }
+        for (b, values) in self.list.cables.iter().zip(&self.values) {
+            [3, first + b.renderer, 0, b.records.len()].into_iter().for_each(|v| put_u32(out, v as u32));
+            put_f32s(out, &cable_params(b));
+            put_f32s(out, values);
+            b.records.iter().for_each(|r| r.write(out));
+        }
+        for (renderer, lamps) in &self.lamps {
+            [4, first + renderer, 0, lamps.len()].into_iter().for_each(|v| put_u32(out, v as u32));
+            lamps.iter().for_each(|l| put_f32s(out, l));
+        }
+        for (renderer, marks) in &self.marks {
+            [5, first + renderer, 0, marks.len()].into_iter().for_each(|v| put_u32(out, v as u32));
+            for m in marks {
+                put_u32(out, m.decal as u32);
+                put_f32s(out, &m.values);
+            }
+        }
+        self.list.sprites.len() + self.list.strips.len() + self.pieces.len() + self.list.cables.len() + self.lamps.len() + self.marks.len()
     }
 
-    /// Calls `each` with every sprite's and strip's distance from the centre to its far edge, its radius, its opacity, and its batch's
+    /// Calls `each` with the distance of everything drawn from the centre to its far edge, its radius, its opacity, and its batch's
     /// start fade size.
     pub fn measure(&self, mut each: impl FnMut(f32, f32, f32, f32)) {
         for b in &self.list.sprites {
@@ -607,8 +751,18 @@ impl Drawn {
                 each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, f32::from(r.color[3]) / 255.0, b.params.start_fade_size);
             }
         }
-        for b in &self.list.strips {
-            for r in &b.records {
+        for i in self.pieces.iter().flat_map(|(_, i)| i).filter(|i| i.tint[3] > 0.0) {
+            let [x, y, z, reach] = i.around;
+            each((x * x + y * y + z * z).sqrt() + reach, reach, i.tint[3], 0.0);
+        }
+        for [x, y, z, reach, ..] in self.marks.iter().flat_map(|(_, m)| m).map(|m| m.values) {
+            // Off the floor it is not seen.
+            if z.abs() < reach {
+                each((x * x + y * y).sqrt() + reach / 2.0_f32.sqrt(), reach / 2.0, 1.0, 0.0);
+            }
+        }
+        for records in self.list.strips.iter().map(|b| &b.records).chain(self.list.cables.iter().map(|b| &b.records)) {
+            for r in records {
                 for (p, color) in r.points[1..3].iter().zip(r.colors).filter(|(p, c)| c[3] > 0 && p.radius > 0.0) {
                     let [x, y, z] = p.position;
                     // The renderer alone knows whether it fades near the camera.
@@ -623,7 +777,7 @@ impl Drawn {
         self.list.sprites.iter().flat_map(|b| b.records.iter().map(|r| r.sequence)).collect()
     }
 
-    /// How many sprites were left out for a value that is no number.
+    /// How many records were left out for a value that is no number.
     pub fn broken(&self) -> usize {
         self.broken
     }
@@ -665,7 +819,7 @@ fn params(p: &SpriteParams) -> [f32; PARAMS] {
 
 #[cfg(test)]
 mod tests {
-    use s2_particle_sim::draw::{SpriteRecord, StripPoint};
+    use s2_particle_sim::draw::{CableParams, SpriteRecord, StripPoint};
 
     use super::*;
     use crate::packet::{Frames, Head};
@@ -704,14 +858,14 @@ mod tests {
     }
 
     #[test]
-    fn a_rope_is_never_sorted() {
+    fn trails_are_always_sorted_and_ropes_never() {
         let of = |texture| {
             Drawer::of_strip(
                 0,
                 StripSettings {
                     blend: BlendMode::Add,
                     orientation: Orientation::ScreenAligned,
-                    sort: Sort::Nearest,
+                    sort: Sort::CreationTime,
                     textures: Vec::new(),
                     gamma_correct_colors: true,
                     animation: s2_particle_sim::draw::Animation::FixedRate,
@@ -732,6 +886,16 @@ mod tests {
             )
         };
         assert!(!of(StripTexture::Along).is_sorted() && of(StripTexture::HeadToTail).is_sorted());
+    }
+
+    #[test]
+    fn a_light_has_its_colour_at_a_hundred_inches() {
+        let r = LightRecord { range: 500.0, color: [1.0; 3], ..LightRecord::default() };
+        for linearity in [0.0, 0.25, 1.0] {
+            let s = LightSettings::default();
+            let [.., c, l, q, _, _, _, inner, _] = lamp(&s, &LightParams { linearity, ..LightParams::default() }, &r);
+            assert!((1.0 / (c + 100.0 * l + 10_000.0 * q) - 1.0).abs() < 1e-5 && inner < -1.0);
+        }
     }
 
     /// The page's test reads the same file. `DL_EFFECT_WRITE=1` writes it anew.
@@ -779,13 +943,25 @@ mod tests {
             records: vec![StripRecord { colors: [[1, 2, 3, 4], [5, 6, 7, 8]], points: [10.0, 20.0, 30.0, 40.0].map(point), ..StripRecord::default() }],
             ..StripBatch::default()
         };
-        let list = DrawList { sprites: vec![batch], strips: vec![strip], ..DrawList::default() };
-        let drawn = Drawn { list, ..Drawn::default() };
+        let cable = CableBatch {
+            renderer: 5,
+            params: CableParams { repeats: [2.0, 0.5], color_offset: [0.25, 0.75], ..CableParams::default() },
+            records: vec![StripRecord { points: [1.0, 2.0, 3.0, 4.0].map(point), ..StripRecord::default() }],
+            ..CableBatch::default()
+        };
+        let values = std::array::from_fn(|i| i as f32);
+        let matrix = std::array::from_fn(|i| 100.0 + i as f32);
+        let lamp = std::array::from_fn(|i| 200.0 + i as f32);
+        let mark = Mark { decal: 4, values: std::array::from_fn(|i| 300.0 + i as f32) };
+        let item = Item { model: 1, piece: 2, surface: 3, matrix, tint: [0.25, 0.5, 0.75, 1.0], around: [50.0, 60.0, 70.0, 8.0], values };
+        let list = DrawList { sprites: vec![batch], strips: vec![strip], cables: vec![cable], ..DrawList::default() };
+        let drawn =
+            Drawn { list, pieces: vec![(4, vec![item])], values: vec![values], lamps: vec![(6, vec![lamp])], marks: vec![(7, vec![mark])], ..Drawn::default() };
         let mut f = Frames::new(7);
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0 }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5 }, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v4.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v5.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

@@ -1,7 +1,8 @@
-// The binary replies of `crates/dl-effect`: frames of sprite and strip records, and textures. Little-endian, 4-byte aligned.
+// The binary replies of `crates/dl-effect`: frames of records, textures and models. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x34584644; // "DFX4"
+const FRAMES = 0x35584644; // "DFX5"
 const TEXTURE = 0x31544644; // "DFT1"
+const MODEL = 0x314d4644; // "DFM1"
 
 /** Where a record holds what the page reads, in floats; `colors` and what else is in bytes too. */
 export const SPRITE = { floats: 19, colors: [8], places: [9], radii: [15] } as const;
@@ -31,6 +32,35 @@ export type Batch = {
   floats: Float32Array<ArrayBuffer>;
   bytes: Uint8Array<ArrayBuffer>;
 };
+/** Floats a surface has for one piece or one cable; `SURFACE` in `solids.ts` names them. */
+export const SURFACE_VALUES = 55;
+/** One piece of one particle's model. */
+export type Item = {
+  model: number;
+  piece: number;
+  surface: number;
+  /** Three rows of four. */
+  matrix: Float32Array<ArrayBuffer>;
+  /** Linear, with the alpha. */
+  tint: Float32Array<ArrayBuffer>;
+  /** The middle of the model and how far it reaches from there. */
+  around: Float32Array<ArrayBuffer>;
+  values: Float32Array<ArrayBuffer>;
+};
+export type ModelBatch = { renderer: number; items: Item[] };
+export type CableBatch = Pick<Batch, "renderer" | "count" | "floats" | "bytes"> & {
+  layout: typeof STRIP;
+  /** Repeats round and along, then what is added to both. */
+  lies: Float32Array<ArrayBuffer>;
+  values: Float32Array<ArrayBuffer>;
+};
+/** Floats of one light: place, range, colour, c, l and q of its fall, direction, cosines of a spot. */
+export const LAMP_VALUES = 15;
+export type LampBatch = { renderer: number; lamps: Float32Array<ArrayBuffer>[] };
+/** Middle and reach, three rows into its box, colour, glow, edge, cut, softness, strength of colour and glow, mask, greyness. */
+export const MARK_VALUES = 28;
+export type Mark = { decal: number; values: Float32Array<ArrayBuffer> };
+export type MarkBatch = { renderer: number; marks: Mark[] };
 export type Frame = {
   tick: number;
   time: number;
@@ -41,6 +71,10 @@ export type Frame = {
   /** Particles alive in each of the systems that play together. */
   systems: number[];
   batches: Batch[];
+  models: ModelBatch[];
+  cables: CableBatch[];
+  lights: LampBatch[];
+  decals: MarkBatch[];
 };
 export type FramePacket = { generation: number; frames: Frame[] };
 
@@ -79,11 +113,38 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
     const broken = r.u32();
     const systems = Array.from({ length: r.u32() }, () => r.u32());
     const batches: Batch[] = [];
+    const models: ModelBatch[] = [];
+    const cables: CableBatch[] = [];
+    const lights: LampBatch[] = [];
+    const decals: MarkBatch[] = [];
     for (let n = r.u32(); n > 0; n--) {
-      const layout = r.u32() === 1 ? STRIP : SPRITE;
+      const kind = r.u32();
+      const layout = kind === 0 ? SPRITE : STRIP;
       const renderer = r.u32();
       const textures = r.u32();
       const records = r.u32();
+      if (kind === 2) {
+        const item = (): Item => {
+          const [model, piece, surface] = [r.u32(), r.u32(), r.u32(), r.u32()];
+          return { model, piece, surface, matrix: r.floats(12), tint: r.floats(4), around: r.floats(4), values: r.floats(SURFACE_VALUES) };
+        };
+        models.push({ renderer, items: Array.from({ length: records }, item) });
+        continue;
+      }
+      if (kind === 3) {
+        const [lies, values] = [r.floats(4), r.floats(SURFACE_VALUES)];
+        const floats = r.floats(records * STRIP.floats);
+        cables.push({ renderer, layout: STRIP, lies, values, count: records, floats, bytes: new Uint8Array(buf, floats.byteOffset, floats.byteLength) });
+        continue;
+      }
+      if (kind === 4) {
+        lights.push({ renderer, lamps: Array.from({ length: records }, () => r.floats(LAMP_VALUES)) });
+        continue;
+      }
+      if (kind === 5) {
+        decals.push({ renderer, marks: Array.from({ length: records }, () => ({ decal: r.u32(), values: r.floats(MARK_VALUES) })) });
+        continue;
+      }
       const values = r.floats(PARAMS.length);
       const params = Object.fromEntries(PARAMS.map((p, k) => [p, values[k]])) as Record<Param, number>;
       const strip = layout === STRIP ? { particles: r.f32(), add: r.f32(), times: r.f32() } : null;
@@ -91,7 +152,7 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
       const floats = r.floats(records * layout.floats);
       batches.push({ renderer, params, textures: own, layout, strip, count: records, floats, bytes: new Uint8Array(buf, floats.byteOffset, floats.byteLength) });
     }
-    frames.push({ tick, time, alive, finished, broken, systems, batches });
+    frames.push({ tick, time, alive, finished, broken, systems, batches, models, cables, lights, decals });
   }
   r.end();
   return { generation, frames };
@@ -122,11 +183,39 @@ export function readTexture(buf: ArrayBuffer): TexturePacket {
   return { half, mips, sheet };
 }
 
+/** One piece of a model, all of it one material. */
+export type PiecePacket = {
+  places: Float32Array<ArrayBuffer>;
+  normals: Float32Array<ArrayBuffer>;
+  uvs: Float32Array<ArrayBuffer>;
+  colors: Uint8Array<ArrayBuffer>;
+  faces: Uint32Array<ArrayBuffer>;
+};
+
+export function readModel(buf: ArrayBuffer): PiecePacket[] {
+  const r = reader(buf, MODEL);
+  const pieces = Array.from({ length: r.u32() }, () => {
+    const [vertices, indices] = [r.u32(), r.u32()];
+    const [places, normals, uvs] = [r.floats(vertices * 3), r.floats(vertices * 3), r.floats(vertices * 2)];
+    const colors = r.bytes(vertices * 4);
+    const faces = r.bytes(indices * 4);
+    return { places, normals, uvs, colors, faces: new Uint32Array(buf, faces.byteOffset, indices) };
+  });
+  r.end();
+  return pieces;
+}
+
+/** How many sprites, pieces of models, decals and stretches of strips and cables a frame draws. */
+export const drawnIn = (f: Frame) => [...f.batches, ...f.cables].reduce((n, b) => n + b.count, 0) + f.models.reduce((n, m) => n + m.items.length, 0) + f.decals.reduce((n, d) => n + d.marks.length, 0);
+
 /** The middle of what a frame shows and how far to stand from it, in inches; null when it shows nothing. */
 export function framing(frame: Frame): { center: [number, number, number]; distance: number } | null {
   const seen: { at: Float32Array; radius: number; weight: number }[] = [];
   let unfaded = 0;
-  for (const b of frame.batches)
+  for (const { around, tint } of frame.models.flatMap((m) => m.items)) if (tint[3] > 0) seen.push({ at: around.subarray(0, 3), radius: around[3], weight: around[3] * tint[3] * 255 });
+  // Above or below its box the floor has nothing of a decal.
+  for (const { values: v } of frame.decals.flatMap((d) => d.marks)) if (Math.abs(v[2]) < v[3] && v[19] > 0) seen.push({ at: new Float32Array([v[0], v[1], 0]), radius: v[3] / 2, weight: (v[3] / 2) * v[19] * 255 });
+  for (const b of [...frame.batches, ...frame.cables])
     for (let i = 0; i < b.count * b.layout.places.length; i++) {
       const [from, end] = [Math.floor(i / b.layout.places.length) * b.layout.floats, i % b.layout.places.length];
       const radius = b.floats[from + b.layout.radii[end]];
@@ -135,7 +224,7 @@ export function framing(frame: Frame): { center: [number, number, number]; dista
       const place = from + b.layout.places[end];
       seen.push({ at: b.floats.subarray(place, place + 3), radius, weight });
       // The renderer alone knows whether a strip fades there.
-      if (!b.strip && b.params.startFade > 0) unfaded = Math.max(unfaded, radius / b.params.startFade);
+      if ("params" in b && !b.strip && b.params.startFade > 0) unfaded = Math.max(unfaded, radius / b.params.startFade);
     }
   const all = seen.reduce((n, s) => n + s.weight, 0);
   if (!all) return null;

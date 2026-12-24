@@ -9,6 +9,8 @@ use s2_particle_sim::{Anchor, ControlPoint, ModelShape, Pose, Transform};
 
 #[derive(Clone)]
 pub struct Body {
+    /// The compiled model.
+    pub(crate) file: Arc<[u8]>,
     pub(crate) shape: Arc<ModelShape>,
     pub(crate) pose: Arc<Pose>,
     root: Transform,
@@ -26,7 +28,7 @@ impl Body {
         let attachments = model.attachments().map_err(|e| e.to_string())?;
         let attachments = attachments.iter().filter_map(|a| Some((a.key.to_ascii_lowercase(), attached(a, &shape)?))).collect();
         let pose = Pose::rest(&shape, Transform::IDENTITY);
-        Ok(Body { shape: Arc::new(shape), pose: Arc::new(pose), root, attachments })
+        Ok(Body { file: vmdl.into(), shape: Arc::new(shape), pose: Arc::new(pose), root, attachments })
     }
 
     /// Where an anchor of this hero is. The eyes, the middle and the like are not in the model file: they give its origin.
@@ -83,5 +85,5 @@ pub(crate) fn made(bone: &str, at: [f32; 3], radius: f32) -> Body {
     let boxes = vec![Hitbox { bone: bone.into(), shape }];
     let shape = ModelShape { bones: vec![Bone { name: bone.into(), bind }], hitbox_sets: vec![HitboxSet { name: "default".into(), boxes }] };
     let pose = Pose::rest(&shape, Transform::IDENTITY);
-    Body { shape: Arc::new(shape), pose: Arc::new(pose), root: bind, attachments: BTreeMap::from([("hand".into(), bind)]) }
+    Body { file: Arc::new([]), shape: Arc::new(shape), pose: Arc::new(pose), root: bind, attachments: BTreeMap::from([("hand".into(), bind)]) }
 }

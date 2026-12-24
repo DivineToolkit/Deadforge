@@ -4,7 +4,39 @@ import type { RendererInfo } from "./info";
 /** Layers over the base texture that the game's shader takes. */
 export const MAX_TEXTURES = 5;
 
-type Look = Pick<RendererInfo, "textures" | "cut">;
+type Look = Pick<RendererInfo, "textures" | "cut" | "lit">;
+
+/** Lights of the effect that are drawn at once. */
+export const LAMP_LIMIT = 8;
+/** Place and range; colour and inner cosine; c, l, q and outer cosine; direction. */
+export type LampUniforms = Record<"lampAt" | "lampColor" | "lampFades" | "lampWay", { value: Float32Array }> & { lampCount: { value: number } };
+export const lampUniforms = (): LampUniforms => ({
+  lampAt: { value: new Float32Array(LAMP_LIMIT * 4) },
+  lampColor: { value: new Float32Array(LAMP_LIMIT * 4) },
+  lampFades: { value: new Float32Array(LAMP_LIMIT * 4) },
+  lampWay: { value: new Float32Array(LAMP_LIMIT * 3) },
+  lampCount: { value: 0 },
+});
+/** What a surface gives back of a light that shines straight on it, spread evenly: 1 / pi. Likely, not proven. */
+const LAMP_SHARE = 0.3183;
+/** Light at a place of a surface that faces `n`; of something round and `wide` when `n` is 0. */
+export const LAMPS = `uniform vec4 lampAt[${LAMP_LIMIT}], lampColor[${LAMP_LIMIT}], lampFades[${LAMP_LIMIT}];
+uniform vec3 lampWay[${LAMP_LIMIT}];
+uniform int lampCount;
+vec3 lamps(vec3 at, vec3 n, float wide) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < lampCount; i++) {
+    vec3 to = lampAt[i].xyz - at;
+    float d = max(length(vec2(length(to), wide)), 1.0);
+    if (d > lampAt[i].w) continue;
+    vec3 way = to / max(length(to), 1e-6);
+    float falls = n == vec3(0.0) ? 1.0 : max(dot(n, way), 0.0);
+    float inner = lampColor[i].w, outer = lampFades[i].w;
+    if (outer > -1.5) falls *= clamp((dot(-way, lampWay[i]) - outer) / max(inner - outer, 1e-5), 0.0, 1.0);
+    sum += lampColor[i].rgb * falls / max(lampFades[i].x + d * (lampFades[i].y + d * lampFades[i].z), 1e-6);
+  }
+  return sum * ${LAMP_SHARE};
+}`;
 
 const list = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join("\n");
 
@@ -37,6 +69,7 @@ ${list(r.textures.length, (i) => `uniform sampler2D sheet${i}; uniform bool hasS
 out vec4 uv${i}; out float mix${i};${varies(r.textures[i]) ? ` out vec2 by${i};` : ""}`)}
 out vec4 tint;
 ${r.cut ? "out vec2 cut;" : ""}
+${r.lit ? `out vec3 near;\n${LAMPS}` : ""}
 
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 
@@ -128,6 +161,7 @@ ${placed(r, true)}
   tint = vec4(gammaColors ? toLinear(color.rgb) : color.rgb, color.a);
 ${SIZED}
   if (tint.a < 1.0 / 255.0) wide = 0.0;
+${r.lit ? "  near = lamps(origin, vec3(0.0), radius);" : ""}
 
   vec3 right, top;
   if (orientation == 1) { right = vec3(-forward.y, forward.x, 0.0); top = vec3(0.0, 0.0, 1.0); }
@@ -194,6 +228,7 @@ ${placed(r, false)}
   vec3 toEye = eye - middle.xyz;
   float d = length(toEye);
   float wide = middle.w;
+${r.lit ? "  near = lamps(middle.xyz, vec3(0.0), wide);" : ""}
   // The texture stays straight where a strip gets thinner.
   width = ${r.cut ? "1.0" : "wide"};
 ${list(r.textures.length, (i) => `  uv${i} = vec4(uv${i}.x * width, uv${i}.y, uv${i}.z * width, uv${i}.w);`)}
@@ -288,7 +323,7 @@ function cutAlpha({ window, opaque_texture, opaque_particle }: NonNullable<Rende
 }
 
 /** `null` for a texture entry that is left out. */
-export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut">, strip = false): string {
+export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit">, strip = false): string {
   const used = r.textures.slice(0, MAX_TEXTURES);
   // What bends the base needs it.
   const drawn = (t: (typeof used)[number]) => t.texture != null && (t.kind < 3 || used[0].texture != null);
@@ -303,6 +338,7 @@ ${list(used.length, (i) => `uniform sampler2D map${i}; uniform float amount${i},
 in vec4 tint;
 ${r.cut ? "in vec2 cut; // where, and how much stays above\nuniform float softness;" : ""}
 ${strip ? "in float width;" : ""}
+${r.lit ? "in vec3 near;" : ""}
 out vec4 shown;
 
 vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -339,7 +375,7 @@ ${used
 ${
   r.blend === "mod2x"
     ? "  shown = vec4(clamp(alpha * (rgb - 0.5) * grey(tint.rgb) + 0.5, 0.0, 1.0), 1.0);"
-    : `  rgb *= light * diffuse + selfIllum;
+    : `  rgb *= ${r.lit ? "(light + near)" : "light"} * diffuse + selfIllum;
   rgb *= 1.0 + addSelf;
   shown = vec4(min(rgb * mix(alpha, 1.0, clamp(-blendMode, 0.0, 1.0)), 65000.0), alpha * abs(blendMode));`
 }

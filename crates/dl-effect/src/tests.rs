@@ -326,8 +326,8 @@ fn sequence_numbers_past_the_sheet_are_the_first() {
     let source = crate::sim::Source::One { file: Box::new(file), program };
     let mut play = crate::sim::Play::new(&source, &Tables::stand_in(), Cast::Game(1)).unwrap();
     play.step(1.0 / 60.0);
-    let sequence = |sheets| {
-        let mut drawn = crate::sim::Drawn::new(sheets);
+    let sequence = |sheets: crate::sim::Sheets| {
+        let mut drawn = crate::sim::Drawn::new(crate::sim::Props { sheets, ..Default::default() });
         play.draw(std::slice::from_mut(&mut drawn));
         drawn.sequences()
     };
