@@ -1065,7 +1065,8 @@ mod tests {
 
     #[test]
     fn a_light_has_its_colour_at_a_hundred_inches() {
-        let r = LightRecord { range: 500.0, color: [1.0; 3], ..LightRecord::default() };
+        let mut r = LightRecord::default();
+        (r.range, r.color) = (500.0, [1.0; 3]);
         for linearity in [0.0, 0.25, 1.0] {
             let s = LightSettings::default();
             let mut p = LightParams::default();
@@ -1100,29 +1101,33 @@ mod tests {
         let mut texture = TextureParams::default();
         (texture.blend, texture.scale, texture.offset) = (1.0, [2.0, 3.0], [4.0, 5.0]);
         (texture.rotation, texture.zoom, texture.distortion) = (6.0, 7.0, 8.0);
-        let record = |i: u8| SpriteRecord {
-            random: 0.5,
-            age: 0.25,
-            sequence: 2.0,
-            color: [i, 20, 30, 255],
-            position: [f32::from(i), 100.0, -200.0],
-            roll: 1.5,
-            radius: 12.0,
-            normal: [0.0, 0.0, 1.0],
-            ..SpriteRecord::default()
+        let record = |i: u8| {
+            let mut r = SpriteRecord::default();
+            (r.random, r.age, r.sequence, r.color) = (0.5, 0.25, 2.0, [i, 20, 30, 255]);
+            (r.position, r.roll, r.radius, r.normal) = ([f32::from(i), 100.0, -200.0], 1.5, 12.0, [0.0, 0.0, 1.0]);
+            r
         };
         let mut batch = SpriteBatch::default();
         (batch.renderer, batch.params, batch.lit) = (3, params, true);
         (batch.textures, batch.records) = (vec![texture], vec![record(1), record(2)]);
-        let point = |n: f32| StripPoint { position: [n, n + 1.0, n + 2.0], radius: n + 3.0 };
+        let piece = |at: [f32; 4]| {
+            let mut r = StripRecord::default();
+            r.points = at.map(|n| {
+                let mut p = StripPoint::default();
+                (p.position, p.radius) = ([n, n + 1.0, n + 2.0], n + 3.0);
+                p
+            });
+            r
+        };
         let mut strip = StripBatch::default();
         (strip.renderer, strip.params, strip.particles, strip.v) = (1, params, 9, [0.25, 2.0]);
         strip.textures = vec![texture];
-        strip.records = vec![StripRecord { colors: [[1, 2, 3, 4], [5, 6, 7, 8]], points: [10.0, 20.0, 30.0, 40.0].map(point), ..StripRecord::default() }];
+        strip.records = vec![piece([10.0, 20.0, 30.0, 40.0])];
+        strip.records[0].colors = [[1, 2, 3, 4], [5, 6, 7, 8]];
         let mut cable = CableBatch::default();
         cable.renderer = 5;
         (cable.params.repeats, cable.params.color_offset) = ([2.0, 0.5], [0.25, 0.75]);
-        cable.records = vec![StripRecord { points: [1.0, 2.0, 3.0, 4.0].map(point), ..StripRecord::default() }];
+        cable.records = vec![piece([1.0, 2.0, 3.0, 4.0])];
         let values = std::array::from_fn(|i| i as f32);
         let matrix = std::array::from_fn(|i| 100.0 + i as f32);
         let lamp = std::array::from_fn(|i| 200.0 + i as f32);
@@ -1146,9 +1151,12 @@ mod tests {
 
     #[test]
     fn a_round_light_carries_its_fade() {
-        let l = round_lamp(&OmniRecord { range: 10.0, fade: 4.0, cone: [180.0; 2], ..OmniRecord::default() });
+        let mut r = OmniRecord::default();
+        (r.range, r.fade, r.cone) = (10.0, 4.0, [180.0; 2]);
+        let l = round_lamp(&r);
         assert_eq!((l[3], &l[7..10], l[14], l[15]), (10.0, &[0.0, 0.0, 1.0][..], -2.0, 4.0));
-        let spot = round_lamp(&OmniRecord { cone: [0.0, 90.0], ..OmniRecord::default() });
+        r.cone = [0.0, 90.0];
+        let spot = round_lamp(&r);
         assert!(spot[13] == 1.0 && spot[14].abs() < 1e-6);
     }
 }

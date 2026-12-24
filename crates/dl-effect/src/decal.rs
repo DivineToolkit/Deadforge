@@ -124,15 +124,20 @@ mod tests {
     #[test]
     fn a_box_is_undone_by_its_rows() {
         let transform = [[0.0, -40.0, 0.0, 5.0], [40.0, 0.0, 0.0, 6.0], [0.0, 0.0, 128.0, 7.0]];
-        let r = ProjectedRecord { transform, color: [255, 0, 0, 255], ..ProjectedRecord::default() };
+        let mut r = ProjectedRecord::default();
+        (r.transform, r.color) = (transform, [255, 0, 0, 255]);
         let v = values(&r, &Paint::empty(), &[], 0.0).unwrap();
         let at = |p: [f32; 3]| [4, 8, 12].map(|k| v[k] * p[0] + v[k + 1] * p[1] + v[k + 2] * p[2] + v[k + 3]);
         assert_eq!(at([5.0, 6.0, 7.0]), [0.0; 3]);
         assert_eq!(at([-15.0, 6.0, 7.0]), [0.0, 0.5, 0.0]);
         assert_eq!(v[16..20], [1.0, 0.0, 0.0, 1.0]);
-        let nan = ProjectedRecord { transform: [[f32::NAN; 4]; 3], ..r };
+        let filled = |v: f32| {
+            let mut r = r;
+            r.transform = [[v; 4]; 3];
+            r
+        };
         let mut batch = ProjectedBatch::default();
-        batch.records = vec![r, ProjectedRecord { transform: [[0.0; 4]; 3], ..r }, nan];
+        batch.records = vec![r, filled(0.0), filled(f32::NAN)];
         let marks = Marks { decals: vec![Some(0)], names: Vec::new(), flip: false };
         let (drawn, broken) = marks.play(&batch, &[Paint::empty()], 0.0);
         assert_eq!((drawn.len(), broken), (1, 1), "a box without room is not drawn, and nothing is wrong with it");
