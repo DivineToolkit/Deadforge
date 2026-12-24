@@ -5,6 +5,7 @@ use std::sync::Arc;
 use s2_particle::typed::{FloatSource, Value};
 use s2_particle::{Entry, List, ParticleFile};
 
+use crate::driving::Use;
 use crate::info::{
     Child, Counts, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Table, TableState, Texture, TextureUse,
 };
@@ -67,8 +68,9 @@ fn open(file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, num
 }
 
 impl Effect {
-    /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none.
-    pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>) -> Result<Effect, String> {
+    /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none. `by` is the way
+    /// the game plays it, if one is meant.
+    pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, by: Option<&Use>) -> Result<Effect, String> {
         let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
         let file = read(path, &*files)?;
         let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
@@ -79,8 +81,12 @@ impl Effect {
         let mut active = lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
         let whole = children.iter().all(|c| c.disabled);
         let asks = program.system();
-        let begins = program.starts();
-        let points = points::of(&file, &program).begin(&begins, Origin::File).needed();
+        let mut begins = program.starts(by.and_then(|u| u.configuration.as_deref()));
+        let mut points = points::of(&file, &program).begin(&begins, Origin::File).needed();
+        let mut stand = points::stand(&begins, points::followers(&program));
+        if let Some(by) = by {
+            points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by);
+        }
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
         let Textures { list, pictures, .. } = textures;
         let info = EffectInfo {
@@ -91,15 +97,20 @@ impl Effect {
             system: asks,
             children,
             points,
-            stand: points::stand(&begins, points::followers(&program)),
+            stand,
             textures: list,
             renderers,
             max_particles: program.max_particles(),
             probe: None,
         };
-        let begins = all_starts(begins, &info.points);
         let source = Source::One { file: Box::new(file), program };
         Ok(Effect { info, source: Some((source, system)), begins, tables, files, pictures })
+    }
+
+    /// Gives the points that nothing places numbers that may show something, for a small picture.
+    pub fn take_hints(&mut self) {
+        let hinted = self.info.points.iter().filter_map(|p| Some(Start::new(usize::try_from(p.point).ok()?, p.hint?)));
+        self.begins.extend(hinted);
     }
 
     /// Starts it on its own thread and notes what its first seconds show. `None` without random numbers, or the second
@@ -125,7 +136,7 @@ pub struct Joint {
 }
 
 impl Joint {
-    pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>) -> Result<Joint, String> {
+    pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, by: Option<&Use>) -> Result<Joint, String> {
         // Says why, when the effect itself cannot be read.
         read(path, &*files)?;
         let whole = Whole::load(path, |path| read(path, &*files).ok())?;
@@ -135,7 +146,8 @@ impl Joint {
         let (mut counts, mut asks, mut lowered) = (Counts::default(), Vec::new(), Vec::new());
         // What each system or one above it sets of points.
         let mut placed = Vec::<points::Parts>::new();
-        let begins = whole.starts();
+        let configuration = by.and_then(|u| u.configuration.as_deref());
+        let mut begins = whole.starts(configuration);
         let mut followers = Vec::new();
         for (i, s) in whole.systems().into_iter().enumerate() {
             let file = whole.file(&s.path).ok_or("A system of this effect has no file.")?;
@@ -143,7 +155,7 @@ impl Joint {
             let first = renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
             let o = open(file, &s.program, &mut textures, i, first);
             // The game places points as the first file says and looks into no other.
-            let own = points::of(file, &s.program).begin(&s.program.starts(), Origin::Child);
+            let own = points::of(file, &s.program).begin(&s.program.starts(configuration), Origin::Child);
             followers.extend(points::followers(&s.program));
             let above = s.parent.and_then(|p| Some((placed.get(p)?, members.get(p)?)));
             let mut known = above.map(|(p, _)| p.clone()).unwrap_or_default();
@@ -162,7 +174,11 @@ impl Joint {
         asks.dedup();
         followers.sort();
         followers.dedup();
-        let points: Vec<PointUse> = points.begin(&begins, Origin::File).reads.into_values().collect();
+        let mut points: Vec<PointUse> = points.begin(&begins, Origin::File).reads.into_values().collect();
+        let mut stand = points::stand(&begins, followers);
+        if let Some(by) = by {
+            points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by);
+        }
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
         let unproven = order_of_systems(&renderers);
@@ -175,13 +191,12 @@ impl Joint {
             unproven,
             missing: whole.missing(),
             system: asks,
-            stand: points::stand(&begins, followers),
+            stand,
             textures: textures.list,
             renderers,
             probe: None,
             points,
         };
-        let begins = all_starts(begins, &info.points);
         let pictures = textures.pictures;
         Ok(Joint { info, source: Some((Source::All(whole), systems)), begins, tables, files, pictures })
     }
@@ -227,14 +242,6 @@ fn order_of_systems(renderers: &[Renderer]) -> Vec<String> {
 pub(crate) fn settle(exact: &mut bool, probe: &mut Probe, renderers: &[Renderer]) {
     probe.lit = renderers.iter().any(|r| r.lit);
     *exact &= !probe.lit && !probe.broken;
-}
-
-/// The points the file places, and a place for those it reads without.
-fn all_starts(mut begins: Vec<Start>, points: &[PointUse]) -> Vec<Start> {
-    for p in points.iter().filter(|p| p.from != Origin::File) {
-        begins.extend(usize::try_from(p.point).map(|point| Start::new(point, p.start)));
-    }
-    begins
 }
 
 /// `file` as the engine reads it.

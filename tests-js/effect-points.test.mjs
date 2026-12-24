@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { nextPoint, placedPoints, pointRows, pointSource } from "../src/effects/points.ts";
 
-const use = (point, start, more = {}) => ({ point, is_place: true, is_value: false, classes: [], start, from: "guess", attach: null, ...more });
+const use = (point, start, more = {}) => ({ point, is_place: true, is_value: false, classes: [], start, from: "open", filed: null, code: null, hint: null, attach: null, ...more });
 
 test("points stand where the file or the hand put them", () => {
   const uses = { stand: use(0, [0, 0, 2]), points: [use(1, [80, 0, 0]), use(4, [80, 60, 0])] };
@@ -17,8 +17,12 @@ test("each point says who put it there", () => {
   const of = (u, hand = {}) => pointSource(pointRows({ stand: use(0, [0, 0, 0]), points: [u] }, hand)[1]);
   assert.equal(of(use(1, [0, 0, 0], { from: "file" })), "From the effect file.");
   assert.match(of(use(1, [0, 0, 0], { from: "file", attach: "follows the eyes of the hero" })), /^From the effect file\. In the game it follows the eyes of the hero; there is no hero here/);
-  assert.match(of(use(1, [0, 0, 0], { from: "child" })), /system it starts/);
-  assert.match(of(use(1, [0, 0, 0])), /guess/);
+  assert.equal(of(use(1, [0, 0, 0], { from: "child" })), "The game sets this; value unknown.");
+  assert.equal(of(use(1, [0, 0, 0])), "The game sets this; value unknown.");
+  const code = (sure) => ({ from: "code", filed: [350, 5, 1], code: { what: "the radius", sure } });
+  assert.equal(of(use(1, [276, 3, 1], code(true))), "The ability's code sets this: the radius. The file has 350, 5, 1, which counts for nothing in the game.");
+  assert.equal(of(use(1, [276, 3, 1], code(false))), "Code sets this in effects of this kind: the radius. The file has 350, 5, 1.");
+  assert.match(of(use(1, [0, 0, 0], { from: "file", code: { what: "the end of the beam", sure: true } })), /sets this: the end of the beam\. Here it stands where the file has it/);
   assert.equal(of(use(1, [0, 0, 0]), { 1: [1, 1, 1] }), "Your placement.");
   assert.match(pointSource(pointRows({ stand: use(0, [0, 0, 0]), points: [] }, {})[0]), /where the ability happens/);
 });

@@ -1,6 +1,7 @@
 //! One particle effect for the page: [`Effect::open`] says what it is made of and what the preview cannot run, and
 //! [`Session`] simulates it on its own thread and answers with binary frames ([`packet`]).
 
+pub mod driving;
 pub mod info;
 mod open;
 pub mod packet;
@@ -15,7 +16,7 @@ mod units;
 pub use info::{EffectInfo, JointInfo};
 pub use open::{Effect, Joint};
 pub use session::{Change, Off, Placed, Session, Stop};
-pub use sim::{Cast, Tables};
+pub use sim::{Cast, Ending, Tables};
 pub use texture::MOST_PIXELS;
 pub use tree::{read_entries, tree, Entry, Index, Node};
 

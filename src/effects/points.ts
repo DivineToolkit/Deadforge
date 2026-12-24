@@ -1,5 +1,6 @@
 // Control points the creator places in the game's stead.
 import type { Placed } from "./api";
+import { digits } from "./settings.ts";
 import type { Playable, PointUse, Vec3 } from "./info";
 
 /** Places set by hand, by control point. */
@@ -7,7 +8,7 @@ export type Hand = Record<number, Vec3>;
 /** The engine has this many. */
 export const POINTS = 64;
 
-const ADDED: Omit<PointUse, "point"> = { is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "guess", attach: null, follows: false };
+const ADDED: Omit<PointUse, "point"> = { is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "open", filed: null, code: null, hint: null, attach: null, follows: false };
 
 type Pointed = Pick<Playable, "points" | "stand">;
 export type PointRow = PointUse & { at: Vec3; byHand: boolean };
@@ -25,9 +26,13 @@ export const placedPoints = (hand: Hand): Placed[] => Object.entries(hand).map((
 export function pointSource(r: PointRow): string {
   const follows = r.attach ? ` In the game it ${r.attach}; there is no hero here, so it stands as if the hero were at the origin.` : "";
   if (r.byHand) return `Your placement.${follows}`;
-  if (r.point === 0) return `The game puts this where the ability happens.${follows}`;
-  if (r.from === "file") return `From the effect file.${follows}`;
-  return r.from === "child" ? "From the file of a system it starts, which the game does not follow. An ability sets this." : "A guess of this preview: the file does not say. An ability sets this.";
+  if (r.point === 0 && r.from !== "code") return `The game puts this where the ability happens.${follows}`;
+  if (r.from === "file") return r.code ? `The ability's code sets this: ${r.code.what}. Here it stands where the file has it.` : `From the effect file.${follows}`;
+  if (r.from === "code") {
+    const file = r.filed ? ` The file has ${r.filed.map(digits).join(", ")}${r.code?.sure ? ", which counts for nothing in the game" : ""}.` : "";
+    return `${r.code?.sure ? "The ability's code sets this" : "Code sets this in effects of this kind"}: ${r.code?.what}.${file}`;
+  }
+  return `The game sets this; value unknown.${r.code ? ` It is ${r.code.what}.` : ""}`;
 }
 
 export const nextPoint = (uses: Pointed, hand: Hand): number | null => {

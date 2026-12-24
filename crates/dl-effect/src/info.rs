@@ -176,13 +176,26 @@ pub struct PointUse {
     pub is_value: bool,
     /// Who reads it; of point 0 only who does so after a particle is made.
     pub classes: Vec<String>,
-    /// Where it is when the effect begins.
+    /// Where it is when the effect begins; 0 when nothing says it, as in the game.
     pub start: [f32; 3],
     pub from: Origin,
+    /// What the file has, when the code of an ability counts over it.
+    pub filed: Option<[f32; 3]>,
+    /// What the code of the ability puts there.
+    pub code: Option<Code>,
+    /// Numbers that may show something, for one that nothing places.
+    pub hint: Option<[f32; 3]>,
     /// What the game attaches it to, when its file says so.
     pub attach: Option<String>,
     /// It goes on moving with that.
     pub follows: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Code {
+    pub what: String,
+    /// Read in the code of that ability, not the habit of its kind.
+    pub sure: bool,
 }
 
 /// Who says where a control point begins.
@@ -193,8 +206,10 @@ pub enum Origin {
     File,
     /// The file of a system the effect starts; the game does not look there.
     Child,
-    /// Nobody: the preview guesses.
-    Guess,
+    /// The code of the ability it plays for.
+    Code,
+    /// Nobody: only the code of the game knows.
+    Open,
 }
 
 /// How many parts run, by how well.

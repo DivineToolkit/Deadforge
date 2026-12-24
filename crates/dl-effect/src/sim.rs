@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use serde::Deserialize;
+
 use s2_kv3::Seg;
 use s2_particle::typed::Value;
 use s2_particle::{Entry, Function, List, ParticleFile};
@@ -127,8 +129,8 @@ impl Whole {
         self.effect.systems().iter().enumerate().map(below).collect()
     }
 
-    pub fn starts(&self) -> Vec<Start> {
-        Start::all(self.effect.start(Some(CONFIGURATION)))
+    pub fn starts(&self, configuration: Option<&str>) -> Vec<Start> {
+        Start::all(self.effect.start(Some(configuration.unwrap_or(CONFIGURATION))))
     }
 
     /// The parts of points that the one above system `i` sets for it alone.
@@ -200,8 +202,8 @@ impl Program {
         self.0.definition().max_particles
     }
 
-    pub fn starts(&self) -> Vec<Start> {
-        Start::all(self.0.start(Some(CONFIGURATION)))
+    pub fn starts(&self, configuration: Option<&str>) -> Vec<Start> {
+        Start::all(self.0.start(Some(configuration.unwrap_or(CONFIGURATION))))
     }
 
     /// The seven lists of `file`, which it was built from, with how each function runs.
@@ -426,6 +428,18 @@ pub enum Cast {
     Seeded(u32),
 }
 
+/// How an effect is told to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ending {
+    /// What lives plays out, and what waits for the end begins: how the game ends what lasts.
+    Full,
+    /// What lives plays out, and what waits for the end never starts.
+    Plain,
+    /// All of it is gone at once: how the game ends beams and previews of targets.
+    Gone,
+}
+
 /// A running effect. A clone runs on as the original does.
 #[derive(Clone)]
 pub(crate) struct Play(engine::Sim);
@@ -476,8 +490,9 @@ impl Play {
     }
 
     /// Tells it to end; what it started hears of it as in the game.
-    pub fn stop(&mut self, with_ending: bool) {
-        self.0.stop_now(engine::Stop { wake_on_stop: with_ending, play_endcap: with_ending, ..engine::Stop::default() });
+    pub fn stop(&mut self, how: Ending) {
+        let (wake_on_stop, play_endcap, remove_all) = (how != Ending::Plain, how == Ending::Full, how == Ending::Gone);
+        self.0.stop_now(engine::Stop { infinite_only: false, remove_all, wake_on_stop, play_endcap });
     }
 
     /// Draws each system into its own list.

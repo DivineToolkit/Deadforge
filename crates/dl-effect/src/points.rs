@@ -7,13 +7,14 @@ use s2_kv3::NodeRef;
 use s2_particle::{List, ParticleFile};
 use s2_particle_sim::{FunctionReport, PointKind, Reason, State};
 
-use crate::info::{Origin, PointUse};
+use crate::driving::Use;
+use crate::info::{Code, Origin, PointUse};
 use crate::sim::{Program, Start};
 
 /// Whose points are those the system itself names.
 const SYSTEM: &str = "CParticleSystemDefinition";
 
-/// Two metres: where a target stands when nothing says where it is.
+/// Two metres: where a target may stand when nothing says where it is.
 const AHEAD: f32 = 78.74;
 
 /// Which parts of points are meant, by point: a bit for each number of its place, for the way it is turned, and for what
@@ -62,7 +63,8 @@ impl Points {
     pub fn begin(mut self, starts: &[Start], from: Origin) -> Points {
         for s in starts.iter().filter(|s| s.filed) {
             if let Some(p) = self.reads.get_mut(&(s.point as i64)) {
-                (p.start, p.from) = (s.at(), from);
+                p.from = from;
+                (p.start, p.hint) = if from == Origin::File { (s.at(), None) } else { ([0.0; 3], Some(s.at())) };
                 p.attach = s.attach.clone().filter(|_| from == Origin::File);
                 p.follows = s.follows && p.attach.is_some();
             }
@@ -79,8 +81,8 @@ impl Points {
                 return;
             }
         };
-        if p.from == Origin::Guess && (new.from != Origin::Guess || new.is_place && !p.is_place) {
-            (p.start, p.from) = (new.start, new.from);
+        if p.from == Origin::Open && (new.from != Origin::Open || new.is_place && !p.is_place) {
+            (p.start, p.from, p.hint) = (new.start, new.from, new.hint);
         }
         (p.is_place, p.is_value) = (p.is_place || new.is_place, p.is_value || new.is_value);
         for c in new.classes {
@@ -90,15 +92,27 @@ impl Points {
         }
     }
 
-    fn add(&mut self, point: i64, is_place: bool, start: [f32; 3], class: &str) {
+    fn add(&mut self, point: i64, is_place: bool, hint: [f32; 3], class: &str) {
         // Point 0 is where the effect stands.
         if !(1..64).contains(&point) {
             return;
         }
-        let new = || PointUse { point, is_place, is_value: !is_place, classes: Vec::new(), start, from: Origin::Guess, attach: None, follows: false };
+        let new = || PointUse {
+            point,
+            is_place,
+            is_value: !is_place,
+            classes: Vec::new(),
+            start: [0.0; 3],
+            from: Origin::Open,
+            filed: None,
+            code: None,
+            hint: Some(hint),
+            attach: None,
+            follows: false,
+        };
         let p = self.reads.entry(point).or_insert_with(new);
         if is_place && !p.is_place {
-            p.start = start;
+            p.hint = Some(hint);
         }
         p.is_place |= is_place;
         p.is_value |= !is_place;
@@ -141,9 +155,34 @@ pub(crate) fn stand(starts: &[Start], classes: Vec<String>) -> PointUse {
         is_value: false,
         classes,
         start: start.map_or([0.0; 3], Start::at),
-        from: if start.is_some_and(|s| s.filed) { Origin::File } else { Origin::Guess },
+        from: if start.is_some_and(|s| s.filed) { Origin::File } else { Origin::Open },
+        filed: None,
+        code: None,
+        hint: None,
         attach: start.and_then(|s| s.attach.clone()),
         follows: start.is_some_and(|s| s.follows),
+    }
+}
+
+/// Puts the points where the code of an ability does.
+pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: &mut Vec<Start>, by: &Use) {
+    for p in points {
+        let Some(set) = by.sets.iter().find(|s| s.point == p.point) else { continue };
+        let filed = p.from == Origin::File;
+        // The habit of a kind does not count over what the file says of a hero.
+        if filed && p.point > 0 && (!set.over || !set.sure && p.attach.is_some()) {
+            continue;
+        }
+        p.code = Some(Code { what: set.what.clone(), sure: set.sure });
+        if set.at.iter().all(Option::is_none) {
+            continue;
+        }
+        let at = [0, 1, 2].map(|i| set.at[i].unwrap_or(p.start[i]));
+        p.filed = filed.then_some(p.start).filter(|f| *f != at);
+        (p.start, p.from, p.hint, p.attach, p.follows) = (at, Origin::Code, None, None, false);
+        let start = usize::try_from(p.point).map(|n| Start::new(n, at));
+        begins.retain(|s| s.point as i64 != p.point);
+        begins.extend(start);
     }
 }
 
@@ -157,12 +196,12 @@ pub(crate) fn of(file: &ParticleFile, program: &Program) -> Points {
         let point = u.point as i64;
         if u.reads {
             let is_place = u.kind.is_place() || matches!(u.kind, PointKind::Model | PointKind::Snapshot);
-            let start = match u.kind {
+            let hint = match u.kind {
                 _ if is_place => ahead(point),
                 PointKind::Value => [f.map_or(1.0, |f| value(&u.field, file.document().get(&f.path))); 3],
                 kind => kind.usual(),
             };
-            out.add(point, is_place, start, class);
+            out.add(point, is_place, hint, class);
             add_parts(&mut out.needs, [(point, part(u.component, u.kind, false))]);
         } else if u.sets && !f.is_some_and(|f| matches!(f.state, State::Missing(_))) {
             add_parts(&mut out.places, [(point, part(u.component, u.kind, true))]);

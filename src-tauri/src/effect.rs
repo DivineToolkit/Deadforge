@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use dl_effect::{read_entries, Cast, Change, Effect, EffectInfo, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Session, Stop, Tables, MOST_PIXELS};
+use dl_effect::{
+    driving, read_entries, Cast, Change, Effect, EffectInfo, Ending, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Session, Stop, Tables,
+    MOST_PIXELS,
+};
 use s2_kv3::Value;
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
@@ -29,6 +32,8 @@ pub struct Playing {
     latest: AtomicU32,
     /// What the game's own effects are made of, for its pack as it was.
     entries: Mutex<Option<(Stamp, HashMap<String, Entry>)>>,
+    /// The game's scripts, and the packs they were read from.
+    scripts: Mutex<Option<(Vec<Stamp>, Arc<Vec<Value>>)>>,
     /// The game alone, while no VPK is open.
     game: Mutex<Option<Arc<Layers>>>,
     /// The random numbers and the file they were read from.
@@ -156,21 +161,22 @@ fn play<T>(state: &AppState, start: impl FnOnce() -> Result<(Option<Session>, T)
 }
 
 /// Opens an effect and starts it. `inexact`: play with other random numbers when the game's are not found.
+/// `by`: play it as this ability or unit does.
 #[tauri::command(async)]
-pub fn effect_open(path: String, inexact: bool, state: State<AppState>) -> Result<Opened<EffectInfo>, String> {
+pub fn effect_open(path: String, inexact: bool, by: Option<driving::Use>, state: State<AppState>) -> Result<Opened<EffectInfo>, String> {
     play(&state, || {
         let r = ready(&state, inexact)?;
-        let mut effect = Effect::open(&path, r.files, r.tables, r.why)?;
+        let mut effect = Effect::open(&path, r.files, r.tables, r.why, by.as_ref())?;
         Ok((effect.play()?, effect.info))
     })
 }
 
 /// Opens an effect and starts it with everything it starts in the game.
 #[tauri::command(async)]
-pub fn effect_open_together(path: String, inexact: bool, state: State<AppState>) -> Result<Opened<JointInfo>, String> {
+pub fn effect_open_together(path: String, inexact: bool, by: Option<driving::Use>, state: State<AppState>) -> Result<Opened<JointInfo>, String> {
     play(&state, || {
         let r = ready(&state, inexact)?;
-        let mut joint = Joint::open(&path, r.files, r.tables, r.why)?;
+        let mut joint = Joint::open(&path, r.files, r.tables, r.why, by.as_ref())?;
         Ok((joint.play()?, joint.info))
     })
 }
@@ -179,7 +185,8 @@ pub fn effect_open_together(path: String, inexact: bool, state: State<AppState>)
 #[tauri::command(async)]
 pub fn effect_open_still(path: String, state: State<AppState>) -> Result<Opened<EffectInfo>, String> {
     let r = ready(&state, false)?;
-    let mut effect = Effect::open(&path, r.files, r.tables, r.why)?;
+    let mut effect = Effect::open(&path, r.files, r.tables, r.why, None)?;
+    effect.take_hints();
     let session = effect.play()?;
     let id = state.effect.count.fetch_add(1, Ordering::Relaxed) + 1;
     let mut still = held(&state.effect.still);
@@ -188,9 +195,24 @@ pub fn effect_open_still(path: String, state: State<AppState>) -> Result<Opened<
 }
 
 /// The effect with every system it starts, down to the last.
+#[derive(Serialize)]
+pub struct Tree {
+    #[serde(flatten)]
+    root: Node,
+    /// How the game's code plays it: one entry for each ability or unit whose data names it.
+    uses: Vec<driving::Use>,
+    /// Why that is not known.
+    uses_fault: Option<String>,
+}
+
 #[tauri::command(async)]
-pub fn effect_tree(path: String, state: State<AppState>) -> Result<Node, String> {
-    dl_effect::tree(&path, &*ready(&state, false)?.files)
+pub fn effect_tree(path: String, state: State<AppState>) -> Result<Tree, String> {
+    let root = dl_effect::tree(&path, &*ready(&state, false)?.files)?;
+    let (uses, uses_fault) = match scripts(&state) {
+        Ok(s) => (driving::uses(s.iter(), &path), None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    Ok(Tree { root, uses, uses_fault })
 }
 
 /// What every effect of the mod and the game is made of, to search in. Reading the game's takes some seconds once.
@@ -222,9 +244,30 @@ pub fn effect_index(state: State<AppState>) -> Result<Index, String> {
 /// The game's pack as it is on the disk now.
 fn game_stamp(state: &AppState) -> Option<Stamp> {
     let (layers, _) = layers(state).ok()?;
-    let pack = if layers.opened_game() { layers.top() } else { layers.base()? };
+    stamp(if layers.opened_game() { layers.top() } else { layers.base()? })
+}
+
+fn stamp(pack: &VpkArchive) -> Option<Stamp> {
     let meta = std::fs::metadata(pack.dir_path()).ok()?;
     Some((pack.dir_path().to_path_buf(), meta.len(), meta.modified().ok()))
+}
+
+/// Every script that names effects, beside the one of the abilities. One that a game version lacks is left out.
+const SCRIPTS: [&str; 6] = ["heroes", "npc_units", "misc", "modifiers", "generic_data", "explosion_types"];
+
+fn scripts(state: &AppState) -> Result<Arc<Vec<Value>>, String> {
+    let (layers, _) = layers(state)?;
+    let from: Vec<Stamp> = [Some(layers.top()), layers.base()].into_iter().flatten().filter_map(stamp).collect();
+    let mut kept = held(&state.effect.scripts);
+    if let Some((_, s)) = kept.as_ref().filter(|(s, _)| *s == from) {
+        return Ok(s.clone());
+    }
+    let abilities = &dl_data::newest().paths.scripts.abilities;
+    let mut all = vec![select::vdata(&layers, abilities)?];
+    all.extend(SCRIPTS.iter().filter_map(|n| select::vdata(&layers, &abilities.replace("abilities", n)).ok()));
+    let all = Arc::new(all);
+    *kept = Some((from, all.clone()));
+    Ok(all)
 }
 
 /// The effects one ability names in the game's scripts.
@@ -318,8 +361,8 @@ pub fn effect_change(session: u32, change: ChangeArg, state: State<AppState>) ->
 
 /// Tells the effect to end at frame `at`, or not at all; returns the number its frames carry now.
 #[tauri::command(async)]
-pub fn effect_stop(session: u32, at: Option<u32>, with_ending: bool, state: State<AppState>) -> Result<u32, String> {
-    self::session(&state, session)?.stop(at.map(|at| Stop { at, with_ending }))
+pub fn effect_stop(session: u32, at: Option<u32>, how: Ending, state: State<AppState>) -> Result<u32, String> {
+    self::session(&state, session)?.stop(at.map(|at| Stop { at, how }))
 }
 
 /// A texture, no side longer than `most`.

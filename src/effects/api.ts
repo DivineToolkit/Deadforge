@@ -3,16 +3,18 @@ import { invoke } from "@tauri-apps/api/core";
 import type { EffectInfo, JointInfo, Vec3 } from "./info";
 import { readFrames, readTexture } from "./packet";
 import type { Ability, EffectIndex, Node } from "./tree";
+import type { Use } from "./uses";
 
 export const listEffects = () => invoke<{ mod_files: string[]; game_files: string[] }>("effect_list");
 /** What every effect is made of. The first call reads the whole game: some seconds. */
 export const indexEffects = () => invoke<EffectIndex>("effect_index");
 export const listAbilities = () => invoke<Ability[]>("effect_abilities");
-export const readTree = (path: string) => invoke<Node>("effect_tree", { path });
-/** `inexact` plays with stand-in random numbers when the game's are not found. */
-export const openEffect = (path: string, inexact: boolean) => invoke<EffectInfo>("effect_open", { path, inexact });
+/** With every way the game's code plays the effect, or why that is not known. */
+export const readTree = (path: string) => invoke<Node & { uses: Use[]; uses_fault: string | null }>("effect_tree", { path });
+/** `inexact` plays with stand-in random numbers when the game's are not found; `by`: as this use of it. */
+export const openEffect = (path: string, inexact: boolean, by: Use | null) => invoke<EffectInfo>("effect_open", { path, inexact, by });
 /** The effect with everything it starts. */
-export const openTogether = (path: string, inexact: boolean) => invoke<JointInfo>("effect_open_together", { path, inexact });
+export const openTogether = (path: string, inexact: boolean, by: Use | null) => invoke<JointInfo>("effect_open_together", { path, inexact, by });
 /** Beside the effect that plays, for a small picture; it lasts until the next one. */
 export const openStill = (path: string) => invoke<EffectInfo>("effect_open_still", { path });
 export const closeEffect = (session: number) => invoke<void>("effect_close", { session });
@@ -26,5 +28,7 @@ export type Placed = { point: number; at: Vec3 };
 export type Change = { rate?: number; cast?: number; seeded: boolean; points?: Placed[]; off?: Off[] };
 /** Starts the effect over; returns the number its frames carry from now on. `seeded` says how `cast` is meant. */
 export const changeEffect = (session: number, change: Change) => invoke<number>("effect_change", { session, change });
+/** `full`: what lives plays out and the ending begins. `gone`: all of it vanishes. */
+export type Ending = "full" | "gone";
 /** Tells the effect to end at frame `at`, or not at all; returns the number its frames carry from now on. */
-export const stopEffect = (session: number, at: number | null, withEnding: boolean) => invoke<number>("effect_stop", { session, at, withEnding });
+export const stopEffect = (session: number, at: number | null, how: Ending) => invoke<number>("effect_stop", { session, at, how });

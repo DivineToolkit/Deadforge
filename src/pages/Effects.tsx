@@ -7,19 +7,23 @@ import EffectPoints from "../effects/EffectPoints";
 import EffectReport, { Facts, VERDICT } from "../effects/EffectReport";
 import EffectStage from "../effects/EffectStage";
 import EffectTree from "../effects/EffectTree";
+import EffectUse from "../effects/EffectUse";
 import { nothingSeen, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectName, type EffectFile } from "../effects/list";
 import { Live } from "../effects/live";
 import type { Hand } from "../effects/points";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
 import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
+import { useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { memory, remember } from "../lib/settings";
 import "../effects/effects.css";
 
-/** What is open: an effect, the way down to one of its systems, and whether that plays with what it starts. */
-type At = { path: string; place: number[]; together: boolean };
-type Open = { at: At; tree: Node; info: EffectInfo | null; joint: JointInfo | null };
+/** What is open: an effect, the way down to one of its systems, whether that plays with what it starts, and as which use
+ *  of the game: the first when none is chosen, the file alone for -1. */
+type At = { path: string; place: number[]; together: boolean; use?: number };
+type Root = Node & { uses: Use[]; uses_fault: string | null };
+type Open = { at: At; tree: Root; info: EffectInfo | null; joint: JointInfo | null };
 
 const NOTHING_OFF: Off[] = [];
 const NOTHING_PLACED: Hand = {};
@@ -52,7 +56,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const turn = useRef(0);
   const session = useRef<number | null>(null);
 
-  const go = useCallback(async (at: At, tree?: Node) => {
+  const go = useCallback(async (at: At, tree?: Root) => {
     const mine = ++turn.current;
     setPicked(at);
     setBusy(true);
@@ -64,7 +68,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       // After an edit the way down may be shorter.
       const place = at.place.slice(0, way.length - 1);
       const path = way[way.length - 1].path;
-      const [info, joint] = at.together ? [null, await openTogether(path, inexact.current)] : [await openEffect(path, inexact.current), null];
+      const by = useOf(root.uses, at.use);
+      const [info, joint] = at.together ? [null, await openTogether(path, inexact.current, by)] : [await openEffect(path, inexact.current, by), null];
       if (mine !== turn.current) return;
       session.current = (joint ?? info)!.session;
       setOff(NOTHING_OFF);
@@ -209,7 +214,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               <nav className="efx-way" aria-label="The effects that start this one">
                 {way.slice(0, -1).map((n, i) => (
                   <span key={i}>
-                    <button className="efx-link" disabled={busy} title={n.path} onClick={() => void go({ path: open!.at.path, place: place.slice(0, i), together: false }, tree!)}>
+                    <button className="efx-link" disabled={busy} title={n.path} onClick={() => void go({ ...open!.at, place: place.slice(0, i), together: false }, tree!)}>
                       {effectName(n.path)}
                     </button>
                     <ChevronRight size={13} />
@@ -267,7 +272,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             hero={hero}
             place={place}
             busy={busy}
-            open={(to) => void go({ path: open.at.path, place: to, together: false }, tree)}
+            open={(to) => void go({ ...open.at, place: to, together: false }, tree)}
             together={joint && { from: place, systems, shown, setShown, live }}
             parents={parents}
             openPath={openPath}
@@ -294,6 +299,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                   setShown(ALL_SHOWN);
                 }}
               />
+              <EffectUse uses={tree.uses} fault={tree.uses_fault} chosen={open.at.use} choose={(use) => void go({ ...open.at, use }, tree)} abilities={abilities} busy={busy} />
               {play.session != null && <EffectPoints info={play} hand={hand} setHand={setHand} />}
               {info && <EffectParts info={info} edit={{ off, setOff, shown, setShown }} find={setSearch} />}
               {info && <Facts info={info} />}

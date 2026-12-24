@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { countParts, countText, differences, jointNotes, nothingSeen, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
-const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "guess", attach: null });
+const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "open", filed: null, code: null, hint: null, attach: null });
 const info = (more = {}) => ({
   session: 1,
   table: { state: "verified", why: null },
@@ -33,10 +33,10 @@ test("everything that differs from the game is said", () => {
   assert.match(differences(info({ table: { state: "missing", why: "x" }, session: null })).join(), /does not play/);
   assert.match(differences(info({ table: { state: "missing", why: "x" } })).join(), /random number table was not found. It plays with other numbers/);
   assert.match(differences(info({ table: { state: "new_build", why: null } })).join(), /updated/);
-  assert.match(differences(info({ points: [point(1), point(4)] })).join(), /control points 1 and 4, .* you place them/);
+  assert.match(differences(info({ points: [point(1), point(4)] })).join(), /sets control points 1 and 4, .* you place them/);
   const filed = differences(info({ points: [{ ...point(1), from: "file" }, point(4)] }));
   assert.match(filed[0], /control point 1\. It begins where the effect's file says/);
-  assert.match(filed[1], /control point 4, which its file does not place/);
+  assert.match(filed[1], /The game sets control point 4, and to what is not known/);
   assert.match(differences(info({ probe: { ...info().probe, lit: true } })).join(), /map lights it/);
 });
 

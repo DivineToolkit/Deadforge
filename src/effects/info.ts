@@ -82,8 +82,9 @@ export type Probe = {
   best: number;
 };
 export type Vec3 = [number, number, number];
-/** Who says where a control point begins: the effect's file, the file of a system it starts, or nobody. */
-export type Origin = "file" | "child" | "guess";
+/** Who says where a control point begins: the effect's file, the file of a system it starts, the code of the ability, or
+ *  nobody. */
+export type Origin = "file" | "child" | "code" | "open";
 /** A control point the effect reads. */
 export type PointUse = {
   point: number;
@@ -94,6 +95,12 @@ export type PointUse = {
   classes: string[];
   start: Vec3;
   from: Origin;
+  /** What the file has, when the ability's code counts over it. */
+  filed: Vec3 | null;
+  /** What the code puts there; `sure`: read in that ability's own code. */
+  code: { what: string; sure: boolean } | null;
+  /** Numbers that may show something, for one that nothing places. */
+  hint: Vec3 | null;
   /** What the game attaches it to, such as "follows the origin of the hero". */
   attach: string | null;
   /** It goes on moving with that. */
@@ -158,11 +165,13 @@ const pointNames = (p: PointUse[]) => `control point${p.length > 1 ? "s" : ""} $
 
 /** What is not known about the control points it reads. */
 function pointNotes(points: PointUse[]): string[] {
-  const [filed, open] = [points.filter((p) => p.from === "file"), points.filter((p) => p.from !== "file")];
+  const of = (...from: Origin[]) => points.filter((p) => from.includes(p.from));
+  const [filed, coded, open] = [of("file"), of("code"), of("open", "child")];
   const it = (p: PointUse[]) => (p.length > 1 ? "them" : "it");
   const out: string[] = [];
   if (filed.length) out.push(`It reads ${pointNames(filed)}. ${filed.length > 1 ? "They begin" : "It begins"} where the effect's file says, as in the game, but an ability may move ${it(filed)} while it runs.`);
-  if (open.length) out.push(`It reads ${pointNames(open)}, which its file does not place: only the game knows, such as a target or a radius. Here you place ${it(open)}: see Control points.`);
+  if (coded.length) out.push(`It reads ${pointNames(coded)}. ${coded.length > 1 ? "They stand" : "It stands"} where the code of an ability puts ${it(coded)}${coded.every((p) => p.code?.sure) ? "" : ", as far as that is known"}.`);
+  if (open.length) out.push(`The game sets ${pointNames(open)}, and to what is not known. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you place ${it(open)}: see Control points.`);
   return out;
 }
 

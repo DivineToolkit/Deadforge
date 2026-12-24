@@ -1,7 +1,7 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, X } from "lucide-react";
-import { changeEffect, fetchFrames, fetchTexture, stopEffect, type Change, type Off } from "./api";
+import { changeEffect, fetchFrames, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { brokenText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { Player } from "./player";
@@ -66,7 +66,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   const session = info.session;
   /** Why it still runs long after its end. */
   const [stuck, setStuck] = useState<string | null>(null);
-  const [withEnding, setWithEnding] = useState(true);
+  const [how, setHow] = useState<Ending>("full");
   const waiting = useRef<{ until: number; alone: EffectInfo | null } | null>(null);
   useEffect(() => {
     waiting.current = ends == null ? null : { until: ends + PATIENCE * rate, alone };
@@ -242,14 +242,14 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
     if (to.rate) setEnds(null);
     send({ cast, seeded, ...to }, true);
   };
-  const stop = async (at: number | null, ending = true) => {
+  const stop = async (at: number | null, ending: Ending = "full") => {
     const p = player.current;
     if (!p || session == null) return;
     try {
       const generation = await stopEffect(session, at, ending);
       if (player.current !== p) return;
       setEnds(at);
-      setWithEnding(ending);
+      setHow(ending);
       if (at != null) p.playing = true;
       p.changed(generation, at ?? p.tick);
     } catch (e) {
@@ -355,15 +355,15 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
           <button className="efx-icon" disabled={off} aria-label="One frame on" title="One frame on (.)" onClick={() => step(1)}>
             <StepForward size={15} />
           </button>
-          <button className="small-btn efx-stop" disabled={off} title="Ends the effect now and plays its ending, if it has one. The ending was compared with the game. That abilities end effects this way is worked out from the game's code, not checked." onClick={() => void stop(player.current?.tick ?? 0)}>
+          <button className="small-btn efx-stop" disabled={off} title="Ends the effect now and plays its ending, if it has one. The ending was compared with the game. Abilities end what lasts this way, by the game's code." onClick={() => void stop(player.current?.tick ?? 0)}>
             <Square size={12} /> End it now
           </button>
-          <button className="small-btn efx-stop" disabled={off} title="Ends the effect now without its ending: nothing new appears, and what lives plays out." onClick={() => void stop(player.current?.tick ?? 0, false)}>
-            End without its ending
+          <button className="small-btn efx-stop" disabled={off} title="Takes everything away now, without an ending. Beams and previews of targets end this way in the game." onClick={() => void stop(player.current?.tick ?? 0, "gone")}>
+            Destroy at once
           </button>
           {ends != null && (
             <button className="small-btn efx-stop" disabled={off} title="Let it play without being told to end" onClick={() => void stop(null)}>
-              <X size={12} /> Ends at {(ends / rate).toFixed(2)} s{withEnding ? "" : ", no ending"}
+              <X size={12} /> {how === "full" ? "Ends" : "Destroyed"} at {(ends / rate).toFixed(2)} s
             </button>
           )}
         </div>

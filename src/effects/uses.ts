@@ -1,0 +1,57 @@
+// How the game's code plays an effect, from `crates/dl-effect/src/driving.rs`.
+import type { Ability } from "./tree";
+
+export type UseKind =
+  | "modifier" | "screen" | "muzzle" | "cast_event" | "carried" | "cast" | "shot" | "melee" | "projectile" | "tracer"
+  | "bullet_impact" | "hit" | "impact" | "explosion" | "ground" | "beam" | "tether" | "preview" | "other";
+/** How the game ends it: nobody does, with its ending, or gone at once. */
+export type Ends = "alone" | "full" | "gone" | "unknown";
+/** A control point that code writes; null keeps the number of the file. */
+export type PointSet = { point: number; at: (number | null)[]; what: string; sure: boolean; over: boolean };
+export type Use = { by: string; field: string; kind: UseKind; ends: Ends; configuration: string | null; sets: PointSet[] };
+
+const KIND: Record<UseKind, string> = {
+  modifier: "on somebody, as its data says",
+  screen: "on the screen",
+  muzzle: "at a muzzle",
+  cast_event: "at the cast",
+  carried: "on somebody",
+  cast: "at the cast",
+  shot: "at a shot",
+  melee: "at a melee strike",
+  projectile: "a projectile",
+  tracer: "a bullet's trail",
+  bullet_impact: "where a bullet hits",
+  hit: "on who is hit",
+  impact: "where it hits",
+  explosion: "an explosion",
+  ground: "an area on the ground",
+  beam: "a beam",
+  tether: "a tether",
+  preview: "a preview of the target",
+  other: "in a way not known",
+};
+
+/** One name for each use: who plays it, and as what. The field tells apart those that would read the same. */
+export function useNames(uses: Use[], abilities: Pick<Ability, "code" | "name">[]): string[] {
+  const names = new Map(abilities.map((a) => [a.code, a.name]));
+  const short = uses.map((u) => `${names.get(u.by) || u.by}: ${KIND[u.kind]}`);
+  return short.map((s, i) => (short.indexOf(s) === short.lastIndexOf(s) ? s : `${s} (${uses[i].field.replace(/^m_/, "")})`));
+}
+
+/** The use that is played; none for the file alone (-1). */
+export const useOf = (uses: Use[], chosen: number | undefined): Use | null => uses[chosen ?? 0] ?? null;
+
+const ENDS: Record<Ends, string> = {
+  alone: "The game lets it end by itself.",
+  full: "The game ends it with its ending: End it now.",
+  gone: "The game takes it away at once: Destroy at once.",
+  unknown: "How the game ends it is not known.",
+};
+/** What is said below the choice. */
+export function useText(use: Use | null, named: boolean): string {
+  if (!use) return named ? "The file alone: its own control points, none of an ability." : "No ability, unit or modifier in the game's data names this effect. It plays as its file says.";
+  const read = use.sets.some((s) => s.sure);
+  const how = read ? "What this ability's code sets was read from the game." : use.sets.length ? "What its code sets goes by what the game does for this kind of use, not by this ability's own code." : "";
+  return [how, use.sets.some((s) => s.at.some((v) => v)) && "Sizes and times are those without upgrades.", ENDS[use.ends]].filter(Boolean).join(" ");
+}

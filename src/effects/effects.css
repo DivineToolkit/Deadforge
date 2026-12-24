@@ -159,6 +159,7 @@
 
 /* Control points as numbers. */
 .efx-point { padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+.efx-use { width: 100%; font-size: 12.5px; }
 .efx-point-head { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; min-height: 24px; }
 .efx-point-head .efx-mini { margin-left: auto; }
 .efx-point-at { display: flex; gap: 6px; margin: 2px 0; }

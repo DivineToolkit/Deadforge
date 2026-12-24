@@ -56,7 +56,7 @@ export default function EffectReport({ verdict, info, joint, node, ended, seeded
   if (seeded) notes.push("You chose a fixed seed. The game deals its random values without one, so no cast in the game looks exactly like this.");
   const carried = (joint ?? info) && standText((joint ?? info)!);
   if (carried) notes.push(carried);
-  if (ended) notes.push("You told it to end. How abilities do that was read from the game's code only in part, so the ending may differ.");
+  if (ended) notes.push("You told it to end. The two ways to end were read from the game's code; at which moment an ability does it is not known here.");
   const missing = info?.lists.flatMap((l) => l.parts).filter((p) => p.state === "missing") ?? [];
   const session = (joint ?? info)?.session;
   return (

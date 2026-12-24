@@ -1,0 +1,24 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { useNames, useOf, useText } from "../src/effects/uses.ts";
+
+const use = (by, kind, more = {}) => ({ by, field: "m_BeamParticle", kind, ends: "gone", configuration: null, sets: [], ...more });
+
+test("each use has a name of its own", () => {
+  const uses = [use("a", "beam"), use("b", "beam", { field: "m_One" }), use("b", "beam", { field: "m_Two" })];
+  assert.deepEqual(useNames(uses, [{ code: "a", name: "Hyper Beam" }]), ["Hyper Beam: a beam", "b: a beam (One)", "b: a beam (Two)"]);
+});
+
+test("the first use is played unless another or the file alone is chosen", () => {
+  const uses = [use("a", "beam"), use("b", "beam")];
+  assert.deepEqual([undefined, 1, -1].map((n) => useOf(uses, n)?.by), ["a", "b", undefined]);
+  assert.equal(useOf([], undefined), null);
+});
+
+test("it is said how far the use is known and how it ends", () => {
+  const set = (sure) => ({ sets: [{ point: 1, at: [276, null, null], what: "", sure, over: true }] });
+  assert.match(useText(use("a", "beam", set(true)), true), /was read from the game.*without upgrades.*Destroy at once/);
+  assert.match(useText(use("a", "ground", { ...set(false), ends: "full" }), true), /this kind of use.*End it now/);
+  assert.match(useText(null, true), /file alone/);
+  assert.match(useText(null, false), /No ability/);
+});

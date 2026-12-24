@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::info::Probe;
 use crate::open::Picture;
 use crate::packet::{Frames, Head};
-use crate::sim::{self, Cast, Drawn, Play, Sheets, Source, Start, Tables};
+use crate::sim::{self, Cast, Drawn, Ending, Play, Sheets, Source, Start, Tables};
 use crate::{texture, Files};
 
 /// A reply stops growing here; one frame always fits.
@@ -31,7 +31,7 @@ pub struct Change {
     /// Frames simulated a second.
     pub rate: Option<f32>,
     pub cast: Option<Cast>,
-    /// Every control point that is placed by hand; the others are where they begin.
+    /// Every control point placed by hand; the others are where they begin.
     pub points: Option<Vec<Placed>>,
     /// Every part that is turned off.
     pub off: Option<Vec<Off>>,
@@ -64,8 +64,7 @@ pub(crate) struct System {
 pub struct Stop {
     /// The frame at which it is told.
     pub at: u32,
-    /// It plays its ending. Without, nothing new comes and what waits for the ending never starts.
-    pub with_ending: bool,
+    pub how: Ending,
 }
 
 enum Ask {
@@ -306,7 +305,7 @@ impl Runner {
 
     fn step(&mut self) {
         if let Some(stop) = self.stop.filter(|s| s.at == self.tick) {
-            self.state.stop(stop.with_ending);
+            self.state.stop(stop.how);
         }
         self.state.step(1.0 / self.rate);
         self.tick += 1;
