@@ -2,6 +2,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use s2_kv3::NodeRef;
 use s2_particle::{List, ParticleFile};
@@ -23,11 +24,14 @@ pub(crate) type Parts = BTreeMap<i64, u8>;
 const PLACE: u8 = 0b111;
 const TURN: u8 = 0b1000;
 const CARRIED: u8 = 0b1_0000;
+/// A model that the effect draws itself.
+const DRAWN: u8 = 0b10_0000;
 
 /// What a use reads or sets of a point.
 pub(crate) fn part(component: Option<usize>, kind: PointKind, sets: bool) -> u8 {
     match (component, kind) {
         (Some(c), _) => 1 << c.min(2),
+        (None, PointKind::Model) if sets => PLACE | TURN | CARRIED | DRAWN,
         (None, PointKind::Snapshot | PointKind::Model) => CARRIED,
         (None, PointKind::Orientation) => TURN,
         (None, PointKind::Placement) if sets => PLACE | TURN,
@@ -142,10 +146,18 @@ pub(crate) fn followers(program: &Program) -> Vec<String> {
     out
 }
 
-/// The points whose hero its running functions look at.
-pub(crate) fn heroes(program: &Program) -> impl Iterator<Item = usize> + '_ {
+/// Whether anything that runs reads one of these points; with `model`, the model there.
+pub(crate) fn reads(program: &Program, points: &Range<usize>, model: bool) -> bool {
+    let report = program.report();
+    let mut uses = report.points.iter().chain(report.functions.iter().filter(runs).flat_map(|f| &f.points));
+    uses.any(|u| u.reads && !u.of_children && points.contains(&u.point) && (!model || u.kind == PointKind::Model))
+}
+
+/// The points whose hero its running functions look at. `set` are those that something in the effect sets.
+pub(crate) fn heroes<'a>(program: &'a Program, set: &'a Parts) -> impl Iterator<Item = usize> + 'a {
     let uses = program.report().functions.iter().filter(runs).flat_map(|f| &f.points);
-    uses.filter(|u| u.reads && !u.of_children && u.kind == PointKind::Model).map(|u| u.point)
+    let drawn = |p: usize| set.get(&(p as i64)).is_some_and(|s| s & DRAWN != 0);
+    uses.filter(move |u| u.reads && !u.of_children && u.kind == PointKind::Model && !drawn(u.point)).map(|u| u.point)
 }
 
 fn runs(f: &&FunctionReport) -> bool {

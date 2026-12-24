@@ -17,12 +17,14 @@ use s2_particle_sim::draw::{
 };
 
 use crate::body::Body;
+use crate::carry::{self, Carrier};
 use crate::compiled;
 use crate::decal::{Mark, Marks};
 use crate::figure::{Item, Paints, Troupe};
 use crate::info::{Cut, Part, PartList, PartState, Runs, Strip, TableState};
 use crate::packet::{put_f32s, put_u32, LAMP, PARAMS, SURFACE_VALUES, TEXTURE_PARAMS};
 use crate::points;
+use crate::scene::Scene;
 
 /// The `particles.dll` the rules were worked out from: its length and hash.
 const TRACED: (usize, &str) = (6_125_720, "6b5fc218b59281c028a17bdce96c0199e0cf1c97d6b5664804de428cc41f8302");
@@ -197,6 +199,31 @@ impl Source {
         }
     }
 
+    /// What puts points on models, by its system, and whether some had to be left out: a point is set for every system at
+    /// once, so another that looks at it keeps the one that does out.
+    pub fn carriers(&self) -> (Vec<(usize, Carrier)>, bool) {
+        let whole = match self {
+            Source::One { file, program, .. } => return (carry::of(file, program).into_iter().map(|c| (0, c)).collect(), false),
+            Source::All(whole, _) => whole,
+        };
+        let systems = whole.systems();
+        // Each comes after the one above it.
+        let below = |above: usize, of: usize| std::iter::successors(Some(of), |i| systems.get(*i)?.parent).any(|i| i == above);
+        let (mut out, mut lost) = (Vec::new(), false);
+        for (i, s) in systems.iter().enumerate() {
+            let Some(file) = whole.file(&s.path) else { continue };
+            for c in carry::of(file, &s.program) {
+                let outside = |(o, s): (usize, &Below)| !below(i, o) && points::reads(&s.program, &c.points(), !c.is_attached());
+                if systems.iter().enumerate().any(outside) {
+                    lost = true;
+                } else {
+                    out.push((i, c));
+                }
+            }
+        }
+        (out, lost)
+    }
+
     pub fn max_particles(&self) -> usize {
         match self {
             Source::One { program, .. } => program.max_particles(),
@@ -320,6 +347,7 @@ fn reason(r: &engine::Reason) -> String {
     match r {
         engine::Reason::Class => "the preview does not run this class yet".into(),
         engine::Reason::Dropped => "the game drops it when it loads the file".into(),
+        engine::Reason::DrawnModel => "what follows the models it draws follows them one frame late, and those stand as they were built".into(),
         r => r.to_string(),
     }
 }
@@ -564,7 +592,7 @@ pub(crate) struct Drawn {
 pub(crate) type Sheets = BTreeMap<usize, Vec<i32>>;
 
 impl Play {
-    pub fn new(source: &Source, tables: &Tables, cast: Cast) -> Result<Play, String> {
+    pub fn new(source: &Source, tables: &Tables, cast: Cast, scene: &Arc<Scene>) -> Result<Play, String> {
         let options = match cast {
             Cast::Game(n) => engine::Options::unseeded(n),
             Cast::Seeded(n) => engine::Options::seeded(n),
@@ -575,6 +603,7 @@ impl Play {
         };
         let mut sim = sim.map_err(|e| e.to_string())?;
         sizes.iter().for_each(|(name, corners)| sim.set_model_box(name, *corners));
+        sim.set_world(Arc::<Scene>::clone(scene));
         Ok(Play(sim))
     }
 
@@ -601,8 +630,29 @@ impl Play {
 
     /// Puts a hero at a control point; the point stays where it is.
     pub fn stand(&mut self, point: usize, hero: &Body) {
-        self.0.set_model(point, Some(Arc::clone(&hero.shape)));
+        self.0.set_model(point, Some(Arc::clone(&hero.limbs.shape)));
         self.0.set_pose(point, Arc::clone(&hero.pose));
+    }
+
+    /// Puts points on the models that the last step drew. `drawn` is what draws each system.
+    pub fn carry(&mut self, carriers: &[(usize, Carrier)], drawn: &mut [Drawn]) {
+        let (mut feet, mut ready) = (Vec::new(), None);
+        let systems = self.0.systems();
+        for (i, c) in carriers {
+            let (Some(sim), Some(Drawn { list, props, .. })) = (systems.get(*i), drawn.get_mut(*i)) else { continue };
+            if ready.replace(i) != Some(i) {
+                sim.draw(list);
+            }
+            let batch = list.models.iter().find_map(|b| Some((props.troupes.get(&b.renderer)?, b)));
+            feet.extend(batch.into_iter().flat_map(|(troupe, b)| c.feet(troupe, b, sim.particles().len())));
+        }
+        for f in feet {
+            self.0.set_model(f.point, Some(Arc::clone(&f.limbs.shape)));
+            self.0.set_pose(f.point, f.pose);
+            if let Some(at) = f.at {
+                self.0.set_point(f.point, at);
+            }
+        }
     }
 
     /// Tells it to end; what it started hears of it as in the game.
@@ -898,6 +948,41 @@ mod tests {
         assert_eq!(batch(|b| b.records[1].radius = f32::INFINITY), (2, 1));
         assert_eq!(batch(|b| b.params.overbright = f32::NAN), (3, 0), "all share it");
         assert_eq!(batch(|b| b.textures[0].offset[1] = f32::NAN), (3, 0));
+    }
+
+    #[test]
+    fn points_stand_on_the_models_it_draws() {
+        use crate::testutil::{arr, burst, class, effect, int, num, obj, res, s, yes, GLOW};
+        let mut m = burst(2, GLOW);
+        let put = |first: i64, more: Vec<_>| {
+            let all = [("m_nFirstControlPoint", int(first)), ("m_nNumControlPoints", int(2))].into_iter().chain(more);
+            class(carry::CLASS, all.collect())
+        };
+        let on = |name| vec![("m_bAttachment", yes()), ("m_AttachmentName", s(name))];
+        m.iter_mut().filter(|m| m.0 == "m_Operators").for_each(|m| m.1 = arr(vec![put(5, on("Hand")), put(8, vec![]), put(11, on("tail"))]));
+        let radius = class("C_INIT_InitFloat", vec![("m_nOutputField", int(3)), ("m_InputValue", num(2.0))]);
+        m.iter_mut().filter(|m| m.0 == "m_Initializers").for_each(|m| m.1 = arr(vec![radius.clone()]));
+        m.retain(|(k, _)| *k != "m_Renderers");
+        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", vec![("m_ModelList", arr(vec![obj(vec![("m_model", res("a.vmdl"))])]))])])));
+        let file = Box::new(ParticleFile::read(&effect(m)).unwrap());
+        let source = Source::One { program: Program::build(&file).unwrap(), file, sizes: Sizes::default() };
+        let (carriers, lost) = source.carriers();
+        assert!(carriers.len() == 3 && !lost, "{carriers:?}");
+        let off = source.without(&[(0, List::Operators, 0)]).unwrap().carriers().0;
+        assert_eq!(off, carriers[1..], "one that is turned off");
+        let scene = Scene::new(Arc::new(crate::testutil::Memory::default()));
+        let mut play = Play::new(&source, &Tables::stand_in(), Cast::Game(1), &scene).unwrap();
+        let hero = crate::body::made("head", [10.0, 0.0, 70.0], 5.0);
+        let props = Props { troupes: BTreeMap::from([(0, crate::figure::made(&hero, [0.0, 0.0, 30.0]))]), ..Props::default() };
+        let mut drawn = [Drawn::new(props)];
+        play.step(0.1);
+        play.carry(&carriers, &mut drawn);
+        // The renderer turns and scales the model; its middle is on the particle.
+        let hand = drawn[0].list.models[0].records[0].transform.map(|[a, b, c, d]| a * 10.0 + b * 0.0 + c * (70.0 - 30.0) + d);
+        let at = |p| play.0.points().get(p).position;
+        let near = |p: usize| (0..3).all(|k| (at(p)[k] - hand[k]).abs() < 1e-3);
+        assert!(near(5) && near(6) && at(7) == [0.0; 3] && hand != [0.0; 3], "one point for each particle: {:?} {hand:?}", at(5));
+        assert_eq!((at(8), at(11)), ([0.0; 3], [0.0; 3]), "without an attachment it stays");
     }
 
     #[test]

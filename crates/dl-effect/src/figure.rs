@@ -6,6 +6,7 @@ use std::sync::Arc;
 use s2_model::{Draw, Model};
 use s2_particle_sim::draw::{Meshes, ModelBatch, ModelRecord};
 
+use crate::body::Limbs;
 use crate::info::{Alpha, Surface};
 use crate::packet::{put_f32s, put_u32, MODEL};
 use crate::paint::{linear, Paint};
@@ -31,6 +32,8 @@ pub(crate) struct Figure {
     pub corners: [[f32; 3]; 2],
     /// Of what is drawn: the middle and half the diagonal.
     around: ([f32; 3], f32),
+    /// `None` when they cannot be read.
+    limbs: Option<Arc<Limbs>>,
 }
 
 fn pieces(model: &Model<'_>) -> s2_model::Result<Vec<(Piece, Vec<Draw>)>> {
@@ -84,6 +87,7 @@ impl Figure {
             center,
             corners: [low, high],
             around: (middle(low, high), radius),
+            limbs: Limbs::of(model).ok().map(Arc::new),
         })
     }
 
@@ -216,6 +220,12 @@ impl Troupe {
         }
     }
 
+    /// The model of a record, and where it stands.
+    pub fn stands(&self, r: &ModelRecord) -> Option<(Arc<Limbs>, [f32; 12])> {
+        let figure = &self.of(r.model)?.figure;
+        Some((Arc::clone(figure.limbs.as_ref()?), self.place(r, figure)))
+    }
+
     /// The pieces that a frame of the renderer shows, and how many hold a value that is no number.
     pub fn play(&self, batch: &ModelBatch, paints: &[Paint], time: f32) -> (Vec<Item>, usize) {
         let (mut out, mut broken) = (Vec::new(), 0);
@@ -250,6 +260,15 @@ impl Troupe {
         }
         out
     }
+}
+
+/// Draws nothing, with the limbs of a hero.
+#[cfg(test)]
+pub(crate) fn made(hero: &crate::body::Body, center: [f32; 3]) -> Troupe {
+    let limbs = Some(Arc::clone(&hero.limbs));
+    let figure = Figure { pieces: Vec::new(), skins: Vec::new(), names: Vec::new(), shown: 1, center, corners: [[0.0; 3]; 2], around: ([0.0; 3], 0.0), limbs };
+    let dressed = Dressed { number: 0, figure: Arc::new(figure), paints: Vec::new() };
+    Troupe { models: vec![Some(dressed)], own: None, center: true, meshes: Meshes::Default, names: Vec::new() }
 }
 
 /// Whether the material a renderer names takes the place of a model's own when it does not replace all.

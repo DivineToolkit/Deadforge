@@ -13,10 +13,10 @@ s2-material.workspace = true
 s2-model = { workspace = true, features = ["mesh"] }
 s2-particle.workspace = true
 s2-particle-sim.workspace = true
+s2-resource.workspace = true
 s2-texture.workspace = true
 
 [dev-dependencies]
-s2-resource.workspace = true
 s2-testkit.workspace = true
 s2-vpk.workspace = true
 

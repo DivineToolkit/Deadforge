@@ -10,10 +10,12 @@ use s2_particle::List;
 use serde::Deserialize;
 
 use crate::body::Body;
+use crate::carry::Carrier;
 use crate::figure;
 use crate::info::Probe;
 use crate::open::{Picture, Statue};
 use crate::packet::{Frames, Head};
+use crate::scene::Scene;
 use crate::sim::{self, Cast, Drawn, Ending, Play, Props, Source, Start, Tables};
 use crate::{texture, Files};
 
@@ -103,7 +105,8 @@ impl Session {
     ) -> Result<(Session, Probe), String> {
         let (asks, waiting) = sync_channel(8);
         let (ready, probed) = sync_channel(1);
-        let run = move || match Runner::new(source, systems, tables, starts, stand) {
+        let scene = Scene::new(Arc::clone(&files));
+        let run = move || match Runner::new(source, systems, tables, starts, stand, scene) {
             Ok(mut r) => {
                 if ready.send(Ok(r.probe())).is_ok() {
                     r.answer(&waiting);
@@ -186,8 +189,8 @@ impl Saved {
 }
 
 /// The effect at its begin.
-fn begin(source: &Source, tables: &Tables, cast: Cast, starts: &[Start], stand: &Stand, hand: &[Placed]) -> Result<Play, String> {
-    let mut play = Play::new(source, tables, cast)?;
+fn begin(source: &Source, (tables, scene): (&Tables, &Arc<Scene>), cast: Cast, starts: &[Start], stand: &Stand, hand: &[Placed]) -> Result<Play, String> {
+    let mut play = Play::new(source, tables, cast, scene)?;
     if let Some(hero) = &stand.hero {
         stand.points.iter().for_each(|p| play.stand(*p, hero));
     }
@@ -204,7 +207,10 @@ struct Runner {
     systems: Vec<System>,
     /// The effect without the parts that are off.
     playing: Source,
+    /// What of it puts points on models, by system.
+    carriers: Vec<(usize, Carrier)>,
     tables: Tables,
+    scene: Arc<Scene>,
     starts: Vec<Start>,
     stand: Stand,
     /// Points placed by hand.
@@ -220,16 +226,18 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(source: Source, systems: Vec<System>, tables: Tables, starts: Vec<Start>, stand: Stand) -> Result<Runner, String> {
-        let state = begin(&source, &tables, FIRST_CAST, &starts, &stand, &[])?;
+    fn new(source: Source, systems: Vec<System>, tables: Tables, starts: Vec<Start>, stand: Stand, scene: Arc<Scene>) -> Result<Runner, String> {
+        let state = begin(&source, (&tables, &scene), FIRST_CAST, &starts, &stand, &[])?;
         let saved = Saved::new(state.clone(), source.max_particles());
         let drawn = systems.iter().map(|s| Drawn::new(s.props.clone())).collect();
-        let playing = source.clone();
+        let (playing, (carriers, _)) = (source.clone(), source.carriers());
         Ok(Runner {
             source,
             systems,
             playing,
+            carriers,
             tables,
+            scene,
             starts,
             stand,
             hand: Vec::new(),
@@ -266,8 +274,9 @@ impl Runner {
             None => self.playing.clone(),
         };
         let hand = change.points.unwrap_or_else(|| self.hand.clone());
-        let state = begin(&playing, &self.tables, cast, &self.starts, &self.stand, &hand)?;
+        let state = begin(&playing, (&self.tables, &self.scene), cast, &self.starts, &self.stand, &hand)?;
         self.saved = Saved::new(state.clone(), playing.max_particles());
+        self.carriers = playing.carriers().0;
         (self.rate, self.cast, self.tick, self.state, self.playing, self.hand) = (rate, cast, 0, state, playing, hand);
         // The same frame is another moment now.
         self.stop = self.stop.filter(|_| change.rate.is_none());
@@ -332,9 +341,14 @@ impl Runner {
         if let Some(stop) = self.stop.filter(|s| s.at == self.tick) {
             self.state.stop(stop.how);
         }
-        self.state.step(1.0 / self.rate);
+        self.advance();
         self.tick += 1;
         self.saved.note(self.tick, &self.state);
+    }
+
+    fn advance(&mut self) {
+        self.state.step(1.0 / self.rate);
+        self.state.carry(&self.carriers, &mut self.drawn);
     }
 
     /// Plays the first seconds on a copy.
@@ -351,7 +365,7 @@ impl Runner {
         // On a busy machine, what draws late needs longer.
         let patience = |p: &Probe| if p.most_drawn == 0 { BUDGET * 5 } else { BUDGET };
         while self.state.seconds() < SECONDS && started.elapsed() < patience(&p) {
-            self.state.step(1.0 / self.rate);
+            self.advance();
             self.draw();
             tick += 1;
             p.most_alive = p.most_alive.max(self.state.alive().iter().sum());

@@ -247,12 +247,14 @@ impl Effect {
         let whole = children.iter().all(|c| c.disabled);
         let mut asks = program.system();
         let mut begins = program.starts(role.configuration(), role.on);
-        let mut points = points::of(&file, &program).begin(&begins, Origin::File).needed();
+        let uses = points::of(&file, &program);
+        let set = uses.places.clone();
+        let mut points = uses.begin(&begins, Origin::File).needed();
         let mut stand = points::stand(&begins, points::followers(&program));
         if let Some(by) = role.by {
             points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by);
         }
-        let hero = role.stand(points::heroes(&program), &begins);
+        let hero = role.stand(points::heroes(&program, &set), &begins);
         let on_hero = on_hero(&hero, &begins, &points, &mut asks);
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
         let (mut goods, list, models, surfaces, decals) = stock.done();
@@ -337,12 +339,12 @@ impl Joint {
             // The game places points as the first file says and looks into no other.
             let own = points::of(file, &s.program).begin(&s.program.starts(role.configuration(), role.on), Origin::Child);
             followers.extend(points::followers(&s.program));
-            heroes.extend(points::heroes(&s.program));
             let above = s.parent.and_then(|p| Some((placed.get(p)?, members.get(p)?)));
             let mut known = above.map(|(p, _)| p.clone()).unwrap_or_default();
             points::add_parts(&mut known, own.places.clone().into_iter().chain(whole.given(i)));
             let place = above.map(|(_, m)| m.place.iter().copied().chain([s.child]).collect()).unwrap_or_default();
             own.beyond(&known).into_iter().for_each(|p| points.merge(p));
+            heroes.extend(points::heroes(&s.program, &known));
             placed.push(known);
             counts.add(&Counts::of(&o.lists));
             why_lowered(&o.lists, &mut lowered);
@@ -350,6 +352,10 @@ impl Joint {
             members.push(Member { path: s.path, place, delay: s.delay, at_end: s.at_end });
             renderers.extend(o.renderers);
             systems.push(o.system);
+        }
+        let source = Source::All(whole.clone(), Sizes::default());
+        if source.carriers().1 {
+            asks.push("What it starts cannot follow all the models it draws: other parts of it look at the same control points.".into());
         }
         asks.sort();
         asks.dedup();
@@ -444,7 +450,7 @@ pub(crate) fn settle(exact: &mut bool, probe: &mut Probe, renderers: &[Renderer]
 }
 
 /// `file` as the engine reads it.
-fn up_to_date(file: &ParticleFile) -> ParticleFile {
+pub(crate) fn up_to_date(file: &ParticleFile) -> ParticleFile {
     let mut now = file.clone();
     if now.upgrade().is_ok() {
         now

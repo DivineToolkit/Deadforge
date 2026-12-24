@@ -11,31 +11,43 @@ use s2_particle_sim::{Anchor, ControlPoint, ModelShape, Pose, Transform};
 pub struct Body {
     /// The compiled model.
     pub(crate) file: Arc<[u8]>,
-    pub(crate) shape: Arc<ModelShape>,
+    pub(crate) limbs: Arc<Limbs>,
     pub(crate) pose: Arc<Pose>,
     root: Transform,
+}
+
+/// The bones and hitboxes of a model and what is attached to them, as it was built.
+pub(crate) struct Limbs {
+    pub shape: Arc<ModelShape>,
     /// By name in small letters.
-    attachments: BTreeMap<String, Transform>,
+    pub attachments: BTreeMap<String, Transform>,
+}
+
+impl Limbs {
+    pub fn of(model: &Model<'_>) -> s2_model::Result<Limbs> {
+        let shape = shape(model)?;
+        let attachments = model.attachments()?;
+        let attachments = attachments.iter().filter_map(|a| Some((a.key.to_ascii_lowercase(), attached(a, &shape)?))).collect();
+        Ok(Limbs { shape: Arc::new(shape), attachments })
+    }
 }
 
 impl Body {
     /// From a compiled model. It stands at the origin.
     pub fn read(vmdl: &[u8]) -> Result<Body, String> {
         let model = Model::parse(vmdl).map_err(|e| e.to_string())?;
-        let shape = shape(&model).map_err(|e| e.to_string())?;
+        let limbs = Limbs::of(&model).map_err(|e| e.to_string())?;
         let first = model.skeleton().map_err(|e| e.to_string())?.iter().position(|b| b.parent < 0);
-        let root = first.and_then(|i| shape.bones.get(i)).map_or(Transform::IDENTITY, |b| b.bind);
-        let attachments = model.attachments().map_err(|e| e.to_string())?;
-        let attachments = attachments.iter().filter_map(|a| Some((a.key.to_ascii_lowercase(), attached(a, &shape)?))).collect();
-        let pose = Pose::rest(&shape, Transform::IDENTITY);
-        Ok(Body { file: vmdl.into(), shape: Arc::new(shape), pose: Arc::new(pose), root, attachments })
+        let root = first.and_then(|i| limbs.shape.bones.get(i)).map_or(Transform::IDENTITY, |b| b.bind);
+        let pose = Pose::rest(&limbs.shape, Transform::IDENTITY);
+        Ok(Body { file: vmdl.into(), limbs: Arc::new(limbs), pose: Arc::new(pose), root })
     }
 
     /// Where an anchor of this hero is. The eyes, the middle and the like are not in the model file: they give its origin.
     pub(crate) fn anchor(&self, anchor: &Anchor) -> ControlPoint {
         let at = match anchor {
             Anchor::RootBone => Some(&self.root),
-            Anchor::Attachment(name) => self.attachments.get(&name.to_ascii_lowercase()),
+            Anchor::Attachment(name) => self.limbs.attachments.get(&name.to_ascii_lowercase()),
             _ => None,
         };
         at.map_or_else(ControlPoint::default, |t| ControlPoint::at(t.position).turned(t.rotation))
@@ -85,5 +97,6 @@ pub(crate) fn made(bone: &str, at: [f32; 3], radius: f32) -> Body {
     let boxes = vec![Hitbox { bone: bone.into(), shape }];
     let shape = ModelShape { bones: vec![Bone { name: bone.into(), bind }], hitbox_sets: vec![HitboxSet { name: "default".into(), boxes }] };
     let pose = Pose::rest(&shape, Transform::IDENTITY);
-    Body { file: Arc::new([]), shape: Arc::new(shape), pose: Arc::new(pose), root: bind, attachments: BTreeMap::from([("hand".into(), bind)]) }
+    let limbs = Limbs { shape: Arc::new(shape), attachments: BTreeMap::from([("hand".into(), bind)]) };
+    Body { file: Arc::new([]), limbs: Arc::new(limbs), pose: Arc::new(pose), root: bind }
 }

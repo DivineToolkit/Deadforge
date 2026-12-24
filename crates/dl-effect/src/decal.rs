@@ -43,7 +43,7 @@ pub(crate) fn read(name: &str, bytes: &[u8], mut texture: impl FnMut(&str) -> Op
         textures: ["g_tColor", "g_tSelfIllum"].map(|t| paint.texture(t).and_then(|t| texture(&t))),
         upright: on("F_BIPLANAR_PROJECTION"),
         multiplies: on("F_MULTIPLY_ALBEDO") || on("g_bMultiplyAlbedo"),
-        left_out: left.into_iter().filter_map(|(on, why)| on.then(|| why.into())).collect(),
+        left_out: left.into_iter().filter(|(on, _)| *on).map(|(_, why)| why.into()).collect(),
     };
     Ok((paint, decal))
 }

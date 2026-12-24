@@ -358,7 +358,8 @@ fn sequence_numbers_past_the_sheet_are_the_first() {
     let file = s2_particle::ParticleFile::read(&effect(members)).unwrap();
     let program = crate::sim::Program::build(&file).unwrap();
     let source = crate::sim::Source::One { file: Box::new(file), program, sizes: Default::default() };
-    let mut play = crate::sim::Play::new(&source, &Tables::stand_in(), Cast::Game(1)).unwrap();
+    let scene = crate::scene::Scene::new(files(Vec::new()));
+    let mut play = crate::sim::Play::new(&source, &Tables::stand_in(), Cast::Game(1), &scene).unwrap();
     play.step(1.0 / 60.0);
     let sequence = |sheets: crate::sim::Sheets| {
         let mut drawn = crate::sim::Drawn::new(crate::sim::Props { sheets, ..Default::default() });

@@ -2,6 +2,7 @@
 //! [`Session`] simulates it on its own thread and answers with binary frames ([`packet`]).
 
 mod body;
+mod carry;
 mod decal;
 pub mod driving;
 mod figure;
@@ -10,6 +11,7 @@ mod open;
 pub mod packet;
 mod paint;
 mod points;
+mod scene;
 mod session;
 mod settings;
 mod sim;
