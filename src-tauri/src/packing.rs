@@ -125,7 +125,7 @@ pub fn edited_paths(state: State<AppState>) -> Vec<String> {
     view(&state).map(|v| v.edits().into_keys().collect()).unwrap_or_default()
 }
 
-fn library_pak(dir: &str, id: &str) -> Result<PathBuf, String> {
+pub(crate) fn library_pak(dir: &str, id: &str) -> Result<PathBuf, String> {
     let file = Path::new(dir).join(id);
     if id.contains("..") || id.contains(':') || !file.is_file() {
         return Err(format!("{id}: not found in the addons folder"));

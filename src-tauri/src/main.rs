@@ -26,6 +26,7 @@ mod physics;
 mod saves;
 mod select;
 mod stock;
+mod torn;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::ModelSession;
@@ -3170,6 +3171,9 @@ struct LibraryPak {
     bytes: u64,
     /// Last written, ms since 1970.
     modified: u64,
+    /// Its files do not lie together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    torn: Option<torn::Torn>,
 }
 
 #[derive(Serialize)]
@@ -3191,10 +3195,8 @@ fn library_scan(game_vpk: Option<String>, state: State<AppState>) -> Result<Libr
     let Some(dir) = from_game.or(from_open).or_else(from_steam) else {
         return Ok(LibraryInfo { dir: None, paks: vec![] });
     };
-    // Busy: at the next look.
-    if let Ok(_one) = state.files.try_lock() {
-        backups::put_all_together(&dir);
-    }
+    // While a mod is being moved, its files are in two places anyway.
+    let still = state.files.try_lock();
     let list = |d: &std::path::Path, enabled: bool| -> Vec<LibraryPak> {
         let Ok(rd) = std::fs::read_dir(d) else { return vec![] };
         rd.filter_map(|e| e.ok())
@@ -3206,7 +3208,7 @@ fn library_scan(game_vpk: Option<String>, state: State<AppState>) -> Result<Libr
                 let m = e.metadata().ok()?;
                 let modified = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
                 let id = if enabled { name.clone() } else { format!("{DISABLED}/{name}") };
-                Some(LibraryPak { id, enabled, name, bytes: m.len(), modified })
+                Some(LibraryPak { id, enabled, name, bytes: m.len(), modified, torn: still.as_ref().ok().and_then(|_| torn::look(&dir, &e.path())) })
             })
             .collect()
     };
@@ -3308,7 +3310,9 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
         ));
     }
     std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
-    backups::put_together(&addons, &was).map_err(|e| format!("{name} was not turned {what}: a part of it lies elsewhere, and Deadforge {e}."))?;
+    if let Some(t) = torn::look(&addons, &was).filter(|t| t.ready) {
+        return Err(format!("{name} was not turned {what}. {} Press \"Put it together\" on the mod first.", t.text));
+    }
     // Also by a part alone: it may belong to a backup.
     let taken = |n: &str| !pak_files(&to, n).is_empty();
     let new_num = if !taken(&num) { num.clone() } else { (1..=99).map(|n| format!("{n:02}")).find(|n| !taken(n)).ok_or("no free pak number left")? };
@@ -3326,6 +3330,17 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
     }
     along.map_err(|e| format!("{name} was moved to {new_name}, but not its saved changes: {e}"))?;
     Ok(if enable { new_name } else { format!("{DISABLED}/{new_name}") })
+}
+
+/// Moves the files of a mod that lies in two places together, as `library_scan` told. Returns what was moved.
+#[tauri::command(async)]
+fn library_put_together(dir: String, id: String, state: State<AppState>) -> Result<String, String> {
+    if cfg!(not(test)) && deadlock_running() {
+        return Err("Deadlock is running: close it first, it holds the mods open.".into());
+    }
+    let pak = packing::library_pak(&dir, &id)?;
+    let _one = held(&state.files);
+    torn::put_together(std::path::Path::new(&dir), &pak)
 }
 
 /// The file at `was` is at `now`: when it is the open mod, the edits go on there. False when it is not.
@@ -3991,6 +4006,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             physics::phys_clip_glb,
             library_scan,
             library_toggle,
+            library_put_together,
             start_game,
             open_vpk,
             set_game_vpk,

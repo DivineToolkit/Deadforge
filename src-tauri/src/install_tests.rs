@@ -1539,6 +1539,17 @@ fn files_in(d: &Path) -> Vec<String> {
     v
 }
 
+/// The mods the Library tells as torn: which, what it says, and whether they can be put together.
+fn torn_mods(f: &Files) -> Vec<(String, String, bool)> {
+    let paks = library(f)["paks"].as_array().unwrap().clone();
+    let torn = paks.iter().filter_map(|p| Some((p["id"].as_str()?.to_string(), p.get("torn")?.clone())));
+    torn.map(|(id, t)| (id, t["text"].as_str().unwrap().to_string(), t["ready"].as_bool().unwrap())).collect()
+}
+
+fn put_together(f: &Files, id: &str) -> super::command_golden::harness::Reply {
+    Harness::new().call("library_put_together", json!({ "dir": f.addons(), "id": id }))
+}
+
 /// Another program that has the file open.
 fn hold(p: &Path) -> std::fs::File {
     use std::os::windows::fs::OpenOptionsExt;
@@ -1608,31 +1619,37 @@ fn a_mod_in_several_files_is_not_torn_by_a_second_try() {
     assert!(is_whole(&p), "the mod is torn, and the second try said it worked");
 }
 
-/// Killed between the two files of the mod: the next look at the Library, or the next switch, makes it whole.
+/// Killed between the two files of the mod: the Library tells it, nothing moves until the creator says so, and then it is whole.
 fn killed_between_the_files(test: &str, enable: bool) {
     let _alone = held(&seams::ALONE);
     let ids = ["pak05_dir.vpk", "_disabled/pak05_dir.vpk"];
-    for scan in [false, true] {
-        let before = |f: &Files| {
-            in_parts(f, "pak05_dir.vpk");
-            if enable {
-                toggle(&Harness::new(), f, ids[0], false);
-            }
-        };
-        let f = killed_at(test, 1, before, |f| drop(toggle(&Harness::new(), f, ids[usize::from(enable)], enable)));
-        let (on, off) = (files_in(&f.addons()), files_in(&f.addons().join("_disabled")));
-        assert_eq!((on.len(), off.len()), (1, 1), "{on:?} {off:?}");
-        let h = Harness::new();
-        // Where the list is now, as the Library shows it.
-        let id = ids[usize::from(off[0] == "pak05_dir.vpk")];
-        if scan {
-            h.call("library_scan", json!({ "gameVpk": f.game_vpk() })).ok();
-            assert!(is_whole(&f.addons().join(id)), "the next start leaves it torn");
+    let before = |f: &Files| {
+        in_parts(f, "pak05_dir.vpk");
+        if enable {
+            toggle(&Harness::new(), f, ids[0], false);
         }
-        let there = toggle(&h, &f, id, id.starts_with('_'));
-        assert_eq!(there, ids[usize::from(!id.starts_with('_'))], "it got another number, apart from its part");
-        assert!(is_whole(&f.addons().join(&there)));
-    }
+    };
+    let f = killed_at(test, 1, before, |f| drop(toggle(&Harness::new(), f, ids[usize::from(enable)], enable)));
+    let torn = all_files(&f);
+    assert_eq!((torn[0].len(), torn[1].len()), (1, 1), "{torn:?}");
+    // Where the list is now, as the Library shows it.
+    let id = ids[usize::from(torn[1][0] == "pak05_dir.vpk")];
+    let told = torn_mods(&f);
+    assert_eq!(told.len(), 1);
+    assert_eq!((&told[0].0, told[0].2), (&id.to_string(), true));
+    let parts = [r"addons\pak05_", r"addons\_disabled\pak05_"];
+    assert!(parts.iter().all(|p| told[0].1.contains(p)), "{}", told[0].1);
+    // A switch is refused with the same words.
+    let h = Harness::new();
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": id, "enable": id.starts_with('_') })));
+    assert!(e.contains(&told[0].1) && e.contains("Put it together"), "{e}");
+    assert_eq!(all_files(&f), torn, "moved unasked");
+    let said = put_together(&f, id).ok().as_str().unwrap().to_string();
+    assert!(said.contains("Moved ") && parts.iter().all(|p| said.contains(p)), "{said}");
+    assert!(is_whole(&f.addons().join(id)));
+    assert!(torn_mods(&f).is_empty());
+    let there = toggle(&h, &f, id, id.starts_with('_'));
+    assert!(is_whole(&f.addons().join(&there)));
 }
 
 #[test]
@@ -1652,28 +1669,26 @@ fn a_part_away_from_its_list_is_found_under_any_number() {
     let pak = in_parts(&f, "pak05_dir.vpk");
     let off = f.addons().join("_disabled");
     std::fs::create_dir_all(&off).unwrap();
-    let h = Harness::new();
-    // The list went first.
-    std::fs::rename(&pak, off.join("pak05_dir.vpk")).unwrap();
-    // Neither a part of another mod nor one that is only somebody's is taken for it.
-    std::fs::write(f.addons().join("pak07_000.vpk"), b"somebody's part").unwrap();
-    assert_eq!(toggle(&h, &f, "_disabled/pak05_dir.vpk", true), "pak05_dir.vpk");
-    assert!(is_whole(&pak));
     // Torn into two numbers, as an earlier version did.
     std::fs::rename(&pak, off.join("pak01_dir.vpk")).unwrap();
     std::fs::rename(f.addons().join("pak05_000.vpk"), off.join("pak05_000.vpk")).unwrap();
+    // Neither a part of another mod nor one that is only somebody's is taken for it.
+    std::fs::write(f.addons().join("pak07_000.vpk"), b"somebody's part").unwrap();
+    let id = "_disabled/pak01_dir.vpk";
     let lock = hold(&off.join("pak05_000.vpk"));
-    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "_disabled/pak01_dir.vpk", "enable": true })));
-    assert!(e.contains("pak05_000.vpk"), "{e}");
-    assert_eq!(files_in(&off), ["pak01_dir.vpk", "pak05_000.vpk"], "nothing moves while a part can't");
+    let e = error(put_together(&f, id));
+    assert!(e.contains("could not move pak05_000.vpk"), "{e}");
+    assert_eq!(all_files(&f)[1], ["pak01_dir.vpk", "pak05_000.vpk"], "nothing moves while a part can't");
     drop(lock);
-    assert_eq!(toggle(&h, &f, "_disabled/pak01_dir.vpk", true), "pak01_dir.vpk");
+    put_together(&f, id).ok();
+    assert_eq!(toggle(&Harness::new(), &f, id, true), "pak01_dir.vpk");
     assert!(is_whole(&f.addons().join("pak01_dir.vpk")));
     assert_eq!(std::fs::read(f.addons().join("pak07_000.vpk")).unwrap(), b"somebody's part");
     // A part that a mod beside it uses stays there.
     in_parts(&f, "pak05_dir.vpk");
     std::fs::remove_file(f.addons().join("pak01_000.vpk")).unwrap();
-    toggle(&h, &f, "pak01_dir.vpk", false);
+    assert!(torn_mods(&f).is_empty());
+    toggle(&Harness::new(), &f, "pak01_dir.vpk", false);
     assert!(is_whole(&pak));
 }
 
@@ -2131,14 +2146,15 @@ fn putting_a_mod_together_writes_over_no_file() {
     std::fs::create_dir_all(&off).unwrap();
     let part = f.addons().join("pak05_000.vpk");
     std::fs::rename(&part, off.join("pak05_000.vpk")).unwrap();
-    let look = || drop(Harness::new().call("library_scan", json!({ "gameVpk": f.game_vpk() })));
     let steps = lands_at(0, &part, b"somebody's file");
-    look();
+    let e = error(put_together(&f, "pak05_dir.vpk"));
     drop(steps);
     let as_it_was = || std::fs::read(&part).unwrap() == b"somebody's file" && off.join("pak05_000.vpk").is_file();
-    assert!(as_it_was(), "written over");
+    assert!(as_it_was() && e.contains("another file has that name"), "written over: {e}");
     // Nor when it was there before.
-    look();
+    let told = torn_mods(&f);
+    assert!(!told[0].2 && told[0].1.contains("has its place"), "{told:?}");
+    assert_eq!(error(put_together(&f, "pak05_dir.vpk")), told[0].1);
     assert!(as_it_was());
 }
 
@@ -2197,7 +2213,13 @@ fn a_mod_never_gets_the_part_of_another_mod() {
         std::fs::rename(off.join("pak07_000.vpk"), on.join("pak07_000.vpk")).unwrap();
         a_mod_of(&on, "pak03_dir.vpk", &files, sums);
         std::fs::remove_file(on.join("pak03_000.vpk")).unwrap();
-        library(&f);
+        let told = torn_mods(&f);
+        // The empty file needs no part.
+        assert_eq!(told.iter().find(|t| t.0 == "pak03_dir.vpk").map(|t| t.2), (!sums).then_some(false), "{told:?}");
+        let before = all_files(&f);
+        put_together(&f, "pak03_dir.vpk");
+        assert_eq!(all_files(&f), before);
+        put_together(&f, "_disabled/pak07_dir.vpk").ok();
         assert_eq!(read_in(&b, "b"), Some(vec![2; 900]), "the part of B went to another mod: {:?}", all_files(&f));
     }
 }
@@ -2216,8 +2238,84 @@ fn a_part_beside_a_list_with_another_name_is_not_alone() {
             a_mod_of(&on, "pak03_dir.vpk", &files, sums);
             std::fs::remove_file(on.join("pak03_000.vpk")).unwrap();
             let before = all_files(&f);
-            library(&f);
+            let told = torn_mods(&f);
+            assert!(!told[0].2 && told[0].1.contains("pak07_000.vpk") && (!sums || told[0].1.contains(other)), "{told:?}");
+            assert_eq!(error(put_together(&f, "pak03_dir.vpk")), told[0].1);
             assert_eq!(all_files(&f), before, "{other}");
         }
     }
+}
+
+/// Two mods with the same part, both torn: whose it is can't be told.
+#[test]
+fn a_part_that_two_torn_mods_miss_is_not_moved() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off) = (f.addons(), f.addons().join("_disabled"));
+    let files = [("b", vec![2; 900], 0)];
+    a_mod_of(&off, "pak07_dir.vpk", &files, true);
+    std::fs::rename(off.join("pak07_000.vpk"), on.join("pak07_000.vpk")).unwrap();
+    a_mod_of(&on, "pak03_dir.vpk", &files, true);
+    std::fs::remove_file(on.join("pak03_000.vpk")).unwrap();
+    let before = all_files(&f);
+    let e = error(put_together(&f, "pak03_dir.vpk"));
+    assert!(e.contains(r"addons\_disabled\pak07_dir.vpk may need it"), "{e}");
+    assert_eq!(all_files(&f), before);
+    // Its own number says more.
+    put_together(&f, "_disabled/pak07_dir.vpk").ok();
+    assert!(read_in(&off.join("pak07_dir.vpk"), "b").is_some());
+}
+
+/// With a part missing, the ones that are there stay too.
+#[test]
+fn a_mod_is_put_together_whole_or_not_at_all() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off) = (f.addons(), f.addons().join("_disabled"));
+    let whole = vec![1; 500];
+    let pak = a_mod_of(&on, "pak11_dir.vpk", &[("a", whole.clone(), 0), ("a2", vec![4; 500], 0), ("b", vec![2; 9], 1)], true);
+    std::fs::create_dir_all(&off).unwrap();
+    // Cut short after its first file.
+    std::fs::write(off.join("pak20_000.vpk"), &whole).unwrap();
+    std::fs::rename(on.join("pak11_001.vpk"), off.join("pak21_001.vpk")).unwrap();
+    std::fs::rename(on.join("pak11_000.vpk"), f.0.join("part")).unwrap();
+    let e = error(put_together(&f, "pak11_dir.vpk"));
+    assert!(e.contains("pak11_000.vpk was not found") && e.contains("pak21_001.vpk"), "{e}");
+    assert_eq!(all_files(&f)[1], ["pak20_000.vpk", "pak21_001.vpk"]);
+    std::fs::rename(f.0.join("part"), off.join("pak21_000.vpk")).unwrap();
+    put_together(&f, "pak11_dir.vpk").ok();
+    assert_eq!((read_in(&pak, "a2"), read_in(&pak, "b")), (Some(vec![4; 500]), Some(vec![2; 9])));
+    assert_eq!(all_files(&f)[1], ["pak20_000.vpk"]);
+}
+
+/// A mod in three files, killed at each step of a switch, with its number free and taken there.
+#[test]
+fn a_mod_killed_at_any_step_of_a_switch_can_be_put_together() {
+    let _alone = held(&seams::ALONE);
+    const AT: &str = "DEADFORGE_KILL_AT";
+    let files = [("a", vec![1u8; 300], 0u16), ("b", vec![2; 200], 1), ("c", vec![3; 100], 2)];
+    let theirs = [("z", vec![9u8; 50], 0u16), ("y", vec![8; 50], 1)];
+    let child = std::env::var(AT).ok().and_then(|v| v.parse().ok());
+    for case in child.map_or(0..20, |c: usize| c..c + 1) {
+        std::env::set_var(AT, case.to_string());
+        let (enable, taken, at) = (case >= 10, case % 10 >= 5, case % 5);
+        let dir = |f: &Files, on: bool| if on { f.addons() } else { f.addons().join("_disabled") };
+        let before = |f: &Files| {
+            a_mod_of(&dir(f, !enable), "pak05_dir.vpk", &files, true);
+            if taken {
+                a_mod_of(&dir(f, enable), "pak05_dir.vpk", &theirs, true);
+            }
+        };
+        let id = if enable { "_disabled/pak05_dir.vpk" } else { "pak05_dir.vpk" };
+        let test = "a_mod_killed_at_any_step_of_a_switch_can_be_put_together";
+        let f = killed_at(test, at, before, |f| drop(toggle(&Harness::new(), f, id, enable)));
+        for (id, _, ready) in torn_mods(&f) {
+            assert!(ready, "case {case}: {:?}", all_files(&f));
+            put_together(&f, &id).ok();
+        }
+        let paks = library(&f)["paks"].as_array().unwrap().iter().map(|p| f.addons().join(p["id"].as_str().unwrap())).collect::<Vec<_>>();
+        let whole = |files: &[(&str, Vec<u8>, u16)]| paks.iter().filter(|p| files.iter().all(|(n, b, _)| read_in(p, n).as_ref() == Some(b))).count();
+        assert_eq!((whole(&files), whole(&theirs)), (1, usize::from(taken)), "case {case}: {:?}", all_files(&f));
+    }
+    std::env::remove_var(AT);
 }

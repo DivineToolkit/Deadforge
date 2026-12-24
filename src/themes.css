@@ -380,6 +380,7 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .mod-title { font-weight: 700; font-size: 15px; color: var(--text); }
 .mod-sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: 12px; }
 .mod-file { display: flex; align-items: center; gap: 5px; }
+.mod-torn { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; color: var(--accent); }
 .mod-actions { display: flex; gap: 6px; margin-top: 4px; justify-content: flex-end; }
 .mod-actions button { display: inline-flex; align-items: center; gap: 5px; }
 .mod-form { display: flex; flex-direction: column; gap: 8px; }

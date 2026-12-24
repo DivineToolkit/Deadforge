@@ -9,7 +9,8 @@ import { pushStep } from "../lib/undo";
 
 import { fmtSize } from "../components/fileTypes";
 
-type Pak = { id: string; enabled: boolean; name: string; bytes: number; modified: number };
+/** `torn`: its files do not lie together; `ready` when Deadforge can say for certain what belongs to it. */
+type Pak = { id: string; enabled: boolean; name: string; bytes: number; modified: number; torn?: { text: string; ready: boolean } };
 type Info = { dir: string | null; paks: Pak[] };
 
 /** What the user wrote about a mod. Kept on this computer, by file name. */
@@ -188,11 +189,25 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
       return id;
     } catch (e) {
       setErr(String(e));
+      // It may be torn since the last look.
+      scan();
       return null;
     } finally {
       setBusy(null);
     }
   };
+  async function putTogether(p: Pak) {
+    setBusy(p.id);
+    setErr(null);
+    try {
+      setNote(await invoke<string>("library_put_together", { dir: info?.dir, id: p.id }));
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(null);
+      scan();
+    }
+  }
 
   const update = (name: string, patch: Partial<ModMeta>) =>
     setMeta((m) => {
@@ -281,6 +296,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
               onChange={(patch) => update(p.id, patch)}
               onToggle={() => toggle(p)}
               busy={busy === p.id}
+              onPutTogether={() => void putTogether(p)}
               onOpen={() => openVpk(pathOf(p))}
               onExtract={() => void extract(p, m.title)}
               onMenu={(e) => menuFor(e, p, m.title)}
@@ -305,6 +321,7 @@ function ModCard({
   onMenu,
   onError,
   onToggle,
+  onPutTogether,
   busy,
 }: {
   pak: Pak;
@@ -318,6 +335,7 @@ function ModCard({
   onMenu: (e: React.MouseEvent) => void;
   onError: (e: string) => void;
   onToggle: () => void;
+  onPutTogether: () => void;
   busy: boolean;
 }) {
   const file = useRef<HTMLInputElement>(null);
@@ -413,6 +431,16 @@ function ModCard({
             <div className="mod-file muted small">
               <Package size={12} /> {pak.name} · {fmtSize(pak.bytes)} · {ago(pak.modified)}
             </div>
+            {pak.torn && (
+              <div className="mod-torn small">
+                {pak.torn.text}
+                {pak.torn.ready && (
+                  <button className="primary" disabled={busy} onClick={onPutTogether}>
+                    Put it together
+                  </button>
+                )}
+              </div>
+            )}
             <div className="mod-actions">
               <button className="mod-more" onClick={onEdit} title="Edit its name, author and picture" aria-label="Edit">
                 <Pencil size={14} />
