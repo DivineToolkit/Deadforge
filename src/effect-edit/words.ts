@@ -154,9 +154,9 @@ export const vecSourceName = (v: VecInput) => VEC_SOURCES[v.from] ?? "A way this
 
 const byte = (n: number) => Math.min(255, Math.max(0, Math.round(n)));
 const literal = (value: number): FloatInput => ({ source: { from: "literal", value }, map: { map: "direct" } });
-/** The first and the last of what the input can be; a colour counts 0 to 255 here. */
+/** The first and the last of what the input can be, as numbers: the engine takes a colour of 255 as 1. */
 function ends(v: VecInput): [Vec3, Vec3] {
-  const rgb = (c: Color): Vec3 => [c[0], c[1], c[2]];
+  const rgb = (c: Color): Vec3 => [c[0] / 255, c[1] / 255, c[2] / 255];
   switch (v.from) {
     case "literal":
       return [v.value, v.value];
@@ -165,7 +165,7 @@ function ends(v: VecInput): [Vec3, Vec3] {
     case "random":
       return [v.min, v.max];
     case "gradient":
-      return v.stops.length ? [rgb(v.stops[0].color), rgb(v.stops[v.stops.length - 1].color)] : [[255, 255, 255], [255, 255, 255]];
+      return v.stops.length ? [rgb(v.stops[0].color), rgb(v.stops[v.stops.length - 1].color)] : [[1, 1, 1], [1, 1, 1]];
     case "between":
       return v.output;
     case "components": {
@@ -178,7 +178,7 @@ function ends(v: VecInput): [Vec3, Vec3] {
 }
 export function withVecHow(v: VecInput, how: Exclude<VecHow, "other">): VecInput {
   const [a, b] = ends(v);
-  const color = (x: Vec3): Color => [...x.map(byte), 255];
+  const color = (x: Vec3): Color => [...x.map((n) => byte(n * 255)), 255];
   if (how === "color") return { from: "color", color: color(a) };
   if (how === "fixed") return { from: "literal", value: a };
   if (how === "random") return { from: "random", min: a, max: b };

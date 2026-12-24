@@ -126,10 +126,14 @@ test("another way to decide a colour keeps the colour", () => {
   const red = { from: "color", color: [200, 10, 20, 255] };
   assert.deepEqual(withVecHow(red, "gradient").stops.map((s) => s.color), [red.color, red.color]);
   assert.deepEqual(withVecHow(withVecHow(red, "gradient"), "color"), red);
-  assert.deepEqual(withVecHow(red, "fixed"), { from: "literal", value: [200, 10, 20] });
+  // Numbers count as they are, a colour as parts of 255.
+  assert.deepEqual(withVecHow({ from: "color", color: [255, 51, 0, 255] }, "fixed"), { from: "literal", value: [1, 0.2, 0] });
+  assert.deepEqual(withVecHow({ from: "color", color: [255, 51, 0, 255] }, "random"), { from: "random", min: [1, 0.2, 0], max: [1, 0.2, 0] });
+  assert.deepEqual(withVecHow({ from: "gradient", stops: [] }, "fixed").value, [1, 1, 1]);
+  for (const how of ["fixed", "random", "components"]) assert.deepEqual(withVecHow(withVecHow(red, how), "color"), red);
   for (const how of ["color", "fixed", "random", "gradient", "point", "components"]) assert.equal(vecHowOf(withVecHow(red, how)), how);
   // Numbers no colour can hold.
-  assert.deepEqual(withVecHow({ from: "literal", value: [-4, 300, 1.6] }, "color").color, [0, 255, 2, 255]);
+  assert.deepEqual(withVecHow({ from: "literal", value: [-4, 1.5, 0.5] }, "color").color, [0, 255, 128, 255]);
 });
 
 test("a curve goes straight between its points, whatever order they come in", () => {
