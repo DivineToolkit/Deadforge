@@ -303,6 +303,12 @@ impl Program {
         self.0.renderers().filter_map(drawer).collect()
     }
 
+    /// The renderers that the page draws without sprites and strips.
+    pub fn solids(&self) -> impl Iterator<Item = usize> + '_ {
+        use RendererSettings::{Cable, Light, Model, Omni, Projected};
+        self.0.renderers().filter(|(_, s)| matches!(s, Model(_) | Cable(_) | Light(_) | Omni(_) | Projected(_))).map(|(i, _)| i)
+    }
+
     pub fn models(&self) -> Vec<(usize, ModelSettings)> {
         self.0.renderers().filter_map(|(i, s)| if let RendererSettings::Model(s) = s { Some((i, s)) } else { None }).collect()
     }

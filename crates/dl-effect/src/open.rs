@@ -492,7 +492,7 @@ pub(crate) fn mark_undrawn(parts: &mut [Part], drawn: impl Fn(usize) -> bool) {
     }
 }
 
-fn lower(p: &mut Part, to: PartState, reason: String) {
+pub(crate) fn lower(p: &mut Part, to: PartState, reason: String) {
     let order = |s| [PartState::Exact, PartState::Unsure, PartState::About, PartState::Missing].iter().position(|o| *o == s);
     if order(p.state) < order(to) && p.state != PartState::Off {
         p.state = to;

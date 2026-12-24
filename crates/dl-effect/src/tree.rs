@@ -8,7 +8,7 @@ use s2_particle::{List, ParticleFile};
 use serde::Serialize;
 
 use crate::info::{Child, Counts, PartState, Plays};
-use crate::open::{child, judge_drawing, mark_undrawn};
+use crate::open::{child, judge_drawing, lower, mark_undrawn};
 use crate::sim::Program;
 use crate::Files;
 
@@ -43,12 +43,15 @@ fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
     let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
     let mut lists = program.lists(&file);
     let drawers = program.drawers();
-    let drawn: Vec<usize> = drawers.iter().map(|d| d.index).collect();
+    let solids: Vec<usize> = program.solids().collect();
     if let Some(l) = lists.last_mut() {
         for d in &drawers {
             l.parts.iter_mut().filter(|p| p.index == d.index).for_each(|p| judge_drawing(p, d, &program));
         }
-        mark_undrawn(&mut l.parts, |i| drawn.contains(&i));
+        for p in l.parts.iter_mut().filter(|p| solids.contains(&p.index)) {
+            lower(p, PartState::About, "how it looks is told once the effect is open".into());
+        }
+        mark_undrawn(&mut l.parts, |i| solids.contains(&i) || drawers.iter().any(|d| d.index == i));
     }
     let counts = Counts::of(&lists);
     let runs = |l: List| lists.iter().filter(move |x| x.key == l.key()).flat_map(|x| &x.parts).any(|p| !matches!(p.state, PartState::Missing | PartState::Off));

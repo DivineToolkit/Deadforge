@@ -579,6 +579,16 @@ fn an_index_says_what_uses_what_and_what_plays() {
 }
 
 #[test]
+fn what_draws_models_and_lights_is_not_listed_as_missing() {
+    for (renderer, plays) in [("C_OP_RenderModels", Plays::Fully), ("C_OP_RenderStandardLight", Plays::Fully), ("C_OP_RenderText", Plays::Nothing)] {
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Renderers");
+        m.push(("m_Renderers", arr(vec![class(renderer, vec![])])));
+        assert_eq!(tree(PATH, &*files(m)).unwrap().plays, plays, "{renderer}");
+    }
+}
+
+#[test]
 fn parts_say_when_they_run() {
     let mut members = burst(1, GLOW);
     members.retain(|(k, _)| *k != "m_Operators");
