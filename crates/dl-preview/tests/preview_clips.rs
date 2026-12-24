@@ -45,3 +45,32 @@ fn every_clip_of_ten_heroes_plays() {
     let all: Vec<(usize, usize)> = std::thread::scope(|t| heroes.map(|h| t.spawn(move || one(h))).into_iter().map(|j| j.join().unwrap()).collect());
     assert!(all.iter().all(|(stored, loose)| stored + loose > 50), "{all:?}");
 }
+
+/// Heroes whose guns rest at the origin hold them once they stand in the hero select clip.
+#[test]
+#[ignore = "reads the installed game"]
+fn every_hero_opens_in_its_hero_select_clip() {
+    let Some(src) = Game::open() else { return };
+    let (mut opened, mut without) = (Vec::new(), Vec::new());
+    let models: Vec<String> = src.0.entries().iter().map(|e| e.path().to_string()).filter(|p| p.starts_with("models/hero") && p.ends_with(".vmdl_c")).collect();
+    for path in models {
+        let bytes = src.resolve(&path).unwrap();
+        let graphs = s2_model::Model::parse(&bytes).ok().and_then(|m| m.anim_graphs().ok()).unwrap_or_default();
+        if !graphs.iter().any(|g| g.graph.contains("hero_ui")) {
+            continue;
+        }
+        let mut s = ModelSession::open(&bytes, &path, &src).unwrap();
+        s.add_clips(&s.opening().map(|o| o.file).into_iter().collect::<Vec<_>>());
+        let Some(o) = s.opening() else {
+            without.push(path);
+            continue;
+        };
+        let clip = s.clip_glb(o.index.unwrap_or_else(|| panic!("{path}: no {}", o.file)), &src).unwrap_or_else(|e| panic!("{path}: {e}"));
+        println!("{path}: {} {:.2} s, looping {}, additive {:?}", o.file, clip.info.duration.unwrap(), o.looping, clip.info.additive);
+        assert_eq!(clip.info.additive, Some(false), "{path}");
+        opened.push(path);
+    }
+    println!("{} open, none for {without:?}", opened.len());
+    // The rest are what heroes summon and turn into: they never stand in the hero select.
+    assert!(opened.len() >= 50 && without.len() <= 5, "{} open, not {without:?}", opened.len());
+}

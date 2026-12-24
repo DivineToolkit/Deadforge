@@ -80,6 +80,29 @@ pub struct SessionSummary {
     pub materials: Vec<MaterialInfo>,
     /// Bones that copy other bones in game (see [`crate::constraints`]); the viewer applies them.
     pub constraints: Vec<crate::constraints::BoneConstraint>,
+    /// What the hero select plays on this model, when its animation graph says so.
+    #[serde(default)]
+    pub opening: Option<Opening>,
+}
+
+/// The clip a model is first shown in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Opening {
+    /// Its file, as in the archive.
+    pub file: String,
+    /// Starts over at its end; else its last frame stays.
+    pub looping: bool,
+    /// Its number in the clip list.
+    pub index: Option<usize>,
+}
+
+/// The slot of an animation graph that stands a hero in the hero select.
+const HERO_SELECT: &str = "Hero_UI/Hero_Select/ui_hero_select";
+
+fn opening_of(graph: &[u8]) -> Option<Opening> {
+    let info = dl_vfx::anim::graph_info(graph).ok()?;
+    let slot = info.slots.into_iter().find(|s| !s.clip.is_empty() && s.used_by.iter().any(|u| u == HERO_SELECT))?;
+    Some(Opening { file: format!("{}_c", slot.clip.to_lowercase()), looping: slot.looping, index: None })
 }
 
 #[derive(Debug, Clone)]
@@ -136,7 +159,10 @@ impl SessionSummary {
         let taken = self.clips.iter().filter(|c| c.kind == ClipKind::Loose).map(|c| c.name.clone());
         let more = clips_elsewhere(model_path, taken.collect::<Vec<_>>(), clips);
         self.stats.clips += more.len();
-        for (name, _) in more {
+        for (name, path) in more {
+            if let Some(o) = self.opening.as_mut().filter(|o| o.file == path) {
+                o.index = Some(self.clips.len());
+            }
             self.clips.push(loose_info(self.clips.len(), &name));
         }
     }
@@ -148,6 +174,7 @@ pub struct ModelSession {
     /// Which stored clips add to a pose.
     additive: Vec<bool>,
     loose: Vec<LooseClip>,
+    opening: Option<Opening>,
     model_dir: String,
     model_stem: String,
     stats: ModelStats,
@@ -218,6 +245,8 @@ impl ModelSession {
             // Clips that do not read leave a model that still shows.
             let embedded = EmbeddedAnimations::parse_with(vmdl_c, max_heap.map_or_else(Default::default, s2_anim::Limits::new)).ok().flatten();
             let mut session = Self::from_parts(scene, embedded, model_path, src);
+            let graphs = model.anim_graphs().unwrap_or_default();
+            session.opening = graphs.iter().find_map(|g| opening_of(&src.resolve(&compiled(&g.graph.to_lowercase()))?));
             session.constraints = crate::constraints::model_constraints_with(vmdl_c, &names, max_heap);
             Ok(session)
         })
@@ -241,7 +270,7 @@ impl ModelSession {
         let stats = scene.stats(embedded.as_ref().map_or(0, |e| e.animations().len()) + loose.len());
         let additive =
             embedded.as_ref().map_or_else(Vec::new, |all| all.animations().iter().enumerate().map(|(i, a)| a.delta || dl_vfx::anim::holds_offsets(all, i)).collect());
-        Self { scene, embedded, additive, loose, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
+        Self { scene, embedded, additive, loose, opening: None, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
     }
 
     /// Also play these clip files of the model's skeleton, wherever they lie. They go last, so the
@@ -336,8 +365,21 @@ impl ModelSession {
             .collect()
     }
 
+    /// The clip the hero select shows this model in, with its number when the file is there.
+    pub fn opening(&self) -> Option<Opening> {
+        let o = self.opening.clone()?;
+        let index = self.loose.iter().position(|l| l.path == o.file).map(|i| self.stored().len() + i);
+        Some(Opening { index, ..o })
+    }
+
     pub fn summary(&self, src: &dyn ResourceSource) -> SessionSummary {
-        SessionSummary { stats: self.stats.clone(), clips: self.clips(), materials: self.materials(src), constraints: self.constraints.clone() }
+        SessionSummary {
+            stats: self.stats.clone(),
+            clips: self.clips(),
+            materials: self.materials(src),
+            constraints: self.constraints.clone(),
+            opening: self.opening(),
+        }
     }
 }
 
@@ -501,6 +543,35 @@ mod tests {
         assert_eq!(j["clips"][0]["kind"], "embedded");
         assert_eq!(j["stats"]["clips"], 2);
         assert!(j["materials"][0]["textures"][0]["slot"].is_string());
+    }
+
+    #[test]
+    fn a_model_opens_in_the_hero_select_clip_of_its_graph() {
+        use crate::testing::{file, list, obj, s as text};
+        let slot = |i: i64| obj(vec![("m_nDataSlotIdx", s2_kv3::Value::Int(i)), ("m_bAllowLooping", s2_kv3::Value::Bool(i == 1))]);
+        let graph = |second: &'static str| {
+            let data = obj(vec![
+                ("m_variationID", text("h")),
+                ("m_skeleton", text("models/h/h.vnmskel")),
+                ("m_resources", list(["models/h/clips/walk.vnmclip", "models/Else/ui_hero_select.vnmclip"], text)),
+                ("m_nodePaths", list(["Hero_UI/Hero_Shop/ui_shop", second], text)),
+                ("m_nodes", list([0, 1], slot)),
+            ]);
+            file(&[(s2_resource::FourCC::DATA, &data)])
+        };
+        let opening = opening_of(&graph(HERO_SELECT)).unwrap();
+        assert_eq!(opening, Opening { file: "models/else/ui_hero_select.vnmclip_c".into(), looping: true, index: None });
+        assert_eq!(opening_of(&graph("Move/walk")), None);
+
+        // Known by its file, so a cached list finds it once the clips of other folders are in.
+        let mut s = animated("models/h/h.vmdl_c", &Listing(vec!["models/h/clips/walk.vnmclip_c"]));
+        s.opening = Some(opening);
+        let mut summary = s.summary(&Fixtures);
+        assert_eq!(summary.opening.as_ref().unwrap().index, None, "no such file");
+        let more = ["models/else/ui_hero_select.vnmclip_c".to_string()];
+        summary.add_clips("models/h/h.vmdl_c", &more);
+        s.add_clips(&more);
+        assert_eq!((summary.opening.unwrap().index, s.opening().unwrap().index), (Some(3), Some(3)));
     }
 
     /// Writes what the viewer window would receive, so the UI can be tried without the game.
