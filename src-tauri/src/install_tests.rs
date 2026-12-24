@@ -2416,3 +2416,39 @@ fn a_save_that_cannot_be_read_now_keeps_its_pack() {
     pack_again(&f, &mine, 8);
     assert_eq!(super::backups::of(&pak).len(), 4);
 }
+
+/// Each session starts from the pack as it is, saves and installs: every pack stays until the creator says otherwise.
+#[test]
+fn packs_kept_for_saved_changes_are_told_and_can_be_deleted() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    let pak = f.addons().join("pak05_dir.vpk");
+    pack_again(&f, &mine, 1);
+    for n in 2..=8 {
+        session(&f, &pak, |h| {
+            h.call("edits_start_here", json!({})).ok();
+            let recolor = json!({ "mode": "pick", "color": [10 + n, 20, 200], "keepBrightness": false });
+            edit(h, "vfx_apply", json!({ "paths": [EFFECT], "recolor": recolor })).ok();
+            save(h);
+            pack_now(h);
+        });
+    }
+    let theirs = f.addons().join("pak05_dir.vpk.bak40");
+    std::fs::write(&theirs, b"somebody's").unwrap();
+    let all = super::backups::of(&pak);
+    let saves = in_the_saves(&pak).len();
+    let h = Harness::new();
+    open(&h, &f, &mine);
+    let told = |h: &Harness| h.call("game_addons", json!({})).ok().get("for_saves").cloned();
+    let bytes: u64 = all[..4].iter().map(|p| std::fs::metadata(p).unwrap().len()).sum();
+    assert_eq!((all.len(), told(&h)), (8, Some(json!({ "packs": 4, "bytes": bytes }))));
+    let lock = hold(&all[0]);
+    let r = h.call("backups_free", json!({})).ok().clone();
+    assert_eq!(r["deleted"].as_array().unwrap().len(), 3);
+    assert!(r["left"][0].as_str().unwrap().starts_with("pak05_dir.vpk.bak ("), "{r}");
+    drop(lock);
+    h.call("backups_free", json!({})).ok();
+    assert_eq!((told(&h), super::backups::of(&pak).len(), theirs.is_file()), (None, 4, true));
+    assert_eq!(in_the_saves(&pak).len(), saves, "a save is gone");
+}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asideLine, backupChoices, backupsSize, editList, editTotal, installedText, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
+import { asideLine, backupChoices, backupsSize, editList, editTotal, forSavesLine, freedText, freeQuestion, installedText, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
 
 const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0 };
 const info = (more) => ({ paks: [{ name: "pak01_dir.vpk" }, { name: "pak05_dir.vpk" }], opened: null, free: "pak02_dir.vpk", vpk: "C:/a.vpk", game: false, ...none, ...more });
@@ -136,4 +136,15 @@ test("a save that was set aside is told by its size and time", () => {
   assert.match(asideLine({ name: "a", at: AT, edits: 1 }), /^1 change, saved 22 December 2026.*14:05$/);
   assert.match(asideLine({ name: "a", at: AT, edits: 3 }), /^3 changes,/);
   assert.match(asideLine({ name: "a", at: AT }), /can't be read/);
+});
+
+test("packs kept for saved changes say how many, how much, and what deleting them costs", () => {
+  const s = { packs: 4, bytes: 5 * 1024 * 1024 };
+  assert.equal(forSavesLine(s), "4 older packs of yours, 5.0 MB, kept only for changes you saved.");
+  assert.match(forSavesLine({ ...s, packs: 1 }), /^1 older pack of yours, /);
+  const q = freeQuestion(s);
+  assert.match(q.text, /frees 5\.0 MB.*saved changes stay.*Undo and Revert can't go back/);
+  assert.equal(q.choices.find((c) => c.primary).id, "cancel");
+  assert.equal(freedText({ deleted: ["a", "b"], left: ["c (in use)"] }), "Deleted a, b. Could not delete c (in use).");
+  assert.equal(freedText({ deleted: [] }), "Nothing was deleted.");
 });

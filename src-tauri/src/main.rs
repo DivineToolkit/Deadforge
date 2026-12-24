@@ -2982,6 +2982,9 @@ struct AddonsInfo {
     /// The paks whose file from before Deadforge is in no backup.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     lost: Vec<String>,
+    /// Older packs that are kept only for saved changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    for_saves: Option<backups::ForSaves>,
     /// Saves of the opened mod that were set aside.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     asides: Vec<extra::Aside>,
@@ -3334,6 +3337,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
         paks: vec![],
         backups: Default::default(),
         lost: vec![],
+        for_saves: None,
         asides: extra::asides(&opened),
         opened: None,
         vpk: opened.display().to_string(),
@@ -3360,6 +3364,7 @@ fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
     // Also of a pak that is gone.
     info.backups = every().map(|n| (backups::listed(&state, &packs, &dir.join(&n)), n)).filter(|(b, _)| !b.is_empty()).map(|(b, n)| (n, b)).collect();
     info.lost = info.backups.iter().filter(|(n, b)| packs.lost(&state, &dir.join(n), b)).map(|(n, _)| n.clone()).collect();
+    info.for_saves = backups::for_saves(&state, &dir);
     info.dir = Some(dir.display().to_string());
     Ok(info)
 }
@@ -3992,6 +3997,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             game_addons,
             test_in_game,
             backups::backup_restore,
+            backups::backups_free,
             model_opening_glb,
             model_sources,
             model_replace,

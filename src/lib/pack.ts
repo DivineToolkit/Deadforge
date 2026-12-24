@@ -11,6 +11,8 @@ export type AddonsInfo = {
   backups?: Record<string, Backup[]>;
   /** The paks whose file from before Deadforge is in no backup. */
   lost?: string[];
+  /** Older packs of yours that are kept only for saved changes. */
+  for_saves?: ForSaves;
   /** Saved changes of the open mod that were set aside, oldest first. */
   asides?: Aside[];
   /** The mod you have open, when it is one of `paks`. */
@@ -53,6 +55,22 @@ export const backupChoices = (i: Pick<AddonsInfo, "backups">): (Backup & { pak: 
 
 /** "3, 41.2 MB" */
 export const backupsSize = (list: Backup[]) => `${list.length}, ${mb(list.reduce((n, b) => n + b.bytes, 0))}`;
+
+export type ForSaves = { packs: number; bytes: number };
+const packs = (n: number) => `${n} older pack${n === 1 ? "" : "s"} of yours`;
+export const forSavesLine = (s: ForSaves) => `${packs(s.packs)}, ${mb(s.bytes)}, kept only for changes you saved.`;
+/** What deleting them costs. */
+export const freeQuestion = (s: ForSaves): Question => ({
+  title: `Delete ${packs(s.packs)}?`,
+  text: `This frees ${mb(s.bytes)}. Your saved changes stay, for every mod, and you can still restore them. But Undo and Revert can't go back to the pack they were made on any more: they go back to the file that is there then, and doing a change again adds to what is in it.`,
+  choices: [
+    { id: "yes", label: "Delete them" },
+    { id: "cancel", label: "Cancel", primary: true },
+  ],
+});
+/** What `backups_free` did. */
+export const freedText = (r: { deleted: string[]; left?: string[] }) =>
+  (r.deleted.length ? `Deleted ${r.deleted.join(", ")}.` : "Nothing was deleted.") + (r.left ? ` Could not delete ${r.left.join(", ")}.` : "");
 
 /** What putting `b` back does to the changes you have made; "" when nothing. */
 export function putBackMoves(i: AddonsInfo, b: Backup & { pak: string }): string {

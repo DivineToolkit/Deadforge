@@ -426,22 +426,72 @@ pub fn has_saves_on(pak: &Path) -> bool {
     content_at(pak).is_some_and(|c| made_on(&extra::save_dir_for(pak)).is_none_or(|on| on.contains(&c)))
 }
 
-/// Deletes our own older backups of `pak`, but never what edits lie on. Returns the names of those deleted.
-pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
-    let all = Packs::read(pak);
+/// Our own older backups of `pak`, but never what edits lie on now, and whether saved changes were made on each.
+fn old_packs(state: &AppState, all: &Packs, made_on: Option<&BTreeSet<String>>, pak: &Path) -> Vec<(PathBuf, bool)> {
     // Only what is a pack of ours and was copied by us; a creator may make such a file too.
-    let at = |p: &Path| content_at(p).filter(|c| all.kept.get(&place(p)) == Some(c)).and_then(|c| Some(all.packs.get(&c)?.at));
+    let at = |p: &Path| content_known(state, p).filter(|c| all.kept.get(&place(p)) == Some(c)).and_then(|c| Some(all.packs.get(&c)?.at));
     let mut own: Vec<(u64, usize, PathBuf)> = of(pak).into_iter().enumerate().filter_map(|(n, p)| Some((at(&p)?, n, p))).collect();
     if own.len() <= OWN_KEPT {
         return Vec::new();
     }
     own.sort();
     let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
-    let made_on = made_on(&extra::save_dir_for(pak));
-    let needed = |p: &Path| base.as_ref().is_some_and(|b| is_same_file(b, p)) || content_at(p).is_none_or(|c| made_on.as_ref().is_none_or(|on| on.contains(&c)));
+    let needed = |p: &Path| content_known(state, p).is_none_or(|c| made_on.is_none_or(|on| on.contains(&c)));
     let old = own.len() - OWN_KEPT;
-    let old = own.into_iter().take(old).map(|(_, _, p)| p).filter(|p| !needed(p));
-    old.filter(|p| std::fs::remove_file(p).is_ok()).map(|p| file_name(&p)).collect()
+    let old = own.into_iter().take(old).map(|(_, _, p)| p).filter(|p| !base.as_ref().is_some_and(|b| is_same_file(b, p)));
+    old.map(|p| (needed(&p), p)).map(|(n, p)| (p, n)).collect()
+}
+
+/// Deletes our own older backups of `pak` that nothing lies on. Returns the names of those deleted.
+pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
+    let made_on = made_on(&extra::save_dir_for(pak));
+    let old = old_packs(state, &Packs::read(pak), made_on.as_ref(), pak).into_iter().filter(|(_, needed)| !needed);
+    old.filter(|(p, _)| std::fs::remove_file(p).is_ok()).map(|(p, _)| file_name(&p)).collect()
+}
+
+/// Older packs of ours that are there only because saved changes were made on them.
+#[derive(Serialize)]
+pub struct ForSaves {
+    packs: usize,
+    bytes: u64,
+}
+
+fn only_for_saves(state: &AppState, dir: &Path) -> Vec<PathBuf> {
+    let any = dir.join("pak01_dir.vpk");
+    let (all, made_on) = (Packs::read(&any), made_on(&extra::save_dir_for(&any)));
+    let paks = (1..=99).map(|n| dir.join(format!("pak{n:02}_dir.vpk")));
+    paks.flat_map(|p| old_packs(state, &all, made_on.as_ref(), &p)).filter(|(_, needed)| *needed).map(|(p, _)| p).collect()
+}
+
+pub fn for_saves(state: &AppState, dir: &Path) -> Option<ForSaves> {
+    let old = only_for_saves(state, dir);
+    let bytes = old.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+    (!old.is_empty()).then_some(ForSaves { packs: old.len(), bytes })
+}
+
+#[derive(Serialize)]
+pub struct Freed {
+    deleted: Vec<String>,
+    /// Those that could not be deleted, and why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    left: Vec<String>,
+}
+
+/// Deletes the packs that `for_saves` tells. The saves stay.
+#[tauri::command(async)]
+pub fn backups_free(state: State<AppState>) -> Result<Freed, String> {
+    let _one = held(&state.files);
+    let dir = super::addons_dir(&*open_archive(&state)?).ok_or("the game's addons folder was not found")?;
+    #[cfg(test)]
+    super::seams::not_the_games(&dir);
+    let mut freed = Freed { deleted: Vec::new(), left: Vec::new() };
+    for p in only_for_saves(&state, &dir) {
+        match std::fs::remove_file(&p) {
+            Ok(()) => freed.deleted.push(file_name(&p)),
+            Err(e) => freed.left.push(format!("{} ({e})", file_name(&p))),
+        }
+    }
+    Ok(freed)
 }
 
 /// Beside the save of a mod: a pack made of it, so the next session finds the mod under the pack.

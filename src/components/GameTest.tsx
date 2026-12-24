@@ -3,7 +3,7 @@ import { bringBack, invoke, saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
-import { asideLine, backupChoices, backupsSize, editTotal, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice, type TestResult } from "../lib/pack";
+import { asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice, type TestResult } from "../lib/pack";
 
 type Kept = ReturnType<typeof backupChoices>[number];
 
@@ -133,6 +133,21 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     }
   }
 
+  async function free(s: NonNullable<AddonsInfo["for_saves"]>) {
+    if ((await ask(freeQuestion(s))) !== "yes") return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await invoke<{ deleted: string[]; left?: string[] }>("backups_free");
+      setNote({ ok: !r.left, text: freedText(r) });
+    } catch (e) {
+      setNote({ ok: false, text: String(e) });
+    } finally {
+      setBusy(false);
+      void load();
+    }
+  }
+
   const box = bare ? "game-test" : "vo-pack game-test";
   const title = bare ? null : <h3 className="sec-title">Test in game</h3>;
   if (err) return <div className={box}>{title}<p className="small vfx-err">{err}</p></div>;
@@ -209,7 +224,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       {kept.length + asides.length > 0 && (
         <details className="small">
           <summary>Backups{kept.length > 0 && ` (${backupsSize(kept)})`}</summary>
-          {kept.length > 0 && <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Files that are not from Deadforge are never deleted. Of your own earlier packs the newest 3 stay for each pak; packing again deletes older ones, but not the one your saved changes were made on.</p>}
+          {kept.length > 0 && <p className="small muted">Copies of the files your packs replaced, in {info.dir}. Files that are not from Deadforge are never deleted. Of your own earlier packs the newest 3 stay for each pak. Packing again deletes older ones, except each one that changes you saved were made on.</p>}
           {(info.lost ?? []).map((pak) => (
             <p key={pak} className="small status">{pak}: no copy of what was here before Deadforge.</p>
           ))}
@@ -223,6 +238,14 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
               </button>
             </div>
           ))}
+          {info.for_saves && (
+            <div className="gt-backup">
+              <span>{forSavesLine(info.for_saves)}</span>
+              <button className="ghost" disabled={busy} onClick={() => void free(info.for_saves!)}>
+                Delete them…
+              </button>
+            </div>
+          )}
           {asides.length > 0 && <p className="small muted">Changes of this mod that you saved and that were set aside:</p>}
           {asides.map((a) => (
             <div key={a.name} className="gt-backup">
