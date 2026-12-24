@@ -1832,3 +1832,33 @@ fn a_mod_killed_before_its_save_moved_keeps_its_changes() {
     assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["base"]), (&json!(true), &json!(true)));
     assert_eq!(session(&f, &off, edits_after_load), 1);
 }
+
+#[test]
+fn a_mod_that_cannot_be_read_after_the_move_goes_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    save(&h);
+    mute(&h, LINE);
+    // What is there after the move can't be read.
+    let (there, mut n) = (off.clone(), 0);
+    let steps = at_each_step(move || {
+        n += 1;
+        if n == 2 {
+            std::fs::rename(&there, there.with_file_name("moved")).unwrap();
+            std::fs::write(&there, b"not a mod").unwrap();
+        }
+    });
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    drop(steps);
+    assert!(e.contains("was not turned off") && !e.contains("Save your changes"), "{e}");
+    assert!(pak.is_file() && !off.exists(), "{e}");
+    std::fs::rename(off.with_file_name("moved"), &pak).unwrap();
+    save(&h);
+    drop(h);
+    assert_eq!(session(&f, &pak, edits_after_load), 2, "saved as told, opened again as told, and the change is not there");
+}

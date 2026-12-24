@@ -3314,9 +3314,10 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
     let new_name = format!("pak{new_num}_dir.vpk");
     let now = to.join(&new_name);
     let save = saves::sum(&extra::save_dir_for(&was));
+    let open =
+        follow(&state, &was, &now).map_err(|e| format!("{name} was not turned {what}: it could not be read after the move ({e}). {}.", move_back(&files)))?;
     let along = extra::save_goes_along(&was, &now);
-    let gone = |e| format!("{name} was moved to {new_name}, but could not be read there: {e}. Save your changes, then open it again.");
-    if follow(&state, &was, &now).map_err(gone)? {
+    if open {
         extra::save_moved(&state, save, &now);
         let _ = app.emit("mod-moved", now.display().to_string());
     }
@@ -3326,13 +3327,16 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
 
 /// The file at `was` is at `now`: when it is the open mod, the edits go on there. False when it is not.
 fn follow(state: &AppState, was: &std::path::Path, now: &std::path::Path) -> Result<bool, String> {
-    {
-        let mut packed = held(&state.packed);
-        let old = packed.keys().find(|p| backups::same_place(p, was)).cloned();
-        if let Some(w) = old.and_then(|p| packed.remove(&p)) {
-            packed.insert(now.to_path_buf(), w);
-        }
+    let open = follow_open(state, was, now)?;
+    let mut packed = held(&state.packed);
+    let old = packed.keys().find(|p| backups::same_place(p, was)).cloned();
+    if let Some(w) = old.and_then(|p| packed.remove(&p)) {
+        packed.insert(now.to_path_buf(), w);
     }
+    Ok(open)
+}
+
+fn follow_open(state: &AppState, was: &std::path::Path, now: &std::path::Path) -> Result<bool, String> {
     loop {
         let Some(cur) = held(&state.vpk).clone() else { return Ok(false) };
         if !backups::same_place(&backups::opened_path(state, &cur), was) {
