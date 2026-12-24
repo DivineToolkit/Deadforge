@@ -55,6 +55,9 @@ pub struct At {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PartData(pub Part);
 
+/// The setting of a child that names its file.
+const CHILD_FILE: &str = "m_ChildRef";
+
 /// Positions are those when the change is made: after the ones before it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -141,6 +144,19 @@ pub struct Change {
     /// For a changed value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<Original>,
+    /// The class of a part that was put in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_class: Option<String>,
+}
+
+impl Change {
+    pub(crate) fn new(op: Op, was: Option<Original>) -> Change {
+        let part_class = match &op {
+            Op::Insert { part, .. } => Some(part.0.class().name.to_owned()),
+            _ => None,
+        };
+        Change { op, was, part_class }
+    }
 }
 
 mod list_key {
@@ -171,7 +187,7 @@ impl<'de> Deserialize<'de> for PartData {
 }
 
 impl PartData {
-    fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         let class = match &self.0.node().value {
             Val::Object(m) => m.iter().find(|(k, _)| k == "_class").and_then(|(_, n)| NodeRef::from(n).as_str().map(part_name)),
             _ => None,
@@ -260,7 +276,7 @@ fn set(o: &mut ObjectMut<'_>, name: &str, value: &Field) -> Result<Original, Fau
 
 impl On {
     /// Refuses when there is another part or child there now.
-    fn check(&self, file: &ParticleFile) -> Result<(), Why> {
+    pub(crate) fn check(&self, file: &ParticleFile) -> Result<(), Why> {
         let system = file.system();
         let (there, meant) = match self {
             On::System => return Ok(()),
@@ -277,6 +293,7 @@ impl On {
         match self {
             On::System => "the emitter".into(),
             On::Part { class, .. } => quoted(class),
+            On::Child { name, .. } if name.is_empty() => "an emitter without a file".into(),
             On::Child { name, .. } => format!("“{}”", file_name(name)),
         }
     }
@@ -307,6 +324,12 @@ impl At {
 }
 
 impl Op {
+    /// Lets the child at `index`, which starts `from` now, start `to`.
+    pub fn repoint(index: usize, from: &str, to: &str) -> Op {
+        let at = At { on: On::Child { index, name: from.to_owned() }, path: vec![Step::Field(CHILD_FILE.into())] };
+        Op::Set { at, value: Field::File { name: to.trim_end_matches("_c").to_owned() } }
+    }
+
     /// What was not done, when it is refused.
     pub(crate) fn lead(&self) -> String {
         match self {
@@ -354,6 +377,9 @@ impl Op {
         match self {
             Op::Set { at, value } => {
                 let (above, name) = at.split()?;
+                if name == "m_nMaxParticles" && matches!(value, Field::Int { value } if *value < 0) {
+                    return Err(Why::plain("There cannot be fewer than 0 particles."));
+                }
                 return on_object(file, &at.on, above, |o| set(o, name, value)).map(Some);
             }
             Op::Reset { at } => {

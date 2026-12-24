@@ -254,7 +254,7 @@ fn random_edits_of_game_files_come_back_the_same() {
         let end = all_of(&s);
         let saved: Saved = serde_json::from_str(&end.2).unwrap();
         assert!(saved.starts_from(&bytes) && saved == s.saved(), "{path}");
-        let (again, lost) = Session::restore(path, bytes, Starts::ByGame, saved, &game).unwrap_or_else(|e| panic!("{path}: {e:?}"));
+        let (again, lost) = Session::replay(path, &bytes, bytes.clone(), Starts::ByGame, saved, &game).unwrap_or_else(|e| panic!("{path}: {e:?}"));
         assert!(lost.is_empty(), "{path}: {lost:?}");
         assert!(same_values(&again.file().document().root, &s.file().document().root), "{path}: saved changes give another file");
         unlike += usize::from(again.bytes() != s.bytes());
@@ -344,4 +344,40 @@ fn two_hundred_steps_on_the_largest_file() {
     time("copy", &|| drop(s.file().clone()));
     time("show", &|| drop(s.doc()));
     time("settings", &|| drop(s.fields(&At { on: On::System, path: vec![] }).unwrap()));
+}
+
+/// Parts of one game file go into another, or are refused with a reason; and what the game uses can be added new.
+#[test]
+#[ignore = "reads the installed game"]
+fn parts_of_game_files_go_into_others() {
+    let (game, names) = game();
+    let open = |p: &String| Session::open(p, game.read(p).unwrap().into(), Starts::ByGame).ok();
+    let (mut taken, mut reasons, mut used) = (0, BTreeMap::<String, usize>::new(), BTreeMap::<(String, String), usize>::new());
+    let mut host: Option<Session> = None;
+    for path in names.iter().step_by(15) {
+        let Some(s) = open(path) else { continue };
+        for l in s.doc().lists {
+            let list = List::from_key(l.list).unwrap();
+            for p in l.parts {
+                *used.entry((l.list.to_owned(), p.class.clone())).or_default() += 1;
+                let part = s.part(&On::Part { list, index: p.index, class: p.class.clone() }).unwrap();
+                let Some(host) = &mut host else { continue };
+                match host.plan("take", vec![Op::Insert { list, index: 0, part: part.clone() }], &game) {
+                    Ok(plan) => {
+                        taken += 1;
+                        assert!(plan.is_change() && host.part_fields(list, &part).is_ok(), "{path}: {}", p.class);
+                    }
+                    Err(e) => *reasons.entry(e.said.split_once(". ").unwrap().1.to_owned()).or_default() += 1,
+                }
+            }
+        }
+        host = Some(s);
+    }
+    println!("{taken} parts taken; refused {reasons:#?}");
+    let newest = names.iter().filter_map(open).max_by_key(|s| (s.doc().behavior_version, s.addable(List::Renderers).len())).unwrap();
+    let offered: Vec<(String, String)> =
+        List::ALL.iter().flat_map(|l| newest.addable(*l).into_iter().map(|p| (l.key().to_owned(), p.class.to_owned()))).collect();
+    let missing: Vec<_> = used.iter().filter(|(k, _)| !offered.contains(k)).collect();
+    println!("{} classes offered, {} used by these files, not offered: {missing:#?}", offered.len(), used.len());
+    assert!(taken > 5000);
 }

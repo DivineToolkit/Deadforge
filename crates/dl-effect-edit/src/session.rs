@@ -102,7 +102,7 @@ pub struct Saved {
 }
 
 /// A saved change that does not fit the file any more.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Lost {
     pub change: Change,
     pub why: Refusal,
@@ -110,7 +110,7 @@ pub struct Lost {
 
 const NOT_OPENED: &str = "This effect cannot be edited.";
 
-fn read(bytes: &[u8]) -> Result<ParticleFile, Why> {
+pub(crate) fn read(bytes: &[u8]) -> Result<ParticleFile, Why> {
     let damaged = |e: s2_particle::Error| Why::detailed("Its file is damaged or too old for the game.", e);
     let mut f = ParticleFile::read(bytes).map_err(damaged)?;
     f.upgrade().map_err(damaged)?;
@@ -153,27 +153,6 @@ impl Session {
         Ok(s)
     }
 
-    /// Makes saved changes again on `bytes`, which may be another version of the file. Those that do not fit are left out
-    /// and told. They count as one step.
-    pub fn restore(path: &str, bytes: Bytes, starts: Starts, saved: Saved, files: &dyn Files) -> Result<(Session, Vec<Lost>), Refusal> {
-        let mut s = Session::open(path, bytes, starts)?;
-        let (mut file, mut lost, mut made) = (s.file.clone(), Vec::new(), Vec::new());
-        for change in saved.changes.into_iter().map(Arc::unwrap_or_clone) {
-            let mut next = file.clone();
-            match change.op.apply(&mut next, starts) {
-                // Another version of the file may have held another value.
-                Ok(was) => {
-                    file = next;
-                    made.push(Change { op: change.op, was });
-                }
-                Err(why) => lost.push(Lost { change, why }),
-            }
-        }
-        let p = s.finish("restore saved changes", file, made, files).map_err(|w| w.refuse("The saved changes were not made again."))?;
-        s.commit(p);
-        Ok((s, lost))
-    }
-
     /// Works out one step: every change or none. The session stays as it is until [`Session::commit`].
     pub fn plan(&self, label: &str, ops: Vec<Op>, files: &dyn Files) -> Result<Planned, Refusal> {
         let several = ops.len() > 1;
@@ -191,12 +170,12 @@ impl Session {
         };
         for op in ops {
             let was = op.apply(&mut file, self.starts).map_err(whole)?;
-            made.push(Change { op, was });
+            made.push(Change::new(op, was));
         }
         self.finish(label, file, made, files).map_err(|w| w.refuse(&lead))
     }
 
-    fn finish(&self, label: &str, file: ParticleFile, made: Vec<Change>, files: &dyn Files) -> Result<Planned, Why> {
+    pub(crate) fn finish(&self, label: &str, file: ParticleFile, made: Vec<Change>, files: &dyn Files) -> Result<Planned, Why> {
         if same_values(&self.file.document().root, &file.document().root) {
             let (state, file, report) = (self.now.clone(), self.file.clone(), self.report.clone());
             return Ok(Planned { label: label.to_owned(), start: self.start_hash.clone(), state, file, report, changed: false, notes: Vec::new() });
@@ -339,7 +318,7 @@ fn listed(all: &[Arc<Change>]) -> Vec<Change> {
             Some(i) => {
                 let was = out.remove(i).was;
                 if !was.as_ref().is_some_and(|w| c.op.restores(w)) {
-                    out.insert(i, Change { op: c.op.clone(), was });
+                    out.insert(i, Change::new(c.op.clone(), was));
                 }
             }
             None if c.was.as_ref().is_some_and(|w: &Original| c.op.restores(w)) => {}
@@ -350,6 +329,15 @@ fn listed(all: &[Arc<Change>]) -> Vec<Change> {
 }
 
 impl Saved {
+    /// No changes yet to the file `start`.
+    pub fn none(start: &[u8]) -> Saved {
+        Saved { start: hash(start), changes: Vec::new() }
+    }
+
+    pub(crate) fn into_changes(self) -> impl Iterator<Item = Change> {
+        self.changes.into_iter().map(Arc::unwrap_or_clone)
+    }
+
     /// Whether they were made on this very file.
     pub fn starts_from(&self, bytes: &[u8]) -> bool {
         self.start == hash(bytes)

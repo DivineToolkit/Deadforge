@@ -369,7 +369,7 @@ fn saved_changes_are_made_again() {
     let saved: Saved = serde_json::from_str(&text).unwrap();
     assert_eq!(saved, s.saved());
     assert!(saved.starts_from(s.start()) && !saved.starts_from(b"x"));
-    let (mut again, lost) = Session::restore(PATH, s.start().clone(), Starts::ByGame, saved.clone(), &files).unwrap();
+    let (mut again, lost) = Session::replay(PATH, s.start(), s.start().clone(), Starts::ByGame, saved.clone(), &files).unwrap();
     assert_eq!(lost, []);
     assert!(same_values(&again.file().document().root, &s.file().document().root));
     assert_eq!(again.saved(), s.saved());
@@ -378,11 +378,123 @@ fn saved_changes_are_made_again() {
 
     // In a new version of the file the sphere is gone.
     let newer = file(&[(List::Initializers, "C_INIT_RingWave"), (List::Initializers, "C_INIT_RandomColor")], &[]);
-    let (new, lost) = Session::restore(PATH, newer.write().unwrap().into(), Starts::ByGame, saved, &files).unwrap();
+    let (new, lost) = Session::replay(PATH, s.start(), newer.write().unwrap().into(), Starts::ByGame, saved, &files).unwrap();
     assert_eq!(lost.len(), 1);
     assert!(lost[0].why.said.starts_with("The “radius max” of “Create within sphere transform” was not changed."));
     assert_eq!(classes(&new, List::Initializers), ["C_INIT_RandomColor", "C_INIT_RingWave"]);
     assert_eq!(classes(&new, List::Operators), ["C_OP_FadeOutSimple"]);
+}
+
+/// The radius of each sphere, `None` where nothing is stored.
+fn radii(s: &Session) -> Vec<Option<Value>> {
+    let system = s.file().system();
+    system.functions(List::Initializers).iter().filter_map(|e| e.function()).map(|f| f.typed().unwrap().get("m_fRadiusMax").ok().flatten()).collect()
+}
+
+#[test]
+fn on_a_newer_file_changes_find_the_part_they_were_made_to() {
+    let files = files();
+    let spheres = |n: usize| -> Vec<(List, &str)> { vec![(List::Initializers, "C_INIT_CreateWithinSphereTransform"); n] };
+    let size = |i, v| set(part(List::Initializers, i, "C_INIT_CreateWithinSphereTransform"), &["m_fRadiusMax"], Field::FloatInput(FloatIn::literal(v)));
+    let mut s = session_of(&file(&spheres(2), &[SMOKE]), Starts::ByGame);
+    s.apply("a", vec![size(1, 7.0), Op::Turn { target: smoke(), enabled: false }], &files).unwrap();
+    // Another part came before them.
+    let newer: Vec<_> = [vec![(List::Initializers, "C_INIT_RandomColor")], spheres(2)].concat();
+    let (new, lost) = Session::replay(PATH, s.start(), file(&newer, &[SMOKE]).write().unwrap().into(), Starts::ByGame, s.saved(), &files).unwrap();
+    assert_eq!(lost, []);
+    assert!(radii(&new)[0].is_none() && radii(&new)[1].is_none() && radii(&new)[2].is_some());
+    assert!(matches!(&new.changes()[0].op, Op::Set { at, .. } if at.on == part(List::Initializers, 2, "C_INIT_CreateWithinSphereTransform")));
+    // With one more of them nobody knows which it was.
+    let (new, lost) = Session::replay(PATH, s.start(), file(&spheres(3), &[]).write().unwrap().into(), Starts::ByGame, s.saved(), &files).unwrap();
+    assert!(!new.is_changed());
+    let said: Vec<&str> = lost.iter().map(|l| l.why.said.as_str()).collect();
+    let why = "The new version of the file does not have it, or has another number of them, so it is not sure which one is meant.";
+    assert_eq!(said, [format!("The “radius max” of “Create within sphere transform” was not changed. {why}"), format!("“smoke” was not turned off. {why}")]);
+    assert!(lost.iter().all(|l| !l.why.reopen));
+}
+
+#[test]
+fn a_child_without_a_file_is_found_again() {
+    let files = files();
+    let mut f = file(&[], &[SMOKE]);
+    Op::Reset { at: at(smoke(), &["m_ChildRef"]) }.apply(&mut f, Starts::ByGame).unwrap();
+    let nameless = On::Child { index: 0, name: String::new() };
+    let mut s = session_of(&f, Starts::ByGame);
+    assert_eq!(s.file().system().children()[0].name(), None);
+    s.apply("a", vec![Op::Turn { target: nameless, enabled: false }], &files).unwrap();
+    let (new, lost) = Session::replay(PATH, s.start(), s.start().clone(), Starts::ByGame, s.saved(), &files).unwrap();
+    assert_eq!((lost, new.changes()), (vec![], s.changes()));
+}
+
+#[test]
+fn one_change_the_newer_game_refuses_costs_no_other() {
+    let (mut s, all) = (session(), files());
+    s.apply("a", vec![most(24), Op::AddChild { index: 9, name: "particles/other.vpcf".into() }], &{
+        let mut f = files();
+        f.0.insert("particles/other.vpcf_c".into(), file(&[], &[]).write().unwrap());
+        f
+    })
+    .unwrap();
+    // The other effect is gone from the game.
+    let (new, lost) = Session::replay(PATH, s.start(), s.start().clone(), Starts::ByGame, s.saved(), &all).unwrap();
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].why.said, "“other” was not added. The effect would need “particles/other.vpcf”, and neither the game nor your mod has it.");
+    assert_eq!(new.changes().len(), 1);
+    let e = Session::replay(PATH, b"x", s.start().clone(), Starts::ByGame, s.saved(), &all).unwrap_err();
+    assert_eq!(e.said, "Your changes were not made again. The list of changes belongs to another file.");
+}
+
+#[test]
+fn a_new_part_of_every_offered_class_goes_in_and_shows_its_settings() {
+    let (mut s, files) = (session(), files());
+    for list in List::ALL {
+        let all = s.addable(list);
+        assert!(!all.is_empty(), "{list:?}");
+        assert!(all.iter().all(|p| p.class.starts_with("C_")), "{all:?}");
+        for p in all {
+            let fields = s.part_fields(list, &p.part).unwrap();
+            assert!(fields.iter().all(|f| f.state != ValueState::Stored), "{}", p.class);
+            s.apply("add", vec![Op::Insert { list, index: 99, part: p.part }], &files).unwrap_or_else(|e| panic!("{}: {e:?}", p.class));
+            assert_eq!(classes(&s, list).last().unwrap(), p.class);
+            s.undo().unwrap();
+        }
+    }
+    let sprites = s.addable(List::Renderers).into_iter().find(|p| p.class == "C_OP_RenderSprites").unwrap();
+    assert_eq!(sprites.name, "Render sprites");
+    let e = s.part_fields(List::Operators, &sprites.part).unwrap_err();
+    assert_eq!(e.said, "“Render sprites” cannot be added here. “Render sprites” does not belong there. It goes under “How it is drawn”.");
+}
+
+#[test]
+fn a_part_of_another_effect_comes_with_its_settings() {
+    let (mut s, files) = (session(), files());
+    let mut other = session_of(&file(&[(List::Initializers, "C_INIT_CreateWithinSphereTransform")], &[SMOKE]), Starts::ByGame);
+    other.apply("size", vec![set(sphere(), &["m_fRadiusMax"], Field::FloatInput(FloatIn::literal(7.0)))], &files).unwrap();
+    let taken = other.part(&sphere()).unwrap();
+    let shown = s.part_fields(List::Initializers, &taken).unwrap();
+    let radius = shown.iter().find(|f| f.field == "m_fRadiusMax").unwrap();
+    assert_eq!((radius.state, &radius.value), (ValueState::Stored, &Some(Field::FloatInput(FloatIn::literal(7.0)))));
+    s.apply("take", vec![Op::Insert { list: List::Initializers, index: 1, part: taken.clone() }], &files).unwrap();
+    assert_eq!(s.part(&part(List::Initializers, 1, "C_INIT_CreateWithinSphereTransform")).unwrap(), taken);
+    assert!(s.part(&part(List::Initializers, 9, "C_INIT_RingWave")).unwrap_err().reopen);
+    let child = other.part(&smoke()).unwrap();
+    s.apply("child", vec![Op::InsertChild { index: 9, child }], &files).unwrap();
+    assert_eq!(s.doc().children.len(), 2);
+}
+
+#[test]
+fn a_child_can_start_another_file() {
+    let (mut s, mut files) = (session(), files());
+    let own = files.0[&compiled(SMOKE)].clone();
+    files.0.insert("particles/deadforge/a/smoke.vpcf_c".into(), own);
+    s.apply("own", vec![Op::repoint(0, SMOKE, "particles/deadforge/a/smoke.vpcf_c")], &files).unwrap();
+    assert_eq!(s.doc().children[0].name, "particles/deadforge/a/smoke.vpcf");
+    refused(
+        &mut s,
+        vec![Op::repoint(0, "particles/deadforge/a/smoke.vpcf", "particles/gone.vpcf_c")],
+        &files,
+        "The “child ref” of “smoke” was not changed. The effect would need “particles/gone.vpcf”, and neither the game nor your mod has it.",
+    );
 }
 
 #[test]
@@ -431,6 +543,85 @@ fn open_points_come_first_and_missing_files_are_told() {
     );
     m.0.insert(compiled(SMOKE), smoke.write().unwrap());
     assert_eq!(s.judge(&m).0, []);
+}
+
+/// Each number of an input is another one, so none can take the place of another.
+#[test]
+fn inputs_come_back_as_they_were_put_in() {
+    let n = |name: &str| Choice::Name(name.into());
+    let bias = || Bias { shape: n("PF_BIAS_TYPE_GAIN"), parameter: 0.25 };
+    let key = |x, y, slope_in, slope_out| Key { x, y, slope_in, slope_out };
+    let curve = Curve {
+        keys: vec![key(0.0, 1.0, 2.0, 3.0), key(0.5, 4.0, 5.0, 6.0)],
+        tangents: vec![("CURVE_TANGENT_FREE".into(), "CURVE_TANGENT_LINEAR".into()), ("CURVE_TANGENT_LINEAR".into(), "CURVE_TANGENT_FREE".into())],
+        min: [0.0, 1.0],
+        max: [0.5, 4.0],
+    };
+    let noise = Noise {
+        position_attribute: 2,
+        point: 5,
+        output: [1.0, 2.0],
+        scale: 3.0,
+        offset_rate: [4.0, 5.0, 6.0],
+        offset: 7.0,
+        octaves: 2,
+        turbulence: n("PF_NOISE_TURB_FEEDBACK"),
+        turbulence_scale: 8.0,
+        turbulence_mix: 0.75,
+        shape: n("PF_NOISE_TYPE_SIMPLEX"),
+        modifier: n("PF_NOISE_MODIFIER_LINES"),
+    };
+    let mode = || n("PF_INPUT_MODE_LOOPED");
+    let random = |sign_flip| Source::Random { min: 1.0, max: 2.0, mode: n("PF_RANDOM_MODE_VARYING"), seed: 3, sign_flip };
+    let all = [
+        FloatIn { source: random(true), map: Map::Direct },
+        FloatIn { source: random(false), map: Map::Times { factor: 4.0 } },
+        FloatIn {
+            source: Source::RandomBiased { min: 1.0, max: 2.0, mode: n("PF_RANDOM_MODE_VARYING"), seed: 3, sign_flip: true, bias: bias() },
+            map: Map::Direct,
+        },
+        FloatIn { source: Source::Noise(noise), map: Map::Direct },
+        FloatIn { source: Source::ParticleNumber { reverse: true }, map: Map::Mod { divisor: 5.0 } },
+        FloatIn { source: Source::VectorAttribute { attribute: 6, component: 2 }, map: Map::Remap { input: [1.0, 2.0], output: [3.0, 4.0], mode: mode() } },
+        FloatIn {
+            source: Source::Point { point: 7, component: 1 },
+            map: Map::RemapBiased { input: [1.0, 2.0], output: [3.0, 4.0], mode: mode(), bias: bias() },
+        },
+        FloatIn { source: Source::ParticleLife, map: Map::Curve { curve, mode: mode() } },
+        FloatIn { source: Source::EffectAge, map: Map::Notched { range: [1.0, 2.0], outside: 3.0, inside: 4.0 } },
+    ];
+    let between = |clamped| VecIn::Between {
+        input: Box::new(FloatIn { source: Source::ParticleLife, map: Map::Direct }),
+        range: [1.0, 2.0],
+        output: [[3.0, 4.0, 5.0], [6.0, 7.0, 8.0]],
+        clamped,
+    };
+    let vectors = [
+        between(true),
+        between(false),
+        VecIn::Random { min: [1.0, 2.0, 3.0], max: [4.0, 5.0, 6.0] },
+        VecIn::RandomOffset { min: [1.0, 2.0, 3.0], max: [4.0, 5.0, 6.0], attribute: 21, scale: [7.0, 8.0, 9.0] },
+        VecIn::PointDelta { point: 5, to: 6 },
+    ];
+    let floats = all.into_iter().map(|f| ("m_fRadiusMax", Field::FloatInput(f)));
+    for (name, value) in floats.chain(vectors.into_iter().map(|input| ("m_vecDistanceBias", Field::VecInput { input }))) {
+        let (mut s, files) = (session(), files());
+        s.apply("input", vec![set(sphere(), &[name], value.clone())], &files).unwrap_or_else(|e| panic!("{value:?}: {e:?}"));
+        let again = Session::open(PATH, s.bytes().clone(), Starts::ByGame).unwrap();
+        let shown = again.fields(&at(sphere(), &[])).unwrap();
+        assert_eq!(shown.iter().find(|f| f.field == name).unwrap().value, Some(value));
+    }
+}
+
+#[test]
+fn a_duplicate_comes_after_the_first_one_and_may_wait_for_the_end() {
+    let (mut s, files) = (session(), files());
+    s.apply("end", vec![Op::Duplicate { target: smoke() }, set(On::Child { index: 1, name: SMOKE.into() }, &["m_bEndCap"], Field::Bool { on: true })], &files)
+        .unwrap();
+    assert_eq!(s.doc().children.iter().map(|c| (c.index, c.end_cap)).collect::<Vec<_>>(), [(0, false), (1, true)]);
+    s.apply("one", vec![Op::Turn { target: smoke(), enabled: false }, Op::Duplicate { target: smoke() }], &files).unwrap();
+    assert_eq!(s.doc().children.iter().map(|c| (c.enabled, c.end_cap)).collect::<Vec<_>>(), [(false, false), (false, false), (true, true)]);
+    refused(&mut s, vec![most(-5)], &files, "The “max particles” of the emitter was not changed. There cannot be fewer than 0 particles.");
 }
 
 #[test]

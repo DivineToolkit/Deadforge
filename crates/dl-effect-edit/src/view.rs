@@ -1,7 +1,7 @@
 //! The effect as the page shows it for editing.
 
 use s2_particle::schema::{schema, Type};
-use s2_particle::typed::Effective;
+use s2_particle::typed::{Effective, ObjectRef};
 use s2_particle::List;
 use serde::Serialize;
 
@@ -191,36 +191,37 @@ impl Session {
 
     /// Every setting of what `at` leads to, those at their default too. An empty path is the part, child or emitter itself.
     pub fn fields(&self, at: &At) -> Result<Vec<FieldView>, Refusal> {
-        look(self.file(), at, |o| {
-            let o = o.as_ref();
-            let top = at.on == On::System && at.path.is_empty();
-            let own = |name: &str| top && (name == "m_Children" || name == VERSION || List::from_key(name).is_some());
-            let mut out: Vec<FieldView> = Vec::new();
-            for (_, f) in schema().fields(o.class().name) {
-                if own(f.name) || out.iter().any(|x| x.field == f.name) {
-                    continue;
-                }
-                let (state, value) = match o.effective(f.name) {
-                    Ok(Effective::Stored(v)) => (ValueState::Stored, Field::of(&v)),
-                    Ok(Effective::Default(v, _)) => (ValueState::Default, Field::of(&v)),
-                    Ok(Effective::Unknown) => (ValueState::Unknown, None),
-                    Err(_) => (ValueState::Unreadable, None),
-                };
-                // Stored as something this version has no form for.
-                let state = if value.is_none() && state != ValueState::Unknown { ValueState::Unreadable } else { state };
-                let items = if let Type::Vec(item) = f.ty { Some(takes(*item)) } else { None };
-                out.push(FieldView {
-                    field: f.name,
-                    name: field_name(f.name),
-                    takes: takes(f.ty),
-                    items,
-                    per_particle: per_particle(f.ty),
-                    state,
-                    value,
-                    choices: choices(f.ty),
-                });
-            }
-            out
-        })
+        let top = at.on == On::System && at.path.is_empty();
+        look(self.file(), at, |o| views(o.as_ref(), |name| top && (name == "m_Children" || name == VERSION || List::from_key(name).is_some())))
     }
+}
+
+/// Every setting of an object but those `left_out` names.
+pub(crate) fn views(o: ObjectRef<'_>, left_out: impl Fn(&str) -> bool) -> Vec<FieldView> {
+    let mut out: Vec<FieldView> = Vec::new();
+    for (_, f) in schema().fields(o.class().name) {
+        if left_out(f.name) || out.iter().any(|x| x.field == f.name) {
+            continue;
+        }
+        let (state, value) = match o.effective(f.name) {
+            Ok(Effective::Stored(v)) => (ValueState::Stored, Field::of(&v)),
+            Ok(Effective::Default(v, _)) => (ValueState::Default, Field::of(&v)),
+            Ok(Effective::Unknown) => (ValueState::Unknown, None),
+            Err(_) => (ValueState::Unreadable, None),
+        };
+        // Stored as something this version has no form for.
+        let state = if value.is_none() && state != ValueState::Unknown { ValueState::Unreadable } else { state };
+        let items = if let Type::Vec(item) = f.ty { Some(takes(*item)) } else { None };
+        out.push(FieldView {
+            field: f.name,
+            name: field_name(f.name),
+            takes: takes(f.ty),
+            items,
+            per_particle: per_particle(f.ty),
+            state,
+            value,
+            choices: choices(f.ty),
+        });
+    }
+    out
 }
