@@ -336,7 +336,9 @@ impl Runner {
         // Radius over distance at which fading for being near starts.
         let mut unfaded = 0.0_f32;
         let (mut tick, mut most_shown) = (0, 0.0_f32);
-        while self.state.seconds() < SECONDS && started.elapsed() < BUDGET {
+        // On a busy machine, what draws late needs longer.
+        let patience = |p: &Probe| if p.most_drawn == 0 { BUDGET * 5 } else { BUDGET };
+        while self.state.seconds() < SECONDS && started.elapsed() < patience(&p) {
             self.state.step(1.0 / self.rate);
             self.draw();
             tick += 1;
