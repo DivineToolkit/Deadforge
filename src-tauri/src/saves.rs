@@ -167,17 +167,35 @@ fn unreadable(m: &Save) -> Result<(), String> {
     Ok(())
 }
 
-/// Moves the save in `dir` to a name of its own beside it.
+/// Moves the save in `dir` to a name of its own beside it. Returns where the work is then.
 pub fn set_aside(dir: &Path) -> Result<PathBuf, String> {
     move_aside(dir, dir)
 }
 
-/// Moves the save in `from` to the next free name beside the save folder `dir`.
+/// Moves the save in `from` to the next free name beside the save folder `dir`. When the same work lies there already, that copy stays the only one.
 pub fn move_aside(from: &Path, dir: &Path) -> Result<PathBuf, String> {
-    let last = asides(dir).last().and_then(|p| aside_no(dir, p)).unwrap_or(0);
+    let there = asides(dir);
+    let fail = |e: std::io::Error| format!("the changes you saved before could not be moved aside: {e}");
+    if let Some(same) = there.iter().rev().find(|a| is_copy(a, from)) {
+        super::backups::join_notes(from, same)?;
+        std::fs::remove_dir_all(from).map_err(fail)?;
+        return Ok(same.clone());
+    }
+    let last = there.last().and_then(|p| aside_no(dir, p)).unwrap_or(0);
     let to = dir.with_file_name(format!("{}{ASIDE}{}", name_of(dir), last + 1));
-    std::fs::rename(from, &to).map_err(|e| format!("the changes you saved before could not be moved aside: {e}"))?;
+    std::fs::rename(from, &to).map_err(fail)?;
     Ok(to)
+}
+
+/// What is saved in `dir` and on which mod, whatever its place then and the app that wrote it.
+fn work(dir: &Path) -> Option<serde_json::Value> {
+    let mut m: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?;
+    Some([m["mod"].take(), m["edits"].take()].into_iter().collect())
+}
+
+/// Whether the save in `aside` can be read and holds the same work as the one in `dir`.
+fn is_copy(aside: &Path, dir: &Path) -> bool {
+    work(dir).is_some_and(|w| work(aside) == Some(w)) && read(aside).is_ok()
 }
 
 const ASIDE: &str = ".aside";

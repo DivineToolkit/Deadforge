@@ -1701,3 +1701,66 @@ fn the_file_saved_changes_were_made_on_stays_under_its_old_number() {
     assert!(left.len() < 8, "older packs still go: {left:?}");
     assert_eq!(session(&f, &new, state)["own_pack"]["base"], true);
 }
+
+#[test]
+fn copies_of_the_same_save_do_not_pile_up() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+    });
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    mute(&h, LINE);
+    h.call("edits_load", json!({})).ok();
+    let round = || {
+        h.call("undo", json!({})).ok();
+        let first = save(&h);
+        h.call("redo", json!({})).ok();
+        [first, save(&h)].map(|s| PathBuf::from(s["set_aside"].as_str().unwrap()))
+    };
+    for _ in 0..5 {
+        let there = round();
+        assert!(there.iter().all(|d| super::saves::read(d).is_ok()), "it is told where the copy is");
+    }
+    assert_eq!(asides(&h).len(), 2);
+    assert_eq!(in_the_saves(&pak), [(1, 0), (1, 0), (0, 1)]);
+    // One that can't be read is no copy.
+    let dir = crate::extra::save_dir_for(&pak);
+    std::fs::remove_dir_all(super::saves::asides(&dir)[0].join("blobs")).unwrap();
+    round();
+    assert_eq!(super::saves::asides(&dir).iter().filter(|d| super::saves::read(d).is_ok_and(|e| e.vfx_edits.len() == 1)).count(), 1);
+}
+
+#[test]
+fn copies_of_the_same_save_push_no_pack_out() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let once = installed(&f, &pak);
+    session(&f, &pak, |h| {
+        h.call("edits_start_here", json!({})).ok();
+        mute(h, LINE);
+        save(h);
+    });
+    // The save on the pack is set aside for the older one.
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    let a = asides(&h);
+    bring_back(&h, &a[0].0);
+    for _ in 0..3 {
+        h.call("undo", json!({})).ok();
+        mute(&h, OTHER_LINE);
+        save(&h);
+        h.call("edits_load", json!({})).ok();
+        h.call("undo", json!({})).ok();
+        save(&h);
+    }
+    drop(h);
+    for n in 1..=6 {
+        pack_again(&f, &with_effect(&f, "one_dir.vpk"), n);
+    }
+    assert!(super::backups::of(&pak).iter().any(|p| packed_color(p) == once), "the pack a set-aside save was made on is deleted");
+}
