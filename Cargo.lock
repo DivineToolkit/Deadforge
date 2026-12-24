@@ -635,6 +635,7 @@ dependencies = [
  "crc32fast",
  "dl-data",
  "dl-effect",
+ "dl-effect-edit",
  "dl-game",
  "dl-preview",
  "dl-vfx",
@@ -801,6 +802,22 @@ dependencies = [
  "s2-texture",
  "s2-vpk",
  "serde",
+]
+
+[[package]]
+name = "dl-effect-edit"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "blake3",
+ "bytes",
+ "s2-kv3",
+ "s2-particle",
+ "s2-particle-sim",
+ "s2-testkit",
+ "s2-vpk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

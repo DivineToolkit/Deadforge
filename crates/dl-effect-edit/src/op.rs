@@ -1,0 +1,467 @@
+//! The changes a step is made of.
+
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use s2_kv3::{NodeRef, Val};
+use s2_particle::schema::{schema, Type};
+use s2_particle::typed::{ObjectMut, Part, Value, ValueError};
+use s2_particle::{List, ParticleFile};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::field::Field;
+use crate::refusal::{field_name, file_name, part_name, quoted, Refusal, Why};
+use crate::session::Starts;
+
+const OFF: &str = "m_bDisableOperator";
+const CHILD_OFF: &str = "m_bDisableChild";
+const CHILDREN: &str = "m_Children";
+const NO_SETTING: &str = "parts and children are changed one by one, not as a setting";
+
+/// What a change is made to. Class and name say which part or child the page means: at another place now, it is not touched.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "on", rename_all = "snake_case")]
+pub enum On {
+    /// The emitter's own settings.
+    System,
+    Part {
+        #[serde(with = "list_key")]
+        list: List,
+        index: usize,
+        class: String,
+    },
+    Child {
+        index: usize,
+        name: String,
+    },
+}
+
+/// One step into nested settings: a field, or an item of a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Step {
+    Item(usize),
+    Field(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct At {
+    #[serde(flatten)]
+    pub on: On,
+    pub path: Vec<Step>,
+}
+
+/// A part, child or list item as stored; goes as text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartData(pub Part);
+
+/// Positions are those when the change is made: after the ones before it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Op {
+    Set {
+        at: At,
+        value: Field,
+    },
+    /// Takes the stored value out, so the game uses its own default.
+    Reset {
+        at: At,
+    },
+    /// The engine's own switch of a part or child.
+    Turn {
+        target: On,
+        enabled: bool,
+    },
+    /// Puts in a whole part; past the end is the end.
+    Insert {
+        #[serde(with = "list_key")]
+        list: List,
+        index: usize,
+        part: PartData,
+    },
+    InsertChild {
+        index: usize,
+        child: PartData,
+    },
+    /// Starts another effect with this one.
+    AddChild {
+        index: usize,
+        name: String,
+    },
+    /// Copies a part or child to the place after it.
+    Duplicate {
+        target: On,
+    },
+    Remove {
+        target: On,
+    },
+    Move {
+        target: On,
+        to: usize,
+    },
+    /// Adds an item to the list at `at`: an empty one without `item`.
+    AddItem {
+        at: At,
+        index: usize,
+        item: Option<PartData>,
+    },
+    RemoveItem {
+        at: At,
+        index: usize,
+    },
+    MoveItem {
+        at: At,
+        index: usize,
+        to: usize,
+    },
+    /// Gives control points other numbers, all at once: old and new.
+    Renumber {
+        points: Vec<(i64, i64)>,
+    },
+}
+
+/// What was stored before a value was changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Original {
+    /// Nothing: the game used its default.
+    Unset,
+    Stored {
+        value: Box<Field>,
+    },
+    /// Something this version cannot show.
+    Unreadable,
+}
+
+/// A change that was made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    #[serde(flatten)]
+    pub op: Op,
+    /// For a changed value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<Original>,
+}
+
+mod list_key {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(l: &List, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(l.key())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<List, D::Error> {
+        let key = String::deserialize(d)?;
+        List::from_key(&key).ok_or_else(|| de::Error::custom(format!("{key} is no list of parts")))
+    }
+}
+
+impl Serialize for PartData {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let bytes = self.0.to_bytes().map_err(serde::ser::Error::custom)?;
+        s.serialize_str(&STANDARD.encode(bytes))
+    }
+}
+
+impl<'de> Deserialize<'de> for PartData {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let bytes = STANDARD.decode(String::deserialize(d)?).map_err(de::Error::custom)?;
+        Part::from_bytes(&bytes).map(PartData).map_err(de::Error::custom)
+    }
+}
+
+impl PartData {
+    fn name(&self) -> String {
+        let class = match &self.0.node().value {
+            Val::Object(m) => m.iter().find(|(k, _)| k == "_class").and_then(|(_, n)| NodeRef::from(n).as_str().map(part_name)),
+            _ => None,
+        };
+        class.unwrap_or_else(|| "The part".into())
+    }
+}
+
+/// An error and the type of the field it is about.
+struct Fault(ValueError, Option<Type>);
+
+impl From<ValueError> for Fault {
+    fn from(e: ValueError) -> Self {
+        Fault(e, None)
+    }
+}
+
+/// Runs `f` on the object a path leads to. An embedded object that is not stored is stored as its default first.
+fn within<R>(o: &mut ObjectMut<'_>, path: &[Step], f: impl FnOnce(&mut ObjectMut<'_>) -> Result<R, Fault>) -> Result<R, Fault> {
+    match path {
+        [] => f(o),
+        [Step::Field(k), Step::Item(i), rest @ ..] => within(&mut o.item(k, *i)?, rest, f),
+        [Step::Field(k), rest @ ..] => within(&mut o.object(k)?, rest, f),
+        [Step::Item(i), ..] => Err(ValueError::NotAnObject(format!("[{i}]")).into()),
+    }
+}
+
+/// The parts and children have changes of their own.
+fn is_own_list(on: &On, path: &[Step]) -> bool {
+    matches!((on, path), (On::System, [Step::Field(k), ..]) if k == CHILDREN || List::from_key(k).is_some())
+}
+
+/// Runs `f` on the object `path` leads to in what `on` names.
+fn on_object<R>(file: &mut ParticleFile, on: &On, path: &[Step], f: impl FnOnce(&mut ObjectMut<'_>) -> Result<R, Fault>) -> Result<R, Why> {
+    on.check(file)?;
+    if is_own_list(on, path) {
+        return Err(Why::stale(NO_SETTING));
+    }
+    let object = match on {
+        On::System => file.definition_mut(),
+        On::Part { list, index, .. } => file.function_mut(*list, *index),
+        On::Child { index, .. } => file.child_mut(*index),
+    };
+    let r = object.map_err(Fault::from).and_then(|mut o| within(&mut o, path, f));
+    r.map_err(|Fault(e, ty)| Why::value(&e, ty, file))
+}
+
+/// Gives `f` the object at a place, to look at.
+pub(crate) fn look<R>(file: &ParticleFile, at: &At, f: impl FnOnce(&ObjectMut<'_>) -> R) -> Result<R, Refusal> {
+    let mut copy = file.clone();
+    on_object(&mut copy, &at.on, &at.path, |o| Ok(f(o))).map_err(|w| w.refuse("These settings cannot be shown."))
+}
+
+/// Whether the game can hold every number: it keeps 32 bits.
+fn holds(n: NodeRef<'_>) -> bool {
+    match n.value {
+        Val::Double(d) => (*d as f32).is_finite(),
+        Val::Float(f) => f.is_finite(),
+        Val::Object(m) => m.iter().all(|(_, n)| holds(n.into())),
+        _ => n.items().all(holds),
+    }
+}
+
+fn original(o: &ObjectMut<'_>, field: &str) -> Original {
+    match o.as_ref().get(field) {
+        Ok(None) => Original::Unset,
+        Ok(Some(v)) => Field::of(&v).map_or(Original::Unreadable, |value| Original::Stored { value: value.into() }),
+        Err(_) => Original::Unreadable,
+    }
+}
+
+fn set(o: &mut ObjectMut<'_>, name: &str, value: &Field) -> Result<Original, Fault> {
+    let class = o.class().name;
+    let (_, field) = schema().field(class, name).ok_or_else(|| ValueError::UnknownField { class, field: name.to_owned() })?;
+    let typed = |e| Fault(e, Some(field.ty));
+    let was = original(o, name);
+    let v = value.value(field.ty).map_err(typed)?;
+    o.set(name, &v).map_err(typed)?;
+    let now = o.as_ref();
+    let reads = now.effective(name).map_err(typed)?.value() == Some(&v);
+    if !reads || !now.field(name)?.node.is_none_or(holds) {
+        return Err(typed(ValueError::OutOfRange { what: field.name, value: format!("{v:?}") }));
+    }
+    Ok(was)
+}
+
+impl On {
+    /// Refuses when there is another part or child there now.
+    fn check(&self, file: &ParticleFile) -> Result<(), Why> {
+        let system = file.system();
+        let (there, meant) = match self {
+            On::System => return Ok(()),
+            On::Part { list, index, class } => (system.functions(*list).get(*index).and_then(|e| e.function()).map(|f| f.class().to_owned()), class),
+            On::Child { index, name } => (system.children().get(*index).map(|c| c.name().unwrap_or_default().to_owned()), name),
+        };
+        if there.as_ref() == Some(meant) {
+            return Ok(());
+        }
+        Err(Why::stale(format_args!("{self:?} is {}", there.as_deref().unwrap_or("not there"))))
+    }
+
+    fn name(&self) -> String {
+        match self {
+            On::System => "the emitter".into(),
+            On::Part { class, .. } => quoted(class),
+            On::Child { name, .. } => format!("“{}”", file_name(name)),
+        }
+    }
+}
+
+impl At {
+    fn split(&self) -> Result<(&[Step], &str), Why> {
+        if is_own_list(&self.on, &self.path) {
+            return Err(Why::stale(NO_SETTING));
+        }
+        match self.path.split_last() {
+            Some((Step::Field(name), above)) => Ok((above, name)),
+            _ => Err(Why::stale("the path ends in no field")),
+        }
+    }
+
+    /// The field in words, and where it is.
+    fn name(&self) -> String {
+        let field = self.path.iter().rev().find_map(|s| match s {
+            Step::Field(f) => Some(field_name(f)),
+            Step::Item(_) => None,
+        });
+        format!("“{}” of {}", field.unwrap_or_default(), self.on.name())
+    }
+}
+
+impl Op {
+    /// What was not done, when it is refused.
+    pub(crate) fn lead(&self) -> String {
+        match self {
+            Op::Set { at, .. } | Op::Reset { at } => format!("The {} was not changed.", at.name()),
+            Op::Turn { target, enabled } => format!("{} was not turned {}.", capital(&target.name()), if *enabled { "on" } else { "off" }),
+            Op::Insert { part, .. } => format!("“{}” was not added.", part.name()),
+            Op::InsertChild { .. } => "The emitter was not added.".into(),
+            Op::AddChild { name, .. } => format!("“{}” was not added.", file_name(name)),
+            Op::Duplicate { target } => format!("{} was not copied.", capital(&target.name())),
+            Op::Remove { target } => format!("{} was not removed.", capital(&target.name())),
+            Op::Move { target, .. } => format!("{} was not moved.", capital(&target.name())),
+            Op::AddItem { at, .. } => format!("Nothing was added to the {}.", at.name()),
+            Op::RemoveItem { at, .. } => format!("Nothing was removed from the {}.", at.name()),
+            Op::MoveItem { at, .. } => format!("Nothing was moved in the {}.", at.name()),
+            Op::Renumber { .. } => "The control points kept their numbers.".into(),
+        }
+    }
+
+    /// The value it changes, when it changes one.
+    pub(crate) fn value_at(&self) -> Option<(&On, &[Step])> {
+        match self {
+            Op::Set { at, .. } | Op::Reset { at } => Some((&at.on, &at.path)),
+            Op::Turn { target, .. } => Some((target, &[])),
+            _ => None,
+        }
+    }
+
+    /// Whether it leads back to what was there.
+    pub(crate) fn restores(&self, was: &Original) -> bool {
+        match self {
+            Op::Set { value, .. } => matches!(was, Original::Stored { value: old } if **old == *value),
+            Op::Reset { .. } => *was == Original::Unset,
+            Op::Turn { enabled, .. } => *enabled != (matches!(was, Original::Stored { value } if **value == Field::Bool { on: true })),
+            _ => false,
+        }
+    }
+
+    /// Makes the change. After a refusal `file` may be half changed: work on a copy.
+    pub(crate) fn apply(&self, file: &mut ParticleFile, starts: Starts) -> Result<Option<Original>, Refusal> {
+        self.run(file, starts).map_err(|w| w.refuse(&self.lead()))
+    }
+
+    fn run(&self, file: &mut ParticleFile, starts: Starts) -> Result<Option<Original>, Why> {
+        let value = |file: &ParticleFile, e: ValueError| Why::value(&e, None, file);
+        match self {
+            Op::Set { at, value } => {
+                let (above, name) = at.split()?;
+                return on_object(file, &at.on, above, |o| set(o, name, value)).map(Some);
+            }
+            Op::Reset { at } => {
+                let (above, name) = at.split()?;
+                let reset = |o: &mut ObjectMut<'_>| {
+                    let was = original(o, name);
+                    o.reset(name)?;
+                    Ok(was)
+                };
+                let before = file.clone();
+                let was = on_object(file, &at.on, above, reset)?;
+                if was == Original::Unset {
+                    // The objects on the way may have been stored to get there.
+                    *file = before;
+                }
+                return Ok(Some(was));
+            }
+            Op::Turn { target, enabled } => {
+                let field = match target {
+                    On::System => return Err(Why::stale("an emitter has no switch of its own")),
+                    On::Part { .. } => OFF,
+                    On::Child { .. } => CHILD_OFF,
+                };
+                return on_object(file, target, &[], |o| set(o, field, &Field::Bool { on: !enabled })).map(Some);
+            }
+            Op::Insert { list, index, part } => file.insert_part(*list, *index, &part.0).map(drop).map_err(|e| value(file, e))?,
+            Op::InsertChild { index, child } => file.insert_child(*index, &child.0).map(drop).map_err(|e| value(file, e))?,
+            Op::AddChild { index, name } => {
+                let name = name.trim_end_matches("_c");
+                if !name.ends_with(".vpcf") {
+                    return Err(Why::plain("It is no effect file."));
+                }
+                file.add_child(*index, name).map(drop).map_err(|e| value(file, e))?;
+            }
+            Op::Duplicate { target } => {
+                target.check(file)?;
+                match target {
+                    On::System => return Err(Why::stale("no part to copy")),
+                    On::Part { list, index, .. } => file.duplicate_function(*list, *index).map(drop),
+                    On::Child { index, .. } => {
+                        let child = file.child_mut(*index).map(|c| c.as_ref().part());
+                        child.and_then(|c| file.insert_child(index.saturating_add(1), &c)).map(drop)
+                    }
+                }
+                .map_err(|e| value(file, e))?;
+            }
+            Op::Remove { target } => {
+                target.check(file)?;
+                match target {
+                    On::System => return Err(Why::stale("no part to remove")),
+                    On::Part { list, index, .. } => file.remove_function(*list, *index),
+                    On::Child { index, .. } => file.remove_child(*index),
+                }
+                .map_err(|e| value(file, e))?;
+            }
+            Op::Move { target, to } => {
+                target.check(file)?;
+                match target {
+                    On::System => return Err(Why::stale("no part to move")),
+                    On::Part { list, index, .. } => file.move_function(*list, *index, *to),
+                    On::Child { index, .. } => file.move_child(*index, *to),
+                }
+                .map_err(|e| value(file, e))?;
+            }
+            Op::AddItem { at, index, item } => {
+                let (above, name) = at.split()?;
+                let add = |o: &mut ObjectMut<'_>| {
+                    match item {
+                        Some(p) => o.insert_item(name, *index, &p.0).map(drop)?,
+                        None => o.add_item(name, *index).map(drop)?,
+                    }
+                    Ok(())
+                };
+                on_object(file, &at.on, above, add)?;
+            }
+            Op::RemoveItem { at, index } => {
+                let (above, name) = at.split()?;
+                on_object(file, &at.on, above, |o| Ok(o.remove_item(name, *index)?))?;
+            }
+            Op::MoveItem { at, index, to } => {
+                let (above, name) = at.split()?;
+                on_object(file, &at.on, above, |o| Ok(o.move_item(name, *index, *to).map(drop)?))?;
+            }
+            Op::Renumber { points } => {
+                if starts == Starts::ByGame {
+                    return Err(Why::plain("The game may start this effect by its own name, and then its code sets the points by their numbers."));
+                }
+                file.renumber_points(points).map(drop).map_err(|e| value(file, e))?;
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
+}
+
+/// The switch of a part or child: whether it is on.
+pub(crate) fn is_on(v: Option<Value>) -> bool {
+    v != Some(Value::Bool(true))
+}
+
+impl Op {
+    /// Whether children after it stand at other places than before.
+    pub(crate) fn moves_children(&self, before: &ParticleFile) -> bool {
+        let count = before.system().children().len();
+        match self {
+            Op::AddChild { index, .. } | Op::InsertChild { index, .. } => *index < count,
+            Op::Duplicate { target: On::Child { index, .. } } | Op::Remove { target: On::Child { index, .. } } => index + 1 < count,
+            Op::Move { target: On::Child { index, .. }, to } => index != to,
+            _ => false,
+        }
+    }
+}

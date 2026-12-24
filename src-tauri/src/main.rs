@@ -11,6 +11,7 @@ mod command_golden;
 #[cfg(test)]
 mod creator_tests;
 mod effect;
+mod effect_edit;
 mod extra;
 #[cfg(test)]
 mod golden;
@@ -86,6 +87,8 @@ struct AppState {
     contents: Mutex<std::collections::HashMap<std::path::PathBuf, (Stamp, Option<String>)>>,
     /// The Effects page's effect.
     effect: effect::Playing,
+    /// The effect files being edited.
+    effect_edit: effect_edit::Editing,
     /// Run once where a command is about to write, or a save has written.
     #[cfg(test)]
     meanwhile: Mutex<Option<Meanwhile>>,
@@ -4109,6 +4112,9 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect::effect_change,
             effect::effect_texture,
             effect::effect_close,
+            effect_edit::effect_edit_open,
+            effect_edit::effect_edit_fields,
+            effect_edit::effect_edit_apply,
             page_pending,
             quit
         ])

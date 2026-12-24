@@ -1,0 +1,170 @@
+// What the effect editor and the backend tell each other (`crates/dl-effect-edit`).
+
+/** A choice by its name, or by its number when no name has it. */
+export type Choice = string | number;
+export type Vec3 = [number, number, number];
+export type Pair = [number, number];
+/** Red, green, blue and, when stored, alpha: 0 to 255. */
+export type Color = number[];
+export type Stop = { position: number; color: Color };
+export type CurveKey = { x: number; y: number; slope_in: number; slope_out: number };
+/** `tangents`: the incoming and the outgoing one of each key. */
+export type Curve = { keys: CurveKey[]; tangents: [string, string][]; min: Pair; max: Pair };
+export type Bias = { shape: Choice; parameter: number };
+
+type Random = { min: number; max: number; mode: Choice; seed: number; sign_flip: boolean };
+export type Noise = {
+  position_attribute: number;
+  point: number;
+  output: Pair;
+  scale: number;
+  offset_rate: Vec3;
+  offset: number;
+  octaves: number;
+  turbulence: Choice;
+  turbulence_scale: number;
+  turbulence_mix: number;
+  shape: Choice;
+  modifier: Choice;
+};
+
+/** Where a number comes from. */
+export type Source =
+  | { from: "unset" | "effect_age" | "endcap_age" | "particle_age" | "particle_life" | "particle_speed" | "particle_number_share" | "rope_share" }
+  | { from: "literal"; value: number }
+  | ({ from: "random" } & Random)
+  | ({ from: "random_biased"; bias: Bias } & Random)
+  | { from: "point"; point: number; component: number }
+  | { from: "point_change_age" | "point_speed" | "point_distance"; point: number }
+  | ({ from: "noise" } & Noise)
+  | { from: "attribute" | "attribute_at_birth"; attribute: number }
+  | { from: "vector_attribute"; attribute: number; component: number }
+  | { from: "particle_number"; reverse: boolean }
+  | { from: "other"; choice: Choice };
+
+/** What is done with the number then. */
+export type Mapping =
+  | { map: "direct" }
+  | { map: "times"; factor: number }
+  | { map: "remap"; input: Pair; output: Pair; mode: Choice }
+  | { map: "remap_biased"; input: Pair; output: Pair; mode: Choice; bias: Bias }
+  | { map: "curve"; curve: Curve; mode: Choice }
+  | { map: "notched"; range: Pair; outside: number; inside: number }
+  | { map: "round"; how: Choice }
+  | { map: "mod"; divisor: number }
+  | { map: "other"; choice: Choice };
+
+export type FloatInput = { source: Source; map: Mapping };
+
+export type VecInput =
+  | { from: "unset" }
+  | { from: "literal"; value: Vec3 }
+  | { from: "color"; color: Color }
+  | { from: "attribute" | "attribute_at_birth"; attribute: number; scale: Vec3 }
+  | { from: "velocity"; scale: Vec3 }
+  | { from: "point"; point: number; scale: Vec3 }
+  | { from: "point_position"; point: number; position: Vec3 }
+  | { from: "point_direction"; point: number; direction: Vec3 }
+  | { from: "point_delta"; point: number; to: number }
+  | { from: "components"; parts: [FloatInput, FloatInput, FloatInput] }
+  | { from: "between"; input: FloatInput; range: Pair; output: [Vec3, Vec3]; clamped: boolean }
+  | { from: "gradient"; input: FloatInput; range: Pair; stops: Stop[] }
+  | { from: "random"; min: Vec3; max: Vec3 }
+  | { from: "random_offset"; min: Vec3; max: Vec3; attribute: number; scale: Vec3 }
+  | { from: "other"; choice: Choice };
+
+/** What a setting holds. */
+export type Value =
+  | { kind: "bool"; on: boolean }
+  | { kind: "int"; value: number }
+  | { kind: "float"; value: number }
+  | { kind: "choice"; choice: Choice }
+  | { kind: "vector"; value: Vec3 }
+  | { kind: "color"; color: Color }
+  | { kind: "text"; text: string }
+  /** Another file of the game, by the name effects use; empty for none. */
+  | { kind: "file"; name: string }
+  | ({ kind: "float_input" } & FloatInput)
+  | { kind: "vec_input"; input: VecInput }
+  | { kind: "transform"; type: Choice; point: number; use_orientation: boolean; range_max: number; growth_time: number; name: string }
+  | { kind: "model"; type: Choice; point: number }
+  | ({ kind: "curve" } & Curve)
+  | { kind: "gradient"; stops: Stop[] }
+  | { kind: "list"; items: Value[] }
+  | { kind: "object"; class: string; fields: Record<string, Value> }
+  | { kind: "null" };
+
+/** What a change is made to. The class or name says which one is meant: with another there now, the change is refused. */
+export type On = { on: "system" } | { on: "part"; list: string; index: number; class: string } | { on: "child"; index: number; name: string };
+/** `path`: fields by name and items of lists by number, down to the setting. */
+export type At = On & { path: (string | number)[] };
+
+/** A part, child or list item as stored. Only the backend makes it. */
+export type PartData = string;
+
+/** Positions are those when the change is made: after the ones before it in the same step. */
+export type Op =
+  | { op: "set"; at: At; value: Value }
+  /** Takes the stored value out, so the game uses its own default. */
+  | { op: "reset"; at: At }
+  | { op: "turn"; target: On; enabled: boolean }
+  | { op: "insert"; list: string; index: number; part: PartData }
+  | { op: "insert_child"; index: number; child: PartData }
+  | { op: "add_child"; index: number; name: string }
+  | { op: "duplicate" | "remove"; target: On }
+  | { op: "move"; target: On; to: number }
+  | { op: "add_item"; at: At; index: number; item: PartData | null }
+  | { op: "remove_item"; at: At; index: number }
+  | { op: "move_item"; at: At; index: number; to: number }
+  | { op: "renumber"; points: Pair[] };
+
+/** `was`, for a changed value: what was stored before. */
+export type Change = Op & { was?: { state: "unset" | "unreadable" } | { state: "stored"; value: Value } };
+
+export type Part = { index: number; class: string; name: string; enabled: boolean };
+export type PartList = { list: string; name: string; parts: Part[] };
+export type Child = { index: number; name: string; enabled: boolean; delay: number; end_cap: boolean };
+/** `part`: its list and position, null for the emitter itself. `is_start`: it only gives the point a start value. */
+export type PointPlace = { part: [string, number] | null; path: string; stored: boolean; is_start: boolean };
+/** `code`: what the game's code sets it to as a rule, whatever the file says. */
+export type Point = { point: number; code: string | null; places: PointPlace[] };
+
+export type Doc = {
+  path: string;
+  changes: Change[];
+  behavior_version: number;
+  /** All seven, empty ones too. */
+  lists: PartList[];
+  children: Child[];
+  points: Point[];
+  /** It had changes when editing began, which are not among `changes`. */
+  had_changes: boolean;
+};
+
+/** The kinds of value, and "attribute": a whole number that names a particle attribute. */
+export type Takes = Exclude<Value["kind"], "null"> | "attribute" | "unknown";
+export type Setting = {
+  field: string;
+  name: string;
+  takes: Takes;
+  /** What the items of a list are. */
+  items?: Takes;
+  /** `unknown`: not stored, and the game's default is not known. `unreadable`: it can only be replaced. */
+  state: "stored" | "default" | "unknown" | "unreadable";
+  value: Value | null;
+  choices?: string[];
+};
+
+/** `said` is for the creator. `reopen`: the page shows another state than there is. */
+export type Refusal = { said: string; detail: string | null; reopen: boolean };
+
+export const SYSTEM: On = { on: "system" };
+export const onPart = (l: PartList, p: Part): On => ({ on: "part", list: l.list, index: p.index, class: p.class });
+export const onChild = (c: Child): On => ({ on: "child", index: c.index, name: c.name });
+export const at = (on: On, ...path: At["path"]): At => ({ ...on, path });
+
+/** Every failed call as a refusal. */
+export function refusalOf(e: unknown): Refusal {
+  if (typeof e === "object" && e !== null && "said" in e) return e as Refusal;
+  return { said: e instanceof Error ? e.message : String(e), detail: null, reopen: false };
+}

@@ -1,0 +1,24 @@
+[package]
+name = "dl-effect-edit"
+description = "Changes one particle effect file step by step, with undo and refusals a creator can read"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+base64.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+serde.workspace = true
+s2-kv3.workspace = true
+s2-particle.workspace = true
+s2-particle-sim.workspace = true
+
+[dev-dependencies]
+s2-testkit.workspace = true
+s2-vpk.workspace = true
+# A saved number reads back as the very same one.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,347 @@
+//! Effects of the installed game: `cargo test -p dl-effect-edit --release --test game -- --ignored --nocapture`.
+#![allow(clippy::unwrap_used, reason = "a test")]
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use dl_effect_edit::{At, Choice, Field, FieldView, Files, FloatIn, Map, On, Op, PartData, Saved, Session, Source, Starts, Step, ValueState, VecIn, LEVELS};
+use s2_kv3::same_values;
+use s2_particle::List;
+use s2_testkit::Corpus;
+use s2_vpk::VpkArchive;
+
+/// The game's pack and the engine's below it.
+struct Game([VpkArchive; 2]);
+
+impl Files for Game {
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        self.0.iter().find_map(|p| p.read(p.get(path)?).ok())
+    }
+    fn has(&self, path: &str) -> bool {
+        self.0.iter().any(|p| p.get(path).is_some())
+    }
+}
+
+fn game() -> (Game, Vec<String>) {
+    let install = Corpus::open().unwrap().install().clone();
+    let packs = [install.game_vpk(), install.core_dir().join("pak01_dir.vpk")].map(|p| VpkArchive::open(p).unwrap());
+    let mut names: Vec<String> = packs[0].entries().iter().map(|e| e.path().to_string()).filter(|p| p.ends_with(".vpcf_c")).collect();
+    names.sort();
+    (Game(packs), names)
+}
+
+/// The same choices in every run.
+struct Dice(u64);
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 16
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+    fn one<'a, T>(&mut self, of: &'a [T]) -> Option<&'a T> {
+        of.get(self.below(of.len()))
+    }
+    /// Some with all 64 bits in use.
+    fn number(&mut self) -> f64 {
+        let n = (self.next() % 2_000_001) as f64 / 1000.0 - 1000.0;
+        match self.below(4) {
+            0 => n / 3.0,
+            1 => n.round(),
+            2 => 0.0,
+            _ => n,
+        }
+    }
+    fn vector(&mut self) -> [f64; 3] {
+        [self.number(), self.number(), self.number()]
+    }
+    fn color(&mut self) -> Vec<u8> {
+        self.next().to_le_bytes()[..4].to_vec()
+    }
+    fn float_input(&mut self) -> FloatIn {
+        let source = match self.below(5) {
+            0 => Source::Random { min: self.number(), max: self.number(), mode: Choice::Name("PF_RANDOM_MODE_CONSTANT".into()), seed: -1, sign_flip: false },
+            1 => Source::Point { point: self.below(20) as i64, component: self.below(3) as i64 },
+            2 => Source::ParticleAge,
+            _ => return FloatIn::literal(self.number()),
+        };
+        let map = if self.below(2) == 0 { Map::Times { factor: self.number() } } else { Map::Direct };
+        FloatIn { source, map }
+    }
+    /// Another value of the same kind, or `None` for a kind that is left alone.
+    fn value(&mut self, f: &FieldView) -> Option<Field> {
+        Some(match f.value.clone()? {
+            Field::Bool { on } => Field::Bool { on: !on },
+            Field::Int { value } => Field::Int { value: value + self.below(9) as i64 - 4 },
+            Field::Float { .. } => Field::Float { value: self.number() },
+            Field::Choice { .. } => Field::Choice { choice: Choice::Name((*self.one(&f.choices)?).to_owned()) },
+            Field::Vector { .. } => Field::Vector { value: self.vector() },
+            Field::Color { .. } => Field::Color { color: self.color() },
+            Field::Text { .. } => Field::Text { text: "“edited”".into() },
+            Field::FloatInput(_) => Field::FloatInput(self.float_input()),
+            Field::VecInput { .. } if self.below(2) == 0 => {
+                Field::VecInput { input: VecIn::Components { parts: Box::new([self.float_input(), self.float_input(), self.float_input()]) } }
+            }
+            Field::VecInput { .. } => Field::VecInput { input: VecIn::Literal { value: self.vector() } },
+            Field::Gradient { mut stops } => {
+                let color = self.color();
+                stops.first_mut()?.color = color;
+                Field::Gradient { stops }
+            }
+            Field::Curve(mut c) => {
+                c.keys.first_mut()?.y = self.number();
+                Field::Curve(c)
+            }
+            Field::Transform { kind, use_orientation, range_max, growth_time, name, .. } => {
+                Field::Transform { kind, point: self.below(20) as i64, use_orientation, range_max, growth_time, name }
+            }
+            // As it is: a set that changes nothing.
+            other => other,
+        })
+    }
+
+    fn target(&mut self, s: &Session) -> On {
+        let doc = s.doc();
+        if self.below(8) == 0 {
+            return On::System;
+        }
+        if let Some(c) = self.one(&doc.children).filter(|_| self.next().is_multiple_of(6)) {
+            return On::Child { index: c.index, name: c.name.clone() };
+        }
+        let parts: Vec<On> = doc
+            .lists
+            .iter()
+            .flat_map(|l| l.parts.iter().map(|p| On::Part { list: List::from_key(l.list).unwrap(), index: p.index, class: p.class.clone() }))
+            .collect();
+        self.one(&parts).cloned().unwrap_or(On::System)
+    }
+
+    /// A field somewhere in `on`, down to three objects deep.
+    fn field(&mut self, s: &Session, on: On) -> Option<(At, FieldView)> {
+        let mut at = At { on, path: vec![] };
+        for _ in 0..4 {
+            let fields = s.fields(&at).unwrap();
+            // Stored ones more often.
+            let stored: Vec<FieldView> = fields.iter().filter(|f| f.state == ValueState::Stored).cloned().collect();
+            let f = if self.below(3) > 0 && !stored.is_empty() { self.one(&stored) } else { self.one(&fields) }?.clone();
+            at.path.push(Step::Field(f.field.to_owned()));
+            match &f.value {
+                Some(Field::Object { .. }) => {}
+                Some(Field::List { items }) if f.items == Some("object") && !items.is_empty() && self.below(2) == 0 => {
+                    at.path.push(Step::Item(self.below(items.len())))
+                }
+                _ => return Some((at, f)),
+            }
+        }
+        None
+    }
+
+    fn op(&mut self, s: &Session, names: &[String]) -> Option<Op> {
+        let on = self.target(s);
+        let is_system = on == On::System;
+        Some(match self.below(24) {
+            0 if !is_system => Op::Remove { target: on },
+            1 if !is_system => Op::Duplicate { target: on },
+            2 | 3 if !is_system => Op::Turn { target: on, enabled: self.below(2) == 0 },
+            4 if !is_system => Op::Move { target: on, to: self.below(4) },
+            5 => {
+                let On::Part { list, index, .. } = on else { return None };
+                let part = s.file().system().functions(list)[index].function()?.part().ok()?;
+                Op::Insert { list, index: self.below(9), part: PartData(part) }
+            }
+            6 => Op::AddChild { index: self.below(4), name: self.one(names)?.trim_end_matches("_c").to_owned() },
+            // Refused, each for another reason.
+            7 => match self.below(5) {
+                0 => Op::AddChild { index: 0, name: "particles/not/there.vpcf".into() },
+                1 => Op::Remove { target: On::Part { list: List::Operators, index: 999, class: "C_OP_Decay".into() } },
+                2 => Op::Renumber { points: vec![(0, 5)] },
+                3 => Op::Set { at: At { on, path: vec![Step::Field("m_noSuchField".into())] }, value: Field::Bool { on: true } },
+                _ => Op::Set { at: self.field(s, on)?.0, value: Field::Float { value: 1e300 } },
+            },
+            8 | 9 => {
+                let (at, f) = self.field(s, on)?;
+                let Some(Field::List { items }) = &f.value else { return Some(Op::Reset { at }) };
+                match self.below(3) {
+                    0 if !items.is_empty() => Op::RemoveItem { at, index: self.below(items.len()) },
+                    1 if !items.is_empty() => Op::MoveItem { at, index: self.below(items.len()), to: self.below(items.len()) },
+                    _ => Op::AddItem { at, index: self.below(items.len() + 1), item: None },
+                }
+            }
+            10 | 11 => Op::Reset { at: self.field(s, on)?.0 },
+            _ => {
+                let (at, f) = self.field(s, on)?;
+                Op::Set { at, value: self.value(&f)? }
+            }
+        })
+    }
+}
+
+fn name(op: &Op) -> String {
+    serde_json::to_value(op).unwrap()["op"].as_str().unwrap().to_owned()
+}
+
+/// Everything the page can see of it, and the file.
+fn all_of(s: &Session) -> (Vec<u8>, String, String) {
+    (s.bytes().to_vec(), serde_json::to_string(&s.doc()).unwrap(), serde_json::to_string(&s.saved()).unwrap())
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn random_edits_of_game_files_come_back_the_same() {
+    const FILES: usize = 1200;
+    const STEPS: usize = 14;
+    let (game, names) = game();
+    let (mut files, mut made, mut nothing, mut refused, mut taken) = (0, 0, 0, 0, BTreeMap::<String, [usize; 2]>::new());
+    let (mut not_opened, mut reasons, mut times) = (BTreeMap::<String, usize>::new(), BTreeMap::<String, (usize, String)>::new(), Vec::<Duration>::new());
+    let mut unlike = 0;
+    for (n, path) in names.iter().enumerate().step_by((names.len() / FILES).max(1)) {
+        let bytes: bytes::Bytes = game.read(path).unwrap().into();
+        let mut s = match Session::open(path, bytes.clone(), Starts::ByGame) {
+            Ok(s) => s,
+            Err(e) => {
+                *not_opened.entry(e.said).or_default() += 1;
+                continue;
+            }
+        };
+        files += 1;
+        let mut dice = Dice(n as u64 + 0x9E37_79B9_7F4A_7C15);
+        let start = all_of(&s);
+        let mut steps = 0;
+        for _ in 0..STEPS {
+            let ops: Vec<Op> = (0..1 + dice.below(5) / 3).filter_map(|_| dice.op(&s, &names)).collect();
+            if ops.is_empty() {
+                continue;
+            }
+            // As they come from the page.
+            let ops: Vec<Op> = serde_json::from_str(&serde_json::to_string(&ops).unwrap()).unwrap();
+            let before = all_of(&s);
+            let tree = s.file().clone();
+            let began = Instant::now();
+            let r = s.apply("a step", ops.clone(), &game);
+            times.push(began.elapsed());
+            match r {
+                Err(e) => {
+                    refused += 1;
+                    assert!(e.said.ends_with('.') && e.said.contains(". ") && !e.said.contains("“m_"), "{path}: {}", e.said);
+                    assert!(all_of(&s) == before && same_values(&tree.document().root, &s.file().document().root), "{path}: a refusal changed it");
+                    ops.iter().for_each(|o| taken.entry(name(o)).or_default()[1] += 1);
+                    let why = e.said.split_once(". ").unwrap().1.to_owned();
+                    reasons.entry(why).or_insert((0, format!("{path}: {ops:?}: {:?}", e.detail))).0 += 1;
+                }
+                Ok(_) => {
+                    if s.bytes()[..] == before.0[..] {
+                        nothing += 1;
+                    } else {
+                        made += 1;
+                        steps += 1;
+                    }
+                    ops.iter().for_each(|o| taken.entry(name(o)).or_default()[0] += 1);
+                    if let [Op::Set { at, value }] = ops.as_slice() {
+                        let (Some(Step::Field(last)), up) = (at.path.last(), &at.path[..at.path.len() - 1]) else { panic!() };
+                        let now = s.fields(&At { on: at.on.clone(), path: up.to_vec() }).unwrap();
+                        let now = now.iter().find(|f| f.field == last).unwrap();
+                        assert_eq!(now.value.as_ref(), Some(value), "{path}: {at:?}");
+                    }
+                    let again = Session::open(path, s.bytes().clone(), Starts::ByGame).unwrap();
+                    assert!(same_values(&again.file().document().root, &s.file().document().root), "{path}: {ops:?}");
+                }
+            }
+        }
+        let end = all_of(&s);
+        let saved: Saved = serde_json::from_str(&end.2).unwrap();
+        assert!(saved.starts_from(&bytes) && saved == s.saved(), "{path}");
+        let (again, lost) = Session::restore(path, bytes, Starts::ByGame, saved, &game).unwrap_or_else(|e| panic!("{path}: {e:?}"));
+        assert!(lost.is_empty(), "{path}: {lost:?}");
+        assert!(same_values(&again.file().document().root, &s.file().document().root), "{path}: saved changes give another file");
+        unlike += usize::from(again.bytes() != s.bytes());
+        for _ in 0..steps {
+            s.undo().unwrap().unwrap();
+        }
+        assert!(all_of(&s) == start && s.undo().unwrap().is_none(), "{path}: undo does not lead to the start");
+        for _ in 0..steps {
+            s.redo().unwrap().unwrap();
+        }
+        assert!(all_of(&s) == end, "{path}: redo does not lead to the end");
+    }
+    times.sort();
+    println!("{files} of {} files, {made} steps made, {nothing} changed nothing, {refused} refused; not opened {not_opened:?}", names.len());
+    println!("operations taken and refused: {taken:?}");
+    println!("replayed files with other bytes: {unlike}");
+    println!("a step: middle {:?}, 99 of 100 below {:?}, longest {:?}", times[times.len() / 2], times[times.len() * 99 / 100], times[times.len() - 1]);
+    let mut reasons: Vec<_> = reasons.into_iter().collect();
+    reasons.sort_by_key(|(_, (n, _))| std::cmp::Reverse(*n));
+    for (why, (n, first)) in reasons.iter().take(40) {
+        println!("{n:5} {why}\n      {}", first.chars().take(300).collect::<String>());
+    }
+    assert!(files >= 500 && made > 5 * files);
+}
+
+/// What every game file shows can be set as it is.
+#[test]
+#[ignore = "reads the installed game"]
+fn every_game_file_opens_and_shows_its_values() {
+    let (game, names) = game();
+    let (mut opened, mut not, mut fields, mut unreadable) = (0, BTreeMap::<String, (usize, String)>::new(), 0, BTreeMap::<String, usize>::new());
+    let mut unset = 0;
+    for path in &names {
+        let s = match Session::open(path, game.read(path).unwrap().into(), Starts::ByGame) {
+            Ok(s) => s,
+            Err(e) => {
+                not.entry(e.said).or_insert((0, format!("{path}: {:?}", e.detail))).0 += 1;
+                continue;
+            }
+        };
+        opened += 1;
+        let doc = s.doc();
+        let parts =
+            doc.lists.iter().flat_map(|l| l.parts.iter().map(|p| On::Part { list: List::from_key(l.list).unwrap(), index: p.index, class: p.class.clone() }));
+        let children = doc.children.iter().map(|c| On::Child { index: c.index, name: c.name.clone() });
+        for on in parts.chain(children).chain([On::System]) {
+            for f in s.fields(&At { on: on.clone(), path: vec![] }).unwrap() {
+                fields += 1;
+                match f.state {
+                    ValueState::Unreadable => *unreadable.entry(f.field.into()).or_default() += 1,
+                    ValueState::Unknown => unset += 1,
+                    _ => {
+                        let v = f.value.unwrap();
+                        let back: Field = serde_json::from_str(&serde_json::to_string(&v).unwrap()).unwrap_or_else(|e| panic!("{path}: {}: {e}", f.field));
+                        assert_eq!(back, v, "{path}: {}", f.field);
+                    }
+                }
+            }
+        }
+    }
+    println!("{opened} of {} files open, {fields} settings, {unset} of unknown default, unreadable {unreadable:?}\nnot opened {not:#?}", names.len());
+    assert!(opened * 100 >= names.len() * 99);
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn two_hundred_steps_on_the_largest_file() {
+    let (game, names) = game();
+    let path = names.iter().max_by_key(|p| game.read(p).map_or(0, |b| b.len())).unwrap();
+    let mut s = Session::open(path, game.read(path).unwrap().into(), Starts::ByGame).unwrap();
+    let at = At { on: On::System, path: vec![Step::Field("m_nMaxParticles".into())] };
+    let began = Instant::now();
+    let mut kept = 0;
+    for n in 0..LEVELS as i64 {
+        s.apply("most", vec![Op::Set { at: at.clone(), value: Field::Int { value: 2000 + n } }], &game).unwrap();
+        kept += s.bytes().len();
+    }
+    println!("{path}: start {} bytes, {LEVELS} steps keep {kept} bytes, {:?} a step", s.start().len(), began.elapsed() / LEVELS as u32);
+    let time = |what: &str, f: &dyn Fn()| {
+        let began = Instant::now();
+        (0..20).for_each(|_| f());
+        println!("  {what}: {:?}", began.elapsed() / 20);
+    };
+    time("read", &|| drop(s2_particle::ParticleFile::read(s.bytes()).unwrap()));
+    time("write", &|| drop(s.file().write().unwrap()));
+    time("judge", &|| drop(s2_particle::validate::validate(s.file(), None)));
+    time("copy", &|| drop(s.file().clone()));
+    time("show", &|| drop(s.doc()));
+    time("settings", &|| drop(s.fields(&At { on: On::System, path: vec![] }).unwrap()));
+}

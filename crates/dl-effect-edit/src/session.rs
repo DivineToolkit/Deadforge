@@ -1,0 +1,329 @@
+//! One effect file being edited: where it started, what was done, and the way back.
+
+use std::sync::Arc;
+
+use s2_kv3::same_values;
+use s2_particle::validate::{validate, Report};
+use s2_particle::ParticleFile;
+use serde::{Deserialize, Serialize};
+
+use crate::op::{Change, On, Op, Original};
+use crate::refusal::{Refusal, Why};
+use crate::{checks, Files};
+
+pub type Bytes = bytes::Bytes;
+
+/// Undo steps kept.
+pub const LEVELS: usize = 200;
+
+/// Who starts the effect: its points may get other numbers only when no code of the game knows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Starts {
+    /// The game may ask for the file by its name.
+    ByGame,
+    /// Only as a child of other effects.
+    AsChild,
+}
+
+/// The file at one moment. The bytes are the truth: the tree is always read from them.
+#[derive(Debug, Clone)]
+struct State {
+    bytes: Bytes,
+    /// Everything done since the start.
+    changes: Vec<Arc<Change>>,
+}
+
+#[derive(Debug)]
+pub struct Session {
+    path: String,
+    starts: Starts,
+    start: Bytes,
+    file: ParticleFile,
+    /// What the check of `file` said.
+    report: Arc<Report>,
+    now: State,
+    /// What was done, and the state before it.
+    undo: Vec<(String, State)>,
+    /// What was taken back, and the state after it.
+    redo: Vec<(String, State)>,
+}
+
+/// A step that passed every check and is not made yet.
+#[derive(Debug)]
+pub struct Planned {
+    label: String,
+    state: State,
+    file: ParticleFile,
+    report: Arc<Report>,
+    changed: bool,
+    notes: Vec<String>,
+}
+
+impl Planned {
+    /// The file with the step made.
+    pub fn bytes(&self) -> &Bytes {
+        &self.state.bytes
+    }
+
+    /// False when everything already was as asked.
+    pub fn is_change(&self) -> bool {
+        self.changed
+    }
+
+    /// How many changes were made since the start, with this step.
+    pub fn count(&self) -> usize {
+        self.state.changes.len()
+    }
+
+    /// What the creator should know about it.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+}
+
+/// The changes to a file, to keep beside its bytes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Saved {
+    /// BLAKE3 of the file they start from.
+    start: String,
+    changes: Vec<Change>,
+}
+
+/// A saved change that does not fit the file any more.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lost {
+    pub change: Change,
+    pub why: Refusal,
+}
+
+const NOT_OPENED: &str = "This effect cannot be edited.";
+
+fn read(bytes: &[u8]) -> Result<ParticleFile, Why> {
+    let damaged = |e: s2_particle::Error| Why::detailed("Its file is damaged or too old for the game.", e);
+    let mut f = ParticleFile::read(bytes).map_err(damaged)?;
+    f.upgrade().map_err(damaged)?;
+    Ok(f)
+}
+
+fn hash(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
+/// The bytes of a tree, once they read back as the same values.
+fn write(file: &ParticleFile) -> Result<(Bytes, ParticleFile), Why> {
+    let bytes = file.write().map_err(|e| Why::detailed("The changed effect cannot be written.", e))?;
+    let back = read(&bytes)?;
+    match s2_kv3::first_difference(&file.document().root, &back.document().root) {
+        None => Ok((bytes.into(), back)),
+        Some(at) => Err(Why::detailed("The changed effect does not read back as it was written.", format_args!("different at {at}"))),
+    }
+}
+
+impl Session {
+    /// Starts at the file `bytes`, whose compiled path is `path`.
+    pub fn open(path: &str, bytes: Bytes, starts: Starts) -> Result<Session, Refusal> {
+        let file = read(&bytes).map_err(|w| w.refuse(NOT_OPENED))?;
+        // One the game does not load as it is cannot be judged after a change either.
+        let report = checks::loads(&file).map_err(|w| w.refuse(NOT_OPENED))?.into();
+        let now = State { bytes: bytes.clone(), changes: Vec::new() };
+        Ok(Session { path: path.to_owned(), starts, start: bytes, file, report, now, undo: Vec::new(), redo: Vec::new() })
+    }
+
+    /// Makes saved changes again on `bytes`, which may be another version of the file. Those that do not fit are left out
+    /// and told. They count as one step.
+    pub fn restore(path: &str, bytes: Bytes, starts: Starts, saved: Saved, files: &dyn Files) -> Result<(Session, Vec<Lost>), Refusal> {
+        let mut s = Session::open(path, bytes, starts)?;
+        let (mut file, mut lost, mut made) = (s.file.clone(), Vec::new(), Vec::new());
+        for change in saved.changes {
+            let mut next = file.clone();
+            match change.op.apply(&mut next, starts) {
+                // Another version of the file may have held another value.
+                Ok(was) => {
+                    file = next;
+                    made.push(Change { op: change.op, was });
+                }
+                Err(why) => lost.push(Lost { change, why }),
+            }
+        }
+        let p = s.finish("restore saved changes", file, made, files).map_err(|w| w.refuse("The saved changes were not made again."))?;
+        s.commit(p);
+        Ok((s, lost))
+    }
+
+    /// Works out one step: every change or none. The session stays as it is until [`Session::commit`].
+    pub fn plan(&self, label: &str, ops: Vec<Op>, files: &dyn Files) -> Result<Planned, Refusal> {
+        let several = ops.len() > 1;
+        let whole = |mut r: Refusal| {
+            if several {
+                r.said.push_str(" The other changes of this step were not made either.");
+            }
+            r
+        };
+        let mut file = self.file.clone();
+        let mut made = Vec::with_capacity(ops.len());
+        let lead = match ops.as_slice() {
+            [one] => one.lead(),
+            _ => "Nothing was changed.".into(),
+        };
+        for op in ops {
+            let was = op.apply(&mut file, self.starts).map_err(whole)?;
+            made.push(Change { op, was });
+        }
+        self.finish(label, file, made, files).map_err(|w| w.refuse(&lead))
+    }
+
+    fn finish(&self, label: &str, file: ParticleFile, made: Vec<Change>, files: &dyn Files) -> Result<Planned, Why> {
+        if same_values(&self.file.document().root, &file.document().root) {
+            let (state, file, report) = (self.now.clone(), self.file.clone(), self.report.clone());
+            return Ok(Planned { label: label.to_owned(), state, file, report, changed: false, notes: Vec::new() });
+        }
+        let report = checks::file(&self.report, &file)?.into();
+        let mut notes = checks::between(&self.path, &self.file, &file, files)?;
+        if made.iter().any(|c| c.op.moves_children(&self.file)) {
+            notes.extend(checks::by_position(&file));
+        }
+        if made.iter().any(|c| matches!(c.op.value_at(), Some((On::System, path)) if checks::is_configuration(path.first()))) {
+            notes.extend(checks::overwritten(&file));
+        }
+        let (bytes, file) = write(&file)?;
+        let mut changes = self.now.changes.clone();
+        changes.extend(made.into_iter().map(Arc::new));
+        Ok(Planned { label: label.to_owned(), state: State { bytes, changes }, file, report, changed: true, notes })
+    }
+
+    /// Makes a planned step. It must be the last one planned from the state there is now.
+    pub fn commit(&mut self, p: Planned) {
+        if !p.changed {
+            return;
+        }
+        self.undo.push((p.label, std::mem::replace(&mut self.now, p.state)));
+        if self.undo.len() > LEVELS {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.file = p.file;
+        self.report = p.report;
+    }
+
+    /// Plans and makes a step; gives what the creator should know about it.
+    pub fn apply(&mut self, label: &str, ops: Vec<Op>, files: &dyn Files) -> Result<Vec<String>, Refusal> {
+        let p = self.plan(label, ops, files)?;
+        let notes = p.notes.clone();
+        self.commit(p);
+        Ok(notes)
+    }
+
+    /// Goes back one step and gives its label; `None` when there is none.
+    pub fn undo(&mut self) -> Result<Option<String>, Refusal> {
+        self.go(true)
+    }
+
+    /// Makes the step again that was taken back last.
+    pub fn redo(&mut self) -> Result<Option<String>, Refusal> {
+        self.go(false)
+    }
+
+    fn go(&mut self, back: bool) -> Result<Option<String>, Refusal> {
+        let (from, to) = if back { (&mut self.undo, &mut self.redo) } else { (&mut self.redo, &mut self.undo) };
+        let Some((label, state)) = from.last() else { return Ok(None) };
+        let file = read(&state.bytes).map_err(|w| w.refuse(if back { "The step was not taken back." } else { "The step was not made again." }))?;
+        let label = label.clone();
+        if let Some((_, state)) = from.pop() {
+            to.push((label.clone(), std::mem::replace(&mut self.now, state)));
+        }
+        self.report = validate(&file, None).into();
+        self.file = file;
+        Ok(Some(label))
+    }
+
+    /// Goes to the nearest step whose file is `bytes`, when the app's own undo went there. False when there is none: then
+    /// the file was changed by something else.
+    pub fn follow(&mut self, bytes: &[u8]) -> Result<bool, Refusal> {
+        if self.now.bytes == bytes {
+            return Ok(true);
+        }
+        let away = |steps: &[(String, State)]| steps.iter().rev().position(|(_, s)| s.bytes == bytes).map(|i| i + 1);
+        let (back, on) = (away(&self.undo), away(&self.redo));
+        let is_back = match (back, on) {
+            (None, None) => return Ok(false),
+            (Some(b), Some(o)) => b <= o,
+            (b, _) => b.is_some(),
+        };
+        for _ in 0..if is_back { back } else { on }.unwrap_or(0) {
+            self.go(is_back)?;
+        }
+        Ok(true)
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// The tree as it is now.
+    pub fn file(&self) -> &ParticleFile {
+        &self.file
+    }
+
+    /// The file as it is now.
+    pub fn bytes(&self) -> &Bytes {
+        &self.now.bytes
+    }
+
+    /// The file it started from.
+    pub fn start(&self) -> &Bytes {
+        &self.start
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.now.bytes != self.start
+    }
+
+    pub fn next_undo(&self) -> Option<&str> {
+        self.undo.last().map(|(l, _)| l.as_str())
+    }
+
+    pub fn next_redo(&self) -> Option<&str> {
+        self.redo.last().map(|(l, _)| l.as_str())
+    }
+
+    /// Everything done since the start, in order.
+    pub fn saved(&self) -> Saved {
+        Saved { start: hash(&self.start), changes: self.now.changes.iter().map(|c| (**c).clone()).collect() }
+    }
+
+    /// What is different now, for a creator: a value changed twice is one change, and one that is back is none.
+    pub fn changes(&self) -> Vec<Change> {
+        let mut out: Vec<Change> = Vec::new();
+        // Positions before a part came, went or moved mean other parts.
+        let mut settled = 0;
+        for c in &self.now.changes {
+            let Some(at) = c.op.value_at() else {
+                out.push((**c).clone());
+                settled = out.len();
+                continue;
+            };
+            match out.iter().skip(settled).position(|o| o.op.value_at() == Some(at)).map(|i| i + settled) {
+                Some(i) => {
+                    let was = out.remove(i).was;
+                    if !was.as_ref().is_some_and(|w| c.op.restores(w)) {
+                        out.insert(i, Change { op: c.op.clone(), was });
+                    }
+                }
+                None if c.was.as_ref().is_some_and(|w: &Original| c.op.restores(w)) => {}
+                None => out.push((**c).clone()),
+            }
+        }
+        out
+    }
+}
+
+impl Saved {
+    /// Whether they were made on this very file.
+    pub fn starts_from(&self, bytes: &[u8]) -> bool {
+        self.start == hash(bytes)
+    }
+
+    pub fn changes(&self) -> &[Change] {
+        &self.changes
+    }
+}
