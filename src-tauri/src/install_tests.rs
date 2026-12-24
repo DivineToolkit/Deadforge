@@ -1531,3 +1531,148 @@ fn a_first_file_that_is_back_in_its_place_is_not_called_lost() {
         assert_eq!(lost(h), json!([]));
     });
 }
+
+fn files_in(d: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(d).into_iter().flatten().flatten().filter(|e| e.path().is_file());
+    let mut v: Vec<String> = files.map(|e| e.file_name().into_string().unwrap()).collect();
+    v.sort();
+    v
+}
+
+/// Another program that has the file open.
+fn hold(p: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).share_mode(1).open(p).unwrap()
+}
+
+/// `seams::STEP` is empty again when this is dropped.
+struct Steps;
+
+impl Drop for Steps {
+    fn drop(&mut self) {
+        *held(&seams::STEP) = None;
+    }
+}
+
+fn at_each_step(f: impl FnMut() + Send + 'static) -> Steps {
+    *held(&seams::STEP) = Some(Box::new(f));
+    Steps
+}
+
+/// The files as the app leaves them when it is killed at step `at` of `then`, in a process of its own that runs only `test`.
+fn killed_at(test: &str, at: usize, before: impl Fn(&Files), then: impl Fn(&Files)) -> Files {
+    const HERE: &str = "killed in ";
+    if std::env::var_os("DEADFORGE_KILL").is_some() {
+        let f = Files::new();
+        println!("\n{HERE}{}", f.0.display());
+        before(&f);
+        let mut left = at;
+        let _steps = at_each_step(move || {
+            if left == 0 {
+                std::process::exit(7);
+            }
+            left -= 1;
+        });
+        then(&f);
+        panic!("there is no step {at}");
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    let out = child.args(["--exact", &format!("install_tests::{test}"), "--nocapture"]).env("DEADFORGE_KILL", "1").output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(7), "{said}{}", String::from_utf8_lossy(&out.stderr));
+    Files(said.lines().find_map(|l| l.strip_prefix(HERE)).unwrap().into())
+}
+
+fn is_whole(p: &Path) -> bool {
+    let v = s2_vpk::VpkArchive::open(p).unwrap();
+    let e = v.get(EFFECT).unwrap();
+    v.read(e).is_ok_and(|b| b == effect(OWN))
+}
+
+#[test]
+fn a_mod_in_several_files_is_not_torn_by_a_second_try() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    let h = Harness::new();
+    let lock = hold(&pak);
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.contains("pak05_dir.vpk"), "{e}");
+    assert_eq!(files_in(&off), [""; 0], "the first try left a part there");
+    drop(lock);
+    let id = toggle(&h, &f, "pak05_dir.vpk", false);
+    assert_eq!((id.as_str(), files_in(&off)), ("_disabled/pak05_dir.vpk", vec!["pak05_000.vpk".into(), "pak05_dir.vpk".into()]));
+    let back = toggle(&h, &f, &id, true);
+    let p = f.addons().join(back);
+    assert!(is_whole(&p), "the mod is torn, and the second try said it worked");
+}
+
+/// Killed between the two files of the mod: the next look at the Library, or the next switch, makes it whole.
+fn killed_between_the_files(test: &str, enable: bool) {
+    let _alone = held(&seams::ALONE);
+    let ids = ["pak05_dir.vpk", "_disabled/pak05_dir.vpk"];
+    for scan in [false, true] {
+        let before = |f: &Files| {
+            in_parts(f, "pak05_dir.vpk");
+            if enable {
+                toggle(&Harness::new(), f, ids[0], false);
+            }
+        };
+        let f = killed_at(test, 1, before, |f| drop(toggle(&Harness::new(), f, ids[usize::from(enable)], enable)));
+        let (on, off) = (files_in(&f.addons()), files_in(&f.addons().join("_disabled")));
+        assert_eq!((on.len(), off.len()), (1, 1), "{on:?} {off:?}");
+        let h = Harness::new();
+        // Where the list is now, as the Library shows it.
+        let id = ids[usize::from(off[0] == "pak05_dir.vpk")];
+        if scan {
+            h.call("library_scan", json!({ "gameVpk": f.game_vpk() })).ok();
+            assert!(is_whole(&f.addons().join(id)), "the next start leaves it torn");
+        }
+        let there = toggle(&h, &f, id, id.starts_with('_'));
+        assert_eq!(there, ids[usize::from(!id.starts_with('_'))], "it got another number, apart from its part");
+        assert!(is_whole(&f.addons().join(&there)));
+    }
+}
+
+#[test]
+fn a_mod_torn_by_a_crash_while_turned_off_is_put_together() {
+    killed_between_the_files("a_mod_torn_by_a_crash_while_turned_off_is_put_together", false);
+}
+
+#[test]
+fn a_mod_torn_by_a_crash_while_turned_on_is_put_together() {
+    killed_between_the_files("a_mod_torn_by_a_crash_while_turned_on_is_put_together", true);
+}
+
+#[test]
+fn a_part_away_from_its_list_is_found_under_any_number() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    let h = Harness::new();
+    // The list went first.
+    std::fs::rename(&pak, off.join("pak05_dir.vpk")).unwrap();
+    // Neither a part of another mod nor one that is only somebody's is taken for it.
+    std::fs::write(f.addons().join("pak07_000.vpk"), b"somebody's part").unwrap();
+    assert_eq!(toggle(&h, &f, "_disabled/pak05_dir.vpk", true), "pak05_dir.vpk");
+    assert!(is_whole(&pak));
+    // Torn into two numbers, as an earlier version did.
+    std::fs::rename(&pak, off.join("pak01_dir.vpk")).unwrap();
+    std::fs::rename(f.addons().join("pak05_000.vpk"), off.join("pak05_000.vpk")).unwrap();
+    let lock = hold(&off.join("pak05_000.vpk"));
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "_disabled/pak01_dir.vpk", "enable": true })));
+    assert!(e.contains("pak05_000.vpk"), "{e}");
+    assert_eq!(files_in(&off), ["pak01_dir.vpk", "pak05_000.vpk"], "nothing moves while a part can't");
+    drop(lock);
+    assert_eq!(toggle(&h, &f, "_disabled/pak01_dir.vpk", true), "pak01_dir.vpk");
+    assert!(is_whole(&f.addons().join("pak01_dir.vpk")));
+    assert_eq!(std::fs::read(f.addons().join("pak07_000.vpk")).unwrap(), b"somebody's part");
+    // A part that a mod beside it uses stays there.
+    in_parts(&f, "pak05_dir.vpk");
+    std::fs::remove_file(f.addons().join("pak01_000.vpk")).unwrap();
+    toggle(&h, &f, "pak01_dir.vpk", false);
+    assert!(is_whole(&pak));
+}

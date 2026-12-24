@@ -1825,6 +1825,15 @@ mod seams {
         }
     }
 
+    /// Run before each file of a mod is moved and after the last one, and before each look for a file that came late.
+    pub static STEP: std::sync::Mutex<Option<Box<dyn FnMut() + Send>>> = std::sync::Mutex::new(None);
+
+    pub fn step() {
+        if let Some(f) = super::held(&STEP).as_mut() {
+            f();
+        }
+    }
+
     /// No test reads or writes the creator's own files.
     pub fn in_a_sandbox(dir: &std::path::Path) {
         let ok = super::held(&HOME).as_ref().is_some_and(|h| dir.starts_with(h));
@@ -3178,6 +3187,10 @@ fn library_scan(game_vpk: Option<String>, state: State<AppState>) -> Result<Libr
     let Some(dir) = from_game.or(from_open).or_else(from_steam) else {
         return Ok(LibraryInfo { dir: None, paks: vec![] });
     };
+    // Busy: at the next look.
+    if let Ok(_one) = state.files.try_lock() {
+        backups::put_all_together(&dir);
+    }
     let list = |d: &std::path::Path, enabled: bool| -> Vec<LibraryPak> {
         let Ok(rd) = std::fs::read_dir(d) else { return vec![] };
         rd.filter_map(|e| e.ok())
@@ -3239,6 +3252,30 @@ fn pak_files(dir: &std::path::Path, num: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Moves all `files`, each from its first path to its second, or none of them.
+fn move_all(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), String> {
+    for (n, (from, to)) in files.iter().enumerate() {
+        #[cfg(test)]
+        seams::step();
+        if let Err(e) = std::fs::rename(from, to) {
+            let name = from.file_name().unwrap_or_default().to_string_lossy();
+            return Err(format!("could not move {name}: {e}. {}", move_back(&files[..n])));
+        }
+    }
+    #[cfg(test)]
+    seams::step();
+    Ok(())
+}
+
+/// Takes the move of `files` back, and says so.
+fn move_back(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> String {
+    let stay: Vec<String> = files.iter().rev().filter(|(from, to)| std::fs::rename(to, from).is_err()).map(|(_, to)| to.display().to_string()).collect();
+    if stay.is_empty() {
+        return "The mod is where it was".into();
+    }
+    format!("Not moved back: {}. Close the program that has it open, then turn the mod off or on again: that puts its files together", stay.join(", "))
+}
+
 /// Turn a mod off (move it to addons/_disabled) or on (move it back, to its old number when
 /// that is free, else the first free one). Returns its new library id. The open mod stays open.
 #[tauri::command(async)]
@@ -3260,20 +3297,19 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
     let _one = held(&state.files);
     let was = from.join(&name);
     let open = open_archive(&state).ok().filter(|l| backups::same_place(&backups::opened_path(&state, l), &was));
+    let what = if enable { "on" } else { "off" };
     if open.is_some_and(|l| held(&state.replaced).is_some() && !backups::in_one_file(l.top())) {
-        let what = if enable { "on" } else { "off" };
         return Err(format!(
             "{name} was not turned {what}: you have it open, it comes in several files, and your pack lies over it. Open it again, then turn it {what}."
         ));
     }
     std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+    backups::put_together(&addons, &was).map_err(|e| format!("{name} was not turned {what}: a part of it lies elsewhere, and Deadforge {e}."))?;
     // Also by a part alone: it may belong to a backup.
     let taken = |n: &str| !pak_files(&to, n).is_empty();
     let new_num = if !taken(&num) { num.clone() } else { (1..=99).map(|n| format!("{n:02}")).find(|n| !taken(n)).ok_or("no free pak number left")? };
-    for f in pak_files(&from, &num) {
-        let target = format!("pak{new_num}{}", &f[5..]);
-        std::fs::rename(from.join(&f), to.join(&target)).map_err(|e| format!("could not move {f}: {e}"))?;
-    }
+    let files: Vec<_> = pak_files(&from, &num).into_iter().map(|f| (from.join(&f), to.join(format!("pak{new_num}{}", &f[5..])))).collect();
+    move_all(&files).map_err(|e| format!("{name} was not turned {what}: Deadforge {e}."))?;
     let new_name = format!("pak{new_num}_dir.vpk");
     let now = to.join(&new_name);
     let save = backups::save_sum(&extra::save_dir_for(&was));

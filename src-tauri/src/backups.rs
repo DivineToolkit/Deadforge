@@ -498,15 +498,18 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
     }
 }
 
-/// The numbered parts of the mod `v` that are not beside `pak`, or are not its own. Without `every`, one file is read of each part.
-fn missing_parts(v: &VpkArchive, pak: &Path, every: bool) -> Vec<String> {
+/// The files of the mod `v` in each of its numbered parts.
+fn parts_of(v: &VpkArchive) -> BTreeMap<u16, Vec<VpkEntry<'_>>> {
     let mut parts: BTreeMap<u16, Vec<VpkEntry>> = BTreeMap::new();
     for e in v.entries().iter().filter(|e| e.archive_index() != s2_vpk::EMBEDDED_ARCHIVE) {
         parts.entry(e.archive_index()).or_default().push(e);
     }
-    let name = file_name(pak);
-    let stem = name.strip_suffix("_dir.vpk").unwrap_or(&name);
-    let is_there = |part: &Path, files: &[VpkEntry]| -> std::io::Result<bool> {
+    parts
+}
+
+/// Whether the file `part` holds `files`. Without `every`, one of them is read.
+fn is_part(part: &Path, files: &[VpkEntry], every: bool) -> bool {
+    let read = || -> std::io::Result<bool> {
         let mut f = std::fs::File::open(part)?;
         for e in files.iter().filter(|e| e.length() > 0).take(if every { usize::MAX } else { 1 }) {
             let mut data = vec![0; e.length() as usize];
@@ -522,8 +525,62 @@ fn missing_parts(v: &VpkArchive, pak: &Path, every: bool) -> Vec<String> {
         }
         Ok(true)
     };
-    let named = parts.into_iter().map(|(n, files)| (format!("{stem}_{n:03}.vpk"), files));
-    named.filter(|(part, files)| !is_there(&pak.with_file_name(part), files).unwrap_or(false)).map(|(part, _)| part).collect()
+    read().unwrap_or(false)
+}
+
+fn part_name(pak: &Path, n: u16) -> String {
+    let name = file_name(pak);
+    format!("{}_{n:03}.vpk", name.strip_suffix("_dir.vpk").unwrap_or(&name))
+}
+
+/// The numbered parts of the mod `v` that are not beside `pak`, or are not its own. Without `every`, one file is read of each part.
+fn missing_parts(v: &VpkArchive, pak: &Path, every: bool) -> Vec<String> {
+    let named = parts_of(v).into_iter().map(|(n, files)| (part_name(pak, n), files));
+    named.filter(|(part, files)| !is_part(&pak.with_file_name(part), files, every)).map(|(part, _)| part).collect()
+}
+
+fn files_in(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect()
+}
+
+/// The numbered parts in addons, and among the mods that are off, without a mod beside them.
+fn parts_alone(addons: &Path) -> Vec<PathBuf> {
+    let alone = |p: &PathBuf| {
+        let n = file_name(p).to_ascii_lowercase();
+        let pak = n.strip_suffix(".vpk").and_then(|n| n.rsplit_once('_')).filter(|(_, x)| x.parse::<u16>().is_ok());
+        pak.map(|(pak, _)| format!("{pak}_dir.vpk")).is_some_and(|d| is_pak_name(&d) && !p.with_file_name(d).exists())
+    };
+    [addons.to_path_buf(), addons.join(super::DISABLED)].iter().flat_map(|d| files_in(d)).filter(alone).collect()
+}
+
+/// A crash in the middle of a move tears a mod in several files: the parts that lie alone somewhere come back beside `pak`.
+pub fn put_together(addons: &Path, pak: &Path) -> Result<(), String> {
+    let Ok(v) = VpkArchive::open(pak) else { return Ok(()) };
+    let missing: Vec<_> = parts_of(&v).into_iter().filter(|(n, files)| !is_part(&pak.with_file_name(part_name(pak, *n)), files, false)).collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let alone = parts_alone(addons);
+    let from =
+        |n: u16, files: &[VpkEntry]| alone.iter().find(|p| file_name(p).to_ascii_lowercase().ends_with(&format!("_{n:03}.vpk")) && is_part(p, files, true));
+    let found = missing.iter().map(|(n, files)| Some((from(*n, files)?.clone(), pak.with_file_name(part_name(pak, *n))))).collect::<Option<Vec<_>>>();
+    let Some(found) = found.filter(|f| !f.iter().any(|(_, to)| to.exists())) else { return Ok(()) };
+    #[cfg(test)]
+    super::seams::not_the_games(addons);
+    super::move_all(&found)
+}
+
+/// The same for every mod in addons and those that are off.
+pub fn put_all_together(addons: &Path) {
+    if parts_alone(addons).is_empty() {
+        return;
+    }
+    for d in [addons.to_path_buf(), addons.join(super::DISABLED)] {
+        for p in files_in(&d).iter().filter(|p| is_pak_name(&file_name(p))) {
+            // What can't be moved now is tried again.
+            let _ = put_together(addons, p);
+        }
+    }
 }
 
 /// The pak beside `pak` that the numbered parts of the mod `v` go by now.
