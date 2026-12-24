@@ -1288,6 +1288,7 @@ fn open_mod(state: &AppState, path: String, game_path: Option<String>, discard: 
     };
     let layers = Layers::new(top, base);
     let result = to_result(&layers, "");
+    extra::save_catches_up(state, opened, layers.top());
     // One step under the store's lock, so an edit lands before it or not at all.
     let mut edits = held(&state.store);
     if extra::is_dirty(state) && !discard {

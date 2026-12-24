@@ -1789,3 +1789,46 @@ fn a_save_made_again_at_another_place_is_not_told_as_newer() {
     });
     assert_eq!(session(&f, &off, state)["own_pack"]["newer"], true);
 }
+
+#[test]
+fn a_save_left_behind_by_a_crash_is_found_with_its_mod() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+    });
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    let there = off.join("pak05_dir.vpk");
+    // Another mod that comes there does not get it.
+    s2_vpk::write_vpk(&there, &[(EFFECT.into(), effect([1, 2, 3]))]).unwrap();
+    assert_eq!(session(&f, &there, state)["saved"], false);
+    std::fs::remove_file(&there).unwrap();
+    // Nor does a copy, while the mod is where it was.
+    std::fs::copy(&pak, &there).unwrap();
+    assert_eq!(session(&f, &there, state)["saved"], false);
+    std::fs::remove_file(&there).unwrap();
+    std::fs::rename(&pak, &there).unwrap();
+    let s = session(&f, &there, state);
+    assert_eq!((&s["saved"], &s["unloaded_save"]), (&json!(true), &json!(true)), "nothing is offered");
+    let h = Harness::new();
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    assert_eq!(session(&f, &pak, state)["saved"], true);
+}
+
+#[test]
+fn a_mod_killed_before_its_save_moved_keeps_its_changes() {
+    let _alone = held(&seams::ALONE);
+    let before = |f: &Files| {
+        let (pak, _) = downloaded(f, "pak05_dir.vpk");
+        installed(f, &pak);
+    };
+    let test = "a_mod_killed_before_its_save_moved_keeps_its_changes";
+    let f = killed_at(test, 1, before, |f| drop(toggle(&Harness::new(), f, "pak05_dir.vpk", false)));
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    let s = session(&f, &off, state);
+    assert_eq!((&s["own_pack"]["has_saved"], &s["own_pack"]["base"]), (&json!(true), &json!(true)));
+    assert_eq!(session(&f, &off, edits_after_load), 1);
+}

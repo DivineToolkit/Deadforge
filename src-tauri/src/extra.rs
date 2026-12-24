@@ -12,7 +12,9 @@ use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
 use tauri::{Emitter, State};
 
-use super::{backups, clear_voice, events_map, held, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver};
+use super::{
+    backups, clear_voice, events_map, held, is_pak_name, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver, DISABLED,
+};
 
 // ---- Undo -----------------------------------------------------------------------------------
 
@@ -265,6 +267,22 @@ pub fn save_goes_along(from: &Path, to: &Path) -> Result<(), String> {
         saves::move_aside(&a, &new)?;
     }
     Ok(())
+}
+
+/// The mod `top`, about to be opened as `opened`, may have left its save where it was before: the app ended while it was turned off or on.
+pub fn save_catches_up(s: &AppState, opened: &Path, top: &VpkArchive) {
+    let Some(dir) = opened.parent().filter(|_| opened.file_name().is_some_and(|n| is_pak_name(&n.to_string_lossy()))) else { return };
+    let addons = if dir.ends_with(DISABLED) { dir.parent().unwrap_or(dir) } else { dir };
+    let places = (1..=99).flat_map(|n| [addons.to_path_buf(), addons.join(DISABLED)].map(|d| d.join(format!("pak{n:02}_dir.vpk"))));
+    let left: Vec<PathBuf> = places.filter(|p| !p.exists() && save_dir_for(p).is_dir()).collect();
+    if left.is_empty() {
+        return;
+    }
+    let content = backups::content_of(top);
+    let _one = held(&s.files);
+    for p in left.iter().filter(|p| backups::is_about(&save_dir_for(p), &content)) {
+        let _ = save_goes_along(p, opened);
+    }
 }
 
 /// The open mod is at `now`; its save was `before`. Another one may count there, which the creator has not seen.
