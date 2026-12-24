@@ -71,6 +71,10 @@ impl Why {
                 let point = at.map_or(0, |u| u.point);
                 format!("Control point {point} cannot get this number: {class} always uses it, or uses it as one of several in a row.")
             }
+            E::PointsMerge(a, b, to) => format!("The effect uses both control point {a} and {b}, and both would become {to}."),
+            E::PointTwice(point, a, b) => format!("Control point {point} cannot become both {a} and {b}."),
+            E::VersionMeaning { .. } => MEANING.into(),
+            E::Unwritable(_) => "It holds something that no effect file can store.".into(),
             E::Refused(p) => return Why::problem(p, file),
             E::NoFunction { .. } | E::NotAnObject(_) | E::UnknownField { .. } | E::NoItem { .. } => return Why::stale(e),
             _ => "The game would not accept this there.".into(),
@@ -120,6 +124,7 @@ impl Why {
 
 const UNKNOWN_PART: &str = "The game does not know this part, so it would not load the effect.";
 const OLD: &str = "This effect was made for another version of the game's effects, and the game leaves this part out of it.";
+const MEANING: &str = "This part comes from an effect of another version, where it works differently. Here it would not do the same.";
 const GPU: &str = "This emitter runs on the graphics card, and the game leaves this part out there.";
 const UNFLAGGED: &str = "This file name is not stored as a link to a file, so the game would not load the effect.";
 const NESTED: &str = "This is nested too deeply for the game.";

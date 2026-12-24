@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use s2_kv3::same_values;
-use s2_particle::typed::Value;
+use s2_particle::typed::{Value, ValueError};
 use s2_particle::{List, ParticleFile};
 
 use crate::*;
@@ -233,6 +233,16 @@ fn refusals_say_what_was_not_done_and_change_nothing() {
 }
 
 #[test]
+fn what_a_part_of_another_version_or_no_file_can_hold_has_a_sentence() {
+    let said = |e: ValueError| crate::refusal::Why::value(&e, None, &hat()).refuse("It was not added.").said;
+    let other = ValueError::VersionMeaning { class: "C_OP_Decay", from: 3, to: 12, reason: "x" };
+    let class = ValueError::WrongClass { class: "C_OP_Decay", wanted: "ParticleChildrenInfo_t" };
+    assert!(said(other).contains("works differently"));
+    assert_eq!(said(ValueError::Unwritable("x".into())), "It was not added. It holds something that no effect file can store.");
+    assert_eq!(said(class), "It was not added. “Decay” does not belong there.");
+}
+
+#[test]
 fn a_page_that_is_behind_is_told_to_open_again() {
     let (mut s, files) = (session(), files());
     let other = "The effect is no longer as this page shows it. Open it again and repeat the change.";
@@ -260,6 +270,12 @@ fn points_get_new_numbers_only_where_no_code_knows_them() {
     child.apply("points", ops(), &files).unwrap();
     let points: Vec<i64> = child.doc().points.iter().map(|p| p.point).collect();
     assert_eq!(points, [7]);
+    let both = vec![set(sphere(), &["m_vecDistanceBias"], Field::VecInput { input: VecIn::Point { point: 5, scale: [1.0; 3] } })];
+    child.apply("both", both, &files).unwrap();
+    let merge = vec![Op::Renumber { points: vec![(5, 7)] }];
+    refused(&mut child, merge, &files, "The control points kept their numbers. The effect uses both control point 5 and 7, and both would become 7.");
+    let twice = vec![Op::Renumber { points: vec![(5, 8), (5, 9)] }];
+    refused(&mut child, twice, &files, "The control points kept their numbers. Control point 5 cannot become both 8 and 9.");
     let mut fixed = session_of(&file(&[(List::Operators, "C_OP_MoveToHitbox")], &[]), Starts::AsChild);
     let said = "The control points kept their numbers. Control point 0 cannot get this number: “Move to hitbox” always uses it, or uses it as one of several in a row.";
     refused(&mut fixed, ops(), &files, said);

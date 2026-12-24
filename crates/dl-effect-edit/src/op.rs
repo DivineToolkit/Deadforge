@@ -164,7 +164,7 @@ impl Serialize for PartData {
 impl<'de> Deserialize<'de> for PartData {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let bytes = STANDARD.decode(String::deserialize(d)?).map_err(de::Error::custom)?;
-        Part::from_bytes(&bytes).map(PartData).map_err(de::Error::custom)
+        Part::from_bytes(&bytes).map(PartData).map_err(|e| de::Error::custom(format_args!("What was to be put in is no part of an effect: {e}")))
     }
 }
 
