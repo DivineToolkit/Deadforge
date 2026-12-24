@@ -20,6 +20,8 @@ type SourceMaterial = {
   textures?: Record<string, number>;
   additive?: boolean;
   gain?: number;
+  /** What the colour has above 1, which its own picture leaves out. */
+  over?: { map: number; scale: number };
   glow?: Glow;
   /** The colour texture's, and that of the normals and the roughness. */
   flow?: { color?: Flow; normal?: Flow };
@@ -30,7 +32,7 @@ type SourceMaterial = {
 };
 
 const slots = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"] as const;
-type Maps = Partial<Record<typeof slots[number] | "mask" | "color", Texture>>;
+type Maps = Partial<Record<typeof slots[number] | "mask" | "color" | "over", Texture>>;
 
 // What a glTF material has no place for, whatever the shader switch says.
 function complete(mat: Shaded, { additive, gain }: SourceMaterial) {
@@ -44,7 +46,7 @@ function complete(mat: Shaded, { additive, gain }: SourceMaterial) {
 }
 
 type Shaded = MeshStandardMaterial | MeshBasicMaterial;
-type Part = { uniforms: Record<string, { value: unknown }>; vertex?: [string, string]; head: string; body: string; tick?(time: number): void };
+type Part = { uniforms: Record<string, { value: unknown }>; vertex?: [string, string]; head: string; color?: string; body: string; tick?(time: number): void };
 
 // The words of the two kinds of material: an unlit one has no normal of its own.
 const facing = (mat: Shaded) =>
@@ -87,6 +89,14 @@ function glows(mat: Shaded, glow: Glow, mask: Texture): Part {
     },
   };
 }
+
+// A picture stops at 1, the game's colours do not.
+const exceeds = (over: Texture, scale: number): Part => ({
+  uniforms: { dfOver: { value: over }, dfOverScale: { value: scale } },
+  head: "uniform sampler2D dfOver;\nuniform float dfOverScale;\n",
+  color: "diffuseColor.rgb += diffuse * texture2D(dfOver, vMapUv).rgb * dfOverScale;",
+  body: "",
+});
 
 // Opacity by the angle between the surface and the camera's direction: a power below 0 thins out what faces it.
 function thins(mat: Shaded, power: Code): Part {
@@ -135,7 +145,8 @@ function join(mat: Shaded, parts: Part[]) {
   const all = (pick: (p: Part) => string | undefined) => parts.map(p => pick(p) ?? "").join("\n");
   const head = (basic ? FACE.head : "") + all(p => p.head);
   const body = (basic ? FACE.body : "") + all(p => p.body);
-  mat.customProgramCacheKey = () => key + "|" + head + body;
+  const color = all(p => p.color);
+  mat.customProgramCacheKey = () => key + "|" + head + color + body;
   mat.onBeforeCompile = (shader, renderer) => {
     onBeforeCompile.call(mat, shader, renderer);
     Object.assign(shader.uniforms, ...parts.map(p => p.uniforms));
@@ -143,7 +154,8 @@ function join(mat: Shaded, parts: Part[]) {
     if (basic) vertex = FACE.vertex + vertex.replace("#include <project_vertex>", FACE.vertexBody);
     shader.vertexShader = all(p => p.vertex?.[0]) + vertex;
     const after = basic ? "#include <specularmap_fragment>" : "#include <emissivemap_fragment>";
-    shader.fragmentShader = head + shader.fragmentShader.replace(after, after + "\n" + body);
+    shader.fragmentShader = head + shader.fragmentShader.replace(after, after + "\n" + body)
+      .replace("#include <map_fragment>", "#include <map_fragment>\n" + color);
   };
 }
 
@@ -224,6 +236,7 @@ function enter(mat: Shaded, { params, maps }: Entry) {
   }
   if (params.ints?.F_USE_NPR_LIGHTING && mat instanceof MeshStandardMaterial) shade(mat, params, maps);
   const parts: Part[] = [];
+  if (params.over && maps.over && mat.map) parts.push(exceeds(maps.over, params.over.scale));
   if (params.glow && maps.mask) parts.push(glows(mat, params.glow, maps.mask));
   if (params.thin) parts.push(thins(mat, params.thin));
   join(mat, parts);
@@ -261,7 +274,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       const params: SourceMaterial = mat.userData.source2 ?? {};
       complete(mat, params);
       for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
-      if (!(params.ints?.F_USE_NPR_LIGHTING || params.glow || params.flow || params.thin || params.opacity || params.cutoff)) continue;
+      if (!(params.ints?.F_USE_NPR_LIGHTING || params.over || params.glow || params.flow || params.thin || params.opacity || params.cutoff)) continue;
       materials.set(mat, { params, maps: {}, restore() {}, tick() {} });
     }
   });
@@ -283,7 +296,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
     const pending = new Map<number, Array<{ maps: Maps; slot: keyof Maps }>>();
     for (const { params, maps } of materials.values()) {
       const want: [keyof Maps, number | undefined][] = slots.map(slot => [slot, params.textures?.[slot]]);
-      want.push(["mask", params.glow?.mask], ["color", params.glow?.color]);
+      want.push(["mask", params.glow?.mask], ["color", params.glow?.color], ["over", params.over?.map]);
       for (const [slot, index] of want) {
         if (index == null || !gltf.parser.json.textures?.[index]) continue;
         if (!pending.has(index)) pending.set(index, []);
@@ -298,7 +311,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
         if (disposed) tex.dispose();
       }
       if (disposed) return;
-      for (const { maps, slot } of targets) maps[slot] = slot === "color" ? as(tex, SRGBColorSpace) : slot === "mask" ? as(tex, NoColorSpace) : tex;
+      for (const { maps, slot } of targets) maps[slot] = slot === "color" || slot === "over" ? as(tex, SRGBColorSpace) : slot === "mask" ? as(tex, NoColorSpace) : tex;
     }));
   }
   return {

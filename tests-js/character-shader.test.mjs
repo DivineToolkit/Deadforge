@@ -115,6 +115,13 @@ test("a glow is mixed on the page, with or without character lighting", async ()
   }
 });
 
+test("colours above 1 come before the painted vertices", async () => {
+  const { shader } = await compiled({}, {}, { over: { map: 3, scale: 2 } });
+  assert.deepEqual([shader.uniforms.dfOverScale.value, shader.uniforms.dfOver.value.colorSpace], [2, SRGBColorSpace]);
+  const at = text => shader.fragmentShader.indexOf(text);
+  assert.ok(at("#include <map_fragment>") < at("texture2D(dfOver, vMapUv)") && at("texture2D(dfOver, vMapUv)") < at("#include <color_fragment>"));
+});
+
 test("a scrolling glow asks for frames only while it is shown", async () => {
   const { shader, effect } = await compiled({}, {}, { glow: { ...glow, flow: { speed: [0.5, 0] }, scale: ["time", 3, "*"] } });
   assert.equal(effect.tick(1.5), true);

@@ -202,6 +202,12 @@ enum Picture {
         coat: Coat,
         glow: Glow,
     },
+    /// What a finished colour has above 1, as a share of `most`.
+    Over {
+        coat: Coat,
+        glow: Option<Glow>,
+        most: Bits,
+    },
     /// Nothing when it is only a placeholder.
     Large(String),
     /// `small` keeps a placeholder.
@@ -269,6 +275,8 @@ struct Look {
     vectors: Map<String, Json>,
     /// What moves: how textures lie and scroll, and numbers as formulas of time.
     moving: Map<String, Json>,
+    /// How far above 1 the colour can go.
+    over: f32,
     /// Use and picture.
     pictures: BTreeMap<&'static str, Picture>,
 }
@@ -299,6 +307,7 @@ impl Default for Look {
             ints: Map::new(),
             vectors: Map::new(),
             moving: Map::new(),
+            over: 0.0,
             pictures: BTreeMap::new(),
         }
     }
@@ -591,6 +600,7 @@ fn look(m: &Material) -> Look {
         paint,
         ints: EXTRA_INTS.iter().filter_map(|n| Some((n.to_string(), p.int(n)?.into()))).collect(),
         moving,
+        over: 0.0,
         vectors: EXTRA_VECTORS.iter().filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into()))).collect(),
         pictures,
     }
@@ -627,12 +637,14 @@ impl Look {
         let levels = levels.map(|(by, mean)| Levels { by: by.map(f32::to_bits), mean: mean.map(f32::to_bits) });
         let coat = Coat { file: self.color.clone(), levels, tint: self.tint, mask: self.mask.clone() };
         let covers = self.lit.clone().filter(Glow::covers);
+        let most = coat.peak();
         if let Some(mut glow) = self.lit.take() {
             glow.peak = coat.peak().to_bits();
             self.glow_scale = glow.strength();
             self.pictures.insert("glow", Picture::Glow { coat: coat.clone(), glow });
         }
-        if self.live.is_some() && covers.is_some() {
+        let bare = self.live.is_some();
+        if bare && covers.is_some() {
             // The page mixes the glow in itself, over the colour alone.
             self.pictures.insert("bare color", Picture::Finished { coat: coat.clone(), glow: None, opaque: self.alpha == Alpha::Opaque });
         }
@@ -642,6 +654,11 @@ impl Look {
         }
         if plain && self.mask.is_none() && (self.tint.mode == 0 || self.color.is_none()) {
             return self.tint.apply(white);
+        }
+        let glow = covers.clone().filter(|_| !bare);
+        if most > 1.0 {
+            self.over = most - 1.0;
+            self.pictures.insert("over", Picture::Over { coat: coat.clone(), glow, most: self.over.to_bits() });
         }
         self.pictures.insert("color", Picture::Finished { coat, glow: covers, opaque: self.alpha == Alpha::Opaque });
         white
@@ -656,6 +673,9 @@ impl Look {
         let index = |t: usize| json!({ "index": t });
         let fraction = |c: [f32; 3]| c.map(|x| x.clamp(0.0, 1.0));
         let [r, gr, b] = fraction(factor);
+        if let Some(t) = texture("over") {
+            self.moving.insert("over".into(), json!({ "map": t, "scale": self.over }));
+        }
         let mut pbr = json!({ "baseColorFactor": [r, gr, b, self.opacity.clamp(0.0, 1.0)] });
         if let Some(t) = texture("color") {
             pbr["baseColorTexture"] = index(t);
@@ -789,8 +809,7 @@ impl Coat {
 
     /// The most a channel can reach, 1 or more.
     fn peak(&self) -> f32 {
-        let Some(levels) = self.levels else { return 1.0 };
-        let corners = (0..8u8).map(|i| levels.apply([0, 1, 2].map(|k| f32::from(i >> k & 1))));
+        let corners = (0..8u8).map(|i| [0, 1, 2].map(|k| f32::from(i >> k & 1))).map(|c| self.levels.map_or(c, |l| l.apply(c)));
         corners.flat_map(|c| [c, self.tint.apply(c)]).flatten().fold(1.0, f32::max)
     }
 
@@ -873,7 +892,7 @@ impl Picture {
                 }
                 img
             }
-            Picture::Finished { coat, glow, opaque } => {
+            Picture::Finished { coat, glow, .. } | Picture::Over { coat, glow, .. } => {
                 let (color, mask, (w, h)) = coat.sources(files, edge);
                 let lit = glow.as_ref().and_then(|g| Some((g, pixels(&g.mask, files, edge)?)));
                 let (w, h) = lit.as_ref().map_or((w, h), |(_, i)| (w.max(i.width()), h.max(i.height())));
@@ -882,15 +901,24 @@ impl Picture {
                     return None;
                 }
                 let lin = decoded();
-                RgbaImage::from_fn(w, h, |x, y| {
+                let img = RgbaImage::from_fn(w, h, |x, y| {
                     let c = color.as_ref().map_or([255; 4], |i| sample(i, x, y, w, h));
                     let mut out = coat.at(c, mask.as_ref().map(|i| sample(i, x, y, w, h)[0]), &lin);
                     if let Some((glow, i)) = &lit {
                         out = glow.under(out, f32::from(sample(i, x, y, w, h)[0]) / 255.0);
                     }
+                    let (out, alpha) = match self {
+                        Picture::Over { most, .. } => (out.map(|v| (v - 1.0) / f32::from_bits(*most)), 255),
+                        Picture::Finished { opaque: false, .. } => (out, c[3]),
+                        _ => (out, 255),
+                    };
                     let [r, g, b] = out.map(encoded);
-                    image::Rgba([r, g, b, if *opaque { 255 } else { c[3] }])
-                })
+                    image::Rgba([r, g, b, alpha])
+                });
+                if matches!(self, Picture::Over { .. }) && img.pixels().all(|p| p.0[..3] == [0; 3]) {
+                    return None;
+                }
+                img
             }
             Picture::Large(f) | Picture::Normal { file: f, small: false, .. } if is_placeholder(f, files) => return None,
             Picture::Plain(f) | Picture::Opaque(f) | Picture::Large(f) | Picture::Normal { file: f, .. } => pixels(f, files, edge)?,
@@ -1389,6 +1417,19 @@ mod tests {
         let float3 = Op::Func(Function::by_name("float3").unwrap());
         assert_eq!(of(&[Op::Float(1.0), Op::Float(1.0), Op::Float(0.5), float3, Op::End]), 137);
         assert_eq!(of(&[Op::Attribute(attribute_hash("$LOGOCOLOR")), Op::End]), 188);
+    }
+
+    #[test]
+    fn colours_above_one_go_to_the_page() {
+        let levels = |bright: f32| [("g_vAlbedoContrastSaturationBrightness1", [1.0, 1.0, bright, 0.0])];
+        let of = |vectors: &[(&str, [f32; 4])]| made(material("pbr.vfx", &[], &[], vectors, &[("g_tColor", "t.vtex")]), &[("t", 8, [255; 4])]);
+        // A finished picture has a second one for the rest.
+        let m = of(&levels(4.0));
+        assert_eq!(m.picture(COLOR), Some((8, [255; 4])));
+        let (_, [r, ..]) = m.picture("extras/source2/over/map").unwrap();
+        let scale = m.at("extras/source2/over/scale").as_f64().unwrap() as f32;
+        assert!((linear(f32::from(r) / 255.0) * scale - 3.0).abs() < 0.05, "{r} of {scale}");
+        assert!(of(&levels(0.5)).at("extras").is_null());
     }
 
     /// Numbers of the game build of 2026-12.
