@@ -95,8 +95,9 @@ pub struct Frame {
     pub broken: u32,
     /// Renderer and number of records.
     pub batches: Vec<(u32, u32)>,
-    /// The radius of every record.
+    /// The radius and the place of every record.
     pub sizes: Vec<f32>,
+    pub places: Vec<[f32; 3]>,
 }
 
 /// The generation and the frames of a reply, which must have no byte too many.
@@ -114,15 +115,19 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
         let alive: Vec<u32> = (0..next()).map(|_| next()).collect();
         assert_eq!(alive.iter().sum::<u32>(), all);
         let batches = next();
-        let (mut found, mut sizes) = (Vec::new(), Vec::new());
+        let (mut found, mut sizes, mut places) = (Vec::new(), Vec::new(), Vec::new());
         for _ in 0..batches {
             assert_eq!(next(), 0, "only sprites");
             let (renderer, textures, records) = (next(), next(), next());
             (0..PARAMS + textures as usize * TEXTURE_PARAMS).for_each(|_| _ = next());
-            sizes.extend((0..records).map(|_| f32::from_bits((0..19).map(|_| next()).collect::<Vec<_>>()[15])));
+            for _ in 0..records {
+                let r: Vec<f32> = (0..19).map(|_| f32::from_bits(next())).collect();
+                sizes.push(r[15]);
+                places.push([r[9], r[10], r[11]]);
+            }
             found.push((renderer, records));
         }
-        frames.push(Frame { tick, seconds, alive, ended, broken, batches: found, sizes });
+        frames.push(Frame { tick, seconds, alive, ended, broken, batches: found, sizes, places });
     }
     assert_eq!(at, b.len());
     (generation, frames)

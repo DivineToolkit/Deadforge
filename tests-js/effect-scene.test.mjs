@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
-import { LIGHTS, Layer, Uploads } from "../src/effects/scene.ts";
+import { faint, LIGHTS, Layer, Uploads } from "../src/effects/scene.ts";
 
 const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
@@ -101,4 +101,15 @@ test("the light of the map is dim, and white on demand", () => {
   assert.ok(Math.max(...LIGHTS.map) < 1.5 && LIGHTS.map[2] > LIGHTS.map[0], "bluish");
   layer.lit("white");
   assert.deepEqual(light(), [1, 1, 1]);
+});
+
+test("a hero is seen faintly and hides nothing", () => {
+  const old = new THREE.MeshStandardMaterial();
+  let gone = 0;
+  old.addEventListener("dispose", () => gone++);
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), old);
+  faint(new THREE.Group().add(mesh));
+  const m = mesh.material;
+  assert.deepEqual([gone, m.transparent, m.depthWrite, m.depthTest], [1, true, false, false]);
+  assert.ok(m.opacity < 0.2);
 });

@@ -11,10 +11,13 @@ export const indexEffects = () => invoke<EffectIndex>("effect_index");
 export const listAbilities = () => invoke<Ability[]>("effect_abilities");
 /** With every way the game's code plays the effect, or why that is not known. */
 export const readTree = (path: string) => invoke<Node & { uses: Use[]; uses_fault: string | null }>("effect_tree", { path });
-/** `inexact` plays with stand-in random numbers when the game's are not found; `by`: as this use of it. */
-export const openEffect = (path: string, inexact: boolean, by: Use | null) => invoke<EffectInfo>("effect_open", { path, inexact, by });
+/** `inexact` plays with stand-in random numbers when the game's are not found; `by`: as this use of it; `hero`: on this
+ *  one, "" for nobody, null for the one whose ability that is. */
+export const openEffect = (path: string, inexact: boolean, by: Use | null, hero: string | null) => invoke<EffectInfo>("effect_open", { path, inexact, by, hero });
 /** The effect with everything it starts. */
-export const openTogether = (path: string, inexact: boolean, by: Use | null) => invoke<JointInfo>("effect_open_together", { path, inexact, by });
+export const openTogether = (path: string, inexact: boolean, by: Use | null, hero: string | null) => invoke<JointInfo>("effect_open_together", { path, inexact, by, hero });
+/** A model of the open mod or the game, with small textures. */
+export const fetchModel = (path: string) => invoke<ArrayBuffer>("model_thumb_glb", { path });
 /** Beside the effect that plays, for a small picture; it lasts until the next one. */
 export const openStill = (path: string) => invoke<EffectInfo>("effect_open_still", { path });
 export const closeEffect = (session: number) => invoke<void>("effect_close", { session });

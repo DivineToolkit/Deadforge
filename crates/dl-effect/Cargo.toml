@@ -9,6 +9,7 @@ license.workspace = true
 blake3.workspace = true
 serde.workspace = true
 s2-kv3.workspace = true
+s2-model.workspace = true
 s2-particle.workspace = true
 s2-particle-sim.workspace = true
 s2-texture.workspace = true

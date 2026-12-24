@@ -17,6 +17,7 @@ test("each point says who put it there", () => {
   const of = (u, hand = {}) => pointSource(pointRows({ stand: use(0, [0, 0, 0]), points: [u] }, hand)[1]);
   assert.equal(of(use(1, [0, 0, 0], { from: "file" })), "From the effect file.");
   assert.match(of(use(1, [0, 0, 0], { from: "file", attach: "follows the eyes of the hero" })), /^From the effect file\. In the game it follows the eyes of the hero; there is no hero here/);
+  assert.match(pointSource(pointRows({ stand: use(0, [0, 0, 0]), points: [use(1, [0, 0, 0], { from: "file", attach: "follows the eyes of the hero" })] }, {})[1], true), /; here the hero stands still\.$/);
   assert.equal(of(use(1, [0, 0, 0], { from: "child" })), "The game sets this; value unknown.");
   assert.equal(of(use(1, [0, 0, 0])), "The game sets this; value unknown.");
   const code = (sure) => ({ from: "code", filed: [350, 5, 1], code: { what: "the radius", sure } });

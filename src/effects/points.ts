@@ -23,8 +23,9 @@ export function pointRows({ stand, points }: Pointed, hand: Hand): PointRow[] {
 export const placedPoints = (hand: Hand): Placed[] => Object.entries(hand).map(([point, at]) => ({ point: Number(point), at }));
 
 /** Where a point is and who says so. */
-export function pointSource(r: PointRow): string {
-  const follows = r.attach ? ` In the game it ${r.attach}; there is no hero here, so it stands as if the hero were at the origin.` : "";
+export function pointSource(r: PointRow, hero = false): string {
+  const here = hero ? "here the hero stands still" : "there is no hero here, so it stands as if the hero were at the origin";
+  const follows = r.attach ? ` In the game it ${r.attach}; ${here}.` : "";
   if (r.byHand) return `Your placement.${follows}`;
   if (r.point === 0 && r.from !== "code") return `The game puts this where the ability happens.${follows}`;
   if (r.from === "file") return r.code ? `The ability's code sets this: ${r.code.what}. Here it stands where the file has it.` : `From the effect file.${follows}`;

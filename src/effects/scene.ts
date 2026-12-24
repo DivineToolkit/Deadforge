@@ -272,6 +272,20 @@ export class Layer {
   }
 }
 
+/** The model as a shadow of itself: every surface lets nearly all through. */
+export function faint(model: THREE.Object3D): THREE.Object3D {
+  model.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of [o.material].flat() as THREE.MeshStandardMaterial[]) {
+      m.map?.dispose();
+      m.dispose();
+    }
+    o.material = new THREE.MeshBasicMaterial({ color: 0x8f86b0, transparent: true, opacity: 0.045, depthTest: false, depthWrite: false });
+    o.frustumCulled = false;
+  });
+  return model;
+}
+
 export class EffectScene {
   /** Something other than a new frame changed the picture. */
   stale = true;
@@ -284,6 +298,8 @@ export class EffectScene {
   private camera = new THREE.PerspectiveCamera(50, 1, 0.01, 2000);
   private controls: OrbitControls;
   private grid = new THREE.GridHelper(20, 20);
+  /** Whom the effect plays on, faint and behind it. */
+  private hero = new THREE.Group();
   private layers: Layer[] = [];
   private uploads: Uploads | null = null;
   private frame: Frame | null = null;
@@ -303,7 +319,7 @@ export class EffectScene {
     this.controls.addEventListener("change", () => (this.stale = true));
     const lines = this.grid.material as THREE.LineBasicMaterial;
     Object.assign(lines, { transparent: true, opacity: 0.5, depthWrite: false, depthTest: false });
-    this.scene.add(this.grid);
+    this.scene.add(this.grid, this.hero);
     this.backdrop("dark");
     this.watch = new ResizeObserver(() => this.resize());
     this.watch.observe(host);
@@ -332,6 +348,14 @@ export class EffectScene {
 
   floor(on: boolean) {
     this.grid.visible = on;
+    this.stale = true;
+  }
+
+  /** A model that stands at the origin, or nobody. */
+  stands(model: THREE.Object3D | null) {
+    this.hero.traverse((o) => o instanceof THREE.Mesh && (o.geometry.dispose(), (o.material as THREE.Material).dispose()));
+    this.hero.clear();
+    if (model) this.hero.add(faint(model));
     this.stale = true;
   }
 
@@ -447,6 +471,7 @@ export class EffectScene {
 
   dispose() {
     this.clear();
+    this.stands(null);
     this.watch.disconnect();
     this.controls.dispose();
     this.grid.dispose();

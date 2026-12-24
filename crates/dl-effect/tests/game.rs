@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use dl_effect::info::{Origin, PartState, TableState};
-use dl_effect::{Effect, Files, Joint, Tables};
+use dl_effect::{Body, Effect, Files, Joint, Role, Tables};
 use s2_testkit::Corpus;
 use s2_vpk::VpkArchive;
 
@@ -37,7 +37,7 @@ fn game() -> (Arc<Game>, Tables) {
 fn the_first_two_effects_are_exact() {
     let (files, tables) = game();
     for (path, drawn, lit) in [(FIRST, 1, false), (SECOND, 6, true)] {
-        let mut e = Effect::open(path, files.clone(), Some(tables.clone()), None, None).unwrap();
+        let mut e = Effect::open(path, files.clone(), Some(tables.clone()), None, Role::default()).unwrap();
         println!("{:#?}", e.info.renderers);
         assert_eq!(e.info.table.state, TableState::Verified);
         assert!(e.info.exact, "{path}: {:?} {:?}", e.info.lists, e.info.system);
@@ -78,7 +78,7 @@ fn every_effect_opens() {
     let (mut exact, mut whole, mut seen, mut slow, mut gone, mut busiest) = (0, 0, 0, Vec::new(), std::collections::BTreeMap::new(), (0, String::new()));
     for path in &paths {
         let started = Instant::now();
-        let mut e = Effect::open(path, files.clone(), Some(tables.clone()), None, None).unwrap_or_else(|e| panic!("{e}"));
+        let mut e = Effect::open(path, files.clone(), Some(tables.clone()), None, Role::default()).unwrap_or_else(|e| panic!("{e}"));
         let s = e.play().unwrap_or_else(|e| panic!("{path}: {e}")).unwrap();
         s.frames(1, 1).unwrap_or_else(|e| panic!("{path}: {e}"));
         slow.push((started.elapsed().as_millis(), path));
@@ -113,7 +113,7 @@ fn every_effect_plays_with_what_it_starts() {
     let (mut exact, mut whole, mut seen, mut replaced, mut slow, mut most) = (0, 0, 0, Vec::new(), Vec::new(), 0);
     for path in &paths {
         let started = Instant::now();
-        let mut j = Joint::open(path, files.clone(), Some(tables.clone()), None, None).unwrap_or_else(|e| panic!("{e}"));
+        let mut j = Joint::open(path, files.clone(), Some(tables.clone()), None, Role::default()).unwrap_or_else(|e| panic!("{e}"));
         if j.info.members.len() < 2 {
             continue;
         }
@@ -150,7 +150,7 @@ fn frames_as_numbers() {
     let paths = files.0[0].entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vpcf_c")).step_by(9);
     let mut shown = 0;
     for path in paths {
-        let mut e = Effect::open(&path, files.clone(), Some(tables.clone()), None, None).unwrap();
+        let mut e = Effect::open(&path, files.clone(), Some(tables.clone()), None, Role::default()).unwrap();
         if !e.info.points.is_empty() || e.info.renderers.is_empty() {
             continue;
         }
@@ -186,7 +186,7 @@ fn points_that_the_rules_fill() {
         (0, 0, 0, 0, [0; 2], 0, std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
     let mut over = std::collections::BTreeSet::new();
     for path in named.iter().filter(|p| files.has(p)) {
-        let Ok(j) = Joint::open(path, files.clone(), None, None, None) else { continue };
+        let Ok(j) = Joint::open(path, files.clone(), None, None, Role::default()) else { continue };
         all += 1;
         let uses = dl_effect::driving::uses(&scripts, path);
         let filed: Vec<i64> = j.info.points.iter().filter(|p| p.from == Origin::File).map(|p| p.point).collect();
@@ -213,4 +213,30 @@ fn points_that_the_rules_fill() {
     }
     println!("{} named, {all} open; {open} have open points: {filled} filled, {some} in part ({sure} by a row that was read); {points:?} points", named.len());
     println!("by kind, all and filled: {kinds:?}\nleft by point: {left:?}\n{} effects whose file a rule overrides", over.len());
+}
+
+/// How many effects play on a hero, and for how many of them one makes a difference.
+#[test]
+#[ignore = "reads every effect of the installed game"]
+fn effects_on_a_hero() {
+    let (files, tables) = game();
+    let body = Body::read(&files.read(&std::env::var("DL_EFFECT_HERO").expect("DL_EFFECT_HERO names a model")).unwrap()).unwrap();
+    let (mut on, mut other, mut seen) = (0, 0, [0; 2]);
+    for e in files.0[0].entries().iter().filter(|e| e.path().ends_with(".vpcf_c")) {
+        let frames = |hero| {
+            let mut j = Joint::open(e.path(), files.clone(), Some(tables.clone()), None, Role { by: None, on: hero }).unwrap();
+            if !j.info.on_hero {
+                return None;
+            }
+            let s = j.play().unwrap().unwrap();
+            Some((j.info.probe.unwrap().most_drawn > 0, s.frames(20, 1).unwrap()))
+        };
+        let Some(without) = frames(None) else { continue };
+        let with = frames(Some(&body)).unwrap();
+        on += 1;
+        other += usize::from(without.1 != with.1);
+        note("hero", e.path(), usize::from(without.1 != with.1));
+        (seen[0], seen[1]) = (seen[0] + usize::from(without.0), seen[1] + usize::from(with.0));
+    }
+    println!("{on} effects on a hero; {other} have another frame 20 with one; {seen:?} draw without and with");
 }

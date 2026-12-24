@@ -142,6 +142,12 @@ pub(crate) fn followers(program: &Program) -> Vec<String> {
     out
 }
 
+/// The points whose hero its running functions look at.
+pub(crate) fn heroes(program: &Program) -> impl Iterator<Item = usize> + '_ {
+    let uses = program.report().functions.iter().filter(runs).flat_map(|f| &f.points);
+    uses.filter(|u| u.reads && !u.of_children && u.kind == PointKind::Model).map(|u| u.point)
+}
+
 fn runs(f: &&FunctionReport) -> bool {
     !f.disabled && f.state != State::Missing(Reason::Dropped)
 }

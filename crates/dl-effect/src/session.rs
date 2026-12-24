@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use s2_particle::List;
 use serde::Deserialize;
 
+use crate::body::Body;
 use crate::info::Probe;
 use crate::open::Picture;
 use crate::packet::{Frames, Head};
@@ -59,6 +60,13 @@ pub(crate) struct System {
     pub first: usize,
 }
 
+/// The hero, and the control points it stands at.
+#[derive(Clone, Default)]
+pub(crate) struct Stand {
+    pub points: Vec<usize>,
+    pub hero: Option<Body>,
+}
+
 /// How a running effect is told to end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stop {
@@ -86,12 +94,13 @@ impl Session {
         systems: Vec<System>,
         tables: Tables,
         starts: Vec<Start>,
+        stand: Stand,
         files: Arc<dyn Files>,
         pictures: Vec<Picture>,
     ) -> Result<(Session, Probe), String> {
         let (asks, waiting) = sync_channel(8);
         let (ready, probed) = sync_channel(1);
-        let run = move || match Runner::new(source, systems, tables, starts) {
+        let run = move || match Runner::new(source, systems, tables, starts, stand) {
             Ok(mut r) => {
                 if ready.send(Ok(r.probe())).is_ok() {
                     r.answer(&waiting);
@@ -166,8 +175,11 @@ impl Saved {
 }
 
 /// The effect at its begin.
-fn begin(source: &Source, tables: &Tables, cast: Cast, starts: &[Start], hand: &[Placed]) -> Result<Play, String> {
+fn begin(source: &Source, tables: &Tables, cast: Cast, starts: &[Start], stand: &Stand, hand: &[Placed]) -> Result<Play, String> {
     let mut play = Play::new(source, tables, cast)?;
+    if let Some(hero) = &stand.hero {
+        stand.points.iter().for_each(|p| play.stand(*p, hero));
+    }
     starts.iter().for_each(|s| play.place(s));
     for p in hand {
         let start = starts.iter().find(|s| s.point == p.point);
@@ -183,6 +195,7 @@ struct Runner {
     playing: Source,
     tables: Tables,
     starts: Vec<Start>,
+    stand: Stand,
     /// Points placed by hand.
     hand: Vec<Placed>,
     rate: f32,
@@ -196,8 +209,8 @@ struct Runner {
 }
 
 impl Runner {
-    fn new(source: Source, systems: Vec<System>, tables: Tables, starts: Vec<Start>) -> Result<Runner, String> {
-        let state = begin(&source, &tables, FIRST_CAST, &starts, &[])?;
+    fn new(source: Source, systems: Vec<System>, tables: Tables, starts: Vec<Start>, stand: Stand) -> Result<Runner, String> {
+        let state = begin(&source, &tables, FIRST_CAST, &starts, &stand, &[])?;
         let saved = Saved::new(state.clone(), source.max_particles());
         let drawn = systems.iter().map(|s| Drawn::new(s.sheets.clone())).collect();
         let playing = source.clone();
@@ -207,6 +220,7 @@ impl Runner {
             playing,
             tables,
             starts,
+            stand,
             hand: Vec::new(),
             rate: FIRST_RATE,
             cast: FIRST_CAST,
@@ -241,7 +255,7 @@ impl Runner {
             None => self.playing.clone(),
         };
         let hand = change.points.unwrap_or_else(|| self.hand.clone());
-        let state = begin(&playing, &self.tables, cast, &self.starts, &hand)?;
+        let state = begin(&playing, &self.tables, cast, &self.starts, &self.stand, &hand)?;
         self.saved = Saved::new(state.clone(), playing.max_particles());
         (self.rate, self.cast, self.tick, self.state, self.playing, self.hand) = (rate, cast, 0, state, playing, hand);
         // The same frame is another moment now.

@@ -107,6 +107,7 @@ export type PointUse = {
   follows: boolean;
 };
 export type TextureInfo = { name: string; error: string | null; width: number; height: number; sequences: number; frames: number };
+export type OnHero = { code: string; model: string; fault: string | null };
 /** What the viewport needs, for one system or for several that play together. */
 export type Playable = {
   /** Null when it cannot play: the random numbers were not found. */
@@ -115,6 +116,10 @@ export type Playable = {
   points: PointUse[];
   /** Point 0: where the effect stands. */
   stand: PointUse;
+  /** It plays on a hero: on the hitboxes, the bones or an attachment. */
+  on_hero: boolean;
+  /** Who stands there, and why nobody does all the same. */
+  hero: OnHero | null;
   textures: TextureInfo[];
   renderers: RendererInfo[];
   probe: Probe | null;

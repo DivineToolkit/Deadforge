@@ -1,11 +1,12 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
-import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, X } from "lucide-react";
-import { changeEffect, fetchFrames, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
+import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
+import { changeEffect, fetchFrames, fetchModel, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { brokenText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { Player } from "./player";
 import { placedPoints, pointRows, pointSource, type Hand } from "./points";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BACKDROPS, EffectScene, type Backdrop, type Light } from "./scene";
 
 const RATES = [30, 60, 144, 240];
@@ -92,6 +93,29 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   }, []);
   useEffect(() => scene.current?.backdrop(backdrop), [backdrop]);
   useEffect(() => scene.current?.floor(grid), [grid]);
+  // Only effects that look at a hero show one.
+  const model = info.on_hero && info.hero && !info.hero.fault ? info.hero.model : null;
+  const [person, setPerson] = useState(true);
+  const [unseen, setUnseen] = useState<string | null>(null);
+  // One that failed is tried again with the next effect: a mod may be open by then.
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (unseen) setTries((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+  useEffect(() => {
+    setUnseen(null);
+    if (!model || !person) return;
+    let live = true;
+    void fetchModel(model)
+      .then((glb) => new GLTFLoader().parseAsync(glb, ""))
+      .then((g) => live && scene.current?.stands(g.scene))
+      .catch((e) => live && setUnseen(text(e)));
+    return () => {
+      live = false;
+      scene.current?.stands(null);
+    };
+  }, [model, person, tries]);
   useEffect(() => scene.current?.exposure(exposure), [exposure]);
   useEffect(() => scene.current?.lit(light), [light]);
   useEffect(() => {
@@ -285,7 +309,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
                 ref={(el) => void (el ? pins.current.set(r.point, el) : pins.current.delete(r.point))}
                 className={"efx-pin" + (r.byHand ? " hand" : "")}
                 aria-label={`Control point ${r.point}. Drag to move it, or type its place on the right.`}
-                title={`Control point ${r.point}. ${pointSource(r)} Drag to move it.`}
+                title={`Control point ${r.point}. ${pointSource(r, !!model)} Drag to move it.`}
                 onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
                 onPointerMove={(e) => drag(e, r.point)}
               >
@@ -302,6 +326,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
         <div className="efx-notes" role="status">
           {loading && <div className="efx-note">Loading its textures…</div>}
           {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
+          {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen === "no VPK open" ? "open a mod or the game's pak01_dir.vpk first" : unseen}.</div>}
           {stuck && (
             <div className="efx-note">
               Paused: it still runs {PATIENCE} s after its end. {stuck}
@@ -325,6 +350,11 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
           {rows.length > 0 && (
             <button className={"efx-icon" + (marks ? " on" : "")} aria-pressed={marks} aria-label="Control points" title="Show the control points" onClick={() => setMarks(!marks)}>
               <MapPin size={15} />
+            </button>
+          )}
+          {model && (
+            <button className={"efx-icon" + (person ? " on" : "")} aria-pressed={person} aria-label="The hero" title="Show the hero it plays on" onClick={() => setPerson(!person)}>
+              <User size={15} />
             </button>
           )}
           {info.probe?.lit && (

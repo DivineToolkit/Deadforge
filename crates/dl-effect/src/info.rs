@@ -283,6 +283,8 @@ pub struct EffectInfo {
     pub points: Vec<PointUse>,
     /// Point 0: where the effect stands.
     pub stand: PointUse,
+    /// It plays on a hero: on the hitboxes, the bones or an attachment.
+    pub on_hero: bool,
     pub textures: Vec<Texture>,
     pub renderers: Vec<Renderer>,
     pub max_particles: usize,
@@ -331,6 +333,8 @@ pub struct JointInfo {
     pub points: Vec<PointUse>,
     /// Point 0: where the effect stands.
     pub stand: PointUse,
+    /// It plays on a hero: on the hitboxes, the bones or an attachment.
+    pub on_hero: bool,
     pub textures: Vec<Texture>,
     pub renderers: Vec<Renderer>,
     pub probe: Option<Probe>,

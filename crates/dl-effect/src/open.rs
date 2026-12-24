@@ -5,11 +5,12 @@ use std::sync::Arc;
 use s2_particle::typed::{FloatSource, Value};
 use s2_particle::{Entry, List, ParticleFile};
 
+use crate::body::Body;
 use crate::driving::Use;
 use crate::info::{
     Child, Counts, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Table, TableState, Texture, TextureUse,
 };
-use crate::session::{Session, System};
+use crate::session::{Session, Stand, System};
 use crate::sim::{factors, Drawer, Program, Row, Sheets, Source, Start, Tables, Whole};
 use crate::{compiled, points, settings, texture, Files};
 
@@ -18,11 +19,46 @@ const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
 /// The base and four layers.
 const MAX_TEXTURES: usize = 5;
 
+/// How and on whom an effect plays.
+#[derive(Clone, Copy, Default)]
+pub struct Role<'a> {
+    /// The way the game plays it, if one is meant.
+    pub by: Option<&'a Use>,
+    /// Whoever stands at the points that take a hero.
+    pub on: Option<&'a Body>,
+}
+
+impl Role<'_> {
+    fn configuration(&self) -> Option<&str> {
+        self.by.and_then(|u| u.configuration.as_deref())
+    }
+
+    /// The hero and the points it stands at. `points` are those whose hero the effect looks at.
+    fn stand(&self, points: impl Iterator<Item = usize>, begins: &[Start]) -> Stand {
+        let fixed = |p: &usize| begins.iter().any(|s| s.point == *p && s.fixed);
+        Stand { points: points.filter(|p| !fixed(p)).collect(), hero: self.on.cloned() }
+    }
+}
+
+/// Whether a hero makes a difference, and what is then not as in the game.
+fn on_hero(stand: &Stand, begins: &[Start], points: &[PointUse], asks: &mut Vec<String>) -> bool {
+    let read = |s: &Start| s.point == 0 || points.iter().any(|p| p.point == s.point as i64);
+    let looks = !stand.points.is_empty();
+    let on = looks || begins.iter().any(|s| s.on_hero && read(s));
+    match &stand.hero {
+        Some(_) if on => asks.push("It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.".into()),
+        None if looks => asks.push("It plays on a hero, and none is chosen.".into()),
+        _ => {}
+    }
+    on
+}
+
 /// An opened effect; [`Effect::play`] runs it.
 pub struct Effect {
     pub info: EffectInfo,
     source: Option<(Source, System)>,
     begins: Vec<Start>,
+    stand: Stand,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
     pictures: Vec<Picture>,
@@ -68,9 +104,8 @@ fn open(file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, num
 }
 
 impl Effect {
-    /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none. `by` is the way
-    /// the game plays it, if one is meant.
-    pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, by: Option<&Use>) -> Result<Effect, String> {
+    /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none.
+    pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Effect, String> {
         let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
         let file = read(path, &*files)?;
         let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
@@ -80,13 +115,15 @@ impl Effect {
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let mut active = lists.iter().flat_map(|l| &l.parts).filter(|p| p.state != PartState::Off);
         let whole = children.iter().all(|c| c.disabled);
-        let asks = program.system();
-        let mut begins = program.starts(by.and_then(|u| u.configuration.as_deref()));
+        let mut asks = program.system();
+        let mut begins = program.starts(role.configuration(), role.on);
         let mut points = points::of(&file, &program).begin(&begins, Origin::File).needed();
         let mut stand = points::stand(&begins, points::followers(&program));
-        if let Some(by) = by {
+        if let Some(by) = role.by {
             points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by);
         }
+        let hero = role.stand(points::heroes(&program), &begins);
+        let on_hero = on_hero(&hero, &begins, &points, &mut asks);
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
         let Textures { list, pictures, .. } = textures;
         let info = EffectInfo {
@@ -98,13 +135,14 @@ impl Effect {
             children,
             points,
             stand,
+            on_hero,
             textures: list,
             renderers,
             max_particles: program.max_particles(),
             probe: None,
         };
         let source = Source::One { file: Box::new(file), program };
-        Ok(Effect { info, source: Some((source, system)), begins, tables, files, pictures })
+        Ok(Effect { info, source: Some((source, system)), begins, stand: hero, tables, files, pictures })
     }
 
     /// Gives the points that nothing places numbers that may show something, for a small picture.
@@ -118,7 +156,8 @@ impl Effect {
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let (Some(tables), Some((source, system))) = (self.tables.clone(), self.source.take()) else { return Ok(None) };
         let pictures = std::mem::take(&mut self.pictures);
-        let (session, mut probe) = Session::start(source, vec![system], tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
+        let (session, mut probe) =
+            Session::start(source, vec![system], tables, std::mem::take(&mut self.begins), std::mem::take(&mut self.stand), Arc::clone(&self.files), pictures)?;
         settle(&mut self.info.exact, &mut probe, &self.info.renderers);
         self.info.probe = Some(probe);
         Ok(Some(session))
@@ -130,13 +169,14 @@ pub struct Joint {
     pub info: JointInfo,
     source: Option<(Source, Vec<System>)>,
     begins: Vec<Start>,
+    stand: Stand,
     tables: Option<Tables>,
     files: Arc<dyn Files>,
     pictures: Vec<Picture>,
 }
 
 impl Joint {
-    pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, by: Option<&Use>) -> Result<Joint, String> {
+    pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Joint, String> {
         // Says why, when the effect itself cannot be read.
         read(path, &*files)?;
         let whole = Whole::load(path, |path| read(path, &*files).ok())?;
@@ -146,17 +186,17 @@ impl Joint {
         let (mut counts, mut asks, mut lowered) = (Counts::default(), Vec::new(), Vec::new());
         // What each system or one above it sets of points.
         let mut placed = Vec::<points::Parts>::new();
-        let configuration = by.and_then(|u| u.configuration.as_deref());
-        let mut begins = whole.starts(configuration);
-        let mut followers = Vec::new();
+        let mut begins = whole.starts(role.configuration(), role.on);
+        let (mut followers, mut heroes) = (Vec::new(), Vec::new());
         for (i, s) in whole.systems().into_iter().enumerate() {
             let file = whole.file(&s.path).ok_or("A system of this effect has no file.")?;
             // A renderer's number is its place in the file, so a list with holes needs more room.
             let first = renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
             let o = open(file, &s.program, &mut textures, i, first);
             // The game places points as the first file says and looks into no other.
-            let own = points::of(file, &s.program).begin(&s.program.starts(configuration), Origin::Child);
+            let own = points::of(file, &s.program).begin(&s.program.starts(role.configuration(), role.on), Origin::Child);
             followers.extend(points::followers(&s.program));
+            heroes.extend(points::heroes(&s.program));
             let above = s.parent.and_then(|p| Some((placed.get(p)?, members.get(p)?)));
             let mut known = above.map(|(p, _)| p.clone()).unwrap_or_default();
             points::add_parts(&mut known, own.places.clone().into_iter().chain(whole.given(i)));
@@ -172,19 +212,23 @@ impl Joint {
         }
         asks.sort();
         asks.dedup();
+        heroes.sort_unstable();
+        heroes.dedup();
         followers.sort();
         followers.dedup();
         let mut points: Vec<PointUse> = points.begin(&begins, Origin::File).reads.into_values().collect();
         let mut stand = points::stand(&begins, followers);
-        if let Some(by) = by {
+        if let Some(by) = role.by {
             points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by);
         }
+        let hero = role.stand(heroes.into_iter(), &begins);
+        let on_hero = on_hero(&hero, &begins, &points, &mut asks);
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
         let unproven = order_of_systems(&renderers);
         let info = JointInfo {
             table: Table { state, why },
-            exact: whole.is_exact() && checked && unproven.is_empty() && state == TableState::Verified && points.is_empty(),
+            exact: whole.is_exact() && asks.is_empty() && checked && unproven.is_empty() && state == TableState::Verified && points.is_empty(),
             members,
             counts,
             lowered,
@@ -192,20 +236,22 @@ impl Joint {
             missing: whole.missing(),
             system: asks,
             stand,
+            on_hero,
             textures: textures.list,
             renderers,
             probe: None,
             points,
         };
         let pictures = textures.pictures;
-        Ok(Joint { info, source: Some((Source::All(whole), systems)), begins, tables, files, pictures })
+        Ok(Joint { info, source: Some((Source::All(whole), systems)), begins, stand: hero, tables, files, pictures })
     }
 
     /// Like [`Effect::play`].
     pub fn play(&mut self) -> Result<Option<Session>, String> {
         let (Some(tables), Some((source, systems))) = (self.tables.clone(), self.source.take()) else { return Ok(None) };
         let pictures = std::mem::take(&mut self.pictures);
-        let (session, mut probe) = Session::start(source, systems, tables, std::mem::take(&mut self.begins), Arc::clone(&self.files), pictures)?;
+        let (session, mut probe) =
+            Session::start(source, systems, tables, std::mem::take(&mut self.begins), std::mem::take(&mut self.stand), Arc::clone(&self.files), pictures)?;
         settle(&mut self.info.exact, &mut probe, &self.info.renderers);
         self.info.probe = Some(probe);
         Ok(Some(session))

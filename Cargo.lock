@@ -793,6 +793,7 @@ version = "0.2.0"
 dependencies = [
  "blake3",
  "s2-kv3",
+ "s2-model",
  "s2-particle",
  "s2-particle-sim",
  "s2-resource",

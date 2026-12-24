@@ -14,6 +14,7 @@ use s2_particle_sim::draw::{
     StripRecord, StripSettings, StripTexture, TextureParams,
 };
 
+use crate::body::Body;
 use crate::compiled;
 use crate::info::{Cut, Part, PartList, PartState, Runs, Strip, TableState};
 use crate::packet::{put_f32s, put_u32, PARAMS, TEXTURE_PARAMS};
@@ -129,8 +130,8 @@ impl Whole {
         self.effect.systems().iter().enumerate().map(below).collect()
     }
 
-    pub fn starts(&self, configuration: Option<&str>) -> Vec<Start> {
-        Start::all(self.effect.start(Some(configuration.unwrap_or(CONFIGURATION))))
+    pub fn starts(&self, configuration: Option<&str>, on: Option<&Body>) -> Vec<Start> {
+        Start::all(self.effect.start(Some(configuration.unwrap_or(CONFIGURATION))), on)
     }
 
     /// The parts of points that the one above system `i` sets for it alone.
@@ -202,8 +203,8 @@ impl Program {
         self.0.definition().max_particles
     }
 
-    pub fn starts(&self, configuration: Option<&str>) -> Vec<Start> {
-        Start::all(self.0.start(Some(configuration.unwrap_or(CONFIGURATION))))
+    pub fn starts(&self, configuration: Option<&str>, on: Option<&Body>) -> Vec<Start> {
+        Start::all(self.0.start(Some(configuration.unwrap_or(CONFIGURATION))), on)
     }
 
     /// The seven lists of `file`, which it was built from, with how each function runs.
@@ -359,7 +360,7 @@ impl Drawer {
 /// The set of control points that the game takes when an ability names none.
 const CONFIGURATION: &str = "game";
 
-/// A control point at the begin. There is no hero here: what is attached to one stands as if it were at the origin.
+/// A control point at the begin. Without a hero, what is attached to one stands as if it were at the origin.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Start {
     pub point: usize,
@@ -370,22 +371,28 @@ pub(crate) struct Start {
     pub attach: Option<String>,
     /// It goes on moving with that.
     pub follows: bool,
+    /// It begins at a bone or an attachment of a hero.
+    pub on_hero: bool,
+    /// No hero is there: it is in the scene or at the camera.
+    pub fixed: bool,
 }
 
 impl Start {
     pub fn new(point: usize, at: [f32; 3]) -> Start {
-        Start { point, place: engine::ControlPoint::at(at), filed: false, attach: None, follows: false }
+        Start { point, place: engine::ControlPoint::at(at), filed: false, attach: None, follows: false, on_hero: false, fixed: false }
     }
 
     /// Those that are somewhere, by what the file or the game's habit says.
-    fn all(start: engine::Start) -> Vec<Start> {
+    fn all(start: engine::Start, on: Option<&Body>) -> Vec<Start> {
         let known = start.points.into_iter().filter(|p| p.origin != engine::Origin::Unknown);
         let one = |p: engine::StartPoint| Start {
             point: p.point,
-            place: p.at(&engine::ControlPoint::default()),
+            place: p.at(&on.map(|b| b.anchor(&p.anchor)).unwrap_or_default()),
             filed: p.origin == engine::Origin::File,
             attach: attached(&p),
             follows: p.follows && p.anchor != engine::Anchor::Scene,
+            on_hero: matches!(p.anchor, engine::Anchor::RootBone | engine::Anchor::Attachment(_)),
+            fixed: matches!(p.anchor, engine::Anchor::Scene | engine::Anchor::Camera),
         };
         known.map(one).collect()
     }
@@ -487,6 +494,12 @@ impl Play {
 
     pub fn place(&mut self, p: &Start) {
         self.0.set_point(p.point, p.place);
+    }
+
+    /// Puts a hero at a control point; the point stays where it is.
+    pub fn stand(&mut self, point: usize, hero: &Body) {
+        self.0.set_model(point, Some(Arc::clone(&hero.shape)));
+        self.0.set_pose(point, Arc::clone(&hero.pose));
     }
 
     /// Tells it to end; what it started hears of it as in the game.

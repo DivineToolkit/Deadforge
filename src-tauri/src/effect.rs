@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use dl_effect::{
-    driving, read_entries, Cast, Change, Effect, EffectInfo, Ending, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Session, Stop, Tables,
-    MOST_PIXELS,
+    driving, read_entries, Body, Cast, Change, Effect, EffectInfo, Ending, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Role, Session, Stop,
+    Tables, MOST_PIXELS,
 };
 use s2_kv3::Value;
 use s2_vpk::{Layers, VpkArchive};
@@ -140,44 +140,87 @@ fn ready(state: &AppState, inexact: bool) -> Result<Ready, String> {
 pub struct Opened<T> {
     /// `None` when it does not play for want of the game's random numbers.
     session: Option<u32>,
+    /// Who stands where the effect takes a hero.
+    hero: Option<OnHero>,
     #[serde(flatten)]
     info: T,
 }
 
+#[derive(Serialize)]
+pub struct OnHero {
+    /// Its code name.
+    code: String,
+    model: String,
+    /// Why nobody stands there all the same.
+    fault: Option<String>,
+}
+
+/// The hero `code`, or the one that has the ability `by`. An empty code is nobody.
+fn hero(state: &AppState, files: &Now, code: Option<&str>, by: Option<&driving::Use>) -> Option<(OnHero, Option<Body>)> {
+    let scripts = scripts(state).ok()?;
+    // Abilities have no such map, and a hero's own entry names its model.
+    let heroes = || scripts.iter().filter_map(Value::as_object).flatten().filter(|(_, h)| h.get("m_mapBoundAbilities").is_some());
+    let has = |h: &Value, a: &str| h.get("m_mapBoundAbilities").and_then(Value::as_object).unwrap_or_default().iter().any(|(_, x)| x.as_str() == Some(a));
+    let (name, entry) = match (code, by) {
+        (Some(code), _) => heroes().find(|(n, _)| n.strip_prefix("hero_") == Some(code)),
+        (None, Some(by)) => heroes().find(|(n, h)| *n == by.by || has(h, &by.by)),
+        _ => None,
+    }?;
+    let model = entry.get("m_strModelName").and_then(Value::as_str)?;
+    let model = format!("{}_c", model.rsplit(':').next().unwrap_or(model).trim_matches('"'));
+    let (body, fault) = match files.read(&model).and_then(|b| Body::read(&b)) {
+        Ok(b) => (Some(b), None),
+        Err(e) => (None, Some(e)),
+    };
+    Some((OnHero { code: name.trim_start_matches("hero_").to_owned(), model, fault }, body))
+}
+
 /// Runs `start` and keeps its session, unless another effect was asked for meanwhile: a later click wins, whichever is
 /// ready first.
-fn play<T>(state: &AppState, start: impl FnOnce() -> Result<(Option<Session>, T), String>) -> Result<Opened<T>, String> {
+fn play<T>(state: &AppState, start: impl FnOnce() -> Result<(Option<Session>, Option<OnHero>, T), String>) -> Result<Opened<T>, String> {
     let playing = &state.effect;
     let id = playing.count.fetch_add(1, Ordering::Relaxed) + 1;
     playing.latest.fetch_max(id, Ordering::Relaxed);
     held(&playing.session).take();
-    let (session, info) = start()?;
+    let (session, hero, info) = start()?;
     let mut open = held(&playing.session);
     if playing.latest.load(Ordering::Relaxed) != id {
         return Err("Another effect was opened.".into());
     }
     *open = session.map(|s| (id, Arc::new(s)));
-    Ok(Opened { session: open.as_ref().map(|_| id), info })
+    Ok(Opened { session: open.as_ref().map(|_| id), hero, info })
 }
 
 /// Opens an effect and starts it. `inexact`: play with other random numbers when the game's are not found.
-/// `by`: play it as this ability or unit does.
+/// `by`: play it as this ability or unit does; `hero`: on this one, not the one of that ability.
 #[tauri::command(async)]
-pub fn effect_open(path: String, inexact: bool, by: Option<driving::Use>, state: State<AppState>) -> Result<Opened<EffectInfo>, String> {
+pub fn effect_open(path: String, inexact: bool, by: Option<driving::Use>, hero: Option<String>, state: State<AppState>) -> Result<Opened<EffectInfo>, String> {
     play(&state, || {
         let r = ready(&state, inexact)?;
-        let mut effect = Effect::open(&path, r.files, r.tables, r.why, by.as_ref())?;
-        Ok((effect.play()?, effect.info))
+        let (hero, body) = self::hero(&state, &r.files, hero.as_deref(), by.as_ref()).unzip();
+        let body = body.flatten();
+        let role = Role { by: by.as_ref(), on: body.as_ref() };
+        let mut effect = Effect::open(&path, r.files, r.tables, r.why, role)?;
+        Ok((effect.play()?, hero, effect.info))
     })
 }
 
 /// Opens an effect and starts it with everything it starts in the game.
 #[tauri::command(async)]
-pub fn effect_open_together(path: String, inexact: bool, by: Option<driving::Use>, state: State<AppState>) -> Result<Opened<JointInfo>, String> {
+pub fn effect_open_together(
+    path: String,
+    inexact: bool,
+    by: Option<driving::Use>,
+    hero: Option<String>,
+    state: State<AppState>,
+) -> Result<Opened<JointInfo>, String> {
     play(&state, || {
         let r = ready(&state, inexact)?;
-        let mut joint = Joint::open(&path, r.files, r.tables, r.why, by.as_ref())?;
-        Ok((joint.play()?, joint.info))
+        let (hero, body) = self::hero(&state, &r.files, hero.as_deref(), by.as_ref()).unzip();
+        let body = body.flatten();
+        let role = Role { by: by.as_ref(), on: body.as_ref() };
+        let mut joint = Joint::open(&path, r.files, r.tables, r.why, role)?;
+        Ok((joint.play()?, hero, joint.info))
     })
 }
 
@@ -185,13 +228,13 @@ pub fn effect_open_together(path: String, inexact: bool, by: Option<driving::Use
 #[tauri::command(async)]
 pub fn effect_open_still(path: String, state: State<AppState>) -> Result<Opened<EffectInfo>, String> {
     let r = ready(&state, false)?;
-    let mut effect = Effect::open(&path, r.files, r.tables, r.why, None)?;
+    let mut effect = Effect::open(&path, r.files, r.tables, r.why, Role::default())?;
     effect.take_hints();
     let session = effect.play()?;
     let id = state.effect.count.fetch_add(1, Ordering::Relaxed) + 1;
     let mut still = held(&state.effect.still);
     *still = session.map(|s| (id, Arc::new(s)));
-    Ok(Opened { session: still.as_ref().map(|_| id), info: effect.info })
+    Ok(Opened { session: still.as_ref().map(|_| id), hero: None, info: effect.info })
 }
 
 /// The effect with every system it starts, down to the last.

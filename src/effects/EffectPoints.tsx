@@ -32,7 +32,7 @@ function Axis({ label, title, value, set }: { label: string; title: string; valu
   );
 }
 
-function PointFields({ row, set }: { row: PointRow; set: (at: Vec3 | null) => void }) {
+function PointFields({ row, hero, set }: { row: PointRow; hero: boolean; set: (at: Vec3 | null) => void }) {
   const names = [...new Set(row.classes.map(plainName))];
   return (
     <li className="efx-point">
@@ -51,7 +51,7 @@ function PointFields({ row, set }: { row: PointRow; set: (at: Vec3 | null) => vo
         ))}
       </div>
       <p className="muted small">
-          {pointSource(row)}
+          {pointSource(row, hero)}
           {!row.byHand && row.hint && (
             <>
               {" "}
@@ -80,7 +80,7 @@ export default function EffectPoints({ info, hand, setHand }: { info: Playable; 
       <p className="muted small">{info.points.length ? "The effect reads these. Type their places, or drag the marks in the picture." : "It reads no other point than its own. You can still move the effect, or add a point."}</p>
       <ul>
         {pointRows(info, hand).map((r) => (
-          <PointFields key={r.point} row={r} set={(at) => set(r.point, at)} />
+          <PointFields key={r.point} row={r} hero={!!info.hero && !info.hero.fault} set={(at) => set(r.point, at)} />
         ))}
       </ul>
       {next != null && (

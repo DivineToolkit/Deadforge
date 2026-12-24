@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { closeEffect, indexEffects, listAbilities, listEffects, openEffect, openTogether, readTree, type Off } from "../effects/api";
+import EffectHero from "../effects/EffectHero";
 import EffectList from "../effects/EffectList";
 import EffectParts from "../effects/EffectParts";
 import EffectPoints from "../effects/EffectPoints";
@@ -20,8 +21,9 @@ import { memory, remember } from "../lib/settings";
 import "../effects/effects.css";
 
 /** What is open: an effect, the way down to one of its systems, whether that plays with what it starts, and as which use
- *  of the game: the first when none is chosen, the file alone for -1. */
-type At = { path: string; place: number[]; together: boolean; use?: number };
+ *  of the game: the first when none is chosen, the file alone for -1. `hero`: on whom, "" for nobody; when none is
+ *  chosen, on the one whose ability it is. */
+type At = { path: string; place: number[]; together: boolean; use?: number; hero?: string };
 type Root = Node & { uses: Use[]; uses_fault: string | null };
 type Open = { at: At; tree: Root; info: EffectInfo | null; joint: JointInfo | null };
 
@@ -69,7 +71,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       const place = at.place.slice(0, way.length - 1);
       const path = way[way.length - 1].path;
       const by = useOf(root.uses, at.use);
-      const [info, joint] = at.together ? [null, await openTogether(path, inexact.current, by)] : [await openEffect(path, inexact.current, by), null];
+      const [info, joint] = at.together ? [null, await openTogether(path, inexact.current, by, at.hero ?? null)] : [await openEffect(path, inexact.current, by, at.hero ?? null), null];
       if (mine !== turn.current) return;
       session.current = (joint ?? info)!.session;
       setOff(NOTHING_OFF);
@@ -300,6 +302,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                 }}
               />
               <EffectUse uses={tree.uses} fault={tree.uses_fault} chosen={open.at.use} choose={(use) => void go({ ...open.at, use }, tree)} abilities={abilities} busy={busy} />
+              {play.on_hero && <EffectHero hero={play.hero} names={names} choose={(hero) => void go({ ...open.at, hero }, tree)} busy={busy} />}
               {play.session != null && <EffectPoints info={play} hand={hand} setHand={setHand} />}
               {info && <EffectParts info={info} edit={{ off, setOff, shown, setShown }} find={setSearch} />}
               {info && <Facts info={info} />}

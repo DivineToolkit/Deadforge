@@ -5,10 +5,10 @@ use s2_kv3::{Node, Val, WireType};
 use crate::driving::{Ends, Kind, Set, Use};
 use crate::info::{Cut, Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
 use crate::testutil::*;
-use crate::{read_entries, tree, Cast, Change, Effect, Ending, Files, Index, Joint, Off, Placed, Stop, Tables};
+use crate::{read_entries, tree, Cast, Change, Effect, Ending, Files, Index, Joint, Off, Placed, Role, Stop, Tables};
 
 fn open(files: Arc<Memory>) -> Effect {
-    Effect::open(PATH, files, Some(Tables::stand_in()), None, None).unwrap()
+    Effect::open(PATH, files, Some(Tables::stand_in()), None, Role::default()).unwrap()
 }
 
 fn states(e: &Effect) -> Vec<(&str, PartState)> {
@@ -48,8 +48,8 @@ fn sprite(more: Vec<(&'static str, Node)>) -> Vec<(&'static str, Node)> {
 fn an_effect_that_a_map_lights_is_not_exact() {
     let played = |more| {
         let files = files(sprite(more));
-        let mut e = Effect::open(PATH, files.clone(), Some(Tables::as_if_checked()), None, None).unwrap();
-        let mut j = Joint::open(PATH, files, Some(Tables::as_if_checked()), None, None).unwrap();
+        let mut e = Effect::open(PATH, files.clone(), Some(Tables::as_if_checked()), None, Role::default()).unwrap();
+        let mut j = Joint::open(PATH, files, Some(Tables::as_if_checked()), None, Role::default()).unwrap();
         assert!(e.info.exact && j.info.exact, "{:?}", e.info.lists[6]);
         assert!(e.play().unwrap().is_some() && j.play().unwrap().is_some());
         let (one, all) = (e.info.probe.unwrap(), j.info.probe.unwrap());
@@ -131,7 +131,7 @@ fn an_order_that_is_not_proven_is_said() {
         parent.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
         let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
         all.0.insert("particles/kid.vpcf_c".into(), effect(kid));
-        let i = Joint::open(PATH, Arc::new(all), Some(Tables::as_if_checked()), None, None).unwrap().info;
+        let i = Joint::open(PATH, Arc::new(all), Some(Tables::as_if_checked()), None, Role::default()).unwrap().info;
         (i.exact, i.unproven.len())
     };
     assert_eq!((joint(1), joint(0)), ((true, 0), (false, 1)));
@@ -150,7 +150,7 @@ fn what_is_only_about_right_is_said_for_all_that_play() {
     let all = family(burst(1, GLOW));
     let t = tree(PATH, &*all).unwrap();
     assert_eq!((t.plays, t.children[0].plays), (Plays::Fully, Plays::Fully), "nothing is missing");
-    let i = Joint::open(PATH, all, Some(Tables::stand_in()), None, None).unwrap().info;
+    let i = Joint::open(PATH, all, Some(Tables::stand_in()), None, Role::default()).unwrap().info;
     assert_eq!(i.lowered.iter().map(|l| (l.class.as_str(), l.state, l.parts)).collect::<Vec<_>>(), [("C_OP_RenderSprites", PartState::About, 2)]);
     assert!(i.lowered[0].reason.contains("soft edges"), "{:?}", i.lowered);
     let mut gone = burst(1, GLOW);
@@ -210,7 +210,7 @@ fn large_replies_stop_early() {
 
 #[test]
 fn without_numbers_it_is_described_and_does_not_play() {
-    let mut e = Effect::open(PATH, files(burst(5, GLOW)), None, Some("no game".into()), None).unwrap();
+    let mut e = Effect::open(PATH, files(burst(5, GLOW)), None, Some("no game".into()), Role::default()).unwrap();
     assert_eq!((e.info.table.state, e.info.table.why.as_deref(), e.info.exact), (TableState::Missing, Some("no game"), false));
     assert_eq!(states(&e).len(), 5);
     assert!(e.play().unwrap().is_none() && e.info.probe.is_none());
@@ -302,7 +302,7 @@ fn textures_arrive_with_their_pixels() {
 fn a_broken_file_is_an_error() {
     let f = Memory([(PATH.to_owned(), b"nonsense".to_vec())].into());
     assert!(!f.has("x"));
-    let e = Effect::open(PATH, Arc::new(f), Some(Tables::stand_in()), None, None).err().unwrap();
+    let e = Effect::open(PATH, Arc::new(f), Some(Tables::stand_in()), None, Role::default()).err().unwrap();
     assert!(e.contains(PATH), "{e}");
 }
 
@@ -367,7 +367,7 @@ fn a_part_is_left_out_only_in_the_system_named() {
     parent.push(("m_Children", arr(vec![kid(), kid()])));
     let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
     all.0.insert("particles/kid.vpcf_c".into(), effect(burst(2, GLOW)));
-    let s = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, None).unwrap().play().unwrap().unwrap();
+    let s = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, Role::default()).unwrap().play().unwrap().unwrap();
     let off = |system| Change { off: Some(vec![Off { system, list: "m_Operators".into(), index: 0 }]), ..Change::default() };
     assert_eq!(frame(&s, 60).alive, [0, 0, 0]);
     s.change(off(2)).unwrap();
@@ -420,7 +420,7 @@ fn the_tree_shows_every_system_once_in_its_place() {
 
 #[test]
 fn a_parent_plays_together_with_what_it_starts() {
-    let mut j = Joint::open(PATH, family(false), Some(Tables::stand_in()), None, None).unwrap();
+    let mut j = Joint::open(PATH, family(false), Some(Tables::stand_in()), None, Role::default()).unwrap();
     let members: Vec<_> = j.info.members.iter().map(|m| (m.path.as_str(), m.place.clone(), m.delay)).collect();
     let kid = "particles/kid.vpcf_c";
     assert_eq!(members, [(PATH, vec![], 0.0), (kid, vec![0], 0.25), (kid, vec![1], 0.0)]);
@@ -428,7 +428,7 @@ fn a_parent_plays_together_with_what_it_starts() {
     let numbers: Vec<_> = j.info.renderers.iter().map(|r| (r.system, r.index)).collect();
     assert_eq!((numbers.as_slice(), j.info.textures.len()), (&[(0, 0), (1, 1), (2, 2)][..], 1));
     assert_eq!((j.info.counts.exact, j.info.counts.missing, j.info.exact), (15, 0, false));
-    assert!(Joint::open(PATH, family(true), Some(Tables::stand_in()), None, None).is_err());
+    assert!(Joint::open(PATH, family(true), Some(Tables::stand_in()), None, Role::default()).is_err());
     let s = j.play().unwrap().unwrap();
     assert_eq!((frame(&s, 10).alive, frame(&s, 10).batches), (vec![2, 0, 0], vec![(0, 2), (1, 0), (2, 0)]));
     assert_eq!((frame(&s, 20).alive, frame(&s, 20).batches), (vec![2, 5, 0], vec![(0, 2), (1, 5), (2, 0)]));
@@ -472,7 +472,7 @@ fn an_effect_that_is_told_to_end_ends() {
 
 #[test]
 fn what_waits_for_the_end_begins_then() {
-    let mut j = Joint::open(PATH, family(false), Some(Tables::stand_in()), None, None).unwrap();
+    let mut j = Joint::open(PATH, family(false), Some(Tables::stand_in()), None, Role::default()).unwrap();
     let s = j.play().unwrap().unwrap();
     s.stop(ending(6)).unwrap();
     assert_eq!(frame(&s, 6).alive, [2, 0, 0]);
@@ -500,7 +500,7 @@ fn a_child_gets_the_points_its_parent_places() {
         parent.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
         let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
         all.0.insert("particles/kid.vpcf_c".into(), effect(kid.clone()));
-        let mut j = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, None).unwrap();
+        let mut j = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, Role::default()).unwrap();
         assert!(j.info.points.is_empty(), "{:?}", j.info.points);
         frame(&j.play().unwrap().unwrap(), 5).sizes[1]
     };
@@ -648,7 +648,7 @@ fn points_begin_where_the_file_says() {
     assert_eq!(frame(&one, 5).sizes, [12.0]);
     // What the child's own file says is a hint: the game does not look there.
     let sizes = |own| {
-        let mut j = Joint::open(PATH, family(own), Some(Tables::stand_in()), None, None).unwrap();
+        let mut j = Joint::open(PATH, family(own), Some(Tables::stand_in()), None, Role::default()).unwrap();
         let from: Vec<Origin> = j.info.points.iter().map(|p| p.from).collect();
         (from, frame(&j.play().unwrap().unwrap(), 5).sizes)
     };
@@ -657,7 +657,7 @@ fn points_begin_where_the_file_says() {
     let driven = |own, over| {
         let set = |point, x| Set { point, at: [Some(x), None, None], what: "the radius".into(), sure: false, over };
         let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set(1, 5.0), set(2, 6.0)] };
-        let mut j = Joint::open(PATH, family(own), Some(Tables::stand_in()), None, Some(&by)).unwrap();
+        let mut j = Joint::open(PATH, family(own), Some(Tables::stand_in()), None, Role { by: Some(&by), on: None }).unwrap();
         let one = &j.info.points[0];
         let said = (one.from, one.filed.map(|f| f[0]), one.code.is_some());
         (said, frame(&j.play().unwrap().unwrap(), 5).sizes)
@@ -753,7 +753,7 @@ fn a_child_is_not_asked_for_what_its_parent_sets_for_it() {
         parent.push(("m_Operators", arr(vec![gives])));
         let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
         all.0.insert("particles/kid.vpcf_c".into(), effect(looks(&[2, 3])));
-        numbers(&Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, None).unwrap().info.points)
+        numbers(&Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, Role::default()).unwrap().info.points)
     };
     assert_eq!((asked(0), asked(7)), (vec![3], vec![2, 3]));
 }
@@ -764,4 +764,51 @@ fn every_class_that_runs_has_a_plain_name() {
     let named = |class: &str| page.contains(&format!("\n  {class}: ["));
     let without: Vec<&str> = s2_particle_sim::REGISTRY.iter().map(|d| d.name).filter(|c| !named(c)).collect();
     assert_eq!(without, Vec::<&str>::new());
+}
+
+#[test]
+fn an_effect_plays_on_the_hero() {
+    let hero = crate::body::made("head", [10.0, 0.0, 70.0], 5.0);
+    let mut m = burst(8, GLOW);
+    m.retain(|(k, _)| *k != "m_Initializers");
+    let life = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(0.5))]);
+    m.push(("m_Initializers", arr(vec![life, class("C_INIT_CreateOnModel", vec![])])));
+    let play = |on| {
+        let role = Role { by: None, on };
+        let mut e = Effect::open(PATH, files(m.clone()), Some(Tables::as_if_checked()), None, role).unwrap();
+        let mut j = Joint::open(PATH, files(m.clone()), Some(Tables::as_if_checked()), None, role).unwrap();
+        let (one, all) = (e.play().unwrap().unwrap(), j.play().unwrap().unwrap());
+        // Another cast plays on the same hero.
+        one.change(Change { cast: Some(Cast::Game(2)), ..Change::default() }).unwrap();
+        assert_eq!((e.info.on_hero, j.info.on_hero, e.info.exact, j.info.exact), (true, true, false, false));
+        [frame(&one, 1).places, frame(&all, 1).places, frame(&one, 1).places]
+    };
+    let near = |p: &[f32; 3]| (p[0] - 10.0).abs() <= 5.1 && p[1].abs() <= 5.1 && (p[2] - 70.0).abs() <= 5.1;
+    for places in play(Some(&hero)) {
+        assert!(places.len() == 8 && places.iter().all(near), "{places:?}");
+    }
+    assert!(play(None).iter().flatten().all(|p| !near(p)));
+    // Not where the scene is.
+    let mut m = m.clone();
+    m.push((
+        "m_controlPointConfigurations",
+        arr(vec![obj(vec![("m_name", s("game")), ("m_drivers", arr(vec![driver(0, "PATTACH_WORLDORIGIN", 0.0, vec![])]))])]),
+    ));
+    let i = Effect::open(PATH, files(m), None, None, Role { by: None, on: Some(&hero) }).unwrap().info;
+    assert!(!i.on_hero);
+}
+
+#[test]
+fn a_point_begins_at_the_attachment() {
+    let hero = crate::body::made("head", [10.0, 0.0, 70.0], 5.0);
+    let mut m = looks(&[1, 2]);
+    let hand = |name| vec![("m_attachmentName", s(name))];
+    let drivers = vec![driver(1, "PATTACH_POINT", 2.0, hand("Hand")), driver(2, "PATTACH_POINT", 2.0, hand("tail"))];
+    m.push(("m_controlPointConfigurations", arr(vec![obj(vec![("m_name", s("game")), ("m_drivers", arr(drivers))])])));
+    let starts = |on| {
+        let i = Effect::open(PATH, files(m.clone()), None, None, Role { by: None, on }).unwrap().info;
+        (i.on_hero, i.points.iter().map(|p| p.start).collect::<Vec<_>>())
+    };
+    assert_eq!(starts(None), (true, vec![[2.0, 0.0, 0.0]; 2]));
+    assert_eq!(starts(Some(&hero)), (true, vec![[12.0, 0.0, 70.0], [2.0, 0.0, 0.0]]), "without such an attachment at its origin");
 }
