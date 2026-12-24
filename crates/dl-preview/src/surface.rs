@@ -590,7 +590,7 @@ fn look(m: &Material) -> Look {
         unlit,
         additive,
         // The shader takes it for both flags together only.
-        gain: Some("g_flUnlitAdditiveScale1").filter(|_| unlit && additive).and_then(|n| p.float(n)).unwrap_or(1.0).max(0.0),
+        gain: (unlit && additive).then(|| p.float("g_flUnlitAdditiveScale1")).flatten().unwrap_or(1.0).max(0.0),
         glass: (p.on("F_GLASS") || shader.ends_with("_glass.vfx")).then(|| p.float("g_flIOR").unwrap_or(1.5).clamp(1.0, 3.0)),
         glow: if pbr { [1.0; 3] } else { p.rgb("g_vSelfIllumTint1").or(p.rgb("g_vSelfIllumTint")).unwrap_or([1.0; 3]) },
         glow_scale: lit.as_ref().map_or_else(|| p.float("g_flSelfIllumScale1").or(p.float("g_flSelfIllumScale")).unwrap_or(1.0), Glow::strength),
