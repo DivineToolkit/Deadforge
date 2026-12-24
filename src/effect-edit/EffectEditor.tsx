@@ -12,6 +12,7 @@ import { basicParts, basicsOf } from "./basics";
 import { changeText } from "./changes";
 import { Small } from "./Controls";
 import { marksOf, marksOn, type Mark } from "./marks";
+import { sharedText, timesIn } from "./parts";
 import { onChild, onPart, refusalOf, SYSTEM, at, type Child, type Doc, type Need, type On, type Op, type Part, type PartList, type Problem, type Refusal, type Setting } from "./model";
 import SettingRows, { SettingRow, useSettings, type Units } from "./SettingRows";
 import { useEdit, type Edit } from "./useEdit";
@@ -62,6 +63,7 @@ function Editor({ root, place, info, known, version, show }: Props) {
   const parents = known?.get(node.path)?.parents ?? [];
   const inside = new Set(rows.map((r) => r.node.path));
   const others = parents.filter((p) => !inside.has(p));
+  const shared = sharedText(timesIn(root, chosen));
   const [stopped, setStopped] = useState<Refusal | null>(null);
   useEffect(() => setStopped(null), [node.path, version]);
 
@@ -88,6 +90,7 @@ function Editor({ root, place, info, known, version, show }: Props) {
           {others.length === 1 ? `“${effectName(others[0])}” starts this emitter too` : `${others.length} other effects start this emitter too`}. What you change here changes there as well.
         </p>
       )}
+      {shared && <p className="fxe-note">{shared}</p>}
       {edit.fault && <Refused why={edit.fault} />}
       {doc && <Body key={doc.path} doc={doc} edit={edit} info={info?.path === doc.path ? info : null} choose={(i) => choose([...at, i])} />}
       {!doc && !edit.fault && <p className="muted small">Reading…</p>}

@@ -172,6 +172,15 @@ fn children_come_go_and_wait() {
     assert_eq!(s.doc().children.len(), 1);
 }
 
+/// The page tells from this that both start one file.
+#[test]
+fn a_duplicated_child_starts_the_same_file() {
+    let (mut s, files) = (session(), files());
+    s.apply("twice", vec![Op::Duplicate { target: smoke() }], &files).unwrap();
+    let children: Vec<_> = s.doc().children.into_iter().map(|c| (c.index, c.name)).collect();
+    assert_eq!(children, [(0, SMOKE.to_owned()), (1, SMOKE.to_owned())]);
+}
+
 #[test]
 fn texture_layers_are_items() {
     let (mut s, files) = (session(), files());

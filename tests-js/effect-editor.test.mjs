@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basicParts, basicsOf } from "../src/effect-edit/basics.ts";
 import { changeText, settingLabel } from "../src/effect-edit/changes.ts";
 import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
+import { sharedText, timesIn } from "../src/effect-edit/parts.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
 import { blank, brief, choiceNames, howOf, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
 
@@ -48,6 +49,16 @@ test("a changed setting can go back to what it was, and one inside it marks it t
   assert.equal(markAt(marks, ["m_flZ"]), undefined);
   assert.equal(marksOn(marks, part(1)).length, 0);
   assert.equal(markAt(marksOf([set(part(0), ["m_flX"], 1, { state: "unreadable" })]), ["m_flX"]).was, undefined);
+});
+
+test("a duplicated emitter is told to share its file, on both", () => {
+  const node = (path, ...children) => ({ path, children });
+  const root = node("hat", node("smoke"), node("smoke"), node("dust"), node("mid", node("path"), node("path"), node("path")));
+  assert.deepEqual([[], [0], [1], [2], [3, 0], [3, 2]].map((p) => timesIn(root, p)), [1, 2, 2, 1, 3, 3]);
+  assert.equal(sharedText(1), null);
+  assert.equal(sharedText(2), "This effect starts this emitter twice. What you change here changes the other one as well.");
+  assert.match(sharedText(3), /3 times\. What you change here changes all of them\./);
+  assert.match(source("effect-edit/EffectEditor.tsx"), /sharedText\(timesIn\(root, chosen\)\)/);
 });
 
 test("another way to decide a number keeps the number", () => {
