@@ -2391,3 +2391,28 @@ fn a_mod_that_can_be_neither_read_nor_moved_back_is_told_where_it_is() {
     assert!(e.contains("is turned off") && !e.contains("was not turned") && e.contains(&off.display().to_string()), "{e}");
     assert!(off.is_file() && !pak.exists());
 }
+
+#[test]
+fn a_save_that_cannot_be_read_now_keeps_its_pack() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    let pak = f.addons().join("pak05_dir.vpk");
+    pack_again(&f, &mine, 1);
+    let first = packed_color(&pak);
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+    });
+    use std::os::windows::fs::OpenOptionsExt;
+    let m = crate::extra::save_dir_for(&pak).join("manifest.json");
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&m).unwrap();
+    for n in 2..=7 {
+        pack_again(&f, &mine, n);
+    }
+    drop(lock);
+    assert!(super::backups::of(&pak).iter().any(|p| packed_color(p) == first), "the pack is gone, the save is fine");
+    // Read again, it keeps only its own.
+    pack_again(&f, &mine, 8);
+    assert_eq!(super::backups::of(&pak).len(), 4);
+}

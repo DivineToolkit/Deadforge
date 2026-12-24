@@ -403,19 +403,27 @@ pub fn taken_out(pak: &Path, pack: &VpkArchive, original: &VpkArchive) -> Vec<St
 /// How many of our own earlier packs are kept for each pak.
 const OWN_KEPT: usize = 3;
 
-fn files_in(dir: &Path) -> Vec<PathBuf> {
-    std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect()
-}
-
 /// What saved changes of any mod were made on, also those set aside: a mod changes its number, and its save goes along.
-fn made_on(save_dir: &Path) -> BTreeSet<String> {
-    let of = |d: PathBuf| super::saves::made_on(&d).into_iter().chain(installed(&d).into_iter().map(|i| i.original));
-    save_dir.parent().map(files_in).unwrap_or_default().into_iter().flat_map(of).collect()
+/// None while one of them can't be read: it may need any pack.
+fn made_on(save_dir: &Path) -> Option<BTreeSet<String>> {
+    let all = match std::fs::read_dir(save_dir.parent()?) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Some(BTreeSet::new()),
+        r => r.ok()?,
+    };
+    let mut on = BTreeSet::new();
+    for e in all {
+        let d = e.ok()?.path();
+        for f in ["manifest.json", INSTALLED].map(|n| d.join(n)).iter().filter(|f| f.is_file()) {
+            serde_json::from_slice::<serde::de::IgnoredAny>(&std::fs::read(f).ok()?).ok()?;
+        }
+        on.extend(super::saves::made_on(&d).into_iter().chain(installed(&d).into_iter().map(|i| i.original)));
+    }
+    Some(on)
 }
 
 /// Whether saved changes were made on the file that is at `pak` now.
 pub fn has_saves_on(pak: &Path) -> bool {
-    content_at(pak).is_some_and(|c| made_on(&extra::save_dir_for(pak)).contains(&c))
+    content_at(pak).is_some_and(|c| made_on(&extra::save_dir_for(pak)).is_none_or(|on| on.contains(&c)))
 }
 
 /// Deletes our own older backups of `pak`, but never what edits lie on. Returns the names of those deleted.
@@ -430,7 +438,7 @@ pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
     own.sort();
     let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
     let made_on = made_on(&extra::save_dir_for(pak));
-    let needed = |p: &Path| base.as_ref().is_some_and(|b| is_same_file(b, p)) || content_at(p).is_some_and(|c| made_on.contains(&c));
+    let needed = |p: &Path| base.as_ref().is_some_and(|b| is_same_file(b, p)) || content_at(p).is_none_or(|c| made_on.as_ref().is_none_or(|on| on.contains(&c)));
     let old = own.len() - OWN_KEPT;
     let old = own.into_iter().take(old).map(|(_, _, p)| p).filter(|p| !needed(p));
     old.filter(|p| std::fs::remove_file(p).is_ok()).map(|p| file_name(&p)).collect()
