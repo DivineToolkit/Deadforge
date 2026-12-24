@@ -117,10 +117,10 @@ test("a pack that another program changed is not called the one that was install
   }
 });
 
-test("an install says which files another program had taken out of your pack", () => {
+test("an install says which files were gone from your pack", () => {
   const r = { path: "C:/addons/pak05_dir.vpk", files: 9, edited: 1, bytes: 1024, backup: null, launched: false };
   assert.equal(installedText(r, "pak05_dir.vpk"), "Installed C:/addons/pak05_dir.vpk (9 files, 1 edited, 1 KB).");
-  assert.match(installedText({ ...r, put_back: ["a.vmdl_c"] }, ""), /had taken files out of your pack, and they are in it again: a\.vmdl_c\.$/);
+  assert.match(installedText({ ...r, put_back: ["a.vmdl_c"] }, "pak05_dir.vpk"), / pak05_dir\.vpk was changed after Deadforge installed it\. These files were not in it any more, and are again: a\.vmdl_c\.$/);
   assert.match(installedText({ ...r, put_back: ["a", "b", "c", "d", "e"] }, ""), /again: a, b, c and 2 more\.$/);
   assert.match(installedText({ ...r, late: "C:/x.bak2, C:/x.bak3" }, "pak05_dir.vpk"), /wrote pak05_dir\.vpk while.*kept as C:\/x\.bak2, C:\/x\.bak3\./);
 });

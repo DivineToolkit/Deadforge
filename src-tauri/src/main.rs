@@ -3414,7 +3414,7 @@ struct TestResult {
     /// Where the files are kept that another program put there while this was packed.
     #[serde(skip_serializing_if = "Option::is_none")]
     late: Option<String>,
-    /// Files that another program had taken out of our pack, and that are in it again.
+    /// Files that were not in our pack any more, because something had changed it, and that are in it again.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     put_back: Vec<String>,
     /// Older packs of ours that were deleted from the backups.

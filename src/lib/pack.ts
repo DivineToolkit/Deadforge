@@ -83,7 +83,7 @@ export const movedText = (ours?: boolean) =>
 /** The opened file is a pack this app installed: it has changes in it already. `emptied`: you saved without them since, so they are set aside. */
 export type OwnPack = { at?: number; from?: string; has_saved: boolean; emptied?: boolean; base: boolean; parts?: boolean; newer: boolean };
 
-/** What `test_in_game` answers. `put_back`: files another program had taken out of your pack. */
+/** What `test_in_game` answers. `put_back`: files that were not in your pack any more, because something had changed it. */
 export type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; late?: string; put_back?: string[]; dropped?: string[]; unrecorded?: string; launched: boolean };
 
 /** What the pack to `name` did. */
@@ -93,7 +93,7 @@ export function installedText(r: TestResult, name: string): string {
   return (
     `Installed ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).` +
     (r.backup ? ` The old file is kept as ${r.backup}.` : "") +
-    (back.length ? ` Another program had taken files out of your pack, and they are in it again: ${back.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}.` : "") +
+    (back.length ? ` ${name} was changed after Deadforge installed it. These files were not in it any more, and are again: ${back.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}.` : "") +
     (r.late ? ` Another program wrote ${name} while Deadforge was packing. What it wrote is not in your pack: it is kept as ${r.late}.` : "") +
     (r.dropped ? ` Deleted from your older packs: ${r.dropped.join(", ")}.` : "") +
     (r.unrecorded ? ` Deadforge could not note that this pack is yours, so it will be listed as another file (${r.unrecorded}).` : "")

@@ -388,13 +388,14 @@ pub fn remember(content: String, pak: &Path, top: &VpkArchive, opened: &Path) ->
     })
 }
 
-/// The files of the mod `original` that another program took out of our pack at `pak`, and that `pack` brings back.
+/// The files of the mod `original` that are not in our pack at `pak` any more, since something changed it, and that `pack` brings back.
 pub fn taken_out(pak: &Path, pack: &VpkArchive, original: &VpkArchive) -> Vec<String> {
     let Ok(there) = VpkArchive::open(pak) else { return Vec::new() };
     let paths = |v: &VpkArchive| v.entries().iter().map(|e| super::packing::game_path(e.path())).collect::<BTreeSet<_>>();
     let (left, now) = (paths(&there), paths(pack));
-    // As it was installed, or another mod.
-    if Packs::read(pak).packs.contains_key(&content_of(&there)) || !left.is_subset(&now) {
+    let has = |v: &VpkArchive, e: &s2_vpk::VpkEntry| v.get(e.path()).is_some_and(|o| (o.size(), o.crc()) == (e.size(), e.crc()));
+    // As it was installed, or another mod: nothing in it is ours.
+    if Packs::read(pak).packs.contains_key(&content_of(&there)) || !there.entries().iter().any(|e| has(pack, &e) || has(original, &e)) {
         return Vec::new();
     }
     paths(original).into_iter().filter(|p| now.contains(p) && !left.contains(p)).collect()

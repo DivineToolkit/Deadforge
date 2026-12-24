@@ -2452,3 +2452,24 @@ fn packs_kept_for_saved_changes_are_told_and_can_be_deleted() {
     assert_eq!((told(&h), super::backups::of(&pak).len(), theirs.is_file()), (None, 4, true));
     assert_eq!(in_the_saves(&pak).len(), saves, "a save is gone");
 }
+
+#[test]
+fn only_our_own_changed_pack_is_told_as_missing_files() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    let e = {
+        let v = s2_vpk::VpkArchive::open(&pak).unwrap();
+        v.read(v.get(EFFECT).unwrap()).unwrap()
+    };
+    // Another mod that has only files our pack has too.
+    s2_vpk::write_vpk(&pak, &[(EFFECT.into(), effect([1, 2, 3]))]).unwrap();
+    assert_eq!(install(&h, "pak05_dir.vpk").get("put_back"), None);
+    // Ours, with one file gone and one added.
+    s2_vpk::write_vpk(&pak, &[(EFFECT.into(), e), ("info.txt".into(), b"x".to_vec())]).unwrap();
+    assert_eq!(install(&h, "pak05_dir.vpk")["put_back"], json!([MODEL]));
+}
