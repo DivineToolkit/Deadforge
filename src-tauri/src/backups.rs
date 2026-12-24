@@ -349,11 +349,10 @@ pub fn remember(content: String, pak: &Path, top: &VpkArchive, opened: &Path) ->
 /// How many of our own earlier packs are kept for each pak.
 const OWN_KEPT: usize = 3;
 
-/// What the saves in and beside `save_dir` were made on: the current one and the newest that were set aside.
-fn made_on(save_dir: &Path) -> Vec<String> {
-    let asides = super::saves::asides(save_dir);
-    let newest = asides.iter().rev().take(OWN_KEPT).map(PathBuf::as_path);
-    newest.chain([save_dir]).filter_map(super::saves::made_on).collect()
+/// What saved changes of any mod were made on, also those set aside: a mod changes its number, and its save goes along.
+fn made_on(save_dir: &Path) -> BTreeSet<String> {
+    let of = |d: PathBuf| super::saves::made_on(&d).into_iter().chain(installed(&d).into_iter().map(|i| i.original));
+    save_dir.parent().map(files_in).unwrap_or_default().into_iter().flat_map(of).collect()
 }
 
 /// Whether saved changes were made on the file that is at `pak` now.
@@ -367,13 +366,14 @@ pub fn drop_old(state: &AppState, pak: &Path) -> Vec<String> {
     // Only what is a pack of ours and was copied by us; a creator may make such a file too.
     let at = |p: &Path| content_at(p).filter(|c| all.kept.get(&place(p)) == Some(c)).and_then(|c| Some(all.packs.get(&c)?.at));
     let mut own: Vec<(u64, usize, PathBuf)> = of(pak).into_iter().enumerate().filter_map(|(n, p)| Some((at(&p)?, n, p))).collect();
+    if own.len() <= OWN_KEPT {
+        return Vec::new();
+    }
     own.sort();
     let base = held(&state.replaced).as_ref().map(|r| r.original.clone());
-    let dir = extra::save_dir_for(pak);
-    let saved: Vec<PathBuf> = installed(&dir).into_iter().map(|i| pak.with_file_name(i.backup)).collect();
-    let made_on = made_on(&dir);
-    let needed = |p: &Path| base.iter().chain(&saved).any(|b| is_same_file(b, p)) || content_at(p).is_some_and(|c| made_on.contains(&c));
-    let old = own.len().saturating_sub(OWN_KEPT);
+    let made_on = made_on(&extra::save_dir_for(pak));
+    let needed = |p: &Path| base.as_ref().is_some_and(|b| is_same_file(b, p)) || content_at(p).is_some_and(|c| made_on.contains(&c));
+    let old = own.len() - OWN_KEPT;
     let old = own.into_iter().take(old).map(|(_, _, p)| p).filter(|p| !needed(p));
     old.filter(|p| std::fs::remove_file(p).is_ok()).map(|p| file_name(&p)).collect()
 }

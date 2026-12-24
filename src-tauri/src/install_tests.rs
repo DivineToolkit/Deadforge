@@ -1676,3 +1676,28 @@ fn a_part_away_from_its_list_is_found_under_any_number() {
     toggle(&h, &f, "pak01_dir.vpk", false);
     assert!(is_whole(&pak));
 }
+
+#[test]
+fn the_file_saved_changes_were_made_on_stays_under_its_old_number() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let mine = with_effect(&f, "one_dir.vpk");
+    let pak = f.addons().join("pak05_dir.vpk");
+    pack_again(&f, &mine, 1); // the creator's own mod
+    let first = packed_color(&pak);
+    session(&f, &pak, |h| {
+        shift(h);
+        install(h, "pak05_dir.vpk");
+    });
+    let h = Harness::new();
+    let new = renumbered(&h, &f);
+    drop(h);
+    for n in 2..=7 {
+        pack_again(&f, &mine, n);
+    }
+    let left = super::backups::of(&pak);
+    let there = |p: &PathBuf| s2_vpk::VpkArchive::open(p).is_ok_and(|v| v.get(EFFECT).is_some()) && packed_color(p) == first;
+    assert!(left.iter().any(there), "the file the saved changes were made on is deleted");
+    assert!(left.len() < 8, "older packs still go: {left:?}");
+    assert_eq!(session(&f, &new, state)["own_pack"]["base"], true);
+}
