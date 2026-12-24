@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { closeEffect, indexEffects, listAbilities, listEffects, openEffect, openTogether, readTree, type Off } from "../effects/api";
+import EffectEditor from "../effect-edit/EffectEditor";
 import EffectHero from "../effects/EffectHero";
 import EffectList from "../effects/EffectList";
 import EffectParts from "../effects/EffectParts";
@@ -9,7 +10,7 @@ import EffectReport, { Facts, VERDICT } from "../effects/EffectReport";
 import EffectStage from "../effects/EffectStage";
 import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
-import { nothingSeen, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
+import { nothingSeen, verdict, wantsHero, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectName, type EffectFile } from "../effects/list";
 import { Live } from "../effects/live";
 import type { Hand } from "../effects/points";
@@ -189,7 +190,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   );
   const edited = off.length > 0 || Object.keys(hand).length > 0 || !allShown(shown);
   const word = verdict(play, edited, ends != null, seeded);
-  const none = joint ? (joint.session == null ? "The game's random number table was not found, so nothing plays." : joint.probe?.most_drawn ? null : "Nothing is drawn in the first seconds.") : info && nothingSeen(info);
+  const none = joint ? (joint.session == null ? "The game's random number table was not found, so nothing plays." : joint.probe?.most_drawn ? null : wantsHero(joint) ?? "Nothing is drawn in the first seconds.") : info && nothingSeen(info);
   const parents = useMemo(() => (path && known ? (known.get(path)?.parents ?? []) : null), [path, known]);
   const setPlace = useCallback((point: number, at: Vec3) => setHand((h) => ({ ...h, [point]: at })), []);
   const hero = files.find((f) => f.path === open?.at.path)?.hero;
@@ -279,6 +280,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             parents={parents}
             openPath={openPath}
           />
+          <EffectEditor root={tree} place={place} info={info} known={known} version={`${epoch}/${edits}`} />
           {play && !fault && (
             <div key={`${path}/${!!joint}`}>
               <EffectReport
