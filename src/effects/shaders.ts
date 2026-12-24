@@ -437,8 +437,8 @@ in vec2 uv;
 out vec4 shown;
 void main() { shown = texture(own, uv) * weights.x + texture(wider, uv) * weights.y; }`;
 
-/** The game's curve on the normal map. That the frame is taken times 2^0.8992 and white is the curve's end is inferred. */
-const CURVE = { a: 0.3538, b: 0.3258, cb: 0.082362, df: 0.544672, white: 3.9996, end: 0.797756, bloom: 2.8, frame: 5.22209 };
+/** The game's curve on the normal map, measured there on 19 greys and 3 brighter squares. */
+const CURVE = { a: 0.3538, b: 0.3258, cb: 0.082362, df: 0.544672, white: 15.998, end: 0.953906, bloom: 2.8, frame: 5.22209 };
 
 /** The linear light that the curve turns into `seen`, also linear and below 1. */
 export function beforeCurve(seen: number): number {

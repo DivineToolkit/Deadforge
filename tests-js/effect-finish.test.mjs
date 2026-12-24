@@ -8,15 +8,21 @@ import { run } from "./glsl.mjs";
 const flat = (v) => () => [v, v, v, 1];
 const byte = (frame, bloom = 0, exposure = 1) => Math.round(run(OUTPUT_FRAGMENT, { map: flat(frame), bloom: flat(bloom), exposure, uv: [0, 0] }).shown[0] * 255);
 
-test("the curve gives the bytes that were worked out from the game's numbers", () => {
-  const want = [[0, 0], [0.001, 3], [0.01, 28], [0.05, 83], [0.1, 128], [0.18, 173], [0.3, 211], [0.5, 239], [0.766, 255], [9, 255], [Infinity, 255]];
-  for (const [linear, seen] of want) assert.ok(Math.abs(byte(linear) - seen) <= 1, `${linear} gives ${byte(linear)}, not ${seen}`);
+const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+
+test("the curve gives the bytes measured in the game", () => {
+  // Greys of a control point, 0.05 apart up to 0.75, then 0.8, 0.9 and 1.
+  const seen = [0, 12, 26, 40, 58, 78, 97, 118, 138, 156, 173, 186, 198, 208, 216, 223, 228, 237, 242];
+  const greys = seen.map((_, i) => (i < 16 ? i / 20 : [0.8, 0.9, 1][i - 16]));
+  const off = greys.map((v, i) => byte(linear(v)) - seen[i]);
+  assert.ok(off.every((d) => Math.abs(d) <= 1), `${off}`);
+  assert.ok(Math.hypot(...off) / Math.sqrt(off.length) < 0.7, `${off}`);
+  for (const [bright, seen] of [[1.5, 249], [2, 252], [3, 255], [9, 255], [Infinity, 255]]) assert.ok(Math.abs(byte(bright) - seen) <= 1, `${bright} gives ${byte(bright)}`);
   assert.equal(byte(0.05, 0, 2), byte(0.1), "the brightness slider works before the curve");
 });
 
 test("a backdrop is seen in the colour it was given", () => {
-  const linear = (b) => (b / 255 <= 0.04045 ? b / 255 / 12.92 : ((b / 255 + 0.055) / 1.055) ** 2.4);
-  for (const b of [0, 10, 0x6e, 0xe6]) assert.equal(byte(beforeCurve(linear(b))), b);
+  for (const b of [0, 10, 0x6e, 0xe6]) assert.equal(byte(beforeCurve(linear(b / 255))), b);
 });
 
 /** Plays the passes; what is drawn into a target is what its texture gives later. */

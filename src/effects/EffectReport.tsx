@@ -23,7 +23,7 @@ const LEVELS = [
   ["Missing", "left out here. The game does more than you see."],
   ["Edited preview", "you turned parts off, hid them or moved control points. Your mod does not change."],
   ["Never shown here", "the light of the place where it is cast, fog, and soft edges at walls."],
-  ["The picture itself", "the game's glow and tone curve, as read from its files and shaders. How bright the frame goes into them is worked out, not proven."],
+  ["The picture itself", "the game's tone curve, measured in the game on the normal map, and its glow, as read from its files and shaders."],
   ["Close up", "the game fades a sprite that fills the view. Zoom out when an effect vanishes."],
 ];
 
