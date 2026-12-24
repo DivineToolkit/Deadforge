@@ -1930,3 +1930,20 @@ fn a_file_that_lands_on_a_free_number_is_named_also_when_the_pack_fails() {
     let e = error(h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak9" })));
     assert!(e.contains("kept as") && e.contains("pak05_dir.vpk.bak11"), "{e}");
 }
+
+#[test]
+fn a_pack_of_this_session_with_changes_on_it_is_kept_when_a_backup_is_put_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    let once = color(&h);
+    install(&h, "pak05_dir.vpk");
+    open(&h, &f, &pak);
+    h.call("edits_start_here", json!({})).ok();
+    mute(&h, LINE);
+    h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })).ok();
+    assert!(super::backups::of(&pak).iter().any(|p| packed_color(p) == once), "the pack the changes lay on is gone");
+}

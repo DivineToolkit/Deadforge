@@ -101,7 +101,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     const { pak, name: backup } = b;
     const answer = await ask({
       title: `Put ${backup} back?`,
-      text: `This is ${b.what}. It becomes ${pak} again. The backup stays, and the file that is there now is kept too, unless you packed it since you started Deadforge.${info ? putBackMoves(info, b) : ""}`,
+      text: `This is ${b.what}. It becomes ${pak} again. The backup stays, and the file that is there now is kept too, unless you packed it since you started Deadforge and none of your changes lie on it.${info ? putBackMoves(info, b) : ""}`,
       choices: [
         { id: "yes", label: "Put it back", primary: true },
         { id: "cancel", label: "Cancel" },

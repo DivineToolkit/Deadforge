@@ -728,7 +728,9 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     #[cfg(test)]
     super::seams::not_the_games(&dir);
     let seen = stamp(&out);
-    let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == seen) && !has_saves_on(&out);
+    let has_edits = EditCounts::of(&state.edits()).total() > 0;
+    let lie_on_it = has_edits && held(&state.replaced).is_none() && is_same_file(&out, &opened_path(&state, &layers));
+    let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == seen) && !lie_on_it && !has_saves_on(&out);
     let kept = if out.exists() && !ours { vec![keep(&out)?] } else { Vec::new() };
     let mut late = Vec::new();
     let last = || keep_late(&out, seen).map(|kept| late = kept);
@@ -739,7 +741,7 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     if opened {
         super::read_opened_again(&state, &layers, &out)?;
     }
-    let moved = opened && EditCounts::of(&state.edits()).total() > 0 && content != content_of(layers.top());
+    let moved = opened && has_edits && content != content_of(layers.top());
     Ok(Restored { kept: listing(if late.is_empty() { &kept } else { &late }), moved, ours: moved && Packs::read(&out).packs.contains_key(&content) })
 }
 
