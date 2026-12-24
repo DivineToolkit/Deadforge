@@ -3310,8 +3310,9 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
         ));
     }
     std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
-    if let Some(t) = torn::look(&addons, &was).filter(|t| t.ready) {
-        return Err(format!("{name} was not turned {what}. {} Press \"Put it together\" on the mod first.", t.text));
+    if let Some(t) = torn::look(&addons, &was) {
+        let then = if t.ready { " Press \"Put it together\" on the mod first." } else { "" };
+        return Err(format!("{name} was not turned {what}. {}{then}", t.text));
     }
     // Also by a part alone: it may belong to a backup.
     let taken = |n: &str| !pak_files(&to, n).is_empty();

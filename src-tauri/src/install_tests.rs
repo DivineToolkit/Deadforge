@@ -2319,3 +2319,41 @@ fn a_mod_killed_at_any_step_of_a_switch_can_be_put_together() {
     }
     std::env::remove_var(AT);
 }
+
+/// Another program holds the lone part so that it can't even be read.
+#[test]
+fn a_part_that_cannot_be_read_is_not_told_as_missing() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let off = f.addons().join("_disabled");
+    in_parts(&f, "pak05_dir.vpk");
+    std::fs::create_dir_all(&off).unwrap();
+    let part = off.join("pak05_000.vpk");
+    std::fs::rename(f.addons().join("pak05_000.vpk"), &part).unwrap();
+    use std::os::windows::fs::OpenOptionsExt;
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&part).unwrap();
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.contains("was found, but could not be read") && !e.contains("missing"), "{e}");
+    let told = torn_mods(&f);
+    assert!(e.contains(&told[0].1) && !told[0].2, "{told:?}");
+    assert_eq!(all_files(&f)[1], ["pak05_000.vpk"], "torn into two numbers");
+    drop(lock);
+    put_together(&f, "pak05_dir.vpk").ok();
+    assert!(is_whole(&f.addons().join("pak05_dir.vpk")));
+}
+
+/// Another mod came to the number beside the lone part.
+#[test]
+fn a_torn_mod_is_not_turned_on_without_its_data() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let off = f.addons().join("_disabled");
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    std::fs::create_dir_all(&off).unwrap();
+    std::fs::rename(&pak, off.join("pak05_dir.vpk")).unwrap();
+    downloaded(&f, "pak05_dir.vpk");
+    let before = all_files(&f);
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "_disabled/pak05_dir.vpk", "enable": true })));
+    assert!(e.contains(r"addons\pak05_dir.vpk may need it") && e.contains("pak05_000.vpk"), "{e}");
+    assert_eq!(all_files(&f), before);
+}
