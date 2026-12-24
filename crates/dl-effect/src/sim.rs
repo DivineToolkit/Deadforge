@@ -11,9 +11,9 @@ use s2_particle::typed::Value;
 use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
 use s2_particle_sim::draw::{
-    falloff_curve, AlphaReference, BlendMode, CableBatch, CableSettings, DrawList, Falloff, Feathering, LightKind, LightParams, LightRecord, LightSettings,
-    ModelSettings, OmniRecord, OmniSettings, Orientation, ProjectedSettings, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture,
-    StripBatch, StripRecord, StripSettings, StripTexture, TextureParams, FACTOR_SEEDS, SHEET_RATE_SEEDS,
+    falloff_curve, AlphaReference, Animation, BlendMode, CableBatch, CableSettings, DrawList, Falloff, Feathering, LightKind, LightParams, LightRecord,
+    LightSettings, ModelSettings, OmniRecord, OmniSettings, Orientation, ProjectedSettings, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings,
+    SpriteTexture, StripBatch, StripRecord, StripSettings, StripTexture, TextureParams, FACTOR_SEEDS, SHEET_RATE_SEEDS,
 };
 
 use crate::body::Body;
@@ -266,10 +266,12 @@ impl Program {
     pub fn lists(&self, file: &ParticleFile) -> Vec<PartList> {
         let functions = &self.0.report().functions;
         let part = |f: &engine::FunctionReport| {
+            let left = |r: &[engine::Reason]| r.iter().filter(|r| !is_done(&f.class, r)).map(reason).collect();
             let (state, reasons) = match &f.state {
                 engine::State::Implemented => (PartState::Exact, Vec::new()),
-                engine::State::Approximate(r) if r.iter().all(is_open) => (PartState::Unsure, r.iter().map(reason).collect()),
-                engine::State::Approximate(r) => (PartState::About, r.iter().map(reason).collect()),
+                engine::State::Approximate(r) if r.iter().all(|r| is_done(&f.class, r)) => (PartState::Exact, Vec::new()),
+                engine::State::Approximate(r) if r.iter().all(|r| is_open(r) || is_done(&f.class, r)) => (PartState::Unsure, left(r)),
+                engine::State::Approximate(r) => (PartState::About, left(r)),
                 engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
                 engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
                 _ => (PartState::About, vec!["how well it runs is not known to the preview yet".into()]),
@@ -344,6 +346,11 @@ fn runs(f: &Function<'_>) -> Runs {
     }
 }
 
+/// The simulation leaves it to [`draw`]. A rope's sheet runs by the system's time.
+fn is_done(class: &str, r: &engine::Reason) -> bool {
+    matches!(r, engine::Reason::Field { field } if field == "m_nAnimationType") && class != "C_OP_RenderRopes"
+}
+
 /// It runs by a rule that nobody proved, rather than differently.
 fn is_open(r: &engine::Reason) -> bool {
     matches!(r, engine::Reason::Unproven(_) | engine::Reason::UnprovenInput { .. } | engine::Reason::Unstored(_))
@@ -409,6 +416,20 @@ impl Drawer {
     pub fn cut(&self) -> Option<Cut> {
         let of = |a: AlphaReference| Cut { by: a.reference.0, window: a.window.0, opaque_texture: a.opaque_texture, opaque_particle: a.opaque_particle };
         self.settings.alpha_reference.map(of)
+    }
+
+    /// What runs its sheet when that is not the age.
+    pub fn clock(&self) -> Option<Animation> {
+        Some(self.settings.animation).filter(|a| *a != Animation::FixedRate && !self.is_rope())
+    }
+
+    /// Whole passes of the sheet for each second, or for each whole number of [`Self::clock`].
+    pub fn sheet_rate(&self) -> f32 {
+        if self.clock() == Some(Animation::ManualFrames) {
+            1.0
+        } else {
+            self.settings.animation_rate
+        }
     }
 
     pub fn is_rope(&self) -> bool {
@@ -571,6 +592,8 @@ pub(crate) struct Cable {
 #[derive(Clone, Default)]
 pub(crate) struct Props {
     pub sheets: Sheets,
+    /// What runs the sheet, for those where it is not the age.
+    pub clocks: BTreeMap<usize, Animation>,
     pub troupes: BTreeMap<usize, Troupe>,
     pub cables: BTreeMap<usize, Cable>,
     pub lights: BTreeMap<usize, LightSettings>,
@@ -719,18 +742,43 @@ fn draw(sim: &engine::Sim, out: &mut Drawn) {
     let particles = sim.particles();
     for b in &mut out.list.sprites {
         let known = b.records.len() == particles.len();
+        if let Some(clock) = out.props.clocks.get(&b.renderer).filter(|_| known) {
+            b.records.iter_mut().enumerate().for_each(|(i, r)| r.age = on_clock(*clock, particles, i, r.age));
+        }
         out.broken += drop_broken(b, |i| if known { particles.vector(engine::Attribute::TINT, i) } else { [0.0; 3] });
         if let Some(rows) = out.props.sheets.get(&b.renderer) {
             b.map_sequences(rows);
         }
     }
     for b in &mut out.list.strips {
+        if let Some(clock) = out.props.clocks.get(&b.renderer).filter(|_| b.records.len() == particles.len()) {
+            b.records.iter_mut().enumerate().for_each(|(i, r)| r.age = on_clock(*clock, particles, i, r.age));
+        }
         out.broken += drop_broken_strips(b);
         if let Some(rows) = out.props.sheets.get(&b.renderer) {
             b.map_sequences(rows);
         }
     }
 }
+
+/// What the game sends in place of the age (`2D4710`).
+fn on_clock(clock: Animation, particles: &engine::Particles, i: usize, age: f32) -> f32 {
+    match clock {
+        Animation::FitLifetime => {
+            let life = particles.float(engine::Attribute::LIFETIME, i);
+            if life > 0.0 {
+                age / life
+            } else {
+                0.0
+            }
+        }
+        Animation::ManualFrames => engine::Attribute::new(MANUAL_FRAME).map_or(0.0, |a| particles.float(a, i)),
+        _ => age,
+    }
+}
+
+/// The attribute with the place in a sheet that the effect sets itself.
+const MANUAL_FRAME: i64 = 38;
 
 /// Whether [`lamp`] has a rule for how it gets weaker.
 pub(crate) fn knows_falloff(s: &LightSettings) -> bool {

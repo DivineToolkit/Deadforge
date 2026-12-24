@@ -99,6 +99,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         if rows > 0 {
             props.sheets.insert(d.index, (0..rows).collect());
         }
+        props.clocks.extend(d.clock().map(|c| (d.index, c)));
         // The renderers are the last list.
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {
             faults.into_iter().for_each(|f| lower(p, PartState::About, f));
@@ -847,7 +848,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         sides: None,
         cut: d.cut(),
         strip: d.strip,
-        animation_rate: s.animation_rate,
+        animation_rate: d.sheet_rate(),
         animate_in_fps: s.animate_in_fps,
         blend_frames: s.blend_frames,
         crops: s.crops,

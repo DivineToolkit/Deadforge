@@ -387,6 +387,28 @@ fn sequence_numbers_past_the_sheet_are_the_first() {
     assert_eq!(sequence([(0, (0..3).collect())].into()), [0.0]);
 }
 
+#[test]
+fn a_sheet_can_run_by_the_life_or_by_a_set_place() {
+    let ages = |animation: i64, more: Vec<Node>| {
+        let mut members = burst(1, GLOW);
+        members.retain(|(k, _)| *k != "m_Renderers" && *k != "m_Operators");
+        let sprite = class("C_OP_RenderSprites", vec![("m_nAnimationType", int(animation)), ("m_flAnimationRate", num(3.0))]);
+        members.extend([("m_Renderers", arr(vec![sprite])), ("m_Operators", arr(more))]);
+        let mut e = open(files(members));
+        let part = &e.info.lists.last().unwrap().parts[0];
+        assert!(!part.reasons.iter().any(|r| r.contains("m_nAnimationType")), "{:?}", part.reasons);
+        let rate = e.info.renderers[0].animation_rate;
+        let s = e.play().unwrap().unwrap();
+        ([15, 30].map(|t| frame(&s, t).ages[0]), rate)
+    };
+    let near = |a: [f32; 2], b: [f32; 2]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.05);
+    let (age, rate) = ages(0, vec![]);
+    let (life, same) = ages(1, vec![]);
+    assert!(near(life, age.map(|a| a / 0.5)) && age[1] > age[0] && (rate, same) == (3.0, 3.0), "{age:?} {life:?}");
+    let place = class("C_OP_SetFloat", vec![("m_nOutputField", int(38)), ("m_InputValue", num(0.25))]);
+    assert_eq!(ages(2, vec![place]), ([0.25; 2], 1.0));
+}
+
 fn numbers(points: &[crate::info::PointUse]) -> Vec<i64> {
     points.iter().map(|p| p.point).collect()
 }
