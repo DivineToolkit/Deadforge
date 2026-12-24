@@ -91,7 +91,8 @@ function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>): P
       return await run((async (cmd: string, args?: InvokeArgs, options?: InvokeOptions) => {
         await still();
         const r = await coreInvoke(cmd, args, options);
-        if (cmd in EDIT_LABELS) done = true;
+        // One that found nothing to change is no step.
+        if (cmd in EDIT_LABELS && (r as { changed?: unknown } | null)?.changed !== false) done = true;
         return r;
       }) as typeof coreInvoke);
     } catch (e) {

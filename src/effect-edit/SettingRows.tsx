@@ -67,6 +67,7 @@ export function SettingRow({ edit, on, marks, path, setting: s, name = fieldName
   const here = at(on, ...path);
   const mark = markAt(marks, path);
   const label = settingLabel(here);
+  const value = draft ?? s.value;
 
   const send = async (ops: Op[], next: Value | null) => {
     if (next) setDraft(next);
@@ -79,10 +80,10 @@ export function SettingRow({ edit, on, marks, path, setting: s, name = fieldName
       throw why.said;
     }
   };
-  const put = (value: Value) => send([{ op: "set", at: here, value }], value);
+  // The value there is already is no change.
+  const put = async (to: Value) => (JSON.stringify(to) === JSON.stringify(value) ? undefined : send([{ op: "set", at: here, value: to }], to));
   const quiet = (ops: Op[]) => void send(ops, null).catch(() => {});
   const back = mark?.was && mark.path.length === path.length ? mark.was : null;
-  const value = draft ?? s.value;
   const wide = s.takes === "object" || s.takes === "list";
   return (
     <div className={"fxe-setting" + (mark ? " changed" : "") + (wide ? " wide" : "")}>

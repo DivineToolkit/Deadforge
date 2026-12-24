@@ -6,40 +6,28 @@ import { cssColor, cssGradient, curvePath, digits, type Rgba } from "../effects/
 import { usePending } from "../lib/edits";
 import type { Rgb } from "../vfx/color";
 import type { Choice, Color, Curve, FloatInput, Pair, Setting, Stop, Value, Vec3, VecInput } from "./model";
+import { commit as commitTyped, exact, type Typed } from "./typed";
 import { attributes, choiceNames, HOW, howOf, sourceName, straight, VEC_HOW, vecHowOf, vecSourceName, withHow, withVecHow } from "./words";
 
 /** Puts a value into the effect; it fails when the backend refuses it. */
 export type Put<T> = (v: T) => Promise<unknown> | void;
 
 /** Text that counts once Enter is pressed or the field is left. */
-function useTyped<T>(shown: string, read: (text: string) => T | null, put: Put<T>) {
+function useTyped<T>(shown: string, read: Typed<T>["read"], show: Typed<T>["show"], put: Put<T>) {
   const [text, setText] = useState(shown);
   const [bad, setBad] = useState(false);
-  useEffect(() => (setText(shown), setBad(false)), [shown]);
-  const now = useRef({ text, shown, read, put });
-  now.current = { ...now.current, shown, read, put };
-  const write = (t: string) => {
+  const now = useRef<Typed<T>>({ text, shown, sent: null, read, show, put });
+  Object.assign(now.current, { shown, read, show, put });
+  const write = useCallback((t: string) => {
     now.current.text = t;
     setText(t);
-  };
-  const commit = useCallback(async () => {
-    const { text, shown, read, put } = now.current;
-    if (text === shown) return;
-    const v = read(text);
-    setBad(v == null);
-    // Saving stops here too: it would leave this out without a word.
-    if (v == null) throw `"${text}" cannot be put into the effect. Correct it first.`;
-    // Pressing Enter and leaving is one change.
-    now.current.shown = text;
-    try {
-      await put(v);
-    } catch (e) {
-      // Refused: what the effect has stays.
-      now.current.text = shown;
-      setText(shown);
-      throw e;
-    }
   }, []);
+  useEffect(() => {
+    const { text, sent } = now.current;
+    // What is typed while another number goes in stays.
+    if (sent == null || text === sent) (write(shown), setBad(false));
+  }, [shown, write]);
+  const commit = useCallback(() => commitTyped(now.current, write, setBad), [write]);
   usePending(text !== shown, commit);
   const leave = () => void commit().catch(() => {});
   return {
@@ -58,7 +46,7 @@ function useTyped<T>(shown: string, read: (text: string) => T | null, put: Put<T
 }
 
 export function Num({ label, value, set, whole, unit, tag }: { label: string; value: number; set: Put<number>; whole?: boolean; unit?: string; /** Shown before the field. */ tag?: string }) {
-  const typed = useTyped(digits(value), (t) => (t.trim() && Number.isFinite(Number(t)) && (!whole || Number.isInteger(Number(t))) ? Number(t) : null), set);
+  const typed = useTyped(exact(value), (t) => (t.trim() && Number.isFinite(Number(t)) && (!whole || Number.isInteger(Number(t))) ? Number(t) : null), exact, set);
   const step = useRef<ReturnType<typeof setTimeout>>();
   return (
     <span className="fxe-num">
@@ -83,7 +71,7 @@ export function Num({ label, value, set, whole, unit, tag }: { label: string; va
 }
 
 function Text({ label, value, set, hint }: { label: string; value: string; set: Put<string>; hint?: string }) {
-  const typed = useTyped(value, (t) => t.trim(), set);
+  const typed = useTyped(value, (t) => t.trim(), (t) => t, set);
   return <input {...typed.props} className="fxe-text" aria-label={label} placeholder={hint} spellCheck={false} onChange={(e) => typed.write(e.target.value)} />;
 }
 

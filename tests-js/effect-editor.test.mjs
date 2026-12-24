@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { basicParts, basicsOf } from "../src/effect-edit/basics.ts";
 import { changeText, settingLabel } from "../src/effect-edit/changes.ts";
 import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
+import { commit, exact } from "../src/effect-edit/typed.ts";
 import { blank, brief, choiceNames, howOf, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
@@ -61,6 +62,64 @@ test("another way to decide a number keeps the number", () => {
   assert.equal(howOf(withHow(five, "point")), "point");
   assert.equal(howOf({ source: { from: "particle_speed" }, map: { map: "direct" } }), "other");
   assert.equal(howOf({ ...five, map: { map: "times", factor: 2 } }), "other");
+});
+
+/** A number field over an effect that stores `keep(v)`. */
+function field(value, keep = (v) => v) {
+  const sent = [];
+  const now = { text: exact(value), shown: exact(value), sent: null, read: (t) => (t.trim() && Number.isFinite(Number(t)) ? Number(t) : null), show: exact };
+  now.put = async (v) => {
+    sent.push(v);
+    await null;
+    now.shown = exact(keep(v));
+  };
+  const bad = [];
+  return { now, sent, bad, type: (t) => (now.text = t), enter: () => commit(now, (t) => (now.text = t), (b) => bad.push(b)) };
+}
+
+test("a number typed in other words settles and is no change", async () => {
+  for (const [value, text] of [[2, "2.0"], [0.10000000149011612, "0.100"], [0.5, "5e-1"]]) {
+    const f = field(value);
+    f.type(text);
+    await f.enter();
+    assert.deepEqual([f.now.text, f.sent], [f.now.shown, []]);
+  }
+});
+
+test("a typed number goes in once and the field shows what the effect holds", async () => {
+  assert.deepEqual([0.5, 0.50001, 0.00001, 1234567, 0.10000000149011612].map(exact), ["0.5", "0.50001", "0.00001", "1234567", "0.1"]);
+  const f = field(0.5, Math.fround);
+  f.type("0.50001");
+  await Promise.all([f.enter(), f.enter()]);
+  await f.enter();
+  assert.deepEqual([f.now.text, f.now.shown, f.sent], ["0.50001", "0.50001", [0.50001]]);
+  // Held differently: a percentage of 255 steps.
+  const g = field(50.2, (v) => Math.round((Math.round((v / 100) * 255) / 255) * 1000) / 10);
+  g.type("50.3");
+  await g.enter();
+  assert.deepEqual([g.now.text, g.now.shown], ["50.2", "50.2"]);
+});
+
+test("what cannot go in stops saving, and a refused number goes back", async () => {
+  const f = field(1);
+  f.type("abc");
+  await assert.rejects(f.enter(), (e) => e.startsWith('"abc" cannot be put into the effect.'));
+  assert.deepEqual([f.now.text, f.bad], ["abc", [true]]);
+  f.type("3");
+  f.now.put = () => Promise.reject("no");
+  await assert.rejects(f.enter(), (e) => e === "no");
+  assert.deepEqual([f.now.text, f.now.sent], ["1", null]);
+});
+
+test("more typed while a number goes in is kept", async () => {
+  const f = field(1);
+  f.type("2");
+  const first = f.enter();
+  f.type("25");
+  await first;
+  assert.equal(f.now.text, "25");
+  await f.enter();
+  assert.deepEqual([f.sent, f.now.shown], [[2, 25], "25"]);
 });
 
 test("another way to decide a colour keeps the colour", () => {
