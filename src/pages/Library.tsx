@@ -173,6 +173,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
   flip.current = async (was: string, enable: boolean) => {
     setBusy(was);
     setErr(null);
+    setNote(null);
     try {
       const { id, moved } = await invoke<{ id: string; moved: string }>("library_toggle", { dir: info?.dir, id: was, enable });
       setNote(moved);
@@ -200,6 +201,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
   async function putTogether(p: Pak) {
     setBusy(p.id);
     setErr(null);
+    setNote(null);
     try {
       setNote(await invoke<string>("library_put_together", { dir: info?.dir, id: p.id }));
     } catch (e) {
@@ -270,8 +272,12 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
           </button>
         </div>
       </div>
-      {err && <div className="banner bad">{err}</div>}
-      {note && <div className="banner">{note}</div>}
+      {(err || note) && (
+        <div className="lib-told">
+          {err && <div className="banner bad">{err}</div>}
+          {note && <div className="banner">{note}</div>}
+        </div>
+      )}
       {info && !info.dir && (
         <div className="banner">Deadforge couldn't find the game's addons folder. Open a mod in the VPK Browser once and link the game VPK there.</div>
       )}

@@ -365,6 +365,7 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 /* ---- Mod Library ---- */
 .library { padding: 24px 28px; display: flex; flex-direction: column; gap: 14px; }
 .library h1 { margin: 0; }
+.lib-told { position: sticky; top: 8px; z-index: 20; display: flex; flex-direction: column; background: var(--bg); border-radius: 10px; overflow: hidden; box-shadow: 0 10px 30px -12px rgba(0, 0, 0, .8); }
 .lib-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .lib-head p { max-width: 640px; margin: 4px 0 0; }
 .lib-head button { display: inline-flex; align-items: center; gap: 6px; flex: none; }
@@ -380,7 +381,7 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .mod-title { font-weight: 700; font-size: 15px; color: var(--text); }
 .mod-sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text-2); font-size: 12px; }
 .mod-file { display: flex; align-items: center; gap: 5px; }
-.mod-torn { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; color: var(--accent); }
+.mod-torn { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; color: var(--bad); }
 .mod-actions { display: flex; gap: 6px; margin-top: 4px; justify-content: flex-end; }
 .mod-actions button { display: inline-flex; align-items: center; gap: 5px; }
 .mod-form { display: flex; flex-direction: column; gap: 8px; }
