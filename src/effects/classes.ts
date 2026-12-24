@@ -151,7 +151,7 @@ const TABLE: Record<string, [name: string, what: string]> = {
   C_INIT_CreateOnModelAtHeight: ["Start on a model at a height", "Places new particles on a model's body, at one height of it"],
   C_INIT_CreatePhyllotaxis: ["Start like seeds of a sunflower", "Places new particles one after another in a spiral of even spacing"],
   C_INIT_CreateWithinCone: ["Start in a cone", "Places new particles anywhere inside a cone"],
-  C_INIT_MoveBetweenPoints: ["Fly from point to point", "Sends new particles from one control point to another"],
+  C_INIT_MoveBetweenPoints: ["Fly to a point", "Sends new particles from where they are to a control point"],
   C_INIT_RandomNamedModelSequence: ["Random model animation", "Gives new particles one of several animations of their model, by name"],
   C_INIT_RandomVector: ["Random direction or place", "Gives new particles a random value of three numbers"],
   C_OP_ForceControlPointStub: ["Keep a control point", "Does nothing but say that a point is in use"],
@@ -215,9 +215,9 @@ const TABLE: Record<string, [name: string, what: string]> = {
   C_OP_ModelCull: ["Remove by a model", "Removes particles inside or outside a model's body"],
   C_OP_NormalizeVector: ["Make a vector one long", "Keeps the direction of three numbers and sets their length"],
   C_OP_RemapParticleCountOnScalarEndCap: ["Number by count at the end", "When the effect ends, sets a number by a particle's place in the count"],
-  C_OP_SetControlPointsToModelParticles: ["Points from particles on a model", "Moves control points to particles that sit on a model"],
+  C_OP_SetControlPointsToModelParticles: ["Points from particles", "Puts control points where the particles are, for the effects it starts"],
   C_OP_SetUserEvent: ["Send an event", "Tells other effects when a value crosses an edge"],
-  C_OP_VelocityDecay: ["Slow down", "Takes speed from particles until they are slow"],
+  C_OP_VelocityDecay: ["Remove when slow", "Removes particles that have become too slow"],
 };
 
 /** A class without what every class of its kind starts with. */
