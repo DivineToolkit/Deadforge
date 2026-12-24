@@ -14,6 +14,7 @@ import { Boxes, Check, ImageUp, ChevronRight, Copy, Download, Droplet, Undo2, Fo
 import FileThumb from "../components/FileThumb";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { filesToVpk, toFolder } from "../lib/extract";
+import { withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
 import VpkOverview from "../components/VpkOverview";
 import type { LayerInfo } from "../types";
@@ -41,11 +42,9 @@ type DirResult = { folders: { name: string; file_count: number }[]; files: Entry
 const baseName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
-/** What the app shell shows about the opened mod. */
-export type Opened = { path: string; files: number; game: string | null };
+export type { Opened, Recent };
 
 /** VPKs opened before, newest first (kept in localStorage). */
-export type Recent = { path: string; files: number; at: number };
 const RECENT_KEY = "dl.recent";
 export function recentVpks(): Recent[] {
   try {
@@ -55,19 +54,9 @@ export function recentVpks(): Recent[] {
     return [];
   }
 }
-function addRecent(path: string, files: number) {
+function setRecent(list: Recent[]) {
   try {
-    const list = [{ path, files, at: Date.now() }, ...recentVpks().filter((r) => r.path !== path)].slice(0, 8);
     localStorage.setItem(RECENT_KEY, JSON.stringify(list));
-  } catch {
-    /* storage is optional */
-  }
-}
-
-function moveRecent(from: string, to: string) {
-  try {
-    const list = recentVpks().filter((r) => r.path !== to);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list.map((r) => (r.path === from ? { ...r, path: to } : r))));
   } catch {
     /* storage is optional */
   }
@@ -177,7 +166,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   // The open mod was turned off or on in the Library: it stays open where it is now, with its changes.
   const moved = useRef<(path: string) => void>(() => {});
   moved.current = (path) => {
-    if (vpkPath) moveRecent(vpkPath, path);
+    if (vpkPath) setRecent(withMoved(recentVpks(), vpkPath, path));
     setVpkPath(path);
     setLayers((l) => l && { ...l, mod_path: path });
     onMoved(path);
@@ -241,7 +230,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       setTexEdits(new Map());
       await loadDir("");
       setStatus("");
-      addRecent(picked, r.total_files);
+      setRecent(withOpened(recentVpks(), picked, r.total_files, Date.now()));
       onChanged({ path: picked, files: r.total_files, game: r.layers.game_path });
       void offerSaved().catch((e) => toast(String(e)));
     } catch (e) {

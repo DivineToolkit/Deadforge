@@ -25,6 +25,7 @@ import { CacheAsk, CacheStatus } from "./components/GameCache";
 import { beginCache, useCache } from "./lib/gameCache";
 import { askNow, invoke, leaveMod } from "./lib/edits";
 import { toast } from "./lib/toast";
+import { movedTo } from "./lib/recent";
 import { getSettings, memory, remember, setSettings, useSettings } from "./lib/settings";
 // three.js is big; only the viewer window and the Effects page need it.
 const ViewerWindow = lazy(() => import("./viewer/ViewerWindow"));
@@ -270,7 +271,7 @@ function MainApp() {
               setEpoch((n) => n + 1);
             }}
             onMoved={(path) => {
-              setOpened((o) => o && { ...o, path });
+              setOpened((o) => movedTo(o, path));
               remember({ lastVpk: path });
             }}
           />
