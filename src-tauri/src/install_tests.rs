@@ -2367,3 +2367,27 @@ fn a_switch_tells_which_files_it_moved() {
     let went = ["pak05_000.vpk", "pak05_dir.vpk"].map(|n| format!(r"addons\{n} to addons\_disabled\{n}"));
     assert_eq!(r["moved"], json!(format!("Turned off. Moved {}.", went.join(", "))));
 }
+
+#[test]
+fn a_mod_that_can_be_neither_read_nor_moved_back_is_told_where_it_is() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    let (there, mut n) = (off.clone(), 0);
+    let lock = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let l = lock.clone();
+    let steps = at_each_step(move || {
+        n += 1;
+        if n == 2 {
+            std::fs::write(&there, b"not a mod").unwrap();
+            *held(&l) = Some(hold(&there));
+        }
+    });
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    drop(steps);
+    assert!(e.contains("is turned off") && !e.contains("was not turned") && e.contains(&off.display().to_string()), "{e}");
+    assert!(off.is_file() && !pak.exists());
+}

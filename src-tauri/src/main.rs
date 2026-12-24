@@ -3265,7 +3265,7 @@ fn move_all(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), St
         seams::step();
         if let Err(e) = moves::move_new(from, to) {
             let name = from.file_name().unwrap_or_default().to_string_lossy();
-            return Err(format!("could not move {name}: {}. {}", moves::why(&e), move_back(&files[..n])));
+            return Err(format!("could not move {name}: {}. {}", moves::why(&e), told_back(&move_back(&files[..n]))));
         }
     }
     #[cfg(test)]
@@ -3273,13 +3273,14 @@ fn move_all(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> Result<(), St
     Ok(())
 }
 
-/// Takes the move of `files` back, and says so.
-fn move_back(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> String {
-    let stay: Vec<String> = files.iter().rev().filter(|(from, to)| moves::move_new(to, from).is_err()).map(|(_, to)| to.display().to_string()).collect();
-    if stay.is_empty() {
-        return "The mod is where it was".into();
-    }
-    format!("Not moved back: {}. Close the program that has it open, then turn the mod off or on again: that puts its files together", stay.join(", "))
+/// Takes the move of `files` back. Returns those that could not be moved back, where they are now.
+fn move_back(files: &[(std::path::PathBuf, std::path::PathBuf)]) -> Vec<std::path::PathBuf> {
+    files.iter().rev().filter(|(from, to)| moves::move_new(to, from).is_err()).map(|(_, to)| to.clone()).collect()
+}
+
+fn told_back(stay: &[std::path::PathBuf]) -> String {
+    let Some(stay) = backups::listing(stay) else { return "The mod is where it was".into() };
+    format!("These files were moved already and could not be moved back: {stay}. Close the program that has them open, then look at the mod in the Library: it says what lies where")
 }
 
 /// What a switch did: the mod's new library id, and which files went where.
@@ -3329,8 +3330,15 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
     let new_name = format!("pak{new_num}_dir.vpk");
     let now = to.join(&new_name);
     let save = saves::sum(&extra::save_dir_for(&was));
-    let open =
-        follow(&state, &was, &now).map_err(|e| format!("{name} was not turned {what}: it could not be read after the move ({e}). {}.", move_back(&files)))?;
+    let open = follow(&state, &was, &now).map_err(|e| {
+        let stay = move_back(&files);
+        // Where its list is, there the mod is.
+        if stay.contains(&now) {
+            let there = backups::listing(&stay).unwrap_or_default();
+            return format!("{name} is turned {what}, but it could not be read there ({e}), and these files could not be moved back: {there}. Close the program that has them open.");
+        }
+        format!("{name} was not turned {what}: it could not be read after the move ({e}). {}.", told_back(&stay))
+    })?;
     let along = extra::save_goes_along(&was, &now);
     if open {
         extra::save_moved(&state, save, &now);
