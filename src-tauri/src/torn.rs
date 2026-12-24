@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use s2_vpk::{VpkArchive, VpkEntry};
 use serde::Serialize;
 
-use super::{is_pak_name, moves, DISABLED};
+use super::{is_pak_name, DISABLED};
 
 /// How well a numbered part fits the files a mod lists for it.
 enum Fit {
