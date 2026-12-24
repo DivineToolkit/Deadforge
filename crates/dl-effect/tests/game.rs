@@ -240,3 +240,48 @@ fn effects_on_a_hero() {
     }
     println!("{on} effects on a hero; {other} have another frame 20 with one; {seen:?} draw without and with");
 }
+
+/// The game without its snapshots.
+struct Bare(Arc<Game>);
+
+impl Files for Bare {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        if path.ends_with(".vsnap_c") {
+            Err("not found".into())
+        } else {
+            self.0.read(path)
+        }
+    }
+    fn has(&self, path: &str) -> bool {
+        !path.ends_with(".vsnap_c") && self.0.has(path)
+    }
+}
+
+/// How many effects come with a snapshot, and how many of them draw something only with it.
+#[test]
+#[ignore = "reads every effect of the installed game"]
+fn effects_with_snapshots() {
+    let (files, tables) = game();
+    let bare = Arc::new(Bare(files.clone()));
+    let body = std::env::var("DL_EFFECT_HERO").ok().map(|p| Body::read(&files.read(&p).unwrap()).unwrap());
+    let (mut with, mut other, mut seen, mut lost) = (0, 0, [0; 2], std::collections::BTreeSet::new());
+    for e in files.0[0].entries().iter().filter(|e| e.path().ends_with(".vpcf_c")) {
+        let role = Role { by: None, on: body.as_ref() };
+        let frames = |mut j: Joint| {
+            let s = j.play().unwrap().unwrap();
+            (j.info.probe.unwrap().most_drawn > 0, s.frames(20, 1).unwrap())
+        };
+        let without = Joint::open(e.path(), bare.clone(), Some(tables.clone()), None, role).unwrap();
+        if !without.info.missing.iter().any(|m| m.ends_with(".vsnap_c")) {
+            continue;
+        }
+        let whole = Joint::open(e.path(), files.clone(), Some(tables.clone()), None, role).unwrap();
+        lost.extend(whole.info.missing.iter().filter(|m| m.ends_with(".vsnap_c")).cloned());
+        let (a, b) = (frames(without), frames(whole));
+        with += 1;
+        other += usize::from(a.1 != b.1);
+        (seen[0], seen[1]) = (seen[0] + usize::from(a.0), seen[1] + usize::from(b.0));
+        note("snapshot", e.path(), usize::from(b.0 && !a.0));
+    }
+    println!("{with} effects with a snapshot; {other} have another frame 20 with it; {seen:?} draw without and with; not found: {lost:?}");
+}

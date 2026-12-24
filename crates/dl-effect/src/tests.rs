@@ -812,3 +812,24 @@ fn a_point_begins_at_the_attachment() {
     assert_eq!(starts(None), (true, vec![[2.0, 0.0, 0.0]; 2]));
     assert_eq!(starts(Some(&hero)), (true, vec![[12.0, 0.0, 70.0], [2.0, 0.0, 0.0]]), "without such an attachment at its origin");
 }
+
+#[test]
+fn an_effect_starts_from_its_snapshot() {
+    let mut members = burst(8, GLOW);
+    members.extend([("m_hSnapshot", res("particles/five.vsnap")), ("m_nSnapshotControlPoint", int(2))]);
+    let emitter = class("C_OP_InstantaneousEmitter", vec![("m_nSnapshotControlPoint", int(2))]);
+    members.iter_mut().filter(|m| m.0 == "m_Emitters").for_each(|m| m.1 = arr(vec![emitter.clone()]));
+    let without = files(members);
+    let mut with = Memory(without.0.clone());
+    with.0.insert("particles/five.vsnap_c".into(), snapshot(5));
+    let with = Arc::new(with);
+    let drawn = |files: &Arc<Memory>| {
+        let mut one = Effect::open(PATH, files.clone(), Some(Tables::stand_in()), None, Role::default()).unwrap();
+        let mut all = Joint::open(PATH, files.clone(), Some(Tables::stand_in()), None, Role::default()).unwrap();
+        let _kept = (one.play().unwrap(), all.play().unwrap());
+        ([one.info.probe.unwrap().most_drawn, all.info.probe.unwrap().most_drawn], one.info.system, all.info.missing)
+    };
+    assert_eq!(drawn(&with), ([5, 5], vec![], vec![]));
+    let (seen, asks, missing) = drawn(&without);
+    assert_eq!((seen, asks.len(), missing), ([0, 0], 1, vec!["particles/five.vsnap_c".to_owned()]));
+}

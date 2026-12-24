@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use s2_particle::snapshot::Snapshot;
 use s2_particle::typed::{FloatSource, Value};
 use s2_particle::{Entry, List, ParticleFile};
 
@@ -75,6 +76,10 @@ fn read(path: &str, files: &dyn Files) -> Result<ParticleFile, String> {
     ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))
 }
 
+fn snapshot(path: &str, files: &dyn Files) -> Option<Snapshot> {
+    Snapshot::read(&files.read(path).ok()?).ok()
+}
+
 /// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
 fn open(file: &ParticleFile, program: &Program, textures: &mut Textures<'_>, number: usize, first: usize) -> Opened {
     let mut lists = program.lists(file);
@@ -108,7 +113,7 @@ impl Effect {
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Effect, String> {
         let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
         let file = read(path, &*files)?;
-        let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
+        let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?.with_snapshot(|path| snapshot(path, &*files));
         let Opened { system, mut lists, renderers } = open(&file, &program, &mut textures, 0, 0);
         add_settings(&file, &mut lists);
         let children: Vec<Child> = file.system().children().iter().map(|c| child(c, &*files)).collect();
@@ -179,7 +184,7 @@ impl Joint {
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Joint, String> {
         // Says why, when the effect itself cannot be read.
         read(path, &*files)?;
-        let whole = Whole::load(path, |path| read(path, &*files).ok())?;
+        let whole = Whole::load(path, |path| read(path, &*files).ok(), |path| snapshot(path, &*files))?;
         let mut textures = Textures { files: &*files, list: Vec::new(), pictures: Vec::new() };
         let mut points = points::Points::default();
         let (mut systems, mut members, mut renderers) = (Vec::new(), Vec::<Member>::new(), Vec::<Renderer>::new());

@@ -132,3 +132,17 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
     assert_eq!(at, b.len());
     (generation, frames)
 }
+
+/// A snapshot of `count` points, each with a radius of 3.
+pub fn snapshot(count: u16) -> Vec<u8> {
+    let data = 3.0_f32.to_le_bytes().repeat(count.into());
+    let size = 4 * u32::from(count);
+    let radius = obj(vec![("name", s("radius")), ("type", s("float")), ("data_offset", int(0)), ("data_size", int(size.into()))]);
+    let root = obj(vec![("num_particles", int(count.into())), ("attributes", arr(vec![radius]))]);
+    let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::DATA, Document::new(header, root).encode().unwrap()).unwrap();
+    // The top bit says that the bytes are stored as they are.
+    buf.push(FourCC::SNAP, [&(size | 0x8000_0000).to_le_bytes()[..], &data].concat()).unwrap();
+    buf.encode()
+}

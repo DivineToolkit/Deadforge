@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use s2_kv3::Seg;
+use s2_particle::snapshot::Snapshot;
 use s2_particle::typed::Value;
 use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
@@ -60,9 +61,9 @@ impl Tables {
     }
 }
 
-/// A file ready to run.
+/// A file ready to run, with the snapshot it starts from.
 #[derive(Clone)]
-pub(crate) struct Program(Arc<engine::Program>);
+pub(crate) struct Program(Arc<engine::Program>, Option<Arc<Snapshot>>);
 
 /// A renderer that draws, with what the page needs of its settings.
 pub(crate) struct Drawer {
@@ -85,6 +86,7 @@ pub(crate) struct Whole {
     effect: Arc<engine::Effect>,
     /// Every file that was asked for, by path.
     files: Arc<BTreeMap<String, ParticleFile>>,
+    snapshots: Arc<BTreeMap<String, Arc<Snapshot>>>,
 }
 
 /// One system of a [`Whole`]; each comes after the one that starts it.
@@ -101,7 +103,7 @@ pub(crate) struct Below {
 }
 
 impl Whole {
-    pub fn load(path: &str, mut read: impl FnMut(&str) -> Option<ParticleFile>) -> Result<Whole, String> {
+    pub fn load(path: &str, mut read: impl FnMut(&str) -> Option<ParticleFile>, mut snapshot: impl FnMut(&str) -> Option<Snapshot>) -> Result<Whole, String> {
         let mut files = BTreeMap::new();
         let load = |name: &str| {
             let path = compiled(name);
@@ -110,7 +112,13 @@ impl Whole {
             Some(file)
         };
         let effect = engine::Effect::load(path, load, engine::EffectLimits::default()).map_err(|e| format!("{path} cannot be run: {e}"))?;
-        Ok(Whole { path: path.to_owned(), effect: Arc::new(effect), files: Arc::new(files) })
+        let mut snapshots = BTreeMap::new();
+        let effect = effect.with_snapshots(|name| {
+            let of = Arc::new(snapshot(&compiled(name))?);
+            snapshots.insert(name.to_owned(), Arc::clone(&of));
+            Some(of)
+        });
+        Ok(Whole { path: path.to_owned(), effect: Arc::new(effect), files: Arc::new(files), snapshots: Arc::new(snapshots) })
     }
 
     pub fn file(&self, path: &str) -> Option<&ParticleFile> {
@@ -120,7 +128,7 @@ impl Whole {
     pub fn systems(&self) -> Vec<Below> {
         let below = |(i, s): (usize, &engine::EffectSystem)| Below {
             path: compiled(&s.name),
-            program: Program(Arc::clone(&s.program)),
+            program: Program(Arc::clone(&s.program), None),
             parent: s.parent,
             child: s.child,
             delay: s.delay,
@@ -168,15 +176,16 @@ impl Source {
             return Ok(self.clone());
         }
         match self {
-            Source::One { file, .. } => {
+            Source::One { file, program: Program(_, snapshot) } => {
                 let own = off.iter().map(|(system, list, index)| (*system == 0).then_some((*list, *index)));
                 let own: Vec<(List, usize)> = own.collect::<Option<_>>().ok_or("The effect has no such system.")?;
                 let program = engine::Program::build_without(file, &own).map_err(|e| e.to_string())?;
-                Ok(Source::One { file: file.clone(), program: Program(Arc::new(program)) })
+                Ok(Source::One { file: file.clone(), program: Program(Arc::new(program), snapshot.clone()) })
             }
             Source::All(whole) => {
                 let load = |name: &str| whole.files.get(&compiled(name)).cloned();
                 let effect = engine::Effect::load_without(&whole.path, load, engine::EffectLimits::default(), off).map_err(|e| e.to_string())?;
+                let effect = effect.with_snapshots(|name| whole.snapshots.get(name).cloned());
                 Ok(Source::All(Whole { effect: Arc::new(effect), ..whole.clone() }))
             }
         }
@@ -192,11 +201,24 @@ impl Source {
 
 impl Program {
     pub fn build(file: &ParticleFile) -> Result<Program, String> {
-        engine::Program::build(file).map(|p| Program(Arc::new(p))).map_err(|e| e.to_string())
+        engine::Program::build(file).map(|p| Program(Arc::new(p), None)).map_err(|e| e.to_string())
+    }
+
+    /// `load` gives the snapshot of a path.
+    pub fn with_snapshot(mut self, load: impl FnOnce(&str) -> Option<Snapshot>) -> Program {
+        self.1 = self.0.definition().snapshot.as_ref().and_then(|(name, _)| load(&compiled(name))).map(Arc::new);
+        self
     }
 
     pub fn report(&self) -> &engine::SystemReport {
         self.0.report()
+    }
+
+    fn bind(&self, mut sim: engine::Sim) -> engine::Sim {
+        if let (Some(snapshot), Some((_, point))) = (&self.1, &self.0.definition().snapshot) {
+            sim.set_snapshot(*point, Some(Arc::clone(snapshot)));
+        }
+        sim
     }
 
     pub fn max_particles(&self) -> usize {
@@ -234,8 +256,8 @@ impl Program {
 
     /// What the system asks for beyond its functions. The page lists children on their own.
     pub fn system(&self) -> Vec<String> {
-        let children = |r: &&engine::Reason| matches!(r, engine::Reason::Field { field } if field == "m_Children");
-        self.0.report().system.iter().filter(|r| !children(r)).map(reason).collect()
+        let done = |r: &&engine::Reason| matches!(r, engine::Reason::Field { field } if field == "m_Children" || field == "m_hSnapshot" && self.1.is_some());
+        self.0.report().system.iter().filter(|r| !done(r)).map(reason).collect()
     }
 
     pub fn drawers(&self) -> Vec<Drawer> {
@@ -469,7 +491,7 @@ impl Play {
             Cast::Seeded(n) => engine::Options::seeded(n),
         };
         let sim = match source {
-            Source::One { program, .. } => engine::Sim::new(program.0.clone(), tables.tables.clone(), options),
+            Source::One { program, .. } => engine::Sim::new(program.0.clone(), tables.tables.clone(), options).map(|sim| program.bind(sim)),
             Source::All(whole) => whole.effect.play(tables.tables.clone(), options),
         };
         sim.map(Play).map_err(|e| e.to_string())
