@@ -23,15 +23,14 @@ pub fn bone_hash(name: &str) -> u32 {
     let data = name.to_lowercase().into_bytes();
     const M: u32 = 0x5bd1_e995;
     let mut h: u32 = 0x3141_5926 ^ data.len() as u32;
-    let mut chunks = data.chunks_exact(4);
-    for c in &mut chunks {
-        let mut k = u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+    let (chunks, rest) = data.as_chunks();
+    for c in chunks {
+        let mut k = u32::from_le_bytes(*c);
         k = k.wrapping_mul(M);
         k ^= k >> 24;
         k = k.wrapping_mul(M);
         h = h.wrapping_mul(M) ^ k;
     }
-    let rest = chunks.remainder();
     if rest.len() >= 3 {
         h ^= (rest[2] as u32) << 16;
     }
@@ -47,7 +46,7 @@ pub fn bone_hash(name: &str) -> u32 {
     h ^ (h >> 15)
 }
 
-fn numbers_after<'a>(text: &'a str, key: &str) -> Option<Vec<f32>> {
+fn numbers_after(text: &str, key: &str) -> Option<Vec<f32>> {
     let i = text.find(key)?;
     let rest = &text[i + key.len()..];
     let open = rest.find('[')?;

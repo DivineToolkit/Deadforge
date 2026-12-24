@@ -543,10 +543,10 @@ fn bleed_colors(rgba: &mut [u8], w: u32, h: u32) {
                         n += 1;
                     }
                 }
-                if n > 0 {
-                    rgba[i * 4] = (r / n) as u8;
-                    rgba[i * 4 + 1] = (g / n) as u8;
-                    rgba[i * 4 + 2] = (b / n) as u8;
+                if let (Some(r), Some(g), Some(b)) = (r.checked_div(n), g.checked_div(n), b.checked_div(n)) {
+                    rgba[i * 4] = r as u8;
+                    rgba[i * 4 + 1] = g as u8;
+                    rgba[i * 4 + 2] = b as u8;
                     frontier.push(i);
                 }
             }

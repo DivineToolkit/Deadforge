@@ -157,7 +157,9 @@ fn sized(img: &Image, max_dim: u32, opaque: bool) -> Result<RgbaImage, PreviewEr
         Pixels::Rgba8(px) => px.clone(),
         // HDR: clamp and gamma-encode colour so it is viewable; alpha stays linear.
         Pixels::Rgba16F(px) => px
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| {
                 let f = |v: u16| half::f16::from_bits(v).to_f32().clamp(0.0, 1.0);
                 let enc = |v: u16| (f(v).powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
@@ -167,7 +169,7 @@ fn sized(img: &Image, max_dim: u32, opaque: bool) -> Result<RgbaImage, PreviewEr
         _ => return Err(PreviewError::Decode("unknown pixel kind".into())),
     };
 
-    let rgba = if opaque { rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2], 255]).collect() } else { rgba };
+    let rgba = if opaque { rgba.as_chunks().0.iter().flat_map(|&[r, g, b, _]| [r, g, b, 255]).collect() } else { rgba };
     let (sw, sh) = (img.width, img.height);
     let mut out = RgbaImage::from_raw(sw, sh, rgba).ok_or_else(|| PreviewError::Decode("pixel buffer size mismatch".into()))?;
 
