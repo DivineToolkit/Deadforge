@@ -180,7 +180,8 @@ pub fn look(addons: &Path, pak: &Path) -> Option<Torn> {
                 (Fit::Maybe, _) => Some((3, p, format!("{} may belong to it, but the mod lists no checksums to prove it", shown(&p.at)))),
             })
             .collect();
-        may.sort_by_key(|m| m.0);
+        // Of those that fit as well, the one with the name of the mod.
+        may.sort_by_key(|m| (m.0, name_of(&m.1.at) != name_of(&to)));
         any |= !may.is_empty();
         to_be.push(to.clone());
         match may.into_iter().next() {

@@ -2519,3 +2519,20 @@ fn a_save_whose_mod_is_gone_goes_to_no_other_mod() {
     assert_eq!(session(&f, &other, state)["saved"], false);
     assert_eq!(in_the_saves(&pak), [(1, 0)], "the save left its place");
 }
+
+/// Without checksums any part may be the one: that of the same name is the one to tell.
+#[test]
+fn a_part_that_is_not_proven_is_told_by_the_name_of_its_mod() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    for (name, color) in [("pak03_dir.vpk", [1, 2, 3]), ("pak05_dir.vpk", [4, 5, 6])] {
+        a_mod_of(&f.addons(), name, &[("hat", effect(color), 0)], false);
+        let part = name.replace("_dir", "_000");
+        std::fs::rename(f.addons().join(&part), off.join(&part)).unwrap();
+    }
+    for (id, text, ready) in torn_mods(&f) {
+        assert!(!ready && text.contains(&format!("_disabled\\{} may belong to it", id.replace("_dir", "_000"))), "{id}: {text}");
+    }
+}
