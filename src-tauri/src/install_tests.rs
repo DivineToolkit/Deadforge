@@ -1975,3 +1975,91 @@ fn a_file_taken_out_of_our_pack_is_told_when_it_comes_back() {
     });
     assert_eq!(s.get("put_back"), None);
 }
+
+/// Another save counts where the open mod went.
+#[test]
+fn the_open_mod_asks_again_when_it_meets_another_save() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    std::fs::create_dir_all(off.parent().unwrap()).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    save(&h);
+    // The same mod was once there too, and a newer save for it.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::fs::copy(&pak, &off).unwrap();
+    session(&f, &off, |h| {
+        mute(h, LINE);
+        mute(h, OTHER_LINE);
+        save(h);
+    });
+    std::fs::remove_file(&off).unwrap();
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    assert_eq!(state(&h)["unloaded_save"], true);
+    assert!(error(h.call("edits_save", json!({ "replace": false }))).contains("did not restore"));
+    assert_eq!(in_the_saves(&off), [(0, 2), (1, 0)]);
+}
+
+#[test]
+fn the_page_is_told_where_the_open_mod_went() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    let told = || h.take_events().into_iter().filter(|e| e.0 == "mod-moved").map(|e| e.1).collect::<Vec<_>>();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    assert!(told().is_empty(), "another mod is open");
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    open(&h, &f, &pak);
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    assert_eq!(told(), [json!(f.addons().join("_disabled").join("pak05_dir.vpk"))]);
+}
+
+#[test]
+fn our_pack_is_still_ours_under_its_new_number() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    let new = renumbered(&h, &f);
+    h.call("test_in_game", json!({ "name": new.file_name().unwrap().to_str(), "launch": false })).ok();
+    assert!(super::backups::of(&new).is_empty(), "a backup nobody needs");
+}
+
+/// The watcher waits for the switch, then the file it saw is not the open mod any more.
+#[test]
+fn the_watcher_looks_again_after_a_switch() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    std::fs::create_dir_all(off.parent().unwrap()).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    let mut watch = super::Watch::default();
+    let s = h.state();
+    let s: &super::AppState = &s;
+    assert_eq!(watch.look(s), None);
+    s2_vpk::write_vpk(&pak, &[(EFFECT.into(), effect([10, 200, 90]))]).unwrap();
+    assert_eq!(watch.look(s), None);
+    std::thread::scope(|t| {
+        let switch = held(&s.files);
+        let seen = t.spawn(|| watch.look(s));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::fs::copy(&pak, &off).unwrap();
+        assert!(super::follow(s, &pak, &off).unwrap());
+        drop(switch);
+        assert_eq!(seen.join().unwrap(), None);
+    });
+    let open = held(&s.vpk).clone().unwrap();
+    assert_eq!(super::backups::opened_path(s, &open), off);
+}

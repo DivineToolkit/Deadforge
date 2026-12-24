@@ -290,7 +290,6 @@ pub fn save_moved(s: &AppState, before: Option<u32>, now: &Path) {
     if saves::sum(&save_dir_for(now)) != before {
         s.history.save_known.store(false, Ordering::Relaxed);
     }
-    *held(&s.history.found) = None;
 }
 
 #[derive(Serialize)]

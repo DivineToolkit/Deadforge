@@ -8,7 +8,7 @@ use tauri::test::{get_ipc_response, mock_builder, mock_context, noop_assets, Moc
 use tauri::{Listener, WebviewWindow};
 
 /// Every event the backend sends.
-const EVENTS: [&str; 7] = ["game-cache", "vpk-changed", "extract-progress", "viewer-open", "viewer-play", "textures-changed", "close-asked"];
+const EVENTS: [&str; 8] = ["game-cache", "vpk-changed", "mod-moved", "extract-progress", "viewer-open", "viewer-play", "textures-changed", "close-asked"];
 
 /// Commands that start a program or a window: never called by a recording.
 const REFUSED: [&str; 6] = ["start_game", "open_kofi", "open_link", "library_reveal", "open_viewer_window", "quit"];
