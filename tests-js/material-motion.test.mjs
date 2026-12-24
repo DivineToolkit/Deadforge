@@ -1,0 +1,48 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Matrix3, Vector3 } from "three";
+import { moves, place, valueAt } from "../src/components/materialMotion.ts";
+
+const near = (a, b, by = 1e-6) => assert.ok(Math.abs(a - b) < by, `${a}, not ${b}`);
+
+test("a number stays, a formula follows the clock", () => {
+  assert.equal(valueAt(3, 7), 3);
+  // 4 + 2 sin(10 t)
+  const code = [4, 2, "time", 10, "*", "sin", "*", "+"];
+  near(valueAt(code, 0.3), 4 + 2 * Math.sin(3));
+  // Registers, and the game's own remap of -1..1 to 7..10.
+  const remap = [7, "store0", 10, "store1", 2, "time", "*", "sin", -1, 1, "load0", "load1", "RemapVal"];
+  near(valueAt(remap, 1), 7 + (Math.sin(2) + 1) / 2 * 3);
+  near(valueAt([50, 0, 10, "clamp"], 0), 10);
+  near(valueAt([1, 3, 0.25, "lerp"], 0), 1.5);
+  near(valueAt([-2.25, "frac"], 0), 0.75);
+});
+
+test("a texture scrolls by the clock, in steps when the material says so", () => {
+  const at = (flow, time, u = 0, v = 0) => new Vector3(u, v, 1).applyMatrix3(place(flow, time, new Matrix3()));
+  const plain = at({ speed: [0.5, -0.25] }, 3);
+  near(plain.x, 0.5);
+  near(plain.y, 0.25);
+  // Every half second: 1.2 rounds to 1, 1.3 to 1.5.
+  near(at({ speed: [0.5, 0], every: 0.5 }, 1.2).x, 0.5);
+  near(at({ speed: [0.5, 0], every: 0.5 }, 1.3).x, 0.75);
+});
+
+test("a texture turns and grows around its middle, after the scroll", () => {
+  const at = (flow, time, u, v) => new Vector3(u, v, 1).applyMatrix3(place(flow, time, new Matrix3()));
+  const middle = at({ scale: [2, 3], angle: 30 }, 0, 0.5, 0.5);
+  near(middle.x, 0.5);
+  near(middle.y, 0.5);
+  const quarter = at({ angle: 90 }, 0, 1, 0.5);
+  near(quarter.x, 0.5);
+  near(quarter.y, 1);
+  // The scroll is scaled with the rest.
+  near(at({ scale: [2, 1], speed: [0.1, 0], shift: [0.3, 0] }, 1, 0.5, 0.5).x, 0.5 + 0.2 + 0.3);
+});
+
+test("only a scroll or a formula needs frames", () => {
+  assert.equal(moves({ scale: [2, 2] }), false);
+  assert.equal(moves({ speed: [1, 0] }), true);
+  assert.equal(moves({ angle: ["time", 50, "*"] }), true);
+  assert.equal(moves(undefined), false);
+});

@@ -128,7 +128,10 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   let raf = 0;
   const render = () => {
     raf = 0;
+    const alive = shader?.tick(performance.now() / 1000);
     renderer.render(scene, camera);
+    // While a clip plays, its own loop draws.
+    if (alive && !playing) requestRender();
   };
   const requestRender = () => {
     if (!raf) raf = requestAnimationFrame(render);
@@ -231,9 +234,11 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
     lastTs = ts;
     mixer.update(dt);
     applyConstraints();
+    shader?.tick(performance.now() / 1000);
     renderer.render(scene, camera);
     report();
     if (playing) animRaf = requestAnimationFrame(tick);
+    else requestRender();
   }
 
   function startLoop() {
@@ -287,15 +292,15 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   /** Stand the model on the grid, centred, and point the camera at it. */
   function frame(obj: THREE.Object3D) {
     obj.updateMatrixWorld(true);
+    // Kept from the last pose otherwise.
+    obj.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) (o as THREE.SkinnedMesh).boundingBox = null!;
+    });
     const box = new THREE.Box3().setFromObject(obj);
     if (box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     obj.position.x -= center.x;
-    // Kept from the last pose otherwise.
-    obj.traverse((o) => {
-      if ((o as THREE.SkinnedMesh).isSkinnedMesh) (o as THREE.SkinnedMesh).boundingBox = null!;
-    });
     obj.position.z -= center.z;
     obj.position.y -= box.min.y;
 
@@ -385,17 +390,12 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
         mixer.uncacheClip(old);
       }
       mixer.timeScale = speed;
+      if (how.loop !== undefined) loopOn = how.loop;
       action = mixer.clipAction(clip);
       clipDuration = clip.duration;
       action.setLoop(loops(), Infinity);
       action.clampWhenFinished = true;
       action.reset().play();
-      if (how.loop !== undefined) loopOn = how.loop;
-      playing = true;
-      startLoop();
-      report(true);
-    },
-
       if (how.frame) {
         action.time = loopOn ? 0 : clipDuration;
         mixer.update(0);
@@ -403,6 +403,11 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
         frame(model);
         action.reset().play();
       }
+      playing = true;
+      startLoop();
+      report(true);
+    },
+
     setPlaying(on) {
       if (!action || !mixer) return;
       if (on) {
@@ -414,6 +419,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
         startLoop();
       } else {
         playing = false;
+        requestRender();
       }
       report(true);
     },
@@ -488,14 +494,14 @@ type Props = {
   onPlayState?: (s: PlayState) => void;
   /** A one-shot clip reached its end. */
   onFinished?: () => void;
+  /** More controls for the bar below. */
+  bar?: ReactNode;
 };
 
 const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
   { glb, constraints, onPlayState, onFinished, bar },
   ref,
 ) {
-  /** More controls for the bar below. */
-  bar?: ReactNode;
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
   const shader = useDeadlockShader();
@@ -570,13 +576,13 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
         <label>
           <input type="checkbox" checked={wire} onChange={(e) => setWire(e.target.checked)} /> wireframe
         </label>
+        {bar}
         <span className="muted small">drag: rotate · wheel: zoom · right-drag: pan</span>
         {stats && (
           <span className="muted viewer-info">
             {stats.meshes} mesh{stats.meshes === 1 ? "" : "es"} · {Math.round(stats.triangles).toLocaleString()} triangles
           </span>
         )}
-        {bar}
       </div>
       {error && <p className="vfx-err small">Could not show model: {error}</p>}
     </div>

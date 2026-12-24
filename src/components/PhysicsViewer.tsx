@@ -980,6 +980,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       }
     }
     if (model) frameTravel(st.inPlace ? undefined : pendingClip?.motion);
+    shader?.tick(ts / 1000);
     controls.update();
     if (model && st.inPlace && pendingClip?.motion?.length) {
       display.quaternion.copy(model.quaternion).invert();

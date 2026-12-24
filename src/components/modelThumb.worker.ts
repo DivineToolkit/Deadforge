@@ -33,9 +33,9 @@ async function build(): Promise<Kit> {
     async draw(glb, shader) {
       const gltf = await loader.parseAsync(glb, "");
       const root = gltf.scene;
-      const effect = shader ? characterShader(gltf, () => {}) : undefined;
+      const effect = characterShader(gltf, () => {});
       try {
-        await effect?.set(true);
+        await effect.set(shader);
         scene.add(root);
         root.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(root);
@@ -63,7 +63,7 @@ async function build(): Promise<Kit> {
         const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.85 });
         return new FileReaderSync().readAsDataURL(blob);
       } finally {
-        effect?.dispose();
+        effect.dispose();
         scene.remove(root);
         root.traverse((o) => {
           const m = o as InstanceType<typeof THREE.Mesh>;
