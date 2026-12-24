@@ -25,6 +25,7 @@ s2-model = { workspace = true, features = ["mesh"] }
 s2-loc.workspace = true
 s2-material.workspace = true
 s2-panorama.workspace = true
+s2-particle.workspace = true
 s2-resource.workspace = true
 s2-sound.workspace = true
 s2-texture.workspace = true
@@ -39,7 +40,6 @@ usvg.workspace = true
 dl-voice = { workspace = true, features = ["testdata"] }
 image = { workspace = true, features = ["png"] }
 s2-anim.workspace = true
-s2-particle.workspace = true
 s2-testkit.workspace = true
 tauri = { workspace = true, features = ["test"] }
 

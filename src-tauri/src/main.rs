@@ -12,6 +12,7 @@ mod command_golden;
 #[cfg(test)]
 mod creator_tests;
 mod effect;
+mod effect_copy;
 mod effect_edit;
 mod extra;
 #[cfg(test)]
@@ -1887,6 +1888,9 @@ struct PackResult {
     files: usize,
     edited: usize,
     bytes: u64,
+    /// Copies of effects in the mod that nothing starts any more.
+    #[serde(skip_serializing_if = "is_zero")]
+    left_out: usize,
 }
 
 /// The edits as the archive writer takes them: the bytes are copied here.
@@ -1985,7 +1989,7 @@ fn packs_only_edits(layers: &Layers, edits: &dl_workspace::Files, asked: bool) -
 #[tauri::command(async)]
 fn pack_vpk(output: String, only_edits: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<PackResult, String> {
     let layers = open_archive(&state)?;
-    let edits = view(&state)?.edits();
+    let (edits, left_out) = effect_copy::without_left_over(&view(&state)?);
     let only_edits = packs_only_edits(&layers, &edits, only_edits)?;
     let out = std::path::Path::new(&output);
     if !output.to_lowercase().ends_with("_dir.vpk") {
@@ -1995,7 +1999,7 @@ fn pack_vpk(output: String, only_edits: bool, omit_bundled_media: Option<bool>, 
         return Err("Choose a different output file to avoid overwriting the mod or game archive.".into());
     }
     let (files, edited, bytes) = write_pack(out, &layers, packed(edits), only_edits, omit_bundled_media.unwrap_or(false))?;
-    Ok(PackResult { path: output, files, edited, bytes })
+    Ok(PackResult { path: output, files, edited, bytes, left_out })
 }
 
 /// A zip holding `files` (name, bytes) without compression (VPK data barely compresses).
@@ -2064,6 +2068,9 @@ struct DmmExport {
     files: usize,
     edited: usize,
     bytes: u64,
+    /// Copies of effects in the mod that nothing starts any more.
+    #[serde(skip_serializing_if = "is_zero")]
+    left_out: usize,
 }
 
 /// The addon name inside a mod zip: one the game mounts, `pak01_dir.vpk` when none is given.
@@ -2082,7 +2089,7 @@ fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Opti
     if extra::is_dirty(&state) {
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
-    let edits = view(&state)?.edits();
+    let (edits, left_out) = effect_copy::without_left_over(&view(&state)?);
     let only_edits = packs_only_edits(&layers, &edits, false)?;
     let pak = dmm_pak_name(pak_name)?;
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
@@ -2094,7 +2101,7 @@ fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Opti
         let out = std::path::Path::new(&output);
         write_stored_zip(out, &[(pak.clone(), data)])?;
         let bytes = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
-        Ok(DmmExport { path: output.clone(), files, edited, bytes })
+        Ok(DmmExport { path: output.clone(), files, edited, bytes, left_out })
     });
     let _ = std::fs::remove_dir_all(&tmp_dir);
     out
@@ -3415,6 +3422,9 @@ struct TestResult {
     files: usize,
     edited: usize,
     bytes: u64,
+    /// Copies of effects in the mod that nothing starts any more.
+    #[serde(skip_serializing_if = "is_zero")]
+    left_out: usize,
     /// Where the old file was kept, when one was replaced.
     backup: Option<String>,
     /// Where the files are kept that another program put there while this was packed.
@@ -3451,7 +3461,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         // The opened mod would lose those files, and packing twice would lose its backup too.
         return Err("Leaving out voice and UI files would remove them from the mod you have open. Choose another pak name.".into());
     }
-    let edits = view_of(layers.clone(), &store).edits();
+    let (edits, left_out) = effect_copy::without_left_over(&view_of(layers.clone(), &store));
     let only_edits = packs_only_edits(&layers, &edits, false)?;
     let base = replacing_opened && held(&state.replaced).is_none();
     // A save that was not restored keeps its own note.
@@ -3493,7 +3503,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         let url = format!("steam://rungameid/{}", dl_game::APP_ID);
         launched = std::process::Command::new("explorer").arg(&url).spawn().is_ok();
     }
-    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, late: backups::listing(&late), put_back, dropped, unrecorded, launched })
+    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, left_out, backup, late: backups::listing(&late), put_back, dropped, unrecorded, launched })
 }
 
 // ---- Replacing a model ------------------------------------------------------------------
@@ -4068,6 +4078,13 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect_edit::effect_edit_fields,
             effect_edit::effect_edit_apply,
             effect_edit::effect_edit_revert,
+            effect_edit::effect_edit_replay,
+            effect_edit::effect_edit_new_parts,
+            effect_edit::effect_edit_part_fields,
+            effect_edit::effect_edit_part,
+            effect_copy::effect_edit_own,
+            effect_copy::effect_edit_duplicate,
+            effect_copy::effect_edit_borrow,
             page_pending,
             quit
         ])

@@ -7,7 +7,7 @@ use dl_effect_edit::Saved;
 use dl_vfx::heat::Stop;
 use serde::{Deserialize, Serialize};
 
-use super::{change, open_archive, view_of, AppState, Blob, Kind, State, VfxApplied};
+use super::{change, open_archive, view_of, AppState, Blob, Kind, State, VfxApplied, View};
 
 #[derive(Clone)]
 pub struct VfxEdit {
@@ -95,7 +95,29 @@ impl Look {
     }
 }
 
+/// What the edits of an effect lie on.
+pub struct Under {
+    pub bytes: Blob,
+    /// Neither the mod nor the game has the file: only an edit holds it, and stays also when nothing is changed.
+    pub is_made: bool,
+}
+
+impl Under {
+    pub fn of(view: &View, path: &str, edit: Option<&VfxEdit>) -> Result<Under, String> {
+        match (view.below(Kind::Particle, path), edit) {
+            (Ok(bytes), _) => Ok(Under { bytes, is_made: false }),
+            (Err(_), Some(e)) => Ok(Under { bytes: e.own.as_ref().map_or(&e.bytes, |o| &o.start).clone(), is_made: true }),
+            (Err(e), None) => Err(e.to_string()),
+        }
+    }
+}
+
 impl Own {
+    /// `start` with nothing changed yet.
+    pub fn none(start: Blob) -> Own {
+        Own { changes: Arc::new(Saved::none(&start)), bytes: start.clone(), start }
+    }
+
     /// The editor's changes and nothing else.
     pub fn alone(self) -> VfxEdit {
         VfxEdit { bytes: self.bytes.clone(), changed: self.changes.len(), skipped: 0, look: Look::default(), own: Some(self) }
@@ -103,9 +125,10 @@ impl Own {
 }
 
 impl VfxEdit {
-    /// The file made anew over `below`; `None` when nothing is different from it.
-    pub fn make(below: &Blob, own: Option<Own>, look: Look) -> Result<Option<VfxEdit>, String> {
-        let mut bytes = own.as_ref().map_or(below, |o| &o.bytes).clone();
+    /// The file made anew over what is `under` it; `None` when nothing is different from that.
+    pub fn make(under: &Under, own: Option<Own>, look: Look) -> Result<Option<VfxEdit>, String> {
+        let own = own.or_else(|| under.is_made.then(|| Own::none(under.bytes.clone())));
+        let mut bytes = own.as_ref().map_or(&under.bytes, |o| &o.bytes).clone();
         let (mut changed, mut skipped, mut same) = (own.as_ref().map_or(0, |o| o.changes.len()), 0, own.is_none());
         if let Some(r) = &look.recolor {
             let p = dl_vfx::recolor_vpcf(&bytes, |c| r.apply(c))?;
@@ -164,9 +187,16 @@ pub fn set_look(state: &State<AppState>, paths: Vec<String>, set: impl Fn(&mut L
         let old = edits.vfx_edits.get(&path);
         let mut look = old.map(|e| e.look.clone()).unwrap_or_default();
         set(&mut look);
-        let below = view_of(layers.clone(), &edits).below(Kind::Particle, &path).map_err(|e| e.to_string());
+        // An old save holds a recolor only as bytes.
+        if old.is_some_and(|e| e.own.is_none() && e.look.is_none()) && look.recolor.is_none() && !look.is_none() {
+            const OLD: &str =
+                "This effect was recolored with an older version of Deadforge. Choose its colour once more, then repeat this. Nothing was changed.";
+            out.push(VfxApplied { error: Some(OLD.into()), ..VfxApplied::none(&path) });
+            continue;
+        }
+        let under = Under::of(&view_of(layers.clone(), &edits), &path, old);
         let own = old.and_then(|e| e.own.clone());
-        let made = below.and_then(|b| VfxEdit::make(&b, own, look));
+        let made = under.and_then(|u| VfxEdit::make(&u, own, look));
         let made = match made {
             Ok(m) => m,
             Err(e) => {

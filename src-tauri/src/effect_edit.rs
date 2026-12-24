@@ -5,36 +5,45 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use dl_effect_edit::{At, Doc, FieldView, Files, NeedView, Op, ProblemView, Refusal, Session, Starts};
+use dl_effect_edit::{At, Doc, FieldView, Files, Lost, NeedView, NewPart, On, Op, PartData, ProblemView, Refusal, Session, Starts};
+use s2_particle::List;
 use s2_vpk::VpkArchive;
 use serde::Serialize;
 use tauri::State;
 
-use super::particle_edit::{Look, Own, VfxEdit, MEANWHILE};
-use super::{change, held, view_of, AppState, Blob, Kind, View};
+use super::particle_edit::{Look, Own, Under, VfxEdit, MEANWHILE};
+use super::{change, effect_copy, held, view_of, AppState, Blob, View};
 
 /// Where the app puts effect files of its own: only effects of the mod name those, no code of the game.
-const OWN: &str = "particles/deadforge/";
+pub(super) const OWN: &str = "particles/deadforge/";
 
 const NOT_CHANGED: &str = "The effect was not changed.";
 
 /// The effects of the open mod that were edited since it was opened, by path.
 #[derive(Default)]
-pub struct Editing(Mutex<HashMap<String, Open>>);
+pub struct Editing(pub(super) Mutex<HashMap<String, Open>>);
 
-struct Open {
+pub(super) struct Open {
     /// The number of its mod.
     of: u64,
     session: Session,
 }
 
 /// The files as they are now, over the engine's own.
-struct Now {
+pub(super) struct Now {
     view: View,
     core: OnceCell<Option<VpkArchive>>,
 }
 
 impl Now {
+    pub fn new(view: View) -> Now {
+        Now { view, core: OnceCell::new() }
+    }
+
+    pub fn view(&self) -> &View {
+        &self.view
+    }
+
     fn core(&self) -> Option<&VpkArchive> {
         let open = || {
             let layers = self.view.layers();
@@ -60,21 +69,21 @@ impl Files for Now {
 }
 
 /// What a command works on, of one moment.
-struct Moment {
-    of: u64,
-    files: Now,
-    below: Blob,
+pub(super) struct Moment {
+    pub of: u64,
+    pub files: Now,
+    pub under: Under,
     /// The particle edit there is.
-    edit: Option<VfxEdit>,
+    pub edit: Option<VfxEdit>,
 }
 
 impl Moment {
     /// The file editing starts from. One from a save that does not say how it was made is taken as it is.
-    fn start(&self) -> &Blob {
+    pub fn start(&self) -> &Blob {
         match &self.edit {
             Some(VfxEdit { own: Some(o), .. }) => &o.start,
             Some(e) if e.look.is_none() => &e.bytes,
-            _ => &self.below,
+            _ => &self.under.bytes,
         }
     }
 
@@ -83,16 +92,21 @@ impl Moment {
         self.edit.as_ref().and_then(|e| e.own.as_ref()).map_or_else(|| self.start(), |o| &o.bytes)
     }
 
-    fn look(&self) -> Look {
+    /// What the editor changed, also when that is nothing yet.
+    pub fn own(&self) -> Own {
+        self.edit.as_ref().and_then(|e| e.own.clone()).unwrap_or_else(|| Own::none(self.start().clone()))
+    }
+
+    pub fn look(&self) -> Look {
         self.edit.as_ref().map(|e| e.look.clone()).unwrap_or_default()
     }
 }
 
-fn refuse(lead: &str, why: &str, detail: Option<String>) -> Refusal {
+pub(super) fn refuse(lead: &str, why: &str, detail: Option<String>) -> Refusal {
     Refusal { said: format!("{lead} {why}"), detail, reopen: false }
 }
 
-fn moment(state: &AppState, path: &str) -> Result<Moment, Refusal> {
+pub(super) fn moment(state: &AppState, path: &str) -> Result<Moment, Refusal> {
     let not = |why: &str, detail: Option<String>| refuse("This effect cannot be edited.", why, detail);
     let (of, layers, edits) = state.now().map_err(|e| not("Open a mod first.", Some(e)))?;
     if !path.ends_with(".vpcf_c") {
@@ -100,13 +114,17 @@ fn moment(state: &AppState, path: &str) -> Result<Moment, Refusal> {
     }
     let edit = edits.vfx_edits.get(path);
     let view = view_of(layers, &edits);
-    // A file only the mod's edits made has nothing below.
-    let below = match (view.below(Kind::Particle, path), edit) {
-        (Ok(b), _) => b,
-        (Err(_), Some(e)) => e.bytes.clone(),
-        (Err(e), None) => return Err(not("Neither the game nor your mod has it.", Some(e.to_string()))),
-    };
-    Ok(Moment { of, below, edit: edit.cloned(), files: Now { view, core: OnceCell::new() } })
+    let under = Under::of(&view, path, edit).map_err(|e| not("Neither the game nor your mod has it.", Some(e)))?;
+    Ok(Moment { of, under, edit: edit.cloned(), files: Now::new(view) })
+}
+
+/// Who may start the effect at `path`.
+pub(super) fn starts(path: &str) -> Starts {
+    if path.starts_with(OWN) {
+        Starts::AsChild
+    } else {
+        Starts::ByGame
+    }
 }
 
 /// The session of `path` at the file there is now: another when an undo or a loaded save led to one it does not know.
@@ -117,11 +135,8 @@ fn session<'a>(open: &'a mut HashMap<String, Open>, path: &str, now: &Moment) ->
         None => false,
     };
     if !known {
-        let starts = if path.starts_with(OWN) { Starts::AsChild } else { Starts::ByGame };
-        let session = match now.edit.as_ref().and_then(|e| e.own.as_ref()) {
-            Some(o) => Session::resume(path, o.start.clone(), o.bytes.clone(), starts, &o.changes)?,
-            None => Session::open(path, now.start().clone(), starts)?,
-        };
+        let o = now.own();
+        let session = Session::resume(path, o.start, o.bytes, starts(path), &o.changes)?;
         open.insert(path.to_owned(), Open { of: now.of, session });
     }
     open.get_mut(path).ok_or_else(|| refuse(NOT_CHANGED, "Open it again.", None))
@@ -146,7 +161,7 @@ impl Edited {
         let (problems, needs) = o.session.judge(&now.files);
         let look = now.look();
         let recolored = look.recolor.is_some() || look.heat.is_some();
-        Edited { doc: o.session.doc(), other_start: *o.session.start() != now.below, recolored, hidden: look.hidden, problems, needs }
+        Edited { doc: o.session.doc(), other_start: *o.session.start() != now.under.bytes, recolored, hidden: look.hidden, problems, needs }
     }
 }
 
@@ -155,7 +170,7 @@ impl Edited {
 pub fn effect_edit_open(path: String, state: State<AppState>) -> Result<Edited, Refusal> {
     let mut open = held(&state.effect_edit.0);
     let now = moment(&state, &path)?;
-    session(&mut open, &path, &now).map(|o| Edited::of(o, &now))
+    session_view(&mut open, &path, &now)
 }
 
 /// Every setting of a part, a child, the emitter itself or an object within them.
@@ -185,7 +200,7 @@ pub fn effect_edit_apply(path: String, label: String, ops: Vec<Op>, state: State
     let (changed, notes) = (plan.is_change(), plan.notes().to_vec());
     if changed {
         let own = Own { start: now.start().clone(), bytes: plan.bytes().clone(), changes: Arc::new(plan.saved()) };
-        let own = Some(own).filter(|o| !(plan.is_back() && o.start == now.below));
+        let own = Some(own).filter(|o| !(plan.is_back() && o.start == now.under.bytes));
         keep(&state, &path, &now, own)?;
     }
     o.session.commit(plan);
@@ -194,19 +209,106 @@ pub fn effect_edit_apply(path: String, label: String, ops: Vec<Op>, state: State
 
 /// Writes the effect with the editor's changes `own` under the look it has.
 fn keep(state: &AppState, path: &str, now: &Moment, own: Option<Own>) -> Result<(), Refusal> {
-    let made = VfxEdit::make(&now.below, own, now.look());
-    let made = made.map_err(|e| refuse(NOT_CHANGED, "Its recolor cannot be put on the change. Undo the recolor first.", Some(e)))?;
+    put_all(state, now, NOT_CHANGED, vec![Put::of(path, now, own)?])
+}
+
+/// An effect's file to write, and the edit that was there when it was made.
+pub(super) struct Put {
+    path: String,
+    was: Option<Blob>,
+    made: Option<VfxEdit>,
+}
+
+impl Put {
+    /// The effect with the editor's changes `own` under the look it has.
+    pub fn of(path: &str, now: &Moment, own: Option<Own>) -> Result<Put, Refusal> {
+        let made = VfxEdit::make(&now.under, own, now.look());
+        let made = made.map_err(|e| refuse(NOT_CHANGED, "Its recolor cannot be put on the change. Undo the recolor first.", Some(e)))?;
+        Ok(Put { path: path.to_owned(), was: now.edit.as_ref().map(|e| e.bytes.clone()), made })
+    }
+
+    /// A file that is nowhere yet.
+    pub fn new(path: String, made: VfxEdit) -> Put {
+        Put { path, was: None, made: Some(made) }
+    }
+}
+
+/// Writes all of them or none, on the mod of `now`. Copies that nothing starts any more after it go with it.
+pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>) -> Result<(), Refusal> {
+    let layers = now.files.view.layers().clone();
     let put = change(state, now.of, |e| {
-        if e.vfx_edits.get(path).map(|x| &x.bytes) != now.edit.as_ref().map(|x| &x.bytes) {
+        if all.iter().any(|p| e.vfx_edits.get(&p.path).map(|x| &x.bytes) != p.was.as_ref()) {
             return Err(MEANWHILE.into());
         }
-        match made {
-            Some(m) => e.vfx_edits.insert(path.to_owned(), m),
-            None => e.vfx_edits.remove(path),
-        };
+        let left = effect_copy::left_over(&view_of(layers.clone(), e));
+        for p in all {
+            match p.made {
+                Some(m) => e.vfx_edits.insert(p.path, m),
+                None => e.vfx_edits.remove(&p.path),
+            };
+        }
+        for path in effect_copy::left_over(&view_of(layers, e)).difference(&left) {
+            e.vfx_edits.remove(path);
+        }
         Ok(())
     });
-    put.map_err(|why| refuse(NOT_CHANGED, &why, None))
+    put.map_err(|why| refuse(lead, &why, None))
+}
+
+#[derive(Serialize)]
+pub struct Replayed {
+    effect: Edited,
+    /// The changes that do not fit the new file, each with why.
+    lost: Vec<Lost>,
+}
+
+/// Makes the editor's changes again on the version of the file the mod or the game has now.
+#[tauri::command(async)]
+pub fn effect_edit_replay(path: String, state: State<AppState>) -> Result<Replayed, Refusal> {
+    const LEAD: &str = "Your changes were not made again.";
+    let mut open = held(&state.effect_edit.0);
+    let now = moment(&state, &path)?;
+    let new = &now.under.bytes;
+    let own = now.edit.as_ref().and_then(|e| e.own.as_ref()).filter(|o| o.start != *new);
+    let own = own.ok_or_else(|| refuse(LEAD, "They are on the newest version of the file already.", None))?;
+    let (session, lost) = Session::replay(&path, &own.start, new.clone(), starts(&path), (*own.changes).clone(), &now.files)?;
+    let own = Own { start: new.clone(), bytes: session.bytes().clone(), changes: Arc::new(session.saved()) };
+    put_all(&state, &now, LEAD, vec![Put::of(&path, &now, session.is_changed().then_some(own))?])?;
+    open.insert(path.clone(), Open { of: now.of, session });
+    let now = moment(&state, &path)?;
+    session_view(&mut open, &path, &now).map(|effect| Replayed { effect, lost })
+}
+
+fn session_view(open: &mut HashMap<String, Open>, path: &str, now: &Moment) -> Result<Edited, Refusal> {
+    session(open, path, now).map(|o| Edited::of(o, now))
+}
+
+fn list_of(key: &str) -> Result<List, Refusal> {
+    List::from_key(key).ok_or_else(|| refuse("The parts cannot be shown.", "There is no such list.", Some(key.to_owned())))
+}
+
+/// Every kind of part the game takes in a list of this effect, ready to put in.
+#[tauri::command(async)]
+pub fn effect_edit_new_parts(path: String, list: String, state: State<AppState>) -> Result<Vec<NewPart>, Refusal> {
+    let mut open = held(&state.effect_edit.0);
+    let now = moment(&state, &path)?;
+    Ok(session(&mut open, &path, &now)?.session.addable(list_of(&list)?))
+}
+
+/// The settings a part would have in a list of this effect.
+#[tauri::command(async)]
+pub fn effect_edit_part_fields(path: String, list: String, part: PartData, state: State<AppState>) -> Result<Vec<FieldView>, Refusal> {
+    let mut open = held(&state.effect_edit.0);
+    let now = moment(&state, &path)?;
+    session(&mut open, &path, &now)?.session.part_fields(list_of(&list)?, &part)
+}
+
+/// A part of the effect `path`, to put into another one.
+#[tauri::command(async)]
+pub fn effect_edit_part(path: String, target: On, state: State<AppState>) -> Result<PartData, Refusal> {
+    let mut open = held(&state.effect_edit.0);
+    let now = moment(&state, &path)?;
+    session(&mut open, &path, &now)?.session.part(&target)
 }
 
 /// Takes back everything the editor changed in an effect. Its recolor stays.
