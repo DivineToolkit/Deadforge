@@ -33,13 +33,17 @@
 .fxe input:not([type="checkbox"]):not([type="range"]), .fxe select { padding: 3px 6px; font-size: 12px; min-width: 0; max-width: 100%; }
 .fxe-num { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .fxe-num input { width: 72px; }
+/* Two numbers and what they are measured in fit beside each other. */
+.fxe-line .fxe-num input, .fxe-range .fxe-num input { width: 52px; }
+.fxe-line .fxe-num input::-webkit-inner-spin-button { display: none; }
+.fxe-line > .fxe-stack { flex: 1 1 100%; }
 .fxe-num input[aria-invalid="true"] { border-color: var(--bad); }
 .fxe-num .fxe-bad { flex-basis: 100%; }
 .fxe-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; width: 100%; }
 .fxe-three .fxe-num { display: flex; flex-wrap: nowrap; }
 .fxe-three input { width: 100%; }
 .fxe-three input::-webkit-inner-spin-button { display: none; }
-.fxe-range { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.fxe-range { display: flex; flex-wrap: wrap; gap: 4px 6px; }
 .fxe-text { width: 100%; }
 .fxe-switch { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; }
 .fxe-color { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }

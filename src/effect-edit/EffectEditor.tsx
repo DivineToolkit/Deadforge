@@ -26,6 +26,8 @@ type Props = {
   known: Map<string, Known> | null;
   /** Changes with every edit made anywhere, and with every opened mod. */
   version: string;
+  /** Plays another system; missing when all of them play already. */
+  show?: (place: number[]) => void;
 };
 
 // Stays open from one effect to the next.
@@ -44,8 +46,10 @@ export default function EffectEditor(props: Props) {
   );
 }
 
-function Editor({ root, place, info, known, version }: Props) {
+function Editor({ root, place, info, known, version, show }: Props) {
   const [chosen, setChosen] = useState(place);
+  // What is edited is what plays.
+  const choose = (to: number[]) => (setChosen(to), show?.(to));
   const here = placeKey(place);
   useEffect(() => setChosen(place), [here]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = rowsOf(root).filter((r) => r.node.found);
@@ -67,7 +71,7 @@ function Editor({ root, place, info, known, version }: Props) {
     <>
       <label className="fxe-which">
         <span className="muted small">Emitter</span>
-        <select value={placeKey(at)} onChange={(e) => setChosen(rows.find((r) => placeKey(r.place) === e.target.value)!.place)}>
+        <select value={placeKey(at)} onChange={(e) => choose(rows.find((r) => placeKey(r.place) === e.target.value)!.place)}>
           {rows.map((r) => (
             <option key={placeKey(r.place)} value={placeKey(r.place)}>
               {"\u2003".repeat(r.place.length)}
@@ -77,7 +81,7 @@ function Editor({ root, place, info, known, version }: Props) {
           ))}
         </select>
       </label>
-      {above && <Itself key={placeKey(at)} above={above.path} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} gone={() => setChosen(at.slice(0, -1))} />}
+      {above && <Itself key={placeKey(at)} above={above.path} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} gone={() => choose(at.slice(0, -1))} />}
       {stopped && <Refused why={stopped} close={() => setStopped(null)} />}
       {others.length > 0 && (
         <p className="fxe-note">
@@ -85,7 +89,7 @@ function Editor({ root, place, info, known, version }: Props) {
         </p>
       )}
       {edit.fault && <Refused why={edit.fault} />}
-      {doc && <Body key={doc.path} doc={doc} edit={edit} info={info?.path === doc.path ? info : null} choose={(i) => setChosen([...at, i])} />}
+      {doc && <Body key={doc.path} doc={doc} edit={edit} info={info?.path === doc.path ? info : null} choose={(i) => choose([...at, i])} />}
       {!doc && !edit.fault && <p className="muted small">Reading…</p>}
     </>
   );
@@ -172,8 +176,8 @@ function Body({ doc, edit, info, choose }: { doc: Doc; edit: Edit; info: EffectI
       {doc.recolored && <p className="fxe-note">The Recolor page changed its colours. That lies on top of what you change here: the stage shows both.</p>}
       {doc.other_start && <p className="fxe-note">The game or your mod has another version of this file by now. Your changes stay on the one they were made on.</p>}
       <Problems problems={doc.problems} doc={doc} />
-      <Basics doc={doc} edit={edit} marks={marks} info={info} />
       <Changes doc={doc} />
+      <Basics doc={doc} edit={edit} marks={marks} info={info} />
       {doc.lists.map((l) => (
         <Parts key={l.list} list={l} edit={edit} marks={marks} info={info} act={act} />
       ))}

@@ -118,7 +118,10 @@ test("changes read as sentences", () => {
   assert.equal(changeText({ op: "remove", target: { on: "child", index: 2, name: "particles/a/my_dust.vpcf" } }), "my dust removed");
   assert.equal(settingLabel({ ...sprites, path: ["m_vecTexturesInput", 0, "m_hTexture"] }), "change textures 1, texture of Sprites");
   assert.equal(brief({ kind: "float_input", ...withHow(fixed(5), "random") }), "5 to 5, random");
-  assert.equal(brief({ kind: "vec_input", input: { from: "color", color: [1, 2, 3, 255] } }), "colour 1, 2, 3");
+  assert.equal(brief({ kind: "vec_input", input: { from: "color", color: [1, 2, 3, 255] } }), "1, 2, 3");
+  const point = (factor) => ({ kind: "float_input", source: { from: "point", point: 1, component: 0 }, map: { map: "times", factor } });
+  assert.equal(changeText(set(sprites, ["m_flRadiusScale"], 2, { state: "stored", value: point(0.99) })), "Sprites: radius scale control point 1 times 0.99 → 2");
+  assert.equal(brief({ ...fixed(10), kind: "float_input", map: { map: "times", factor: 0.1 } }), "10 times 0.1");
 });
 
 test("a value the file does not have can be begun, but for those only the game knows", () => {

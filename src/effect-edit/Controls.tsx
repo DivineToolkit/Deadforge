@@ -202,10 +202,14 @@ function CurveField({ label, curve, set }: { label: string; curve: Curve; set: P
   const over = points.length > 1 ? [points[0][0], points[points.length - 1][0]] : [0, 1];
   // A shape keeps the height and the length there are.
   const shape = (s: [number, number][]) => set(straight(s.map(([x, y]) => [over[0] + x * (over[1] - over[0]), high > low ? low + y * (high - low) : y * (high || 1)])));
+  const { path } = curvePath(keys.map((k) => [k.x, k.y, k.slope_in, k.slope_out]), W, H);
+  // Between its points it can go higher and lower than they are.
+  const ys = [0, H, ...Array.from(path.matchAll(/-?[\d.]+ (-?[\d.]+)/g), (m) => Number(m[1]))];
+  const [upper, lower] = [Math.min(...ys), Math.max(...ys)];
   return (
     <span className="fxe-stack">
-      <svg className="fxe-curve" viewBox={`-2 -2 ${W + 4} ${H + 4}`} role="img" aria-label={`${label}, a curve from ${digits(points[0]?.[1] ?? 0)} to ${digits(points[points.length - 1]?.[1] ?? 0)}`}>
-        <path d={curvePath(keys.map((k) => [k.x, k.y, k.slope_in, k.slope_out]), W, H).path} />
+      <svg className="fxe-curve" preserveAspectRatio="none" viewBox={`-2 ${upper - 2} ${W + 4} ${lower - upper + 4}`} role="img" aria-label={`${label}, a curve from ${digits(points[0]?.[1] ?? 0)} to ${digits(points[points.length - 1]?.[1] ?? 0)}`}>
+        <path d={path} />
       </svg>
       <span className="fxe-line">
         {SHAPES.map(([name, s]) => (
@@ -336,15 +340,18 @@ function HowPick<H extends string>({ label, now, all, set }: { label: string; no
   );
 }
 
-function FloatField({ label, input, set, particle }: { label: string; input: FloatInput; set: Put<FloatInput>; particle: boolean }) {
+function FloatField({ label, input, set, particle, unit }: { label: string; input: FloatInput; set: Put<FloatInput>; particle: boolean; unit?: string }) {
   const how = howOf(input);
   const all = (Object.entries(HOW) as [keyof typeof HOW, string][]).filter(([h]) => particle || h !== "life" || how === "life");
   return (
     <span className="fxe-stack">
       <HowPick label={label} now={how} all={all} set={(h) => void set(withHow(input, h))} />
       {how === "other" && <span className="muted">{sourceName(input.source)}</span>}
-      <SourceFields label={label} input={input} set={set} />
-      <MapFields label={label} input={input} set={set} />
+      <span className="fxe-line">
+        <SourceFields label={label} input={input} set={set} />
+        <MapFields label={label} input={input} set={set} />
+        {unit && <span className="muted">{unit}</span>}
+      </span>
     </span>
   );
 }
@@ -476,12 +483,7 @@ export function ValueField({ label, value, about, unit, set }: { label: string; 
     case "file":
       return <Text label={label} value={value.name} hint="no file" set={(name) => set({ ...value, name })} />;
     case "float_input":
-      return (
-        <>
-          <FloatField label={label} input={value} particle={about.per_particle} set={(f) => set({ kind: "float_input", ...f })} />
-          {unit && <span className="muted">{unit}</span>}
-        </>
-      );
+      return <FloatField label={label} input={value} particle={about.per_particle} unit={unit} set={(f) => set({ kind: "float_input", ...f })} />;
     case "vec_input":
       return <VecField label={label} input={value.input} particle={about.per_particle} set={(input) => set({ ...value, input })} />;
     case "transform":

@@ -215,7 +215,7 @@ export function brief(v: Value): string {
     case "vector":
       return v.value.map(digits).join(", ");
     case "color":
-      return `colour ${v.color.slice(0, 3).join(", ")}`;
+      return v.color.slice(0, 3).join(", ");
     case "text":
       return v.text || "nothing";
     case "file":
@@ -223,11 +223,15 @@ export function brief(v: Value): string {
     case "float_input": {
       const [a, b] = rangeOf(v).map(digits);
       const how = howOf(v);
-      return how === "fixed" ? a : how === "point" ? "from a control point" : how === "other" ? sourceName(v.source).toLowerCase() : `${a} to ${b}${how === "random" ? ", random" : ` ${HOW[how]}`}`;
+      const times = v.map.map === "times" ? ` times ${digits(v.map.factor)}` : "";
+      if (v.source.from === "literal" && times) return a + times;
+      if (how === "point" && v.source.from === "point") return `control point ${v.source.point}${times}`;
+      return how === "fixed" ? a : how === "other" ? sourceName(v.source).toLowerCase() + times : `${a} to ${b}${how === "random" ? ", random" : ` ${HOW[how]}`}`;
     }
     case "vec_input": {
       const how = vecHowOf(v.input);
-      if (v.input.from === "color") return `colour ${v.input.color.slice(0, 3).join(", ")}`;
+      if (v.input.from === "color") return v.input.color.slice(0, 3).join(", ");
+      if (v.input.from === "point") return `control point ${v.input.point} times ${v.input.scale.map(digits).join(", ")}`;
       if (v.input.from === "literal") return v.input.value.map(digits).join(", ");
       return how === "other" ? vecSourceName(v.input).toLowerCase() : VEC_HOW[how];
     }
