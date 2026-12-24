@@ -148,13 +148,27 @@ test("a surface names only what it needs", () => {
 
 test("of too many lights the strongest count", () => {
   const u = lampUniforms();
-  const lamp = (x, red) => Float32Array.from({ length: 16 }, (_, i) => ({ 0: x, 3: 10, 4: red, 13: -2, 14: -2 })[i] ?? 0);
+  const lamp = (x, red) => Float32Array.from({ length: 16 }, (_, i) => ({ 0: x, 3: 10, 4: red, 9: 1, 13: -2, 14: -2 })[i] ?? 0);
   setLamps(u, Array.from({ length: 12 }, (_, i) => lamp(i, i)));
-  assert.deepEqual([u.lampCount.value, u.lampAt.value[0], u.lampColor.value[0], u.lampFades.value[3]], [8, 11, 11, -2]);
-  setLamps(u, [Float32Array.from({ length: 16 }, (_, i) => i)]);
-  assert.deepEqual([[...u.lampColor.value.subarray(0, 4)], [...u.lampFades.value.subarray(0, 4)], [...u.lampWay.value.subarray(0, 4)]], [[4, 5, 6, 13], [7, 8, 9, 14], [10, 11, 12, 15]], "the inner angle, the outer one, then where it fades");
+  assert.deepEqual([u.lampCount.value, u.lampAt.value[0], u.lampColor.value[0], u.lampFades.value[0]], [8, 11, 11, -2]);
+  setLamps(u, [Float32Array.from({ length: 16 }, (_, i) => ({ 7: 0, 8: 0, 9: 1 })[i] ?? i)]);
+  assert.deepEqual([[...u.lampColor.value.subarray(0, 4)], u.lampFades.value[0], [...u.lampWay.value.subarray(0, 4)]], [[4, 5, 6, 13], 14, [10, 11, 12, 15]], "the inner angle, the outer one, then where it fades");
   setLamps(u, []);
   assert.equal(u.lampCount.value, 0);
+});
+
+test("a standard light is drawn as one that fades with the square of the distance", () => {
+  const u = lampUniforms();
+  const [inner, outer] = [Math.cos(Math.PI / 6), Math.cos(Math.PI / 4)];
+  const at = 0.15 * 200;
+  setLamps(u, [Float32Array.of(0, 0, 0, 200, 3, 2, 1, 1, 0.1, 0.01, 0, 0, -1, inner, outer, 200)]);
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-4 * Math.max(1, Math.abs(b)), `${a} for ${b}`);
+  close(u.lampColor.value[0] / (at * at), 3 / (1 + 0.1 * at + 0.01 * at * at));
+  close(u.lampWay.value[3], 150);
+  close(u.lampFades.value[1], 1);
+  close(u.lampFades.value[2], Math.tan(Math.PI / 6));
+  setLamps(u, [Float32Array.of(0, 0, 0, 200, 3, 2, 1, 0, 0, 1, 0, 0, -1, inner, outer, 90)]);
+  assert.deepEqual([u.lampColor.value[0], u.lampWay.value[3], u.lampFades.value[1]], [3, 90, 0], "a round light stays as it is");
 });
 
 test("only what reaches the floor is laid on it", () => {

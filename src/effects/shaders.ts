@@ -8,7 +8,7 @@ type Look = Pick<RendererInfo, "textures" | "cut" | "lit" | "crops">;
 
 /** Lights of the effect that are drawn at once. */
 export const LAMP_LIMIT = 8;
-/** Place and range; colour and inner cosine; c, l, q and outer cosine; direction. */
+/** Place and range; colour and inner cosine; outer cosine, 1 / outer tangent, inner tangent over it; direction and where it starts to fade. */
 export type LampUniforms = Record<"lampAt" | "lampColor" | "lampFades" | "lampWay", { value: Float32Array }> & { lampCount: { value: number } };
 export const lampUniforms = (): LampUniforms => ({
   lampAt: { value: new Float32Array(LAMP_LIMIT * 4) },
@@ -17,26 +17,26 @@ export const lampUniforms = (): LampUniforms => ({
   lampWay: { value: new Float32Array(LAMP_LIMIT * 4) },
   lampCount: { value: 0 },
 });
-/** What a surface gives back of a light that shines straight on it, spread evenly: 1 / pi. Likely, not proven. */
-const LAMP_SHARE = 0.3183;
-/** Light at a place of a surface that faces `n`; of something round and `wide` when `n` is 0. */
+/** Light at a place of a surface that faces `n`, as `setLamps` lays the lights out. */
 export const LAMPS = `uniform vec4 lampAt[${LAMP_LIMIT}], lampColor[${LAMP_LIMIT}], lampFades[${LAMP_LIMIT}], lampWay[${LAMP_LIMIT}];
 uniform int lampCount;
-vec3 lamps(vec3 at, vec3 n, float wide) {
+vec3 lamps(vec3 at, vec3 n) {
   vec3 sum = vec3(0.0);
   for (int i = 0; i < lampCount; i++) {
     vec3 to = lampAt[i].xyz - at;
-    float d = max(length(vec2(length(to), wide)), 1.0);
-    if (d > lampAt[i].w) continue;
-    vec3 way = to / max(length(to), 1e-6);
-    float falls = n == vec3(0.0) ? 1.0 : max(dot(n, way), 0.0);
-    float inner = lampColor[i].w, outer = lampFades[i].w;
-    if (outer > -1.5) falls *= clamp((dot(-way, lampWay[i].xyz) - outer) / max(inner - outer, 1e-5), 0.0, 1.0);
-    float fade = clamp((lampAt[i].w - d) / max(lampAt[i].w - lampWay[i].w, 1e-5), 0.0, 1.0);
-    if (lampWay[i].w < lampAt[i].w) falls *= fade * fade * (3.0 - 2.0 * fade);
-    sum += lampColor[i].rgb * falls / max(lampFades[i].x + d * (lampFades[i].y + d * lampFades[i].z), 1e-6);
+    float d = length(to), fades = lampAt[i].w - lampWay[i].w;
+    if (d >= lampAt[i].w) continue;
+    vec3 way = to / max(d, 1e-6);
+    float falls = clamp(dot(n, way), 0.0, 1.0);
+    float ahead = dot(-way, lampWay[i].xyz), inner = lampColor[i].w, outer = lampFades[i].x;
+    if (lampFades[i].y > 0.0) {
+      float off = sqrt(max(1.0 - ahead * ahead, 0.0)) / max(ahead, 1e-6) * lampFades[i].y;
+      falls *= smoothstep(0.0, 1.0, (1.0 - off) / max(1.0 - lampFades[i].z, 1e-5));
+    } else if (outer > -1.5) falls *= clamp((ahead - outer) / max(inner - outer, 1e-5), 0.0, 1.0);
+    if (fades > 0.0) falls *= smoothstep(0.0, 1.0, (lampAt[i].w - d) / fades);
+    sum += lampColor[i].rgb * falls / max(d * d, 1.0);
   }
-  return sum * ${LAMP_SHARE};
+  return sum;
 }`;
 
 const list = (n: number, f: (i: number) => string) => Array.from({ length: n }, (_, i) => f(i)).join("\n");
@@ -162,7 +162,6 @@ ${placed(r, "q = mix(c.crop.xy, c.crop.zw, corner);")}
   tint = vec4(gammaColors ? toLinear(color.rgb) : color.rgb, color.a);
 ${SIZED}
   if (tint.a < 1.0 / 255.0) wide = 0.0;
-${r.lit ? "  near = lamps(origin, vec3(0.0), radius);" : ""}
 
   vec3 right, top;
   if (orientation == 1) { right = vec3(-forward.y, forward.x, 0.0); top = vec3(0.0, 0.0, 1.0); }
@@ -181,7 +180,9 @@ ${r.lit ? "  near = lamps(origin, vec3(0.0), radius);" : ""}
   top = top * k - right * s;
   side = side * cos(angles.y) + cross(top, side) * sin(angles.y);
   vec2 at = vec2(2.0 * q.x - 1.0, 1.0 - 2.0 * q.y) + center;
-  gl_Position = clip * vec4(origin + wide * (at.x * side + at.y * top), 1.0);
+  vec3 place = origin + wide * (at.x * side + at.y * top);
+${r.lit ? "  near = lamps(place, normalize(eye - place));" : ""}
+  gl_Position = clip * vec4(place, 1.0);
 }`;
 }
 
@@ -229,7 +230,6 @@ ${placed(r, "if (abs(kept.x) > 0.001) { q.x = mix(c.crop.x, c.crop.z, kept.x > 0
   vec3 toEye = eye - middle.xyz;
   float d = length(toEye);
   float wide = middle.w;
-${r.lit ? "  near = lamps(middle.xyz, vec3(0.0), wide);" : ""}
   // The texture stays straight where a strip gets thinner.
   width = ${r.cut ? "1.0" : "wide"};
 ${list(r.textures.length, (i) => `  uv${i} = vec4(uv${i}.x * width, uv${i}.y, uv${i}.z * width, uv${i}.w);`)}
@@ -245,7 +245,9 @@ ${SIZED}
   }
   vec3 faces = byNormal ? unit(mix(normal, normal1, along)) : orientation == 2 ? vec3(0.0, 0.0, 1.0) : toEye;
   vec3 side = unit(cross(way(along), faces));
-  gl_Position = clip * vec4(middle.xyz + side * wide * x, 1.0);
+  vec3 place = middle.xyz + side * wide * x;
+${r.lit ? "  near = lamps(place, normalize(eye - place));" : ""}
+  gl_Position = clip * vec4(place, 1.0);
 }`;
 }
 

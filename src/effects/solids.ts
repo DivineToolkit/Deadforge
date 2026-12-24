@@ -109,7 +109,7 @@ ${s.glows ? `  float where = ${has[3] ? `texture(map3, ${flow(3)}).r` : "1.0"}, 
   glow *= inner;
   c *= mix(vec3(1.0), inner, where);
   c = mix(c, glow, clamp(scale, 0.0, 1.0) * where);` : ""}
-  vec3 rgb = ${s.lit ? `c * (light * (0.6 + 0.4 * n.z) + lamps(at, n, 0.0))${s.glows ? " + c * scale * where" : ""}` : `c${s.additive ? ` * ${v(SURFACE.gain)}` : ""}`};
+  vec3 rgb = ${s.lit ? `c * (light * (0.6 + 0.4 * n.z) + lamps(at, n))${s.glows ? " + c * scale * where" : ""}` : `c${s.additive ? ` * ${v(SURFACE.gain)}` : ""}`};
 ${s.alpha === "blend" ? `  a = clamp(a * ${v(SURFACE.opacity)}, 0.0, 1.0);
   if (a <= 0.0) discard;
   shown = vec4(min(max(rgb, 0.0) * a, 65000.0), ${s.additive ? "0.0" : "a"});` : veil ? "  shown = vec4(min(max(rgb, 0.0) * by.a, 65000.0), by.a);" : "  shown = vec4(min(max(rgb, 0.0), 65000.0), 1.0);"}

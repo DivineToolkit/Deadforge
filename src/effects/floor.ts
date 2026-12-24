@@ -22,7 +22,7 @@ const LIT = `precision highp float;
 in vec3 at;
 out vec4 shown;
 ${LAMPS}
-void main() { shown = vec4(min(lamps(at, vec3(0.0, 0.0, 1.0), 0.0) * ${GIVES}, 65000.0), 0.0); }`;
+void main() { shown = vec4(min(lamps(at, vec3(0.0, 0.0, 1.0)) * ${GIVES}, 65000.0), 0.0); }`;
 
 const MARK = (d: Decal, has: readonly boolean[]) => `precision highp float;
 in vec3 at;
@@ -44,7 +44,7 @@ void main() {
   vec3 c = t.rgb * tint.rgb;
   c = mix(c, vec3(dot(c, vec3(0.2125, 0.7154, 0.0721))), last.w);
   float wide = a * last.x;
-  vec3 falls = light + lamps(at, vec3(0.0, 0.0, 1.0), 0.0);
+  vec3 falls = light + lamps(at, vec3(0.0, 0.0, 1.0));
   vec3 glow = c * ${has[1] ? "texture(map1, uv).r" : "0.0"} * first.x * a * last.y;
   shown = ${d.multiplies ? `vec4(min(glow, 65000.0), wide * (1.0 - clamp(dot(c, vec3(1.0 / 3.0)), 0.0, 1.0)))` : "vec4(min(c * falls * wide + glow, 65000.0), wide)"};
 }`;
@@ -162,21 +162,37 @@ void main() {
 out vec4 shown;
 uniform vec3 color;
 ${LAMPS}
-void main() { shown = vec4(color * 0.045 + min(lamps(at, normalize(faces), 0.0) * ${GIVES}, 65000.0), 0.045); }`,
+void main() { shown = vec4(color * 0.045 + min(lamps(at, normalize(faces)) * ${GIVES}, 65000.0), 0.045); }`,
     ...over,
     side: THREE.FrontSide,
   });
 }
 
+/** The share of its range where a standard light is as strong as its own rule says. */
+const MATCH = 0.15;
+
+/** The game draws a standard light as one that fades with the square of the distance. */
+function asDrawn(l: Float32Array): { l: Float32Array; tangent: [number, number] } {
+  const [c, a, q] = l.subarray(7, 10);
+  if (c === 0 && a === 0 && q === 1) return { l, tangent: [0, 0] };
+  const at = l[3] * MATCH || 100;
+  const out = l.slice();
+  for (let i = 4; i < 7; i++) out[i] *= (at * at) / Math.max(c + at * (a + at * q), 1e-6);
+  out[15] = l[3] * 0.75;
+  const tan = (cos: number) => Math.sqrt(1 - cos * cos) / Math.max(cos, 1e-3);
+  return { l: out, tangent: l[14] < -1.5 ? [0, 0] : [1 / Math.max(tan(l[14]), 1e-3), tan(l[13]) / Math.max(tan(l[14]), 1e-3)] };
+}
+
 /** The lights of a frame, the strongest first when there are too many. Each is 16 numbers. */
 export function setLamps(u: LampUniforms, lamps: Float32Array[]) {
-  const strength = (l: Float32Array) => Math.max(l[4], l[5], l[6]) * l[3];
-  const used = (lamps.length > LAMP_LIMIT ? [...lamps].sort((a, b) => strength(b) - strength(a)) : lamps).slice(0, LAMP_LIMIT);
+  const drawn = lamps.map(asDrawn);
+  const strength = ({ l }: { l: Float32Array }) => Math.max(l[4], l[5], l[6]) * l[3];
+  const used = (drawn.length > LAMP_LIMIT ? drawn.sort((a, b) => strength(b) - strength(a)) : drawn).slice(0, LAMP_LIMIT);
   u.lampCount.value = used.length;
-  used.forEach((l, i) => {
+  used.forEach(({ l, tangent }, i) => {
     u.lampAt.value.set(l.subarray(0, 4), i * 4);
     u.lampColor.value.set([l[4], l[5], l[6], l[13]], i * 4);
-    u.lampFades.value.set([l[7], l[8], l[9], l[14]], i * 4);
+    u.lampFades.value.set([l[14], ...tangent, 0], i * 4);
     u.lampWay.value.set([l[10], l[11], l[12], l[15]], i * 4);
   });
 }
