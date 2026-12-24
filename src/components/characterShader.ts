@@ -1,4 +1,4 @@
-import { Color, Mesh, MeshStandardMaterial, SRGBColorSpace, Texture, Vector3 } from "three";
+import { Color, CustomBlending, Mesh, MeshBasicMaterial, MeshStandardMaterial, OneFactor, SrcAlphaFactor, SRGBColorSpace, Texture, Vector3, ZeroFactor } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 
 type SourceMaterial = {
@@ -6,10 +6,23 @@ type SourceMaterial = {
   floats?: Record<string, number>;
   vectors?: Record<string, number[]>;
   textures?: Record<string, number>;
+  additive?: boolean;
+  gain?: number;
 };
 
 const slots = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"] as const;
 type Maps = Partial<Record<typeof slots[number], Texture>>;
+
+// What a glTF material has no place for, whatever the shader switch says.
+function complete(mat: MeshStandardMaterial | MeshBasicMaterial, { additive, gain }: SourceMaterial) {
+  if (gain != null) mat.color.multiplyScalar(gain);
+  if (!additive) return;
+  // The page behind the canvas stays as it is: only the light goes on top.
+  Object.assign(mat, {
+    blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneFactor,
+    blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor, transparent: true, depthWrite: false,
+  });
+}
 
 // The game's glow takes a tint towards the edges. Exact where the glow's mask is 0 or 1.
 function fresnel(mat: MeshStandardMaterial, params: SourceMaterial) {
@@ -127,12 +140,16 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
   }>();
   const standard = new Set<Texture>();
   const extra = new Set<Texture>();
+  const seen = new Set<MeshStandardMaterial | MeshBasicMaterial>();
   gltf.scene.traverse(obj => {
     if (!(obj instanceof Mesh)) return;
     for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
-      if (!(mat instanceof MeshStandardMaterial) || materials.has(mat)) continue;
-      for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
+      if (!(mat instanceof MeshStandardMaterial || mat instanceof MeshBasicMaterial) || seen.has(mat)) continue;
+      seen.add(mat);
       const params: SourceMaterial = mat.userData.source2 ?? {};
+      complete(mat, params);
+      if (!(mat instanceof MeshStandardMaterial)) continue;
+      for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
       if (!params.ints?.F_USE_NPR_LIGHTING && !fresnel(mat, params) && !thin(params)) continue;
       materials.set(mat, { compile: mat.onBeforeCompile, key: mat.customProgramCacheKey, params, maps: {} });
     }

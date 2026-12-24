@@ -253,6 +253,10 @@ struct Look {
     metal: f32,
     rough: f32,
     unlit: bool,
+    /// Adds to what lies behind it instead of covering it.
+    additive: bool,
+    /// What the colour is multiplied by over what a factor holds.
+    gain: f32,
     /// How strongly glass bends light.
     glass: Option<f32>,
     glow: [f32; 3],
@@ -282,6 +286,8 @@ impl Default for Look {
             metal: 0.0,
             rough: 1.0,
             unlit: false,
+            additive: false,
+            gain: 1.0,
             glass: None,
             glow: [1.0; 3],
             glow_scale: 1.0,
@@ -459,6 +465,7 @@ fn look(m: &Material) -> Look {
     for name in EXTRA_TEXTURES {
         put(name, p.texture(&[name]).map(Picture::Plain));
     }
+    let (unlit, additive) = (p.on("F_UNLIT"), pbr && p.on("F_ADDITIVE_BLEND"));
     let turns = lit.as_ref().is_some_and(|g| g.turns);
     let thins = pbr && alpha != Alpha::Opaque && p.float(EXTRA_ANGLE).is_some_and(|v| v != 0.0);
     let floats = [(EXTRA_EXPONENT, turns), (EXTRA_ANGLE, thins)].into_iter().filter(|(_, on)| *on).map(|(n, _)| n);
@@ -475,7 +482,10 @@ fn look(m: &Material) -> Look {
         metal: p.vector("TextureMetalness1").map(|v| v[0]).or(p.float("g_flMetalness")).unwrap_or(0.0),
         // This shader has no roughness of its own.
         rough: p.vector("TextureRoughness1").filter(|_| shader != "generic.vfx").map_or(1.0, |v| v[0]),
-        unlit: p.on("F_UNLIT"),
+        unlit,
+        additive,
+        // The shader takes it for both flags together only.
+        gain: Some("g_flUnlitAdditiveScale1").filter(|_| unlit && additive).and_then(|n| p.float(n)).unwrap_or(1.0).max(0.0),
         glass: (p.on("F_GLASS") || shader.ends_with("_glass.vfx")).then(|| p.float("g_flIOR").unwrap_or(1.5).clamp(1.0, 3.0)),
         glow: if pbr { [1.0; 3] } else { p.rgb("g_vSelfIllumTint1").or(p.rgb("g_vSelfIllumTint")).unwrap_or([1.0; 3]) },
         glow_scale: lit.as_ref().map_or_else(|| p.float("g_flSelfIllumScale1").or(p.float("g_flSelfIllumScale")).unwrap_or(1.0), Glow::strength),
@@ -588,8 +598,14 @@ impl Look {
             m["doubleSided"] = true.into();
         }
         let textures: Map<String, Json> = EXTRA_TEXTURES.iter().filter_map(|n| Some((n.to_string(), texture(n)?.into()))).collect();
-        if !(self.ints.is_empty() && self.floats.is_empty() && self.vectors.is_empty() && textures.is_empty()) {
+        if !(self.ints.is_empty() && self.floats.is_empty() && self.vectors.is_empty() && textures.is_empty()) || self.additive {
             let mut x = json!({ "ints": self.ints, "vectors": self.vectors, "textures": textures });
+            if self.additive {
+                x["additive"] = true.into();
+            }
+            if self.gain != 1.0 {
+                x["gain"] = self.gain.into();
+            }
             if !self.floats.is_empty() {
                 x["floats"] = self.floats.into();
             }
@@ -950,6 +966,18 @@ mod tests {
             assert_eq!(m.0["extensionsUsed"], json!(["KHR_materials_ior", "KHR_materials_transmission"]));
         }
         assert!(of("pbr.vfx", &[("F_UNLIT", 1)]).at("extensions/KHR_materials_unlit").is_object());
+    }
+
+    #[test]
+    fn additive_materials_say_so() {
+        let of = |shader: &str, ints: &[(&str, i64)]| {
+            let m = made(material(shader, ints, &[("g_flUnlitAdditiveScale1", 4.0)], &[], &[]), &[]);
+            (m.at("extras/source2/additive") == true, m.at("extras/source2/gain").as_f64())
+        };
+        assert_eq!(of("pbr.vfx", &[("F_TRANSLUCENT", 1), ("F_ADDITIVE_BLEND", 1)]), (true, None));
+        assert_eq!(of("pbr.vfx", &[("F_ADDITIVE_BLEND", 1), ("F_UNLIT", 1)]), (true, Some(4.0)));
+        // A flag this shader does not have.
+        assert_eq!(of("pbr.vfx", &[("F_TRANSLUCENT", 1), ("F_ADDITIVE", 1), ("F_UNLIT", 1)]), (false, None));
     }
 
     #[test]

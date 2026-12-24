@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Color, Mesh, MeshStandardMaterial, Scene, ShaderLib, SRGBColorSpace, Texture } from "three";
+import { Color, CustomBlending, Mesh, MeshBasicMaterial, MeshStandardMaterial, OneFactor, Scene, ShaderLib, SRGBColorSpace, Texture } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
 
-function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, floats = {}, own = {}) {
-  const mat = new MeshStandardMaterial({ map: new Texture(), ...own });
-  mat.userData.source2 = { ints, vectors, floats, textures: { g_tNprOutlineMask: 0, g_tTintMaskRimLightMask: 1, g_tNprTransmissiveColor: 2 } };
+function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, floats = {}, own = {}, more = {}, Kind = MeshStandardMaterial) {
+  const mat = new Kind({ map: new Texture(), ...own });
+  mat.userData.source2 = { ints, vectors, floats, ...more, textures: { g_tNprOutlineMask: 0, g_tTintMaskRimLightMask: 1, g_tNprTransmissiveColor: 2 } };
   const scene = new Scene();
   scene.add(new Mesh(undefined, [mat, mat]), new Mesh(undefined, mat));
   const parser = { json: { textures: [{}, {}, {}] }, getDependency };
@@ -121,4 +121,12 @@ test("opacity follows the angle of view, with or without character lighting", as
     }
   }
   assert.equal((await compiled({}, {}, { g_flAlphaAnglePower1: 0 })).touched, false);
+});
+
+test("an additive material adds its light whatever the switch says", () => {
+  for (const Kind of [MeshStandardMaterial, MeshBasicMaterial]) {
+    const { mat } = fixture(async () => null, {}, {}, {}, { color: new Color(0.5, 0.5, 0.5) }, { additive: true, gain: 3 }, Kind);
+    assert.deepEqual([mat.blending, mat.blendDst, mat.blendDstAlpha, mat.depthWrite, mat.transparent], [CustomBlending, OneFactor, OneFactor, false, true]);
+    assert.equal(mat.color.r, 1.5);
+  }
 });
