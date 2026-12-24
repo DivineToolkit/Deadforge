@@ -335,7 +335,8 @@ impl Joint {
             let file = whole.file(&s.path).ok_or("A system of this effect has no file.")?;
             // A renderer's number is its place in the file, so a list with holes needs more room.
             let first = renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
-            let o = open(file, &s.program, &mut stock, i, first);
+            let mut o = open(file, &s.program, &mut stock, i, first);
+            add_settings(file, &mut o.lists);
             // The game places points as the first file says and looks into no other.
             let own = points::of(file, &s.program).begin(&s.program.starts(role.configuration(), role.on), Origin::Child);
             followers.extend(points::followers(&s.program));
@@ -349,7 +350,7 @@ impl Joint {
             counts.add(&Counts::of(&o.lists));
             why_lowered(&o.lists, &mut lowered);
             asks.extend(s.asks);
-            members.push(Member { path: s.path, place, delay: s.delay, at_end: s.at_end });
+            members.push(Member { path: s.path, place, delay: s.delay, at_end: s.at_end, lists: o.lists });
             renderers.extend(o.renderers);
             systems.push(o.system);
         }

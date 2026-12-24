@@ -384,6 +384,8 @@ pub struct Member {
     pub delay: f32,
     /// It begins only when the one above it is told to end.
     pub at_end: bool,
+    /// Its own parts, as in [`EffectInfo::lists`].
+    pub lists: Vec<PartList>,
 }
 
 /// Parts of one class that differ from the game for one reason.

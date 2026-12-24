@@ -198,8 +198,8 @@ export type JointInfo = Playable & {
   /** What its systems ask for and do not get. */
   system: string[];
   /** `place`: positions in the lists of children from the effect down. `delay`: seconds after the one above it.
-   *  `at_end`: it begins only when that one is told to end. */
-  members: { path: string; place: number[]; delay: number; at_end: boolean }[];
+   *  `at_end`: it begins only when that one is told to end. `lists`: its own parts, as in `EffectInfo`. */
+  members: { path: string; place: number[]; delay: number; at_end: boolean; lists: PartList[] }[];
 };
 
 export type Counts = Record<PartState, number>;
