@@ -1,6 +1,6 @@
 import { characterShader } from "./characterShader";
 import ShaderToggle, { useDeadlockShader } from "./ShaderToggle";
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 import { RotateCcw } from "lucide-react";
 import type { BoneConstraint } from "../types";
@@ -12,10 +12,17 @@ type Stats = { meshes: number; vertices: number; triangles: number };
 
 export type PlayState = { time: number; duration: number; playing: boolean };
 
+export type PlayHow = {
+  /** Start over at the end, whatever `setLoop` says; false holds the last frame. */
+  loop?: boolean;
+  /** Point the camera at the pose the clip stands in. */
+  frame?: boolean;
+};
+
 /** Controls for the animation of the model on screen. */
 export type ViewerHandle = {
   /** Play a skeleton-only .glb holding one animation on the loaded model. */
-  playClip(glb: ArrayBuffer): Promise<void>;
+  playClip(glb: ArrayBuffer, how?: PlayHow): Promise<void>;
   setPlaying(on: boolean): void;
   setSpeed(x: number): void;
   setLoop(on: boolean): void;
@@ -285,6 +292,10 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
     obj.position.x -= center.x;
+    // Kept from the last pose otherwise.
+    obj.traverse((o) => {
+      if ((o as THREE.SkinnedMesh).isSkinnedMesh) (o as THREE.SkinnedMesh).boundingBox = null!;
+    });
     obj.position.z -= center.z;
     obj.position.y -= box.min.y;
 
@@ -349,7 +360,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
       return done;
     },
 
-    async playClip(glb) {
+    async playClip(glb, how = {}) {
       await loading; // asked for while the model is still on its way
       if (disposed) return;
       if (!model) throw new Error("model is not loaded yet");
@@ -379,11 +390,19 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
       action.setLoop(loops(), Infinity);
       action.clampWhenFinished = true;
       action.reset().play();
+      if (how.loop !== undefined) loopOn = how.loop;
       playing = true;
       startLoop();
       report(true);
     },
 
+      if (how.frame) {
+        action.time = loopOn ? 0 : clipDuration;
+        mixer.update(0);
+        applyConstraints();
+        frame(model);
+        action.reset().play();
+      }
     setPlaying(on) {
       if (!action || !mixer) return;
       if (on) {
@@ -472,9 +491,11 @@ type Props = {
 };
 
 const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
-  { glb, constraints, onPlayState, onFinished },
+  { glb, constraints, onPlayState, onFinished, bar },
   ref,
 ) {
+  /** More controls for the bar below. */
+  bar?: ReactNode;
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<Viewer | null>(null);
   const shader = useDeadlockShader();
@@ -504,7 +525,7 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
   useImperativeHandle(
     ref,
     () => ({
-      playClip: (g) => viewer.current?.playClip(g) ?? Promise.resolve(),
+      playClip: (g, how) => viewer.current?.playClip(g, how) ?? Promise.resolve(),
       setPlaying: (on) => viewer.current?.setPlaying(on),
       setSpeed: (x) => viewer.current?.setSpeed(x),
       setLoop: (on) => viewer.current?.setLoop(on),
@@ -555,6 +576,7 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
             {stats.meshes} mesh{stats.meshes === 1 ? "" : "es"} · {Math.round(stats.triangles).toLocaleString()} triangles
           </span>
         )}
+        {bar}
       </div>
       {error && <p className="vfx-err small">Could not show model: {error}</p>}
     </div>

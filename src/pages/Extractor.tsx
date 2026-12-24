@@ -5,6 +5,8 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
 import { heroLabel, heroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
+import { fetchOpening } from "../lib/backend";
+import type { BoneConstraint } from "../types";
 import ModelPreview from "../components/ModelPreview";
 import Thumb from "../components/Thumb";
 
@@ -15,6 +17,7 @@ type Summary = {
   stats: { vertices: number; triangles: number; bones: number; materials: number; clips: number };
   clips: { name: string }[];
   materials: { path: string; file: string; found: boolean; shader: string; textures: TexRef[] }[];
+  constraints?: BoneConstraint[];
 };
 
 const GROUPS = [
@@ -364,7 +367,13 @@ function FocusCard({
         </div>
         {h && <span className="tbadge ft-purple">{heroLabel(h, names)}</span>}
       </div>
-      <ModelPreview id={path} load={() => invoke<ArrayBuffer>("extractor_glb", { path })} height={360} />
+      <ModelPreview
+        id={path}
+        load={() => invoke<ArrayBuffer>("extractor_glb", { path })}
+        opening={() => fetchOpening(path, true)}
+        constraints={sum?.constraints}
+        height={360}
+      />
       {err && <p className="vfx-err small">{err}</p>}
       {sum && (
         <div className="ex2-stats">

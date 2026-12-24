@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { TexturePreview } from "../types";
+import { fetchOpening } from "../lib/backend";
+import type { BoneConstraint, TexturePreview } from "../types";
 import { Bone, Clapperboard, Layers, Maximize2, Minimize2, Triangle } from "lucide-react";
 import ModelPreview from "./ModelPreview";
 
-type Summary = { stats: { triangles: number; bones: number; clips: number }; materials: unknown[] };
+type Summary = { stats: { triangles: number; bones: number; clips: number }; materials: unknown[]; constraints?: BoneConstraint[] };
 
 /** The model in 3D inline, with its numbers. */
 function ModelInline({ path }: { path: string }) {
@@ -18,7 +19,13 @@ function ModelInline({ path }: { path: string }) {
   }, [path]);
   return (
     <>
-      <ModelPreview id={path} load={() => invoke<ArrayBuffer>("model_preview_glb", { path })} height={280} />
+      <ModelPreview
+        id={path}
+        load={() => invoke<ArrayBuffer>("model_preview_glb", { path })}
+        opening={() => fetchOpening(path)}
+        constraints={sum?.constraints}
+        height={280}
+      />
       {sum && (
         <div className="ex2-stats">
           <span>

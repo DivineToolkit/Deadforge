@@ -1165,7 +1165,36 @@ fn model_glb(state: State<AppState>) -> Result<tauri::ipc::Response, String> {
 #[tauri::command(async)]
 fn model_clip_glb(index: usize, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
     let (v, session) = (view(&state)?, open_session(&state)?.session(&state)?);
-    let clip = session.clip_glb(index, &VpkResolver(v)).map_err(|e| e.to_string())?;
+    clip_reply(session.clip_glb(index, &VpkResolver(v)).map_err(|e| e.to_string())?)
+}
+
+/// The clip the hero select shows `path` in, laid out like `model_clip_glb`; empty when there is none.
+/// `game`: the model as the extractor opened it, not the mod's.
+#[tauri::command(async)]
+fn model_opening_glb(path: String, game: bool, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
+    let (v, session) = if game {
+        let v = View::new(extra::extractor(&state)?);
+        let bytes = v.current(&path).map_err(|e| e.to_string())?;
+        let mut s = ModelSession::open(&bytes, &path, &VpkResolver(v.clone())).map_err(|e| e.to_string())?;
+        s.add_clips(&s.opening().map(|o| o.file).into_iter().collect::<Vec<_>>());
+        (v, Arc::new(s))
+    } else {
+        wait_built(&state, &path);
+        let p = prepare(&state, &path)?;
+        if p.summary.opening.as_ref().is_none_or(|o| o.index.is_none()) {
+            return Ok(tauri::ipc::Response::new(Vec::new()));
+        }
+        (view(&state)?, p.session(&state)?)
+    };
+    let Some((looping, index)) = session.opening().and_then(|o| Some((o.looping, o.index?))) else {
+        return Ok(tauri::ipc::Response::new(Vec::new()));
+    };
+    let mut clip = session.clip_glb(index, &VpkResolver(v)).map_err(|e| e.to_string())?;
+    clip.info.looping = Some(looping);
+    clip_reply(clip)
+}
+
+fn clip_reply(clip: dl_preview::ClipGlb) -> Result<tauri::ipc::Response, String> {
     let json = serde_json::to_vec(&clip.info).map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(4 + json.len() + clip.glb.len());
     out.extend_from_slice(&(json.len() as u32).to_le_bytes());
@@ -3972,6 +4001,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             game_addons,
             test_in_game,
             backups::backup_restore,
+            model_opening_glb,
             model_sources,
             model_replace,
             model_edits,

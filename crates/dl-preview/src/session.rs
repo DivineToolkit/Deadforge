@@ -268,8 +268,9 @@ impl ModelSession {
         loose.sort_by(|a, b| a.name.cmp(&b.name));
 
         let stats = scene.stats(embedded.as_ref().map_or(0, |e| e.animations().len()) + loose.len());
-        let additive =
-            embedded.as_ref().map_or_else(Vec::new, |all| all.animations().iter().enumerate().map(|(i, a)| a.delta || dl_vfx::anim::holds_offsets(all, i)).collect());
+        let additive = embedded
+            .as_ref()
+            .map_or_else(Vec::new, |all| all.animations().iter().enumerate().map(|(i, a)| a.delta || dl_vfx::anim::holds_offsets(all, i)).collect());
         Self { scene, embedded, additive, loose, opening: None, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
     }
 

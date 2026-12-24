@@ -99,13 +99,15 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
   const [loop, setLoop] = useState(true);
   const [autoNext, setAutoNext] = useState(false);
   const reqId = useRef(0);
+  // What the creator chose; the opening clip may hold its last frame instead.
+  const wanted = useRef(true);
 
   const visible = useMemo(() => {
     const q = filter.trim().toLowerCase();
     return q ? clips.filter((c) => c.name.toLowerCase().includes(q)) : clips;
   }, [clips, filter]);
 
-  const play = useCallback(async (index: number) => {
+  const play = useCallback(async (index: number, opening?: { looping: boolean }) => {
     const id = ++reqId.current;
     setClipError("");
     setCurrent(index);
@@ -113,7 +115,9 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
       const { info, glb } = await fetchClip(index);
       if (id !== reqId.current) return; // user already clicked another clip
       setClips((cs) => cs.map((c) => (c.index === index ? info : c)));
-      await viewer.current?.playClip(glb);
+      const loop = opening?.looping ?? wanted.current;
+      setLoop(loop);
+      await viewer.current?.playClip(glb, { loop, frame: !!opening });
     } catch (e) {
       if (id === reqId.current) setClipError(`${clips[index]?.name ?? index}: ${String(e)}`);
     }
@@ -135,8 +139,12 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
   const playRef = useRef(play);
   playRef.current = play;
   useEffect(() => {
+    let first = true;
     const take = async () => {
       const name = await invoke<string | null>("viewer_take_clip");
+      const o = summary.opening;
+      if (!name && first && o?.index != null) playRef.current(o.index, o);
+      first = false;
       if (!name) return;
       const c = clipsRef.current.find((x) => x.name === name);
       if (c) {
@@ -223,7 +231,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
         {clipError && <p className="vfx-err small vw-pad">Cannot play {clipError}</p>}
         {cur?.additive && (
           <p className="muted small vw-pad">
-            This additive clip plays over the bind pose. In game, the base animation can vary.
+            This additive clip plays over the rest pose. In game, the base animation can vary.
           </p>
         )}
         <div className="vw-transport">
@@ -269,6 +277,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
               type="checkbox"
               checked={loop}
               onChange={(e) => {
+                wanted.current = e.target.checked;
                 setLoop(e.target.checked);
                 viewer.current?.setLoop(e.target.checked);
               }}
@@ -286,7 +295,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
               viewer.current?.bindPose();
             }}
           >
-            Bind pose
+            Rest pose
           </button>
         </div>
       </section>

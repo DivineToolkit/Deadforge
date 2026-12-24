@@ -43,6 +43,8 @@ export type SessionSummary = {
   materials: MaterialInfo[];
   /** Bones that copy other bones in game (custom models skinned to `*_fit` bones). */
   constraints?: BoneConstraint[];
+  /** The clip the hero select shows this model in; `index` is null when its file is not there. */
+  opening?: { file: string; looping: boolean; index: number | null } | null;
 };
 
 export type BoneConstraint = {
