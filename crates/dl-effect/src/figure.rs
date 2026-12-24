@@ -27,6 +27,8 @@ pub(crate) struct Figure {
     shown: u64,
     /// The middle of its box.
     center: [f32; 3],
+    /// The least and the greatest corner of all its meshes.
+    pub corners: [[f32; 3]; 2],
     /// Of what is drawn: the middle and half the diagonal.
     around: ([f32; 3], f32),
 }
@@ -74,7 +76,15 @@ impl Figure {
         let has_box = info.hull_min != info.hull_max;
         let center = if has_box { middle(info.hull_min, info.hull_max) } else { middle(low, high) };
         let radius = (0..3).map(|k| (high[k] - low[k]).powi(2)).sum::<f32>().sqrt() / 2.0;
-        Ok(Figure { pieces, skins, names: body.names, shown: body.default_mask.unwrap_or(1), center, around: (middle(low, high), radius) })
+        Ok(Figure {
+            pieces,
+            skins,
+            names: body.names,
+            shown: body.default_mask.unwrap_or(1),
+            center,
+            corners: [low, high],
+            around: (middle(low, high), radius),
+        })
     }
 
     /// The material of a piece in a skin; past the last skin the first one, as without.
@@ -105,6 +115,7 @@ impl Figure {
             Meshes::BodyGroup => self.chosen(first, second),
             Meshes::Group => usize::try_from(second).map_or(self.shown, bit),
             Meshes::Mask => second as u32 as u64,
+            _ => self.shown,
         }
     }
 }
@@ -178,6 +189,8 @@ pub(crate) struct Item {
     pub piece: usize,
     pub surface: usize,
     pub matrix: [f32; 12],
+    /// Seen through as its tint says, whatever its material.
+    pub blended: bool,
     /// Linear, with the alpha.
     pub tint: [f32; 4],
     /// The middle of the model and how far it reaches from there.
@@ -188,6 +201,11 @@ pub(crate) struct Item {
 pub(crate) fn tint([r, g, b, a]: [u8; 4]) -> [f32; 4] {
     let [r, g, b] = [r, g, b].map(|v| linear(f32::from(v) / 255.0));
     [r, g, b, f32::from(a) / 255.0]
+}
+
+/// Whether [`Figure::mask`] has a rule for it.
+pub(crate) fn knows(by: Meshes) -> bool {
+    matches!(by, Meshes::Default | Meshes::BodyGroup | Meshes::Group | Meshes::Mask)
 }
 
 impl Troupe {
@@ -215,7 +233,7 @@ impl Troupe {
                 let Some((surface, paint)) = surface.and_then(|s| Some((s, paints.get(s)?))) else { continue };
                 let values = paint.values(&attributes, time);
                 if matrix.iter().chain(&around).chain(&values).all(|v| v.is_finite()) {
-                    out.push(Item { model: d.number, piece, surface, matrix, tint: tint(r.color), around, values });
+                    out.push(Item { model: d.number, piece, surface, matrix, blended: batch.blended, tint: tint(r.color), around, values });
                 } else {
                     broken += 1;
                 }

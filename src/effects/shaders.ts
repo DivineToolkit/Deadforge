@@ -4,7 +4,7 @@ import type { RendererInfo } from "./info";
 /** Layers over the base texture that the game's shader takes. */
 export const MAX_TEXTURES = 5;
 
-type Look = Pick<RendererInfo, "textures" | "cut" | "lit">;
+type Look = Pick<RendererInfo, "textures" | "cut" | "lit" | "crops">;
 
 /** Lights of the effect that are drawn at once. */
 export const LAMP_LIMIT = 8;
@@ -48,8 +48,6 @@ function by(source: number, salt: string): string {
     random, `(2.0 * (${random} - 0.5))`, `(age * ${random} + 1.0)`, `(2.0 * (${random} - 0.5) * age + (${random} < 0.5 ? -1.0 : 1.0))`,
   ][source] ?? "1.0";
 }
-/** In the order of a texture's `by`. */
-const SALTS = ["4574.431152", "5657.411133", "1231.67041", "1542.870605", "2969.861816", "1944.345215", "2704.225342"];
 const bends = (kind: number) => kind === 3 || kind === 4;
 /** With a sheet only the rotation is the particle's. */
 const varies = (t: Look["textures"][number]) => t.by.some(Boolean);
@@ -99,12 +97,13 @@ vec2 turned(vec2 q, float angle) {
 }
 `;
 
-/** The place in every texture for the place `q` on the quad; `shrink` for a quad as small as what a frame holds. */
-function placed(r: Look, shrink: boolean): string {
+/** The place in every texture for the place `q` on the quad; `shrunk` puts `q` where a quad as small as the frame `c` has it. */
+function placed(r: Look, shrunk: string): string {
   const each = r.textures.map((t, i) => {
-    const of = (k: number) => by(t.by[k], SALTS[k]);
+    const seed = (k: number) => t.seeds[k].toFixed(6);
+    const of = (k: number) => by(t.by[k], seed(k));
     const at = `place${i}.zw * vec2(${of(2)}, ${of(3)})`;
-    const scatter = `if (scatter${i}) t += fract(aData.x * vec2(1718.436, 1271.890));`;
+    const scatter = `if (scatter${i}) t += fract(aData.x * vec2(${seed(8)}, ${seed(9)}));`;
     const strength = `${of(0)}${bends(t.kind) ? ` * ${of(6)}` : ""}`;
     return `${
       t.kind === 2
@@ -115,14 +114,14 @@ function placed(r: Look, shrink: boolean): string {
     mix${i} = 0.0;
   }`
         : `  if (hasSheet${i}) {
-    float rate = turn${i} * ${by(t.by[4], "1.347")};
+    float rate = turn${i} * ${by(t.by[4], seed(7))};
     c = cell(sheet${i}, ${i === 0 ? "sequence.x" : "sequence.y"}, rate != 0.0 ? age * rate : age);
-    ${shrink && i === 0 ? "if (place0 == vec4(1.0, 1.0, 0.0, 0.0)) q = mix(c.crop.xy, c.crop.zw, corner);" : ""}
+    ${r.crops && i === 0 ? `if (place0 == vec4(1.0, 1.0, 0.0, 0.0)) { ${shrunk} }` : ""}
     vec2 t = q / place${i}.xy + place${i}.zw;
     uv${i} = vec4(within(t, c.crop, c.first), within(t, c.crop, c.second));
     mix${i} = c.mixed;
   } else {
-    vec2 t = turned(q, radians(turn${i} * ${of(4)})) / (place${i}.xy * ${of(1)}) + fract(${at} + 0.5);
+    vec2 t = turned(${i === 0 ? "q" : "whole"}, radians(turn${i} * ${of(4)})) / (place${i}.xy * ${of(1)}) + fract(${at} + 0.5);
     ${scatter}
     uv${i} = t.xyxy;
     mix${i} = 0.0;
@@ -130,7 +129,8 @@ function placed(r: Look, shrink: boolean): string {
     }${varies(t) ? `\n  by${i} = hasSheet${i} ? vec2(1.0) : vec2(${of(5)}, ${strength});` : ""}`;
   });
   const cut = r.cut ? `\n  cut = vec2(1.0 - ${by(r.cut.by, "238.839996")}, ${by(r.cut.window, "84.745598")});` : "";
-  return each.join("\n") + cut;
+  // A layer without a sheet lies whole on the smaller quad.
+  return `  vec2 whole = q;\n${each.join("\n")}${cut}`;
 }
 
 /** Fades what is near the camera; `wide` becomes the half width that is drawn. */
@@ -153,7 +153,7 @@ void main() {
   vec2 own = vec2(color.a, radius);
   vec3 ownAngles = angles;
   Cell c;
-${placed(r, true)}
+${placed(r, "q = mix(c.crop.xy, c.crop.zw, corner);")}
 
   vec3 toEye = eye - origin;
   float d = length(toEye);
@@ -222,7 +222,7 @@ void main() {
   vec2 q = vec2(0.5 + 0.5 * x * kept.x, 0.5 - 0.5 * (2.0 * along - 1.0) * kept.y);
   ${r.textures.length ? "if (alongV && !hasSheet0 && vWorld.y > 0.0) q.y = (mix(flow.z, rest.x, along) + vWorld.x) * vWorld.y;" : ""}
   Cell c;
-${placed(r, false)}
+${placed(r, "if (abs(kept.x) > 0.001) { q.x = mix(c.crop.x, c.crop.z, kept.x > 0.0 ? corner.x : 1.0 - corner.x); x = clamp((2.0 * q.x - 1.0) / kept.x, -1.0, 1.0); q.x = 0.5 + 0.5 * x * kept.x; }")}
 
   vec4 middle = curve(along);
   vec3 toEye = eye - middle.xyz;
@@ -334,6 +334,7 @@ const vec3 LUM601 = vec3(0.299, 0.587, 0.114);
 uniform vec3 light;
 uniform float selfIllum, diffuse, overbright, addSelf, desaturation, blendMode;
 uniform vec2 alphaWindow; // zero, one
+uniform vec3 hsv; // added to the hue, then what the others grow by
 ${list(used.length, (i) => `uniform sampler2D map${i}; uniform float amount${i}, zoom${i}, distort${i}; in vec4 uv${i}; in float mix${i};${varies(used[i]) ? ` in vec2 by${i};` : ""}`)}
 in vec4 tint;
 ${r.cut ? "in vec2 cut; // where, and how much stays above\nuniform float softness;" : ""}
@@ -343,6 +344,18 @@ out vec4 shown;
 
 vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
 vec3 grey(vec3 c) { return mix(c, vec3(dot(c, LUM709)), desaturation); }
+
+vec3 shifted(vec3 c) {
+  if (hsv == vec3(0.0)) return c;
+  float over = max(max(c.r, max(c.g, c.b)), 1.0);
+  c /= over;
+  float top = max(c.r, max(c.g, c.b)), wide = top - min(c.r, min(c.g, c.b));
+  float hue = 0.0;
+  if (wide > 0.0) hue = (top == c.r ? (c.g - c.b) / wide : top == c.g ? (c.b - c.r) / wide + 2.0 : (c.r - c.g) / wide + 4.0) / 6.0;
+  float strong = min((top > 0.0 ? wide / top : 0.0) * (1.0 + hsv.y), 1.0);
+  vec3 pure = clamp(abs(fract(vec3(hue + hsv.x) + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+  return min(top * (1.0 + hsv.z), 1.0) * mix(vec3(1.0), pure, strong) * over;
+}
 
 // Two samples that grow: the one from afar fades into the near one.
 vec4 grown(sampler2D map, vec2 uv, float zoom) {
@@ -371,7 +384,7 @@ ${used
   ${r.blend_frames ? "a = clamp(a, 0.0, 1.0);" : ""}
   float alpha = ${r.cut ? cutAlpha(r.cut) : "a * tint.a"};
   if (!(alpha > 0.0)) discard;
-  vec3 rgb = grey(p.rgb * tint.rgb) * overbright;
+  vec3 rgb = grey(shifted(p.rgb * tint.rgb)) * overbright;
 ${
   r.blend === "mod2x"
     ? "  shown = vec4(clamp(alpha * (rgb - 0.5) * grey(tint.rgb) + 0.5, 0.0, 1.0), 1.0);"

@@ -1,6 +1,6 @@
 // The binary replies of `crates/dl-effect`: frames of records, textures and models. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x35584644; // "DFX5"
+const FRAMES = 0x36584644; // "DFX6"
 const TEXTURE = 0x31544644; // "DFT1"
 const MODEL = 0x314d4644; // "DFM1"
 
@@ -14,6 +14,7 @@ export type Layout = typeof SPRITE | typeof STRIP;
 export const PARAMS = [
   "selfIllum", "diffuse", "overbright", "addSelf", "desaturation", "minSize", "maxSize", "startFade", "endFade",
   "centerX", "centerY", "depthBias", "featherMin", "featherMax", "featherFilter", "alphaToZero", "alphaToOne", "alphaSoftness",
+  "hue", "saturation", "value",
 ] as const;
 export type Param = (typeof PARAMS)[number];
 export const TEXTURE_PARAMS = 8;
@@ -39,6 +40,8 @@ export type Item = {
   model: number;
   piece: number;
   surface: number;
+  /** Seen through as its tint says, whatever its material. */
+  blended: boolean;
   /** Three rows of four. */
   matrix: Float32Array<ArrayBuffer>;
   /** Linear, with the alpha. */
@@ -125,8 +128,8 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
       const records = r.u32();
       if (kind === 2) {
         const item = (): Item => {
-          const [model, piece, surface] = [r.u32(), r.u32(), r.u32(), r.u32()];
-          return { model, piece, surface, matrix: r.floats(12), tint: r.floats(4), around: r.floats(4), values: r.floats(SURFACE_VALUES) };
+          const [model, piece, surface, blended] = [r.u32(), r.u32(), r.u32(), r.u32()];
+          return { model, piece, surface, blended: blended === 1, matrix: r.floats(12), tint: r.floats(4), around: r.floats(4), values: r.floats(SURFACE_VALUES) };
         };
         models.push({ renderer, items: Array.from({ length: records }, item) });
         continue;

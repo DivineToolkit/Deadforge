@@ -29,6 +29,8 @@ export type TextureUse = {
   clamp: boolean;
   /** Which value of the particle multiplies strength, scale, offset u and v, rotation, zoom and bend; 0 is none. */
   by: number[];
+  /** What the particle's random number is multiplied with for each of these, for the rate of a sheet, and for `scatter`. */
+  seeds: number[];
 };
 /** Cuts a texture by its alpha where a value of the particle says. */
 export type Cut = { by: number; window: number; opaque_texture: boolean; opaque_particle: boolean };
@@ -61,6 +63,8 @@ export type RendererInfo = {
   animation_rate: number;
   animate_in_fps: boolean;
   blend_frames: boolean;
+  /** The quad is as small as what the first texture's frame holds. */
+  crops: boolean;
   fade_dot: [number, number];
   textures: TextureUse[];
   draws: "sprites" | "strips" | "models" | "cables" | "lights" | "decals";

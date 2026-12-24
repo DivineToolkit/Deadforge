@@ -323,7 +323,7 @@ fn sequence_numbers_past_the_sheet_are_the_first() {
     members.push(("m_Renderers", arr(vec![sprite])));
     let file = s2_particle::ParticleFile::read(&effect(members)).unwrap();
     let program = crate::sim::Program::build(&file).unwrap();
-    let source = crate::sim::Source::One { file: Box::new(file), program };
+    let source = crate::sim::Source::One { file: Box::new(file), program, sizes: Default::default() };
     let mut play = crate::sim::Play::new(&source, &Tables::stand_in(), Cast::Game(1)).unwrap();
     play.step(1.0 / 60.0);
     let sequence = |sheets: crate::sim::Sheets| {

@@ -13,7 +13,7 @@ use s2_particle_sim as engine;
 use s2_particle_sim::draw::{
     falloff_curve, AlphaReference, BlendMode, CableBatch, CableSettings, DrawList, Falloff, Feathering, LightKind, LightParams, LightRecord, LightSettings,
     ModelSettings, Orientation, ProjectedSettings, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, StripBatch, StripRecord,
-    StripSettings, StripTexture, TextureParams,
+    StripSettings, StripTexture, TextureParams, FACTOR_SEEDS, SHEET_RATE_SEEDS,
 };
 
 use crate::body::Body;
@@ -67,6 +67,9 @@ impl Tables {
 /// A file ready to run, with the snapshot it starts from.
 #[derive(Clone)]
 pub(crate) struct Program(Arc<engine::Program>, Option<Arc<Snapshot>>);
+
+/// The least and the greatest corner of models, by the names the files give them.
+pub(crate) type Sizes = Arc<BTreeMap<String, [[f32; 3]; 2]>>;
 
 /// A renderer that draws, with what the page needs of its settings.
 pub(crate) struct Drawer {
@@ -167,8 +170,8 @@ impl Whole {
 /// What runs: one system on its own, or an effect with everything it starts.
 #[derive(Clone)]
 pub(crate) enum Source {
-    One { file: Box<ParticleFile>, program: Program },
-    All(Whole),
+    One { file: Box<ParticleFile>, program: Program, sizes: Sizes },
+    All(Whole, Sizes),
 }
 
 impl Source {
@@ -179,17 +182,17 @@ impl Source {
             return Ok(self.clone());
         }
         match self {
-            Source::One { file, program: Program(_, snapshot) } => {
+            Source::One { file, program: Program(_, snapshot), sizes } => {
                 let own = off.iter().map(|(system, list, index)| (*system == 0).then_some((*list, *index)));
                 let own: Vec<(List, usize)> = own.collect::<Option<_>>().ok_or("The effect has no such system.")?;
                 let program = engine::Program::build_without(file, &own).map_err(|e| e.to_string())?;
-                Ok(Source::One { file: file.clone(), program: Program(Arc::new(program), snapshot.clone()) })
+                Ok(Source::One { file: file.clone(), program: Program(Arc::new(program), snapshot.clone()), sizes: Arc::clone(sizes) })
             }
-            Source::All(whole) => {
+            Source::All(whole, sizes) => {
                 let load = |name: &str| whole.files.get(&compiled(name)).cloned();
                 let effect = engine::Effect::load_without(&whole.path, load, engine::EffectLimits::default(), off).map_err(|e| e.to_string())?;
                 let effect = effect.with_snapshots(|name| whole.snapshots.get(name).cloned());
-                Ok(Source::All(Whole { effect: Arc::new(effect), ..whole.clone() }))
+                Ok(Source::All(Whole { effect: Arc::new(effect), ..whole.clone() }, Arc::clone(sizes)))
             }
         }
     }
@@ -197,7 +200,7 @@ impl Source {
     pub fn max_particles(&self) -> usize {
         match self {
             Source::One { program, .. } => program.max_particles(),
-            Source::All(whole) => whole.effect.systems().iter().map(|s| s.program.definition().max_particles).sum(),
+            Source::All(whole, _) => whole.effect.systems().iter().map(|s| s.program.definition().max_particles).sum(),
         }
     }
 }
@@ -242,6 +245,7 @@ impl Program {
                 engine::State::Approximate(r) => (PartState::About, r.iter().map(reason).collect()),
                 engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
                 engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
+                _ => (PartState::About, vec!["how well it runs is not known to the preview yet".into()]),
             };
             let (state, reasons) = if f.disabled { (PartState::Off, vec!["it is turned off in the file".into()]) } else { (state, reasons) };
             let index = f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None }).unwrap_or(0);
@@ -328,6 +332,14 @@ fn name(l: List) -> &'static str {
     }
 }
 
+/// What the random numbers of the texture entry `i` are made with; `sheets` when any of them has one.
+pub(crate) fn seeds(i: usize, sheets: bool) -> [f32; 10] {
+    let i = i.min(FACTOR_SEEDS.len() - 1);
+    let s = &FACTOR_SEEDS[i][usize::from(sheets)];
+    let ([u, v], [x, y]) = (s.offset, s.randomize);
+    [s.blend, s.scale, u, v, s.rotation, s.zoom, s.distortion, SHEET_RATE_SEEDS[i], x, y]
+}
+
 /// Which value of the particle multiplies a texture's strength, scale, offset u and v, rotation, zoom and bend; 0 is none.
 pub(crate) fn factors(t: &SpriteTexture) -> [u8; 7] {
     let f = &t.factors;
@@ -337,22 +349,22 @@ pub(crate) fn factors(t: &SpriteTexture) -> [u8; 7] {
 impl Drawer {
     fn of_strip(index: usize, s: StripSettings) -> Drawer {
         let strip = Strip { limited: s.limits_size, clamp_v: s.clamp_v, along: s.texture == StripTexture::Along, steps: s.steps, step_scale: s.step_scale };
-        let settings = SpriteSettings {
-            blend: s.blend,
-            orientation: s.orientation,
-            sort: s.sort,
-            textures: s.textures,
-            gamma_correct_colors: s.gamma_correct_colors,
-            animation: s.animation,
-            animation_rate: s.animation_rate,
-            animate_in_fps: s.animate_in_fps,
-            blend_frames: s.blend_frames,
-            start_fade_dot: s.start_fade_dot,
-            end_fade_dot: s.end_fade_dot,
-            feathering: s.feathering,
-            disable_depth_test: s.disable_depth_test,
-            alpha_reference: s.alpha_reference,
-        };
+        let mut settings = SpriteSettings::default();
+        settings.blend = s.blend;
+        settings.orientation = s.orientation;
+        settings.sort = s.sort;
+        settings.textures = s.textures;
+        settings.gamma_correct_colors = s.gamma_correct_colors;
+        settings.animation = s.animation;
+        settings.animation_rate = s.animation_rate;
+        settings.animate_in_fps = s.animate_in_fps;
+        settings.blend_frames = s.blend_frames;
+        settings.start_fade_dot = s.start_fade_dot;
+        settings.end_fade_dot = s.end_fade_dot;
+        settings.feathering = s.feathering;
+        settings.disable_depth_test = s.disable_depth_test;
+        settings.alpha_reference = s.alpha_reference;
+        settings.crops = s.crops;
         Drawer { index, settings, strip: Some(strip) }
     }
 
@@ -365,8 +377,8 @@ impl Drawer {
         self.strip.is_some_and(|s| s.along)
     }
 
-    pub fn blend(&self) -> &'static str {
-        match self.settings.blend {
+    fn known_blend(&self) -> Option<&'static str> {
+        Some(match self.settings.blend {
             BlendMode::Alpha => "alpha",
             BlendMode::Add => "add",
             BlendMode::BlendAdd => "blend_add",
@@ -374,19 +386,35 @@ impl Drawer {
             BlendMode::NegHalfBlendAdd => "neg_half_blend_add",
             BlendMode::Mod2x => "mod2x",
             BlendMode::Lighten => "lighten",
-        }
+            _ => return None,
+        })
+    }
+
+    pub fn blend(&self) -> &'static str {
+        self.known_blend().unwrap_or("alpha")
     }
 
     /// `m_nOrientationType`.
-    pub fn orientation(&self) -> u8 {
-        match self.settings.orientation {
+    fn known_orientation(&self) -> Option<u8> {
+        Some(match self.settings.orientation {
             Orientation::ScreenAligned => 0,
             Orientation::ScreenZAligned => 1,
             Orientation::WorldZAligned => 2,
             Orientation::ParticleNormal => 3,
             Orientation::ScreenAlignToNormal => 4,
             Orientation::Full3Axis => 5,
-        }
+            _ => return None,
+        })
+    }
+
+    pub fn orientation(&self) -> u8 {
+        self.known_orientation().unwrap_or(0)
+    }
+
+    /// What the page has no rule for and draws in the plainest way.
+    pub fn unknown(&self) -> impl Iterator<Item = &'static str> {
+        let blend = self.known_blend().is_none().then_some("how it blends with what is behind it");
+        blend.into_iter().chain(self.known_orientation().is_none().then_some("which way it faces"))
     }
 
     /// Trails always are, ropes never.
@@ -537,11 +565,13 @@ impl Play {
             Cast::Game(n) => engine::Options::unseeded(n),
             Cast::Seeded(n) => engine::Options::seeded(n),
         };
-        let sim = match source {
-            Source::One { program, .. } => engine::Sim::new(program.0.clone(), tables.tables.clone(), options).map(|sim| program.bind(sim)),
-            Source::All(whole) => whole.effect.play(tables.tables.clone(), options),
+        let (sim, sizes) = match source {
+            Source::One { program, sizes, .. } => (engine::Sim::new(program.0.clone(), tables.tables.clone(), options).map(|sim| program.bind(sim)), sizes),
+            Source::All(whole, sizes) => (whole.effect.play(tables.tables.clone(), options), sizes),
         };
-        sim.map(Play).map_err(|e| e.to_string())
+        let mut sim = sim.map_err(|e| e.to_string())?;
+        sizes.iter().for_each(|(name, corners)| sim.set_model_box(name, *corners));
+        Ok(Play(sim))
     }
 
     pub fn step(&mut self, dt: f32) {
@@ -636,6 +666,11 @@ fn draw(sim: &engine::Sim, out: &mut Drawn) {
     }
 }
 
+/// Whether [`lamp`] has a rule for how it gets weaker.
+pub(crate) fn knows_falloff(s: &LightSettings) -> bool {
+    matches!(s.falloff, Falloff::Old | Falloff::New)
+}
+
 /// Both falloffs as one: 1 / (c + l * d + q * d * d).
 fn lamp(s: &LightSettings, p: &LightParams, r: &LightRecord) -> [f32; LAMP] {
     let [c, l, q] = match s.falloff {
@@ -643,7 +678,7 @@ fn lamp(s: &LightSettings, p: &LightParams, r: &LightRecord) -> [f32; LAMP] {
             let far = 10_000.0 * (1.0 - p.linearity) + 100.0 * p.linearity;
             [0.0, p.linearity / far, (1.0 - p.linearity) / far]
         }
-        Falloff::New => falloff_curve(p.half * r.range, p.zero * r.range),
+        _ => falloff_curve(p.half * r.range, p.zero * r.range),
     };
     let [inner, outer] = if s.kind == LightKind::Spot { p.cone.map(|a| a.to_radians().cos()) } else { [-2.0; 2] };
     let ([x, y, z], [red, green, blue], [a, b, e]) = (r.position, r.color, if s.kind == LightKind::Spot { r.to } else { [0.0; 3] });
@@ -715,7 +750,7 @@ impl Drawn {
         for (renderer, items) in &self.pieces {
             [2, first + renderer, 0, items.len()].into_iter().for_each(|v| put_u32(out, v as u32));
             for i in items {
-                [i.model, i.piece, i.surface, 0].into_iter().for_each(|v| put_u32(out, v as u32));
+                [i.model, i.piece, i.surface, usize::from(i.blended)].into_iter().for_each(|v| put_u32(out, v as u32));
                 put_f32s(out, &i.matrix);
                 put_f32s(out, &i.tint);
                 put_f32s(out, &i.around);
@@ -814,12 +849,15 @@ fn params(p: &SpriteParams) -> [f32; PARAMS] {
         p.alpha_to_zero,
         p.alpha_to_one,
         p.alpha_softness,
+        p.hsv_shift[0],
+        p.hsv_shift[1],
+        p.hsv_shift[2],
     ]
 }
 
 #[cfg(test)]
 mod tests {
-    use s2_particle_sim::draw::{CableParams, SpriteRecord, StripPoint};
+    use s2_particle_sim::draw::{SpriteRecord, StripPoint};
 
     use super::*;
     use crate::packet::{Frames, Head};
@@ -832,7 +870,8 @@ mod tests {
     #[test]
     fn what_holds_no_number_is_left_out() {
         let batch = |change: fn(&mut SpriteBatch)| {
-            let mut b = SpriteBatch { textures: vec![TextureParams::default()], records: vec![SpriteRecord::default(); 3], ..SpriteBatch::default() };
+            let mut b = SpriteBatch::default();
+            (b.textures, b.records) = (vec![TextureParams::default()], vec![SpriteRecord::default(); 3]);
             change(&mut b);
             let gone = drop_broken(&mut b, |i| [if i == 2 { f32::NAN } else { 1.0 }, 0.0, 0.0]);
             (gone, b.records.len())
@@ -847,7 +886,8 @@ mod tests {
     #[test]
     fn a_strip_without_numbers_is_left_out() {
         let batch = |change: fn(&mut StripBatch)| {
-            let mut b = StripBatch { records: vec![StripRecord::default(); 3], ..StripBatch::default() };
+            let mut b = StripBatch::default();
+            b.records = vec![StripRecord::default(); 3];
             change(&mut b);
             (drop_broken_strips(&mut b), b.records.len())
         };
@@ -860,30 +900,9 @@ mod tests {
     #[test]
     fn trails_are_always_sorted_and_ropes_never() {
         let of = |texture| {
-            Drawer::of_strip(
-                0,
-                StripSettings {
-                    blend: BlendMode::Add,
-                    orientation: Orientation::ScreenAligned,
-                    sort: Sort::CreationTime,
-                    textures: Vec::new(),
-                    gamma_correct_colors: true,
-                    animation: s2_particle_sim::draw::Animation::FixedRate,
-                    animation_rate: 1.0,
-                    animate_in_fps: false,
-                    blend_frames: false,
-                    start_fade_dot: 1.0,
-                    end_fade_dot: 2.0,
-                    feathering: Feathering::Off,
-                    disable_depth_test: false,
-                    alpha_reference: None,
-                    limits_size: true,
-                    clamp_v: false,
-                    texture,
-                    steps: [1, 128],
-                    step_scale: 1.0,
-                },
-            )
+            let mut s = StripSettings::default();
+            (s.texture, s.sort) = (texture, Sort::CreationTime);
+            Drawer::of_strip(0, s)
         };
         assert!(!of(StripTexture::Along).is_sorted() && of(StripTexture::HeadToTail).is_sorted());
     }
@@ -893,7 +912,9 @@ mod tests {
         let r = LightRecord { range: 500.0, color: [1.0; 3], ..LightRecord::default() };
         for linearity in [0.0, 0.25, 1.0] {
             let s = LightSettings::default();
-            let [.., c, l, q, _, _, _, inner, _] = lamp(&s, &LightParams { linearity, ..LightParams::default() }, &r);
+            let mut p = LightParams::default();
+            p.linearity = linearity;
+            let [.., c, l, q, _, _, _, inner, _] = lamp(&s, &p, &r);
             assert!((1.0 / (c + 100.0 * l + 10_000.0 * q) - 1.0).abs() < 1e-5 && inner < -1.0);
         }
     }
@@ -901,26 +922,28 @@ mod tests {
     /// The page's test reads the same file. `DL_EFFECT_WRITE=1` writes it anew.
     #[test]
     fn the_layout_is_the_one_the_page_reads() {
-        let params = SpriteParams {
-            self_illum: 1.0,
-            diffuse: 2.0,
-            overbright: 3.0,
-            add_self: 4.0,
-            desaturation: 5.0,
-            min_size: 6.0,
-            max_size: 7.0,
-            start_fade_size: 8.0,
-            end_fade_size: 9.0,
-            center_offset: [10.0, 11.0],
-            depth_bias: 12.0,
-            feather_min: 13.0,
-            feather_max: 14.0,
-            feather_filter: 15.0,
-            alpha_to_zero: 16.0,
-            alpha_to_one: 17.0,
-            alpha_softness: 18.0,
-        };
-        let texture = TextureParams { blend: 1.0, scale: [2.0, 3.0], offset: [4.0, 5.0], rotation: 6.0, zoom: 7.0, distortion: 8.0 };
+        let mut params = SpriteParams::default();
+        params.self_illum = 1.0;
+        params.diffuse = 2.0;
+        params.overbright = 3.0;
+        params.add_self = 4.0;
+        params.desaturation = 5.0;
+        params.min_size = 6.0;
+        params.max_size = 7.0;
+        params.start_fade_size = 8.0;
+        params.end_fade_size = 9.0;
+        params.center_offset = [10.0, 11.0];
+        params.depth_bias = 12.0;
+        params.feather_min = 13.0;
+        params.feather_max = 14.0;
+        params.feather_filter = 15.0;
+        params.alpha_to_zero = 16.0;
+        params.alpha_to_one = 17.0;
+        params.alpha_softness = 18.0;
+        params.hsv_shift = [19.0, 20.0, 21.0];
+        let mut texture = TextureParams::default();
+        (texture.blend, texture.scale, texture.offset) = (1.0, [2.0, 3.0], [4.0, 5.0]);
+        (texture.rotation, texture.zoom, texture.distortion) = (6.0, 7.0, 8.0);
         let record = |i: u8| SpriteRecord {
             random: 0.5,
             age: 0.25,
@@ -932,36 +955,32 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
             ..SpriteRecord::default()
         };
-        let batch = SpriteBatch { renderer: 3, params, lit: true, textures: vec![texture], records: vec![record(1), record(2)] };
+        let mut batch = SpriteBatch::default();
+        (batch.renderer, batch.params, batch.lit) = (3, params, true);
+        (batch.textures, batch.records) = (vec![texture], vec![record(1), record(2)]);
         let point = |n: f32| StripPoint { position: [n, n + 1.0, n + 2.0], radius: n + 3.0 };
-        let strip = StripBatch {
-            renderer: 1,
-            params,
-            particles: 9,
-            v: [0.25, 2.0],
-            textures: vec![texture],
-            records: vec![StripRecord { colors: [[1, 2, 3, 4], [5, 6, 7, 8]], points: [10.0, 20.0, 30.0, 40.0].map(point), ..StripRecord::default() }],
-            ..StripBatch::default()
-        };
-        let cable = CableBatch {
-            renderer: 5,
-            params: CableParams { repeats: [2.0, 0.5], color_offset: [0.25, 0.75], ..CableParams::default() },
-            records: vec![StripRecord { points: [1.0, 2.0, 3.0, 4.0].map(point), ..StripRecord::default() }],
-            ..CableBatch::default()
-        };
+        let mut strip = StripBatch::default();
+        (strip.renderer, strip.params, strip.particles, strip.v) = (1, params, 9, [0.25, 2.0]);
+        strip.textures = vec![texture];
+        strip.records = vec![StripRecord { colors: [[1, 2, 3, 4], [5, 6, 7, 8]], points: [10.0, 20.0, 30.0, 40.0].map(point), ..StripRecord::default() }];
+        let mut cable = CableBatch::default();
+        cable.renderer = 5;
+        (cable.params.repeats, cable.params.color_offset) = ([2.0, 0.5], [0.25, 0.75]);
+        cable.records = vec![StripRecord { points: [1.0, 2.0, 3.0, 4.0].map(point), ..StripRecord::default() }];
         let values = std::array::from_fn(|i| i as f32);
         let matrix = std::array::from_fn(|i| 100.0 + i as f32);
         let lamp = std::array::from_fn(|i| 200.0 + i as f32);
         let mark = Mark { decal: 4, values: std::array::from_fn(|i| 300.0 + i as f32) };
-        let item = Item { model: 1, piece: 2, surface: 3, matrix, tint: [0.25, 0.5, 0.75, 1.0], around: [50.0, 60.0, 70.0, 8.0], values };
-        let list = DrawList { sprites: vec![batch], strips: vec![strip], cables: vec![cable], ..DrawList::default() };
+        let item = Item { model: 1, piece: 2, surface: 3, matrix, blended: true, tint: [0.25, 0.5, 0.75, 1.0], around: [50.0, 60.0, 70.0, 8.0], values };
+        let mut list = DrawList::default();
+        (list.sprites, list.strips, list.cables) = (vec![batch], vec![strip], vec![cable]);
         let drawn =
             Drawn { list, pieces: vec![(4, vec![item])], values: vec![values], lamps: vec![(6, vec![lamp])], marks: vec![(7, vec![mark])], ..Drawn::default() };
         let mut f = Frames::new(7);
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0 }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5 }, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v5.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v6.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

@@ -69,6 +69,8 @@ pub struct TextureUse {
     pub clamp: bool,
     /// Which value of the particle multiplies strength, scale, offset u and v, rotation, zoom and bend; 0 is none.
     pub by: [u8; 7],
+    /// What the particle's random number is multiplied with for each of these, for the rate of a sheet, and for `scatter`.
+    pub seeds: [f32; 10],
 }
 
 /// What the alpha of a surface does.
@@ -190,6 +192,8 @@ pub struct Renderer {
     pub animation_rate: f32,
     pub animate_in_fps: bool,
     pub blend_frames: bool,
+    /// The quad is as small as what the first texture's frame holds.
+    pub crops: bool,
     pub fade_dot: [f32; 2],
     pub textures: Vec<TextureUse>,
 }

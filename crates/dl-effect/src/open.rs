@@ -18,7 +18,7 @@ use crate::info::{
 };
 use crate::paint::{named, Paint};
 use crate::session::{Session, Stand, System};
-use crate::sim::{factors, Cable, Drawer, Program, Props, Row, Source, Start, Tables, Whole};
+use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Sizes, Source, Start, Tables, Whole};
 use crate::{compiled, figure, points, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
@@ -154,6 +154,9 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             if s.kind == LightKind::Capsule {
                 lower(p, PartState::About, "a light that is a line shines from one point".into());
             }
+            if !knows_falloff(&s) {
+                lower(p, PartState::About, "how its light gets weaker is not known to the preview yet".into());
+            }
             if s.shadows {
                 lower(p, PartState::About, "its shadows are not drawn".into());
             }
@@ -215,6 +218,7 @@ const PLAIN: Renderer = Renderer {
     animation_rate: 0.0,
     animate_in_fps: false,
     blend_frames: false,
+    crops: false,
     fade_dot: [1.0, 2.0],
     textures: Vec::new(),
 };
@@ -241,7 +245,7 @@ impl Effect {
         let hero = role.stand(points::heroes(&program), &begins);
         let on_hero = on_hero(&hero, &begins, &points, &mut asks);
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
-        let (goods, list, models, surfaces, decals) = stock.done();
+        let (mut goods, list, models, surfaces, decals) = stock.done();
         goods.lend(&mut system.props);
         let info = EffectInfo {
             path: path.to_owned(),
@@ -261,7 +265,7 @@ impl Effect {
             max_particles: program.max_particles(),
             probe: None,
         };
-        let source = Source::One { file: Box::new(file), program };
+        let source = Source::One { file: Box::new(file), program, sizes: std::mem::take(&mut goods.sizes) };
         Ok(Effect { info, source: Some((source, system)), begins, stand: hero, tables, files, goods })
     }
 
@@ -353,7 +357,7 @@ impl Joint {
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
         let unproven = order_of_systems(&renderers);
-        let (goods, textures, models, surfaces, decals) = stock.done();
+        let (mut goods, textures, models, surfaces, decals) = stock.done();
         systems.iter_mut().for_each(|s| goods.lend(&mut s.props));
         let info = JointInfo {
             table: Table { state, why },
@@ -374,7 +378,7 @@ impl Joint {
             probe: None,
             points,
         };
-        Ok(Joint { info, source: Some((Source::All(whole), systems)), begins, stand: hero, tables, files, goods })
+        Ok(Joint { info, source: Some((Source::All(whole, std::mem::take(&mut goods.sizes)), systems)), begins, stand: hero, tables, files, goods })
     }
 
     /// Like [`Effect::play`].
@@ -485,8 +489,6 @@ const ANY_ORDER: [&str; 2] = ["add", "lighten"];
 
 /// Drawn into the glow round bright things and nowhere else.
 const GLOW_ONLY: &str = "m_bOnlyRenderInEffectsBloomPass";
-/// Where the values of a particle begin that are random.
-const RANDOM: u8 = 10;
 
 fn judge_glow(p: &mut Part) {
     let all = p.reasons.len();
@@ -502,15 +504,15 @@ fn judge_glow(p: &mut Part) {
 /// Names what the page's own drawing does otherwise than the game, or by a rule that is not proven.
 pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
     judge_glow(p);
+    for what in d.unknown() {
+        lower(p, PartState::About, format!("{what} is not known to the preview yet"));
+    }
     if d.is_feathered() {
         lower(p, PartState::About, "soft edges where it touches the world are not drawn".into());
     }
     let textures = &d.settings.textures;
     if textures.len() > MAX_TEXTURES {
         lower(p, PartState::About, format!("only the first {MAX_TEXTURES} of its {} textures are drawn", textures.len()));
-    }
-    if textures.iter().skip(1).any(|t| factors(t).iter().any(|by| *by >= RANDOM)) {
-        lower(p, PartState::About, "a random value of a texture above the first is dealt otherwise than in the game".into());
     }
     for t in textures.iter().filter(|t| t.kind > LAST_KIND) {
         lower(p, PartState::About, format!("a texture of kind {} is not drawn", t.kind));
@@ -552,6 +554,7 @@ struct Goods {
     statues: Vec<Statue>,
     paints: Paints,
     stamps: Paints,
+    sizes: Sizes,
 }
 
 impl Goods {
@@ -566,6 +569,7 @@ struct Stock<'a> {
     hero: Option<&'a Body>,
     textures: Textures<'a>,
     figures: Figures,
+    sizes: BTreeMap<String, [[f32; 3]; 2]>,
     models: Vec<String>,
     statues: Vec<Statue>,
     surfaces: Vec<Surface>,
@@ -587,6 +591,7 @@ impl<'a> Stock<'a> {
             hero,
             textures,
             figures: Figures::default(),
+            sizes: BTreeMap::new(),
             models: Vec::new(),
             statues: Vec::new(),
             surfaces: Vec::new(),
@@ -598,7 +603,13 @@ impl<'a> Stock<'a> {
     }
 
     fn done(self) -> (Goods, Vec<Texture>, Vec<String>, Vec<Surface>, Vec<Decal>) {
-        let goods = Goods { pictures: self.textures.pictures, statues: self.statues, paints: Arc::new(self.paints), stamps: Arc::new(self.stamps) };
+        let goods = Goods {
+            pictures: self.textures.pictures,
+            statues: self.statues,
+            paints: Arc::new(self.paints),
+            stamps: Arc::new(self.stamps),
+            sizes: Arc::new(self.sizes),
+        };
         (goods, self.textures.list, self.models, self.surfaces, self.decals)
     }
 
@@ -680,9 +691,14 @@ impl<'a> Stock<'a> {
             Some(_) => 0,
         };
         let models: Vec<Option<Dressed>> = s.models.iter().map(|m| self.dressed(&compiled(m.as_deref()?), s, skin, faults)).collect();
+        let named_models = s.models.iter().zip(&models).filter_map(|(name, d)| Some((name.clone()?, d.as_ref()?.figure.corners)));
+        self.sizes.extend(named_models);
         let own = self.hero.filter(|_| s.point.is_some()).and_then(|_| self.dressed(HERO, s, skin, faults));
         if s.animated {
             faults.push((PartState::About, "its animation does not play: it stands as it was built".into()));
+        }
+        if !figure::knows(s.meshes) {
+            faults.push((PartState::About, "how it picks the parts of its model is not known to the preview yet".into()));
         }
         faults.sort_by(|a, b| a.1.cmp(&b.1));
         faults.dedup();
@@ -764,9 +780,20 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
                 texture = None;
             }
         }
-        TextureUse { texture, kind: t.kind, channels: t.channels, blend_mode: t.blend_mode, scatter: t.randomize_offsets, clamp: t.clamp_uvs, by: factors(t) }
+        TextureUse {
+            texture,
+            kind: t.kind,
+            channels: t.channels,
+            blend_mode: t.blend_mode,
+            scatter: t.randomize_offsets,
+            clamp: t.clamp_uvs,
+            by: factors(t),
+            seeds: [0.0; 10],
+        }
     });
-    let textures = uses.collect();
+    let mut uses: Vec<TextureUse> = uses.collect();
+    let sheets = uses.iter().any(|t| t.texture.and_then(|i| textures.list.get(i)).is_some_and(|t| t.sequences > 0));
+    uses.iter_mut().enumerate().for_each(|(i, t)| t.seeds = seeds(i, sheets));
     Renderer {
         index: d.index,
         system: 0,
@@ -785,7 +812,8 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         animation_rate: s.animation_rate,
         animate_in_fps: s.animate_in_fps,
         blend_frames: s.blend_frames,
+        crops: s.crops,
         fade_dot: [s.start_fade_dot, s.end_fade_dot],
-        textures,
+        textures: uses,
     }
 }

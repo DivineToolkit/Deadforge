@@ -11,8 +11,9 @@ const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 /** Seen along x from far away, so that y is left and z is up. */
 const camera = { clip: ONE, eye: [-1000, 0, 0], forward: [1, 0, 0], up: [0, 0, 1] };
 const none0 = [0, 0, 0, 0, 0, 0, 0];
+const seeds = [4574.431, 5657.411, 1231.6704, 1542.8706, 2969.8618, 1944.3452, 2704.2253, 1.347, 1718.4362, 1271.8901];
 /** `look`: `by` of each texture, `kinds`, and the cut. */
-const looks = (layers, { by = [], kinds = [], cut = null } = {}) => ({ textures: Array.from({ length: layers }, (_, i) => ({ kind: kinds[i] ?? 0, by: by[i] ?? none0 })), cut });
+const looks = (layers, { by = [], kinds = [], cut = null, crops = true } = {}) => ({ textures: Array.from({ length: layers }, (_, i) => ({ kind: kinds[i] ?? 0, by: by[i] ?? none0, seeds })), cut, crops });
 const vertex = ({ aRandom = 0, age = 0, ...over } = {}, layers = 1, look = {}) => {
   const none = {};
   for (let i = 0; i < layers; i++) Object.assign(none, { [`hasSheet${i}`]: false, [`place${i}`]: [1, 1, 0, 0], [`turn${i}`]: 0, [`scatter${i}`]: false });
@@ -92,6 +93,13 @@ test("a sheet's scale and offset are within the frame, and the quad stays whole"
   near(at({ hasSheet0: true, sheet0: sheet, place0: [2, 1, 0.25, 0] }), [0, -10, 10]);
 });
 
+test("a layer without a sheet lies whole on a quad that a frame makes smaller", () => {
+  const on = { hasSheet0: true, sheet0: sheet };
+  near(vertex(on, 2).uv1, [1, 0, 1, 0]);
+  near(vertex(on, 2).gl_Position.slice(0, 3), [0, -5, 5]);
+  near(vertex(on, 2, { crops: false }).gl_Position.slice(0, 3), [0, -10, 10], "unless the file forbids it");
+});
+
 test("a sheet of a texture over the first goes by the second sequence number", () => {
   const on = { hasSheet1: true, sheet1: sheet };
   near(vertex({ ...on, sequence: [0, 1] }, 2).uv1.slice(0, 2), [1, 0.5]);
@@ -103,12 +111,12 @@ const C = [0.5, 0.25, 0.125, 0.4];
 const lum601 = (c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
 const lum709 = (c) => 0.2125 * c[0] + 0.7154 * c[1] + 0.0721 * c[2];
 const screen = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
-const plain = { texture: 0, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, by: none0 };
+const plain = { texture: 0, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, by: none0, seeds };
 const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false) => {
   const each = {};
   textures.forEach((_, i) => Object.assign(each, { [`map${i}`]: () => [P, C][i], [`uv${i}`]: [0.5, 0.5, 0.5, 0.5], [`mix${i}`]: 0, [`amount${i}`]: 1, [`zoom${i}`]: 0, [`distort${i}`]: 0 }));
   return run(spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut }, strip), {
-    light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], ...each, ...over,
+    light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], ...each, ...over,
   });
 };
 /** The colour of all textures together. */
@@ -189,6 +197,16 @@ test("what is seen of a pixel", () => {
   assert.ok(pixel([{}], { map0: () => [1, 1, 1, 0] }).discarded);
   const c = 1 - 1.5 / 256;
   near(pixel([{}], white, "mod2x").shown.slice(0, 1), [0.25 * (c * 0.5 - 0.5) * 0.5 + 0.5]);
+});
+
+test("a control point shifts hue, saturation and value of the texture times the particle", () => {
+  const of = (hsv, tint = [1, 0.5, 0.25, 1]) => pixel([{}], { map0: () => [1, 1, 1, 1], tint, hsv }).shown.slice(0, 3);
+  near(of([1 / 3, 0, 0]), [0.25, 1, 0.5], "a third of a turn");
+  near(of([1, 0, 0]), [1, 0.5, 0.25], "a full turn");
+  near(of([0, -1, 0]), [1, 1, 1], "no saturation");
+  near(of([0, 1, 0]), [1, 1 / 3, 0], "at most all of it");
+  near(of([0, 0, -0.5]), [0.5, 0.25, 0.125], "half the value");
+  near(of([0, 0, 1], [4, 2, 1, 1]), [4, 2, 1], "what is brighter than white stays so");
 });
 
 test("a value of the particle multiplies how a texture lies", () => {
@@ -283,6 +301,14 @@ test("the texture stays straight where a strip narrows, but not under a cut", ()
   let asked;
   pixel([{}], { map0: (uv) => ((asked = uv), P), uv0: [1.5, 0.25, 1.5, 0.25], width: 3 }, "alpha", null, true);
   near(asked, [0.5, 0.25]);
+});
+
+test("a frame makes a strip narrower, not shorter", () => {
+  const on = { hasSheet0: true, sheet0: sheet };
+  const s = strip(on);
+  near(s.gl_Position.slice(0, 3), stripAt({}).map((v) => v / 2));
+  near([s.uv0[0] / s.width], [0], "the left edge of the frame, as this one is mirrored");
+  near(strip(on, { crops: false }).gl_Position.slice(0, 3), stripAt({}));
 });
 
 test("a strip fades where it points at the camera, and by its size only when told", () => {

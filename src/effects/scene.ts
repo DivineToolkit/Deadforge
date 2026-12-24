@@ -136,6 +136,7 @@ export class Layer {
       alphaWindow: { value: new THREE.Vector2(0, 1) },
       blendMode: { value: BLEND[info.blend] },
       softness: { value: 0 },
+      hsv: { value: new THREE.Vector3() },
       steps: { value: 1 },
       limited: { value: info.strip?.limited ?? false },
       alongV: { value: info.strip?.along ?? false },
@@ -214,6 +215,7 @@ export class Layer {
     // With a window the edge is half as wide.
     u.softness.value = p.alphaSoftness * (this.info.cut?.window ? 0.5 : 1);
     u.alphaWindow.value.set(p.alphaToZero, p.alphaToOne);
+    u.hsv.value.set(p.hue, p.saturation, p.value);
     for (const k of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation"] as const) u[k].value = p[k];
     for (let i = 0; i < Math.min(MAX_TEXTURES, this.info.textures.length); i++) {
       const [amount, su, sv, ou, ov, turn, zoom, distort] = batch.textures.subarray(i * 8, i * 8 + 8);

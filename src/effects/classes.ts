@@ -217,6 +217,15 @@ const TABLE: Record<string, [name: string, what: string]> = {
   C_OP_RemapParticleCountOnScalarEndCap: ["Number by count at the end", "When the effect ends, sets a number by a particle's place in the count"],
   C_OP_SetControlPointsToModelParticles: ["Points from particles", "Puts control points where the particles are, for the effects it starts"],
   C_OP_SetUserEvent: ["Send an event", "Tells other effects when a value crosses an edge"],
+  C_OP_DecayMaintainCount: ["Keep to a count", "Removes the particles there are too many of, at once or after a while"],
+  C_OP_DistanceCull: ["Remove by distance", "Removes particles too far from a control point, or too near to it"],
+  C_OP_FadeAndKillForTracers: ["Fade out a tracer", "Fades a bullet's trail over its life and removes it at the end"],
+  C_OP_MovementMaintainOffset: ["Stay in a line", "Lays particles out in a line round their middle, evenly apart"],
+  C_OP_RemapVectorToRotations: ["Turn along a vector", "Turns particles to face the way that three numbers point"],
+  C_OP_SetPerChildControlPointFromAttribute: ["Give values to child effects", "Puts a value of a particle into a control point of each effect it starts"],
+  C_OP_VelocityMatchingForce: ["Fly as a flock", "Turns each particle's speed towards the mean of them all"],
+  C_OP_ChooseRandomChildrenInGroup: ["Pick child effects at random", "Starts a few effects of a group, chosen at random, and stops the others"],
+  C_OP_SelectivelyEnableChildren: ["Pick child effects", "Keeps some effects of a group going and stops the others"],
   C_OP_VelocityDecay: ["Remove when slow", "Removes particles that have become too slow"],
 };
 

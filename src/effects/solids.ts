@@ -67,8 +67,8 @@ void main() {
 
 const TWO: Record<number, string> = { 0: "a * second", 1: "clamp(a + second, 0.0, 1.0)", 2: "clamp(a - second, 0.0, 1.0)" };
 
-/** `has`: which of the four textures arrived. */
-export function surfaceFragment(s: Surface, has: readonly boolean[]): string {
+/** `has`: which of the four textures arrived. `veil`: seen through as the particle says, whatever the surface. */
+export function surfaceFragment(s: Surface, has: readonly boolean[], veil = false): string {
   const tinted = (k: string) => `c = mix(c, c * by.rgb, ${k} * ${v(SURFACE.particle)});`;
   const [tint, particle] = [s.masks_tint ? "mask" : "1.0", s.masks_particle ? "mask" : "1.0"];
   const alpha = s.alpha === "none" ? "" : `  float a = ${has[0] ? `texture(map0, ${flow(s.two_alphas == null ? 0 : 1)}).a` : "1.0"};
@@ -112,7 +112,7 @@ ${s.glows ? `  float where = ${has[3] ? `texture(map3, ${flow(3)}).r` : "1.0"}, 
   vec3 rgb = ${s.lit ? `c * (light * (0.6 + 0.4 * n.z) + lamps(at, n, 0.0))${s.glows ? " + c * scale * where" : ""}` : `c${s.additive ? ` * ${v(SURFACE.gain)}` : ""}`};
 ${s.alpha === "blend" ? `  a = clamp(a * ${v(SURFACE.opacity)}, 0.0, 1.0);
   if (a <= 0.0) discard;
-  shown = vec4(min(max(rgb, 0.0) * a, 65000.0), ${s.additive ? "0.0" : "a"});` : "  shown = vec4(min(max(rgb, 0.0), 65000.0), 1.0);"}
+  shown = vec4(min(max(rgb, 0.0) * a, 65000.0), ${s.additive ? "0.0" : "a"});` : veil ? "  shown = vec4(min(max(rgb, 0.0) * by.a, 65000.0), by.a);" : "  shown = vec4(min(max(rgb, 0.0), 65000.0), 1.0);"}
 }`;
 }
 
@@ -122,9 +122,9 @@ export type View = { clip: THREE.Matrix4; eye: THREE.Vector3 };
 type Pictures = (texture: number, srgb: boolean) => THREE.Texture | null;
 
 /** The material of a surface; `picture` gives a texture of the effect. */
-export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictures, lamps: LampUniforms, first = false): THREE.RawShaderMaterial {
+export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictures, lamps: LampUniforms, { first = false, veil = false } = {}): THREE.RawShaderMaterial {
   const maps = [0, 1, 2, 3].map((i) => (s.textures[i] == null ? null : picture(s.textures[i]!, i === 0)));
-  const blend = s.alpha === "blend";
+  const blend = veil || s.alpha === "blend";
   return new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: {
@@ -140,10 +140,10 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
       mean: { value: new THREE.Vector3(...s.mean) },
     },
     vertexShader,
-    fragmentShader: surfaceFragment(s, maps.map(Boolean)),
+    fragmentShader: surfaceFragment(s, maps.map(Boolean), veil),
     side: s.both_sides ? THREE.DoubleSide : THREE.FrontSide,
     transparent: blend,
-    depthWrite: first || !s.keeps_depth,
+    depthWrite: first || (!veil && !s.keeps_depth),
     colorWrite: !first,
     ...(blend && { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor }),
   });
@@ -152,7 +152,9 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
 const values = (m: THREE.RawShaderMaterial, from: Float32Array) => (m.uniforms.s.value as Float32Array).set(from);
 
 type Shown = { item: Item; surface: Surface };
-type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null };
+type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null; veil: THREE.RawShaderMaterial | null };
+const worn = (d: Dress) => [d.color, d.depth, d.veil].filter((m) => m != null);
+const isClear = ({ item, surface }: Shown) => item.blended || surface.alpha === "blend";
 
 /** Every model of the effect, one draw call for each piece of each particle. */
 export class Statues {
@@ -176,12 +178,12 @@ export class Statues {
       g.setIndex(new THREE.BufferAttribute(p.faces, 1));
       return g;
     }));
-    this.dress = surfaces.map((s) => ({ color: surfaceMaterial(s, MODEL_VERTEX, picture, lamps), depth: s.depth_first ? surfaceMaterial(s, MODEL_VERTEX, picture, lamps, true) : null }));
+    this.dress = surfaces.map((s) => ({ color: surfaceMaterial(s, MODEL_VERTEX, picture, lamps), depth: s.depth_first ? surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { first: true }) : null, veil: s.alpha === "blend" ? null : surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { veil: true }) }));
     this.group.matrixWorldAutoUpdate = false;
   }
 
   light(by: readonly [number, number, number]) {
-    for (const { color } of this.dress) color.uniforms.light.value.set(...by);
+    for (const m of this.dress.flatMap(worn)) m.uniforms.light.value.set(...by);
   }
 
   show(items: Item[]) {
@@ -190,20 +192,19 @@ export class Statues {
 
   place({ clip, eye }: View) {
     const far = ({ item: { around: a } }: Shown) => (a[0] - eye.x) ** 2 + (a[1] - eye.y) ** 2 + (a[2] - eye.z) ** 2;
-    const [solid, clear] = [this.items.filter((i) => i.surface.alpha !== "blend"), this.items.filter((i) => i.surface.alpha === "blend")];
+    const [solid, clear] = [this.items.filter((i) => !isClear(i)), this.items.filter(isClear)];
     clear.sort((a, b) => far(b) - far(a));
     let used = 0;
     for (const { item } of [...solid, ...clear]) {
-      const { color, depth } = this.dress[item.surface];
+      const { color, depth, veil } = this.dress[item.surface];
       if (depth) this.draw(used++, item, depth);
-      this.draw(used++, item, color);
+      this.draw(used++, item, (item.blended && veil) || color);
     }
     this.pool.forEach((m, i) => (m.visible = i < used));
-    for (const { color, depth } of this.dress)
-      for (const m of depth ? [color, depth] : [color]) {
-        m.uniforms.clip.value.copy(clip);
-        m.uniforms.eye.value.copy(eye);
-      }
+    for (const m of this.dress.flatMap(worn)) {
+      m.uniforms.clip.value.copy(clip);
+      m.uniforms.eye.value.copy(eye);
+    }
   }
 
   private draw(at: number, item: Item, material: THREE.RawShaderMaterial) {
@@ -229,7 +230,7 @@ export class Statues {
   dispose() {
     this.group.clear();
     this.pieces.flat().forEach((g) => g?.dispose());
-    this.dress.forEach((d) => (d.color.dispose(), d.depth?.dispose()));
+    this.dress.flatMap(worn).forEach((m) => m.dispose());
   }
 }
 
