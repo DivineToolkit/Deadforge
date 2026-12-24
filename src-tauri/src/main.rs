@@ -1934,9 +1934,7 @@ fn write_pack_noted(
     }
     // Physics written by an older version the game can't load: repaired on the way out.
     for (p, b) in files.iter_mut().filter(|(p, _)| p.ends_with(".vmdl_c")) {
-        if let Some(h) =
-            phys_add::heal(b).map_err(|e| format!("Deadforge could not read the physics of {p}, so nothing was packed: {e}."))?
-        {
+        if let Some(h) = phys_add::heal(b).map_err(|e| format!("Deadforge could not read the physics of {p}, so nothing was packed: {e}."))? {
             *b = h;
         }
     }
