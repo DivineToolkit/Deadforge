@@ -351,6 +351,7 @@ function Emitter({ edit, marks }: { edit: Edit; marks: Mark[] }) {
         </span>
       </button>
       {open && <SettingRows edit={edit} on={SYSTEM} marks={mine} />}
+      {open && edit.doc && <p className="muted small">Made for version {edit.doc.behavior_version} of the game's effects. That stays as it is: it decides how the game reads every setting here.</p>}
     </div>
   );
 }

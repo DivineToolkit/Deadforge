@@ -243,6 +243,19 @@ fn what_a_part_of_another_version_or_no_file_can_hold_has_a_sentence() {
 }
 
 #[test]
+fn the_version_an_effect_is_read_by_stays() {
+    let (mut s, files) = (session(), files());
+    let version = at(On::System, &["m_nBehaviorVersion"]);
+    let said = "The “behavior version” of the emitter was not changed. It tells the game by which rules to read everything in this effect. With another number the same settings would do something else.";
+    for value in [3, 99, -5] {
+        refused(&mut s, vec![Op::Set { at: version.clone(), value: Field::Int { value } }], &files, said);
+    }
+    refused(&mut s, vec![Op::Reset { at: version }], &files, said);
+    assert!(s.fields(&at(On::System, &[])).unwrap().iter().all(|f| f.field != "m_nBehaviorVersion"));
+    assert!(s.doc().behavior_version > 0);
+}
+
+#[test]
 fn a_page_that_is_behind_is_told_to_open_again() {
     let (mut s, files) = (session(), files());
     let other = "The effect is no longer as this page shows it. Open it again and repeat the change.";

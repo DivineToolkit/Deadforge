@@ -6,7 +6,7 @@ use s2_particle::List;
 use serde::Serialize;
 
 use crate::field::Field;
-use crate::op::{is_on, look, At, Change, On};
+use crate::op::{is_on, look, At, Change, On, VERSION};
 use crate::refusal::{field_name, list_name, part_name, Refusal};
 use crate::session::Session;
 
@@ -194,7 +194,7 @@ impl Session {
         look(self.file(), at, |o| {
             let o = o.as_ref();
             let top = at.on == On::System && at.path.is_empty();
-            let own = |name: &str| top && (name == "m_Children" || List::from_key(name).is_some());
+            let own = |name: &str| top && (name == "m_Children" || name == VERSION || List::from_key(name).is_some());
             let mut out: Vec<FieldView> = Vec::new();
             for (_, f) in schema().fields(o.class().name) {
                 if own(f.name) || out.iter().any(|x| x.field == f.name) {

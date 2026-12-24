@@ -12,6 +12,8 @@ use crate::refusal::{field_name, file_name, part_name, quoted, Refusal, Why};
 use crate::session::Starts;
 
 const OFF: &str = "m_bDisableOperator";
+/// The version of the rules an effect is read by.
+pub(crate) const VERSION: &str = "m_nBehaviorVersion";
 const CHILD_OFF: &str = "m_bDisableChild";
 const CHILDREN: &str = "m_Children";
 const NO_SETTING: &str = "parts and children are changed one by one, not as a setting";
@@ -286,6 +288,9 @@ impl At {
             return Err(Why::stale(NO_SETTING));
         }
         match self.path.split_last() {
+            Some((Step::Field(name), [])) if self.on == On::System && name == VERSION => Err(Why::plain(
+                "It tells the game by which rules to read everything in this effect. With another number the same settings would do something else.",
+            )),
             Some((Step::Field(name), above)) => Ok((above, name)),
             _ => Err(Why::stale("the path ends in no field")),
         }
