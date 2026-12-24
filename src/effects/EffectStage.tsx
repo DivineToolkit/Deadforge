@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
 import { changeEffect, fetchFrames, fetchModel, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
+import { enter, follow, momentOf, type Moment } from "./change";
 import { brokenText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { drawnIn } from "./packet";
@@ -14,7 +15,7 @@ const RATES = [30, 60, 144, 240];
 const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
 /** Seconds between two updates of the numbers below the picture. */
 const HUD = 0.1;
-/** Seconds between two starts while a control point is dragged, and how long the page says that it starts over. */
+/** Seconds between two changes while a control point is dragged, and how long the page says that it starts over. */
 const [SETTLE, SAID] = [0.25, 3];
 /** Seconds after the end at which the page stops waiting: some effects never finish. */
 const PATIENCE = 10;
@@ -30,6 +31,10 @@ type Props = {
   alone: EffectInfo | null;
   active: boolean;
   busy: boolean;
+  /** `info` is what played before, changed: the view and the moment stay. */
+  again: boolean;
+  /** Why it cannot be opened as it is now; the picture is the last one of what it was. */
+  gone: string | null;
   /** Why there is nothing to see. */
   none: string | null;
   /** Whether a renderer is drawn. */
@@ -49,7 +54,7 @@ type Props = {
   onBroken: () => void;
 };
 
-export default function EffectStage({ info, alone, active, busy, none, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
+export default function EffectStage({ info, alone, active, busy, again: kept, gone, none, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -80,7 +85,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   }, [ends, rate, alone]);
   // Opening another effect closes this one at once.
   const closing = useRef(busy);
-  closing.current = busy;
+  closing.current = busy || !!gone;
 
   useEffect(() => {
     let s: EffectScene;
@@ -129,10 +134,10 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   useEffect(() => scene.current?.only(seen), [seen, info]);
 
   // Changes go one at a time, each seen before the next; of those that wait only the newest counts.
-  const now = useRef({ session, cast, seeded });
-  now.current = { session, cast, seeded };
+  const now = useRef({ session, cast, seeded, without, hand, ends, how, speed });
+  now.current = { session, cast, seeded, without, hand, ends, how, speed };
   const next = useRef<Partial<Change> | null>(null);
-  /** It plays from its start again because of a change. */
+  /** A change made it start over. */
   const [again, setAgain] = useState(0);
   useEffect(() => {
     if (!again) return;
@@ -148,13 +153,10 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
       next.current = null;
       try {
         const { session, cast, seeded } = now.current;
-        const generation = await changeEffect(session!, { cast, seeded, ...change });
+        const near = await follow(p, change.rate, (shown) => changeEffect(session!, { cast, seeded, ...change, shown }), () => player.current === p);
         if (player.current !== p) continue;
         setFault(null);
-        if (change.rate) p.rate = change.rate;
-        // To catch up with the moment shown could take minutes.
-        p.again(generation);
-        setAgain((n) => n + 1);
+        setAgain((n) => (near ? 0 : n + 1));
         while (player.current === p && p.waits) await new Promise(requestAnimationFrame);
       } catch (e) {
         if (player.current === p) setFault(text(e));
@@ -167,49 +169,68 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
     void drain();
   };
 
-  // Another effect: its pictures first, then it plays from the start.
+  // Another effect: its pictures first, then it plays from the start. A changed one goes on where it was.
+  const moment = useRef<Moment | null>(null);
   useEffect(() => {
     let live = true;
-    setHud(EMPTY);
-    alive.set([]);
+    const was = kept ? moment.current : null;
     next.current = null;
-    changed.current = false;
     setAgain(0);
     setFault(null);
-    setRate(60);
-    setCast(1);
-    scene.current?.clear();
-    setLoading(session != null);
-    if (session == null) return;
-    const gone: string[] = [];
-    const lost = (e: unknown) => (gone.push(text(e)), null);
+    if (!was) {
+      moment.current = null;
+      setHud(EMPTY);
+      alive.set([]);
+      changed.current = false;
+      setRate(60);
+      setCast(1);
+      scene.current?.clear();
+      setLoading(session != null);
+    }
+    if (session == null) return scene.current?.clear();
+    const missed: string[] = [];
+    const lost = (e: unknown) => (missed.push(text(e)), null);
     const load = Promise.all(info.textures.map((t, i) => (t.error ? null : fetchTexture(session, i).catch(lost))));
     const models = Promise.all(info.models.map((_, i) => fetchParts(session, i).catch(lost)));
-    void Promise.all([load, models]).then(([textures, models]) => {
+    // The new session knows nothing yet of what was set by hand.
+    const send = async (was: Moment) => {
+      const { cast, seeded, without, hand, ends, how } = now.current;
+      const all = { rate: was.rate, cast, seeded, points: placedPoints(hand), off: without };
+      if (ends != null) {
+        await changeEffect(session, all);
+        await stopEffect(session, ends, how);
+      }
+      return changeEffect(session, { ...all, shown: was.shown });
+    };
+    void Promise.all([load, models]).then(async ([textures, models]) => {
       const s = scene.current;
       if (!live || !s) return;
-      setLoading(false);
-      try {
-        s.load(info, textures, models);
-      } catch (e) {
-        setFault(`The effect cannot be drawn: ${text(e)}`);
-        return;
-      }
-      if (gone.length) setFault(gone[0]);
-      s.aim(info.probe);
       const p = new Player((from, count) => fetchFrames(session, from, count));
-      p.speed = speed;
+      const stage = { load: () => s.load(info, textures, models), show: s.show.bind(s), aim: s.aim.bind(s) };
+      try {
+        const near = await enter(stage, p, info.probe, was, send, () => new Promise(requestAnimationFrame), () => live);
+        if (!live) return;
+        setAgain(near ? 0 : 1);
+      } catch (e) {
+        if (live) setFault(`The effect cannot be drawn: ${text(e)}`);
+        return;
+      } finally {
+        if (live) setLoading(false);
+      }
+      if (missed.length) setFault(missed[0]);
+      p.speed = now.current.speed;
       player.current = p;
       void drain();
     });
     return () => {
       live = false;
+      if (player.current) moment.current = momentOf(player.current);
       player.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info]);
 
-  // Parts turned off and points moved by hand: the effect plays again from its start.
+  // Parts turned off and points moved by hand.
   const changed = useRef(false);
   const before = useRef(hand);
   useEffect(() => {
@@ -219,7 +240,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
     changed.current = true;
     const go = () => send({ off: without, points: placedPoints(hand) });
     if (!dragged) return go();
-    // While a point is dragged the old one plays on, or only its first frame would be seen.
+    // While a point is dragged the old one plays on, or one that starts over would show only its first frame.
     const timer = setTimeout(go, SETTLE * 1000);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -236,8 +257,8 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
       last = now;
       since += passed;
       const [p, s] = [player.current, scene.current];
-      if (!s || closing.current) return;
-      if (p?.advance(passed)) s.show(p.frame);
+      if (!s) return;
+      if (!closing.current && p?.advance(passed)) s.show(p.frame);
       s.draw();
       for (const r of places.current) {
         const pin = pins.current.get(r.point);
@@ -245,7 +266,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
         if (pin) pin.style.visibility = at ? "visible" : "hidden";
         if (pin && at) pin.style.transform = `translate(${at[0]}px, ${at[1]}px)`;
       }
-      if (!p || since < HUD) return;
+      if (!p || closing.current || since < HUD) return;
       since = 0;
       const f = p.frame;
       const w = waiting.current;
@@ -323,7 +344,7 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
   };
 
   const end = info.probe?.ends != null ? Math.max(1, Math.round(info.probe.ends * rate)) : null;
-  const off = session == null || busy || loading;
+  const off = session == null || busy || loading || !!gone;
   return (
     <div className="efx-stage" onKeyDown={keys}>
       <div className="efx-view" tabIndex={0} aria-label="Effect. Drag to turn, right drag to move, wheel to zoom. Space plays and pauses.">
@@ -345,13 +366,13 @@ export default function EffectStage({ info, alone, active, busy, none, seen, off
             ))}
           </div>
         )}
-        {(fault || hud.fault || (none && !hud.drawn)) && (
+        {(gone || fault || hud.fault || (none && !hud.drawn)) && (
           <div className="efx-over" role="status">
-            <p>{fault ?? hud.fault ?? none}</p>
+            <p>{gone ? `With this change the effect cannot be opened, so the picture is the one before it: ${gone}` : (fault ?? hud.fault ?? none)}</p>
           </div>
         )}
         <div className="efx-notes" role="status">
-          {again > 0 && !fault && <div className="efx-note">Plays from the start again, with your change.</div>}
+          {again > 0 && !fault && <div className="efx-note">Your change is in. It plays from the start, as going on from here would take too long.</div>}
           {loading && <div className="efx-note">Loading its textures and models…</div>}
           {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
           {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen === "no VPK open" ? "open a mod or the game's pak01_dir.vpk first" : unseen}.</div>}

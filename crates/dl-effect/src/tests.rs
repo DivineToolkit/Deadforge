@@ -5,7 +5,7 @@ use s2_kv3::{Node, Val, WireType};
 use crate::driving::{Ends, Kind, Set, Use};
 use crate::info::{Cut, EffectInfo, Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
 use crate::testutil::*;
-use crate::{read_entries, tree, Cast, Change, Effect, Ending, Files, Index, Joint, Off, Placed, Role, Stop, Tables};
+use crate::{read_entries, tree, Cast, Change, Changed, Effect, Ending, Files, Index, Joint, Off, Placed, Role, Stop, Tables};
 
 fn open(files: Arc<Memory>) -> Effect {
     Effect::open(PATH, files, Some(Tables::stand_in()), None, Role::default()).unwrap()
@@ -184,20 +184,41 @@ fn going_back_gives_the_same_frames() {
 fn a_change_starts_over_under_a_new_number() {
     let s = open(files(burst(64, GLOW))).play().unwrap().unwrap();
     let before = s.frames(1, 1).unwrap();
-    assert_eq!(s.change(Change { rate: Some(144.0), cast: None, ..Change::default() }), Ok(1));
+    assert_eq!(s.change(Change { rate: Some(144.0), cast: None, ..Change::default() }).unwrap().generation, 1);
     let (generation, frames) = read(&s.frames(1, 1).unwrap());
     assert_eq!(generation, 1);
     assert!((frames[0].seconds - 1.0 / 144.0).abs() < 1e-6);
-    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(2)), ..Change::default() }), Ok(2));
+    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(2)), ..Change::default() }).unwrap().generation, 2);
     assert_ne!(s.frames(1, 1).unwrap()[8..], before[8..]);
-    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(1)), ..Change::default() }), Ok(3));
+    assert_eq!(s.change(Change { rate: Some(60.0), cast: Some(Cast::Game(1)), ..Change::default() }).unwrap().generation, 3);
     assert_eq!(s.frames(1, 1).unwrap()[8..], before[8..]);
     // Larger bursts get their values in groups of four; a seeded effect one particle at a time.
-    assert_eq!(s.change(Change { rate: None, cast: Some(Cast::Seeded(1)), ..Change::default() }), Ok(4));
+    assert_eq!(s.change(Change { rate: None, cast: Some(Cast::Seeded(1)), ..Change::default() }).unwrap().generation, 4);
     assert!(s.frames(1, 1).unwrap()[8..] != before[8..]);
     for bad in [0.0, f32::NAN, 1e9] {
         assert!(s.change(Change { rate: Some(bad), cast: None, ..Change::default() }).is_err());
     }
+}
+
+#[test]
+fn a_change_goes_on_from_the_moment_shown_when_that_costs_little() {
+    let s = open(files(burst(64, GLOW))).play().unwrap().unwrap();
+    let change = |shown: f64, rate: f32| Change { rate: Some(rate), cast: Some(Cast::Game(2)), shown: Some(shown), ..Change::default() };
+    assert_eq!(s.change(change(20.0 / 60.0, 60.0)), Ok(Changed { generation: 1, tick: 20, caught_up: true }));
+    let late = s.frames(20, 1).unwrap();
+    // As if it had been played with the change from its start.
+    s.frames(0, 1).unwrap();
+    assert_eq!(s.frames(20, 1).unwrap(), late);
+    // The same moment at another rate.
+    assert_eq!(s.change(change(20.0 / 60.0, 144.0)), Ok(Changed { generation: 2, tick: 48, caught_up: true }));
+    // Too far on: from the start, and no refusal.
+    assert_eq!(s.change(change(1e9, 60.0)), Ok(Changed { generation: 3, tick: 0, caught_up: false }));
+    assert_eq!(read(&s.frames(0, 1).unwrap()).0, 3);
+    // Few steps, each with much to do.
+    let mut many = burst(20_000, GLOW);
+    many.retain(|(k, _)| *k != "m_Operators");
+    let s = open(files(many)).play().unwrap().unwrap();
+    assert_eq!(s.change(change(60.0, 60.0)), Ok(Changed { generation: 1, tick: 0, caught_up: false }));
 }
 
 #[test]
@@ -460,6 +481,11 @@ fn a_parent_plays_together_with_what_it_starts() {
     let kid = "particles/kid.vpcf_c";
     assert_eq!(members, [(PATH, vec![], 0.0), (kid, vec![0], 0.25), (kid, vec![1], 0.0)]);
     assert_eq!(j.info.members.iter().map(|m| m.at_end).collect::<Vec<_>>(), [false, false, true]);
+    // Each tells of its parts and settings what its file alone tells.
+    for m in &j.info.members {
+        assert_eq!(m.lists, Effect::open(&m.path, family(false), Some(Tables::stand_in()), None, Role::default()).unwrap().info.lists);
+        assert!(m.lists.iter().flat_map(|l| &l.parts).any(|p| !p.settings.is_empty()));
+    }
     let numbers: Vec<_> = j.info.renderers.iter().map(|r| (r.system, r.index)).collect();
     assert_eq!((numbers.as_slice(), j.info.textures.len()), (&[(0, 0), (1, 1), (2, 2)][..], 1));
     assert_eq!((j.info.counts.exact, j.info.counts.missing, j.info.exact), (15, 0, false));

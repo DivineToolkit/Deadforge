@@ -50,7 +50,9 @@
 .efx-dice { display: inline-flex; align-items: center; gap: 6px; }
 
 .efx-report { width: 350px; flex: none; overflow: auto; padding: 12px 14px 20px; border-left: 1px solid var(--line); background: var(--panel); user-select: text; }
-.efx-report section + section { margin-top: 18px; }
+/* The open editor lists the same parts. */
+.efx-report:has(.fxe-start[aria-expanded="true"]) .efx-parts { display: none; }
+.efx-report section + section, .efx-report section + .efx-parts, .efx-parts + section { margin-top: 18px; }
 .efx-report h3 { display: flex; gap: 6px; margin: 0 0 4px; font-size: 13px; font-weight: 650; }
 .efx-report ul { list-style: none; margin: 0; padding: 0; }
 .efx-report p { margin: 0 0 6px; }

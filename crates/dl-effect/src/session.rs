@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use s2_particle::List;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::body::Body;
 use crate::carry::Carrier;
@@ -25,12 +25,14 @@ const MAX_FRAMES: u32 = 64;
 const MAX_SAVED_BYTES: usize = 64 * 1024 * 1024;
 /// Steps a jump may need from the nearest saved state.
 const MAX_JUMP: u32 = 40_000;
+/// What it may cost to catch up with the moment shown after a change: steps, and time.
+const CATCH_UP: (u32, Duration) = (4_000, Duration::from_millis(150));
 const FIRST_RATE: f32 = 60.0;
 const FIRST_CAST: Cast = Cast::Game(1);
 
 const GONE: &str = "The simulation of this effect stopped because of a fault. Open the effect again.";
 
-/// What the page can change while an effect plays; the effect starts over.
+/// What the page can change while an effect plays; the effect is simulated from its start again.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Change {
     /// Frames simulated a second.
@@ -40,6 +42,19 @@ pub struct Change {
     pub points: Option<Vec<Placed>>,
     /// Every part that is turned off.
     pub off: Option<Vec<Off>>,
+    /// Seconds into the effect to go on from, when that costs little.
+    pub shown: Option<f64>,
+}
+
+/// How an effect goes on after a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Changed {
+    /// The number its frames carry from now on.
+    pub generation: u32,
+    /// The frame it goes on from.
+    pub tick: u32,
+    /// False when the moment asked for costs too much, so that it plays from its start.
+    pub caught_up: bool,
 }
 
 /// A control point placed by hand.
@@ -81,7 +96,7 @@ pub struct Stop {
 
 enum Ask {
     Frames { from: u32, count: u32, reply: SyncSender<Result<Vec<u8>, String>> },
-    Change { change: Change, reply: SyncSender<Result<u32, String>> },
+    Change { change: Change, reply: SyncSender<Result<Changed, String>> },
     Stop { stop: Option<Stop>, reply: SyncSender<Result<u32, String>> },
 }
 
@@ -124,8 +139,8 @@ impl Session {
         self.ask(|reply| Ask::Frames { from, count, reply })
     }
 
-    /// Starts the effect over with other settings; returns the number its frames carry from now on.
-    pub fn change(&self, change: Change) -> Result<u32, String> {
+    /// Plays the effect with other settings from now on.
+    pub fn change(&self, change: Change) -> Result<Changed, String> {
         self.ask(|reply| Ask::Change { change, reply })
     }
 
@@ -263,7 +278,7 @@ impl Runner {
         }
     }
 
-    fn change(&mut self, change: Change) -> Result<u32, String> {
+    fn change(&mut self, change: Change) -> Result<Changed, String> {
         let rate = change.rate.unwrap_or(self.rate);
         if !(10.0..=1000.0).contains(&rate) {
             return Err("The preview runs 10 to 1000 frames a second.".into());
@@ -277,11 +292,25 @@ impl Runner {
         let state = begin(&playing, (&self.tables, &self.scene), cast, &self.starts, &self.stand, &hand)?;
         self.saved = Saved::new(state.clone(), playing.max_particles());
         self.carriers = playing.carriers().0;
+        // The same frame is another moment at another rate.
+        self.stop = self.stop.filter(|_| rate == self.rate);
         (self.rate, self.cast, self.tick, self.state, self.playing, self.hand) = (rate, cast, 0, state, playing, hand);
-        // The same frame is another moment now.
-        self.stop = self.stop.filter(|_| change.rate.is_none());
         self.generation = self.generation.wrapping_add(1);
-        Ok(self.generation)
+        let caught_up = change.shown.is_none_or(|s| self.catch_up((s * f64::from(rate)).round() as u32, CATCH_UP));
+        Ok(Changed { generation: self.generation, tick: self.tick, caught_up })
+    }
+
+    /// Steps from the start to `tick`; stays at the start when that costs more than `most`.
+    fn catch_up(&mut self, tick: u32, most: (u32, Duration)) -> bool {
+        let started = Instant::now();
+        while self.tick < tick {
+            if tick > most.0 || started.elapsed() >= most.1 {
+                (self.tick, self.state) = self.saved.states[0].clone();
+                return false;
+            }
+            self.step();
+        }
+        true
     }
 
     fn stop(&mut self, stop: Option<Stop>) -> Result<u32, String> {

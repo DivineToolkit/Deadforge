@@ -22,7 +22,7 @@ mod units;
 pub use body::Body;
 pub use info::{EffectInfo, JointInfo};
 pub use open::{Effect, Joint, Role};
-pub use session::{Change, Off, Placed, Session, Stop};
+pub use session::{Change, Changed, Off, Placed, Session, Stop};
 pub use sim::{Cast, Ending, Tables};
 pub use texture::MOST_PIXELS;
 pub use tree::{read_entries, tree, Entry, Index, Node};

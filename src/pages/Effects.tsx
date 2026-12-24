@@ -10,7 +10,7 @@ import EffectReport, { Facts, VERDICT } from "../effects/EffectReport";
 import EffectStage from "../effects/EffectStage";
 import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
-import { nothingSeen, verdict, wantsHero, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
+import { madeAlike, nothingSeen, verdict, wantsHero, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectName, type EffectFile } from "../effects/list";
 import { Live } from "../effects/live";
 import type { Hand } from "../effects/points";
@@ -27,7 +27,10 @@ import "../effects/effects.css";
  *  chosen, on the one whose ability it is. */
 type At = { path: string; place: number[]; together: boolean; use?: number; hero?: string };
 type Root = Node & { uses: Use[]; uses_fault: string | null };
-type Open = { at: At; tree: Root; info: EffectInfo | null; joint: JointInfo | null };
+/** `again`: the same as before, after an edit. */
+type Open = { at: At; tree: Root; info: EffectInfo | null; joint: JointInfo | null; again?: boolean };
+/** The same effect, played the same way. */
+const sameAt = (a: At, b: At) => a.path === b.path && placeKey(a.place) === placeKey(b.place) && a.together === b.together && a.use === b.use && a.hero === b.hero;
 
 const NOTHING_OFF: Off[] = [];
 const NOTHING_PLACED: Hand = {};
@@ -63,13 +66,18 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const turn = useRef(0);
   const session = useRef<number | null>(null);
 
-  const go = useCallback(async (at: At, tree?: Root) => {
+  const last = useRef<Open | null>(null);
+  last.current = open;
+
+  /** `edited`: what plays may have changed, and is not another effect. */
+  const go = useCallback(async (at: At, tree?: Root, edited = false) => {
     const mine = ++turn.current;
     setPicked(at);
     setBusy(true);
-    setFault(null);
+    if (!edited) setFault(null);
+    let root = tree;
     try {
-      const root = tree ?? (await readTree(at.path));
+      root ??= await readTree(at.path);
       if (mine !== turn.current) return;
       const way = wayTo(root, at.place);
       // After an edit the way down may be shorter.
@@ -79,22 +87,32 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       const [info, joint] = at.together ? [null, await openTogether(path, inexact.current, by, at.hero ?? null)] : [await openEffect(path, inexact.current, by, at.hero ?? null), null];
       if (mine !== turn.current) return;
       session.current = (joint ?? info)!.session;
-      setOff(NOTHING_OFF);
-      setHand(NOTHING_PLACED);
-      setShown(ALL_SHOWN);
-      setEnds(null);
-      setSeeded(false);
+      const before = last.current;
+      const played = before && (before.joint ?? before.info);
+      const again = edited && !!played && sameAt(before.at, { ...at, place });
+      // A part that was turned off here may be another one now.
+      if (!again || !madeAlike(played, (joint ?? info)!)) {
+        setOff(NOTHING_OFF);
+        setShown(ALL_SHOWN);
+      }
+      if (!again) {
+        setHand(NOTHING_PLACED);
+        setEnds(null);
+        setSeeded(false);
+      }
       setBroken(false);
+      setFault(null);
       setPicked({ ...at, place });
-      setOpen({ at: { ...at, place }, tree: root, info, joint });
+      setOpen({ at: { ...at, place }, tree: root, info, joint, again });
       remember({ effect: at.path });
     } catch (e) {
       if (mine !== turn.current) return;
       // It may still play when only the tree of the new one could not be read.
       if (session.current != null) void closeEffect(session.current).catch(() => {});
       session.current = null;
-      // The tree stays, to go back to a system that opens.
-      setOpen((o) => (o && tree ? { at, tree, info: null, joint: null } : null));
+      // The tree stays, to go back to a system that opens, and the editor, to undo what broke it.
+      const here = root;
+      setOpen((o) => (edited && o && sameAt(o.at, at) ? { ...o, tree: here ?? o.tree } : here ? { at, tree: here, info: null, joint: null } : null));
       setFault(String(e));
     }
     setBusy(false);
@@ -102,18 +120,18 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const openPath = useCallback((path: string) => void go({ path, place: [], together: false }), [go]);
 
   // Another mod, or an edit made on another page: the open effect may have changed.
-  const old = useRef(false);
+  const old = useRef<"edited" | "another" | null>(null);
   const [edits, setEdits] = useState(0);
   useEffect(() => {
     const changed = () => {
-      old.current = true;
+      old.current ??= "edited";
       setEdits((n) => n + 1);
     };
     window.addEventListener("df-edits", changed);
     return () => window.removeEventListener("df-edits", changed);
   }, []);
   useEffect(() => {
-    old.current = true;
+    old.current = "another";
     forgetStills();
   }, [epoch]);
 
@@ -170,8 +188,9 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   }, [active, list]);
   useEffect(() => {
     if (!active || !old.current) return;
-    old.current = false;
-    if (picked) void go(picked);
+    const edited = old.current === "edited";
+    old.current = null;
+    if (picked) void go(picked, undefined, edited);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch, edits]);
   useEffect(
@@ -257,7 +276,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             <span className="muted small efx-path">{path}</span>
           </header>
         )}
-        {fault ? (
+        {fault && !play ? (
           <div className="empty-page">
             <div className="empty-card">
               <h1>This effect cannot be opened</h1>
@@ -265,14 +284,14 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             </div>
           </div>
         ) : play ? (
-          <EffectStage info={play} alone={info} active={active} busy={busy} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
+          <EffectStage info={play} alone={info} active={active} busy={busy} again={!!open?.again} gone={fault} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
         ) : (
           !picked && (
             <div className="empty-page">
               <div className="empty-card">
                 <h1>Effects</h1>
                 <p>Pick an effect on the left to watch it play by the game's own rules and to see which systems, emitters, operators and renderers it is made of.</p>
-                <p className="muted small">Where the preview cannot follow the game yet, it says so and names the part. Nothing here changes your mod.</p>
+                <p className="muted small">Where the preview cannot follow the game yet, it says so and names the part. Watching changes nothing; “Edit this effect” on the right puts your changes into the mod.</p>
               </div>
             </div>
           )
@@ -316,7 +335,11 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               <EffectUse uses={tree.uses} fault={tree.uses_fault} chosen={open.at.use} choose={(use) => void go({ ...open.at, use }, tree)} abilities={abilities} busy={busy} />
               {play.on_hero && <EffectHero hero={play.hero} names={names} choose={(hero) => void go({ ...open.at, hero }, tree)} busy={busy} />}
               {play.session != null && <EffectPoints info={play} hand={hand} setHand={setHand} />}
-              {info && <EffectParts info={info} edit={{ off, setOff, shown, setShown }} find={setSearch} />}
+              {info && (
+                <div className="efx-parts">
+                  <EffectParts info={info} edit={{ off, setOff, shown, setShown }} find={setSearch} />
+                </div>
+              )}
               {info && <Facts info={info} />}
             </div>
           )}

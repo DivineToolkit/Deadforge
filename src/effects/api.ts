@@ -30,9 +30,11 @@ export const fetchParts = async (session: number, model: number) => readModel(aw
 /** A part to play without: the system, the member of the file with its list, and its position there. */
 export type Off = { system: number; list: string; index: number };
 export type Placed = { point: number; at: Vec3 };
-export type Change = { rate?: number; cast?: number; seeded: boolean; points?: Placed[]; off?: Off[] };
-/** Starts the effect over; returns the number its frames carry from now on. `seeded` says how `cast` is meant. */
-export const changeEffect = (session: number, change: Change) => invoke<number>("effect_change", { session, change });
+export type Change = { rate?: number; cast?: number; seeded: boolean; points?: Placed[]; off?: Off[]; shown?: number };
+/** `tick`: the frame it goes on from. `caught_up`: false when the moment shown costs too much, so that it starts over. */
+export type Changed = { generation: number; tick: number; caught_up: boolean };
+/** Plays the effect with other settings from now on. `seeded` says how `cast` is meant, `shown` the seconds to go on from. */
+export const changeEffect = (session: number, change: Change) => invoke<Changed>("effect_change", { session, change });
 /** `full`: what lives plays out and the ending begins. `gone`: all of it vanishes. */
 export type Ending = "full" | "gone";
 /** Tells the effect to end at frame `at`, or not at all; returns the number its frames carry from now on. */

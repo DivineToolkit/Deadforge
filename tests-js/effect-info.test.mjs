@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countParts, countText, differences, jointNotes, nothingSeen, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, differences, jointNotes, madeAlike, nothingSeen, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
 const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "open", filed: null, code: null, hint: null, attach: null });
@@ -17,6 +17,17 @@ const info = (more = {}) => ({
   probe: { ends: 1, most_alive: 3, most_drawn: 3, reach: 10, distance: 40, lit: false },
   ...more,
 });
+test("what is turned off stays off only while the parts are the same", () => {
+  const lists = (...classes) => [{ key: "m_Operators", name: "Operators", parts: classes.map((c, index) => ({ ...part(c), index })) }];
+  const one = (...c) => ({ path: "a", lists: lists(...c) });
+  const joint = (...c) => ({ members: [{ path: "a", place: [], lists: lists(...c) }] });
+  for (const made of [one, joint]) {
+    assert.equal(madeAlike(made("X", "Y"), made("X", "Y")), true);
+    assert.equal(madeAlike(made("X", "Y"), made("Y")), false);
+  }
+  assert.equal(madeAlike(one("X"), joint("X")), false);
+});
+
 const unseen = { ends: null, most_alive: 0, most_drawn: 0, reach: 0, distance: 40, lit: false };
 
 test("the parts are counted; what the file turns off does not count", () => {

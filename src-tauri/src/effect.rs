@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use dl_effect::{
-    driving, read_entries, Body, Cast, Change, Effect, EffectInfo, Ending, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Role, Session, Stop,
-    Tables, MOST_PIXELS,
+    driving, read_entries, Body, Cast, Change, Changed, Effect, EffectInfo, Ending, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Role, Session,
+    Stop, Tables, MOST_PIXELS,
 };
 use s2_kv3::Value;
 use s2_vpk::{Layers, VpkArchive};
@@ -398,14 +398,16 @@ pub struct ChangeArg {
     seeded: bool,
     points: Option<Vec<Placed>>,
     off: Option<Vec<Off>>,
+    /// Seconds into the effect to go on from, when that costs little.
+    shown: Option<f64>,
 }
 
-/// Starts the effect over with other settings; returns the number its frames carry now.
+/// Plays the effect with other settings from now on.
 #[tauri::command(async)]
-pub fn effect_change(session: u32, change: ChangeArg, state: State<AppState>) -> Result<u32, String> {
-    let ChangeArg { rate, cast, seeded, points, off } = change;
+pub fn effect_change(session: u32, change: ChangeArg, state: State<AppState>) -> Result<Changed, String> {
+    let ChangeArg { rate, cast, seeded, points, off, shown } = change;
     let cast = cast.map(|n| if seeded { Cast::Seeded(n) } else { Cast::Game(n) });
-    self::session(&state, session)?.change(Change { rate, cast, points, off })
+    self::session(&state, session)?.change(Change { rate, cast, points, off, shown })
 }
 
 /// Tells the effect to end at frame `at`, or not at all; returns the number its frames carry now.

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Player } from "../src/effects/player.ts";
+import { enter, follow, momentOf } from "../src/effects/change.ts";
 
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -102,17 +103,67 @@ test("frames that carry an older number are left out, even when they were asked 
   assert.equal(p.frame, null);
 });
 
-test("a changed effect plays from its start, also when it was paused late", async () => {
+const always = () => true;
+/** The backend's answer to a change: it catches up with at most `most` frames. */
+const answers = (b, most, rate = 60) => async (shown) => {
+  const tick = Math.round(shown * rate);
+  return { generation: ++b.generation, tick: tick > most ? 0 : tick, caught_up: tick <= most };
+};
+/** A stage that writes down what is done to it. */
+const stage = () => {
+  const s = { did: [] };
+  return Object.assign(s, { load: () => s.did.push("load"), aim: () => s.did.push("aim"), show: (f) => s.did.push(f && f.tick) });
+};
+
+test("a change goes on from the moment shown, the old picture until then", async () => {
+  const b = backend();
+  const p = new Player(b.fetch);
+  p.seek(90);
+  await run(p, 0.1);
+  p.playing = false;
+  const [at, before] = [p.tick, p.frame];
+  assert.equal(await follow(p, undefined, answers(b, 4000), always), true);
+  assert.equal(p.frame, before);
+  assert.deepEqual([(await run(p, 0.2))[0], p.tick, p.playing], [at, at, false]);
+  // The same moment at another rate.
+  assert.equal(await follow(p, 120, answers(b, 4000, 120), always), true);
+  await run(p, 0.1);
+  assert.deepEqual([p.tick, p.frame.tick, p.rate], [at * 2, at * 2, 120]);
+});
+
+test("a change too far on plays from the start, also when it was paused", async () => {
   const b = backend();
   const p = new Player(b.fetch);
   p.seek(50_000);
   await run(p, 0.1);
   p.playing = false;
-  [b.asked, b.generation] = [[], 1];
-  p.again(1);
-  const seen = await run(p, 0.2);
-  assert.deepEqual([seen[0], p.playing, p.fault], [0, true, null]);
+  b.asked = [];
+  assert.equal(await follow(p, undefined, answers(b, 4000), always), false);
+  assert.deepEqual([(await run(p, 0.2))[0], p.playing, p.fault], [0, true, null]);
   assert.ok(b.asked.every(([from]) => from < 100), "nothing is caught up with");
+});
+
+test("only opening an effect moves the view; an edited one shows its first frame at once", async () => {
+  const b = backend();
+  const old = new Player(b.fetch);
+  let s = stage();
+  assert.equal(await enter(s, old, null, null, assert.fail, settle, always), true);
+  assert.deepEqual(s.did, ["load", "aim"]);
+  old.seek(90);
+  await run(old, 0.1);
+  old.playing = false;
+  const was = momentOf(old);
+  for (const [most, first, playing] of [[4000, old.tick, false], [10, 0, true]]) {
+    const p = new Player(b.fetch);
+    const send = answers(b, most);
+    s = stage();
+    assert.equal(await enter(s, p, null, was, (w) => send(w.shown), settle, always), first > 0);
+    assert.deepEqual([s.did, p.playing], [["load", first], playing]);
+  }
+  // Another one was opened meanwhile.
+  s = stage();
+  await enter(s, new Player(b.fetch), null, was, (w) => answers(b, 4000)(w.shown), settle, () => false);
+  assert.deepEqual(s.did, []);
 });
 
 test("stepping stops the clock and moves one frame either way", async () => {

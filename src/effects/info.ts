@@ -202,6 +202,13 @@ export type JointInfo = Playable & {
   members: { path: string; place: number[]; delay: number; at_end: boolean; lists: PartList[] }[];
 };
 
+/** Whether both are made of the same parts in the same places: then what is turned off or left out still means the same. */
+export function madeAlike(a: EffectInfo | JointInfo, b: EffectInfo | JointInfo): boolean {
+  const lists = (l: PartList[]) => l.map((l) => [l.key, l.parts.map((p) => [p.index, p.class])]);
+  const made = (i: EffectInfo | JointInfo) => JSON.stringify("members" in i ? i.members.map((m) => [m.path, m.place, lists(m.lists)]) : [i.path, lists(i.lists)]);
+  return made(a) === made(b);
+}
+
 export type Counts = Record<PartState, number>;
 
 export function countParts(info: Pick<EffectInfo, "lists">): Counts {

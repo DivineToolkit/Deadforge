@@ -1,4 +1,5 @@
 // Plays frames the backend simulates: asks for them ahead of time and shows them on the page's own clock.
+import type { Changed } from "./api";
 import type { Frame, FramePacket } from "./packet";
 
 export type Fetch = (from: number, count: number) => Promise<FramePacket>;
@@ -73,10 +74,21 @@ export class Player {
     this.seek(tick);
   }
 
-  /** The effect is another one now: it plays from its first moment, also when it was paused. */
-  again(generation: number) {
-    this.changed(generation, 0);
-    this.playing = true;
+  /** The effect is another one now. One that could not catch up plays from its start, also when it was paused. */
+  again(to: Changed) {
+    this.changed(to.generation, to.tick);
+    if (!to.caught_up) this.playing = true;
+  }
+
+  /** The seconds into the effect that are shown. */
+  get shown() {
+    return this.tick / this.rate;
+  }
+
+  /** Waits for the first frame; false when none comes. */
+  async first(frame: () => Promise<unknown>): Promise<boolean> {
+    while (this.waits && !this.advance(0)) await frame();
+    return !this.fault;
   }
 
   step(by: number) {
