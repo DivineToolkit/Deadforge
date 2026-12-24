@@ -65,6 +65,23 @@ export const movedText = (ours?: boolean) =>
 /** The opened file is a pack this app installed: it has changes in it already. `emptied`: you saved without them since, so they are set aside. */
 export type OwnPack = { at?: number; from?: string; has_saved: boolean; emptied?: boolean; base: boolean; parts?: boolean; newer: boolean };
 
+/** What `test_in_game` answers. `put_back`: files another program had taken out of your pack. */
+export type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; late?: string; put_back?: string[]; dropped?: string[]; unrecorded?: string; launched: boolean };
+
+/** What the pack to `name` did. */
+export function installedText(r: TestResult, name: string): string {
+  const back = r.put_back ?? [];
+  const more = back.length - 3;
+  return (
+    `Installed ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).` +
+    (r.backup ? ` The old file is kept as ${r.backup}.` : "") +
+    (back.length ? ` Another program had taken files out of your pack, and they are in it again: ${back.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}.` : "") +
+    (r.late ? ` Another program wrote ${name} while Deadforge was packing. What it wrote is not in your pack: it is kept as ${r.late}.` : "") +
+    (r.dropped ? ` Deleted from your older packs: ${r.dropped.join(", ")}.` : "") +
+    (r.unrecorded ? ` Deadforge could not note that this pack is yours, so it will be listed as another file (${r.unrecorded}).` : "")
+  );
+}
+
 const ADDS = "Start from this file as it is: further changes add to what is in it.";
 
 /** What to ask after a mod was opened; null = nothing. `restore` brings the saved changes back. */
@@ -79,10 +96,12 @@ export function savedQuestion(s: { unloaded_save?: boolean; other_mod?: boolean;
 function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack }): Question | null {
   const own = s.own_pack;
   const on = own?.at ? ` on ${when(own.at)}` : "";
+  // Without the time there is no note of this very file.
+  const itIs = on ? `It is the pack Deadforge installed${on}.` : "It is a pack with your changes in it, but Deadforge has no note of installing exactly this file: another program may have changed it.";
   const start = { id: "start", label: "Start from this file as it is" };
   const notNow = { id: "later", label: "Not now" };
   if (own?.has_saved) {
-    const text = [`It is the pack Deadforge installed${on}.${own.newer ? " What you saved after that is not in it." : ""}`];
+    const text = [`${itIs}${own.newer ? " What you saved after that is not in it." : ""}`];
     if (own.base) text.push("Keep editing them: your changes go on the file as it was before them. Nothing is applied twice, and you can undo them.");
     else if (own.parts) text.push("The file from before them comes in several files. To keep editing your changes, choose Not now, put that file back (Backups, where you pack), then press Restore.");
     else text.push("There is no whole copy of the file from before your changes, so they can't be taken out of it again.");
@@ -93,7 +112,7 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
     return { title: "This file already contains your saved changes", text: text.join("\n\n"), choices };
   }
   if (own?.emptied) {
-    const text = [`It is the pack Deadforge installed${on}. After that you saved with no changes left, so the changes in it were set aside. You can bring them back under Backups, where you pack.`];
+    const text = [`${itIs} After that you saved with no changes left, so the changes in it were set aside. You can bring them back under Backups, where you pack.`];
     if (own.base) text.push("Go on without them: you go on from the file as it was before your changes.");
     text.push(ADDS);
     const without = own.base ? [{ id: "restore", label: "Go on without them" }] : [];

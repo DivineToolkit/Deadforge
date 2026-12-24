@@ -1947,3 +1947,31 @@ fn a_pack_of_this_session_with_changes_on_it_is_kept_when_a_backup_is_put_back()
     h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })).ok();
     assert!(super::backups::of(&pak).iter().any(|p| packed_color(p) == once), "the pack the changes lay on is gone");
 }
+
+#[test]
+fn a_file_taken_out_of_our_pack_is_told_when_it_comes_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    installed(&f, &pak);
+    let v = s2_vpk::VpkArchive::open(&pak).unwrap();
+    let files: Vec<(String, Vec<u8>)> = v.entries().iter().filter(|e| e.path() != MODEL).map(|e| (e.path().to_string(), v.read(e).unwrap())).collect();
+    drop(v);
+    s2_vpk::write_vpk(&pak, &files).unwrap();
+    let theirs = std::fs::read(&pak).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    assert_eq!(state(&h)["own_pack"].get("at"), None);
+    h.call("edits_load", json!({})).ok();
+    let r = pack_now(&h);
+    assert_eq!(r["put_back"], json!([MODEL]));
+    assert!(paths(&pak).contains(&MODEL.to_string()));
+    assert!(backups(&pak, &theirs).iter().any(|b| b.1), "their version is kept");
+    // Only then.
+    assert_eq!(pack_now(&h).get("put_back"), None);
+    let s = session(&f, &pak, |h| {
+        h.call("edits_load", json!({})).ok();
+        pack_now(h)
+    });
+    assert_eq!(s.get("put_back"), None);
+}

@@ -3,9 +3,7 @@ import { bringBack, invoke, saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
-import { asideLine, backupChoices, backupsSize, editTotal, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
-
-type TestResult = { path: string; files: number; edited: number; bytes: number; backup: string | null; late?: string; dropped?: string[]; unrecorded?: string; launched: boolean };
+import { asideLine, backupChoices, backupsSize, editTotal, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice, type TestResult } from "../lib/pack";
 
 type Kept = ReturnType<typeof backupChoices>[number];
 
@@ -79,16 +77,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     try {
       const r = await invoke<TestResult>("test_in_game", { name, launch, omitBundledMedia: omitMedia });
       setModTitle(name, modName.trim());
-      setNote({
-        ok: true,
-        text:
-          `Installed ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).` +
-          (r.backup ? ` The old file is kept as ${r.backup}.` : "") +
-          (r.late ? ` Another program wrote ${name} while Deadforge was packing. Its file is not in your pack: it is kept as ${r.late}.` : "") +
-          (r.dropped ? ` Deleted from your older packs: ${r.dropped.join(", ")}.` : "") +
-          (r.unrecorded ? ` Deadforge could not note that this pack is yours, so it will be listed as another file (${r.unrecorded}).` : "") +
-          (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : ""),
-      });
+      setNote({ ok: true, text: installedText(r, name) + (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : "") });
       void load();
     } catch (e) {
       setNote({ ok: false, text: String(e) });

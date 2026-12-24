@@ -3468,6 +3468,9 @@ struct TestResult {
     /// Where the files are kept that another program put there while this was packed.
     #[serde(skip_serializing_if = "Option::is_none")]
     late: Option<String>,
+    /// Files that another program had taken out of our pack, and that are in it again.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    put_back: Vec<String>,
     /// Older packs of ours that were deleted from the backups.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     dropped: Vec<String>,
@@ -3508,9 +3511,13 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
     let mut late = Vec::new();
     let original = if base { backup.clone().map(Into::into) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
     let mut unrecorded = None;
+    let mut put_back = Vec::new();
     // Before the pack is there: a pack nobody noted could get its changes twice.
     let note = |pack: &VpkArchive| {
         let content = backups::content_of(pack);
+        if replacing_opened && !base {
+            put_back = backups::taken_out(&out, pack, layers.top());
+        }
         let on = original.as_ref().filter(|_| noted);
         let noted = on.map_or(Ok(()), |b| backups::note_installed(&save_dir, content.clone(), &out, layers.top(), b, save));
         unrecorded = noted.and(backups::remember(content, &out, layers.top(), &opened)).err();
@@ -3534,7 +3541,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         let url = format!("steam://rungameid/{}", dl_game::APP_ID);
         launched = std::process::Command::new("explorer").arg(&url).spawn().is_ok();
     }
-    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, late: backups::listing(&late), dropped, unrecorded, launched })
+    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, backup, late: backups::listing(&late), put_back, dropped, unrecorded, launched })
 }
 
 // ---- Replacing a model ------------------------------------------------------------------

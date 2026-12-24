@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asideLine, backupChoices, backupsSize, editList, editTotal, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
+import { asideLine, backupChoices, backupsSize, editList, editTotal, installedText, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
 
 const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0 };
 const info = (more) => ({ paks: [{ name: "pak01_dir.vpk" }, { name: "pak05_dir.vpk" }], opened: null, free: "pak02_dir.vpk", vpk: "C:/a.vpk", game: false, ...none, ...more });
@@ -108,6 +108,21 @@ test("a pack whose changes were set aside says where they are", () => {
   assert.deepEqual([q.choices.map((c) => c.id), q.choices[0].primary], [["later", "restore", "start"], true]);
   assert.match(savedQuestion({ own_pack: own, dirty: true }).text, /none of the changes made since.*Undo brings those back/);
   assert.deepEqual(savedQuestion({ own_pack: { ...own, base: false } }).choices.map((c) => c.id), ["later", "start"]);
+});
+
+test("a pack that another program changed is not called the one that was installed", () => {
+  for (const own of [{ has_saved: true, base: true, newer: false }, { has_saved: false, emptied: true, base: true, newer: false }]) {
+    assert.match(savedQuestion({ own_pack: { ...own, at: AT } }).text, /It is the pack Deadforge installed on 22 December/);
+    assert.match(savedQuestion({ own_pack: own }).text, /no note of installing exactly this file: another program may have changed it/);
+  }
+});
+
+test("an install says which files another program had taken out of your pack", () => {
+  const r = { path: "C:/addons/pak05_dir.vpk", files: 9, edited: 1, bytes: 1024, backup: null, launched: false };
+  assert.equal(installedText(r, "pak05_dir.vpk"), "Installed C:/addons/pak05_dir.vpk (9 files, 1 edited, 1 KB).");
+  assert.match(installedText({ ...r, put_back: ["a.vmdl_c"] }, ""), /had taken files out of your pack, and they are in it again: a\.vmdl_c\.$/);
+  assert.match(installedText({ ...r, put_back: ["a", "b", "c", "d", "e"] }, ""), /again: a, b, c and 2 more\.$/);
+  assert.match(installedText({ ...r, late: "C:/x.bak2, C:/x.bak3" }, "pak05_dir.vpk"), /wrote pak05_dir\.vpk while.*kept as C:\/x\.bak2, C:\/x\.bak3\./);
 });
 
 test("a save over changes that were not restored offers to keep both first", () => {
