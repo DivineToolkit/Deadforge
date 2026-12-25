@@ -350,6 +350,7 @@ fn reason(r: &engine::Reason) -> String {
     match r {
         engine::Reason::Class => "the preview does not run this class yet".into(),
         engine::Reason::Dropped => "the game drops it when it loads the file".into(),
+        engine::Reason::SheetTimes => "how long the pictures of a texture play could not be read, so what should live that long keeps the life it had".into(),
         r => r.to_string(),
     }
 }
@@ -1016,6 +1017,36 @@ mod tests {
         let mut off = begin(&source.without(&[(0, List::Operators, 0)]).unwrap());
         off.step(0.1, &drawn);
         assert_eq!(off.0.points().get(5).position, [0.0; 3], "it is turned off");
+    }
+
+    /// Answers nothing.
+    #[derive(Debug)]
+    struct Nowhere;
+
+    impl engine::World for Nowhere {
+        fn trace(&self, _: &engine::world::Ray) -> Option<engine::world::Hit> {
+            None
+        }
+    }
+
+    #[test]
+    fn what_a_system_below_meets_is_told_too() {
+        use crate::testutil::{arr, burst, class, effect, obj, res, GLOW};
+        let mut kid = burst(1, GLOW);
+        kid.iter_mut().filter(|m| m.0 == "m_Initializers").for_each(|m| m.1 = arr(vec![class("C_INIT_SequenceLifeTime", vec![])]));
+        let mut parent = burst(1, GLOW);
+        parent.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
+        let read = |path: &str| ParticleFile::read(&effect(if path.contains("kid") { kid.clone() } else { parent.clone() })).ok();
+        let source = Source::All(Whole::load("particles/a.vpcf_c", read, |_| None).unwrap(), Sizes::default());
+        let scene = Scene::new(Arc::new(crate::testutil::Memory::default()));
+        let mut play = Play::new(&source, &Tables::stand_in(), Cast::Game(1), &scene).unwrap();
+        play.step(0.1, &[]);
+        assert!(play.remarks().is_empty(), "the page always has an answer");
+        let mut play = Play::new(&source, &Tables::stand_in(), Cast::Game(1), &scene).unwrap();
+        play.0.set_world(Arc::new(Nowhere));
+        play.step(0.1, &[]);
+        assert!(play.0.remarks().is_empty(), "the one above knows nothing of it");
+        assert!(matches!(&play.remarks()[..], [r] if r.contains("could not be read")), "{:?}", play.remarks());
     }
 
     #[test]
