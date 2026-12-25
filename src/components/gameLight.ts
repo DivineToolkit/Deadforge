@@ -1,4 +1,4 @@
-import { CustomToneMapping, Light, ShaderChunk, type Scene, type WebGLRenderer } from "three";
+import { CustomToneMapping, DepthTexture, DoubleSide, Light, Matrix4, MeshBasicMaterial, ShaderChunk, Vector2, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from "three";
 import { CURVE } from "../effects/shaders.ts";
 
 /** How strong the preview's lights are under the game's curve, so that a lit grey looks as a film curve showed it. */
@@ -18,4 +18,40 @@ export function gameLight(renderer: WebGLRenderer, scene: Scene, strength = 1) {
   renderer.toneMappingExposure = 1;
   scene.environmentIntensity = LIGHT * strength;
   for (const o of scene.children) if (o instanceof Light) o.intensity *= LIGHT * strength;
+  measure(scene);
+}
+
+/** The layer of what is measured: characters that keep their rim light to their outer edges. */
+export const DEPTH_LAYER = 5;
+/** How far the nearest surface is, and the camera that saw it. Set anew before each picture. */
+export const depth = { dfDepth: { value: null as DepthTexture | null }, dfLens: { value: new Matrix4() } };
+
+function measure(scene: Scene) {
+  let target: WebGLRenderTarget | undefined;
+  let busy = false;
+  const size = new Vector2();
+  const flat = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false });
+  scene.onBeforeRender = (renderer: WebGLRenderer, _: unknown, camera: Camera) => {
+    if (busy) return;
+    let any = false;
+    scene.traverseVisible(o => { any ||= o.layers.isEnabled(DEPTH_LAYER); });
+    if (!any) return;
+    renderer.getDrawingBufferSize(size);
+    target ??= new WebGLRenderTarget(size.x, size.y, { depthTexture: new DepthTexture(size.x, size.y) });
+    target.setSize(size.x, size.y);
+    const { mask } = camera.layers;
+    const { overrideMaterial } = scene;
+    const shown = renderer.getRenderTarget();
+    busy = true;
+    camera.layers.set(DEPTH_LAYER);
+    scene.overrideMaterial = flat;
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    renderer.setRenderTarget(shown);
+    scene.overrideMaterial = overrideMaterial;
+    camera.layers.mask = mask;
+    busy = false;
+    depth.dfDepth.value = target.depthTexture;
+    depth.dfLens.value.copy(camera.projectionMatrix);
+  };
 }

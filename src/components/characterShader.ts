@@ -1,8 +1,8 @@
-import { BackSide, Color, CustomBlending, DoubleSide, Material, Matrix3, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, OneFactor, ShaderChunk, SkinnedMesh, SRGBColorSpace, Texture, Vector3, ZeroFactor } from "three";
+import { BackSide, Color, CustomBlending, Material, Matrix3, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, OneFactor, ShaderChunk, SkinnedMesh, SRGBColorSpace, Texture, Vector3, Vector4, ZeroFactor } from "three";
 import type { MeshPhysicalMaterial } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { changes, moves, place, valueAt, type Code, type Flow } from "./materialMotion.ts";
-import { LIGHT } from "./gameLight.ts";
+import { depth, DEPTH_LAYER } from "./gameLight.ts";
 
 type Glow = {
   /** The texture of its mask, and of the colour without the glow when the shown one has it mixed in. */
@@ -167,70 +167,143 @@ function join(mat: Shaded, parts: Part[]) {
   };
 }
 
+// The numbers the game sets for every character.
+const WRAP = 0.8, SHARPNESS = 0.9, PLAIN = 0.25, TOWARDS_CAMERA = 0.35;
+const TARGETS = { up: 1, side: 0.5, down: 0.1 };
+const RIM = { strength: 2, falloff: 0.7, wrap: 0.7, up: 0.2, step: 0.5, gap: 2.5, range: 0.5 };
+/** The game's exposure is not known here: this makes its light as bright as in play. */
+const AMBIENT = 0.7;
+const num = (n: number) => n.toFixed(6);
+
+// Light falls on a character in two tones with a short step between them.
+const TONES = `
+  vec3 dfLit = vec3(0.0);
+  float dfStep(float x) {
+    float y = ${num(0.5)} * pow(2.0 * min(x, 1.0 - x), ${num(1 / (1 - SHARPNESS))});
+    return x > 0.5 ? 1.0 - y : y;
+  }
+  void dfDirect(const in IncidentLight light, const in vec3 position, const in vec3 face, const in vec3 view, const in vec3 coat, const in PhysicalMaterial material, inout ReflectedLight reflected) {
+    vec3 before = reflected.directDiffuse;
+    RE_Direct_Physical(light, position, face, view, coat, material, reflected);
+    float straight = clamp(dot(face, light.direction), 0.0, 1.0);
+    float tone = dfStep(clamp(2.0 * (straight + ${num(WRAP - 1)}) + 0.5, 0.0, 1.0));
+    vec3 got = light.color * RECIPROCAL_PI * mix(${num(1 / (2 * WRAP))} * tone, straight, ${num(PLAIN)});
+    dfLit += got;
+    reflected.directDiffuse = before + got * material.diffuseColor;
+  }
+  // The light all around, by what faces the main one: its brightness is set, only its hue is the place's own.
+  vec3 dfAround(vec3 face, vec3 hue, float open, vec3 through) {
+    #if NUM_DIR_LIGHTS > 0
+      vec3 main = normalize(mix(directionalLights[0].direction, vec3(0.0, 0.0, 1.0), ${num(TOWARDS_CAMERA)}));
+    #else
+      vec3 main = vec3(0.0, 0.0, 1.0);
+    #endif
+    float x = clamp((dot(main, face) + 1.0) * open - 0.5, 0.0, 1.0);
+    float up = dfStep(x) - 0.5;
+    float side = 1.0 - abs(up);
+    float level = (${num(TARGETS.side)} * side * side + (up > 0.0 ? ${num(TARGETS.up)} : ${num(TARGETS.down)}) * up * up) / (side * side + up * up);
+    hue /= max(dot(hue, vec3(0.2125, 0.7154, 0.0721)), 1e-6);
+    return ${num(AMBIENT)} * hue * (level + through * ${num(TARGETS.up)} * (0.5 - 0.5 * up));
+  }
+`;
+
+// After three's own shares of light: the shine stays, the rest is the game's.
+const lights = (matte: boolean, through: string) => `
+  float dfOpen = 1.0;
+  #ifdef USE_AOMAP
+    dfOpen = texture2D(aoMap, vAoMapUv).r;
+  #endif
+  vec3 dfAll = dfAround(normal, irradiance + iblIrradiance, dfOpen, ${through});
+  vec3 dfDim = ((2.0404 * dfBase - 0.3324) * dfOpen - (4.7951 * dfBase - 0.6417)) * dfOpen + (2.7552 * dfBase + 0.6903);
+  reflectedLight.indirectDiffuse = dfAll * mix(vec3(1.0), dfDim * dfOpen, ${num(PLAIN)}) * material.diffuseColor;
+  ${matte ? "reflectedLight.directSpecular *= dfShine;\n  reflectedLight.indirectSpecular *= dfShine;" : ""}
+`;
+
+const tone = (fragment: string) => fragment.replace("#include <lights_physical_pars_fragment>",
+  `#include <lights_physical_pars_fragment>\n${TONES}\n#undef RE_Direct\n#define RE_Direct dfDirect\n`);
+
 // Keep the glTF material's normal maps, skinning, alpha test, AO, metallic response
 // and emission. The packed tint/rim map stores the rim mask in green.
 function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
   const vectors = params.vectors ?? {};
   // The game keeps a flag as 1 or leaves it out.
   const matte = !!params.ints?.F_NO_SPECULAR_AT_FULL_ROUGHNESS;
-  const rim = vectors.TextureRimLightMask1?.[0] ?? 0.15;
+  const rim = vectors.TextureRimLightMask1?.[0] ?? 1;
   const rimMap = maps.g_tTintMaskRimLightMask;
-  const shadowMap = maps.g_tNprTransmissiveColor;
+  const throughMap = maps.g_tNprTransmissiveColor;
   const glass = !!(mat as MeshPhysicalMaterial).transmission;
   const glassMap = maps.g_tGlass;
-  // Seen through its back wall and its front one, when both are drawn.
-  const walls = mat.side === DoubleSide ? 2 : 1;
-  mat.customProgramCacheKey = () => 'deadlock-v2-' + [rimMap, shadowMap, matte, glass, glassMap, walls > 1].map(v => Number(!!v)).join("");
+  mat.customProgramCacheKey = () => 'deadlock-v3-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
   mat.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, {
-      dfRim: { value: rim }, dfRimMap: { value: rimMap }, dfShadowMap: { value: shadowMap }, dfGlassMap: { value: glassMap },
+    Object.assign(shader.uniforms, depth, {
+      dfRim: { value: rim }, dfRimMap: { value: rimMap }, dfThroughMap: { value: throughMap }, dfGlassMap: { value: glassMap },
+      dfSeen: { value: new Vector4(...(vectors["seen through"] ?? [0, 0, 0, 0])) },
     });
-    shader.vertexShader = 'varying vec2 dfUv;\n' + shader.vertexShader.replace(
-      '#include <uv_vertex>', '#include <uv_vertex>\n dfUv = uv;');
+    // How long a unit of the game is here.
+    shader.vertexShader = 'varying vec2 dfUv;\nvarying float dfUnit;\n' + shader.vertexShader.replace(
+      '#include <uv_vertex>', '#include <uv_vertex>\n dfUv = uv;').replace('#include <project_vertex>', `
+        #include <project_vertex>
+        #ifdef USE_SKINNING
+          dfUnit = length((modelViewMatrix * skinMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz);
+        #else
+          dfUnit = length(modelViewMatrix[0].xyz);
+        #endif
+      `);
     shader.fragmentShader = `
       varying vec2 dfUv;
+      varying float dfUnit;
       uniform float dfRim;
-      uniform sampler2D dfRimMap, dfShadowMap, dfGlassMap;
-    ` + shader.fragmentShader.replace('#include <lights_physical_fragment>', `
-      float dfFacing = 1.0 - abs(dot(normal, normalize(vViewPosition)));
-      float dfLight = ${rimMap ? `texture2D(dfRimMap, ${mat.map ? "vMapUv" : "dfUv"}).g` : "dfRim"};
+      uniform sampler2D dfRimMap, dfThroughMap, dfGlassMap;
+      uniform highp sampler2D dfDepth;
+      uniform mat4 dfLens;
+      uniform vec4 dfSeen;
+    ` + tone(shader.fragmentShader).replace('#include <lights_physical_fragment>', `
       vec3 dfBase = diffuseColor.rgb;
-      vec3 dfPigment = ${shadowMap ? "sRGBTransferEOTF(texture2D(dfShadowMap, dfUv)).rgb" : "vec3(0.32, 0.30, 0.36)"};
-      // White diffuse illumination in view space, independent of the surface albedo.
-      float dfLux = ${0.06 * LIGHT};
-      #if NUM_DIR_LIGHTS > 0
-        for (int j = 0; j < NUM_DIR_LIGHTS; ++j) {
-          dfLux += max(0.0, dot(normal, directionalLights[j].direction)) *
-            dot(directionalLights[j].color, vec3(0.2126, 0.7152, 0.0722)) * RECIPROCAL_PI;
-        }
-      #endif
-      float dfShade = 0.72 * (1.0 - smoothstep(0.06, 0.38, dfLux / ${LIGHT}));
-      diffuseColor.rgb = dfBase * mix(vec3(1.0), dfPigment, dfShade);
-      totalEmissiveRadiance += ${LIGHT} * dfBase * dfLight * dfFacing;
       #include <lights_physical_fragment>
-    `);
-    // What is fully rough has no shine at all, and its metal takes light as cloth does: the game's step from 254 to 255.
-    if (matte) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_fragment>', `
-      #include <lights_physical_fragment>
+      ${matte ? `
+      // What is fully rough has no shine at all, and its metal takes light as cloth does: the game's step from 254 to 255.
       float dfShine = clamp(255.0 - 255.0 * roughnessFactor, 0.0, 1.0);
-      material.diffuseColor = diffuseColor.rgb * (1.0 - metalnessFactor * dfShine);
-    `).replace('#include <lights_fragment_end>', `
-      #include <lights_fragment_end>
-      reflectedLight.directSpecular *= dfShine;
-      reflectedLight.indirectSpecular *= dfShine;
+      material.diffuseColor = diffuseColor.rgb * (1.0 - metalnessFactor * dfShine);` : ""}
+    `).replace('#include <aomap_fragment>', `
+      #include <aomap_fragment>
+      ${lights(matte, throughMap ? "sRGBTransferEOTF(texture2D(dfThroughMap, dfUv)).rgb" : "vec3(0.0)")}
+      // The rim takes the light's colour, not the surface's: only what faces up, and only where a step outwards leaves the figure.
+      float dfTowards = dot(normal, normalize(vViewPosition));
+      vec3 dfUp = viewMatrix[1].xyz;
+      if (dot(normal, dfUp) > ${num(RIM.up)} && dfTowards < ${num(RIM.wrap)}) {
+        vec4 dfOut = dfLens * vec4(normalize(normal + dfUp) * ${num(RIM.step)} * dfUnit - vViewPosition, 1.0);
+        float dfFar = dfLens[3][2] / (texture2D(dfDepth, dfOut.xy / dfOut.w * 0.5 + 0.5).r * 2.0 - 1.0 + dfLens[2][2]);
+        float dfEdge = smoothstep(${num(RIM.gap)}, ${num(RIM.gap + RIM.range)}, (dfFar - vViewPosition.z) / dfUnit);
+        float dfMask = ${rimMap ? `texture2D(dfRimMap, ${mat.map ? "vMapUv" : "dfUv"}).g` : "dfRim"};
+        reflectedLight.directSpecular += (dfAll + dfLit) * dfEdge * dfMask * dfOpen * ${num(RIM.strength)}
+          * pow((${num(RIM.wrap)} - dfTowards) / ${num((1 + RIM.wrap) ** 2)}, ${num(RIM.falloff)});
+      }
     `);
-    // Glass takes no light of its own: it colours what lies behind, deeper towards its edges. Here that is the light around.
-    if (glass) shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
-      float dfGlass = ${glassMap ? "texture2D(dfGlassMap, dfUv).r" : "1.0"};
-      vec3 dfBehind = vec3(0.0);
-      #ifdef ENVMAP_TYPE_CUBE_UV
-        dfBehind = textureCubeUV(envMap, envMapRotation * inverseTransformDirection(-normalize(vViewPosition), viewMatrix), 0.5).rgb * envMapIntensity;
-      #endif
-      outgoingLight += dfGlass * (dfBehind * (1.0 - metalnessFactor) * pow(max(dfBase, vec3(0.01)), vec3(${walls}.0 / max(1.0 - dfFacing, 0.01))) - totalDiffuse);
-      #include <opaque_fragment>
-    `);
+    if (glass) shader.fragmentShader = shader.fragmentShader.replace('#include <transmission_fragment>', GLASS(!!glassMap));
   };
 }
+
+// Glass takes no light of its own: it shows the picture behind it, bent and blurred, through its colour, deeper towards its
+// edges. A back wall is in that picture already. Where nothing is behind there is only light, as in an empty room.
+const GLASS = (map: boolean) => `
+  #ifdef USE_TRANSMISSION
+    material.transmissionAlpha = 1.0;
+    float dfNear = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+    float dfWide = mix(dfSeen.y, dfSeen.z, roughnessFactor);
+    vec2 dfGrain = fract(52.9829189 * fract(vec2(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)), dot(gl_FragCoord.yx, vec2(0.06711056, 0.00583715)))));
+    vec2 dfAt = gl_FragCoord.xy / vec2(transmissionSamplerSize) + (projectionMatrix * vec4(normal, 0.0)).xy * dfSeen.x * (1.4 - dfNear)
+      + dfWide * dfSeen.w * (2.0 * dfGrain - 1.0);
+    vec4 dfSum = textureLod(transmissionSamplerMap, clamp(dfAt, 0.0, 1.0), 0.0);
+    ${[[-0.0876, 0.9703], [0.4802, 0.5651], [0.1851, 0.158], [-0.2616, -0.0617], [-0.5477, -0.6603], [-0.5325, 0.0711], [-0.0751, -0.8954], [0.6384, -0.4054]]
+      .map(([x, y]) => `dfSum += textureLod(transmissionSamplerMap, clamp(dfAt + dfWide * vec2(${num(x)}, ${num(-y)}), 0.0, 1.0), 0.0);`).join("\n    ")}
+    dfSum /= 9.0;
+    // What is empty is half white here.
+    float dfEmpty = 2.0 * (1.0 - dfSum.a);
+    vec3 dfBehind = dfSum.rgb - 0.5 * dfEmpty + dfEmpty * dfAll;
+    totalDiffuse = mix(totalDiffuse, dfBehind * (1.0 - metalnessFactor) * pow(max(dfBase, vec3(0.01)), vec3(1.0 / max(dfNear, 0.01))),
+      ${map ? "texture2D(dfGlassMap, dfUv).r" : "1.0"});
+  #endif
+`;
 
 const outlined = (mat: Shaded, { ints, vectors }: SourceMaterial) =>
   !!ints?.F_USE_NPR_LIGHTING && !ints.F_DISABLE_NPR_OUTLINE && !mat.transparent && thickness(vectors) > 0;
@@ -241,30 +314,41 @@ const thickness = (vectors: SourceMaterial["vectors"]) => vectors?.g_flOverrideN
 const INK = new Color().setRGB(10 / 255, 1 / 255, 1 / 255, SRGBColorSpace);
 
 // The game's outline: the model once more, blown up along its normals by a mask, of which only the inside is seen.
-function outline(mat: Shaded, { ints, vectors }: SourceMaterial, { g_tNprOutlineMask: mask }: Maps) {
+function outline(mat: Shaded, { ints, vectors, glow }: SourceMaterial, { g_tNprOutlineMask: mask, mask: lit }: Maps) {
   const matte = !!ints?.F_NO_SPECULAR_AT_FULL_ROUGHNESS;
-  const ink = new MeshStandardMaterial({ side: BackSide, roughness: 1, map: mat.map, color: mat.color, alphaTest: mat.alphaTest, vertexColors: mat.vertexColors });
-  ink.customProgramCacheKey = () => "deadlock-ink-" + [mask, matte].map(v => Number(!!v)).join("");
+  const ink = new MeshStandardMaterial({
+    side: BackSide, roughness: 1, map: mat.map, color: mat.color, alphaTest: mat.alphaTest, vertexColors: mat.vertexColors,
+    ...(mat instanceof MeshStandardMaterial && { aoMap: mat.aoMap, emissive: mat.emissive, emissiveMap: mat.emissiveMap, emissiveIntensity: mat.emissiveIntensity }),
+    // Glass is not to see its own outline behind it.
+    transparent: !!(mat as MeshPhysicalMaterial).transmission,
+  });
+  const share = vectors?.g_flSelfIllumAlbedoFactor1?.[0] ?? 1;
+  ink.customProgramCacheKey = () => "deadlock-ink-v2-" + [mask, matte].map(v => Number(!!v)).join("");
   ink.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
-      dfInk: { value: INK }, dfMask: { value: mask },
+      dfInk: { value: INK }, dfMask: { value: mask }, dfShare: { value: share },
       dfThick: { value: thickness(vectors) * (mask ? 1 : vectors?.TextureNprOutlineMask1?.[0] ?? 0.85) },
     });
-    // The light falls on it as on what it goes round.
     shader.vertexShader = "uniform float dfThick;\nuniform sampler2D dfMask;\n" + shader.vertexShader
-      .replace("#include <defaultnormal_vertex>", "#include <defaultnormal_vertex>\n transformedNormal = -transformedNormal;")
       .replace("#include <project_vertex>", `
         transformed += normalize(objectNormal) * dfThick${mask ? " * texture2D(dfMask, uv).r" : ""};
         #include <project_vertex>`);
-    shader.fragmentShader = "uniform vec3 dfInk;\n" + shader.fragmentShader.replace("#include <color_fragment>",
-      "#include <color_fragment>\n diffuseColor.rgb = mix(diffuseColor.rgb, dfInk, 191.0 / 255.0);");
-    if (matte) shader.fragmentShader = shader.fragmentShader.replace("#include <lights_fragment_end>",
-      "#include <lights_fragment_end>\n reflectedLight.directSpecular = reflectedLight.indirectSpecular = vec3(0.0);");
+    // Light falls on it as on what faces the camera, and it glows as what it goes round, in its own colour.
+    shader.fragmentShader = "uniform vec3 dfInk;\nuniform float dfShare;\n" + tone(shader.fragmentShader)
+      .replace("#include <color_fragment>", "#include <color_fragment>\n diffuseColor.rgb = mix(diffuseColor.rgb, dfInk, 191.0 / 255.0);")
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n normal = vec3(0.0, 0.0, 1.0);")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n totalEmissiveRadiance *= mix(1.0, 64.0 / 255.0, dfShare);")
+      .replace("#include <lights_physical_fragment>", "vec3 dfBase = diffuseColor.rgb;\n#include <lights_physical_fragment>\n const float dfShine = 0.0;")
+      .replace("#include <aomap_fragment>", "#include <aomap_fragment>\n" + lights(matte, "vec3(0.0)"));
   };
+  const parts = glow && lit ? [glows(ink, glow, lit)] : [];
+  join(ink, parts);
   // A picture put in its place, a cut that moves and the wires are shared.
   ink.onBeforeRender = () => { ink.map = mat.map; ink.alphaTest = mat.alphaTest; ink.wireframe = mat.wireframe; };
-  return ink;
+  return { ink, tick: (time: number) => parts.forEach(p => p.tick?.(time)) };
 }
+
+const all = (mesh: Mesh, is: (m: Shaded) => boolean) => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).every(m => is(m as Shaded));
 
 function shell(mesh: Mesh, inks: Map<Shaded, Material>) {
   const none = () => { const m = new Material(); m.visible = false; return m; };
@@ -289,7 +373,6 @@ type Entry = { params: SourceMaterial; maps: Maps; restore(): void; tick(time: n
 
 function enter(mat: Shaded, { params, maps }: Entry) {
   const { onBeforeCompile, customProgramCacheKey, opacity, alphaTest } = mat;
-  const through = (mat as MeshPhysicalMaterial).transmission;
   const own = mat as MeshStandardMaterial;
   const before = FLOWS.map(([slot]) => own[slot]);
   const placed: { flow: Flow; tex: Texture }[] = [];
@@ -303,10 +386,7 @@ function enter(mat: Shaded, { params, maps }: Entry) {
     own[slot] = tex;
     placed.push({ flow, tex });
   }
-  if (params.ints?.F_USE_NPR_LIGHTING && mat instanceof MeshStandardMaterial) {
-    shade(mat, params, maps);
-    if (through) (mat as MeshPhysicalMaterial).transmission = 0;
-  }
+  if (params.ints?.F_USE_NPR_LIGHTING && mat instanceof MeshStandardMaterial) shade(mat, params, maps);
   const parts: Part[] = [];
   if (params.over && maps.over && mat.map) parts.push(exceeds(maps.over, params.over.scale));
   if (params.glow && maps.mask) parts.push(glows(mat, params.glow, maps.mask));
@@ -323,7 +403,7 @@ function enter(mat: Shaded, { params, maps }: Entry) {
     restore() {
       FLOWS.forEach(([slot], i) => { if (slot in mat) own[slot] = before[i]; });
       placed.forEach(({ tex }) => tex.dispose());
-      Object.assign(mat, { onBeforeCompile, customProgramCacheKey, opacity, alphaTest }, through && { transmission: through });
+      Object.assign(mat, { onBeforeCompile, customProgramCacheKey, opacity, alphaTest });
     },
   };
 }
@@ -341,6 +421,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
   const meshes: Mesh[] = [];
   let shells: Mesh[] = [];
   let inks = new Map<Shaded, Material>();
+  let glowing: ((time: number) => void)[] = [];
   gltf.scene.traverse(obj => {
     if (!(obj instanceof Mesh)) return;
     meshes.push(obj);
@@ -361,14 +442,22 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
   let clock = 0;
   let ready: Promise<void> | undefined;
   function draw() {
-    for (const [mat, { params, maps }] of materials) if (outlined(mat, params)) inks.set(mat, outline(mat, params, maps));
-    shells = meshes.filter(m => (Array.isArray(m.material) ? m.material : [m.material]).some(x => inks.has(x as Shaded))).map(m => shell(m, inks));
+    for (const [mat, { params, maps }] of materials) if (outlined(mat, params)) {
+      const { ink, tick } = outline(mat, params, maps);
+      tick(clock);
+      glowing.push(tick);
+      inks.set(mat, ink);
+    }
+    meshes.forEach(m => { if (all(m, x => materials.has(x) && !x.transparent)) m.layers.enable(DEPTH_LAYER); });
+    shells = meshes.filter(m => !all(m, x => !inks.has(x))).map(m => shell(m, inks));
   }
   function wipe() {
+    meshes.forEach(m => m.layers.disable(DEPTH_LAYER));
     shells.forEach(s => s.removeFromParent());
     inks.forEach(m => m.dispose());
     shells = [];
     inks = new Map();
+    glowing = [];
   }
   // One texture may serve as a colour and as numbers: each use reads its own copy.
   function as(tex: Texture, colorSpace: Texture["colorSpace"]) {
@@ -422,6 +511,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       clock = time;
       if (!shown || !moving) return false;
       materials.forEach(entry => entry.tick(time));
+      glowing.forEach(tick => tick(time));
       return true;
     },
     dispose() {

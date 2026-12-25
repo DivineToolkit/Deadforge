@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BackSide, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, Scene, ShaderChunk, ShaderLib, SRGBColorSpace, Texture } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
-import { gameLight, LIGHT } from "../src/components/gameLight.ts";
+import { depth, DEPTH_LAYER, gameLight, LIGHT } from "../src/components/gameLight.ts";
 
 function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, more = {}, own = {}, Kind = MeshStandardMaterial) {
   const mat = new Kind({ map: new Texture(), ...own });
@@ -45,7 +45,7 @@ test("a fully rough material that says so has no shine", async () => {
   const shine = async ints => (await compiled({ F_USE_NPR_LIGHTING: 1, ...ints }, {}, {})).shader.fragmentShader.replace(/\s+/g, " ");
   const matte = await shine({ F_NO_SPECULAR_AT_FULL_ROUGHNESS: 1 });
   // As the game: none at 1, all of it from 254 / 255 down.
-  assert.ok(matte.includes("#include <lights_fragment_end> reflectedLight.directSpecular *= dfShine; reflectedLight.indirectSpecular *= dfShine;"));
+  assert.ok(matte.includes("* material.diffuseColor; reflectedLight.directSpecular *= dfShine; reflectedLight.indirectSpecular *= dfShine;"));
   assert.ok(matte.includes("float dfShine = clamp(255.0 - 255.0 * roughnessFactor, 0.0, 1.0); material.diffuseColor = diffuseColor.rgb * (1.0 - metalnessFactor * dfShine);"));
   assert.ok(!(await shine({})).includes("dfShine"));
 });
@@ -130,10 +130,67 @@ test("an outline is a quarter of the material's colour and the game's ink", asyn
 
 test("glass colours what lies behind it and gets its own way back", async () => {
   const { shader, mat, effect } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
-  assert.match(shader.fragmentShader, /dfGlass \* \(dfBehind .* - totalDiffuse\)/);
-  assert.equal(mat.transmission, 0);
-  await effect.set(false);
+  assert.doesNotMatch(shader.fragmentShader, /#include <transmission_fragment>/);
+  assert.match(shader.fragmentShader, /dfBehind \* \(1\.0 - metalnessFactor\) \* pow\(max\(dfBase, vec3\(0\.01\)\)/);
+  assert.equal(shader.fragmentShader.split("textureLod(transmissionSamplerMap").length, 10);
   assert.equal(mat.transmission, 0.9);
+  await effect.set(false);
+  const plain = { ...ShaderLib.standard, uniforms: {} };
+  mat.onBeforeCompile(plain);
+  assert.match(plain.fragmentShader, /#include <transmission_fragment>/);
+});
+
+test("glass bends and blurs as its material says", async () => {
+  const seen = async vectors => (await compiled({ F_USE_NPR_LIGHTING: 1 }, vectors, {}, { transmission: 0.9 }, MeshPhysicalMaterial)).shader.uniforms.dfSeen.value.toArray();
+  assert.deepEqual(await seen({ "seen through": [0.1, 0.007, 0.01, 0.25] }), [0.1, 0.007, 0.01, 0.25]);
+  assert.deepEqual(await seen({}), [0, 0, 0, 0]);
+});
+
+test("glass is outlined after the copy that it shows", async () => {
+  const { effect, scene } = fixture(async () => null, { F_USE_NPR_LIGHTING: 1 }, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
+  await effect.set(true);
+  assert.ok(inks(scene).some(m => m.transparent));
+  effect.dispose();
+});
+
+test("a character takes light in two tones and a rim where it ends", async () => {
+  const { shader } = await compiled({ F_USE_NPR_LIGHTING: 1 }, { TextureRimLightMask1: [0.5] }, {});
+  assert.match(shader.fragmentShader, /#define RE_Direct dfDirect/);
+  assert.equal(shader.uniforms.dfRim.value, 0.5);
+  assert.equal(shader.uniforms.dfDepth, depth.dfDepth);
+  assert.equal(shader.uniforms.dfLens, depth.dfLens);
+  // Three has put the binding into skinMatrix by then.
+  assert.match(shader.vertexShader, /dfUnit = length\(\(modelViewMatrix \* skinMatrix \*/);
+});
+
+test("the rim light and a glow that turns with the view name their own values", async () => {
+  const fresnel = { tint: [0, 0.5, 1], range: [0.25, 0.75], power: 2 };
+  const { shader } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, { glow: { ...glow, fresnel } });
+  assert.equal(shader.fragmentShader.match(/float dfFront\b/g).length, 1);
+});
+
+test("only a shown character is measured, not what is see-through", async () => {
+  const layered = async own => {
+    const { effect, scene } = fixture(async () => null, { F_USE_NPR_LIGHTING: 1 }, {}, {}, own);
+    const on = () => scene.children.some(o => o.layers.isEnabled(DEPTH_LAYER));
+    await effect.set(true);
+    const shown = on();
+    await effect.set(false);
+    return [shown, on()];
+  };
+  assert.deepEqual(await layered({}), [true, false]);
+  assert.deepEqual(await layered({ transparent: true }), [false, false]);
+});
+
+test("an outline glows as what it goes round, in its own colour", async () => {
+  const { effect, scene } = fixture(async () => new Texture(), { F_USE_NPR_LIGHTING: 1 }, {}, { glow: { mask: 0, tint: [1, 0.5, 0], albedo: 0.25, scale: 2 } });
+  await effect.set(true);
+  const shader = { ...ShaderLib.standard, uniforms: {} };
+  inks(scene)[0].onBeforeCompile(shader);
+  assert.equal(shader.uniforms.dfGlowScale.value, 2);
+  const at = text => shader.fragmentShader.indexOf(text);
+  assert.ok(at("dfInk, 191.0") > 0 && at("dfInk, 191.0") < at("vec3 dfHeat"));
+  effect.dispose();
 });
 
 test("the page shows light through the game's curve", () => {
