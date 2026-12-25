@@ -27,7 +27,7 @@ export function gameLight(renderer: WebGLRenderer, scene: Scene, strength = 1) {
 
 /** The layer of what is measured: characters that keep their rim light to their outer edges. */
 export const DEPTH_LAYER = 5;
-/** How far the nearest surface is, and the camera that saw it. Set anew before each picture. */
+/** How far the nearest surface is, and the camera that saw it. Only there while a picture is drawn. */
 export const depth = { dfDepth: { value: null as DepthTexture | null }, dfLens: { value: new Matrix4() } };
 /** The size of the picture being drawn. */
 export const screen = { dfScreen: { value: new Vector2(1, 1) } };
@@ -61,10 +61,7 @@ function measure(scene: Scene) {
     (camera as Camera & { viewport?: Vector4 }).viewport = copy.set(0, 0, Math.ceil(size.x * small), Math.ceil(size.y * small));
     const seen: [Mesh, Mesh["material"]][] = [];
     scene.traverseVisible(o => { if (o instanceof Mesh && o.layers.isEnabled(DEPTH_LAYER)) seen.push([o, o.material]); });
-    if (!seen.length) {
-      depth.dfDepth.value = null;
-      return;
-    }
+    if (!seen.length) return;
     target ??= new WebGLRenderTarget(size.x, size.y, { depthTexture: new DepthTexture(size.x, size.y) });
     target.setSize(size.x, size.y);
     const { mask } = camera.layers;
@@ -81,4 +78,6 @@ function measure(scene: Scene) {
     depth.dfDepth.value = target.depthTexture;
     depth.dfLens.value.copy(camera.projectionMatrix);
   };
+  // The next picture may be another viewer's, and one that is closed is not to be held here.
+  scene.onAfterRender = () => { depth.dfDepth.value = null; };
 }

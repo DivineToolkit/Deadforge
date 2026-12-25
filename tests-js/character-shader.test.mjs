@@ -211,17 +211,20 @@ function measuring(draw = () => {}, size = [8, 4]) {
     render: () => draw(scene, camera),
   };
   gameLight(renderer, scene);
-  return { scene, camera, mesh: scene.children[1], picture: () => scene.onBeforeRender(renderer, scene, camera) };
+  return { scene, camera, mesh: scene.children[1], picture(during = () => {}) {
+    scene.onBeforeRender(renderer, scene, camera);
+    during();
+    scene.onAfterRender(renderer, scene, camera);
+  } };
 }
 
 test("a scene without a measured character has no depth left over from another", () => {
   const { mesh, picture } = measuring();
   mesh.layers.enable(DEPTH_LAYER);
-  picture();
-  assert.ok(depth.dfDepth.value.isDepthTexture);
+  picture(() => assert.ok(depth.dfDepth.value.isDepthTexture));
+  assert.equal(depth.dfDepth.value, null, "nothing is kept between pictures");
   mesh.layers.disable(DEPTH_LAYER);
-  picture();
-  assert.equal(depth.dfDepth.value, null);
+  picture(() => assert.equal(depth.dfDepth.value, null));
 });
 
 test("the measuring picture has the lights of the shown one", () => {
