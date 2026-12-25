@@ -106,6 +106,18 @@ fn lists(pak: &Path, part: &Part, every: bool) -> Option<Fit> {
     Some(fit(&part.at, parts.get(&part.n)?, every)).filter(|f| !matches!(f, Fit::No))
 }
 
+/// The lists of the part's number in the other folder that another program renamed, and that miss it there.
+fn renamed_away(addons: &Path, part: &Part) -> Vec<PathBuf> {
+    let other = folders(addons).into_iter().find(|d| part.at.parent() != Some(d)).unwrap_or_default();
+    let there = Part { at: other.join(name_of(&part.at)), n: part.n, list: part.list.clone() };
+    let backups = super::backups::of(&other.join(&part.list));
+    let renamed = files_in(&other).into_iter().filter(|p| {
+        let name = name_of(p).to_ascii_lowercase();
+        name.contains(&part.list) && name != part.list && !backups.contains(p)
+    });
+    renamed.filter(|p| lists(p, part, true).is_some() && lists(p, &there, false).is_none()).collect()
+}
+
 /// What else a part may belong to.
 enum Owner {
     Nobody,
@@ -128,7 +140,8 @@ fn owner(addons: &Path, part: &Part, pak: &Path) -> Owner {
     let under = || super::backups::near(&super::extra::save_dir_for(&packed), &packed).into_iter().find(|p| lists(p, part, false).is_some());
     // The mod of that number in the other folder may be torn as well.
     let away = || folders(addons).map(|d| d.join(&part.list)).into_iter().find(|p| !super::backups::same_place(p, pak) && misses(p, part));
-    beside.or_else(under).or_else(away).map_or(Owner::Nobody, Owner::Perhaps)
+    let renamed = || renamed_away(addons, part).into_iter().next();
+    beside.or_else(under).or_else(away).or_else(renamed).map_or(Owner::Nobody, Owner::Perhaps)
 }
 
 /// Whether the mod at `pak` has no such part of its own, and this one could be it.
@@ -239,19 +252,9 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
         // A list that another program renamed still uses what is beside it.
         let renamed = files_in(dir).into_iter().filter(|p| name_of(p).to_ascii_lowercase().contains(&list) && !super::backups::same_place(p, pak));
         let renamed = renamed.filter(|p| !backups.contains(p) && lists(p, &part, false).is_some());
-        // One in the other folder may miss it there.
-        let there = |p: &PathBuf| Part { at: p.with_file_name(name_of(&part.at)), n: part.n, list: list.clone() };
-        let away = folders(addons).into_iter().filter(|d| d != dir).flat_map(|d| files_in(&d)).filter(|p| {
-            let name = name_of(p).to_ascii_lowercase();
-            name.contains(&list)
-                && name != list
-                && !super::backups::of(&p.with_file_name(&list)).contains(p)
-                && lists(p, &part, false).is_some()
-                && lists(p, &there(p), false).is_none()
-        });
         let mods = folders(addons).into_iter().flat_map(|d| files_in(&d)).filter(|p| is_pak_name(&name_of(p)) && !super::backups::same_place(p, pak));
         let beside: Vec<PathBuf> = renamed.collect();
-        let mut need: Vec<PathBuf> = beside.iter().cloned().chain(away).chain(mods.filter(|p| misses(p, &part))).collect();
+        let mut need: Vec<PathBuf> = beside.iter().cloned().chain(renamed_away(addons, &part)).chain(mods.filter(|p| misses(p, &part))).collect();
         // Two versions of a mod can have the same first file, so all of them are read.
         need.retain(|p| lists(p, &part, true).is_some());
         if need.is_empty() {

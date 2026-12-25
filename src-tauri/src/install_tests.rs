@@ -2809,6 +2809,23 @@ fn the_part_of_a_mod_under_our_pack_is_not_given_away() {
     assert!(told.len() == 1 && !told[0].2 && told[0].1.contains("pak05_dir.vpk.bak may need it too"), "{told:?}");
 }
 
+/// The files of the torn mod are the beginning of the part, but the part is of a list in the other folder.
+#[test]
+fn a_part_of_a_renamed_list_in_the_other_folder_is_not_given_away() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off) = (f.addons(), f.addons().join("_disabled"));
+    let files = [("a", vec![1u8; 500], 0u16), ("b", vec![2; 300], 0)];
+    let theirs = a_mod_of(&off, "pak05_dir.vpk", &files, true);
+    std::fs::rename(&theirs, off.join("pak05_dir.vpk.off")).unwrap();
+    std::fs::rename(off.join("pak05_000.vpk"), on.join("pak05_000.vpk")).unwrap();
+    a_mod_of(&on, "pak05_dir.vpk", &[], true);
+    a_mod_of(&on, "pak09_dir.vpk", &files[..1], true);
+    std::fs::remove_file(on.join("pak09_000.vpk")).unwrap();
+    let told = torn_mods(&f);
+    assert!(told.len() == 1 && !told[0].2 && told[0].1.contains(r"addons\_disabled\pak05_dir.vpk.off may need it too"), "{told:?}");
+}
+
 /// A mod of the random test: its list, and what each of its parts holds.
 struct Made {
     list: Vec<u8>,
