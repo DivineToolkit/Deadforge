@@ -143,6 +143,8 @@ export type Doc = {
   points: Point[];
   /** The file it began with is not the one the mod or the game has now. */
   other_start: boolean;
+  /** Changed by an older version of the app, which kept no list of it. */
+  unlisted: boolean;
   /** The recolor page changed its colours; that lies on top of the changes. */
   recolored: boolean;
   /** Hidden on the recolor page: it draws nothing in the game. */

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { basicParts, basicsOf } from "../src/effect-edit/basics.ts";
-import { changeText, settingLabel } from "../src/effect-edit/changes.ts";
+import { changeText, newerFile, settingLabel } from "../src/effect-edit/changes.ts";
 import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
 import { appended, backTo, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
 import { emitterName, othersOf, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
@@ -23,6 +23,14 @@ test("every command that changes an effect counts as an edit, so it can be undon
   for (const c of changing) assert.match(labels, new RegExp(`\\b${c}: "`));
   // Reading is none.
   assert.doesNotMatch(labels, /effect_edit_(open|fields|new_parts|part)/);
+});
+
+test("an old version of the file can always be left", () => {
+  assert.equal(newerFile({ other_start: false, changes: [{}] }), null);
+  assert.equal(newerFile({ other_start: true, changes: [{}] }).way, "replay");
+  // Nothing to make again: a replay would be refused for one without a list.
+  assert.deepEqual([newerFile({ other_start: true, changes: [] })].map((n) => [n.way, n.button]), [["revert", "Use the new version"]]);
+  assert.equal(newerFile({ other_start: true, unlisted: true, changes: [] }).button, "Go back to the original");
 });
 
 test("the buttons ask for what they say", () => {

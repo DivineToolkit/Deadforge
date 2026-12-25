@@ -1,6 +1,6 @@
 // The creator's changes as lines to read.
 import { fieldName, plainName } from "../effects/classes.ts";
-import type { At, Change, On } from "./model";
+import type { At, Change, Doc, On } from "./model";
 import { brief } from "./words.ts";
 
 const fileName = (name: string) => (name.split("/").pop() ?? name).replace(/\.vpcf(_c)?$/, "").replace(/_/g, " ");
@@ -46,4 +46,14 @@ export function changeText(c: Change): string {
     case "renumber":
       return `Control points ${c.points.map(([a, b]) => `${a} → ${b}`).join(", ")}`;
   }
+}
+
+/** What to do when the file below the changes is not the newest; null when it is. Without changes only the old file is left to drop. */
+export function newerFile(doc: Pick<Doc, "other_start" | "unlisted" | "changes">): { said: string; button: string; way: "replay" | "revert" } | null {
+  if (!doc.other_start) return null;
+  if (doc.unlisted) return { said: "An older version of Deadforge changed this effect and kept no list of what it did. You can go on from there, or drop it.", button: "Go back to the original", way: "revert" };
+  const said = "The game or your mod has a newer version of this file.";
+  return doc.changes.length
+    ? { said: `${said} Your changes are on the one they were made on, so what is new is missing.`, button: "Make my changes on the new version", way: "replay" }
+    : { said: `${said} You changed nothing here that is still on the list, but your mod holds the old version.`, button: "Use the new version", way: "revert" };
 }

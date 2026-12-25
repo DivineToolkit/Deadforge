@@ -12,7 +12,7 @@ import { AddEmitter, AddPart, type Others } from "./Adding";
 import { duplicateEmitter, makeOwn, openEdit, replayEdit, revertEdit } from "./api";
 import { basicParts, basicsOf } from "./basics";
 import { emitterName, othersOf, sharedText, timesIn } from "./parts";
-import { changeText } from "./changes";
+import { changeText, newerFile } from "./changes";
 import { Small } from "./Controls";
 import { marksOf, marksOn, type Mark } from "./marks";
 import { onChild, onPart, refusalOf, SYSTEM, at, type Child, type Doc, type Lost, type Need, type On, type Op, type Part, type PartList, type Problem, type Refusal, type Setting } from "./model";
@@ -235,18 +235,20 @@ function Body({ doc, edit, info, others, say, choose }: { doc: Doc; edit: Edit; 
   );
 }
 
-/** The file under the changes is not the newest: offers to make them again on that. */
+/** The file under the changes is not the newest: offers to go on with that. */
 function Newer({ doc }: { doc: Doc }) {
   const [lost, setLost] = useState<Lost[]>([]);
   const [why, setWhy] = useState<Refusal | null>(null);
   const [busy, setBusy] = useState(false);
+  const newer = newerFile(doc);
   const act = async () => {
     setBusy(true);
     try {
-      const r = await replayEdit(doc.path);
+      if (newer?.way === "revert") await revertEdit(doc.path);
+      const r = newer?.way === "revert" ? { lost: [] } : await replayEdit(doc.path);
       setLost(r.lost);
       setWhy(null);
-      toast(r.lost.length ? "Your changes are on the new version, but not all of them fit it." : "All your changes are on the new version now.");
+      toast(newer?.way === "revert" ? "The effect is as the newest file has it." : r.lost.length ? "Your changes are on the new version, but not all of them fit it." : "All your changes are on the new version now.");
     } catch (e) {
       setWhy(refusalOf(e));
     }
@@ -254,14 +256,12 @@ function Newer({ doc }: { doc: Doc }) {
   };
   return (
     <>
-      {doc.other_start && (
+      {newer && (
         <div className="fxe-note">
-          <p>The game or your mod has a newer version of this file. Your changes are on the one they were made on, so what is new is missing.</p>
-          {doc.changes.length > 0 && (
-            <button className="small-btn" disabled={busy} onClick={() => void act()}>
-              Make my changes on the new version
-            </button>
-          )}
+          <p>{newer.said}</p>
+          <button className="small-btn" disabled={busy} onClick={() => void act()}>
+            {newer.button}
+          </button>
         </div>
       )}
       {why && <Refused why={why} close={() => setWhy(null)} />}

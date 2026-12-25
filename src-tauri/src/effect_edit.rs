@@ -157,6 +157,8 @@ pub struct Edited {
     doc: Doc,
     /// The file editing starts from is not the one the mod or the game has now.
     other_start: bool,
+    /// Changed by an older version of the app, which kept no list of it.
+    unlisted: bool,
     /// The recolor page changed its colours; that lies on top.
     recolored: bool,
     /// It draws nothing in the game.
@@ -170,7 +172,9 @@ impl Edited {
         let (problems, needs) = o.session.judge(&now.files);
         let look = now.look();
         let recolored = look.recolor.is_some() || look.heat.is_some();
-        Edited { doc: o.session.doc(), other_start: *o.session.start() != now.under.bytes, recolored, hidden: look.hidden, problems, needs }
+        let unlisted = now.edit.as_ref().is_some_and(|e| e.own.is_none() && e.look.is_none());
+        let other_start = *o.session.start() != now.under.bytes;
+        Edited { doc: o.session.doc(), other_start, unlisted, recolored, hidden: look.hidden, problems, needs }
     }
 }
 
@@ -504,11 +508,28 @@ mod tests {
         let (_f, h, _) = start();
         let bytes = effect([9, 9, 9]).into();
         held(&h.state().store).vfx_edits.insert(PATH.into(), VfxEdit { bytes, changed: 1, skipped: 0, look: Default::default(), own: None });
-        assert_eq!((&opened(&h)["other_start"], count(&h)), (&json!(true), 0));
+        assert_eq!((&opened(&h)["other_start"], &opened(&h)["unlisted"], count(&h)), (&json!(true), &json!(true), 0));
         apply(&h, most(24)).ok();
+        assert_eq!(opened(&h)["unlisted"], false);
         assert_eq!(seen(&h), (Some(24), Some(9.0), true));
         edit(&h, "effect_edit_revert", json!({ "path": PATH })).ok();
         assert_eq!((seen(&h).1, h.state().edits().vfx_edits.len()), (Some(0.0), 0));
+    }
+
+    #[test]
+    fn an_effect_set_back_by_hand_can_leave_the_old_file() {
+        let (f, h, own) = start();
+        apply(&h, most(24)).ok();
+        h.call("edits_save", json!({ "replace": true })).ok();
+        drop(h);
+        f.game(vec![(PATH.into(), effect([7, 40, 0]))]);
+        let h = Harness::new();
+        open(&h, &f, &own);
+        h.call("edits_load", json!({})).ok();
+        apply(&h, json!([{ "op": "reset", "at": { "on": "system", "path": ["m_nMaxParticles"] } }])).ok();
+        assert_eq!((count(&h), &opened(&h)["other_start"], h.state().edits().vfx_edits.len()), (0, &json!(true), 1), "still the old file");
+        edit(&h, "effect_edit_revert", json!({ "path": PATH })).ok();
+        assert_eq!((&opened(&h)["other_start"], h.state().edits().vfx_edits.len()), (&json!(false), 0));
     }
 
     #[test]
