@@ -482,6 +482,49 @@ fn parts_that_changed_and_swapped_are_told_apart_by_their_other_settings() {
     assert_eq!(replay(with(&[2.5, 1.5], &[21.0, 11.0])), (vec![2.5, 1.5], 1), "nothing tells which it is");
 }
 
+/// Two settings of life and size: the one of life does not name its attribute, as that is the default.
+#[test]
+fn life_and_size_are_told_apart_when_both_values_change() {
+    const INIT: &str = "C_INIT_InitFloat";
+    let float = |i: usize, name: &str, value: Field| set(part(List::Initializers, i, INIT), &[name], value);
+    let value = |i: usize, v: f64| float(i, "m_InputValue", Field::FloatInput(FloatIn::literal(v)));
+    let of = |rows: &[(Option<i64>, f64)]| {
+        let mut f = file(&vec![(List::Initializers, INIT); rows.len()], &[]);
+        for (i, (field, v)) in rows.iter().enumerate() {
+            value(i, *v).apply(&mut f, Starts::ByGame).unwrap();
+            if let Some(n) = field {
+                float(i, "m_nOutputField", Field::Int { value: *n }).apply(&mut f, Starts::ByGame).unwrap();
+            }
+        }
+        f
+    };
+    let values = |f: &ParticleFile| -> Vec<f64> {
+        let one = |f: s2_particle::Function| match Field::of(&f.typed().unwrap().get("m_InputValue").unwrap().unwrap()) {
+            Some(Field::FloatInput(FloatIn { source: Source::Literal { value }, .. })) => value,
+            other => panic!("{other:?}"),
+        };
+        f.system().functions(List::Initializers).into_iter().filter_map(|e| e.function()).map(one).collect()
+    };
+    let replay = |old: &[(Option<i64>, f64)], i: usize, new: &[(Option<i64>, f64)]| {
+        let mut s = session_of(&of(old), Starts::ByGame);
+        s.apply("a", vec![value(i, 9.0)], &files()).unwrap();
+        let (s, lost) = Session::replay(PATH, s.start(), of(new).write().unwrap().into(), Starts::ByGame, s.saved(), &files()).unwrap();
+        (values(s.file()), lost.len())
+    };
+    let old = [(None, 1.0), (Some(7), 2.0)];
+    assert_eq!(replay(&old, 0, &[(None, 1.5), (Some(7), 2.5)]), (vec![9.0, 2.5], 0));
+    assert_eq!(replay(&old, 1, &[(None, 1.5), (Some(7), 2.5)]), (vec![1.5, 9.0], 0));
+    assert_eq!(replay(&old, 0, &[(Some(7), 2.5), (None, 1.5)]), (vec![2.5, 9.0], 0), "swapped");
+    // The attribute counts for more than the value.
+    let named = [(Some(4), 1.0), (Some(7), 2.0)];
+    assert_eq!(replay(&named, 0, &[(Some(4), 2.0), (Some(7), 1.0)]), (vec![9.0, 1.0], 0));
+    // Two of one attribute with new values: not sure.
+    assert_eq!(replay(&[(Some(7), 1.0), (Some(7), 2.0)], 0, &[(Some(7), 1.5), (Some(7), 2.5)]), (vec![1.5, 2.5], 1));
+    // Twins changed in the same way go by order, others do not.
+    assert_eq!(replay(&[(None, 1.0), (None, 1.0)], 1, &[(None, 2.0), (None, 2.0)]), (vec![2.0, 9.0], 0));
+    assert_eq!(replay(&[(None, 1.0), (None, 1.0)], 1, &[(None, 2.0), (None, 3.0)]), (vec![2.0, 3.0], 1));
+}
+
 #[test]
 fn what_was_put_in_or_moved_goes_beside_the_same_neighbour() {
     let files = files();

@@ -24,10 +24,19 @@ impl Row<'_> {
         self.name == other.name && self.fields.len() == other.fields.len() && self.fields.iter().all(has)
     }
 
-    /// How many settings are the same in both.
-    fn alike(&self, other: &Row) -> usize {
-        self.fields.iter().filter(|(k, v)| other.fields.iter().any(|(l, w)| k == l && same_values(*v, *w))).count()
+    /// How many settings are not the same in both, or only in one: those that say what it works on, then the others.
+    fn apart(&self, other: &Row) -> (usize, usize) {
+        let only = other.fields.iter().filter(|(k, _)| self.fields.iter().all(|(l, _)| k != l));
+        let changed = self.fields.iter().filter(|(k, v)| !other.fields.iter().any(|(l, w)| k == l && same_values(*v, *w)));
+        let apart: Vec<&str> = changed.chain(only).map(|(k, _)| *k).collect();
+        let on = apart.iter().filter(|k| says_on_what(k)).count();
+        (on, apart.len() - on)
     }
+}
+
+/// Settings that name an attribute or a control point.
+fn says_on_what(setting: &str) -> bool {
+    setting.starts_with("m_n") && ["Field", "Attribute", "ControlPoint", "CP"].iter().any(|n| setting.contains(n))
 }
 
 /// What stands in the list of parts or children that `on` is about; an empty place is `None`.
@@ -47,7 +56,7 @@ fn children(file: &ParticleFile) -> Vec<Option<Row<'_>>> {
     file.system().children().iter().map(|c| Some(Row { name: c.name().unwrap_or_default().to_owned(), fields: c.fields().collect() })).collect()
 }
 
-/// Where the one at `i` of the old list stands in the new one, when sure: the unchanged ones first, then the most alike.
+/// Where the one at `i` of the old list stands in the new one, when sure: the unchanged ones first, then the least different.
 fn moved(old: &[Option<Row>], new: &[Option<Row>], i: usize) -> Option<usize> {
     let name = &old.get(i)?.as_ref()?.name;
     let of_name = |l: &[Option<Row>]| -> Vec<usize> { (0..l.len()).filter(|i| l.get(*i).and_then(Option::as_ref).is_some_and(|r| r.name == *name)).collect() };
@@ -66,17 +75,17 @@ fn moved(old: &[Option<Row>], new: &[Option<Row>], i: usize) -> Option<usize> {
     if let Some((_, b)) = kept.iter().find(|(a, _)| *a == i) {
         return Some(*b);
     }
-    let to = match (rest.as_slice(), free.as_slice()) {
-        ([_], [b]) => *b,
-        _ => {
-            let alike = |a: usize, b: usize| old.get(a)?.as_ref().zip(new.get(b)?.as_ref()).map(|(a, b)| a.alike(b));
-            let to = *free.iter().max_by_key(|b| alike(i, **b))?;
-            let best = alike(i, to);
-            // As much like another, on either side: nothing tells which it is.
-            let is_sure = free.iter().all(|b| *b == to || alike(i, *b) < best) && rest.iter().all(|a| *a == i || alike(*a, to) < best);
-            is_sure.then_some(to)?
-        }
-    };
+    let apart = |a: usize, b: usize| Some(old.get(a)?.as_ref()?.apart(new.get(b)?.as_ref()?));
+    let least = free.iter().filter_map(|b| apart(i, *b)).min()?;
+    let near: Vec<usize> = free.into_iter().filter(|b| apart(i, *b) == Some(least)).collect();
+    let first = *near.first()?;
+    let rivals: Vec<usize> = rest.into_iter().filter(|a| apart(*a, first) <= Some(least)).collect();
+    // Only twins may be as near, on either side: those go by order.
+    let twins = |l: &[Option<Row>], of: &[usize], one: usize| of.iter().all(|n| matches!((l.get(*n), l.get(one)), (Some(Some(a)), Some(Some(b))) if a.is(b)));
+    if near.len() != rivals.len() || !twins(new, &near, first) || !twins(old, &rivals, i) {
+        return None;
+    }
+    let to = *near.get(rivals.iter().position(|a| *a == i)?)?;
     kept.iter().all(|(a, b)| (*a < i) == (*b < to)).then_some(to)
 }
 
@@ -213,5 +222,61 @@ impl Session {
             }
         }
         (file, made, lost)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use s2_kv3::{Node, WireType};
+    use s2_testkit::Corpus;
+    use s2_vpk::VpkArchive;
+
+    use super::*;
+
+    fn copy<'a>(l: &[Option<Row<'a>>]) -> Vec<Option<Row<'a>>> {
+        l.iter().map(|r| r.as_ref().map(|r| Row { name: r.name.clone(), fields: r.fields.clone() })).collect()
+    }
+
+    /// An update changes one setting in both parts of a pair, for every pair and setting of both that differs in the game's files.
+    #[test]
+    #[ignore = "reads the installed game"]
+    #[allow(clippy::unwrap_used, reason = "a test")]
+    fn pairs_of_game_parts_that_a_change_of_both_leaves_unsure() {
+        let pack = VpkArchive::open(Corpus::open().unwrap().install().game_vpk()).unwrap();
+        let values = [1.0e30, 2.0e30].map(|v| Node::new(WireType::Double, Val::Double(v)));
+        let (mut files, mut cases, mut lost, mut in_files, mut wrong) = (0, 0, 0, 0, 0);
+        for entry in pack.entries().iter().filter(|e| e.path().to_string().ends_with(".vpcf_c")) {
+            let Ok(file) = ParticleFile::read(&pack.read(entry).unwrap()) else { continue };
+            files += 1;
+            let before = lost;
+            for old in List::ALL.iter().map(|l| parts(&file, *l)) {
+                for (a, b) in (0..old.len()).flat_map(|b| (0..b).map(move |a| (a, b))) {
+                    let (Some(Some(one)), Some(Some(two))) = (old.get(a), old.get(b)) else { continue };
+                    if one.name != two.name {
+                        continue;
+                    }
+                    for (key, value) in &one.fields {
+                        if two.fields.iter().all(|(k, v)| k != key || v.to_value() == value.to_value()) {
+                            continue;
+                        }
+                        let mut new = copy(&old);
+                        for (at, value) in [a, b].into_iter().zip(&values) {
+                            let row = new.get_mut(at).unwrap().as_mut().unwrap();
+                            row.fields.retain(|(k, _)| k != key);
+                            row.fields.push((*key, value.into()));
+                        }
+                        cases += 1;
+                        let to = [a, b].map(|i| moved(&old, &new, i));
+                        lost += usize::from(to.contains(&None));
+                        // Of twins either one is right.
+                        let twin = |to: usize, i: usize| old.get(to).zip(old.get(i)).is_some_and(|(a, b)| matches!((a, b), (Some(a), Some(b)) if a.is(b)));
+                        wrong += usize::from(to.iter().zip([a, b]).any(|(to, i)| to.is_some_and(|to| to != i && !twin(to, i))));
+                    }
+                }
+            }
+            in_files += usize::from(lost > before);
+        }
+        println!("{files} files, {cases} changes of both: {lost} unsure in {in_files} files, {wrong} wrong");
+        assert!(files > 15_000 && wrong == 0 && in_files < files / 10);
     }
 }
