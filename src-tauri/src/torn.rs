@@ -121,10 +121,14 @@ fn owner(addons: &Path, part: &Part, pak: &Path) -> Owner {
         return Owner::Sure;
     }
     // Other programs turn a mod off by giving its list another name, and our backups are lists too.
-    let beside = files_in(dir).into_iter().find(|p| name_of(p).to_ascii_lowercase().contains(&part.list));
+    let named = |p: &PathBuf| VpkArchive::open(p).map_or(true, |v| parts_of(&v).contains_key(&part.n));
+    let beside = files_in(dir).into_iter().find(|p| name_of(p).to_ascii_lowercase().contains(&part.list) && named(p));
+    // A mod under our pack can have its backup under another number.
+    let packed = dir.join(&part.list);
+    let under = || super::backups::near(&super::extra::save_dir_for(&packed), &packed).into_iter().find(|p| lists(p, part, false).is_some());
     // The mod of that number in the other folder may be torn as well.
     let away = || folders(addons).map(|d| d.join(&part.list)).into_iter().find(|p| !super::backups::same_place(p, pak) && misses(p, part));
-    beside.or_else(away).map_or(Owner::Nobody, Owner::Perhaps)
+    beside.or_else(under).or_else(away).map_or(Owner::Nobody, Owner::Perhaps)
 }
 
 /// Whether the mod at `pak` has no such part of its own, and this one could be it.

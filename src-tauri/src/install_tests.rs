@@ -2354,7 +2354,7 @@ fn a_torn_mod_is_not_turned_on_without_its_data() {
     downloaded(&f, "pak05_dir.vpk");
     let before = all_files(&f);
     let e = error(Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "_disabled/pak05_dir.vpk", "enable": true })));
-    assert!(e.contains(r"addons\pak05_dir.vpk may need it") && e.contains("pak05_000.vpk"), "{e}");
+    assert!(e.contains(r"needs addons\pak05_000.vpk beside it") && e.contains("Put it together"), "{e}");
     assert_eq!(all_files(&f), before);
 }
 
@@ -2775,4 +2775,36 @@ fn a_damaged_list_is_not_moved_away_from_a_part_that_may_be_its_own() {
     std::fs::remove_file(on.join("pak07_dir.vpk")).unwrap();
     toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
     assert_eq!(all_files(&f), [vec![], before[0][..2].to_vec()]);
+}
+
+/// The mod beside the lone part has no use for it, so nothing has to be switched first.
+#[test]
+fn a_mod_that_does_not_name_a_part_does_not_hold_it_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off) = (f.addons(), f.addons().join("_disabled"));
+    let files = [("a", vec![1u8; 500], 0u16)];
+    let torn = a_mod_of(&off, "pak05_dir.vpk", &files, true);
+    std::fs::rename(off.join("pak05_000.vpk"), on.join("pak05_000.vpk")).unwrap();
+    a_mod_of(&on, "pak05_dir.vpk", &[], true);
+    let told = torn_mods(&f);
+    assert!(told.len() == 1 && told[0].2, "{told:?}");
+    put_together(&f, "_disabled/pak05_dir.vpk").ok();
+    assert_eq!(read_in(&torn, "a"), Some(files[0].1.clone()));
+}
+
+/// Our pack has another number than the backup of the mod under it: that mod still needs its part.
+#[test]
+fn the_part_of_a_mod_under_our_pack_is_not_given_away() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    let files = [("hat", effect(OWN), 0u16)];
+    a_mod_of(&on, "pak05_dir.vpk", &files, true);
+    installed(&f, &on.join("pak05_dir.vpk"));
+    renumbered(&Harness::new(), &f);
+    a_mod_of(&on, "pak09_dir.vpk", &files, true);
+    std::fs::remove_file(on.join("pak09_000.vpk")).unwrap();
+    let told = torn_mods(&f);
+    assert!(told.len() == 1 && !told[0].2 && told[0].1.contains("pak05_dir.vpk.bak may need it too"), "{told:?}");
 }
