@@ -3284,6 +3284,10 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
         let stay = move_back(&files);
         // Where its list is, there the mod is.
         if stay.contains(&now) {
+            // A save that is there already is weighed when the mod is opened: it can be read then.
+            if !extra::save_dir_for(&now).exists() {
+                let _ = extra::save_goes_along(&was, &now);
+            }
             let there = backups::listing(&stay).unwrap_or_default();
             return format!("{name} is turned {what}, but it could not be read there ({e}), and these files could not be moved back: {there}. Close the program that has them open.");
         }

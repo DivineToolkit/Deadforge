@@ -2622,3 +2622,36 @@ fn a_switch_and_a_zip_leave_the_part_of_a_renamed_list() {
     toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
     assert_eq!(files_in(&on), ["pak05_000.vpk", "pak05_dir.vpk.off"]);
 }
+
+/// The open mod can't be read after the switch, nor moved back; then another mod comes to its old number.
+#[test]
+fn a_save_goes_along_with_a_mod_that_could_not_be_moved_back() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    save(&h);
+    let (there, mut n) = (off.clone(), 0);
+    let lock = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let l = lock.clone();
+    let steps = at_each_step(move || {
+        n += 1;
+        if n == 2 {
+            std::fs::rename(&there, there.with_file_name("moved")).unwrap();
+            std::fs::write(&there, b"not a mod").unwrap();
+            *held(&l) = Some(hold(&there));
+        }
+    });
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    drop(steps);
+    assert!(e.contains("is turned off"), "{e}");
+    *held(&lock) = None;
+    drop(h);
+    std::fs::remove_file(&off).unwrap();
+    std::fs::rename(off.with_file_name("moved"), &off).unwrap();
+    s2_vpk::write_vpk(&pak, &[("x.txt".into(), b"other".to_vec())]).unwrap();
+    assert_eq!(session(&f, &off, edits_after_load), 1, "its saved changes stayed with the other mod");
+}
