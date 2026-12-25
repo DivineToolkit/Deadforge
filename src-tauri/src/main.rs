@@ -3503,7 +3503,19 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         let url = format!("steam://rungameid/{}", dl_game::APP_ID);
         launched = std::process::Command::new("explorer").arg(&url).spawn().is_ok();
     }
-    Ok(TestResult { path: out.display().to_string(), files, edited, bytes, left_out, backup, late: backups::listing(&late), put_back, dropped, unrecorded, launched })
+    Ok(TestResult {
+        path: out.display().to_string(),
+        files,
+        edited,
+        bytes,
+        left_out,
+        backup,
+        late: backups::listing(&late),
+        put_back,
+        dropped,
+        unrecorded,
+        launched,
+    })
 }
 
 // ---- Replacing a model ------------------------------------------------------------------
