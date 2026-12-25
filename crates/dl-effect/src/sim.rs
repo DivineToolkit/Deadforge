@@ -1,6 +1,6 @@
 //! The simulation crate behind the few calls the rest needs; nothing else names it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -636,9 +636,20 @@ impl Play {
         self.0.step_with(dt, &mut |h| drawn.get(h.system)?.props.troupes.get(&h.renderer)?.stands(&h.record, h.attachment));
     }
 
-    /// What it met so far that differs from the game. The parts say on their own which model cannot be followed.
+    /// What it met so far that differs from the game. The parts say on their own which model cannot be followed, and
+    /// [`Self::unnumbered`] what models leave open.
     pub fn remarks(&self) -> Vec<String> {
-        self.0.systems().into_iter().flat_map(engine::Sim::remarks).filter(|r| *r != engine::Reason::DrawnModel).map(|r| reason(&r)).collect()
+        let told = [engine::Reason::DrawnModel, engine::Reason::Unnumbered];
+        self.0.systems().into_iter().flat_map(engine::Sim::remarks).filter(|r| !told.contains(r)).map(|r| reason(&r)).collect()
+    }
+
+    /// Says so when particles can be put on a model that has no hitboxes for them; known before it plays.
+    pub fn unnumbered(&self) -> Option<String> {
+        let points: BTreeSet<usize> = self.0.systems().into_iter().flat_map(engine::Sim::unnumbered_points).collect();
+        let named: Vec<String> = points.iter().map(usize::to_string).collect();
+        let at = named.join(", ");
+        (!points.is_empty())
+            .then(|| format!("without a model that has hitboxes at control point {at}, the game can leave behind particles that follow it here"))
     }
 
     pub fn seconds(&self) -> f32 {

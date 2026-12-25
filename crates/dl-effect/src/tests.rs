@@ -65,6 +65,48 @@ fn an_effect_that_a_map_lights_is_not_exact() {
 }
 
 #[test]
+fn a_map_of_normals_is_no_layer() {
+    let opened = |bump: Option<Vec<u8>>, diffuse: f64| {
+        let entry = |name: &str, kind: &str| obj(vec![("m_hTexture", res(name)), ("m_nTextureType", s(kind))]);
+        let entries = [("materials/bump.vtex", "NORMALMAP"), (GLOW, "DIFFUSE")].map(|(n, k)| entry(n, &format!("SPRITECARD_TEXTURE_{k}")));
+        let mut members = burst(3, GLOW);
+        members.retain(|(k, _)| *k != "m_Renderers");
+        let all = vec![("m_vecTexturesInput", arr(entries.into())), ("m_flBumpStrength", num(0.5)), ("m_flDiffuseAmount", num(diffuse))];
+        members.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", all)])));
+        let mut files = Memory(files(members).0.clone());
+        files.0.extend(bump.map(|b| ("materials/bump.vtex_c".to_owned(), b)));
+        let mut info = open(Arc::new(files)).info;
+        let r = info.renderers.swap_remove(0);
+        assert_eq!(r.textures.iter().map(|t| info.textures[t.texture.unwrap()].name.as_str()).collect::<Vec<_>>(), ["materials/glow.vtex_c"]);
+        let relief = r.relief.map(|m| (info.textures[m.texture].name.clone(), m.strength));
+        let said = info.lists[6].parts[0].reasons.join("; ");
+        (relief, said.contains("relief"), said.contains("lies on each sprite"), said.contains("bump.vtex_c is not drawn"))
+    };
+    let bent = || Some(("materials/bump.vtex_c".to_owned(), 0.5));
+    assert_eq!(opened(Some(texture()), 1.0), (bent(), true, true, false));
+    assert_eq!(opened(Some(sheet(&[1.0])), 1.0), (bent(), true, false, false), "its place is known");
+    assert_eq!(opened(Some(texture()), 0.0), (bent(), false, false, false), "nothing lights it");
+    assert_eq!(opened(None, 1.0), (None, false, false, true));
+}
+
+#[test]
+fn particles_without_a_hitbox_are_told_of_before_they_come() {
+    let told = |follows: bool| {
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| !["m_Initializers", "m_Operators", "m_Emitters"].contains(k));
+        m.push(("m_Emitters", arr(vec![class("C_OP_InstantaneousEmitter", vec![("m_flStartTime", num(60.0))])])));
+        m.push(("m_Initializers", arr(vec![class("C_INIT_CreateOnModel", vec![])])));
+        m.push(("m_Operators", arr(if follows { vec![class("C_OP_LockToBone", vec![])] } else { Vec::new() })));
+        let files = files(m);
+        let mut one = open(files.clone());
+        let mut all = Joint::open(PATH, files, Some(Tables::stand_in()), None, Role::default()).unwrap();
+        assert!(one.play().unwrap().is_some() && all.play().unwrap().is_some());
+        [one.info.system, all.info.system].map(|s| s.iter().filter(|r| r.contains("hitboxes at control point 0")).count())
+    };
+    assert_eq!((told(true), told(false)), ([1, 1], [0, 0]));
+}
+
+#[test]
 fn what_a_particle_changes_of_its_textures_is_known() {
     let opened = |controls: Vec<(&'static str, Node)>, more: Vec<(&'static str, Node)>| {
         let mut members = burst(3, GLOW);

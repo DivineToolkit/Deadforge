@@ -415,6 +415,7 @@ impl Runner {
             }
         }
         p.remarks = self.state.remarks();
+        p.remarks.extend(first.unnumbered());
         self.state = first;
         p.distance = (p.reach * 2.6).min(spread.most() * 3.2).max(unfaded).clamp(6.0, 4000.0);
         p
