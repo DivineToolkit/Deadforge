@@ -23,7 +23,7 @@ export function useDeadlockShader() {
 export default function ShaderToggle() {
   const checked = useDeadlockShader();
   return (
-    <label className="shader-toggle" title="Preview painted shadows, rim lighting, outlines and moving glows using the model’s material settings. How bright the light is and what stands behind glass are the preview’s own: in play both come from the place. What depends on the match stands still too: colours and glows that abilities, health or team set stay at the material’s own values. Random flicker, glows on a second set of texture coordinates and the scrolling of see-through patterns stand still. Vertex colours that a mask limits are applied everywhere, and bumps do not thin out unlit surfaces.">
+    <label className="shader-toggle" title="Preview the game’s light on characters, rim light, outlines, glass and moving glows from the model’s material settings. The look is approximate: the brightness of the light and what shows through empty glass are guesses, because in a match they depend on the map. Colours and glows that abilities, health or team change keep the material’s own values. Random flicker, glows on a second set of texture coordinates and scrolling see-through patterns stand still. Vertex colours limited by a mask are applied everywhere, and bumps do not thin out unlit surfaces.">
       <input type="checkbox" checked={checked} onChange={event => {
         const value = event.target.checked;
         update(value);
