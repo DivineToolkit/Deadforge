@@ -162,7 +162,7 @@ fn what_is_only_about_right_is_said_for_all_that_play() {
 fn an_effect_with_sprites_without_a_number_is_not_exact() {
     let settled = |broken| {
         let mut exact = true;
-        crate::open::settle(&mut exact, &mut Probe { broken, ..Probe::default() }, &[]);
+        crate::open::settle((&mut exact, &mut Vec::new()), &mut Probe { broken, ..Probe::default() }, &[]);
         exact
     };
     assert_eq!((settled(false), settled(true)), (true, false));
@@ -376,7 +376,7 @@ fn sequence_numbers_past_the_sheet_are_the_first() {
     let source = crate::sim::Source::One { file: Box::new(file), program, sizes: Default::default() };
     let scene = crate::scene::Scene::new(files(Vec::new()));
     let mut play = crate::sim::Play::new(&source, &Tables::stand_in(), Cast::Game(1), &scene).unwrap();
-    play.step(1.0 / 60.0);
+    play.step(1.0 / 60.0, &[]);
     let sequence = |sheets: crate::sim::Sheets| {
         let mut drawn = crate::sim::Drawn::new(crate::sim::Props { sheets, ..Default::default() });
         play.draw(std::slice::from_mut(&mut drawn));

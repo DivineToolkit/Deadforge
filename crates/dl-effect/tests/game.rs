@@ -315,3 +315,20 @@ fn effects_with_snapshots() {
     }
     println!("{with} effects with a snapshot; {other} have another frame 20 with it; {seen:?} draw without and with; not found: {lost:?}");
 }
+
+/// Nothing that follows a model goes without an answer.
+#[test]
+#[ignore = "reads the installed game"]
+fn effects_that_follow_their_models() {
+    let (files, tables) = game();
+    let open = |path: &str| {
+        let started = Instant::now();
+        let mut j = Joint::open(path, files.clone(), Some(tables.clone()), None, Role::default()).unwrap();
+        assert!(j.play().unwrap().is_some());
+        println!("{path}: {:?}, {:?} in {:?}", j.info.system, j.info.probe, started.elapsed());
+        assert!(!j.info.system.iter().any(|s| s.contains("stays behind")), "{path}: {:?}", j.info.system);
+    };
+    for name in ["bebop/bebop_hook", "familiar/familiar_tagalong_entity_rig", "lash/lash_flog_cast"] {
+        open(&format!("particles/abilities/{name}.vpcf_c"));
+    }
+}

@@ -10,7 +10,6 @@ use s2_particle::List;
 use serde::{Deserialize, Serialize};
 
 use crate::body::Body;
-use crate::carry::Carrier;
 use crate::figure;
 use crate::info::Probe;
 use crate::open::{Picture, Statue};
@@ -222,8 +221,6 @@ struct Runner {
     systems: Vec<System>,
     /// The effect without the parts that are off.
     playing: Source,
-    /// What of it puts points on models, by system.
-    carriers: Vec<(usize, Carrier)>,
     tables: Tables,
     scene: Arc<Scene>,
     starts: Vec<Start>,
@@ -245,12 +242,11 @@ impl Runner {
         let state = begin(&source, (&tables, &scene), FIRST_CAST, &starts, &stand, &[])?;
         let saved = Saved::new(state.clone(), source.max_particles());
         let drawn = systems.iter().map(|s| Drawn::new(s.props.clone())).collect();
-        let (playing, (carriers, _)) = (source.clone(), source.carriers());
+        let playing = source.clone();
         Ok(Runner {
             source,
             systems,
             playing,
-            carriers,
             tables,
             scene,
             starts,
@@ -291,7 +287,6 @@ impl Runner {
         let hand = change.points.unwrap_or_else(|| self.hand.clone());
         let state = begin(&playing, (&self.tables, &self.scene), cast, &self.starts, &self.stand, &hand)?;
         self.saved = Saved::new(state.clone(), playing.max_particles());
-        self.carriers = playing.carriers().0;
         // The same frame is another moment at another rate.
         self.stop = self.stop.filter(|_| rate == self.rate);
         (self.rate, self.cast, self.tick, self.state, self.playing, self.hand) = (rate, cast, 0, state, playing, hand);
@@ -376,8 +371,7 @@ impl Runner {
     }
 
     fn advance(&mut self) {
-        self.state.step(1.0 / self.rate);
-        self.state.carry(&self.carriers, &mut self.drawn);
+        self.state.step(1.0 / self.rate, &self.drawn);
     }
 
     /// Plays the first seconds on a copy.
@@ -420,6 +414,7 @@ impl Runner {
                 break;
             }
         }
+        p.remarks = self.state.remarks();
         self.state = first;
         p.distance = (p.reach * 2.6).min(spread.most() * 3.2).max(unfaded).clamp(6.0, 4000.0);
         p

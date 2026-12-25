@@ -227,7 +227,7 @@ pub struct Texture {
 }
 
 /// What the first seconds of an effect show.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Probe {
     /// Seconds after which nothing lives or comes any more.
     pub ends: Option<f32>,
@@ -243,6 +243,9 @@ pub struct Probe {
     pub broken: bool,
     /// The frame that shows the most.
     pub best: u32,
+    /// What only playing shows to differ from the game.
+    #[serde(skip)]
+    pub remarks: Vec<String>,
 }
 
 /// A control point an effect reads and does not put anywhere itself: the game sets it.

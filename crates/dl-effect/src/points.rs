@@ -2,7 +2,6 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
-use std::ops::Range;
 
 use s2_kv3::NodeRef;
 use s2_particle::{List, ParticleFile};
@@ -144,13 +143,6 @@ pub(crate) fn followers(program: &Program) -> Vec<String> {
         }
     }
     out
-}
-
-/// Whether anything that runs reads one of these points; with `model`, the model there.
-pub(crate) fn reads(program: &Program, points: &Range<usize>, model: bool) -> bool {
-    let report = program.report();
-    let mut uses = report.points.iter().chain(report.functions.iter().filter(runs).flat_map(|f| &f.points));
-    uses.any(|u| u.reads && !u.of_children && points.contains(&u.point) && (!model || u.kind == PointKind::Model))
 }
 
 /// The points whose hero its running functions look at. `set` are those that something in the effect sets.

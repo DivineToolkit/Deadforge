@@ -304,7 +304,7 @@ impl Effect {
             Arc::clone(&self.files),
             (pictures, statues),
         )?;
-        settle(&mut self.info.exact, &mut probe, &self.info.renderers);
+        settle((&mut self.info.exact, &mut self.info.system), &mut probe, &self.info.renderers);
         self.info.probe = Some(probe);
         Ok(Some(session))
     }
@@ -356,10 +356,6 @@ impl Joint {
             members.push(Member { path: s.path, place, delay: s.delay, at_end: s.at_end, lists: o.lists });
             renderers.extend(o.renderers);
             systems.push(o.system);
-        }
-        let source = Source::All(whole.clone(), Sizes::default());
-        if source.carriers().1 {
-            asks.push("What it starts cannot follow all the models it draws: other parts of it look at the same control points.".into());
         }
         asks.sort();
         asks.dedup();
@@ -414,7 +410,7 @@ impl Joint {
             Arc::clone(&self.files),
             (pictures, statues),
         )?;
-        settle(&mut self.info.exact, &mut probe, &self.info.renderers);
+        settle((&mut self.info.exact, &mut self.info.system), &mut probe, &self.info.renderers);
         self.info.probe = Some(probe);
         Ok(Some(session))
     }
@@ -448,9 +444,12 @@ fn order_of_systems(renderers: &[Renderer]) -> Vec<String> {
 }
 
 /// The light of a map is not there, and what the game draws without a number was not looked at.
-pub(crate) fn settle(exact: &mut bool, probe: &mut Probe, renderers: &[Renderer]) {
+pub(crate) fn settle((exact, system): (&mut bool, &mut Vec<String>), probe: &mut Probe, renderers: &[Renderer]) {
     probe.lit = renderers.iter().any(|r| r.lit);
-    *exact &= !probe.lit && !probe.broken;
+    *exact &= !probe.lit && !probe.broken && probe.remarks.is_empty();
+    system.append(&mut probe.remarks);
+    system.sort();
+    system.dedup();
 }
 
 /// `file` as the engine reads it.

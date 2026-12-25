@@ -5,6 +5,8 @@ use std::sync::Arc;
 
 use s2_model::{Draw, Model};
 use s2_particle_sim::draw::{Meshes, ModelBatch, ModelRecord};
+use s2_particle_sim::model::HeldModel;
+use s2_particle_sim::{ControlPoint, Pose, Transform};
 
 use crate::body::Limbs;
 use crate::info::{Alpha, Surface};
@@ -220,10 +222,17 @@ impl Troupe {
         }
     }
 
-    /// The model of a record, and where it stands.
-    pub fn stands(&self, r: &ModelRecord) -> Option<(Arc<Limbs>, [f32; 12])> {
+    /// The model of a record as it stands, with one of its attachments.
+    pub fn stands(&self, r: &ModelRecord, attachment: Option<&str>) -> Option<HeldModel> {
         let figure = &self.of(r.model)?.figure;
-        Some((Arc::clone(figure.limbs.as_ref()?), self.place(r, figure)))
+        let limbs = figure.limbs.as_ref()?;
+        let place = transform(self.place(r, figure));
+        let held = HeldModel::new(Arc::clone(&limbs.shape), Arc::new(Pose::rest(&limbs.shape, place)));
+        let at = attachment.and_then(|a| limbs.attachments.get(&a.to_ascii_lowercase())).map(|a| place.then(*a));
+        Some(match at {
+            Some(at) => held.with_attachment(ControlPoint::at(at.position).turned(at.rotation)),
+            None => held,
+        })
     }
 
     /// The pieces that a frame of the renderer shows, and how many hold a value that is no number.
@@ -262,6 +271,25 @@ impl Troupe {
     }
 }
 
+/// What a matrix, by rows, does, when it squeezes no side more than another.
+fn transform([a, b, c, x, d, e, f, y, g, h, i, z]: [f32; 12]) -> Transform {
+    let scale = (a * a + d * d + g * g).sqrt();
+    let [a, b, c, d, e, f, g, h, i] = [a, b, c, d, e, f, g, h, i].map(|v| if scale > 0.0 { v / scale } else { 0.0 });
+    // From the largest of the four, as the others may be 0.
+    let four = [1.0 + a - e - i, 1.0 - a + e - i, 1.0 - a - e + i, 1.0 + a + e + i];
+    let largest = (0..4).max_by(|p, q| four[*p].total_cmp(&four[*q])).unwrap_or(3);
+    let [x4, y4, z4, w4] = four;
+    let q = match largest {
+        0 => [x4, b + d, c + g, h - f],
+        1 => [b + d, y4, f + h, c - g],
+        2 => [c + g, f + h, z4, d - b],
+        _ => [h - f, c - g, d - b, w4],
+    };
+    let long = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let rotation = if scale > 0.0 && long > 0.0 { q.map(|v| v / long) } else { [0.0, 0.0, 0.0, 1.0] };
+    Transform { position: [x, y, z], rotation, scale }
+}
+
 /// Draws nothing, with the limbs of a hero.
 #[cfg(test)]
 pub(crate) fn made(hero: &crate::body::Body, center: [f32; 3]) -> Troupe {
@@ -291,5 +319,24 @@ impl Figures {
         let n = number();
         self.known.insert(name.to_owned(), (n, Arc::clone(&figure)));
         Ok((n, figure))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_matrix_gives_back_what_made_it() {
+        for [x, y, z, w] in [[0.0_f32, 0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.1, 0.0], [0.5, -0.5, 0.5, 0.5], [0.1, 0.2, -0.9, 0.2]] {
+            let long: f32 = (x * x + y * y + z * z + w * w).sqrt();
+            let made = Transform { position: [1.0, 2.0, 3.0], rotation: [x, y, z, w].map(|v: f32| v / long), scale: 2.5 };
+            let [r, s, t] = made.matrix();
+            let read = transform([r, s, t].concat().try_into().unwrap());
+            for p in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
+                let [a, b] = [made, read].map(|m| m.then(Transform { position: p, ..Transform::IDENTITY }).position);
+                assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-4), "{made:?} {read:?}");
+            }
+        }
     }
 }
