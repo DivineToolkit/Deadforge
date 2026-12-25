@@ -2681,3 +2681,46 @@ fn our_pack_keeps_its_number_and_the_parts_of_the_mod_under_it() {
         assert!(!part.exists(), "{id}: {:?}", all_files(&f));
     }
 }
+
+/// Two versions of a mod begin with the same file: that alone does not tell whose the part is.
+#[test]
+fn a_part_that_begins_like_that_of_another_mod_is_not_its_part() {
+    let _alone = held(&seams::ALONE);
+    let version = |n: u8| [("a", vec![1u8; 500], 0u16), ("b", vec![n; 300], 0)];
+    // The mod that is switched is whole, the other one misses its own part.
+    let f = Files::new();
+    let on = f.addons();
+    a_mod_of(&on, "pak07_dir.vpk", &version(3), true);
+    std::fs::remove_file(on.join("pak07_000.vpk")).unwrap();
+    a_mod_of(&on, "pak05_dir.vpk", &version(2), false);
+    let id = toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
+    assert_eq!(read_in(&on.join(id), "b"), Some(vec![2; 300]));
+    // The part is of the list that another program renamed.
+    let f = Files::new();
+    let on = f.addons();
+    a_mod_of(&on, "pak05_dir.vpk", &version(3), true);
+    let theirs = a_mod_of(&on, "pak05_dir.vpk", &version(2), true);
+    std::fs::rename(&theirs, on.join("pak05_dir.vpk.off")).unwrap();
+    std::fs::rename(on.join("pak05_000.vpk"), on.join("part")).unwrap();
+    a_mod_of(&on, "pak05_dir.vpk", &version(3), true);
+    std::fs::rename(on.join("part"), on.join("pak05_000.vpk")).unwrap();
+    toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
+    assert_eq!(files_in(&on), ["pak05_000.vpk", "pak05_dir.vpk.off"]);
+}
+
+/// What the refusal says to do works, and tears nothing.
+#[test]
+fn a_refused_switch_says_how_to_go_on() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    let files = [("a", vec![1u8; 500], 0u16)];
+    a_mod_of(&on, "pak07_dir.vpk", &files, true);
+    std::fs::remove_file(on.join("pak07_000.vpk")).unwrap();
+    a_mod_of(&on, "pak05_dir.vpk", &files, false);
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": on, "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.contains(r"move addons\pak07_dir.vpk to another folder") && !e.contains("move the file"), "{e}");
+    std::fs::rename(on.join("pak07_dir.vpk"), f.0.join("pak07_dir.vpk")).unwrap();
+    let id = toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
+    assert_eq!(read_in(&on.join(id), "a"), Some(vec![1; 500]));
+}

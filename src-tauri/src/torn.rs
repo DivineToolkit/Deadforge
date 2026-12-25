@@ -99,11 +99,11 @@ fn parts_in(addons: &Path) -> Vec<Part> {
     folders(addons).iter().flat_map(|d| files_in(d)).filter_map(one).collect()
 }
 
-/// Whether the mod at `pak` lists this part, and it could be the one.
-fn lists(pak: &Path, part: &Part) -> Option<Fit> {
+/// Whether the mod at `pak` lists this part, and it could be the one. Without `every`, one file of it is read.
+fn lists(pak: &Path, part: &Part, every: bool) -> Option<Fit> {
     let v = VpkArchive::open(pak).ok()?;
     let parts = parts_of(&v);
-    Some(fit(&part.at, parts.get(&part.n)?, false)).filter(|f| !matches!(f, Fit::No))
+    Some(fit(&part.at, parts.get(&part.n)?, every)).filter(|f| !matches!(f, Fit::No))
 }
 
 /// What else a part may belong to.
@@ -117,7 +117,7 @@ enum Owner {
 
 fn owner(addons: &Path, part: &Part, pak: &Path) -> Owner {
     let dir = part.at.parent().unwrap_or(addons);
-    if lists(&dir.join(&part.list), part).is_some() {
+    if lists(&dir.join(&part.list), part, false).is_some() {
         return Owner::Sure;
     }
     // Other programs turn a mod off by giving its list another name, and our backups are lists too.
@@ -129,7 +129,7 @@ fn owner(addons: &Path, part: &Part, pak: &Path) -> Owner {
 
 /// Whether the mod at `pak` has no such part of its own, and this one could be it.
 fn misses(pak: &Path, part: &Part) -> bool {
-    lists(pak, part).is_some() && VpkArchive::open(pak).is_ok_and(|v| missing_parts(&v, pak, false).contains(&part_name(pak, part.n)))
+    lists(pak, part, false).is_some() && VpkArchive::open(pak).is_ok_and(|v| missing_parts(&v, pak, false).contains(&part_name(pak, part.n)))
 }
 
 /// A mod whose files do not lie together.
@@ -231,23 +231,25 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
     let named = v.as_ref().map(parts_of).unwrap_or_default();
     let mut theirs = Vec::new();
     for part in parts_in(addons).into_iter().filter(|p| p.list == list && p.at.parent() == Some(dir)) {
-        let own = named.get(&part.n).map(|files| fit(&part.at, files, false));
-        // A part of the mod that our pack lies over goes with the pack.
-        let under = || super::backups::near(&super::extra::save_dir_for(pak), pak).iter().find_map(|p| lists(p, &part));
-        let own = if matches!(own, Some(Fit::Proven)) { own } else { under().or(own) };
-        if matches!(own, Some(Fit::Proven)) {
-            continue;
-        }
         let backups = super::backups::of(pak);
         // A list that another program renamed still uses what is beside it.
         let renamed = files_in(dir).into_iter().filter(|p| name_of(p).to_ascii_lowercase().contains(&list) && !super::backups::same_place(p, pak));
-        let renamed = renamed.filter(|p| !backups.contains(p) && lists(p, &part).is_some());
+        let renamed = renamed.filter(|p| !backups.contains(p) && lists(p, &part, false).is_some());
         let mods = folders(addons).into_iter().flat_map(|d| files_in(&d)).filter(|p| is_pak_name(&name_of(p)) && !super::backups::same_place(p, pak));
-        let need: Vec<PathBuf> = renamed.chain(mods.filter(|p| misses(p, &part))).collect();
-        let proven = need.iter().find(|p| matches!(lists(p, &part), Some(Fit::Proven)));
+        let mut need: Vec<PathBuf> = renamed.chain(mods.filter(|p| misses(p, &part))).collect();
+        // Two versions of a mod can have the same first file, so all of them are read.
+        need.retain(|p| lists(p, &part, true).is_some());
+        if need.is_empty() {
+            continue;
+        }
+        let own = named.get(&part.n).map(|files| fit(&part.at, files, true));
+        // A part of the mod that our pack lies over goes with the pack.
+        let under = || super::backups::near(&super::extra::save_dir_for(pak), pak).iter().find_map(|p| lists(p, &part, true));
+        let own = if matches!(own, Some(Fit::Proven)) { own } else { under().or(own) };
+        let proven = need.iter().find(|p| matches!(lists(p, &part, true), Some(Fit::Proven)));
         let same = need.iter().find(|p| name_of(p).to_ascii_lowercase().contains(&list));
         let doubt = match own {
-            None if !need.is_empty() => None,
+            None => None,
             Some(Fit::No) if proven.is_some() => None,
             Some(Fit::No) if same.is_some() => same,
             Some(Fit::Maybe | Fit::Unread(_)) if proven.is_some() => proven,
@@ -255,9 +257,10 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
         };
         if let Some(other) = doubt {
             return Err(format!(
-                "{} has the name of a part of it, but may belong to {}. Deadforge moves nothing while that is so; you can move the file yourself",
+                "{} has the name of a part of it, but may belong to {other}. Deadforge moves nothing while that is so. If you know that it belongs to {}, move {other} to another folder, then try again",
                 shown(&part.at),
-                shown(other)
+                shown(pak),
+                other = shown(other)
             ));
         }
         theirs.push(part.at);
