@@ -4,7 +4,7 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use dl_effect_edit::{At, Doc, FieldView, Files, Lost, NeedView, NewPart, On, Op, PartData, ProblemView, Refusal, Session, Starts};
+use dl_effect_edit::{same_effect, At, Doc, FieldView, Files, Lost, NeedView, NewPart, On, Op, PartData, ProblemView, Refusal, Session, Starts};
 use s2_particle::List;
 use s2_vpk::VpkArchive;
 use serde::Serialize;
@@ -286,7 +286,7 @@ pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>,
         }
         for path in effect_copy::left_over(&layers, e).difference(&left) {
             let Some(gone) = e.vfx_edits.remove(path) else { continue };
-            let (changes, look) = (gone.own.as_ref().map_or(0, |o| o.changes.len()), !gone.look.is_none());
+            let (changes, look) = (gone.own.as_ref().filter(|o| !same_effect(&o.start, &o.bytes)).map_or(0, |o| o.changes.listed()), !gone.look.is_none());
             if changes > 0 || look {
                 drops.push(Dropped { path: path.clone(), changes, look });
             }

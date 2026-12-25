@@ -606,11 +606,19 @@ mod tests {
         assert_eq!((&no["drops"][0]["path"], edited(&h).len()), (&json!(mid), 2));
         edit(&h, "effect_edit_replay", with(&revert, true)).ok();
         assert_eq!(edited(&h).len(), 0);
-        // One nothing was changed in goes without a question.
-        let (_f, h, _) = start();
-        own(&h, &[0]).ok();
-        edit(&h, "effect_edit_revert", revert).ok();
-        assert_eq!(edited(&h).len(), 0);
+        // One nothing was changed in, or that was set back by hand, goes without a question.
+        let turn = |on: bool| json!([{ "op": "turn", "target": { "on": "child", "index": 0, "name": SPARK.trim_end_matches("_c") }, "enabled": on }]);
+        let reset = json!([{ "op": "reset", "at": { "on": "system", "path": ["m_nMaxParticles"] } }]);
+        let five = json!([{ "op": "set", "at": { "on": "system", "path": ["m_nMaxParticles"] }, "value": { "kind": "int", "value": 5 } }]);
+        for steps in [vec![], vec![turn(false), turn(true)], vec![five, reset]] {
+            let (_f, h, _) = start();
+            let mid = own(&h, &[0]).ok()["path"].as_str().unwrap().to_owned();
+            for ops in steps {
+                edit(&h, "effect_edit_apply", json!({ "path": mid, "label": "x", "ops": ops })).ok();
+            }
+            edit(&h, "effect_edit_revert", revert.clone()).ok();
+            assert_eq!(edited(&h).len(), 0);
+        }
     }
 
     /// Listing effects while one is edited froze the app: each waited for what the other held.

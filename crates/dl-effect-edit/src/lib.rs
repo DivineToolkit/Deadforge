@@ -16,7 +16,7 @@ pub use field::{Bias, Choice, Curve, Field, FloatIn, Key, Map, Noise, Source, St
 pub use op::{At, Change, On, Op, Original, PartData, Step};
 pub use parts::NewPart;
 pub use refusal::{field_name, part_name, Refusal};
-pub use session::{Bytes, Lost, Planned, Saved, Session, Starts, LEVELS};
+pub use session::{same_effect, Bytes, Lost, Planned, Saved, Session, Starts, LEVELS};
 pub use view::{code_point, ChildView, Doc, FieldView, ListView, PartView, PlaceView, PointView, ValueState};
 
 /// The files beside the edited one, by compiled path: the open mod over the game.

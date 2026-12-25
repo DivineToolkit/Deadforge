@@ -327,6 +327,11 @@ fn listed(all: &[Arc<Change>]) -> Vec<Change> {
     out
 }
 
+/// Whether both files hold the same effect, however they are written.
+pub fn same_effect(a: &[u8], b: &[u8]) -> bool {
+    a == b || matches!((read(a), read(b)), (Ok(a), Ok(b)) if same_values(&a.document().root, &b.document().root))
+}
+
 impl Saved {
     /// No changes yet to the file `start`.
     pub fn none(start: &[u8]) -> Saved {
@@ -344,6 +349,11 @@ impl Saved {
 
     pub fn len(&self) -> usize {
         self.changes.len()
+    }
+
+    /// How many of them a creator sees: none for a value set back.
+    pub fn listed(&self) -> usize {
+        listed(&self.changes).len()
     }
 
     pub fn is_empty(&self) -> bool {
