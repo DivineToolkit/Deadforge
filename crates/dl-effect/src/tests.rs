@@ -730,6 +730,30 @@ fn what_follows_a_model_that_moves_is_only_about_right() {
 }
 
 #[test]
+fn a_model_has_a_turn_among_sprites_when_it_can_move() {
+    use s2_kv3::{Compression, Document, Guid, Header, Version};
+    use s2_resource::{FourCC, ResourceBuf};
+    let model = |names: Vec<Node>| {
+        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+        let mut buf = ResourceBuf::new(1);
+        _ = buf.push(FourCC(*b"ASEQ"), Document::new(header, obj(vec![("m_localSequenceNameArray", arr(names))])).encode().unwrap()).unwrap();
+        buf.encode()
+    };
+    let known = Memory([("models/a.vmdl_c".to_owned(), model(vec![s("idle")])), ("models/b.vmdl_c".to_owned(), model(vec![]))].into());
+    let turn = |among: bool, name: &str| {
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Renderers");
+        let mut own = vec![("m_ModelList", arr(vec![obj(vec![("m_model", res(name))])]))];
+        own.extend(among.then(|| ("m_bForceDrawInterlevedWithSiblings", yes())));
+        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", own)])));
+        let file = s2_particle::ParticleFile::read(&effect(m)).unwrap();
+        crate::open::has_turn(&crate::sim::Program::build(&file).unwrap().models()[0].1, &known)
+    };
+    assert_eq!((turn(true, "models/a.vmdl"), turn(false, "models/a.vmdl")), (true, false));
+    assert_eq!((turn(true, "models/b.vmdl"), turn(true, "models/gone.vmdl")), (false, false));
+}
+
+#[test]
 fn what_draws_models_and_lights_is_not_listed_as_missing() {
     for (renderer, plays) in [
         ("C_OP_RenderModels", Plays::Fully),

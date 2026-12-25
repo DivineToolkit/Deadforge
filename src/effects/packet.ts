@@ -241,8 +241,8 @@ export function framing(frame: Frame): { center: [number, number, number]; dista
 /** Blends whose result does not depend on the order. */
 const ANY_ORDER = new Set(["add", "lighten"]);
 
-/** Half the diagonal of the box round a strip's places, and its middle. */
-export function bounds(b: Pick<Batch, "floats" | "layout" | "count">): { center: [number, number, number]; radius: number } {
+/** The middle of the box round a batch's places, half its sides and half its diagonal. */
+export function bounds(b: Pick<Batch, "floats" | "layout" | "count">): { center: [number, number, number]; half: [number, number, number]; radius: number } {
   const [low, high] = [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]];
   for (let i = 0; i < b.count; i++)
     for (const [end, place] of b.layout.places.entries())
@@ -251,8 +251,9 @@ export function bounds(b: Pick<Batch, "floats" | "layout" | "count">): { center:
         low[k] = Math.min(low[k], at - r);
         high[k] = Math.max(high[k], at + r);
       }
-  if (!b.count) return { center: [0, 0, 0], radius: 0 };
-  return { center: [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, (low[2] + high[2]) / 2], radius: Math.hypot(...high.map((v, k) => v - low[k])) / 2 };
+  if (!b.count) return { center: [0, 0, 0], half: [0, 0, 0], radius: 0 };
+  const half: [number, number, number] = [(high[0] - low[0]) / 2, (high[1] - low[1]) / 2, (high[2] - low[2]) / 2];
+  return { center: [low[0] + half[0], low[1] + half[1], low[2] + half[2]], half, radius: Math.hypot(...half) };
 }
 
 type Ordered = { sorted: boolean; blend: string; strip: { along: boolean } | null };

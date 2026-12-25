@@ -151,16 +151,23 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
 
 const values = (m: THREE.RawShaderMaterial, from: Float32Array) => (m.uniforms.s.value as Float32Array).set(from);
 
-type Shown = { item: Item; surface: Surface };
+/** What a renderer draws, and its turn among the sprites if it has one. */
+export type Turned = { items: Item[]; turn: number | null };
+
+/** Drawn after what hides others: models that begin farther away than the sprites, cables, the sprites in their turns, nearer models. */
+export const [BEHIND, CABLES, TURNS, BEFORE] = [1, 2, 3, 1e6];
+
+type Shown = { item: Item; surface: Surface; turn: number | null };
 type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null; veil: THREE.RawShaderMaterial | null };
 const worn = (d: Dress) => [d.color, d.depth, d.veil].filter((m) => m != null);
+const PLACE = new THREE.Matrix4();
 const isClear = ({ item, surface }: Shown) => item.blended || surface.alpha === "blend";
 
 /** Every model of the effect, one draw call for each piece of each particle. */
 export class Statues {
-  /** What hides others first, then what is seen through, the farthest first. */
   readonly group = new THREE.Group();
   private pieces: (THREE.BufferGeometry | null)[][];
+  private boxes: THREE.Box3[];
   private surfaces: Surface[];
   private dress: Dress[];
   private pool: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>[] = [];
@@ -178,6 +185,7 @@ export class Statues {
       g.setIndex(new THREE.BufferAttribute(p.faces, 1));
       return g;
     }));
+    this.boxes = models.map((m) => (m ?? []).reduce((b, p) => b.union(new THREE.Box3().setFromArray(p.places)), new THREE.Box3()));
     this.dress = surfaces.map((s) => ({ color: surfaceMaterial(s, MODEL_VERTEX, picture, lamps), depth: s.depth_first ? surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { first: true }) : null, veil: s.alpha === "blend" ? null : surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { veil: true }) }));
     this.group.matrixWorldAutoUpdate = false;
   }
@@ -186,20 +194,26 @@ export class Statues {
     for (const m of this.dress.flatMap(worn)) m.uniforms.light.value.set(...by);
   }
 
-  show(items: Item[]) {
-    this.items = items.flatMap((item) => (this.surfaces[item.surface] && this.pieces[item.model]?.[item.piece] ? [{ item, surface: this.surfaces[item.surface] }] : []));
+  show(all: Turned[]) {
+    this.items = all.flatMap(({ items, turn }) => items.flatMap((item) => (this.surfaces[item.surface] && this.pieces[item.model]?.[item.piece] ? [{ item, surface: this.surfaces[item.surface], turn }] : [])));
   }
 
-  place({ clip, eye }: View) {
-    const far = ({ item: { around: a } }: Shown) => (a[0] - eye.x) ** 2 + (a[1] - eye.y) ** 2 + (a[2] - eye.z) ** 2;
+  /** `middle` of the sprites: the game compares how far it is with where the box of a model begins. */
+  place({ clip, eye }: View, middle: THREE.Vector3 | null = null) {
+    const near = ({ item: { model, matrix: m } }: Shown) => this.boxes[model].clone().applyMatrix4(PLACE.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1)).distanceToPoint(eye);
     const [solid, clear] = [this.items.filter((i) => !isClear(i)), this.items.filter(isClear)];
-    clear.sort((a, b) => far(b) - far(a));
+    const [inTurn, apart] = [clear.filter((i) => i.turn != null), clear.filter((i) => i.turn == null).map((i) => ({ ...i, far: near(i) }))];
+    apart.sort((a, b) => b.far - a.far);
+    const sprites = middle?.distanceTo(eye) ?? Infinity;
     let used = 0;
-    for (const { item } of [...solid, ...clear]) {
+    const put = (order: number, { item }: Shown) => {
       const { color, depth, veil } = this.dress[item.surface];
-      if (depth) this.draw(used++, item, depth);
-      this.draw(used++, item, (item.blended && veil) || color);
-    }
+      if (depth) this.draw(used++, order, item, depth);
+      this.draw(used++, order, item, (item.blended && veil) || color);
+    };
+    solid.forEach((i) => put(0, i));
+    inTurn.forEach((i) => put(TURNS + i.turn!, i));
+    apart.forEach((i) => put(i.far > sprites ? BEHIND : BEFORE, i));
     this.pool.forEach((m, i) => (m.visible = i < used));
     for (const m of this.dress.flatMap(worn)) {
       m.uniforms.clip.value.copy(clip);
@@ -207,7 +221,7 @@ export class Statues {
     }
   }
 
-  private draw(at: number, item: Item, material: THREE.RawShaderMaterial) {
+  private draw(at: number, order: number, item: Item, material: THREE.RawShaderMaterial) {
     let mesh = this.pool[at];
     if (!mesh) {
       mesh = this.pool[at] = new THREE.Mesh(this.pieces[item.model][item.piece]!, material);
@@ -216,6 +230,7 @@ export class Statues {
     }
     mesh.geometry = this.pieces[item.model][item.piece]!;
     mesh.material = material;
+    mesh.renderOrder = order;
     // One that is turned inside out shows its other side.
     const [a, b, c, , d, e, f, , g, h, i] = item.matrix;
     mesh.matrixWorld.makeScale(a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g) < 0 ? -1 : 1, 1, 1);

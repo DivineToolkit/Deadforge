@@ -53,7 +53,7 @@ impl World for Scene {
 }
 
 /// The sequences of a compiled model, in its order; none when it has no such block.
-fn names(vmdl: &[u8]) -> Option<Vec<String>> {
+pub(crate) fn names(vmdl: &[u8]) -> Option<Vec<String>> {
     let file = Resource::parse(vmdl).ok()?;
     let Some((_, block)) = file.find(FourCC(*b"ASEQ")) else { return Some(Vec::new()) };
     let all = s2_kv3::decode(block).ok()?.to_value();

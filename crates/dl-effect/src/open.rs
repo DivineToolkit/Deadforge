@@ -19,7 +19,7 @@ use crate::info::{
 use crate::paint::{named, Paint};
 use crate::session::{Session, Stand, System};
 use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
-use crate::{compiled, figure, motion, points, settings, texture, Files};
+use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
@@ -136,9 +136,6 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             if lit {
                 lower(p, PartState::About, "the light on it is only about right, without highlights, relief and shadows".into());
             }
-            if surfaces().any(|s| s.alpha == Alpha::Blend && !s.additive) {
-                lower(p, PartState::Unsure, "that it lies below the sprites it does not hide is likely, not proven".into());
-            }
         }
         if surfaces().next().is_some() {
             renderers.push(Renderer { index: first + index, system: number, lit, glow, ..own });
@@ -157,7 +154,8 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             (true, false) if stock.hero.is_none() => Some(Lost::NoHero),
             _ => Some(Lost::Unread),
         });
-        solid(index, PLAIN, surfaces, faults, stock);
+        // The game's settings let a model fade without a turn of its own.
+        solid(index, Renderer { in_turn: has_turn(&s, stock.files), ..PLAIN }, surfaces, faults, stock);
         props.troupes.insert(index, troupe);
     }
     for (index, s) in program.cables() {
@@ -229,6 +227,12 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     Opened { system: System { props, first }, lists, renderers }
 }
 
+/// Whether models have their turn among the sprites: the game asks for sequences too, or for a model that a point names.
+pub(crate) fn has_turn(s: &ModelSettings, files: &dyn Files) -> bool {
+    let moves = |m: &String| files.read(&compiled(m)).ok().and_then(|b| scene::names(&b)).is_some_and(|n| !n.is_empty());
+    s.interleaved && (s.point.is_some() || s.models.iter().flatten().any(moves))
+}
+
 /// Seen as a glow alone.
 fn is_glow(file: &ParticleFile, index: usize) -> bool {
     matches!(stored(file, index, GLOW_ONLY), Some(Value::Bool(true)))
@@ -240,6 +244,7 @@ const PLAIN: Renderer = Renderer {
     system: 0,
     turn: 0,
     late: false,
+    in_turn: false,
     blend: "alpha",
     orientation: 0,
     sorted: false,
@@ -906,6 +911,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         system: 0,
         turn: 0,
         late: false,
+        in_turn: false,
         blend: d.blend(),
         orientation: d.orientation(),
         sorted: d.is_sorted(),

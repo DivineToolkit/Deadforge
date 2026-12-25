@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
-import { Cable, Statues, surfaceFragment } from "../src/effects/solids.ts";
+import { BEFORE, BEHIND, Cable, CABLES, Statues, surfaceFragment, TURNS } from "../src/effects/solids.ts";
 import { lampUniforms } from "../src/effects/shaders.ts";
 import { Floor, setLamps } from "../src/effects/floor.ts";
-import { EffectScene, faint, LIGHTS, Layer, Uploads } from "../src/effects/scene.ts";
+import { EffectScene, faint, LIGHTS, Layer, middleOf, Uploads } from "../src/effects/scene.ts";
 
 const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
@@ -139,14 +139,38 @@ const item = (surface, x, over = {}) => ({
 
 test("what hides others is drawn first, then what is seen through, far to near", () => {
   const s = new Statues([[piece]], [surface({ alpha: "blend", depth_first: true }), surface()], () => null, lampUniforms());
-  s.show([item(0, 5), item(0, 90), item(1, 50), item(1, 1, { piece: 7 })]);
+  const show = (...items) => s.show([{ items, turn: null }]);
+  show(item(0, 5), item(0, 90), item(1, 50), item(1, 1, { piece: 7 }));
   const drawn = () => s.group.children.filter((m) => m.visible).map((m) => (m.onBeforeRender(), [m.material.uniforms.rows.value[3], m.material.transparent, m.material.colorWrite]));
   s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
   assert.deepEqual(drawn(), [[50, false, true], [90, true, false], [90, true, true], [5, true, false], [5, true, true]]);
-  s.show([item(1, 3, { matrix: new Float32Array([-1, 0, 0, 3, 0, 1, 0, 0, 0, 0, 1, 0]) })]);
+  show(item(1, 3, { matrix: new Float32Array([-1, 0, 0, 3, 0, 1, 0, 0, 0, 0, 1, 0]) }));
   s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
   assert.deepEqual(drawn(), [[3, false, true]], "the others are put away");
   assert.ok(s.group.children[0].matrixWorld.determinant() < 0, "a mirrored one shows its other side");
+});
+
+test("a model that is seen through lies over sprites whose middle is farther than its box", () => {
+  const ball = { ...piece, places: new Float32Array([-9, -9, -9, 9, 9, 9, 0, 0, 0]) };
+  const s = new Statues([[ball]], [surface({ alpha: "blend" }), surface()], () => null, lampUniforms());
+  s.show([{ items: [item(0, 50), item(0, 61), item(0, 0, { matrix: new Float32Array([2, 0, 0, 60, 0, 2, 0, 0, 0, 0, 2, 0]) }), item(1, 50)], turn: null }, { items: [item(1, 70, { blended: true })], turn: 2 }]);
+  const drawn = (middle) => (s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() }, middle), s.group.children.map((m) => (m.onBeforeRender(), [m.renderOrder, m.material.uniforms.rows.value[3]])));
+  // They begin at 41, 52 and 42.
+  assert.deepEqual(drawn(new THREE.Vector3(50, 0, 0)), [[0, 50], [TURNS + 2, 70], [BEHIND, 61], [BEFORE, 60], [BEFORE, 50]]);
+  assert.deepEqual(drawn(null).slice(2).map(([o]) => o), [BEFORE, BEFORE, BEFORE]);
+  assert.ok(BEHIND < CABLES && CABLES < TURNS && TURNS < BEFORE);
+});
+
+test("the middle of what plays is that of the box round it", () => {
+  const b = batch(2, []);
+  [[0, 1], [10, 3]].forEach(([x, r], i) => {
+    b.floats[i * SPRITE.floats + SPRITE.places[0]] = x;
+    b.floats[i * SPRITE.floats + SPRITE.radii[0]] = r;
+  });
+  const at = (frame) => middleOf(frame)?.toArray() ?? null;
+  assert.equal(at({ batches: [], models: [] }), null);
+  assert.deepEqual(at({ batches: [b], models: [] }), [6, 0, 0]);
+  assert.deepEqual(at({ batches: [], models: [{ items: [item(0, 7)] }] }), [7, 0, 0]);
 });
 
 test("a surface names only what it needs", () => {
@@ -201,7 +225,7 @@ const freed = (...all) => {
 
 test("models and cables give their memory back", () => {
   const s = new Statues([[piece, piece]], [surface()], () => null, lampUniforms());
-  s.show([item(0, 1), item(0, 2, { piece: 1 })]);
+  s.show([{ items: [item(0, 1), item(0, 2, { piece: 1 })], turn: 0 }]);
   s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
   const pieces = freed(...s.group.children.map((m) => m.geometry));
   s.dispose();
@@ -231,5 +255,5 @@ test("sprites are drawn in their turns, not in the order of the file", () => {
   const renderers = [2, 0, 1].map((turn, index) => renderer({ index, turn }));
   s.load({ renderers, models: [], surfaces: [], decals: [] }, [picture()]);
   const of = (mesh) => s.layers.find((l) => l.mesh === mesh).info.index;
-  assert.deepEqual(scene.children.map(of), [1, 2, 0]);
+  assert.deepEqual(scene.children.toSorted((a, b) => a.renderOrder - b.renderOrder).map(of), [1, 2, 0]);
 });
