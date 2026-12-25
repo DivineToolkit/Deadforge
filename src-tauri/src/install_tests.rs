@@ -2724,3 +2724,20 @@ fn a_refused_switch_says_how_to_go_on() {
     let id = toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
     assert_eq!(read_in(&on.join(id), "a"), Some(vec![1; 500]));
 }
+
+/// Neither the mod nor the list that another program renamed has checksums: whose the part is can't be told.
+#[test]
+fn a_part_that_a_renamed_list_may_need_is_not_moved() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    let theirs = a_mod_of(&on, "pak05_dir.vpk", &[("a", vec![1; 500], 0)], false);
+    std::fs::rename(&theirs, on.join("pak05_dir.vpk.off")).unwrap();
+    std::fs::rename(on.join("pak05_000.vpk"), on.join("part")).unwrap();
+    a_mod_of(&on, "pak05_dir.vpk", &[("b", vec![2; 300], 0)], false);
+    std::fs::rename(on.join("part"), on.join("pak05_000.vpk")).unwrap();
+    let before = all_files(&f);
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": on, "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.contains(r"may belong to addons\pak05_dir.vpk.off"), "{e}");
+    assert_eq!(all_files(&f), before);
+}

@@ -236,7 +236,8 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
         let renamed = files_in(dir).into_iter().filter(|p| name_of(p).to_ascii_lowercase().contains(&list) && !super::backups::same_place(p, pak));
         let renamed = renamed.filter(|p| !backups.contains(p) && lists(p, &part, false).is_some());
         let mods = folders(addons).into_iter().flat_map(|d| files_in(&d)).filter(|p| is_pak_name(&name_of(p)) && !super::backups::same_place(p, pak));
-        let mut need: Vec<PathBuf> = renamed.chain(mods.filter(|p| misses(p, &part))).collect();
+        let beside: Vec<PathBuf> = renamed.collect();
+        let mut need: Vec<PathBuf> = beside.iter().cloned().chain(mods.filter(|p| misses(p, &part))).collect();
         // Two versions of a mod can have the same first file, so all of them are read.
         need.retain(|p| lists(p, &part, true).is_some());
         if need.is_empty() {
@@ -248,12 +249,11 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
         let own = if matches!(own, Some(Fit::Proven)) { own } else { under().or(own) };
         let proven = need.iter().find(|p| matches!(lists(p, &part, true), Some(Fit::Proven)));
         let same = need.iter().find(|p| name_of(p).to_ascii_lowercase().contains(&list));
+        let stays = own.is_none() || (matches!(own, Some(Fit::No)) && proven.is_some());
         let doubt = match own {
-            None => None,
-            Some(Fit::No) if proven.is_some() => None,
-            Some(Fit::No) if same.is_some() => same,
-            Some(Fit::Maybe | Fit::Unread(_)) if proven.is_some() => proven,
-            _ => continue,
+            Some(Fit::No) if proven.is_none() => same,
+            Some(Fit::Maybe | Fit::Unread(_)) => proven.or(need.iter().find(|p| beside.contains(p))),
+            _ => None,
         };
         if let Some(other) = doubt {
             return Err(format!(
@@ -263,7 +263,9 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
                 other = shown(other)
             ));
         }
-        theirs.push(part.at);
+        if stays {
+            theirs.push(part.at);
+        }
     }
     Ok(theirs)
 }
