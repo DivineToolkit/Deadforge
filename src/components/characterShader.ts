@@ -2,7 +2,7 @@ import { BackSide, Color, CustomBlending, Material, Matrix3, Mesh, MeshBasicMate
 import type { MeshPhysicalMaterial } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { changes, moves, place, valueAt, type Code, type Flow } from "./materialMotion.ts";
-import { depth, DEPTH_LAYER } from "./gameLight.ts";
+import { depth, DEPTH_LAYER, screen } from "./gameLight.ts";
 
 type Glow = {
   /** The texture of its mask, and of the colour without the glow when the shown one has it mixed in. */
@@ -235,7 +235,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
   const glassMap = maps.g_tGlass;
   mat.customProgramCacheKey = () => 'deadlock-v3-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
   mat.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, depth, {
+    Object.assign(shader.uniforms, depth, screen, {
       dfRim: { value: rim }, dfRimMap: { value: rimMap }, dfThroughMap: { value: throughMap }, dfGlassMap: { value: glassMap },
       dfSeen: { value: new Vector4(...(vectors["seen through"] ?? [0, 0, 0, 0])) },
     });
@@ -257,6 +257,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
       uniform highp sampler2D dfDepth;
       uniform mat4 dfLens;
       uniform vec4 dfSeen;
+      uniform vec2 dfScreen;
     ` + tone(shader.fragmentShader).replace('#include <lights_physical_fragment>', `
       vec3 dfBase = diffuseColor.rgb;
       #include <lights_physical_fragment>
@@ -291,12 +292,15 @@ const GLASS = (map: boolean) => `
     float dfNear = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
     float dfWide = mix(dfSeen.y, dfSeen.z, roughnessFactor);
     vec2 dfGrain = fract(52.9829189 * fract(vec2(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)), dot(gl_FragCoord.yx, vec2(0.06711056, 0.00583715)))));
-    vec2 dfAt = gl_FragCoord.xy / vec2(transmissionSamplerSize) + (projectionMatrix * vec4(normal, 0.0)).xy * dfSeen.x * (1.4 - dfNear)
+    vec2 dfAt = gl_FragCoord.xy / dfScreen + (projectionMatrix * vec4(normal, 0.0)).xy * dfSeen.x * (1.4 - dfNear)
       + dfWide * dfSeen.w * (2.0 * dfGrain - 1.0);
     vec4 dfSum = textureLod(transmissionSamplerMap, clamp(dfAt, 0.0, 1.0), 0.0);
+    // Clear glass would take the same place nine times.
+    if (dfWide > 0.0) {
     ${[[-0.0876, 0.9703], [0.4802, 0.5651], [0.1851, 0.158], [-0.2616, -0.0617], [-0.5477, -0.6603], [-0.5325, 0.0711], [-0.0751, -0.8954], [0.6384, -0.4054]]
       .map(([x, y]) => `dfSum += textureLod(transmissionSamplerMap, clamp(dfAt + dfWide * vec2(${num(x)}, ${num(-y)}), 0.0, 1.0), 0.0);`).join("\n    ")}
     dfSum /= 9.0;
+    }
     // What is empty is half white here.
     float dfEmpty = 2.0 * (1.0 - dfSum.a);
     vec3 dfBehind = dfSum.rgb - 0.5 * dfEmpty + dfEmpty * dfAll;

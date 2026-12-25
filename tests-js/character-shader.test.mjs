@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BackSide, BoxGeometry, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, PerspectiveCamera, Scene, ShaderChunk, ShaderLib, SRGBColorSpace, Texture } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
-import { depth, DEPTH_LAYER, gameLight, LIGHT } from "../src/components/gameLight.ts";
+import { depth, DEPTH_LAYER, gameLight, LIGHT, screen } from "../src/components/gameLight.ts";
 
 function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, more = {}, own = {}, Kind = MeshStandardMaterial) {
   const mat = new Kind({ map: new Texture(), ...own });
@@ -203,11 +203,11 @@ test("the page shows light through the game's curve", () => {
 });
 
 // Stands in for the renderer: `draw` sees what the measuring pass sees.
-function measuring(draw = () => {}) {
+function measuring(draw = () => {}, size = [8, 4]) {
   const scene = new Scene().add(new DirectionalLight(), new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
   const camera = new PerspectiveCamera();
   const renderer = {
-    getDrawingBufferSize: v => v.set(8, 4), getRenderTarget: () => null, setRenderTarget() {},
+    getDrawingBufferSize: v => v.set(...size), getRenderTarget: () => null, setRenderTarget() {},
     render: () => draw(scene, camera),
   };
   gameLight(renderer, scene);
@@ -232,6 +232,17 @@ test("the measuring picture has the lights of the shown one", () => {
   mesh.layers.enable(DEPTH_LAYER);
   picture();
   assert.equal(lit, 1);
+});
+
+test("the picture that glass shows stops growing on a large screen", () => {
+  const shown = (...size) => {
+    const { camera, picture } = measuring(undefined, size);
+    picture();
+    assert.deepEqual(screen.dfScreen.value.toArray(), size);
+    return [camera.viewport.z, camera.viewport.w];
+  };
+  assert.deepEqual(shown(1400, 1000), [1400, 1000]);
+  assert.deepEqual(shown(2800, 2000), [1400, 1000]);
 });
 
 const glow = { mask: 3, tint: [1, 0.5, 0], albedo: 0.25, scale: 2 };

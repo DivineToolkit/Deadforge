@@ -1,4 +1,4 @@
-import { CustomToneMapping, DepthTexture, DoubleSide, Light, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from "three";
+import { CustomToneMapping, DepthTexture, DoubleSide, Light, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from "three";
 import { CURVE } from "../effects/shaders.ts";
 
 /** How strong the preview's lights are under the game's curve, so that a lit grey looks as a film curve showed it. */
@@ -29,21 +29,28 @@ export function gameLight(renderer: WebGLRenderer, scene: Scene, strength = 1) {
 export const DEPTH_LAYER = 5;
 /** How far the nearest surface is, and the camera that saw it. Set anew before each picture. */
 export const depth = { dfDepth: { value: null as DepthTexture | null }, dfLens: { value: new Matrix4() } };
+/** The size of the picture being drawn. */
+export const screen = { dfScreen: { value: new Vector2(1, 1) } };
+/** The most pixels of the picture that glass shows: everything opaque is drawn once more for it. */
+const GLASS_PIXELS = 1_400_000;
 
 function measure(scene: Scene) {
   let target: WebGLRenderTarget | undefined;
   let busy = false;
-  const size = new Vector2();
+  const copy = new Vector4();
   const flat = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false });
   scene.onBeforeRender = (renderer: WebGLRenderer, _: unknown, camera: Camera) => {
     if (busy) return;
+    const size = renderer.getDrawingBufferSize(screen.dfScreen.value);
+    // On a camera that is not one of several, three takes only the size of that picture from here.
+    const small = Math.min(1, Math.sqrt(GLASS_PIXELS / (size.x * size.y)));
+    (camera as Camera & { viewport?: Vector4 }).viewport = copy.set(0, 0, Math.ceil(size.x * small), Math.ceil(size.y * small));
     let any = false;
     scene.traverseVisible(o => { any ||= o instanceof Mesh && o.layers.isEnabled(DEPTH_LAYER); });
     if (!any) {
       depth.dfDepth.value = null;
       return;
     }
-    renderer.getDrawingBufferSize(size);
     target ??= new WebGLRenderTarget(size.x, size.y, { depthTexture: new DepthTexture(size.x, size.y) });
     target.setSize(size.x, size.y);
     const { mask } = camera.layers;
