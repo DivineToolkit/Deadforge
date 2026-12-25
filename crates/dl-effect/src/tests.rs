@@ -644,6 +644,23 @@ fn an_index_says_what_uses_what_and_what_plays() {
 }
 
 #[test]
+fn what_follows_a_model_that_moves_is_only_about_right() {
+    let judged = |animated: bool, more: Vec<(&'static str, Node)>| {
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Renderers" && *k != "m_Operators");
+        m.push(("m_Operators", arr(vec![class("C_OP_SetControlPointsToModelParticles", more), class("C_OP_Decay", vec![])])));
+        let moves = if animated { vec![("m_bAnimated", yes())] } else { Vec::new() };
+        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", moves)])));
+        let parts = open(files(m)).info.lists.swap_remove(3).parts;
+        assert_eq!(parts[1].state, PartState::Exact);
+        (parts[0].state, parts[0].reasons.iter().any(|r| r.contains("as it was built")))
+    };
+    assert_eq!(judged(true, vec![]), (PartState::About, true));
+    assert_eq!(judged(false, vec![]), (PartState::Exact, false));
+    assert_eq!(judged(true, vec![("m_bDisableOperator", yes())]), (PartState::Off, false));
+}
+
+#[test]
 fn what_draws_models_and_lights_is_not_listed_as_missing() {
     for (renderer, plays) in [
         ("C_OP_RenderModels", Plays::Fully),

@@ -132,8 +132,10 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             renderers.push(Renderer { index: first + index, system: number, lit, glow, ..own });
         }
     };
+    let mut animated = false;
     for (index, s) in program.models() {
         let mut faults = Vec::new();
+        animated |= s.animated;
         let troupe = stock.troupe(&s, &stored(&now, index, "m_nSkin"), &mut faults);
         let mut surfaces: Vec<usize> = troupe.models.iter().flatten().chain(&troupe.own).flat_map(|d| d.paints.iter().copied().flatten()).collect();
         surfaces.sort_unstable();
@@ -202,6 +204,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             props.marks.insert(index, Marks { decals, names: s.variables.iter().map(|n| named(n)).collect(), flip: s.flip });
         }
     }
+    judge_following(&mut lists, animated);
     renderers.sort_by_key(|r| r.index);
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
@@ -523,6 +526,19 @@ pub(crate) fn lower(p: &mut Part, to: PartState, reason: String) {
         p.state = to;
     }
     p.reasons.push(reason);
+}
+
+/// Puts control points on the models that a system draws.
+const FOLLOWS: &str = "C_OP_SetControlPointsToModelParticles";
+
+/// What follows a model is no better than how that is drawn.
+pub(crate) fn judge_following(lists: &mut [PartList], animated: bool) {
+    let runs = |p: &&mut Part| p.class == FOLLOWS && !matches!(p.state, PartState::Off | PartState::Missing);
+    for p in lists.iter_mut().flat_map(|l| &mut l.parts).filter(runs) {
+        if animated {
+            lower(p, PartState::About, "it follows the model as it was built, not as it moves".into());
+        }
+    }
 }
 
 /// Blends whose result does not depend on what is drawn first.
