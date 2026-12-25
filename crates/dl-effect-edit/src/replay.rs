@@ -77,8 +77,8 @@ fn moved(old: &[Option<Row>], new: &[Option<Row>], i: usize) -> Option<usize> {
     }
     let apart = |a: usize, b: usize| Some(old.get(a)?.as_ref()?.apart(new.get(b)?.as_ref()?));
     let least = free.iter().filter_map(|b| apart(i, *b)).min()?;
-    // The only one left is another part when it works on something else.
-    if rest.len() == 1 && least.0 > 0 {
+    // One that works on something else is another part.
+    if least.0 > 0 {
         return None;
     }
     let near: Vec<usize> = free.into_iter().filter(|b| apart(i, *b) == Some(least)).collect();
@@ -241,7 +241,7 @@ mod tests {
         l.iter().map(|r| r.as_ref().map(|r| Row { name: r.name.clone(), fields: r.fields.clone() })).collect()
     }
 
-    /// An update changes one setting in both parts of a pair, for every pair and setting of both that differs in the game's files.
+    /// An update changes one setting in both parts of a pair, for every pair and value of both that differs in the game's files.
     #[test]
     #[ignore = "reads the installed game"]
     #[allow(clippy::unwrap_used, reason = "a test")]
@@ -260,7 +260,7 @@ mod tests {
                         continue;
                     }
                     for (key, value) in &one.fields {
-                        if two.fields.iter().all(|(k, v)| k != key || v.to_value() == value.to_value()) {
+                        if says_on_what(key) || two.fields.iter().all(|(k, v)| k != key || v.to_value() == value.to_value()) {
                             continue;
                         }
                         let mut new = copy(&old);
