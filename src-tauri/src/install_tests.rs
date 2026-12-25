@@ -2877,15 +2877,23 @@ struct Made {
 }
 
 impl Made {
-    /// Some list of it lies beside all of its parts.
-    fn is_whole(&self, all: &[(PathBuf, Vec<u8>)]) -> bool {
-        all.iter().filter(|(_, b)| *b == self.list).any(|(p, _)| {
+    /// Some list of it lies beside all of its parts; a backup only counts with `backups`.
+    fn is_whole(&self, all: &[(PathBuf, Vec<u8>)], backups: bool) -> bool {
+        all.iter().filter(|(p, b)| *b == self.list && (backups || p.extension().unwrap() != "bak")).any(|(p, _)| {
             let name = p.file_name().unwrap().to_str().unwrap();
             self.parts.iter().all(|(n, data)| {
                 let part = p.with_file_name(format!("{}_{n:03}.vpk", &name[..5]));
-                all.iter().any(|(q, b)| *q == part && b == data)
+                all.iter().any(|(q, b)| *q == part && b.starts_with(data))
             })
         })
+    }
+
+    /// The part at `p` is its own by number, and its list in either folder has no other one beside it.
+    fn waits_for(&self, all: &[(PathBuf, Vec<u8>)], p: &Path, data: &[u8]) -> bool {
+        let part = p.file_name().unwrap().to_str().unwrap();
+        let own = self.parts.iter().any(|(n, d)| part[6..9].parse() == Ok(*n) && d == data);
+        let mut lists = all.iter().filter(|(q, b)| *b == self.list && q.file_name().unwrap().to_str().unwrap()[..5] == part[..5]);
+        own && lists.any(|(q, _)| q.with_file_name(part) == *p || !all.iter().any(|a| a.0 == q.with_file_name(part)))
     }
 }
 
@@ -2893,7 +2901,7 @@ impl Made {
 #[test]
 fn random_switches_tear_no_mod_and_lose_no_byte() {
     let _alone = held(&seams::ALONE);
-    let mut seed = 0x5384_5412_7b09_6493u64;
+    let mut seed = 0xefa6_f4a6_5354_892bu64;
     let mut roll = |n: u64| {
         seed ^= seed << 13;
         seed ^= seed >> 7;
@@ -2919,12 +2927,18 @@ fn random_switches_tear_no_mod_and_lose_no_byte() {
             match roll(4) {
                 0 => files.push((&stems[2], vec![30 + m as u8; 50], 1)),
                 1 => files.clear(),
+                // An older version of those that begin alike.
+                2 if first == 0 => files.truncate(1),
                 _ => {}
             }
             let pak = a_mod_of(&from, &name, &files, roll(2) == 0);
             let mut made = Made { list: std::fs::read(&pak).unwrap(), parts: Vec::new() };
             let home = roll(2) as usize;
-            let as_name = if roll(4) == 0 { format!("{name}.off") } else { name.clone() };
+            let as_name = match roll(8) {
+                0 | 1 => format!("{name}.off"),
+                2 => format!("{name}.bak"),
+                _ => name.clone(),
+            };
             for n in files_in(&from) {
                 // Every fifth part lies in the other folder.
                 let part = n != name;
@@ -2969,8 +2983,14 @@ fn random_switches_tear_no_mod_and_lose_no_byte() {
                 b
             };
             assert!(bytes(&before) == bytes(&after), "bytes were lost: {at}");
-            for m in mods.iter().filter(|m| m.is_whole(&before)) {
-                assert!(m.is_whole(&after), "a mod was torn: {at}, now {:?}", after.iter().map(|b| &b.0).collect::<Vec<_>>());
+            // A switch leaves the backup of a mod where it is.
+            for m in mods.iter().filter(|m| m.is_whole(&before, !switch)) {
+                assert!(m.is_whole(&after, !switch), "a mod was torn: {at}, now {:?}", after.iter().map(|b| &b.0).collect::<Vec<_>>());
+            }
+            let list = &before.iter().find(|b| b.0 == *pak).unwrap().1;
+            for (p, data) in before.iter().filter(|b| !switch && !after.contains(b)) {
+                let own = mods.iter().any(|m| m.list == *list && m.parts.iter().any(|(_, d)| d == data));
+                assert!(own || !mods.iter().any(|m| m.waits_for(&before, p, data)), "{} was given away: {at}", p.display());
             }
         }
     }
