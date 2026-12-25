@@ -6,6 +6,7 @@ use dl_effect_edit::Saved;
 use dl_vfx::heat::Stop;
 use serde::{Deserialize, Serialize};
 
+use super::effect_edit::OWN;
 use super::{change, open_archive, view_of, AppState, Blob, Edits, Kind, State, VfxApplied, View};
 
 #[derive(Clone)]
@@ -97,15 +98,16 @@ impl Look {
 /// What the edits of an effect lie on.
 pub struct Under {
     pub bytes: Blob,
-    /// Neither the mod nor the game has the file: only an edit holds it, and stays also when nothing is changed.
+    /// A copy of the mod's own that only an edit holds: it stays also when nothing is changed.
     pub is_made: bool,
 }
 
 impl Under {
     pub fn of(view: &View, path: &str, edit: Option<&VfxEdit>) -> Result<Under, String> {
-        match (view.below(Kind::Particle, path), edit) {
+        match (view.below(Kind::Particle, path), edit.and_then(|e| e.own.as_ref())) {
             (Ok(bytes), _) => Ok(Under { bytes, is_made: false }),
-            (Err(_), Some(e)) => Ok(Under { bytes: e.own.as_ref().map_or(&e.bytes, |o| &o.start).clone(), is_made: true }),
+            (Err(_), Some(o)) => Ok(Under { bytes: o.start.clone(), is_made: path.starts_with(OWN) }),
+            // The bytes of an edit without its start have the colours in them already.
             (Err(e), None) => Err(e.to_string()),
         }
     }
@@ -128,15 +130,20 @@ pub fn without_look(view: &View, path: &str, edit: Option<&VfxEdit>) -> Result<B
     match edit {
         Some(VfxEdit { own: Some(o), .. }) => Ok(o.bytes.clone()),
         Some(e) if e.look.is_none() => Ok(e.bytes.clone()),
-        _ => Under::of(view, path, edit).map(|u| u.bytes),
+        _ => start_of(view, path, edit),
     }
+}
+
+/// The file an edit lies on, or the edit's own when that is all there is.
+fn start_of(view: &View, path: &str, edit: Option<&VfxEdit>) -> Result<Blob, String> {
+    Under::of(view, path, edit).map(|u| u.bytes).or_else(|e| edit.map(|x| x.bytes.clone()).ok_or(e))
 }
 
 /// What the recolor page starts from: the effect with the editor's changes, before any colour.
 pub fn before_look(view: &View, path: &str, edits: &Edits) -> Result<Vec<u8>, String> {
     let edit = edits.vfx_edits.get(path);
     let own = edit.and_then(|e| e.own.as_ref()).map(|o| Ok(o.bytes.clone()));
-    own.unwrap_or_else(|| Under::of(view, path, edit).map(|u| u.bytes)).map(Vec::from).map_err(|e| format!("{path}: {e}"))
+    own.unwrap_or_else(|| start_of(view, path, edit)).map(Vec::from).map_err(|e| format!("{path}: {e}"))
 }
 
 impl VfxEdit {
@@ -198,6 +205,7 @@ pub fn hide(state: &State<AppState>, paths: Vec<String>) -> Result<Vec<VfxApplie
     Ok(out)
 }
 
+const GONE: &str = "Neither the game nor your mod has this effect any more, so its colours cannot be made anew. Nothing was changed.";
 pub const MEANWHILE: &str = "Something else changed it at the same moment. Try again.";
 
 /// Changes the look of these effects, each by itself: one that fails says why and stays as it was.
@@ -210,6 +218,11 @@ pub fn set_look(state: &State<AppState>, paths: Vec<String>, set: impl Fn(&mut L
         let old = edits.vfx_edits.get(&path);
         let mut look = old.map(|e| e.look.clone()).unwrap_or_default();
         set(&mut look);
+        let under = Under::of(&view_of(layers.clone(), &edits), &path, old);
+        if old.is_some() && under.is_err() {
+            out.push(VfxApplied { error: Some(GONE.into()), ..VfxApplied::none(&path) });
+            continue;
+        }
         // An old save holds a recolor only as bytes.
         if old.is_some_and(|e| e.own.is_none() && e.look.is_none()) && look.recolor.is_none() && !look.is_none() {
             const OLD: &str =
@@ -217,7 +230,6 @@ pub fn set_look(state: &State<AppState>, paths: Vec<String>, set: impl Fn(&mut L
             out.push(VfxApplied { error: Some(OLD.into()), ..VfxApplied::none(&path) });
             continue;
         }
-        let under = Under::of(&view_of(layers.clone(), &edits), &path, old);
         let own = old.and_then(|e| e.own.clone());
         let made = under.and_then(|u| VfxEdit::make(&u, own, look));
         let made = match made {

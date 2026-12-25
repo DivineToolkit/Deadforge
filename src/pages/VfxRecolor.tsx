@@ -11,7 +11,7 @@ import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbTo
 import { madeText, nextStep, withChanged } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
-type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null; copy?: boolean };
+type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null; only_edit?: boolean };
 type List = { heroes: string[]; detected: string[]; all_heroes: string[]; files: Row[] };
 /** A color slot and the particle file (the effect or one of its child effects) it is in. */
 type FileSlot = ColorSlot & { file: string };

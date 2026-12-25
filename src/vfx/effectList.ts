@@ -1,10 +1,10 @@
 // What the Recolor page's list holds and says.
-type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null; /** A copy that only an edit holds. */ copy?: boolean };
+type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null; /** Neither the game nor the mod has it. */ only_edit?: boolean };
 
-/** The list, plus the effects changed before when no hero is chosen: else nothing could open them. A copy goes with its edit. */
+/** The list, plus the effects changed before when no hero is chosen: else nothing could open them. One that only an edit holds goes with it. */
 export function withChanged(files: Row[], heroes: string[], changed: Iterable<string>): Row[] {
   const now = new Set(changed);
-  const here = files.filter((f) => !f.copy || now.has(f.path));
+  const here = files.filter((f) => !f.only_edit || now.has(f.path));
   const listed = new Set(here.map((f) => f.path));
   const more = [...now].filter((p) => !listed.has(p) && (!heroes.length || p.startsWith("particles/deadforge/")));
   return [...here, ...more.map((path) => ({ path, size: 0, origin: "game", hero: null, colors: null, error: null }))];

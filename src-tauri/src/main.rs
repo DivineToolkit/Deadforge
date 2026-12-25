@@ -2137,9 +2137,9 @@ struct VfxFile {
     /// Colors found. Only counted for the opened VPK's own files; `None` for game files.
     colors: Option<usize>,
     error: Option<String>,
-    /// A copy that only an edit holds.
+    /// Neither the game nor the mod has it: a copy, or one whose file is gone.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    copy: bool,
+    only_edit: bool,
 }
 
 #[derive(Serialize)]
@@ -2209,7 +2209,7 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
             } else {
                 (None, None)
             };
-            Some(VfxFile { path: e.path().to_owned(), size: e.size(), origin: origin.as_str().to_string(), hero, colors, error, copy: false })
+            Some(VfxFile { path: e.path().to_owned(), size: e.size(), origin: origin.as_str().to_string(), hero, colors, error, only_edit: false })
         })
         .collect();
     let (_, layers, edits) = state.now()?;
@@ -2221,9 +2221,10 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
             Ok(slots) => (Some(slots.len()), None),
             Err(e) => (None, Some(e)),
         };
-        // Its folder has the name of the effect that starts it.
-        let hero = hero_of(p.rsplit_once('/').map_or(p, |(dir, _)| dir), &heroes);
-        VfxFile { path: p.clone(), size, origin: Origin::Mod.as_str().into(), hero, colors, error, copy: true }
+        // The folder of a copy has the name of the effect that starts it.
+        let named = if p.starts_with(effect_edit::OWN) { p.rsplit_once('/').map_or(p.as_str(), |(dir, _)| dir) } else { p };
+        let hero = hero_of(named, &heroes);
+        VfxFile { path: p.clone(), size, origin: Origin::Mod.as_str().into(), hero, colors, error, only_edit: true }
     }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(VfxList { heroes, detected, all_heroes: playable(&state, known), files })

@@ -29,7 +29,7 @@ test("changed effects are listed while no hero is chosen", () => {
   assert.deepEqual(withChanged([row], [], ["a", "b"]).map((r) => r.path), ["a", "b"]);
   assert.deepEqual(withChanged([row], ["haze"], ["a", "b"]), [row]);
   // Copies are the mod's own, whatever hero is chosen, and go with their edit.
-  const copy = { ...row, path: "particles/deadforge/x/y/z.vpcf_c", copy: true };
+  const copy = { ...row, path: "particles/deadforge/x/y/z.vpcf_c", only_edit: true };
   assert.deepEqual(withChanged([row, copy], ["haze"], [copy.path]), [row, copy]);
   assert.deepEqual(withChanged([row, copy], [], []), [row]);
   assert.deepEqual(withChanged([row], ["haze"], [copy.path]).map((r) => r.path), ["a", copy.path]);

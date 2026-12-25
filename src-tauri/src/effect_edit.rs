@@ -498,6 +498,51 @@ mod tests {
         };
     }
 
+    /// The mod saved after `what`, opened on a game without the effect.
+    fn without_its_file(what: &[&str]) -> (Files, Harness) {
+        let (f, h, own) = start();
+        what.iter().for_each(|w| do_one(&h, w));
+        h.call("edits_save", json!({ "replace": true })).ok();
+        drop(h);
+        f.game(vec![("particles/other.vpcf_c".into(), effect([1, 2, 3]))]);
+        let h = Harness::new();
+        open(&h, &f, &own);
+        h.call("edits_load", json!({})).ok();
+        (f, h)
+    }
+
+    #[test]
+    fn a_recolor_whose_file_is_gone_is_not_made_on_itself() {
+        let half = json!({ "mode": "shift", "t": { "hue": 0.0, "sat": 1.0, "val": 0.5 } });
+        for look in ["recolor", "hide"] {
+            let (_f, h) = without_its_file(&[look]);
+            let before = h.state().edits();
+            for (what, args) in [("vfx_apply", json!({ "paths": [PATH], "recolor": half })), ("vfx_hide", json!({ "paths": [PATH] }))] {
+                let said = edit(&h, what, args).ok()[0]["error"].as_str().unwrap().to_owned();
+                assert!(said.starts_with("Neither the game nor your mod has this effect any more"), "{said}");
+            }
+            let Reply::Err(no) = apply(&h, most(24)) else { panic!("it was edited") };
+            assert_eq!(no["said"], "This effect cannot be edited. Neither the game nor your mod has it.");
+            assert!(h.state().edits().same_as(&before));
+            let list = h.call("vfx_list", json!({ "includeGame": false, "heroes": null })).ok().clone();
+            assert_eq!((&list["files"][0]["path"], &list["files"][0]["error"]), (&json!(PATH), &Value::Null));
+            edit(&h, "vfx_revert", json!({ "paths": [PATH] })).ok();
+            assert_eq!(h.state().edits().vfx_edits.len(), 0);
+        }
+    }
+
+    #[test]
+    fn an_edit_whose_file_is_gone_goes_on_from_its_start_and_can_be_dropped() {
+        let (_f, h) = without_its_file(&["edit", "recolor"]);
+        let was = seen(&h);
+        do_one(&h, "recolor");
+        assert_eq!((seen(&h), count(&h)), (was, 1));
+        edit(&h, "vfx_revert", json!({ "paths": [PATH] })).ok();
+        assert_eq!(seen(&h), (Some(24), Some(0.0), true));
+        edit(&h, "effect_edit_revert", json!({ "path": PATH })).ok();
+        assert_eq!(h.state().edits().vfx_edits.len(), 0);
+    }
+
     #[test]
     fn heat_and_hiding_keep_the_recolor_and_a_new_one_takes_the_heat() {
         let (_f, h, _) = start();

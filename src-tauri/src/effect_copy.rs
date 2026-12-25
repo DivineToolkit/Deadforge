@@ -549,7 +549,7 @@ mod tests {
         let mid = own(&h, &[0]).ok()["path"].as_str().unwrap().to_owned();
         let list = h.call("vfx_list", json!({ "includeGame": true, "heroes": null })).ok().clone();
         let row = list["files"].as_array().unwrap().iter().find(|f| f["path"] == mid.as_str()).unwrap().clone();
-        assert_eq!((&row["origin"], &row["copy"], &row["colors"], &row["error"]), (&json!("mod"), &json!(true), &json!(1), &Value::Null));
+        assert_eq!((&row["origin"], &row["only_edit"], &row["colors"], &row["error"]), (&json!("mod"), &json!(true), &json!(1), &Value::Null));
         let effects = h.call("effect_list", json!({})).ok().clone();
         assert_eq!((&effects["mod_files"], effects["game_files"].as_array().unwrap().len()), (&json!([mid]), 4));
         assert!(h.call("effect_index", json!({})).ok()["files"].as_array().unwrap().iter().any(|f| f["path"] == mid.as_str()));
