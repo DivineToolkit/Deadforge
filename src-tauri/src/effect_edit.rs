@@ -11,8 +11,8 @@ use s2_vpk::VpkArchive;
 use serde::Serialize;
 use tauri::State;
 
-use super::particle_edit::{Look, Own, Under, VfxEdit, MEANWHILE};
-use super::{change, effect_copy, held, view_of, AppState, Blob, View};
+use super::particle_edit::{without_look, Look, Own, Under, VfxEdit, MEANWHILE};
+use super::{change, effect_copy, held, view_of, AppState, Blob, Edits, View};
 
 /// Where the app puts effect files of its own: only effects of the mod name those, no code of the game.
 pub(super) const OWN: &str = "particles/deadforge/";
@@ -29,19 +29,25 @@ pub(super) struct Open {
     session: Session,
 }
 
-/// The files as they are now, over the engine's own.
+/// The files as they are now, over the engine's own. Effects are as the editor has them: a hidden one starts nothing in
+/// the game, but what it starts counts again once it is shown.
 pub(super) struct Now {
     view: View,
+    edits: Edits,
     core: OnceCell<Option<VpkArchive>>,
 }
 
 impl Now {
-    pub fn new(view: View) -> Now {
-        Now { view, core: OnceCell::new() }
+    pub fn new(view: View, edits: Edits) -> Now {
+        Now { view, edits, core: OnceCell::new() }
     }
 
     pub fn view(&self) -> &View {
         &self.view
+    }
+
+    pub fn edits(&self) -> &Edits {
+        &self.edits
     }
 
     fn core(&self) -> Option<&VpkArchive> {
@@ -56,6 +62,9 @@ impl Now {
 
 impl Files for Now {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
+        if let Some(e) = self.edits.vfx_edits.get(path) {
+            return without_look(&self.view, path, Some(e)).ok().map(Vec::from);
+        }
         if self.view.contains(path) {
             return self.view.current(path).ok().map(Vec::from);
         }
@@ -112,10 +121,10 @@ pub(super) fn moment(state: &AppState, path: &str) -> Result<Moment, Refusal> {
     if !path.ends_with(".vpcf_c") {
         return Err(not("It is no effect file.", Some(path.to_owned())));
     }
-    let edit = edits.vfx_edits.get(path);
+    let edit = edits.vfx_edits.get(path).cloned();
     let view = view_of(layers, &edits);
-    let under = Under::of(&view, path, edit).map_err(|e| not("Neither the game nor your mod has it.", Some(e)))?;
-    Ok(Moment { of, under, edit: edit.cloned(), files: Now::new(view) })
+    let under = Under::of(&view, path, edit.as_ref()).map_err(|e| not("Neither the game nor your mod has it.", Some(e)))?;
+    Ok(Moment { of, under, edit, files: Now::new(view, edits) })
 }
 
 /// Who may start the effect at `path`.
@@ -240,14 +249,14 @@ pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>)
         if all.iter().any(|p| e.vfx_edits.get(&p.path).map(|x| &x.bytes) != p.was.as_ref()) {
             return Err(MEANWHILE.into());
         }
-        let left = effect_copy::left_over(&view_of(layers.clone(), e));
+        let left = effect_copy::left_over(&layers, e);
         for p in all {
             match p.made {
                 Some(m) => e.vfx_edits.insert(p.path, m),
                 None => e.vfx_edits.remove(&p.path),
             };
         }
-        for path in effect_copy::left_over(&view_of(layers, e)).difference(&left) {
+        for path in effect_copy::left_over(&layers, e).difference(&left) {
             e.vfx_edits.remove(path);
         }
         Ok(())

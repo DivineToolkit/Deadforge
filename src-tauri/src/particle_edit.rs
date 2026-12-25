@@ -124,6 +124,15 @@ impl Own {
     }
 }
 
+/// The effect as the editor has it: without its recolor, and with what hiding takes out.
+pub fn without_look(view: &View, path: &str, edit: Option<&VfxEdit>) -> Result<Blob, String> {
+    match edit {
+        Some(VfxEdit { own: Some(o), .. }) => Ok(o.bytes.clone()),
+        Some(e) if e.look.is_none() => Ok(e.bytes.clone()),
+        _ => Under::of(view, path, edit).map(|u| u.bytes),
+    }
+}
+
 impl VfxEdit {
     /// The file made anew over what is `under` it; `None` when nothing is different from that.
     pub fn make(under: &Under, own: Option<Own>, look: Look) -> Result<Option<VfxEdit>, String> {

@@ -1989,7 +1989,7 @@ fn packs_only_edits(layers: &Layers, edits: &dl_workspace::Files, asked: bool) -
 #[tauri::command(async)]
 fn pack_vpk(output: String, only_edits: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<PackResult, String> {
     let layers = open_archive(&state)?;
-    let (edits, left_out) = effect_copy::without_left_over(&view(&state)?);
+    let (edits, left_out) = effect_copy::without_left_over(&layers, &state.edits());
     let only_edits = packs_only_edits(&layers, &edits, only_edits)?;
     let out = std::path::Path::new(&output);
     if !output.to_lowercase().ends_with("_dir.vpk") {
@@ -2089,7 +2089,7 @@ fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Opti
     if extra::is_dirty(&state) {
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
-    let (edits, left_out) = effect_copy::without_left_over(&view(&state)?);
+    let (edits, left_out) = effect_copy::without_left_over(&layers, &state.edits());
     let only_edits = packs_only_edits(&layers, &edits, false)?;
     let pak = dmm_pak_name(pak_name)?;
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
@@ -3461,7 +3461,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         // The opened mod would lose those files, and packing twice would lose its backup too.
         return Err("Leaving out voice and UI files would remove them from the mod you have open. Choose another pak name.".into());
     }
-    let (edits, left_out) = effect_copy::without_left_over(&view_of(layers.clone(), &store));
+    let (edits, left_out) = effect_copy::without_left_over(&layers, &store);
     let only_edits = packs_only_edits(&layers, &edits, false)?;
     let base = replacing_opened && held(&state.replaced).is_none();
     // A save that was not restored keeps its own note.
