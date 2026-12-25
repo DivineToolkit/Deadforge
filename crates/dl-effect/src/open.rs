@@ -109,6 +109,8 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         let lit = r.blend != "mod2x" && is_lit(&now, d.index);
         renderers.push(Renderer { index: first + r.index, system: number, lit, glow, ..r });
     }
+    let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == "add");
+    renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
     let mut solid = |index: usize, own: Renderer, surfaces: Vec<usize>, faults: Vec<(PartState, String)>, stock: &Stock<'_>| {
         let surfaces = || surfaces.iter().filter_map(|s| stock.surfaces.get(*s));
         let (lit, glow) = (surfaces().any(|s| s.lit), is_glow(&now, index));
@@ -216,6 +218,8 @@ fn is_glow(file: &ParticleFile, index: usize) -> bool {
 const PLAIN: Renderer = Renderer {
     index: 0,
     system: 0,
+    turn: 0,
+    late: false,
     blend: "alpha",
     orientation: 0,
     sorted: false,
@@ -242,7 +246,8 @@ impl Effect {
         let mut stock = Stock::new(&*files, role.on);
         let file = read(path, &*files)?;
         let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?.with_snapshot(|path| snapshot(path, &*files));
-        let Opened { mut system, mut lists, renderers } = open(&file, &program, &mut stock, 0, 0);
+        let Opened { mut system, mut lists, mut renderers } = open(&file, &program, &mut stock, 0, 0);
+        take_turns(&mut renderers, |_| 0);
         add_settings(&file, &mut lists);
         let children: Vec<Child> = file.system().children().iter().map(|c| child(c, &*files)).collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
@@ -375,6 +380,7 @@ impl Joint {
         let on_hero = on_hero(&hero, &begins, &points, &mut asks);
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
+        take_turns(&mut renderers, |s| members.get(s).map_or(0, |m| m.place.len()));
         let unproven = order_of_systems(&renderers);
         if whole.systems().iter().any(|s| s.program.measures()) {
             stock.measure();
@@ -433,6 +439,13 @@ fn why_lowered(lists: &[PartList], out: &mut Vec<Lowered>) {
             }
         }
     }
+}
+
+/// The game sets sprites and trails aside where that looks safe to it, and draws them last: parents before children.
+fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> usize) {
+    let mut order: Vec<&mut Renderer> = renderers.iter_mut().collect();
+    order.sort_by_key(|r| (r.late, if r.late { depth(r.system) } else { 0 }));
+    order.into_iter().enumerate().for_each(|(turn, r)| r.turn = turn);
 }
 
 /// Several systems over each other: the trace says which begins, not that it holds in the main view.
@@ -849,6 +862,8 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
     Renderer {
         index: d.index,
         system: 0,
+        turn: 0,
+        late: false,
         blend: d.blend(),
         orientation: d.orientation(),
         sorted: d.is_sorted(),

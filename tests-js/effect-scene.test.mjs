@@ -11,7 +11,7 @@ const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
 const use = (texture, over = {}) => ({ texture, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, by: Array(7).fill(0), seeds: Array(10).fill(1), ...over });
 const renderer = (over = {}) => ({
-  index: 0, system: 0, blend: "alpha", orientation: 0, sorted: true, gamma_colors: false, animation_rate: 1, animate_in_fps: false, blend_frames: false, crops: true, fade_dot: [1, 2], cut: null, strip: null, draws: "sprites", depth_test: true, surface: null, sides: null, lit: true,
+  index: 0, system: 0, turn: 0, blend: "alpha", orientation: 0, sorted: true, gamma_colors: false, animation_rate: 1, animate_in_fps: false, blend_frames: false, crops: true, fade_dot: [1, 2], cut: null, strip: null, draws: "sprites", depth_test: true, surface: null, sides: null, lit: true,
   textures: [use(0)], ...over,
 });
 const uniforms = (layer) => layer.mesh.material.uniforms;

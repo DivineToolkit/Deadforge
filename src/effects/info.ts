@@ -48,6 +48,8 @@ export type RendererInfo = {
   index: number;
   /** Which of the systems that play together it belongs to. */
   system: number;
+  /** When its sprites are drawn among all. */
+  turn: number;
   blend: "alpha" | "add" | "blend_add" | "half_blend_add" | "neg_half_blend_add" | "mod2x" | "lighten";
   orientation: number;
   /** Far to near, else as stored. */

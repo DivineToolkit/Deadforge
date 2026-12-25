@@ -170,6 +170,11 @@ pub struct Renderer {
     pub index: usize,
     /// Which of the systems that play together it belongs to.
     pub system: usize,
+    /// When its sprites are drawn among all.
+    pub turn: usize,
+    /// The game draws it after what cannot wait.
+    #[serde(skip)]
+    pub late: bool,
     pub blend: &'static str,
     pub orientation: u8,
     /// Far to near, else as stored.

@@ -426,7 +426,7 @@ export class EffectScene {
     });
     this.glows = new Set(info.renderers.filter((r) => r.glow).map((r) => r.index));
     this.cables = info.renderers.flatMap((r) => (r.draws === "cables" && r.surface != null ? [new Cable(r, info.surfaces[r.surface], picture, this.lamps)] : []));
-    this.layers = info.renderers.filter((r) => r.draws === "sprites" || r.draws === "strips").map((r) => new Layer(r, uploads, this.lamps));
+    this.layers = info.renderers.filter((r) => r.draws === "sprites" || r.draws === "strips").sort((a, b) => a.turn - b.turn).map((r) => new Layer(r, uploads, this.lamps));
     this.ground.load(info.decals, picture);
     [...this.cables, ...this.layers].forEach((l) => (l.info.glow ? this.glow : this.scene).add(l.mesh));
     this.lit(this.light);

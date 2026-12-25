@@ -138,6 +138,28 @@ fn an_order_that_is_not_proven_is_said() {
 }
 
 #[test]
+fn sprites_that_can_wait_are_drawn_last() {
+    let turns = |kid: Vec<Node>| {
+        let mut parent = burst(1, GLOW);
+        let child = |path| obj(vec![("m_ChildRef", res(path))]);
+        parent.push(("m_Children", arr(vec![child("particles/one.vpcf"), child("particles/kid.vpcf")])));
+        let mut two = burst(1, GLOW);
+        two.retain(|(k, _)| *k != "m_Renderers");
+        two.push(("m_Renderers", arr(kid)));
+        let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+        all.0.insert("particles/one.vpcf_c".into(), effect(burst(1, GLOW)));
+        all.0.insert("particles/kid.vpcf_c".into(), effect(two));
+        let i = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, Role::default()).unwrap().info;
+        i.renderers.iter().map(|r| (r.system, r.turn)).collect::<Vec<_>>()
+    };
+    let sprites = |blend| class("C_OP_RenderSprites", vec![("m_nOutputBlendMode", int(blend))]);
+    let rope = || class("C_OP_RenderRopes", vec![]);
+    assert_eq!(turns(vec![sprites(1), sprites(0)]), [(0, 2), (1, 3), (2, 0), (2, 1)], "two that are not both sums cannot wait");
+    assert_eq!(turns(vec![sprites(1), sprites(1)]), [(0, 0), (1, 1), (2, 2), (2, 3)]);
+    assert_eq!(turns(vec![rope()]), [(0, 1), (1, 2), (2, 0)], "nor can ropes");
+}
+
+#[test]
 fn what_is_only_about_right_is_said_for_all_that_play() {
     let soft = || sprite(vec![("m_nFeatheringMode", s("PARTICLE_DEPTH_FEATHERING_ON_REQUIRED"))]);
     let family = |mut parent: Vec<(&'static str, Node)>| {
