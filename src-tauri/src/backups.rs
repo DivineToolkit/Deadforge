@@ -176,13 +176,23 @@ pub fn put_over(new: &Path, pak: &Path, seen: Stamp, late: &mut Vec<PathBuf>) ->
     match put {
         // Its own copy was made before, where it needs one.
         Ok(()) => {
-            let _ = std::fs::remove_file(&old);
+            remove_soon(&old);
             Ok(())
         }
         Err(e) => match moves::move_new(&old, pak) {
             Ok(()) => Err(moves::why(&e)),
             Err(_) => Err(format!("{}. The file that was there is {} now", moves::why(&e), old.display())),
         },
+    }
+}
+
+/// Deletes `p`, also when a virus scanner has it open for a moment. Else it stays as one backup more.
+fn remove_soon(p: &Path) {
+    for _ in 0..10 {
+        match std::fs::remove_file(p) {
+            Err(e) if e.kind() != ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(100)),
+            _ => return,
+        }
     }
 }
 
@@ -796,5 +806,22 @@ mod tests {
         assert_eq!(names().len(), 12);
         assert!(keep(&d.join("gone").join("pak05_dir.vpk")).is_err());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_file_that_a_scanner_has_open_is_deleted_when_it_is_free() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let p = std::env::temp_dir().join(format!("df-soon-{}", std::process::id()));
+        std::fs::write(&p, "old").unwrap();
+        let open = std::fs::OpenOptions::new().read(true).share_mode(1).open(&p).unwrap();
+        assert!(std::fs::remove_file(&p).is_err());
+        let scan = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            drop(open);
+        });
+        remove_soon(&p);
+        assert!(!p.exists());
+        scan.join().unwrap();
     }
 }
