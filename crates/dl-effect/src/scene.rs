@@ -48,8 +48,7 @@ impl World for Scene {
     }
 
     fn sequence_times(&self, texture: &str) -> Option<Vec<f32>> {
-        // An empty list says that there is no sheet.
-        Some(self.ask(&self.times, texture, texture::times).unwrap_or_default())
+        self.ask(&self.times, texture, texture::times)
     }
 }
 
@@ -88,9 +87,17 @@ mod tests {
 
     #[test]
     fn a_sheet_says_how_long_its_sequences_take() {
-        let files = [("a.vtex_c".to_owned(), sheet(&[30.0, 12.5])), ("b.vtex_c".to_owned(), crate::testutil::texture())];
-        let scene = Scene::new(Arc::new(Memory(files.into())));
+        // It counts more sequences than it has.
+        let mut torn = sheet(&[30.0, 12.5]);
+        let count = torn.windows(8).rposition(|w| *w == [1, 0, 0, 0, 2, 0, 0, 0]).unwrap() + 4;
+        torn[count] = 200;
+        assert!(s2_texture::Texture::parse(&torn).unwrap().sheet().unwrap().is_err());
+        let files = [("torn", torn), ("a", sheet(&[30.0, 12.5])), ("b", crate::testutil::texture()), ("bad", vec![1; 40])];
+        let scene = Scene::new(Arc::new(Memory(files.map(|(n, b)| (format!("{n}.vtex_c"), b)).into())));
         assert_eq!(scene.sequence_times("a.vtex"), Some(vec![30.0, 12.5]));
-        assert_eq!((scene.sequence_times("b.vtex"), scene.sequence_times("c.vtex")), (Some(Vec::new()), Some(Vec::new())));
+        assert_eq!(scene.sequence_times("b.vtex"), Some(Vec::new()), "read, and without a sheet");
+        for name in ["bad.vtex", "torn.vtex", "missing.vtex"] {
+            assert_eq!(scene.sequence_times(name), None, "{name}");
+        }
     }
 }

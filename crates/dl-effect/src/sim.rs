@@ -1019,16 +1019,6 @@ mod tests {
         assert_eq!(off.0.points().get(5).position, [0.0; 3], "it is turned off");
     }
 
-    /// Answers nothing.
-    #[derive(Debug)]
-    struct Nowhere;
-
-    impl engine::World for Nowhere {
-        fn trace(&self, _: &engine::world::Ray) -> Option<engine::world::Hit> {
-            None
-        }
-    }
-
     #[test]
     fn what_a_system_below_meets_is_told_too() {
         use crate::testutil::{arr, burst, class, effect, obj, res, GLOW};
@@ -1038,13 +1028,14 @@ mod tests {
         parent.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
         let read = |path: &str| ParticleFile::read(&effect(if path.contains("kid") { kid.clone() } else { parent.clone() })).ok();
         let source = Source::All(Whole::load("particles/a.vpcf_c", read, |_| None).unwrap(), Sizes::default());
-        let scene = Scene::new(Arc::new(crate::testutil::Memory::default()));
-        let mut play = Play::new(&source, &Tables::stand_in(), Cast::Game(1), &scene).unwrap();
-        play.step(0.1, &[]);
-        assert!(play.remarks().is_empty(), "the page always has an answer");
-        let mut play = Play::new(&source, &Tables::stand_in(), Cast::Game(1), &scene).unwrap();
-        play.0.set_world(Arc::new(Nowhere));
-        play.step(0.1, &[]);
+        let played = |files: crate::testutil::Memory| {
+            let mut play = Play::new(&source, &Tables::stand_in(), Cast::Game(1), &Scene::new(Arc::new(files))).unwrap();
+            play.step(0.1, &[]);
+            play
+        };
+        let glow = [(format!("{GLOW}_c"), crate::testutil::texture())];
+        assert!(played(crate::testutil::Memory(glow.into())).remarks().is_empty(), "read, and without a sheet");
+        let play = played(crate::testutil::Memory::default());
         assert!(play.0.remarks().is_empty(), "the one above knows nothing of it");
         assert!(matches!(&play.remarks()[..], [r] if r.contains("could not be read")), "{:?}", play.remarks());
     }

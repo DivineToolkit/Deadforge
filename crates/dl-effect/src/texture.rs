@@ -28,10 +28,10 @@ pub(crate) fn check(bytes: &[u8]) -> Result<Look, String> {
     }
 }
 
-/// How long each sequence of its sheet takes; `None` without one.
+/// How long each sequence of its sheet takes, empty without one; `None` when it cannot be read.
 pub(crate) fn times(bytes: &[u8]) -> Option<Vec<f32>> {
-    let sheet = Texture::parse(bytes).ok()?.sheet()?.ok()?;
-    Some(sheet.sequences.iter().map(|s| s.total_time).collect())
+    let Some(sheet) = Texture::parse(bytes).ok()?.sheet() else { return Some(Vec::new()) };
+    Some(sheet.ok()?.sequences.iter().map(|s| s.total_time).collect())
 }
 
 /// The mips and the sheet in the layout of [`crate::packet`], no side longer than `most`.
