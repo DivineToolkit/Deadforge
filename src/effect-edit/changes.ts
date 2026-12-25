@@ -1,6 +1,6 @@
 // The creator's changes as lines to read.
 import { fieldName, plainName } from "../effects/classes.ts";
-import type { At, Change, Doc, On } from "./model";
+import type { At, Change, Doc, Dropped, On } from "./model";
 import { brief } from "./words.ts";
 
 const fileName = (name: string) => (name.split("/").pop() ?? name).replace(/\.vpcf(_c)?$/, "").replace(/_/g, " ");
@@ -56,4 +56,13 @@ export function newerFile(doc: Pick<Doc, "other_start" | "unlisted" | "changes">
   return doc.changes.length
     ? { said: `${said} Your changes are on the one they were made on, so what is new is missing.`, button: "Make my changes on the new version", way: "replay" }
     : { said: `${said} You changed nothing here that is still on the list, but your mod holds the old version.`, button: "Use the new version", way: "revert" };
+}
+
+/** What goes with a change besides what it says. */
+export function dropText(drops: Dropped[]): string {
+  const one = (d: Dropped) => {
+    const what = [d.changes > 0 && `${d.changes} change${d.changes === 1 ? "" : "s"}`, d.look && "what the Recolor page did"].filter(Boolean);
+    return `“${fileName(d.path)}” with ${what.join(" and ")}`;
+  };
+  return `Your mod has ${drops.length === 1 ? "a copy" : "copies"} only for this effect: ${drops.map(one).join(", ")}. ${drops.length === 1 ? "It is" : "They are"} deleted too. Undo brings everything back.`;
 }

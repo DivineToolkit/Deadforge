@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { basicParts, basicsOf } from "../src/effect-edit/basics.ts";
-import { changeText, newerFile, settingLabel } from "../src/effect-edit/changes.ts";
+import { changeText, dropText, newerFile, settingLabel } from "../src/effect-edit/changes.ts";
 import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
 import { appended, backTo, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
 import { emitterName, othersOf, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
@@ -56,9 +56,14 @@ test("the buttons ask for what they say", () => {
 test("a step sends all its changes under its own name", async () => {
   const sent = (globalThis.sentEdits = []);
   const fakes = {
+    "../lib/ask": "export const ask = async (q) => (sentEdits.push(q), globalThis.answer);",
     "@tauri-apps/api/core": "export const invoke = async () => {};",
     "../lib/edits": `export const invoke = async (cmd, args) => void sentEdits.push([cmd, args]);
-      export const invokeGroup = (label, run) => run(async (cmd, args) => (sentEdits.push([label, cmd, args]), { changed: true }));`,
+      export const invokeGroup = (label, run) => run(async (cmd, args) => {
+        sentEdits.push([label, cmd, args]);
+        if (globalThis.answer && !args.drop) throw { said: "No.", drops: [{ path: "particles/deadforge/x/y/mid.vpcf_c", changes: 3, look: true }] };
+        return { changed: true };
+      });`,
   };
   const hooks = registerHooks({
     resolve: (name, context, next) => (fakes[name] ? { url: `data:text/javascript,${encodeURIComponent(fakes[name])}`, shortCircuit: true } : next(name, context)),
@@ -67,9 +72,19 @@ test("a step sends all its changes under its own name", async () => {
   hooks.deregister();
   const ops = [switched(part(3), { enabled: true }), { op: "remove", target: part(1) }];
   assert.deepEqual(await applyEdit("a.vpcf_c", "turn it off", ops), { changed: true });
-  assert.deepEqual(sent, [["turn it off", "effect_edit_apply", { path: "a.vpcf_c", label: "turn it off", ops }]]);
+  assert.deepEqual(sent, [["turn it off", "effect_edit_apply", { path: "a.vpcf_c", label: "turn it off", ops, drop: false }]]);
   sent.length = 0;
   const target = { on: "child", index: 0, name: "b.vpcf" };
+  // Copies with changes go only after a yes.
+  globalThis.answer = "keep";
+  await assert.rejects(applyEdit("a.vpcf_c", "x", ops), (e) => e === "Nothing was changed.");
+  assert.deepEqual([sent.length, sent[1].text], [2, dropText([{ path: "mid.vpcf_c", changes: 3, look: true }])]);
+  assert.match(sent[1].text, /“mid” with 3 changes and what the Recolor page did/);
+  globalThis.answer = "drop";
+  await applyEdit("a.vpcf_c", "x", ops);
+  assert.deepEqual(sent.slice(2).map((s) => s[2]?.drop), [false, undefined, true]);
+  globalThis.answer = undefined;
+  sent.length = 0;
   await makeOwn("a.vpcf_c", [0, 2]);
   await duplicateEmitter("a.vpcf_c", target);
   await borrow("a.vpcf_c", "b.vpcf_c");

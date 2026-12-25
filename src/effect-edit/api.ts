@@ -1,7 +1,29 @@
 // The effect editor's calls to the backend (`src-tauri/src/effect_edit.rs`).
 import { invoke } from "@tauri-apps/api/core";
+import { ask } from "../lib/ask";
 import { invoke as edit, invokeGroup } from "../lib/edits";
-import type { At, Doc, Lost, NewPart, On, Op, PartData, Setting } from "./model";
+import { dropText } from "./changes.ts";
+import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Setting } from "./model.ts";
+
+/** Asks before copies with changes in them are deleted too. */
+async function asking<T>(run: (drop: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await run(false);
+  } catch (e) {
+    const { drops } = refusalOf(e);
+    if (!drops?.length) throw e;
+    const answer = await ask({
+      title: drops.length === 1 ? "Delete the copy too?" : "Delete the copies too?",
+      text: dropText(drops),
+      choices: [
+        { id: "drop", label: "Delete", primary: true },
+        { id: "keep", label: "Cancel" },
+      ],
+    });
+    if (answer !== "drop") throw "Nothing was changed.";
+    return run(true);
+  }
+}
 
 /** The effect as it is now, with what was changed. Ask again after an undo or any other edit. */
 export const openEdit = (path: string) => invoke<Doc>("effect_edit_open", { path });
@@ -9,15 +31,16 @@ export const openEdit = (path: string) => invoke<Doc>("effect_edit_open", { path
 export const readSettings = (path: string, at: At) => invoke<Setting[]>("effect_edit_fields", { path, at });
 export type Applied = { effect: Doc; changed: boolean; notes: string[] };
 /** Makes one undo step of changes, all or none. `notes`: what the creator should know about it. */
-export async function applyEdit(path: string, label: string, ops: Op[]): Promise<Applied> {
-  let r: Applied | undefined;
-  await invokeGroup(label, async (call) => {
-    r = await call<Applied>("effect_edit_apply", { path, label, ops });
+export const applyEdit = (path: string, label: string, ops: Op[]): Promise<Applied> =>
+  asking(async (drop) => {
+    let r: Applied | undefined;
+    await invokeGroup(label, async (call) => {
+      r = await call<Applied>("effect_edit_apply", { path, label, ops, drop });
+    });
+    return r!;
   });
-  return r!;
-}
 /** Takes back everything the editor changed. A recolor stays. */
-export const revertEdit = (path: string) => edit<void>("effect_edit_revert", { path });
+export const revertEdit = (path: string) => asking((drop) => edit<void>("effect_edit_revert", { path, drop }));
 
 /** Every kind of part the game takes in a list of this effect. */
 export const newParts = (path: string, list: string) => invoke<NewPart[]>("effect_edit_new_parts", { path, list });
@@ -35,4 +58,4 @@ export const duplicateEmitter = (path: string, target: On) => edit<Made>("effect
 /** Copies the effect `from` into the mod, started by the emitter `path`. */
 export const borrow = (path: string, from: string) => edit<Made>("effect_edit_borrow", { path, from });
 /** Makes the changes again on the file as the mod or the game has it now. */
-export const replayEdit = (path: string) => edit<{ effect: Doc; lost: Lost[] }>("effect_edit_replay", { path });
+export const replayEdit = (path: string) => asking((drop) => edit<{ effect: Doc; lost: Lost[] }>("effect_edit_replay", { path, drop }));

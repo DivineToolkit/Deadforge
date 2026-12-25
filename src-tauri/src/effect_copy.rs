@@ -10,7 +10,7 @@ use s2_vpk::Origin;
 use serde::Serialize;
 use tauri::State;
 
-use super::effect_edit::{moment, put_all, refuse, starts, Moment, Now, Put, OWN};
+use super::effect_edit::{moment, put_all, refuse, starts, Moment, No, Now, Put, OWN};
 use super::particle_edit::{without_look, Own, Under, VfxEdit};
 use super::{backups, held, view_of, AppState, Edits, Layers, View};
 
@@ -152,11 +152,11 @@ pub struct Made {
 /// Copies the emitter at `place`, the positions among the children from the effect `root` down, and lets this effect start
 /// the copy. Emitters between the two that others may start are copied as well, so no other effect changes.
 #[tauri::command(async)]
-pub fn effect_edit_own(root: String, place: Vec<usize>, state: State<AppState>) -> Result<Made, Refusal> {
+pub fn effect_edit_own(root: String, place: Vec<usize>, state: State<AppState>) -> Result<Made, No> {
     let _open = held(&state.effect_edit.0);
     let not = |why: &str, detail| refuse(NOT_COPIED, why, detail);
     if place.is_empty() {
-        return Err(not("The game starts this effect by its name, so a copy with another name would never play.", None));
+        return Err(not("The game starts this effect by its name, so a copy with another name would never play.", None).into());
     }
     let mut way = vec![(root.clone(), moment(&state, &root)?)];
     for i in &place {
@@ -166,7 +166,7 @@ pub fn effect_edit_own(root: String, place: Vec<usize>, state: State<AppState>) 
         let now = moment(&state, &path).map_err(|e| Refusal { said: format!("{NOT_COPIED} {}", e.said), ..e })?;
         way.push((path, now));
     }
-    let Some((_, first)) = way.first() else { return Err(not("Open it again.", None)) };
+    let Some((_, first)) = way.first() else { return Err(not("Open it again.", None).into()) };
     let all = of_the_mod(first.files.view(), first.files.edits());
     // One of the mod's own that only the emitter above it starts.
     let alone = |i: usize| -> bool {
@@ -175,7 +175,7 @@ pub fn effect_edit_own(root: String, place: Vec<usize>, state: State<AppState>) 
         path.starts_with(OWN) && i.checked_sub(1).and_then(|a| way.get(a)).is_some_and(|(above, _)| by == [above])
     };
     if alone(place.len()) {
-        return Err(not("Only this effect starts it already.", None));
+        return Err(not("Only this effect starts it already.", None).into());
     }
     let folder = folder(&state, first.files.view());
     let mut copies: Vec<Copied> = Vec::new();
@@ -202,14 +202,14 @@ pub fn effect_edit_own(root: String, place: Vec<usize>, state: State<AppState>) 
     }
     let changed = way.last().is_some_and(|(_, m)| m.edit.is_some());
     let path = copies.first().map(|c| c.path.clone()).unwrap_or_default();
-    put_all(&state, first, NOT_COPIED, puts)?;
+    put_all(&state, first, NOT_COPIED, puts, None)?;
     let note = "What you had changed in this emitter before is in the copy, and still in the one the other effects start.";
     Ok(Made { path, notes: changed.then(|| note.to_owned()).into_iter().collect() })
 }
 
 /// Copies the effect `from` into the mod and lets the emitter `path` start the copy.
 #[tauri::command(async)]
-pub fn effect_edit_borrow(path: String, from: String, state: State<AppState>) -> Result<Made, Refusal> {
+pub fn effect_edit_borrow(path: String, from: String, state: State<AppState>) -> Result<Made, No> {
     let _open = held(&state.effect_edit.0);
     let now = moment(&state, &path)?;
     let other = moment(&state, &from).map_err(|e| Refusal { said: format!("{NOT_ADDED} {}", e.said), ..e })?;
@@ -220,17 +220,17 @@ pub fn effect_edit_borrow(path: String, from: String, state: State<AppState>) ->
     let count = ParticleFile::read(&own.bytes).map_or(0, |f| f.system().children().len());
     let ops = vec![Op::AddChild { index: count, name: new.trim_end_matches("_c").to_owned() }];
     let (own, notes) = step(&path, own, "add an emitter", ops, &With(&now.files, &copies), NOT_ADDED)?;
-    put_all(&state, &now, NOT_ADDED, vec![Put::new(new.clone(), made), Put::of(&path, &now, Some(own))?])?;
+    put_all(&state, &now, NOT_ADDED, vec![Put::new(new.clone(), made), Put::of(&path, &now, Some(own))?], None)?;
     Ok(Made { path: new, notes })
 }
 
 /// Duplicates the emitter `target` that the effect `path` starts, with a file of its own in the mod. Where that cannot be,
 /// both start the same file, and `path` in the answer is empty.
 #[tauri::command(async)]
-pub fn effect_edit_duplicate(path: String, target: On, state: State<AppState>) -> Result<Made, Refusal> {
+pub fn effect_edit_duplicate(path: String, target: On, state: State<AppState>) -> Result<Made, No> {
     let _open = held(&state.effect_edit.0);
     let now = moment(&state, &path)?;
-    let On::Child { index, name } = &target else { return Err(refuse(NOT_TWICE, "It is no emitter.", None)) };
+    let On::Child { index, name } = &target else { return Err(refuse(NOT_TWICE, "It is no emitter.", None).into()) };
     let twice = Op::Duplicate { target: target.clone() };
     let label = "duplicate an emitter";
     let with_file = || -> Result<(Vec<Put>, Made), Refusal> {
@@ -250,7 +250,7 @@ pub fn effect_edit_duplicate(path: String, target: On, state: State<AppState>) -
             (vec![Put::of(&path, &now, Some(own))?], Made { path: String::new(), notes })
         }
     };
-    put_all(&state, &now, NOT_TWICE, puts)?;
+    put_all(&state, &now, NOT_TWICE, puts, None)?;
     Ok(made)
 }
 
@@ -360,7 +360,7 @@ mod tests {
         assert!(h.state().edits().same_as(&one));
         h.call("redo", json!({})).ok();
         assert_eq!(edited(&h).len(), 4);
-        edit(&h, "effect_edit_revert", json!({ "path": HAT })).ok();
+        edit(&h, "effect_edit_revert", json!({ "path": HAT, "drop": true })).ok();
         assert_eq!(edited(&h), [SPARK]);
         h.call("undo", json!({})).ok();
         assert_eq!(edited(&h).len(), 4);
@@ -536,6 +536,50 @@ mod tests {
         // The effect that starts it is shown with it, not with the game's.
         let hat: Value = serde_json::from_str(h.call("vfx_data", json!({ "path": HAT, "edited": false })).ok().as_str().unwrap()).unwrap();
         assert_eq!(format!("{}_c", hat["m_Children"][0]["m_ChildRef"].as_str().unwrap()), mid);
+    }
+
+    #[test]
+    fn a_changed_copy_goes_only_when_that_is_wanted() {
+        let (f, h, file) = start();
+        let mid = own(&h, &[0]).ok()["path"].as_str().unwrap().to_owned();
+        most(&h, &mid, 5).ok();
+        let target = json!({ "on": "child", "index": 0, "name": mid.trim_end_matches("_c") });
+        let remove = json!({ "path": HAT, "label": "remove", "ops": [{ "op": "remove", "target": target }] });
+        let with = |args: &Value, drop: bool| {
+            let mut a = args.clone();
+            a["drop"] = drop.into();
+            a
+        };
+        let revert = json!({ "path": HAT });
+        let before = h.state().edits();
+        for (what, args) in [("effect_edit_revert", &revert), ("effect_edit_apply", &remove)] {
+            for args in [args.clone(), with(args, false)] {
+                let Reply::Err(no) = edit(&h, what, args) else { panic!("{what} deleted it") };
+                assert_eq!(no["said"], "The effect was not changed. Copies you changed would be deleted with it.");
+                assert_eq!(no["drops"], json!([{ "path": mid, "changes": 1, "look": false }]));
+                assert!(h.state().edits().same_as(&before));
+            }
+            edit(&h, what, with(args, true)).ok();
+            assert!(!edited(&h).contains(&mid), "{what}");
+            h.call("undo", json!({})).ok();
+            assert!(h.state().edits().same_as(&before));
+        }
+        // Making the changes again on a newer file that lost the emitter.
+        h.call("edits_save", json!({ "replace": true })).ok();
+        drop(h);
+        f.game(vec![(HAT.into(), starting(7, &[])), (MID.into(), starting(2, &[])), (SPARK.into(), starting(3, &[]))]);
+        let h = Harness::new();
+        open(&h, &f, &file);
+        h.call("edits_load", json!({})).ok();
+        let Reply::Err(no) = edit(&h, "effect_edit_replay", revert.clone()) else { panic!("the replay deleted it") };
+        assert_eq!((&no["drops"][0]["path"], edited(&h).len()), (&json!(mid), 2));
+        edit(&h, "effect_edit_replay", with(&revert, true)).ok();
+        assert_eq!(edited(&h).len(), 0);
+        // One nothing was changed in goes without a question.
+        let (_f, h, _) = start();
+        own(&h, &[0]).ok();
+        edit(&h, "effect_edit_revert", revert).ok();
+        assert_eq!(edited(&h).len(), 0);
     }
 
     struct Dice(u64);

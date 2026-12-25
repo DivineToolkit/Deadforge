@@ -111,6 +111,31 @@ impl Moment {
     }
 }
 
+/// Why a command changed nothing.
+#[derive(Debug, Serialize)]
+pub struct No {
+    #[serde(flatten)]
+    why: Refusal,
+    /// Copies with something in them that would go too. Called again with `drop`, the command does it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    drops: Vec<Dropped>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Dropped {
+    path: String,
+    /// How much the editor changed in it.
+    changes: usize,
+    /// Recolored or hidden.
+    look: bool,
+}
+
+impl From<Refusal> for No {
+    fn from(why: Refusal) -> No {
+        No { why, drops: Vec::new() }
+    }
+}
+
 pub(super) fn refuse(lead: &str, why: &str, detail: Option<String>) -> Refusal {
     Refusal { said: format!("{lead} {why}"), detail, reopen: false }
 }
@@ -203,9 +228,9 @@ pub struct Applied {
     notes: Vec<String>,
 }
 
-/// Makes one step of changes, all or none.
+/// Makes one step of changes, all or none. `drop`: also when copies with changes go with it.
 #[tauri::command(async)]
-pub fn effect_edit_apply(path: String, label: String, ops: Vec<Op>, state: State<AppState>) -> Result<Applied, Refusal> {
+pub fn effect_edit_apply(path: String, label: String, ops: Vec<Op>, drop: Option<bool>, state: State<AppState>) -> Result<Applied, No> {
     let mut open = held(&state.effect_edit.0);
     let now = moment(&state, &path)?;
     let o = session(&mut open, &path, &now)?;
@@ -214,15 +239,15 @@ pub fn effect_edit_apply(path: String, label: String, ops: Vec<Op>, state: State
     if changed {
         let own = Own { start: now.start().clone(), bytes: plan.bytes().clone(), changes: Arc::new(plan.saved()) };
         let own = Some(own).filter(|o| !(plan.is_back() && o.start == now.under.bytes));
-        keep(&state, &path, &now, own)?;
+        keep(&state, &path, &now, own, drop)?;
     }
     o.session.commit(plan);
     Ok(Applied { effect: Edited::of(o, &now), changed, notes })
 }
 
 /// Writes the effect with the editor's changes `own` under the look it has.
-fn keep(state: &AppState, path: &str, now: &Moment, own: Option<Own>) -> Result<(), Refusal> {
-    put_all(state, now, NOT_CHANGED, vec![Put::of(path, now, own)?])
+fn keep(state: &AppState, path: &str, now: &Moment, own: Option<Own>, drop: Option<bool>) -> Result<(), No> {
+    put_all(state, now, NOT_CHANGED, vec![Put::of(path, now, own)?], drop)
 }
 
 /// An effect's file to write, and the edit that was there when it was made.
@@ -246,8 +271,10 @@ impl Put {
     }
 }
 
-/// Writes all of them or none, on the mod of `now`. Copies that nothing starts any more after it go with it.
-pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>) -> Result<(), Refusal> {
+/// Writes all of them or none, on the mod of `now`. Copies that nothing starts any more after it go with it; those with
+/// something in them only when `drop` says so.
+pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>, drop: Option<bool>) -> Result<(), No> {
+    let mut drops = Vec::new();
     let layers = now.files.view.layers().clone();
     let put = change(state, now.of, |e| {
         if all.iter().any(|p| e.vfx_edits.get(&p.path).map(|x| &x.bytes) != p.was.as_ref()) {
@@ -261,11 +288,19 @@ pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>)
             };
         }
         for path in effect_copy::left_over(&layers, e).difference(&left) {
-            e.vfx_edits.remove(path);
+            let Some(gone) = e.vfx_edits.remove(path) else { continue };
+            let (changes, look) = (gone.own.as_ref().map_or(0, |o| o.changes.len()), !gone.look.is_none());
+            if changes > 0 || look {
+                drops.push(Dropped { path: path.clone(), changes, look });
+            }
         }
-        Ok(())
+        if drops.is_empty() || drop == Some(true) {
+            Ok(())
+        } else {
+            Err("Copies you changed would be deleted with it.".into())
+        }
     });
-    put.map_err(|why| refuse(lead, &why, None))
+    put.map_err(|why| No { why: refuse(lead, &why, None), drops })
 }
 
 #[derive(Serialize)]
@@ -277,7 +312,7 @@ pub struct Replayed {
 
 /// Makes the editor's changes again on the version of the file the mod or the game has now.
 #[tauri::command(async)]
-pub fn effect_edit_replay(path: String, state: State<AppState>) -> Result<Replayed, Refusal> {
+pub fn effect_edit_replay(path: String, drop: Option<bool>, state: State<AppState>) -> Result<Replayed, No> {
     const LEAD: &str = "Your changes were not made again.";
     let mut open = held(&state.effect_edit.0);
     let now = moment(&state, &path)?;
@@ -286,10 +321,10 @@ pub fn effect_edit_replay(path: String, state: State<AppState>) -> Result<Replay
     let own = own.ok_or_else(|| refuse(LEAD, "They are on the newest version of the file already.", None))?;
     let (session, lost) = Session::replay(&path, &own.start, new.clone(), starts(&path), (*own.changes).clone(), &now.files)?;
     let own = Own { start: new.clone(), bytes: session.bytes().clone(), changes: Arc::new(session.saved()) };
-    put_all(&state, &now, LEAD, vec![Put::of(&path, &now, session.is_changed().then_some(own))?])?;
+    put_all(&state, &now, LEAD, vec![Put::of(&path, &now, session.is_changed().then_some(own))?], drop)?;
     open.insert(path.clone(), Open { of: now.of, session });
     let now = moment(&state, &path)?;
-    session_view(&mut open, &path, &now).map(|effect| Replayed { effect, lost })
+    Ok(Replayed { effect: session_view(&mut open, &path, &now)?, lost })
 }
 
 fn session_view(open: &mut HashMap<String, Open>, path: &str, now: &Moment) -> Result<Edited, Refusal> {
@@ -326,12 +361,12 @@ pub fn effect_edit_part(path: String, target: On, state: State<AppState>) -> Res
 
 /// Takes back everything the editor changed in an effect. Its recolor stays.
 #[tauri::command(async)]
-pub fn effect_edit_revert(path: String, state: State<AppState>) -> Result<(), Refusal> {
+pub fn effect_edit_revert(path: String, drop: Option<bool>, state: State<AppState>) -> Result<(), No> {
     let _open = held(&state.effect_edit.0);
     let now = moment(&state, &path)?;
     // One without a list goes back to the file below too.
     if now.edit.as_ref().is_some_and(|e| e.own.is_some() || e.look.is_none()) {
-        keep(&state, &path, &now, None)?;
+        keep(&state, &path, &now, None, drop)?;
     }
     Ok(())
 }
