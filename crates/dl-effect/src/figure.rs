@@ -222,6 +222,12 @@ impl Troupe {
         }
     }
 
+    /// Whether [`Self::stands`] has an answer for all it may draw; `own` when that can be the model of a control point.
+    pub fn can_all_be_followed(&self, own: bool) -> bool {
+        let has = |d: Option<&Dressed>| d.is_some_and(|d| d.figure.limbs.is_some());
+        self.models.iter().all(|d| has(d.as_ref())) && (!own || has(self.own.as_ref()))
+    }
+
     /// The model of a record as it stands, with one of its attachments.
     pub fn stands(&self, r: &ModelRecord, attachment: Option<&str>) -> Option<HeldModel> {
         let figure = &self.of(r.model)?.figure;

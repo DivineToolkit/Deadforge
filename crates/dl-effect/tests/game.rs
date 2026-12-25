@@ -326,7 +326,8 @@ fn effects_that_measure_or_follow_their_models() {
         let mut j = Joint::open(path, files.clone(), Some(tables.clone()), None, Role::default()).unwrap();
         assert!(j.play().unwrap().is_some());
         println!("{path}: {:?}, {:?} in {:?}", j.info.system, j.info.probe, started.elapsed());
-        assert!(!j.info.system.iter().any(|s| s.contains("stays behind") || s.contains("size of the models")), "{path}: {:?}", j.info.system);
+        assert!(!j.info.system.iter().any(|s| s.contains("size of the models")), "{path}: {:?}", j.info.system);
+        assert!(!j.info.lowered.iter().any(|l| l.reason.contains("stays behind")), "{path}: {:?}", j.info.lowered);
     };
     for name in ["yamato/blink_travel", "yamato/yamato_decimate_travel", "bebop/bebop_hook", "familiar/familiar_tagalong_entity_rig", "lash/lash_flog_cast"] {
         open(&format!("particles/abilities/{name}.vpcf_c"));

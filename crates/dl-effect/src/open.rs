@@ -132,7 +132,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             renderers.push(Renderer { index: first + index, system: number, lit, glow, ..own });
         }
     };
-    let mut animated = false;
+    let (mut animated, mut unread) = (false, false);
     for (index, s) in program.models() {
         let mut faults = Vec::new();
         animated |= s.animated;
@@ -140,6 +140,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         let mut surfaces: Vec<usize> = troupe.models.iter().flatten().chain(&troupe.own).flat_map(|d| d.paints.iter().copied().flatten()).collect();
         surfaces.sort_unstable();
         surfaces.dedup();
+        unread |= !troupe.can_all_be_followed(s.point.is_some());
         solid(index, PLAIN, surfaces, faults, stock);
         props.troupes.insert(index, troupe);
     }
@@ -204,7 +205,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             props.marks.insert(index, Marks { decals, names: s.variables.iter().map(|n| named(n)).collect(), flip: s.flip });
         }
     }
-    judge_following(&mut lists, animated);
+    judge_following(&mut lists, animated, unread);
     renderers.sort_by_key(|r| r.index);
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
@@ -532,11 +533,14 @@ pub(crate) fn lower(p: &mut Part, to: PartState, reason: String) {
 const FOLLOWS: &str = "C_OP_SetControlPointsToModelParticles";
 
 /// What follows a model is no better than how that is drawn.
-pub(crate) fn judge_following(lists: &mut [PartList], animated: bool) {
+pub(crate) fn judge_following(lists: &mut [PartList], animated: bool, unread: bool) {
     let runs = |p: &&mut Part| p.class == FOLLOWS && !matches!(p.state, PartState::Off | PartState::Missing);
     for p in lists.iter_mut().flat_map(|l| &mut l.parts).filter(runs) {
         if animated {
             lower(p, PartState::About, "it follows the model as it was built, not as it moves".into());
+        }
+        if unread {
+            lower(p, PartState::About, "what should follow a model it draws stays behind: that model cannot be read".into());
         }
     }
 }

@@ -655,6 +655,17 @@ fn what_follows_a_model_that_moves_is_only_about_right() {
         assert_eq!(parts[1].state, PartState::Exact);
         (parts[0].state, parts[0].reasons.iter().any(|r| r.contains("as it was built")))
     };
+    let late = |model: Vec<Node>| {
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Renderers" && *k != "m_Operators" && *k != "m_Emitters");
+        m.push(("m_Emitters", arr(vec![class("C_OP_InstantaneousEmitter", vec![("m_flStartTime", num(60.0))])])));
+        m.push(("m_Operators", arr(vec![class("C_OP_SetControlPointsToModelParticles", vec![])])));
+        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", vec![("m_ModelList", arr(model))])])));
+        open(files(m)).info.lists.swap_remove(3).parts.swap_remove(0)
+    };
+    let p = late(vec![obj(vec![("m_model", res("models/gone.vmdl"))])]);
+    assert!(p.state == PartState::About && p.reasons.iter().any(|r| r.contains("stays behind")), "said before it is drawn: {p:?}");
+    assert_eq!(late(vec![]).state, PartState::Exact);
     assert_eq!(judged(true, vec![]), (PartState::About, true));
     assert_eq!(judged(false, vec![]), (PartState::Exact, false));
     assert_eq!(judged(true, vec![("m_bDisableOperator", yes())]), (PartState::Off, false));

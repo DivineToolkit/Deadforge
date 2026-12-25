@@ -350,7 +350,6 @@ fn reason(r: &engine::Reason) -> String {
     match r {
         engine::Reason::Class => "the preview does not run this class yet".into(),
         engine::Reason::Dropped => "the game drops it when it loads the file".into(),
-        engine::Reason::DrawnModel => "what should follow a model it draws stays behind: that model cannot be read".into(),
         r => r.to_string(),
     }
 }
@@ -636,9 +635,9 @@ impl Play {
         self.0.step_with(dt, &mut |h| drawn.get(h.system)?.props.troupes.get(&h.renderer)?.stands(&h.record, h.attachment));
     }
 
-    /// What it met so far that differs from the game.
+    /// What it met so far that differs from the game. The parts say on their own which model cannot be followed.
     pub fn remarks(&self) -> Vec<String> {
-        self.0.systems().into_iter().flat_map(engine::Sim::remarks).map(|r| reason(&r)).collect()
+        self.0.systems().into_iter().flat_map(engine::Sim::remarks).filter(|r| *r != engine::Reason::DrawnModel).map(|r| reason(&r)).collect()
     }
 
     pub fn seconds(&self) -> f32 {
@@ -1000,7 +999,9 @@ mod tests {
         let scene = Scene::new(Arc::new(crate::testutil::Memory::default()));
         let begin = |source: &Source| Play::new(source, &Tables::stand_in(), Cast::Game(1), &scene).unwrap();
         let hero = crate::body::made("head", [10.0, 0.0, 70.0], 5.0);
-        let props = Props { troupes: BTreeMap::from([(0, crate::figure::made(&hero, [0.0, 0.0, 30.0]))]), ..Props::default() };
+        let troupe = crate::figure::made(&hero, [0.0, 0.0, 30.0]);
+        assert!(troupe.can_all_be_followed(false) && !troupe.can_all_be_followed(true), "no hero is chosen");
+        let props = Props { troupes: BTreeMap::from([(0, troupe)]), ..Props::default() };
         let mut drawn = [Drawn::new(props)];
         let mut play = begin(&source);
         play.step(0.1, &drawn);
