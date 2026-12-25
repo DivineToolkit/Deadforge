@@ -212,3 +212,13 @@ test("the light of an effect goes with it", () => {
   scene.clear();
   assert.equal(lamps.lampCount.value, 0);
 });
+
+test("sprites are drawn in their turns, not in the order of the file", () => {
+  const lamps = lampUniforms();
+  const [scene, glow] = [new THREE.Scene(), new THREE.Scene()];
+  const s = Object.assign(Object.create(EffectScene.prototype), { layers: [], cables: [], statues: [], scene, glow, ground: new Floor(lamps), lamps, uploads: null, light: "map" });
+  const renderers = [2, 0, 1].map((turn, index) => renderer({ index, turn }));
+  s.load({ renderers, models: [], surfaces: [], decals: [] }, [picture()]);
+  const of = (mesh) => s.layers.find((l) => l.mesh === mesh).info.index;
+  assert.deepEqual(scene.children.map(of), [1, 2, 0]);
+});
