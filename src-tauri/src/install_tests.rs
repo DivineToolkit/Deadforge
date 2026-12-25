@@ -2741,3 +2741,38 @@ fn a_part_that_a_renamed_list_may_need_is_not_moved() {
     assert!(e.contains(r"may belong to addons\pak05_dir.vpk.off"), "{e}");
     assert_eq!(all_files(&f), before);
 }
+
+/// Another program renamed a list in the other folder, and its part is here.
+#[test]
+fn a_switch_leaves_the_part_of_a_renamed_list_in_the_other_folder() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off) = (f.addons(), f.addons().join("_disabled"));
+    let theirs = a_mod_of(&off, "pak05_dir.vpk", &[("a", vec![1; 500], 0)], true);
+    std::fs::rename(&theirs, off.join("pak05_dir.vpk.off")).unwrap();
+    std::fs::rename(off.join("pak05_000.vpk"), on.join("pak05_000.vpk")).unwrap();
+    a_mod_of(&on, "pak05_dir.vpk", &[], true);
+    toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
+    assert_eq!(files_in(&on), ["pak05_000.vpk"]);
+}
+
+/// A damaged list does not say whether the part beside it is its own.
+#[test]
+fn a_damaged_list_is_not_moved_away_from_a_part_that_may_be_its_own() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    a_mod_of(&on, "pak07_dir.vpk", &[("a", vec![1; 500], 0)], false);
+    std::fs::rename(on.join("pak07_000.vpk"), on.join("pak05_000.vpk")).unwrap();
+    std::fs::write(on.join("pak05_dir.vpk"), b"damaged").unwrap();
+    let before = all_files(&f);
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": on, "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.contains(r"may belong to addons\pak07_dir.vpk"), "{e}");
+    assert_eq!(all_files(&f), before);
+    let e = error(Harness::new().call("library_export", json!({ "dir": on, "id": "pak05_dir.vpk", "output": f.0.join("mod.zip") })));
+    assert!(e.contains("was not zipped") && !e.contains("moves nothing"), "{e}");
+    // Where nobody else could use it, they go together.
+    std::fs::remove_file(on.join("pak07_dir.vpk")).unwrap();
+    toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
+    assert_eq!(all_files(&f), [vec![], before[0][..2].to_vec()]);
+}

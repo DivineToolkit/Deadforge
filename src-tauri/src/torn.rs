@@ -235,9 +235,19 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
         // A list that another program renamed still uses what is beside it.
         let renamed = files_in(dir).into_iter().filter(|p| name_of(p).to_ascii_lowercase().contains(&list) && !super::backups::same_place(p, pak));
         let renamed = renamed.filter(|p| !backups.contains(p) && lists(p, &part, false).is_some());
+        // One in the other folder may miss it there.
+        let there = |p: &PathBuf| Part { at: p.with_file_name(name_of(&part.at)), n: part.n, list: list.clone() };
+        let away = folders(addons).into_iter().filter(|d| d != dir).flat_map(|d| files_in(&d)).filter(|p| {
+            let name = name_of(p).to_ascii_lowercase();
+            name.contains(&list)
+                && name != list
+                && !super::backups::of(&p.with_file_name(&list)).contains(p)
+                && lists(p, &part, false).is_some()
+                && lists(p, &there(p), false).is_none()
+        });
         let mods = folders(addons).into_iter().flat_map(|d| files_in(&d)).filter(|p| is_pak_name(&name_of(p)) && !super::backups::same_place(p, pak));
         let beside: Vec<PathBuf> = renamed.collect();
-        let mut need: Vec<PathBuf> = beside.iter().cloned().chain(mods.filter(|p| misses(p, &part))).collect();
+        let mut need: Vec<PathBuf> = beside.iter().cloned().chain(away).chain(mods.filter(|p| misses(p, &part))).collect();
         // Two versions of a mod can have the same first file, so all of them are read.
         need.retain(|p| lists(p, &part, true).is_some());
         if need.is_empty() {
@@ -249,15 +259,18 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
         let own = if matches!(own, Some(Fit::Proven)) { own } else { under().or(own) };
         let proven = need.iter().find(|p| matches!(lists(p, &part, true), Some(Fit::Proven)));
         let same = need.iter().find(|p| name_of(p).to_ascii_lowercase().contains(&list));
+        // A list that can't be read may name it.
+        let unread = own.is_none() && v.is_none();
         let stays = own.is_none() || (matches!(own, Some(Fit::No)) && proven.is_some());
         let doubt = match own {
+            None if unread => need.first(),
             Some(Fit::No) if proven.is_none() => same,
             Some(Fit::Maybe | Fit::Unread(_)) => proven.or(need.iter().find(|p| beside.contains(p))),
             _ => None,
         };
         if let Some(other) = doubt {
             return Err(format!(
-                "{} has the name of a part of it, but may belong to {other}. Deadforge moves nothing while that is so. If you know that it belongs to {}, move {other} to another folder, then try again",
+                "{} has the name of a part of it, but may belong to {other}. If you know that it belongs to {}, move {other} to another folder, then try again",
                 shown(&part.at),
                 shown(pak),
                 other = shown(other)
