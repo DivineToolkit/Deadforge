@@ -18,8 +18,8 @@ use crate::info::{
 };
 use crate::paint::{named, Paint};
 use crate::session::{Session, Stand, System};
-use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Sizes, Source, Start, Tables, Whole};
-use crate::{compiled, figure, points, settings, texture, Files};
+use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
+use crate::{compiled, figure, motion, points, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
@@ -260,6 +260,9 @@ impl Effect {
         let hero = role.stand(points::heroes(&program, &set), &begins);
         let on_hero = on_hero(&hero, &begins, &points, &mut asks);
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
+        if program.measures() {
+            stock.measure();
+        }
         let (mut goods, list, models, surfaces, decals) = stock.done();
         goods.lend(&mut system.props);
         let info = EffectInfo {
@@ -373,6 +376,9 @@ impl Joint {
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
         let unproven = order_of_systems(&renderers);
+        if whole.systems().iter().any(|s| s.program.measures()) {
+            stock.measure();
+        }
         let (mut goods, textures, models, surfaces, decals) = stock.done();
         systems.iter_mut().for_each(|s| goods.lend(&mut s.props));
         let info = JointInfo {
@@ -591,7 +597,7 @@ struct Stock<'a> {
     hero: Option<&'a Body>,
     textures: Textures<'a>,
     figures: Figures,
-    sizes: BTreeMap<String, [[f32; 3]; 2]>,
+    sizes: BTreeMap<String, Size>,
     models: Vec<String>,
     statues: Vec<Statue>,
     surfaces: Vec<Surface>,
@@ -621,6 +627,13 @@ impl<'a> Stock<'a> {
             known: BTreeMap::new(),
             decals: Vec::new(),
             stamps: Vec::new(),
+        }
+    }
+
+    /// Reads how large the models are in each sequence, for a system that asks.
+    fn measure(&mut self) {
+        for (name, size) in &mut self.sizes {
+            size.sequences = self.files.read(&compiled(name)).map(|b| motion::read(&b, size.corners)).unwrap_or_default();
         }
     }
 
@@ -712,7 +725,8 @@ impl<'a> Stock<'a> {
             Some(_) => 0,
         };
         let models: Vec<Option<Dressed>> = s.models.iter().map(|m| self.dressed(&compiled(m.as_deref()?), s, skin, faults)).collect();
-        let named_models = s.models.iter().zip(&models).filter_map(|(name, d)| Some((name.clone()?, d.as_ref()?.figure.corners)));
+        let size = |d: &Dressed| Size { corners: d.figure.corners, sequences: Vec::new() };
+        let named_models = s.models.iter().zip(&models).filter_map(|(name, d)| Some((name.clone()?, size(d.as_ref()?))));
         self.sizes.extend(named_models);
         let own = self.hero.filter(|_| s.point.is_some()).and_then(|_| self.dressed(HERO, s, skin, faults));
         if s.animated {

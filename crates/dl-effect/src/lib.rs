@@ -6,6 +6,7 @@ mod decal;
 pub mod driving;
 mod figure;
 pub mod info;
+mod motion;
 mod open;
 pub mod packet;
 mod paint;

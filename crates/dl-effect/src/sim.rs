@@ -15,6 +15,7 @@ use s2_particle_sim::draw::{
     LightSettings, ModelSettings, OmniRecord, OmniSettings, Orientation, ProjectedSettings, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings,
     SpriteTexture, StripBatch, StripRecord, StripSettings, StripTexture, TextureParams, FACTOR_SEEDS, SHEET_RATE_SEEDS,
 };
+use s2_particle_sim::model::ModelSequence;
 
 use crate::body::Body;
 use crate::compiled;
@@ -69,8 +70,18 @@ impl Tables {
 #[derive(Clone)]
 pub(crate) struct Program(Arc<engine::Program>, Option<Arc<Snapshot>>);
 
-/// The least and the greatest corner of models, by the names the files give them.
-pub(crate) type Sizes = Arc<BTreeMap<String, [[f32; 3]; 2]>>;
+/// How large models are, by the names the files give them.
+pub(crate) type Sizes = Arc<BTreeMap<String, Size>>;
+
+pub(crate) struct Size {
+    /// The least and the greatest corner of all its meshes.
+    pub corners: [[f32; 3]; 2],
+    /// Read only where a system asks how large it is.
+    pub sequences: Vec<ModelSequence>,
+}
+
+/// Classes that ask for the box round all that is drawn.
+const MEASURING: [&str; 4] = ["C_OP_SetControlPointToCenter", "C_OP_DistanceCull", "C_OP_PinParticleToCP", "C_OP_IntraParticleForce"];
 
 /// A renderer that draws, with what the page needs of its settings.
 pub(crate) struct Drawer {
@@ -219,6 +230,11 @@ impl Program {
 
     pub fn report(&self) -> &engine::SystemReport {
         self.0.report()
+    }
+
+    /// Whether it asks how large it or what it starts is.
+    pub fn measures(&self) -> bool {
+        self.0.report().functions.iter().any(|f| !f.disabled && MEASURING.contains(&f.class.as_str()))
     }
 
     fn bind(&self, mut sim: engine::Sim) -> engine::Sim {
@@ -605,7 +621,12 @@ impl Play {
             Source::All(whole, sizes) => (whole.effect.play(tables.tables.clone(), options), sizes),
         };
         let mut sim = sim.map_err(|e| e.to_string())?;
-        sizes.iter().for_each(|(name, corners)| sim.set_model_box(name, *corners));
+        for (name, size) in sizes.iter() {
+            sim.set_model_box(name, size.corners);
+            if !size.sequences.is_empty() {
+                sim.set_model_sequences(name, size.sequences.clone());
+            }
+        }
         sim.set_world(Arc::<Scene>::clone(scene));
         Ok(Play(sim))
     }
