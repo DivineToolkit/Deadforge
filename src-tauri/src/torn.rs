@@ -270,6 +270,17 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
         // A list that can't be read may name it.
         let unread = own.is_none() && v.is_none();
         let stays = own.is_none() || (matches!(own, Some(Fit::No)) && proven.is_some());
+        // A copy of the list is no other mod.
+        let content = v.as_ref().map(super::backups::content_of);
+        let other = |p: &PathBuf| VpkArchive::open(p).ok().map(|v| super::backups::content_of(&v)) != content;
+        let shared = need.iter().find(|p| beside.contains(p) && other(p));
+        if let (Some(Fit::Proven), Some(other)) = (&own, shared) {
+            return Err(format!(
+                "{} belongs to it, but {other} may need it too. If you do not need {other}, move it to another folder, then try again",
+                shown(&part.at),
+                other = shown(other)
+            ));
+        }
         let doubt = match own {
             None if unread => need.first(),
             Some(Fit::No) if proven.is_none() => same,

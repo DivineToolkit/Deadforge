@@ -2845,6 +2845,31 @@ fn our_pack_keeps_the_parts_of_a_backup_in_the_other_folder() {
     assert_eq!(all_files(&f), [vec!["pak09_dir.vpk"], vec!["pak05_000.vpk", "pak05_dir.vpk", "pak05_dir.vpk.bak"]]);
 }
 
+/// The renamed list is an older version: its part is the beginning of the one that both use.
+#[test]
+fn a_part_that_a_renamed_list_uses_too_is_not_moved() {
+    let _alone = held(&seams::ALONE);
+    let files = [("a", vec![1u8; 500], 0u16), ("b", vec![2; 300], 0)];
+    for (n, sums) in [(1, true), (1, false), (2, true)] {
+        let f = Files::new();
+        let on = f.addons();
+        let older = a_mod_of(&on, "pak05_dir.vpk", &files[..n], sums);
+        std::fs::rename(&older, on.join("pak05_dir.vpk.off")).unwrap();
+        a_mod_of(&on, "pak05_dir.vpk", &files, true);
+        let before = all_files(&f);
+        let r = Harness::new().call("library_toggle", json!({ "dir": on, "id": "pak05_dir.vpk", "enable": false }));
+        if n == 2 {
+            // Only a copy of the same list.
+            r.ok();
+            assert_eq!(files_in(&on), ["pak05_dir.vpk.off"]);
+            continue;
+        }
+        let e = error(r);
+        assert!(e.contains(r"but addons\pak05_dir.vpk.off may need it too"), "{e}");
+        assert_eq!(all_files(&f), before);
+    }
+}
+
 /// A mod of the random test: its list, and what each of its parts holds.
 struct Made {
     list: Vec<u8>,
