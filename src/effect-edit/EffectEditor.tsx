@@ -228,7 +228,7 @@ function Body({ doc, edit, info, others, say, choose }: { doc: Doc; edit: Edit; 
       {doc.lists.map((l) => (
         <Parts key={l.list} list={l} edit={edit} marks={marks} info={info} act={act} add={<AddPart key={doc.path} doc={doc} list={l} edit={edit} others={others} />} />
       ))}
-      <Children all={doc.children} marks={marks} act={act} copy={(c) => void duplicate(doc.path, c, say)} choose={choose} add={<AddEmitter path={doc.path} others={others} say={say} />} />
+      <Children all={doc.children} hidden={doc.hidden} marks={marks} act={act} copy={(c) => void duplicate(doc.path, c, say)} choose={choose} add={<AddEmitter path={doc.path} others={others} say={say} />} />
       <Needs doc={doc} />
       <Emitter edit={edit} marks={marks} />
     </>
@@ -401,12 +401,13 @@ function PartRow({ part: p, at: i, list, edit, marks, units, act }: { part: Part
   );
 }
 
-function Children({ all, marks, act, copy, choose, add }: { all: Child[]; marks: Mark[]; copy: (c: Child) => void; act: (label: string, op: Op) => void; choose: (i: number) => void; add: ReactNode }) {
+function Children({ all, hidden, marks, act, copy, choose, add }: { all: Child[]; /** What it starts does not play, so none can be opened. */ hidden: boolean; marks: Mark[]; copy: (c: Child) => void; act: (label: string, op: Op) => void; choose: (i: number) => void; add: ReactNode }) {
   return (
     <div className="fxe-list">
       <h3>
         Emitters it starts <span className="muted">{all.length}</span>
       </h3>
+      {hidden && all.length > 0 && <p className="muted small">Show the effect first to open one of them. The Recolor page hides and shows it.</p>}
       <ul>
         {all.map((c) => {
           const target = onChild(c);
@@ -414,7 +415,7 @@ function Children({ all, marks, act, copy, choose, add }: { all: Child[]; marks:
           return (
             <li key={`${c.index}/${c.name}`} className={"efx-part" + (c.enabled ? "" : " gone")}>
               <div className="efx-part-head">
-                <button className="efx-open" title={`Edit ${c.name}`} onClick={() => choose(c.index)}>
+                <button className="efx-open" title={hidden ? "Show the effect first" : `Edit ${c.name}`} disabled={hidden} onClick={() => choose(c.index)}>
                   <ChevronRight size={13} />
                   <span>
                     <b>
