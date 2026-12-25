@@ -2808,3 +2808,110 @@ fn the_part_of_a_mod_under_our_pack_is_not_given_away() {
     let told = torn_mods(&f);
     assert!(told.len() == 1 && !told[0].2 && told[0].1.contains("pak05_dir.vpk.bak may need it too"), "{told:?}");
 }
+
+/// A mod of the random test: its list, and what each of its parts holds.
+struct Made {
+    list: Vec<u8>,
+    parts: Vec<(u16, Vec<u8>)>,
+}
+
+impl Made {
+    /// Some list of it lies beside all of its parts.
+    fn is_whole(&self, all: &[(PathBuf, Vec<u8>)]) -> bool {
+        all.iter().filter(|(_, b)| *b == self.list).any(|(p, _)| {
+            let name = p.file_name().unwrap().to_str().unwrap();
+            self.parts.iter().all(|(n, data)| {
+                let part = p.with_file_name(format!("{}_{n:03}.vpk", &name[..5]));
+                all.iter().any(|(q, b)| *q == part && b == data)
+            })
+        })
+    }
+}
+
+/// Mods at two numbers in both folders, some torn, renamed, without checksums or beginning alike.
+#[test]
+fn random_switches_tear_no_mod_and_lose_no_byte() {
+    let _alone = held(&seams::ALONE);
+    let mut seed = 0x5384_5412_7b09_6493u64;
+    let mut roll = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 16) % n
+    };
+    let (mut moved, mut refused, mut joined) = (0, 0, 0);
+    let h = Harness::new();
+    for world in 0..100 {
+        let f = Files::new();
+        let dirs = [f.addons(), f.addons().join("_disabled")];
+        std::fs::create_dir_all(&dirs[1]).unwrap();
+        let read = || -> Vec<(PathBuf, Vec<u8>)> {
+            let names = dirs.iter().flat_map(|d| files_in(d).into_iter().map(move |n| d.join(n)));
+            names.map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect()
+        };
+        let mut mods = Vec::new();
+        for m in 0..2 + roll(4) {
+            let (from, name) = (f.0.join(format!("made{m}")), format!("pak0{}_dir.vpk", 5 + roll(2)));
+            let stems = [format!("a{m}"), format!("b{m}"), format!("c{m}")];
+            let first = if roll(3) == 0 { 0 } else { 10 + m as u8 };
+            let mut files = vec![(stems[0].as_str(), vec![first; 60], 0u16), (stems[1].as_str(), vec![20 + m as u8; 40 + 10 * roll(3) as usize], 0)];
+            match roll(4) {
+                0 => files.push((&stems[2], vec![30 + m as u8; 50], 1)),
+                1 => files.clear(),
+                _ => {}
+            }
+            let pak = a_mod_of(&from, &name, &files, roll(2) == 0);
+            let mut made = Made { list: std::fs::read(&pak).unwrap(), parts: Vec::new() };
+            let home = roll(2) as usize;
+            let as_name = if roll(4) == 0 { format!("{name}.off") } else { name.clone() };
+            for n in files_in(&from) {
+                // Every fifth part lies in the other folder.
+                let part = n != name;
+                let to = dirs[if part && roll(5) == 0 { 1 - home } else { home }].join(if part { &n } else { &as_name });
+                if part {
+                    made.parts.push((n[6..9].parse().unwrap(), std::fs::read(from.join(&n)).unwrap()));
+                }
+                if !to.exists() {
+                    std::fs::rename(from.join(&n), to).unwrap();
+                }
+            }
+            // An empty one looks like any other.
+            if !made.parts.is_empty() {
+                mods.push(made);
+            }
+        }
+        for step in 0..4 {
+            let before = read();
+            let paks: Vec<_> = before.iter().filter(|(p, _)| p.to_str().unwrap().ends_with("_dir.vpk")).collect();
+            if paks.is_empty() {
+                break;
+            }
+            let pak = &paks[roll(paks.len() as u64) as usize].0;
+            let (off, name) = (pak.parent() == Some(&dirs[1]), pak.file_name().unwrap().to_str().unwrap());
+            let id = if off { format!("_disabled/{name}") } else { name.to_string() };
+            let switch = roll(4) > 0;
+            let r = match switch {
+                true => h.call("library_toggle", json!({ "dir": dirs[0], "id": id, "enable": off })),
+                false => h.call("library_put_together", json!({ "dir": dirs[0], "id": id })),
+            };
+            let at = format!("world {world}, step {step}, {id}, switch {switch}: {:?}", before.iter().map(|b| &b.0).collect::<Vec<_>>());
+            let after = read();
+            if !matches!(r, super::command_golden::harness::Reply::Err(_)) {
+                *(if switch { &mut moved } else { &mut joined }) += 1;
+            } else {
+                refused += 1;
+                assert!(before == after, "moved although it was refused: {at}");
+            }
+            let bytes = |all: &[(PathBuf, Vec<u8>)]| {
+                let mut b: Vec<_> = all.iter().map(|a| a.1.clone()).collect();
+                b.sort();
+                b
+            };
+            assert!(bytes(&before) == bytes(&after), "bytes were lost: {at}");
+            for m in mods.iter().filter(|m| m.is_whole(&before)) {
+                assert!(m.is_whole(&after), "a mod was torn: {at}, now {:?}", after.iter().map(|b| &b.0).collect::<Vec<_>>());
+            }
+        }
+    }
+    assert!(moved > 200 && refused > 20 && joined > 20, "{moved} {refused} {joined}");
+}
