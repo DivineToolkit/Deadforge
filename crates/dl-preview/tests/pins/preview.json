@@ -632,6 +632,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [0.654],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -1389,6 +1390,7 @@
       "emissiveStrength": 4.004
      }
     },
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -1409,6 +1411,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1428,6 +1431,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1447,6 +1451,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1466,6 +1471,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1485,6 +1491,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1637,6 +1644,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1694,6 +1702,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1713,6 +1722,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -1751,6 +1761,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -2114,6 +2125,7 @@
       "transmissionFactor": 0.9
      }
     },
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -2127,7 +2139,8 @@
      "normal": [4,4,[128.0,128.0,255.0,255.0]],
      "occlusion": [4,4,[255.0,255.0,255.0,255.0]]
     },
-    "rough": 1.0
+    "rough": 1.0,
+    "seen through": [0.0,0.007,0.007,0.235]
    },
    "viscous_eyes.vmat": {
     "F_USE_NPR_LIGHTING": 1,
@@ -2188,6 +2201,7 @@
       "transmissionFactor": 0.9
      }
     },
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -2201,7 +2215,8 @@
      "normal": [256,256,[127.0,127.0,255.0,255.0]],
      "occlusion": [4,4,[255.0,255.0,255.0,255.0]]
     },
-    "rough": 1.0
+    "rough": 1.0,
+    "seen through": [0.0,0.01,0.01,0.2]
    },
    "viscous_swatches.vmat": {
     "F_USE_NPR_LIGHTING": 1,
@@ -2389,6 +2404,7 @@
       "transmissionFactor": 0.9
      }
     },
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -2402,7 +2418,8 @@
      "normal": [256,256,[127.0,127.0,255.0,255.0]],
      "occlusion": [4,4,[255.0,255.0,255.0,255.0]]
     },
-    "rough": 1.0
+    "rough": 1.0,
+    "seen through": [0.0,0.007,0.007,0.235]
    },
    "viscous_swatches.vmat": {
     "F_USE_NPR_LIGHTING": 1,
@@ -2514,6 +2531,7 @@
       "emissiveStrength": 1.018
      }
     },
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -3168,6 +3186,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [0.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3188,6 +3207,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -3251,6 +3271,7 @@
       "emissiveStrength": 1.131
      }
     },
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -3489,6 +3510,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": true,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [0.454],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -3514,6 +3536,7 @@
       "emissiveStrength": 4.002
      }
     },
+    "g_flSelfIllumAlbedoFactor1": [0.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -3536,6 +3559,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": true,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3578,6 +3602,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -3600,6 +3625,7 @@
     "cutoff": 0.5,
     "double": true,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [0.0,0.0,0.0],
     "metal": 1.0,
     "pictures": {
@@ -4180,6 +4206,7 @@
     "color": [1.0,1.0,1.0,1.0],
     "double": false,
     "extensions": {},
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {
@@ -4204,6 +4231,7 @@
       "emissiveStrength": 2.0
      }
     },
+    "g_flSelfIllumAlbedoFactor1": [1.0],
     "glow": [1.0,1.0,1.0],
     "metal": 1.0,
     "pictures": {

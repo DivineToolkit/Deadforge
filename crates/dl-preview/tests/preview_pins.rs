@@ -165,6 +165,8 @@ fn material(j: &Value, bin: &[u8], m: &Value) -> Value {
         }
         for name in [
             "g_flOverrideNprOutlineThickness1",
+            "g_flSelfIllumAlbedoFactor1",
+            "seen through",
             "TextureNprOutlineMask1",
             "TextureRimLightMask1",
             "g_vSelfIllumFresnelMaskTint1",

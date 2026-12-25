@@ -321,6 +321,10 @@ const EXTRA_VECTORS: [&str; 2] = ["TextureNprOutlineMask1", "TextureRimLightMask
 const EXTRA_TEXTURES: [&str; 3] = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor"];
 /// How much of a glass is glass.
 const GLASS: &str = "g_tGlass";
+/// How far it bends what lies behind, how wide it blurs that when smooth and when rough, and the grain of the blur.
+const SEEN: &str = "seen through";
+/// How much of a glow takes the colour under it.
+const SHARE: &str = "g_flSelfIllumAlbedoFactor1";
 
 /// The functions the page's `valueAt` knows.
 const PAGE_FUNCTIONS: [&str; 10] = ["sin", "cos", "abs", "frac", "floor", "saturate", "clamp", "lerp", "min", "max"];
@@ -580,6 +584,8 @@ fn look(m: &Material) -> Look {
         moving.extend(of(thinned).map(|c| ("opacity".to_string(), c)));
         moving.extend(of(cut.filter(|_| alpha == Alpha::Mask)).map(|c| ("cutoff".to_string(), c)));
     }
+    let character = p.on("F_USE_NPR_LIGHTING");
+    let share = lit.as_ref().filter(|_| character).map(|g| f32::from_bits(g.albedo));
     Look {
         tint,
         mask,
@@ -610,9 +616,22 @@ fn look(m: &Material) -> Look {
             .iter()
             .filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into())))
             .chain(p.on("F_OVERRIDE_NPR_OUTLINE").then(|| (THICKNESS.to_string(), json!([p.float(THICKNESS).unwrap_or(0.2)]))))
+            .chain((character && p.on("F_GLASS")).then(|| (SEEN.to_string(), json!(seen_through(&p)))))
+            .chain(share.map(|s| (SHARE.to_string(), json!([s]))))
             .collect(),
         pictures,
     }
+}
+
+fn seen_through(p: &Params) -> [f32; 4] {
+    let of = |name: &str, or: f32| p.float(name).unwrap_or(or);
+    let blur = of("g_flCloakBlurAmount1", 0.005);
+    [
+        of("g_flCloakFactor1", 1.0) * of("g_flFullyCloakedRefractFactor1", 1.0) * of("g_flCloakRefractAmount1", 0.075),
+        blur * of("g_flCloakBlurFactorMinRoughness1", 1.0),
+        blur * of("g_flCloakBlurFactorMaxRoughness1", 1.0),
+        of("g_flCloakBlurNoiseAmount1", 0.5),
+    ]
 }
 
 /// The numbers of a glow whose picture alone would be wrong. `under`: what lies under it moves or is painted.
@@ -1563,6 +1582,10 @@ mod tests {
         assert!(made(material("pbr.vfx", &[], &[], &[], &[]), &[]).at("extras").is_null());
         let glass = |on| made(material("pbr.vfx", &[("F_GLASS", on)], &[], &[], &[(GLASS, "t.vtex")]), &[("t", 8, RED)]).at("extras/source2/textures").clone();
         assert_eq!((glass(1).as_object().map(Map::len), glass(0).as_object().map_or(0, Map::len)), (Some(1), 0));
+        let seen = |set: &[(&str, f32)]| made(material("pbr.vfx", &[("F_USE_NPR_LIGHTING", 1), ("F_GLASS", 1)], set, &[], &[]), &[]).at("extras/source2/vectors").clone();
+        assert_eq!(seen(&[])[SEEN], json!([0.075_f32, 0.005_f32, 0.005_f32, 0.5]));
+        let set = [("g_flCloakFactor1", 0.5), ("g_flCloakRefractAmount1", 0.25), ("g_flCloakBlurAmount1", 0.5), ("g_flCloakBlurFactorMaxRoughness1", 0.25)];
+        assert_eq!(seen(&set)[SEEN], json!([0.125, 0.5, 0.125, 0.5]));
         // The outline's thickness counts with its flag only.
         let thick = |on, set: &[(&str, f32)]| {
             let ints = [("F_USE_NPR_LIGHTING", 1), ("F_OVERRIDE_NPR_OUTLINE", on)];
