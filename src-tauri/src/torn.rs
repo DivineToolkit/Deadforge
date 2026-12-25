@@ -232,6 +232,9 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
     let mut theirs = Vec::new();
     for part in parts_in(addons).into_iter().filter(|p| p.list == list && p.at.parent() == Some(dir)) {
         let own = named.get(&part.n).map(|files| fit(&part.at, files, false));
+        // A part of the mod that our pack lies over goes with the pack.
+        let under = || super::backups::near(&super::extra::save_dir_for(pak), pak).iter().find_map(|p| lists(p, &part));
+        let own = if matches!(own, Some(Fit::Proven)) { own } else { under().or(own) };
         if matches!(own, Some(Fit::Proven)) {
             continue;
         }

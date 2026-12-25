@@ -580,7 +580,7 @@ pub enum Fits {
 }
 
 /// The backups of `opened`, and those of the numbers it had: a mod that was turned off or moved left them there.
-fn near(save_dir: &Path, opened: &Path) -> Vec<PathBuf> {
+pub fn near(save_dir: &Path, opened: &Path) -> Vec<PathBuf> {
     let noted = installed(save_dir).into_iter().filter_map(|i| Some(i.backup.split_once(".bak")?.0.to_string()));
     let paks: BTreeSet<String> = noted.chain([file_name(opened)]).collect();
     let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(super::DISABLED)) { 2 } else { 1 });

@@ -2655,3 +2655,29 @@ fn a_save_goes_along_with_a_mod_that_could_not_be_moved_back() {
     s2_vpk::write_vpk(&pak, &[("x.txt".into(), b"other".to_vec())]).unwrap();
     assert_eq!(session(&f, &off, edits_after_load), 1, "its saved changes stayed with the other mod");
 }
+
+/// The part is of the mod under our pack. A torn mod without checksums can't tell that it is not its own.
+#[test]
+fn our_pack_keeps_its_number_and_the_parts_of_the_mod_under_it() {
+    let _alone = held(&seams::ALONE);
+    for sums in [true, false] {
+        let f = Files::new();
+        let on = f.addons();
+        a_mod_of(&on, "pak05_dir.vpk", &[("hat", effect(OWN), 0)], sums);
+        installed(&f, &on.join("pak05_dir.vpk"));
+        a_mod_of(&on, "pak09_dir.vpk", &[("c", vec![3; 20], 0)], false);
+        std::fs::remove_file(on.join("pak09_000.vpk")).unwrap();
+        let before = all_files(&f);
+        let h = Harness::new();
+        // Also when it got another number, and its backup did not.
+        let id = toggle(&h, &f, "pak05_dir.vpk", false);
+        assert_eq!(all_files(&f)[1], ["pak05_000.vpk", "pak05_dir.vpk"]);
+        assert_eq!(toggle(&h, &f, &id, true), "pak05_dir.vpk");
+        assert_eq!(all_files(&f), before);
+        let new = renumbered(&h, &f);
+        let part = new.with_file_name(new.file_name().unwrap().to_str().unwrap().replace("_dir", "_000"));
+        assert!(part.is_file(), "{:?}", all_files(&f));
+        let id = toggle(&h, &f, new.file_name().unwrap().to_str().unwrap(), false);
+        assert!(!part.exists(), "{id}: {:?}", all_files(&f));
+    }
+}
