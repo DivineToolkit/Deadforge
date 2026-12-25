@@ -239,8 +239,7 @@ impl Session {
         Ok(Some(label))
     }
 
-    /// Goes to the nearest step whose file is `bytes`, when the app's own undo went there. False when there is none: then
-    /// the file was changed by something else.
+    /// Goes to the nearest step whose file is `bytes`, after the app's own undo. False when something else changed the file.
     pub fn follow(&mut self, bytes: &[u8]) -> Result<bool, Refusal> {
         if self.now.bytes == bytes {
             return Ok(true);

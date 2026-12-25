@@ -1,5 +1,4 @@
-//! The changed file of one effect. It is always made in the same order: the file below, the editor's changes, the
-//! colours, and hidden last. So none of them takes another away, in whatever order they were made.
+//! The changed file of one effect, always made in one order: the file below, the editor's changes, colours, hidden.
 
 use std::sync::Arc;
 

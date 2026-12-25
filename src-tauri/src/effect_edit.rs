@@ -1,5 +1,4 @@
-//! Editing one effect file. `dl-effect-edit` makes the changes; the file they give is one of the mod's particle edits, so
-//! it is previewed, undone, saved and packed like every other. The recolor page's work lies on top of it.
+//! Editing one effect file. The result is a particle edit of the mod; the recolor page's work lies on top of it.
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -29,8 +28,7 @@ pub(super) struct Open {
     session: Session,
 }
 
-/// The files as they are now, over the engine's own. Effects are as the editor has them: a hidden one starts nothing in
-/// the game, but what it starts counts again once it is shown.
+/// The files as they are now, over the engine's own. A hidden effect still counts with what it starts.
 pub(super) struct Now {
     view: View,
     edits: Edits,
@@ -271,8 +269,7 @@ impl Put {
     }
 }
 
-/// Writes all of them or none, on the mod of `now`. Copies that nothing starts any more after it go with it; those with
-/// something in them only when `drop` says so.
+/// Writes all of them or none. Copies that nothing starts any more go too, changed ones only when `drop` says so.
 pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>, drop: Option<bool>) -> Result<(), No> {
     let mut drops = Vec::new();
     let layers = now.files.view.layers().clone();
@@ -499,6 +496,19 @@ mod tests {
             "hide" => edit(h, "vfx_hide", json!({ "paths": [PATH] })).ok(),
             _ => panic!("{what}"),
         };
+    }
+
+    #[test]
+    fn heat_and_hiding_keep_the_recolor_and_a_new_one_takes_the_heat() {
+        let (_f, h, _) = start();
+        let look = |h: &Harness| h.state().edits().vfx_edits[PATH].look.clone();
+        do_one(&h, "recolor");
+        let recolor = look(&h).recolor;
+        edit(&h, "vfx_heat", json!({ "paths": [PATH], "stops": [{ "pos": 0.0, "rgb": [255, 255, 255] }, { "pos": 1.0, "rgb": [128, 0, 0] }] })).ok();
+        do_one(&h, "hide");
+        assert!(look(&h).recolor == recolor && recolor.is_some() && look(&h).heat.is_some() && look(&h).hidden);
+        do_one(&h, "recolor");
+        assert!(look(&h).recolor == recolor && look(&h).heat.is_none());
     }
 
     #[test]

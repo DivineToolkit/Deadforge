@@ -42,8 +42,7 @@ fn children(file: &ParticleFile) -> Vec<Option<Row<'_>>> {
     file.system().children().iter().map(|c| Some(Row { name: c.name().unwrap_or_default().to_owned(), fields: c.fields().collect() })).collect()
 }
 
-/// Where the one at `i` of the old list stands in the new one, when that is sure. Both must have as many of its name. The
-/// ones that are as they were are found first; what the new version changed goes by order, and never past one of those.
+/// Where the one at `i` of the old list stands in the new one, when sure: the unchanged ones first, the others by order between them.
 fn moved(old: &[Option<Row>], new: &[Option<Row>], i: usize) -> Option<usize> {
     let name = &old.get(i)?.as_ref()?.name;
     let of_name = |l: &[Option<Row>]| -> Vec<usize> { (0..l.len()).filter(|i| l.get(*i).and_then(Option::as_ref).is_some_and(|r| r.name == *name)).collect() };
@@ -148,8 +147,7 @@ fn aligned(op: &Op, old: &ParticleFile, new: &ParticleFile) -> Result<Op, Why> {
 }
 
 impl Session {
-    /// Makes the changes `saved`, which were made on `old`, again on `new`, another version of the file. Those that do not
-    /// fit it are left out and told. They count as one step.
+    /// Makes the changes `saved` on `old` again on `new`, as one step, and tells those that do not fit.
     pub fn replay(path: &str, old: &[u8], new: Bytes, starts: Starts, saved: Saved, files: &dyn Files) -> Result<(Session, Vec<Lost>), Refusal> {
         if !saved.starts_from(old) {
             return Err(Why::plain("The list of changes belongs to another file.").refuse(NOT_AGAIN));

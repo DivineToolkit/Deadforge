@@ -149,8 +149,7 @@ pub struct Made {
     notes: Vec<String>,
 }
 
-/// Copies the emitter at `place`, the positions among the children from the effect `root` down, and lets this effect start
-/// the copy. Emitters between the two that others may start are copied as well, so no other effect changes.
+/// Lets `root` start a copy of the emitter at `place`, its positions from `root` down. Shared emitters between are copied too.
 #[tauri::command(async)]
 pub fn effect_edit_own(root: String, place: Vec<usize>, state: State<AppState>) -> Result<Made, No> {
     let _open = held(&state.effect_edit.0);
@@ -224,8 +223,7 @@ pub fn effect_edit_borrow(path: String, from: String, state: State<AppState>) ->
     Ok(Made { path: new, notes })
 }
 
-/// Duplicates the emitter `target` that the effect `path` starts, with a file of its own in the mod. Where that cannot be,
-/// both start the same file, and `path` in the answer is empty.
+/// Duplicates an emitter with a file of its own. Where that cannot be both share one, and `path` in the answer is empty.
 #[tauri::command(async)]
 pub fn effect_edit_duplicate(path: String, target: On, state: State<AppState>) -> Result<Made, No> {
     let _open = held(&state.effect_edit.0);
@@ -405,6 +403,39 @@ mod tests {
         let ops = json!([{ "op": "remove", "target": { "on": "child", "index": 1, "name": made.trim_end_matches("_c") } }]);
         edit(&h, "effect_edit_apply", json!({ "path": HAT, "label": "remove", "ops": ops })).ok();
         assert_eq!(edited(&h), [second, HAT.to_owned()], "a copy nothing starts goes too");
+    }
+
+    #[test]
+    fn a_copy_that_two_effects_start_is_copied_again() {
+        let (_f, h, _) = start();
+        let mid = own(&h, &[0]).ok()["path"].as_str().unwrap().to_owned();
+        let repoint = |to: &str| json!([{ "op": "set", "at": { "on": "child", "index": 0, "name": MID.trim_end_matches("_c"), "path": ["m_ChildRef"] }, "value": { "kind": "file", "name": to.trim_end_matches("_c") } }]);
+        edit(&h, "effect_edit_apply", json!({ "path": "particles/other.vpcf_c", "label": "use it", "ops": repoint(&mid) })).ok();
+        assert_eq!(starts(&h, "particles/other.vpcf_c")[0], mid);
+        let second = own(&h, &[0]).ok()["path"].as_str().unwrap().to_owned();
+        assert!(second != mid && starts(&h, HAT) == [second]);
+        assert_eq!(starts(&h, "particles/other.vpcf_c")[0], mid, "the other goes on with the first");
+    }
+
+    #[test]
+    fn copies_of_one_step_have_different_names() {
+        let f = Files::new();
+        let (a, b) = ("particles/a/x.vpcf_c", "particles/b/x.vpcf_c");
+        f.game(vec![(HAT.into(), starting(1, &[a])), (a.into(), starting(2, &[b])), (b.into(), starting(3, &[]))]);
+        let (h, file) = (Harness::new(), f.a_mod("one-hat_dir.vpk"));
+        open(&h, &f, &file);
+        let deep = own(&h, &[0, 0]).ok()["path"].as_str().unwrap().to_owned();
+        let up = starts(&h, HAT).remove(0);
+        assert!(deep.ends_with("/hat/x.vpcf_c") && up.ends_with("/hat/x_2.vpcf_c") && starts(&h, &up) == [deep]);
+    }
+
+    #[test]
+    fn a_copy_nothing_started_before_is_left_alone() {
+        let (_f, h, _) = start();
+        let left = "particles/deadforge/x/y/z.vpcf_c";
+        held(&h.state().store).vfx_edits.insert(left.into(), Own::none(starting(8, &[]).into()).alone());
+        most(&h, HAT, 5).ok();
+        assert_eq!(edited(&h), [left, HAT]);
     }
 
     #[test]
