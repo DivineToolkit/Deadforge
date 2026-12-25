@@ -245,6 +245,27 @@ test("the picture that glass shows stops growing on a large screen", () => {
   assert.deepEqual(shown(2800, 2000), [1400, 1000]);
 });
 
+test("hair is measured as it is cut out, and gets its own material back", () => {
+  let used;
+  const { mesh, picture } = measuring(scene => { used = scene.children[1].material; });
+  mesh.layers.enable(DEPTH_LAYER);
+  const whole = new MeshStandardMaterial({ map: new Texture() });
+  const hair = new MeshStandardMaterial({ map: new Texture(), alphaTest: 0.5 });
+  const own = mesh.material = [whole, hair];
+  picture();
+  assert.deepEqual(used.map(m => [m.map, m.alphaTest, m.colorWrite]), [[null, 0, false], [hair.map, 0.5, false]]);
+  assert.equal(mesh.material, own);
+  const [, cut] = used;
+  hair.alphaTest = 0.25;
+  picture();
+  assert.equal(used[1], cut);
+  assert.equal(cut.alphaTest, 0.25);
+  let gone = 0;
+  cut.addEventListener("dispose", () => gone++);
+  hair.dispose();
+  assert.equal(gone, 1);
+});
+
 const glow = { mask: 3, tint: [1, 0.5, 0], albedo: 0.25, scale: 2 };
 
 test("a glow is mixed on the page, with or without character lighting", async () => {

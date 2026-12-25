@@ -1,4 +1,4 @@
-import { CustomToneMapping, DepthTexture, DoubleSide, Light, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from "three";
+import { CustomToneMapping, DepthTexture, DoubleSide, Light, Material, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from "three";
 import { CURVE } from "../effects/shaders.ts";
 
 /** How strong the preview's lights are under the game's curve, so that a lit grey looks as a film curve showed it. */
@@ -39,30 +39,43 @@ function measure(scene: Scene) {
   let busy = false;
   const copy = new Vector4();
   const flat = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false });
+  const cuts = new WeakMap<Material, MeshBasicMaterial>();
+
+  // What a material leaves of its surface: hair and fur are cut out of cards.
+  function solid(mat: Material) {
+    const { map, alphaTest, opacity, vertexColors } = mat as MeshBasicMaterial;
+    if (!map || !(alphaTest > 0)) return flat;
+    let cut = cuts.get(mat);
+    if (!cut) {
+      const made = cut = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false, vertexColors });
+      cuts.set(mat, made);
+      mat.addEventListener("dispose", () => made.dispose());
+    }
+    return Object.assign(cut, { map, alphaTest, opacity });
+  }
   scene.onBeforeRender = (renderer: WebGLRenderer, _: unknown, camera: Camera) => {
     if (busy) return;
     const size = renderer.getDrawingBufferSize(screen.dfScreen.value);
     // On a camera that is not one of several, three takes only the size of that picture from here.
     const small = Math.min(1, Math.sqrt(GLASS_PIXELS / (size.x * size.y)));
     (camera as Camera & { viewport?: Vector4 }).viewport = copy.set(0, 0, Math.ceil(size.x * small), Math.ceil(size.y * small));
-    let any = false;
-    scene.traverseVisible(o => { any ||= o instanceof Mesh && o.layers.isEnabled(DEPTH_LAYER); });
-    if (!any) {
+    const seen: [Mesh, Mesh["material"]][] = [];
+    scene.traverseVisible(o => { if (o instanceof Mesh && o.layers.isEnabled(DEPTH_LAYER)) seen.push([o, o.material]); });
+    if (!seen.length) {
       depth.dfDepth.value = null;
       return;
     }
     target ??= new WebGLRenderTarget(size.x, size.y, { depthTexture: new DepthTexture(size.x, size.y) });
     target.setSize(size.x, size.y);
     const { mask } = camera.layers;
-    const { overrideMaterial } = scene;
     const shown = renderer.getRenderTarget();
     busy = true;
     camera.layers.set(DEPTH_LAYER);
-    scene.overrideMaterial = flat;
+    for (const [mesh, own] of seen) mesh.material = Array.isArray(own) ? own.map(solid) : solid(own);
     renderer.setRenderTarget(target);
     renderer.render(scene, camera);
     renderer.setRenderTarget(shown);
-    scene.overrideMaterial = overrideMaterial;
+    for (const [mesh, own] of seen) mesh.material = own;
     camera.layers.mask = mask;
     busy = false;
     depth.dfDepth.value = target.depthTexture;
