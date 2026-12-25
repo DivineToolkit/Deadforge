@@ -7,17 +7,28 @@ use std::sync::{Arc, Mutex, PoisonError};
 use s2_particle_sim::world::{FlatGround, Hit, Ray, World};
 use s2_resource::{FourCC, Resource};
 
-use crate::{compiled, Files};
+use crate::{compiled, texture, Files};
+
+/// What was read of files, by their paths; `None` for a file that says nothing.
+type Known<T> = Mutex<BTreeMap<String, Option<Vec<T>>>>;
 
 pub(crate) struct Scene {
     files: Arc<dyn Files>,
-    /// The sequences of the models asked for so far.
-    known: Mutex<BTreeMap<String, Option<Vec<String>>>>,
+    /// The sequences of models.
+    names: Known<String>,
+    /// How long the sequences of textures take.
+    times: Known<f32>,
 }
 
 impl Scene {
     pub fn new(files: Arc<dyn Files>) -> Arc<Scene> {
-        Arc::new(Scene { files, known: Mutex::default() })
+        Arc::new(Scene { files, names: Mutex::default(), times: Mutex::default() })
+    }
+
+    /// Reads each file once.
+    fn ask<T: Clone>(&self, known: &Known<T>, name: &str, read: impl FnOnce(&[u8]) -> Option<Vec<T>>) -> Option<Vec<T>> {
+        let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.entry(compiled(name)).or_insert_with_key(|name| read(&self.files.read(name).ok()?)).clone()
     }
 }
 
@@ -33,8 +44,12 @@ impl World for Scene {
     }
 
     fn sequences(&self, model: &str) -> Option<Vec<String>> {
-        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        known.entry(compiled(model)).or_insert_with_key(|name| names(&self.files.read(name).ok()?)).clone()
+        self.ask(&self.names, model, names)
+    }
+
+    fn sequence_times(&self, texture: &str) -> Option<Vec<f32>> {
+        // An empty list says that there is no sheet.
+        Some(self.ask(&self.times, texture, texture::times).unwrap_or_default())
     }
 }
 
@@ -54,7 +69,7 @@ mod tests {
     use s2_resource::ResourceBuf;
 
     use super::*;
-    use crate::testutil::{arr, obj, s, Memory};
+    use crate::testutil::{arr, obj, s, sheet, Memory};
 
     #[test]
     fn a_model_says_its_sequences_in_order() {
@@ -69,5 +84,13 @@ mod tests {
         let scene = Scene::new(Arc::new(Memory(files.map(|(n, b)| (n.to_owned(), b)).into())));
         assert_eq!(scene.sequences("a.vmdl"), Some(vec!["open".to_owned(), "close".to_owned()]));
         assert_eq!((scene.sequences("b.vmdl"), scene.sequences("c.vmdl")), (Some(Vec::new()), None));
+    }
+
+    #[test]
+    fn a_sheet_says_how_long_its_sequences_take() {
+        let files = [("a.vtex_c".to_owned(), sheet(&[30.0, 12.5])), ("b.vtex_c".to_owned(), crate::testutil::texture())];
+        let scene = Scene::new(Arc::new(Memory(files.into())));
+        assert_eq!(scene.sequence_times("a.vtex"), Some(vec![30.0, 12.5]));
+        assert_eq!((scene.sequence_times("b.vtex"), scene.sequence_times("c.vtex")), (Some(Vec::new()), Some(Vec::new())));
     }
 }

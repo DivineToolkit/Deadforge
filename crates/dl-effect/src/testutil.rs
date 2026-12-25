@@ -80,6 +80,24 @@ pub fn texture() -> Vec<u8> {
     s2_texture::png_texture(&image, s2_texture::Flags(0)).unwrap()
 }
 
+/// One texel with a sheet whose sequences, without frames, take these times.
+pub fn sheet(times: &[f32]) -> Vec<u8> {
+    let words = |v: &[u32]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+    let sequences = times.iter().flat_map(|t| [0, 0, 0, 0, t.to_bits(), 0, 0, 0]);
+    let sheet: Vec<u32> = [1, times.len() as u32].into_iter().chain(sequences).collect();
+    // The version, the flags and the reflectivity; then the size, the format and the number of mips.
+    let mut data = [&1u16.to_le_bytes()[..], &[0; 18]].concat();
+    data.extend([1u16; 3].iter().flat_map(|v| v.to_le_bytes()));
+    data.extend([4, 1, 0, 0, 0, 0]);
+    // One piece of extra data right after its entry.
+    data.extend(words(&[8, 1, 2, 8, sheet.len() as u32 * 4]));
+    data.extend(words(&sheet));
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::DATA, data).unwrap();
+    buf.set_tail(vec![255; 4]);
+    buf.encode()
+}
+
 /// A material with these switches and textures.
 pub fn material(shader: &str, ints: &[(&str, i64)], textures: &[(&str, &str)]) -> Vec<u8> {
     let ints = ints.iter().map(|(n, v)| obj(vec![("m_name", s(n)), ("m_nValue", int(*v))])).collect();

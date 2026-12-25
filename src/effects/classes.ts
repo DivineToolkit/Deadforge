@@ -27,9 +27,11 @@ const TABLE: Record<string, [name: string, what: string]> = {
   C_OP_RepeatedTriggerChildGroup: ["Start children again and again", "Starts a group of child effects at intervals"],
   C_OP_SetControlPointToCenter: ["Centre between points", "Puts a control point between two others"],
   C_OP_SetControlPointToImpactPoint: ["Put a point on the hit surface", "Puts a control point where a line meets the world"],
+  C_OP_LightningSnapshotGenerator: ["Draw a lightning bolt", "Makes a forked bolt between two control points for the particles to stand on"],
 
   // Initializers
   C_INIT_InitFloat: ["Set a number at birth", "Gives each new particle a size, lifetime, opacity or other number"],
+  C_INIT_SequenceLifeTime: ["Live as long as the picture", "Gives each new particle the time its sequence of the sprite sheet takes"],
   C_INIT_InitVec: ["Set a vector at birth", "Gives each new particle a colour, place or direction"],
   C_INIT_CreateWithinSphereTransform: ["Start in a sphere", "Places new particles in a ball and can push them outwards"],
   C_INIT_CreateWithinBox: ["Start in a box", "Places new particles in a box"],
@@ -181,6 +183,7 @@ const TABLE: Record<string, [name: string, what: string]> = {
   // Forces
   C_OP_CurlNoiseForce: ["Swirling force", "Pushes particles along smooth whirls"],
   C_OP_AttractToControlPoint: ["Pull to a point", "Pulls particles to a control point"],
+  C_OP_IntraParticleForce: ["Pull and push each other", "Pulls near particles together or pushes them apart"],
   C_OP_RandomForce: ["Random force", "Pushes particles in random directions"],
   C_OP_TwistAroundAxis: ["Twist", "Pushes particles around an axis"],
   C_OP_LocalAccelerationForce: ["Force along the effect", "Pushes particles in the direction of a control point"],

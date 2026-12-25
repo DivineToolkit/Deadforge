@@ -28,6 +28,12 @@ pub(crate) fn check(bytes: &[u8]) -> Result<Look, String> {
     }
 }
 
+/// How long each sequence of its sheet takes; `None` without one.
+pub(crate) fn times(bytes: &[u8]) -> Option<Vec<f32>> {
+    let sheet = Texture::parse(bytes).ok()?.sheet()?.ok()?;
+    Some(sheet.sequences.iter().map(|s| s.total_time).collect())
+}
+
 /// The mips and the sheet in the layout of [`crate::packet`], no side longer than `most`.
 pub(crate) fn packet(bytes: &[u8], most: u32) -> Result<Vec<u8>, String> {
     let t = Texture::parse(bytes).map_err(|e| e.to_string())?;
