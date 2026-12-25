@@ -73,6 +73,14 @@ pub struct TextureUse {
     pub seeds: [f32; 10],
 }
 
+/// A map of normals: it bends the light on a sprite.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Relief {
+    /// Index into [`EffectInfo::textures`].
+    pub texture: usize,
+    pub strength: f32,
+}
+
 /// What the alpha of a surface does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -201,6 +209,8 @@ pub struct Renderer {
     pub crops: bool,
     pub fade_dot: [f32; 2],
     pub textures: Vec<TextureUse>,
+    /// With it no colour is added of the sprite itself.
+    pub relief: Option<Relief>,
 }
 
 /// Whether the random numbers are the game's.

@@ -32,6 +32,8 @@ export type TextureUse = {
   /** What the particle's random number is multiplied with for each of these, for the rate of a sheet, and for `scatter`. */
   seeds: number[];
 };
+/** A map of normals: it bends the light on a sprite. */
+export type Relief = { texture: number; strength: number };
 /** Cuts a texture by its alpha where a value of the particle says. */
 export type Cut = { by: number; window: number; opaque_texture: boolean; opaque_particle: boolean };
 /** What only ropes and trails have. */
@@ -69,6 +71,8 @@ export type RendererInfo = {
   crops: boolean;
   fade_dot: [number, number];
   textures: TextureUse[];
+  /** With it no colour is added of the sprite itself. */
+  relief: Relief | null;
   draws: "sprites" | "strips" | "models" | "cables" | "lights" | "decals";
   /** Models before it hide it. */
   depth_test: boolean;

@@ -1,7 +1,7 @@
 // The page's own shader text, run on numbers. What is expected is what the game's compiled sprite shader does.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { BLEND, ropeSteps, spriteFragment, spriteVertex, stripVertex } from "../src/effects/shaders.ts";
+import { BLEND, LAMPS, ropeSteps, spriteFragment, spriteVertex, stripVertex } from "../src/effects/shaders.ts";
 import { run } from "./glsl.mjs";
 
 const near = (got, want, why) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 2e-4, `${why ?? ""} ${got} is not ${want}`));
@@ -13,7 +13,7 @@ const camera = { clip: ONE, eye: [-1000, 0, 0], forward: [1, 0, 0], up: [0, 0, 1
 const none0 = [0, 0, 0, 0, 0, 0, 0];
 const seeds = [4574.431, 5657.411, 1231.6704, 1542.8706, 2969.8618, 1944.3452, 2704.2253, 1.347, 1718.4362, 1271.8901];
 /** `look`: `by` of each texture, `kinds`, and the cut. */
-const looks = (layers, { by = [], kinds = [], cut = null, crops = true } = {}) => ({ textures: Array.from({ length: layers }, (_, i) => ({ kind: kinds[i] ?? 0, by: by[i] ?? none0, seeds })), cut, crops });
+const looks = (layers, { by = [], kinds = [], cut = null, crops = true, relief = null } = {}) => ({ textures: Array.from({ length: layers }, (_, i) => ({ kind: kinds[i] ?? 0, by: by[i] ?? none0, seeds })), cut, crops, relief });
 const vertex = ({ aRandom = 0, age = 0, ...over } = {}, layers = 1, look = {}) => {
   const none = {};
   for (let i = 0; i < layers; i++) Object.assign(none, { [`hasSheet${i}`]: false, [`place${i}`]: [1, 1, 0, 0], [`turn${i}`]: 0, [`scatter${i}`]: false });
@@ -100,6 +100,19 @@ test("a layer without a sheet lies whole on a quad that a frame makes smaller", 
   near(vertex(on, 2, { crops: false }).gl_Position.slice(0, 3), [0, -10, 10], "unless the file forbids it");
 });
 
+test("a map of normals lies whole on the quad, or shows the frame of its own sheet", () => {
+  const bumped = (over = {}, layers = 1) => vertex({ hasReliefSheet: false, ...over }, layers, { relief: true });
+  const all = bumped({ corner: [1, 0], place0: [2, 2, 0, 0] });
+  near(all.reliefUv, [1, 0, 1, 0]);
+  near([...all.across, ...all.over, ...all.spot], [0, -1, 0, 0, 0, 1, 0, -10, 10]);
+  near(bumped({ angles: [Math.PI / 2, 0, 0] }).across, [0, 0, 1], "it turns with the quad");
+  near(bumped({ angles: [0, Math.PI / 2, 0] }).across, [1, 0, 0]);
+  const own = { hasReliefSheet: true, reliefSheet: sheet };
+  near(bumped(own).reliefUv, vertex({ hasSheet0: true, sheet0: sheet }, 1, { crops: false }).uv0, "as a base texture with that sheet");
+  near(bumped({ ...own, age: 0.6 }).reliefUv, vertex({ hasSheet0: true, sheet0: sheet, age: 0.6 }, 1, { crops: false }).uv0);
+  near(bumped({ ...own, hasSheet0: true, sheet0: sheet, turn0: 2, age: 0.3 }).reliefUv, vertex({ hasSheet0: true, sheet0: sheet, turn0: 2, age: 0.3 }).uv0, "at the base texture's pace");
+});
+
 test("a sheet of a texture over the first goes by the second sequence number", () => {
   const on = { hasSheet1: true, sheet1: sheet };
   near(vertex({ ...on, sequence: [0, 1] }, 2).uv1.slice(0, 2), [1, 0.5]);
@@ -115,10 +128,26 @@ const plain = { texture: 0, kind: 0, channels: 1, blend_mode: 0, scatter: false,
 const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false) => {
   const each = {};
   textures.forEach((_, i) => Object.assign(each, { [`map${i}`]: () => [P, C][i], [`uv${i}`]: [0.5, 0.5, 0.5, 0.5], [`mix${i}`]: 0, [`amount${i}`]: 1, [`zoom${i}`]: 0, [`distort${i}`]: 0 }));
-  return run(spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut }, strip), {
+  // In place of the lamps: how it faces.
+  const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief }, strip);
+  return run(text.replace(LAMPS, "vec3 lamps(vec3 at, vec3 n) { return n; }"), {
     light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], ...each, ...over,
   });
 };
+test("a map of normals turns the light, and nothing is added of the sprite itself", () => {
+  const bump = ([u]) => (u ? [1, 0.5, 0.5] : [0.5, 0.5, 1]);
+  const look = (over, blend) => pixel([{}], { relief: bump, reliefUv: [0, 0, 0, 0], reliefMix: 0, reliefStrength: 1, eye: [100, 0, 0], spot: [0, 0, 0], across: [0, 1, 0], over: [0, 0, 1], light: [0, 0, 0], diffuse: 1, selfIllum: 0, ...over }, blend);
+  const lit = (n) => [...P.slice(0, 3).map((c, i) => c * n[i] * P[3]), P[3]];
+  near(look({}).shown, lit([1, 0, 0]), "a flat one faces as the quad");
+  near(look({ reliefUv: [1, 0, 1, 0] }).shown, lit([0, 1, 0]));
+  near(look({ reliefMix: 0.5, reliefUv: [0, 0, 1, 0], reliefStrength: 2 }).shown, lit([1, 2, 0].map((v) => v / Math.sqrt(5))), "between two frames");
+  near(look({ light: [1, 1, 1] }).shown, lit([2, 1, 1]), "what faces the camera has the map's light as it is");
+  near(look({ light: [1, 1, 1], over: [1, 0, 0], across: [0, 1, 0], eye: [0, 0, -100] }).shown, lit([1, 1, 0]));
+  near(look({ addSelf: 1, selfIllum: 1 }).shown, lit([2, 1, 1]));
+  near(look({ addSelf: 1, selfIllum: 1, diffuse: 0 }).shown, lit([1, 1, 1]), "nor of one that nothing lights");
+  near(look({ selfIllum: 1, diffuse: 0 }, "mod2x").shown, lit([1, 1, 1]), "whatever its blend mode");
+});
+
 /** The colour of all textures together. */
 const mixed = (textures, over) => pixel(textures, over).p;
 

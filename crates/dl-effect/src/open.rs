@@ -13,8 +13,8 @@ use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Alpha, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Renderer, Surface, Table,
-    TableState, Texture, TextureUse,
+    Alpha, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Relief, Renderer, Surface,
+    Table, TableState, Texture, TextureUse,
 };
 use crate::paint::{named, Paint};
 use crate::session::{Session, Stand, System};
@@ -100,14 +100,26 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             props.sheets.insert(d.index, (0..rows).collect());
         }
         props.clocks.extend(d.clock().map(|c| (d.index, c)));
+        let lit = r.blend != "mod2x" && is_lit(&now, d.index);
+        let relief =
+            d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
+        let whole = relief.and_then(|m| stock.textures.list.get(m.texture)).is_some_and(|t| t.sequences == 0);
         // The renderers are the last list.
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {
             faults.into_iter().for_each(|f| lower(p, PartState::About, f));
             judge_drawing(p, &d, program);
+            if relief.is_some() && lit {
+                lower(p, PartState::About, "how the light falls on its relief is only about right".into());
+            }
+            if relief.is_some() && matches!(stored(&now, d.index, "m_bRefract"), Some(Value::Bool(true))) {
+                lower(p, PartState::Unsure, "how the game draws one that has a map of normals and bends what is behind it is not known".into());
+            }
+            if whole && lit {
+                lower(p, PartState::Unsure, "that all of its map of normals lies on each sprite is likely, not proven".into());
+            }
         }
         let glow = is_glow(&now, d.index);
-        let lit = r.blend != "mod2x" && is_lit(&now, d.index);
-        renderers.push(Renderer { index: first + r.index, system: number, lit, glow, ..r });
+        renderers.push(Renderer { index: first + r.index, system: number, lit, glow, relief, ..r });
     }
     let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == "add");
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
@@ -246,6 +258,7 @@ const PLAIN: Renderer = Renderer {
     crops: false,
     fade_dot: [1.0, 2.0],
     textures: Vec::new(),
+    relief: None,
 };
 
 impl Effect {
@@ -591,9 +604,6 @@ pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
     if textures.len() > MAX_TEXTURES {
         lower(p, PartState::About, format!("only the first {MAX_TEXTURES} of its {} textures are drawn", textures.len()));
     }
-    for t in textures.iter().filter(|t| t.kind > LAST_KIND) {
-        lower(p, PartState::About, format!("a texture of kind {} is not drawn", t.kind));
-    }
     if !d.is_rope() && !d.is_sorted() && !ANY_ORDER.contains(&d.blend()) && program.max_particles() > 1 {
         lower(p, PartState::Unsure, "it does not sort its sprites, and that the last one is drawn first is likely, not proven".into());
     }
@@ -864,14 +874,10 @@ impl Texture {
     }
 }
 
-/// The last kind of texture entry that the page draws.
-const LAST_KIND: i64 = 4;
-
 fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -> Renderer {
     let s = &d.settings;
     let uses = s.textures.iter().map(|t| {
         let mut texture = match (&t.gradient, &t.name) {
-            _ if t.kind > LAST_KIND => None,
             (Some(row), _) => Some(textures.gradient(row)),
             (None, name) => Some(textures.index(name.as_deref().unwrap_or(PLAIN_SPRITE))),
         };
@@ -918,5 +924,6 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         crops: s.crops,
         fade_dot: [s.start_fade_dot, s.end_fade_dot],
         textures: uses,
+        relief: None,
     }
 }

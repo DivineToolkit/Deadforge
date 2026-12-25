@@ -34,6 +34,17 @@ test("a texture is uploaded once for all that draw with it", () => {
   assert.deepEqual([gone, up.all.size], [many, 0]);
 });
 
+test("a map of normals is no colour, and one that did not arrive leaves the sprite flat", () => {
+  const up = new Uploads([picture(), picture({ sequences: 1, data: new Float32Array(256 * 16) }), null]);
+  const [bent, flat] = [1, 2].map((texture) => new Layer(renderer({ relief: { texture, strength: 0.5 } }), up));
+  const u = uniforms(bent);
+  assert.equal(u.relief.value.colorSpace, THREE.NoColorSpace);
+  assert.deepEqual([u.reliefStrength.value, u.hasReliefSheet.value], [0.5, true]);
+  assert.match(bent.mesh.material.fragmentShader, /reliefUv/);
+  assert.match(bent.mesh.material.vertexShader, /reliefUv/);
+  assert.doesNotMatch(flat.mesh.material.fragmentShader + flat.mesh.material.vertexShader, /relief/);
+});
+
 const batch = (count, textures, params = {}, layout = SPRITE) => {
   const floats = new Float32Array(count * layout.floats);
   const all = Object.fromEntries(PARAMS.map((p) => [p, 0]));

@@ -4,7 +4,7 @@ import type { RendererInfo } from "./info";
 /** Layers over the base texture that the game's shader takes. */
 export const MAX_TEXTURES = 5;
 
-type Look = Pick<RendererInfo, "textures" | "cut" | "lit" | "crops">;
+type Look = Pick<RendererInfo, "textures" | "cut" | "lit" | "crops" | "relief">;
 
 /** Lights of the effect that are drawn at once. */
 export const LAMP_LIMIT = 8;
@@ -68,7 +68,7 @@ ${list(r.textures.length, (i) => `uniform sampler2D sheet${i}; uniform bool hasS
 out vec4 uv${i}; out float mix${i};${varies(r.textures[i]) ? ` out vec2 by${i};` : ""}`)}
 out vec4 tint;
 ${r.cut ? "out vec2 cut;" : ""}
-${r.lit ? `out vec3 near;\n${LAMPS}` : ""}
+${r.relief ? "uniform sampler2D reliefSheet; uniform bool hasReliefSheet;\nout vec4 reliefUv; out float reliefMix; out vec3 spot, across, over;" : r.lit ? `out vec3 near;\n${LAMPS}` : ""}
 
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 
@@ -134,6 +134,22 @@ function placed(r: Look, shrunk: string): string {
   return `  vec2 whole = q;\n${each.join("\n")}${cut}`;
 }
 
+/** With a sheet the map of normals shows the frame that the base texture's number and time name. */
+function reliefPlaced(r: Look): string {
+  const base = r.textures[0];
+  return `  if (hasReliefSheet) {
+    float rate = ${base ? `hasSheet0 ? turn0 * ${by(base.by[4], base.seeds[7].toFixed(6))} : 0.0` : "0.0"};
+    c = cell(reliefSheet, sequence.x, rate != 0.0 ? age * rate : age);
+    vec2 t = ${base ? "hasSheet0 ? q / place0.xy + place0.zw : q" : "q"};
+    reliefUv = vec4(within(t, c.crop, c.first), within(t, c.crop, c.second));
+    reliefMix = c.mixed;
+  } else {
+    reliefUv = whole.xyxy;
+    reliefMix = 0.0;
+  }
+`;
+}
+
 /** Fades what is near the camera; `wide` becomes the half width that is drawn. */
 const SIZED = `  if (wide > sizes.z * d) tint *= max(0.0, 1.0 - (wide - sizes.z * d) / ((sizes.w - sizes.z) * d));
   if (wide > sizes.w * d) tint = vec4(0.0);
@@ -155,7 +171,7 @@ void main() {
   vec3 ownAngles = angles;
   Cell c;
 ${placed(r, "q = mix(c.crop.xy, c.crop.zw, corner);")}
-
+${r.relief ? reliefPlaced(r) : ""}
   vec3 toEye = eye - origin;
   float d = length(toEye);
   float wide = radius;
@@ -181,7 +197,7 @@ ${SIZED}
   side = side * cos(angles.y) + cross(top, side) * sin(angles.y);
   vec2 at = vec2(2.0 * q.x - 1.0, 1.0 - 2.0 * q.y) + center;
   vec3 place = origin + wide * (at.x * side + at.y * top);
-${r.lit ? "  near = lamps(place, normalize(eye - place));" : ""}
+${r.relief ? "  spot = place;\n  across = side;\n  over = top;" : r.lit ? "  near = lamps(place, normalize(eye - place));" : ""}
   gl_Position = clip * vec4(place, 1.0);
 }`;
 }
@@ -327,8 +343,14 @@ function cutAlpha({ window, opaque_texture, opaque_particle }: NonNullable<Rende
   return `${own} * ${particle} * ${window ? `min(${above}, ${below})` : above}`;
 }
 
+/** The light at a pixel. The map's is as on models, and as bright as without relief for what faces the camera. */
+const RELIEF = `  vec3 n = 2.0 * mix(texture(relief, reliefUv.xy).rgb, texture(relief, reliefUv.zw).rgb, reliefMix) - 1.0;
+  n = normalize((across * n.x + over * n.y) * reliefStrength + cross(across, over) * n.z);
+  vec3 toEye = normalize(eye - spot);
+  vec3 falls = light * (0.6 + 0.4 * n.z) / (0.6 + 0.4 * toEye.z) + lamps(spot, n);`;
+
 /** `null` for a texture entry that is left out. */
-export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit">, strip = false): string {
+export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit"> & Partial<Pick<RendererInfo, "relief">>, strip = false): string {
   const used = r.textures.slice(0, MAX_TEXTURES);
   // What bends the entry before it needs that one.
   const drawn = (t: (typeof used)[number], i: number) => t.texture != null && (t.kind < 3 || used[Math.max(i - 1, 0)].texture != null);
@@ -344,7 +366,7 @@ ${list(used.length, (i) => `uniform sampler2D map${i}; uniform float amount${i},
 in vec4 tint;
 ${r.cut ? "in vec2 cut; // where, and how much stays above\nuniform float softness;" : ""}
 ${strip ? "in float width;" : ""}
-${r.lit ? "in vec3 near;" : ""}
+${r.relief ? `uniform sampler2D relief;\nuniform float reliefStrength;\nuniform vec3 eye;\nin vec4 reliefUv;\nin float reliefMix;\nin vec3 spot, across, over;\n${LAMPS}` : r.lit ? "in vec3 near;" : ""}
 out vec4 shown;
 
 vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -379,7 +401,7 @@ ${list(used.length, (i) => `  vec4 at${i} = uv${i};${strip ? ` at${i} = vec4(at$
 ${used
   .map((t, i) =>
     drawn(t, i)
-      ? `  ${texel(i, t, r.blend === "mod2x")}
+      ? `  ${texel(i, t, r.blend === "mod2x" && !r.relief)}
   c = ${CHANNELS[t.channels]?.(t.blend_mode === SUBTRACT ? "0.0" : "1.0") ?? "c"};
   p = clamp(mix(p, ${OVER[t.blend_mode] ?? "c"}, amount${i}${t.by[0] && !bends(t.kind) ? ` * by${i}.y` : ""}), 0.0, 1.0);`
       : "",
@@ -391,10 +413,9 @@ ${used
   if (!(alpha > 0.0)) discard;
   vec3 rgb = grey(shifted(p.rgb * tint.rgb)) * overbright;
 ${
-  r.blend === "mod2x"
+  r.blend === "mod2x" && !r.relief
     ? "  shown = vec4(clamp(alpha * (rgb - 0.5) * grey(tint.rgb) + 0.5, 0.0, 1.0), 1.0);"
-    : `  rgb *= ${r.lit ? "(light + near)" : "light"} * diffuse + selfIllum;
-  rgb *= 1.0 + addSelf;
+    : `${r.relief ? `${RELIEF}\n` : ""}  rgb *= ${r.relief ? "falls" : r.lit ? "(light + near)" : "light"} * diffuse + selfIllum;${r.relief ? "" : "\n  rgb *= 1.0 + addSelf;"}
   shown = vec4(min(rgb * mix(alpha, 1.0, clamp(-blendMode, 0.0, 1.0)), 65000.0), alpha * abs(blendMode));`
 }
 }`;

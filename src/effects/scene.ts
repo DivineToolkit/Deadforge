@@ -156,14 +156,20 @@ export class Layer {
       uniforms[`zoom${i}`] = { value: 0 };
       uniforms[`distort${i}`] = { value: 0 };
     });
+    const bumps = info.relief && uploads.picture(info.relief.texture, false, uses[0]?.clamp ?? false);
+    if (info.relief && bumps) {
+      const sheet = uploads.sheet(info.relief.texture);
+      Object.assign(uniforms, { relief: { value: bumps }, reliefStrength: { value: info.relief.strength }, reliefSheet: { value: sheet }, hasReliefSheet: { value: sheet != null } });
+    }
+    const look = { ...info, textures: uses, relief: bumps && info.relief };
     // A texture that did not arrive draws nothing for its entry.
-    const drawn = { ...info, textures: uses.map((u, i) => ({ ...u, texture: uniforms[`map${i}`].value ? u.texture : null })) };
+    const drawn = { ...look, textures: uses.map((u, i) => ({ ...u, texture: uniforms[`map${i}`].value ? u.texture : null })) };
     const mod2x = info.blend === "mod2x";
     const lighten = info.blend === "lighten";
     const material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       uniforms,
-      vertexShader: info.strip ? stripVertex({ ...info, textures: uses }) : spriteVertex({ ...info, textures: uses }),
+      vertexShader: info.strip ? stripVertex(look) : spriteVertex(look),
       fragmentShader: spriteFragment(drawn, info.strip != null),
       transparent: true,
       side: THREE.DoubleSide,

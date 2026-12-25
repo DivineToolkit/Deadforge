@@ -30,7 +30,7 @@ function PartRow({ part, list, info, edit, find }: { part: Part; list: string; i
   const runs = part.state !== "missing" && part.state !== "off";
   const isOff = edit.off.some((o) => o.list === list && o.index === part.index);
   const drawer = list === RENDERERS ? info.renderers.find((r) => r.index === part.index) : undefined;
-  const pictures = [...new Set(drawer?.textures.flatMap((t) => (t.texture == null ? [] : [t.texture])))];
+  const pictures = [...new Set(drawer?.textures.flatMap((t) => (t.texture == null ? [] : [t.texture])).concat(drawer.relief?.texture ?? []))];
   const textures: Textures = { session: info.session, list: info.textures };
   const name = plainName(part.class);
   const what = plainWhat(part.class);
