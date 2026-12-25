@@ -2826,6 +2826,25 @@ fn a_part_of_a_renamed_list_in_the_other_folder_is_not_given_away() {
     assert!(told.len() == 1 && !told[0].2 && told[0].1.contains(r"addons\_disabled\pak05_dir.vpk.off may need it too"), "{told:?}");
 }
 
+/// The backup of the mod under our pack was moved to the other folder.
+#[test]
+fn our_pack_keeps_the_parts_of_a_backup_in_the_other_folder() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off) = (f.addons(), f.addons().join("_disabled"));
+    let files = [("hat", effect(OWN), 0u16)];
+    a_mod_of(&on, "pak05_dir.vpk", &files, true);
+    installed(&f, &on.join("pak05_dir.vpk"));
+    std::fs::create_dir_all(&off).unwrap();
+    std::fs::rename(on.join("pak05_dir.vpk.bak"), off.join("pak05_dir.vpk.bak")).unwrap();
+    a_mod_of(&on, "pak09_dir.vpk", &files, true);
+    std::fs::remove_file(on.join("pak09_000.vpk")).unwrap();
+    let told = torn_mods(&f);
+    assert!(told.len() == 1 && !told[0].2 && told[0].1.contains(r"addons\_disabled\pak05_dir.vpk.bak may need it too"), "{told:?}");
+    toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
+    assert_eq!(all_files(&f), [vec!["pak09_dir.vpk"], vec!["pak05_000.vpk", "pak05_dir.vpk", "pak05_dir.vpk.bak"]]);
+}
+
 /// A mod of the random test: its list, and what each of its parts holds.
 struct Made {
     list: Vec<u8>,
