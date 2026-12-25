@@ -384,8 +384,9 @@ impl Joint {
         let on_hero = on_hero(&hero, &begins, &points, &mut asks);
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
-        take_turns(&mut renderers, |s| members.get(s).map_or(0, |m| m.place.len()));
-        let unproven = order_of_systems(&renderers);
+        let depth = |s: usize| members.get(s).map_or(0, |m| m.place.len());
+        take_turns(&mut renderers, depth);
+        let unproven = order_of_systems(&renderers, depth);
         if whole.systems().iter().any(|s| s.program.measures()) {
             stock.measure();
         }
@@ -453,17 +454,20 @@ fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> usize) {
 }
 
 /// Several systems over each other: the trace says which begins, not that it holds in the main view.
-fn order_of_systems(renderers: &[Renderer]) -> Vec<String> {
+fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> usize) -> Vec<String> {
     let flat = || renderers.iter().filter(|r| matches!(r.draws, Draws::Sprites | Draws::Strips));
     let first = flat().next().map(|r| r.system);
     let several = flat().any(|r| Some(r.system) != first);
     let matters = several && flat().any(|r| !ANY_ORDER.contains(&r.blend));
-    let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
-    if matters {
-        vec![reason.into()]
-    } else {
-        Vec::new()
+    if !matters {
+        return Vec::new();
     }
+    let late: Vec<(usize, &Renderer)> = flat().filter(|r| r.late).map(|r| (depth(r.system), r)).collect();
+    let tied = |(d, r): &(usize, &Renderer)| late.iter().any(|(e, o)| d == e && r.system != o.system);
+    let guessed = late.iter().any(|l| !ANY_ORDER.contains(&l.1.blend) && tied(l));
+    let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
+    let guess = " For those started at the same depth it is a guess: here they lie in the order of the file.";
+    vec![format!("{reason}{}", if guessed { guess } else { "" })]
 }
 
 /// The light of a map is not there, and what the game draws without a number was not looked at.

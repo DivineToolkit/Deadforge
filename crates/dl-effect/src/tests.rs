@@ -135,6 +135,18 @@ fn an_order_that_is_not_proven_is_said() {
         (i.exact, i.unproven.len())
     };
     assert_eq!((joint(1), joint(0)), ((true, 0), (false, 1)));
+    let guessed = |blends: [i64; 2]| {
+        let mut parent = sprite(vec![]);
+        let kid = |path| obj(vec![("m_ChildRef", res(path))]);
+        parent.push(("m_Children", arr(vec![kid("particles/a.vpcf"), kid("particles/b.vpcf")])));
+        let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+        for (path, blend) in ["particles/a.vpcf_c", "particles/b.vpcf_c"].into_iter().zip(blends) {
+            all.0.insert(path.into(), effect(sprite(vec![("m_nOutputBlendMode", int(blend))])));
+        }
+        let i = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, Role::default()).unwrap().info;
+        i.unproven.iter().any(|u| u.contains("a guess"))
+    };
+    assert_eq!((guessed([0, 1]), guessed([1, 1])), (true, false), "sums at the same depth have no order");
 }
 
 #[test]
