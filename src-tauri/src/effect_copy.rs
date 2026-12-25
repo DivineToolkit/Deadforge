@@ -510,6 +510,34 @@ mod tests {
         h.state().edits().vfx_edits.iter().map(|(p, x)| (p.clone(), x.bytes.clone(), x.look.clone(), own(x).0, own(x).1)).collect()
     }
 
+    /// The recolor page lists a copy, shows its colours and changes them; the effects page lists it too.
+    #[test]
+    fn a_copy_is_listed_recolored_and_shown_again() {
+        let (_f, h, _) = start();
+        hide(&h, MID);
+        let mid = own(&h, &[0]).ok()["path"].as_str().unwrap().to_owned();
+        let list = h.call("vfx_list", json!({ "includeGame": true, "heroes": null })).ok().clone();
+        let row = list["files"].as_array().unwrap().iter().find(|f| f["path"] == mid.as_str()).unwrap().clone();
+        assert_eq!((&row["origin"], &row["copy"], &row["colors"], &row["error"]), (&json!("mod"), &json!(true), &json!(1), &Value::Null));
+        let effects = h.call("effect_list", json!({})).ok().clone();
+        assert_eq!((&effects["mod_files"], effects["game_files"].as_array().unwrap().len()), (&json!([mid]), 4));
+        assert!(h.call("effect_index", json!({})).ok()["files"].as_array().unwrap().iter().any(|f| f["path"] == mid.as_str()));
+        assert_eq!(h.call("vfx_scan", json!({ "path": mid })).ok()[0]["rgb"], json!([2, 0, 0]));
+        // Hidden as the one it was made from, and shown alone.
+        assert_eq!(doc(&h, &mid)["hidden"], true);
+        edit(&h, "vfx_revert", json!({ "paths": [mid] })).ok();
+        assert_eq!((&doc(&h, &mid)["hidden"], &doc(&h, MID)["hidden"]), (&json!(false), &json!(true)));
+        let recolor = json!({ "mode": "pick", "color": [0, 0, 200], "keepBrightness": false });
+        edit(&h, "vfx_apply", json!({ "paths": [mid], "recolor": recolor })).ok();
+        let shown =
+            |edited: bool| -> Value { serde_json::from_str(h.call("vfx_data", json!({ "path": mid, "edited": edited })).ok().as_str().unwrap()).unwrap() };
+        assert_eq!((&shown(false)["m_ConstantColor"][2], &shown(true)["m_ConstantColor"][2]), (&json!(0.0), &json!(200.0)));
+        assert_eq!(h.call("vfx_scan", json!({ "path": mid })).ok()[0]["rgb"], json!([2, 0, 0]), "before the recolor");
+        // The effect that starts it is shown with it, not with the game's.
+        let hat: Value = serde_json::from_str(h.call("vfx_data", json!({ "path": HAT, "edited": false })).ok().as_str().unwrap()).unwrap();
+        assert_eq!(format!("{}_c", hat["m_Children"][0]["m_ChildRef"].as_str().unwrap()), mid);
+    }
+
     struct Dice(u64);
     impl Dice {
         fn below(&mut self, n: usize) -> usize {

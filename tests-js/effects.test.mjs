@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { changesNothing } from "../src/vfx/color.ts";
-import { nextStep, withChanged } from "../src/vfx/effectList.ts";
+import { madeText, nextStep, withChanged } from "../src/vfx/effectList.ts";
 import { loadLayers } from "../src/vfx/layers.ts";
 
 test("only sliders at their start change nothing", () => {
@@ -18,10 +18,21 @@ test("the empty page says the step that is missing", () => {
   assert.match(say({ files: 3, withGame: false }), /^Pick an effect/);
 });
 
+test("the originals are read again after the effect editor changed something, not after a recolor", () => {
+  assert.equal(madeText([{ path: "a", own: 1, changed: 1 }, { path: "b" }]), madeText([{ path: "a", own: 1, changed: 5 }]));
+  assert.notEqual(madeText([{ path: "a", own: 1 }]), madeText([{ path: "a", own: 2 }]));
+  assert.notEqual(madeText([]), madeText([{ path: "a", own: 0 }]));
+});
+
 test("changed effects are listed while no hero is chosen", () => {
   const row = { path: "a", size: 9, origin: "mod", hero: null, colors: 2, error: null };
   assert.deepEqual(withChanged([row], [], ["a", "b"]).map((r) => r.path), ["a", "b"]);
   assert.deepEqual(withChanged([row], ["haze"], ["a", "b"]), [row]);
+  // Copies are the mod's own, whatever hero is chosen, and go with their edit.
+  const copy = { ...row, path: "particles/deadforge/x/y/z.vpcf_c", copy: true };
+  assert.deepEqual(withChanged([row, copy], ["haze"], [copy.path]), [row, copy]);
+  assert.deepEqual(withChanged([row, copy], [], []), [row]);
+  assert.deepEqual(withChanged([row], ["haze"], [copy.path]).map((r) => r.path), ["a", copy.path]);
 });
 
 test("child effects that cannot be read are counted, once each", async () => {

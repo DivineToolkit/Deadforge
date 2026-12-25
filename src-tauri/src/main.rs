@@ -2107,17 +2107,22 @@ fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Opti
     out
 }
 
-/// Colors inside one `.vpcf_c` of the open VPK (mod over game). Read only.
+fn before_look(state: &AppState, path: &str) -> Result<Vec<u8>, String> {
+    let (_, layers, edits) = state.now()?;
+    particle_edit::before_look(&view_of(layers, &edits), path, &edits)
+}
+
+/// Colors inside one `.vpcf_c`, before any recolor. Read only.
 #[tauri::command(async)]
 fn vfx_scan(path: String, state: State<AppState>) -> Result<Vec<dl_vfx::Slot>, String> {
-    let bytes = open_archive(&state)?.read(&path).map_err(|e| format!("{path}: {e}"))?;
+    let bytes = before_look(&state, &path)?;
     dl_vfx::scan_vpcf(&bytes).map_err(|e| format!("{path}: cannot read particle data: {e}"))
 }
 
 /// The decoded particle data as JSON text, to see what a file really holds.
 #[tauri::command(async)]
 fn vfx_raw(path: String, state: State<AppState>) -> Result<String, String> {
-    let bytes = open_archive(&state)?.read(&path).map_err(|e| format!("{path}: {e}"))?;
+    let bytes = before_look(&state, &path)?;
     dl_vfx::raw_json(&bytes, 60_000).map_err(|e| format!("{path}: {e}"))
 }
 
@@ -2132,6 +2137,9 @@ struct VfxFile {
     /// Colors found. Only counted for the opened VPK's own files; `None` for game files.
     colors: Option<usize>,
     error: Option<String>,
+    /// A copy that only an edit holds.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    copy: bool,
 }
 
 #[derive(Serialize)]
@@ -2169,7 +2177,7 @@ fn hero_of(path: &str, heroes: &[String]) -> Option<String> {
     heroes.iter().find(|h| parts.iter().any(|s| s == h) || file.starts_with(&format!("{h}_"))).cloned()
 }
 
-/// Particle files for the VFX tab: the opened (custom) VPK's own, each already scanned for
+/// Particle files for the VFX tab: the opened (custom) VPK's own and copies made in the effect editor, each already scanned for
 /// colors, so the tab fills itself. `include_game` adds the game's particles of the mod's
 /// hero(es) (or of `heroes`, when the user picked them), never the whole game.
 #[tauri::command(async)]
@@ -2201,19 +2209,31 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
             } else {
                 (None, None)
             };
-            Some(VfxFile { path: e.path().to_owned(), size: e.size(), origin: origin.as_str().to_string(), hero, colors, error })
+            Some(VfxFile { path: e.path().to_owned(), size: e.size(), origin: origin.as_str().to_string(), hero, colors, error, copy: false })
         })
         .collect();
+    let (_, layers, edits) = state.now()?;
+    let v = view_of(layers.clone(), &edits);
+    files.extend(edits.vfx_edits.keys().filter(|p| !layers.contains(p)).map(|p| {
+        let read = particle_edit::before_look(&v, p, &edits);
+        let size = read.as_ref().map_or(0, |b| b.len() as u64);
+        let (colors, error) = match read.and_then(|b| dl_vfx::scan_vpcf(&b)) {
+            Ok(slots) => (Some(slots.len()), None),
+            Err(e) => (None, Some(e)),
+        };
+        // Its folder has the name of the effect that starts it.
+        let hero = hero_of(p.rsplit_once('/').map_or(p, |(dir, _)| dir), &heroes);
+        VfxFile { path: p.clone(), size, origin: Origin::Mod.as_str().into(), hero, colors, error, copy: true }
+    }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(VfxList { heroes, detected, all_heroes: playable(&state, known), files })
 }
 
-/// The whole decoded particle file as JSON text, for the live preview: without the mod's edits, or with them.
+/// The whole decoded particle file as JSON text, for the live preview: without its recolor, or with every edit.
 #[tauri::command(async)]
 fn vfx_data(path: String, edited: Option<bool>, state: State<AppState>) -> Result<String, String> {
-    let v = view(&state)?;
-    let bytes = if edited == Some(true) { v.current(&path).map(Into::into) } else { v.layers().read(&path) };
-    let bytes: Vec<u8> = bytes.map_err(|e| format!("{path}: {e}"))?;
+    let bytes =
+        if edited == Some(true) { view(&state)?.current(&path).map(Into::into).map_err(|e| format!("{path}: {e}"))? } else { before_look(&state, &path)? };
     dl_vfx::preview_json(&bytes).map_err(|e| format!("{path}: {e}"))
 }
 
@@ -2226,12 +2246,15 @@ struct VfxApplied {
     hidden: bool,
     /// Made by the recolor page, not only by the effect editor.
     look: bool,
+    /// Another number with every change of the effect editor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    own: Option<u32>,
 }
 
 impl VfxApplied {
     /// Nothing is different.
     fn none(path: &str) -> Self {
-        Self { path: path.to_owned(), changed: 0, skipped: 0, error: None, hidden: false, look: false }
+        Self { path: path.to_owned(), changed: 0, skipped: 0, error: None, hidden: false, look: false, own: None }
     }
 }
 

@@ -26,6 +26,8 @@ type Props = {
   onLayers?: (paths: string[], unread: number) => void;
   /** Effects already changed in the mod: shown as they are now until `recolor` changes something. */
   edits?: ReadonlyMap<string, { hidden?: boolean }>;
+  /** Another text with every change of the effect editor, which the original shows too. */
+  made?: string;
   /** Draw on the GPU (WebGL 2): HDR glow, bloom, a floor lit by the effect. Falls back to 2D when not available. */
   gl?: boolean;
   /** Frames per second at most (thumbnails use less, to spare the PC). */
@@ -168,7 +170,7 @@ const unit = (v: V3): V3 => {
 };
 
 /** Live, approximate playback of one particle file (see src/vfx/sim.ts for what it covers). */
-export default function EffectPreview({ path, recolor, width, height, compare = false, zoom = 1, playing = true, restart = 0, size = defaultInputs.cpValue, onFound, onLayers, gl = false, maxFps = 60, posterTime = 0, edits }: Props) {
+export default function EffectPreview({ path, recolor, width, height, compare = false, zoom = 1, playing = true, restart = 0, size = defaultInputs.cpValue, onFound, onLayers, gl = false, maxFps = 60, posterTime = 0, edits, made }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const live = useRef({ recolor, compare, zoom, playing, maxFps });
   live.current = { recolor, compare, zoom, playing, maxFps };
@@ -262,7 +264,7 @@ export default function EffectPreview({ path, recolor, width, height, compare = 
     return () => {
       stale = true;
     };
-  }, [path, size]);
+  }, [path, size, made]);
 
   useEffect(() => {
     const none = () => {

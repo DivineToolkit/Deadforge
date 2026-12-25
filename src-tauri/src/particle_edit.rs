@@ -7,7 +7,7 @@ use dl_effect_edit::Saved;
 use dl_vfx::heat::Stop;
 use serde::{Deserialize, Serialize};
 
-use super::{change, open_archive, view_of, AppState, Blob, Kind, State, VfxApplied, View};
+use super::{change, open_archive, view_of, AppState, Blob, Edits, Kind, State, VfxApplied, View};
 
 #[derive(Clone)]
 pub struct VfxEdit {
@@ -133,6 +133,13 @@ pub fn without_look(view: &View, path: &str, edit: Option<&VfxEdit>) -> Result<B
     }
 }
 
+/// What the recolor page starts from: the effect with the editor's changes, before any colour.
+pub fn before_look(view: &View, path: &str, edits: &Edits) -> Result<Vec<u8>, String> {
+    let edit = edits.vfx_edits.get(path);
+    let own = edit.and_then(|e| e.own.as_ref()).map(|o| Ok(o.bytes.clone()));
+    own.unwrap_or_else(|| Under::of(view, path, edit).map(|u| u.bytes)).map(Vec::from).map_err(|e| format!("{path}: {e}"))
+}
+
 impl VfxEdit {
     /// The file made anew over what is `under` it; `None` when nothing is different from that.
     pub fn make(under: &Under, own: Option<Own>, look: Look) -> Result<Option<VfxEdit>, String> {
@@ -164,7 +171,15 @@ impl VfxEdit {
     }
 
     pub fn applied(&self, path: &str) -> VfxApplied {
-        VfxApplied { path: path.to_owned(), changed: self.changed, skipped: self.skipped, error: None, hidden: self.look.hidden, look: self.has_look() }
+        VfxApplied {
+            path: path.to_owned(),
+            changed: self.changed,
+            skipped: self.skipped,
+            error: None,
+            hidden: self.look.hidden,
+            look: self.has_look(),
+            own: self.own.as_ref().map(|o| crc32fast::hash(&o.bytes)),
+        }
     }
 }
 

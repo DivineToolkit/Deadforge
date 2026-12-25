@@ -1,13 +1,17 @@
 // What the Recolor page's list holds and says.
-type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null };
+type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null; /** A copy that only an edit holds. */ copy?: boolean };
 
-/** The list, plus the effects changed before when no hero is chosen: else nothing could open them. */
+/** The list, plus the effects changed before when no hero is chosen: else nothing could open them. A copy goes with its edit. */
 export function withChanged(files: Row[], heroes: string[], changed: Iterable<string>): Row[] {
-  if (heroes.length) return files;
-  const listed = new Set(files.map((f) => f.path));
-  const more = [...changed].filter((p) => !listed.has(p));
-  return [...files, ...more.map((path) => ({ path, size: 0, origin: "game", hero: null, colors: null, error: null }))];
+  const now = new Set(changed);
+  const here = files.filter((f) => !f.copy || now.has(f.path));
+  const listed = new Set(here.map((f) => f.path));
+  const more = [...now].filter((p) => !listed.has(p) && (!heroes.length || p.startsWith("particles/deadforge/")));
+  return [...here, ...more.map((path) => ({ path, size: 0, origin: "game", hero: null, colors: null, error: null }))];
 }
+
+/** Another text with every change of the effect editor, and the same one after a recolor. */
+export const madeText = (changed: Iterable<{ path: string; own?: number }>) => [...changed].flatMap((x) => (x.own == null ? [] : `${x.path} ${x.own}`)).join();
 
 /** What to do next while no effect is open. */
 export function nextStep(s: { files: number; heroes: number; withGame: boolean }): string {

@@ -1,4 +1,5 @@
 // What the game's effects are made of.
+import { effectName } from "../effects/list.ts";
 import { rowsOf, wayTo, type Known, type Node } from "../effects/tree.ts";
 
 /** How many effects have a part of each class. */
@@ -28,3 +29,6 @@ export function othersOf(root: Node, place: number[], known: Map<string, Known> 
   const shared = way.length > 1 ? way.slice(1) : way;
   return [...new Set(shared.flatMap((n) => known?.get(n.path)?.parents ?? []))].filter((p) => !inside.has(p));
 }
+
+/** An emitter in a list: a copy of the mod's own is told from the one it was made from. */
+export const emitterName = (path: string) => `${effectName(path)}${path.startsWith("particles/deadforge/") ? " (your copy)" : ""}`;

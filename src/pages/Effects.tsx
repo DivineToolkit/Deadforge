@@ -147,6 +147,16 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     );
     return () => void (live = false);
   }, [epoch]);
+  // Copies come and go with edits.
+  useEffect(() => {
+    if (!edits) return;
+    let live = true;
+    listEffects().then(
+      (l) => live && setList((now) => (now && now.mod_files.join() === l.mod_files.join() ? now : l)),
+      () => {},
+    );
+    return () => void (live = false);
+  }, [edits]);
   // Reading the whole game takes some seconds once: after the page is seen, and again for edits.
   const indexed = useRef("");
   useEffect(() => {
@@ -162,7 +172,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   useEffect(() => {
     if (!list) return setFiles([]);
     const heroOf = (folder: string) => {
-      for (const part of folder.split("/")) {
+      // A copy has the name of its effect as a folder.
+      for (const part of folder.startsWith("deadforge/") ? [folder.split("/").pop()!.split("_")[0]] : folder.split("/")) {
         // Shared effects, not the hero of that code name.
         if (part === "generic") continue;
         const name = names[heroCode(part, names)];

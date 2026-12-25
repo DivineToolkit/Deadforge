@@ -11,7 +11,7 @@ import { toast } from "../lib/toast";
 import { AddEmitter, AddPart, type Others } from "./Adding";
 import { duplicateEmitter, makeOwn, openEdit, replayEdit, revertEdit } from "./api";
 import { basicParts, basicsOf } from "./basics";
-import { othersOf, sharedText, timesIn } from "./parts";
+import { emitterName, othersOf, sharedText, timesIn } from "./parts";
 import { changeText } from "./changes";
 import { Small } from "./Controls";
 import { marksOf, marksOn, type Mark } from "./marks";
@@ -93,7 +93,7 @@ function Editor({ root, place, infos, files, known, version, show }: Props) {
           {rows.map((r) => (
             <option key={placeKey(r.place)} value={placeKey(r.place)}>
               {"\u2003".repeat(r.place.length)}
-              {effectName(r.node.path)}
+              {emitterName(r.node.path)}
               {r.node.disabled ? " (off)" : ""}
             </option>
           ))}
@@ -418,7 +418,7 @@ function Children({ all, marks, act, copy, choose, add }: { all: Child[]; marks:
                   <ChevronRight size={13} />
                   <span>
                     <b>
-                      {name}
+                      {c.name ? emitterName(c.name) : name}
                       {marksOn(marks, target).length > 0 && <i className="fxe-dot" title="Changed by you" />}
                     </b>
                     <span className="efx-what">{[!c.enabled && "Turned off", c.delay > 0 && `after ${Number(c.delay.toFixed(2))} s`, c.end_cap && "at the end"].filter(Boolean).join(", ")}</span>

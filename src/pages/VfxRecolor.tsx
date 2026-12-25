@@ -8,15 +8,15 @@ import ColorChangeWheel from "../components/ColorChangeWheel";
 import EffectPreview from "../components/EffectPreview";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
-import { nextStep, withChanged } from "../vfx/effectList";
+import { madeText, nextStep, withChanged } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
-type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null };
+type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null; copy?: boolean };
 type List = { heroes: string[]; detected: string[]; all_heroes: string[]; files: Row[] };
 /** A color slot and the particle file (the effect or one of its child effects) it is in. */
 type FileSlot = ColorSlot & { file: string };
 /** An effect changed in the mod: how many colors it changed, and how many could not be written. */
-type Saved = { path: string; changed: number; skipped: number; error: string | null; hidden?: boolean; /** Changed on this page, not only in the effect editor. */ look?: boolean };
+type Saved = { path: string; changed: number; skipped: number; error: string | null; hidden?: boolean; /** Changed on this page, not only in the effect editor. */ look?: boolean; /** Another number with every change of the effect editor. */ own?: number };
 
 const PAGE = 12;
 
@@ -204,6 +204,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     };
   }, [layerPaths]);
 
+  const made = useMemo(() => madeText(saved.values()), [saved]);
   const files = useMemo(() => withChanged(list.files, list.heroes, saved.keys()), [list, saved]);
   const mineRows = files.filter((f) => f.origin === "mod");
   const mine = mineRows.length;
@@ -420,6 +421,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                       onFound={(f) => setFound(f)}
                       onLayers={(paths, n) => (setLayerPaths(paths), setUnread(n))}
                       edits={saved}
+                      made={made}
                     />
                   </div>
                 </div>
@@ -517,7 +519,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
             </div>
             <div className="vfx-grid">
               {tiles.map((f) => (
-                <Tile key={f.path} path={f.path} recolor={thumbRecolor} edits={saved} onOpen={() => (void open(f.path), setView("edit"))} />
+                <Tile key={f.path} path={f.path} recolor={thumbRecolor} edits={saved} made={made} onOpen={() => (void open(f.path), setView("edit"))} />
               ))}
             </div>
           </>
@@ -535,11 +537,11 @@ function prettyName(p: string) {
 }
 
 /** One effect in the gallery: a still picture that plays while the mouse is on it. */
-function Tile({ path, recolor, edits, onOpen }: { path: string; recolor: Recolor; edits: ReadonlyMap<string, Saved>; onOpen: () => void }) {
+function Tile({ path, recolor, edits, made, onOpen }: { path: string; recolor: Recolor; edits: ReadonlyMap<string, Saved>; made: string; onOpen: () => void }) {
   const [hover, setHover] = useState(false);
   return (
     <button className="vfx-tile" onClick={onOpen} title={path} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-      <EffectPreview path={path} recolor={recolor} width={200} height={140} playing={hover} maxFps={hover ? 30 : 10} posterTime={0.6} edits={edits} />
+      <EffectPreview path={path} recolor={recolor} width={200} height={140} playing={hover} maxFps={hover ? 30 : 10} posterTime={0.6} edits={edits} made={made} />
       <span>
         {prettyName(path)} {edits.has(path) && <span className="tag ok">changed</span>}
       </span>

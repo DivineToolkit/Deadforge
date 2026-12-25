@@ -6,7 +6,7 @@ import { basicParts, basicsOf } from "../src/effect-edit/basics.ts";
 import { changeText, settingLabel } from "../src/effect-edit/changes.ts";
 import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
 import { appended, backTo, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
-import { othersOf, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
+import { emitterName, othersOf, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
 import { blank, brief, choiceNames, howOf, isStraight, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
 
@@ -274,6 +274,10 @@ test("a class counts once for each effect that has it", () => {
   const known = new Map([["a", { classes: ["C_OP_Decay", "C_OP_Decay"] }], ["b", { classes: ["C_OP_Decay", "C_OP_SpinUpdate"] }]]);
   assert.deepEqual([...usesOf(known)], [["C_OP_Decay", 2], ["C_OP_SpinUpdate", 1]]);
   assert.equal(usesOf(null).size, 0);
+});
+
+test("a copy is told from the emitter it was made from", () => {
+  assert.deepEqual(["particles/abilities/a_b.vpcf", "particles/deadforge/m_1/x/a_b.vpcf_c"].map(emitterName), ["a b", "a b (your copy)"]);
 });
 
 test("an emitter is shared when others start it, or one above it", () => {
