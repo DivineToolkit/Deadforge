@@ -224,6 +224,16 @@ test("a scene without a measured character has no depth left over from another",
   assert.equal(depth.dfDepth.value, null);
 });
 
+test("the measuring picture has the lights of the shown one", () => {
+  let lit;
+  const { mesh, picture } = measuring((scene, camera) => { lit = scene.children.filter(o => o.isLight && o.layers.test(camera.layers)).length; });
+  picture();
+  assert.equal(lit, undefined, "lights alone are not measured");
+  mesh.layers.enable(DEPTH_LAYER);
+  picture();
+  assert.equal(lit, 1);
+});
+
 const glow = { mask: 3, tint: [1, 0.5, 0], albedo: 0.25, scale: 2 };
 
 test("a glow is mixed on the page, with or without character lighting", async () => {

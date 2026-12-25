@@ -1,4 +1,4 @@
-import { CustomToneMapping, DepthTexture, DoubleSide, Light, Matrix4, MeshBasicMaterial, ShaderChunk, Vector2, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from "three";
+import { CustomToneMapping, DepthTexture, DoubleSide, Light, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from "three";
 import { CURVE } from "../effects/shaders.ts";
 
 /** How strong the preview's lights are under the game's curve, so that a lit grey looks as a film curve showed it. */
@@ -17,7 +17,11 @@ export function gameLight(renderer: WebGLRenderer, scene: Scene, strength = 1) {
   renderer.toneMapping = CustomToneMapping;
   renderer.toneMappingExposure = 1;
   scene.environmentIntensity = LIGHT * strength;
-  for (const o of scene.children) if (o instanceof Light) o.intensity *= LIGHT * strength;
+  for (const o of scene.children) if (o instanceof Light) {
+    o.intensity *= LIGHT * strength;
+    // Without lights in the measuring picture three takes them as changed, and checks every material anew.
+    o.layers.enable(DEPTH_LAYER);
+  }
   measure(scene);
 }
 
@@ -34,7 +38,7 @@ function measure(scene: Scene) {
   scene.onBeforeRender = (renderer: WebGLRenderer, _: unknown, camera: Camera) => {
     if (busy) return;
     let any = false;
-    scene.traverseVisible(o => { any ||= o.layers.isEnabled(DEPTH_LAYER); });
+    scene.traverseVisible(o => { any ||= o instanceof Mesh && o.layers.isEnabled(DEPTH_LAYER); });
     if (!any) {
       depth.dfDepth.value = null;
       return;
