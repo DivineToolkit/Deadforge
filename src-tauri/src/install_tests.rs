@@ -2536,3 +2536,89 @@ fn a_part_that_is_not_proven_is_told_by_the_name_of_its_mod() {
         assert!(!ready && text.contains(&format!("_disabled\\{} may belong to it", id.replace("_dir", "_000"))), "{id}: {text}");
     }
 }
+
+/// The part at `pak05_000` is of a mod whose list lies in the other folder; another mod came to that number beside it.
+#[test]
+fn a_switch_leaves_the_lone_part_of_another_mod() {
+    let _alone = held(&seams::ALONE);
+    let a = [("a", vec![1u8; 500], 0u16)];
+    for (enable, sums, parts) in [(false, true, false), (true, true, false), (false, false, false), (false, true, true)] {
+        let f = Files::new();
+        let (on, off) = (f.addons(), f.addons().join("_disabled"));
+        let (from, to) = if enable { (&off, &on) } else { (&on, &off) };
+        let torn = a_mod_of(to, "pak05_dir.vpk", &a, sums);
+        std::fs::create_dir_all(from).unwrap();
+        std::fs::rename(to.join("pak05_000.vpk"), from.join("pak05_000.vpk")).unwrap();
+        let b = [("b", vec![2u8; 300], 1u16)];
+        a_mod_of(from, "pak05_dir.vpk", if parts { &b } else { &[] }, true);
+        let id = if enable { "_disabled/pak05_dir.vpk" } else { "pak05_dir.vpk" };
+        let new = f.addons().join(toggle(&Harness::new(), &f, id, enable));
+        assert_eq!(files_in(from), ["pak05_000.vpk"], "the part went with another mod");
+        assert!(!parts || read_in(&new, "b") == Some(b[0].1.clone()), "its own part stayed");
+        let told = torn_mods(&f);
+        assert!(told.len() == 1 && told[0].2 == sums && told[0].1.contains("pak05_000.vpk"), "{told:?}");
+        if sums {
+            put_together(&f, &told[0].0).ok();
+            assert_eq!(read_in(&torn, "a"), Some(a[0].1.clone()));
+        }
+    }
+}
+
+/// The mod names the part beside it, but another one may need it: only what is certain is done.
+#[test]
+fn a_part_that_two_mods_name_goes_with_its_own_or_not_at_all() {
+    let _alone = held(&seams::ALONE);
+    let (a, b) = ([("a", vec![1u8; 500], 0u16)], [("b", vec![2u8; 300], 0u16)]);
+    let both = ["pak05_000.vpk", "pak05_dir.vpk"];
+    // Whether each lists checksums, and what stays: None when nothing may move.
+    for (torn_sums, sums, stays) in [(true, true, Some(&both[..1])), (true, false, None), (false, true, None), (false, false, Some(&[][..]))] {
+        let f = Files::new();
+        let (on, off) = (f.addons(), f.addons().join("_disabled"));
+        a_mod_of(&on, "pak05_dir.vpk", &b, sums);
+        a_mod_of(&off, "pak05_dir.vpk", &a, torn_sums);
+        std::fs::remove_file(on.join("pak05_000.vpk")).unwrap();
+        std::fs::rename(off.join("pak05_000.vpk"), on.join("pak05_000.vpk")).unwrap();
+        let r = Harness::new().call("library_toggle", json!({ "dir": on, "id": "pak05_dir.vpk", "enable": false }));
+        match stays {
+            Some(_) => drop(r.ok()),
+            None => {
+                let e = error(r);
+                assert!(e.contains("was not turned off") && e.contains(r"addons\_disabled\pak05_dir.vpk"), "{e}");
+            }
+        }
+        assert_eq!(files_in(&on), stays.unwrap_or(&both), "{torn_sums} {sums}");
+    }
+}
+
+/// Its own part goes along although its checksum is wrong, and so does one nobody else misses.
+#[test]
+fn a_switch_takes_the_parts_that_no_other_mod_needs() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    a_mod_of(&on, "pak05_dir.vpk", &[("a", vec![1; 500], 0)], true);
+    std::fs::write(on.join("pak05_000.vpk"), [7; 500]).unwrap();
+    std::fs::write(on.join("pak05_004.vpk"), b"unused").unwrap();
+    // Any part could be this one's.
+    a_mod_of(&on, "pak09_dir.vpk", &[("c", vec![3; 20], 0)], false);
+    std::fs::remove_file(on.join("pak09_000.vpk")).unwrap();
+    toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
+    assert_eq!(all_files(&f)[1], ["pak05_000.vpk", "pak05_004.vpk", "pak05_dir.vpk"]);
+}
+
+/// Another program turned a mod off by giving its list another name: its part stays beside it, and is not shared with another mod.
+#[test]
+fn a_switch_and_a_zip_leave_the_part_of_a_renamed_list() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    let theirs = a_mod_of(&on, "pak05_dir.vpk", &[("a", vec![1; 500], 0)], true);
+    std::fs::rename(&theirs, on.join("pak05_dir.vpk.off")).unwrap();
+    a_mod_of(&on, "pak05_dir.vpk", &[], true);
+    let zip = f.0.join("mod.zip");
+    Harness::new().call("library_export", json!({ "dir": on, "id": "pak05_dir.vpk", "output": zip })).ok();
+    let zip = String::from_utf8_lossy(&std::fs::read(zip).unwrap()).into_owned();
+    assert!(zip.contains("pak05_dir.vpk") && !zip.contains("pak05_000.vpk"), "the zip has the data of another mod");
+    toggle(&Harness::new(), &f, "pak05_dir.vpk", false);
+    assert_eq!(files_in(&on), ["pak05_000.vpk", "pak05_dir.vpk.off"]);
+}

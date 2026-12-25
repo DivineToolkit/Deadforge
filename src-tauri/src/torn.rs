@@ -224,6 +224,44 @@ pub fn put_together(addons: &Path, pak: &Path) -> Result<String, String> {
     Ok(format!("The mod is in one place again. {}", moved(&t.moves)))
 }
 
+/// The numbered parts beside the mod at `pak` that go by its number but are another mod's. Fails when that can't be told.
+pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String> {
+    let (list, dir) = (name_of(pak).to_ascii_lowercase(), pak.parent().unwrap_or(addons));
+    let v = VpkArchive::open(pak).ok();
+    let named = v.as_ref().map(parts_of).unwrap_or_default();
+    let mut theirs = Vec::new();
+    for part in parts_in(addons).into_iter().filter(|p| p.list == list && p.at.parent() == Some(dir)) {
+        let own = named.get(&part.n).map(|files| fit(&part.at, files, false));
+        if matches!(own, Some(Fit::Proven)) {
+            continue;
+        }
+        let backups = super::backups::of(pak);
+        // A list that another program renamed still uses what is beside it.
+        let renamed = files_in(dir).into_iter().filter(|p| name_of(p).to_ascii_lowercase().contains(&list) && !super::backups::same_place(p, pak));
+        let renamed = renamed.filter(|p| !backups.contains(p) && lists(p, &part).is_some());
+        let mods = folders(addons).into_iter().flat_map(|d| files_in(&d)).filter(|p| is_pak_name(&name_of(p)) && !super::backups::same_place(p, pak));
+        let need: Vec<PathBuf> = renamed.chain(mods.filter(|p| misses(p, &part))).collect();
+        let proven = need.iter().find(|p| matches!(lists(p, &part), Some(Fit::Proven)));
+        let same = need.iter().find(|p| name_of(p).to_ascii_lowercase().contains(&list));
+        let doubt = match own {
+            None if !need.is_empty() => None,
+            Some(Fit::No) if proven.is_some() => None,
+            Some(Fit::No) if same.is_some() => same,
+            Some(Fit::Maybe | Fit::Unread(_)) if proven.is_some() => proven,
+            _ => continue,
+        };
+        if let Some(other) = doubt {
+            return Err(format!(
+                "{} has the name of a part of it, but may belong to {}. Deadforge moves nothing while that is so; you can move the file yourself",
+                shown(&part.at),
+                shown(other)
+            ));
+        }
+        theirs.push(part.at);
+    }
+    Ok(theirs)
+}
+
 /// Which files went where.
 pub fn moved(files: &[(PathBuf, PathBuf)]) -> String {
     format!("Moved {}.", files.iter().map(|(from, to)| format!("{} to {}", shown(from), shown(to))).collect::<Vec<_>>().join(", "))
