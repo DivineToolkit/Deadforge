@@ -71,7 +71,12 @@ fn a_map_of_normals_is_no_layer() {
         let entries = [("materials/bump.vtex", "NORMALMAP"), (GLOW, "DIFFUSE")].map(|(n, k)| entry(n, &format!("SPRITECARD_TEXTURE_{k}")));
         let mut members = burst(3, GLOW);
         members.retain(|(k, _)| *k != "m_Renderers");
-        let all = vec![("m_vecTexturesInput", arr(entries.into())), ("m_flBumpStrength", num(0.5)), ("m_flDiffuseAmount", num(diffuse)), ("m_nOutputBlendMode", s(blend))];
+        let all = vec![
+            ("m_vecTexturesInput", arr(entries.into())),
+            ("m_flBumpStrength", num(0.5)),
+            ("m_flDiffuseAmount", num(diffuse)),
+            ("m_nOutputBlendMode", s(blend)),
+        ];
         members.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", all)])));
         let mut files = Memory(files(members).0.clone());
         files.0.extend(bump.map(|b| ("materials/bump.vtex_c".to_owned(), b)));
