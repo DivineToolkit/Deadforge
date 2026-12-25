@@ -145,7 +145,8 @@ test("a map of normals turns the light, and nothing is added of the sprite itsel
   near(look({ light: [1, 1, 1], over: [1, 0, 0], across: [0, 1, 0], eye: [0, 0, -100] }).shown, lit([1, 1, 0]));
   near(look({ addSelf: 1, selfIllum: 1 }).shown, lit([2, 1, 1]));
   near(look({ addSelf: 1, selfIllum: 1, diffuse: 0 }).shown, lit([1, 1, 1]), "nor of one that nothing lights");
-  near(look({ selfIllum: 1, diffuse: 0 }, "mod2x").shown, lit([1, 1, 1]), "whatever its blend mode");
+  near(look({ selfIllum: 1, diffuse: 0 }, "mod2x").shown, P, "its own colour as it is where it multiplies");
+  near(look({ selfIllum: 1, light: [1, 1, 1] }, "mod2x").shown, [1, 1, 0.5, P[3]], "and lit, up to white");
 });
 
 /** The colour of all textures together. */

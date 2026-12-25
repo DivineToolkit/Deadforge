@@ -66,12 +66,12 @@ fn an_effect_that_a_map_lights_is_not_exact() {
 
 #[test]
 fn a_map_of_normals_is_no_layer() {
-    let opened = |bump: Option<Vec<u8>>, diffuse: f64| {
+    let opened_as = |bump: Option<Vec<u8>>, diffuse: f64, blend: &str| {
         let entry = |name: &str, kind: &str| obj(vec![("m_hTexture", res(name)), ("m_nTextureType", s(kind))]);
         let entries = [("materials/bump.vtex", "NORMALMAP"), (GLOW, "DIFFUSE")].map(|(n, k)| entry(n, &format!("SPRITECARD_TEXTURE_{k}")));
         let mut members = burst(3, GLOW);
         members.retain(|(k, _)| *k != "m_Renderers");
-        let all = vec![("m_vecTexturesInput", arr(entries.into())), ("m_flBumpStrength", num(0.5)), ("m_flDiffuseAmount", num(diffuse))];
+        let all = vec![("m_vecTexturesInput", arr(entries.into())), ("m_flBumpStrength", num(0.5)), ("m_flDiffuseAmount", num(diffuse)), ("m_nOutputBlendMode", s(blend))];
         members.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", all)])));
         let mut files = Memory(files(members).0.clone());
         files.0.extend(bump.map(|b| ("materials/bump.vtex_c".to_owned(), b)));
@@ -80,13 +80,19 @@ fn a_map_of_normals_is_no_layer() {
         assert_eq!(r.textures.iter().map(|t| info.textures[t.texture.unwrap()].name.as_str()).collect::<Vec<_>>(), ["materials/glow.vtex_c"]);
         let relief = r.relief.map(|m| (info.textures[m.texture].name.clone(), m.strength));
         let said = info.lists[6].parts[0].reasons.join("; ");
-        (relief, said.contains("relief"), said.contains("lies on each sprite"), said.contains("bump.vtex_c is not drawn"))
+        (relief, said.contains("relief"), said.contains("lies on each sprite"), said.contains("bump.vtex_c is not drawn"), r.lit)
+    };
+    let opened = |bump, diffuse| {
+        let (relief, about, whole, gone, _) = opened_as(bump, diffuse, "PARTICLE_OUTPUT_BLEND_MODE_ALPHA");
+        (relief, about, whole, gone)
     };
     let bent = || Some(("materials/bump.vtex_c".to_owned(), 0.5));
     assert_eq!(opened(Some(texture()), 1.0), (bent(), true, true, false));
     assert_eq!(opened(Some(sheet(&[1.0])), 1.0), (bent(), true, false, false), "its place is known");
     assert_eq!(opened(Some(texture()), 0.0), (bent(), false, false, false), "nothing lights it");
     assert_eq!(opened(None, 1.0), (None, false, false, true));
+    let multiplied = |bump, diffuse| opened_as(bump, diffuse, "PARTICLE_OUTPUT_BLEND_MODE_MOD2X").4;
+    assert_eq!((multiplied(Some(texture()), 1.0), multiplied(Some(texture()), 0.0), multiplied(None, 1.0)), (true, false, false));
 }
 
 #[test]

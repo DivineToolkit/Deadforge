@@ -100,9 +100,9 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             props.sheets.insert(d.index, (0..rows).collect());
         }
         props.clocks.extend(d.clock().map(|c| (d.index, c)));
-        let lit = r.blend != "mod2x" && is_lit(&now, d.index);
         let relief =
             d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
+        let lit = (r.blend != "mod2x" || relief.is_some()) && is_lit(&now, d.index);
         let whole = relief.and_then(|m| stock.textures.list.get(m.texture)).is_some_and(|t| t.sequences == 0);
         // The renderers are the last list.
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {

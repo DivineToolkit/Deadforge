@@ -416,7 +416,7 @@ ${
   r.blend === "mod2x" && !r.relief
     ? "  shown = vec4(clamp(alpha * (rgb - 0.5) * grey(tint.rgb) + 0.5, 0.0, 1.0), 1.0);"
     : `${r.relief ? `${RELIEF}\n` : ""}  rgb *= ${r.relief ? "falls" : r.lit ? "(light + near)" : "light"} * diffuse + selfIllum;${r.relief ? "" : "\n  rgb *= 1.0 + addSelf;"}
-  shown = vec4(min(rgb * mix(alpha, 1.0, clamp(-blendMode, 0.0, 1.0)), 65000.0), alpha * abs(blendMode));`
+  shown = ${r.blend === "mod2x" ? "vec4(clamp(rgb, 0.0, 1.0), alpha)" : "vec4(min(rgb * mix(alpha, 1.0, clamp(-blendMode, 0.0, 1.0)), 65000.0), alpha * abs(blendMode))"};`
 }
 }`;
 }
