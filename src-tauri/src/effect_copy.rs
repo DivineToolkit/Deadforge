@@ -613,6 +613,22 @@ mod tests {
         assert_eq!(edited(&h).len(), 0);
     }
 
+    /// Listing effects while one is edited froze the app: each waited for what the other held.
+    #[test]
+    fn listing_effects_holds_nothing_while_it_waits_for_the_edits() {
+        let (_f, h, _) = start();
+        let state = h.state();
+        let state: &crate::AppState = &state;
+        std::thread::scope(|s| {
+            let edits = held(&state.store);
+            let list = s.spawn(|| crate::effect::layers(state).is_ok());
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let (waits, is_free) = (!list.is_finished(), state.vpk.try_lock().is_ok());
+            drop(edits);
+            assert!(waits && is_free && list.join().unwrap());
+        });
+    }
+
     struct Dice(u64);
     impl Dice {
         fn below(&mut self, n: usize) -> usize {

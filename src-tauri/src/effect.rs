@@ -62,9 +62,9 @@ impl Files for Now {
 }
 
 /// The open mod over the game; the game alone when no VPK is open.
-fn layers(state: &AppState) -> Result<(Arc<Layers>, Edits), String> {
-    if let Some(l) = held(&state.vpk).clone() {
-        return Ok((l, state.edits()));
+pub(super) fn layers(state: &AppState) -> Result<(Arc<Layers>, Edits), String> {
+    if let Ok((_, l, edits)) = state.now() {
+        return Ok((l, edits));
     }
     let mut game = held(&state.effect.game);
     // After an update of the game its old places in the pack hold something else.
