@@ -1582,7 +1582,9 @@ mod tests {
         assert!(made(material("pbr.vfx", &[], &[], &[], &[]), &[]).at("extras").is_null());
         let glass = |on| made(material("pbr.vfx", &[("F_GLASS", on)], &[], &[], &[(GLASS, "t.vtex")]), &[("t", 8, RED)]).at("extras/source2/textures").clone();
         assert_eq!((glass(1).as_object().map(Map::len), glass(0).as_object().map_or(0, Map::len)), (Some(1), 0));
-        let seen = |set: &[(&str, f32)]| made(material("pbr.vfx", &[("F_USE_NPR_LIGHTING", 1), ("F_GLASS", 1)], set, &[], &[]), &[]).at("extras/source2/vectors").clone();
+        let seen = |set: &[(&str, f32)]| {
+            made(material("pbr.vfx", &[("F_USE_NPR_LIGHTING", 1), ("F_GLASS", 1)], set, &[], &[]), &[]).at("extras/source2/vectors").clone()
+        };
         assert_eq!(seen(&[])[SEEN], json!([0.075_f32, 0.005_f32, 0.005_f32, 0.5]));
         let set = [("g_flCloakFactor1", 0.5), ("g_flCloakRefractAmount1", 0.25), ("g_flCloakBlurAmount1", 0.5), ("g_flCloakBlurFactorMaxRoughness1", 0.25)];
         assert_eq!(seen(&set)[SEEN], json!([0.125, 0.5, 0.125, 0.5]));
