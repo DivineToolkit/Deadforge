@@ -24,19 +24,43 @@ impl Row<'_> {
         self.name == other.name && self.fields.len() == other.fields.len() && self.fields.iter().all(has)
     }
 
+    fn get(&self, setting: &str) -> Option<NodeRef<'_>> {
+        self.fields.iter().find(|(k, _)| *k == setting).map(|(_, v)| *v)
+    }
+
     /// How many settings are not the same in both, or only in one: those that say what it works on, then the others.
     fn apart(&self, other: &Row) -> (usize, usize) {
-        let only = other.fields.iter().filter(|(k, _)| self.fields.iter().all(|(l, _)| k != l));
-        let changed = self.fields.iter().filter(|(k, v)| !other.fields.iter().any(|(l, w)| k == l && same_values(*v, *w)));
-        let apart: Vec<&str> = changed.chain(only).map(|(k, _)| *k).collect();
-        let on = apart.iter().filter(|k| says_on_what(k)).count();
-        (on, apart.len() - on)
+        let only = other.fields.iter().map(|(k, _)| *k).filter(|k| self.get(k).is_none());
+        let (mut on, mut rest) = (0, 0);
+        for k in self.fields.iter().map(|(k, _)| *k).chain(only) {
+            let both = self.get(k).zip(other.get(k));
+            if both.is_some_and(|(a, b)| same_values(a, b)) {
+                continue;
+            }
+            let is_on = says_on_what(k) || is_place(k) && both.is_none_or(|(a, b)| point(a) != point(b));
+            *(if is_on { &mut on } else { &mut rest }) += 1;
+        }
+        (on, rest)
     }
 }
 
 /// Settings that name an attribute or a control point.
 fn says_on_what(setting: &str) -> bool {
     setting.starts_with("m_n") && ["Field", "Attribute", "ControlPoint", "CP"].iter().any(|n| setting.contains(n))
+}
+
+/// Settings with a control point inside.
+fn is_place(setting: &str) -> bool {
+    setting.contains("Transform") || setting.contains("transform")
+}
+
+/// The control point of a place, 0 when it names none. Old files hold the number alone.
+fn point(place: NodeRef) -> i64 {
+    let of = match place.value {
+        Val::Object(m) => m.iter().find(|(k, _)| k == "m_nControlPoint").and_then(|(_, v)| NodeRef::from(v).as_i64()),
+        _ => place.as_i64(),
+    };
+    of.unwrap_or(0)
 }
 
 /// What stands in the list of parts or children that `on` is about; an empty place is `None`.
@@ -260,7 +284,7 @@ mod tests {
                         continue;
                     }
                     for (key, value) in &one.fields {
-                        if says_on_what(key) || two.fields.iter().all(|(k, v)| k != key || v.to_value() == value.to_value()) {
+                        if says_on_what(key) || is_place(key) || two.fields.iter().all(|(k, v)| k != key || v.to_value() == value.to_value()) {
                             continue;
                         }
                         let mut new = copy(&old);

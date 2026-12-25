@@ -535,6 +535,30 @@ fn life_and_size_are_told_apart_when_both_values_change() {
     assert_eq!(replay(&[(None, 1.0), (None, 1.0)], 1, &[(None, 2.0), (None, 3.0)]), (vec![2.0, 3.0], 1));
 }
 
+/// The control point of a place says what a part works on, how the place is used does not.
+#[test]
+fn parts_at_other_control_points_are_other_parts() {
+    let at = |rows: &[(i64, f64, bool)]| {
+        let mut f = balls(&rows.iter().map(|r| r.1).collect::<Vec<_>>());
+        for (i, (point, _, turns)) in rows.iter().enumerate() {
+            let mut place = s2_particle::typed::TransformInput::control_point(*point).unwrap();
+            place.use_orientation = *turns;
+            f.function_mut(List::Initializers, i).unwrap().set("m_TransformInput", &Value::Transform(place)).unwrap();
+        }
+        f
+    };
+    let replay = |i: usize, new: &[(i64, f64, bool)]| {
+        let mut s = session_of(&at(&[(1, 1.0, true), (2, 2.0, true)]), Starts::ByGame);
+        s.apply("a", vec![radius(i, 9.0)], &files()).unwrap();
+        let (s, lost) = Session::replay(PATH, s.start(), at(new).write().unwrap().into(), Starts::ByGame, s.saved(), &files()).unwrap();
+        (sizes(s.file()), lost.len())
+    };
+    assert_eq!(replay(1, &[(1, 1.5, true), (5, 2.0, true)]), (vec![1.5, 2.0], 1));
+    assert_eq!(replay(1, &[(1, 1.0, true), (5, 2.0, true)]), (vec![1.0, 2.0], 1));
+    assert_eq!(replay(0, &[(1, 2.0, true), (2, 1.0, true)]), (vec![9.0, 1.0], 0));
+    assert_eq!(replay(1, &[(1, 1.5, false), (2, 2.0, false)]), (vec![1.5, 9.0], 0));
+}
+
 #[test]
 fn what_was_put_in_or_moved_goes_beside_the_same_neighbour() {
     let files = files();
