@@ -667,16 +667,20 @@ fn what_follows_a_model_that_moves_is_only_about_right() {
         assert_eq!(parts[1].state, PartState::Exact);
         (parts[0].state, parts[0].reasons.iter().any(|r| r.contains("as it was built")))
     };
-    let late = |model: Vec<Node>| {
+    let late_with = |model: Vec<(&'static str, Node)>| {
         let mut m = burst(1, GLOW);
         m.retain(|(k, _)| *k != "m_Renderers" && *k != "m_Operators" && *k != "m_Emitters");
         m.push(("m_Emitters", arr(vec![class("C_OP_InstantaneousEmitter", vec![("m_flStartTime", num(60.0))])])));
         m.push(("m_Operators", arr(vec![class("C_OP_SetControlPointsToModelParticles", vec![])])));
-        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", vec![("m_ModelList", arr(model))])])));
+        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", model)])));
         open(files(m)).info.lists.swap_remove(3).parts.swap_remove(0)
     };
+    let late = |list: Vec<Node>| late_with(vec![("m_ModelList", arr(list))]);
     let p = late(vec![obj(vec![("m_model", res("models/gone.vmdl"))])]);
     assert!(p.state == PartState::About && p.reasons.iter().any(|r| r.contains("stays behind")), "said before it is drawn: {p:?}");
+    assert!(p.reasons.iter().any(|r| r.contains("cannot be read")), "{p:?}");
+    let own = late_with(vec![("m_modelInput", obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(0))]))]);
+    assert!(own.reasons.iter().any(|r| r.contains("stays behind: it is the hero, and none is chosen")), "{own:?}");
     assert_eq!(late(vec![]).state, PartState::Exact);
     assert_eq!(judged(true, vec![]), (PartState::About, true));
     assert_eq!(judged(false, vec![]), (PartState::Exact, false));
