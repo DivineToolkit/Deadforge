@@ -413,6 +413,110 @@ fn on_a_newer_file_changes_find_the_part_they_were_made_to() {
     assert!(lost.iter().all(|l| !l.why.reopen));
 }
 
+const SPHERE: &str = "C_INIT_CreateWithinSphereTransform";
+
+fn radius(i: usize, v: f64) -> Op {
+    set(part(List::Initializers, i, SPHERE), &["m_fRadiusMax"], Field::FloatInput(FloatIn::literal(v)))
+}
+
+/// Spheres of these sizes.
+fn balls(sizes: &[f64]) -> ParticleFile {
+    let mut f = file(&vec![(List::Initializers, SPHERE); sizes.len()], &[]);
+    for (i, v) in sizes.iter().enumerate() {
+        radius(i, *v).apply(&mut f, Starts::ByGame).unwrap();
+    }
+    f
+}
+
+fn sizes(f: &ParticleFile) -> Vec<f64> {
+    let of = |f: s2_particle::Function| match Field::of(&f.typed().unwrap().get("m_fRadiusMax").unwrap().unwrap()) {
+        Some(Field::FloatInput(FloatIn { source: Source::Literal { value }, .. })) => value,
+        other => panic!("{other:?}"),
+    };
+    f.system().functions(List::Initializers).into_iter().filter_map(|e| e.function()).filter(|f| f.class() == SPHERE).map(of).collect()
+}
+
+/// The sizes after `ops`, made on spheres of `old`, are made again on `new`, and how many were lost.
+fn again(old: &[f64], ops: Vec<Op>, new: &[f64]) -> (Vec<f64>, usize) {
+    let mut s = session_of(&balls(old), Starts::ByGame);
+    s.apply("a", ops, &files()).unwrap();
+    let (s, lost) = Session::replay(PATH, s.start(), balls(new).write().unwrap().into(), Starts::ByGame, s.saved(), &files()).unwrap();
+    (sizes(s.file()), lost.len())
+}
+
+#[test]
+fn among_parts_of_one_kind_a_change_finds_its_own() {
+    // The game swapped them, or put one between.
+    assert_eq!(again(&[1.0, 2.0], vec![radius(0, 9.0)], &[2.0, 1.0]), (vec![2.0, 9.0], 0));
+    assert_eq!(again(&[1.0, 2.0, 3.0], vec![radius(0, 9.0), radius(0, 8.0), radius(2, 7.0)], &[3.0, 2.0, 1.0]), (vec![7.0, 2.0, 8.0], 0));
+    // It changed one of them, and that is still the first.
+    assert_eq!(again(&[1.0, 2.0], vec![radius(0, 9.0)], &[1.5, 2.0]), (vec![9.0, 2.0], 0));
+    assert_eq!(again(&[1.0, 2.0], vec![radius(1, 9.0)], &[1.5, 2.5]), (vec![1.5, 9.0], 0));
+    // The first went and another came after the second: that is not the one.
+    assert_eq!(again(&[1.0, 2.0], vec![radius(0, 9.0)], &[2.0, 3.0]), (vec![2.0, 3.0], 1));
+    assert_eq!(again(&[1.0, 2.0], vec![radius(1, 9.0)], &[3.0, 1.0]), (vec![3.0, 1.0], 1));
+    // Two alike go by order.
+    assert_eq!(again(&[1.0, 1.0], vec![radius(1, 9.0)], &[1.0, 1.0]), (vec![1.0, 9.0], 0));
+    let gone = Op::Remove { target: part(List::Initializers, 0, SPHERE) };
+    assert_eq!(again(&[1.0, 2.0], vec![gone, radius(0, 9.0)], &[2.0, 1.0]), (vec![9.0], 0));
+}
+
+#[test]
+fn what_was_put_in_or_moved_goes_beside_the_same_neighbour() {
+    let files = files();
+    let ball = |v: f64| PartData(balls(&[v]).system().functions(List::Initializers)[0].function().unwrap().part().unwrap());
+    let insert = |index| Op::Insert { list: List::Initializers, index, part: ball(9.0) };
+    assert_eq!(again(&[1.0, 2.0], vec![insert(1)], &[2.0, 1.0]).0, [9.0, 2.0, 1.0], "before the 2");
+    assert_eq!(again(&[1.0, 2.0], vec![insert(2)], &[1.0, 2.0, 3.0]).0, [1.0, 2.0, 3.0, 9.0], "last stays last");
+    assert_eq!(again(&[1.0, 2.0, 3.0], vec![insert(2)], &[5.0]).0, [5.0, 9.0], "no neighbour left");
+    let to = |i, to| vec![Op::Move { target: part(List::Initializers, i, SPHERE), to }];
+    assert_eq!(again(&[1.0, 2.0, 3.0], to(0, 2), &[2.0, 1.0, 3.0]).0, [2.0, 3.0, 1.0]);
+    assert_eq!(again(&[1.0, 2.0, 3.0], to(2, 0), &[2.0, 1.0, 3.0]).0, [2.0, 3.0, 1.0], "before the 1");
+    // Emitters too.
+    let mut s = session_of(&file(&[], &[SMOKE]), Starts::ByGame);
+    let mut more = Memory(files.0.clone());
+    more.0.insert("particles/other.vpcf_c".into(), file(&[], &[]).write().unwrap());
+    more.0.insert("particles/new.vpcf_c".into(), file(&[], &[]).write().unwrap());
+    s.apply("a", vec![Op::AddChild { index: 0, name: "particles/other.vpcf".into() }], &more).unwrap();
+    let newer = file(&[], &["particles/new.vpcf", SMOKE]).write().unwrap();
+    let (new, lost) = Session::replay(PATH, s.start(), newer.into(), Starts::ByGame, s.saved(), &more).unwrap();
+    let names: Vec<String> = new.doc().children.into_iter().map(|c| c.name).collect();
+    assert_eq!((names, lost.len()), (vec!["particles/new.vpcf".to_owned(), "particles/other.vpcf".into(), SMOKE.into()], 0));
+}
+
+#[test]
+fn an_entry_of_a_list_is_changed_only_while_the_list_is_as_long() {
+    let files = files();
+    let layers = || at(sprites(), &["m_vecTexturesInput"]);
+    let glow = |i: &str| set(sprites(), &["m_vecTexturesInput", i, "m_hTexture"], Field::File { name: GLOW.into() });
+    let add = |index| Op::AddItem { at: layers(), index, item: None };
+    let with = |n: usize| {
+        let mut f = file(&[(List::Renderers, "C_OP_RenderSprites")], &[]);
+        (0..n).for_each(|i| drop(add(i).apply(&mut f, Starts::ByGame).unwrap()));
+        f
+    };
+    let again = |ops: Vec<Op>, n: usize| {
+        let mut s = session_of(&with(2), Starts::ByGame);
+        s.apply("a", ops, &files).unwrap();
+        let (s, lost) = Session::replay(PATH, s.start(), with(n).write().unwrap().into(), Starts::ByGame, s.saved(), &files).unwrap();
+        let f = s.fields(&layers()).err().map(|e| e.said);
+        let sprite = s.file().system().functions(List::Renderers)[0].function().unwrap();
+        let count = sprite.get("m_vecTexturesInput").map_or(0, |l| l.items().count());
+        (count, lost.into_iter().map(|l| l.why.said).collect::<Vec<_>>(), f.is_some())
+    };
+    assert_eq!(again(vec![glow("1")], 2).1, [""; 0]);
+    let said = again(vec![glow("1")], 3).1;
+    assert!(
+        said.len() == 1 && said[0].ends_with("The list has another length in the new version of the file, so it is not sure which entry is meant."),
+        "{said:?}"
+    );
+    let less = |i| Op::RemoveItem { at: layers(), index: i };
+    assert_eq!((again(vec![less(0)], 2).0, again(vec![less(0)], 3).0, again(vec![less(0)], 3).1.len()), (1, 3, 1));
+    // One more at the end is that in any list.
+    let end = again(vec![add(2)], 3);
+    assert_eq!((end.0, end.1.len()), (4, 0));
+}
+
 #[test]
 fn a_child_without_a_file_is_found_again() {
     let files = files();

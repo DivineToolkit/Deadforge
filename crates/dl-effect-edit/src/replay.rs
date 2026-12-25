@@ -1,45 +1,73 @@
 //! Saved changes made again on another version of the file.
 
+use s2_kv3::{same_values, NodeRef, Val};
 use s2_particle::{List, ParticleFile};
 
-use crate::op::{At, Change, On, Op};
+use crate::op::{At, Change, On, Op, Step};
 use crate::refusal::{Refusal, Why};
 use crate::session::{read, Lost, Saved};
 use crate::{Bytes, Files, Session, Starts};
 
 const NOT_AGAIN: &str = "Your changes were not made again.";
 const ELSEWHERE: &str = "The new version of the file does not have it, or has another number of them, so it is not sure which one is meant.";
+const LONGER: &str = "The list has another length in the new version of the file, so it is not sure which entry is meant.";
+
+/// A part or child as stored: its class or file, and its settings.
+struct Row<'a> {
+    name: String,
+    fields: Vec<(&'a str, NodeRef<'a>)>,
+}
+
+impl Row<'_> {
+    fn is(&self, other: &Row) -> bool {
+        let has = |(k, v): &(&str, NodeRef)| other.fields.iter().any(|(l, w)| k == l && same_values(*v, *w));
+        self.name == other.name && self.fields.len() == other.fields.len() && self.fields.iter().all(has)
+    }
+}
 
 /// What stands in the list of parts or children that `on` is about; an empty place is `None`.
-fn names(file: &ParticleFile, on: &On) -> Vec<Option<String>> {
+fn rows<'a>(file: &'a ParticleFile, on: &On) -> Vec<Option<Row<'a>>> {
     match on {
         On::System => Vec::new(),
-        On::Part { list, .. } => classes(file, *list),
+        On::Part { list, .. } => parts(file, *list),
         On::Child { .. } => children(file),
     }
 }
 
-fn classes(file: &ParticleFile, list: List) -> Vec<Option<String>> {
-    file.system().functions(list).iter().map(|e| e.function().map(|f| f.class().to_owned())).collect()
+fn parts(file: &ParticleFile, list: List) -> Vec<Option<Row<'_>>> {
+    file.system().functions(list).iter().map(|e| e.function().map(|f| Row { name: f.class().to_owned(), fields: f.fields().collect() })).collect()
 }
 
-fn children(file: &ParticleFile) -> Vec<Option<String>> {
-    file.system().children().iter().map(|c| Some(c.name().unwrap_or_default().to_owned())).collect()
+fn children(file: &ParticleFile) -> Vec<Option<Row<'_>>> {
+    file.system().children().iter().map(|c| Some(Row { name: c.name().unwrap_or_default().to_owned(), fields: c.fields().collect() })).collect()
 }
 
-/// Where the one at `i` of the old list stands in the new one, when that is sure: both have as many like it.
-fn moved(old: &[Option<String>], new: &[Option<String>], i: usize) -> Option<usize> {
-    let name = old.get(i)?.as_ref()?;
-    let places = |l: &[Option<String>]| -> Vec<usize> { (0..l.len()).filter(|i| l.get(*i).and_then(Option::as_ref) == Some(name)).collect() };
-    let (was, now) = (places(old), places(new));
-    if was.len() != now.len() {
+/// Where the one at `i` of the old list stands in the new one, when that is sure. Both must have as many of its name. The
+/// ones that are as they were are found first; what the new version changed goes by order, and never past one of those.
+fn moved(old: &[Option<Row>], new: &[Option<Row>], i: usize) -> Option<usize> {
+    let name = &old.get(i)?.as_ref()?.name;
+    let of_name = |l: &[Option<Row>]| -> Vec<usize> { (0..l.len()).filter(|i| l.get(*i).and_then(Option::as_ref).is_some_and(|r| r.name == *name)).collect() };
+    let (was, mut free) = (of_name(old), of_name(new));
+    if was.len() != free.len() {
         return None;
     }
-    now.get(was.iter().position(|x| *x == i)?).copied()
+    let same = |a: usize, b: usize| matches!((old.get(a), new.get(b)), (Some(Some(a)), Some(Some(b))) if a.is(b));
+    let (mut kept, mut rest) = (Vec::new(), Vec::new());
+    for a in was {
+        match free.iter().position(|b| same(a, *b)) {
+            Some(n) => kept.push((a, free.remove(n))),
+            None => rest.push(a),
+        }
+    }
+    if let Some((_, b)) = kept.iter().find(|(a, _)| *a == i) {
+        return Some(*b);
+    }
+    let to = *free.get(rest.iter().position(|a| *a == i)?)?;
+    kept.iter().all(|(a, b)| (*a < i) == (*b < to)).then_some(to)
 }
 
 /// The place in the new list for something put at `i` of the old one: before the same neighbour.
-fn spot(old: &[Option<String>], new: &[Option<String>], i: usize) -> usize {
+fn spot(old: &[Option<Row>], new: &[Option<Row>], i: usize) -> usize {
     if i >= old.len() {
         new.len()
     } else {
@@ -48,7 +76,7 @@ fn spot(old: &[Option<String>], new: &[Option<String>], i: usize) -> usize {
 }
 
 fn on(target: &On, old: &ParticleFile, new: &ParticleFile) -> Result<On, Why> {
-    let to = |i: usize| moved(&names(old, target), &names(new, target), i).ok_or_else(|| Why::detailed(ELSEWHERE, format_args!("{target:?}")));
+    let to = |i: usize| moved(&rows(old, target), &rows(new, target), i).ok_or_else(|| Why::detailed(ELSEWHERE, format_args!("{target:?}")));
     Ok(match target {
         On::System => On::System,
         On::Part { list, index, class } => On::Part { list: *list, index: to(*index)?, class: class.clone() },
@@ -56,25 +84,63 @@ fn on(target: &On, old: &ParticleFile, new: &ParticleFile) -> Result<On, Why> {
     })
 }
 
+/// How long the lists are that `at` picks an item of; with `last` also the one it ends at.
+fn lengths(file: &ParticleFile, at: &At, last: bool) -> Vec<usize> {
+    let of = |i: usize| rows(file, &at.on).into_iter().nth(i).flatten().map(|r| r.fields);
+    let fields = match &at.on {
+        On::System => Some(file.system().members().collect()),
+        On::Part { index, .. } | On::Child { index, .. } => of(*index),
+    };
+    let (fields, mut node, mut out): (Vec<(&str, NodeRef)>, Option<NodeRef>, _) = (fields.unwrap_or_default(), None, Vec::new());
+    for (n, step) in at.path.iter().enumerate() {
+        node = match (step, node) {
+            (Step::Field(k), None) if n == 0 => fields.iter().find(|(x, _)| x == k).map(|(_, v)| *v),
+            (Step::Field(k), Some(NodeRef { value: Val::Object(m), .. })) => m.iter().find(|(x, _)| x == k).map(|(_, v)| v.into()),
+            (Step::Field(_), _) => None,
+            (Step::Item(i), list) => {
+                out.push(list.map_or(0, |l| l.items().count()));
+                list.and_then(|l| l.items().nth(*i))
+            }
+        };
+    }
+    if last {
+        out.push(node.map_or(0, |l| l.items().count()));
+    }
+    out
+}
+
+/// `at` in the new file. An item is sure only where the lists are as long as they were.
+fn place(at: &At, last: bool, old: &ParticleFile, new: &ParticleFile) -> Result<At, Why> {
+    let to = At { on: on(&at.on, old, new)?, path: at.path.clone() };
+    if lengths(old, at, last) == lengths(new, &to, last) {
+        Ok(to)
+    } else {
+        Err(Why::detailed(LONGER, format_args!("{at:?}")))
+    }
+}
+
 /// The change as the new file needs it: made to the same part, wherever that stands now.
 fn aligned(op: &Op, old: &ParticleFile, new: &ParticleFile) -> Result<Op, Why> {
     let mut op = op.clone();
     match &mut op {
-        Op::Set { at: At { on: o, .. }, .. }
-        | Op::Reset { at: At { on: o, .. } }
-        | Op::AddItem { at: At { on: o, .. }, .. }
-        | Op::RemoveItem { at: At { on: o, .. }, .. }
-        | Op::MoveItem { at: At { on: o, .. }, .. }
-        | Op::Turn { target: o, .. }
-        | Op::Duplicate { target: o }
-        | Op::Remove { target: o } => *o = on(o, old, new)?,
+        Op::Set { at, .. } | Op::Reset { at } => *at = place(at, false, old, new)?,
+        Op::AddItem { at, index, .. } => {
+            // One put at the end goes to the end.
+            let is_last = lengths(old, at, true).last() == Some(index);
+            *at = place(at, !is_last, old, new)?;
+            if is_last {
+                *index = lengths(new, at, true).last().copied().unwrap_or(*index);
+            }
+        }
+        Op::RemoveItem { at, .. } | Op::MoveItem { at, .. } => *at = place(at, true, old, new)?,
+        Op::Turn { target: o, .. } | Op::Duplicate { target: o } | Op::Remove { target: o } => *o = on(o, old, new)?,
         Op::Move { target, to } => {
-            let (was, now) = (names(old, target), names(new, target));
+            let (was, now) = (rows(old, target), rows(new, target));
             // The last place stays the last.
             *to = if *to + 1 >= was.len() { now.len().saturating_sub(1) } else { spot(&was, &now, *to) };
             *target = on(target, old, new)?;
         }
-        Op::Insert { list, index, .. } => *index = spot(&classes(old, *list), &classes(new, *list), *index),
+        Op::Insert { list, index, .. } => *index = spot(&parts(old, *list), &parts(new, *list), *index),
         Op::InsertChild { index, .. } | Op::AddChild { index, .. } => *index = spot(&children(old), &children(new), *index),
         Op::Renumber { .. } => {}
     }
