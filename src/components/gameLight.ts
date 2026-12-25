@@ -35,7 +35,10 @@ function measure(scene: Scene) {
     if (busy) return;
     let any = false;
     scene.traverseVisible(o => { any ||= o.layers.isEnabled(DEPTH_LAYER); });
-    if (!any) return;
+    if (!any) {
+      depth.dfDepth.value = null;
+      return;
+    }
     renderer.getDrawingBufferSize(size);
     target ??= new WebGLRenderTarget(size.x, size.y, { depthTexture: new DepthTexture(size.x, size.y) });
     target.setSize(size.x, size.y);

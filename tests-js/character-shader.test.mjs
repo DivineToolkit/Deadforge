@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BackSide, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, Scene, ShaderChunk, ShaderLib, SRGBColorSpace, Texture } from "three";
+import { BackSide, BoxGeometry, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, PerspectiveCamera, Scene, ShaderChunk, ShaderLib, SRGBColorSpace, Texture } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
 import { depth, DEPTH_LAYER, gameLight, LIGHT } from "../src/components/gameLight.ts";
 
@@ -200,6 +200,28 @@ test("the page shows light through the game's curve", () => {
   assert.equal(renderer.toneMapping, CustomToneMapping);
   assert.equal(scene.children[0].intensity, 2 * LIGHT);
   assert.match(ShaderChunk.tonemapping_pars_fragment, /toneMappingExposure \* 5\.22209 \* color/);
+});
+
+// Stands in for the renderer: `draw` sees what the measuring pass sees.
+function measuring(draw = () => {}) {
+  const scene = new Scene().add(new DirectionalLight(), new Mesh(new BoxGeometry(), new MeshStandardMaterial()));
+  const camera = new PerspectiveCamera();
+  const renderer = {
+    getDrawingBufferSize: v => v.set(8, 4), getRenderTarget: () => null, setRenderTarget() {},
+    render: () => draw(scene, camera),
+  };
+  gameLight(renderer, scene);
+  return { scene, camera, mesh: scene.children[1], picture: () => scene.onBeforeRender(renderer, scene, camera) };
+}
+
+test("a scene without a measured character has no depth left over from another", () => {
+  const { mesh, picture } = measuring();
+  mesh.layers.enable(DEPTH_LAYER);
+  picture();
+  assert.ok(depth.dfDepth.value.isDepthTexture);
+  mesh.layers.disable(DEPTH_LAYER);
+  picture();
+  assert.equal(depth.dfDepth.value, null);
 });
 
 const glow = { mask: 3, tint: [1, 0.5, 0], albedo: 0.25, scale: 2 };
