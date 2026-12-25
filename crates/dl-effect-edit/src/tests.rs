@@ -451,7 +451,9 @@ fn among_parts_of_one_kind_a_change_finds_its_own() {
     assert_eq!(again(&[1.0, 2.0, 3.0], vec![radius(0, 9.0), radius(0, 8.0), radius(2, 7.0)], &[3.0, 2.0, 1.0]), (vec![7.0, 2.0, 8.0], 0));
     // It changed one of them, and that is still the first.
     assert_eq!(again(&[1.0, 2.0], vec![radius(0, 9.0)], &[1.5, 2.0]), (vec![9.0, 2.0], 0));
-    assert_eq!(again(&[1.0, 2.0], vec![radius(1, 9.0)], &[1.5, 2.5]), (vec![1.5, 9.0], 0));
+    // It changed both: they may have changed places too.
+    assert_eq!(again(&[1.0, 2.0], vec![radius(1, 9.0)], &[1.5, 2.5]), (vec![1.5, 2.5], 1));
+    assert_eq!(again(&[1.0, 2.0, 3.0], vec![radius(1, 9.0)], &[1.5, 2.0, 3.5]), (vec![1.5, 9.0, 3.5], 0), "the one that stayed");
     // The first went and another came after the second: that is not the one.
     assert_eq!(again(&[1.0, 2.0], vec![radius(0, 9.0)], &[2.0, 3.0]), (vec![2.0, 3.0], 1));
     assert_eq!(again(&[1.0, 2.0], vec![radius(1, 9.0)], &[3.0, 1.0]), (vec![3.0, 1.0], 1));
@@ -459,6 +461,25 @@ fn among_parts_of_one_kind_a_change_finds_its_own() {
     assert_eq!(again(&[1.0, 1.0], vec![radius(1, 9.0)], &[1.0, 1.0]), (vec![1.0, 9.0], 0));
     let gone = Op::Remove { target: part(List::Initializers, 0, SPHERE) };
     assert_eq!(again(&[1.0, 2.0], vec![gone, radius(0, 9.0)], &[2.0, 1.0]), (vec![9.0], 0));
+}
+
+/// Two spheres told apart by a second setting, both changed and swapped.
+#[test]
+fn parts_that_changed_and_swapped_are_told_apart_by_their_other_settings() {
+    let speed = |i: usize, v: f64| set(part(List::Initializers, i, SPHERE), &["m_fSpeedMax"], Field::FloatInput(FloatIn::literal(v)));
+    let with = |sizes: &[f64], speeds: &[f64]| {
+        let mut f = balls(sizes);
+        speeds.iter().enumerate().for_each(|(i, v)| drop(speed(i, *v).apply(&mut f, Starts::ByGame).unwrap()));
+        f
+    };
+    let replay = |new: ParticleFile| {
+        let mut s = session_of(&with(&[1.0, 2.0], &[10.0, 20.0]), Starts::ByGame);
+        s.apply("a", vec![radius(0, 9.0)], &files()).unwrap();
+        let (s, lost) = Session::replay(PATH, s.start(), new.write().unwrap().into(), Starts::ByGame, s.saved(), &files()).unwrap();
+        (sizes(s.file()), lost.len())
+    };
+    assert_eq!(replay(with(&[2.5, 1.5], &[20.0, 10.0])), (vec![2.5, 9.0], 0));
+    assert_eq!(replay(with(&[2.5, 1.5], &[21.0, 11.0])), (vec![2.5, 1.5], 1), "nothing tells which it is");
 }
 
 #[test]

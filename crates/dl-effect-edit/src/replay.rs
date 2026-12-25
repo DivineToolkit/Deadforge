@@ -23,6 +23,11 @@ impl Row<'_> {
         let has = |(k, v): &(&str, NodeRef)| other.fields.iter().any(|(l, w)| k == l && same_values(*v, *w));
         self.name == other.name && self.fields.len() == other.fields.len() && self.fields.iter().all(has)
     }
+
+    /// How many settings are the same in both.
+    fn alike(&self, other: &Row) -> usize {
+        self.fields.iter().filter(|(k, v)| other.fields.iter().any(|(l, w)| k == l && same_values(*v, *w))).count()
+    }
 }
 
 /// What stands in the list of parts or children that `on` is about; an empty place is `None`.
@@ -42,7 +47,7 @@ fn children(file: &ParticleFile) -> Vec<Option<Row<'_>>> {
     file.system().children().iter().map(|c| Some(Row { name: c.name().unwrap_or_default().to_owned(), fields: c.fields().collect() })).collect()
 }
 
-/// Where the one at `i` of the old list stands in the new one, when sure: the unchanged ones first, the others by order between them.
+/// Where the one at `i` of the old list stands in the new one, when sure: the unchanged ones first, then the most alike.
 fn moved(old: &[Option<Row>], new: &[Option<Row>], i: usize) -> Option<usize> {
     let name = &old.get(i)?.as_ref()?.name;
     let of_name = |l: &[Option<Row>]| -> Vec<usize> { (0..l.len()).filter(|i| l.get(*i).and_then(Option::as_ref).is_some_and(|r| r.name == *name)).collect() };
@@ -61,7 +66,17 @@ fn moved(old: &[Option<Row>], new: &[Option<Row>], i: usize) -> Option<usize> {
     if let Some((_, b)) = kept.iter().find(|(a, _)| *a == i) {
         return Some(*b);
     }
-    let to = *free.get(rest.iter().position(|a| *a == i)?)?;
+    let to = match (rest.as_slice(), free.as_slice()) {
+        ([_], [b]) => *b,
+        _ => {
+            let alike = |a: usize, b: usize| old.get(a)?.as_ref().zip(new.get(b)?.as_ref()).map(|(a, b)| a.alike(b));
+            let to = *free.iter().max_by_key(|b| alike(i, **b))?;
+            let best = alike(i, to);
+            // As much like another, on either side: nothing tells which it is.
+            let is_sure = free.iter().all(|b| *b == to || alike(i, *b) < best) && rest.iter().all(|a| *a == i || alike(*a, to) < best);
+            is_sure.then_some(to)?
+        }
+    };
     kept.iter().all(|(a, b)| (*a < i) == (*b < to)).then_some(to)
 }
 
