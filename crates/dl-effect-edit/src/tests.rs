@@ -518,6 +518,11 @@ fn life_and_size_are_told_apart_when_both_values_change() {
     // The attribute counts for more than the value.
     let named = [(Some(4), 1.0), (Some(7), 2.0)];
     assert_eq!(replay(&named, 0, &[(Some(4), 2.0), (Some(7), 1.0)]), (vec![9.0, 1.0], 0));
+    // The only one left is it with another value, but not with another attribute.
+    assert_eq!(replay(&named, 1, &[(Some(4), 1.0), (Some(7), 2.5)]), (vec![1.0, 9.0], 0));
+    assert_eq!(replay(&named, 1, &[(Some(4), 1.0), (Some(16), 2.0)]), (vec![1.0, 2.0], 1));
+    assert_eq!(replay(&old[1..], 0, &[(Some(16), 2.0)]), (vec![2.0], 1));
+    assert_eq!(replay(&old[1..], 0, &[(None, 2.0)]), (vec![2.0], 1));
     // Two of one attribute with new values: not sure.
     assert_eq!(replay(&[(Some(7), 1.0), (Some(7), 2.0)], 0, &[(Some(7), 1.5), (Some(7), 2.5)]), (vec![1.5, 2.5], 1));
     // Twins changed in the same way go by order, others do not.

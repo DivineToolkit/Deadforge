@@ -77,6 +77,10 @@ fn moved(old: &[Option<Row>], new: &[Option<Row>], i: usize) -> Option<usize> {
     }
     let apart = |a: usize, b: usize| Some(old.get(a)?.as_ref()?.apart(new.get(b)?.as_ref()?));
     let least = free.iter().filter_map(|b| apart(i, *b)).min()?;
+    // The only one left is another part when it works on something else.
+    if rest.len() == 1 && least.0 > 0 {
+        return None;
+    }
     let near: Vec<usize> = free.into_iter().filter(|b| apart(i, *b) == Some(least)).collect();
     let first = *near.first()?;
     let rivals: Vec<usize> = rest.into_iter().filter(|a| apart(*a, first) <= Some(least)).collect();
