@@ -329,6 +329,11 @@ impl Troupe {
         self.models.iter().flatten().map(of).fold((!own, true), |a, b| (a.0 && b.0, a.1 && b.1))
     }
 
+    /// Whether one of its models moves its bones.
+    pub fn moves_bones(&self) -> bool {
+        self.models.iter().flatten().filter_map(|d| d.clips.as_ref()).any(|c| c.moves_bones(self.sequence))
+    }
+
     fn moment(&self, d: &Dressed, r: &ModelRecord) -> Option<Moment> {
         d.clips.as_ref()?.moment(self.sequence.or(usize::try_from(r.sequence).ok()), self.looping, r.time, r.rate)
     }

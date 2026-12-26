@@ -164,6 +164,13 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             if !whole {
                 faults.push((PartState::About, "its animation moves only its bones: what it does to shapes and materials is left out".into()));
             }
+            if troupe.moves_bones() {
+                faults.push((PartState::Unsure, "which frame of its animation the game shows at a moment is likely, not proven".into()));
+                if !in_turn {
+                    let why = "where it is seen through or fades, it is put in order by the box of the model as it was built, not as it moves";
+                    faults.push((PartState::About, why.into()));
+                }
+            }
             animated |= !all;
         }
         if surfaces.iter().filter_map(|s| stock.paints.get(*s)).any(|p| p.misses_glow(&troupe.names)) {

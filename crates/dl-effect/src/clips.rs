@@ -120,6 +120,15 @@ impl Clips {
         }
     }
 
+    /// Whether a sequence, or without a number any of them, moves a bone.
+    pub fn moves_bones(&self, sequence: Option<usize>) -> bool {
+        let clip = |s: &Sequence| matches!(s.shows, Shows::Clip(_));
+        match sequence {
+            Some(_) => self.known(sequence).and_then(|s| self.sequences.get(s)).is_some_and(clip),
+            None => self.sequences.iter().any(clip),
+        }
+    }
+
     /// Where a sequence is after `time`, at so many frames a second.
     pub fn moment(&self, sequence: Option<usize>, looping: bool, time: f32, rate: f32) -> Option<Moment> {
         let sequence = self.known(sequence)?;
@@ -231,6 +240,8 @@ mod tests {
         assert_eq!([part(Some(0), false, 1.0), part(Some(0), false, 5.0), part(Some(0), true, 2.5)], [Some((0, 0.5)), Some((0, 1.0)), Some((0, 0.25))]);
         assert_eq!([part(Some(1), false, 2.5), part(Some(9), false, 1.0), part(None, false, f32::NAN)], [Some((1, 0.25)), Some((0, 0.5)), Some((0, 0.0))]);
         assert_eq!([c.plays(Some(0)), c.plays(Some(1)), c.plays(None)], [(true, true), (false, true), (false, true)]);
+        let c = clips(vec![sequence("still", false, Shows::Rest), sequence("run", false, Shows::Clip(0))]);
+        assert_eq!([Some(0), Some(1), Some(7), None].map(|n| c.moves_bones(n)), [false, true, false, true]);
         assert_eq!(clips(Vec::new()).moment(Some(0), false, 1.0, 1.0), None);
     }
 
