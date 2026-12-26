@@ -13,7 +13,7 @@ import type { Edit } from "./useEdit";
 const START = { many: 5, apart: 20 };
 
 export default function FixedPlaces({ doc, edit, placed }: { doc: Doc; edit: Edit; placed: (at: Fit | null) => void }) {
-  const { fixed, others, movers, fast, is_counted, is_from_file } = doc.places;
+  const { fixed, others, movers, fast, is_counted, is_from_file, is_look, at_once } = doc.places;
   const partsAt = (list: string, at: number[]) => {
     const l = doc.lists.find((x) => x.list === list);
     return l?.parts.filter((p) => at.includes(p.index)).map((p) => ({ name: plainName(p.class), target: onPart(l, p), enabled: p.enabled })) ?? [];
@@ -120,6 +120,12 @@ export default function FixedPlaces({ doc, edit, placed }: { doc: Doc; edit: Edi
               </p>
             )}
           </>
+        )}
+        {is_look && <p className="fxe-note">This effect makes the look of a status effect on a hero, so fixed places may do nothing here.</p>}
+        {at_once > 0 && (
+          <p className="fxe-note">
+            {at_once === 1 ? "One particle is there before the others come and takes the first place" : `${at_once} particles are there before the others come and take the first places`} too, so two particles can start on the same place.
+          </p>
         )}
         {said && (
           <p className="fxe-bad" role="alert">
