@@ -115,7 +115,7 @@ mod tests {
     use crate::info::{Draws, Renderer};
     use crate::open::{order_of_systems, take_turns, PLAIN};
     use crate::testutil::{arr, class, effect, int, obj, yes};
-    use s2_kv3::Node;
+    use s2_kv3::{Node, Val, WireType};
 
     const NONE: Features = Features {
         trail: false,
@@ -131,32 +131,62 @@ mod tests {
         hsv: false,
     };
     const SMOKE: Features = Features { layers: 1, ..NONE };
-    const SPLATTER: Features = Features { normal: true, layers: 2, ..NONE };
+    const SPLATTER: Features = Features { normal: true, ..SMOKE };
     const BODY: Features = Features { layers: 2, ..NONE };
+
+    const KNOWN: [(&str, usize, [u64; 3]); 19] = [
+        ("abilities/nano/nano_cat_form_start_glow", 0, [0, 0, 0]),
+        ("abilities/nano/nano_cat_form_start_smoke_instant", 0, [8, 128, 256]),
+        ("npc/tier3boss/tier3_boss_death_smoke", 0, [0, 0, 0]),
+        ("npc/tier3boss/tier3_boss_death_emissive_stretch", 0, [9, 132, 260]),
+        ("generic/koth_comet_drop_endcap_dark_stretch", 0, [9, 132, 260]),
+        ("generic/koth_comet_drop_endcap_pulse", 0, [16, 256, 512]),
+        ("abilities/shiv/shiv_transform_leap_impact_beam", 1, [1, 4, 4]),
+        ("abilities/familiar/familiar_naptime_spotlight_glow", 2, [8, 128, 256]),
+        ("abilities/abrams/abrams_leap_impact_paper", 0, [2, 8, 8]),
+        ("abilities/abrams/abrams_leap_impact_beam", 0, [17, 260, 516]),
+        ("modifiers/electric_ball_main", 0, [160, 0, 0]),
+        ("abilities/rupture_a0", 0, [320, 0, 0]),
+        ("abilities/pocket/pocket_affliction_aoe_splatter", 0, [10, 136, 264]),
+        ("abilities/pocket/pocket_affliction_aoe_splatter_body", 0, [10, 136, 264]),
+        ("abilities/pocket/pocket_affliction_aoe_miasma", 0, [8, 128, 256]),
+        ("abilities/pocket/pocket_affliction_aoe_pulse", 0, [8, 128, 256]),
+        ("abilities/pocket/pocket_affliction_aoe_body_cast", 0, [16, 256, 512]),
+        ("abilities/pocket/pocket_affliction_aoe_ring", 0, [0, 0, 0]),
+        ("abilities/space_laser_glow_e", 0, [320, 0, 0]),
+    ];
 
     #[test]
     fn the_keys_are_those_worked_out_from_the_game() {
         let of = |f: Features| (f.combos(), f.key(0));
         assert_eq!(of(SMOKE), ([8, 128, 256], 0x5d21_c6bc_19e5));
-        assert_eq!(of(SPLATTER), ([18, 264, 520], 0x0aaf_dc52_8524));
+        assert_eq!(of(SPLATTER), ([10, 136, 264], 0xb8a5_6e91_c312));
         assert_eq!(of(BODY), ([16, 256, 512], 0xf4f3_ad4d_1b30));
         assert_eq!(of(NONE), ([0, 0, 0], 0x66d8_16a4_e9f6));
         assert_eq!(Features { trail: true, ..NONE }.combos(), [1, 4, 4]);
         let first: Vec<u64> = (0..64).filter(|n| SPLATTER.key(*n) < SMOKE.key(*n)).collect();
-        assert_eq!(first, [0, 1, 4, 11, 13, 14, 15, 16, 18, 19, 22, 23, 24, 26, 30, 32, 34, 36, 43, 45, 49, 50, 52, 53, 56, 57, 59, 60, 62]);
+        let known =
+            [1, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 28, 30, 34, 36, 43, 44, 47, 48, 50, 52, 53, 56, 57, 59, 60, 61, 62];
+        assert_eq!(first, known);
     }
 
     #[test]
     fn a_renderer_turns_on_what_its_file_says() {
+        // Below 0: that kind, switched off.
+        let entry = |k: &i64| match k {
+            0.. => obj(vec![("m_nTextureType", int(*k))]),
+            _ => obj(vec![("m_nTextureType", int(-k)), ("m_bEnabled", Node::new(WireType::False, Val::None))]),
+        };
         let of = |strip: bool, blend: &str, textures: &[i64], mut more: Vec<(&'static str, Node)>| {
-            let entries = textures.iter().map(|k| obj(vec![("m_nTextureType", int(*k))])).collect();
+            let entries = textures.iter().map(entry).collect();
             more.push(("m_vecTexturesInput", arr(entries)));
             let bytes = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", more)]))]);
             Features::of(&ParticleFile::read(&bytes).unwrap(), 0, strip, blend)
         };
         assert_eq!(of(false, "alpha", &[], vec![]), Some(NONE));
         assert_eq!(of(false, "alpha", &[0, 3], vec![]), Some(SMOKE));
-        assert_eq!(of(false, "alpha", &[0, 5, 0, 1], vec![]), Some(SPLATTER));
+        assert_eq!(of(false, "alpha", &[0, 5, 1], vec![]), Some(SPLATTER));
+        assert_eq!(of(false, "alpha", &[-1, 0, -5, 3, -4, -6], vec![]), Some(SMOKE), "what is switched off does not count");
         assert_eq!(of(true, "alpha", &[0, 5, 0, 1], vec![]), Some(Features { trail: true, ..BODY }), "a trail has no map of normals");
         assert_eq!(of(false, "add", &[0; 9], vec![]), Some(Features { layers: 4, ..NONE }));
         assert_eq!(of(true, "alpha", &[0, 0, 6, 7, 8, 9], vec![]), Some(Features { motion: true, harmonics: true, ..SMOKE }));
@@ -182,11 +212,35 @@ mod tests {
             all.map(|r| r.turn)
         };
         assert_eq!(turns(None), [1, 2, 3, 4, 0], "as in the file");
-        assert_eq!(turns(Some(0)), [1, 3, 2, 4, 0]);
-        assert_eq!(turns(Some(2)), [1, 2, 3, 4, 0]);
+        assert_eq!(turns(Some(1)), [1, 3, 2, 4, 0]);
+        assert_eq!(turns(Some(0)), [1, 2, 3, 4, 0]);
         let guessed = |a, b, shaders| order_of_systems(&[of(0, a, true), of(1, b, true)], |_| 1, shaders)[0].contains("a guess");
         assert!(guessed(Some(SMOKE), Some(SPLATTER), None) && !guessed(Some(SMOKE), Some(SPLATTER), Some(0)));
         assert!(guessed(Some(SMOKE), Some(SMOKE), Some(0)) && guessed(Some(SMOKE), None, Some(0)));
+    }
+
+    struct Pack(s2_vpk::VpkArchive);
+    impl crate::Files for Pack {
+        fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+            self.0.read(self.0.get(path).ok_or("not found")?).map_err(|e| e.to_string())
+        }
+        fn has(&self, path: &str) -> bool {
+            self.0.get(path).is_some()
+        }
+    }
+
+    /// The same numbers as read off the files by hand.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn renderers_of_the_game_turn_on_what_was_read_off_their_files() {
+        let install = s2_testkit::Corpus::open().unwrap().install().clone();
+        let pack = std::sync::Arc::new(Pack(s2_vpk::VpkArchive::open(install.game_vpk()).unwrap()));
+        for (path, index, combos) in KNOWN {
+            let path = format!("particles/{path}.vpcf_c");
+            let info = crate::Effect::open(&path, pack.clone(), None, None, crate::Role::default()).unwrap().info;
+            let r = info.renderers.iter().find(|r| r.index == index).unwrap();
+            assert_eq!(r.features.map(Features::combos), Some(combos), "{path}");
+        }
     }
 
     /// Only the features: the numbers of the two programs are in no file that can be read here.
