@@ -494,7 +494,7 @@ mod tests {
         let differs = |x: &[u8], y: &[u8]| classify(&file(x), &file(y)) == Verdict::Different("block 0 RERL: references differ".into());
         let ab = write(&[a.clone(), b.clone()]);
         assert!(differs(&ab, &write(&[b.clone(), a.clone()])));
-        assert!(differs(&ab, &write(&[a.clone()])));
+        assert!(differs(&ab, &write(std::slice::from_ref(&a))));
         assert!(differs(&ab, &write(&[a.clone(), ExtRef { id: b.id ^ 1, name: b.name.clone() }])));
         assert!(differs(&ab, &[1, 2, 3]));
         assert!(differs(&[1, 2, 3], &ab));
