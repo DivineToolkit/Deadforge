@@ -9,6 +9,7 @@ mod figure;
 pub mod info;
 mod motion;
 mod open;
+mod order;
 pub mod packet;
 mod paint;
 mod points;

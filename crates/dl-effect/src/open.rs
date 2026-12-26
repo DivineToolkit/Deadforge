@@ -18,6 +18,7 @@ use crate::info::{
     Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Refract, Relief, Renderer,
     Surface, Table, TableState, Texture, TextureUse,
 };
+use crate::order::{Features, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
 use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
@@ -104,6 +105,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         props.clocks.extend(d.clock().map(|c| (d.index, c)));
         let relief =
             d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
+        let features = Features::of(&now, d.index, d.strip.is_some(), d.blend());
         let refraction = d.settings.refraction;
         // The shader's rules turn it off beside a map of normals.
         let refract = refraction.filter(|_| d.settings.normal_map.is_none()).map(|r| Refract { solid: r.solid });
@@ -124,7 +126,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             }
         }
         let glow = is_glow(&now, d.index);
-        renderers.push(Renderer { index: first + r.index, system: number, lit, glow, relief, refract, ..r });
+        renderers.push(Renderer { index: first + r.index, system: number, features, lit, glow, relief, refract, ..r });
     }
     let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == "add");
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
@@ -271,11 +273,12 @@ fn is_glow(file: &ParticleFile, index: usize) -> bool {
 }
 
 /// A renderer without textures of its own.
-const PLAIN: Renderer = Renderer {
+pub(crate) const PLAIN: Renderer = Renderer {
     index: 0,
     system: 0,
     turn: 0,
     late: false,
+    features: None,
     in_turn: false,
     blend: "alpha",
     orientation: 0,
@@ -306,7 +309,7 @@ impl Effect {
         let file = read(path, &*files)?;
         let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?.with_snapshot(|path| snapshot(path, &*files));
         let Opened { mut system, mut lists, mut renderers } = open(&file, &program, &mut stock, 0, 0);
-        take_turns(&mut renderers, |_| 0);
+        take_turns(&mut renderers, |_| 0, SHADERS_BEFORE);
         add_settings(&file, &mut lists);
         let children: Vec<Child> = file.system().children().iter().map(|c| child(c, &*files)).collect();
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
@@ -440,8 +443,8 @@ impl Joint {
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
         let depth = |s: usize| members.get(s).map_or(0, |m| m.place.len());
-        take_turns(&mut renderers, depth);
-        let unproven = order_of_systems(&renderers, depth);
+        take_turns(&mut renderers, depth, SHADERS_BEFORE);
+        let unproven = order_of_systems(&renderers, depth, SHADERS_BEFORE);
         if whole.systems().iter().any(|s| s.program.measures()) {
             stock.measure();
         }
@@ -501,15 +504,20 @@ fn why_lowered(lists: &[PartList], out: &mut Vec<Lowered>) {
     }
 }
 
-/// The game sets sprites and trails aside where that looks safe to it, and draws them last: parents before children.
-fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> usize) {
+fn key(r: &Renderer, shaders: Option<u64>) -> Option<u64> {
+    Some(r.features?.key(shaders?))
+}
+
+/// The game sets sprites and trails aside where that looks safe to it, and draws them last: parents before children,
+/// those of one depth by a number of their material. One with a shader of its own has none that is known.
+pub(crate) fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> usize, shaders: Option<u64>) {
     let mut order: Vec<&mut Renderer> = renderers.iter_mut().collect();
-    order.sort_by_key(|r| (r.late, if r.late { depth(r.system) } else { 0 }));
+    order.sort_by_key(|r| (r.late, if r.late { (depth(r.system), key(r, shaders).unwrap_or(u64::MAX)) } else { (0, 0) }));
     order.into_iter().enumerate().for_each(|(turn, r)| r.turn = turn);
 }
 
 /// Several systems over each other: the trace says which begins, not that it holds in the main view.
-fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> usize) -> Vec<String> {
+pub(crate) fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> usize, shaders: Option<u64>) -> Vec<String> {
     let flat = || renderers.iter().filter(|r| matches!(r.draws, Draws::Sprites | Draws::Strips));
     let first = flat().next().map(|r| r.system);
     let several = flat().any(|r| Some(r.system) != first);
@@ -518,7 +526,8 @@ fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> usize) -> V
         return Vec::new();
     }
     let late: Vec<(usize, &Renderer)> = flat().filter(|r| r.late).map(|r| (depth(r.system), r)).collect();
-    let tied = |(d, r): &(usize, &Renderer)| late.iter().any(|(e, o)| d == e && r.system != o.system);
+    let known = |a: &Renderer, b: &Renderer| matches!((key(a, shaders), key(b, shaders)), (Some(a), Some(b)) if a != b);
+    let tied = |(d, r): &(usize, &Renderer)| late.iter().any(|(e, o)| d == e && r.system != o.system && !known(r, o));
     let guessed = late.iter().any(|l| !ANY_ORDER.contains(&l.1.blend) && tied(l));
     let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
     let guess = " For those started at the same depth it is a guess: here they lie in the order of the file.";
@@ -550,7 +559,7 @@ fn is_lit(file: &ParticleFile, index: usize) -> bool {
 }
 
 /// What a renderer stores for a field.
-fn stored(file: &ParticleFile, index: usize, field: &str) -> Option<Value> {
+pub(crate) fn stored(file: &ParticleFile, index: usize, field: &str) -> Option<Value> {
     let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index);
     renderer.and_then(|f| f.typed().ok()?.get(field).ok()?)
 }
@@ -635,6 +644,7 @@ fn judge_refract(p: &mut Part, bumps: bool) {
         lower(p, PartState::Unsure, "that its map of normals counts and it bends nothing is likely, not proven".into());
         return;
     }
+    lower(p, PartState::About, "where it is half clear the game draws only some of its points, which is left out".into());
 }
 
 /// Names what the page's own drawing does otherwise than the game, or by a rule that is not proven.
@@ -983,6 +993,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         system: 0,
         turn: 0,
         late: false,
+        features: None,
         in_turn: false,
         blend: d.blend(),
         orientation: d.orientation(),

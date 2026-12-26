@@ -1,0 +1,234 @@
+//! In which order the game draws waiting sprites of the same depth: by a number of their material, the least first.
+
+use s2_particle::typed::{ObjectValue, Value};
+use s2_particle::ParticleFile;
+
+use crate::open::stored;
+
+/// How many shader files the game had loaded before that of the sprites, one number for all effects. No file holds it:
+/// it is read off pictures of the game. Without it they lie in the order of the file.
+pub(crate) const SHADERS_BEFORE: Option<u64> = None;
+
+/// What a renderer turns on in the shader of the sprites.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Features {
+    pub trail: bool,
+    pub normal: bool,
+    pub motion: bool,
+    /// Textures over the first, at most 4.
+    pub layers: u64,
+    pub harmonics: bool,
+    pub reverse_depth: bool,
+    pub no_depth: bool,
+    pub mod2x: bool,
+    pub lighten: bool,
+    pub refract: bool,
+    pub hsv: bool,
+}
+
+impl Features {
+    /// Of a renderer as particles.dll `2D1AE0` sets it up; `None` for one with a shader of its own.
+    pub fn of(file: &ParticleFile, index: usize, strip: bool, blend: &str) -> Option<Features> {
+        let on = |field: &str| matches!(stored(file, index, field), Some(Value::Bool(true)));
+        if matches!(stored(file, index, "m_nShaderType"), Some(Value::Enum(e)) if e.value != 0) {
+            return None;
+        }
+        let kinds: Vec<i64> = match stored(file, index, "m_vecTexturesInput") {
+            Some(Value::List(all)) => all.iter().filter_map(kind).collect(),
+            _ => Vec::new(),
+        };
+        let has = |k: i64| kinds.contains(&k);
+        let own = kinds.iter().filter(|k| **k < 5).count() as u64;
+        let sums = blend == "lighten";
+        let no_depth = !sums && on("m_bDisableZBuffering");
+        let all = Features {
+            trail: strip,
+            normal: !strip && has(5),
+            motion: has(6),
+            layers: own.saturating_sub(1).min(4),
+            harmonics: [7, 8, 9].into_iter().all(has),
+            reverse_depth: !sums && !no_depth && on("m_bReverseZBuffering"),
+            no_depth,
+            mod2x: blend == "mod2x",
+            lighten: sums,
+            refract: on("m_bRefract"),
+            hsv: matches!(stored(file, index, "m_nHSVShiftControlPoint"), Some(Value::Int(p)) if p >= 0),
+        };
+        Some(all.settled())
+    }
+
+    /// Without what the shader's rules turn off, in their order.
+    fn settled(mut self) -> Features {
+        self.harmonics &= !self.normal;
+        self.trail &= !self.normal && !self.harmonics;
+        self.refract &= !self.normal && !self.harmonics;
+        self.harmonics &= self.layers > 0;
+        self
+    }
+
+    /// The numbers of the material's features and of its vertex and pixel program.
+    fn combos(self) -> [u64; 3] {
+        let sum = |all: &[(bool, u64)]| all.iter().filter(|a| a.0).map(|a| a.1).sum::<u64>();
+        let Features { trail, normal, motion, layers, harmonics, reverse_depth, no_depth, mod2x, lighten, refract, hsv } = self;
+        let states = [(reverse_depth, 80), (no_depth, 160), (mod2x, 320), (lighten, 640), (refract, 1280), (hsv, 2560)];
+        [
+            sum(&[(trail, 1), (normal, 2), (motion, 4), (harmonics, 40)]) + 8 * layers + sum(&states),
+            sum(&[(trail, 4), (normal, 8), (motion, 16), (harmonics, 32), (refract, 64)]) + 128 * layers,
+            sum(&[(trail, 4), (normal, 8), (refract, 16), (motion, 32), (hsv, 64), (harmonics, 128)]) + 256 * layers,
+        ]
+    }
+
+    /// What the game sorts by, as much of it as counts (materialsystem2 `B790`, `14AB0`).
+    pub fn key(self, shaders_before: u64) -> u64 {
+        let first = mixed(shaders_before.wrapping_add(1));
+        let all = self.combos().into_iter().fold(first, |h, c| {
+            let more = mixed(c).wrapping_add(h << 6).wrapping_add(h >> 2).wrapping_add(0x9E37_79B9_7F4A_7C15);
+            more ^ h
+        });
+        all & 0xFFFF_FFFF_FFFF
+    }
+}
+
+/// The kind of a texture that is on.
+fn kind(entry: &Value) -> Option<i64> {
+    let Value::Object(o) = entry else { return None };
+    let on = !matches!(o.get("m_bEnabled"), Some(Value::Bool(false)));
+    on.then(|| number(o, "m_nTextureType"))
+}
+
+fn number(o: &ObjectValue, field: &str) -> i64 {
+    match o.get(field) {
+        Some(Value::Enum(e)) => e.value,
+        _ => 0,
+    }
+}
+
+fn mixed(x: u64) -> u64 {
+    let x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::info::{Draws, Renderer};
+    use crate::open::{order_of_systems, take_turns, PLAIN};
+    use crate::testutil::{arr, class, effect, int, obj, yes};
+    use s2_kv3::Node;
+
+    const NONE: Features = Features {
+        trail: false,
+        normal: false,
+        motion: false,
+        layers: 0,
+        harmonics: false,
+        reverse_depth: false,
+        no_depth: false,
+        mod2x: false,
+        lighten: false,
+        refract: false,
+        hsv: false,
+    };
+    const SMOKE: Features = Features { layers: 1, ..NONE };
+    const SPLATTER: Features = Features { normal: true, layers: 2, ..NONE };
+    const BODY: Features = Features { layers: 2, ..NONE };
+
+    #[test]
+    fn the_keys_are_those_worked_out_from_the_game() {
+        let of = |f: Features| (f.combos(), f.key(0));
+        assert_eq!(of(SMOKE), ([8, 128, 256], 0x5d21_c6bc_19e5));
+        assert_eq!(of(SPLATTER), ([18, 264, 520], 0x0aaf_dc52_8524));
+        assert_eq!(of(BODY), ([16, 256, 512], 0xf4f3_ad4d_1b30));
+        assert_eq!(of(NONE), ([0, 0, 0], 0x66d8_16a4_e9f6));
+        assert_eq!(Features { trail: true, ..NONE }.combos(), [1, 4, 4]);
+        let first: Vec<u64> = (0..64).filter(|n| SPLATTER.key(*n) < SMOKE.key(*n)).collect();
+        assert_eq!(first, [0, 1, 4, 11, 13, 14, 15, 16, 18, 19, 22, 23, 24, 26, 30, 32, 34, 36, 43, 45, 49, 50, 52, 53, 56, 57, 59, 60, 62]);
+    }
+
+    #[test]
+    fn a_renderer_turns_on_what_its_file_says() {
+        let of = |strip: bool, blend: &str, textures: &[i64], mut more: Vec<(&'static str, Node)>| {
+            let entries = textures.iter().map(|k| obj(vec![("m_nTextureType", int(*k))])).collect();
+            more.push(("m_vecTexturesInput", arr(entries)));
+            let bytes = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", more)]))]);
+            Features::of(&ParticleFile::read(&bytes).unwrap(), 0, strip, blend)
+        };
+        assert_eq!(of(false, "alpha", &[], vec![]), Some(NONE));
+        assert_eq!(of(false, "alpha", &[0, 3], vec![]), Some(SMOKE));
+        assert_eq!(of(false, "alpha", &[0, 5, 0, 1], vec![]), Some(SPLATTER));
+        assert_eq!(of(true, "alpha", &[0, 5, 0, 1], vec![]), Some(Features { trail: true, ..BODY }), "a trail has no map of normals");
+        assert_eq!(of(false, "add", &[0; 9], vec![]), Some(Features { layers: 4, ..NONE }));
+        assert_eq!(of(true, "alpha", &[0, 0, 6, 7, 8, 9], vec![]), Some(Features { motion: true, harmonics: true, ..SMOKE }));
+        assert_eq!(of(true, "alpha", &[0, 7, 8, 9], vec![]), Some(NONE), "off by a later rule, and what it turned off stays so");
+        assert_eq!(of(false, "alpha", &[0, 7, 8], vec![]), Some(NONE), "all three or none");
+        let depth = || vec![("m_bDisableZBuffering", yes()), ("m_bReverseZBuffering", yes())];
+        assert_eq!(of(false, "mod2x", &[0], depth()), Some(Features { mod2x: true, no_depth: true, ..NONE }));
+        assert_eq!(of(false, "lighten", &[0], depth()), Some(Features { lighten: true, ..NONE }));
+        assert_eq!(
+            of(false, "alpha", &[0], vec![("m_bRefract", yes()), ("m_nHSVShiftControlPoint", int(0))]),
+            Some(Features { refract: true, hsv: true, ..NONE })
+        );
+        assert_eq!(of(false, "alpha", &[0, 5], vec![("m_bRefract", yes())]), Some(Features { normal: true, ..NONE }));
+        assert_eq!(of(false, "alpha", &[0], vec![("m_nShaderType", int(1))]), None);
+    }
+
+    #[test]
+    fn the_number_decides_only_among_those_that_wait_at_one_depth() {
+        let of = |system, features, late| Renderer { system, features, late, draws: Draws::Sprites, ..PLAIN };
+        let turns = |shaders| {
+            let mut all = [of(0, Some(BODY), true), of(1, Some(SMOKE), true), of(2, Some(SPLATTER), true), of(3, None, true), of(4, Some(SMOKE), false)];
+            take_turns(&mut all, |s| s.min(1), shaders);
+            all.map(|r| r.turn)
+        };
+        assert_eq!(turns(None), [1, 2, 3, 4, 0], "as in the file");
+        assert_eq!(turns(Some(0)), [1, 3, 2, 4, 0]);
+        assert_eq!(turns(Some(2)), [1, 2, 3, 4, 0]);
+        let guessed = |a, b, shaders| order_of_systems(&[of(0, a, true), of(1, b, true)], |_| 1, shaders)[0].contains("a guess");
+        assert!(guessed(Some(SMOKE), Some(SPLATTER), None) && !guessed(Some(SMOKE), Some(SPLATTER), Some(0)));
+        assert!(guessed(Some(SMOKE), Some(SMOKE), Some(0)) && guessed(Some(SMOKE), None, Some(0)));
+    }
+
+    /// Only the features: the numbers of the two programs are in no file that can be read here.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn the_features_count_as_the_shader_lists_them() {
+        let install = s2_testkit::Corpus::open().unwrap().install().clone();
+        let packs = [install.root().join("game/citadel"), install.core_dir().to_path_buf()];
+        let packs = packs.map(|d| s2_vpk::VpkArchive::open(d.join("shaders_pc_dir.vpk")).unwrap());
+        let info = s2_material::shader::ShaderInfo::load(&packs.each_ref(), "spritecard.vfx").unwrap();
+        let (mut place, mut all) = (1, Vec::new());
+        for f in &info.features {
+            all.push((f.name.as_str(), place));
+            place *= f.max - f.min + 1;
+        }
+        let one = |f: Features| f.combos()[0];
+        let known = [
+            ("F_DRAW_AS_TRAIL", one(Features { trail: true, ..NONE })),
+            ("F_NORMAL_MAP", one(Features { normal: true, ..NONE })),
+            ("F_MOTION_VECTORS", one(Features { motion: true, ..NONE })),
+            ("F_TEXTURE_LAYERS", one(SMOKE)),
+            ("F_SPHERICAL_HARMONIC_LIGHTING", one(Features { harmonics: true, ..NONE })),
+            ("F_REVERSE_DEPTH", one(Features { reverse_depth: true, ..NONE })),
+            ("F_DISABLE_DEPTHTEST", one(Features { no_depth: true, ..NONE })),
+            ("F_MOD2X", one(Features { mod2x: true, ..NONE })),
+            ("F_LIGHTEN_MODE", one(Features { lighten: true, ..NONE })),
+            ("F_REFRACT", one(Features { refract: true, ..NONE })),
+            ("F_HSV_SHIFT", one(Features { hsv: true, ..NONE })),
+        ];
+        assert_eq!(all, known);
+        let rules: Vec<_> =
+            info.rules.iter().map(|r| (r.rule.as_str(), r.extra[0], r.features.iter().map(|f| &f[2..]).collect::<Vec<_>>().join(" "))).collect();
+        let [one, needs] = ["VFX_RULE_ALLOW_NUM", "VFX_RULE_REQUIRES"];
+        let of = |rule, features: &str| (rule, 1, features.to_owned());
+        let harmonics = "SPHERICAL_HARMONIC_LIGHTING";
+        assert_eq!(
+            rules,
+            [
+                of(one, &format!("NORMAL_MAP {harmonics} DRAW_AS_TRAIL")),
+                of(one, &format!("NORMAL_MAP {harmonics} REFRACT")),
+                of(needs, &format!("{harmonics} TEXTURE_LAYERS"))
+            ]
+        );
+    }
+}
