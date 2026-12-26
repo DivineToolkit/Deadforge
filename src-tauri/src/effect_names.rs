@@ -58,12 +58,54 @@ fn read(file: &[u8]) -> Option<Value> {
     s2_resource::kv3::data_document(file, Default::default()).ok().map(|d| d.to_value())
 }
 
-/// The effects named anywhere in `text`.
+/// The effects named anywhere in `text`, each as one word and as all of its string: a path may hold spaces.
 fn mentioned(text: &str) -> Vec<String> {
     let text = text.to_lowercase();
     let part = |c: char| c.is_alphanumeric() || "_-./\\".contains(c);
-    let ends = text.match_indices(".vpcf").map(|(i, x)| i + x.len());
-    ends.map(|end| compiled(text[..end].rsplit(|c| !part(c)).next().unwrap_or_default().trim_start_matches('/'))).collect()
+    let mut all = Vec::new();
+    for (i, x) in text.match_indices(".vpcf") {
+        let (name, rest) = text.split_at(i + x.len());
+        let more = rest.split(|c: char| !(c.is_alphanumeric() || "_-./".contains(c))).next().unwrap_or_default();
+        if !["", "_c"].contains(&more.trim_end_matches('.')) {
+            continue;
+        }
+        let word = name.rsplit(|c| !part(c)).next().unwrap_or_default();
+        let string = name.rsplit(|c: char| "\"'`:".contains(c) || c.is_control()).next().unwrap_or_default().trim();
+        all.push(compiled(word.trim_start_matches('/')));
+        if string != word {
+            all.push(compiled(string.trim_start_matches('/')));
+        }
+    }
+    all
+}
+
+/// A script or style without its comments. What is not surely one stays.
+fn without_comments(text: &str) -> String {
+    let (mut out, mut rest) = (String::with_capacity(text.len()), text);
+    let mut quote = None;
+    while let Some(c) = rest.chars().next() {
+        let before = out.chars().next_back().unwrap_or('\n');
+        let end = match quote {
+            None if rest.starts_with("/*") => rest.get(2..).and_then(|r| r.find("*/")).map(|i| i + 4),
+            None if rest.starts_with("//") && (before.is_whitespace() || ";{}(),".contains(before)) => Some(rest.find('\n').unwrap_or(rest.len())),
+            _ => None,
+        };
+        if let Some(end) = end {
+            out.push(' ');
+            rest = &rest[end..];
+            continue;
+        }
+        match quote {
+            Some(q) if c == q || (c == '\n' && q != '`') => quote = None,
+            None if "\"'`".contains(c) => quote = Some(c),
+            _ => {}
+        }
+        // What follows a backslash ends no string and starts no comment.
+        let taken = c.len_utf8() + if c == '\\' { rest[1..].chars().next().map_or(0, char::len_utf8) } else { 0 };
+        out.push_str(&rest[..taken]);
+        rest = &rest[taken..];
+    }
+    out
 }
 
 /// Every effect named in `v`, with the way to it.
@@ -85,17 +127,23 @@ fn named(v: &Value, way: &mut Vec<String>, out: &mut dyn FnMut(&[String], String
 }
 
 /// The effects that a file which is none names: a model, a clip, a layout. Not every kind lists them as resources, so each block is read.
-fn started_by(file: &[u8]) -> Vec<String> {
-    let Ok(res) = Resource::parse(file) else { return mentioned(&String::from_utf8_lossy(file)) };
+fn started_by(path: &str, file: &[u8]) -> Vec<String> {
+    let code = [".vjs_c", ".vts_c", ".vcss_c"].iter().any(|x| path.ends_with(x));
+    let text = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes);
+        mentioned(&if code { without_comments(&text).into() } else { text })
+    };
+    let Ok(res) = Resource::parse(file) else { return text(file) };
     let mut all = Vec::new();
     for (i, b) in res.blocks().iter().enumerate() {
-        let Some(bytes) = res.block(i) else { continue };
+        // The edit info says what the file was made from; the game does not start that.
+        let Some(bytes) = res.block(i).filter(|_| ![FourCC::REDI, FourCC::RED2].contains(&b.kind)) else { continue };
         if b.kind == FourCC::RERL {
             all.extend(rerl::read(bytes).unwrap_or_default().iter().filter(|r| r.name.ends_with(".vpcf")).map(|r| compiled(&r.name)));
         } else if let Ok(d) = s2_kv3::decode(bytes) {
             named(&d.to_value(), &mut Vec::new(), &mut |_, effect| all.push(effect));
         } else {
-            all.extend(mentioned(&String::from_utf8_lossy(bytes)));
+            all.extend(text(bytes));
         }
     }
     all
@@ -168,9 +216,9 @@ pub fn unplayed(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> Result
     // The slow part, only for what is left: other files of the mod, and names the game's own scripts give.
     let idle = |p: &str| [".vpcf_c", ".vtex_c", ".vsnd_c"].iter().any(|x| p.ends_with(x)) || is_script(p) || !p.ends_with("_c");
     if !new.is_empty() {
-        play(&mut new, &all, made.iter().filter(|(p, _)| !idle(p)).flat_map(|(_, b)| started_by(b)));
+        play(&mut new, &all, made.iter().filter(|(p, _)| !idle(p)).flat_map(|(p, b)| started_by(p, b)));
         for e in own.iter().filter(|e| !idle(&game_path(e.path()))) {
-            play(&mut new, &all, started_by(&layers.top().read(*e).map_err(|x| x.to_string())?));
+            play(&mut new, &all, started_by(&game_path(e.path()), &layers.top().read(*e).map_err(|x| x.to_string())?));
         }
     }
     if !new.is_empty() || !server.is_empty() {
@@ -393,6 +441,55 @@ mod tests {
         assert!(pack(&f, &h, false).unwrap_err().contains("found nothing"));
         let text = r#"$.Play("s2r://particles/New.vpcf", 1); x('particles/a-b.vpcf_c')"#;
         assert_eq!(super::mentioned(text), ["particles/new.vpcf_c", "particles/a-b.vpcf_c"]);
+        for other in ["particles/new.vpcfx", "particles/new.vpcf.bak", "particles/new.vpcf_cc", "particles/new.vpcf/a"] {
+            assert!(super::mentioned(other).is_empty(), "{other}");
+        }
+        assert_eq!(super::mentioned("It is particles/new.vpcf.").first().unwrap(), "particles/new.vpcf_c");
+    }
+
+    /// A compiled script: its text is a block as it is.
+    fn script(text: &str) -> (String, Vec<u8>) {
+        let mut f = s2_resource::ResourceBuf::new(1);
+        f.push(s2_resource::FourCC::DATA, text).unwrap();
+        ("panorama/scripts/hud.vjs_c".into(), f.encode())
+    }
+
+    #[test]
+    fn a_script_starts_what_it_names_outside_its_comments() {
+        let packs = |name: &str, text: &str| {
+            let (f, h) = with(vec![(file(name), effect([9, 0, 0])), script(text)]);
+            pack(&f, &h, false).is_ok()
+        };
+        let spaced = "particles/my new.vpcf";
+        assert!(packs(spaced, r#"$.Play("s2r://particles/my new.vpcf");"#));
+        let (f, h) = with(vec![(file(spaced), effect([9, 0, 0])), ("panorama/layout/hud.vxml_c".into(), layout(spaced))]);
+        assert!(pack(&f, &h, false).is_ok(), "the layout agrees");
+        for text in ["// particles/new.vpcf", "a(); // 'particles/new.vpcf'\nb();", "/* x\n'particles/new.vpcf' */ a();"] {
+            assert!(!packs(NEW, text), "{text}");
+        }
+        let kept = [
+            "/* x */ a('s2r://particles/new.vpcf')",
+            r#"a.replace(/\//g, "_"); b("particles/new.vpcf")"#,
+            r#"a.replace(/["]/g, ""); b("s2r://particles/new.vpcf")"#,
+            r#"a("/*"); b("particles/new.vpcf")"#,
+            r#"a("it\"s // so", "particles/new.vpcf")"#,
+            "a('//'); b('é particles/new.vpcf')",
+        ];
+        for text in kept {
+            assert!(packs(NEW, text), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_edit_info_of_a_model_starts_nothing() {
+        let model = |kind| {
+            let tree = data(&[("a", &[("name", NEW)])]);
+            let mut f = s2_resource::ResourceBuf::new(1);
+            f.push(kind, s2_resource::Resource::parse(&tree).unwrap().data().unwrap().to_vec()).unwrap();
+            let (d, h) = with(vec![(file(NEW), effect([9, 0, 0])), ("models/a.vmdl_c".into(), f.encode())]);
+            pack(&d, &h, false).is_ok()
+        };
+        assert!(model(s2_resource::FourCC::DATA) && !model(s2_resource::FourCC::RED2) && !model(s2_resource::FourCC::REDI));
     }
 
     /// `cargo test -p deadlock-tool the_installed_layouts -- --ignored --nocapture`
@@ -404,7 +501,7 @@ mod tests {
         let mut some = 0;
         for e in v.entries().into_iter().filter(|e| e.path().ends_with(".vxml_c")) {
             let bytes = v.read(e).unwrap();
-            let old = super::started_by(&bytes);
+            let old = super::started_by(e.path(), &bytes);
             let Some(first) = old.first() else { continue };
             some += 1;
             println!("{}: {old:?}", e.path());
