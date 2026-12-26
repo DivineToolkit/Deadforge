@@ -231,7 +231,8 @@ export const editList = (i: EditCounts) =>
     .join(", ");
 
 /** Home's card of the changes, from the same answer the bar at the top counts. */
-export function editsCard(open: boolean, s: { edits: number; counts?: EditCounts } | null): { edits: number; title: string; text: string } {
+export function editsCard(open: boolean, s: { edits: number; counts?: EditCounts } | null, failed?: string | null): { edits: number; title: string; text: string } {
+  if (open && failed) return { edits: 0, title: "Not counted", text: `Your changes could not be counted: ${failed}` };
   const edits = open ? (s?.edits ?? 0) : 0;
   const title = open && !s ? "Counting…" : `${edits} edit${edits === 1 ? "" : "s"}`;
   const text = !open ? "Open a mod to see your edits." : !s ? "" : !edits ? "Nothing changed yet." : s.counts ? editList(s.counts) : "";

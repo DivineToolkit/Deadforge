@@ -156,4 +156,6 @@ test("home counts what the bar counts", () => {
   // Before the answer is there it says so, not "0 edits".
   assert.equal(editsCard(true, null).title, "Counting…");
   assert.equal(editsCard(false, state).text, "Open a mod to see your edits.");
+  const failed = editsCard(true, null, "no answer");
+  assert.deepEqual([failed.title, failed.text], ["Not counted", "Your changes could not be counted: no answer"]);
 });

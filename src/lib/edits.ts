@@ -295,13 +295,19 @@ export function useModelSwaps(f: (targets: string[] | null) => void) {
 
 /** Edit count, unsaved flag and undo label, kept current. `epoch` = the opened VPK changed. */
 export function useEditState(epoch = 0): EditState | null {
+  return useEditAnswer(epoch).state;
+}
+
+/** The same, with why there is no answer. */
+export function useEditAnswer(epoch = 0): { state: EditState | null; failed: string | null } {
   const [s, setS] = useState<EditState | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     const load = () =>
       coreInvoke<EditState>("edit_state")
-        .then((x) => live && setS(x))
-        .catch(() => {});
+        .then((x) => live && (setS(x), setFailed(null)))
+        .catch((e) => live && (setS(null), setFailed(String(e))));
     void load();
     window.addEventListener("df-edits", load);
     return () => {
@@ -311,7 +317,7 @@ export function useEditState(epoch = 0): EditState | null {
   }, [epoch]);
   const [pending, setPendingNow] = useState(hasPending);
   useEffect(() => onPending(() => setPendingNow(hasPending())), []);
-  return s && pending ? { ...s, dirty: true } : s;
+  return { state: s && pending ? { ...s, dirty: true } : s, failed };
 }
 
 /** Several edits that count as one step for Ctrl+Z. */

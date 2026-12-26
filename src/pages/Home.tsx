@@ -5,7 +5,7 @@ import { recentVpks, type Opened, type Recent } from "./Browser";
 import { HeroArt } from "../components/ThemeArt";
 import { useSettings } from "../lib/settings";
 import { editsCard, type AddonsInfo } from "../lib/pack";
-import { useEditState } from "../lib/edits";
+import { useEditAnswer } from "../lib/edits";
 
 type Go = "browser" | "voicelines" | "vfx" | "mods";
 
@@ -95,7 +95,8 @@ export default function Home({
       .catch(() => setFound(null));
   }, [active, opened]);
 
-  const card = editsCard(opened != null, useEditState(epoch));
+  const answer = useEditAnswer(epoch);
+  const card = editsCard(opened != null, answer.state, answer.failed);
 
   return (
     <div className="home">
