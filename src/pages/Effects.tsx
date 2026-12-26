@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { closeEffect, indexEffects, listAbilities, listEffects, openEffect, openTogether, readTree, type Off } from "../effects/api";
+import AbilityEffect from "../components/AbilityEffect";
 import EffectEditor from "../effect-edit/EffectEditor";
 import EffectHero from "../effects/EffectHero";
 import EffectList from "../effects/EffectList";
@@ -147,6 +148,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     );
     return () => void (live = false);
   }, [epoch]);
+  const abilityNames = useMemo(() => new Map(abilities.map((a) => [a.code, a.name])), [abilities]);
   // Copies come and go with edits.
   useEffect(() => {
     if (!edits) return;
@@ -344,6 +346,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                 }}
               />
               <EffectUse uses={tree.uses} fault={tree.uses_fault} chosen={open.at.use} choose={(use) => void go({ ...open.at, use }, tree)} abilities={abilities} busy={busy} />
+              <AbilityEffect path={open.at.path} edits={edits} names={abilityNames} busy={busy} open={openPath} />
               {play.on_hero && <EffectHero hero={play.hero} names={names} choose={(hero) => void go({ ...open.at, hero }, tree)} busy={busy} />}
               {play.session != null && <EffectPoints info={play} hand={hand} setHand={setHand} />}
               {info && (

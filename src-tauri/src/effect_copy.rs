@@ -11,9 +11,12 @@ use serde::Serialize;
 use tauri::State;
 
 use super::effect_edit::{moment, put_all, refuse, starts, Moment, No, Now, Put, OWN};
+use super::particle_edit::MEANWHILE;
 use super::particle_edit::{without_look, Own, Under, VfxEdit};
-use super::{backups, held, view_of, AppState, Edits, Layers, View};
+use super::{ability_data, backups, change, held, view_of, AppState, Edits, Layers, View};
 
+/// In the folder of the mod: the copies that an ability starts, each below the ability's name.
+const BY_ABILITY: &str = "by_ability";
 const NOT_COPIED: &str = "The emitter was not copied.";
 const NOT_ADDED: &str = "The emitter was not added.";
 const NOT_TWICE: &str = "The emitter was not duplicated.";
@@ -26,7 +29,7 @@ fn children(bytes: &[u8]) -> Vec<(usize, String)> {
 }
 
 /// Every effect of the mod with the files it starts, a hidden one too. None of the game starts one of the mod's own.
-fn of_the_mod(view: &View, edits: &Edits) -> Vec<(String, BTreeSet<String>)> {
+pub(super) fn of_the_mod(view: &View, edits: &Edits) -> Vec<(String, BTreeSet<String>)> {
     let layers = view.layers();
     let of_mod = layers.entries().filter(|(o, _)| matches!(o, Origin::Mod) && !layers.opened_game()).map(|(_, e)| e.path().to_owned());
     let all: BTreeSet<String> = of_mod.chain(view.edits().into_keys()).filter(|p| p.ends_with(".vpcf_c")).collect();
@@ -37,14 +40,15 @@ fn of_the_mod(view: &View, edits: &Edits) -> Vec<(String, BTreeSet<String>)> {
     all.into_iter().map(|p| (p.clone(), started(&p))).collect()
 }
 
-/// The copies among the edits that no effect of the mod starts any more.
+/// The copies among the edits that no effect of the mod and no ability starts any more.
 pub fn left_over(layers: &Arc<Layers>, edits: &Edits) -> BTreeSet<String> {
     let mut left: BTreeSet<String> = edits.vfx_edits.keys().filter(|p| p.starts_with(OWN) && !layers.contains(p)).cloned().collect();
     if left.is_empty() {
         return left;
     }
     let all = of_the_mod(&view_of(layers.clone(), edits), edits);
-    let mut next: Vec<&String> = all.iter().filter(|(p, _)| !left.contains(p)).flat_map(|(_, s)| s).collect();
+    let named: Vec<String> = edits.data_edits.values().flat_map(|d| d.names.values()).flat_map(|f| f.values()).map(|n| compiled(n)).collect();
+    let mut next: Vec<&String> = all.iter().filter(|(p, _)| !left.contains(p)).flat_map(|(_, s)| s).chain(&named).collect();
     while let Some(p) = next.pop() {
         if left.remove(p) {
             next.extend(all.iter().filter(|(x, _)| x == p).flat_map(|(_, s)| s));
@@ -204,6 +208,39 @@ pub fn effect_edit_own(root: String, place: Vec<usize>, state: State<AppState>) 
     put_all(&state, first, NOT_COPIED, puts, None)?;
     let note = "What you had changed in this emitter before is in the copy, and still in the one the other effects start.";
     Ok(Made { path, notes: changed.then(|| note.to_owned()).into_iter().collect() })
+}
+
+/// Whether the copy at `path` was made for an ability, whose code knows its control points.
+pub(super) fn is_of_ability(path: &str) -> bool {
+    path.strip_prefix(OWN).and_then(|p| p.split('/').nth(1)) == Some(BY_ABILITY)
+}
+
+const DATA_GOES_TOO: &str = "Only this ability plays the copy. Your mod now holds the game's whole ability data as it is today, because the new name stands there. After a game update, open your saved changes and pack the mod again, or it keeps the old ability data.";
+
+/// Copies the effect that `ability` names in `field` into the mod and puts the copy's name there.
+#[tauri::command(async)]
+pub fn ability_effect_own(ability: String, field: String, state: State<AppState>) -> Result<Made, No> {
+    let _open = held(&state.effect_edit.0);
+    let not = |why: String| refuse(NOT_COPIED, &why, None);
+    let (_, layers, edits) = state.now().map_err(not)?;
+    let path = ability_data::current(&view_of(layers, &edits), &ability, &field).map_err(not)?;
+    let now = moment(&state, &path).map_err(|e| Refusal { said: format!("{NOT_COPIED} {}", e.said), ..e })?;
+    if path.starts_with(OWN) {
+        return Err(refuse(NOT_COPIED, "It is a copy of this mod already.", None).into());
+    }
+    let made = copy_of(&now, now.own(), NOT_COPIED)?;
+    let folder = format!("{}/{BY_ABILITY}", folder(&state, now.files.view()));
+    let new = free_path(&now.files, &[], &folder, &ability, &path);
+    let layers = now.files.view().layers().clone();
+    let put = change(&state, now.of, |e| {
+        if e.vfx_edits.contains_key(&new) || e.vfx_edits.get(&path).map(|x| &x.bytes) != now.edit.as_ref().map(|x| &x.bytes) {
+            return Err(MEANWHILE.into());
+        }
+        e.vfx_edits.insert(new.clone(), made);
+        ability_data::put(e, &layers, &ability, &field, Some(new.trim_end_matches("_c")))
+    });
+    put.map_err(not)?;
+    Ok(Made { path: new, notes: vec![DATA_GOES_TOO.into()] })
 }
 
 /// Copies the effect `from` into the mod and lets the emitter `path` start the copy.

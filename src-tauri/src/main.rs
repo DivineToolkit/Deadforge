@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
+mod ability_data;
 mod anim_graphs;
 mod anim_models;
 mod backups;
@@ -181,6 +182,8 @@ struct Edits {
     model_edits: Shared<std::collections::BTreeMap<String, ModelEdit>>,
     /// Models with tuned physics: `.vmdl_c` path -> the rebuilt model and its settings.
     phys_edits: Shared<std::collections::BTreeMap<String, physics::PhysEdit>>,
+    /// The game's ability data with other effects named in it: its path -> the rebuilt file and the names.
+    data_edits: Shared<std::collections::BTreeMap<String, ability_data::DataEdit>>,
     /// Which loaded save they go on from; 0 = none. An undo step keeps its own.
     line: u64,
 }
@@ -201,6 +204,7 @@ impl Edits {
             && Shared::ptr_eq(&self.placed_clips, &other.placed_clips)
             && Shared::ptr_eq(&self.model_edits, &other.model_edits)
             && Shared::ptr_eq(&self.phys_edits, &other.phys_edits)
+            && Shared::ptr_eq(&self.data_edits, &other.data_edits)
     }
 }
 
@@ -309,6 +313,7 @@ fn view_of(layers: Arc<Layers>, e: &Edits) -> View {
         .with(Kind::Graph, files(&e.anim_edits, |x| &x.bytes))
         .with(Kind::Clip, files(&e.clip_edits, |b| b))
         .with(Kind::Physics, files(&e.phys_edits, |x| &x.bytes))
+        .with(Kind::Script, files(&e.data_edits, |x| &x.bytes))
 }
 
 fn open_session(state: &State<AppState>) -> Result<Arc<Prepared>, String> {
@@ -1540,6 +1545,7 @@ fn load_saved(dir: &std::path::Path, layers: &Layers, map: impl FnOnce() -> Arc<
     let mut notes: Vec<String> = damaged.into_iter().map(|f| format!("{f} is damaged, so the lengths of your voicelines in it could not be set.")).collect();
     let there = |c: &str| layers.contains(c) || e.model_edits.values().any(|m| m.files.contains_key(c));
     notes.extend(e.voice_edits.keys().filter(|c| !there(c)).map(|c| format!("{c} is no longer in the game, so your sound for it will not play.")));
+    notes.extend(ability_data::put_again(&mut e, layers));
     Ok((e, notes))
 }
 
@@ -3055,6 +3061,8 @@ struct EditCounts {
     camera_edits: usize,
     model_edits: usize,
     phys_edits: usize,
+    /// Abilities that play an effect of the mod's own.
+    data_edits: usize,
 }
 
 impl EditCounts {
@@ -3071,11 +3079,20 @@ impl EditCounts {
             camera_edits: models,
             model_edits: e.model_edits.len(),
             phys_edits: e.phys_edits.len(),
+            data_edits: e.data_edits.values().map(|x| x.names.len()).sum(),
         }
     }
 
     fn total(&self) -> usize {
-        self.voice_edits + self.vfx_edits + self.tex_edits + self.anim_edits + self.clip_edits + self.camera_edits + self.model_edits + self.phys_edits
+        self.voice_edits
+            + self.vfx_edits
+            + self.tex_edits
+            + self.anim_edits
+            + self.clip_edits
+            + self.camera_edits
+            + self.model_edits
+            + self.phys_edits
+            + self.data_edits
     }
 }
 
@@ -4039,6 +4056,9 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             extra::extractor_image,
             library_export,
             vfx_revert,
+            effect_copy::ability_effect_own,
+            ability_data::ability_effect_set,
+            ability_data::ability_previews,
             texture_alpha,
             texture_image,
             texture_edits,

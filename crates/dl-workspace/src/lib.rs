@@ -34,10 +34,12 @@ pub enum Kind {
     /// Clips, placed copies and the menu camera repair.
     Clip,
     Physics,
+    /// The game's scripts.
+    Script,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [Kind::Voice, Kind::Particle, Kind::ModelSwap, Kind::Texture, Kind::Graph, Kind::Clip, Kind::Physics];
+    pub const ALL: [Kind; 8] = [Kind::Voice, Kind::Particle, Kind::ModelSwap, Kind::Texture, Kind::Graph, Kind::Clip, Kind::Physics, Kind::Script];
 
     fn at(self) -> usize {
         self as usize

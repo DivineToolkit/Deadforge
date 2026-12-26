@@ -31,6 +31,8 @@ const EDIT_LABELS: Record<string, string> = {
   effect_edit_duplicate: "duplicate an emitter",
   effect_edit_borrow: "add an emitter",
   effect_edit_replay: "bring changes to the new version",
+  ability_effect_own: "give an ability its own effect",
+  ability_effect_set: "change an ability's effect",
   texture_alpha: "add transparency",
   texture_image: "replace image",
   texture_revert: "undo texture",

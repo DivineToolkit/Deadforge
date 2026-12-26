@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { asideLine, backupChoices, backupsSize, editList, editTotal, forSavesLine, freedText, freeQuestion, installedText, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
 
-const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0 };
+const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0, data_edits: 0 };
 const info = (more) => ({ paks: [{ name: "pak01_dir.vpk" }, { name: "pak05_dir.vpk" }], opened: null, free: "pak02_dir.vpk", vpk: "C:/a.vpk", game: false, ...none, ...more });
 
 test("another mod never stays the target after a mod is opened", () => {

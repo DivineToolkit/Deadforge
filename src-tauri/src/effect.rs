@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
 use tauri::State;
 
-use super::{extra, held, select, view_of, AppState, Edits, View};
+use super::{ability_data, extra, held, select, view_of, AppState, Blob, Edits, View};
 
 /// Where `particles.dll` is below the folder `game`.
 const LIBRARY: &str = "bin/win64/particles.dll";
@@ -32,8 +32,8 @@ pub struct Playing {
     latest: AtomicU32,
     /// What the game's own effects are made of, for its pack as it was.
     entries: Mutex<Option<(Stamp, HashMap<String, Entry>)>>,
-    /// The game's scripts, and the packs they were read from.
-    scripts: Mutex<Option<(Vec<Stamp>, Arc<Vec<Value>>)>>,
+    /// The game's scripts, the packs they were read from, and the ability data the mod changed.
+    scripts: Mutex<Option<(Read, Arc<Vec<Value>>)>>,
     /// The game alone, while no VPK is open, and its pack as it was.
     game: Mutex<Option<(Option<Stamp>, Arc<Layers>)>>,
     /// The random numbers and the file they were read from.
@@ -42,6 +42,7 @@ pub struct Playing {
 }
 
 type Stamp = (PathBuf, u64, Option<SystemTime>);
+type Read = (Vec<Stamp>, Option<Blob>);
 
 /// The files as they are now, every edit included, over the engine's own.
 struct Now {
@@ -308,14 +309,18 @@ fn stamp(pack: &VpkArchive) -> Option<Stamp> {
 const SCRIPTS: [&str; 6] = ["heroes", "npc_units", "misc", "modifiers", "generic_data", "explosion_types"];
 
 fn scripts(state: &AppState) -> Result<Arc<Vec<Value>>, String> {
-    let (layers, _) = layers(state)?;
-    let from: Vec<Stamp> = [Some(layers.top()), layers.base()].into_iter().flatten().filter_map(stamp).collect();
+    let (layers, edits) = layers(state)?;
+    let changed = edits.data_edits.get(ability_data::path()).map(|d| d.bytes.clone());
+    let from: Read = ([Some(layers.top()), layers.base()].into_iter().flatten().filter_map(stamp).collect(), changed);
     let mut kept = held(&state.effect.scripts);
     if let Some((_, s)) = kept.as_ref().filter(|(s, _)| *s == from) {
         return Ok(s.clone());
     }
     let abilities = &dl_data::newest().paths.scripts.abilities;
-    let mut all = vec![select::vdata(&layers, abilities)?];
+    let mut all = vec![match &from.1 {
+        Some(b) => ability_data::read(b)?,
+        None => select::vdata(&layers, abilities)?,
+    }];
     all.extend(SCRIPTS.iter().filter_map(|n| select::vdata(&layers, &abilities.replace("abilities", n)).ok()));
     let all = Arc::new(all);
     *kept = Some((from, all.clone()));
@@ -337,7 +342,7 @@ pub struct Ability {
 pub fn effect_abilities(state: State<AppState>) -> Result<Vec<Ability>, String> {
     let (layers, _) = layers(&state)?;
     let scripts = &dl_data::newest().paths.scripts;
-    let (heroes, abilities) = (select::vdata(&layers, &scripts.heroes)?, select::vdata(&layers, &scripts.abilities)?);
+    let (heroes, all) = (select::vdata(&layers, &scripts.heroes)?, self::scripts(&state)?);
     let mut owners: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (hero, h) in heroes.as_object().unwrap_or_default() {
         let Some(code) = hero.strip_prefix("hero_") else { continue };
@@ -352,7 +357,7 @@ pub fn effect_abilities(state: State<AppState>) -> Result<Vec<Ability>, String> 
         .map(|f| f.tokens().map(|t| (t.name.to_ascii_lowercase(), t.value.into_owned())).collect())
         .unwrap_or_default();
     let mut out = Vec::new();
-    for (code, a) in abilities.as_object().unwrap_or_default() {
+    for (code, a) in all.first().and_then(Value::as_object).unwrap_or_default() {
         let mut effects = BTreeSet::new();
         effects_in(a, &mut effects);
         if !effects.is_empty() {

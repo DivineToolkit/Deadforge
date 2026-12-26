@@ -31,6 +31,7 @@ export type AddonsInfo = {
   camera_edits: number;
   model_edits: number;
   phys_edits: number;
+  data_edits: number;
 };
 
 /**
@@ -194,6 +195,7 @@ const KINDS: [keyof AddonsInfo, string, string][] = [
   ["camera_edits", "camera fix", "camera fixes"],
   ["model_edits", "replaced model", "replaced models"],
   ["phys_edits", "physics change", "physics changes"],
+  ["data_edits", "ability preview", "ability previews"],
 ];
 
 export const editTotal = (i: AddonsInfo) => KINDS.reduce((n, [k]) => n + (i[k] as number), 0);

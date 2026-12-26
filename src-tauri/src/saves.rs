@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::particle_edit::{Look, Own, VfxEdit};
 use super::physics::{PhysEdit, PhysSettings};
-use super::{AnimEdit, Edits, MatEdit, ModelEdit, TexEdit};
+use super::{ability_data, AnimEdit, Edits, MatEdit, ModelEdit, TexEdit};
 
 /// The format this build writes and reads.
 pub const FORMAT: u64 = 2;
@@ -115,6 +115,10 @@ enum Saved {
         path: String,
         settings: PhysSettings,
         skipped: usize,
+    },
+    Data {
+        path: String,
+        names: ability_data::Names,
     },
 }
 
@@ -349,6 +353,9 @@ fn entries(e: &Edits, put: &mut dyn FnMut(&Blob) -> Result<String, String>, belo
     for (p, x) in e.phys_edits.iter() {
         add(Kind::Physics, Saved::Physics { path: p.clone(), settings: x.settings.clone(), skipped: x.skipped }, vec![(p, &x.bytes)])?;
     }
+    for (p, x) in e.data_edits.iter() {
+        add(Kind::Script, Saved::Data { path: p.clone(), names: x.names.clone() }, vec![(p, &x.bytes)])?;
+    }
     Ok(list)
 }
 
@@ -422,6 +429,10 @@ fn edits_of(entries: Vec<Entry>, get: &mut dyn FnMut(&str) -> Result<Blob, Strin
                 let bytes = blob(one(&path)?)?;
                 e.phys_edits.insert(path, PhysEdit { bytes, settings, skipped });
             }
+            Saved::Data { path, names } => {
+                let bytes = blob(one(&path)?)?;
+                e.data_edits.insert(path, ability_data::DataEdit { bytes, names });
+            }
         }
     }
     for (p, m) in e.mat_edits.iter() {
@@ -483,6 +494,8 @@ mod tests {
         e.placed_clips.insert("models/c.vnmclip_c".into(), ("a".into(), "b".into(), "skel".into()));
         let settings = PhysSettings { loose: 0.25, ..Default::default() };
         e.phys_edits.insert("models/t.vmdl_c".into(), PhysEdit { bytes: b("physics"), settings, skipped: 2 });
+        let names = BTreeMap::from([("ability_a".to_string(), BTreeMap::from([("m_previewParticle".to_string(), "particles/p.vpcf".to_string())]))]);
+        e.data_edits.insert("scripts/abilities.vdata_c".into(), ability_data::DataEdit { bytes: b("data"), names });
         e
     }
 
@@ -505,11 +518,11 @@ mod tests {
         let m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
         assert_eq!((&m["format"], &m["game_build"], &m["vpk"]), (&json!(2), &json!(27334807), &json!("C:/mods/pak99_dir.vpk")));
         let kinds: Vec<&str> = m["edits"].as_array().unwrap().iter().map(|x| x["kind"].as_str().unwrap()).collect();
-        assert_eq!(kinds, ["voice", "voice", "voice", "particle", "model_swap", "texture", "material", "graph", "clip", "clip", "physics"]);
+        assert_eq!(kinds, ["voice", "voice", "voice", "particle", "model_swap", "texture", "material", "graph", "clip", "clip", "physics", "data"]);
         assert!(back.voice_events.is_empty());
         assert_eq!(back.mat_edits["models/a.vmat_c"].textures, ["panorama/i.vtex_c".to_string()].into());
-        assert_eq!(blobs(&dir).len(), 9, "one blob per content");
-        assert_eq!(names.0.len(), 10, "one name per blob the edits hold");
+        assert_eq!(blobs(&dir).len(), 10, "one blob per content");
+        assert_eq!(names.0.len(), 11, "one name per blob the edits hold");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -584,7 +597,7 @@ mod tests {
         let first = std::fs::metadata(&graph).unwrap().modified().unwrap();
         e.tex_edits.insert("panorama/i.vtex_c".into(), TexEdit::new(b("new picture"), 0.0));
         write(&dir, MadeOn::default(), &e, &none, &mut names).unwrap();
-        let mut want: Vec<String> = ["voice a", "silence", "recolored", "model", "shared", "material", "graph", "clip", "physics", "new picture"]
+        let mut want: Vec<String> = ["voice a", "silence", "recolored", "model", "shared", "material", "graph", "clip", "physics", "data", "new picture"]
             .iter()
             .map(|s| format!("{}.bin", BlobStore::name(s.as_bytes())))
             .collect();

@@ -13,7 +13,7 @@ use tauri::State;
 use super::particle_edit::{without_look, Look, Own, Under, VfxEdit, MEANWHILE};
 use super::{change, effect_copy, held, view_of, AppState, Blob, Edits, View};
 
-/// Where the app puts effect files of its own: only effects of the mod name those, no code of the game.
+/// Where the app puts effect files of its own: only effects and the ability data of the mod name those.
 pub(super) const OWN: &str = "particles/deadforge/";
 
 const NOT_CHANGED: &str = "The effect was not changed.";
@@ -56,6 +56,11 @@ impl Now {
         };
         self.core.get_or_init(open).as_ref()
     }
+
+    /// Whether the engine itself comes with `path`.
+    pub fn is_the_engines(&self, path: &str) -> bool {
+        self.core().is_some_and(|c| c.get(path).is_some())
+    }
 }
 
 impl Files for Now {
@@ -71,7 +76,7 @@ impl Files for Now {
     }
 
     fn has(&self, path: &str) -> bool {
-        self.view.contains(path) || self.core().is_some_and(|c| c.get(path).is_some())
+        self.view.contains(path) || self.is_the_engines(path)
     }
 }
 
@@ -152,7 +157,7 @@ pub(super) fn moment(state: &AppState, path: &str) -> Result<Moment, Refusal> {
 
 /// Who may start the effect at `path`.
 pub(super) fn starts(path: &str) -> Starts {
-    if path.starts_with(OWN) {
+    if path.starts_with(OWN) && !effect_copy::is_of_ability(path) {
         Starts::AsChild
     } else {
         Starts::ByGame
