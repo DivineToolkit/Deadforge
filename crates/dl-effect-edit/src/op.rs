@@ -3,7 +3,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use s2_kv3::{NodeRef, Val};
 use s2_particle::schema::{schema, Type};
-use s2_particle::typed::{ObjectMut, Part, Value, ValueError};
+use s2_particle::typed::{FloatMap, FloatSource, ObjectMut, Part, Value, ValueError};
 use s2_particle::{List, ParticleFile};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
@@ -498,9 +498,11 @@ pub(crate) fn without_leftovers(mut file: ParticleFile) -> Result<ParticleFile, 
                 o.reset(OFF)?;
             }
             let Some((_, count)) = COUNTS.iter().find(|(c, _)| *c == o.class().name) else { continue };
-            if let Some(v @ Value::FloatInput(_)) = o.as_ref().get(count)? {
+            let Some(Value::FloatInput(v)) = o.as_ref().get(count)? else { continue };
+            // Of a kind without a typed form only the name would be left.
+            if !matches!(v.source, FloatSource::Other(_)) && !matches!(v.map, FloatMap::Other(_)) {
                 o.reset(count)?;
-                o.set(count, &v)?;
+                o.set(count, &Value::FloatInput(v))?;
             }
         }
     }

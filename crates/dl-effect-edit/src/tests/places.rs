@@ -237,6 +237,24 @@ fn a_random_count_comes_back_whole() {
 }
 
 #[test]
+fn a_change_inside_a_count_of_a_rare_kind_counts() {
+    use s2_particle::typed::{EnumValue, FloatInput, FloatMap, FloatSource};
+    let rare = |kind, name| EnumValue::named(kind, name).unwrap();
+    let source = FloatSource::Other(rare("ParticleFloatType_t", "PF_TYPE_CONTROL_POINT_IS_SET"));
+    let map = FloatMap::Other(rare("ParticleFloatMapType_t", "PF_MAP_TYPE_INVALID"));
+    let by_source = (FloatInput { source, map: FloatMap::Direct }, "m_nControlPoint", Field::Int { value: 7 });
+    let by_map = (FloatInput { source: FloatSource::Literal(2.0), map }, "m_flMultFactor", Field::Float { value: 7.0 });
+    for (count, member, value) in [by_source, by_map] {
+        let mut f = wide();
+        f.function_mut(List::Emitters, 0).unwrap().set("m_nParticlesToEmit", &Value::FloatInput(count)).unwrap();
+        let mut s = session_of(&f, Starts::ByGame);
+        let inside = set(part(List::Emitters, 0, "C_OP_InstantaneousEmitter"), &["m_nParticlesToEmit", member], value);
+        s.apply("inside", vec![inside], &files()).unwrap();
+        assert!(s.is_changed() && s.changes().len() == 1, "{member}");
+    }
+}
+
+#[test]
 fn where_places_may_not_hold_is_told() {
     const LOOK: &str = "C_INIT_StatusEffectCitadel";
     let mut f = wide();
