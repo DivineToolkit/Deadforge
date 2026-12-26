@@ -220,6 +220,23 @@ fn a_rigid_attachment_is_named_as_a_mover() {
 }
 
 #[test]
+fn a_random_count_comes_back_whole() {
+    let mut f = wide();
+    number(&mut f, List::Emitters, 0, "m_nParticlesToEmit", 7.0);
+    let random = FloatIn {
+        source: Source::Random { min: 2.0, max: 4.0, mode: Choice::Name("PF_RANDOM_MODE_CONSTANT".into()), seed: -1, sign_flip: false },
+        map: Map::Direct,
+    };
+    let count = set(part(List::Emitters, 0, "C_OP_InstantaneousEmitter"), &["m_nParticlesToEmit"], Field::FloatInput(random));
+    let mut start = session_of(&f, Starts::ByGame);
+    start.apply("random", vec![count], &files()).unwrap();
+    let mut s = Session::open(PATH, start.bytes().clone(), Starts::ByGame).unwrap();
+    put(&mut s, &to(&THREE));
+    away(&mut s);
+    assert!(!s.is_changed());
+}
+
+#[test]
 fn where_places_may_not_hold_is_told() {
     const LOOK: &str = "C_INIT_StatusEffectCitadel";
     let mut f = wide();

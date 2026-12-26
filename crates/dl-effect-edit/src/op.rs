@@ -484,14 +484,23 @@ pub(crate) fn is_on(v: Option<Value>) -> bool {
     v != Some(Value::Bool(true))
 }
 
-/// The file without the switches that say only what holds without them.
-pub(crate) fn without_idle_switches(mut file: ParticleFile) -> Result<ParticleFile, ValueError> {
+/// How many particles an emitter makes, by its class.
+pub(crate) const COUNTS: [(&str, &str); 2] = [("C_OP_InstantaneousEmitter", "m_nParticlesToEmit"), ("C_OP_MaintainEmitter", "m_nParticlesToMaintain")];
+
+/// The file without what a change and its way back may leave: switches that say what holds without them, and the plain
+/// number beside a count that does not use it.
+pub(crate) fn without_leftovers(mut file: ParticleFile) -> Result<ParticleFile, ValueError> {
     for list in List::ALL {
         for i in 0..file.system().functions(list).len() {
             // One that cannot be read stays as it is.
             let Ok(mut o) = file.function_mut(list, i) else { continue };
             if o.as_ref().get(OFF)? == Some(Value::Bool(false)) {
                 o.reset(OFF)?;
+            }
+            let Some((_, count)) = COUNTS.iter().find(|(c, _)| *c == o.class().name) else { continue };
+            if let Some(v @ Value::FloatInput(_)) = o.as_ref().get(count)? {
+                o.reset(count)?;
+                o.set(count, &v)?;
             }
         }
     }

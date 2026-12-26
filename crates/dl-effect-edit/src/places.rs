@@ -5,7 +5,7 @@ use s2_particle::List;
 use serde::{Deserialize, Serialize};
 
 use crate::field::{Choice, Curve, Field, FloatIn, Key, Map, Source, VecIn};
-use crate::op::{is_on, At, Change, On, Op, Original, PartData, Step};
+use crate::op::{is_on, At, Change, On, Op, Original, PartData, Step, COUNTS};
 use crate::parts::blank;
 use crate::refusal::{Refusal, Why};
 use crate::Session;
@@ -414,11 +414,7 @@ impl Session {
         let on = |f: &s2_particle::Function<'_>| f.typed().ok().is_none_or(|o| is_on(o.get("m_bDisableOperator").ok().flatten()));
         let emitters: Vec<_> = system.functions(List::Emitters).into_iter().filter_map(|e| e.function()).filter(on).collect();
         let [f] = emitters.as_slice() else { return None };
-        let name = match f.class() {
-            "C_OP_InstantaneousEmitter" => "m_nParticlesToEmit",
-            "C_OP_MaintainEmitter" => "m_nParticlesToMaintain",
-            _ => return None,
-        };
+        let (_, name) = *COUNTS.iter().find(|(c, _)| *c == f.class())?;
         let now = f.typed().ok().and_then(|o| field(o, name));
         Some((at(On::Part { list: List::Emitters, index: f.index, class: f.class().into() }, name), now))
     }

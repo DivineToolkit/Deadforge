@@ -7,7 +7,7 @@ use s2_particle::validate::{validate, Report};
 use s2_particle::ParticleFile;
 use serde::{Deserialize, Serialize};
 
-use crate::op::{without_idle_switches, Change, On, Op, Original};
+use crate::op::{without_leftovers, Change, On, Op, Original};
 use crate::refusal::{Refusal, Why};
 use crate::{checks, Files};
 
@@ -200,10 +200,10 @@ impl Session {
         Ok(Planned { label: label.to_owned(), start: self.start_hash.clone(), state, file, report, changed: true, notes })
     }
 
-    /// The file it started from, when `file` differs from it at most in switches that change nothing.
+    /// The file it started from, when `file` differs from it at most in what changes nothing.
     fn back_at_start(&self, file: &ParticleFile) -> Option<ParticleFile> {
         let start = read(&self.start).ok()?;
-        let [a, b] = [&start, file].map(|f| without_idle_switches(f.clone()));
+        let [a, b] = [&start, file].map(|f| without_leftovers(f.clone()));
         same_values(&a.ok()?.document().root, &b.ok()?.document().root).then_some(start)
     }
 
