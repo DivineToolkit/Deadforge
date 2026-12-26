@@ -315,6 +315,11 @@ export class Layer {
       const sheet = uploads.sheet(info.relief.texture);
       Object.assign(uniforms, { relief: { value: bumps }, reliefStrength: { value: info.relief.strength }, reliefSheet: { value: sheet }, hasReliefSheet: { value: sheet != null } });
     }
+    if (info.outline) {
+      const { color, alpha, start0, start1, end0, end1 } = info.outline;
+      Object.assign(uniforms, { outline: { value: new THREE.Vector4(...color, alpha) }, band: { value: new THREE.Vector4(start0, start1, end0, end1) } });
+    }
+    if (info.soft_edges) uniforms.softEdge = { value: new THREE.Vector2(info.soft_edges.end, info.soft_edges.start) };
     if (splits(info)) Object.assign(uniforms, behind.parts);
     if (info.refract) Object.assign(uniforms, { behind: behind.copy, bending: behind.bending, pixel: behind.pixel, bends: { value: 0 } });
     const look = { ...info, textures: uses, relief: bumps && info.relief };

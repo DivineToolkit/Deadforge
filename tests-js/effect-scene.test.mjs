@@ -16,6 +16,16 @@ const renderer = (over = {}) => ({
 });
 const uniforms = (layer) => layer.mesh.material.uniforms;
 
+test("an outline and soft edges reach the shader", () => {
+  const up = new Uploads([picture()]);
+  const outline = { color: [0.1, 0.2, 0.3], alpha: 0.4, start0: 0.5, start1: 0.6, end0: 0.7, end1: 0.8 };
+  const [lined, bare] = [new Layer(renderer({ outline, soft_edges: { start: 0.6, end: 0.4 } }), up), new Layer(renderer({ outline: null, soft_edges: null }), up)];
+  const u = uniforms(lined);
+  assert.deepEqual([u.outline.value.toArray(), u.band.value.toArray(), u.softEdge.value.toArray()], [[0.1, 0.2, 0.3, 0.4], [0.5, 0.6, 0.7, 0.8], [0.4, 0.6]]);
+  assert.match(lined.mesh.material.fragmentShader, /outlined\(p\.a\)/);
+  assert.doesNotMatch(bare.mesh.material.fragmentShader, /outline|softEdge/);
+});
+
 test("a texture is uploaded once for all that draw with it", () => {
   const up = new Uploads([picture({ sequences: 1, data: new Float32Array(256 * 16) }), picture(null, true), null]);
   const [a, b] = [new Layer(renderer(), up), new Layer(renderer({ textures: [use(0), use(1), use(2)] }), up)].map(uniforms);

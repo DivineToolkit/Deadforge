@@ -36,6 +36,10 @@ export type TextureUse = {
 export type Relief = { texture: number; strength: number };
 /** It shows what is behind it, shifted by its textures; `solid` covers that wholly. */
 export type Refract = { solid: boolean };
+/** A band of the texture's alpha in one colour, linear; it comes in from `start0` to `start1` and goes from `end0` to `end1`. */
+export type Outline = { color: [number, number, number]; alpha: number; start0: number; start1: number; end0: number; end1: number };
+/** The alpha becomes a step from `end` up to `start`. */
+export type SoftEdges = { start: number; end: number };
 /** Cuts a texture by its alpha where a value of the particle says. */
 export type Cut = { by: number; window: number; opaque_texture: boolean; opaque_particle: boolean };
 /** What only ropes and trails have. */
@@ -76,6 +80,8 @@ export type RendererInfo = {
   /** With it no colour is added of the sprite itself. */
   relief: Relief | null;
   refract: Refract | null;
+  outline: Outline | null;
+  soft_edges: SoftEdges | null;
   draws: "sprites" | "strips" | "models" | "cables" | "lights" | "decals";
   /** Models before it hide it. */
   depth_test: boolean;

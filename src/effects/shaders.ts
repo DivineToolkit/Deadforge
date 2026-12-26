@@ -387,19 +387,33 @@ bool thinned(float a) {
 
 /** What is behind, from where the textures point to; up in the picture is up here and down in the game. Where nothing
  * that bends is seen, it goes back in up to eight steps. */
-const refracted = (solid: boolean) => `  vec2 shift = 2.0 * (p.rg - 0.5) * p.a * bends${solid ? " * tint.a" : ""};
+const refracted = (solid: boolean, over: (c: string) => string) => `  vec2 shift = 2.0 * (p.rg - 0.5) * p.a * bends${solid ? " * tint.a" : ""};
   vec2 own = gl_FragCoord.xy * pixel;
   vec2 from = own + vec2(0.0 - shift.x, shift.y);
 ${list(8, () => "  if (texture(bending, from).r == 0.0) from = mix(from, own, 0.125);")}
   if (texture(bending, from).r == 0.0) from = own;
   vec3 rgb = texture(behind, from).rgb * ${solid ? "mix(vec3(1.0), tint.rgb, clamp(3.0 * p.a * tint.a, 0.0, 1.0))" : "tint.rgb"};
-  rgb = grey(shifted(rgb)) * overbright;${solid ? "\n  alpha = clamp(128.0 * alpha, 0.0, 1.0);" : ""}`;
+  rgb = grey(shifted(${over("rgb")})) * overbright;${solid ? "\n  alpha = clamp(128.0 * alpha, 0.0, 1.0);" : ""}`;
+
+/** How much of the outline lies where the texture has this alpha; a side without a width has none. */
+const OUTLINED = `uniform vec4 outline, band; // band: start0, start1, end0, end1
+float outlined(float a) {
+  if (a < band.x || a > band.w) return 0.0;
+  float edge = a <= band.y ? band.x : band.w;
+  float wide = (a <= band.y ? band.y : band.z) - edge;
+  float t = wide == 0.0 ? 0.0 : clamp((a - edge) / wide, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}`;
 
 /** What multiplies changes the scene alone, wherever it lies. */
 export const splits = (r: Partial<Pick<RendererInfo, "blend" | "refract">>) => r.blend !== "mod2x" && !r.refract;
 
 /** `null` for a texture entry that is left out. `area`: only how near it is, for what bends. */
-export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit"> & Partial<Pick<RendererInfo, "relief" | "refract">>, strip = false, area = false): string {
+export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit"> & Partial<Pick<RendererInfo, "relief" | "refract" | "outline" | "soft_edges">>, strip = false, area = false): string {
+  // Where particles cut it, the game does neither.
+  const outline = !r.cut && r.outline;
+  const soft = !r.cut && r.soft_edges && r.soft_edges.end < r.soft_edges.start;
+  const over = (c: string) => (outline ? `mix(${c}, outline.rgb, line)` : c);
   const used = r.textures.slice(0, MAX_TEXTURES);
   // What bends the entry before it needs that one.
   const drawn = (t: (typeof used)[number], i: number) => t.texture != null && (t.kind < 3 || used[Math.max(i - 1, 0)].texture != null);
@@ -415,6 +429,8 @@ ${list(used.length, (i) => `uniform sampler2D map${i}; uniform float amount${i},
 in vec4 tint;
 ${r.cut ? "in vec2 cut; // where, and how much stays above\nuniform float softness;" : ""}
 ${strip ? "in float width;" : ""}
+${outline ? OUTLINED : ""}
+${soft ? "uniform vec2 softEdge; // end, start" : ""}
 ${r.relief ? `uniform sampler2D relief;\nuniform float reliefStrength;\nuniform vec3 eye;\nin vec4 reliefUv;\nin float reliefMix;\nin vec3 spot, across, over;\n${LAMPS}` : r.lit ? "in vec3 near;" : ""}
 ${r.refract ? "uniform sampler2D behind;\nuniform highp sampler2D bending;\nuniform vec2 pixel; // a pixel's size\nuniform float bends;" : area ? MARKED : splits(r) ? APART : ""}
 out vec4 shown;
@@ -457,11 +473,13 @@ ${used
       : "",
   )
   .join("\n")}
-  float a = p.a / (alphaWindow.y - alphaWindow.x) - alphaWindow.x;
+  float a = ${soft ? "smoothstep(softEdge.x, softEdge.y, p.a)" : "p.a"};
+${outline ? "  float line = outlined(p.a);\n  a = mix(a, outline.a, line);" : ""}
+  a = a / (alphaWindow.y - alphaWindow.x) - alphaWindow.x;
   ${r.blend_frames ? "a = clamp(a, 0.0, 1.0);" : ""}
   float alpha = ${r.cut ? cutAlpha(r.cut) : "a * tint.a"};
   if (!(alpha > 0.0)${area ? " || thinned(alpha * abs(blendMode))" : r.refract ? " || texture(bending, gl_FragCoord.xy * pixel).r == 0.0" : splits(r) ? " || elsewhere()" : ""}) discard;
-${area ? "  shown = vec4(stepped(1.0 - gl_FragCoord.z, 8192u));\n}" : `${r.refract ? refracted(r.refract.solid) : "  vec3 rgb = grey(shifted(p.rgb * tint.rgb)) * overbright;"}
+${area ? "  shown = vec4(stepped(1.0 - gl_FragCoord.z, 8192u));\n}" : `${r.refract ? refracted(r.refract.solid, over) : `  vec3 rgb = grey(shifted(${over("p.rgb * tint.rgb")})) * overbright;`}
 ${
   r.blend === "mod2x" && !r.relief
     ? "  shown = vec4(clamp(alpha * (rgb - 0.5) * grey(tint.rgb) + 0.5, 0.0, 1.0), 1.0);"

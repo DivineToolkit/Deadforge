@@ -139,7 +139,7 @@ const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false, 
   const each = {};
   textures.forEach((_, i) => Object.assign(each, { [`map${i}`]: () => [P, C][i], [`uv${i}`]: [0.5, 0.5, 0.5, 0.5], [`mix${i}`]: 0, [`amount${i}`]: 1, [`zoom${i}`]: 0, [`distort${i}`]: 0 }));
   // In place of the lamps: how it faces.
-  const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief, refract: over.refract }, strip, area);
+  const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief, refract: over.refract, outline: over.lined, soft_edges: over.soft }, strip, area);
   return run(text.replace(LAMPS, "vec3 lamps(vec3 at, vec3 n) { return n; }"), {
     light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], part: 0, gl_FragCoord: [0, 0, 0.5, 0.5], ...each, ...over,
   });
@@ -193,6 +193,40 @@ test("a sprite goes into the scene only behind something that bends", () => {
   assert.deepEqual(parts(0), [true, false, true], "beside it");
   assert.deepEqual(parts(0, "mod2x"), [true, true, true], "what multiplies is always in the scene");
   assert.deepEqual(parts(0, "alpha", { refract: { solid: false }, behind: () => [1, 1, 1], bends: 0 }), [false, false, false], "what bends is drawn only where it left its mark");
+});
+
+test("an outline paints a band of the texture's alpha", () => {
+  const at = (a, over = {}, blend, cut, area) => {
+    const { color, alpha, start0, start1, end0, end1 } = { color: [0.25, 0.5, 1], alpha: 0.5, start0: 0.1, start1: 0.2, end0: 0.4, end1: 0.5, ...over.lined };
+    return pixel([{}], { map0: () => [0.8, 0.4, 0.2, a], outline: [...color, alpha], band: [start0, start1, end0, end1], ...over, lined: over.lined !== null }, blend, cut, false, area);
+  };
+  const lines = [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.45, 0.5, 0.6].map((a) => at(a).line);
+  near(lines, [0, 0, 0.5, 1, 1, 1, 0.5, 0, 0]);
+  const over = (rgb, a) => [...rgb.map((c) => c * a), a];
+  near(at(0.3).shown, over([0.25, 0.5, 1], 0.5), "its own alpha");
+  near(at(0.15).shown, over([0.525, 0.45, 0.6], 0.325), "half over the texture");
+  near(at(0.7).shown, over([0.8, 0.4, 0.2], 0.7));
+  near(at(0.3, { tint: [0, 0, 0, 0.5] }).shown, over([0.25, 0.5, 1], 0.25), "of the particle only its alpha counts");
+  near(at(0.3, { overbright: 8, addSelf: 2 }, "add").shown, [3, 6, 12, 0], "as bright as the sprite");
+  near(at(0.3, { alphaWindow: [0, 0.8] }).shown, over([0.25, 0.5, 1], 0.625), "the window comes after it");
+  near(at(0.3, { desaturation: 1 }).shown, over(Array(3).fill(lum709([0.25, 0.5, 1])), 0.5));
+  // A side without a width has no line.
+  near([0.2, 0.3, 0.5].map((a) => at(a, { lined: { end0: 0.5 } }).line), [1, 0, 0]);
+  near([0.2, 0.3].map((a) => at(a, { lined: { start0: 0.2 } }).line), [0, 1]);
+  assert.equal(at(0, { lined: { start0: -0.1, start1: 0 } }).discarded, undefined, "what was clear is seen in it");
+  const cut = { by: 0, window: 0, opaque_texture: false, opaque_particle: false };
+  assert.equal(at(0.3, { cut: [0, 1], softness: 0 }, "alpha", cut).line, undefined, "none where particles cut the texture");
+  const bent = { refract: { solid: false }, behind: () => [1, 1, 1], bending: () => [1, 0, 0, 1], bends: 0, pixel: [0.01, 0.01] };
+  near(at(0.3, bent).shown, over([0.25, 0.5, 1], 0.5), "over the bent picture");
+  assert.equal(at(0, { lined: { start0: -0.1, start1: 0 }, tint: [1, 1, 1, 9] }, "alpha", null, true).discarded, undefined, "what bends is there with it");
+});
+
+test("soft edges make a step of the texture's alpha", () => {
+  const at = (a, soft, over = {}) => pixel([{}], { map0: () => [1, 1, 1, a], soft, softEdge: [soft.end, soft.start], ...over }).a;
+  const soft = { start: 0.6, end: 0.4 };
+  near([0.3, 0.4, 0.45, 0.5, 0.6, 0.9].map((a) => at(a, soft)), [0, 0, 0.15625, 0.5, 1, 1]);
+  near([at(0.3, { start: 0.5, end: 0.5 }), at(0.3, { start: 0.4, end: 0.6 })], [0.3, 0.3], "none without a width");
+  near([at(0.3, soft, { lined: true, outline: [0, 0, 0, 1], band: [0.2, 0.3, 0.4, 0.5] })], [1], "an outline goes by what the texture has");
 });
 
 test("a map of normals turns the light, and nothing is added of the sprite itself", () => {
