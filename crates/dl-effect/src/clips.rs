@@ -214,7 +214,7 @@ fn sequences(all: &Value, stored: Option<&EmbeddedAnimations>) -> Vec<Sequence> 
 /// Whether a clip has values for shapes, materials and the like.
 fn moves_more(all: &EmbeddedAnimations, clip: usize) -> bool {
     let of = |s: &usize| all.segments().get(*s).and_then(|s| all.channels().get(s.channel)).is_some_and(|c| c.kind == ChannelKind::Other);
-    all.animations()[clip].blocks.iter().flat_map(|b| &b.segments).any(|s| of(s))
+    all.animations()[clip].blocks.iter().flat_map(|b| &b.segments).any(of)
 }
 
 #[cfg(test)]

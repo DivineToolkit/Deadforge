@@ -1,5 +1,5 @@
 //! The rules against the installed game: `cargo test -p dl-material --release -- --ignored --nocapture`.
-#![allow(clippy::unwrap_used, reason = "a test")]
+#![expect(clippy::unwrap_used, reason = "a test")]
 
 use std::collections::BTreeMap;
 
