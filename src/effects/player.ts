@@ -8,6 +8,10 @@ export type Fetch = (from: number, count: number) => Promise<FramePacket>;
 const REST = 0.5;
 /** Requests open at the same time. */
 const OPEN = 2;
+/** Seconds the time slider reaches past what was played, when nobody knows the end. */
+const ROOM = 10;
+/** Where that slider ends, after `reached` seconds were played. */
+export const sliderEnd = (reached: number) => (Math.floor(reached / ROOM) + 1) * ROOM;
 /** Seconds of frames kept ready. */
 const AHEAD = 0.12;
 
@@ -22,6 +26,8 @@ export class Player {
   /** The last second went by without enough frames. */
   slow = false;
   fault: string | null = null;
+  /** The latest second shown since the last change. */
+  reached = 0;
 
   private at = 0;
   /** The frame `advance` last told of. */
@@ -71,6 +77,7 @@ export class Player {
   changed(generation: number, tick: number) {
     if (generation < this.generation) return;
     this.generation = generation;
+    this.reached = 0;
     this.seek(tick);
   }
 
@@ -137,6 +144,7 @@ export class Player {
     const f = this.ready.get(this.tick);
     if (!f) return false;
     this.frame = f;
+    this.reached = Math.max(this.reached, f.tick / this.rate);
     for (const t of this.ready.keys()) if (t < this.tick) this.ready.delete(t);
     return true;
   }

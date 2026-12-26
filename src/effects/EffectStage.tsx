@@ -6,7 +6,7 @@ import { enter, follow, momentOf, type Moment } from "./change";
 import { brokenText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { drawnIn } from "./packet";
-import { Player } from "./player";
+import { Player, sliderEnd } from "./player";
 import { placedPoints, pointRows, pointSource, type Hand } from "./points";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BACKDROPS, EffectScene, type Backdrop, type Light } from "./scene";
@@ -20,8 +20,8 @@ const [SETTLE, SAID] = [0.25, 3];
 /** Seconds after the end at which the page stops waiting: some effects never finish. */
 const PATIENCE = 10;
 
-type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean };
-const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true };
+type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number };
+const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0 };
 
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -145,6 +145,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
     return () => clearTimeout(timer);
   }, [again]);
   const sending = useRef(false);
+  /** The frame the time slider was dragged to last. */
+  const wish = useRef<number | null>(null);
   const drain = async () => {
     if (sending.current) return;
     sending.current = true;
@@ -225,7 +227,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
     return () => {
       live = false;
       if (player.current) moment.current = momentOf(player.current);
-      player.current = null;
+      player.current = wish.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [info]);
@@ -258,6 +260,11 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
       since += passed;
       const [p, s] = [player.current, scene.current];
       if (!s) return;
+      // Of the moments a drag asks for, only the newest is played to.
+      if (p && wish.current != null && !p.waits) {
+        p.seek(wish.current);
+        wish.current = null;
+      }
       if (!closing.current && p?.advance(passed)) s.show(p.frame);
       s.draw();
       for (const r of places.current) {
@@ -279,7 +286,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
       alive.set(f?.systems ?? []);
       if (f?.broken) onBroken();
       const next: Hud = {
-        tick: f?.tick ?? 0,
+        tick: wish.current ?? (p.waits ? p.tick : (f?.tick ?? 0)),
         seconds: f?.time ?? 0,
         alive: f?.alive ?? 0,
         drawn: f ? drawnIn(f) : 0,
@@ -287,6 +294,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
         broken: !!f?.broken,
         fault: p.fault,
         playing: p.playing,
+        reached: p.reached,
       };
       setHud((old) => ((Object.keys(next) as (keyof Hud)[]).every((k) => old[k] === next[k]) ? old : next));
     };
@@ -302,8 +310,14 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
     p.playing = !p.playing;
     setHud((h) => ({ ...h, playing: p.playing }));
   };
-  const step = (by: number) => player.current?.step(by);
-  const restart = () => player.current?.seek(0);
+  const step = (by: number) => {
+    wish.current = null;
+    player.current?.step(by);
+  };
+  const restart = () => {
+    wish.current = null;
+    player.current?.seek(0);
+  };
   const change = (to: { rate?: number; cast?: number; seeded?: boolean }) => {
     if (!player.current || session == null) return;
     if (to.rate) setRate(to.rate);
@@ -343,7 +357,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
     act();
   };
 
-  const end = info.probe?.ends != null ? Math.max(1, Math.round(info.probe.ends * rate)) : null;
+  const runsOn = info.probe?.ends == null;
+  const end = Math.max(1, Math.round((info.probe?.ends ?? sliderEnd(hud.reached)) * rate));
   const off = session == null || busy || loading || !!gone;
   return (
     <div className="efx-stage" onKeyDown={keys}>
@@ -446,29 +461,27 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
             </button>
           )}
         </div>
-        {end != null ? (
-          <input
-            className="efx-time"
-            type="range"
-            aria-label="Time"
-            disabled={off}
-            min={0}
-            max={end}
-            value={Math.min(end, hud.tick)}
-            onChange={(e) => {
-              const p = player.current;
-              if (!p) return;
-              p.playing = false;
-              p.seek(Number(e.target.value));
-              setHud((h) => ({ ...h, tick: Number(e.target.value), playing: false }));
-            }}
-          />
-        ) : (
-          <span className="efx-time muted small">{session != null && "Runs longer than 5 s"}</span>
-        )}
+        <input
+          className="efx-time"
+          type="range"
+          aria-label="Time"
+          title={runsOn ? "Its end is not known, so the slider grows as it plays." : undefined}
+          disabled={off}
+          min={0}
+          max={end}
+          value={Math.min(end, hud.tick)}
+          onChange={(e) => {
+            const p = player.current;
+            if (!p) return;
+            p.playing = false;
+            wish.current = Number(e.target.value);
+            setHud((h) => ({ ...h, tick: Number(e.target.value), playing: false }));
+          }}
+        />
         <span className="efx-num" title={`Frame ${hud.tick}`}>
           {hud.seconds.toFixed(2)} s
         </span>
+        {runsOn && session != null && <span className="efx-num muted">of {Math.round(end / rate)} s and on</span>}
         <span className="efx-num muted" title={`${hud.drawn} sprites, strips and models drawn`}>
           {hud.alive.toLocaleString("en")} {hud.alive === 1 ? "particle" : "particles"}
         </span>

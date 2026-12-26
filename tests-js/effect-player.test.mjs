@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Player } from "../src/effects/player.ts";
+import { Player, sliderEnd } from "../src/effects/player.ts";
 import { enter, follow, momentOf } from "../src/effects/change.ts";
 
 const settle = () => new Promise((r) => setImmediate(r));
@@ -185,4 +185,18 @@ test("a fault of the backend stops the player and is kept for the page", async (
   });
   await run(p, 0.1);
   assert.equal(p.fault, "The simulation stopped.");
+});
+
+test("without a known end the time slider grows with what was played", async () => {
+  assert.deepEqual([0, 9.9, 10, 34].map(sliderEnd), [10, 10, 20, 40]);
+  const p = new Player(backend().fetch);
+  await run(p, 0.5);
+  p.seek(12 * 60);
+  await run(p, 0.1);
+  p.seek(60);
+  await run(p, 0.1);
+  assert.ok(p.reached >= 12 && p.reached < 13, `${p.reached}`);
+  // Another cast has played nothing yet.
+  p.changed(1, 0);
+  assert.equal(p.reached, 0);
 });
