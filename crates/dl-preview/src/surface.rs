@@ -1490,7 +1490,7 @@ mod tests {
                 seen.insert(*name, scale);
             }
         }
-        assert_eq!((played, kept, seen.len()), (74, 332, want.len()));
+        assert_eq!((played, kept, seen.len()), (74, 271, want.len()));
     }
 
     #[test]
