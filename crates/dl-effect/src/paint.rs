@@ -70,6 +70,11 @@ const FLOWS: [Flow; 4] = [
     ],
 ];
 
+/// Whether a material that takes no light glows when it asks to. Measured: one such ball (`archer_guided_arrow_explosion_sphere`)
+/// matches four frames of the game only without its glow. Not known: why, and whether it holds for others, as the shader itself
+/// mixes the glow in.
+const UNLIT_GLOWS: bool = false;
+
 /// What the page does not do for a feature that is on.
 const LEFT_OUT: [(&str, &str); 10] = [
     ("F_JITTER_VERTICES", "its surface does not shake"),
@@ -134,6 +139,8 @@ pub(crate) struct Paint {
     /// The textures are turned, moved and scaled.
     placed: bool,
     cable: bool,
+    /// It asks for a glow that [`UNLIT_GLOWS`] leaves out.
+    withheld: bool,
     /// Its numbers when no expression and no clock changes them.
     fixed: Option<[f32; VALUES]>,
 }
@@ -148,12 +155,12 @@ impl Paint {
         hashes.sort_unstable();
         hashes.dedup();
         let param = |h: u32| param_of(m, h).map(|p| Param { hash: h, constant: p.constant, code: p.expression.map(<[u8]>::to_vec) });
-        Paint { params: hashes.into_iter().filter_map(param).collect(), tint_mode: 0, placed: false, cable: false, fixed: None }
+        Paint { params: hashes.into_iter().filter_map(param).collect(), tint_mode: 0, placed: false, cable: false, withheld: false, fixed: None }
     }
 
     #[cfg(test)]
     pub fn empty() -> Paint {
-        Paint { params: Vec::new(), tint_mode: 0, placed: false, cable: false, fixed: None }
+        Paint { params: Vec::new(), tint_mode: 0, placed: false, cable: false, withheld: false, fixed: None }
     }
 
     /// With what the page needs to know, its textures numbered by `texture`; or why it is not drawn.
@@ -175,8 +182,8 @@ impl Paint {
             _ => Alpha::None,
         };
         let npr = on("F_USE_NPR_LIGHTING");
-        // The shader forbids a glow on what takes no light, and the game leaves it out.
-        let glows = on("F_SELF_ILLUM") && !on("F_UNLIT") || cable;
+        paint.withheld = !cable && on("F_SELF_ILLUM") && on("F_UNLIT") && !UNLIT_GLOWS;
+        let glows = on("F_SELF_ILLUM") && !paint.withheld || cable;
         let two = on("F_ADVANCED_TRANSLUCENCY") && alpha != Alpha::None;
         let mut slot = |used: bool, name: &str| used.then(|| paint.texture(name)).flatten().and_then(|t| texture(&t));
         let [colour, other, mask, glow] = [
@@ -224,6 +231,18 @@ impl Paint {
         let given = p.code.as_deref().and_then(|c| evaluate(c, &Reads { params: &self.params, attributes: &[], time: 0.0 }, Want::Texture).ok());
         let file = |s: &Slot| if let Slot::Texture(t) = s { Some(t.clone()).filter(|t| !t.is_empty()) } else { None };
         given.and_then(|e| file(&e.value)).or_else(|| file(&p.constant))
+    }
+
+    /// Whether a glow is left out that could be seen, when a renderer sets the attributes `given`.
+    pub fn misses_glow(&self, given: &[u32]) -> bool {
+        let shows = |v: [f32; 4], time: f32| {
+            let set: Vec<_> = given.iter().map(|h| (*h, v)).collect();
+            let get = |n: Number| self.number(n, &set, time);
+            let plain = get(GLOW_TINT)[..3] == [1.0; 3] && get(GLOW_SHARE)[0] == 1.0;
+            get(EDGE_TINT)[..3] != [1.0; 3] || get(GLOW)[0] > 0.0 && !plain
+        };
+        let tried = [[0.0; 4], [1.0; 4], [0.25, 0.5, 0.75, 0.5]];
+        self.withheld && tried.iter().any(|v| [0.0, 0.7].iter().any(|t| shows(*v, *t)))
     }
 
     /// Whether nothing changes its numbers.
@@ -311,7 +330,7 @@ mod tests {
 
     fn paint(placed: bool, params: &[(&str, [f32; 4])]) -> Paint {
         let params = params.iter().map(|(n, v)| Param { hash: attribute_hash(n), constant: Slot::Value(*v), code: None }).collect();
-        Paint { params, tint_mode: 0, placed, cable: false, fixed: None }
+        Paint { params, tint_mode: 0, placed, cable: false, withheld: false, fixed: None }
     }
 
     #[test]
@@ -344,11 +363,19 @@ mod tests {
     }
 
     #[test]
-    fn what_takes_no_light_does_not_glow() {
-        let glows = |on: &[&str]| {
+    fn a_glow_that_is_left_out_is_known() {
+        let read = |on: &[&str]| {
             let bytes = crate::testutil::material("pbr.vfx", &on.iter().map(|n| (*n, 1)).collect::<Vec<_>>(), &[]);
-            Paint::read("m", &bytes, |_| None).unwrap().1.glows
+            let (p, s) = Paint::read("m", &bytes, |_| None).unwrap();
+            (s.glows, p.withheld)
         };
-        assert!(glows(&["F_SELF_ILLUM"]) && !glows(&["F_SELF_ILLUM", "F_UNLIT"]));
+        assert_eq!(
+            [read(&["F_SELF_ILLUM"]), read(&["F_UNLIT"]), read(&["F_SELF_ILLUM", "F_UNLIT"])],
+            [(true, false), (false, false), (UNLIT_GLOWS, !UNLIT_GLOWS)]
+        );
+        let misses = |numbers: &[(&str, [f32; 4])]| Paint { withheld: true, ..paint(false, numbers) }.misses_glow(&[]);
+        let (scale, tint) = (("g_flSelfIllumScale1", [1.0; 4]), ("g_vSelfIllumTint1", [0.5; 4]));
+        assert!(misses(&[scale, tint]) && misses(&[("g_vSelfIllumFresnelMaskTint1", [0.5; 4])]));
+        assert!(!misses(&[scale]) && !misses(&[tint]) && !paint(false, &[scale, tint]).misses_glow(&[]), "a white glow in the colour below changes nothing");
     }
 }
