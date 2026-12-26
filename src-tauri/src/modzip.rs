@@ -17,6 +17,8 @@ const MOST_LIST: u64 = 32 << 20;
 /// Names of the unpacked copies and of the folder that holds them all.
 const COPY: &str = "c-";
 const IMPORTS: &str = "imports";
+/// Held shared while a zip is unpacked, so no start-up removes anything then.
+const LOCK: &str = "lock";
 
 /// The copies this run has opened: a folder with an open file in it cannot be renamed, so no start-up removes it.
 static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
@@ -235,24 +237,100 @@ pub fn vpk_of(path: &str) -> Result<String, String> {
     let mut z = File::open(zip).map_err(|e| format!("{path}: {e}"))?;
     let all = entries(&mut z)?;
     let files = the_mod(&all)?;
-    let copy = place(&mut z, &files, &folder_of(zip))?;
-    if let Ok(f) = File::options().create(true).append(true).open(copy.join("in-use")) {
-        super::held(&HELD).push(f);
-    }
+    let key = folder_of(zip);
+    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    std::fs::create_dir_all(&key).map_err(|e| at(&key, e))?;
+    let lock = key.with_file_name(LOCK);
+    let unpacking = lock_file(&lock).and_then(|f| f.lock_shared().map(|()| f)).map_err(|e| at(&lock, e))?;
+    let copy = place(&mut z, &files, &key)?;
+    let hold = copy.join("in-use");
+    super::held(&HELD).push(lock_file(&hold).map_err(|e| at(&hold, e))?);
+    drop(unpacking);
     Ok(copy.join(leaf(&files[0].name)).display().to_string())
+}
+
+fn lock_file(p: &Path) -> std::io::Result<File> {
+    File::options().read(true).create(true).append(true).open(p)
+}
+
+/// A file or folder of its own: not a link, a junction or any other reparse point.
+fn plain(m: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    if std::os::windows::fs::MetadataExt::file_attributes(m) & 0x400 != 0 {
+        return false;
+    }
+    !m.file_type().is_symlink()
+}
+
+/// The plain files and folders in `dir`, with their names. Links are left out, so nothing follows one.
+fn inside(dir: &Path) -> Vec<(PathBuf, String, bool)> {
+    let entry = |e: std::fs::DirEntry| {
+        let m = e.metadata().ok().filter(plain)?;
+        Some((e.path(), e.file_name().into_string().ok()?, m.is_dir()))
+    };
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(entry).collect()
+}
+
+fn hex8(s: &str) -> bool {
+    s.len() == 8 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn number(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// A zip's folder, as `folder_of` names it.
+fn is_key(name: &str) -> bool {
+    name.rsplit_once('_').is_some_and(|(_, id)| hex8(id))
+}
+
+/// A copy or an unfinished one, as `place` names them.
+fn is_copy(name: &str) -> bool {
+    if let Some(new) = name.strip_prefix(".new-") {
+        return new.split_once('-').is_some_and(|(a, b)| number(a) && number(b));
+    }
+    name.strip_prefix(COPY).is_some_and(|c| {
+        let (id, n) = c.split_once('-').map_or((c, None), |(id, n)| (id, Some(n)));
+        hex8(id) && n.is_none_or(number)
+    })
+}
+
+/// Removes plain files and folders only; a folder that holds a link stays, and so does the link.
+fn remove(dir: &Path) {
+    for (p, _, is_dir) in inside(dir) {
+        if is_dir {
+            remove(&p);
+        } else {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    let _ = std::fs::remove_dir(dir);
 }
 
 /// Removes the copies no running Deadforge has open. The next opening of a zip unpacks it again.
 fn clean(imports: &Path) {
-    let inside = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
-    for key in inside(imports) {
-        for p in inside(&key) {
-            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            if p.is_dir() && (name.starts_with(COPY) || name.starts_with('.')) {
+    if !std::fs::symlink_metadata(imports).is_ok_and(|m| plain(&m) && m.is_dir()) {
+        return;
+    }
+    // Somebody is unpacking: the next start cleans.
+    let Ok(lock) = lock_file(&imports.join(LOCK)) else { return };
+    if lock.try_lock().is_err() {
+        return;
+    }
+    for (key, _, _) in inside(imports).into_iter().filter(|(_, name, is_dir)| *is_dir && is_key(name)) {
+        for (p, name, is_dir) in inside(&key) {
+            if !is_dir {
+                // Unpacked straight into the zip's folder, before copies had their own.
+                if name.to_ascii_lowercase().ends_with(".vpk") {
+                    let _ = std::fs::remove_file(p);
+                }
+            } else if name.strip_prefix(".gone-").is_some_and(is_copy) {
+                remove(&p);
+            } else if is_copy(&name) {
                 // The rename fails while a file inside is open.
                 let gone = key.join(format!(".gone-{name}"));
                 if std::fs::rename(&p, &gone).is_ok() {
-                    let _ = std::fs::remove_dir_all(&gone);
+                    remove(&gone);
                 }
             }
         }
@@ -348,10 +426,74 @@ mod tests {
         unpacks_to_test_saves(&zip);
         let open_one = PathBuf::from(vpk_of(zip.to_str().unwrap()).unwrap());
         let key = folder_of(&zip);
-        std::fs::create_dir_all(key.join("c-closed")).unwrap();
-        std::fs::write(key.join("c-closed").join("pak01_dir.vpk"), b"x").unwrap();
+        let closed = ["c-0123abcd", "c-0123abcd-1", ".new-12-0", ".gone-c-0123abcd"];
+        for name in closed {
+            put(&key.join(name).join("pak01_dir.vpk"));
+        }
+        // From before copies had folders of their own.
+        put(&key.join("pak01_dir.vpk"));
         clean(key.parent().unwrap());
-        assert!(open_one.is_file() && !key.join("c-closed").exists() && key.join("test-saves").is_dir());
+        assert!(open_one.is_file() && closed.iter().all(|n| !key.join(n).exists()));
+        assert!(!key.join("pak01_dir.vpk").exists() && key.join("test-saves").is_dir());
+    }
+
+    fn put(p: &Path) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, b"x").unwrap();
+    }
+
+    #[cfg(windows)]
+    fn junction(link: &Path, to: &Path) {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn start_never_follows_a_link_and_takes_only_its_own_names() {
+        let f = Files::new();
+        let (imports, other) = (f.0.join("imports"), f.0.join("other"));
+        let theirs =
+            [other.join("c-0123abcd").join("a"), other.join(".git").join("HEAD"), other.join("x.vpk"), other.join("x_0123abcd").join("c-0123abcd").join("a")];
+        theirs.iter().for_each(|p| put(p));
+        // In the place of a zip's folder, of a copy, and inside a copy.
+        junction(&imports.join("linked_0123abcd"), &other);
+        junction(&imports.join("real_0123abcd").join("c-11111111"), &other);
+        junction(&imports.join("real_0123abcd").join("c-22222222").join("in"), &other);
+        put(&imports.join("real_0123abcd").join(".git").join("HEAD"));
+        put(&imports.join("real_0123abcd").join("c-mine").join("a"));
+        put(&imports.join("notes").join("c-0123abcd").join("a"));
+        clean(&imports);
+        assert!(theirs.iter().all(|p| p.is_file()));
+        for kept in [
+            "linked_0123abcd",
+            "real_0123abcd/c-11111111",
+            "real_0123abcd/.gone-c-22222222/in",
+            "real_0123abcd/.git/HEAD",
+            "real_0123abcd/c-mine/a",
+            "notes/c-0123abcd/a",
+        ] {
+            assert!(imports.join(kept).exists(), "{kept}");
+        }
+        // The folder of all imports being a link stops the whole clean-up.
+        junction(&f.0.join("by-link"), &other);
+        clean(&f.0.join("by-link"));
+        assert!(theirs.iter().all(|p| p.is_file()) && !other.join(LOCK).exists());
+    }
+
+    #[test]
+    fn nothing_is_removed_while_a_zip_is_being_unpacked() {
+        let f = Files::new();
+        let copy = f.0.join("imports").join("a_0123abcd").join(".new-1-0").join("a");
+        put(&copy);
+        let unpacking = lock_file(&f.0.join("imports").join(LOCK)).unwrap();
+        unpacking.lock_shared().unwrap();
+        clean(&f.0.join("imports"));
+        assert!(copy.is_file());
+        drop(unpacking);
+        clean(&f.0.join("imports"));
+        assert!(!copy.exists());
     }
 
     #[test]
