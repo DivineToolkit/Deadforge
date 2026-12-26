@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { countParts, countText, madeAlike, nothingSeen, nothingTogether, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
-import { inShort, remarks } from "../src/effects/remarks.ts";
+import { inShort, remarks, RULES } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
 const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "open", filed: null, code: null, hint: null, attach: null });
@@ -48,7 +49,7 @@ test("everything that differs from the game is said, with what to do", () => {
   assert.match(said(info({ table: { state: "missing", why: "x" } })), /plays with other random numbers/);
   assert.match(said(info({ table: { state: "new_build", why: null } })), /same: The game was updated/);
   const open = remarks(info({ points: [{ ...point(1), from: "file" }, point(4), point(5)] }));
-  assert.deepEqual(open.map((r) => r.look), ["differs", "same"], "what is seen most first");
+  assert.deepEqual(open.map((r) => r.look), ["differs", "maybe"], "what is seen most first");
   assert.match(open[0].todo, /Control points/);
   assert.match(open[0].detail[0], /The game sets control points 4 and 5/);
   assert.match(open[1].detail[0], /Its file sets control point 1/);
@@ -58,13 +59,25 @@ test("everything that differs from the game is said, with what to do", () => {
 test("a reason of the engine becomes a plain one, with the engine's own words behind it", () => {
   const of = (state, ...reasons) => remarks(info({ lists: [{ name: "Renderers", parts: [{ ...part("C_OP_RenderSprites", state), reasons }] }] }));
   const looks = (...of) => of.map((r) => r.look);
-  const bent = of("about", "that it bends nothing where the solid world hides it is likely, not proven", "some of the game's programs for it only darken: when it uses them is not known");
+  const bent = of("about", "that it bends nothing where the solid world hides it is likely, not proven", "that one that only adds shows nothing is read from the game's code");
   assert.deepEqual([looks(...bent), bent[0].detail.length], [["same"], 2], "one text for both");
+  const dark = of("about", "some of the game's programs for it only darken: when it uses them is not known, so that is left out");
+  assert.ok(looks(...dark)[0] === "light" && /left out/.test(dark[0].text));
+  const bound = remarks(info({ system: ["without a model that has hitboxes at control point 1, the game can leave behind particles that follow it here"] }));
+  assert.ok(looks(...bound)[0] === "maybe" && /leave some of them behind/.test(bound[0].text), "no chance");
   assert.match(bent[0].detail[0], /^.+: that it bends nothing/);
   assert.deepEqual(looks(...of("about", "it lights the floor, the hero and models; how bright those are is only about right")), ["light"]);
   assert.deepEqual(looks(...of("about", "its texture x.vtex_c is not drawn: gone")), ["differs"]);
   assert.deepEqual([looks(...of("about", "m_bNew is set and not run")), looks(...of("unsure", "not proven: a")), looks(...of("missing"))], [["differs"], ["same"], ["differs"]], "what no rule names goes by how the part runs");
   for (const r of [...bent, ...of("missing"), ...of("unsure", "a")]) assert.doesNotMatch(r.text + (r.todo ?? ""), /proven|m_|control point/);
+});
+
+test("every rule still fits a sentence of the backend", () => {
+  const dir = new URL("../crates/dl-effect/src/", import.meta.url);
+  const said = readdirSync(dir).filter((f) => f.endsWith(".rs") && f !== "tests.rs").map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n").replace(/\{MAX_TEXTURES\}/g, "8");
+  // The toolkit says the first, and the second is put together.
+  const all = `${said}\nx is chosen by random numbers of the game's own\nstays behind: it is the hero`;
+  for (const [rule] of RULES) for (const part of rule.source.split("|")) assert.ok(new RegExp(part).test(all), part);
 });
 
 test("the badge tells a small difference from one that is seen", () => {
@@ -81,6 +94,9 @@ test("the badge tells a small difference from one that is seen", () => {
   const guess = { exact: false, lists: [{ name: "Operators", parts: [part("C_OP_New", "unsure")] }] };
   assert.equal(of(guess), "close");
   assert.equal(inShort(info(guess), "close"), "It should look the same.");
+  const moved = { ...lit, points: [{ ...point(1), from: "file" }] };
+  assert.deepEqual([of(moved), /An ability can move it/.test(inShort(info(moved), "close"))], ["close", true]);
+  assert.match(inShort(info(lit), "not"), /left out/, "a sprite without a number shows only while it plays");
   const both = { ...guess, points: [point(1)], system: ["It plays on a hero, and none is chosen."] };
   assert.equal(of(both), "not");
   assert.match(inShort(info(both), "not"), /not known here.* And 1 more\.$/);

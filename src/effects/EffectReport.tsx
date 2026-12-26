@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { CircleCheck, Pencil, TriangleAlert } from "lucide-react";
 import { countParts, countText, standText, type EffectInfo, type JointInfo, type Verdict } from "./info";
-import { inShort, LOOK, remarks, type Look, type Remark } from "./remarks";
+import { brokenText, inShort, LOOK, remarks, type Look, type Remark } from "./remarks";
 import { leftOut, rowsOf, type Node } from "./tree";
 import { effectName } from "./list";
 
@@ -17,7 +17,7 @@ export const VERDICT: Record<Verdict, { word: string; Icon: typeof Pencil }> = {
 const LEVELS = [
   ["Exact", "the same rules and random numbers as the game. Every cast in the game still rolls its own."],
   ["Exact for this seed", "the game would play it so with this cast. It rolls a new one each time."],
-  ["Close to the game", "it should look like this in the game. Only its light or fine details can differ."],
+  ["Close to the game", "as it plays here, it looks like the game. Its light or fine details can differ, and an ability can move it or change its size."],
   ["Differs from the game", "something is missing here, or looks or moves otherwise in the game. The list says what, and what you can do."],
   ["Edited preview", "you turned parts off, hid them or moved control points. Your mod does not change."],
   ["Never shown here", "the light of the place where it is cast, fog, and soft edges at walls."],
@@ -61,11 +61,12 @@ export default function EffectReport({ verdict, info, joint, node, ended, seeded
   const play = joint ?? info;
   const out = joint && node ? rowsOf(node).flatMap((r) => ((why) => (why ? [`${effectName(r.node.path) || "A child"}: ${why}.`] : []))(leftOut(node, r.place))) : [];
   const all: Remark[] = play ? remarks(play) : [];
-  if (out.length) all.push({ look: "differs", text: "Some of the effects it starts are not played.", detail: out });
+  if (out.length) all.push({ look: "same", text: "Some of the effects it starts do not play, here or in the game.", detail: out });
   if (seeded) all.push({ look: "same", text: "You chose a fixed cast. In the game each cast rolls anew, so none looks exactly like this.", detail: [] });
   const carried = play && standText(play);
-  if (carried) all.push({ look: "differs", text: carried, detail: [] });
+  if (carried) all.push({ look: "maybe", text: carried, detail: [] });
   if (ended) all.push({ look: "same", text: "You told it to end. When an ability does that is not known here.", detail: ["The two ways to end were read from the game's code."] });
+  if (verdict === "not" && play && !all.some((r) => r.look === "differs")) all.push({ look: "differs", text: brokenText(play.points.length > 0), detail: [] });
   const detail = all.flatMap((r) => r.detail);
   return (
     <section className={"efx-verdict " + verdict}>

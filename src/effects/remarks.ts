@@ -2,8 +2,9 @@
 import { plainName } from "./classes.ts";
 import type { EffectInfo, JointInfo, PartState, Playable, PointUse, Verdict } from "./info.ts";
 
-/** `same`: it should look right. `light`: brightness, colour or fine shading. `differs`: something looks or moves otherwise. */
-export type Look = "same" | "light" | "differs";
+/** `same`: it should look right. `light`: brightness, colour or fine shading. `maybe`: it depends on the ability or the model.
+ *  `differs`: something looks or moves otherwise. */
+export type Look = "same" | "light" | "maybe" | "differs";
 export type Remark = {
   look: Look;
   text: string;
@@ -13,22 +14,26 @@ export type Remark = {
   detail: string[];
 };
 
-const ORDER: Look[] = ["differs", "light", "same"];
-export const LOOK: Record<Look, string> = { differs: "You will see a difference", light: "Only the light or shading", same: "Should look the same" };
+const ORDER: Look[] = ["differs", "maybe", "light", "same"];
+export const LOOK: Record<Look, string> = { differs: "You will see a difference", maybe: "Can look different in the game", light: "Only the light or shading", same: "Should look the same" };
 
 const IN_GAME = "Try it in the game before you rely on this part.";
 const PLACE = "Set them under Control points on the right.";
 
 type Rule = [RegExp, Look, string, string?];
 /** The first that fits a reason of the backend counts. */
-const RULES: Rule[] = [
+export const RULES: Rule[] = [
   [/lights the floor|light on it is only|how brightly that is lit|falls on its relief|light gets weaker|light that is a line|shadows are not/, "light", "Its light and shading are a little brighter or darker here than in the game."],
   [/sheen is not|glow at its edges|soft edges where it touches/, "light", "A fine shine or soft edge is missing."],
   [/For some it is a guess/, "differs", "Some of its layers may lie over each other in another order than in the game.", IN_GAME],
   [/in another build of the game/, "differs", "The game was updated, so some layers may lie over each other in another order.", IN_GAME],
-  [/lies over the others is worked out|does not sort its sprites|changes only what is under|takes its turn among the others|lie before or behind it as sprites do|very same place|put in order by the box/, "same", "Which layer lies on top follows the game's own rules, but was not compared with the game for this effect."],
-  [/only some of its pixels are drawn|bends nothing where|only adds shows nothing|only darken|how much it then hides|all of its map of normals|seen only as a glow|which frame of its animation/, "same", "Fine details of how it is drawn were not compared with the game for this effect."],
-  [/random numbers of the game's own|hitboxes/, "same", "The game rolls some of its places anew each time, so no two casts look alike."],
+  [/lies over the others is worked out|does not sort its sprites|changes only what is under|takes its turn among the others|lie before or behind it as sprites do|very same place/, "same", "Which layer lies on top follows the game's own rules, but was not compared with the game for this effect."],
+  [/put in order by the box/, "maybe", "Where its model is seen through, another layer may lie on top once the model moves."],
+  [/only darken/, "light", "The game can darken it a little more. That is left out here, as it is not known when it does."],
+  [/only some of its pixels are drawn/, "light", "Where it is half clear, its fine grain has another pattern than in the game."],
+  [/bends nothing where|only adds shows nothing|how much it then hides|all of its map of normals|seen only as a glow|which frame of its animation/, "same", "Fine details of how it is drawn were not compared with the game for this effect."],
+  [/random numbers of the game's own/, "same", "The game rolls some of it anew each time, so no two casts look alike."],
+  [/hitboxes/, "maybe", "Its particles move along with the model here. On a model without hitboxes the game can leave some of them behind."],
   [/animation does not play|as it was built, not as it moves|moves only its bones|surface does not shake|change into its other colour/, "differs", "Its model does not move or change as it does in the game.", IN_GAME],
   [/stays behind: it is the hero/, "differs", "Part of it follows a hero, and nobody stands here.", "Pick a hero on the right."],
   [/ is not drawn: |names no material|cannot be read|that model/, "differs", "A texture, material or model it needs could not be read, so part of it is invisible.", "Check that the file is in the game or in your mod."],
@@ -72,7 +77,7 @@ function ofPoints(points: PointUse[]): Remark[] {
   const out: Remark[] = [];
   if (open.length) out.push({ look: "differs", text: "The ability gives this effect places or sizes that are not known here, so its position, length or size can be wrong.", todo: PLACE, detail: [`The game sets ${pointNames(open)}. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you change that.`] });
   if (coded.length) out.push({ look: "same", text: "Its places and sizes are those that the ability gives it.", detail: [`The ability's code sets ${pointNames(coded)}${coded.every((p) => p.code?.sure) ? "" : ", as far as that is known"}.`] });
-  if (filed.length) out.push({ look: "same", text: "It starts where its file says. An ability may move it while it plays.", detail: [`Its file sets ${pointNames(filed)}.`] });
+  if (filed.length) out.push({ look: "maybe", text: "It plays as its file says. An ability can move it or change its size in the game.", detail: [`Its file sets ${pointNames(filed)}.`] });
   return out;
 }
 
@@ -128,9 +133,10 @@ export function inShort(info: EffectInfo | JointInfo, of: Verdict): string | nul
   if (of === "edited") return "You changed what plays. Your mod stays as it is.";
   if (of !== "close" && of !== "not") return null;
   const all = remarks(info);
-  if (of === "close") return all.some((r) => r.look === "light") ? "Only its light or shading differs." : "It should look the same.";
-  const seen = all.filter((r) => r.look === "differs");
-  return seen.length ? seen[0].text + (seen.length > 1 ? ` And ${seen.length - 1} more.` : "") : null;
+  const seen = all.filter((r) => r.look === (of === "close" ? "maybe" : "differs"));
+  if (seen.length) return seen[0].text + (seen.length > 1 ? ` And ${seen.length - 1} more.` : "");
+  if (of === "not") return brokenText(info.points.length > 0);
+  return all.some((r) => r.look === "light") ? "Only its light or shading differs." : "It should look the same.";
 }
 
 export function words(names: string[]): string {
