@@ -1015,7 +1015,7 @@ fn make(wanted: &BTreeSet<&Picture>, files: &dyn FileResolver, edge: u32) -> BTr
 /// is missing is plain white, a picture that is missing is left out.
 pub(crate) fn surfaces(g: &mut Glb, paths: &[&str], files: &dyn FileResolver, edge: u32) -> Vec<Surface> {
     let mut looks: Vec<Look> =
-        paths.iter().map(|p| files.resolve(&compiled(p)).and_then(|b| Material::parse(&b).ok().map(|m| look(&m))).unwrap_or_default()).collect();
+        paths.iter().map(|p| files.resolve(&compiled(p)).and_then(|b| dl_material::read(&b).ok().map(|m| look(&m))).unwrap_or_default()).collect();
     let factors: Vec<[f32; 3]> = looks.iter_mut().map(|l| contained(|| Ok(l.coat(files, edge))).unwrap_or([1.0; 3])).collect();
     let made = make(&looks.iter().flat_map(|l| l.pictures.values()).collect(), files, edge);
     looks.into_iter().zip(factors).zip(paths).map(|((l, f), p)| l.gltf(g, f, file_name(p), &made)).collect()
@@ -1137,8 +1137,10 @@ mod tests {
         assert_eq!(of("pbr.vfx", &[("F_ALPHA_TEST", 1)]).at("alphaMode"), "MASK");
         for f in ["F_TRANSLUCENT", "F_ADDITIVE_BLEND", "F_ADVANCED_TRANSLUCENCY"] {
             assert_eq!(of("other.vfx", &[(f, 1), ("F_ALPHA_TEST", 1)]).at("alphaMode"), "BLEND", "{f}");
-            assert_eq!(of("pbr.vfx", &[(f, 1)]).at("alphaMode"), "BLEND", "{f}");
+            assert_eq!(of("pbr.vfx", &[(f, 1), ("F_TRANSLUCENT", 1)]).at("alphaMode"), "BLEND", "{f}");
         }
+        // The engine turns it off without F_TRANSLUCENT.
+        assert!(of("pbr.vfx", &[("F_ADDITIVE_BLEND", 1)]).at("alphaMode").is_null());
         assert_eq!(of("other.vfx", &[("F_ALPHA_TEST", 1)]).at("alphaMode"), "MASK");
         assert_eq!(of("pbr.vfx", &[("F_RENDER_BACKFACES", 1)]).at("doubleSided"), true);
         assert!(of("pbr.vfx", &[("F_RENDER_BACKFACES", 0)]).at("doubleSided").is_null());
@@ -1158,7 +1160,8 @@ mod tests {
             (m.at("extras/source2/additive") == true, m.at("extras/source2/gain").as_f64())
         };
         assert_eq!(of("pbr.vfx", &[("F_TRANSLUCENT", 1), ("F_ADDITIVE_BLEND", 1)]), (true, None));
-        assert_eq!(of("pbr.vfx", &[("F_ADDITIVE_BLEND", 1), ("F_UNLIT", 1)]), (true, Some(4.0)));
+        assert_eq!(of("pbr.vfx", &[("F_TRANSLUCENT", 1), ("F_ADDITIVE_BLEND", 1), ("F_UNLIT", 1)]), (true, Some(4.0)));
+        assert_eq!(of("pbr.vfx", &[("F_ADDITIVE_BLEND", 1), ("F_UNLIT", 1)]), (false, None));
         // A flag this shader does not have.
         assert_eq!(of("pbr.vfx", &[("F_TRANSLUCENT", 1), ("F_ADDITIVE", 1), ("F_UNLIT", 1)]), (false, None));
     }
@@ -1473,7 +1476,7 @@ mod tests {
         let (mut played, mut kept, mut seen) = (0, 0, BTreeMap::new());
         for e in vpk.entries().iter().filter(|e| e.path().ends_with(".vmat_c")) {
             let bytes = vpk.read(e).unwrap();
-            let Ok(m) = Material::parse(&bytes) else { continue };
+            let Ok(m) = dl_material::read(&bytes) else { continue };
             let (p, Some(lit)) = (Params(&m), look(&m).lit) else { continue };
             let scale = f32::from_bits(lit.scale);
             if p.played("g_flSelfIllumScale1", [0.0, 10.0]).is_some() {
@@ -1488,6 +1491,16 @@ mod tests {
             }
         }
         assert_eq!((played, kept, seen.len()), (74, 332, want.len()));
+    }
+
+    #[test]
+    fn a_surface_that_takes_no_light_does_not_glow() {
+        let of = |ints: &[(&str, i64)]| {
+            let glow = [("g_flSelfIllumScale1", 2.0)];
+            let slots = [("g_tColor", "t.vtex"), ("g_tSelfIllumMask", "t.vtex")];
+            made(material("pbr.vfx", ints, &glow, &[], &slots), &[("t", 8, RED)]).at("emissiveTexture").is_null()
+        };
+        assert!(!of(&[("F_SELF_ILLUM", 1)]) && of(&[("F_SELF_ILLUM", 1), ("F_UNLIT", 1)]));
     }
 
     #[test]
