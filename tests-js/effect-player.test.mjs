@@ -187,8 +187,24 @@ test("a fault of the backend stops the player and is kept for the page", async (
   assert.equal(p.fault, "The simulation stopped.");
 });
 
+test("an end that is found while it plays ends the time slider", async () => {
+  const p = new Player(backend(7 * 60).fetch);
+  await run(p, 0.5);
+  assert.equal(p.over, Infinity);
+  p.seek(7 * 60 - 5);
+  await run(p, 0.05);
+  assert.equal(p.over, 7);
+  assert.deepEqual([sliderEnd(p.reached, p.over), sliderEnd(p.reached, p.over, 10)], [7, 7]);
+  // Playing from the start does not forget it, another cast does.
+  p.seek(0);
+  await run(p, 0.1);
+  assert.equal(p.over, 7);
+  p.changed(0, 0);
+  assert.equal(p.over, Infinity);
+});
+
 test("without a known end the time slider grows with what was played", async () => {
-  assert.deepEqual([0, 9.9, 10, 34].map(sliderEnd), [10, 10, 20, 40]);
+  assert.deepEqual([0, 9.9, 10, 34].map((s) => sliderEnd(s)), [10, 10, 20, 40]);
   const p = new Player(backend().fetch);
   await run(p, 0.5);
   p.seek(12 * 60);
@@ -196,6 +212,8 @@ test("without a known end the time slider grows with what was played", async () 
   p.seek(60);
   await run(p, 0.1);
   assert.ok(p.reached >= 12 && p.reached < 13, `${p.reached}`);
+  // It stands still while somebody holds the thumb at its right edge.
+  assert.deepEqual([12, 20, 47].map((s) => sliderEnd(s, Infinity, 20)), [20, 20, 20]);
   // Another cast has played nothing yet.
   p.changed(1, 0);
   assert.equal(p.reached, 0);

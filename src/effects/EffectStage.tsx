@@ -20,8 +20,8 @@ const [SETTLE, SAID] = [0.25, 3];
 /** Seconds after the end at which the page stops waiting: some effects never finish. */
 const PATIENCE = 10;
 
-type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number };
-const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0 };
+type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number; over: number };
+const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0, over: Infinity };
 
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -295,6 +295,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
         fault: p.fault,
         playing: p.playing,
         reached: p.reached,
+        over: p.over,
       };
       setHud((old) => ((Object.keys(next) as (keyof Hud)[]).every((k) => old[k] === next[k]) ? old : next));
     };
@@ -357,8 +358,16 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
     act();
   };
 
-  const runsOn = info.probe?.ends == null;
-  const end = Math.max(1, Math.round((info.probe?.ends ?? sliderEnd(hud.reached)) * rate));
+  const runsOn = info.probe?.ends == null && hud.over === Infinity;
+  const [held, setHeld] = useState<number | null>(null);
+  const seconds = info.probe?.ends ?? sliderEnd(hud.reached, hud.over, held);
+  const end = Math.max(1, Math.round(seconds * rate));
+  // The button may be let go anywhere.
+  const hold = () => {
+    setHeld(seconds);
+    const letGo = new AbortController();
+    for (const e of ["pointerup", "pointercancel", "blur"]) window.addEventListener(e, () => (letGo.abort(), setHeld(null)), { signal: letGo.signal });
+  };
   const off = session == null || busy || loading || !!gone;
   return (
     <div className="efx-stage" onKeyDown={keys}>
@@ -470,6 +479,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
           min={0}
           max={end}
           value={Math.min(end, hud.tick)}
+          onPointerDown={hold}
           onChange={(e) => {
             const p = player.current;
             if (!p) return;

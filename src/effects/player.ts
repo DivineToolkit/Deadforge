@@ -10,8 +10,8 @@ const REST = 0.5;
 const OPEN = 2;
 /** Seconds the time slider reaches past what was played, when nobody knows the end. */
 const ROOM = 10;
-/** Where that slider ends, after `reached` seconds were played. */
-export const sliderEnd = (reached: number) => (Math.floor(reached / ROOM) + 1) * ROOM;
+/** Where that slider ends, after `reached` seconds were played. It stands still while it is `held`. */
+export const sliderEnd = (reached: number, over = Infinity, held: number | null = null) => (over < Infinity ? over : (held ?? (Math.floor(reached / ROOM) + 1) * ROOM));
 /** Seconds of frames kept ready. */
 const AHEAD = 0.12;
 
@@ -28,6 +28,8 @@ export class Player {
   fault: string | null = null;
   /** The latest second shown since the last change. */
   reached = 0;
+  /** The second it was found to end at since the last change. */
+  over = Infinity;
 
   private at = 0;
   /** The frame `advance` last told of. */
@@ -78,6 +80,7 @@ export class Player {
     if (generation < this.generation) return;
     this.generation = generation;
     this.reached = 0;
+    this.over = Infinity;
     this.seek(tick);
   }
 
@@ -182,7 +185,9 @@ export class Player {
     }
     for (const f of p.frames) {
       this.ready.set(f.tick, f);
-      if (f.finished) this.end = Math.min(this.end, f.tick);
+      if (!f.finished) continue;
+      this.end = Math.min(this.end, f.tick);
+      this.over = Math.min(this.over, f.tick / this.rate);
     }
     // A reply may hold fewer frames than asked for: ask for the rest again.
     const last = p.frames[p.frames.length - 1].tick;
