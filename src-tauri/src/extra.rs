@@ -211,6 +211,7 @@ pub fn never_ran(identifier: &str) -> bool {
 
 /// The folder of the save for the mod at `vpk`, whether that file is there now or not.
 pub fn save_dir_for(vpk: &Path) -> PathBuf {
+    let vpk = &super::modzip::stable(vpk);
     let by_folder = vpk.parent().zip(vpk.file_name()).and_then(|(d, n)| Some(d.canonicalize().ok()?.join(n)));
     let dir = save_dir_of(vpk, by_folder.as_deref().unwrap_or(vpk));
     // Saves of a linked file went by the file it leads to.
@@ -238,7 +239,7 @@ const TEST_SAVES: &str = "test-saves";
 /// The app's own folder; for a test's mod the one beside it, so tests never write to the user's.
 pub fn data_for(_vpk: &Path) -> PathBuf {
     #[cfg(test)]
-    if let Some(d) = _vpk.ancestors().skip(1).take(2).map(|d| d.join(TEST_SAVES)).find(|d| d.is_dir()) {
+    if let Some(d) = _vpk.ancestors().skip(1).take(3).map(|d| d.join(TEST_SAVES)).find(|d| d.is_dir()) {
         return d;
     }
     data_root()

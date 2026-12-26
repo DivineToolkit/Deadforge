@@ -1,9 +1,25 @@
 //! A mod in a `.zip`, as the export makes it: its `.vpk` files are unpacked to the app's folder and opened there.
+//! Each content of a zip gets a folder of its own, so a copy that is open is never written over.
 
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 
-/// The most one unpacked file may take: a VPK's offsets are 32 bit.
+use miniz_oxide::inflate::stream::{inflate, InflateState};
+use miniz_oxide::{DataFormat, MZError, MZFlush, MZStatus};
+
+/// The most a zip may unpack to, all files together: what the export can make.
 const MOST: u64 = u32::MAX as u64;
+/// The most of a zip's list of files that is read.
+const MOST_LIST: u64 = 32 << 20;
+/// Names of the unpacked copies and of the folder that holds them all.
+const COPY: &str = "c-";
+const IMPORTS: &str = "imports";
+
+/// The copies this run has opened: a folder with an open file in it cannot be renamed, so no start-up removes it.
+static HELD: Mutex<Vec<File>> = Mutex::new(Vec::new());
 
 struct Entry {
     name: String,
@@ -25,27 +41,32 @@ fn u32_at(z: &[u8], at: usize) -> Option<u32> {
 
 const DAMAGED: &str = "the zip is damaged or cut off";
 
-fn entries(z: &[u8]) -> Result<Vec<Entry>, String> {
+fn read_at(z: &mut (impl Read + Seek), at: u64, n: usize) -> Result<Vec<u8>, String> {
+    let mut b = vec![0; n];
+    z.seek(SeekFrom::Start(at)).and_then(|_| z.read_exact(&mut b)).map_err(|_| DAMAGED)?;
+    Ok(b)
+}
+
+fn entries(z: &mut (impl Read + Seek)) -> Result<Vec<Entry>, String> {
     // The end record sits before a comment of at most 64 KB.
-    let end = (0..=z.len().saturating_sub(22))
-        .rev()
-        .take(0x1_0000 + 1)
-        .find(|&i| u32_at(z, i) == Some(0x0605_4b50))
-        .ok_or("this is not a zip file, or it is cut off")?;
-    let count = u16_at(z, end + 10).ok_or(DAMAGED)?;
-    let mut at = u32_at(z, end + 16).ok_or(DAMAGED)? as usize;
-    if count == u16::MAX || at == MOST as usize {
+    let len = z.seek(SeekFrom::End(0)).map_err(|_| DAMAGED)?;
+    let tail = read_at(z, len.saturating_sub(0x1_0000 + 22), len.min(0x1_0000 + 22) as usize)?;
+    let end = (0..=tail.len().saturating_sub(22)).rev().find(|&i| u32_at(&tail, i) == Some(0x0605_4b50)).ok_or("this is not a zip file, or it is cut off")?;
+    let count = u16_at(&tail, end + 10).ok_or(DAMAGED)?;
+    let (size, start) = (u32_at(&tail, end + 12).ok_or(DAMAGED)?, u32_at(&tail, end + 16).ok_or(DAMAGED)?);
+    if count == u16::MAX || u64::from(start) == MOST || u64::from(size) > MOST_LIST {
         return Err("this zip is too big to open here: unzip it and open the .vpk inside".into());
     }
-    let mut out = Vec::new();
+    let list = read_at(z, start.into(), size as usize)?;
+    let (mut out, mut at) = (Vec::new(), 0);
     for _ in 0..count {
-        if u32_at(z, at) != Some(0x0201_4b50) {
+        if u32_at(&list, at) != Some(0x0201_4b50) {
             return Err(DAMAGED.into());
         }
-        let field = |o| u16_at(z, at + o).ok_or(DAMAGED);
-        let long = |o| u32_at(z, at + o).ok_or(DAMAGED);
+        let field = |o| u16_at(&list, at + o).ok_or(DAMAGED);
+        let long = |o| u32_at(&list, at + o).ok_or(DAMAGED);
         let n = field(28)? as usize;
-        let name = z.get(at + 46..at + 46 + n).ok_or(DAMAGED)?;
+        let name = list.get(at + 46..at + 46 + n).ok_or(DAMAGED)?;
         out.push(Entry {
             name: String::from_utf8_lossy(name).into_owned(),
             method: field(10)?,
@@ -60,25 +81,62 @@ fn entries(z: &[u8]) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
-fn data(z: &[u8], e: &Entry) -> Result<Vec<u8>, String> {
+/// Writes one file of the zip to `to`, a piece at a time, and checks its size and checksum.
+fn unpack(z: &mut (impl Read + Seek), e: &Entry, to: &mut impl Write) -> Result<(), String> {
     if e.flags & 1 != 0 {
         return Err("the zip has a password: unzip it and open the .vpk inside".into());
     }
-    let at = e.at as usize;
-    if u32_at(z, at) != Some(0x0403_4b50) || u64::from(e.size) == MOST {
+    if !matches!(e.method, 0 | 8) {
+        return Err(format!("the zip is packed in a way Deadforge does not read (method {}): unzip it and open the .vpk inside", e.method));
+    }
+    let head = read_at(z, e.at.into(), 30)?;
+    if u32_at(&head, 0) != Some(0x0403_4b50) {
         return Err(DAMAGED.into());
     }
-    let skip = u16_at(z, at + 26).ok_or(DAMAGED)? as usize + u16_at(z, at + 28).ok_or(DAMAGED)? as usize;
-    let packed = z.get(at + 30 + skip..).and_then(|d| d.get(..e.packed as usize)).ok_or(DAMAGED)?;
-    let out = match e.method {
-        0 => packed.to_vec(),
-        8 => miniz_oxide::inflate::decompress_to_vec_with_limit(packed, e.size as usize).map_err(|_| DAMAGED)?,
-        m => return Err(format!("the zip is packed in a way Deadforge does not read (method {m}): unzip it and open the .vpk inside")),
+    let skip = u16_at(&head, 26).ok_or(DAMAGED)? as u64 + u16_at(&head, 28).ok_or(DAMAGED)? as u64;
+    z.seek(SeekFrom::Start(u64::from(e.at) + 30 + skip)).map_err(|_| DAMAGED)?;
+    let mut packed = z.take(e.packed.into());
+    let (mut input, mut output) = (vec![0; 1 << 16], vec![0; 1 << 17]);
+    let (mut size, mut crc) = (0u64, crc32fast::Hasher::new());
+    let mut put = |bytes: &[u8]| {
+        size += bytes.len() as u64;
+        crc.update(bytes);
+        if size > u64::from(e.size) {
+            return Err(DAMAGED.to_string());
+        }
+        to.write_all(bytes).map_err(|x| x.to_string())
     };
-    if out.len() != e.size as usize || crc32fast::hash(&out) != e.crc {
+    let mut state = InflateState::new_boxed(DataFormat::Raw);
+    let (mut from, mut till, mut ended) = (0, 0, e.method == 0);
+    loop {
+        if from == till {
+            (from, till) = (0, packed.read(&mut input).map_err(|_| DAMAGED)?);
+        }
+        if e.method == 0 {
+            if till == 0 {
+                break;
+            }
+            put(&input[..till])?;
+            from = till;
+            continue;
+        }
+        let r = inflate(&mut state, &input[from..till], &mut output, MZFlush::None);
+        from += r.bytes_consumed;
+        put(&output[..r.bytes_written])?;
+        match r.status {
+            Ok(MZStatus::StreamEnd) => {
+                ended = true;
+                break;
+            }
+            Ok(_) if r.bytes_consumed + r.bytes_written > 0 => {}
+            Err(MZError::Buf) if till > 0 && r.bytes_consumed + r.bytes_written > 0 => {}
+            _ => break,
+        }
+    }
+    if !ended || size != u64::from(e.size) || crc.finalize() != e.crc {
         return Err(DAMAGED.into());
     }
-    Ok(out)
+    Ok(())
 }
 
 /// The file name alone, so nothing is written outside the folder.
@@ -86,11 +144,8 @@ fn leaf(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
-type Parts = Vec<(String, Vec<u8>)>;
-
-/// The mod's archive in a zip: its index file and the numbered parts beside it, by name.
-fn the_mod(z: &[u8]) -> Result<(String, Parts), String> {
-    let all = entries(z)?;
+/// The mod's archive among the zip's files: its index file first, then the numbered parts beside it.
+fn the_mod(all: &[Entry]) -> Result<Vec<&Entry>, String> {
     let vpks: Vec<&Entry> = all.iter().filter(|e| leaf(&e.name).to_ascii_lowercase().ends_with(".vpk") && !e.name.starts_with("__MACOSX/")).collect();
     let dirs: Vec<&&Entry> = vpks.iter().filter(|e| e.name.to_ascii_lowercase().ends_with("_dir.vpk")).collect();
     let index = match (dirs.as_slice(), vpks.as_slice()) {
@@ -102,7 +157,7 @@ fn the_mod(z: &[u8]) -> Result<(String, Parts), String> {
             return Err(format!("this zip holds more than one mod ({}): unzip it and open the one you want", names.join(", ")));
         }
     };
-    let name = leaf(&index.name).to_string();
+    let name = leaf(&index.name);
     if name.contains(':') {
         return Err(DAMAGED.into());
     }
@@ -112,19 +167,63 @@ fn the_mod(z: &[u8]) -> Result<(String, Parts), String> {
         let number = stem.as_ref().and_then(|s| other.to_ascii_lowercase().strip_prefix(&format!("{s}_"))?.strip_suffix(".vpk").map(str::to_string));
         number.is_some_and(|n| n.len() == 3 && n.bytes().all(|b| b.is_ascii_digit()))
     };
-    let mut files = vec![(name.clone(), data(z, index)?)];
-    for e in vpks.iter().filter(|e| e.name.strip_prefix(folder).is_some_and(part)) {
-        files.push((leaf(&e.name).to_string(), data(z, e)?));
+    let mut files = vec![index];
+    files.extend(vpks.iter().copied().filter(|e| e.name.strip_prefix(folder).is_some_and(part)));
+    let total: u64 = files.iter().map(|e| u64::from(e.size)).sum();
+    if total > MOST {
+        return Err("this zip unpacks to more than 4 GB, which is too big to open here".into());
     }
-    Ok((name, files))
+    Ok(files)
 }
 
-/// Where the mod of this zip is unpacked: the same place every time it is opened.
+/// Where the copies of this zip's mod are unpacked, one folder for each content it had.
 pub fn folder_of(zip: &Path) -> PathBuf {
     let full = zip.canonicalize().unwrap_or_else(|_| zip.to_path_buf());
     let stem: String = zip.file_stem().unwrap_or_default().to_string_lossy().chars().take(40).collect();
     let id = crc32fast::hash(full.to_string_lossy().to_lowercase().as_bytes());
-    super::extra::data_for(zip).join("imports").join(format!("{stem}_{id:08x}"))
+    super::extra::data_for(zip).join(IMPORTS).join(format!("{stem}_{id:08x}"))
+}
+
+/// The path a copy's changes are saved under: the same for every content of its zip.
+pub fn stable(path: &Path) -> PathBuf {
+    let found = || {
+        let (copy, name) = (path.parent()?, path.file_name()?);
+        let key = copy.parent()?;
+        let ours = copy.file_name()?.to_str()?.starts_with(COPY) && key.parent()?.file_name()? == IMPORTS;
+        ours.then(|| key.join(name))
+    };
+    found().unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Unpacks `files` into a new folder under `key`, checks that the mod opens, and only then gives it its name.
+fn place(z: &mut File, files: &[&Entry], key: &Path) -> Result<PathBuf, String> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let what: String = files.iter().map(|e| format!("{}:{:08x}:{};", leaf(&e.name), e.crc, e.size)).collect();
+    let id = format!("{COPY}{:08x}", crc32fast::hash(what.as_bytes()));
+    let there = |dir: &Path| files.iter().all(|e| std::fs::metadata(dir.join(leaf(&e.name))).is_ok_and(|m| m.len() == u64::from(e.size)));
+    // A folder of this name whose files are not these is left alone.
+    let mut names = (0..).map(|n| key.join(if n == 0 { id.clone() } else { format!("{id}-{n}") }));
+    let to = names.find(|d| !d.exists() || there(d)).ok_or(DAMAGED)?;
+    if to.exists() {
+        return Ok(to);
+    }
+    let new = key.join(format!(".new-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let done = (|| {
+        let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+        std::fs::create_dir_all(&new).map_err(|e| at(&new, e))?;
+        for e in files {
+            let p = new.join(leaf(&e.name));
+            let mut f = std::io::BufWriter::new(File::create(&p).map_err(|x| at(&p, x))?);
+            unpack(z, e, &mut f)?;
+            f.into_inner().map_err(|x| at(&p, x.into_error()))?.sync_all().map_err(|x| at(&p, x))?;
+        }
+        s2_vpk::VpkArchive::open(new.join(leaf(&files[0].name))).map_err(|e| format!("the mod in the zip cannot be opened: {e}"))?;
+        std::fs::rename(&new, &to).map_err(|e| at(&to, e))
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_dir_all(&new);
+    }
+    done.map(|()| to)
 }
 
 /// The file to open for `path`: itself, or for a `.zip` the mod unpacked from it.
@@ -133,27 +232,45 @@ pub fn vpk_of(path: &str) -> Result<String, String> {
     if !zip.extension().is_some_and(|x| x.eq_ignore_ascii_case("zip")) {
         return Ok(path.to_string());
     }
-    let z = std::fs::read(zip).map_err(|e| format!("{path}: {e}"))?;
-    let (name, files) = the_mod(&z)?;
-    let dir = folder_of(zip);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    for (file, bytes) in files {
-        let to = dir.join(&file);
-        // An unchanged one stays as it is: it may be the mod that is open now.
-        if std::fs::read(&to).is_ok_and(|there| there == bytes) {
-            continue;
-        }
-        std::fs::write(&to, bytes).map_err(|e| format!("{}: {e}", to.display()))?;
+    let mut z = File::open(zip).map_err(|e| format!("{path}: {e}"))?;
+    let all = entries(&mut z)?;
+    let files = the_mod(&all)?;
+    let copy = place(&mut z, &files, &folder_of(zip))?;
+    if let Ok(f) = File::options().create(true).append(true).open(copy.join("in-use")) {
+        super::held(&HELD).push(f);
     }
-    Ok(dir.join(name).display().to_string())
+    Ok(copy.join(leaf(&files[0].name)).display().to_string())
+}
+
+/// Removes the copies no running Deadforge has open. The next opening of a zip unpacks it again.
+fn clean(imports: &Path) {
+    let inside = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+    for key in inside(imports) {
+        for p in inside(&key) {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            if p.is_dir() && (name.starts_with(COPY) || name.starts_with('.')) {
+                // The rename fails while a file inside is open.
+                let gone = key.join(format!(".gone-{name}"));
+                if std::fs::rename(&p, &gone).is_ok() {
+                    let _ = std::fs::remove_dir_all(&gone);
+                }
+            }
+        }
+    }
+}
+
+/// At start, before anything is open here.
+pub fn clean_up() {
+    clean(&super::extra::data_for(Path::new("")).join(IMPORTS));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::command_golden::harness::Harness;
-    use crate::creator_tests::{error, mute, open, open_with, Files, LINE};
+    use crate::creator_tests::{error, mute, open, open_with, Files, LINE, OTHER_LINE};
     use serde_json::json;
+    use std::io::Cursor;
 
     fn zip_of(f: &Files, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let p = f.0.join("mods").join(name);
@@ -164,6 +281,17 @@ mod tests {
 
     fn unpacks_to_test_saves(zip: &Path) {
         std::fs::create_dir_all(folder_of(zip).join("test-saves")).unwrap();
+    }
+
+    fn vpk(f: &Files, content: &[u8]) -> Vec<u8> {
+        let p = f.0.join("made_dir.vpk");
+        s2_vpk::write_vpk(&p, &[("a.txt".to_string(), content.to_vec())]).unwrap();
+        std::fs::read(p).unwrap()
+    }
+
+    fn opened(h: &Harness) -> (PathBuf, Vec<u8>) {
+        let l = crate::open_archive(&h.state()).unwrap();
+        (l.top().dir_path().to_path_buf(), l.read("a.txt").unwrap())
     }
 
     #[test]
@@ -178,12 +306,52 @@ mod tests {
         unpacks_to_test_saves(&zip);
         let h = Harness::new();
         let r = open_with(&h, &f, &zip, json!({})).ok().clone();
-        let vpk = folder_of(&zip).join("pak01_dir.vpk");
-        assert_eq!(r["layers"]["mod_path"], json!(vpk.display().to_string()));
+        let vpk = PathBuf::from(r["layers"]["mod_path"].as_str().unwrap());
+        assert_eq!((vpk.file_name().unwrap().to_str(), vpk.parent().unwrap().parent()), (Some("pak01_dir.vpk"), Some(folder_of(&zip).as_path())));
         let v = s2_vpk::VpkArchive::open(&vpk).unwrap();
-        assert!(v.get(LINE).is_some() && v.get("one_dir.vpk.txt").is_some());
-        // Again, with the file there already.
+        assert!(v.get(LINE).is_some() && v.get("one_dir.vpk.txt").is_some() && v.get(OTHER_LINE).is_none());
+        // Again, with the copy there already.
+        assert_eq!(open_with(&h, &f, &zip, json!({})).ok()["layers"]["mod_path"], r["layers"]["mod_path"]);
+    }
+
+    #[test]
+    fn a_changed_zip_never_touches_the_open_copy() {
+        let f = Files::new();
+        let zip = zip_of(&f, "x.zip", &[("pak01_dir.vpk", &vpk(&f, b"kept"))]);
+        unpacks_to_test_saves(&zip);
+        let h = Harness::new();
         open_with(&h, &f, &zip, json!({})).ok();
+        let (first, _) = opened(&h);
+        mute(&h, LINE);
+        zip_of(&f, "x.zip", &[("pak01_dir.vpk", &vpk(&f, b"nnnn"))]);
+        assert!(error(open_with(&h, &f, &zip, json!({}))).contains("not saved"));
+        assert_eq!(opened(&h), (first.clone(), b"kept".to_vec()));
+
+        zip_of(&f, "x.zip", &[("pak01_dir.vpk", b"junk, not an archive")]);
+        assert!(error(open_with(&h, &f, &zip, json!({ "discard": true }))).contains("cannot be opened"));
+        assert_eq!(opened(&h), (first.clone(), b"kept".to_vec()));
+        assert!(std::fs::read_dir(folder_of(&zip)).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with('.')));
+
+        // What was saved for the zip is offered for its next content too.
+        h.call("edits_save", json!({})).ok();
+        zip_of(&f, "x.zip", &[("pak01_dir.vpk", &vpk(&f, b"nnnn"))]);
+        open_with(&h, &f, &zip, json!({})).ok();
+        assert_eq!(opened(&h).1, b"nnnn");
+        assert_ne!(opened(&h).0, first);
+        assert_eq!(h.call("edit_state", json!({})).ok()["unloaded_save"], true);
+    }
+
+    #[test]
+    fn start_removes_the_copies_that_are_not_open() {
+        let f = Files::new();
+        let zip = zip_of(&f, "old.zip", &[("pak01_dir.vpk", &vpk(&f, b"old"))]);
+        unpacks_to_test_saves(&zip);
+        let open_one = PathBuf::from(vpk_of(zip.to_str().unwrap()).unwrap());
+        let key = folder_of(&zip);
+        std::fs::create_dir_all(key.join("c-closed")).unwrap();
+        std::fs::write(key.join("c-closed").join("pak01_dir.vpk"), b"x").unwrap();
+        clean(key.parent().unwrap());
+        assert!(open_one.is_file() && !key.join("c-closed").exists() && key.join("test-saves").is_dir());
     }
 
     #[test]
@@ -204,19 +372,29 @@ mod tests {
     }
 
     #[test]
-    fn a_deflated_zip_and_its_parts_are_unpacked_and_damage_is_found() {
-        let body = vec![7u8; 4000];
+    fn a_deflated_file_is_unpacked_in_pieces_and_damage_is_found() {
+        let body: Vec<u8> = (0..400_000u32).map(|i| (i / 7 % 251) as u8).collect();
         let packed = miniz_oxide::deflate::compress_to_vec(&body, 6);
-        let e = Entry { name: "x".into(), method: 8, flags: 0, crc: crc32fast::hash(&body), packed: packed.len() as u32, size: 4000, at: 0 };
+        let e = Entry { name: "x".into(), method: 8, flags: 0, crc: crc32fast::hash(&body), packed: packed.len() as u32, size: 400_000, at: 0 };
         let mut z = 0x0403_4b50u32.to_le_bytes().to_vec();
         z.resize(30, 0);
         z.extend_from_slice(&packed);
-        assert_eq!(data(&z, &e).unwrap(), body);
-        assert!(data(&z, &Entry { crc: 1, ..e }).is_err());
+        let mut z = Cursor::new(z);
+        let mut out = Vec::new();
+        unpack(&mut z, &e, &mut out).unwrap();
+        assert_eq!(out, body);
+        for bad in [Entry { crc: 1, name: "x".into(), ..e }, Entry { size: 10, name: "x".into(), ..e }, Entry { packed: 40, name: "x".into(), ..e }] {
+            assert!(unpack(&mut z, &bad, &mut Vec::new()).is_err());
+        }
+    }
 
-        let f = Files::new();
-        let zip = zip_of(&f, "parts.zip", &[("m/pak02_dir.vpk", b"d"), ("m/pak02_000.vpk", b"0"), ("m/notes.txt", b"n"), ("../pak02_001.vpk", b"1")]);
-        let (name, files) = the_mod(&std::fs::read(zip).unwrap()).unwrap();
-        assert_eq!((name.as_str(), files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>()), ("pak02_dir.vpk", vec!["pak02_dir.vpk", "pak02_000.vpk"]));
+    #[test]
+    fn the_parts_beside_the_index_are_taken_and_the_sum_is_limited() {
+        let entry = |name: &str, size: u32| Entry { name: name.into(), method: 0, flags: 0, crc: 0, packed: size, size, at: 0 };
+        let all = [entry("m/pak02_dir.vpk", 1), entry("m/pak02_000.vpk", 1), entry("m/notes.txt", 1), entry("../pak02_001.vpk", 1)];
+        let names: Vec<&str> = the_mod(&all).unwrap().iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["m/pak02_dir.vpk", "m/pak02_000.vpk"]);
+        let big = [entry("pak02_dir.vpk", 3 << 30), entry("pak02_000.vpk", 3 << 30)];
+        assert!(the_mod(&big).err().unwrap().contains("more than 4 GB"));
     }
 }

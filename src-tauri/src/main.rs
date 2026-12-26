@@ -1289,7 +1289,13 @@ fn open_vpk(path: String, game_path: Option<String>, discard: Option<bool>, stat
     open_mod(&state, path, game_path, discard == Some(true))
 }
 
+const NOT_SAVED: &str = "The opened mod has changes that are not saved. Save or discard them first.";
+
 fn open_mod(state: &AppState, path: String, game_path: Option<String>, discard: bool) -> Result<SearchResult, String> {
+    // Before a zip is unpacked for nothing; asked again under the lock below.
+    if extra::is_dirty(state) && !discard {
+        return Err(NOT_SAVED.into());
+    }
     let path = modzip::vpk_of(&path)?;
     let top = VpkArchive::open(&path).map_err(|e| e.to_string())?;
     let opened = std::path::Path::new(&path);
@@ -1303,7 +1309,7 @@ fn open_mod(state: &AppState, path: String, game_path: Option<String>, discard: 
     // One step under the store's lock, so an edit lands before it or not at all.
     let mut edits = held(&state.store);
     if extra::is_dirty(state) && !discard {
-        return Err("The opened mod has changes that are not saved. Save or discard them first.".into());
+        return Err(NOT_SAVED.into());
     }
     state.mod_no.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *state.vpk.lock().unwrap() = Some(Arc::new(layers));
@@ -4253,6 +4259,7 @@ fn main() {
     let context = tauri::generate_context!();
     // Before the window makes its folder.
     backups::begin(std::path::Path::new(""), extra::never_ran(&context.config().identifier));
+    modzip::clean_up();
     app(tauri::Builder::default()).run(context).expect("error while running Deadforge");
 }
 
