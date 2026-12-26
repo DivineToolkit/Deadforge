@@ -1,0 +1,17 @@
+[package]
+name = "dl-material"
+description = "Reads a material as the engine sets it up: without the features that its shader's rules turn off"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+s2-material.workspace = true
+
+[dev-dependencies]
+s2-material = { workspace = true, features = ["shader"] }
+s2-testkit.workspace = true
+s2-vpk.workspace = true
+
+[lints]
+workspace = true

@@ -173,12 +173,6 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             }
             animated |= !all;
         }
-        if surfaces.iter().filter_map(|s| stock.paints.get(*s)).any(|p| p.misses_glow(&troupe.names)) {
-            faults.push((
-                PartState::Unsure,
-                "the glow it asks for is left out: so it is in the game for the one that was measured, but why, and whether for all, is not known".into(),
-            ));
-        }
         solid(index, Renderer { in_turn, ..PLAIN }, surfaces, faults, stock);
         props.troupes.insert(index, troupe);
     }

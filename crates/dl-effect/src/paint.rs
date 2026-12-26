@@ -70,11 +70,6 @@ const FLOWS: [Flow; 4] = [
     ],
 ];
 
-/// Whether a material that takes no light glows when it asks to. Measured: one such ball (`archer_guided_arrow_explosion_sphere`)
-/// matches four frames of the game only without its glow. Not known: why, and whether it holds for others, as the shader itself
-/// mixes the glow in.
-const UNLIT_GLOWS: bool = false;
-
 /// What the page does not do for a feature that is on.
 const LEFT_OUT: [(&str, &str); 10] = [
     ("F_JITTER_VERTICES", "its surface does not shake"),
@@ -122,7 +117,7 @@ pub(crate) use s2_material::expr::attribute_hash as named;
 
 /// Whether the game counts a material as seen through: an attribute of its shader, not of what the page draws.
 pub(crate) fn is_translucent(bytes: &[u8]) -> bool {
-    let Ok(m) = Material::parse(bytes) else { return false };
+    let Ok(m) = dl_material::read(bytes) else { return false };
     let on = |n: &&str| matches!(m.get(Kind::Int, n), Some(Value::Int(v)) if v > 0);
     match m.shader().to_ascii_lowercase().as_str() {
         "pbr.vfx" => ["F_TRANSLUCENT", "F_CLOAK", "F_GLASS"].iter().any(on),
@@ -139,8 +134,6 @@ pub(crate) struct Paint {
     /// The textures are turned, moved and scaled.
     placed: bool,
     cable: bool,
-    /// It asks for a glow that [`UNLIT_GLOWS`] leaves out.
-    withheld: bool,
     /// Its numbers when no expression and no clock changes them.
     fixed: Option<[f32; VALUES]>,
 }
@@ -155,17 +148,17 @@ impl Paint {
         hashes.sort_unstable();
         hashes.dedup();
         let param = |h: u32| param_of(m, h).map(|p| Param { hash: h, constant: p.constant, code: p.expression.map(<[u8]>::to_vec) });
-        Paint { params: hashes.into_iter().filter_map(param).collect(), tint_mode: 0, placed: false, cable: false, withheld: false, fixed: None }
+        Paint { params: hashes.into_iter().filter_map(param).collect(), tint_mode: 0, placed: false, cable: false, fixed: None }
     }
 
     #[cfg(test)]
     pub fn empty() -> Paint {
-        Paint { params: Vec::new(), tint_mode: 0, placed: false, cable: false, withheld: false, fixed: None }
+        Paint { params: Vec::new(), tint_mode: 0, placed: false, cable: false, fixed: None }
     }
 
     /// With what the page needs to know, its textures numbered by `texture`; or why it is not drawn.
     pub fn read(name: &str, bytes: &[u8], mut texture: impl FnMut(&str) -> Option<usize>) -> Result<(Paint, Surface), String> {
-        let m = Material::parse(bytes).map_err(|e| e.to_string())?;
+        let m = dl_material::read(bytes).map_err(|e| e.to_string())?;
         let shader = m.shader().to_ascii_lowercase();
         let cable = shader == "cables.vfx";
         if !cable && shader != "pbr.vfx" {
@@ -182,8 +175,7 @@ impl Paint {
             _ => Alpha::None,
         };
         let npr = on("F_USE_NPR_LIGHTING");
-        paint.withheld = !cable && on("F_SELF_ILLUM") && on("F_UNLIT") && !UNLIT_GLOWS;
-        let glows = on("F_SELF_ILLUM") && !paint.withheld || cable;
+        let glows = on("F_SELF_ILLUM") || cable;
         let two = on("F_ADVANCED_TRANSLUCENCY") && alpha != Alpha::None;
         let mut slot = |used: bool, name: &str| used.then(|| paint.texture(name)).flatten().and_then(|t| texture(&t));
         let [colour, other, mask, glow] = [
@@ -231,18 +223,6 @@ impl Paint {
         let given = p.code.as_deref().and_then(|c| evaluate(c, &Reads { params: &self.params, attributes: &[], time: 0.0 }, Want::Texture).ok());
         let file = |s: &Slot| if let Slot::Texture(t) = s { Some(t.clone()).filter(|t| !t.is_empty()) } else { None };
         given.and_then(|e| file(&e.value)).or_else(|| file(&p.constant))
-    }
-
-    /// Whether a glow is left out that could be seen, when a renderer sets the attributes `given`.
-    pub fn misses_glow(&self, given: &[u32]) -> bool {
-        let shows = |v: [f32; 4], time: f32| {
-            let set: Vec<_> = given.iter().map(|h| (*h, v)).collect();
-            let get = |n: Number| self.number(n, &set, time);
-            let plain = get(GLOW_TINT)[..3] == [1.0; 3] && get(GLOW_SHARE)[0] == 1.0;
-            get(EDGE_TINT)[..3] != [1.0; 3] || get(GLOW)[0] > 0.0 && !plain
-        };
-        let tried = [[0.0; 4], [1.0; 4], [0.25, 0.5, 0.75, 0.5]];
-        self.withheld && tried.iter().any(|v| [0.0, 0.7].iter().any(|t| shows(*v, *t)))
     }
 
     /// Whether nothing changes its numbers.
@@ -330,7 +310,7 @@ mod tests {
 
     fn paint(placed: bool, params: &[(&str, [f32; 4])]) -> Paint {
         let params = params.iter().map(|(n, v)| Param { hash: attribute_hash(n), constant: Slot::Value(*v), code: None }).collect();
-        Paint { params, tint_mode: 0, placed, cable: false, withheld: false, fixed: None }
+        Paint { params, tint_mode: 0, placed, cable: false, fixed: None }
     }
 
     #[test]
@@ -363,19 +343,17 @@ mod tests {
     }
 
     #[test]
-    fn a_glow_that_is_left_out_is_known() {
+    fn the_rules_of_the_shader_come_first() {
         let read = |on: &[&str]| {
             let bytes = crate::testutil::material("pbr.vfx", &on.iter().map(|n| (*n, 1)).collect::<Vec<_>>(), &[]);
-            let (p, s) = Paint::read("m", &bytes, |_| None).unwrap();
-            (s.glows, p.withheld)
+            Paint::read("m", &bytes, |_| None).unwrap().1
         };
-        assert_eq!(
-            [read(&["F_SELF_ILLUM"]), read(&["F_UNLIT"]), read(&["F_SELF_ILLUM", "F_UNLIT"])],
-            [(true, false), (false, false), (UNLIT_GLOWS, !UNLIT_GLOWS)]
-        );
-        let misses = |numbers: &[(&str, [f32; 4])]| Paint { withheld: true, ..paint(false, numbers) }.misses_glow(&[]);
-        let (scale, tint) = (("g_flSelfIllumScale1", [1.0; 4]), ("g_vSelfIllumTint1", [0.5; 4]));
-        assert!(misses(&[scale, tint]) && misses(&[("g_vSelfIllumFresnelMaskTint1", [0.5; 4])]));
-        assert!(!misses(&[scale]) && !misses(&[tint]) && !paint(false, &[scale, tint]).misses_glow(&[]), "a white glow in the colour below changes nothing");
+        assert!(read(&["F_SELF_ILLUM"]).glows);
+        let ball = read(&["F_SELF_ILLUM", "F_UNLIT"]);
+        assert!(!ball.glows && !ball.lit);
+        let alone = read(&["F_ADDITIVE_BLEND", "F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING"]);
+        assert!(alone.alpha == Alpha::None && !alone.additive && !alone.depth_first);
+        let both = read(&["F_ADDITIVE_BLEND", "F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING", "F_TRANSLUCENT"]);
+        assert!(both.alpha == Alpha::Blend && both.additive && both.depth_first);
     }
 }

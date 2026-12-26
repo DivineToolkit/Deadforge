@@ -793,6 +793,7 @@ name = "dl-effect"
 version = "0.2.0"
 dependencies = [
  "blake3",
+ "dl-material",
  "s2-anim",
  "s2-kv3",
  "s2-material",
@@ -829,6 +830,15 @@ dependencies = [
  "s2-kv1",
  "thiserror 2.0.21",
  "winreg",
+]
+
+[[package]]
+name = "dl-material"
+version = "0.2.0"
+dependencies = [
+ "s2-material",
+ "s2-testkit",
+ "s2-vpk",
 ]
 
 [[package]]
@@ -3172,6 +3182,7 @@ dependencies = [
  "s2-kv3",
  "s2-resource",
  "s2-texture",
+ "s2-vpk",
  "thiserror 2.0.21",
 ]
 

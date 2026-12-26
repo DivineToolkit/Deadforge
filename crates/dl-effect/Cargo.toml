@@ -10,6 +10,7 @@ blake3.workspace = true
 serde.workspace = true
 s2-anim.workspace = true
 s2-kv3.workspace = true
+dl-material.workspace = true
 s2-material.workspace = true
 s2-model = { workspace = true, features = ["mesh"] }
 s2-particle.workspace = true

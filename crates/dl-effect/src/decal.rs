@@ -1,6 +1,6 @@
 //! Materials that particles lay on the floor.
 
-use s2_material::{Kind, Material, Value};
+use s2_material::{Kind, Value};
 use s2_particle_sim::draw::{ProjectedBatch, ProjectedRecord};
 
 use crate::figure::tint;
@@ -29,7 +29,7 @@ const REST: [Number; 8] = [
 
 /// Reads a material that is laid on the floor, or says why it is not drawn.
 pub(crate) fn read(name: &str, bytes: &[u8], mut texture: impl FnMut(&str) -> Option<usize>) -> Result<(Paint, Decal), String> {
-    let m = Material::parse(bytes).map_err(|e| e.to_string())?;
+    let m = dl_material::read(bytes).map_err(|e| e.to_string())?;
     let shader = m.shader().to_ascii_lowercase();
     if shader != "projected_decals.vfx" {
         return Err(format!("how {shader} lies on the floor is not known to the preview yet"));
