@@ -485,7 +485,7 @@ pub fn detect_heroes<'a>(paths: impl Iterator<Item = &'a str>, known: &[String])
         }
         for seg in parts {
             let seg = seg.to_lowercase();
-            if known.iter().any(|k| *k == seg) {
+            if known.contains(&seg) {
                 found.insert(seg);
             }
         }
