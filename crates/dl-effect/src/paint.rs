@@ -126,8 +126,8 @@ pub(crate) fn is_translucent(bytes: &[u8]) -> bool {
     let on = |n: &&str| matches!(m.get(Kind::Int, n), Some(Value::Int(v)) if v > 0);
     match m.shader().to_ascii_lowercase().as_str() {
         "pbr.vfx" => ["F_TRANSLUCENT", "F_CLOAK", "F_GLASS"].iter().any(on),
-        "generic.vfx" => on(&"F_TRANSLUCENT"),
-        "cosmic_veil.vfx" | "spritecard.vfx" => true,
+        "zipline.vfx" => on(&"F_TRANSLUCENT"),
+        "generic.vfx" | "refract.vfx" | "cosmic_veil.vfx" | "spritecard.vfx" => true,
         _ => false,
     }
 }
@@ -356,10 +356,10 @@ mod tests {
     fn the_shader_says_what_is_seen_through() {
         let clear = |shader: &str, on: &[&str]| is_translucent(&crate::testutil::material(shader, &on.iter().map(|n| (*n, 1)).collect::<Vec<_>>(), &[]));
         for on in ["F_TRANSLUCENT", "F_CLOAK", "F_GLASS"] {
-            assert_eq!((clear("pbr.vfx", &[on]), clear("generic.vfx", &[on])), (true, on == "F_TRANSLUCENT"), "{on}");
+            assert_eq!((clear("pbr.vfx", &[on]), clear("zipline.vfx", &[on])), (true, on == "F_TRANSLUCENT"), "{on}");
         }
         assert!(!clear("pbr.vfx", &["F_ADDITIVE_BLEND", "F_ALPHA_TEST"]) && !clear("environment_texture_set.vfx", &["F_TRANSLUCENT"]));
-        assert!(clear("cosmic_veil.vfx", &[]) && !is_translucent(b"torn"));
+        assert!(["generic.vfx", "refract.vfx", "cosmic_veil.vfx", "spritecard.vfx"].iter().all(|s| clear(s, &[])) && !is_translucent(b"torn"));
     }
 
     #[test]
