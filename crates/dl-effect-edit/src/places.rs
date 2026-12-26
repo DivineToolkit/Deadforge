@@ -62,7 +62,7 @@ const MOVERS: [&str; 9] = [
     "C_OP_MoveToHitbox",
 ];
 /// Fields that name the attribute a part writes.
-const WRITES: [&str; 4] = ["m_nFieldOutput", "m_nOutputField", "m_nAttributeToWrite", "m_nAttribute"];
+pub(crate) const WRITES: [&str; 4] = ["m_nFieldOutput", "m_nOutputField", "m_nAttributeToWrite", "m_nAttribute"];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Places {

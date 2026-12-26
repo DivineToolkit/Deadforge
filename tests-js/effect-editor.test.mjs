@@ -6,7 +6,7 @@ import { basicParts, basicsOf } from "../src/effect-edit/basics.ts";
 import { changeText, dropText, newerFile, settingLabel } from "../src/effect-edit/changes.ts";
 import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
 import { appended, backTo, plainPicked, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
-import { emitterName, othersOf, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
+import { emitterName, othersOf, partNames, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { arranged, firstPlaces, MOST_PLACES, oneMore } from "../src/effect-edit/places.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
 import { blank, brief, choiceNames, howOf, isStraight, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
@@ -298,6 +298,18 @@ test("a class counts once for each effect that has it", () => {
   const known = new Map([["a", { classes: ["C_OP_Decay", "C_OP_Decay"] }], ["b", { classes: ["C_OP_Decay", "C_OP_SpinUpdate"] }]]);
   assert.deepEqual([...usesOf(known)], [["C_OP_Decay", 2], ["C_OP_SpinUpdate", 1]]);
   assert.equal(usesOf(null).size, 0);
+});
+
+test("parts of one list have names of their own", () => {
+  const part = (cls, writes = null, texture = null) => ({ class: cls, writes, texture });
+  const set = (writes) => part("C_INIT_InitFloat", writes);
+  assert.deepEqual(partNames([set(1), set(7), set(3), set(7)]), ["Set a number at birth: lifetime", "Set a number at birth: opacity (1)", "Set a number at birth: size", "Set a number at birth: opacity (2)"]);
+  const sprites = (t) => part("C_OP_RenderSprites", null, t);
+  assert.deepEqual(partNames([sprites("materials/particle/dust.vtex")]), ["Sprites"]);
+  assert.deepEqual(partNames([sprites("materials/particle/dust.vtex"), sprites("materials/smoke.vtex")]), ["Sprites: dust", "Sprites: smoke"]);
+  assert.deepEqual(partNames([sprites(null), sprites(null)]), ["Sprites (1)", "Sprites (2)"]);
+  // Where it stands is only worth a word beside another.
+  assert.deepEqual(partNames([part("C_INIT_CreateWithinSphereTransform", 0)]), ["Start in a sphere"]);
 });
 
 test("a copy is told from the emitter it was made from", () => {

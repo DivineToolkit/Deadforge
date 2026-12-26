@@ -900,6 +900,21 @@ fn a_number_that_is_none_is_not_shown() {
 }
 
 #[test]
+fn parts_say_what_they_write_and_draw() {
+    let mut f = file(&[(List::Initializers, "C_INIT_InitFloat"), (List::Initializers, "C_INIT_InitFloat"), (List::Emitters, "C_OP_InstantaneousEmitter")], &[]);
+    f.function_mut(List::Initializers, 1).unwrap().set("m_nOutputField", &Value::Int(7)).unwrap();
+    f.insert_function(List::Renderers, 0, "C_OP_RenderSprites").unwrap();
+    let mut s = session_of(&f, Starts::ByGame);
+    let on = || On::Part { list: List::Renderers, index: 0, class: "C_OP_RenderSprites".into() };
+    let add = Op::AddItem { at: at(on(), &["m_vecTexturesInput"]), index: 0, item: None };
+    s.apply("glow", vec![add, set(on(), &["m_vecTexturesInput", "0", "m_hTexture"], Field::File { name: GLOW.into() })], &files()).unwrap();
+    let doc = s.doc();
+    let of = |list: &str| doc.lists.iter().find(|l| l.list == list).unwrap().parts.iter().map(|p| (p.writes, p.texture.as_deref())).collect::<Vec<_>>();
+    assert_eq!(of("m_Initializers"), [(Some(3), None), (Some(7), None)]);
+    assert_eq!((of("m_Emitters"), of("m_Renderers")), (vec![(None, None)], vec![(None, Some(GLOW))]));
+}
+
+#[test]
 fn only_plain_textures_that_are_there_are_offered() {
     let mut m = Memory::default();
     assert!(plain_textures(&m).is_empty());

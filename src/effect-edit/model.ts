@@ -125,7 +125,7 @@ export type NewPart = { class: string; name: string; part: PartData };
 /** A change that does not fit the new version of the file. */
 export type Lost = { change: Change; why: Refusal };
 
-export type Part = { index: number; class: string; name: string; enabled: boolean };
+export type Part = { index: number; class: string; name: string; enabled: boolean; /** The particle value it sets. */ writes: number | null; /** The first picture it draws. */ texture: string | null };
 export type PartList = { list: string; name: string; parts: Part[] };
 export type Child = { index: number; name: string; enabled: boolean; delay: number; end_cap: boolean };
 /** `part`: its list and position, null for the emitter itself. `is_start`: it only gives the point a start value. */

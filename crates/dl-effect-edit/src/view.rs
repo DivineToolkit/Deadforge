@@ -1,13 +1,14 @@
 //! The effect as the page shows it for editing.
 
+use s2_kv3::NodeRef;
 use s2_particle::schema::{schema, Type};
-use s2_particle::typed::{Effective, ObjectRef};
+use s2_particle::typed::{Effective, ObjectRef, Value};
 use s2_particle::List;
 use serde::Serialize;
 
 use crate::field::Field;
 use crate::op::{is_on, look, At, Change, On, VERSION};
-use crate::places::PlacesView;
+use crate::places::{PlacesView, WRITES};
 use crate::refusal::{field_name, list_name, part_name, Refusal};
 use crate::session::Session;
 
@@ -40,6 +41,10 @@ pub struct PartView {
     pub class: String,
     pub name: String,
     pub enabled: bool,
+    /// The particle attribute it writes, when it names one.
+    pub writes: Option<i64>,
+    /// The first texture it draws.
+    pub texture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -151,6 +156,18 @@ fn choices(ty: Type) -> Vec<&'static str> {
     }
 }
 
+fn first_texture(layers: NodeRef<'_>) -> Option<String> {
+    let (_, name) = layers.items().next()?.members().find(|(k, _)| *k == "m_hTexture")?;
+    name.as_str().filter(|n| !n.is_empty()).map(str::to_owned)
+}
+
+fn written(o: ObjectRef<'_>) -> Option<i64> {
+    WRITES.iter().find_map(|f| match o.effective(f).ok()?.value()? {
+        Value::Int(i) => Some(*i),
+        _ => None,
+    })
+}
+
 impl Session {
     pub fn doc(&self) -> Doc {
         let system = self.file().system();
@@ -159,6 +176,8 @@ impl Session {
             class: f.class().to_owned(),
             name: part_name(f.class()),
             enabled: is_on(f.typed().ok().and_then(|o| o.get("m_bDisableOperator").ok()?)),
+            writes: f.typed().ok().and_then(written),
+            texture: f.get("m_vecTexturesInput").and_then(first_texture),
         };
         let list = |l: List| {
             let parts = system.functions(l).into_iter().filter_map(|e| e.function()).map(part).collect();

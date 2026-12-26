@@ -10,8 +10,8 @@ import { rowsOf, wayTo, type Known, type Node } from "../effects/tree";
 import { toast } from "../lib/toast";
 import { AddEmitter, AddPart, type Others } from "./Adding";
 import { duplicateEmitter, makeOwn, openEdit, replayEdit, revertEdit } from "./api";
-import { basicParts, basicsOf } from "./basics";
-import { emitterName, othersOf, sharedText, timesIn } from "./parts";
+import { basicParts, basicsOf, type Basic } from "./basics";
+import { emitterName, othersOf, partNames, sharedText, timesIn } from "./parts";
 import { changeText, newerFile } from "./changes";
 import { Small } from "./Controls";
 import { marksOf, marksOn, type Mark } from "./marks";
@@ -323,6 +323,8 @@ function Basics({ doc, edit, marks, info }: { doc: Doc; edit: Edit; marks: Mark[
     return () => void (live = false);
   }, [doc, read]);
   const all = useMemo(() => (system && parts ? basicsOf(system, parts) : []), [system, parts]);
+  const names = useMemo(() => new Map(doc.lists.map((l) => [l.list, partNames(l.parts)])), [doc]);
+  const nameOf = ({ on, of }: Basic) => (on.on === "part" && names.get(on.list)?.[doc.lists.find((l) => l.list === on.list)?.parts.findIndex((p) => p.index === on.index) ?? -1]) || (of ? plainName(of) : undefined);
   if (!all.length) return null;
   return (
     <div className="fxe-list">
@@ -337,7 +339,7 @@ function Basics({ doc, edit, marks, info }: { doc: Doc; edit: Edit; marks: Mark[
             path={[b.setting.field]}
             setting={b.setting}
             name={b.label}
-            of={b.of ? plainName(b.of) : undefined}
+            of={nameOf(b)}
             unit={b.on.on === "part" ? unitsOf(info, b.on.list, b.on.index)(b.setting.field) : undefined}
           />
         ))}
@@ -349,6 +351,7 @@ function Basics({ doc, edit, marks, info }: { doc: Doc; edit: Edit; marks: Mark[
 function Parts({ list, edit, marks, info, act, add }: { list: PartList; edit: Edit; marks: Mark[]; info: Info | null; act: (label: string, op: Op) => void; add: ReactNode }) {
   // Few effects have these.
   if (!list.parts.length && list.list === "m_PreEmissionOperators") return null;
+  const names = partNames(list.parts);
   return (
     <div className="fxe-list">
       <h3>
@@ -356,7 +359,7 @@ function Parts({ list, edit, marks, info, act, add }: { list: PartList; edit: Ed
       </h3>
       <ul>
         {list.parts.map((p, i) => (
-          <PartRow key={`${i}/${p.class}`} part={p} at={i} list={list} edit={edit} marks={marksOn(marks, onPart(list, p))} units={unitsOf(info, list.list, p.index)} act={act} />
+          <PartRow key={`${i}/${p.class}`} part={p} name={names[i]} at={i} list={list} edit={edit} marks={marksOn(marks, onPart(list, p))} units={unitsOf(info, list.list, p.index)} act={act} />
         ))}
       </ul>
       {add}
@@ -364,10 +367,9 @@ function Parts({ list, edit, marks, info, act, add }: { list: PartList; edit: Ed
   );
 }
 
-function PartRow({ part: p, at: i, list, edit, marks, units, act }: { part: Part; at: number; list: PartList; edit: Edit; marks: Mark[]; units: Units; act: (label: string, op: Op) => void }) {
+function PartRow({ part: p, name, at: i, list, edit, marks, units, act }: { part: Part; name: string; at: number; list: PartList; edit: Edit; marks: Mark[]; units: Units; act: (label: string, op: Op) => void }) {
   const [open, setOpen] = useState(false);
   const target = onPart(list, p);
-  const name = plainName(p.class);
   const up = stepped(target, list.parts, i, -1);
   const down = stepped(target, list.parts, i, 1);
   return (

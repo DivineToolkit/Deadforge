@@ -7,6 +7,7 @@ import type { Known } from "../effects/tree";
 import { toast } from "../lib/toast";
 import { borrow, newParts, openEdit, partFields, partOf } from "./api";
 import { onPart, refusalOf, type Doc, type NewPart, type PartList, type Refusal, type Setting } from "./model";
+import { partNames } from "./parts";
 import { appended } from "./ops";
 import { usesOf } from "./parts";
 import type { Edit } from "./useEdit";
@@ -236,17 +237,18 @@ function TheirParts({ path, list, put, choose }: { path: string; list: PartList;
         </div>
       </>
     );
+  const names = partNames(theirs.parts);
   return (
     <ul className="fxe-choose">
-      {theirs.parts.map((p) => (
+      {theirs.parts.map((p, i) => (
         <li key={p.index} className="efx-part-head">
           <span className="fxe-grow">
-            <b>{plainName(p.class)}</b>
+            <b>{names[i]}</b>
             <span className="efx-what">{p.enabled ? plainWhat(p.class) : "Turned off there"}</span>
           </span>
           <button
             className="small-btn"
-            aria-label={`Take ${plainName(p.class)}`}
+            aria-label={`Take ${names[i]}`}
             onClick={() =>
               partOf(path, onPart(theirs, p)).then(
                 (part) => (setNo(null), put(plainName(p.class), part)),

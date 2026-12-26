@@ -1,6 +1,22 @@
 // What the game's effects are made of.
+import { plainName } from "../effects/classes.ts";
 import { effectName } from "../effects/list.ts";
 import { rowsOf, wayTo, type Known, type Node } from "../effects/tree.ts";
+import type { Part } from "./model.ts";
+import { attributeName } from "./words.ts";
+
+const POSITION = 0;
+/** Names that tell the parts of one list apart: with the value each sets, the picture it draws, or its number. */
+export function partNames(parts: Pick<Part, "class" | "writes" | "texture">[]): string[] {
+  const same = (all: string[], i: number) => all.filter((n) => n === all[i]).length > 1;
+  const plain = parts.map((p) => plainName(p.class));
+  const told = parts.map(({ writes, texture }, i) => {
+    const value = writes != null && writes >= 0 && (writes !== POSITION || same(plain, i)) ? attributeName(writes) : null;
+    if (value && !plain[i].toLowerCase().includes(value)) return `${plain[i]}: ${value}`;
+    return texture && same(plain, i) ? `${plain[i]}: ${(texture.split("/").pop() ?? texture).replace(/\.vtex$/, "")}` : plain[i];
+  });
+  return told.map((n, i) => (same(told, i) ? `${n} (${told.slice(0, i + 1).filter((o) => o === n).length})` : n));
+}
 
 /** How many effects have a part of each class. */
 export function usesOf(known: Map<string, Known> | null): Map<string, number> {
