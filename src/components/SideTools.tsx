@@ -21,7 +21,7 @@ export const openSite = (id: string) => invoke("open_link", { which: id }).catch
 export default function SideTools({ opened, epoch, openVpk }: { opened: Opened | null; epoch: number; openVpk: (path?: string) => void }) {
   const st = useEditState(epoch);
   const next = useUndoPeek();
-  const base = opened ? fileName(opened.path).replace(/(_dir)?\.vpk$/i, "") : "mod";
+  const base = opened ? fileName(opened.path).replace(/(_dir)?\.(vpk|zip)$/i, "") : "mod";
   const recent = recentVpks().filter((r) => r.path !== opened?.path);
   const opens = (): MenuItem[] => [
     { label: "Open a VPK…", icon: FolderOpen, keys: "Ctrl+O", run: () => openVpk() },
