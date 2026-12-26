@@ -192,8 +192,7 @@ impl Paint {
             alpha,
             additive: on("F_ADDITIVE_BLEND"),
             both_sides: on("F_RENDER_BACKFACES"),
-            // Sprites are seen inside a dome that asks for no such thing.
-            keeps_depth: alpha == Alpha::Blend && !on("F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING"),
+            keeps_depth: alpha == Alpha::Blend && on("F_DISABLE_DEPTH_WRITE"),
             depth_first: alpha == Alpha::Blend && on("F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING"),
             lit: !on("F_UNLIT"),
             glows,
@@ -359,5 +358,7 @@ mod tests {
         assert!(alone.alpha == Alpha::None && !alone.additive && !alone.depth_first);
         let both = read(&["F_ADDITIVE_BLEND", "F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING", "F_TRANSLUCENT"]);
         assert!(both.alpha == Alpha::Blend && both.additive && both.depth_first);
+        // What is seen through still hides what comes after it, unless told otherwise.
+        assert!(!both.keeps_depth && read(&["F_TRANSLUCENT", "F_DISABLE_DEPTH_WRITE"]).keeps_depth);
     }
 }
