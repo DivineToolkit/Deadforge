@@ -322,7 +322,7 @@ function Material({ m }: { m: MaterialInfo }) {
           {m.features.length > 0 && (
             <div className="vw-chips">
               {m.features.map((f) => (
-                <span key={f} className="tag">{f}</span>
+                <span key={f} className={"tag" + (m.off?.[f] ? " bad" : "")} title={m.off?.[f]}>{m.off?.[f] ? `${f}: off, ${m.off[f]}` : f}</span>
               ))}
             </div>
           )}

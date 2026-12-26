@@ -34,6 +34,8 @@ export type MaterialInfo = {
   found: boolean;
   shader: string;
   features: string[];
+  /** Those that the game turns off, and why. */
+  off?: Record<string, string>;
   textures: TextureRef[];
 };
 

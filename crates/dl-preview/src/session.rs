@@ -8,6 +8,8 @@
 //! Clips are sent to the viewer one at a time as tiny skeleton-only GLBs, so
 //! opening a hero with hundreds of clips stays fast.
 
+use std::collections::BTreeMap;
+
 use s2_anim::{EmbeddedAnimation, EmbeddedAnimations};
 use serde::{Deserialize, Serialize};
 
@@ -69,6 +71,9 @@ pub struct MaterialInfo {
     pub shader: String,
     /// Shader feature flags that are switched on (`F_*`).
     pub features: Vec<String>,
+    /// Those of the features that the engine turns off, and why.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub off: BTreeMap<String, String>,
     pub textures: Vec<TextureRef>,
 }
 
@@ -212,20 +217,22 @@ pub(crate) struct MaterialParts {
     shader: String,
     /// `F_*` int params that are not 0, by name.
     features: Vec<String>,
+    off: BTreeMap<String, String>,
     /// Texture slot and `.vtex` path, by slot.
     textures: Vec<(String, String)>,
 }
 
 pub(crate) fn material_parts(bytes: &[u8]) -> Option<MaterialParts> {
     use s2_material::{Kind, Value};
-    use std::collections::BTreeMap;
     let m = s2_material::Material::parse(bytes).ok()?;
+    let off = dl_material::settle(&mut m.clone()).unwrap_or_default();
     // By name, the last of a name winning, as the panel always listed them.
     let ints: BTreeMap<&str, i32> = m.params(Kind::Int).filter_map(|p| if let Value::Int(v) = p.value { Some((p.name, v)) } else { None }).collect();
     let textures: BTreeMap<&str, &str> = m.textures().collect();
     Some(MaterialParts {
         shader: m.shader().to_string(),
         features: ints.into_iter().filter(|(k, v)| k.starts_with("F_") && *v != 0).map(|(k, _)| k.to_string()).collect(),
+        off: off.into_iter().map(|(f, why)| (f.to_string(), why.to_string())).collect(),
         textures: textures.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
     })
 }
@@ -354,13 +361,22 @@ impl ModelSession {
                         found: true,
                         shader: m.shader,
                         features: m.features,
+                        off: m.off,
                         textures: m
                             .textures
                             .into_iter()
                             .map(|(slot, p)| TextureRef { slot, file: compiled(&p), found: src.contains(&compiled(&p)), path: p })
                             .collect(),
                     },
-                    None => MaterialInfo { path: path.clone(), file, found: false, shader: String::new(), features: Vec::new(), textures: Vec::new() },
+                    None => MaterialInfo {
+                        path: path.clone(),
+                        file,
+                        found: false,
+                        shader: String::new(),
+                        features: Vec::new(),
+                        off: BTreeMap::new(),
+                        textures: Vec::new(),
+                    },
                 }
             })
             .collect()
@@ -535,6 +551,16 @@ mod tests {
 
         let missing = s.materials(&Nothing);
         assert!(!missing[0].found && missing[0].textures.is_empty());
+    }
+
+    #[test]
+    fn a_feature_that_the_engine_turns_off_says_why() {
+        let parts = |ints: &[(&str, i64)]| material_parts(&crate::testing::material("pbr.vfx", ints, &[], &[], &[])).unwrap();
+        let m = parts(&[("F_SELF_ILLUM", 1), ("F_UNLIT", 1)]);
+        assert_eq!(m.features, ["F_SELF_ILLUM", "F_UNLIT"], "the file's");
+        assert_eq!(m.off, BTreeMap::from([("F_SELF_ILLUM".to_owned(), "the shader does not allow it with F_UNLIT".to_owned())]));
+        assert_eq!(parts(&[("F_ADDITIVE_BLEND", 1)]).off["F_ADDITIVE_BLEND"], "the shader allows it only with F_TRANSLUCENT");
+        assert!(parts(&[("F_SELF_ILLUM", 1)]).off.is_empty());
     }
 
     #[test]
