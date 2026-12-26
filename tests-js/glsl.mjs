@@ -1,6 +1,6 @@
 // Runs the page's own shader text on numbers, for tests: scalars are numbers, vectors arrays, a texture a function.
-const TYPES = /^(void|float|int|bool|vec[234]|ivec2|mat4|sampler2D|Cell)$/;
-const BINARY = [["||"], ["&&"], ["==", "!="], ["<", ">", "<=", ">="], ["+", "-"], ["*", "/"]];
+const TYPES = /^(void|float|int|uint|bool|vec[234]|ivec2|mat4|sampler2D|Cell)$/;
+const BINARY = [["||"], ["&&"], ["==", "!="], ["<", ">", "<=", ">="], ["+", "-"], ["*", "/", "%"]];
 
 const each = (f, ...v) => {
   const n = v.find(Array.isArray)?.length;
@@ -24,16 +24,17 @@ const BUILT_IN = {
   dot, length: (a) => Math.hypot(...a), normalize: (a) => a.map((x) => x / Math.hypot(...a)),
   cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
   texture: (map, uv) => map(uv), textureGrad: (map, uv) => map(uv), dFdx: (v) => v.map(() => 0), dFdy: (v) => v.map(() => 0),
+  floatBitsToUint: (x) => new Uint32Array(Float32Array.of(x).buffer)[0], uintBitsToFloat: (x) => new Float32Array(Uint32Array.of(x).buffer)[0],
   textureSize: (map) => map.size, texelFetch: (map, at) => map(at),
 };
 const OPS = {
-  "+": (a, b) => a + b, "-": (a, b) => a - b, "*": (a, b) => a * b, "/": (a, b) => a / b,
+  "+": (a, b) => a + b, "-": (a, b) => a - b, "*": (a, b) => a * b, "/": (a, b) => a / b, "%": (a, b) => a % b,
   "<": (a, b) => a < b, ">": (a, b) => a > b, "<=": (a, b) => a <= b, ">=": (a, b) => a >= b,
 };
 const same = (a, b) => (Array.isArray(a) ? a.every((x, i) => x === b[i]) : a === b);
 
 function parse(source) {
-  const t = source.replace(/\/\/.*/g, "").match(/[A-Za-z_]\w*|\d+\.?\d*(?:e-?\d+)?|\|\||&&|[=!<>*+/-]=|[^\s\w]/g);
+  const t = source.replace(/\/\/.*/g, "").match(/[A-Za-z_]\w*|\d+\.?\d*(?:e-?\d+)?u?|\|\||&&|[=!<>*+/-]=|[^\s\w]/g);
   let at = 0;
   const next = () => t[at++];
   const skip = (s) => t[at] === s && ++at > 0;
@@ -45,7 +46,7 @@ function parse(source) {
     if (skip("-")) { const e = atom(); return (s) => each((x) => -x, e(s)); }
     if (skip("!")) { const e = atom(); return (s) => !e(s); }
     const w = next();
-    if (/^\d/.test(w)) return () => Number(w);
+    if (/^\d/.test(w)) return () => parseFloat(w);
     if (w === "true" || w === "false") return () => w === "true";
     if (skip("(")) {
       const args = list(expression, ")");

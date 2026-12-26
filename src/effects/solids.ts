@@ -109,8 +109,8 @@ void main() {
 const TWO: Record<number, string> = { 0: "a * second", 1: "clamp(a + second, 0.0, 1.0)", 2: "clamp(a - second, 0.0, 1.0)" };
 
 /** `has`: which of the four textures arrived. `veil`: seen through as the particle says, whatever the surface. `among`: drawn in
- * turn with the sprites. */
-export function surfaceFragment(s: Surface, has: readonly boolean[], veil = false, among = false): string {
+ * turn with the sprites. `apart`: it can lie over what bends the scene, which the game's shader for cables cannot. */
+export function surfaceFragment(s: Surface, has: readonly boolean[], { veil = false, among = false, apart = true } = {}): string {
   const clear = veil || s.alpha === "blend";
   const tinted = (k: string) => `c = mix(c, c * by.rgb, ${k} * ${v(SURFACE.particle)});`;
   const [tint, particle] = [s.masks_tint ? "mask" : "1.0", s.masks_particle ? "mask" : "1.0"];
@@ -128,7 +128,7 @@ in vec2 uv;
 in vec4 painted, tint;
 out vec4 shown;
 ${s.lit ? LAMPS : ""}
-${clear || among ? APART : ""}
+${apart && (clear || among) ? APART : ""}
 void main() {
   vec4 by = tint${s.painted ? " * painted" : ""};
 ${s.alpha === "blend" ? "  // Where it is clear it still hides what is drawn after it.\n" : "  if (by.a <= 0.0) discard;\n"}  vec3 toEye = normalize(eye - at);
@@ -155,7 +155,7 @@ ${s.glows ? `  float where = ${has[3] ? `texture(map3, ${flow(3)}).r` : "1.0"}, 
   vec3 rgb = ${s.lit ? `c * (light * (0.6 + 0.4 * n.z) + lamps(at, n))${s.glows ? " + c * scale * where" : ""}` : `c${s.additive ? ` * ${v(SURFACE.gain)}` : ""}`};
 ${s.alpha === "blend" ? `  a = clamp(a * ${v(SURFACE.opacity)}, 0.0, 1.0);
   shown = vec4(min(max(rgb, 0.0) * a, 65000.0), ${s.additive ? "0.0" : "a"});` : veil ? "  shown = vec4(min(max(rgb, 0.0) * by.a, 65000.0), by.a);" : "  shown = vec4(min(max(rgb, 0.0), 65000.0), 1.0);"}
-${among && !clear ? "  if (elsewhere()) discard;\n" : ""}${clear ? "  // It hides others wherever it goes.\n  if (elsewhere()) shown = vec4(0.0);\n" : ""}}`;
+${apart && among && !clear ? "  if (elsewhere()) discard;\n" : ""}${apart && clear ? "  // It hides others wherever it goes.\n  if (elsewhere()) shown = vec4(0.0);\n" : ""}}`;
 }
 
 /** Where a camera of the game's space stands. */
@@ -164,7 +164,7 @@ export type View = { clip: THREE.Matrix4; eye: THREE.Vector3 };
 type Pictures = (texture: number, srgb: boolean) => THREE.Texture | null;
 
 /** The material of a surface; `picture` gives a texture of the effect. */
-export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictures, lamps: LampUniforms, { first = false, veil = false, among = false } = {}): THREE.RawShaderMaterial {
+export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictures, lamps: LampUniforms, { first = false, veil = false, among = false, apart = true } = {}): THREE.RawShaderMaterial {
   const maps = [0, 1, 2, 3].map((i) => (s.textures[i] == null ? null : picture(s.textures[i]!, i === 0)));
   const blend = veil || s.alpha === "blend";
   return new THREE.RawShaderMaterial({
@@ -184,14 +184,14 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
       mean: { value: new THREE.Vector3(...s.mean) },
     },
     vertexShader,
-    fragmentShader: surfaceFragment(s, maps.map(Boolean), veil, among),
+    fragmentShader: surfaceFragment(s, maps.map(Boolean), { veil, among, apart }),
     side: s.both_sides ? THREE.DoubleSide : THREE.FrontSide,
     // What hides others is otherwise drawn before every sprite.
     transparent: blend || among,
     depthWrite: first || (!veil && !s.keeps_depth),
     colorWrite: !first,
     ...(!blend && { blending: THREE.NoBlending }),
-    ...(blend && { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor }),
+    ...(blend && { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }),
   });
 }
 
@@ -349,7 +349,7 @@ export class Cable {
 
   constructor(info: RendererInfo, surface: Surface, picture: Pictures, lamps: LampUniforms) {
     this.info = info;
-    this.mesh = new THREE.Mesh(tube(Math.min(Math.max(info.sides ?? SIDES, 3), 64)), surfaceMaterial(surface, CABLE_VERTEX, picture, lamps));
+    this.mesh = new THREE.Mesh(tube(Math.min(Math.max(info.sides ?? SIDES, 3), 64)), surfaceMaterial(surface, CABLE_VERTEX, picture, lamps, { apart: false }));
     this.mesh.frustumCulled = false;
   }
 

@@ -10,7 +10,7 @@ const ONE = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]];
 const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
 
 /** Seen along x from far away, so that y is left and z is up. */
-const camera = { clip: ONE, eye: [-1000, 0, 0], forward: [1, 0, 0], up: [0, 0, 1] };
+const camera = { clip: ONE, eye: [-1000, 0, 0], forward: [1, 0, 0], up: [0, 0, 1], depthBias: 0 };
 const none0 = [0, 0, 0, 0, 0, 0, 0];
 const seeds = [4574.431, 5657.411, 1231.6704, 1542.8706, 2969.8618, 1944.3452, 2704.2253, 1.347, 1718.4362, 1271.8901];
 /** `look`: `by` of each texture, `kinds`, and the cut. */
@@ -29,6 +29,15 @@ test("the picture's upper right is on the right and up", () => {
   near(at({}), [0, -10, 10]);
   near(at({ corner: [0, 1] }), [0, 10, -10]);
   near(at({ center: [1, 0] }), [0, -20, 10]);
+});
+
+test("a bias moves the depth to the camera, never the place", () => {
+  // As far as x says, and as deep as 1 - 1 / x.
+  const clip = [[0, 1, 0, 0], [0, 0, 1, 0], [1, 0, 0, -1], [1, 0, 0, 0]];
+  const seen = (depthBias) => vertex({ clip, origin: [200, 0, 0], depthBias }).gl_Position;
+  near(seen(0), [-10, 10, 199, 200]);
+  near(seen(100), [-10, 10, 198, 200], "nearer by 100");
+  near(seen(-200), [-10, 10, 199.5, 200], "farther by 200");
 });
 
 test("a roll turns against the clock, a yaw about the way up", () => {
@@ -132,7 +141,7 @@ const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false, 
   // In place of the lamps: how it faces.
   const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief, refract: over.refract }, strip, area);
   return run(text.replace(LAMPS, "vec3 lamps(vec3 at, vec3 n) { return n; }"), {
-    light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], part: 0, gl_FragCoord: [0, 0, 0, 0.5], ...each, ...over,
+    light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], part: 0, gl_FragCoord: [0, 0, 0.5, 0.5], ...each, ...over,
   });
 };
 test("what bends shows what is behind it, never its own texture", () => {
@@ -152,8 +161,7 @@ test("what bends shows what is behind it, never its own texture", () => {
   // It bends to the left; the area ends at a place on the way.
   const edge = (at) => look(false, { bending: ([u]) => [u > at ? 1 : 0, 0, 0, 1] })[0] / P[3];
   const back = (steps) => 0.5 + (x - 0.5) * 0.875 ** steps;
-  near([edge(0), edge((back(2) + back(3)) / 2), edge(0.4999), edge(1)], [x, back(3), 0.5, 0.5], "back until something that bends is seen");
-  near(pixel([{}], {}, "alpha", null, false, true).shown, Array(4).fill(0.5), "how near it is");
+  near([edge(0), edge((back(2) + back(3)) / 2), edge(0.4999)], [x, back(3), 0.5], "back until something that bends is seen");
   // Half is what changes nothing, and the texture is moved to it.
   const even = (steps) => (2 * P[3] * 0.1 * steps) / 256;
   const twice = (over, solid = false) => look(solid, over, "mod2x");
@@ -162,15 +170,29 @@ test("what bends shows what is behind it, never its own texture", () => {
   near(twice({}, true), [x + even(1.5), 0.4 - even(2.5), 1, 1], "one that covers all shows the picture itself");
 });
 
+test("what bends marks how near it is, at fewer pixels the clearer it is", () => {
+  const mark = (over = {}, blend = "alpha") => pixel([{}], over, blend, null, false, true);
+  const half = (near) => { const [v] = mark({ tint: [1, 1, 1, 9], gl_FragCoord: [0, 0, 1 - near, 1] }).shown; return [v, (new Uint32Array(Float32Array.of(v).buffer)[0] / 8192) % 2]; };
+  assert.deepEqual([half(0.5), half(0.50097), half(0.50098)], [[0.5 + 2 ** -11, 1], [0.5 + 2 ** -11, 1], [0.5 + 3 * 2 ** -11, 1]], "a half float whose last bit says that it is there");
+  const share = (a, blend) => {
+    let n = 0;
+    for (let i = 0; i < 1024; i++) n += !mark({ tint: [1, 1, 1, a / P[3]], gl_FragCoord: [i % 32, i >> 5, 0.5, 1] }, blend).discarded;
+    return n / 1024;
+  };
+  for (const a of [0.25, 0.5, 0.75]) assert.ok(Math.abs(share(a) - a) < 0.03, `${a}: ${share(a)}`);
+  assert.deepEqual([share(1), share(0), share(1, "add")], [1, 0, 0], "one that only adds is nowhere");
+});
+
 test("a sprite goes into the scene only behind something that bends", () => {
   const seen = (part, front, blend, over = {}) => !pixel([{}], { part, bending: () => [front, 0, 0, 1], pixel: [0.01, 0.01], ...over }, blend).discarded;
   const parts = (...of) => [0, 1, 2].map((part) => seen(part, ...of));
   assert.deepEqual(parts(1), [true, true, false], "behind it");
-  assert.deepEqual(parts(0.5), [true, true, false], "at the same place");
+  assert.deepEqual(parts(0.5 + 2 ** -11), [true, true, false], "just behind it, or as near where a step begins");
+  assert.deepEqual(seen(2, 0.6 + 2 ** -11, "alpha", { gl_FragCoord: [0, 0, 0.4, 1] }), true, "at the same place it lies over it");
   assert.deepEqual(parts(0.4), [true, false, true], "before it");
   assert.deepEqual(parts(0), [true, false, true], "beside it");
   assert.deepEqual(parts(0, "mod2x"), [true, true, true], "what multiplies is always in the scene");
-  assert.deepEqual(parts(0, "alpha", { refract: { solid: false }, behind: () => [1, 1, 1], bends: 0 }), [true, true, true], "as is what bends");
+  assert.deepEqual(parts(0, "alpha", { refract: { solid: false }, behind: () => [1, 1, 1], bends: 0 }), [false, false, false], "what bends is drawn only where it left its mark");
 });
 
 test("a map of normals turns the light, and nothing is added of the sprite itself", () => {

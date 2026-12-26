@@ -60,7 +60,7 @@ test("all that bend the picture share one copy of it, as it is before the first 
   empty.mesh.onBeforeRender(at(4, 2));
   assert.equal(copied.length, 0, "none for one that draws nothing");
   for (const size of [[4, 2], [4, 2], [8, 2]]) {
-    behind.draw({ setRenderTarget() {}, render() {}, clearDepth() {} }, new THREE.Scene(), new THREE.Camera(), { width: size[0], height: size[1] });
+    behind.draw({ setRenderTarget() {}, render() {} }, new THREE.Scene(), new THREE.Camera(), { width: size[0], height: size[1] });
     [empty, layer, second].forEach((l) => l.mesh.onBeforeRender(at(...size)));
   }
   assert.equal(copied.length, 3, "one for each picture");
@@ -85,15 +85,16 @@ test("what is behind something that bends is drawn first, what lies before it la
   scene.add(...Object.values(all));
   const state = () => [Object.values(all).map((m) => [m.visible, m.material, m.material.colorWrite]), scene.background?.r, behind.part.value];
   const seen = [];
-  let [target, clears, copies, fails] = [null, 0, 0, Infinity];
+  let [target, copies, fails] = [null, 0, Infinity];
   const drawer = {
     autoClear: true,
     setRenderTarget: (t) => (target = t),
-    clearDepth: () => clears++,
-    render() {
+    render(what) {
       if (seen.length === fails) assert.fail("lost");
+      const to = target === picture2 ? "frame" : target.texture.format === THREE.RedFormat ? "area" : "over";
+      if (what !== scene) return seen.push({ to, lays: what.material.uniforms.map.value.format === THREE.RGBAFormat, clears: this.autoClear });
       const names = (color) => Object.keys(all).filter((k) => all[k].visible && all[k].material.colorWrite === color);
-      seen.push({ to: target === picture2 ? "frame" : "area", part: behind.part.value, clears: this.autoClear, back: scene.background?.r, color: names(true), depth: names(false), before: clears });
+      seen.push({ to, part: behind.part.value, clears: this.autoClear, back: scene.background?.r, color: names(true), depth: names(false) });
       if (all.layer.visible) layer.mesh.onBeforeRender({ getRenderTarget: () => target, copyFramebufferToTexture: () => copies++ });
     },
   };
@@ -106,15 +107,16 @@ test("what is behind something that bends is drawn first, what lies before it la
   const before = state();
   draw();
   assert.deepEqual(seen, [
-    { to: "area", part: 0, clears: true, back: undefined, color: ["layer"], depth: ["solid", "twin"], before: 0 },
-    { to: "frame", part: 1, clears: true, back: 1, color: ["other", "times", "solid", "twin", "grid"], depth: [], before: 0 },
-    { to: "frame", part: 1, clears: false, back: undefined, color: ["layer"], depth: [], before: 0 },
-    { to: "frame", part: 2, clears: false, back: undefined, color: ["other"], depth: ["solid", "twin"], before: 1 },
+    { to: "area", part: 0, clears: true, back: undefined, color: ["layer"], depth: ["solid", "twin"] },
+    { to: "frame", part: 1, clears: true, back: 1, color: ["other", "times", "solid", "twin", "grid"], depth: [] },
+    { to: "frame", part: 1, clears: false, back: undefined, color: ["layer"], depth: [] },
+    { to: "over", part: 2, clears: true, back: undefined, color: ["other"], depth: ["solid", "twin"] },
+    { to: "frame", lays: true, clears: false },
   ]);
   assert.deepEqual([state(), drawer.autoClear, copies], [before, true, 1], "one copy, none of the area");
   assert.deepEqual(uniforms(layer).pixel.value.toArray(), [1 / 4, 1 / 2]);
   assert.equal(uniforms(layer).bending.value, uniforms(other).bending.value);
-  for (fails = 0; fails < 4; fails++) {
+  for (fails = 0; fails < 5; fails++) {
     seen.length = 0;
     assert.throws(draw, /lost/);
     assert.deepEqual([state(), drawer.autoClear], [before, true], "all is back when drawing fails");
@@ -123,6 +125,22 @@ test("what is behind something that bends is drawn first, what lies before it la
   [seen.length, fails] = [0, Infinity];
   draw();
   assert.equal(seen.length, 1, "gone with its layer");
+  const largest = new Layer(renderer({ blend: "lighten" }), up, undefined, behind);
+  scene.add((all.largest = largest.mesh));
+  layer.mesh.visible = false;
+  seen.length = 0;
+  draw();
+  assert.equal(seen.length, 1, "one that draws nothing");
+  largest.mesh.geometry.instanceCount = 1;
+  seen.length = 0;
+  draw();
+  assert.deepEqual(seen, [
+    { to: "frame", part: 0, clears: true, back: 1, color: ["times", "solid", "twin", "grid"], depth: [] },
+    { to: "over", part: 0, clears: true, back: undefined, color: ["other", "largest"], depth: ["solid", "twin"] },
+    { to: "frame", lays: true, clears: false },
+  ], "a maximum counts among the particles alone");
+  const { blendEquation, blendEquationAlpha, blendDstAlpha } = largest.mesh.material;
+  assert.deepEqual([blendEquation, blendEquationAlpha, blendDstAlpha], [THREE.MaxEquation, THREE.AddEquation, THREE.OneMinusSrcAlphaFactor]);
 });
 
 const batch = (count, textures, params = {}, layout = SPRITE) => {
@@ -287,10 +305,11 @@ test("a surface names only what it needs", () => {
   const rich = surfaceFragment(surface({ alpha: "blend", additive: true, glows: true, two_alphas: 2, levels: true }), [true, true, true, true]);
   for (const part of ["a - second", "texture(map3", "- mean", "65000.0), 0.0)"]) assert.ok(rich.includes(part), part);
   assert.deepEqual([plain, rich].map((f) => f.includes("discard")), [true, false], "what is seen through hides what comes later even where it is clear");
-  const among = surfaceFragment(surface(), [true, false, false, false], false, true);
+  const among = surfaceFragment(surface(), [true, false, false, false], { among: true });
   assert.deepEqual([plain, rich, among].map((f) => f.includes("elsewhere()")), [false, true, true], "only what takes a turn can lie before what bends");
   assert.match(rich, /if \(elsewhere\(\)\) shown = vec4\(0\.0\);/);
   assert.match(among, /if \(elsewhere\(\)\) discard;/);
+  assert.doesNotMatch(surfaceFragment(surface({ alpha: "blend" }), [true, false, false, false], { apart: false }), /elsewhere/, "a cable has no such test");
   for (const f of [plain, rich]) assert.equal(f.split("{").length, f.split("}").length);
 });
 

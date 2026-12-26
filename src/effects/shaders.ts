@@ -61,16 +61,26 @@ uniform mat4 clip;
 uniform vec3 eye, forward, up;
 uniform vec4 sizes; // min, max, start fade, end fade: radius over distance
 uniform vec2 center, fadeDot;
+uniform float depthBias;
 uniform int orientation;
 uniform bool gammaColors, sheetFps, sheetBlend;
 uniform float sheetRate;
 ${list(r.textures.length, (i) => `uniform sampler2D sheet${i}; uniform bool hasSheet${i}; uniform vec4 place${i}; uniform float turn${i}; uniform bool scatter${i};
 out vec4 uv${i}; out float mix${i};${varies(r.textures[i]) ? ` out vec2 by${i};` : ""}`)}
 out vec4 tint;
+// Those at the same place are equally near, whichever shader draws them.
+invariant gl_Position;
 ${r.cut ? "out vec2 cut;" : ""}
 ${r.relief ? "uniform sampler2D reliefSheet; uniform bool hasReliefSheet;\nout vec4 reliefUv; out float reliefMix; out vec3 spot, across, over;" : r.lit ? `out vec3 near;\n${LAMPS}` : ""}
 
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+
+// The bias moves its depth alone, towards the camera.
+vec4 onScreen(vec3 place) {
+  vec4 at = clip * vec4(place, 1.0), nearer = clip * vec4(place - depthBias * forward, 1.0);
+  at.z = nearer.z / nearer.w * at.w;
+  return at;
+}
 
 struct Cell { vec4 crop, first, second; float mixed; };
 
@@ -198,7 +208,7 @@ ${SIZED}
   vec2 at = vec2(2.0 * q.x - 1.0, 1.0 - 2.0 * q.y) + center;
   vec3 place = origin + wide * (at.x * side + at.y * top);
 ${r.relief ? "  spot = place;\n  across = side;\n  over = top;" : r.lit ? "  near = lamps(place, normalize(eye - place));" : ""}
-  gl_Position = clip * vec4(place, 1.0);
+  gl_Position = onScreen(place);
 }`;
 }
 
@@ -263,7 +273,7 @@ ${SIZED}
   vec3 side = unit(cross(way(along), faces));
   vec3 place = middle.xyz + side * wide * x;
 ${r.lit ? "  near = lamps(place, normalize(eye - place));" : ""}
-  gl_Position = clip * vec4(place, 1.0);
+  gl_Position = onScreen(place);
 }`;
 }
 
@@ -349,15 +359,30 @@ const RELIEF = `  vec3 n = 2.0 * mix(texture(relief, reliefUv.xy).rgb, texture(r
   vec3 toEye = normalize(eye - spot);
   vec3 falls = light * (0.6 + 0.4 * n.z) / (0.6 + 0.4 * toEye.z) + lamps(spot, n);`;
 
-/** Particles go into the scene where something that bends it lies before them, else over it once it is bent. `part`: 0 for both at
- * once, 1 for the scene, 2 for what lies over it. `bending` holds how near the nearest that bends is, 0 without any. */
+/** How near something is with nine bits after the point: a half float without its last bit. */
+const STEPS = `float stepped(float near, uint last) {
+  uint bits = floatBitsToUint(near);
+  return uintBitsToFloat(bits - bits % 16384u + last);
+}`;
+
+/** Particles go into the scene where something that bends it lies before them, else into the layer over it. `part`: 0 for both at
+ * once, 1 for the scene, 2 for the layer. `bending` holds how near the nearest that bends is, 0 without any. */
 export const APART = `uniform highp sampler2D bending;
 uniform vec2 pixel; // a pixel's size
 uniform int part;
+${STEPS}
 bool elsewhere() {
   if (part == 0) return false;
-  float front = texture(bending, gl_FragCoord.xy * pixel).r;
-  return (front > 0.0 && gl_FragCoord.w <= front) != (part == 1);
+  float front = stepped(texture(bending, gl_FragCoord.xy * pixel).r, 0u);
+  // At the same place it lies over it.
+  return (front >= 1.0 - gl_FragCoord.z) != (part == 1);
+}`;
+
+/** What bends is there at fewer pixels the clearer it is. The last bit says that something is there. */
+const MARKED = `${STEPS}
+bool thinned(float a) {
+  float other = float(floatBitsToUint(1.0 - gl_FragCoord.z) % 4093u) * 0.618034;
+  return a <= 0.0 || a < fract(52.982919 * fract(dot(floor(gl_FragCoord.xy), vec2(0.067111, 0.005837)) + other));
 }`;
 
 /** What is behind, from where the textures point to; up in the picture is up here and down in the game. Where nothing
@@ -373,7 +398,7 @@ ${list(8, () => "  if (texture(bending, from).r == 0.0) from = mix(from, own, 0.
 /** What multiplies changes the scene alone, wherever it lies. */
 export const splits = (r: Partial<Pick<RendererInfo, "blend" | "refract">>) => r.blend !== "mod2x" && !r.refract;
 
-/** `null` for a texture entry that is left out. `area`: only how near it is. */
+/** `null` for a texture entry that is left out. `area`: only how near it is, for what bends. */
 export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit"> & Partial<Pick<RendererInfo, "relief" | "refract">>, strip = false, area = false): string {
   const used = r.textures.slice(0, MAX_TEXTURES);
   // What bends the entry before it needs that one.
@@ -391,7 +416,7 @@ in vec4 tint;
 ${r.cut ? "in vec2 cut; // where, and how much stays above\nuniform float softness;" : ""}
 ${strip ? "in float width;" : ""}
 ${r.relief ? `uniform sampler2D relief;\nuniform float reliefStrength;\nuniform vec3 eye;\nin vec4 reliefUv;\nin float reliefMix;\nin vec3 spot, across, over;\n${LAMPS}` : r.lit ? "in vec3 near;" : ""}
-${r.refract ? "uniform sampler2D behind;\nuniform highp sampler2D bending;\nuniform vec2 pixel; // a pixel's size\nuniform float bends;" : splits(r) && !area ? APART : ""}
+${r.refract ? "uniform sampler2D behind;\nuniform highp sampler2D bending;\nuniform vec2 pixel; // a pixel's size\nuniform float bends;" : area ? MARKED : splits(r) ? APART : ""}
 out vec4 shown;
 
 vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -435,8 +460,8 @@ ${used
   float a = p.a / (alphaWindow.y - alphaWindow.x) - alphaWindow.x;
   ${r.blend_frames ? "a = clamp(a, 0.0, 1.0);" : ""}
   float alpha = ${r.cut ? cutAlpha(r.cut) : "a * tint.a"};
-  if (!(alpha > 0.0)${splits(r) && !area ? " || elsewhere()" : ""}) discard;
-${area ? "  shown = vec4(gl_FragCoord.w);\n}" : `${r.refract ? refracted(r.refract.solid) : "  vec3 rgb = grey(shifted(p.rgb * tint.rgb)) * overbright;"}
+  if (!(alpha > 0.0)${area ? " || thinned(alpha * abs(blendMode))" : r.refract ? " || texture(bending, gl_FragCoord.xy * pixel).r == 0.0" : splits(r) ? " || elsewhere()" : ""}) discard;
+${area ? "  shown = vec4(stepped(1.0 - gl_FragCoord.z, 8192u));\n}" : `${r.refract ? refracted(r.refract.solid) : "  vec3 rgb = grey(shifted(p.rgb * tint.rgb)) * overbright;"}
 ${
   r.blend === "mod2x" && !r.relief
     ? "  shown = vec4(clamp(alpha * (rgb - 0.5) * grey(tint.rgb) + 0.5, 0.0, 1.0), 1.0);"
@@ -448,6 +473,12 @@ ${
 
 /** The shader's one number for a blend mode; `mod2x` has its own path. */
 export const BLEND: Record<RendererInfo["blend"], number> = { alpha: 1, add: 0, blend_add: -1, half_blend_add: 0.5, neg_half_blend_add: -0.5, mod2x: 1, lighten: 1 };
+
+/** Lays one picture over another. */
+export const OVER_FRAGMENT = `precision highp float;
+uniform sampler2D map;
+out vec4 shown;
+void main() { shown = texelFetch(map, ivec2(gl_FragCoord.xy), 0); }`;
 
 export const OUTPUT_VERTEX = `precision highp float;
 in vec2 corner;

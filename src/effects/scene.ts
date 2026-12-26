@@ -6,7 +6,7 @@ import { bounds, drawOrder, framing, SHEET_SLOTS, SPRITE, STRIP, type Batch, typ
 import { Finish } from "./finish.ts";
 import { Floor, setLamps, shade } from "./floor.ts";
 import { Cable, CABLES, Statues, TURNS, UNDER } from "./solids.ts";
-import { beforeCurve, BLEND, lampUniforms, type LampUniforms, MAX_STEPS, MAX_TEXTURES, ropeSteps, spriteFragment, splits, spriteVertex, stripVertex } from "./shaders.ts";
+import { beforeCurve, BLEND, lampUniforms, type LampUniforms, MAX_STEPS, MAX_TEXTURES, OUTPUT_VERTEX, OVER_FRAGMENT, ropeSteps, spriteFragment, splits, spriteVertex, stripVertex } from "./shaders.ts";
 
 /** Metres in an inch: the page's space is in metres. */
 const INCH = 0.0254;
@@ -108,13 +108,15 @@ type Copies = Pick<THREE.WebGLRenderer, "getRenderTarget" | "copyFramebufferToTe
 
 type Bends = THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial>;
 
-type Draws = Pick<THREE.WebGLRenderer, "setRenderTarget" | "render" | "clearDepth" | "autoClear">;
+type Draws = Pick<THREE.WebGLRenderer, "setRenderTarget" | "render" | "autoClear">;
 
 /** What is drawn before all that is seen through, and hides it. */
 const isSolid = (m: THREE.Material) => m.depthWrite && m.blending === THREE.NoBlending && !m.transparent;
+/** Of the layer over the scene, unless something bends the scene before it. */
+const liesOver = (m: THREE.Material) => !isSolid(m) && "part" in ((m as THREE.ShaderMaterial).uniforms ?? {});
 
 /** The scene that some layers bend. As in the game, particles behind such a layer are drawn into the scene first; then all that
- * bend take one copy of it; then come the particles that lie before them, which are not bent. */
+ * bend take one copy of it; all other particles make a layer of their own, which is laid over the scene at last. */
 export class Behind {
   readonly pixel = { value: new THREE.Vector2() };
   readonly copy: { value: THREE.FramebufferTexture | null } = { value: null };
@@ -122,7 +124,17 @@ export class Behind {
   readonly part = { value: 0 };
   private taken = false;
   private area: THREE.WebGLRenderTarget | null = null;
+  private over: THREE.WebGLRenderTarget | null = null;
   private layers = new Map<THREE.Object3D, { mesh: Bends; area: THREE.Material }>();
+  private last = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3, uniforms: { map: { value: null } }, vertexShader: OUTPUT_VERTEX, fragmentShader: OVER_FRAGMENT, depthTest: false, depthWrite: false, transparent: true,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  }));
+
+  constructor() {
+    this.last.geometry.setAttribute("corner", new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2)).setIndex([0, 1, 2]);
+    this.last.frustumCulled = false;
+  }
 
   /** What a material needs to know its part. */
   get parts() {
@@ -140,37 +152,59 @@ export class Behind {
 
   draw(renderer: Draws, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget) {
     this.taken = false;
-    if (![...this.layers.values()].some(({ mesh }) => mesh.geometry.instanceCount)) {
+    const bent = [...this.layers.values()].some(({ mesh }) => mesh.geometry.instanceCount);
+    // A maximum counts among the particles alone; for all others one picture gives the same.
+    let largest = false;
+    if (!bent) scene.traverseVisible((o) => {
+      const { material: m, geometry: g } = o as Bends;
+      largest ||= m?.blendEquation === THREE.MaxEquation && g.instanceCount > 0;
+    });
+    if (!bent && !largest) {
       renderer.setRenderTarget(target);
       renderer.render(scene, camera);
       return;
     }
     const { width, height } = target;
-    this.area ??= new THREE.WebGLRenderTarget(width, height, { format: THREE.RedFormat, type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-    this.area.setSize(width, height);
-    this.bending.value = this.area.texture;
-    this.pixel.value.set(1 / width, 1 / height);
+    const picture = (old: THREE.WebGLRenderTarget | null, format: THREE.PixelFormat) => {
+      const t = old ?? new THREE.WebGLRenderTarget(width, height, { format, type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      t.setSize(width, height);
+      return t;
+    };
+    this.over = picture(this.over, THREE.RGBAFormat);
     const { background } = scene;
     const { autoClear } = renderer;
     const bends = (o: THREE.Mesh) => this.layers.has(o);
     const solid = (o: THREE.Mesh) => isSolid(o.material as THREE.Material);
+    const over = (o: THREE.Mesh) => liesOver(o.material as THREE.Material);
     const pass = (color: (o: THREE.Mesh) => boolean, depth: (o: THREE.Mesh) => boolean = () => false, area = false) => this.pass(renderer, scene, camera, { color, depth, area });
     try {
-      scene.background = null;
-      this.taken = true;
-      renderer.setRenderTarget(this.area);
-      pass(bends, solid, true);
-      this.taken = false;
-      scene.background = background;
+      if (bent) {
+        this.area = picture(this.area, THREE.RedFormat);
+        this.bending.value = this.area.texture;
+        this.pixel.value.set(1 / width, 1 / height);
+        scene.background = null;
+        this.taken = true;
+        renderer.setRenderTarget(this.area);
+        pass(bends, solid, true);
+        this.taken = false;
+        scene.background = background;
+        this.part.value = 1;
+      }
       renderer.setRenderTarget(target);
-      this.part.value = 1;
-      pass((o) => !bends(o));
+      pass((o) => !bends(o) && (bent || !over(o)));
       scene.background = null;
+      if (bent) {
+        renderer.autoClear = false;
+        pass(bends);
+        renderer.autoClear = true;
+        this.part.value = 2;
+      }
+      renderer.setRenderTarget(this.over);
+      pass(over, solid);
       renderer.autoClear = false;
-      pass(bends);
-      renderer.clearDepth();
-      this.part.value = 2;
-      pass((o) => !solid(o) && !bends(o) && "part" in ((o.material as THREE.ShaderMaterial).uniforms ?? {}), solid);
+      renderer.setRenderTarget(target);
+      this.last.material.uniforms.map.value = this.over.texture;
+      renderer.render(this.last, camera);
     } finally {
       this.taken = false;
       this.part.value = 0;
@@ -216,9 +250,8 @@ export class Behind {
   }
 
   dispose() {
-    this.copy.value?.dispose();
-    this.area?.dispose();
-    [this.copy.value, this.bending.value, this.area] = [null, null, null];
+    [this.copy.value, this.area, this.over].forEach((t) => t?.dispose());
+    [this.copy.value, this.bending.value, this.area, this.over] = [null, null, null, null];
   }
 }
 
@@ -246,6 +279,7 @@ export class Layer {
       up: { value: new THREE.Vector3() },
       sizes: { value: new THREE.Vector4() },
       center: { value: new THREE.Vector2() },
+      depthBias: { value: 0 },
       fadeDot: { value: new THREE.Vector2(...info.fade_dot) },
       orientation: { value: info.orientation },
       gammaColors: { value: info.gamma_colors },
@@ -300,11 +334,12 @@ export class Layer {
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendEquation: lighten ? THREE.MaxEquation : THREE.AddEquation,
+      blendEquationAlpha: THREE.AddEquation,
       blendSrc: mod2x ? THREE.DstColorFactor : THREE.OneFactor,
       blendDst: mod2x ? THREE.SrcColorFactor : THREE.OneMinusSrcAlphaFactor,
-      // The picture's own alpha is not used.
+      // How much of the scene the layer over it hides.
       blendSrcAlpha: THREE.OneFactor,
-      blendDstAlpha: THREE.OneFactor,
+      blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     });
     const geometry = new THREE.InstancedBufferGeometry();
     const [corners, faces] = ladder(info.strip?.along ? MAX_STEPS : 1);
@@ -320,8 +355,9 @@ export class Layer {
     };
     if (info.refract) {
       const { vertexShader, side, depthTest } = material;
+      // The nearest stays.
       const fragmentShader = spriteFragment({ ...drawn, refract: null }, info.strip != null, true);
-      behind.add(this.mesh, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader, fragmentShader, side, depthFunc: depthTest ? THREE.LessEqualDepth : THREE.AlwaysDepth, transparent: true, blending: THREE.NoBlending }));
+      behind.add(this.mesh, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader, fragmentShader, side, depthTest, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }));
     }
     this.grow(64);
   }
@@ -354,7 +390,7 @@ export class Layer {
     u.softness.value = p.alphaSoftness * (this.info.cut?.window ? 0.5 : 1);
     u.alphaWindow.value.set(p.alphaToZero, p.alphaToOne);
     u.hsv.value.set(p.hue, p.saturation, p.value);
-    for (const k of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation"] as const) u[k].value = p[k];
+    for (const k of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation", "depthBias"] as const) u[k].value = p[k];
     if (this.info.refract) u.bends.value = p.bends;
     for (let i = 0; i < Math.min(MAX_TEXTURES, this.info.textures.length); i++) {
       const [amount, su, sv, ou, ov, turn, zoom, distort] = batch.textures.subarray(i * 8, i * 8 + 8);
@@ -489,6 +525,8 @@ export class EffectScene {
   constructor(host: HTMLElement) {
     this.host = host;
     this.renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, depth: false, powerPreference: "high-performance" });
+    // A layer over the scene begins clear.
+    this.renderer.setClearAlpha(0);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setOpaqueSort(() => 0);
     this.renderer.setTransparentSort((a, b) => a.renderOrder - b.renderOrder);
