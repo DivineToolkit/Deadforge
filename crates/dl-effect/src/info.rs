@@ -184,6 +184,7 @@ pub struct Renderer {
     #[serde(skip)]
     pub late: bool,
     /// Of models: they have their turn among the sprites, else they are sorted with the rest of the map.
+    #[serde(skip)]
     pub in_turn: bool,
     pub blend: &'static str,
     pub orientation: u8,

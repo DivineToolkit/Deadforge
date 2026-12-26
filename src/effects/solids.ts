@@ -122,7 +122,7 @@ export type View = { clip: THREE.Matrix4; eye: THREE.Vector3 };
 type Pictures = (texture: number, srgb: boolean) => THREE.Texture | null;
 
 /** The material of a surface; `picture` gives a texture of the effect. */
-export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictures, lamps: LampUniforms, { first = false, veil = false } = {}): THREE.RawShaderMaterial {
+export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictures, lamps: LampUniforms, { first = false, veil = false, among = false } = {}): THREE.RawShaderMaterial {
   const maps = [0, 1, 2, 3].map((i) => (s.textures[i] == null ? null : picture(s.textures[i]!, i === 0)));
   const blend = veil || s.alpha === "blend";
   return new THREE.RawShaderMaterial({
@@ -142,26 +142,29 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
     vertexShader,
     fragmentShader: surfaceFragment(s, maps.map(Boolean), veil),
     side: s.both_sides ? THREE.DoubleSide : THREE.FrontSide,
-    transparent: blend,
+    // What hides others is otherwise drawn before every sprite.
+    transparent: blend || among,
     depthWrite: first || (!veil && !s.keeps_depth),
     colorWrite: !first,
+    ...(!blend && { blending: THREE.NoBlending }),
     ...(blend && { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor }),
   });
 }
 
 const values = (m: THREE.RawShaderMaterial, from: Float32Array) => (m.uniforms.s.value as Float32Array).set(from);
 
-/** What a renderer draws, and its turn among the sprites if it has one. */
-export type Turned = { items: Item[]; turn: number | null };
+/** What a renderer draws, and its turn among the sprites, which not every model takes. */
+export type Turned = { items: Item[]; turn: number };
 
 /** Drawn after what hides others: models that begin farther away than the sprites, cables, the sprites in their turns, nearer models. */
 export const [BEHIND, CABLES, TURNS, BEFORE] = [1, 2, 3, 1e6];
 
-type Shown = { item: Item; surface: Surface; turn: number | null };
-type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null; veil: THREE.RawShaderMaterial | null };
-const worn = (d: Dress) => [d.color, d.depth, d.veil].filter((m) => m != null);
+type Shown = { item: Item; surface: Surface; turn: number };
+type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null; veil: THREE.RawShaderMaterial | null; among: THREE.RawShaderMaterial | null };
+const worn = (d: Dress) => [d.color, d.depth, d.veil, d.among].filter((m) => m != null);
 const PLACE = new THREE.Matrix4();
-const isClear = ({ item, surface }: Shown) => item.blended || surface.alpha === "blend";
+const fades = (i: Item) => i.tint[3] < 1;
+const isClear = ({ item, surface }: Shown) => fades(item) || surface.alpha === "blend";
 
 /** Every model of the effect, one draw call for each piece of each particle. */
 export class Statues {
@@ -186,7 +189,7 @@ export class Statues {
       return g;
     }));
     this.boxes = models.map((m) => (m ?? []).reduce((b, p) => b.union(new THREE.Box3().setFromArray(p.places)), new THREE.Box3()));
-    this.dress = surfaces.map((s) => ({ color: surfaceMaterial(s, MODEL_VERTEX, picture, lamps), depth: s.depth_first ? surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { first: true }) : null, veil: s.alpha === "blend" ? null : surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { veil: true }) }));
+    this.dress = surfaces.map((s) => ({ color: surfaceMaterial(s, MODEL_VERTEX, picture, lamps), depth: s.depth_first ? surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { first: true }) : null, veil: s.alpha === "blend" ? null : surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { veil: true }), among: s.alpha === "blend" ? null : surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { among: true }) }));
     this.group.matrixWorldAutoUpdate = false;
   }
 
@@ -201,18 +204,18 @@ export class Statues {
   /** `middle` of the sprites: the game compares how far it is with where the box of a model begins. */
   place({ clip, eye }: View, middle: THREE.Vector3 | null = null) {
     const near = ({ item: { model, matrix: m } }: Shown) => this.boxes[model].clone().applyMatrix4(PLACE.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1)).distanceToPoint(eye);
-    const [solid, clear] = [this.items.filter((i) => !isClear(i)), this.items.filter(isClear)];
-    const [inTurn, apart] = [clear.filter((i) => i.turn != null), clear.filter((i) => i.turn == null).map((i) => ({ ...i, far: near(i) }))];
+    const [inTurn, rest] = [this.items.filter((i) => i.item.in_turn), this.items.filter((i) => !i.item.in_turn)];
+    const [solid, apart] = [rest.filter((i) => !isClear(i)), rest.filter(isClear).map((i) => ({ ...i, far: near(i) }))];
     apart.sort((a, b) => b.far - a.far);
     const sprites = middle?.distanceTo(eye) ?? Infinity;
     let used = 0;
     const put = (order: number, { item }: Shown) => {
-      const { color, depth, veil } = this.dress[item.surface];
+      const { color, depth, veil, among } = this.dress[item.surface];
       if (depth) this.draw(used++, order, item, depth);
-      this.draw(used++, order, item, (item.blended && veil) || color);
+      this.draw(used++, order, item, (fades(item) && veil) || (item.in_turn && among) || color);
     };
     solid.forEach((i) => put(0, i));
-    inTurn.forEach((i) => put(TURNS + i.turn!, i));
+    inTurn.forEach((i) => put(TURNS + i.turn, i));
     apart.forEach((i) => put(i.far > sprites ? BEHIND : BEFORE, i));
     this.pool.forEach((m, i) => (m.visible = i < used));
     for (const m of this.dress.flatMap(worn)) {

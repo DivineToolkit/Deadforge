@@ -714,8 +714,10 @@ fn what_follows_a_model_that_moves_is_only_about_right() {
         let mut m = burst(1, GLOW);
         m.retain(|(k, _)| *k != "m_Renderers" && *k != "m_Operators");
         m.push(("m_Operators", arr(vec![class("C_OP_SetControlPointsToModelParticles", more), class("C_OP_Decay", vec![])])));
-        let moves = if animated { vec![("m_bAnimated", yes())] } else { Vec::new() };
-        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", moves)])));
+        // What a point names can always move.
+        let own = ("m_modelInput", obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(0))]));
+        let model = if animated { vec![("m_bAnimated", yes()), own] } else { vec![("m_bAnimated", yes())] };
+        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", model)])));
         let parts = open(files(m)).info.lists.swap_remove(3).parts;
         assert_eq!(parts[1].state, PartState::Exact);
         (parts[0].state, parts[0].reasons.iter().any(|r| r.contains("as it was built")))
@@ -741,55 +743,37 @@ fn what_follows_a_model_that_moves_is_only_about_right() {
 }
 
 #[test]
-fn a_model_has_a_turn_among_sprites_when_it_can_move() {
-    use s2_kv3::{Compression, Document, Guid, Header, Version};
-    use s2_resource::{FourCC, ResourceBuf};
-    let model = |names: Vec<Node>| {
-        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
-        let mut buf = ResourceBuf::new(1);
-        _ = buf.push(FourCC(*b"ASEQ"), Document::new(header, obj(vec![("m_localSequenceNameArray", arr(names))])).encode().unwrap()).unwrap();
-        buf.encode()
-    };
-    let known = Memory([("models/a.vmdl_c".to_owned(), model(vec![s("idle")])), ("models/b.vmdl_c".to_owned(), model(vec![]))].into());
-    let turn_of = |among: bool, clear: bool, apart: bool, name: &str| {
+fn a_model_has_a_turn_among_sprites_when_it_moves_and_is_seen_through() {
+    let settings = |own: Vec<(&'static str, Node)>| {
         let mut m = burst(1, GLOW);
         m.retain(|(k, _)| *k != "m_Renderers");
-        let mut own = vec![("m_ModelList", arr(vec![obj(vec![("m_model", res(name))])]))];
-        own.extend(among.then(|| ("m_bForceDrawInterlevedWithSiblings", yes())));
-        own.extend(apart.then(|| ("m_bDoNotDrawInParticlePass", yes())));
         m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", own)])));
         let file = s2_particle::ParticleFile::read(&effect(m)).unwrap();
-        crate::open::has_turn(&crate::sim::Program::build(&file).unwrap().models()[0].1, clear, &known)
+        crate::sim::Program::build(&file).unwrap().models().swap_remove(0).1
     };
-    let turn = |among, name| turn_of(among, false, false, name);
-    assert_eq!((turn(true, "models/a.vmdl"), turn(false, "models/a.vmdl")), (true, false));
-    assert_eq!((turn(true, "models/b.vmdl"), turn(true, "models/gone.vmdl")), (false, false));
-    let clear = |apart, name| turn_of(false, true, apart, name);
-    assert_eq!((clear(false, "models/a.vmdl"), clear(true, "models/a.vmdl"), clear(false, "models/b.vmdl")), (true, false, false));
+    // Whether it moves and is seen through.
+    let turns = |own: Vec<(&'static str, Node)>| {
+        let s = settings(own);
+        [(false, false), (true, false), (false, true), (true, true)].map(|(moves, clear)| crate::open::has_turn(&s, moves, clear))
+    };
+    let [among, apart] = ["m_bForceDrawInterlevedWithSiblings", "m_bDoNotDrawInParticlePass"].map(|n| move || (n, yes()));
+    let glow = || ("m_bOnlyRenderInEffectsBloomPass", yes());
+    assert_eq!(turns(vec![]), [false, false, false, true]);
+    assert_eq!(turns(vec![among()]), [false, true, false, true]);
+    assert_eq!(turns(vec![among(), glow(), apart()]), [false; 4]);
+    assert_eq!(turns(vec![glow()]), [true; 4]);
+    assert_eq!(turns(vec![("VisibilityInputs", obj(vec![("m_nCPin", int(0))]))]), [true; 4]);
 }
 
 #[test]
-fn what_the_order_and_the_drawing_leave_out_is_said() {
-    let said = |class_name: &str, own: Vec<(&'static str, Node)>, more: Vec<(&'static str, Node)>| {
+fn a_place_in_the_order_that_is_left_out_is_said() {
+    let said = |more: Vec<(&'static str, Node)>| {
         let mut m = burst(2, GLOW);
-        m.retain(|(k, _)| *k != "m_Renderers");
-        let entry = |name: &str, kind: &str| obj(vec![("m_hTexture", res(name)), ("m_nTextureType", s(kind))]);
-        let mut all = vec![("m_vecTexturesInput", arr(vec![entry(GLOW, "SPRITECARD_TEXTURE_DIFFUSE"), entry(GLOW, "SPRITECARD_TEXTURE_NORMALMAP")]))];
-        all.retain(|(k, _)| !own.iter().any(|(o, _)| o == k));
-        all.extend(own);
-        m.push(("m_Renderers", arr(vec![class(class_name, all)])));
         m.extend(more);
-        let said = open(files(m)).info.lists[6].parts[0].reasons.join("; ");
-        (said.contains("map of normals is not drawn"), said.contains("moves the effect"), said.contains("among the sprites is only"))
+        open(files(m)).info.lists[6].parts[0].reasons.iter().any(|r| r.contains("moves the effect"))
     };
-    assert_eq!(said("C_OP_RenderRopes", vec![], vec![]), (true, false, false));
-    let off =
-        obj(vec![("m_hTexture", res(GLOW)), ("m_nTextureType", s("SPRITECARD_TEXTURE_NORMALMAP")), ("m_bEnabled", Node::new(WireType::False, Val::None))]);
-    assert_eq!(said("C_OP_RenderRopes", vec![("m_vecTexturesInput", arr(vec![off]))], vec![]), (false, false, false));
-    assert_eq!(said("C_OP_RenderSprites", vec![], vec![("m_flDepthSortBias", num(-20.0))]), (false, true, false));
-    assert_eq!(said("C_OP_RenderSprites", vec![], vec![("m_nSortOverridePositionCP", int(1))]), (false, true, false));
-    let watched = vec![("VisibilityInputs", obj(vec![("m_nCPin", int(0))]))];
-    assert_eq!(said("C_OP_RenderModels", watched, vec![]), (false, false, true));
+    assert!(said(vec![("m_flDepthSortBias", num(-20.0))]) && said(vec![("m_nSortOverridePositionCP", int(1))]));
+    assert!(!said(vec![]) && !said(vec![("m_flDepthSortBias", num(0.0))]));
 }
 
 #[test]

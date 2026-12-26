@@ -330,7 +330,7 @@ export class EffectScene {
   private cables: Cable[] = [];
   /** The models of what is seen, and of what only glows. */
   private statues: Statues[] = [];
-  private turns = new Map<number, number | null>();
+  private turns = new Map<number, number>();
   private middle: THREE.Vector3 | null = null;
   /** The lights of the frame, for all that they fall on. */
   private lamps = lampUniforms();
@@ -453,7 +453,7 @@ export class EffectScene {
     this.ground.load(info.decals, picture);
     this.cables.forEach((c) => (c.mesh.renderOrder = CABLES));
     this.layers.forEach((l) => (l.mesh.renderOrder = TURNS + l.info.turn));
-    this.turns = new Map(info.renderers.map((r) => [r.index, r.in_turn ? r.turn : null]));
+    this.turns = new Map(info.renderers.map((r) => [r.index, r.turn]));
     [...this.cables, ...this.layers].forEach((l) => (l.info.glow ? this.glow : this.scene).add(l.mesh));
     this.lit(this.light);
     this.stale = true;
@@ -485,7 +485,7 @@ export class EffectScene {
     const all = <B extends { renderer: number }>(b: B[] | undefined) => (b ?? []).filter((b) => this.seen(b.renderer));
     setLamps(this.lamps, all(frame?.lights).flatMap((l) => l.lamps));
     this.ground.show(all(frame?.decals).flatMap((d) => d.marks));
-    this.statues.forEach((s, glow) => s.show(all(frame?.models).filter((m) => this.glows.has(m.renderer) === !!glow).map((m) => ({ items: m.items, turn: this.turns.get(m.renderer) ?? null }))));
+    this.statues.forEach((s, glow) => s.show(all(frame?.models).filter((m) => this.glows.has(m.renderer) === !!glow).map((m) => ({ items: m.items, turn: this.turns.get(m.renderer) ?? 0 }))));
     this.middle = frame && middleOf(frame);
     this.stale = true;
   }

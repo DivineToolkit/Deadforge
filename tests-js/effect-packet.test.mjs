@@ -90,7 +90,7 @@ test("the page reads models and cables where the backend puts them", () => {
   const f = readFrames(fixture()).frames[1];
   assert.deepEqual([f.models.length, f.models[0].renderer, f.cables[0].renderer, f.lights[0].renderer, f.decals[0].renderer, drawnIn(f)], [1, 8, 9, 10, 11, 6]);
   const [i] = f.models[0].items;
-  assert.deepEqual([i.model, i.piece, i.surface, i.blended, i.matrix[0], i.matrix[11], [...i.tint], [...i.around]], [1, 2, 3, true, 100, 111, [0.25, 0.5, 0.75, 1], [50, 60, 70, 8]]);
+  assert.deepEqual([i.model, i.piece, i.surface, i.in_turn, i.matrix[0], i.matrix[11], [...i.tint], [...i.around]], [1, 2, 3, true, 100, 111, [0.25, 0.5, 0.75, 1], [50, 60, 70, 8]]);
   assert.deepEqual([...i.values], Array.from({ length: 55 }, (_, k) => k));
   const [c] = f.cables;
   assert.deepEqual([[...c.lies], c.values[54], c.count, c.floats[STRIP.places[0]]], [[2, 0.5, 0.25, 0.75], 54, 1, 2]);

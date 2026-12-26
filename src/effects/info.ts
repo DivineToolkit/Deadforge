@@ -52,8 +52,6 @@ export type RendererInfo = {
   system: number;
   /** When its sprites are drawn among all. */
   turn: number;
-  /** Of models: they have their turn among the sprites. */
-  in_turn: boolean;
   blend: "alpha" | "add" | "blend_add" | "half_blend_add" | "neg_half_blend_add" | "mod2x" | "lighten";
   orientation: number;
   /** Far to near, else as stored. */

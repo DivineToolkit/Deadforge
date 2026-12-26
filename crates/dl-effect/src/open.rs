@@ -3,21 +3,21 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use s2_kv3::NodeRef;
 use s2_particle::snapshot::Snapshot;
 use s2_particle::typed::{FloatSource, Value};
-use s2_particle::{Entry, Function, List, ParticleFile};
+use s2_particle::{Entry, List, ParticleFile};
 use s2_particle_sim::draw::{CableSettings, LightKind, ModelSettings};
+use s2_particle_sim::model::ModelSequence;
 
 use crate::body::Body;
 use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Alpha, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Relief, Renderer, Surface,
-    Table, TableState, Texture, TextureUse,
+    Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Relief, Renderer, Surface, Table,
+    TableState, Texture, TextureUse,
 };
-use crate::paint::{named, Paint};
+use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
 use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
 use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
@@ -115,9 +115,6 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             if relief.is_some() && matches!(stored(&now, d.index, "m_bRefract"), Some(Value::Bool(true))) {
                 lower(p, PartState::Unsure, "how the game draws one that has a map of normals and bends what is behind it is not known".into());
             }
-            if d.strip.is_some() && has_normals(&now, d.index) {
-                lower(p, PartState::About, "its map of normals is not drawn".into());
-            }
             if whole && lit {
                 lower(p, PartState::Unsure, "that all of its map of normals lies on each sprite is likely, not proven".into());
             }
@@ -148,7 +145,6 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     let (mut animated, mut lost) = (false, None);
     for (index, s) in program.models() {
         let mut faults = Vec::new();
-        animated |= s.animated;
         let troupe = stock.troupe(&s, &stored(&now, index, "m_nSkin"), &mut faults);
         let mut surfaces: Vec<usize> = troupe.models.iter().flatten().chain(&troupe.own).flat_map(|d| d.paints.iter().copied().flatten()).collect();
         surfaces.sort_unstable();
@@ -158,16 +154,13 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             (true, false) if stock.hero.is_none() => Some(Lost::NoHero),
             _ => Some(Lost::Unread),
         });
-        // The game's settings let a model fade without a turn of its own.
-        let clear = troupe.models.iter().flatten().flat_map(|d| d.paints.iter().flatten()).filter_map(|p| stock.surfaces.get(*p));
-        let clear = clear.into_iter().any(|s| s.alpha == Alpha::Blend);
-        let in_turn = has_turn(&s, clear, stock.files);
-        if in_turn && !s.interleaved {
-            faults.push((PartState::Unsure, "that it is drawn in turn with the sprites is likely, not proven".into()));
+        let moves = s.point.is_some() || stock.listed(&s).any(|m| !m.sequences.is_empty());
+        let in_turn = has_turn(&s, moves, stock.listed(&s).any(|m| m.translucent));
+        let plays = in_turn || s.animated && moves;
+        if plays {
+            faults.push((PartState::About, "its animation does not play: it stands as it was built".into()));
         }
-        if !in_turn && is_placed_otherwise(&now, index) {
-            faults.push((PartState::About, "where it lies among the sprites is only about right".into()));
-        }
+        animated |= plays;
         solid(index, Renderer { in_turn, ..PLAIN }, surfaces, faults, stock);
         props.troupes.insert(index, troupe);
     }
@@ -244,37 +237,10 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     Opened { system: System { props, first }, lists, renderers }
 }
 
-/// Whether models have their turn among the sprites (particles `2E91F0`): when they ask for it or are seen through, `clear`, and
-/// one has sequences or a point names it.
-pub(crate) fn has_turn(s: &ModelSettings, clear: bool, files: &dyn Files) -> bool {
-    let moves = |m: &String| files.read(&compiled(m)).ok().and_then(|b| scene::names(&b)).is_some_and(|n| !n.is_empty());
-    !s.apart && (s.interleaved || clear) && (s.point.is_some() || s.models.iter().flatten().any(moves))
-}
-
-/// A renderer as it is stored.
-fn raw(file: &ParticleFile, index: usize) -> Option<Function<'_>> {
-    file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index)
-}
-
-fn member<'a>(of: &NodeRef<'a>, name: &str) -> Option<NodeRef<'a>> {
-    of.members().find(|(k, _)| *k == name).map(|(_, v)| v)
-}
-
-/// What the game asks of a model besides, before it gives it a turn (particles `2E8BC0`).
-fn is_placed_otherwise(file: &ParticleFile, index: usize) -> bool {
-    let watched = raw(file, index).and_then(|f| member(&f.get("VisibilityInputs")?, "m_nCPin")?.as_i64()).is_some_and(|p| p >= 0);
-    watched || matches!(stored(file, index, "m_bOnlyRenderInEffectsWaterPass"), Some(Value::Bool(true)))
-}
-
-/// Whether a renderer uses a map of normals.
-fn has_normals(file: &ParticleFile, index: usize) -> bool {
-    let textures = raw(file, index).and_then(|f| f.get("m_vecTexturesInput"));
-    let is_one = |t: NodeRef<'_>| {
-        let kind = member(&t, "m_nTextureType");
-        let off = member(&t, "m_bEnabled").and_then(|v| v.as_bool()) == Some(false);
-        !off && kind.is_some_and(|k| k.as_str() == Some("SPRITECARD_TEXTURE_NORMALMAP") || k.as_i64() == Some(5))
-    };
-    textures.is_some_and(|t| t.items().any(is_one))
+/// Whether models have their turn among the sprites (particles `2E91F0`, `2E8BC0`): some always, others when they ask for it or
+/// one is seen through, and one moves.
+pub(crate) fn has_turn(s: &ModelSettings, moves: bool, clear: bool) -> bool {
+    !s.apart && (s.always_in_turn || moves && (s.interleaved || clear))
 }
 
 /// Whether the file moves the whole effect in the game's order of what is seen through.
@@ -569,7 +535,8 @@ fn is_lit(file: &ParticleFile, index: usize) -> bool {
 
 /// What a renderer stores for a field.
 fn stored(file: &ParticleFile, index: usize, field: &str) -> Option<Value> {
-    raw(file, index).and_then(|f| f.typed().ok()?.get(field).ok()?)
+    let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index);
+    renderer.and_then(|f| f.typed().ok()?.get(field).ok()?)
 }
 
 fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
@@ -746,9 +713,22 @@ impl<'a> Stock<'a> {
 
     /// Reads how large the models are in each sequence, for a system that asks.
     fn measure(&mut self) {
-        for (name, size) in &mut self.sizes {
+        for (name, size) in self.sizes.iter_mut().filter(|(_, s)| !s.sequences.is_empty()) {
             size.sequences = self.files.read(&compiled(name)).map(|b| motion::read(&b, size.corners)).unwrap_or_default();
         }
+    }
+
+    fn size(&self, name: &str, figure: &Figure) -> Size {
+        let names = || self.files.read(&compiled(name)).ok().and_then(|b| scene::names(&b)).unwrap_or_default();
+        let sequences = if figure.moves { names() } else { Vec::new() };
+        let sequences = sequences.into_iter().map(|n| ModelSequence::new(n, figure.corners)).collect();
+        let translucent = figure.worn.iter().any(|m| self.files.read(&compiled(m)).is_ok_and(|b| is_translucent(&b)));
+        Size { corners: figure.corners, sequences, translucent }
+    }
+
+    /// The models of a renderer's list that could be read.
+    fn listed<'s>(&'s self, s: &'s ModelSettings) -> impl Iterator<Item = &'s Size> {
+        s.models.iter().flatten().filter_map(|m| self.sizes.get(m))
     }
 
     fn done(self) -> (Goods, Vec<Texture>, Vec<String>, Vec<Surface>, Vec<Decal>) {
@@ -839,13 +819,13 @@ impl<'a> Stock<'a> {
             Some(_) => 0,
         };
         let models: Vec<Option<Dressed>> = s.models.iter().map(|m| self.dressed(&compiled(m.as_deref()?), s, skin, faults)).collect();
-        let size = |d: &Dressed| Size { corners: d.figure.corners, sequences: Vec::new() };
-        let named_models = s.models.iter().zip(&models).filter_map(|(name, d)| Some((name.clone()?, size(d.as_ref()?))));
-        self.sizes.extend(named_models);
-        let own = self.hero.filter(|_| s.point.is_some()).and_then(|_| self.dressed(HERO, s, skin, faults));
-        if s.animated {
-            faults.push((PartState::About, "its animation does not play: it stands as it was built".into()));
+        for (name, d) in s.models.iter().zip(&models).filter_map(|(name, d)| Some((name.as_ref()?, d.as_ref()?))) {
+            if !self.sizes.contains_key(name) {
+                let size = self.size(name, &d.figure);
+                self.sizes.insert(name.clone(), size);
+            }
         }
+        let own = self.hero.filter(|_| s.point.is_some()).and_then(|_| self.dressed(HERO, s, skin, faults));
         if !figure::knows(s.meshes) {
             faults.push((PartState::About, "how it picks the parts of its model is not known to the preview yet".into()));
         }

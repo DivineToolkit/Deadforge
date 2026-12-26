@@ -115,6 +115,18 @@ impl Context for Reads<'_> {
 
 pub(crate) use s2_material::expr::attribute_hash as named;
 
+/// Whether the game counts a material as seen through: an attribute of its shader, not of what the page draws.
+pub(crate) fn is_translucent(bytes: &[u8]) -> bool {
+    let Ok(m) = Material::parse(bytes) else { return false };
+    let on = |n: &&str| matches!(m.get(Kind::Int, n), Some(Value::Int(v)) if v > 0);
+    match m.shader().to_ascii_lowercase().as_str() {
+        "pbr.vfx" => ["F_TRANSLUCENT", "F_CLOAK", "F_GLASS"].iter().any(on),
+        "generic.vfx" => on(&"F_TRANSLUCENT"),
+        "cosmic_veil.vfx" | "spritecard.vfx" => true,
+        _ => false,
+    }
+}
+
 /// A material that the page can draw.
 pub(crate) struct Paint {
     params: Vec<Param>,
@@ -318,5 +330,15 @@ mod tests {
         assert_eq!(v[19], 10.0);
         // Scaled about the middle: 2 * (0.5 - 0.5) + 0.5 + 2 * scrolled.
         assert_eq!(v[31..37], [2.0, 0.0, 0.5, 0.0, 2.0, 1.0]);
+    }
+
+    #[test]
+    fn the_shader_says_what_is_seen_through() {
+        let clear = |shader: &str, on: &[&str]| is_translucent(&crate::testutil::material(shader, &on.iter().map(|n| (*n, 1)).collect::<Vec<_>>(), &[]));
+        for on in ["F_TRANSLUCENT", "F_CLOAK", "F_GLASS"] {
+            assert_eq!((clear("pbr.vfx", &[on]), clear("generic.vfx", &[on])), (true, on == "F_TRANSLUCENT"), "{on}");
+        }
+        assert!(!clear("pbr.vfx", &["F_ADDITIVE_BLEND", "F_ALPHA_TEST"]) && !clear("environment_texture_set.vfx", &["F_TRANSLUCENT"]));
+        assert!(clear("cosmic_veil.vfx", &[]) && !is_translucent(b"torn"));
     }
 }

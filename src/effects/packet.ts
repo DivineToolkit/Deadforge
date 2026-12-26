@@ -40,8 +40,8 @@ export type Item = {
   model: number;
   piece: number;
   surface: number;
-  /** Seen through as its tint says, whatever its material. */
-  blended: boolean;
+  /** Drawn in its renderer's turn among the sprites, else as the map sorts it. */
+  in_turn: boolean;
   /** Three rows of four. */
   matrix: Float32Array<ArrayBuffer>;
   /** Linear, with the alpha. */
@@ -128,8 +128,8 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
       const records = r.u32();
       if (kind === 2) {
         const item = (): Item => {
-          const [model, piece, surface, blended] = [r.u32(), r.u32(), r.u32(), r.u32()];
-          return { model, piece, surface, blended: blended === 1, matrix: r.floats(12), tint: r.floats(4), around: r.floats(4), values: r.floats(SURFACE_VALUES) };
+          const [model, piece, surface, turn] = [r.u32(), r.u32(), r.u32(), r.u32()];
+          return { model, piece, surface, in_turn: turn === 1, matrix: r.floats(12), tint: r.floats(4), around: r.floats(4), values: r.floats(SURFACE_VALUES) };
         };
         models.push({ renderer, items: Array.from({ length: records }, item) });
         continue;

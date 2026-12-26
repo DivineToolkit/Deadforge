@@ -76,8 +76,10 @@ pub(crate) type Sizes = Arc<BTreeMap<String, Size>>;
 pub(crate) struct Size {
     /// The least and the greatest corner of all its meshes.
     pub corners: [[f32; 3]; 2],
-    /// Read only where a system asks how large it is.
+    /// None when nothing of it moves. How large it is in each is read only where a system asks.
     pub sequences: Vec<ModelSequence>,
+    /// Whether the game counts it as seen through.
+    pub translucent: bool,
 }
 
 /// Classes that ask for the box round all that is drawn.
@@ -623,6 +625,7 @@ impl Play {
         let mut sim = sim.map_err(|e| e.to_string())?;
         for (name, size) in sizes.iter() {
             sim.set_model_box(name, size.corners);
+            sim.set_model_translucent(name, size.translucent);
             if !size.sequences.is_empty() {
                 sim.set_model_sequences(name, size.sequences.clone());
             }
@@ -859,7 +862,7 @@ impl Drawn {
         for (renderer, items) in &self.pieces {
             [2, first + renderer, 0, items.len()].into_iter().for_each(|v| put_u32(out, v as u32));
             for i in items {
-                [i.model, i.piece, i.surface, usize::from(i.blended)].into_iter().for_each(|v| put_u32(out, v as u32));
+                [i.model, i.piece, i.surface, usize::from(i.in_turn)].into_iter().for_each(|v| put_u32(out, v as u32));
                 put_f32s(out, &i.matrix);
                 put_f32s(out, &i.tint);
                 put_f32s(out, &i.around);
@@ -1144,7 +1147,7 @@ mod tests {
         let matrix = std::array::from_fn(|i| 100.0 + i as f32);
         let lamp = std::array::from_fn(|i| 200.0 + i as f32);
         let mark = Mark { decal: 4, values: std::array::from_fn(|i| 300.0 + i as f32) };
-        let item = Item { model: 1, piece: 2, surface: 3, matrix, blended: true, tint: [0.25, 0.5, 0.75, 1.0], around: [50.0, 60.0, 70.0, 8.0], values };
+        let item = Item { model: 1, piece: 2, surface: 3, matrix, in_turn: true, tint: [0.25, 0.5, 0.75, 1.0], around: [50.0, 60.0, 70.0, 8.0], values };
         let mut list = DrawList::default();
         (list.sprites, list.strips, list.cables) = (vec![batch], vec![strip], vec![cable]);
         let drawn =

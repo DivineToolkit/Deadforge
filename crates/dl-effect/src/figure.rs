@@ -13,6 +13,9 @@ use crate::info::{Alpha, Surface};
 use crate::packet::{put_f32s, put_u32, MODEL};
 use crate::paint::{linear, Paint};
 
+/// `FLAG_HAS_SKINNED_MESHES` and `FLAG_ANIMATION_DRIVEN_FLEXES`.
+const ANIMATED: u64 = 0x400 | 0x20_0000;
+
 /// What of a model is drawn or left out together.
 pub(crate) struct Piece {
     /// The mesh groups that show it.
@@ -34,6 +37,10 @@ pub(crate) struct Figure {
     pub corners: [[f32; 3]; 2],
     /// Of what is drawn: the middle and half the diagonal.
     around: ([f32; 3], f32),
+    /// The materials of what it shows at first, near and far.
+    pub worn: Vec<String>,
+    /// Whether its animations move its meshes; one without counts as one without sequences.
+    pub moves: bool,
     /// `None` when they cannot be read.
     limbs: Option<Arc<Limbs>>,
 }
@@ -80,15 +87,21 @@ impl Figure {
         let info = model.info()?;
         let has_box = info.hull_min != info.hull_max;
         let center = if has_box { middle(info.hull_min, info.hull_max) } else { middle(low, high) };
+        let shown = body.default_mask.unwrap_or(1);
+        let mut worn: Vec<String> = model.draws()?.into_iter().filter(|d| d.mesh_group_mask & shown != 0).map(|d| d.material).collect();
+        worn.sort_unstable();
+        worn.dedup();
         let radius = (0..3).map(|k| (high[k] - low[k]).powi(2)).sum::<f32>().sqrt() / 2.0;
         Ok(Figure {
             pieces,
             skins,
             names: body.names,
-            shown: body.default_mask.unwrap_or(1),
+            shown,
             center,
             corners: [low, high],
             around: (middle(low, high), radius),
+            worn,
+            moves: info.flags & ANIMATED != 0,
             limbs: Limbs::of(model).ok().map(Arc::new),
         })
     }
@@ -195,8 +208,8 @@ pub(crate) struct Item {
     pub piece: usize,
     pub surface: usize,
     pub matrix: [f32; 12],
-    /// Seen through as its tint says, whatever its material.
-    pub blended: bool,
+    /// Drawn in the renderer's turn among the sprites.
+    pub in_turn: bool,
     /// Linear, with the alpha.
     pub tint: [f32; 4],
     /// The middle of the model and how far it reaches from there.
@@ -258,7 +271,7 @@ impl Troupe {
                 let Some((surface, paint)) = surface.and_then(|s| Some((s, paints.get(s)?))) else { continue };
                 let values = paint.values(&attributes, time);
                 if matrix.iter().chain(&around).chain(&values).all(|v| v.is_finite()) {
-                    out.push(Item { model: d.number, piece, surface, matrix, blended: batch.blended, tint: tint(r.color), around, values });
+                    out.push(Item { model: d.number, piece, surface, matrix, in_turn: batch.blended, tint: tint(r.color), around, values });
                 } else {
                     broken += 1;
                 }
@@ -300,7 +313,18 @@ fn transform([a, b, c, x, d, e, f, y, g, h, i, z]: [f32; 12]) -> Transform {
 #[cfg(test)]
 pub(crate) fn made(hero: &crate::body::Body, center: [f32; 3]) -> Troupe {
     let limbs = Some(Arc::clone(&hero.limbs));
-    let figure = Figure { pieces: Vec::new(), skins: Vec::new(), names: Vec::new(), shown: 1, center, corners: [[0.0; 3]; 2], around: ([0.0; 3], 0.0), limbs };
+    let figure = Figure {
+        pieces: Vec::new(),
+        skins: Vec::new(),
+        names: Vec::new(),
+        shown: 1,
+        center,
+        corners: [[0.0; 3]; 2],
+        around: ([0.0; 3], 0.0),
+        worn: Vec::new(),
+        moves: false,
+        limbs,
+    };
     let dressed = Dressed { number: 0, figure: Arc::new(figure), paints: Vec::new() };
     Troupe { models: vec![Some(dressed)], own: None, center: true, meshes: Meshes::Default, names: Vec::new() }
 }

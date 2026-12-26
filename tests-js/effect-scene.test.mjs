@@ -139,7 +139,7 @@ const item = (surface, x, over = {}) => ({
 
 test("what hides others is drawn first, then what is seen through, far to near", () => {
   const s = new Statues([[piece]], [surface({ alpha: "blend", depth_first: true }), surface()], () => null, lampUniforms());
-  const show = (...items) => s.show([{ items, turn: null }]);
+  const show = (...items) => s.show([{ items, turn: 0 }]);
   show(item(0, 5), item(0, 90), item(1, 50), item(1, 1, { piece: 7 }));
   const drawn = () => s.group.children.filter((m) => m.visible).map((m) => (m.onBeforeRender(), [m.material.uniforms.rows.value[3], m.material.transparent, m.material.colorWrite]));
   s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
@@ -153,11 +153,14 @@ test("what hides others is drawn first, then what is seen through, far to near",
 test("a model that is seen through lies over sprites whose middle is farther than its box", () => {
   const ball = { ...piece, places: new Float32Array([-9, -9, -9, 9, 9, 9, 0, 0, 0]) };
   const s = new Statues([[ball]], [surface({ alpha: "blend" }), surface()], () => null, lampUniforms());
-  s.show([{ items: [item(0, 50), item(0, 61), item(0, 0, { matrix: new Float32Array([2, 0, 0, 60, 0, 2, 0, 0, 0, 0, 2, 0]) }), item(1, 50)], turn: null }, { items: [item(1, 70, { blended: true })], turn: 2 }]);
+  s.show([{ items: [item(0, 50), item(0, 61), item(0, 0, { matrix: new Float32Array([2, 0, 0, 60, 0, 2, 0, 0, 0, 0, 2, 0]) }), item(1, 50)], turn: 0 }, { items: [item(1, 70, { in_turn: true })], turn: 2 }]);
   const drawn = (middle) => (s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() }, middle), s.group.children.map((m) => (m.onBeforeRender(), [m.renderOrder, m.material.uniforms.rows.value[3]])));
   // They begin at 41, 52 and 42.
   assert.deepEqual(drawn(new THREE.Vector3(50, 0, 0)), [[0, 50], [TURNS + 2, 70], [BEHIND, 61], [BEFORE, 60], [BEFORE, 50]]);
+  assert.deepEqual([s.group.children[1].material.transparent, s.group.children[1].material.depthWrite], [true, true], "what hides others waits for its turn too");
   assert.deepEqual(drawn(null).slice(2).map(([o]) => o), [BEFORE, BEFORE, BEFORE]);
+  s.show([{ items: [item(1, 50, { tint: new Float32Array([1, 1, 1, 0.5]) })], turn: 2 }]);
+  assert.deepEqual(drawn(new THREE.Vector3(50, 0, 0)).slice(0, 1), [[BEFORE, 50]], "fading gives no turn");
   assert.ok(BEHIND < CABLES && CABLES < TURNS && TURNS < BEFORE);
 });
 
