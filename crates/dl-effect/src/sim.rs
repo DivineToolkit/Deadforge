@@ -598,6 +598,8 @@ pub(crate) struct Props {
     pub sheets: Sheets,
     /// What runs the sheet, for those where it is not the age.
     pub clocks: BTreeMap<usize, Animation>,
+    /// Strips that fade near the camera, as sprites do.
+    pub fading: BTreeSet<usize>,
     pub troupes: BTreeMap<usize, Troupe>,
     pub cables: BTreeMap<usize, Cable>,
     pub lights: BTreeMap<usize, LightSettings>,
@@ -908,13 +910,20 @@ impl Drawn {
         self.list.sprites.len() + self.list.strips.len() + self.pieces.len() + self.list.cables.len() + self.lamps.len() + self.marks.len()
     }
 
-    /// Calls `each` with the distance of everything drawn from the centre to its far edge, its radius, its opacity, and its batch's
-    /// start fade size.
+    /// Calls `each` with the distance of everything drawn from the centre to its far edge, its radius, its opacity, and from how far
+    /// it is seen whole.
     pub fn measure(&self, mut each: impl FnMut(f32, f32, f32, f32)) {
+        // A fade starts at a radius over distance; a depth bias must not reach past the camera.
+        let clear = |radius: f32, fade: f32, bias: f32| (bias * 1.2).max(if fade > 0.0 { radius / fade } else { 0.0 });
         for b in &self.list.sprites {
             for r in b.records.iter().filter(|r| r.color[3] > 0 && (r.radius > 0.0 || b.params.min_size > 0.0)) {
                 let [x, y, z] = r.position;
-                each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, f32::from(r.color[3]) / 255.0, b.params.start_fade_size);
+                each(
+                    (x * x + y * y + z * z).sqrt() + r.radius,
+                    r.radius,
+                    f32::from(r.color[3]) / 255.0,
+                    clear(r.radius, b.params.start_fade_size, b.params.depth_bias),
+                );
             }
         }
         for i in self.pieces.iter().flat_map(|(_, s)| &s.items).filter(|i| i.tint[3] > 0.0) {
@@ -927,12 +936,13 @@ impl Drawn {
                 each((x * x + y * y).sqrt() + reach / 2.0_f32.sqrt(), reach / 2.0, 1.0, 0.0);
             }
         }
-        for records in self.list.strips.iter().map(|b| &b.records).chain(self.list.cables.iter().map(|b| &b.records)) {
+        let fades = |b: &StripBatch| if self.props.fading.contains(&b.renderer) { b.params.start_fade_size } else { 0.0 };
+        let strips = self.list.strips.iter().map(|b| (&b.records, fades(b), b.params.depth_bias));
+        for (records, fade, bias) in strips.chain(self.list.cables.iter().map(|b| (&b.records, 0.0, 0.0))) {
             for r in records {
                 for (p, color) in r.points[1..3].iter().zip(r.colors).filter(|(p, c)| c[3] > 0 && p.radius > 0.0) {
                     let [x, y, z] = p.position;
-                    // The renderer alone knows whether it fades near the camera.
-                    each((x * x + y * y + z * z).sqrt() + p.radius, p.radius, f32::from(color[3]) / 255.0, 0.0);
+                    each((x * x + y * y + z * z).sqrt() + p.radius, p.radius, f32::from(color[3]) / 255.0, clear(p.radius, fade, bias));
                 }
             }
         }

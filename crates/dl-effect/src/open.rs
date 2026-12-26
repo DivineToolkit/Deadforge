@@ -103,6 +103,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             props.sheets.insert(d.index, (0..rows).collect());
         }
         props.clocks.extend(d.clock().map(|c| (d.index, c)));
+        props.fading.extend(d.strip.filter(|s| s.limited).map(|_| d.index));
         let relief =
             d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
         let features = Features::of(&now, d.index, d.strip.is_some(), d.blend());

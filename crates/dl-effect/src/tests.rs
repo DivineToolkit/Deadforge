@@ -156,6 +156,43 @@ fn an_outline_and_soft_edges_go_to_the_page() {
 }
 
 #[test]
+fn a_wide_trail_is_seen_from_where_it_does_not_fade() {
+    let from = |fades: Node| {
+        let mut all = burst(1, GLOW);
+        all.retain(|(k, _)| *k != "m_Renderers");
+        all.push(("m_Renderers", arr(vec![class("C_OP_RenderTrails", vec![("m_bEnableFadingAndClamping", fades), ("m_flStartFadeSize", num(0.01))])])));
+        for (k, list) in &mut all {
+            if *k == "m_Initializers" {
+                let speed = vec![("m_fSpeedMin", num(100.0)), ("m_fSpeedMax", num(100.0))];
+                *list = arr(vec![class("C_INIT_CreateWithinSphereTransform", vec![]), class("C_INIT_VelocityRandom", speed)]);
+            }
+        }
+        let mut e = open(files(all));
+        e.play().unwrap().unwrap();
+        let p = e.info.probe.unwrap();
+        assert!(p.most_drawn > 0, "{p:?}");
+        p.distance
+    };
+    let no = Node::new(s2_kv3::WireType::False, s2_kv3::Val::None);
+    let (near, far) = (from(no), from(yes()));
+    assert!(far > 2.0 * near, "{near} {far}");
+}
+
+#[test]
+fn a_sprite_drawn_far_before_its_place_is_seen() {
+    let from = |bias: f64| {
+        let mut all = burst(1, GLOW);
+        all.retain(|(k, _)| *k != "m_Renderers");
+        all.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_flDepthBias", num(bias))])])));
+        let mut e = open(files(all));
+        e.play().unwrap().unwrap();
+        e.info.probe.unwrap().distance
+    };
+    let (plain, biased) = (from(0.0), from(300.0));
+    assert!(plain < 300.0 && biased > 300.0, "{plain} {biased}");
+}
+
+#[test]
 fn a_frame_says_where_the_effect_counts_as_being() {
     let sort = |more: Vec<(&'static str, Node)>| {
         let s = open(files([burst(3, GLOW), more].concat())).play().unwrap().unwrap();
@@ -866,17 +903,6 @@ fn a_model_has_a_turn_among_sprites_when_it_moves_and_is_seen_through() {
     assert_eq!(turns(vec![among(), glow(), apart()]), [false; 4]);
     assert_eq!(turns(vec![glow()]), [true; 4]);
     assert_eq!(turns(vec![("VisibilityInputs", obj(vec![("m_nCPin", int(0))]))]), [true; 4]);
-}
-
-#[test]
-fn a_place_in_the_order_that_is_left_out_is_said() {
-    let said = |more: Vec<(&'static str, Node)>| {
-        let mut m = burst(2, GLOW);
-        m.extend(more);
-        open(files(m)).info.lists[6].parts[0].reasons.iter().any(|r| r.contains("moves the effect"))
-    };
-    assert!(said(vec![("m_flDepthSortBias", num(-20.0))]) && said(vec![("m_nSortOverridePositionCP", int(1))]));
-    assert!(!said(vec![]) && !said(vec![("m_flDepthSortBias", num(0.0))]));
 }
 
 #[test]

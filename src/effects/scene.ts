@@ -588,7 +588,7 @@ export class EffectScene {
 
   /** Stands before what a frame shows. */
   aimAt(frame: Frame) {
-    const f = framing(frame);
+    const f = framing(frame, (n) => this.layers.some((l) => l.info.index === n && l.info.strip?.limited));
     if (f) this.stand(f.center, f.distance);
   }
 
