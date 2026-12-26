@@ -34,8 +34,8 @@ export type TextureUse = {
 };
 /** A map of normals: it bends the light on a sprite. */
 export type Relief = { texture: number; strength: number };
-/** It shows what is behind it, shifted by its textures by at most `amount` of the picture; `solid` covers that wholly. */
-export type Refract = { amount: number; solid: boolean };
+/** It shows what is behind it, shifted by its textures; `solid` covers that wholly. */
+export type Refract = { solid: boolean };
 /** Cuts a texture by its alpha where a value of the particle says. */
 export type Cut = { by: number; window: number; opaque_texture: boolean; opaque_particle: boolean };
 /** What only ropes and trails have. */

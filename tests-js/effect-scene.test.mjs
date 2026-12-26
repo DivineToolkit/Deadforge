@@ -5,7 +5,7 @@ import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
 import { BEFORE, BEHIND, boneRows, Cable, CABLES, Statues, surfaceFragment, TURNS } from "../src/effects/solids.ts";
 import { lampUniforms } from "../src/effects/shaders.ts";
 import { Floor, setLamps } from "../src/effects/floor.ts";
-import { EffectScene, faint, LIGHTS, Layer, middleOf, Uploads } from "../src/effects/scene.ts";
+import { Behind, EffectScene, faint, LIGHTS, Layer, middleOf, Uploads } from "../src/effects/scene.ts";
 
 const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
@@ -45,15 +45,65 @@ test("a map of normals is no colour, and one that did not arrive leaves the spri
   assert.doesNotMatch(flat.mesh.material.fragmentShader + flat.mesh.material.vertexShader, /relief/);
 });
 
-test("what bends the picture copies it as it is before it", () => {
-  const layer = new Layer(renderer({ refract: { amount: 0.3, solid: false } }), new Uploads([picture()]));
+test("all that bend the picture share one copy of it, as it is before the first that draws", () => {
+  const behind = new Behind();
+  const [layer, second, empty] = [0, 1, 2].map(() => new Layer(renderer({ refract: { solid: false } }), new Uploads([picture()]), undefined, behind));
+  const v = new THREE.Vector3();
+  for (const l of [layer, second]) {
+    l.show(batch(1, Array(8).fill(1), { bends: 0.3 }));
+    l.place(new THREE.Matrix4(), v, v, v, 1);
+  }
   const u = uniforms(layer);
   assert.deepEqual([u.bends.value, u.map0.value.colorSpace], [0.3, THREE.NoColorSpace]);
   const copied = [];
   const at = (width, height) => ({ getRenderTarget: () => ({ width, height, texture: { type: THREE.HalfFloatType } }), copyFramebufferToTexture: (t) => copied.push(t) });
-  for (const size of [[4, 2], [4, 2], [8, 2]]) layer.mesh.onBeforeRender(at(...size));
+  empty.mesh.onBeforeRender(at(4, 2));
+  assert.equal(copied.length, 0, "none for one that draws nothing");
+  for (const size of [[4, 2], [4, 2], [8, 2]]) {
+    behind.forget();
+    [empty, layer, second].forEach((l) => l.mesh.onBeforeRender(at(...size)));
+  }
+  assert.equal(copied.length, 3, "one for each picture");
   assert.deepEqual([copied[0] === copied[1], copied[1] === copied[2]], [true, false], "a new one only for another size");
-  assert.deepEqual([u.behind.value, u.pixel.value.toArray(), copied[2].type], [copied[2], [1 / 8, 1 / 2], THREE.HalfFloatType]);
+  assert.deepEqual([u.behind.value, uniforms(second).behind.value, u.pixel.value.toArray(), copied[2].type], [copied[2], copied[2], [1 / 8, 1 / 2], THREE.HalfFloatType]);
+  behind.dispose();
+  assert.equal(u.behind.value, null);
+});
+
+test("what bends looks only where something that bends is seen", () => {
+  const behind = new Behind();
+  const up = new Uploads([picture()]);
+  const layer = new Layer(renderer({ refract: { solid: false } }), up, undefined, behind);
+  const other = new Layer(renderer(), up, undefined, behind);
+  const solid = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ blending: THREE.NoBlending }));
+  const twin = new THREE.Mesh(solid.geometry, solid.material);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(1, 1, 1);
+  scene.add(layer.mesh, other.mesh, solid, twin);
+  const own = layer.mesh.material;
+  const state = () => [layer.mesh.material === own, layer.mesh.renderOrder, other.mesh.visible, solid.visible, solid.material.colorWrite, scene.background?.r];
+  const seen = [];
+  let target;
+  const drawer = {
+    setRenderTarget: (t) => (target = t),
+    render: () => {
+      seen.push(state());
+      layer.mesh.onBeforeRender({ getRenderTarget: () => target, copyFramebufferToTexture: () => assert.fail("no copy of this one") });
+      assert.match(layer.mesh.material.fragmentShader, /shown = vec4\(1\.0\);/);
+    },
+  };
+  const find = () => behind.find(drawer, scene, new THREE.Camera(), { width: 4, height: 2 });
+  find();
+  assert.deepEqual([seen, behind.bending.value], [[], null], "nothing bends");
+  layer.mesh.geometry.instanceCount = 1;
+  const before = state();
+  find();
+  assert.deepEqual(seen, [[false, Number.MAX_SAFE_INTEGER, false, true, false, undefined]], "models hide it, the rest is left out");
+  assert.deepEqual(state(), before);
+  assert.deepEqual([uniforms(layer).bending.value === target.texture, target.width, target.height], [true, 4, 2]);
+  layer.dispose();
+  find();
+  assert.equal(seen.length, 1, "gone with its layer");
 });
 
 const batch = (count, textures, params = {}, layout = SPRITE) => {
@@ -217,6 +267,7 @@ test("a surface names only what it needs", () => {
   assert.ok(!plain.includes("light *") && !plain.includes("lamps(") && !plain.includes("map3,") && plain.includes("1.0);"));
   const rich = surfaceFragment(surface({ alpha: "blend", additive: true, glows: true, two_alphas: 2, levels: true }), [true, true, true, true]);
   for (const part of ["a - second", "texture(map3", "- mean", "65000.0), 0.0)"]) assert.ok(rich.includes(part), part);
+  assert.deepEqual([plain, rich].map((f) => f.includes("discard")), [true, false], "what is seen through hides what comes later even where it is clear");
   for (const f of [plain, rich]) assert.equal(f.split("{").length, f.split("}").length);
 });
 
@@ -267,7 +318,6 @@ test("models and cables give their memory back", () => {
   s.show([{ items: [item(0, 1), item(0, 2, { piece: 1 })], bones: still, turn: 0 }]);
   s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
   const pieces = freed(...s.group.children.map((m) => m.geometry));
-  assert.deepEqual([plain, rich].map((f) => f.includes("discard")), [true, false], "what is seen through hides what comes later even where it is clear");
   s.dispose();
   assert.equal(pieces.count, 2);
   const cable = new Cable(renderer({ draws: "cables" }), surface(), () => null, lampUniforms());
@@ -283,7 +333,7 @@ test("models and cables give their memory back", () => {
 test("the light of an effect goes with it", () => {
   const lamps = lampUniforms();
   setLamps(lamps, [new Float32Array(16)]);
-  const scene = Object.assign(Object.create(EffectScene.prototype), { layers: [], cables: [], statues: [], ground: new Floor(lamps), lamps, uploads: null });
+  const scene = Object.assign(Object.create(EffectScene.prototype), { behind: [], layers: [], cables: [], statues: [], ground: new Floor(lamps), lamps, uploads: null });
   scene.clear();
   assert.equal(lamps.lampCount.value, 0);
 });
@@ -291,7 +341,7 @@ test("the light of an effect goes with it", () => {
 test("sprites are drawn in their turns, not in the order of the file", () => {
   const lamps = lampUniforms();
   const [scene, glow] = [new THREE.Scene(), new THREE.Scene()];
-  const s = Object.assign(Object.create(EffectScene.prototype), { layers: [], cables: [], statues: [], scene, glow, ground: new Floor(lamps), lamps, uploads: null, light: "map" });
+  const s = Object.assign(Object.create(EffectScene.prototype), { behind: [], layers: [], cables: [], statues: [], scene, glow, ground: new Floor(lamps), lamps, uploads: null, light: "map" });
   const renderers = [2, 0, 1].map((turn, index) => renderer({ index, turn }));
   s.load({ renderers, models: [], surfaces: [], decals: [] }, [picture()]);
   const of = (mesh) => s.layers.find((l) => l.mesh === mesh).info.index;

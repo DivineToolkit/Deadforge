@@ -103,17 +103,29 @@ fn a_map_of_normals_is_no_layer() {
 #[test]
 fn what_bends_the_picture_behind_it_is_no_picture() {
     let opened = |more: Vec<(&'static str, Node)>| {
-        let info = open(files(sprite([vec![("m_bRefract", yes())], more].concat()))).info;
-        let r = info.renderers[0].refract.unwrap();
-        let said = &info.lists[6].parts[0].reasons;
-        assert!(!info.renderers[0].lit && !said.iter().any(|r| r.contains("m_bRefract")), "{said:?}");
-        ((r.amount, r.solid), said.iter().any(|r| r.contains("changes with time")), said.iter().any(|r| r.contains("blurred")))
+        let mut e = open(files(sprite([vec![("m_bRefract", yes())], more].concat())));
+        let r = &e.info.renderers[0];
+        let said = e.info.lists[6].parts[0].reasons.join("\n");
+        assert!(!r.lit && !said.contains("m_bRefract") && !said.contains("time") && !said.contains("lur"), "{said}");
+        let solid = r.refract.unwrap().solid;
+        let s = e.play().unwrap().unwrap();
+        let bends = [0, 2].map(|at| frame(&s, at).bends[0]);
+        (solid, bends)
     };
-    let later = obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE"))]);
-    assert_eq!(opened(vec![]), ((1.0, false), false, false), "the usual amount");
-    assert_eq!(opened(vec![("m_flRefractAmount", num(0.0)), ("m_bRefractSolid", yes())]), ((0.0, true), false, false));
-    assert_eq!(opened(vec![("m_flRefractAmount", later), ("m_nRefractBlurRadius", int(3))]), ((0.0, false), true, true));
+    let age = || obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE"))]);
+    assert_eq!(opened(vec![]), (false, [1.0; 2]), "the usual amount");
+    assert_eq!(opened(vec![("m_flRefractAmount", num(0.0)), ("m_bRefractSolid", yes())]), (true, [0.0; 2]));
+    let (_, [begin, later]) = opened(vec![("m_flRefractAmount", age()), ("m_nRefractBlurRadius", int(3))]);
+    assert!(later > begin, "{begin} {later}");
     assert_eq!(open(files(sprite(vec![]))).info.renderers[0].refract, None);
+    let bumps = obj(vec![("m_hTexture", res("materials/bump.vtex")), ("m_nTextureType", int(5))]);
+    let entries = arr(vec![obj(vec![("m_hTexture", res(GLOW))]), bumps]);
+    let mut both = burst(3, GLOW);
+    both.retain(|(k, _)| *k != "m_Renderers");
+    both.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_bRefract", yes()), ("m_vecTexturesInput", entries)])])));
+    let info = open(files(both)).info;
+    let said = info.lists[6].parts[0].reasons.join("\n");
+    assert!(info.renderers[0].refract.is_none() && said.contains("bends nothing") && !said.contains("m_bRefract"), "{said}");
 }
 
 #[test]

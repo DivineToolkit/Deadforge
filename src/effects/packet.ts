@@ -1,6 +1,6 @@
 // The binary replies of `crates/dl-effect`: frames of records, textures and models. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x39584644; // "DFX9"
+const FRAMES = 0x41584644; // "DFXA"
 const TEXTURE = 0x31544644; // "DFT1"
 const MODEL = 0x324d4644; // "DFM2"
 
@@ -14,7 +14,7 @@ export type Layout = typeof SPRITE | typeof STRIP;
 export const PARAMS = [
   "selfIllum", "diffuse", "overbright", "addSelf", "desaturation", "minSize", "maxSize", "startFade", "endFade",
   "centerX", "centerY", "depthBias", "featherMin", "featherMax", "featherFilter", "alphaToZero", "alphaToOne", "alphaSoftness",
-  "hue", "saturation", "value",
+  "hue", "saturation", "value", "bends",
 ] as const;
 export type Param = (typeof PARAMS)[number];
 export const TEXTURE_PARAMS = 8;

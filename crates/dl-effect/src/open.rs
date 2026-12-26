@@ -104,7 +104,9 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         props.clocks.extend(d.clock().map(|c| (d.index, c)));
         let relief =
             d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
-        let refract = refracts(&now, d.index);
+        let refraction = d.settings.refraction;
+        // The shader's rules turn it off beside a map of normals.
+        let refract = refraction.filter(|_| d.settings.normal_map.is_none()).map(|r| Refract { solid: r.solid });
         let lit = refract.is_none() && (r.blend != "mod2x" || relief.is_some()) && is_lit(&now, d.index);
         let whole = relief.and_then(|m| stock.textures.list.get(m.texture)).is_some_and(|t| t.sequences == 0);
         // The renderers are the last list.
@@ -114,9 +116,8 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             if relief.is_some() && lit {
                 lower(p, PartState::About, "how the light falls on its relief is only about right".into());
             }
-            judge_refract(p, &now);
-            if relief.is_some() && refract.is_some() {
-                lower(p, PartState::Unsure, "how the game draws one that has a map of normals and bends what is behind it is not known".into());
+            if refraction.is_some() {
+                judge_refract(p, d.settings.normal_map.is_some());
             }
             if whole && lit {
                 lower(p, PartState::Unsure, "that all of its map of normals lies on each sprite is likely, not proven".into());
@@ -617,27 +618,6 @@ const ANY_ORDER: [&str; 2] = ["add", "lighten"];
 /// Drawn into the glow round bright things and nowhere else.
 const GLOW_ONLY: &str = "m_bOnlyRenderInEffectsBloomPass";
 
-const REFRACT: [&str; 2] = ["m_bRefract", "m_bRefractSolid"];
-const REFRACT_AMOUNT: &str = "m_flRefractAmount";
-
-/// An amount that never changes; one that is not stored is 1.
-fn steady(amount: Option<Value>) -> Option<f32> {
-    match amount {
-        None => Some(1.0),
-        Some(Value::FloatInput(i)) => match i.source {
-            FloatSource::Literal(v) => Some(v as f32),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// How a renderer bends what is behind it. An amount that changes counts as none.
-fn refracts(file: &ParticleFile, index: usize) -> Option<Refract> {
-    let on = |field: &str| matches!(stored(file, index, field), Some(Value::Bool(true)));
-    on(REFRACT[0]).then(|| Refract { amount: steady(stored(file, index, REFRACT_AMOUNT)).unwrap_or(0.0), solid: on(REFRACT[1]) })
-}
-
 fn judge_glow(p: &mut Part) {
     let all = p.reasons.len();
     p.reasons.retain(|r| !r.contains(GLOW_ONLY));
@@ -649,15 +629,11 @@ fn judge_glow(p: &mut Part) {
     }
 }
 
-fn judge_refract(p: &mut Part, file: &ParticleFile) {
-    let Some(refract) = refracts(file, p.index) else { return };
-    p.reasons.retain(|r| !REFRACT.iter().any(|f| r.contains(f)));
-    lower(p, PartState::About, "it bends what is behind it: of the picture that was drawn before it, and without the light on it".into());
-    if refract.amount == 0.0 && steady(stored(file, p.index, REFRACT_AMOUNT)) != Some(0.0) {
-        lower(p, PartState::About, "how much it bends changes with time, so it is not bent here".into());
-    }
-    if matches!(stored(file, p.index, "m_nRefractBlurRadius"), Some(Value::Int(n)) if n > 0) {
-        lower(p, PartState::About, "what it bends is not blurred here".into());
+fn judge_refract(p: &mut Part, bumps: bool) {
+    if bumps {
+        p.reasons.retain(|r| !r.contains("m_bRefract"));
+        lower(p, PartState::Unsure, "that its map of normals counts and it bends nothing is likely, not proven".into());
+        return;
     }
 }
 

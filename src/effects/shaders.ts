@@ -349,13 +349,18 @@ const RELIEF = `  vec3 n = 2.0 * mix(texture(relief, reliefUv.xy).rgb, texture(r
   vec3 toEye = normalize(eye - spot);
   vec3 falls = light * (0.6 + 0.4 * n.z) / (0.6 + 0.4 * toEye.z) + lamps(spot, n);`;
 
-/** What is behind, from where the textures point to; up in the picture is up here and down in the game. */
-const refracted = (solid: boolean) => `  vec2 shift = 2.0 * (p.rg - 0.5) * a * bends${solid ? " * tint.a" : ""};
-  vec3 rgb = texture(behind, gl_FragCoord.xy * pixel + vec2(0.0 - shift.x, shift.y)).rgb * ${solid ? "mix(vec3(1.0), tint.rgb, clamp(3.0 * alpha, 0.0, 1.0))" : "tint.rgb"};
-  shown = ${solid ? "vec4(rgb, 1.0)" : "vec4(rgb * mix(alpha, 1.0, clamp(-blendMode, 0.0, 1.0)), alpha * abs(blendMode))"};`;
+/** What is behind, from where the textures point to; up in the picture is up here and down in the game. Where nothing
+ * that bends is seen, it goes back in up to eight steps. */
+const refracted = (solid: boolean) => `  vec2 shift = 2.0 * (p.rg - 0.5) * p.a * bends${solid ? " * tint.a" : ""};
+  vec2 own = gl_FragCoord.xy * pixel;
+  vec2 from = own + vec2(0.0 - shift.x, shift.y);
+${list(8, () => "  if (texture(bending, from).r == 0.0) from = mix(from, own, 0.125);")}
+  if (texture(bending, from).r == 0.0) from = own;
+  vec3 rgb = texture(behind, from).rgb * ${solid ? "mix(vec3(1.0), tint.rgb, clamp(3.0 * p.a * tint.a, 0.0, 1.0))" : "tint.rgb"};
+  rgb = grey(shifted(rgb)) * overbright;${solid ? "\n  alpha = clamp(128.0 * alpha, 0.0, 1.0);" : ""}`;
 
-/** `null` for a texture entry that is left out. */
-export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit"> & Partial<Pick<RendererInfo, "relief" | "refract">>, strip = false): string {
+/** `null` for a texture entry that is left out. `area`: only where it is seen. */
+export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit"> & Partial<Pick<RendererInfo, "relief" | "refract">>, strip = false, area = false): string {
   const used = r.textures.slice(0, MAX_TEXTURES);
   // What bends the entry before it needs that one.
   const drawn = (t: (typeof used)[number], i: number) => t.texture != null && (t.kind < 3 || used[Math.max(i - 1, 0)].texture != null);
@@ -372,7 +377,7 @@ in vec4 tint;
 ${r.cut ? "in vec2 cut; // where, and how much stays above\nuniform float softness;" : ""}
 ${strip ? "in float width;" : ""}
 ${r.relief ? `uniform sampler2D relief;\nuniform float reliefStrength;\nuniform vec3 eye;\nin vec4 reliefUv;\nin float reliefMix;\nin vec3 spot, across, over;\n${LAMPS}` : r.lit ? "in vec3 near;" : ""}
-${r.refract ? "uniform sampler2D behind;\nuniform vec2 pixel; // a pixel's size\nuniform float bends;" : ""}
+${r.refract ? "uniform sampler2D behind, bending;\nuniform vec2 pixel; // a pixel's size\nuniform float bends;" : ""}
 out vec4 shown;
 
 vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
@@ -417,14 +422,14 @@ ${used
   ${r.blend_frames ? "a = clamp(a, 0.0, 1.0);" : ""}
   float alpha = ${r.cut ? cutAlpha(r.cut) : "a * tint.a"};
   if (!(alpha > 0.0)) discard;
-${r.refract ? refracted(r.refract.solid) : `  vec3 rgb = grey(shifted(p.rgb * tint.rgb)) * overbright;
+${area ? "  shown = vec4(1.0);\n}" : `${r.refract ? refracted(r.refract.solid) : "  vec3 rgb = grey(shifted(p.rgb * tint.rgb)) * overbright;"}
 ${
   r.blend === "mod2x" && !r.relief
     ? "  shown = vec4(clamp(alpha * (rgb - 0.5) * grey(tint.rgb) + 0.5, 0.0, 1.0), 1.0);"
-    : `${r.relief ? `${RELIEF}\n` : ""}  rgb *= ${r.relief ? "falls" : r.lit ? "(light + near)" : "light"} * diffuse + selfIllum;${r.relief ? "" : "\n  rgb *= 1.0 + addSelf;"}
+    : `${r.relief ? `${RELIEF}\n` : ""}${r.refract ? "" : `  rgb *= ${r.relief ? "falls" : r.lit ? "(light + near)" : "light"} * diffuse + selfIllum;\n`}${r.relief ? "" : "  rgb *= 1.0 + addSelf;\n"}
   shown = ${r.blend === "mod2x" ? "vec4(clamp(rgb, 0.0, 1.0), alpha)" : "vec4(min(rgb * mix(alpha, 1.0, clamp(-blendMode, 0.0, 1.0)), 65000.0), alpha * abs(blendMode))"};`
-}`}
-}`;
+}
+}`}`;
 }
 
 /** The shader's one number for a blend mode; `mod2x` has its own path. */

@@ -104,6 +104,87 @@ function ladder(steps: number): [Float32Array, number[]] {
   return [new Float32Array(corners), faces];
 }
 
+type Copies = Pick<THREE.WebGLRenderer, "getRenderTarget" | "copyFramebufferToTexture">;
+
+type Bends = THREE.Mesh<THREE.InstancedBufferGeometry, THREE.RawShaderMaterial>;
+
+/** What hides sprites, whatever they are. */
+const hides = (m: THREE.Material) => m.depthWrite && m.blending === THREE.NoBlending;
+
+/** The picture as it is before the first layer that bends it: as in the game, one copy for all that do so in one pass.
+ * And where any of them is seen, as they take nothing from outside of that. */
+export class Behind {
+  readonly pixel = { value: new THREE.Vector2() };
+  readonly copy: { value: THREE.FramebufferTexture | null } = { value: null };
+  readonly bending: { value: THREE.Texture | null } = { value: null };
+  private taken = false;
+  private area: THREE.WebGLRenderTarget | null = null;
+  private layers = new Map<THREE.Object3D, { mesh: Bends; area: THREE.Material }>();
+
+  add(mesh: Bends, area: THREE.Material) {
+    this.layers.set(mesh, { mesh, area });
+  }
+
+  remove(mesh: Bends) {
+    this.layers.get(mesh)?.area.dispose();
+    this.layers.delete(mesh);
+  }
+
+  /** Before `scene` is drawn to `target`: finds where something in it bends. */
+  find(renderer: Pick<THREE.WebGLRenderer, "setRenderTarget" | "render">, scene: THREE.Scene, camera: THREE.Camera, { width, height }: Pick<THREE.WebGLRenderTarget, "width" | "height">) {
+    if (![...this.layers.values()].some(({ mesh }) => mesh.geometry.instanceCount)) return;
+    this.area ??= new THREE.WebGLRenderTarget(width, height, { format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    this.area.setSize(width, height);
+    this.bending.value = this.area.texture;
+    const all: THREE.Mesh[] = [];
+    scene.traverseVisible((o) => "material" in o && all.push(o as THREE.Mesh));
+    const back = all.map((o) => {
+      const [material, order] = [o.material as THREE.Material, o.renderOrder];
+      const [area, color] = [this.layers.get(o)?.area, material.colorWrite];
+      if (area) Object.assign(o, { material: area, renderOrder: Number.MAX_SAFE_INTEGER });
+      else if (hides(material)) material.colorWrite = false;
+      else o.visible = false;
+      return () => {
+        Object.assign(o, { material, renderOrder: order, visible: true });
+        material.colorWrite = color;
+      };
+    });
+    const { background } = scene;
+    scene.background = null;
+    this.taken = true;
+    renderer.setRenderTarget(this.area);
+    renderer.render(scene, camera);
+    this.taken = false;
+    scene.background = background;
+    back.reverse().forEach((b) => b());
+  }
+
+  /** A new picture begins. */
+  forget() {
+    this.taken = false;
+  }
+
+  take(renderer: Copies) {
+    const target = renderer.getRenderTarget();
+    if (this.taken || !target) return;
+    this.taken = true;
+    const { width, height } = target;
+    const old = this.copy.value;
+    if (old?.image.width !== width || old.image.height !== height) {
+      old?.dispose();
+      this.copy.value = Object.assign(new THREE.FramebufferTexture(width, height), { type: target.texture.type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+      this.pixel.value.set(1 / width, 1 / height);
+    }
+    renderer.copyFramebufferToTexture(this.copy.value!);
+  }
+
+  dispose() {
+    this.copy.value?.dispose();
+    this.area?.dispose();
+    [this.copy.value, this.bending.value, this.area] = [null, null, null];
+  }
+}
+
 /** One renderer of the effect: one draw call. */
 export class Layer {
   readonly info: RendererInfo;
@@ -113,10 +194,11 @@ export class Layer {
   private bytes!: THREE.InstancedInterleavedBuffer;
   private readonly inputs: (typeof INPUTS)["sprite" | "strip"];
   private batch: Batch | null = null;
-  private behind: THREE.FramebufferTexture | null = null;
+  private readonly behind: Behind;
 
-  constructor(info: RendererInfo, uploads: Uploads, lamps: LampUniforms = lampUniforms()) {
+  constructor(info: RendererInfo, uploads: Uploads, lamps: LampUniforms = lampUniforms(), behind = new Behind()) {
     this.info = info;
+    this.behind = behind;
     this.inputs = info.strip ? INPUTS.strip : INPUTS.sprite;
     const uses = info.textures.slice(0, MAX_TEXTURES);
     const uniforms: Record<string, THREE.IUniform> = {
@@ -162,7 +244,7 @@ export class Layer {
       const sheet = uploads.sheet(info.relief.texture);
       Object.assign(uniforms, { relief: { value: bumps }, reliefStrength: { value: info.relief.strength }, reliefSheet: { value: sheet }, hasReliefSheet: { value: sheet != null } });
     }
-    if (info.refract) Object.assign(uniforms, { behind: { value: null }, pixel: { value: new THREE.Vector2() }, bends: { value: info.refract.amount } });
+    if (info.refract) Object.assign(uniforms, { behind: behind.copy, bending: behind.bending, pixel: behind.pixel, bends: { value: 0 } });
     const look = { ...info, textures: uses, relief: bumps && info.relief };
     // A texture that did not arrive draws nothing for its entry.
     const drawn = { ...look, textures: uses.map((u, i) => ({ ...u, texture: uniforms[`map${i}`].value ? u.texture : null })) };
@@ -193,24 +275,17 @@ export class Layer {
     geometry.instanceCount = 0;
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.frustumCulled = false;
-    if (info.refract) this.mesh.onBeforeRender = (renderer) => this.lookBehind(renderer);
-    this.grow(64);
-  }
-
-  /** Copies what is drawn so far: that is what it bends. */
-  private lookBehind(renderer: Pick<THREE.WebGLRenderer, "getRenderTarget" | "copyFramebufferToTexture">) {
-    const target = renderer.getRenderTarget();
-    if (!target) return;
-    const { width, height } = target;
-    if (this.behind?.image.width !== width || this.behind.image.height !== height) {
-      this.behind?.dispose();
-      this.behind = Object.assign(new THREE.FramebufferTexture(width, height), { type: target.texture.type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    if (info.refract) this.mesh.onBeforeRender = (renderer) => {
+      if (!geometry.instanceCount) return;
+      behind.take(renderer);
+      material.uniformsNeedUpdate = true;
+    };
+    if (info.refract) {
+      const { vertexShader, side, depthTest } = material;
+      const fragmentShader = spriteFragment({ ...drawn, refract: null }, info.strip != null, true);
+      behind.add(this.mesh, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader, fragmentShader, side, depthTest, transparent: true, depthWrite: false, blending: THREE.NoBlending }));
     }
-    renderer.copyFramebufferToTexture(this.behind);
-    const u = this.mesh.material.uniforms;
-    u.behind.value = this.behind;
-    u.pixel.value.set(1 / width, 1 / height);
-    this.mesh.material.uniformsNeedUpdate = true;
+    this.grow(64);
   }
 
   private grow(room: number) {
@@ -242,6 +317,7 @@ export class Layer {
     u.alphaWindow.value.set(p.alphaToZero, p.alphaToOne);
     u.hsv.value.set(p.hue, p.saturation, p.value);
     for (const k of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation"] as const) u[k].value = p[k];
+    if (this.info.refract) u.bends.value = p.bends;
     for (let i = 0; i < Math.min(MAX_TEXTURES, this.info.textures.length); i++) {
       const [amount, su, sv, ou, ov, turn, zoom, distort] = batch.textures.subarray(i * 8, i * 8 + 8);
       u[`amount${i}`].value = amount;
@@ -297,7 +373,7 @@ export class Layer {
   }
 
   dispose() {
-    this.behind?.dispose();
+    this.behind.remove(this.mesh);
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }
@@ -355,6 +431,8 @@ export class EffectScene {
   /** The lights of the frame, for all that they fall on. */
   private lamps = lampUniforms();
   private ground = new Floor(this.lamps);
+  /** Before what is seen, and before what only glows. */
+  private behind = [new Behind(), new Behind()];
   private uploads: Uploads | null = null;
   private frame: Frame | null = null;
   /** Renderers seen as a glow alone. */
@@ -469,7 +547,7 @@ export class EffectScene {
     });
     this.glows = new Set(info.renderers.filter((r) => r.glow).map((r) => r.index));
     this.cables = info.renderers.flatMap((r) => (r.draws === "cables" && r.surface != null ? [new Cable(r, info.surfaces[r.surface], picture, this.lamps)] : []));
-    this.layers = info.renderers.filter((r) => r.draws === "sprites" || r.draws === "strips").map((r) => new Layer(r, uploads, this.lamps));
+    this.layers = info.renderers.filter((r) => r.draws === "sprites" || r.draws === "strips").map((r) => new Layer(r, uploads, this.lamps, this.behind[r.glow ? 1 : 0]));
     this.ground.load(info.decals, picture);
     this.cables.forEach((c) => (c.mesh.renderOrder = CABLES));
     this.layers.forEach((l) => (l.mesh.renderOrder = TURNS + l.info.turn));
@@ -490,6 +568,7 @@ export class EffectScene {
     }
     [this.layers, this.cables, this.statues] = [[], [], []];
     this.ground.clear();
+    this.behind.forEach((b) => b.dispose());
     this.lamps.lampCount.value = 0;
     this.uploads?.dispose();
     this.uploads = null;
@@ -547,10 +626,12 @@ export class EffectScene {
     for (const s of [this.ground, ...this.cables]) s.place({ clip, eye });
     for (const s of this.statues) s.place({ clip, eye }, this.middle);
     for (const l of this.layers) l.place(clip, eye, forward, up, this.camera.projectionMatrix.elements[5]);
-    this.renderer.setRenderTarget(this.finish.frame);
-    this.renderer.render(this.scene, this.camera);
-    this.renderer.setRenderTarget(this.finish.glow);
-    this.renderer.render(this.glow, this.camera);
+    for (const [i, scene, target] of [[0, this.scene, this.finish.frame], [1, this.glow, this.finish.glow]] as const) {
+      this.behind[i].forget();
+      this.behind[i].find(this.renderer, scene, this.camera, target);
+      this.renderer.setRenderTarget(target);
+      this.renderer.render(scene, this.camera);
+    }
     this.finish.show(this.renderer);
   }
 

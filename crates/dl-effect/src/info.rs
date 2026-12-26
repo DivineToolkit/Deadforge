@@ -84,8 +84,6 @@ pub struct Relief {
 /// It shows what is behind it, shifted by its textures; they are not seen themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Refract {
-    /// The farthest shift, in widths and heights of the picture.
-    pub amount: f32,
     /// It covers what is behind it wholly; its alpha weakens the shift.
     pub solid: bool,
 }

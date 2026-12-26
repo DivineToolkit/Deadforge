@@ -126,24 +126,40 @@ const lum601 = (c) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
 const lum709 = (c) => 0.2125 * c[0] + 0.7154 * c[1] + 0.0721 * c[2];
 const screen = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
 const plain = { texture: 0, kind: 0, channels: 1, blend_mode: 0, scatter: false, clamp: false, by: none0, seeds };
-const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false) => {
+const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false, area = false) => {
   const each = {};
   textures.forEach((_, i) => Object.assign(each, { [`map${i}`]: () => [P, C][i], [`uv${i}`]: [0.5, 0.5, 0.5, 0.5], [`mix${i}`]: 0, [`amount${i}`]: 1, [`zoom${i}`]: 0, [`distort${i}`]: 0 }));
   // In place of the lamps: how it faces.
-  const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief, refract: over.refract }, strip);
+  const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief, refract: over.refract }, strip, area);
   return run(text.replace(LAMPS, "vec3 lamps(vec3 at, vec3 n) { return n; }"), {
     light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], ...each, ...over,
   });
 };
 test("what bends shows what is behind it, never its own texture", () => {
   const behind = ([u, v]) => [u, v, 1];
-  const look = (solid, over = {}, blend) => pixel([{}], { refract: { amount: 0.1, solid }, behind, bends: 0.1, pixel: [0.01, 0.01], gl_FragCoord: [50, 40, 0, 1], ...over }, blend).shown;
+  const look = (solid, over = {}, blend) => pixel([{}], { refract: { solid }, behind, bending: () => [1, 0, 0, 1], bends: 0.1, pixel: [0.01, 0.01], gl_FragCoord: [50, 40, 0, 1], ...over }, blend).shown;
   // P points right and nowhere up or down.
   const x = 0.5 - 2 * (P[0] - 0.5) * P[3] * 0.1;
   near(look(false), [x * P[3], 0.4 * P[3], P[3], P[3]]);
   near(look(false, { tint: [0.5, 1, 1, 0.5] }), [x * 0.15, 0.4 * 0.3, 0.3, 0.3], "its colour and alpha count");
   near(look(false, { tint: [1, 1, 1, 1] }, "add"), [x * P[3], 0.4 * P[3], P[3], 0]);
   near(look(true, { tint: [0.5, 1, 1, 0.1] }), [(0.5 - 0.1 * (0.5 - x)) * (1 - 0.18 * 0.5), 0.4, 1, 1], "one that covers all bends less where it is faint");
+  near(look(false, { overbright: 2, addSelf: 1, light: [0, 0, 0] }), [4 * x * P[3], 1.6 * P[3], 4 * P[3], P[3]], "brighter as others are, whatever the light");
+  near(look(true, { desaturation: 1 }).slice(0, 3), Array(3).fill(lum709([x, 0.4, 1])));
+  const far = { alphaWindow: [0, 0.75], tint: [1, 1, 1, 0.5] };
+  near(look(false, far), [x * 0.4, 0.4 * 0.4, 0.4, 0.4], "a window of the alpha does not bend it more");
+  near(look(true, { tint: [1, 1, 1, 0.005] }).slice(3), [0.384], "the last of its edge is soft");
+  // It bends to the left; the area ends at a place on the way.
+  const edge = (at) => look(false, { bending: ([u]) => [u > at ? 1 : 0, 0, 0, 1] })[0] / P[3];
+  const back = (steps) => 0.5 + (x - 0.5) * 0.875 ** steps;
+  near([edge(0), edge((back(2) + back(3)) / 2), edge(0.4999), edge(1)], [x, back(3), 0.5, 0.5], "back until something that bends is seen");
+  near(pixel([{}], {}, "alpha", null, false, true).shown, [1, 1, 1, 1]);
+  // Half is what changes nothing, and the texture is moved to it.
+  const even = (steps) => (2 * P[3] * 0.1 * steps) / 256;
+  const twice = (over, solid = false) => look(solid, over, "mod2x");
+  near(twice({ tint: [1, 1, 1, 0.001] }), [0.5, 0.5, 0.5003, 1], "a faint edge leaves the picture as it is");
+  near(twice({ overbright: 1.5 }), [1.5 * (x + even(1.5)), 1.5 * (0.4 - even(2.5)), 1.5].map((c) => P[3] * (c - 0.5) + 0.5).map((c) => Math.min(c, 1)).concat(1));
+  near(twice({}, true), [x + even(1.5), 0.4 - even(2.5), 1, 1], "one that covers all shows the picture itself");
 });
 
 test("a map of normals turns the light, and nothing is added of the sprite itself", () => {
