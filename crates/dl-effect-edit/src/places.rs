@@ -61,6 +61,24 @@ const MOVERS: [&str; 9] = [
     "C_OP_MovementSkinnedPositionFromCPSnapshot",
     "C_OP_MoveToHitbox",
 ];
+/// Fields of the placers that also set particles going.
+const SPEEDS: [&str; 15] = [
+    "m_fSpeedMin",
+    "m_fSpeedMax",
+    "m_LocalCoordinateSystemSpeedMin",
+    "m_LocalCoordinateSystemSpeedMax",
+    "m_flInitialSpeedMin",
+    "m_flInitialSpeedMax",
+    "m_flSpeed",
+    "m_flSpeedMin",
+    "m_flSpeedMax",
+    "m_flVelocityScale",
+    "m_flBoneVelocity",
+    "m_flBoneVelocityMax",
+    "m_flHitboxVelocityScale",
+    "m_flMinNormalVelocity",
+    "m_flMaxNormalVelocity",
+];
 /// Fields that name the attribute a part writes.
 pub(crate) const WRITES: [&str; 4] = ["m_nFieldOutput", "m_nOutputField", "m_nAttributeToWrite", "m_nAttribute"];
 
@@ -82,6 +100,8 @@ pub struct PlacesView {
     pub others: Vec<usize>,
     /// Operators that move the particles off their places later, by position.
     pub movers: Vec<usize>,
+    /// Of `others` and of those that were turned off for the places, the ones that also give speed.
+    pub fast: Vec<usize>,
 }
 
 /// One part that is on.
@@ -108,6 +128,19 @@ fn places(o: ObjectRef<'_>, known: &[&str]) -> bool {
 
 fn field(o: ObjectRef<'_>, name: &str) -> Option<Field> {
     Field::of(o.effective(name).ok()?.value()?)
+}
+
+/// Whether the particles it places also start with a speed.
+fn gives_speed(o: ObjectRef<'_>) -> bool {
+    let is_zero = |f: &Field| match f {
+        Field::Int { value } => *value == 0,
+        Field::Float { value } => *value == 0.0,
+        Field::FloatInput(f) => axis(f).is_some_and(|(v, _)| v.iter().all(|v| *v == 0.0)),
+        Field::VecInput { input: VecIn::Literal { value } } => value.iter().all(|v| *v == 0.0),
+        Field::VecInput { input: VecIn::Components { parts } } => parts.iter().all(|p| axis(p).is_some_and(|(v, _)| v.iter().all(|v| *v == 0.0))),
+        _ => false,
+    };
+    SPEEDS.iter().filter_map(|f| field(o, f)).any(|f| !is_zero(&f))
 }
 
 fn point_of(o: ObjectRef<'_>) -> Option<i64> {
@@ -221,9 +254,17 @@ impl Session {
 
     pub(crate) fn places(&self) -> PlacesView {
         let (own, others) = self.placed();
+        let mut fast: Vec<usize> = others.iter().map(|p| p.index).collect();
+        // Without the first file nobody knows which ones were on.
+        fast.extend(own.as_ref().and_then(|o| self.turned_off(o).ok()).into_iter().flatten().map(|(i, _)| i));
+        let system = self.file().system();
+        let functions = system.functions(LIST);
+        let with_speed = |i: &usize| functions.iter().filter_map(|e| e.function()).any(|f| f.index == *i && f.typed().is_ok_and(gives_speed));
+        fast.retain(with_speed);
+        fast.sort_unstable();
         let fixed = own.and_then(|(_, o)| o.fixed);
         let point = fixed.as_ref().map(|p| p.point).or_else(|| others.iter().find_map(|p| p.point)).unwrap_or(0);
-        PlacesView { fixed, point, others: others.iter().map(|p| p.index).collect(), movers: self.movers() }
+        PlacesView { fixed, point, others: others.iter().map(|p| p.index).collect(), movers: self.movers(), fast }
     }
 
     /// The changes that make new particles start at `to` and nowhere else. Another number of places also sets how many come.
@@ -299,11 +340,9 @@ impl Session {
         ops
     }
 
-    /// The changes that take fixed places away again: the parts that were turned off for them come back.
-    pub fn unplace(&self) -> Result<Vec<Op>, Refusal> {
-        let not = |why: Why| why.refuse("The places were not taken away.");
-        let (Some((base, offset)), _) = self.placed() else { return Err(not(Why::stale("no fixed places"))) };
-        let start = crate::session::read(self.start()).map_err(not)?;
+    /// The parts that placed the particles in the first file and are off now.
+    fn turned_off(&self, (base, offset): &(Option<Placer>, Placer)) -> Result<Vec<(usize, String)>, Why> {
+        let start = crate::session::read(self.start())?;
         let is_off = |f: &s2_particle::Function<'_>| f.typed().ok().is_some_and(|o| !is_on(o.get("m_bDisableOperator").ok().flatten()));
         let all = |f: &s2_particle::ParticleFile| -> Vec<(usize, String, bool, bool)> {
             let parts = f.system().functions(LIST).into_iter().filter_map(|e| e.function());
@@ -317,8 +356,16 @@ impl Session {
             let (mine, theirs) = (of(&now, &p.1), of(&was, &p.1));
             mine.len() == theirs.len() && mine.iter().position(|m| m.0 == p.0).is_some_and(|i| !theirs[i].2)
         };
-        let back: Vec<Op> = now.iter().filter(|p| p.2 && p.3 && was_on(p)).map(|p| Op::Turn { target: part(p.0, &p.1), enabled: true }).collect();
-        let mut ops = back;
+        Ok(now.iter().filter(|p| p.2 && p.3 && was_on(p)).map(|p| (p.0, p.1.clone())).collect())
+    }
+
+    /// The changes that take fixed places away again: the parts that were turned off for them come back.
+    pub fn unplace(&self) -> Result<Vec<Op>, Refusal> {
+        let not = |why: Why| why.refuse("The places were not taken away.");
+        let (Some(own), _) = self.placed() else { return Err(not(Why::stale("no fixed places"))) };
+        let back = self.turned_off(&own).map_err(not)?;
+        let (base, offset) = own;
+        let mut ops: Vec<Op> = back.iter().map(|(i, class)| Op::Turn { target: part(*i, class), enabled: true }).collect();
         let keeps_base = ops.is_empty();
         ops.push(Op::Remove { target: part(offset.index, OFFSET) });
         // Without another one they would all start at the middle of the map.

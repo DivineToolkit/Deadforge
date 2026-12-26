@@ -46,9 +46,9 @@ fn wide() -> ParticleFile {
 #[test]
 fn each_particle_starts_at_its_place() {
     let mut s = session_of(&wide(), Starts::ByGame);
-    assert_eq!(s.doc().places, PlacesView { fixed: None, point: 0, others: vec![0], movers: vec![] });
+    assert_eq!(s.doc().places, PlacesView { fixed: None, point: 0, others: vec![0], movers: vec![], fast: vec![] });
     put(&mut s, &to(&THREE));
-    assert_eq!(s.doc().places, PlacesView { fixed: Some(to(&THREE)), point: 0, others: vec![], movers: vec![] });
+    assert_eq!(s.doc().places, PlacesView { fixed: Some(to(&THREE)), point: 0, others: vec![], movers: vec![], fast: vec![] });
     let on = |c: &str, on| (c.to_owned(), on);
     assert_eq!(enabled(&s), [on(SPHERE, true), on(OFFSET, true), on(SPHERE, false), on("C_INIT_RandomColor", true)]);
     // As many come as there are places.
@@ -149,7 +149,7 @@ fn another_part_that_places_them_is_told_and_turned_off() {
     put(&mut s, &to(&THREE));
     let ring = s.addable(List::Initializers).into_iter().find(|p| p.class == "C_INIT_RingWave").unwrap().part;
     s.apply("ring", vec![Op::Insert { list: List::Initializers, index: 9, part: ring }], &files()).unwrap();
-    assert_eq!(s.doc().places, PlacesView { fixed: Some(to(&THREE)), point: 0, others: vec![4], movers: vec![] });
+    assert_eq!(s.doc().places, PlacesView { fixed: Some(to(&THREE)), point: 0, others: vec![4], movers: vec![], fast: vec![] });
     put(&mut s, &to(&THREE));
     assert!(s.doc().places.others.is_empty());
     near(&born(&s, &[], 2), &THREE);
@@ -165,6 +165,20 @@ fn a_part_that_moves_them_off_later_is_told() {
     s.apply("off", vec![Op::Turn { target, enabled: false }], &files()).unwrap();
     assert!(s.doc().places.movers.is_empty());
     near(&born(&s, &[], 9), &THREE);
+}
+
+#[test]
+fn a_speed_that_goes_with_a_part_is_told() {
+    let mut f = wide();
+    f.function_mut(List::Initializers, 0).unwrap().set("m_fSpeedMax", &Value::FloatInput(s2_particle::typed::FloatInput::literal(50.0))).unwrap();
+    let mut s = session_of(&f, Starts::ByGame);
+    assert_eq!(s.doc().places.fast, [0]);
+    put(&mut s, &to(&THREE));
+    let now = s.doc().places;
+    assert_eq!((now.others, now.fast), (vec![], vec![2]), "it is off now");
+    let ops = s.unplace().unwrap();
+    s.apply("away", ops, &files()).unwrap();
+    assert_eq!(s.doc().places.fast, [0]);
 }
 
 #[test]
