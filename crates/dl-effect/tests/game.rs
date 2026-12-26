@@ -78,6 +78,17 @@ fn a_model_without_its_texture_is_not_exact() {
     assert!(drawn(&gone).iter().any(|(s, r)| *s == PartState::About && r.iter().any(|r| r.contains("voronoi_stretched"))));
 }
 
+/// The hand that sets the piece down is there before it is seen.
+#[test]
+#[ignore = "reads the installed game"]
+fn a_clear_model_that_is_not_drawn_is_told_of() {
+    let (files, tables) = game();
+    let path = "particles/abilities/chessmaster/chessmaster_move_king.vpcf_c";
+    let mut j = Joint::open(path, files, Some(tables), None, Role::default()).unwrap();
+    j.play().unwrap().unwrap();
+    assert!(j.info.system.iter().any(|s| s.contains("fully clear")), "{:?}", j.info.system);
+}
+
 /// The numbers stay the same, a rule may not.
 #[test]
 #[ignore = "reads the installed game"]

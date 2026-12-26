@@ -219,6 +219,23 @@ mod tests {
         assert!(guessed(Some(SMOKE), Some(SMOKE), Some(0)) && guessed(Some(SMOKE), None, Some(0)));
     }
 
+    #[test]
+    fn only_sums_and_maxima_among_their_own_kind_have_no_order() {
+        let of = |system, blend, bends: bool| Renderer {
+            system,
+            blend,
+            late: true,
+            draws: Draws::Sprites,
+            refract: bends.then_some(crate::info::Refract { solid: false }),
+            ..PLAIN
+        };
+        let guessed = |a, b| order_of_systems(&[a, b], |_| 1, None).iter().any(|u| u.contains("a guess"));
+        assert!(!guessed(of(0, "add", false), of(1, "add", false)) && !guessed(of(0, "lighten", false), of(1, "lighten", false)));
+        assert!(!guessed(of(0, "add", true), of(1, "add", true)), "both bend the same picture");
+        assert!(guessed(of(0, "add", true), of(1, "add", false)) && guessed(of(0, "add", false), of(1, "lighten", false)));
+        assert!(!guessed(of(0, "add", true), of(0, "alpha", false)), "one system has its own order");
+    }
+
     struct Pack(s2_vpk::VpkArchive);
     impl crate::Files for Pack {
         fn read(&self, path: &str) -> Result<Vec<u8>, String> {

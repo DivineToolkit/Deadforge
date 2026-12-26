@@ -241,6 +241,8 @@ pub(crate) struct Troupe {
     pub sequence: Option<usize>,
     /// Loops whatever the sequence says.
     pub looping: bool,
+    /// One of its surfaces is seen through and still hides what comes after it.
+    pub hides: bool,
 }
 
 /// What a frame of a model renderer shows.
@@ -251,6 +253,8 @@ pub(crate) struct Shown {
     pub bones: Vec<[f32; 8]>,
     /// How many hold a value that is no number.
     pub broken: usize,
+    /// One that would hide others was left out by [`SKIPS_CLEAR`].
+    pub skipped: bool,
 }
 
 /// Every surface of an effect.
@@ -272,6 +276,10 @@ pub(crate) struct Item {
     pub around: [f32; 4],
     pub values: [f32; crate::paint::VALUES],
 }
+
+/// A model of a particle whose alpha is 0 is not drawn; otherwise a see-through one still hides what comes after it.
+/// Which of them the game does is not known.
+pub(crate) const SKIPS_CLEAR: bool = true;
 
 pub(crate) fn tint([r, g, b, a]: [u8; 4]) -> [f32; 4] {
     let [r, g, b] = [r, g, b].map(|v| linear(f32::from(v) / 255.0));
@@ -344,6 +352,10 @@ impl Troupe {
         // Many particles are often at the same moment.
         let mut posed: Vec<(usize, Moment, Option<usize>)> = Vec::new();
         for (i, r) in batch.records.iter().enumerate() {
+            if SKIPS_CLEAR && r.color[3] == 0 {
+                out.skipped |= self.hides;
+                continue;
+            }
             let Some(d) = self.of(r.model) else { continue };
             let variables = batch.variables.iter().skip(i * self.names.len());
             let attributes: Vec<(u32, [f32; 4])> = self.names.iter().copied().zip(variables.copied()).collect();
@@ -424,7 +436,7 @@ pub(crate) fn made(hero: &crate::body::Body, center: [f32; 3]) -> Troupe {
         limbs,
     };
     let dressed = Dressed { number: 0, figure: Arc::new(figure), paints: Vec::new(), clips: None };
-    Troupe { models: vec![Some(dressed)], own: None, center: true, meshes: Meshes::Default, names: Vec::new(), sequence: None, looping: false }
+    Troupe { models: vec![Some(dressed)], own: None, center: true, meshes: Meshes::Default, names: Vec::new(), sequence: None, looping: false, hides: false }
 }
 
 /// Whether the material a renderer names takes the place of a model's own when it does not replace all.
@@ -461,6 +473,42 @@ mod tests {
         p.joints = vec![9, 4, 7, 1, 2, 4, 30, 0, 0, 0];
         p.weights = vec![0.3, 0.3, 0.2, 0.15, 0.05, 0.999, 0.001, 0.0, 0.0, 0.0];
         assert_eq!(holding(&[vec![p]]), [1, 4, 7, 9], "neither the fifth nor one that hardly holds");
+    }
+
+    #[test]
+    fn a_fully_clear_model_is_left_out_and_told_of_where_it_would_hide() {
+        let figure = Arc::new(Figure {
+            pieces: vec![Piece { groups: 1, material: String::new() }],
+            skins: Vec::new(),
+            names: Vec::new(),
+            shown: 1,
+            center: [0.0; 3],
+            corners: [[0.0; 3]; 2],
+            around: ([0.0; 3], 0.0),
+            worn: Vec::new(),
+            moves: false,
+            limbs: None,
+        });
+        let of = |alpha, hides| {
+            let model = Dressed { number: 0, figure: Arc::clone(&figure), paints: vec![Some(0)], clips: None };
+            let t = Troupe {
+                models: vec![Some(model)],
+                own: None,
+                center: false,
+                meshes: Meshes::Default,
+                names: Vec::new(),
+                sequence: None,
+                looping: false,
+                hides,
+            };
+            let mut record = s2_particle_sim::draw::ModelRecord::default();
+            (record.color, record.meshes) = ([255, 255, 255, alpha], [-1; 2]);
+            let mut batch = ModelBatch::default();
+            batch.records = vec![record];
+            let shown = t.play(&batch, &[Paint::empty()], 0.0);
+            (shown.items.len(), shown.skipped)
+        };
+        assert_eq!([of(0, true), of(0, false), of(1, true)], [(0, true), (0, false), (1, false)]);
     }
 
     #[test]

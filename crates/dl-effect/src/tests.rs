@@ -107,6 +107,7 @@ fn what_bends_the_picture_behind_it_is_no_picture() {
         let r = &e.info.renderers[0];
         let said = e.info.lists[6].parts[0].reasons.join("\n");
         assert!(!r.lit && !said.contains("m_bRefract") && !said.contains("time") && !said.contains("lur"), "{said}");
+        assert!(said.contains("only some of its points") && said.contains("only darken"), "{said}");
         let solid = r.refract.unwrap().solid;
         let s = e.play().unwrap().unwrap();
         let bends = [0, 2].map(|at| frame(&s, at).bends[0]);
@@ -183,7 +184,7 @@ fn a_renderer_for_the_glow_alone_is_known() {
     assert_eq!((glow, state), (true, PartState::Unsure));
     assert!(matches!(&reasons[..], [r] if r.contains("glow")), "{reasons:?}");
     let (_, state, reasons) = opened(vec![("m_bOnlyRenderInEffectsBloomPass", yes()), ("m_bRefract", yes())]);
-    assert_eq!((state, reasons.len()), (PartState::About, 2), "{reasons:?}");
+    assert_eq!((state, reasons.len()), (PartState::About, 3), "{reasons:?}");
 }
 
 #[test]

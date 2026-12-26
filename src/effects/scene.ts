@@ -152,11 +152,14 @@ export class Behind {
     const { background } = scene;
     scene.background = null;
     this.taken = true;
-    renderer.setRenderTarget(this.area);
-    renderer.render(scene, camera);
-    this.taken = false;
-    scene.background = background;
-    back.reverse().forEach((b) => b());
+    try {
+      renderer.setRenderTarget(this.area);
+      renderer.render(scene, camera);
+    } finally {
+      this.taken = false;
+      scene.background = background;
+      back.reverse().forEach((b) => b());
+    }
   }
 
   /** A new picture begins. */

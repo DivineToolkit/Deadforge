@@ -101,6 +101,12 @@ test("what bends looks only where something that bends is seen", () => {
   assert.deepEqual(seen, [[false, Number.MAX_SAFE_INTEGER, false, true, false, undefined]], "models hide it, the rest is left out");
   assert.deepEqual(state(), before);
   assert.deepEqual([uniforms(layer).bending.value === target.texture, target.width, target.height], [true, 4, 2]);
+  drawer.render = () => assert.fail("lost");
+  assert.throws(find, /lost/);
+  assert.deepEqual(state(), before, "all is back when drawing fails");
+  let copies = 0;
+  layer.mesh.onBeforeRender({ getRenderTarget: () => target, copyFramebufferToTexture: () => copies++ });
+  assert.equal(copies, 1, "and the picture can still be taken");
   layer.dispose();
   find();
   assert.equal(seen.length, 1, "gone with its layer");
@@ -224,16 +230,6 @@ test("a model that is seen through lies over sprites whose middle is farther tha
   s.show([{ items: [item(1, 50, { tint: new Float32Array([1, 1, 1, 0.5]) })], bones: still, turn: 2 }]);
   assert.deepEqual(drawn(new THREE.Vector3(50, 0, 0)).slice(0, 1), [[BEFORE, 50]], "fading gives no turn");
   assert.ok(BEHIND < CABLES && CABLES < TURNS && TURNS < BEFORE);
-});
-
-test("a particle that is fully clear is not drawn, so it hides nothing", () => {
-  const s = new Statues([[piece]], [surface({ alpha: "blend" }), surface()], () => null, lampUniforms());
-  const seen = (surface, alpha) => {
-    s.show([{ items: [item(surface, 5, { tint: new Float32Array([1, 1, 1, alpha]) })], bones: new Float32Array(0), turn: 0 }]);
-    s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
-    return s.group.children.filter((m) => m.visible).length;
-  };
-  assert.deepEqual([seen(0, 0), seen(0, 0.01), seen(1, 0), seen(1, 1)], [0, 1, 0, 1]);
 });
 
 test("a model that moves finds its bones among those of the frame", () => {

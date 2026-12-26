@@ -15,7 +15,7 @@ use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Refract, Relief, Renderer,
+    Alpha, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Refract, Relief, Renderer,
     Surface, Table, TableState, Texture, TextureUse,
 };
 use crate::order::{Features, SHADERS_BEFORE};
@@ -151,7 +151,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     let (mut animated, mut lost) = (false, None);
     for (index, s) in program.models() {
         let mut faults = Vec::new();
-        let troupe = stock.troupe(&s, &stored(&now, index, "m_nSkin"), &mut faults);
+        let mut troupe = stock.troupe(&s, &stored(&now, index, "m_nSkin"), &mut faults);
         let mut surfaces: Vec<usize> = troupe.models.iter().flatten().chain(&troupe.own).flat_map(|d| d.paints.iter().copied().flatten()).collect();
         surfaces.sort_unstable();
         surfaces.dedup();
@@ -160,6 +160,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             (true, false) if stock.hero.is_none() => Some(Lost::NoHero),
             _ => Some(Lost::Unread),
         });
+        troupe.hides = surfaces.iter().filter_map(|s| stock.surfaces.get(*s)).any(|s| s.alpha == Alpha::Blend && !s.keeps_depth);
         let [in_turn, plays] = stock.turn(&s);
         if plays {
             let (all, whole) = troupe.plays(s.point.is_some());
@@ -516,19 +517,22 @@ pub(crate) fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> us
     order.into_iter().enumerate().for_each(|(turn, r)| r.turn = turn);
 }
 
+/// Whether two look the same whichever comes first: sums and maxima do among their own kind. What bends the picture takes
+/// it once, before the first that does, so all that bend agree too, but not with one that does not.
+fn commute(a: &Renderer, b: &Renderer) -> bool {
+    a.blend == b.blend && ANY_ORDER.contains(&a.blend) && a.refract.is_some() == b.refract.is_some()
+}
+
 /// Several systems over each other: the trace says which begins, not that it holds in the main view.
 pub(crate) fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> usize, shaders: Option<u64>) -> Vec<String> {
     let flat = || renderers.iter().filter(|r| matches!(r.draws, Draws::Sprites | Draws::Strips));
-    let first = flat().next().map(|r| r.system);
-    let several = flat().any(|r| Some(r.system) != first);
-    let matters = several && flat().any(|r| !ANY_ORDER.contains(&r.blend));
-    if !matters {
+    let matter = |a: &Renderer, b: &Renderer| a.system != b.system && !commute(a, b);
+    if !flat().any(|a| flat().any(|b| matter(a, b))) {
         return Vec::new();
     }
     let late: Vec<(usize, &Renderer)> = flat().filter(|r| r.late).map(|r| (depth(r.system), r)).collect();
     let known = |a: &Renderer, b: &Renderer| matches!((key(a, shaders), key(b, shaders)), (Some(a), Some(b)) if a != b);
-    let tied = |(d, r): &(usize, &Renderer)| late.iter().any(|(e, o)| d == e && r.system != o.system && !known(r, o));
-    let guessed = late.iter().any(|l| !ANY_ORDER.contains(&l.1.blend) && tied(l));
+    let guessed = late.iter().any(|(d, r)| late.iter().any(|(e, o)| d == e && matter(r, o) && !known(r, o)));
     let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
     let guess = " For those started at the same depth it is a guess: here they lie in the order of the file.";
     vec![format!("{reason}{}", if guessed { guess } else { "" })]
@@ -621,7 +625,7 @@ fn judge_following(lists: &mut [PartList], animated: bool, lost: Option<Lost>) {
     }
 }
 
-/// Blends whose result does not depend on what is drawn first.
+/// Blends whose result does not depend on what is drawn first, among their own kind.
 const ANY_ORDER: [&str; 2] = ["add", "lighten"];
 
 /// Drawn into the glow round bright things and nowhere else.
@@ -645,6 +649,7 @@ fn judge_refract(p: &mut Part, bumps: bool) {
         return;
     }
     lower(p, PartState::About, "where it is half clear the game draws only some of its points, which is left out".into());
+    lower(p, PartState::About, "some of the game's programs for it only darken: when it uses them is not known, so that is left out".into());
 }
 
 /// Names what the page's own drawing does otherwise than the game, or by a rule that is not proven.
@@ -888,7 +893,16 @@ impl<'a> Stock<'a> {
             let why = if s.point.is_some() && self.hero.is_none() { "it is drawn as the hero, and none is chosen" } else { "nothing of it is drawn" };
             faults.push((PartState::Missing, why.into()));
         }
-        Troupe { models, own, center: s.center, meshes: s.meshes, names: s.variables.iter().map(|n| named(n)).collect(), sequence, looping: s.looping }
+        Troupe {
+            models,
+            own,
+            center: s.center,
+            meshes: s.meshes,
+            names: s.variables.iter().map(|n| named(n)).collect(),
+            sequence,
+            looping: s.looping,
+            hides: false,
+        }
     }
 
     /// The number of a material on the floor.

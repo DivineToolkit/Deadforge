@@ -891,6 +891,11 @@ impl Drawn {
         self.list.sprites.len() + self.list.strips.len() + self.pieces.len() + self.list.cables.len() + self.lamps.len() + self.marks.len()
     }
 
+    /// Whether a fully clear model that would hide others is left out.
+    pub fn skips(&self) -> bool {
+        self.pieces.iter().any(|(_, s)| s.skipped)
+    }
+
     /// Calls `each` with the distance of everything drawn from the centre to its far edge, its radius, its opacity, and its batch's
     /// start fade size.
     pub fn measure(&self, mut each: impl FnMut(f32, f32, f32, f32)) {
@@ -1168,7 +1173,7 @@ mod tests {
         (list.sprites, list.strips, list.cables) = (vec![batch], vec![strip], vec![cable]);
         let drawn = Drawn {
             list,
-            pieces: vec![(4, Shown { items: vec![item], bones, broken: 0 })],
+            pieces: vec![(4, Shown { items: vec![item], bones, broken: 0, skipped: false })],
             values: vec![values],
             lamps: vec![(6, vec![lamp])],
             marks: vec![(7, vec![mark])],
