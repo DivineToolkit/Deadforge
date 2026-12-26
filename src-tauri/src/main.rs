@@ -2239,8 +2239,12 @@ fn hero_of(path: &str, heroes: &[String]) -> Option<String> {
 fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppState>) -> Result<VfxList, String> {
     let layers = open_archive(&state)?;
     let known = known_heroes(&state, &layers);
-    let whole_game = layers.opened_game();
-    let detected = if whole_game { Vec::new() } else { dl_voice::detect_heroes(layers.top().entries().iter().map(|e| e.path()), &known) };
+    let direct = layers.opened_game();
+    // A mod holding nearly as much as the game is a copy of its pak: only what differs in it is the creator's.
+    let copy_of = layers.base().filter(|b| !direct && layers.top().entries().len() * 10 >= b.entries().len() * 9);
+    let as_game = |e: &VpkEntry<'_>| direct || copy_of.is_some_and(|b| b.get(e.path()).is_some_and(|g| (g.size(), g.crc()) == (e.size(), e.crc())));
+    let whole_game = direct || copy_of.is_some();
+    let detected = dl_voice::detect_heroes(layers.top().entries().iter().filter(|e| !as_game(e)).map(|e| e.path()), &known);
     let every = whole_game && heroes.as_ref().is_some_and(|h| h.iter().any(|x| x == EVERY_EFFECT));
     let heroes: Vec<String> = match heroes {
         Some(h) => h.into_iter().filter(|x| known.contains(x) || (every && x == EVERY_EFFECT)).collect(),
@@ -2250,7 +2254,7 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
         .search(".vpcf_c")
         .filter(|(_, e)| e.path().ends_with(".vpcf_c"))
         .filter_map(|(origin, e)| {
-            let mine = matches!(origin, Origin::Mod) && !whole_game;
+            let mine = matches!(origin, Origin::Mod) && !as_game(&e);
             let hero = hero_of(e.path(), &heroes);
             let asked = (include_game || whole_game) && hero.is_some();
             if !mine && !asked && !every {

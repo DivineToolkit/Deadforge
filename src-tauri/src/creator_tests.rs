@@ -1206,3 +1206,17 @@ fn the_edit_state_counts_by_kind_what_the_pack_card_counts() {
     assert!(counts.iter().all(|(kind, n)| card[kind] == *n), "{now} {card}");
     assert_eq!(now["edits"].as_u64(), Some(counts.values().filter_map(Value::as_u64).sum()));
 }
+
+#[test]
+fn a_copy_of_the_games_pak_elsewhere_is_listed_like_the_game() {
+    let f = Files::new();
+    let h = Harness::new();
+    let copy = f.0.join("mods").join("pak01_dir.vpk");
+    std::fs::copy(f.game_vpk(), &copy).unwrap();
+    open(&h, &f, &copy);
+    let list = |heroes: Value| h.call("vfx_list", json!({ "includeGame": true, "heroes": heroes })).ok().clone();
+    let first = list(Value::Null);
+    assert_eq!((&first["whole_game"], &first["detected"], &first["files"]), (&json!(true), &json!([]), &json!([])));
+    let all = list(json!(["*"]))["files"].clone();
+    assert!(all.as_array().unwrap().iter().all(|r| r["origin"] == "game" && r["colors"].is_null()), "{all}");
+}
