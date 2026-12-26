@@ -1,5 +1,6 @@
 //! In which order the game draws waiting sprites of the same depth: by a number of their material, the least first.
 
+use s2_material::ComboIds;
 use s2_particle::typed::{ObjectValue, Value};
 use s2_particle::ParticleFile;
 
@@ -64,11 +65,11 @@ impl Features {
         self.harmonics &= !self.normal;
         self.trail &= !self.normal && !self.harmonics;
         self.refract &= !self.normal && !self.harmonics;
-        self.harmonics &= self.layers > 0;
+        self.harmonics &= self.layers == 0;
         self
     }
 
-    /// The numbers of the material's features and of its vertex and pixel program.
+    /// The numbers of the material's features and of its vertex and pixel program. A test holds them against the game's shader.
     fn combos(self) -> [u64; 3] {
         let sum = |all: &[(bool, u64)]| all.iter().filter(|a| a.0).map(|a| a.1).sum::<u64>();
         let Features { trail, normal, motion, layers, harmonics, reverse_depth, no_depth, mod2x, lighten, refract, hsv } = self;
@@ -80,14 +81,10 @@ impl Features {
         ]
     }
 
-    /// What the game sorts by, as much of it as counts (materialsystem2 `B790`, `14AB0`).
+    /// What the game sorts by, as much of it as counts.
     pub fn key(self, shaders_before: u64) -> u64 {
-        let first = mixed(shaders_before.wrapping_add(1));
-        let all = self.combos().into_iter().fold(first, |h, c| {
-            let more = mixed(c).wrapping_add(h << 6).wrapping_add(h >> 2).wrapping_add(0x9E37_79B9_7F4A_7C15);
-            more ^ h
-        });
-        all & 0xFFFF_FFFF_FFFF
+        let [features, vs, ps] = self.combos();
+        ComboIds::new(features, vs, ps).sort_key(shaders_before)
     }
 }
 
@@ -103,12 +100,6 @@ fn number(o: &ObjectValue, field: &str) -> i64 {
         Some(Value::Enum(e)) => e.value,
         _ => 0,
     }
-}
-
-fn mixed(x: u64) -> u64 {
-    let x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    let x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    x ^ (x >> 31)
 }
 
 #[cfg(test)]
@@ -191,8 +182,8 @@ mod tests {
         assert_eq!(of(false, "alpha", &[-1, 0, -5, 3, -4, -6], vec![]), Some(SMOKE), "what is switched off does not count");
         assert_eq!(of(true, "alpha", &[0, 5, 0, 1], vec![]), Some(Features { trail: true, ..BODY }), "a trail has no map of normals");
         assert_eq!(of(false, "add", &[0; 9], vec![]), Some(Features { layers: 4, ..NONE }));
-        assert_eq!(of(true, "alpha", &[0, 0, 6, 7, 8, 9], vec![]), Some(Features { motion: true, harmonics: true, ..SMOKE }));
-        assert_eq!(of(true, "alpha", &[0, 7, 8, 9], vec![]), Some(NONE), "off by a later rule, and what it turned off stays so");
+        assert_eq!(of(true, "alpha", &[0, 0, 6, 7, 8, 9], vec![]), Some(Features { motion: true, ..SMOKE }), "off by a later rule, and what it turned off stays so");
+        assert_eq!(of(true, "alpha", &[0, 7, 8, 9], vec![]), Some(Features { harmonics: true, ..NONE }), "before a trail");
         assert_eq!(of(false, "alpha", &[0, 7, 8], vec![]), Some(NONE), "all three or none");
         let depth = || vec![("m_bDisableZBuffering", yes()), ("m_bReverseZBuffering", yes())];
         assert_eq!(of(false, "mod2x", &[0], depth()), Some(Features { mod2x: true, no_depth: true, ..NONE }));
@@ -348,14 +339,46 @@ mod tests {
         }
     }
 
-    /// Only the features: the numbers of the two programs are in no file that can be read here.
-    #[test]
-    #[ignore = "reads the installed game"]
-    fn the_features_count_as_the_shader_lists_them() {
+    fn sprites_shader() -> s2_material::shader::ShaderInfo {
         let install = s2_testkit::Corpus::open().unwrap().install().clone();
         let packs = [install.root().join("game/citadel"), install.core_dir().to_path_buf()];
         let packs = packs.map(|d| s2_vpk::VpkArchive::open(d.join("shaders_pc_dir.vpk")).unwrap());
-        let info = s2_material::shader::ShaderInfo::load(&packs.each_ref(), "spritecard.vfx").unwrap();
+        s2_material::shader::ShaderInfo::load(&packs.each_ref(), "spritecard.vfx").unwrap()
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn every_choice_counts_as_the_shader_says() {
+        let info = sprites_shader();
+        for bits in 0..1024_u32 {
+            let on = |n: u32| bits >> n & 1 == 1;
+            for layers in 0..=4 {
+                let [trail, normal, motion, harmonics, reverse_depth] = [0, 1, 2, 3, 4].map(on);
+                let [no_depth, mod2x, lighten, refract, hsv] = [5, 6, 7, 8, 9].map(on);
+                let f = Features { trail, normal, motion, layers, harmonics, reverse_depth, no_depth, mod2x, lighten, refract, hsv };
+                let set = [
+                    ("F_DRAW_AS_TRAIL", trail.into()),
+                    ("F_NORMAL_MAP", normal.into()),
+                    ("F_MOTION_VECTORS", motion.into()),
+                    ("F_TEXTURE_LAYERS", layers),
+                    ("F_SPHERICAL_HARMONIC_LIGHTING", harmonics.into()),
+                    ("F_REVERSE_DEPTH", reverse_depth.into()),
+                    ("F_DISABLE_DEPTHTEST", no_depth.into()),
+                    ("F_MOD2X", mod2x.into()),
+                    ("F_LIGHTEN_MODE", lighten.into()),
+                    ("F_REFRACT", refract.into()),
+                    ("F_HSV_SHIFT", hsv.into()),
+                ];
+                let [features, vs, ps] = f.settled().combos();
+                assert_eq!(info.combo_ids("Forward", &set), Some(ComboIds::new(features, vs, ps)), "{f:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn the_features_count_as_the_shader_lists_them() {
+        let info = sprites_shader();
         let (mut place, mut all) = (1, Vec::new());
         for f in &info.features {
             all.push((f.name.as_str(), place));
@@ -389,5 +412,6 @@ mod tests {
                 of(needs, &format!("{harmonics} TEXTURE_LAYERS"))
             ]
         );
+        assert_eq!(info.rules.last().unwrap().values, [None, Some(0)], "it needs that there are none");
     }
 }
