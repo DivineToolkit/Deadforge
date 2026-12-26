@@ -247,9 +247,10 @@ export class Statues {
   show(all: Turned[]) {
     let before = 0;
     const starts = all.map(({ bones }) => (before += bones.length / BONE_VALUES) - bones.length / BONE_VALUES);
+    // A particle that is fully clear hides nothing, other than clear parts of one that is seen.
     this.items = all.flatMap(({ items, turn }, n) => items.flatMap((item) => {
       const [surface, piece] = [this.surfaces[item.surface], this.pieces[item.model]?.[item.piece]];
-      return surface && piece ? [{ item, surface, turn, first: item.bones && piece.hasAttribute("joints") ? starts[n] + item.bones - 1 : -1 }] : [];
+      return surface && piece && item.tint[3] > 0 ? [{ item, surface, turn, first: item.bones && piece.hasAttribute("joints") ? starts[n] + item.bones - 1 : -1 }] : [];
     }));
     if (before) this.move(all, before);
   }

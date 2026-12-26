@@ -226,6 +226,16 @@ test("a model that is seen through lies over sprites whose middle is farther tha
   assert.ok(BEHIND < CABLES && CABLES < TURNS && TURNS < BEFORE);
 });
 
+test("a particle that is fully clear is not drawn, so it hides nothing", () => {
+  const s = new Statues([[piece]], [surface({ alpha: "blend" }), surface()], () => null, lampUniforms());
+  const seen = (surface, alpha) => {
+    s.show([{ items: [item(surface, 5, { tint: new Float32Array([1, 1, 1, alpha]) })], bones: new Float32Array(0), turn: 0 }]);
+    s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
+    return s.group.children.filter((m) => m.visible).length;
+  };
+  assert.deepEqual([seen(0, 0), seen(0, 0.01), seen(1, 0), seen(1, 1)], [0, 1, 0, 1]);
+});
+
 test("a model that moves finds its bones among those of the frame", () => {
   const bent = { ...piece, held: { bones: new Uint16Array(12), weights: new Uint8Array(12).fill(255) } };
   const s = new Statues([[bent, piece]], [surface()], () => null, lampUniforms());
