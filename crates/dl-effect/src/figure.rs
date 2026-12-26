@@ -369,7 +369,7 @@ impl Troupe {
                 let Some((surface, paint)) = surface.and_then(|s| Some((s, paints.get(s)?))) else { continue };
                 let values = paint.values(&attributes, time);
                 if matrix.iter().chain(&around).chain(&values).all(|v| v.is_finite()) {
-                    out.items.push(Item { model: d.number, piece, surface, matrix, in_turn: batch.blended, bones, tint: tint(r.color), around, values });
+                    out.items.push(Item { model: d.number, piece, surface, matrix, in_turn: batch.in_turn, bones, tint: tint(r.color), around, values });
                 } else {
                     out.broken += 1;
                 }
