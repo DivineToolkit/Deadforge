@@ -113,6 +113,7 @@ export class Layer {
   private bytes!: THREE.InstancedInterleavedBuffer;
   private readonly inputs: (typeof INPUTS)["sprite" | "strip"];
   private batch: Batch | null = null;
+  private behind: THREE.FramebufferTexture | null = null;
 
   constructor(info: RendererInfo, uploads: Uploads, lamps: LampUniforms = lampUniforms()) {
     this.info = info;
@@ -144,7 +145,7 @@ export class Layer {
     };
     for (const u of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation"]) uniforms[u] = { value: 0 };
     uses.forEach((use, i) => {
-      const map = use.texture == null ? null : uploads.picture(use.texture, info.blend !== "mod2x", use.clamp || (info.strip?.clamp_v ? "v" : false));
+      const map = use.texture == null ? null : uploads.picture(use.texture, info.blend !== "mod2x" && !info.refract, use.clamp || (info.strip?.clamp_v ? "v" : false));
       const sheet = use.texture == null ? null : uploads.sheet(use.texture);
       uniforms[`map${i}`] = { value: map };
       uniforms[`sheet${i}`] = { value: sheet };
@@ -161,6 +162,7 @@ export class Layer {
       const sheet = uploads.sheet(info.relief.texture);
       Object.assign(uniforms, { relief: { value: bumps }, reliefStrength: { value: info.relief.strength }, reliefSheet: { value: sheet }, hasReliefSheet: { value: sheet != null } });
     }
+    if (info.refract) Object.assign(uniforms, { behind: { value: null }, pixel: { value: new THREE.Vector2() }, bends: { value: info.refract.amount } });
     const look = { ...info, textures: uses, relief: bumps && info.relief };
     // A texture that did not arrive draws nothing for its entry.
     const drawn = { ...look, textures: uses.map((u, i) => ({ ...u, texture: uniforms[`map${i}`].value ? u.texture : null })) };
@@ -191,7 +193,24 @@ export class Layer {
     geometry.instanceCount = 0;
     this.mesh = new THREE.Mesh(geometry, material);
     this.mesh.frustumCulled = false;
+    if (info.refract) this.mesh.onBeforeRender = (renderer) => this.lookBehind(renderer);
     this.grow(64);
+  }
+
+  /** Copies what is drawn so far: that is what it bends. */
+  private lookBehind(renderer: Pick<THREE.WebGLRenderer, "getRenderTarget" | "copyFramebufferToTexture">) {
+    const target = renderer.getRenderTarget();
+    if (!target) return;
+    const { width, height } = target;
+    if (this.behind?.image.width !== width || this.behind.image.height !== height) {
+      this.behind?.dispose();
+      this.behind = Object.assign(new THREE.FramebufferTexture(width, height), { type: target.texture.type, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    }
+    renderer.copyFramebufferToTexture(this.behind);
+    const u = this.mesh.material.uniforms;
+    u.behind.value = this.behind;
+    u.pixel.value.set(1 / width, 1 / height);
+    this.mesh.material.uniformsNeedUpdate = true;
   }
 
   private grow(room: number) {
@@ -278,6 +297,7 @@ export class Layer {
   }
 
   dispose() {
+    this.behind?.dispose();
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }

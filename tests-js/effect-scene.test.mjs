@@ -45,6 +45,17 @@ test("a map of normals is no colour, and one that did not arrive leaves the spri
   assert.doesNotMatch(flat.mesh.material.fragmentShader + flat.mesh.material.vertexShader, /relief/);
 });
 
+test("what bends the picture copies it as it is before it", () => {
+  const layer = new Layer(renderer({ refract: { amount: 0.3, solid: false } }), new Uploads([picture()]));
+  const u = uniforms(layer);
+  assert.deepEqual([u.bends.value, u.map0.value.colorSpace], [0.3, THREE.NoColorSpace]);
+  const copied = [];
+  const at = (width, height) => ({ getRenderTarget: () => ({ width, height, texture: { type: THREE.HalfFloatType } }), copyFramebufferToTexture: (t) => copied.push(t) });
+  for (const size of [[4, 2], [4, 2], [8, 2]]) layer.mesh.onBeforeRender(at(...size));
+  assert.deepEqual([copied[0] === copied[1], copied[1] === copied[2]], [true, false], "a new one only for another size");
+  assert.deepEqual([u.behind.value, u.pixel.value.toArray(), copied[2].type], [copied[2], [1 / 8, 1 / 2], THREE.HalfFloatType]);
+});
+
 const batch = (count, textures, params = {}, layout = SPRITE) => {
   const floats = new Float32Array(count * layout.floats);
   const all = Object.fromEntries(PARAMS.map((p) => [p, 0]));
@@ -181,6 +192,14 @@ test("a model that moves finds its bones among those of the frame", () => {
   assert.equal(gone.count, 1);
 });
 
+test("a bone's turn, place and size make its matrix", () => {
+  const [turn, place] = [new THREE.Quaternion(1, 2, 3, 4).normalize(), new THREE.Vector3(5, 6, 7)];
+  const rows = new Float32Array(24);
+  boneRows(new Float32Array([...turn.toArray(), ...place.toArray(), 1.5]), rows, 12);
+  const like = new THREE.Matrix4().compose(place, turn, new THREE.Vector3(1.5, 1.5, 1.5)).transpose().toArray().slice(0, 12);
+  like.forEach((v, i) => assert.ok(Math.abs(rows[12 + i] - v) < 1e-5));
+});
+
 test("the middle of what plays is that of the box round it", () => {
   const b = batch(2, []);
   [[0, 1], [10, 3]].forEach(([x, r], i) => {
@@ -192,14 +211,6 @@ test("the middle of what plays is that of the box round it", () => {
   assert.deepEqual(at({ batches: [b], models: [] }), [6, 0, 0]);
   assert.deepEqual(at({ batches: [], models: [{ items: [item(0, 7)] }] }), [7, 0, 0]);
 });
-test("a bone's turn, place and size make its matrix", () => {
-  const [turn, place] = [new THREE.Quaternion(1, 2, 3, 4).normalize(), new THREE.Vector3(5, 6, 7)];
-  const rows = new Float32Array(24);
-  boneRows(new Float32Array([...turn.toArray(), ...place.toArray(), 1.5]), rows, 12);
-  const like = new THREE.Matrix4().compose(place, turn, new THREE.Vector3(1.5, 1.5, 1.5)).transpose().toArray().slice(0, 12);
-  like.forEach((v, i) => assert.ok(Math.abs(rows[12 + i] - v) < 1e-5));
-});
-
 
 test("a surface names only what it needs", () => {
   const plain = surfaceFragment(surface({ lit: false }), [true, false, false, false]);

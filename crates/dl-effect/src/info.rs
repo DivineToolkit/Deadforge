@@ -81,6 +81,15 @@ pub struct Relief {
     pub strength: f32,
 }
 
+/// It shows what is behind it, shifted by its textures; they are not seen themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Refract {
+    /// The farthest shift, in widths and heights of the picture.
+    pub amount: f32,
+    /// It covers what is behind it wholly; its alpha weakens the shift.
+    pub solid: bool,
+}
+
 /// What the alpha of a surface does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -214,6 +223,7 @@ pub struct Renderer {
     pub textures: Vec<TextureUse>,
     /// With it no colour is added of the sprite itself.
     pub relief: Option<Relief>,
+    pub refract: Option<Refract>,
 }
 
 /// Whether the random numbers are the game's.

@@ -15,8 +15,8 @@ use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Relief, Renderer, Surface, Table,
-    TableState, Texture, TextureUse,
+    Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Refract, Relief, Renderer,
+    Surface, Table, TableState, Texture, TextureUse,
 };
 use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
@@ -104,7 +104,8 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         props.clocks.extend(d.clock().map(|c| (d.index, c)));
         let relief =
             d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
-        let lit = (r.blend != "mod2x" || relief.is_some()) && is_lit(&now, d.index);
+        let refract = refracts(&now, d.index);
+        let lit = refract.is_none() && (r.blend != "mod2x" || relief.is_some()) && is_lit(&now, d.index);
         let whole = relief.and_then(|m| stock.textures.list.get(m.texture)).is_some_and(|t| t.sequences == 0);
         // The renderers are the last list.
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {
@@ -113,7 +114,8 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             if relief.is_some() && lit {
                 lower(p, PartState::About, "how the light falls on its relief is only about right".into());
             }
-            if relief.is_some() && matches!(stored(&now, d.index, "m_bRefract"), Some(Value::Bool(true))) {
+            judge_refract(p, &now);
+            if relief.is_some() && refract.is_some() {
                 lower(p, PartState::Unsure, "how the game draws one that has a map of normals and bends what is behind it is not known".into());
             }
             if whole && lit {
@@ -121,7 +123,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             }
         }
         let glow = is_glow(&now, d.index);
-        renderers.push(Renderer { index: first + r.index, system: number, lit, glow, relief, ..r });
+        renderers.push(Renderer { index: first + r.index, system: number, lit, glow, relief, refract, ..r });
     }
     let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == "add");
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
@@ -293,6 +295,7 @@ const PLAIN: Renderer = Renderer {
     fade_dot: [1.0, 2.0],
     textures: Vec::new(),
     relief: None,
+    refract: None,
 };
 
 impl Effect {
@@ -614,6 +617,27 @@ const ANY_ORDER: [&str; 2] = ["add", "lighten"];
 /// Drawn into the glow round bright things and nowhere else.
 const GLOW_ONLY: &str = "m_bOnlyRenderInEffectsBloomPass";
 
+const REFRACT: [&str; 2] = ["m_bRefract", "m_bRefractSolid"];
+const REFRACT_AMOUNT: &str = "m_flRefractAmount";
+
+/// An amount that never changes; one that is not stored is 1.
+fn steady(amount: Option<Value>) -> Option<f32> {
+    match amount {
+        None => Some(1.0),
+        Some(Value::FloatInput(i)) => match i.source {
+            FloatSource::Literal(v) => Some(v as f32),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// How a renderer bends what is behind it. An amount that changes counts as none.
+fn refracts(file: &ParticleFile, index: usize) -> Option<Refract> {
+    let on = |field: &str| matches!(stored(file, index, field), Some(Value::Bool(true)));
+    on(REFRACT[0]).then(|| Refract { amount: steady(stored(file, index, REFRACT_AMOUNT)).unwrap_or(0.0), solid: on(REFRACT[1]) })
+}
+
 fn judge_glow(p: &mut Part) {
     let all = p.reasons.len();
     p.reasons.retain(|r| !r.contains(GLOW_ONLY));
@@ -622,6 +646,18 @@ fn judge_glow(p: &mut Part) {
             p.state = PartState::Exact;
         }
         lower(p, PartState::Unsure, "it is seen only as a glow: how the game brings it there is likely, not proven".into());
+    }
+}
+
+fn judge_refract(p: &mut Part, file: &ParticleFile) {
+    let Some(refract) = refracts(file, p.index) else { return };
+    p.reasons.retain(|r| !REFRACT.iter().any(|f| r.contains(f)));
+    lower(p, PartState::About, "it bends what is behind it: of the picture that was drawn before it, and without the light on it".into());
+    if refract.amount == 0.0 && steady(stored(file, p.index, REFRACT_AMOUNT)) != Some(0.0) {
+        lower(p, PartState::About, "how much it bends changes with time, so it is not bent here".into());
+    }
+    if matches!(stored(file, p.index, "m_nRefractBlurRadius"), Some(Value::Int(n)) if n > 0) {
+        lower(p, PartState::About, "what it bends is not blurred here".into());
     }
 }
 
@@ -991,5 +1027,6 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         fade_dot: [s.start_fade_dot, s.end_fade_dot],
         textures: uses,
         relief: None,
+        refract: None,
     }
 }

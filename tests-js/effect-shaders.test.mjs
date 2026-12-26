@@ -130,11 +130,22 @@ const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false) 
   const each = {};
   textures.forEach((_, i) => Object.assign(each, { [`map${i}`]: () => [P, C][i], [`uv${i}`]: [0.5, 0.5, 0.5, 0.5], [`mix${i}`]: 0, [`amount${i}`]: 1, [`zoom${i}`]: 0, [`distort${i}`]: 0 }));
   // In place of the lamps: how it faces.
-  const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief }, strip);
+  const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief, refract: over.refract }, strip);
   return run(text.replace(LAMPS, "vec3 lamps(vec3 at, vec3 n) { return n; }"), {
     light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], ...each, ...over,
   });
 };
+test("what bends shows what is behind it, never its own texture", () => {
+  const behind = ([u, v]) => [u, v, 1];
+  const look = (solid, over = {}, blend) => pixel([{}], { refract: { amount: 0.1, solid }, behind, bends: 0.1, pixel: [0.01, 0.01], gl_FragCoord: [50, 40, 0, 1], ...over }, blend).shown;
+  // P points right and nowhere up or down.
+  const x = 0.5 - 2 * (P[0] - 0.5) * P[3] * 0.1;
+  near(look(false), [x * P[3], 0.4 * P[3], P[3], P[3]]);
+  near(look(false, { tint: [0.5, 1, 1, 0.5] }), [x * 0.15, 0.4 * 0.3, 0.3, 0.3], "its colour and alpha count");
+  near(look(false, { tint: [1, 1, 1, 1] }, "add"), [x * P[3], 0.4 * P[3], P[3], 0]);
+  near(look(true, { tint: [0.5, 1, 1, 0.1] }), [(0.5 - 0.1 * (0.5 - x)) * (1 - 0.18 * 0.5), 0.4, 1, 1], "one that covers all bends less where it is faint");
+});
+
 test("a map of normals turns the light, and nothing is added of the sprite itself", () => {
   const bump = ([u]) => (u ? [1, 0.5, 0.5] : [0.5, 0.5, 1]);
   const look = (over, blend) => pixel([{}], { relief: bump, reliefUv: [0, 0, 0, 0], reliefMix: 0, reliefStrength: 1, eye: [100, 0, 0], spot: [0, 0, 0], across: [0, 1, 0], over: [0, 0, 1], light: [0, 0, 0], diffuse: 1, selfIllum: 0, ...over }, blend);

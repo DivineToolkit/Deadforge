@@ -101,6 +101,22 @@ fn a_map_of_normals_is_no_layer() {
 }
 
 #[test]
+fn what_bends_the_picture_behind_it_is_no_picture() {
+    let opened = |more: Vec<(&'static str, Node)>| {
+        let info = open(files(sprite([vec![("m_bRefract", yes())], more].concat()))).info;
+        let r = info.renderers[0].refract.unwrap();
+        let said = &info.lists[6].parts[0].reasons;
+        assert!(!info.renderers[0].lit && !said.iter().any(|r| r.contains("m_bRefract")), "{said:?}");
+        ((r.amount, r.solid), said.iter().any(|r| r.contains("changes with time")), said.iter().any(|r| r.contains("blurred")))
+    };
+    let later = obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE"))]);
+    assert_eq!(opened(vec![]), ((1.0, false), false, false), "the usual amount");
+    assert_eq!(opened(vec![("m_flRefractAmount", num(0.0)), ("m_bRefractSolid", yes())]), ((0.0, true), false, false));
+    assert_eq!(opened(vec![("m_flRefractAmount", later), ("m_nRefractBlurRadius", int(3))]), ((0.0, false), true, true));
+    assert_eq!(open(files(sprite(vec![]))).info.renderers[0].refract, None);
+}
+
+#[test]
 fn particles_without_a_hitbox_are_told_of_before_they_come() {
     let told = |follows: bool| {
         let mut m = burst(1, GLOW);
