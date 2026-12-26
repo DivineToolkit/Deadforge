@@ -423,13 +423,7 @@ fn diff_models() {
                 }
             }
             (Value::Array(x), Value::Array(y)) => {
-                println!(
-                    "{p}: [{}] -> [{}]  {} => {}",
-                    x.len(),
-                    y.len(),
-                    short(&x[0.min(x.len() - 1)..1.min(x.len())].first().cloned().unwrap_or(Value::Null)),
-                    short(y.first().unwrap_or(&Value::Null))
-                );
+                println!("{p}: [{}] -> [{}]  {} => {}", x.len(), y.len(), short(x.first().unwrap_or(&Value::Null)), short(y.first().unwrap_or(&Value::Null)));
                 *n += 1;
             }
             _ => {
@@ -1015,7 +1009,7 @@ fn small_model_with(items: usize, with_ctrl: bool) -> Vec<u8> {
         _ => unreachable!(),
     }
     let header = s2_kv3::Header { version: s2_kv3::Version::V5, format: s2_kv3::Guid::GENERIC, compression: Compression::None, dict_id: 0 };
-    let phys = Document::new(header.clone(), phys).encode().unwrap();
+    let phys = Document::new(header, phys).encode().unwrap();
     let skeleton = obj(vec![
         ("m_boneName", Value::Array(vec![text("pelvis"), text("skirt_1")])),
         ("m_nParent", Value::Array(vec![Value::Int(-1), Value::Int(0)])),
@@ -1440,7 +1434,7 @@ fn the_add_physics_page_reads_every_game_model_as_recorded() {
             let new = &list(&f, RIGIDS[1])[list(&fe, RIGIDS[1]).len()..];
             hips += usize::from(!new.is_empty());
             balls += new.len();
-            size += new.iter().flat_map(|s| floats(get(s, "vSphere").unwrap())).map(|x| f64::from(x).abs()).sum::<f64>();
+            size += new.iter().flat_map(|s| floats(get(s, "vSphere").unwrap())).map(|x| x.abs()).sum::<f64>();
         }
     }
     eprintln!("models {models}, bones {bones}, skinned {skinned} (all of them in {whole} models), hidden {hidden}, checksum {sum:#x}");

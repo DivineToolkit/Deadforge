@@ -15,7 +15,7 @@ use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
 use tauri::State;
 
-use super::{open_archive, view, AppState, TexEdit};
+use super::{held, open_archive, view, AppState, TexEdit};
 use dl_workspace::{Kind, View};
 
 /// The folder of the hero name files.
@@ -130,13 +130,13 @@ fn heroes(l: &Layers) -> Result<Vec<Hero>, String> {
 
 fn hero_list(state: &State<AppState>) -> Result<Arc<Vec<Hero>>, String> {
     let l = open_archive(state)?;
-    if let Some((of, list)) = &*state.select.lock().unwrap() {
+    if let Some((of, list)) = &*held(&state.select) {
         if Arc::ptr_eq(of, &l) {
             return Ok(list.clone());
         }
     }
     let list = Arc::new(heroes(&l)?);
-    *state.select.lock().unwrap() = Some((l, list.clone()));
+    *held(&state.select) = Some((l, list.clone()));
     Ok(list)
 }
 
@@ -398,7 +398,7 @@ fn font_names(path: &Path) -> std::io::Result<Vec<(u32, String)>> {
         let h = at(start.into(), 12)?;
         let n = usize::from(u16::from_be_bytes([h[4], h[5]]));
         let dir = at(u64::from(start) + 12, n * 16)?;
-        let Some(t) = dir.chunks_exact(16).find(|t| &t[..4] == b"name") else { continue };
+        let Some(t) = dir.as_chunks::<16>().0.iter().find(|t| &t[..4] == b"name") else { continue };
         let names = at(be(t, 8).into(), (be(t, 12) as usize).min(1 << 20))?;
         let Some(table) = ttf_parser::name::Table::parse(&names) else { continue };
         let full = |id| table.names.into_iter().filter(|n| n.name_id == id && n.is_unicode()).find_map(|n| n.to_string());
@@ -592,7 +592,7 @@ pub(crate) fn renamed(path: &str, file: &[u8], base: &[u8], code: &str, name: Op
     // Any key naming the hero counts, also one past where reading stops.
     let holds = |x: &LocFile| {
         let text = match x.as_bytes() {
-            [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+            [0xFF, 0xFE, rest @ ..] => String::from_utf16_lossy(&rest.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()),
             b => String::from_utf8_lossy(b).into_owned(),
         }
         .to_ascii_lowercase();

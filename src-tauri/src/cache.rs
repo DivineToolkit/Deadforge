@@ -5,7 +5,7 @@
 //! is only used when those files are still the same, so a game update, a mod that replaces one of
 //! them or an edit never shows an old picture.
 
-use super::{material_color_texture, AppState, VpkResolver};
+use super::{held, material_color_texture, AppState, VpkResolver};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
 use dl_workspace::View;
@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tauri::{Emitter, State};
 
 type Deps = Vec<(String, u32)>;
@@ -82,6 +82,14 @@ pub struct Cache {
     game: Mutex<Option<Arc<Layers>>>,
 }
 
+fn reading<T>(l: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    l.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn writing<T>(l: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    l.write().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Pictures of model and material textures leave out the alpha channel: it is mostly a mask.
 pub fn opaque(path: &str) -> bool {
     path.starts_with("materials/") || path.starts_with("models/")
@@ -96,7 +104,7 @@ fn moved_to(var: Option<std::ffi::OsString>) -> Option<PathBuf> {
     let p = var.map(PathBuf::from);
     // Only one inside its sandbox counts for a test, not that of the shell it runs in.
     #[cfg(test)]
-    let p = p.filter(|p| super::held(&super::seams::HOME).as_ref().is_some_and(|h| p.starts_with(h)));
+    let p = p.filter(|p| held(&super::seams::HOME).as_ref().is_some_and(|h| p.starts_with(h)));
     p
 }
 
@@ -133,13 +141,13 @@ impl Recorder {
         Self { files: VpkResolver(View::new(l.clone())), seen: Default::default() }
     }
     fn note(&self, path: &str) {
-        if !self.seen.lock().unwrap().contains_key(path) {
+        if !held(&self.seen).contains_key(path) {
             let c = checksum(self.files.0.layers(), path);
-            self.seen.lock().unwrap().insert(path.to_string(), c);
+            held(&self.seen).insert(path.to_string(), c);
         }
     }
     fn deps(self) -> Deps {
-        self.seen.into_inner().unwrap().into_iter().collect()
+        self.seen.into_inner().unwrap_or_else(PoisonError::into_inner).into_iter().collect()
     }
 }
 impl FileResolver for Recorder {
@@ -223,7 +231,7 @@ fn cut_head<T: serde::de::DeserializeOwned>(b: &[u8]) -> Option<(T, &[u8])> {
 
 impl Cache {
     fn config(&self) -> Config {
-        let mut c = self.config.lock().unwrap();
+        let mut c = held(&self.config);
         c.get_or_insert_with(|| std::fs::read(home("APPDATA").join("cache.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
             .clone()
     }
@@ -232,8 +240,8 @@ impl Cache {
         f(&mut c);
         let dir = home("APPDATA");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("cache.json"), serde_json::to_vec_pretty(&c).unwrap()).map_err(|e| e.to_string())?;
-        *self.config.lock().unwrap() = Some(c);
+        std::fs::write(dir.join("cache.json"), serde_json::to_vec_pretty(&c).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        *held(&self.config) = Some(c);
         Ok(())
     }
     fn dir(&self) -> PathBuf {
@@ -242,7 +250,7 @@ impl Cache {
 
     /// Read the index, once.
     fn load(&self) {
-        let mut loaded = self.loaded.lock().unwrap();
+        let mut loaded = held(&self.loaded);
         if *loaded {
             return;
         }
@@ -258,17 +266,17 @@ impl Cache {
                 items.insert(i.k, (i.o, i.l, i.d));
             }
         }
-        *self.store.write().unwrap() = Store { items, read: Some(data) };
+        *writing(&self.store) = Store { items, read: Some(data) };
     }
 
     /// Whether `key` is there and was made from the files as they are now.
     fn fresh(&self, key: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<(u64, u32)> {
-        let s = self.store.read().unwrap();
+        let s = reading(&self.store);
         let (o, n, deps) = s.items.get(key)?;
         deps.iter().all(|(p, c)| checksum(l, p) == *c && !edited(p)).then_some((*o, *n))
     }
     fn bytes(&self, at: (u64, u32)) -> Option<Vec<u8>> {
-        read_at(self.store.read().unwrap().read.as_ref()?, at.0, at.1 as usize)
+        read_at(reading(&self.store).read.as_ref()?, at.0, at.1 as usize)
     }
     /// An item, unless it is old. Empty: making it failed, so there is nothing to show.
     fn get(&self, key: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<Vec<u8>> {
@@ -289,30 +297,30 @@ impl Cache {
         let b = self.get(&format!("{MODEL}{path}"), l, edited)?;
         let (summary, packed) = cut_head(&b)?;
         let glb = glb_pack::join(packed, |name| {
-            let at = self.store.read().unwrap().items.get(name).map(|i| (i.0, i.1))?;
+            let at = reading(&self.store).items.get(name).map(|i| (i.0, i.1))?;
             self.bytes(at)
         })?;
         Some((summary, glb))
     }
 
     fn put(&self, key: String, bytes: &[u8], deps: Deps) -> Result<(), String> {
-        let mut w = self.writer.lock().unwrap();
+        let mut w = held(&self.writer);
         let w = w.as_mut().ok_or("stopped")?;
         let full = |e: std::io::Error| format!("could not write the cache: {e}");
         let line = Line { k: key, o: w.end, l: bytes.len() as u32, d: deps };
         w.data.write_all(bytes).map_err(full)?;
-        let mut text = serde_json::to_vec(&line).unwrap();
+        let mut text = serde_json::to_vec(&line).map_err(|e| e.to_string())?;
         text.push(b'\n');
         w.index.write_all(&text).map_err(full)?;
         w.end += bytes.len() as u64;
-        self.store.write().unwrap().items.insert(line.k, (line.o, line.l, line.d));
+        writing(&self.store).items.insert(line.k, (line.o, line.l, line.d));
         Ok(())
     }
 
     /// Keep a picture of a model, named by what is in it, so models sharing it keep it once.
     fn put_picture(&self, p: &glb_pack::Picture) -> Option<(String, usize, bool)> {
         let name = format!("{IMAGE}{:016x}{:08x}{:x}{}", fnv(p.png), crc32fast::hash(p.png), p.png.len(), u8::from(p.alpha));
-        let at = self.store.read().unwrap().items.get(&name).map(|i| (i.0, i.1));
+        let at = reading(&self.store).items.get(&name).map(|i| (i.0, i.1));
         if let Some(b) = at.and_then(|at| self.bytes(at)) {
             return Some(glb_pack::stored(name, &b));
         }
@@ -327,22 +335,22 @@ impl Cache {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let lock = lock(&dir)?;
         // Another window may have filled it since this one read the index.
-        *self.loaded.lock().unwrap() = false;
+        *held(&self.loaded) = false;
         self.load();
         self.tidy(&dir)?;
         let open = |n: &str| File::options().create(true).append(true).open(dir.join(n)).map_err(|e| format!("{n}: {e}"));
         let (data, mut index) = (open("data.bin")?, open("index.txt")?);
         let _ = index.write_all(b"\n"); // after a line cut short
         let end = data.metadata().map_err(|e| e.to_string())?.len();
-        self.store.write().unwrap().read = Some(File::open(dir.join("data.bin")).map_err(|e| e.to_string())?);
-        *self.writer.lock().unwrap() = Some(Writer { data, index, end, _lock: lock });
+        writing(&self.store).read = Some(File::open(dir.join("data.bin")).map_err(|e| e.to_string())?);
+        *held(&self.writer) = Some(Writer { data, index, end, _lock: lock });
         Ok(())
     }
 
     /// After a game update much of the data may be replaced: write the files anew without it.
     fn tidy(&self, dir: &Path) -> Result<(), String> {
         let size = std::fs::metadata(dir.join("data.bin")).map_or(0, |m| m.len());
-        let mut s = self.store.write().unwrap();
+        let mut s = writing(&self.store);
         let used: u64 = s.items.values().map(|i| u64::from(i.1)).sum();
         if size < 50 << 20 || used * 10 > size * 7 {
             return Ok(());
@@ -399,7 +407,7 @@ impl Cache {
 
     fn fail(&self, e: String) {
         if !self.stop.swap(true, Relaxed) {
-            *self.error.lock().unwrap() = Some(e);
+            *held(&self.error) = Some(e);
         }
     }
 
@@ -451,7 +459,7 @@ impl Cache {
         let coming: std::collections::HashSet<&String> = models.iter().collect();
         let (later, now): (Vec<_>, Vec<_>) = draw.into_iter().partition(|p| coming.contains(p));
         let later: std::collections::HashSet<_> = later.into_iter().collect();
-        *self.to_draw.lock().unwrap() = now.into();
+        *held(&self.to_draw) = now.into();
         progress();
         let next = AtomicUsize::new(0);
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -467,7 +475,7 @@ impl Cache {
                             Some(m) => models.get(m).map(|p| self.make_model(l, p)),
                         }));
                         if let Some(p) = i.checked_sub(pics.len()).and_then(|m| models.get(m)).filter(|p| later.contains(*p)) {
-                            self.to_draw.lock().unwrap().push_back(p.clone());
+                            held(&self.to_draw).push_back(p.clone());
                         }
                         match r {
                             Ok(None) => break,
@@ -519,7 +527,7 @@ fn info(c: &Cache) -> CacheInfo {
         running: c.running.load(Relaxed),
         done: c.done.load(Relaxed),
         total: c.total.load(Relaxed),
-        error: c.error.lock().unwrap().clone(),
+        error: held(&c.error).clone(),
     }
 }
 
@@ -553,7 +561,7 @@ pub fn cache_start<R: tauri::Runtime>(app: tauri::AppHandle<R>, mode: Option<Str
         c.stop.store(false, Relaxed);
         c.done.store(0, Relaxed);
         c.total.store(0, Relaxed);
-        *c.error.lock().unwrap() = None;
+        *held(&c.error) = None;
         c.open_writer()?;
         Ok(Arc::new(Layers::new(v, None)))
     })();
@@ -564,16 +572,16 @@ pub fn cache_start<R: tauri::Runtime>(app: tauri::AppHandle<R>, mode: Option<Str
             return Err(e);
         }
     };
-    *c.game.lock().unwrap() = Some(l.clone());
+    *held(&c.game) = Some(l.clone());
     let now = info(&c);
     std::thread::spawn(move || {
         c.fill(&l, all, &|| {
             let _ = app.emit("game-cache", info(&c));
         });
-        c.to_draw.lock().unwrap().clear();
-        c.drawing.lock().unwrap().clear();
-        *c.writer.lock().unwrap() = None;
-        *c.game.lock().unwrap() = None;
+        held(&c.to_draw).clear();
+        held(&c.drawing).clear();
+        *held(&c.writer) = None;
+        *held(&c.game) = None;
         c.running.store(false, Relaxed);
         let _ = app.emit("game-cache", info(&c));
     });
@@ -601,8 +609,8 @@ fn wipe(c: &Cache) -> Result<(), String> {
     halt(c);
     let dir = c.dir();
     let _ours = if dir.is_dir() { Some(lock(&dir)?) } else { None };
-    *c.store.write().unwrap() = Store::default();
-    *c.loaded.lock().unwrap() = false;
+    *writing(&c.store) = Store::default();
+    *held(&c.loaded) = false;
     for n in ["index.txt", "data.bin", "index.new", "data.new"] {
         let f = dir.join(n);
         if f.exists() {
@@ -640,7 +648,7 @@ fn to_window(c: &Cache, path: String, deps: Deps, glb: &[u8]) -> tauri::ipc::Res
     let mut out = (path.len() as u32).to_le_bytes().to_vec();
     out.extend_from_slice(path.as_bytes());
     out.extend_from_slice(glb);
-    c.drawing.lock().unwrap().insert(path, deps);
+    held(&c.drawing).insert(path, deps);
     tauri::ipc::Response::new(out)
 }
 
@@ -649,12 +657,12 @@ fn to_window(c: &Cache, path: String, deps: Deps, glb: &[u8]) -> tauri::ipc::Res
 #[tauri::command(async)]
 pub fn cache_model_next(state: State<AppState>) -> tauri::ipc::Response {
     let c = &state.cache;
-    let Some(l) = c.game.lock().unwrap().clone() else { return tauri::ipc::Response::new(vec![]) };
+    let Some(l) = held(&c.game).clone() else { return tauri::ipc::Response::new(vec![]) };
     while !c.stop.load(Relaxed) {
-        let Some(path) = c.to_draw.lock().unwrap().pop_front() else { break };
+        let Some(path) = held(&c.to_draw).pop_front() else { break };
         let key = format!("{MODEL}{path}");
         if c.fresh(&key, &l, &|_| false).is_some() {
-            let deps = c.store.read().unwrap().items[&key].2.clone();
+            let deps = reading(&c.store).items[&key].2.clone();
             if let Some((_, glb)) = c.model(&path, &l, &|_| false) {
                 return to_window(c, path, deps, &glb);
             }
@@ -680,7 +688,7 @@ pub fn cache_model_next(state: State<AppState>) -> tauri::ipc::Response {
 #[tauri::command(async)]
 pub fn cache_model_put(path: String, picture: String, state: State<AppState>) {
     let c = &state.cache;
-    let Some(deps) = c.drawing.lock().unwrap().remove(&path) else { return };
+    let Some(deps) = held(&c.drawing).remove(&path) else { return };
     if let Err(e) = c.put(format!("{DRAWING}{path}"), picture.as_bytes(), deps) {
         c.fail(e);
     }

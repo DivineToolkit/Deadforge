@@ -1656,8 +1656,8 @@ pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>
     };
     let l = amount.clamp(0.0, 1.0);
     let mut masks: Vec<usize> = Vec::new();
-    for i in s..all.len() {
-        let Some(kind) = pick(&all[i]) else { continue };
+    for (i, name) in all.iter().enumerate().skip(s) {
+        let Some(kind) = pick(name) else { continue };
         let (d, m) = (depth(i), below(i));
         let t = if m > 1 { (d as f64 - 1.0) / (m as f64 - 1.0) } else { 0.5 };
         let (top, tip, thick) = match kind {

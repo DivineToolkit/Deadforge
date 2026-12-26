@@ -18,6 +18,9 @@ use super::{
 
 // ---- Undo -----------------------------------------------------------------------------------
 
+/// A model's details and mesh.
+type Preview = Arc<(dl_preview::SessionSummary, Vec<u8>)>;
+
 /// Undo history and whether there are changes not yet saved.
 #[derive(Default)]
 pub struct History {
@@ -40,7 +43,7 @@ pub struct History {
     /// The game VPK opened by the model extractor (separate from the opened mod).
     pub extractor: Mutex<Option<Arc<Layers>>>,
     /// Extractor previews built lately (path, details, mesh), newest last.
-    pub ex_cache: Mutex<Vec<(String, Arc<(dl_preview::SessionSummary, Vec<u8>)>)>>,
+    pub ex_cache: Mutex<Vec<(String, Preview)>>,
 }
 
 /// An older step as it is put back: its events files follow the archive there is now.
@@ -50,7 +53,7 @@ fn restored(s: &AppState, mut v: Edits) -> Edits {
             rebuild_all_events(&mut v, &l, || events_map(s, &l));
         }
     }
-    s.preview_cache.lock().unwrap().clear();
+    held(&s.preview_cache).clear();
     v
 }
 
@@ -539,7 +542,14 @@ fn free_name(dir: &Path, name: &str) -> PathBuf {
         Some((s, e)) => (s.to_string(), format!(".{e}")),
         None => (name.to_string(), String::new()),
     };
-    (2..).map(|i| dir.join(format!("{stem} ({i}){ext}"))).find(|p| !p.exists()).unwrap()
+    let mut i = 2u64;
+    loop {
+        let p = dir.join(format!("{stem} ({i}){ext}"));
+        if !p.exists() {
+            return p;
+        }
+        i += 1;
+    }
 }
 
 #[derive(Serialize)]
@@ -728,7 +738,7 @@ pub struct ExtractorInfo {
 }
 
 pub fn extractor(state: &AppState) -> Result<Arc<Layers>, String> {
-    state.history.extractor.lock().unwrap().clone().ok_or_else(|| "the game files are not open".into())
+    held(&state.history.extractor).clone().ok_or_else(|| "the game files are not open".into())
 }
 
 /// Open the game's `pak01_dir.vpk` for the extractor (`path`, or found on its own).
@@ -740,7 +750,7 @@ pub fn extractor_open(path: Option<String>, state: State<AppState>) -> Result<Ex
     };
     let v = VpkArchive::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     let models = v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")).count();
-    *state.history.extractor.lock().unwrap() = Some(Arc::new(Layers::new(v, None)));
+    *held(&state.history.extractor) = Some(Arc::new(Layers::new(v, None)));
     Ok(ExtractorInfo { path: p.display().to_string(), models })
 }
 
@@ -820,9 +830,9 @@ pub fn extractor_export<R: tauri::Runtime>(
     Ok(results)
 }
 
-fn ex_prepared(state: &AppState, path: &str) -> Result<Arc<(dl_preview::SessionSummary, Vec<u8>)>, String> {
+fn ex_prepared(state: &AppState, path: &str) -> Result<Preview, String> {
     {
-        let c = state.history.ex_cache.lock().unwrap();
+        let c = held(&state.history.ex_cache);
         if let Some((_, p)) = c.iter().find(|(k, _)| k == path) {
             return Ok(p.clone());
         }
@@ -839,7 +849,7 @@ fn ex_prepared(state: &AppState, path: &str) -> Result<Arc<(dl_preview::SessionS
             (summary, glb)
         }
     });
-    let mut c = state.history.ex_cache.lock().unwrap();
+    let mut c = held(&state.history.ex_cache);
     c.retain(|(k, _)| k != path);
     c.push((path.to_string(), p.clone()));
     while c.len() > 6 {

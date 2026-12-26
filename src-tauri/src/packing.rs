@@ -252,12 +252,15 @@ fn dull(p: &str) -> bool {
     .any(|x| p.contains(x))
 }
 
+/// Files with what ranks them, best first.
+type Ranked = Vec<((u8, u64), String)>;
+
 /// For each folder in `dir`, a few files to picture it with: its main model, else pictures.
 #[tauri::command(async)]
 pub fn dir_samples(dir: String, game: Option<bool>, state: State<AppState>) -> Result<HashMap<String, Vec<String>>, String> {
     let l = open_archive(&state)?;
     let pre = if dir.is_empty() { String::new() } else { format!("{}/", dir.trim_matches('/')) };
-    let mut out: HashMap<String, Vec<((u8, u64), String)>> = HashMap::new();
+    let mut out: HashMap<String, Ranked> = HashMap::new();
     let mut models: HashMap<String, ((usize, u64), String)> = HashMap::new();
     let mut see = |p: &str, size: u64| {
         let Some((name, rest)) = p.strip_prefix(&pre).and_then(|r| r.split_once('/')) else { return };
@@ -291,11 +294,11 @@ pub fn dir_samples(dir: String, game: Option<bool>, state: State<AppState>) -> R
         }
     };
     for e in l.top().entries() {
-        see(e.path(), e.size() as u64);
+        see(e.path(), e.size());
     }
     if game == Some(true) {
         for (_, e) in l.entries() {
-            see(e.path(), e.size() as u64);
+            see(e.path(), e.size());
         }
     }
     let mut out: HashMap<String, Vec<String>> = out.into_iter().map(|(k, v)| (k, v.into_iter().map(|x| x.1).collect())).collect();
