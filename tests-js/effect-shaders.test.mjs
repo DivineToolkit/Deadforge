@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BLEND, LAMPS, ropeSteps, spriteFragment, spriteVertex, stripVertex } from "../src/effects/shaders.ts";
+import { MODEL_VERTEX } from "../src/effects/solids.ts";
 import { run } from "./glsl.mjs";
 
 const near = (got, want, why) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 2e-4, `${why ?? ""} ${got} is not ${want}`));
@@ -363,4 +364,10 @@ test("a strip fades where it points at the camera, and by its size only when tol
 
 test("a rope has a power of two of steps", () => {
   assert.deepEqual([ropeSteps(1, 10, 1, [1, 128]), ropeSteps(9, 1, 1, [1, 128]), ropeSteps(0, 5, 1, [0, 128]), ropeSteps(1, 10, 1, [0, 3]), ropeSteps(0, 5, 1, [5, 999])], [16, 128, 1, 4, 8]);
+});
+
+test("colours painted on a model are taken as a picture's", () => {
+  const line = (start) => MODEL_VERTEX.split("\n").find((l) => l.trim().startsWith(start));
+  const { painted } = run(`in vec4 color;\nout vec4 painted;\n${line("vec3 toLinear")}\nvoid main() {\n${line("painted =")}\n}`, { color: [0.5, 0.02, 1, 0.5] });
+  near(painted, [linear(0.5), linear(0.02), 1, 0.5]);
 });

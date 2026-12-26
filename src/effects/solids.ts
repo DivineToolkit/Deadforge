@@ -52,6 +52,7 @@ out vec2 uv;
 out vec4 painted, tint;
 uniform vec4 particle;
 vec4 row(int bone, int k) { return texelFetch(bones, ivec2(bone % ${BONES_ACROSS} * 3 + k, bone / ${BONES_ACROSS}), 0); }
+vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 void main() {
   vec4 p = vec4(position, 1.0);
   vec3 up = normal;
@@ -72,7 +73,7 @@ void main() {
   vec3 n = up / max(vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])), 1e-12);
   faces = m * n;
   uv = uv0;
-  painted = color;
+  painted = vec4(toLinear(color.rgb), color.a);
   tint = particle;
   gl_Position = clip * vec4(at, 1.0);
 }`;
