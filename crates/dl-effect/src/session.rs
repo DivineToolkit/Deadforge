@@ -384,7 +384,7 @@ impl Runner {
         // Radius over distance at which fading for being near starts.
         let mut unfaded = 0.0_f32;
         let mut spread = Spread::default();
-        let (mut tick, mut most_shown, mut skips) = (0, 0.0_f32, false);
+        let (mut tick, mut most_shown) = (0, 0.0_f32);
         // On a busy machine, what draws late needs longer.
         let patience = |p: &Probe| if p.most_drawn == 0 { BUDGET * 5 } else { BUDGET };
         while self.state.seconds() < SECONDS && started.elapsed() < patience(&p) {
@@ -395,7 +395,6 @@ impl Runner {
             let (mut drawn, mut shown) = (0, 0.0);
             for d in &self.drawn {
                 p.broken |= d.broken() > 0;
-                skips |= d.skips();
                 d.measure(|far, radius, opacity, start| {
                     drawn += 1;
                     p.reach = p.reach.max(far.min(f32::MAX));
@@ -417,14 +416,11 @@ impl Runner {
         }
         p.remarks = self.state.remarks();
         p.remarks.extend(first.unnumbered());
-        p.remarks.extend(skips.then(|| SKIPPED.to_owned()));
         self.state = first;
         p.distance = (p.reach * 2.6).min(spread.most() * 3.2).max(unfaded).clamp(6.0, 4000.0);
         p
     }
 }
-
-const SKIPPED: &str = "A see-through model whose particle is fully clear is not drawn and hides nothing. That is a choice: what the game does is not known.";
 
 /// How much is drawn at which distance from the centre, in steps of an eighth of a power of two.
 #[derive(Default)]

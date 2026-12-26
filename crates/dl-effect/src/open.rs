@@ -15,7 +15,7 @@ use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Alpha, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Refract, Relief, Renderer,
+    Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Refract, Relief, Renderer,
     Surface, Table, TableState, Texture, TextureUse,
 };
 use crate::order::{Features, SHADERS_BEFORE};
@@ -155,7 +155,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     let (mut animated, mut lost) = (false, None);
     for (index, s) in program.models() {
         let mut faults = Vec::new();
-        let mut troupe = stock.troupe(&s, &stored(&now, index, "m_nSkin"), &mut faults);
+        let troupe = stock.troupe(&s, &stored(&now, index, "m_nSkin"), &mut faults);
         let mut surfaces: Vec<usize> = troupe.models.iter().flatten().chain(&troupe.own).flat_map(|d| d.paints.iter().copied().flatten()).collect();
         surfaces.sort_unstable();
         surfaces.dedup();
@@ -164,7 +164,6 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             (true, false) if stock.hero.is_none() => Some(Lost::NoHero),
             _ => Some(Lost::Unread),
         });
-        troupe.hides = surfaces.iter().filter_map(|s| stock.surfaces.get(*s)).any(|s| s.alpha == Alpha::Blend && !s.keeps_depth);
         let [in_turn, plays] = stock.turn(&s);
         if plays {
             let (all, whole) = troupe.plays(s.point.is_some());
@@ -910,16 +909,7 @@ impl<'a> Stock<'a> {
             let why = if s.point.is_some() && self.hero.is_none() { "it is drawn as the hero, and none is chosen" } else { "nothing of it is drawn" };
             faults.push((PartState::Missing, why.into()));
         }
-        Troupe {
-            models,
-            own,
-            center: s.center,
-            meshes: s.meshes,
-            names: s.variables.iter().map(|n| named(n)).collect(),
-            sequence,
-            looping: s.looping,
-            hides: false,
-        }
+        Troupe { models, own, center: s.center, meshes: s.meshes, names: s.variables.iter().map(|n| named(n)).collect(), sequence, looping: s.looping }
     }
 
     /// The number of a material on the floor.
