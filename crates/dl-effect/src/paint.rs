@@ -175,7 +175,8 @@ impl Paint {
             _ => Alpha::None,
         };
         let npr = on("F_USE_NPR_LIGHTING");
-        let glows = on("F_SELF_ILLUM") || cable;
+        // The shader forbids a glow on what takes no light, and the game leaves it out.
+        let glows = on("F_SELF_ILLUM") && !on("F_UNLIT") || cable;
         let two = on("F_ADVANCED_TRANSLUCENCY") && alpha != Alpha::None;
         let mut slot = |used: bool, name: &str| used.then(|| paint.texture(name)).flatten().and_then(|t| texture(&t));
         let [colour, other, mask, glow] = [
@@ -340,5 +341,14 @@ mod tests {
         }
         assert!(!clear("pbr.vfx", &["F_ADDITIVE_BLEND", "F_ALPHA_TEST"]) && !clear("environment_texture_set.vfx", &["F_TRANSLUCENT"]));
         assert!(clear("cosmic_veil.vfx", &[]) && !is_translucent(b"torn"));
+    }
+
+    #[test]
+    fn what_takes_no_light_does_not_glow() {
+        let glows = |on: &[&str]| {
+            let bytes = crate::testutil::material("pbr.vfx", &on.iter().map(|n| (*n, 1)).collect::<Vec<_>>(), &[]);
+            Paint::read("m", &bytes, |_| None).unwrap().1.glows
+        };
+        assert!(glows(&["F_SELF_ILLUM"]) && !glows(&["F_SELF_ILLUM", "F_UNLIT"]));
     }
 }
