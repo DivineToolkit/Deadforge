@@ -11,7 +11,7 @@ import { placedPoints, pointRows, pointSource, type Hand } from "./points";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { BACKDROPS, EffectScene, type Backdrop, type Light } from "./scene";
 
-const RATES = [30, 60, 144, 240];
+const RATES = [30, 60, 144, 240, 360, 600];
 const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
 /** Seconds between two updates of the numbers below the picture. */
 const HUD = 0.1;
