@@ -85,19 +85,25 @@ export const movedText = (ours?: boolean) =>
 export type OwnPack = { at?: number; from?: string; has_saved: boolean; emptied?: boolean; base: boolean; parts?: boolean; newer: boolean };
 
 /** What `test_in_game` answers. `put_back`: files that were not in your pack any more, because something had changed it. */
-export type TestResult = { path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number; backup: string | null; late?: string; put_back?: string[]; dropped?: string[]; unrecorded?: string; launched: boolean };
+export type TestResult = { path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number; other_data?: boolean; backup: string | null; late?: string; put_back?: string[]; dropped?: string[]; unrecorded?: string; launched: boolean };
 
 /** Effects copied into the mod that nothing starts any more. */
 export const leftOutText = (r: { left_out?: number }) => (r.left_out ? ` ${r.left_out === 1 ? "One copied effect" : `${r.left_out} copied effects`} that nothing starts any more ${r.left_out === 1 ? "was" : "were"} left out.` : "");
 
-/** Effects under a new name that the game never plays. */
-export const unplayedText = (r: { unplayed?: number }) => (r.unplayed ? ` ${r.unplayed === 1 ? "One effect that never plays was" : `${r.unplayed} effects that never play were`} left out.` : "");
+/** Effects under a new name that the game most likely never plays. */
+export const unplayedText = (r: { unplayed?: number }) => (r.unplayed ? ` ${r.unplayed === 1 ? "One effect that most likely never plays was" : `${r.unplayed} effects that most likely never play were`} left out.` : "");
+
+const OTHER_DATA =
+  " The ability data in your mod is not the game's of today. If you did not change it yourself, it is from before a game update, and your mod brings the old values back: put your saved changes on the mod they were made on and pack that again, or start from a newer version of the mod.";
+
+/** What a pack goes without, and what is old in it. */
+export const packNotes = (r: { left_out?: number; unplayed?: number; other_data?: boolean }) => leftOutText(r) + unplayedText(r) + (r.other_data ? OTHER_DATA : "");
 
 /** What `pack_unplayed` answers; null when the game plays all of them. `paths`: what a pack can go without. */
 export type Unplayed = { paths: string[]; said: string } | null;
 export const unplayedQuestion = (u: NonNullable<Unplayed>): Question => ({
-  title: u.paths.length === 1 ? "One effect would never play" : u.paths.length ? `${u.paths.length} effects would never play` : "Some effects would never play as named",
-  text: `${u.said}\n\n${u.paths.length ? "You can pack without them: nothing else in the mod changes." : "You can pack all the same."}`,
+  title: u.paths.length === 1 ? "One effect most likely never plays" : u.paths.length ? `${u.paths.length} effects most likely never play` : "Some effects most likely never play as named",
+  text: `${u.said}\n\n${u.paths.length ? "You can pack without them: everything else of your mod goes into the pack." : "You can pack all the same."}`,
   choices: [
     { id: "cancel", label: "Cancel", primary: true },
     { id: "leave", label: u.paths.length ? "Pack without them" : "Pack anyway" },
@@ -110,8 +116,7 @@ export function installedText(r: TestResult, name: string): string {
   const more = back.length - 3;
   return (
     `Installed ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).` +
-    leftOutText(r) +
-    unplayedText(r) +
+    packNotes(r) +
     (r.backup ? ` The old file is kept as ${r.backup}.` : "") +
     (back.length ? ` ${name} was changed after Deadforge installed it. These files were not in it any more, and are again: ${back.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}.` : "") +
     (r.late ? ` Another program wrote ${name} while Deadforge was packing. What it wrote is not in your pack: it is kept as ${r.late}.` : "") +

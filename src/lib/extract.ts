@@ -2,11 +2,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fmtSize } from "../components/fileTypes";
+import { packNotes } from "./pack";
 import { toast } from "./toast";
 
-export type VpkOut = { path: string; files: number; bytes: number };
+export type VpkOut = { path: string; files: number; bytes: number; left_out?: number; unplayed?: number; other_data?: boolean };
 export const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "_").trim() || "files";
-const said = (r: VpkOut) => `${r.files.toLocaleString()} file${r.files === 1 ? "" : "s"} (${fmtSize(r.bytes)}) in ${r.path}`;
+const said = (r: VpkOut) => {
+  const notes = packNotes(r);
+  return `${r.files.toLocaleString()} file${r.files === 1 ? "" : "s"} (${fmtSize(r.bytes)}) in ${r.path}${notes && "."}${notes}`;
+};
 
 /** Ask for a name and write a VPK with `run`. */
 export async function toVpk(name: string, run: (output: string) => Promise<VpkOut>): Promise<string | null> {

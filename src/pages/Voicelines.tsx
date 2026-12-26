@@ -7,6 +7,7 @@ import { toast } from "../lib/toast";
 import { AudioLines, ChevronDown, ChevronRight, Copy, Download, FolderInput, MoreHorizontal, Pause, Play, Repeat, RotateCcw, Search, SkipBack, SkipForward, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, invokeGroup, useExternalEdits } from "../lib/edits";
+import { packNotes } from "../lib/pack";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -234,13 +235,13 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<{ path: string; files: number; edited: number; bytes: number }>("pack_vpk", {
+      const r = await invoke<{ path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number; other_data?: boolean }>("pack_vpk", {
         output: out,
         onlyEdits,
       });
       setNote({
         ok: true,
-        text: `Packed ${r.files} file(s), ${r.edited} edited file(s), ${(r.bytes / 1024 / 1024).toFixed(1)} MB: ${r.path}. Copy it into Deadlock's game/citadel/addons folder.`,
+        text: `Packed ${r.files} file(s), ${r.edited} edited file(s), ${(r.bytes / 1024 / 1024).toFixed(1)} MB: ${r.path}.${packNotes(r)} Copy it into Deadlock's game/citadel/addons folder.`,
       });
     } catch (e) {
       fail(e);

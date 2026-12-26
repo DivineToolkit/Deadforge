@@ -33,16 +33,18 @@ pub struct Unplayed {
 pub struct Omit {
     pub media: bool,
     pub effects: BTreeSet<String>,
+    /// The pack holds ability data that is not the game's of today, whatever effects it names.
+    pub other_data: bool,
 }
 
 impl From<bool> for Omit {
     fn from(media: bool) -> Omit {
-        Omit { media, effects: BTreeSet::new() }
+        Omit { media, ..Omit::default() }
     }
 }
 
-const SERVER: &str = "As far as is known the server starts these effects. It tells your game the number of the game's own file, which your game only looks up, so a new name never plays on a real server. Put each file at the path of the game's effect it replaces:";
-const NOBODY: &str = "The game has no effects of these names, and nothing in your mod starts them. Put each file at the path of the game's effect it replaces. Only the preview of an ability can have a new name, and then your mod must hold the ability data with that name in it:";
+const SERVER: &str = "As far as Deadforge knows the server starts these effects. It tells your game the number of the game's own file, which your game only looks up, so a new name would not play on a real server. Put each file at the path of the game's effect it replaces:";
+const NOBODY: &str = "The game has no effects of these names, and Deadforge found nothing in your mod that starts them. Put each file at the path of the game's effect it replaces. Only a preview of an ability can have a new name, and then your mod must hold the ability data with that name in it:";
 
 fn scripts(v: &VpkArchive) -> impl Iterator<Item = VpkEntry<'_>> {
     v.entries().into_iter().filter(|e| is_script(e.path()))
@@ -56,10 +58,19 @@ fn read(file: &[u8]) -> Option<Value> {
     s2_resource::kv3::data_document(file, Default::default()).ok().map(|d| d.to_value())
 }
 
+/// The effects named anywhere in `text`.
+fn mentioned(text: &str) -> Vec<String> {
+    let text = text.to_lowercase();
+    let part = |c: char| c.is_alphanumeric() || "_-./\\".contains(c);
+    let ends = text.match_indices(".vpcf").map(|(i, x)| i + x.len());
+    ends.map(|end| compiled(text[..end].rsplit(|c| !part(c)).next().unwrap_or_default().trim_start_matches('/'))).collect()
+}
+
 /// Every effect named in `v`, with the way to it.
 fn named(v: &Value, way: &mut Vec<String>, out: &mut dyn FnMut(&[String], String)) {
     if let Some(s) = v.as_str().filter(|s| s.contains(".vpcf")) {
         out(way, compiled(s.rsplit(':').next().unwrap_or(s).trim_matches('"')));
+        mentioned(s).into_iter().for_each(|p| out(way, p));
     }
     for (k, v) in v.as_object().unwrap_or_default() {
         way.push(k.clone());
@@ -69,11 +80,21 @@ fn named(v: &Value, way: &mut Vec<String>, out: &mut dyn FnMut(&[String], String
     v.as_array().unwrap_or_default().iter().for_each(|v| named(v, way, out));
 }
 
-/// The effects that a file which is none starts: a model, a clip.
+/// The effects that a file which is none names: a model, a clip, a layout. Not every kind lists them as resources, so each block is read.
 fn started_by(file: &[u8]) -> Vec<String> {
-    let res = Resource::parse(file).ok();
-    let list = res.as_ref().and_then(|r| r.find(FourCC::RERL)).and_then(|(_, b)| rerl::read(b).ok()).unwrap_or_default();
-    list.into_iter().filter(|r| r.name.ends_with(".vpcf")).map(|r| compiled(&r.name)).collect()
+    let Ok(res) = Resource::parse(file) else { return mentioned(&String::from_utf8_lossy(file)) };
+    let mut all = Vec::new();
+    for (i, b) in res.blocks().iter().enumerate() {
+        let Some(bytes) = res.block(i) else { continue };
+        if b.kind == FourCC::RERL {
+            all.extend(rerl::read(bytes).unwrap_or_default().iter().filter(|r| r.name.ends_with(".vpcf")).map(|r| compiled(&r.name)));
+        } else if let Ok(d) = s2_kv3::decode(bytes) {
+            named(&d.to_value(), &mut Vec::new(), &mut |_, effect| all.push(effect));
+        } else {
+            all.extend(mentioned(&String::from_utf8_lossy(bytes)));
+        }
+    }
+    all
 }
 
 /// Takes what `from` starts, down to the last, out of `new`.
@@ -135,10 +156,10 @@ pub fn unplayed(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> Result
     play(&mut new, &all, client);
 
     // The slow part, only for what is left: other files of the mod, and names the game's own scripts give.
-    let idle = |p: &str| [".vpcf_c", ".vtex_c", ".vsnd_c", ".vdata_c"].iter().any(|x| p.ends_with(x)) || !p.ends_with("_c");
+    let idle = |p: &str| [".vpcf_c", ".vtex_c", ".vsnd_c"].iter().any(|x| p.ends_with(x)) || is_script(p) || !p.ends_with("_c");
     if !new.is_empty() {
         play(&mut new, &all, made.iter().filter(|(p, _)| !idle(p)).flat_map(|(_, b)| started_by(b)));
-        for e in own.iter().filter(|e| !idle(e.path())) {
+        for e in own.iter().filter(|e| !idle(&game_path(e.path()))) {
             play(&mut new, &all, started_by(&layers.top().read(*e).map_err(|x| x.to_string())?));
         }
     }
@@ -158,12 +179,16 @@ pub fn unplayed(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> Result
     let nobody: Vec<&String> = new.iter().filter(|p| !server.contains_key(*p)).collect();
     let first: Vec<&String> = nobody.iter().filter(|p| !below.contains(**p)).copied().collect();
     let nobody = if first.is_empty() && server.is_empty() { nobody } else { first };
+    let under = new.len() - new.iter().filter(|p| server.contains_key(*p) || nobody.contains(p)).count();
     let mut said = Vec::new();
     if !server.is_empty() {
         said.push(format!("{SERVER} {}.", listed(server.iter().map(|(p, by)| format!("{p} ({by})")).collect())));
     }
     if !nobody.is_empty() {
         said.push(format!("{NOBODY} {}.", listed(nobody.into_iter().cloned().collect())));
+    }
+    if under > 0 {
+        said.push(if under == 1 { "One more effect is started only by these.".into() } else { format!("{under} more effects are started only by these.") });
     }
     Ok(Unplayed { paths: new, said: said.join("\n\n") })
 }
@@ -178,13 +203,34 @@ fn listed(all: Vec<String>) -> String {
     }
 }
 
+/// Whether two values are alike but for the effects they name.
+fn same_but_effects(a: &Value, b: &Value) -> bool {
+    let effect = |v: &Value| v.as_str().is_some_and(|s| s.is_empty() || s.contains(".vpcf"));
+    match (a.as_object(), b.as_object(), a.as_array(), b.as_array()) {
+        (Some(x), Some(y), ..) => x.len() == y.len() && x.iter().all(|(k, v)| b.get(k).is_some_and(|w| same_but_effects(v, w))),
+        (_, _, Some(x), Some(y)) => x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same_but_effects(v, w)),
+        _ => a == b || (effect(a) && effect(b)),
+    }
+}
+
+/// Whether the pack holds ability data that differs from the game's in more than the effects: from before an update, or changed on purpose.
+fn other_data(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> bool {
+    let path = ability_data::path();
+    if layers.opened_game() || layers.top().get(path).is_none() || (only_edits && !edits.data_edits.contains_key(path)) {
+        return false;
+    }
+    let view = view_of(layers.clone(), edits);
+    let (Ok(now), Ok(game)) = (view.current(path), view.game(path)) else { return false };
+    now[..] != game[..] && !matches!((read(&now), read(&game)), (Some(a), Some(b)) if same_but_effects(&a, &b))
+}
+
 /// What a pack goes without. Refuses one with effects the game never plays, unless they are to be left out.
 pub fn omitted(layers: &Arc<Layers>, edits: &Edits, only_edits: bool, media: bool, leave_out: bool) -> Result<Omit, String> {
     let found = unplayed(layers, edits, only_edits)?;
     if !found.said.is_empty() && !leave_out {
         return Err(format!("Nothing was packed. {}", found.said));
     }
-    Ok(Omit { media, effects: found.paths })
+    Ok(Omit { media, effects: found.paths, other_data: other_data(layers, edits, only_edits) })
 }
 
 /// Asked before a pack: the effects it could go without, if any.
@@ -280,8 +326,8 @@ mod tests {
     fn a_new_name_for_the_server_is_refused_with_the_reason() {
         let (f, h) = with(vec![(file(NEW), starting(&[CHILD])), (file(CHILD), effect([9, 0, 0])), abilities(ICE, NEW)]);
         let said = pack(&f, &h, false).unwrap_err();
-        assert!(!said.contains(CHILD), "{said}");
-        assert!(said.contains("never plays on a real server") && said.contains("(ice, m_ExplodeParticle)"), "{said}");
+        assert!(!said.contains(CHILD) && said.contains("One more effect is started only by these."), "{said}");
+        assert!(said.contains("would not play on a real server") && said.contains("(ice, m_ExplodeParticle)"), "{said}");
         assert_eq!(pack(&f, &h, true).unwrap(), [ability_data::path()]);
         // The client plays it too: it is still said, and stays in the pack.
         let (f, h) = with(vec![(file(NEW), effect([9, 0, 0])), abilities(NEW, NEW)]);
@@ -300,6 +346,95 @@ mod tests {
         clip.push(s2_resource::FourCC::RERL, s2_resource::rerl::write(&[s2_resource::rerl::ExtRef::named(NEW)])).unwrap();
         let (f, h) = with(vec![(file(NEW), effect([9, 0, 0])), ("models/a.vnmclip_c".into(), clip.encode())]);
         assert_eq!(pack(&f, &h, false).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn every_preview_the_client_names_may_have_a_new_name() {
+        for field in ability_data::CLIENT {
+            let own = (ability_data::path().to_owned(), data(&[("ice", &[(field, NEW), ("m_ExplodeParticle", BOOM)])]));
+            let (f, h) = with(vec![(file(NEW), effect([9, 0, 0])), own]);
+            assert_eq!(pack(&f, &h, false).unwrap().len(), 2, "{field}");
+        }
+    }
+
+    /// A compiled layout whose effect stands in its tree only.
+    fn layout(name: &str) -> Vec<u8> {
+        let mut f = s2_resource::ResourceBuf::new(3);
+        let tree = data(&[("m_AST", &[("name", name)])]);
+        f.push(s2_resource::FourCC::DATA, vec![0; 8]).unwrap();
+        f.push(s2_resource::FourCC::LACO, s2_resource::Resource::parse(&tree).unwrap().data().unwrap().to_vec()).unwrap();
+        f.encode()
+    }
+
+    #[test]
+    fn a_layout_starts_the_effect_it_names() {
+        let hud = |name: &str| ("panorama/layout/hud.vxml_c".to_owned(), layout(name));
+        let (f, h) = with(vec![(file(NEW), effect([9, 0, 0])), hud(NEW)]);
+        assert_eq!(pack(&f, &h, false).unwrap().len(), 2);
+        let (f, h) = with(vec![(file(NEW), effect([9, 0, 0])), hud(ICE)]);
+        assert!(pack(&f, &h, false).unwrap_err().contains("found nothing"));
+        let text = r#"$.Play("s2r://particles/New.vpcf", 1); x('particles/a-b.vpcf_c')"#;
+        assert_eq!(super::mentioned(text), ["particles/new.vpcf_c", "particles/a-b.vpcf_c"]);
+    }
+
+    /// `cargo test -p deadlock-tool the_installed_layouts -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs the game"]
+    fn the_installed_layouts_start_the_effects_they_name() {
+        use s2_panorama::{File, Kind};
+        let v = s2_vpk::VpkArchive::open(s2_testkit::Corpus::open().unwrap().install().game_vpk()).unwrap();
+        let mut some = 0;
+        for e in v.entries().into_iter().filter(|e| e.path().ends_with(".vxml_c")) {
+            let bytes = v.read(e).unwrap();
+            let old = super::started_by(&bytes);
+            let Some(first) = old.first() else { continue };
+            some += 1;
+            println!("{}: {old:?}", e.path());
+            // The real file with only that name changed.
+            let mut f = File::parse(&bytes, Kind::Layout).unwrap();
+            let mut doc = s2_kv3::decode(f.block(s2_resource::FourCC::LACO).unwrap()).unwrap();
+            let mut at = Vec::new();
+            leaves(&doc.to_value(), &s2_kv3::Path::root(), &mut |p, s| {
+                if super::mentioned(s).contains(first) {
+                    at.push(p.clone());
+                }
+            });
+            assert!(!at.is_empty());
+            at.iter().for_each(|p| doc.set_str(p, NEW).unwrap());
+            f.set_block(s2_resource::FourCC::LACO, doc.encode().unwrap()).unwrap();
+            let made = f.to_bytes().unwrap();
+            let (d, h) = with(vec![(file(NEW), effect([9, 0, 0])), (e.path().to_owned(), made)]);
+            assert_eq!(pack(&d, &h, false).unwrap().len(), 2, "{}", e.path());
+            let (d, h) = with(vec![(file(NEW), effect([9, 0, 0])), (e.path().to_owned(), bytes)]);
+            assert!(pack(&d, &h, false).is_err(), "{}", e.path());
+        }
+        println!("{some} layouts");
+        assert!(some >= 9);
+    }
+
+    fn leaves(v: &s2_kv3::Value, at: &s2_kv3::Path, out: &mut dyn FnMut(&s2_kv3::Path, &str)) {
+        if let Some(s) = v.as_str() {
+            out(at, s);
+        }
+        v.as_object().unwrap_or_default().iter().for_each(|(k, v)| leaves(v, &at.clone().key(k), out));
+        v.as_array().unwrap_or_default().iter().enumerate().for_each(|(i, v)| leaves(v, &at.clone().index(i), out));
+    }
+
+    #[test]
+    fn a_pack_says_that_its_ability_data_is_not_the_games_of_today() {
+        let told = |f: &Files, h: &Harness, only: bool| {
+            let out = f.0.join("told_dir.vpk");
+            h.call("pack_vpk", json!({ "output": out, "onlyEdits": only })).ok()["other_data"].clone()
+        };
+        let (f, h) = with(vec![(file(NEW), effect([9, 0, 0])), abilities(NEW, BOOM)]);
+        assert_eq!(told(&f, &h, false), Json::Null, "only an effect differs");
+        // The game got another ability since.
+        let now = data(&[("ice", &[(FIELD, ICE), ("m_ExplodeParticle", BOOM)]), ("later", &[(FIELD, ICE)])]);
+        f.game(vec![(file(ICE), effect([1, 0, 0])), (file(BOOM), effect([2, 0, 0])), (ability_data::path().into(), now)]);
+        open(&h, &f, &f.0.join("mods").join("one_dir.vpk"));
+        assert_eq!(told(&f, &h, false), json!(true));
+        h.call("vfx_hide", json!({ "paths": [file(BOOM)] })).ok();
+        assert_eq!(told(&f, &h, true), Json::Null, "that pack does not hold it");
     }
 
     #[test]

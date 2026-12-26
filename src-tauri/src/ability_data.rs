@@ -14,9 +14,10 @@ use super::effect_copy::left_over;
 use super::effect_edit::Now;
 use super::{change, view_of, AppState, Edits, Layers, View};
 
-/// The fields of an ability whose effect the client starts by name: read in its code and seen in the game.
+/// The fields of an ability whose effect the client starts by name, all previews: read in its code, the first seen in the game too.
 /// Of the others none was shown to be, so they count as the server's, which sends the number of the game's own effect.
-pub const CLIENT: [&str; 1] = ["m_previewParticle"];
+pub const CLIENT: [&str; 5] =
+    ["m_previewParticle", "m_AOEPreviewParticleOverride", "m_ConePreviewParticleOverride", "m_LinePreviewParticleOverride", "m_TargetingPreviewParticle"];
 
 /// Ability -> field -> the effect's name, without `_c`.
 pub type Names = BTreeMap<String, BTreeMap<String, String>>;
@@ -82,7 +83,7 @@ pub fn current(view: &View, ability: &str, field: &str) -> Result<String, String
 /// Puts `name` into the field `field` of `ability`; without one, that of the game.
 pub(super) fn put(e: &mut Edits, layers: &Arc<Layers>, ability: &str, field: &str, name: Option<&str>) -> Result<(), String> {
     if !CLIENT.contains(&field) {
-        return Err(format!("Only the preview of an ability can play another effect. As far as is known the server starts that of {field}, and a real server knows only the game's own. Change the effect at its own path."));
+        return Err(format!("Only a preview of an ability can play another effect. As far as Deadforge knows the server starts that of {field}, and a real server knows only the game's own. Change the effect at its own path."));
     }
     let read = |b: Result<Vec<u8>, s2_vpk::VpkError>| b.map_err(|e| format!("{}: {e}", path()));
     let below = read(layers.read(path()))?;
@@ -118,13 +119,19 @@ pub(super) fn put(e: &mut Edits, layers: &Arc<Layers>, ability: &str, field: &st
 pub fn put_again(e: &mut Edits, layers: &Layers) -> Vec<String> {
     let mut lost = Vec::new();
     let Some(old) = e.data_edits.get(path()).cloned() else { return lost };
-    let Some(below) = layers.read(path()).ok() else { return lost };
+    let below = match layers.read(path()) {
+        Ok(b) => b,
+        Err(why) => {
+            e.data_edits.remove(path());
+            return vec![format!("The ability data cannot be read ({why}). So your abilities play the game's own effects again, not your copies.")];
+        }
+    };
     let mut names = Names::new();
     for (ability, fields) in old.names {
         let one: Names = [(ability.clone(), fields.clone())].into();
         match renamed(&below, &one) {
             Ok(_) => drop(names.insert(ability, fields)),
-            Err(why) => lost.push(format!("{why} So it plays the game's own effect again, not your copy.")),
+            Err(why) => lost.push(format!("{}. So it plays the game's own effect again, not your copy.", why.trim_end_matches('.'))),
         }
     }
     e.data_edits.remove(path());
@@ -305,6 +312,24 @@ pub mod tests {
         let made = crate::view(&h.state()).unwrap().current(path()).unwrap();
         assert_eq!(differences(&new, &made), ["ice/m_previewParticle"]);
         assert_eq!(named(&h, "ice"), copy);
+    }
+
+    #[test]
+    fn a_save_without_ability_data_under_it_is_said() {
+        let (f, h) = start();
+        own(&h, "ice");
+        h.call("edits_save", json!({})).ok();
+        drop(h);
+        for (data, said) in [(None, "cannot be read ("), (Some(b"no".to_vec()), ". So it plays the game's own")] {
+            let mut files = vec![(format!("{ICE}_c"), effect([1, 0, 0]))];
+            files.extend(data.map(|d| (path().to_owned(), d)));
+            f.game(files);
+            let h = Harness::new();
+            open(&h, &f, &f.0.join("mods").join("one_dir.vpk"));
+            let notes = h.call("edits_load", json!({})).ok()["notes"].to_string();
+            assert!(notes.contains(said), "{notes}");
+            assert!(h.state().edits().data_edits.is_empty());
+        }
     }
 
     #[test]

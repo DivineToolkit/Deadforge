@@ -1902,6 +1902,9 @@ struct PackResult {
     /// Effects of the mod left out because the game never plays them.
     #[serde(skip_serializing_if = "is_zero")]
     unplayed: usize,
+    /// Its ability data is not the game's of today.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    other_data: bool,
 }
 
 /// The edits as the archive writer takes them: the bytes are copied here.
@@ -2019,9 +2022,9 @@ fn pack_vpk(
         return Err("Choose a different output file to avoid overwriting the mod or game archive.".into());
     }
     let omit = effect_names::omitted(&layers, &store, only_edits, omit_bundled_media.unwrap_or(false), leave_unplayed.unwrap_or(false))?;
-    let unplayed = omit.effects.len();
+    let (unplayed, other_data) = (omit.effects.len(), omit.other_data);
     let (files, edited, bytes) = write_pack(out, &layers, packed(edits), only_edits, omit)?;
-    Ok(PackResult { path: output, files, edited, bytes, left_out, unplayed })
+    Ok(PackResult { path: output, files, edited, bytes, left_out, unplayed, other_data })
 }
 
 /// A zip holding `files` (name, bytes) without compression (VPK data barely compresses).
@@ -2096,6 +2099,9 @@ struct DmmExport {
     /// Effects of the mod left out because the game never plays them.
     #[serde(skip_serializing_if = "is_zero")]
     unplayed: usize,
+    /// Its ability data is not the game's of today.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    other_data: bool,
 }
 
 /// The addon name inside a mod zip: one the game mounts, `pak01_dir.vpk` when none is given.
@@ -2125,7 +2131,7 @@ fn export_dmm(
     let only_edits = packs_only_edits(&layers, &edits, false)?;
     let pak = dmm_pak_name(pak_name)?;
     let omit = effect_names::omitted(&layers, &store, only_edits, omit_bundled_media.unwrap_or(false), leave_unplayed.unwrap_or(false))?;
-    let unplayed = omit.effects.len();
+    let (unplayed, other_data) = (omit.effects.len(), omit.other_data);
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let tmp = tmp_dir.join(&pak);
@@ -2135,7 +2141,7 @@ fn export_dmm(
         let out = std::path::Path::new(&output);
         write_stored_zip(out, &[(pak.clone(), data)])?;
         let bytes = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
-        Ok(DmmExport { path: output.clone(), files, edited, bytes, left_out, unplayed })
+        Ok(DmmExport { path: output.clone(), files, edited, bytes, left_out, unplayed, other_data })
     });
     let _ = std::fs::remove_dir_all(&tmp_dir);
     out
@@ -3505,6 +3511,9 @@ struct TestResult {
     /// Effects of the mod left out because the game never plays them.
     #[serde(skip_serializing_if = "is_zero")]
     unplayed: usize,
+    /// Its ability data is not the game's of today.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    other_data: bool,
     /// Where the old file was kept, when one was replaced.
     backup: Option<String>,
     /// Where the files are kept that another program put there while this was packed.
@@ -3550,7 +3559,7 @@ fn test_in_game(
     let (edits, left_out) = effect_copy::without_left_over(&layers, &store);
     let only_edits = packs_only_edits(&layers, &edits, false)?;
     let omit = effect_names::omitted(&layers, &store, only_edits, omit, leave_unplayed.unwrap_or(false))?;
-    let unplayed = omit.effects.len();
+    let (unplayed, other_data) = (omit.effects.len(), omit.other_data);
     let base = replacing_opened && held(&state.replaced).is_none();
     // A save that was not restored keeps its own note.
     let noted = replacing_opened && !extra::has_unloaded_save(&state, &opened);
@@ -3598,6 +3607,7 @@ fn test_in_game(
         bytes,
         left_out,
         unplayed,
+        other_data,
         backup,
         late: backups::listing(&late),
         put_back,
