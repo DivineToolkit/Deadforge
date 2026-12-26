@@ -6,6 +6,7 @@ import { HeroArt } from "../components/ThemeArt";
 import { useSettings } from "../lib/settings";
 import { editsCard, type AddonsInfo } from "../lib/pack";
 import { useEditAnswer } from "../lib/edits";
+import { fileCount } from "../components/fileTypes";
 
 type Go = "browser" | "voicelines" | "vfx" | "mods";
 
@@ -137,7 +138,7 @@ export default function Home({
                 {fileName(opened.path)}
               </div>
               <div className="stat-sub">
-                {opened.files.toLocaleString()} files · {opened.game ? "game files linked" : "no game VPK linked"}
+                {fileCount(opened.files)} · {opened.game ? "game files linked" : "no game VPK linked"}
               </div>
             </>
           ) : (

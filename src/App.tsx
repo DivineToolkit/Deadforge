@@ -25,6 +25,7 @@ import { CacheAsk, CacheStatus } from "./components/GameCache";
 import { beginCache, useCache } from "./lib/gameCache";
 import { askNow, invoke, leaveMod } from "./lib/edits";
 import { toast } from "./lib/toast";
+import { fileCount } from "./components/fileTypes";
 import { movedTo } from "./lib/recent";
 import { getSettings, memory, remember, setSettings, useSettings } from "./lib/settings";
 // three.js is big; only the viewer window and the Effects page need it.
@@ -238,7 +239,7 @@ function MainApp() {
                 {fileName(opened.path)}
               </div>
               <div className="muted small">
-                {opened.files.toLocaleString()} files
+                {fileCount(opened.files)}
                 {opened.game ? " · game linked" : " · no game VPK"}
               </div>
             </>

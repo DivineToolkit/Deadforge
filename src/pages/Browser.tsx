@@ -8,7 +8,7 @@ import FolderTree, { folderLabel } from "../components/FolderTree";
 import { useHeroNames } from "../lib/heroes";
 import GameTest from "../components/GameTest";
 import Preview from "../components/Preview";
-import { fileKind, fmtSize, KIND_ORDER } from "../components/fileTypes";
+import { fileCount, fileKind, fmtSize, KIND_ORDER } from "../components/fileTypes";
 import ShaderToggle from "../components/ShaderToggle";
 import { Boxes, Check, ImageUp, ChevronRight, Copy, Download, Droplet, Undo2, Folder, FolderOpen, LayoutGrid, Link2, List, Package, PackagePlus, Play, Search, SquareCheck, Unlink, X } from "lucide-react";
 import FileThumb from "../components/FileThumb";
@@ -365,7 +365,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     openMenu(e, [
       { title: full },
       { label: "Open", icon: FolderOpen, run: () => void loadDir(full) },
-      { label: "Extract folder…", icon: Download, run: () => void toFolder((out) => invoke<number>("extract_folder", { dir: full, outDir: out, game: gameFiles }).then((n) => `Extracted ${n.toLocaleString()} files to ${out}`)) },
+      { label: "Extract folder…", icon: Download, run: () => void toFolder((out) => invoke<number>("extract_folder", { dir: full, outDir: out, game: gameFiles }).then((n) => `Extracted ${fileCount(n)} to ${out}`)) },
       { label: "Extract folder to VPK…", icon: PackagePlus, run: () => void filesToVpk(name, { folders: [full], game: gameFiles }) },
       "line",
       { label: "Copy path", icon: Copy, run: () => void navigator.clipboard?.writeText(full).then(() => toast("Copied")) },
@@ -463,7 +463,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
         <div className="infobar">
           <span className="chip" title={vpkPath}>
             <Package size={13} /> <b>{fileName(vpkPath)}</b>
-            <span className="muted">{layers.mod_files.toLocaleString()} files</span>
+            <span className="muted">{fileCount(layers.mod_files)}</span>
           </span>
           {layers.game_path ? (
             <span

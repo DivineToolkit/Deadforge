@@ -119,7 +119,7 @@ export function installedText(r: TestResult, name: string): string {
   const back = r.put_back ?? [];
   const more = back.length - 3;
   return (
-    `Installed ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).` +
+    `Installed ${r.path} (${r.files} file${r.files === 1 ? "" : "s"}, ${r.edited} edited, ${mb(r.bytes)}).` +
     packNotes(r) +
     (r.backup ? ` The old file is kept as ${r.backup}.` : "") +
     (back.length ? ` ${name} was changed after Deadforge installed it. These files were not in it any more, and are again: ${back.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}.` : "") +

@@ -3,6 +3,7 @@ import { bringBack, invoke, saveEdits, useEditState } from "../lib/edits";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
+import { fileCount } from "./fileTypes";
 import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice, type TestResult } from "../lib/pack";
 
 type Kept = ReturnType<typeof backupChoices>[number];
@@ -62,7 +63,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       if (name) setModTitle(name, modName.trim());
       setNote({
         ok: true,
-        text: `Exported ${r.path} (${r.files} files, ${r.edited} edited, ${mb(r.bytes)}).${packNotes(r)} In Deadlock Mod Manager: Add Local Mod, drop this zip in, give it a name.`,
+        text: `Exported ${r.path} (${fileCount(r.files)}, ${r.edited} edited, ${mb(r.bytes)}).${packNotes(r)} In Deadlock Mod Manager: Add Local Mod, drop this zip in, give it a name.`,
       });
     } catch (e) {
       setNote({ ok: false, text: String(e) });

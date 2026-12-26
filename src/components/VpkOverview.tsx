@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Folder, MousePointerClick, Package } from "lucide-react";
-import { fileKind, fmtSize } from "./fileTypes";
+import { fileCount, fileKind, fmtSize } from "./fileTypes";
 
 type Overview = {
   files: number;
@@ -40,13 +40,13 @@ export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) =>
       <div className="ov-head">
         <Package size={18} />
         <div>
-          <div className="ov-big">{o.files.toLocaleString()} files</div>
+          <div className="ov-big">{fileCount(o.files)}</div>
           <div className="muted small">{fmtSize(o.bytes)} in this VPK</div>
         </div>
       </div>
       <div className="ov-bar">
         {list.map((k) => (
-          <span key={k.label} className={`ft-${k.tone}`} style={{ flexGrow: Math.max(k.bytes, o.bytes / 200) }} title={`${k.label}: ${k.count} files, ${fmtSize(k.bytes)}`} />
+          <span key={k.label} className={`ft-${k.tone}`} style={{ flexGrow: Math.max(k.bytes, o.bytes / 200) }} title={`${k.label}: ${fileCount(k.count)}, ${fmtSize(k.bytes)}`} />
         ))}
       </div>
       <div className="ov-legend">
@@ -62,7 +62,7 @@ export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) =>
       <div className="sec-title">Biggest folders</div>
       <div className="ov-folders">
         {o.folders.map(([f, n, b]) => (
-          <button key={f} className="ov-folder" onClick={() => onOpenDir(f)} title={`${n} files`}>
+          <button key={f} className="ov-folder" onClick={() => onOpenDir(f)} title={fileCount(n)}>
             <Folder size={13} />
             <span className="ov-fname">{f}</span>
             <span className="muted small">{fmtSize(b)}</span>

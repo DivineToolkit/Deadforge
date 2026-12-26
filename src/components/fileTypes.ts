@@ -52,6 +52,8 @@ export function fileKind(ext: string): FileKind {
 /** Order of the filter chips. */
 export const KIND_ORDER = ["texture", "model", "material", "effect", "sound", "anim", "map", "ui", "text", "other"].map((k) => KINDS[k]);
 
+export const fileCount = (n: number) => `${n.toLocaleString()} file${n === 1 ? "" : "s"}`;
+
 export function fmtSize(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;

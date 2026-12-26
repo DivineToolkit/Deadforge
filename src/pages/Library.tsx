@@ -7,7 +7,7 @@ import { MOD_SITES, openSite } from "../components/SideTools";
 import { safeName, toFolder, toVpk, type VpkOut } from "../lib/extract";
 import { pushStep } from "../lib/undo";
 
-import { fmtSize } from "../components/fileTypes";
+import { fileCount, fmtSize } from "../components/fileTypes";
 
 /** `torn`: its files do not lie together; `ready` when Deadforge can say for certain what belongs to it. */
 type Pak = { id: string; enabled: boolean; name: string; bytes: number; modified: number; torn?: { text: string; ready: boolean } };
@@ -143,7 +143,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
   const extract = (p: Pak, title: string) =>
     toFolder((outDir) =>
       invoke<{ path: string; files: number }>("library_extract", { dir: info!.dir, id: p.id, outDir, name: safeName(title || p.name.replace(/_dir\.vpk$/i, "")) }).then(
-        (r) => `Extracted ${r.files.toLocaleString()} files to ${r.path}`,
+        (r) => `Extracted ${fileCount(r.files)} to ${r.path}`,
       ),
     );
   const menuFor = (e: React.MouseEvent, p: Pak, title: string) => {
