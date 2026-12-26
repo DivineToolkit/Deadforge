@@ -100,38 +100,6 @@ pub fn tweak_rgb(rgb: [u8; 3], t: &Tweak) -> [u8; 3] {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hsv_round_trip() {
-        for rgb in [[255, 0, 0], [12, 200, 99], [0, 0, 0], [255, 255, 255], [10, 20, 30]] {
-            let (h, s, v) = rgb_to_hsv(rgb);
-            assert_eq!(hsv_to_rgb(h, s, v), rgb);
-        }
-    }
-
-    #[test]
-    fn hue_shift_turns_red_to_green_and_blue() {
-        let t = |d| Tweak { hue_shift: d, ..Tweak::default() };
-        assert_eq!(tweak_rgb([255, 0, 0], &t(120.0)), [0, 255, 0]);
-        assert_eq!(tweak_rgb([255, 0, 0], &t(240.0)), [0, 0, 255]);
-        assert_eq!(tweak_rgb([255, 0, 0], &t(-120.0)), [0, 0, 255]);
-        assert_eq!(tweak_rgb([77, 77, 77], &t(90.0)), [77, 77, 77], "grey stays grey");
-    }
-
-    #[test]
-    fn saturation_brightness_and_tint() {
-        let g = Tweak { saturation: 0.0, ..Tweak::default() };
-        assert_eq!(tweak_rgb([255, 0, 0], &g), [255, 255, 255]);
-        let dark = Tweak { brightness: 0.5, ..Tweak::default() };
-        assert_eq!(tweak_rgb([200, 100, 0], &dark), [100, 50, 0]);
-        let tint = Tweak { tint: Some([0.0, 0.0, 255.0, 1.0]), ..Tweak::default() };
-        assert_eq!(tweak_rgb([255, 0, 0], &tint), [0, 0, 255]);
-    }
-}
-
 /// How "hot" a color is, 0 (cold) ..= 1 (hot). `warmth`: by its hue (red/orange/yellow hot,
 /// blue/cyan cold, grays in between); else by its brightness (bright = hot, like glowing metal).
 pub fn heat_of(rgb: [u8; 3], warmth: bool) -> f64 {
@@ -166,5 +134,37 @@ pub fn palette_rgb(rgb: [u8; 3], colors: &[[u8; 3]], warmth: bool, lo: f64, hi: 
         hsv_to_rgb(h, s, v)
     } else {
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hsv_round_trip() {
+        for rgb in [[255, 0, 0], [12, 200, 99], [0, 0, 0], [255, 255, 255], [10, 20, 30]] {
+            let (h, s, v) = rgb_to_hsv(rgb);
+            assert_eq!(hsv_to_rgb(h, s, v), rgb);
+        }
+    }
+
+    #[test]
+    fn hue_shift_turns_red_to_green_and_blue() {
+        let t = |d| Tweak { hue_shift: d, ..Tweak::default() };
+        assert_eq!(tweak_rgb([255, 0, 0], &t(120.0)), [0, 255, 0]);
+        assert_eq!(tweak_rgb([255, 0, 0], &t(240.0)), [0, 0, 255]);
+        assert_eq!(tweak_rgb([255, 0, 0], &t(-120.0)), [0, 0, 255]);
+        assert_eq!(tweak_rgb([77, 77, 77], &t(90.0)), [77, 77, 77], "grey stays grey");
+    }
+
+    #[test]
+    fn saturation_brightness_and_tint() {
+        let g = Tweak { saturation: 0.0, ..Tweak::default() };
+        assert_eq!(tweak_rgb([255, 0, 0], &g), [255, 255, 255]);
+        let dark = Tweak { brightness: 0.5, ..Tweak::default() };
+        assert_eq!(tweak_rgb([200, 100, 0], &dark), [100, 50, 0]);
+        let tint = Tweak { tint: Some([0.0, 0.0, 255.0, 1.0]), ..Tweak::default() };
+        assert_eq!(tweak_rgb([255, 0, 0], &tint), [0, 0, 255]);
     }
 }
