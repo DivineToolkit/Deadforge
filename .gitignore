@@ -7,6 +7,7 @@ _backup_icons_*/
 barrel_textures/
 my-logo.png
 *.vpk
+!crates/dl-effect/fixtures/order-*_dir.vpk
 *.glb
 .env
 *.pem

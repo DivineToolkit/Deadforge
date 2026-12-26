@@ -304,9 +304,8 @@ mod tests {
 
     /// The packs that were in the game when those pictures were taken: B lists the children the other way round, C has one more.
     #[test]
-    #[ignore = "reads the packs of the order test"]
     fn the_test_effect_lies_as_the_game_drew_it() {
-        let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.superpowers/sdd/vfx/order-test");
+        let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
         for pack in ["a", "b", "c"] {
             let files = std::sync::Arc::new(Pack(s2_vpk::VpkArchive::open(at.join(format!("order-{pack}_dir.vpk"))).unwrap()));
             let info = crate::Joint::open("particles/npc/tier3boss/tier3_boss_death.vpcf_c", files, None, None, crate::Role::default()).unwrap().info;
