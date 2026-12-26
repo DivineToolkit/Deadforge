@@ -80,19 +80,44 @@ fn mentioned(text: &str) -> Vec<String> {
     all
 }
 
-/// A script or style without its comments. What is not surely one stays.
-fn without_comments(text: &str) -> String {
+/// Where a regular expression at the start of `text` ends, on its line.
+fn expression(text: &str) -> Option<usize> {
+    let (mut set, mut taken) = (false, false);
+    for (i, c) in text.char_indices().skip(1).take_while(|(_, c)| *c != '\n') {
+        match c {
+            _ if taken => taken = false,
+            '\\' => taken = true,
+            '[' => set = true,
+            ']' => set = false,
+            '/' if !set => return Some(i + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A script, or a style, without its comments. What is not surely one stays.
+fn without_comments(text: &str, style: bool) -> String {
     let (mut out, mut rest) = (String::with_capacity(text.len()), text);
     let mut quote = None;
     while let Some(c) = rest.chars().next() {
         let before = out.chars().next_back().unwrap_or('\n');
+        let word = if c == '/' { out.trim_end().chars().next_back() } else { None };
+        let line = if style { word.is_none_or(|w| ";{}".contains(w)) } else { before.is_whitespace() || ";{}(),".contains(before) };
         let end = match quote {
             None if rest.starts_with("/*") => rest.get(2..).and_then(|r| r.find("*/")).map(|i| i + 4),
-            None if rest.starts_with("//") && (before.is_whitespace() || ";{}(),".contains(before)) => Some(rest.find('\n').unwrap_or(rest.len())),
+            None if rest.starts_with("//") && line => Some(rest.find('\n').unwrap_or(rest.len())),
             _ => None,
         };
         if let Some(end) = end {
             out.push(' ');
+            rest = &rest[end..];
+            continue;
+        }
+        // A slash where a value begins.
+        let value = quote.is_none() && !style && c == '/' && !rest.starts_with("//") && word.is_none_or(|w| "(,=:[!&|?;{".contains(w));
+        if let Some(end) = value.then(|| expression(rest)).flatten() {
+            out.push_str(&rest[..end]);
             rest = &rest[end..];
             continue;
         }
@@ -132,7 +157,7 @@ fn started_by(path: &str, file: &[u8]) -> Vec<String> {
     let code = [".vjs_c", ".vts_c", ".vcss_c"].iter().any(|x| path.ends_with(x));
     let text = |bytes: &[u8]| {
         let text = String::from_utf8_lossy(bytes);
-        mentioned(&if code { without_comments(&text).into() } else { text })
+        mentioned(&if code { without_comments(&text, path.ends_with(".vcss_c")).into() } else { text })
     };
     let Ok(res) = Resource::parse(file) else { return text(file) };
     let mut all = Vec::new();
@@ -496,10 +521,16 @@ mod tests {
             r#"a("/*"); b("particles/new.vpcf")"#,
             r#"a("it\"s // so", "particles/new.vpcf")"#,
             "a('//'); b('é particles/new.vpcf')",
+            "s.split(/[/*]/); b('particles/new.vpcf')",
+            "x = /a/*2; b('particles/new.vpcf') /* */",
+            "x = a / b; c = d / e; b('particles/new.vpcf')",
         ];
         for text in kept {
             assert!(packs(NEW, text), "{text}");
         }
+        let style = |text| super::mentioned(&super::without_comments(text, true)).len();
+        assert_eq!(style("a { b: url( //x); c: url('particles/new.vpcf'); }"), 1);
+        assert_eq!(style("a { b: 1; // particles/new.vpcf\n // particles/new.vpcf\n }"), 0);
     }
 
     #[test]
