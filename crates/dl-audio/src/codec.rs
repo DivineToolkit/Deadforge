@@ -221,9 +221,8 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
     let fed: Vec<Vec<f32>> = chans.iter().map(|c| c.iter().map(|s| s * (32768.0 / 32767.0)).collect()).collect();
 
     let n = pcm.len();
-    let mut out: Vec<u8> = Vec::new();
     // The encoder writes into spare capacity, so reserve what it says it may need.
-    out.reserve(mp3lame_encoder::max_required_buffer_size(n));
+    let mut out: Vec<u8> = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(n));
     let written = if stereo {
         enc.encode(DualPcm { left: &fed[0], right: &fed[1] }, out.spare_capacity_mut())
     } else {
