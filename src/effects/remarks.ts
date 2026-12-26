@@ -1,5 +1,6 @@
 // What differs from the game, in the words of somebody who makes a mod: how much it changes the look and what to do.
 import { plainName } from "./classes.ts";
+import { standText } from "./info.ts";
 import type { EffectInfo, JointInfo, PartState, Playable, PointUse, Verdict } from "./info.ts";
 
 /** `same`: it should look right. `light`: brightness, colour or fine shading. `maybe`: it depends on the ability or the model.
@@ -133,8 +134,10 @@ export function inShort(info: EffectInfo | JointInfo, of: Verdict): string | nul
   if (of === "edited") return "You changed what plays. Your mod stays as it is.";
   if (of !== "close" && of !== "not") return null;
   const all = remarks(info);
-  const seen = all.filter((r) => r.look === (of === "close" ? "maybe" : "differs"));
-  if (seen.length) return seen[0].text + (seen.length > 1 ? ` And ${seen.length - 1} more.` : "");
+  const seen = all.filter((r) => r.look === (of === "close" ? "maybe" : "differs")).map((r) => r.text);
+  const carried = of === "close" && info.stand && standText(info);
+  if (carried) seen.push(carried);
+  if (seen.length) return seen[0] + (seen.length > 1 ? ` And ${seen.length - 1} more.` : "");
   if (of === "not") return brokenText(info.points.length > 0);
   return all.some((r) => r.look === "light") ? "Only its light or shading differs." : "It should look the same.";
 }

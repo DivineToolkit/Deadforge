@@ -97,6 +97,8 @@ test("the badge tells a small difference from one that is seen", () => {
   const moved = { ...lit, points: [{ ...point(1), from: "file" }] };
   assert.deepEqual([of(moved), /An ability can move it/.test(inShort(info(moved), "close"))], ["close", true]);
   assert.match(inShort(info(lit), "not"), /left out/, "a sprite without a number shows only while it plays");
+  const carried = info({ ...lit, stand: { ...point(0), follows: true, classes: ["C_OP_PositionLock"] } });
+  assert.match(inShort(carried, "close"), /^In the game it moves/);
   const both = { ...guess, points: [point(1)], system: ["It plays on a hero, and none is chosen."] };
   assert.equal(of(both), "not");
   assert.match(inShort(info(both), "not"), /not known here.* And 1 more\.$/);
