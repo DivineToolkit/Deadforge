@@ -156,6 +156,16 @@ fn an_outline_and_soft_edges_go_to_the_page() {
 }
 
 #[test]
+fn a_frame_says_where_the_effect_counts_as_being() {
+    let sort = |more: Vec<(&'static str, Node)>| {
+        let s = open(files([burst(3, GLOW), more].concat())).play().unwrap().unwrap();
+        frame(&s, 1).sort
+    };
+    assert_eq!(sort(vec![("m_nSortOverridePositionCP", int(0)), ("m_flDepthSortBias", num(2.5))]), [0.0, 0.0, 0.0, 2.5]);
+    assert_eq!(sort(vec![])[3], 0.0);
+}
+
+#[test]
 fn what_is_not_proven_of_one_that_multiplies_is_told() {
     let said = |mode, bends: bool| {
         let more = [vec![("m_nOutputBlendMode", int(mode))], if bends { vec![("m_bRefract", yes())] } else { vec![] }].concat();

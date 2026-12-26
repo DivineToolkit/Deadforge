@@ -273,13 +273,12 @@ export class Statues {
     this.bones.needsUpdate = true;
   }
 
-  /** `middle` of the sprites: the game compares how far it is with where the box of a model begins. */
-  place({ clip, eye }: View, middle: THREE.Vector3 | null = null) {
+  /** `sprites`: how far they count as being. The game compares it with where the box of a model begins. */
+  place({ clip, eye }: View, sprites = Infinity) {
     const near = ({ item: { model, matrix: m } }: Shown) => this.boxes[model].clone().applyMatrix4(PLACE.set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1)).distanceToPoint(eye);
     const [inTurn, rest] = [this.items.filter((i) => i.item.in_turn), this.items.filter((i) => !i.item.in_turn)];
     const [solid, apart] = [rest.filter((i) => !isClear(i)), rest.filter(isClear).map((i) => ({ ...i, far: near(i) }))];
     apart.sort((a, b) => b.far - a.far);
-    const sprites = middle?.distanceTo(eye) ?? Infinity;
     let used = 0;
     const put = (order: number, { item, first }: Shown) => {
       const { color, depth, veil, among } = this.dress[item.surface];
@@ -351,6 +350,7 @@ export class Cable {
     this.info = info;
     this.mesh = new THREE.Mesh(tube(Math.min(Math.max(info.sides ?? SIDES, 3), 64)), surfaceMaterial(surface, CABLE_VERTEX, picture, lamps, { apart: false }));
     this.mesh.frustumCulled = false;
+    this.mesh.material.userData.inScene = true;
   }
 
   light(by: readonly [number, number, number]) {

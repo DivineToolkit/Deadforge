@@ -182,7 +182,11 @@ mod tests {
         assert_eq!(of(false, "alpha", &[-1, 0, -5, 3, -4, -6], vec![]), Some(SMOKE), "what is switched off does not count");
         assert_eq!(of(true, "alpha", &[0, 5, 0, 1], vec![]), Some(Features { trail: true, ..BODY }), "a trail has no map of normals");
         assert_eq!(of(false, "add", &[0; 9], vec![]), Some(Features { layers: 4, ..NONE }));
-        assert_eq!(of(true, "alpha", &[0, 0, 6, 7, 8, 9], vec![]), Some(Features { motion: true, ..SMOKE }), "off by a later rule, and what it turned off stays so");
+        assert_eq!(
+            of(true, "alpha", &[0, 0, 6, 7, 8, 9], vec![]),
+            Some(Features { motion: true, ..SMOKE }),
+            "off by a later rule, and what it turned off stays so"
+        );
         assert_eq!(of(true, "alpha", &[0, 7, 8, 9], vec![]), Some(Features { harmonics: true, ..NONE }), "before a trail");
         assert_eq!(of(false, "alpha", &[0, 7, 8], vec![]), Some(NONE), "all three or none");
         let depth = || vec![("m_bDisableZBuffering", yes()), ("m_bReverseZBuffering", yes())];

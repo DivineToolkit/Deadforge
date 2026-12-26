@@ -336,8 +336,8 @@ impl Runner {
             let (drawn, systems) = (&self.drawn, &self.systems);
             let write = |o: &mut Vec<u8>| drawn.iter().zip(systems).map(|(d, s)| d.write(s.first, o)).sum();
             let broken = drawn.iter().map(Drawn::broken).sum();
-            let ended = self.state.is_finished();
-            out.add(&Head { tick: self.tick, seconds: self.state.seconds(), alive: &alive, ended, broken }, write);
+            let (ended, sort) = (self.state.is_finished(), self.state.sort());
+            out.add(&Head { tick: self.tick, seconds: self.state.seconds(), alive: &alive, ended, broken, sort }, write);
         }
         Ok(out.finish())
     }

@@ -112,8 +112,8 @@ type Draws = Pick<THREE.WebGLRenderer, "setRenderTarget" | "render" | "autoClear
 
 /** What is drawn before all that is seen through, and hides it. */
 const isSolid = (m: THREE.Material) => m.depthWrite && m.blending === THREE.NoBlending && !m.transparent;
-/** Of the layer over the scene, unless something bends the scene before it. */
-const liesOver = (m: THREE.Material) => !isSolid(m) && "part" in ((m as THREE.ShaderMaterial).uniforms ?? {});
+/** Of the layer over the scene. Where something bends the scene, not all can lie over it. */
+const liesOver = (m: THREE.Material, bent: boolean) => !isSolid(m) && !(bent && m.userData.inScene) && "part" in ((m as THREE.ShaderMaterial).uniforms ?? {});
 
 /** The scene that some layers bend. As in the game, particles behind such a layer are drawn into the scene first; then all that
  * bend take one copy of it; all other particles make a layer of their own, which is laid over the scene at last. */
@@ -175,7 +175,7 @@ export class Behind {
     const { autoClear } = renderer;
     const bends = (o: THREE.Mesh) => this.layers.has(o);
     const solid = (o: THREE.Mesh) => isSolid(o.material as THREE.Material);
-    const over = (o: THREE.Mesh) => liesOver(o.material as THREE.Material);
+    const over = (o: THREE.Mesh) => liesOver(o.material as THREE.Material, bent);
     const pass = (color: (o: THREE.Mesh) => boolean, depth: (o: THREE.Mesh) => boolean = () => false, area = false) => this.pass(renderer, scene, camera, { color, depth, area });
     try {
       if (bent) {
@@ -479,20 +479,8 @@ export function faint(model: THREE.Object3D, lamps: LampUniforms = lampUniforms(
   return model;
 }
 
-/** The middle of the box round all particles, or null without any. */
-export function middleOf(frame: Pick<Frame, "batches" | "models">): THREE.Vector3 | null {
-  const all = new THREE.Box3();
-  const round = (at: ArrayLike<number>, half: THREE.Vector3) => {
-    const middle = new THREE.Vector3().fromArray(at);
-    all.expandByPoint(middle.clone().sub(half)).expandByPoint(middle.add(half));
-  };
-  for (const b of frame.batches.filter((b) => b.count)) {
-    const { center, half } = bounds(b);
-    round(center, new THREE.Vector3(...half));
-  }
-  for (const { around } of frame.models.flatMap((m) => m.items)) round(around, new THREE.Vector3().setScalar(around[3]));
-  return all.isEmpty() ? null : all.getCenter(new THREE.Vector3());
-}
+/** How far a whole effect counts as being from `eye`. */
+export const farOff = ([x, y, z, more]: ArrayLike<number> & Iterable<number>, eye: THREE.Vector3) => Math.max(eye.distanceTo(new THREE.Vector3(x, y, z)) + more, 0);
 
 export class EffectScene {
   /** Something other than a new frame changed the picture. */
@@ -513,7 +501,6 @@ export class EffectScene {
   /** The models of what is seen, and of what only glows. */
   private statues: Statues[] = [];
   private turns = new Map<number, number>();
-  private middle: THREE.Vector3 | null = null;
   /** The lights of the frame, for all that they fall on. */
   private lamps = lampUniforms();
   private ground = new Floor(this.lamps);
@@ -673,7 +660,6 @@ export class EffectScene {
     setLamps(this.lamps, all(frame?.lights).flatMap((l) => l.lamps));
     this.ground.show(all(frame?.decals).flatMap((d) => d.marks));
     this.statues.forEach((s, glow) => s.show(all(frame?.models).filter((m) => this.glows.has(m.renderer) === !!glow).map((m) => ({ items: m.items, bones: m.bones, turn: this.turns.get(m.renderer) ?? 0 }))));
-    this.middle = frame && middleOf(frame);
     this.stale = true;
   }
 
@@ -712,7 +698,7 @@ export class EffectScene {
     const forward = toGame(this.camera.getWorldDirection(new THREE.Vector3())).normalize();
     const up = toGame(new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion)).normalize();
     for (const s of [this.ground, ...this.cables]) s.place({ clip, eye });
-    for (const s of this.statues) s.place({ clip, eye }, this.middle);
+    for (const s of this.statues) s.place({ clip, eye }, this.frame ? farOff(this.frame.sort, eye) : undefined);
     for (const l of this.layers) l.place(clip, eye, forward, up, this.camera.projectionMatrix.elements[5]);
     putInOrder(this.layers);
     for (const [i, scene, target] of [[0, this.scene, this.finish.frame], [1, this.glow, this.finish.glow]] as const) {

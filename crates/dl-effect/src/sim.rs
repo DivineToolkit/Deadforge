@@ -676,6 +676,12 @@ impl Play {
         self.0.systems().into_iter().map(engine::Sim::count).collect()
     }
 
+    /// Where the whole effect counts as being among others, and what is added to how far that is.
+    pub fn sort(&self) -> [f32; 4] {
+        let [x, y, z] = self.0.sort_place();
+        [x, y, z, self.0.program().definition().sort_bias]
+    }
+
     pub fn is_finished(&self) -> bool {
         self.0.is_finished()
     }
@@ -1186,10 +1192,10 @@ mod tests {
             ..Drawn::default()
         };
         let mut f = Frames::new(7);
-        f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0 }, |_| 0);
-        f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5 }, |o| drawn.write(4, o));
+        f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0, sort: [0.0; 4] }, |_| 0);
+        f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5, sort: [1.0, 2.0, 3.0, -4.0] }, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v10.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v11.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

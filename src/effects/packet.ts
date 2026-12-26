@@ -1,6 +1,6 @@
 // The binary replies of `crates/dl-effect`: frames of records, textures and models. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x41584644; // "DFXA"
+const FRAMES = 0x42584644; // "DFXB"
 const TEXTURE = 0x31544644; // "DFT1"
 const MODEL = 0x324d4644; // "DFM2"
 
@@ -75,6 +75,8 @@ export type Frame = {
   finished: boolean;
   /** Sprites and strips left out: their colour, place or direction is no number. */
   broken: number;
+  /** Where the whole effect counts as being when the game draws far to near, then what it adds to how far that is. */
+  sort: Float32Array<ArrayBuffer>;
   /** Particles alive in each of the systems that play together. */
   systems: number[];
   batches: Batch[];
@@ -118,6 +120,7 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
     const alive = r.u32();
     const finished = r.u32() === 1;
     const broken = r.u32();
+    const sort = r.floats(4);
     const systems = Array.from({ length: r.u32() }, () => r.u32());
     const batches: Batch[] = [];
     const models: ModelBatch[] = [];
@@ -160,7 +163,7 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
       const floats = r.floats(records * layout.floats);
       batches.push({ renderer, params, textures: own, layout, strip, count: records, floats, bytes: new Uint8Array(buf, floats.byteOffset, floats.byteLength) });
     }
-    frames.push({ tick, time, alive, finished, broken, systems, batches, models, cables, lights, decals });
+    frames.push({ tick, time, alive, finished, broken, sort, systems, batches, models, cables, lights, decals });
   }
   r.end();
   return { generation, frames };

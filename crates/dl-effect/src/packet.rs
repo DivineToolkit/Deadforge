@@ -1,7 +1,8 @@
 //! The binary replies to the page, little-endian and 4-byte aligned; `src/effects/packet.ts` reads them.
 //!
 //! Frames: magic, generation, number of frames; per frame: tick, seconds (f32), particles alive, 1 when ended, sprites and
-//! strips left out for a value that is no number, number of systems, particles alive in each, number of batches; per batch:
+//! strips left out for a value that is no number, where the whole effect counts as being when the game draws far to near and what
+//! it adds to how far that is (four floats), number of systems, particles alive in each, number of batches; per batch:
 //! its kind, renderer, number of textures, number of records. Sprites (0) and strips (1): [`PARAMS`] floats, for strips the
 //! number of particles and what is added to and multiplies v, [`TEXTURE_PARAMS`] floats a texture, then the records: 76
 //! bytes each, 148 for strips. Models (2) have a number of bones in place of the textures: what moves each from where it
@@ -22,7 +23,7 @@
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
-pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXA");
+pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXB");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
 pub const MODEL: u32 = u32::from_le_bytes(*b"DFM2");
 /// Floats a batch holds for its renderer.
@@ -56,6 +57,8 @@ pub(crate) struct Head<'a> {
     pub alive: &'a [usize],
     pub ended: bool,
     pub broken: usize,
+    /// Where the effect counts as being among others, and what is added to how far that is.
+    pub sort: [f32; 4],
 }
 
 /// Several frames in one reply.
@@ -79,7 +82,9 @@ impl Frames {
     pub fn add(&mut self, h: &Head<'_>, write: impl FnOnce(&mut Vec<u8>) -> usize) {
         put_u32(&mut self.out, h.tick);
         put_f32s(&mut self.out, &[h.seconds]);
-        [h.alive.iter().sum(), h.ended.into(), h.broken, h.alive.len()].into_iter().for_each(|v: usize| put_u32(&mut self.out, v as u32));
+        [h.alive.iter().sum(), h.ended.into(), h.broken].into_iter().for_each(|v: usize| put_u32(&mut self.out, v as u32));
+        put_f32s(&mut self.out, &h.sort);
+        put_u32(&mut self.out, h.alive.len() as u32);
         h.alive.iter().for_each(|n| put_u32(&mut self.out, *n as u32));
         let at = self.out.len();
         put_u32(&mut self.out, 0);

@@ -5,7 +5,7 @@ import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
 import { BEFORE, BEHIND, boneRows, Cable, CABLES, Statues, surfaceFragment, TURNS, UNDER } from "../src/effects/solids.ts";
 import { lampUniforms } from "../src/effects/shaders.ts";
 import { Floor, setLamps } from "../src/effects/floor.ts";
-import { Behind, EffectScene, faint, LIGHTS, Layer, middleOf, putInOrder, Uploads } from "../src/effects/scene.ts";
+import { Behind, EffectScene, faint, LIGHTS, Layer, farOff, putInOrder, Uploads } from "../src/effects/scene.ts";
 
 const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
@@ -90,9 +90,10 @@ test("what is behind something that bends is drawn first, what lies before it la
   const twin = new THREE.Mesh(solid.geometry, solid.material);
   const [grid, hidden] = [mesh({ transparent: true, depthWrite: false }), mesh({})];
   hidden.visible = false;
+  const cable = new Cable(renderer({ draws: "cables" }), surface({ alpha: "blend" }), () => null, { ...lampUniforms(), ...behind.parts }).mesh;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(1, 1, 1);
-  const all = { layer: layer.mesh, other: other.mesh, times: times.mesh, solid, twin, grid, hidden };
+  const all = { layer: layer.mesh, other: other.mesh, times: times.mesh, solid, twin, grid, cable, hidden };
   scene.add(...Object.values(all));
   const state = () => [Object.values(all).map((m) => [m.visible, m.material, m.material.colorWrite]), scene.background?.r, behind.part.value];
   const seen = [];
@@ -112,14 +113,14 @@ test("what is behind something that bends is drawn first, what lies before it la
   const picture2 = { width: 4, height: 2, texture: { type: THREE.HalfFloatType } };
   const draw = () => behind.draw(drawer, scene, new THREE.Camera(), picture2);
   draw();
-  assert.deepEqual([seen.length, seen[0].color, seen[0].part, behind.bending.value], [1, ["layer", "other", "times", "solid", "twin", "grid"], 0, null], "nothing bends: all at once");
+  assert.deepEqual([seen.length, seen[0].color, seen[0].part, behind.bending.value], [1, ["layer", "other", "times", "solid", "twin", "grid", "cable"], 0, null], "nothing bends: all at once");
   seen.length = copies = 0;
   layer.mesh.geometry.instanceCount = 1;
   const before = state();
   draw();
   assert.deepEqual(seen, [
     { to: "area", part: 0, clears: true, back: undefined, color: ["layer"], depth: ["solid", "twin"] },
-    { to: "frame", part: 1, clears: true, back: 1, color: ["other", "times", "solid", "twin", "grid"], depth: [] },
+    { to: "frame", part: 1, clears: true, back: 1, color: ["other", "times", "solid", "twin", "grid", "cable"], depth: [] },
     { to: "frame", part: 1, clears: false, back: undefined, color: ["layer"], depth: [] },
     { to: "over", part: 2, clears: true, back: undefined, color: ["other"], depth: ["solid", "twin"] },
     { to: "frame", lays: true, clears: false },
@@ -147,7 +148,7 @@ test("what is behind something that bends is drawn first, what lies before it la
   draw();
   assert.deepEqual(seen, [
     { to: "frame", part: 0, clears: true, back: 1, color: ["times", "solid", "twin", "grid"], depth: [] },
-    { to: "over", part: 0, clears: true, back: undefined, color: ["other", "largest"], depth: ["solid", "twin"] },
+    { to: "over", part: 0, clears: true, back: undefined, color: ["other", "cable", "largest"], depth: ["solid", "twin"] },
     { to: "frame", lays: true, clears: false },
   ], "a maximum counts among the particles alone");
   const { blendEquation, blendEquationAlpha, blendDstAlpha } = largest.mesh.material;
@@ -260,17 +261,17 @@ test("what hides others is drawn first, then what is seen through, far to near",
   assert.ok(s.group.children[0].matrixWorld.determinant() < 0, "a mirrored one shows its other side");
 });
 
-test("a model that is seen through lies over sprites whose middle is farther than its box", () => {
+test("a model that is seen through lies over sprites that count as farther than its box", () => {
   const ball = { ...piece, places: new Float32Array([-9, -9, -9, 9, 9, 9, 0, 0, 0]) };
   const s = new Statues([[ball]], [surface({ alpha: "blend" }), surface()], () => null, lampUniforms());
   s.show([{ items: [item(0, 50), item(0, 61), item(0, 0, { matrix: new Float32Array([2, 0, 0, 60, 0, 2, 0, 0, 0, 0, 2, 0]) }), item(1, 50)], bones: still, turn: 0 }, { items: [item(1, 70, { in_turn: true })], bones: still, turn: 2 }]);
-  const drawn = (middle) => (s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() }, middle), s.group.children.map((m) => (m.onBeforeRender(), [m.renderOrder, m.material.uniforms.rows.value[3]])));
+  const drawn = (far) => (s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() }, far), s.group.children.map((m) => (m.onBeforeRender(), [m.renderOrder, m.material.uniforms.rows.value[3]])));
   // They begin at 41, 52 and 42.
-  assert.deepEqual(drawn(new THREE.Vector3(50, 0, 0)), [[0, 50], [TURNS + 2, 70], [BEHIND, 61], [BEFORE, 60], [BEFORE, 50]]);
+  assert.deepEqual(drawn(50), [[0, 50], [TURNS + 2, 70], [BEHIND, 61], [BEFORE, 60], [BEFORE, 50]]);
   assert.deepEqual([s.group.children[1].material.transparent, s.group.children[1].material.depthWrite], [true, true], "what hides others waits for its turn too");
-  assert.deepEqual(drawn(null).slice(2).map(([o]) => o), [BEFORE, BEFORE, BEFORE]);
+  assert.deepEqual(drawn().slice(2).map(([o]) => o), [BEFORE, BEFORE, BEFORE]);
   s.show([{ items: [item(1, 50, { tint: new Float32Array([1, 1, 1, 0.5]) })], bones: still, turn: 2 }]);
-  assert.deepEqual(drawn(new THREE.Vector3(50, 0, 0)).slice(0, 1), [[BEFORE, 50]], "fading gives no turn");
+  assert.deepEqual(drawn(50).slice(0, 1), [[BEFORE, 50]], "fading gives no turn");
   assert.ok(0 < UNDER && UNDER < BEHIND && BEHIND < CABLES && CABLES < TURNS && TURNS < BEFORE);
 });
 
@@ -298,16 +299,9 @@ test("a bone's turn, place and size make its matrix", () => {
   like.forEach((v, i) => assert.ok(Math.abs(rows[12 + i] - v) < 1e-5));
 });
 
-test("the middle of what plays is that of the box round it", () => {
-  const b = batch(2, []);
-  [[0, 1], [10, 3]].forEach(([x, r], i) => {
-    b.floats[i * SPRITE.floats + SPRITE.places[0]] = x;
-    b.floats[i * SPRITE.floats + SPRITE.radii[0]] = r;
-  });
-  const at = (frame) => middleOf(frame)?.toArray() ?? null;
-  assert.equal(at({ batches: [], models: [] }), null);
-  assert.deepEqual(at({ batches: [b], models: [] }), [6, 0, 0]);
-  assert.deepEqual(at({ batches: [], models: [{ items: [item(0, 7)] }] }), [7, 0, 0]);
+test("a whole effect counts as being where the game says, with its bias", () => {
+  const eye = new THREE.Vector3(3, 4, 0);
+  assert.deepEqual([[3, 4, 7, 0], [3, 4, 7, 2.5], [3, 4, 7, -50]].map((sort) => farOff(new Float32Array(sort), eye)), [7, 9.5, 0]);
 });
 
 test("a surface names only what it needs", () => {

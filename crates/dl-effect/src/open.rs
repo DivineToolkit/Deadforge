@@ -252,10 +252,6 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     judge_following(&mut lists, animated, lost);
     renderers.sort_by_key(|r| r.index);
     if let Some(l) = lists.last_mut() {
-        if is_moved_in_order(&now) {
-            let drawn = l.parts.iter_mut().filter(|p| renderers.iter().any(|r| r.index == first + p.index));
-            drawn.for_each(|p| lower(p, PartState::About, "the file moves the effect before or behind what else is seen through; that is left out".into()));
-        }
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
     }
     Opened { system: System { props, first }, lists, renderers }
@@ -265,13 +261,6 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
 /// one is seen through, and one moves.
 pub(crate) fn has_turn(s: &ModelSettings, moves: bool, clear: bool) -> bool {
     !s.apart && (s.always_in_turn || moves && (s.interleaved || clear))
-}
-
-/// Whether the file moves the whole effect in the game's order of what is seen through.
-fn is_moved_in_order(file: &ParticleFile) -> bool {
-    let system = file.system();
-    let bias = system.get("m_flDepthSortBias").and_then(|v| v.as_f64()).is_some_and(|b| b != 0.0);
-    bias || system.get("m_nSortOverridePositionCP").and_then(|v| v.as_i64()).is_some_and(|p| p >= 0)
 }
 
 /// Seen as a glow alone.

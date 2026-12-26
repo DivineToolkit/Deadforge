@@ -133,6 +133,7 @@ pub struct Frame {
     pub ages: Vec<f32>,
     /// How far each batch bends what is behind it.
     pub bends: Vec<f32>,
+    pub sort: [f32; 4],
 }
 
 /// The generation and the frames of a reply, which must have no byte too many.
@@ -147,6 +148,7 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
     let mut frames = Vec::new();
     for _ in 0..count {
         let (tick, seconds, all, ended, broken) = (next(), f32::from_bits(next()), next(), next() == 1, next());
+        let sort = std::array::from_fn(|_| f32::from_bits(next()));
         let alive: Vec<u32> = (0..next()).map(|_| next()).collect();
         assert_eq!(alive.iter().sum::<u32>(), all);
         let batches = next();
@@ -165,7 +167,7 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
             }
             found.push((renderer, records));
         }
-        frames.push(Frame { tick, seconds, alive, ended, broken, batches: found, sizes, places, ages, bends });
+        frames.push(Frame { tick, seconds, alive, ended, broken, batches: found, sizes, places, ages, bends, sort });
     }
     assert_eq!(at, b.len());
     (generation, frames)
