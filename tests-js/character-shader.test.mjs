@@ -140,6 +140,11 @@ test("glass colours what lies behind it and gets its own way back", async () => 
   assert.match(plain.fragmentShader, /#include <transmission_fragment>/);
 });
 
+test("reflections are as bright as the light around a character", async () => {
+  const { shader } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {});
+  assert.match(shader.fragmentShader, /indirectSpecular \*= dfAll \/ max\(dot\(iblIrradiance, .*\) \* RECIPROCAL_PI, 1e-4\)/);
+});
+
 test("glass bends and blurs as its material says", async () => {
   const seen = async vectors => (await compiled({ F_USE_NPR_LIGHTING: 1 }, vectors, {}, { transmission: 0.9 }, MeshPhysicalMaterial)).shader.uniforms.dfSeen.value.toArray();
   assert.deepEqual(await seen({ "seen through": [0.1, 0.007, 0.01, 0.25] }), [0.1, 0.007, 0.01, 0.25]);

@@ -217,6 +217,8 @@ const lights = (matte: boolean, through: string) => `
   vec3 dfDim = ((2.0404 * dfBase - 0.3324) * dfOpen - (4.7951 * dfBase - 0.6417)) * dfOpen + (2.7552 * dfBase + 0.6903);
   reflectedLight.indirectDiffuse = dfAll * mix(vec3(1.0), dfDim * dfOpen, ${num(PLAIN)}) * material.diffuseColor;
   ${matte ? "reflectedLight.directSpecular *= dfShine;\n  reflectedLight.indirectSpecular *= dfShine;" : ""}
+  // What the place reflects is as bright as the light around the character, whatever the place is.
+  reflectedLight.indirectSpecular *= dfAll / max(dot(iblIrradiance, vec3(0.2125, 0.7154, 0.0721)) * RECIPROCAL_PI, 1e-4);
 `;
 
 const tone = (fragment: string) => fragment.replace("#include <lights_physical_pars_fragment>",
