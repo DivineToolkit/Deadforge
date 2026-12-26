@@ -9,6 +9,7 @@ use s2_particle_sim::Transform;
 use s2_resource::FourCC;
 
 use crate::body::attached;
+use crate::figure;
 use crate::motion::list;
 
 /// What a sequence shows.
@@ -45,6 +46,8 @@ pub(crate) struct Clips {
     stored: Option<EmbeddedAnimations>,
     sequences: Vec<Sequence>,
     bones: Vec<Bone>,
+    /// Those that hold a vertex, as the model's packet numbers them.
+    holding: Vec<u16>,
     /// The bones, each after its parent.
     order: Vec<usize>,
     names: HashMap<String, usize>,
@@ -86,12 +89,13 @@ impl Clips {
         order.sort_by_cached_key(|i| depth(*i));
         let names = skeleton.iter().enumerate().rev().map(|(i, b)| (b.name.to_ascii_lowercase(), i)).collect();
         let attachments = model.attachments().map_err(|e| e.to_string())?.into_iter().map(|a| (a.key.to_ascii_lowercase(), a)).collect();
-        Ok(Clips { stored, sequences, bones, order, names, attachments })
+        let holding = figure::bones(&model).map_err(|e| e.to_string())?;
+        Ok(Clips { stored, sequences, bones, holding, order, names, attachments })
     }
 
-    /// How many bones it has.
+    /// How many bones [`Self::moves`] gives.
     pub fn count(&self) -> usize {
-        self.bones.len()
+        self.holding.len()
     }
 
     /// The number of the sequence with this name, or without one of the first that stands for the activity.
@@ -149,13 +153,16 @@ impl Clips {
         Some(out)
     }
 
-    /// What moves the meshes from where they were built to where the bones are: three rows of four a bone.
+    /// What moves the meshes from where they were built to where the bones are: three rows of four for each bone that
+    /// holds a vertex.
     pub fn moves(&self, places: &[Transform]) -> Vec<[f32; 12]> {
-        let rows = |(b, at): (&Bone, &Transform)| {
-            let [x, y, z] = at.then(back(&b.bind)).matrix();
+        let rows = |bone: &u16| {
+            let i = usize::from(*bone);
+            let moved = self.bones.get(i).zip(places.get(i)).map_or(Transform::IDENTITY, |(b, at)| at.then(back(&b.bind)));
+            let [x, y, z] = moved.matrix();
             [x, y, z].concat().try_into().unwrap_or_default()
         };
-        self.bones.iter().zip(places).map(rows).collect()
+        self.holding.iter().map(rows).collect()
     }
 
     /// An attachment, by its name in small letters, when the bones are there.
@@ -209,7 +216,7 @@ mod tests {
     fn clips(sequences: Vec<Sequence>) -> Clips {
         let turned = Transform { position: [10.0, 0.0, 5.0], rotation: [0.0, 0.0, 0.5_f32.sqrt(), 0.5_f32.sqrt()], scale: 2.0 };
         let bones = vec![Bone { parent: None, rest: turned, stored: None, bind: turned }];
-        Clips { stored: None, sequences, bones, order: vec![0], names: HashMap::from([("hand".into(), 0)]), attachments: BTreeMap::new() }
+        Clips { stored: None, sequences, bones, holding: vec![0], order: vec![0], names: HashMap::from([("hand".into(), 0)]), attachments: BTreeMap::new() }
     }
 
     fn sequence(name: &str, looping: bool, shows: Shows) -> Sequence {
@@ -238,6 +245,8 @@ mod tests {
         let bind = c.bones[0].bind;
         assert!(near(at(bind, [3.0, 4.0, 5.0]), [3.0, 4.0, 5.0]));
         assert!(near(at(Transform { position: [11.0, 0.0, 5.0], ..bind }, [3.0, 4.0, 5.0]), [4.0, 4.0, 5.0]));
+        let few = Clips { holding: Vec::new(), ..clips(Vec::new()) };
+        assert!(few.moves(&[bind]).is_empty() && few.count() == 0, "a bone that holds nothing is not sent");
         assert!(near(at(Transform { scale: 4.0, ..bind }, [10.0, 1.0, 5.0]), [10.0, 2.0, 5.0]));
     }
 

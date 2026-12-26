@@ -1,6 +1,6 @@
 //! The models that particles are drawn as: which parts they have, and those parts for the graphics card.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use s2_model::{Draw, Model};
@@ -151,37 +151,55 @@ pub(crate) fn packet(vmdl: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 fn write(model: &Model<'_>) -> s2_model::Result<Vec<u8>> {
-    let pieces = pieces(model)?;
+    let pieces = parts(model)?;
+    let holding = holding(&pieces);
+    // Frames hold only those bones.
+    let place = |bone: u16| holding.binary_search(&bone).unwrap_or(0) as u16;
     let mut out = Vec::new();
     [MODEL, pieces.len() as u32].into_iter().for_each(|v| put_u32(&mut out, v));
-    for (_, draws) in &pieces {
-        let parts = model.parts(draws)?;
+    for parts in &pieces {
         let count = |f: fn(&s2_model::Part) -> usize| parts.iter().map(f).sum::<usize>() as u32;
         put_u32(&mut out, count(|p| p.positions.len()));
         put_u32(&mut out, count(|p| p.triangles.len() * 3));
         let bends = parts.iter().any(|p| p.influences > 0);
         put_u32(&mut out, bends.into());
         parts.iter().flat_map(|p| &p.positions).for_each(|v| put_f32s(&mut out, v));
-        for p in &parts {
+        for p in parts {
             (0..p.positions.len()).for_each(|i| put_f32s(&mut out, p.normals.get(i).unwrap_or(&[0.0, 0.0, 1.0])));
         }
-        for p in &parts {
+        for p in parts {
             (0..p.positions.len()).for_each(|i| put_f32s(&mut out, p.uv0.get(i).unwrap_or(&[0.0; 2])));
         }
-        for p in &parts {
+        for p in parts {
             (0..p.positions.len()).for_each(|i| out.extend(p.colors.get(i).map_or([255; 4], |c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))));
         }
         for held in parts.iter().filter(|_| bends).flat_map(holds) {
-            held.iter().for_each(|(bone, _)| out.extend(bone.to_le_bytes()));
+            held.iter().for_each(|(bone, _)| out.extend(place(*bone).to_le_bytes()));
             out.extend(held.map(|(_, weight)| weight));
         }
         let mut first = 0;
-        for p in &parts {
+        for p in parts {
             p.triangles.iter().flatten().for_each(|i| put_u32(&mut out, first + i));
             first += p.positions.len() as u32;
         }
     }
     Ok(out)
+}
+
+/// What each piece is made of.
+fn parts(model: &Model<'_>) -> s2_model::Result<Vec<Vec<s2_model::Part>>> {
+    pieces(model)?.iter().map(|(_, draws)| model.parts(draws)).collect()
+}
+
+/// The bones that hold a vertex, in order.
+fn holding(pieces: &[Vec<s2_model::Part>]) -> Vec<u16> {
+    let all: BTreeSet<u16> = pieces.iter().flatten().flat_map(holds).flatten().filter(|(_, w)| *w > 0).map(|(bone, _)| bone).collect();
+    all.into_iter().collect()
+}
+
+/// The bones that [`packet`] numbers, by their numbers in the model.
+pub(crate) fn bones(model: &Model<'_>) -> s2_model::Result<Vec<u16>> {
+    Ok(holding(&parts(model)?))
 }
 
 /// For each vertex the four bones that hold it most, and how much.
@@ -430,6 +448,15 @@ impl Figures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_bones_that_hold_a_vertex_count() {
+        let mut p = s2_model::Part::default();
+        (p.positions, p.influences) = (vec![[0.0; 3]; 2], 5);
+        p.joints = vec![9, 4, 7, 1, 2, 4, 30, 0, 0, 0];
+        p.weights = vec![0.3, 0.3, 0.2, 0.15, 0.05, 0.999, 0.001, 0.0, 0.0, 0.0];
+        assert_eq!(holding(&[vec![p]]), [1, 4, 7, 9], "neither the fifth nor one that hardly holds");
+    }
 
     #[test]
     fn a_matrix_gives_back_what_made_it() {

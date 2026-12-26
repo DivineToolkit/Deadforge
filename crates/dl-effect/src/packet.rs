@@ -5,7 +5,7 @@
 //! batch: its kind, renderer, number of textures, number of records. Sprites (0) and strips (1): [`PARAMS`] floats, for strips
 //! the number of particles and what is added to and multiplies v, [`TEXTURE_PARAMS`] floats a texture, then the records: 76
 //! bytes each, 148 for strips. Models (2) have a number of bones in place of the textures: what moves each from where it was
-//! built, three rows of four floats; then a record for each piece of a model: model, piece, surface, 1 when it is drawn in
+//! built, three rows of four floats, of each model only those that hold a vertex; then a record for each piece of a model: model, piece, surface, 1 when it is drawn in
 //! its turn among the sprites, the place of its first bone counted from 1 (0 when it stands as it was built), then as floats its
 //! place (three rows of four), its colour, the middle and reach of the model, [`SURFACE_VALUES`] of the surface. Cables (3):
 //! repeats round and along, what is added round and along, `SURFACE_VALUES`, then records as for strips. Lights (4), [`LAMP`] floats a record:
@@ -16,7 +16,7 @@
 //! how softly the alpha cuts, strength of colour and glow, whether only what faces the middle has it, greyness.
 //!
 //! Model: magic, number of pieces; for each piece: number of vertices and of indices, 1 when bones hold it, places, normals
-//! and texture coordinates as floats, colours in bytes, for each vertex four bones (u16) and how much each holds (u8), indices.
+//! and texture coordinates as floats, colours in bytes, for each vertex four bones (u16, counted among those that hold a vertex) and how much each holds (u8), indices.
 //!
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
