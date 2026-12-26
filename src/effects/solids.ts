@@ -14,7 +14,7 @@ const flow = (f: number) => {
   return `vec2(dot(${v3(at)}, vec3(uv, 1.0)), dot(${v3(at + 3)}, vec3(uv, 1.0)))`;
 };
 
-/** Bones in one line of their texture, three texels each. */
+/** Bones in one line of their texture, three texels each: the rows of a matrix. */
 export const BONES_ACROSS = 256;
 const ROWS = 12;
 
