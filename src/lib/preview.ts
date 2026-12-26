@@ -1,5 +1,5 @@
-/** A place in an ability whose data names the open effect. `class`: of the part of the ability it stands in. `changed`: the game names another one there. */
-export type Preview = { ability: string; field: string; class: string; changed: boolean };
+/** A place in an ability whose data names the open effect. `class`: of the part of the ability it stands in. `changed`: the game names another one there. `quick`: the quick cast setting with which it plays, if only with one. */
+export type Preview = { ability: string; field: string; class: string; changed: boolean; quick?: "on" | "off" };
 
 const id = (p: Preview) => `${p.ability} ${p.field}`;
 const last = (p: Preview) => p.field.split("/").pop() ?? "";
@@ -31,9 +31,15 @@ const WHEN: Record<string, string> = {
   m_skillshotMissParticle: " when a cast is refused, for example without a target or out of range",
 };
 
+const QUICK = {
+  on: " It plays only for a player who has quick cast on for this ability.",
+  off: " It shows only for a player who has set this ability to be aimed first, without quick cast.",
+};
+
 /** `all`: how many places in the ability data start this effect. */
 export function previewText(p: Preview, name: string, all: number): string {
-  const others = last(p) === "m_previewParticle" ? " Other players may still see the game's own effect." : "";
+  const quick = p.quick ? QUICK[p.quick] : "";
+  const others = quick + (last(p) === "m_previewParticle" ? " Other players may still see the game's own effect." : "");
   if (p.changed) return `${name} plays this file of your mod, not the game's own effect.${others} For that your mod holds the game's whole ability data as it was when you packed it: after a game update, open your saved changes and pack the mod again.`;
   const shared = all > 1 ? "The same file is started in other places too, so a change here shows there as well. " : "";
   const when = WHEN[last(p)] ?? (/preview/i.test(p.field) ? " while you aim" : "");

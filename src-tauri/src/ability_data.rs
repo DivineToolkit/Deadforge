@@ -110,35 +110,112 @@ const NOT_IN: [(&str, &[&str]); 3] = [
 /// What becomes of the effect that an ability names at a place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
-    /// The client starts it by its name.
-    Client,
+    /// The client starts it by its name, for some only with a setting of the player.
+    Client(Option<Quick>),
     /// The client would, but the rest of the ability never lets it. With the reason.
     Idle(&'static str),
     /// The server starts it, as far as is known.
     Server,
 }
 
-const NO_ARC: &str = "your game draws this arc only for an ability that throws something";
-const NO_MISS: &str = "your game plays this effect only when a cast is refused, and only for an ability that is aimed at a unit";
+/// The quick cast setting with which an effect plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quick {
+    On,
+    Off,
+}
+
+const NOT_HELD: &str = "your game shows this only while a player holds the ability ready to aim, and this one is never held so";
+const NO_ARC: &str = "your game draws this arc only for an ability that throws something and has a targeting shape";
+const NO_SHAPE: &str = "your game shows this only for an ability whose targeting shape is the one in the field's name";
+const NO_UNIT: &str = "your game shows this only for an ability that is aimed at a unit";
+const NO_MISS: &str =
+    "your game plays this effect only when the cast of an ability is refused for want of a target or a valid spot, and that does not happen with this one";
+const NO_RING: &str = "your game draws this ring only when the ability's SpottedRadius is above 0";
+
+/// Classes that take their ability in hand by themselves.
+const TAKES_ITSELF: [&str; 8] = [
+    "ability_artist_inkbrush",
+    "ability_lash_flog",
+    "ability_scrap_blast",
+    "ability_unicorn_dazzlingorb",
+    "ability_unicorn_radiantblast",
+    "citadel_ability_fissure_wall",
+    "citadel_ability_werewolf_frenzy",
+    "drifter_blood_blast",
+];
+/// Classes that refuse a cast for reasons of their own.
+const REFUSES_ITSELF: [&str; 6] =
+    ["ability_trapper_webwall", "ability_wrecker_salvage", "cosmetic_voting_poster", "fathom_reefdweller_harpoon", "upgrade_aoe_root", "viscous_telepunch"];
 
 /// The place `field`, in an object of the class `class`, of an ability whose own values `own` gives.
 fn place(field: &str, class: &str, own: &dyn Fn(&str) -> String) -> Place {
     let last = field.rsplit('/').next().unwrap_or(field);
     let of = |all: &[(&str, &[&str])]| all.iter().any(|(f, classes)| *f == last && classes.contains(&class));
     let modifier = field.contains('/') && class.contains("modifier") && OF_MODIFIER.contains(&last);
-    let behaves = |b: &str| own("m_AbilityBehaviorsBits").split('|').any(|x| x.trim() == b);
     if !(OF_ABILITY.contains(&field) || modifier || of(&OF_CLASS)) || of(&NOT_IN) {
-        Place::Server
-    } else if field == ARC && (!behaves("CITADEL_ABILITY_BEHAVIOR_PROJECTILE") || class == "ability_baba_hexing_brew_throw") {
-        Place::Idle(NO_ARC)
-    } else if field == MISS
-        && !["CITADEL_ABILITY_TARGETING_LOCATION_UNIT", "CITADEL_ABILITY_TARGETING_LOCATION_MINIMAP_UNIT"]
-            .contains(&own("m_eAbilityTargetingLocation").as_str())
-        && !behaves("CITADEL_ABILITY_BEHAVIOR_ALWAYS_PREVIEW_RADIUS")
-    {
-        Place::Idle(NO_MISS)
-    } else {
-        Place::Client
+        return Place::Server;
+    }
+    condition(field, class, own).map_or_else(Place::Idle, Place::Client)
+}
+
+/// What else the client asks of the ability before it starts the effect at `field`, or why it never does.
+fn condition(field: &str, class: &str, own: &dyn Fn(&str) -> String) -> Result<Option<Quick>, &'static str> {
+    let is = |key: &str, kind: &str, names: &[&str]| {
+        own(key).strip_prefix("CITADEL_ABILITY_").and_then(|v| v.strip_prefix(kind)).is_some_and(|v| names.contains(&v))
+    };
+    let behaves = |b: &str| own("m_AbilityBehaviorsBits").split('|').any(|x| x.trim().strip_prefix("CITADEL_ABILITY_BEHAVIOR_") == Some(b));
+    let cast = |names: &[&str]| is("m_eAbilityActivation", "ACTIVATION_", names);
+    let shape = |names: &[&str]| is("m_eAbilityTargetingShape", "TARGETING_SHAPE_", names);
+    let location = |names: &[&str]| is("m_eAbilityTargetingLocation", "TARGETING_LOCATION_", names);
+    // The player's setting then takes the place of the activation.
+    let quick = behaves("CAN_SET_QUICK_CAST") && own("m_eAbilityType") != "EAbilityType_Innate";
+    let held = || {
+        let toggle = behaves("WEAPON_TOGGLE");
+        let ready = cast(&["PRESS", "PRESS_TOGGLE", "ON_BUTTON_RELEASE", "INSTANT_CAST_ON_BUTTON_RELEASE"]) && !toggle;
+        if ready || behaves("IS_PRIMARY_WEAPON") || TAKES_ITSELF.contains(&class) {
+            Ok(None)
+        } else if quick && !toggle {
+            Ok(Some(Quick::Off))
+        } else {
+            Err(NOT_HELD)
+        }
+    };
+    let channelled = behaves("CHANNELLED");
+    // While it is channelled the game looks for targets only with this.
+    let aimed = || if channelled && own("m_bShowTargetingPreviewWhileChanneling") == "true" { Ok(None) } else { held() };
+    let need = |ok: bool, why| if ok { Ok(()) } else { Err(why) };
+    match field {
+        "m_previewParticle" if channelled => Ok(None),
+        "m_previewParticle" => held(),
+        ARC => {
+            let shaped = shape(&["SPHERE", "LINE", "CIRCLE", "CONE", "CAPSULE"]);
+            need(behaves("PROJECTILE") && shaped && class != "ability_baba_hexing_brew_throw", NO_ARC)?;
+            aimed()
+        }
+        "m_AOEPreviewParticleOverride" => need(shape(&["CIRCLE"]), NO_SHAPE).and_then(|()| aimed()),
+        "m_ConePreviewParticleOverride" => need(shape(&["CONE"]), NO_SHAPE).and_then(|()| aimed()),
+        "m_LinePreviewParticleOverride" => need(shape(&["LINE"]), NO_SHAPE).and_then(|()| aimed()),
+        DEPLOYED => aimed(),
+        "m_TargetingPreviewParticle" if class == "ability_deadpack_rocketeer" => Ok(None),
+        "m_TargetingPreviewParticle" => {
+            let by = held()?;
+            need(quick || !cast(&["INSTANT_CAST_ON_BUTTON_RELEASE"]), NOT_HELD)?;
+            need(class == "citadel_ability_void_sphere" || location(&["UNIT", "UNIT_OR_GROUND"]), NO_UNIT).map(|()| by)
+        }
+        MISS => {
+            let unit = location(&["UNIT", "MINIMAP_UNIT"]) && !behaves("NO_TARGET");
+            let refused = unit || location(&["GROUND", "UNIT_OR_GROUND", "DEPLOYED_OBJECT"]) || REFUSES_ITSELF.contains(&class);
+            let at_once = cast(&["INSTANT_CAST", "ON_BUTTON_RELEASE"]) || behaves("ALWAYS_PREVIEW_RADIUS");
+            need(refused && (at_once || quick) && !behaves("SILENT_CAST_FAILURE_FEEDBACK"), NO_MISS)?;
+            Ok((!at_once).then_some(Quick::On))
+        }
+        _ if field.ends_with("/m_InvisDetectRadiusParticle") => {
+            let radius = own("m_mapAbilityProperties/SpottedRadius/m_strValue");
+            need(radius.trim_end_matches(|c: char| !c.is_ascii_digit()).parse::<f32>().is_ok_and(|r| r > 0.0), NO_RING).map(|()| None)
+        }
+        _ => Ok(None),
     }
 }
 
@@ -176,9 +253,14 @@ fn text(doc: &Document, ability: &str, field: &str) -> Option<String> {
     doc.get(&at(ability, field))?.as_str().map(str::to_owned)
 }
 
+fn said(text: Option<&str>, flag: Option<bool>) -> String {
+    text.map(str::to_owned).or(flag.map(|b| b.to_string())).unwrap_or_default()
+}
+
 /// What becomes of an effect at `field` of `ability`.
 fn place_in(doc: &Document, ability: &str, field: &str) -> Place {
-    place(field, &class(doc, ability, field), &|key| text(doc, ability, key).unwrap_or_default())
+    let own = |key: &str| doc.get(&at(ability, key)).map(|n| said(n.as_str(), n.as_bool())).unwrap_or_default();
+    place(field, &class(doc, ability, field), &own)
 }
 
 /// The class of the object that holds `field`.
@@ -224,20 +306,22 @@ pub struct Start {
     pub file: String,
     /// Why it never does, if so.
     pub idle: Option<&'static str>,
+    /// The setting of the player without which it does not.
+    pub quick: Option<Quick>,
 }
 
 /// Every place of `data` whose effect the client starts by name, and those where only the rest of the ability keeps it from that.
 pub fn started(data: &Value) -> Vec<Start> {
     let mut out = Vec::new();
     for (ability, a) in data.as_object().unwrap_or_default() {
-        let own = |key: &str| a.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        let own = |key: &str| key.split('/').try_fold(a, |v, k| v.get(k)).map(|v| said(v.as_str(), v.as_bool())).unwrap_or_default();
         below(a, "", &mut |field, class, name| {
-            let idle = match place(&field, class, &own) {
-                Place::Client => None,
-                Place::Idle(why) => Some(why),
+            let (idle, quick) = match place(&field, class, &own) {
+                Place::Client(quick) => (None, quick),
+                Place::Idle(why) => (Some(why), None),
                 Place::Server => return,
             };
-            out.push(Start { ability: ability.clone(), field, class: class.to_owned(), file: compiled(name), idle });
+            out.push(Start { ability: ability.clone(), field, class: class.to_owned(), file: compiled(name), idle, quick });
         });
     }
     out
@@ -272,7 +356,7 @@ pub(super) fn put(e: &mut Edits, layers: &Arc<Layers>, ability: &str, field: &st
     let (doc, stock) = (document(&below)?, document(&game)?);
     match place_in(&doc, ability, field) {
         _ if name.is_none() => {}
-        Place::Client => {}
+        Place::Client(_) => {}
         Place::Idle(why) => return Err(format!("As far as Deadforge knows {ability} never plays the effect in {field}: {why}. So a file of its own would do nothing.")),
         Place::Server => return Err(format!("This effect cannot get a file of its own. As far as Deadforge knows the server starts the one in {field}, for the other players at least, and a real server knows only the game's own. Change the effect at its own path.")),
     }
@@ -329,7 +413,8 @@ pub fn put_again(e: &mut Edits, layers: &Layers) -> Vec<String> {
             // After an update another modifier may stand at the same place of a list.
             let why = match text(&doc, &ability, &field) {
                 None => format!("The ability data has no {field} for {ability}"),
-                Some(now) if now != named.was || class(&doc, &ability, &field) != named.class => {
+                // The mod's own file may have the copy's name already: a pack of these edits.
+                Some(now) if (now != named.was && now != named.name) || class(&doc, &ability, &field) != named.class => {
                     format!("The game now has something else at {field} of {ability} than when you made your copy")
                 }
                 Some(_) => {
@@ -355,6 +440,8 @@ pub struct Preview {
     class: String,
     /// The game names another one there.
     changed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quick: Option<Quick>,
 }
 
 /// The abilities that name the effect at `effect` where a copy may take its place.
@@ -369,7 +456,7 @@ pub fn ability_previews(effect: String, state: State<AppState>) -> Result<Vec<Pr
         return Ok(Vec::new());
     }
     let stock: BTreeSet<Start> = started(&read(view.game(path()))?).into_iter().collect();
-    Ok(named.into_iter().map(|s| Preview { changed: !stock.contains(&s), ability: s.ability, field: s.field, class: s.class }).collect())
+    Ok(named.into_iter().map(|s| Preview { changed: !stock.contains(&s), quick: s.quick, ability: s.ability, field: s.field, class: s.class }).collect())
 }
 
 #[derive(Serialize)]
@@ -426,16 +513,30 @@ pub mod tests {
         Node::new(WireType::Object, s2_kv3::Val::Object(m))
     }
 
-    /// Ability data where each ability has these fields, all naming effects.
+    /// Ability data where each ability is held to aim and has these fields, all naming effects.
     pub fn data(abilities: &[(&str, &[(&str, &str)])]) -> Vec<u8> {
-        let one = |fields: &[(&str, &str)]| object(fields.iter().map(|(f, n)| ((*f).to_owned(), name(n))).collect());
+        let held = ("m_eAbilityActivation", "CITADEL_ABILITY_ACTIVATION_PRESS");
+        let one = |fields: &[(&str, &str)]| object(fields.iter().chain([&held]).map(|(f, n)| ((*f).to_owned(), name(n))).collect());
         file(object(abilities.iter().map(|(a, f)| ((*a).to_owned(), one(f))).collect()))
     }
 
-    /// Ability data where `ice`, which throws something at a unit, names `effect` at `field`, in an object of the class `class`.
+    /// Ability data where `ice`, whose values let the client start whatever stands at `field`, names `effect` at `field`, in an object of the class `class`.
     pub fn placed(field: &str, class: &str, effect: &str) -> Vec<u8> {
-        let own =
-            [("m_AbilityBehaviorsBits", "A | CITADEL_ABILITY_BEHAVIOR_PROJECTILE"), ("m_eAbilityTargetingLocation", "CITADEL_ABILITY_TARGETING_LOCATION_UNIT")];
+        let shape = if field.contains("Line") {
+            "LINE"
+        } else if field.contains("Cone") {
+            "CONE"
+        } else {
+            "CIRCLE"
+        };
+        let shape = format!("CITADEL_ABILITY_TARGETING_SHAPE_{shape}");
+        let own = [
+            ("m_AbilityBehaviorsBits", "A | CITADEL_ABILITY_BEHAVIOR_PROJECTILE"),
+            ("m_eAbilityActivation", "CITADEL_ABILITY_ACTIVATION_ON_BUTTON_RELEASE"),
+            ("m_eAbilityTargetingLocation", "CITADEL_ABILITY_TARGETING_LOCATION_UNIT"),
+            ("m_eAbilityTargetingShape", &shape),
+            ("m_mapAbilityProperties/SpottedRadius/m_strValue", "2.5m"),
+        ];
         placed_in(&own, field, class, effect)
     }
 
@@ -447,7 +548,11 @@ pub mod tests {
             v = if s == "[0]" { Node::new(WireType::Array, s2_kv3::Val::Array(vec![v])) } else { object(vec![(s.into(), v)]) };
         }
         if let s2_kv3::Val::Object(m) = &mut v.value {
-            m.extend(own.iter().map(|(k, x)| ((*k).to_owned(), name(x))));
+            m.extend(own.iter().map(|(way, x)| {
+                let mut keys = way.rsplit('/');
+                let last = keys.next().unwrap_or_default().to_owned();
+                keys.fold((last, name(x)), |inner, k| (k.to_owned(), object(vec![inner])))
+            }));
         }
         file(object(vec![("ice".into(), v)]))
     }
@@ -517,7 +622,7 @@ pub mod tests {
     fn a_field_counts_only_where_the_client_starts_it() {
         for (field, class) in every_field() {
             let file = placed(&field, class, ICE);
-            let start = Start { ability: "ice".into(), field: field.clone(), class: class.into(), file: format!("{ICE}_c"), idle: None };
+            let start = Start { ability: "ice".into(), field: field.clone(), class: class.into(), file: format!("{ICE}_c"), idle: None, quick: None };
             assert_eq!(started(&read(&file).unwrap()), [start], "{field}");
             let new = put_at("ice", &field, "particles/new.vpcf");
             let made = renamed(&file, &new).unwrap();
@@ -534,18 +639,60 @@ pub mod tests {
     }
 
     #[test]
-    fn an_arc_and_a_refused_cast_need_the_right_ability() {
-        let idle = |own: &[(&str, &str)], field: &str, class: &str| started(&read(&placed_in(own, field, class, ICE)).unwrap())[0].idle;
-        let bits = |b| [("m_AbilityBehaviorsBits", b)];
-        let at = |l| [("m_eAbilityTargetingLocation", l)];
-        assert_eq!(idle(&bits("CITADEL_ABILITY_BEHAVIOR_PROJECTILE"), ARC, "a"), None);
-        assert_eq!(idle(&bits("CITADEL_ABILITY_BEHAVIOR_PROJECTILE_X | B"), ARC, "a"), Some(NO_ARC));
-        assert_eq!(idle(&bits("CITADEL_ABILITY_BEHAVIOR_PROJECTILE"), ARC, "ability_baba_hexing_brew_throw"), Some(NO_ARC));
-        assert_eq!(idle(&at("CITADEL_ABILITY_TARGETING_LOCATION_UNIT"), MISS, "a"), None);
-        assert_eq!(idle(&at("CITADEL_ABILITY_TARGETING_LOCATION_MINIMAP_UNIT"), MISS, "a"), None);
-        assert_eq!(idle(&bits("B | CITADEL_ABILITY_BEHAVIOR_ALWAYS_PREVIEW_RADIUS"), MISS, "a"), None);
-        assert_eq!(idle(&at("CITADEL_ABILITY_TARGETING_LOCATION_UNIT_OR_GROUND"), MISS, "a"), Some(NO_MISS));
-        assert_eq!(idle(&[], MISS, "a"), Some(NO_MISS));
+    fn an_effect_needs_what_the_client_asks_of_its_ability() {
+        // Behaviours, activation, targeting location and shape.
+        let is = |own: [&str; 4], field: &str, class: &str| {
+            let long = |kind: &str, v: &str| v.split(' ').map(|x| format!("CITADEL_ABILITY_{kind}_{x}")).collect::<Vec<_>>().join(" | ");
+            let kinds = ["BEHAVIOR", "ACTIVATION", "TARGETING_LOCATION", "TARGETING_SHAPE"];
+            let keys = ["m_AbilityBehaviorsBits", "m_eAbilityActivation", "m_eAbilityTargetingLocation", "m_eAbilityTargetingShape"];
+            let own: Vec<_> = (0..4).filter(|i| !own[*i].is_empty()).map(|i| (keys[i], long(kinds[i], own[i]))).collect();
+            let own: Vec<_> = own.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let s = started(&read(&placed_in(&own, field, class, ICE)).unwrap()).remove(0);
+            s.idle.map_or(Ok(s.quick), Err)
+        };
+        const QUICK: &str = "CAN_SET_QUICK_CAST";
+        let held = "m_previewParticle";
+        assert_eq!(is(["", "PRESS", "", ""], held, "a"), Ok(None));
+        assert_eq!(is(["WEAPON_TOGGLE", "PRESS", "", ""], held, "a"), Err(NOT_HELD));
+        assert_eq!(is(["", "INSTANT_CAST", "", ""], held, "a"), Err(NOT_HELD));
+        assert_eq!(is(["", "PASSIVE", "", ""], held, "a"), Err(NOT_HELD));
+        assert_eq!(is([QUICK, "INSTANT_CAST", "", ""], held, "a"), Ok(Some(Quick::Off)));
+        assert_eq!(is(["CHANNELLED", "INSTANT_CAST", "", ""], held, "a"), Ok(None));
+        assert_eq!(is(["CHANNELLED", "INSTANT_CAST", "", ""], DEPLOYED, "a"), Err(NOT_HELD));
+        assert_eq!(is(["", "INSTANT_CAST", "", ""], held, "ability_lash_flog"), Ok(None));
+
+        assert_eq!(is(["PROJECTILE", "PRESS", "", "CIRCLE"], ARC, "a"), Ok(None));
+        assert_eq!(is(["PROJECTILE_X B", "PRESS", "", "CIRCLE"], ARC, "a"), Err(NO_ARC));
+        assert_eq!(is(["PROJECTILE", "PRESS", "", "NONE"], ARC, "a"), Err(NO_ARC));
+        assert_eq!(is(["PROJECTILE", "PRESS", "", ""], ARC, "a"), Err(NO_ARC));
+        assert_eq!(is(["PROJECTILE", "PRESS", "", "CIRCLE"], ARC, "ability_baba_hexing_brew_throw"), Err(NO_ARC));
+        assert_eq!(is(["PROJECTILE", "INSTANT_CAST", "", "CIRCLE"], ARC, "a"), Err(NOT_HELD));
+
+        assert_eq!(is(["", "PRESS", "", "CIRCLE"], "m_AOEPreviewParticleOverride", "a"), Ok(None));
+        assert_eq!(is(["", "PRESS", "", "CONE"], "m_AOEPreviewParticleOverride", "a"), Err(NO_SHAPE));
+        let targets = "m_TargetingPreviewParticle";
+        assert_eq!(is(["", "PRESS", "UNIT", ""], targets, "a"), Ok(None));
+        assert_eq!(is(["", "INSTANT_CAST_ON_BUTTON_RELEASE", "UNIT", ""], targets, "a"), Err(NOT_HELD));
+        assert_eq!(is(["", "PRESS", "SELF", ""], targets, "a"), Err(NO_UNIT));
+        assert_eq!(is(["", "PRESS", "DEPLOYED_OBJECT", ""], targets, "citadel_ability_void_sphere"), Ok(None));
+
+        for place in ["UNIT", "MINIMAP_UNIT", "GROUND", "UNIT_OR_GROUND", "DEPLOYED_OBJECT"] {
+            assert_eq!(is(["", "INSTANT_CAST", place, ""], MISS, "a"), Ok(None), "{place}");
+        }
+        assert_eq!(is(["", "ON_BUTTON_RELEASE", "UNIT", ""], MISS, "a"), Ok(None));
+        assert_eq!(is(["ALWAYS_PREVIEW_RADIUS", "PRESS", "UNIT", ""], MISS, "a"), Ok(None));
+        assert_eq!(is([QUICK, "PRESS", "UNIT", ""], MISS, "a"), Ok(Some(Quick::On)));
+        assert_eq!(is(["", "PRESS", "UNIT", ""], MISS, "a"), Err(NO_MISS));
+        assert_eq!(is(["NO_TARGET", "INSTANT_CAST", "UNIT", ""], MISS, "a"), Err(NO_MISS));
+        assert_eq!(is(["SILENT_CAST_FAILURE_FEEDBACK", "INSTANT_CAST", "UNIT", ""], MISS, "a"), Err(NO_MISS));
+        assert_eq!(is(["", "INSTANT_CAST", "SELF", ""], MISS, "a"), Err(NO_MISS));
+        assert_eq!(is(["", "INSTANT_CAST", "SELF", ""], MISS, "fathom_reefdweller_harpoon"), Ok(None));
+
+        let ring = |radius| {
+            let own = [("m_mapAbilityProperties/SpottedRadius/m_strValue", radius)];
+            started(&read(&placed_in(&own, "m_Mod/m_InvisDetectRadiusParticle", "modifier_invis", ICE)).unwrap())[0].idle
+        };
+        assert_eq!((ring("18m"), ring("0m")), (None, Some(NO_RING)));
 
         let f = Files::new();
         f.game(vec![(format!("{ICE}_c"), effect([1, 0, 0])), (path().into(), placed_in(&[], ARC, "a", ICE))]);
@@ -653,6 +800,19 @@ pub mod tests {
         let packed = paths(&out);
         assert!(packed.contains(&copy) && packed.contains(&path().to_owned()), "{packed:?}");
 
+        // The pack in the place of the mod: its data names the copy already.
+        let two = f.0.join("mods").join("one_dir.vpk");
+        let old = std::fs::read(&two).unwrap();
+        std::fs::copy(&out, &two).unwrap();
+        let again = Harness::new();
+        open(&again, &f, &two);
+        let notes = again.call("edits_load", json!({})).ok()["notes"].to_string();
+        assert!(!notes.contains("not your copy"), "{notes}");
+        assert_eq!(named(&again, "ice"), copy);
+        assert!(again.state().edits().data_edits.contains_key(path()));
+        drop(again);
+        std::fs::write(&two, old).unwrap();
+
         // After an update of the game the names go into its new data, and one whose ability is gone is said.
         own(&h, "other");
         h.call("edits_save", json!({})).ok();
@@ -746,13 +906,17 @@ pub mod tests {
             seen.entry(last.to_owned()).or_insert_with(|| (BTreeSet::new(), s)).0.insert(&s.ability);
         }
         for (field, (abilities, first)) in &seen {
-            println!("{field}: {} abilities, {} {}", abilities.len(), first.ability, first.field);
+            let quick =
+                all.iter().filter(|s| s.quick.is_some() && (s.field == *field || (s.field != DEPLOYED && s.field.ends_with(&format!("/{field}"))))).count();
+            println!("{field}: {} abilities, {quick} by the quick cast setting, {} {}", abilities.len(), first.ability, first.field);
             let one = put_at(&first.ability, &first.field, new);
             assert_eq!(differences(&file, &renamed(&file, &one).unwrap()).len(), 1);
         }
         let absent: Vec<_> = every_field().into_iter().map(|(f, _)| f).filter(|f| f != DEPLOYED && !seen.contains_key(f.rsplit('/').next().unwrap())).collect();
-        for why in [NO_ARC, NO_MISS] {
-            println!("{} places idle: {why}", idle.iter().filter(|s| s.idle == Some(why)).count());
+        for why in [NOT_HELD, NO_ARC, NO_SHAPE, NO_UNIT, NO_MISS, NO_RING] {
+            let of: Vec<_> = idle.iter().filter(|s| s.idle == Some(why)).map(|s| s.field.rsplit('/').next().unwrap()).collect();
+            let fields = of.iter().map(|f| (*f, of.iter().filter(|x| *x == f).count())).collect::<BTreeMap<_, _>>();
+            println!("{} places idle, {fields:?}: {why}", of.len());
         }
         println!("{} places; named by none: {absent:?}", all.len());
         assert_eq!(started(&read(&made).unwrap()).iter().filter(|s| s.file == format!("{new}_c")).count(), 1);
