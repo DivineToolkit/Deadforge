@@ -293,6 +293,11 @@ impl Session {
         Saved { start: self.start_hash.clone(), changes: self.now.changes.clone() }
     }
 
+    /// The same, to look through.
+    pub(crate) fn done(&self) -> Vec<&Change> {
+        self.now.changes.iter().map(|c| &**c).collect()
+    }
+
     /// What is different now, for a creator: a value changed twice is one change, and one that is back is none.
     pub fn changes(&self) -> Vec<Change> {
         listed(&self.now.changes)

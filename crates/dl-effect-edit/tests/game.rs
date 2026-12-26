@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, reason = "a test")]
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dl_effect_edit::{
@@ -9,7 +10,8 @@ use dl_effect_edit::{
     LEVELS,
 };
 use s2_kv3::same_values;
-use s2_particle::List;
+use s2_particle::{List, ParticleFile};
+use s2_particle_sim::{Options, Program, Sim, Tables};
 use s2_testkit::Corpus;
 use s2_vpk::VpkArchive;
 
@@ -386,14 +388,32 @@ fn parts_of_game_files_go_into_others() {
 }
 
 /// Fixed places go into effects of the game and away again.
+/// Where new particles start in `file` alone, before anything moves them.
+fn born(file: &ParticleFile) -> Vec<[f32; 3]> {
+    let mut f = file.clone();
+    for list in [List::Operators, List::Forces, List::Constraints] {
+        (0..f.system().functions(list).len()).rev().for_each(|i| drop(f.remove_function(list, i)));
+    }
+    let Ok(program) = Program::build(&f) else { return vec![] };
+    let mut sim = Sim::new(Arc::new(program), Arc::new(Tables::substitute()), Options::seeded(7)).unwrap();
+    (0..60).for_each(|_| _ = sim.step(1.0 / 32.0));
+    let all = sim.particles();
+    (0..all.len()).map(|i| all.vector(s2_particle_sim::Attribute::POSITION, i)).collect()
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn places_go_into_game_files() {
     let (game, names) = game();
     let to = Places { at: vec![[0.0, 10.0, 0.0], [5.0, 0.0, 0.5], [0.0, -10.0, 99.0]], point: 0, again: true };
     let (mut done, mut had, mut refused) = (0, Vec::new(), BTreeMap::<String, usize>::new());
-    for path in names.iter().step_by(6) {
+    let (mut old, mut seen, mut astray) = (0, 0, Vec::new());
+    for (i, path) in names.iter().enumerate() {
         let Ok(mut s) = Session::open(path, game.read(path).unwrap().into(), Starts::ByGame) else { continue };
+        let is_old = s.file().system().behavior_version() < 6;
+        if !is_old && i % 6 != 0 {
+            continue;
+        }
         let before = s.doc();
         let on = |d: &dl_effect_edit::Doc| {
             d.lists.iter().find(|l| l.list == "m_Initializers").unwrap().parts.iter().map(|p| (p.class.clone(), p.enabled)).collect::<Vec<_>>()
@@ -411,6 +431,15 @@ fn places_go_into_game_files() {
         }
         let now = s.doc().places;
         assert!(now.fixed.as_ref() == Some(&to) && now.others.is_empty(), "{path}: {now:?}");
+        if is_old {
+            old += 1;
+            let at = born(s.file());
+            seen += usize::from(!at.is_empty());
+            let is_there = |p: &[f32; 3]| to.at.iter().any(|t| (0..3).all(|a| (f64::from(p[a]) - t[a]).abs() < 0.01));
+            if !at.iter().all(is_there) {
+                astray.push((path, at.into_iter().find(|p| !is_there(p))));
+            }
+        }
         let ops = s.unplace().unwrap();
         s.apply("away", ops, &game).unwrap();
         let (was, is) = (on(&before), on(&s.doc()));
@@ -419,6 +448,7 @@ fn places_go_into_game_files() {
         done += 1;
     }
     println!("{done} files; refused {refused:#?}; {} had places: {had:#?}", had.len());
+    println!("{old} old ones, {seen} of them gave particles; not on their places: {astray:#?}");
     assert!(done > 2500 && refused.is_empty());
 }
 

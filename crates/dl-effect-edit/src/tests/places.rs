@@ -12,6 +12,28 @@ fn to(at: &[[f64; 3]]) -> Places {
     Places { at: at.to_vec(), point: 0, again: false }
 }
 
+fn view(fixed: Option<Places>, others: Vec<usize>) -> PlacesView {
+    PlacesView { fixed, point: 0, others, movers: vec![], fast: vec![], is_counted: true, is_from_file: false }
+}
+
+fn away(s: &mut Session) {
+    let ops = s.unplace().unwrap();
+    s.apply("away", ops, &files()).unwrap();
+}
+
+/// `s` is `f` again, with a switch written out.
+fn as_it_was(s: &Session, f: &ParticleFile) {
+    let mut o = session_of(f, Starts::ByGame);
+    let turn = |enabled| Op::Turn { target: part(List::Initializers, 0, SPHERE), enabled };
+    o.apply("off", vec![turn(false)], &files()).unwrap();
+    o.apply("on", vec![turn(true)], &files()).unwrap();
+    assert!(same_effect(s.bytes(), o.bytes()));
+}
+
+fn number(f: &mut ParticleFile, list: List, i: usize, field: &str, v: f64) {
+    f.function_mut(list, i).unwrap().set(field, &Value::FloatInput(s2_particle::typed::FloatInput::literal(v))).unwrap();
+}
+
 fn put(s: &mut Session, p: &Places) {
     let ops = s.place(p).unwrap();
     s.apply("places", ops, &files()).unwrap();
@@ -46,9 +68,9 @@ fn wide() -> ParticleFile {
 #[test]
 fn each_particle_starts_at_its_place() {
     let mut s = session_of(&wide(), Starts::ByGame);
-    assert_eq!(s.doc().places, PlacesView { fixed: None, point: 0, others: vec![0], movers: vec![], fast: vec![] });
+    assert_eq!(s.doc().places, view(None, vec![0]));
     put(&mut s, &to(&THREE));
-    assert_eq!(s.doc().places, PlacesView { fixed: Some(to(&THREE)), point: 0, others: vec![], movers: vec![], fast: vec![] });
+    assert_eq!(s.doc().places, view(Some(to(&THREE)), vec![]));
     let on = |c: &str, on| (c.to_owned(), on);
     assert_eq!(enabled(&s), [on(SPHERE, true), on(OFFSET, true), on(SPHERE, false), on("C_INIT_RandomColor", true)]);
     // As many come as there are places.
@@ -149,7 +171,7 @@ fn another_part_that_places_them_is_told_and_turned_off() {
     put(&mut s, &to(&THREE));
     let ring = s.addable(List::Initializers).into_iter().find(|p| p.class == "C_INIT_RingWave").unwrap().part;
     s.apply("ring", vec![Op::Insert { list: List::Initializers, index: 9, part: ring }], &files()).unwrap();
-    assert_eq!(s.doc().places, PlacesView { fixed: Some(to(&THREE)), point: 0, others: vec![4], movers: vec![], fast: vec![] });
+    assert_eq!(s.doc().places, view(Some(to(&THREE)), vec![4]));
     put(&mut s, &to(&THREE));
     assert!(s.doc().places.others.is_empty());
     near(&born(&s, &[], 2), &THREE);
@@ -179,6 +201,125 @@ fn a_speed_that_goes_with_a_part_is_told() {
     let ops = s.unplace().unwrap();
     s.apply("away", ops, &files()).unwrap();
     assert_eq!(s.doc().places.fast, [0]);
+}
+
+#[test]
+fn what_carries_particles_along_keeps_them_on_their_places() {
+    for class in ["C_OP_PositionLock", "C_OP_LockToBone", "C_OP_MovementRigidAttachToCP"] {
+        let parts = [(List::Emitters, "C_OP_InstantaneousEmitter"), (List::Operators, "C_OP_BasicMovement"), (List::Operators, class)];
+        let mut s = session_of(&file(&parts, &[]), Starts::ByGame);
+        put(&mut s, &to(&THREE));
+        assert!(s.doc().places.movers.is_empty(), "{class}");
+        near(&born(&s, &[], 9), &THREE);
+    }
+}
+
+#[test]
+fn all_that_moves_particles_off_their_places_is_named() {
+    for class in ["C_OP_MovementRotateParticleAroundAxis", "C_OP_PinParticleToCP", "C_OP_SetToCP", "C_OP_MovementMaintainOffset"] {
+        let mut s = session_of(&file(&[(List::Emitters, "C_OP_InstantaneousEmitter"), (List::Operators, class)], &[]), Starts::ByGame);
+        put(&mut s, &to(&THREE));
+        assert_eq!(s.doc().places.movers, [0], "{class}");
+    }
+    let mut f = wide();
+    f.insert_function(List::Initializers, 1, "C_INIT_PositionWarpScalar").unwrap();
+    let mut s = session_of(&f, Starts::ByGame);
+    assert_eq!(s.doc().places.others, [0, 1]);
+    put(&mut s, &to(&THREE));
+    near(&born(&s, &[], 2), &THREE);
+}
+
+#[test]
+fn the_number_of_particles_comes_back() {
+    let mut f = wide();
+    number(&mut f, List::Emitters, 0, "m_nParticlesToEmit", 100.0);
+    f.definition_mut().unwrap().set("m_nMaxParticles", &Value::Int(2)).unwrap();
+    let mut s = session_of(&f, Starts::ByGame);
+    put(&mut s, &to(&THREE));
+    put(&mut s, &to(&THREE[..2]));
+    put(&mut s, &to(&THREE));
+    assert_eq!(born(&s, &[], 2).len(), 3);
+    away(&mut s);
+    as_it_was(&s, &f);
+    // One the creator chose since then stays.
+    put(&mut s, &to(&THREE));
+    let twelve = set(part(List::Emitters, 0, "C_OP_InstantaneousEmitter"), &["m_nParticlesToEmit"], Field::FloatInput(FloatIn::literal(12.0)));
+    s.apply("amount", vec![twelve, most(50)], &files()).unwrap();
+    away(&mut s);
+    assert_eq!(born(&s, &[], 2).len(), 12);
+}
+
+#[test]
+fn only_what_was_turned_off_for_the_places_comes_back() {
+    let mut f = wide();
+    f.insert_function(List::Initializers, 1, "C_INIT_RingWave").unwrap();
+    let mut s = session_of(&f, Starts::ByGame);
+    let ring = s.addable(List::Initializers).into_iter().find(|p| p.class == "C_INIT_RingWave").unwrap().part;
+    let off = Op::Turn { target: part(List::Initializers, 1, "C_INIT_RingWave"), enabled: false };
+    s.apply("by hand", vec![off], &files()).unwrap();
+    s.apply("ring", vec![Op::Insert { list: List::Initializers, index: 9, part: ring }], &files()).unwrap();
+    let before = enabled(&s);
+    put(&mut s, &to(&THREE));
+    // Parts may change their places meanwhile.
+    s.apply("move", vec![Op::Move { target: part(List::Initializers, 2, SPHERE), to: 5 }], &files()).unwrap();
+    away(&mut s);
+    let mut now = enabled(&s);
+    let sphere = now.remove(now.iter().position(|p| p.0 == SPHERE).unwrap());
+    now.insert(0, sphere);
+    assert_eq!(now, before);
+}
+
+#[test]
+fn places_a_file_came_with_are_told_from_new_ones() {
+    let mut s = session_of(&wide(), Starts::ByGame);
+    put(&mut s, &to(&THREE));
+    let mut packed = Session::open(PATH, s.bytes().clone(), Starts::ByGame).unwrap();
+    let now = packed.doc().places;
+    assert!(now.is_from_file && now.fixed == Some(to(&THREE)));
+    put(&mut packed, &to(&THREE[..2]));
+    assert!(packed.doc().places.is_from_file, "still nobody knows what was there before");
+    away(&mut packed);
+    // They start on the point, and what spread them stays off.
+    near(&born(&packed, &[], 2), &[[0.0; 3]; 2]);
+    let saved = s.saved();
+    let resumed = Session::resume(PATH, s.start().clone(), s.bytes().clone(), Starts::ByGame, &saved).unwrap();
+    assert!(!resumed.doc().places.is_from_file);
+}
+
+/// 18001A485: below version 6 an initializer that sets nothing new is skipped, unless it stands at the limit or after it.
+#[test]
+fn an_old_effect_heeds_the_places_and_nothing_else_changes() {
+    for limit in [None, Some(-1), Some(0), Some(1), Some(4), Some(9)] {
+        let mut f = wide();
+        f.insert_function(List::Initializers, 2, "C_INIT_InitFloat").unwrap();
+        f.insert_function(List::Initializers, 3, "C_INIT_InitFloat").unwrap();
+        for (i, v) in [(2, 5.0), (3, 7.0)] {
+            f.function_mut(List::Initializers, i).unwrap().set("m_nOutputField", &Value::Int(3)).unwrap();
+            number(&mut f, List::Initializers, i, "m_InputValue", v);
+        }
+        let mut d = f.definition_mut().unwrap();
+        d.set("m_nBehaviorVersion", &Value::Int(5)).unwrap();
+        if let Some(l) = limit {
+            d.set("m_nFirstMultipleOverride_BackwardCompat", &Value::Int(l)).unwrap();
+        }
+        let mut s = session_of(&f, Starts::ByGame);
+        let before = radius(&s);
+        put(&mut s, &to(&THREE));
+        assert_eq!(s.doc().places.fixed, Some(to(&THREE)), "{limit:?}");
+        near(&born(&s, &[], 2), &THREE);
+        assert_eq!(radius(&s), before, "{limit:?}");
+        put(&mut s, &to(&THREE[..2]));
+        near(&born(&s, &[], 2), &THREE[..2]);
+        away(&mut s);
+        as_it_was(&s, &f);
+    }
+}
+
+fn radius(s: &Session) -> f32 {
+    let program = Program::build(s.file()).unwrap();
+    let mut sim = Sim::new(Arc::new(program), Arc::new(Tables::substitute()), Options::seeded(7)).unwrap();
+    (0..2).for_each(|_| _ = sim.step(1.0 / 32.0));
+    sim.particles().float(Attribute::RADIUS, 0)
 }
 
 #[test]

@@ -141,7 +141,7 @@ export type Doc = {
   lists: PartList[];
   children: Child[];
   points: Point[];
-  places: { fixed: Places | null; /** The control point new particles start at. */ point: number; /** Parts that place them too, by position: fixed places turn them off. */ others: number[]; /** Operators that move the particles off their places later. */ movers: number[] };
+  places: { fixed: Places | null; /** The control point new particles start at. */ point: number; /** Parts that place them too, by position: fixed places turn them off. */ others: number[]; /** Operators that move the particles off their places later. */ movers: number[]; /** Parts that also give speed: of `others`, and of those that are off for the places. */ fast: number[]; /** Another number of places changes how many particles come. */ is_counted: boolean; /** They came with the file: what was there before is not known. */ is_from_file: boolean };
   /** The file it began with is not the one the mod or the game has now. */
   other_start: boolean;
   /** Changed by an older version of the app, which kept no list of it. */
