@@ -1,7 +1,7 @@
 //! Effects of a mod under names the game does not have: which of them it never plays.
 //!
 //! The server names an effect by the number of its path, and the client only looks that up: a new name does nothing.
-//! The client starts by name only what a [`CLIENT`] field of the ability data names, and what another file starts.
+//! The client starts by name only what [`ability_data::started`] finds in the ability data, and what another file starts.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -13,7 +13,7 @@ use s2_vpk::{VpkArchive, VpkEntry};
 use serde::Serialize;
 use tauri::State;
 
-use super::ability_data::{self, CLIENT};
+use super::ability_data;
 use super::effect_copy::{of_the_mod, without_left_over};
 use super::effect_edit::Now;
 use super::packing::game_path;
@@ -43,8 +43,8 @@ impl From<bool> for Omit {
     }
 }
 
-const SERVER: &str = "As far as Deadforge knows the server starts these effects. It tells your game the number of the game's own file, which your game only looks up, so a new name would not play on a real server. Put each file at the path of the game's effect it replaces:";
-const NOBODY: &str = "The game has no effects of these names, and Deadforge found nothing in your mod that starts them. Put each file at the path of the game's effect it replaces. Only a preview of an ability can have a new name, and then your mod must hold the ability data with that name in it:";
+const SERVER: &str = "As far as Deadforge knows the server starts these effects, for the other players at least. It sends the number of the game's own file, which a game only looks up, so a new name would not play on a real server. Put each file at the path of the game's effect it replaces:";
+const NOBODY: &str = "The game has no effects of these names, and Deadforge found nothing in your mod that starts them. Put each file at the path of the game's effect it replaces. Only an effect that your game itself starts from the ability data, such as a preview, can have a new name, and then your mod must hold the ability data with that name in it:";
 
 fn scripts(v: &VpkArchive) -> impl Iterator<Item = VpkEntry<'_>> {
     v.entries().into_iter().filter(|e| is_script(e.path()))
@@ -77,7 +77,11 @@ fn named(v: &Value, way: &mut Vec<String>, out: &mut dyn FnMut(&[String], String
         named(v, way, out);
         way.pop();
     }
-    v.as_array().unwrap_or_default().iter().for_each(|v| named(v, way, out));
+    for (i, v) in v.as_array().unwrap_or_default().iter().enumerate() {
+        way.push(format!("[{i}]"));
+        named(v, way, out);
+        way.pop();
+    }
 }
 
 /// The effects that a file which is none names: a model, a clip, a layout. Not every kind lists them as resources, so each block is read.
@@ -142,11 +146,17 @@ pub fn unplayed(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> Result
     let mut client = Vec::new();
     let mut script = |path: &str, file: &[u8]| {
         let Some(v) = read(file) else { return };
-        let data = path == ability_data::path();
-        named(&v, &mut Vec::new(), &mut |way, effect| match way {
-            [_, field] if data && CLIENT.contains(&field.as_str()) => client.push(effect),
-            _ if all_new.contains(&effect) => drop(server.entry(effect).or_insert_with(|| way.join(", "))),
-            _ => {}
+        let mut starts = BTreeSet::new();
+        if path == ability_data::path() {
+            for s in ability_data::started(&v) {
+                starts.insert(format!("{}/{}", s.ability, s.field));
+                client.push(s.file);
+            }
+        }
+        named(&v, &mut Vec::new(), &mut |way, effect| {
+            if all_new.contains(&effect) && !starts.contains(&way.join("/")) {
+                server.entry(effect).or_insert_with(|| way.join(", "));
+            }
         });
     };
     made.iter().filter(|(p, _)| is_script(p)).for_each(|(p, b)| script(p, b));
@@ -244,7 +254,10 @@ pub fn pack_unplayed(only_edits: bool, state: State<AppState>) -> Result<Option<
 mod tests {
     use serde_json::{json, Value as Json};
 
-    use crate::ability_data::{self, tests::data};
+    use crate::ability_data::{
+        self,
+        tests::{data, every_field, placed},
+    };
     use crate::command_golden::harness::Harness;
     use crate::creator_tests::{effect, error, open, paths, Files};
     use crate::held;
@@ -349,12 +362,17 @@ mod tests {
     }
 
     #[test]
-    fn every_preview_the_client_names_may_have_a_new_name() {
-        for field in ability_data::CLIENT {
-            let own = (ability_data::path().to_owned(), data(&[("ice", &[(field, NEW), ("m_ExplodeParticle", BOOM)])]));
+    fn every_effect_the_client_starts_may_have_a_new_name() {
+        let refused = |field: &str, class: &str| {
+            let own = (ability_data::path().to_owned(), placed(field, class, NEW));
             let (f, h) = with(vec![(file(NEW), effect([9, 0, 0])), own]);
-            assert_eq!(pack(&f, &h, false).unwrap().len(), 2, "{field}");
+            pack(&f, &h, false).err()
+        };
+        for (field, class) in every_field() {
+            assert_eq!(refused(&field, class), None, "{field}");
         }
+        let said = refused("m_Intrinsic/[0]/m_strParticleEffect", "modifier_viscous_goo_aura").unwrap();
+        assert!(said.contains("real server") && said.contains("(ice, m_Intrinsic, [0], m_strParticleEffect)"), "{said}");
     }
 
     /// A compiled layout whose effect stands in its tree only.

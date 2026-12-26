@@ -1,6 +1,6 @@
 //! The game's ability data with another effect under a name that the client itself reads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use dl_effect_edit::compiled;
@@ -14,12 +14,105 @@ use super::effect_copy::left_over;
 use super::effect_edit::Now;
 use super::{change, view_of, AppState, Edits, Layers, View};
 
-/// The fields of an ability whose effect the client starts by name, all previews: read in its code, the first seen in the game too.
-/// Of the others none was shown to be, so they count as the server's, which sends the number of the game's own effect.
-pub const CLIENT: [&str; 5] =
-    ["m_previewParticle", "m_AOEPreviewParticleOverride", "m_ConePreviewParticleOverride", "m_LinePreviewParticleOverride", "m_TargetingPreviewParticle"];
+/// The fields of any ability whose effect the client starts by name: read in its code, the first seen in the game too.
+/// A field that is in none of these lists counts as the server's, which sends the number of the game's own effect.
+const OF_ABILITY: [&str; 8] = [
+    "m_previewParticle",
+    "m_AOEPreviewParticleOverride",
+    "m_ConePreviewParticleOverride",
+    "m_LinePreviewParticleOverride",
+    "m_TargetingPreviewParticle",
+    "m_PreviewPathParticle",
+    MISS,
+    DEPLOYED,
+];
+const MISS: &str = "m_skillshotMissParticle";
+const DEPLOYED: &str = "m_deploymentInfo/m_previewParticle";
 
-/// Ability -> field -> the effect's name, without `_c`.
+/// Those of any modifier inside an ability.
+const OF_MODIFIER: [&str; 3] = ["m_strParticleEffect", "m_strParticleStatusEffect", "m_strScreenParticleEffect"];
+
+/// Those that only these classes start on the client. Another class may use the name for one of the server's.
+const OF_CLASS: [(&str, &[&str]); 52] = [
+    // Abilities
+    ("m_AnimCastEffect", &["ability_infinity_slash"]),
+    ("m_AoEPreviewParticle", &["citadel_ability_bull_leap", "citadel_ability_psychic_lift", "citadel_ability_storm_cloud", "upgrade_rocket_booster"]),
+    ("m_BeamParticle", &["ability_wrecker_ultimate"]),
+    ("m_ChargePreviewParticle", &["citadel_ability_charged_tackle"]),
+    ("m_DirPreviewEffect", &["ability_fencer_ultimate"]),
+    ("m_EnemyGrappleParticle", &["citadel_ability_flying_strike"]),
+    ("m_LaserSightParticleOwnerOnly", &["ability_priest_crossbowweapon", "citadel_ability_hornet_snipe"]),
+    ("m_PassiveWeaponParticle", &["ability_familiar_primary_weapon_bubblegun", "citadel_ability_necro_primaryweapon", "citadel_ability_primary_weapon"]),
+    ("m_ProjectileHelperParticle", &["ability_artist_rollingprojectile"]),
+    ("m_RadiusParticle", &["abiilty_boho_channeltether", "synth_pulse"]),
+    ("m_RangeCircleIndicator", &["ability_deadpack_chargeblast"]),
+    ("m_RangeIndicatorParticle", &["ability_deadpack_chargeblast"]),
+    ("m_SlideParticle", &["citadel_ability_slide"]),
+    ("m_SpectatingProjectileParticle", &["ability_wrecker_teleport"]),
+    ("m_TargetPreviewAllyParticle", &["ability_chessmaster_movechesspiece"]),
+    ("m_TargetPreviewBishopParticle", &["ability_chessmaster_movechesspiece"]),
+    ("m_TargetPreviewKingParticle", &["ability_chessmaster_movechesspiece"]),
+    ("m_TargetPreviewQueenParticle", &["ability_chessmaster_movechesspiece"]),
+    ("m_ZipLinePreviewParticle", &["citadel_ability_trooper_zip_line", "citadel_ability_zip_line"]),
+    ("m_ZipLineTetherParticle", &["citadel_ability_trooper_zip_line", "citadel_ability_zip_line"]),
+    ("m_ZipLineTetherStartParticle", &["citadel_ability_trooper_zip_line", "citadel_ability_zip_line"]),
+    ("m_strAllyPositionPreview", &["citadel_ability_void_sphere"]),
+    // Modifiers
+    ("m_AOEParticle", &["modifier_nano_predatory_statue"]),
+    ("m_BuffEndParticle", &["modifier_citadel_metal_skin", "modifier_citadel_petrify"]),
+    ("m_BuffParticle", &["modifier_electric_slippers", "modifier_icarus_wings"]),
+    ("m_BuffStartParticle", &["modifier_citadel_metal_skin", "modifier_citadel_petrify"]),
+    ("m_BurrowPlayerParticle", &["modifier_burrow"]),
+    ("m_DashParticle", &["modifier_citadel_shiv_dash", "modifier_fencer_ultimate_caster"]),
+    ("m_DebuffParticle", &["modifier_citadel_nurse_fear_debuff", "modifier_citadel_throw_sand_debuff"]),
+    ("m_DirectionParticle", &["modifier_viscous_ball"]),
+    ("m_DomeParticle", &["modifier_ice_dome"]),
+    ("m_DrawEnemy", &["modifier_citadel_stormcloud"]),
+    ("m_DrawFriendly", &["modifier_citadel_stormcloud"]),
+    ("m_EnemyHeroGrabEffect", &["modifier_wrecker_ultimate_grab_enemy"]),
+    ("m_FlogDebuffParticle", &["modifier_lash_flog_debuff"]),
+    ("m_FullyChargedParticle", &["modifier_frank_shockfullycharged"]),
+    ("m_GlowParticle", &["modifier_low_health_glow"]),
+    ("m_GroundParticle", &["modifier_firebomb"]),
+    ("m_InvisDetectRadiusParticle", INVISIBLE),
+    ("m_InvisLoopParticle", INVISIBLE),
+    ("m_KnockoffParticle", &["modifier_ratking_ratarmor"]),
+    ("m_LinkEffect", &["modifier_citadel_gravity_lasso_enemy", "modifier_citadel_hooktarget", "modifier_citadel_hornet_chain_connection"]),
+    ("m_RopeParticle", &["modifier_punkgoat_tether"]),
+    ("m_ShivOnlyExecuteHeart", &["modifier_killing_blow_glow"]),
+    ("m_StatusEffectParticle", &["modifier_movechesspiececooldown"]),
+    ("m_TeleportModelParticle", &["modifier_citadel_projectmind"]),
+    ("m_TeleportTrailParticle", &["modifier_citadel_projectmind", "modifier_magewalk", "modifier_void_sphere"]),
+    ("m_VictimParticleEffect", &["modifier_drifter_darkness_target"]),
+    ("m_WeaponBuffParticle", &["modifier_wrecker_salvage_buff"]),
+    ("m_ZapParticle", &["modifier_citadel_lightningball"]),
+    ("m_ZipLineKnockdownProtectionStatusEnemyParticle", &["modifier_zipline_knockdown_immune"]),
+    ("m_ZipLineKnockdownProtectionStatusParticle", &["modifier_zipline_knockdown_immune"]),
+];
+const INVISIBLE: &[&str] = &[
+    "modifier_citadel_smoke_bomb_invis",
+    "modifier_cloaking_device_active_invis",
+    "modifier_invis",
+    "modifier_nano_shadow_step",
+    "modifier_shadow_strike_invis",
+];
+
+/// Classes in which the server starts the effect of a field that is the client's elsewhere.
+const NOT_IN: [(&str, &[&str]); 3] = [
+    (MISS, &["ability_bebop_stickybomb2", "citadel_ability_sticky_bomb"]),
+    ("m_strParticleEffect", &["modifier_attack_sludge_aura", "modifier_viscous_goo_aura"]),
+    ("m_strParticleStatusEffect", &["modifier_cadence_gun_spikes", "modifier_thumper_ability_2"]),
+];
+
+/// Whether the client starts the effect that an ability names at `field`, in an object of the class `class`.
+fn by_client(field: &str, class: &str) -> bool {
+    let last = field.rsplit('/').next().unwrap_or(field);
+    let of = |all: &[(&str, &[&str])]| all.iter().any(|(f, classes)| *f == last && classes.contains(&class));
+    let modifier = field.contains('/') && class.contains("modifier") && OF_MODIFIER.contains(&last);
+    (OF_ABILITY.contains(&field) || modifier || of(&OF_CLASS)) && !of(&NOT_IN)
+}
+
+/// Ability -> way to the field, such as `m_AutoIntrinsicModifiers/[0]/m_strParticleEffect` -> the effect's name, without `_c`.
 pub type Names = BTreeMap<String, BTreeMap<String, String>>;
 
 /// The ability data with other names in it.
@@ -34,7 +127,14 @@ pub fn path() -> &'static str {
 }
 
 fn at(ability: &str, field: &str) -> Path {
-    Path::root().key(ability).key(field)
+    let place = |s: &str| s.strip_prefix('[')?.strip_suffix(']')?.parse().ok();
+    field.split('/').fold(Path::root().key(ability), |p, s| if let Some(i) = place(s) { p.index(i) } else { p.key(s) })
+}
+
+/// The class of the object that holds `field`.
+fn class(doc: &Document, ability: &str, field: &str) -> String {
+    let class = field.rsplit_once('/').map_or("_class".into(), |(above, _)| format!("{above}/_class"));
+    doc.get(&at(ability, &class)).and_then(|n| n.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
 fn document(file: &[u8]) -> Result<Document, String> {
@@ -65,12 +165,34 @@ pub fn renamed(file: &[u8], names: &Names) -> Result<Vec<u8>, String> {
     Ok(buf.encode())
 }
 
-/// Every effect that a [`CLIENT`] field of `data` names, as a file.
-pub fn started(data: &Value) -> impl Iterator<Item = (&str, &str, String)> {
-    let all = data.as_object().unwrap_or_default().iter();
-    all.flat_map(|(ability, a)| CLIENT.iter().filter_map(move |f| Some((ability.as_str(), *f, a.get(f)?.as_str()?))))
-        .filter(|(_, _, name)| !name.is_empty())
-        .map(|(a, f, name)| (a, f, compiled(name)))
+/// An effect that the client starts: the ability, the way to the field and the file.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Start {
+    pub ability: String,
+    pub field: String,
+    pub file: String,
+}
+
+/// Every effect that the client starts by a name in `data`.
+pub fn started(data: &Value) -> Vec<Start> {
+    let mut out = Vec::new();
+    for (ability, a) in data.as_object().unwrap_or_default() {
+        below(a, "", &mut |field, file| out.push(Start { ability: ability.clone(), field, file }));
+    }
+    out
+}
+
+fn below(v: &Value, way: &str, out: &mut dyn FnMut(String, String)) {
+    let on = |s: &str| if way.is_empty() { s.to_owned() } else { format!("{way}/{s}") };
+    let class = v.get("_class").and_then(Value::as_str).unwrap_or_default();
+    for (k, x) in v.as_object().unwrap_or_default() {
+        match x.as_str() {
+            Some(name) if !name.is_empty() && by_client(&on(k), class) => out(on(k), compiled(name)),
+            Some(_) => {}
+            None => below(x, &on(k), out),
+        }
+    }
+    v.as_array().unwrap_or_default().iter().enumerate().for_each(|(i, x)| below(x, &on(&format!("[{i}]")), out));
 }
 
 /// The file of the effect that `ability` starts by `field` now.
@@ -82,13 +204,13 @@ pub fn current(view: &View, ability: &str, field: &str) -> Result<String, String
 
 /// Puts `name` into the field `field` of `ability`; without one, that of the game.
 pub(super) fn put(e: &mut Edits, layers: &Arc<Layers>, ability: &str, field: &str, name: Option<&str>) -> Result<(), String> {
-    if !CLIENT.contains(&field) {
-        return Err(format!("Only a preview of an ability can play another effect. As far as Deadforge knows the server starts that of {field}, and a real server knows only the game's own. Change the effect at its own path."));
-    }
     let read = |b: Result<Vec<u8>, s2_vpk::VpkError>| b.map_err(|e| format!("{}: {e}", path()));
     let below = read(layers.read(path()))?;
     let game = read(View::new(layers.clone()).game(path()).map(Vec::from))?;
     let (doc, stock) = (document(&below)?, document(&game)?);
+    if !by_client(field, &class(&doc, ability, field)) {
+        return Err(format!("This effect cannot get a file of its own. As far as Deadforge knows the server starts the one in {field}, for the other players at least, and a real server knows only the game's own. Change the effect at its own path."));
+    }
     let of = |d: &Document| d.get(&at(ability, field))?.as_str().map(str::to_owned);
     let now = of(&doc).ok_or_else(|| format!("The ability data has no {field} for {ability}."))?;
     let name = name.map(str::to_owned).or_else(|| of(&stock)).unwrap_or_else(|| now.clone());
@@ -141,7 +263,7 @@ pub fn put_again(e: &mut Edits, layers: &Layers) -> Vec<String> {
     lost
 }
 
-/// An ability whose own effect plays under a name the client reads.
+/// A place in an ability whose effect the client starts by name.
 #[derive(Serialize)]
 pub struct Preview {
     ability: String,
@@ -157,13 +279,12 @@ pub fn ability_previews(effect: String, state: State<AppState>) -> Result<Vec<Pr
     let view = view_of(layers, &edits);
     let read = |b: Result<Blob, s2_vpk::VpkError>| read(&b.map_err(|e| format!("{}: {e}", path()))?);
     let now = read(view.current(path()))?;
-    let mut named = started(&now).filter(|(_, _, p)| *p == effect).peekable();
-    if named.peek().is_none() {
+    let named: Vec<Start> = started(&now).into_iter().filter(|s| s.file == effect).collect();
+    if named.is_empty() {
         return Ok(Vec::new());
     }
-    let game = read(view.game(path()))?;
-    let stock: Vec<_> = started(&game).collect();
-    Ok(named.map(|x| Preview { ability: x.0.into(), field: x.1.into(), changed: !stock.contains(&x) }).collect())
+    let stock: BTreeSet<Start> = started(&read(view.game(path()))?).into_iter().collect();
+    Ok(named.into_iter().map(|s| Preview { changed: !stock.contains(&s), ability: s.ability, field: s.field }).collect())
 }
 
 #[derive(Serialize)]
@@ -212,12 +333,42 @@ pub mod tests {
     const ICE: &str = "particles/abilities/ice_preview.vpcf";
     const FIELD: &str = "m_previewParticle";
 
+    fn name(s: &str) -> Node {
+        Node { ty: WireType::String, flag: Some(Flag::ResourceName), value: s2_kv3::Val::String(s.into()) }
+    }
+
+    fn object(m: Vec<(String, Node)>) -> Node {
+        Node::new(WireType::Object, s2_kv3::Val::Object(m))
+    }
+
     /// Ability data where each ability has these fields, all naming effects.
     pub fn data(abilities: &[(&str, &[(&str, &str)])]) -> Vec<u8> {
-        let name = |s: &str| Node { ty: WireType::String, flag: Some(Flag::ResourceName), value: s2_kv3::Val::String(s.into()) };
-        let object = |m: Vec<(String, Node)>| Node::new(WireType::Object, s2_kv3::Val::Object(m));
         let one = |fields: &[(&str, &str)]| object(fields.iter().map(|(f, n)| ((*f).to_owned(), name(n))).collect());
-        let root = object(abilities.iter().map(|(a, f)| ((*a).to_owned(), one(f))).collect());
+        file(object(abilities.iter().map(|(a, f)| ((*a).to_owned(), one(f))).collect()))
+    }
+
+    /// Ability data where `ice` names `effect` at `field`, in an object of the class `class`.
+    pub fn placed(field: &str, class: &str, effect: &str) -> Vec<u8> {
+        let (above, last) = field.rsplit_once('/').unwrap_or(("", field));
+        let mut v = object(vec![("_class".into(), name(class)), (last.into(), name(effect))]);
+        for s in above.rsplit('/').filter(|s| !s.is_empty()) {
+            v = if s == "[0]" { Node::new(WireType::Array, s2_kv3::Val::Array(vec![v])) } else { object(vec![(s.into(), v)]) };
+        }
+        file(object(vec![("ice".into(), v)]))
+    }
+
+    /// Every field the client starts, with a class that has it.
+    pub fn every_field() -> Vec<(String, &'static str)> {
+        let inside = |f: &str| format!("m_Intrinsic/[0]/{f}");
+        let one = |(f, classes): &(&str, &'static [&'static str])| {
+            let f = *f;
+            classes.iter().map(move |c| (if c.starts_with("modifier") { inside(f) } else { f.to_owned() }, *c)).collect::<Vec<_>>()
+        };
+        let all = OF_ABILITY.iter().map(|f| ((*f).to_owned(), "any")).chain(OF_MODIFIER.iter().map(|f| (inside(f), "modifier_any")));
+        all.chain(OF_CLASS.iter().flat_map(one)).collect()
+    }
+
+    fn file(root: Node) -> Vec<u8> {
         let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Zstd, dict_id: 0 };
         let mut buf = ResourceBuf::new(1);
         buf.push(FourCC::RED2, b"red2".to_vec()).unwrap();
@@ -260,6 +411,43 @@ pub mod tests {
         assert!(alike(&file, &made));
         assert!(renamed(&file, &names("nobody", ICE)).unwrap_err().contains("nobody"));
         assert!(renamed(b"no", &names("ice", ICE)).is_err());
+    }
+
+    #[test]
+    fn a_field_counts_only_where_the_client_starts_it() {
+        for (field, class) in every_field() {
+            let file = placed(&field, class, ICE);
+            let start = Start { ability: "ice".into(), field: field.clone(), file: format!("{ICE}_c") };
+            assert_eq!(started(&read(&file).unwrap()), [start], "{field}");
+            let new: Names = [("ice".to_owned(), [(field.clone(), "particles/new.vpcf".to_owned())].into())].into();
+            let made = renamed(&file, &new).unwrap();
+            assert_eq!(differences(&file, &made), [format!("ice/{}", field.replace("[0]", "[]"))]);
+        }
+        let none = |field: &str, class: &str| assert_eq!(started(&read(&placed(field, class, ICE)).unwrap()), [], "{field} {class}");
+        none("m_AoEPreviewParticle", "ability_artist_inkbrush");
+        none("m_Intrinsic/[0]/m_BuffParticle", "modifier_guardian_ward");
+        none("m_Other/m_previewParticle", "any");
+        none("m_strParticleEffect", "any");
+        for (field, classes) in NOT_IN {
+            classes.iter().for_each(|c| none(&if field == MISS { field.to_owned() } else { format!("m_Intrinsic/[0]/{field}") }, c));
+        }
+    }
+
+    #[test]
+    fn a_modifier_inside_an_ability_gets_a_copy() {
+        let field = "m_Intrinsic/[0]/m_strParticleEffect";
+        let f = Files::new();
+        f.game(vec![(format!("{ICE}_c"), effect([1, 0, 0])), (path().into(), placed(field, "modifier_cold", ICE))]);
+        let h = Harness::new();
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        let copy = edit(&h, "ability_effect_own", json!({ "ability": "ice", "field": field })).ok()["path"].as_str().unwrap().to_owned();
+        assert_eq!(current(&crate::view(&h.state()).unwrap(), "ice", field).unwrap(), copy);
+        assert_eq!(h.call("ability_previews", json!({ "effect": copy })).ok(), &json!([{ "ability": "ice", "field": field, "changed": true }]));
+        let out = f.0.join("out_dir.vpk");
+        h.call("pack_vpk", json!({ "output": out, "onlyEdits": false })).ok();
+        assert!(paths(&out).contains(&copy));
+        assert_eq!(edit(&h, "ability_effect_set", json!({ "ability": "ice", "field": field })).ok()["path"], json!(format!("{ICE}_c")));
+        assert!(h.state().edits().data_edits.is_empty());
     }
 
     /// The effect of `ice`, which `other` starts too.
@@ -383,6 +571,21 @@ pub mod tests {
         let block = Resource::parse(&file).unwrap().data().unwrap().to_vec();
         let anew = document(&file).unwrap().encode().unwrap();
         assert_eq!(s2_kv3::payload(&block).unwrap(), s2_kv3::payload(&anew).unwrap());
-        assert_eq!(started(&read(&made).unwrap()).filter(|(_, _, p)| *p == format!("{new}_c")).count(), 1);
+        // Every field and class of the lists is in the game, and a name can go to the first place of each.
+        let value = read(&file).unwrap();
+        let all = started(&value);
+        let mut seen = BTreeMap::<String, (BTreeSet<&str>, &Start)>::new();
+        for s in &all {
+            let last = if s.field == DEPLOYED { DEPLOYED } else { s.field.rsplit('/').next().unwrap() };
+            seen.entry(last.to_owned()).or_insert_with(|| (BTreeSet::new(), s)).0.insert(&s.ability);
+        }
+        for (field, (abilities, first)) in &seen {
+            println!("{field}: {} abilities, {} {}", abilities.len(), first.ability, first.field);
+            let one: Names = [(first.ability.clone(), [(first.field.clone(), new.to_owned())].into())].into();
+            assert_eq!(differences(&file, &renamed(&file, &one).unwrap()).len(), 1);
+        }
+        let absent: Vec<_> = every_field().into_iter().map(|(f, _)| f).filter(|f| f != DEPLOYED && !seen.contains_key(f.rsplit('/').next().unwrap())).collect();
+        println!("{} places; named by none: {absent:?}", all.len());
+        assert_eq!(started(&read(&made).unwrap()).iter().filter(|s| s.file == format!("{new}_c")).count(), 1);
     }
 }

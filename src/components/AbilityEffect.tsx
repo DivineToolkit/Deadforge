@@ -1,13 +1,14 @@
-// The one place where an effect of the mod may have a name of its own: the preview that an ability names in its data.
+// Where an effect of the mod may have a name of its own: one that the game itself starts from the ability data.
 import { useEffect, useState } from "react";
 import { invoke } from "../lib/edits";
-import { previewText, type Preview } from "../lib/preview";
+import { placeLabels, previewText, type Preview } from "../lib/preview";
 import { toast } from "../lib/toast";
 
 type Props = { path: string; edits: number; names: Map<string, string | null>; busy: boolean; open: (path: string) => void };
 
 export default function AbilityEffect({ path, edits, names, busy, open }: Props) {
   const [previews, setPreviews] = useState<Preview[]>([]);
+  const [chosen, setChosen] = useState("");
   const [fault, setFault] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   useEffect(() => {
@@ -35,17 +36,28 @@ export default function AbilityEffect({ path, edits, names, busy, open }: Props)
   }
 
   if (!previews.length && !fault) return null;
+  const places = placeLabels(previews, (a) => names.get(a) || a);
+  const one = places.find((x) => x.id === chosen) ?? places[0];
   return (
     <section>
-      <h3>Preview of an ability</h3>
-      {previews.map((p) => (
-        <div key={`${p.ability} ${p.field}`}>
-          <p className="muted small">{previewText(p, names.get(p.ability) || p.ability, new Set(previews.map((x) => x.ability)).size)}</p>
-          <button disabled={busy || working} onClick={() => void put(p)}>
-            {p.changed ? "Use the game's effect again" : "Give it a copy of its own"}
+      <h3>In the ability data</h3>
+      {places.length > 1 && (
+        <select aria-label="Which ability" value={one.id} disabled={working} onChange={(e) => setChosen(e.target.value)}>
+          {places.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.label}
+            </option>
+          ))}
+        </select>
+      )}
+      {one && (
+        <>
+          <p className="muted small">{previewText(one.place, one.label, places.length)}</p>
+          <button disabled={busy || working} onClick={() => void put(one.place)}>
+            {one.place.changed ? "Use the game's effect again" : "Give it a copy of its own"}
           </button>
-        </div>
-      ))}
+        </>
+      )}
       {fault && <p className="small">{fault}</p>}
     </section>
   );
