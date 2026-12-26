@@ -259,6 +259,10 @@ struct Look {
     unlit: bool,
     /// Adds to what lies behind it instead of covering it.
     additive: bool,
+    /// Seen through, and yet it hides what is drawn after it.
+    hides: bool,
+    /// Only its nearest surface is seen.
+    depth_first: bool,
     /// What the colour is multiplied by over what a factor holds.
     gain: f32,
     /// How strongly glass bends light.
@@ -296,6 +300,8 @@ impl Default for Look {
             rough: 1.0,
             unlit: false,
             additive: false,
+            hides: false,
+            depth_first: false,
             gain: 1.0,
             glass: None,
             glow: [1.0; 3],
@@ -600,6 +606,9 @@ fn look(m: &Material) -> Look {
         rough: p.vector("TextureRoughness1").filter(|_| shader != "generic.vfx").map_or(1.0, |v| v[0]),
         unlit,
         additive,
+        // Every see-through program of the shader writes depth but for this flag. Of the other shaders it is not known.
+        hides: pbr && alpha == Alpha::Blend && !p.on("F_DISABLE_DEPTH_WRITE"),
+        depth_first: pbr && alpha == Alpha::Blend && p.on("F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING"),
         // The shader takes it for both flags together only.
         gain: (unlit && additive).then(|| p.float("g_flUnlitAdditiveScale1")).flatten().unwrap_or(1.0).max(0.0),
         glass: (p.on("F_GLASS") || shader.ends_with("_glass.vfx")).then(|| p.float("g_flIOR").unwrap_or(1.5).clamp(1.0, 3.0)),
@@ -775,11 +784,21 @@ impl Look {
                 self.moving.insert("glow".into(), glow);
             }
         }
-        if !(self.ints.is_empty() && self.vectors.is_empty() && self.moving.is_empty() && textures.is_empty()) || self.additive {
+        if !(self.ints.is_empty() && self.vectors.is_empty() && self.moving.is_empty() && textures.is_empty())
+            || self.additive
+            || self.hides
+            || self.depth_first
+        {
             let mut x = json!({ "ints": self.ints, "vectors": self.vectors, "textures": textures });
             x.as_object_mut().into_iter().for_each(|x| x.append(&mut self.moving));
             if self.additive {
                 x["additive"] = true.into();
+            }
+            if self.hides {
+                x["hides"] = true.into();
+            }
+            if self.depth_first {
+                x["depth first"] = true.into();
             }
             if self.gain != 1.0 {
                 x["gain"] = self.gain.into();
@@ -1164,6 +1183,22 @@ mod tests {
         assert_eq!(of("pbr.vfx", &[("F_ADDITIVE_BLEND", 1), ("F_UNLIT", 1)]), (false, None));
         // A flag this shader does not have.
         assert_eq!(of("pbr.vfx", &[("F_TRANSLUCENT", 1), ("F_ADDITIVE", 1), ("F_UNLIT", 1)]), (false, None));
+    }
+
+    #[test]
+    fn what_is_seen_through_hides_unless_told_otherwise() {
+        let says = |shader: &str, flags: &[&str], what: &str| {
+            let ints: Vec<(&str, i64)> = flags.iter().map(|f| (*f, 1)).collect();
+            made(material(shader, &ints, &[], &[], &[]), &[]).at(what) == true
+        };
+        let of = |shader: &str, flags: &[&str]| says(shader, flags, "extras/source2/hides");
+        assert!(of("pbr.vfx", &["F_TRANSLUCENT"]) && of("pbr.vfx", &["F_TRANSLUCENT", "F_ADDITIVE_BLEND"]));
+        assert!(!of("pbr.vfx", &["F_TRANSLUCENT", "F_DISABLE_DEPTH_WRITE"]));
+        // What is solid does so anyway.
+        assert!(!of("pbr.vfx", &[]) && !of("pbr.vfx", &["F_ALPHA_TEST"]) && !of("generic.vfx", &["F_TRANSLUCENT"]));
+        let first = |flags: &[&str]| says("pbr.vfx", flags, "extras/source2/depth first");
+        let flag = "F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING";
+        assert!(first(&["F_TRANSLUCENT", flag]) && !first(&["F_TRANSLUCENT"]) && !first(&[flag]) && !first(&["F_ALPHA_TEST", flag]));
     }
 
     #[test]

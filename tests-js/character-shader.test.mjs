@@ -368,3 +368,22 @@ test("an additive material adds its light whatever the switch says", () => {
     assert.equal(mat.color.r, 1.5);
   }
 });
+
+test("what is seen through writes depth when its material hides, whatever the switch says", () => {
+  const writes = (more, transparent = true) => fixture(async () => null, {}, {}, more, { transparent, depthWrite: !transparent }).mat.depthWrite;
+  assert.deepEqual([{ hides: true }, { hides: true, additive: true }, {}, { additive: true }].map(m => writes(m)), [true, true, false, false]);
+  assert.equal(writes({}, false), true);
+});
+
+test("what writes its depth first is drawn unseen just before, with its own material", () => {
+  const { scene, mat } = fixture(async () => null, {}, {}, { hides: true, "depth first": true }, { transparent: true, depthWrite: false });
+  const orders = scene.children.map(m => [m.renderOrder, m.children.map(c => c.renderOrder)]);
+  assert.deepEqual(orders, [[1, [0.5]], [2, [1.5]]]);
+  const first = scene.children[1].children[0];
+  assert.equal(first.material, mat);
+  first.onBeforeRender(null, null, null, null, mat);
+  assert.deepEqual([mat.colorWrite, mat.depthWrite], [false, true]);
+  first.onAfterRender(null, null, null, null, mat);
+  assert.deepEqual([mat.colorWrite, mat.depthWrite], [true, true]);
+  assert.ok(fixture(async () => null, {}, {}, { hides: true }, { transparent: true }).scene.children.every(m => !m.children.length));
+});

@@ -21,6 +21,10 @@ type SourceMaterial = {
   vectors?: Record<string, number[]>;
   textures?: Record<string, number>;
   additive?: boolean;
+  /** Seen through, and yet it hides what is drawn after it. */
+  hides?: boolean;
+  /** Only its nearest surface is seen. */
+  "depth first"?: boolean;
   gain?: number;
   /** What the colour has above 1, which its own picture leaves out. */
   over?: { map: number; scale: number };
@@ -42,14 +46,16 @@ ShaderChunk.tonemapping_fragment = `#ifdef DF_ADDS
 ${ShaderChunk.tonemapping_fragment}`;
 
 // What a glTF material has no place for, whatever the shader switch says.
-function complete(mat: Shaded, { additive, gain }: SourceMaterial) {
+function complete(mat: Shaded, { additive, gain, hides }: SourceMaterial) {
+  // The game draws both sides at once, in the order of the file.
+  if (hides) Object.assign(mat, { depthWrite: true, forceSinglePass: true });
   if (gain != null) mat.color.multiplyScalar(gain);
   if (!additive) return;
   // The page behind the canvas stays as it is: only the light goes on top, thinned out before the curve and not after.
   Object.assign(mat, {
     defines: { ...mat.defines, DF_ADDS: "" },
     blending: CustomBlending, blendSrc: OneFactor, blendDst: OneFactor,
-    blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor, transparent: true, depthWrite: false,
+    blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor, transparent: true, depthWrite: !!hides,
   });
 }
 
@@ -359,7 +365,27 @@ const all = (mesh: Mesh, is: (m: Shaded) => boolean) => (Array.isArray(mesh.mate
 function shell(mesh: Mesh, inks: Map<Shaded, Material>) {
   const none = () => { const m = new Material(); m.visible = false; return m; };
   const of = (m: Material) => inks.get(m as Shaded) ?? none();
-  const mats = Array.isArray(mesh.material) ? mesh.material.map(of) : of(mesh.material);
+  return twin(mesh, Array.isArray(mesh.material) ? mesh.material.map(of) : of(mesh.material));
+}
+
+// See-through parts keep the order of the file. One that writes its depth first is drawn twice, the first time unseen: with
+// its own material, for the same depth to the bit.
+function inOrder(meshes: Mesh[]) {
+  meshes.filter(m => all(m, x => x.transparent)).forEach((mesh, i) => {
+    mesh.renderOrder = i + 1;
+    if (!all(mesh, x => !!(x.userData.source2 as SourceMaterial | undefined)?.["depth first"])) return;
+    const first = twin(mesh, mesh.material);
+    first.renderOrder = i + 0.5;
+    let writes = true;
+    first.onBeforeRender = (_, _scene, _camera, _geometry, mat) => {
+      writes = mat.depthWrite;
+      Object.assign(mat, { colorWrite: false, depthWrite: true });
+    };
+    first.onAfterRender = (_, _scene, _camera, _geometry, mat) => { Object.assign(mat, { colorWrite: true, depthWrite: writes }); };
+  });
+}
+
+function twin(mesh: Mesh, mats: Mesh["material"]) {
   const out = mesh instanceof SkinnedMesh ? new SkinnedMesh(mesh.geometry, mats) : new Mesh(mesh.geometry, mats);
   if (out instanceof SkinnedMesh) {
     out.bind((mesh as SkinnedMesh).skeleton, (mesh as SkinnedMesh).bindMatrix);
@@ -441,6 +467,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       materials.set(mat, { params, maps: {}, restore() {}, tick() {} });
     }
   });
+  inOrder(meshes);
   const moving = [...materials.values()].some(m => lively(m.params));
   let active = false;
   let shown = false;
