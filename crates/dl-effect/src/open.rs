@@ -18,7 +18,7 @@ use crate::info::{
     Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Refract, Relief, Renderer,
     Surface, Table, TableState, Texture, TextureUse,
 };
-use crate::order::{Features, SHADERS_BEFORE};
+use crate::order::{Features, MEASURED_IN, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
 use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
@@ -119,11 +119,14 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
                 lower(p, PartState::About, "how the light falls on its relief is only about right".into());
             }
             if refraction.is_some() {
-                judge_refract(p, d.settings.normal_map.is_some());
+                judge_refract(p, d.settings.normal_map.is_some(), r.blend == "add");
             }
             if times_all(&r, refract.is_some()) {
                 lower(p, PartState::Unsure, UNDER_ALL.into());
                 lower(p, PartState::Unsure, UNDER_BENT.into());
+            }
+            if r.blend == "lighten" {
+                lower(p, PartState::Unsure, HIDES_AS_USUAL.into());
             }
             if whole && lit {
                 lower(p, PartState::Unsure, "that all of its map of normals lies on each sprite is likely, not proven".into());
@@ -448,7 +451,13 @@ impl Joint {
         let checked = counts.about + counts.unsure + counts.missing == 0;
         let depth = |s: usize| members.get(s).map_or(0, |m| m.place.len());
         take_turns(&mut renderers, depth, SHADERS_BEFORE);
-        let unproven = order_of_systems(&renderers, depth, SHADERS_BEFORE);
+        let mut unproven = order_of_systems(&renderers, depth, SHADERS_BEFORE);
+        if tables.as_ref().is_some_and(|t| t.build() != Some(MEASURED_IN)) && rests_on_number(&renderers, depth, SHADERS_BEFORE) {
+            unproven.push(OTHER_BUILD.into());
+        }
+        if renderers.iter().any(|r| r.refract.is_some()) && renderers.iter().any(|r| matches!(r.draws, Draws::Models | Draws::Cables)) {
+            unproven.push(SPLIT_TOO.into());
+        }
         if whole.systems().iter().any(|s| s.program.measures()) {
             stock.measure();
         }
@@ -512,6 +521,11 @@ fn key(r: &Renderer, shaders: Option<u64>) -> Option<u64> {
     Some(r.features?.key(shaders?))
 }
 
+/// Whether their numbers tell which comes first.
+fn differ(a: &Renderer, b: &Renderer, shaders: Option<u64>) -> bool {
+    matches!((key(a, shaders), key(b, shaders)), (Some(a), Some(b)) if a != b)
+}
+
 /// The game sets sprites and trails aside where that looks safe to it, and draws them last: parents before children,
 /// those of one depth by a number of their material. One with a shader of its own has none that is known.
 pub(crate) fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> usize, shaders: Option<u64>) {
@@ -529,11 +543,25 @@ fn times_all(r: &Renderer, bends: bool) -> bool {
 const UNDER_ALL: &str = "it changes only what is under all other particles: in the game that holds while refraction is on, and for models that are seen through it is likely, not proven";
 const UNDER_BENT: &str = "where a sprite that bends the picture lies before it, it takes its turn among the others: that is read from the game's code, and no picture of the game shows it";
 
+const HIDES_AS_USUAL: &str = "the brighter of it and the particles under it shows; how much it then hides of the scene is likely, not proven";
+
 /// Whether two look the same whichever comes first: sums, maxima and products do among their own kind. What bends the picture takes
 /// it once, before the first that does, so all that bend agree too, but not with one that does not.
 fn commute(a: &Renderer, b: &Renderer) -> bool {
     let (a_bends, b_bends) = (a.refract.is_some(), b.refract.is_some());
     a.blend == b.blend && a_bends == b_bends && (ANY_ORDER.contains(&a.blend) || times_all(a, a_bends))
+}
+
+const SPLIT_TOO: &str = "Where a sprite bends the picture, models that are seen through or fade lie before or behind it as sprites do, and cables always behind it: both are likely, not proven.";
+const OTHER_BUILD: &str = "The order of some of its sprites was measured in another build of the game than the one that is installed, so it can be wrong.";
+
+/// Whether the measured number decides which of two systems lies over the other.
+pub(crate) fn rests_on_number(renderers: &[Renderer], depth: impl Fn(usize) -> usize, shaders: Option<u64>) -> bool {
+    let late: Vec<(usize, &Renderer)> =
+        renderers.iter().filter(|r| r.late && matches!(r.draws, Draws::Sprites | Draws::Strips)).map(|r| (depth(r.system), r)).collect();
+    let under = |r: &Renderer| times_all(r, r.refract.is_some());
+    let decides = |a: &Renderer, b: &Renderer| a.system != b.system && !commute(a, b) && under(a) == under(b) && differ(a, b, shaders);
+    late.iter().any(|(d, a)| late.iter().any(|(e, b)| d == e && decides(a, b)))
 }
 
 /// Several systems over each other: the trace says which begins, not that it holds in the main view.
@@ -545,8 +573,7 @@ pub(crate) fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> 
     }
     let late: Vec<(usize, &Renderer)> = flat().filter(|r| r.late).map(|r| (depth(r.system), r)).collect();
     let under = |r: &Renderer| times_all(r, r.refract.is_some());
-    let known = |a: &Renderer, b: &Renderer| matches!((key(a, shaders), key(b, shaders)), (Some(a), Some(b)) if a != b);
-    let guessed = late.iter().any(|(d, r)| late.iter().any(|(e, o)| d == e && matter(r, o) && under(r) == under(o) && !known(r, o)))
+    let guessed = late.iter().any(|(d, r)| late.iter().any(|(e, o)| d == e && matter(r, o) && under(r) == under(o) && !differ(r, o, shaders)))
         // The rule is that of the sprites' own shader.
         || flat().any(|r| under(r) && r.features.is_none() && flat().any(|o| matter(r, o)));
     let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
@@ -658,13 +685,18 @@ fn judge_glow(p: &mut Part) {
     }
 }
 
-fn judge_refract(p: &mut Part, bumps: bool) {
+fn judge_refract(p: &mut Part, bumps: bool, adds: bool) {
     if bumps {
         p.reasons.retain(|r| !r.contains("m_bRefract"));
         lower(p, PartState::Unsure, "that its map of normals counts and it bends nothing is likely, not proven".into());
         return;
     }
-    lower(p, PartState::About, "where it is half clear the game draws only some of its points, which is left out".into());
+    lower(p, PartState::About, "where it is half clear only some of its pixels are drawn, as in the game, but by another pattern than the game's".into());
+    lower(p, PartState::Unsure, "that a sprite at the very same place lies over it, and is not bent, is likely, not proven".into());
+    lower(p, PartState::Unsure, "that it bends nothing where the solid world hides it is likely, not proven".into());
+    if adds {
+        lower(p, PartState::Unsure, "that one that only adds shows nothing is read from the game's code, and seen in the game for one effect".into());
+    }
     lower(p, PartState::About, "some of the game's programs for it only darken: when it uses them is not known, so that is left out".into());
 }
 

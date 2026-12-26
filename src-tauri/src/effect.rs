@@ -37,7 +37,8 @@ pub struct Playing {
     /// The game alone, while no VPK is open, and its pack as it was.
     game: Mutex<Option<(Option<Stamp>, Arc<Layers>)>>,
     /// The random numbers and the file they were read from.
-    tables: Mutex<Option<(Stamp, Tables)>>,
+    /// By the library and the `ClientVersion` of the game.
+    tables: Mutex<Option<((Stamp, Option<u32>), Tables)>>,
 }
 
 type Stamp = (PathBuf, u64, Option<SystemTime>);
@@ -89,12 +90,13 @@ fn tables(state: &AppState, game: Option<&Path>) -> Result<Tables, String> {
     let path = game.ok_or("Deadlock was not found on this computer.")?.join(LIBRARY);
     let read = |e: std::io::Error| format!("{} cannot be read: {e}", path.display());
     let meta = std::fs::metadata(&path).map_err(read)?;
-    let stamp = (path.clone(), meta.len(), meta.modified().ok());
+    let build = game.and_then(|g| dl_game::GameInstall::at(g.parent()?).ok()?.client_version());
+    let stamp = ((path.clone(), meta.len(), meta.modified().ok()), build);
     let mut kept = held(&state.effect.tables);
     if let Some((_, t)) = kept.as_ref().filter(|(s, _)| *s == stamp) {
         return Ok(t.clone());
     }
-    let t = Tables::from_game(&std::fs::read(&path).map_err(read)?).map_err(|e| format!("{}: {e}", path.display()))?;
+    let t = Tables::from_game(&std::fs::read(&path).map_err(read)?).map_err(|e| format!("{}: {e}", path.display()))?.of_build(build);
     *kept = Some((stamp, t.clone()));
     Ok(t)
 }

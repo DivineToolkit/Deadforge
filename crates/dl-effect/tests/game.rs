@@ -29,7 +29,7 @@ fn game() -> (Arc<Game>, Tables) {
     let install = Corpus::open().unwrap().install().clone();
     let dll = std::fs::read(install.root().join("game/bin/win64/particles.dll")).unwrap();
     let packs = [install.game_vpk(), install.core_dir().join("pak01_dir.vpk")].map(|p| VpkArchive::open(p).unwrap());
-    (Arc::new(Game(packs)), Tables::from_game(&dll).unwrap())
+    (Arc::new(Game(packs)), Tables::from_game(&dll).unwrap().of_build(install.client_version()))
 }
 
 #[test]

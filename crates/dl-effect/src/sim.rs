@@ -22,6 +22,7 @@ use crate::compiled;
 use crate::decal::{Mark, Marks};
 use crate::figure::{Paints, Shown, Troupe};
 use crate::info::{Cut, Part, PartList, PartState, Runs, Strip, TableState};
+use crate::order::MEASURED_IN;
 use crate::packet::{put_f32s, put_u32, LAMP, PARAMS, SURFACE_VALUES, TEXTURE_PARAMS};
 use crate::points;
 use crate::scene::Scene;
@@ -38,6 +39,7 @@ fn is_traced(dll: &[u8]) -> bool {
 pub struct Tables {
     tables: Arc<engine::Tables>,
     state: TableState,
+    build: Option<u32>,
 }
 
 impl Tables {
@@ -47,12 +49,17 @@ impl Tables {
         let tables = engine::Tables::from_particles_dll(dll).map_err(|e| e.to_string())?;
         let known = [tables.random_source(), tables.noise_source()].iter().all(|s| *s == engine::Source::Verified);
         let checked = known && is_traced(dll);
-        Ok(Tables { tables: Arc::new(tables), state: if checked { TableState::Verified } else { TableState::NewBuild } })
+        Ok(Tables { tables: Arc::new(tables), state: if checked { TableState::Verified } else { TableState::NewBuild }, build: None })
+    }
+
+    /// With the `ClientVersion` of the installed game, if it is known.
+    pub fn of_build(self, build: Option<u32>) -> Tables {
+        Tables { build, ..self }
     }
 
     /// Other numbers with the same spread, for a creator who wants to play without the game's.
     pub fn stand_in() -> Tables {
-        Tables { tables: Arc::new(engine::Tables::substitute()), state: TableState::Missing }
+        Tables { tables: Arc::new(engine::Tables::substitute()), state: TableState::Missing, build: Some(MEASURED_IN) }
     }
 
     /// The same, taken for the game's in a test.
@@ -63,6 +70,10 @@ impl Tables {
 
     pub fn state(&self) -> TableState {
         self.state
+    }
+
+    pub(crate) fn build(&self) -> Option<u32> {
+        self.build
     }
 }
 

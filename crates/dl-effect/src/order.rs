@@ -6,8 +6,10 @@ use s2_particle::ParticleFile;
 use crate::open::stored;
 
 /// How many shader files the game had loaded before that of the sprites, one number for all effects. No file holds it:
-/// it is measured on pictures of game build 6916 and can change with an update. Without it they lie in the order of the file.
+/// it is measured on pictures of the game and can change with an update. Without it they lie in the order of the file.
 pub(crate) const SHADERS_BEFORE: Option<u64> = Some(6);
+/// The `ClientVersion` of the game on those pictures.
+pub(crate) const MEASURED_IN: u32 = 6916;
 
 /// What a renderer turns on in the shader of the sprites.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

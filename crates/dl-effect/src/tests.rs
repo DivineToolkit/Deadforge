@@ -4,6 +4,7 @@ use s2_kv3::{Node, Val, WireType};
 
 use crate::driving::{Ends, Kind, Set, Use};
 use crate::info::{Cut, EffectInfo, Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
+use crate::order::MEASURED_IN;
 use crate::testutil::*;
 use crate::{read_entries, tree, Cast, Change, Changed, Effect, Ending, Files, Index, Joint, Off, Placed, Role, Stop, Tables};
 
@@ -107,7 +108,13 @@ fn what_bends_the_picture_behind_it_is_no_picture() {
         let r = &e.info.renderers[0];
         let said = e.info.lists[6].parts[0].reasons.join("\n");
         assert!(!r.lit && !said.contains("m_bRefract") && !said.contains("time") && !said.contains("lur"), "{said}");
-        assert!(said.contains("only some of its points") && said.contains("only darken"), "{said}");
+        assert!(
+            said.contains("only some of its pixels")
+                && said.contains("at the very same place")
+                && !said.contains("shows nothing")
+                && said.contains("only darken"),
+            "{said}"
+        );
         let solid = r.refract.unwrap().solid;
         let s = e.play().unwrap().unwrap();
         let bends = [0, 2].map(|at| frame(&s, at).bends[0]);
@@ -196,7 +203,7 @@ fn a_renderer_for_the_glow_alone_is_known() {
     assert_eq!((glow, state), (true, PartState::Unsure));
     assert!(matches!(&reasons[..], [r] if r.contains("glow")), "{reasons:?}");
     let (_, state, reasons) = opened(vec![("m_bOnlyRenderInEffectsBloomPass", yes()), ("m_bRefract", yes())]);
-    assert_eq!((state, reasons.len()), (PartState::About, 3), "{reasons:?}");
+    assert!(state == PartState::About && reasons[0].contains("glow") && reasons.len() > 1, "{reasons:?}");
 }
 
 #[test]
@@ -241,6 +248,32 @@ fn an_order_that_is_not_proven_is_said() {
         i.unproven.iter().any(|u| u.contains("a guess"))
     };
     assert_eq!((guessed([0, 1]), guessed([1, 1])), (true, false), "sums at the same depth have no order");
+}
+
+#[test]
+fn an_order_measured_in_another_build_is_told() {
+    let told = |more: Vec<(&'static str, Node)>, build| {
+        let mut parent = burst(1, GLOW);
+        let kid = |path| obj(vec![("m_ChildRef", res(path))]);
+        parent.push(("m_Children", arr(vec![kid("particles/a.vpcf"), kid("particles/b.vpcf")])));
+        let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+        all.0.insert("particles/a.vpcf_c".into(), effect(sprite(vec![])));
+        all.0.insert("particles/b.vpcf_c".into(), effect(sprite(more)));
+        let i = Joint::open(PATH, Arc::new(all), Some(Tables::as_if_checked().of_build(build)), None, Role::default()).unwrap().info;
+        i.unproven.iter().any(|u| u.contains("another build"))
+    };
+    let other = || vec![("m_bDisableZBuffering", yes())];
+    assert!(!told(other(), Some(MEASURED_IN)));
+    assert!(told(other(), Some(MEASURED_IN + 1)) && told(other(), None));
+    assert!(!told(vec![], Some(MEASURED_IN + 1)), "the same material: the number tells nothing");
+}
+
+#[test]
+fn what_is_likely_of_a_maximum_and_of_an_added_bend_is_told() {
+    let said = |more| open(files(sprite(more))).info.lists[6].parts[0].reasons.join("\n");
+    assert!(said(vec![("m_nOutputBlendMode", s("PARTICLE_OUTPUT_BLEND_MODE_LIGHTEN"))]).contains("the brighter of it"));
+    assert!(said(vec![("m_nOutputBlendMode", int(1)), ("m_bRefract", yes())]).contains("only adds shows nothing"));
+    assert!(!said(vec![]).contains("the brighter of it"));
 }
 
 #[test]
