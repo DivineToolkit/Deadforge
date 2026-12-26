@@ -132,7 +132,7 @@ const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false, 
   // In place of the lamps: how it faces.
   const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief, refract: over.refract }, strip, area);
   return run(text.replace(LAMPS, "vec3 lamps(vec3 at, vec3 n) { return n; }"), {
-    light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], ...each, ...over,
+    light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], part: 0, gl_FragCoord: [0, 0, 0, 0.5], ...each, ...over,
   });
 };
 test("what bends shows what is behind it, never its own texture", () => {
@@ -153,13 +153,24 @@ test("what bends shows what is behind it, never its own texture", () => {
   const edge = (at) => look(false, { bending: ([u]) => [u > at ? 1 : 0, 0, 0, 1] })[0] / P[3];
   const back = (steps) => 0.5 + (x - 0.5) * 0.875 ** steps;
   near([edge(0), edge((back(2) + back(3)) / 2), edge(0.4999), edge(1)], [x, back(3), 0.5, 0.5], "back until something that bends is seen");
-  near(pixel([{}], {}, "alpha", null, false, true).shown, [1, 1, 1, 1]);
+  near(pixel([{}], {}, "alpha", null, false, true).shown, Array(4).fill(0.5), "how near it is");
   // Half is what changes nothing, and the texture is moved to it.
   const even = (steps) => (2 * P[3] * 0.1 * steps) / 256;
   const twice = (over, solid = false) => look(solid, over, "mod2x");
   near(twice({ tint: [1, 1, 1, 0.001] }), [0.5, 0.5, 0.5003, 1], "a faint edge leaves the picture as it is");
   near(twice({ overbright: 1.5 }), [1.5 * (x + even(1.5)), 1.5 * (0.4 - even(2.5)), 1.5].map((c) => P[3] * (c - 0.5) + 0.5).map((c) => Math.min(c, 1)).concat(1));
   near(twice({}, true), [x + even(1.5), 0.4 - even(2.5), 1, 1], "one that covers all shows the picture itself");
+});
+
+test("a sprite goes into the scene only behind something that bends", () => {
+  const seen = (part, front, blend, over = {}) => !pixel([{}], { part, bending: () => [front, 0, 0, 1], pixel: [0.01, 0.01], ...over }, blend).discarded;
+  const parts = (...of) => [0, 1, 2].map((part) => seen(part, ...of));
+  assert.deepEqual(parts(1), [true, true, false], "behind it");
+  assert.deepEqual(parts(0.5), [true, true, false], "at the same place");
+  assert.deepEqual(parts(0.4), [true, false, true], "before it");
+  assert.deepEqual(parts(0), [true, false, true], "beside it");
+  assert.deepEqual(parts(0, "mod2x"), [true, true, true], "what multiplies is always in the scene");
+  assert.deepEqual(parts(0, "alpha", { refract: { solid: false }, behind: () => [1, 1, 1], bends: 0 }), [true, true, true], "as is what bends");
 });
 
 test("a map of normals turns the light, and nothing is added of the sprite itself", () => {

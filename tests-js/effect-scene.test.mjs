@@ -60,7 +60,7 @@ test("all that bend the picture share one copy of it, as it is before the first 
   empty.mesh.onBeforeRender(at(4, 2));
   assert.equal(copied.length, 0, "none for one that draws nothing");
   for (const size of [[4, 2], [4, 2], [8, 2]]) {
-    behind.forget();
+    behind.draw({ setRenderTarget() {}, render() {}, clearDepth() {} }, new THREE.Scene(), new THREE.Camera(), { width: size[0], height: size[1] });
     [empty, layer, second].forEach((l) => l.mesh.onBeforeRender(at(...size)));
   }
   assert.equal(copied.length, 3, "one for each picture");
@@ -70,45 +70,58 @@ test("all that bend the picture share one copy of it, as it is before the first 
   assert.equal(u.behind.value, null);
 });
 
-test("what bends looks only where something that bends is seen", () => {
+test("what is behind something that bends is drawn first, what lies before it last", () => {
   const behind = new Behind();
   const up = new Uploads([picture()]);
-  const layer = new Layer(renderer({ refract: { solid: false } }), up, undefined, behind);
-  const other = new Layer(renderer(), up, undefined, behind);
-  const solid = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ blending: THREE.NoBlending }));
+  const [layer, other, times] = [{ refract: { solid: false } }, {}, { blend: "mod2x" }].map((over) => new Layer(renderer(over), up, undefined, behind));
+  const mesh = (over) => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial(over));
+  const solid = mesh({ blending: THREE.NoBlending });
   const twin = new THREE.Mesh(solid.geometry, solid.material);
+  const [grid, hidden] = [mesh({ transparent: true, depthWrite: false }), mesh({})];
+  hidden.visible = false;
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(1, 1, 1);
-  scene.add(layer.mesh, other.mesh, solid, twin);
-  const own = layer.mesh.material;
-  const state = () => [layer.mesh.material === own, layer.mesh.renderOrder, other.mesh.visible, solid.visible, solid.material.colorWrite, scene.background?.r];
+  const all = { layer: layer.mesh, other: other.mesh, times: times.mesh, solid, twin, grid, hidden };
+  scene.add(...Object.values(all));
+  const state = () => [Object.values(all).map((m) => [m.visible, m.material, m.material.colorWrite]), scene.background?.r, behind.part.value];
   const seen = [];
-  let target;
+  let [target, clears, copies, fails] = [null, 0, 0, Infinity];
   const drawer = {
+    autoClear: true,
     setRenderTarget: (t) => (target = t),
-    render: () => {
-      seen.push(state());
-      layer.mesh.onBeforeRender({ getRenderTarget: () => target, copyFramebufferToTexture: () => assert.fail("no copy of this one") });
-      assert.match(layer.mesh.material.fragmentShader, /shown = vec4\(1\.0\);/);
+    clearDepth: () => clears++,
+    render() {
+      if (seen.length === fails) assert.fail("lost");
+      const names = (color) => Object.keys(all).filter((k) => all[k].visible && all[k].material.colorWrite === color);
+      seen.push({ to: target === picture2 ? "frame" : "area", part: behind.part.value, clears: this.autoClear, back: scene.background?.r, color: names(true), depth: names(false), before: clears });
+      if (all.layer.visible) layer.mesh.onBeforeRender({ getRenderTarget: () => target, copyFramebufferToTexture: () => copies++ });
     },
   };
-  const find = () => behind.find(drawer, scene, new THREE.Camera(), { width: 4, height: 2 });
-  find();
-  assert.deepEqual([seen, behind.bending.value], [[], null], "nothing bends");
+  const picture2 = { width: 4, height: 2, texture: { type: THREE.HalfFloatType } };
+  const draw = () => behind.draw(drawer, scene, new THREE.Camera(), picture2);
+  draw();
+  assert.deepEqual([seen.length, seen[0].color, seen[0].part, behind.bending.value], [1, ["layer", "other", "times", "solid", "twin", "grid"], 0, null], "nothing bends: all at once");
+  seen.length = copies = 0;
   layer.mesh.geometry.instanceCount = 1;
   const before = state();
-  find();
-  assert.deepEqual(seen, [[false, Number.MAX_SAFE_INTEGER, false, true, false, undefined]], "models hide it, the rest is left out");
-  assert.deepEqual(state(), before);
-  assert.deepEqual([uniforms(layer).bending.value === target.texture, target.width, target.height], [true, 4, 2]);
-  drawer.render = () => assert.fail("lost");
-  assert.throws(find, /lost/);
-  assert.deepEqual(state(), before, "all is back when drawing fails");
-  let copies = 0;
-  layer.mesh.onBeforeRender({ getRenderTarget: () => target, copyFramebufferToTexture: () => copies++ });
-  assert.equal(copies, 1, "and the picture can still be taken");
+  draw();
+  assert.deepEqual(seen, [
+    { to: "area", part: 0, clears: true, back: undefined, color: ["layer"], depth: ["solid", "twin"], before: 0 },
+    { to: "frame", part: 1, clears: true, back: 1, color: ["other", "times", "solid", "twin", "grid"], depth: [], before: 0 },
+    { to: "frame", part: 1, clears: false, back: undefined, color: ["layer"], depth: [], before: 0 },
+    { to: "frame", part: 2, clears: false, back: undefined, color: ["other"], depth: ["solid", "twin"], before: 1 },
+  ]);
+  assert.deepEqual([state(), drawer.autoClear, copies], [before, true, 1], "one copy, none of the area");
+  assert.deepEqual(uniforms(layer).pixel.value.toArray(), [1 / 4, 1 / 2]);
+  assert.equal(uniforms(layer).bending.value, uniforms(other).bending.value);
+  for (fails = 0; fails < 4; fails++) {
+    seen.length = 0;
+    assert.throws(draw, /lost/);
+    assert.deepEqual([state(), drawer.autoClear], [before, true], "all is back when drawing fails");
+  }
   layer.dispose();
-  find();
+  [seen.length, fails] = [0, Infinity];
+  draw();
   assert.equal(seen.length, 1, "gone with its layer");
 });
 
@@ -274,6 +287,10 @@ test("a surface names only what it needs", () => {
   const rich = surfaceFragment(surface({ alpha: "blend", additive: true, glows: true, two_alphas: 2, levels: true }), [true, true, true, true]);
   for (const part of ["a - second", "texture(map3", "- mean", "65000.0), 0.0)"]) assert.ok(rich.includes(part), part);
   assert.deepEqual([plain, rich].map((f) => f.includes("discard")), [true, false], "what is seen through hides what comes later even where it is clear");
+  const among = surfaceFragment(surface(), [true, false, false, false], false, true);
+  assert.deepEqual([plain, rich, among].map((f) => f.includes("elsewhere()")), [false, true, true], "only what takes a turn can lie before what bends");
+  assert.match(rich, /if \(elsewhere\(\)\) shown = vec4\(0\.0\);/);
+  assert.match(among, /if \(elsewhere\(\)\) discard;/);
   for (const f of [plain, rich]) assert.equal(f.split("{").length, f.split("}").length);
 });
 
@@ -354,17 +371,13 @@ test("sprites are drawn in their turns, not in the order of the file", () => {
   assert.deepEqual(scene.children.toSorted((a, b) => a.renderOrder - b.renderOrder).map(of), [1, 2, 0]);
 });
 
-test("what multiplies is under all others, but behind one that bends the picture it takes its turn", () => {
-  const layer = (over, x, y = 0) => ({ info: renderer({ glow: false, ...over }), mesh: {}, around: () => (x == null ? null : { center: [x, y, 0], radius: 5 }) });
-  const orders = (layers, eye = [0, 0, 0]) => (putInOrder(layers, new THREE.Vector3(...eye)), layers.map((l) => l.mesh.renderOrder));
-  const bends = { refract: { solid: false } };
-  const times = (turn, x, y) => layer({ blend: "mod2x", turn }, x, y);
-  assert.deepEqual(orders([layer({ turn: 0 }, 50), times(1, 10), times(5, 90)]), [TURNS, UNDER, UNDER], "whatever its turn");
-  const surface = layer({ turn: 3, ...bends }, 50);
-  assert.deepEqual(orders([surface, times(1, 90), times(5, 90)]), [TURNS + 3, TURNS + 1, TURNS + 2.5], "in turn, and bent");
-  assert.deepEqual(orders([surface, times(1, 10), times(1, 90, 60)]), [TURNS + 3, UNDER, UNDER], "before it, or beside it");
-  assert.deepEqual(orders([surface, times(1, 10)], [100, 0, 0]), [TURNS + 3, TURNS + 1], "seen from the other side");
-  assert.deepEqual(orders([layer({ turn: 3, ...bends }), times(1, 90)]), [TURNS + 3, UNDER], "one that shows nothing");
-  assert.deepEqual(orders([layer({ turn: 3, ...bends, glow: true }, 50), times(1, 90)]), [TURNS + 3, UNDER], "in another picture");
-  assert.deepEqual(orders([layer({ turn: 2, blend: "mod2x", ...bends }, 50)]), [TURNS + 2]);
+test("what multiplies is under all others, but takes its turn where something bends the scene", () => {
+  const layer = (over, instanceCount = 1) => ({ info: renderer({ glow: false, ...over }), mesh: { geometry: { instanceCount } } });
+  const orders = (...layers) => (putInOrder(layers), layers.map((l) => l.mesh.renderOrder));
+  const [bends, times] = [{ refract: { solid: false }, turn: 3 }, layer({ blend: "mod2x", turn: 5 })];
+  assert.deepEqual(orders(layer({ turn: 0 }), times), [TURNS, UNDER]);
+  assert.deepEqual(orders(layer(bends), times), [TURNS + 3, TURNS + 5]);
+  assert.deepEqual(orders(layer(bends, 0), times), [TURNS + 3, UNDER], "one that shows nothing");
+  assert.deepEqual(orders(layer({ ...bends, glow: true }), times), [TURNS + 3, UNDER], "in another picture");
+  assert.deepEqual(orders(layer({ ...bends, blend: "mod2x" })), [TURNS + 3]);
 });

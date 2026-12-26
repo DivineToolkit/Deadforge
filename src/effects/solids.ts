@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import type { RendererInfo, Surface } from "./info";
 import { BONE_VALUES, STRIP, SURFACE_VALUES, type CableBatch, type Item, type ModelBatch, type PiecePacket } from "./packet.ts";
-import { LAMPS, type LampUniforms } from "./shaders.ts";
+import { APART, LAMPS, type LampUniforms } from "./shaders.ts";
 
 /** Where the values of a surface begin; the order is that of `crates/dl-effect/src/paint.rs`. */
 export const SURFACE = { tint: 0, levels: 12, particle: 15, glowTint: 16, glow: 19, share: 20, edgeTint: 21, range: 24, exponent: 26, cut: 27, opacity: 28, gain: 29, angle: 30, flows: 31 } as const;
@@ -108,8 +108,10 @@ void main() {
 
 const TWO: Record<number, string> = { 0: "a * second", 1: "clamp(a + second, 0.0, 1.0)", 2: "clamp(a - second, 0.0, 1.0)" };
 
-/** `has`: which of the four textures arrived. `veil`: seen through as the particle says, whatever the surface. */
-export function surfaceFragment(s: Surface, has: readonly boolean[], veil = false): string {
+/** `has`: which of the four textures arrived. `veil`: seen through as the particle says, whatever the surface. `among`: drawn in
+ * turn with the sprites. */
+export function surfaceFragment(s: Surface, has: readonly boolean[], veil = false, among = false): string {
+  const clear = veil || s.alpha === "blend";
   const tinted = (k: string) => `c = mix(c, c * by.rgb, ${k} * ${v(SURFACE.particle)});`;
   const [tint, particle] = [s.masks_tint ? "mask" : "1.0", s.masks_particle ? "mask" : "1.0"];
   const alpha = s.alpha === "none" ? "" : `  float a = ${has[0] ? `texture(map0, ${flow(s.two_alphas == null ? 0 : 1)}).a` : "1.0"};
@@ -126,6 +128,7 @@ in vec2 uv;
 in vec4 painted, tint;
 out vec4 shown;
 ${s.lit ? LAMPS : ""}
+${clear || among ? APART : ""}
 void main() {
   vec4 by = tint${s.painted ? " * painted" : ""};
 ${s.alpha === "blend" ? "  // Where it is clear it still hides what is drawn after it.\n" : "  if (by.a <= 0.0) discard;\n"}  vec3 toEye = normalize(eye - at);
@@ -152,7 +155,7 @@ ${s.glows ? `  float where = ${has[3] ? `texture(map3, ${flow(3)}).r` : "1.0"}, 
   vec3 rgb = ${s.lit ? `c * (light * (0.6 + 0.4 * n.z) + lamps(at, n))${s.glows ? " + c * scale * where" : ""}` : `c${s.additive ? ` * ${v(SURFACE.gain)}` : ""}`};
 ${s.alpha === "blend" ? `  a = clamp(a * ${v(SURFACE.opacity)}, 0.0, 1.0);
   shown = vec4(min(max(rgb, 0.0) * a, 65000.0), ${s.additive ? "0.0" : "a"});` : veil ? "  shown = vec4(min(max(rgb, 0.0) * by.a, 65000.0), by.a);" : "  shown = vec4(min(max(rgb, 0.0), 65000.0), 1.0);"}
-}`;
+${among && !clear ? "  if (elsewhere()) discard;\n" : ""}${clear ? "  // It hides others wherever it goes.\n  if (elsewhere()) shown = vec4(0.0);\n" : ""}}`;
 }
 
 /** Where a camera of the game's space stands. */
@@ -181,7 +184,7 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
       mean: { value: new THREE.Vector3(...s.mean) },
     },
     vertexShader,
-    fragmentShader: surfaceFragment(s, maps.map(Boolean), veil),
+    fragmentShader: surfaceFragment(s, maps.map(Boolean), veil, among),
     side: s.both_sides ? THREE.DoubleSide : THREE.FrontSide,
     // What hides others is otherwise drawn before every sprite.
     transparent: blend || among,
