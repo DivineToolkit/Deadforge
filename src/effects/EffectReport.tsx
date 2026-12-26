@@ -15,7 +15,7 @@ export const VERDICT: Record<Verdict, { word: string; Icon: typeof Pencil }> = {
 };
 
 const LEVELS = [
-  ["Exact", "the same rules and random numbers as the game. Every cast in the game still rolls its own."],
+  ["Exact", "the same rules and random numbers as the game. Every cast in the game still rolls its own, and what carries it there can move it."],
   ["Exact for this seed", "the game would play it so with this cast. It rolls a new one each time."],
   ["Close to the game", "as it plays here, it looks like the game. Its light or fine details can differ, and an ability can move it or change its size."],
   ["Differs from the game", "something is missing here, or looks or moves otherwise in the game. The list says what, and what you can do."],

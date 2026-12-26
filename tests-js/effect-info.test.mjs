@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { countParts, countText, madeAlike, nothingSeen, nothingTogether, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, farText, madeAlike, nothingSeen, nothingTogether, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 import { inShort, remarks, RULES } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
@@ -16,7 +16,7 @@ const info = (more = {}) => ({
   system: [],
   children: [],
   points: [],
-  probe: { ends: 1, most_alive: 3, most_drawn: 3, reach: 10, distance: 40, lit: false },
+  probe: { ends: 1, most_alive: 3, most_drawn: 3, reach: 10, fits: 40, distance: 40, lit: false },
   ...more,
 });
 test("what is turned off stays off only while the parts are the same", () => {
@@ -30,7 +30,7 @@ test("what is turned off stays off only while the parts are the same", () => {
   assert.equal(madeAlike(one("X"), joint("X")), false);
 });
 
-const unseen = { ends: null, most_alive: 0, most_drawn: 0, reach: 0, distance: 40, lit: false };
+const unseen = { ends: null, most_alive: 0, most_drawn: 0, reach: 0, fits: 40, distance: 40, lit: false };
 
 test("the parts are counted; what the file turns off does not count", () => {
   assert.equal(countText(countParts(info())), "All 2 parts run as in the game.");
@@ -63,6 +63,8 @@ test("a reason of the engine becomes a plain one, with the engine's own words be
   assert.deepEqual([looks(...bent), bent[0].detail.length], [["same"], 2], "one text for both");
   const dark = of("about", "some of the game's programs for it only darken: when it uses them is not known, so that is left out");
   assert.ok(looks(...dark)[0] === "light" && /left out/.test(dark[0].text));
+  const paused = of("unsure", "not proven: a child whose emission the game's own code paused is started like the others");
+  assert.ok(looks(...paused)[0] === "maybe" && /hold one of them back/.test(paused[0].text));
   const bound = remarks(info({ system: ["without a model that has hitboxes at control point 1, the game can leave behind particles that follow it here"] }));
   assert.ok(looks(...bound)[0] === "maybe" && /leave some of them behind/.test(bound[0].text), "no chance");
   assert.match(bent[0].detail[0], /^.+: that it bends nothing/);
@@ -72,12 +74,71 @@ test("a reason of the engine becomes a plain one, with the engine's own words be
   for (const r of [...bent, ...of("missing"), ...of("unsure", "a")]) assert.doesNotMatch(r.text + (r.todo ?? ""), /proven|m_|control point/);
 });
 
-test("every rule still fits a sentence of the backend", () => {
-  const dir = new URL("../crates/dl-effect/src/", import.meta.url);
-  const said = readdirSync(dir).filter((f) => f.endsWith(".rs") && f !== "tests.rs").map((f) => readFileSync(new URL(f, dir), "utf8")).join("\n").replace(/\{MAX_TEXTURES\}/g, "8");
-  // The toolkit says the first, and the second is put together.
-  const all = `${said}\nx is chosen by random numbers of the game's own\nstays behind: it is the hero`;
-  for (const [rule] of RULES) for (const part of rule.source.split("|")) assert.ok(new RegExp(part).test(all), part);
+/** Sentences of the backend that a general remark tells rightly. */
+const GENERAL = [
+  "A system of this effect has no file.",
+  "It plays on a hero, and none is chosen.",
+  "It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.",
+  "PF_TYPE_INVALID counts as 0",
+  "PVEC_TYPE_INVALID counts as 0",
+  "a control point has no fourth component and the game reads what was in memory",
+  "an attribute the engine does not have counts as 0",
+  "an input reads {a}, which nothing stores, and the engine reads past its memory",
+  "control points go with the models it draws, which have to be given",
+  "how it blends with what is behind it",
+  "how it picks the parts of its model is not known to the preview yet",
+  "how well it runs is not known to the preview yet",
+  "how {shader} draws is not known to the preview yet",
+  "how {shader} lies on the floor is not known to the preview yet",
+  "in groups of four the game reads its inputs past their end, whatever is in memory there",
+  "its picture does not repeat",
+  "its ripples are not drawn",
+  "not proven: {what}",
+  "nothing of it is drawn",
+  "rope segments are not numbered",
+  "the box round the model is the one things collide with in the game, and here the one it is seen by",
+  "the class is not implemented",
+  "the preview does not draw this yet",
+  "the preview does not run this class yet",
+  "the size of the models it draws has to be given",
+  "the times of the sheets it draws with have to be given",
+  "which way it faces",
+  "{field} is a {kind}, which is not evaluated",
+  "{field} is not proven: {why}",
+  "{field} is set and not run",
+  "{what} is not known to the preview yet",
+];
+/** What else the same files say: faults, names of places, and what does not run in the game either. */
+const NO_REASON = [
+  "The effect has no such system.",
+  "a gradient of the file",
+  "a place only the game knows",
+  "a point above {whose}",
+  "it is turned off in the file",
+  "the centre of {whose}",
+  "the engine drops the function on load",
+  "the eyes of {whose}",
+  "the game drops it when it loads the file",
+  "the health bar of {whose}",
+  "the origin of {whose}",
+  "the root bone of {whose}",
+  "the water below {whose}",
+  "what the effect plays on",
+  "{path} cannot be run: {e}",
+];
+
+test("the rules and the sentences of the backend still fit", () => {
+  const read = (dir, skip = []) => readdirSync(new URL(dir, import.meta.url), { recursive: true }).filter((f) => f.endsWith(".rs") && !skip.includes(f))
+    .map((f) => readFileSync(new URL(dir + f.replaceAll("\\", "/"), import.meta.url), "utf8").split(/#\[cfg\(test\)\]\r?\nmod \w+ \{/)[0].replace(/^\s*\/\/.*$/gm, "")).join("\n");
+  const texts = (code, by) => [...code.matchAll(by)].map((m) => m[1].replace("{MAX_TEXTURES}", "5"));
+  // These name settings, places and faults, and no difference.
+  const app = texts(read("../crates/dl-effect/src/", ["tests.rs", "testutil.rs", "driving.rs", "settings.rs", "session.rs", "texture.rs", "tree.rs"]), /"((?:[^"\\\n]|\\.)*)"/g).filter((t) => t.trim().split(" ").length > 3);
+  const toolkit = read("../../DTK/deadlock-toolkit/crates/s2-particle-sim/src/");
+  const shown = toolkit.match(/impl fmt::Display for Reason \{[^]*?\n\}/)[0];
+  const engine = [...texts(shown, /(?:write_str\(|write!\(f, )"([^"]+)"/g), ...texts(toolkit, /Unproven\(\s*"([^"]+)"/g), ...texts(toolkit, /unproven\.push\(\s*"([^"]+)"/g)];
+  const all = [...new Set([...app, ...engine])];
+  for (const [rule] of RULES) for (const part of rule.source.split("|")) assert.ok(all.some((t) => new RegExp(part).test(t)), `nobody says ${part}`);
+  assert.deepEqual(all.filter((t) => !RULES.some(([rule]) => rule.test(t))).sort(), [...GENERAL, ...NO_REASON].sort(), "a new sentence needs a rule, or a line above");
 });
 
 test("the badge tells a small difference from one that is seen", () => {
@@ -98,7 +159,8 @@ test("the badge tells a small difference from one that is seen", () => {
   assert.deepEqual([of(moved), /An ability can move it/.test(inShort(info(moved), "close"))], ["close", true]);
   assert.match(inShort(info(lit), "not"), /left out/, "a sprite without a number shows only while it plays");
   const carried = info({ ...lit, stand: { ...point(0), follows: true, classes: ["C_OP_PositionLock"] } });
-  assert.match(inShort(carried, "close"), /^In the game it moves/);
+  assert.match(inShort(carried, "close"), /^In the game it moves.* Its light or shading differs too\.$/);
+  assert.match(inShort(carried, "exact"), /^In the game it moves/);
   const both = { ...guess, points: [point(1)], system: ["It plays on a hero, and none is chosen."] };
   assert.equal(of(both), "not");
   assert.match(inShort(info(both), "not"), /not known here.* And 1 more\.$/);
@@ -176,6 +238,14 @@ test("a dot says which number may make it greater", () => {
   assert.match(tinyText(info({ probe, points: [size, point(2)] })), /control point 1, a number an ability sets/);
   assert.equal(tinyText(info({ probe, points: [point(2)] })), null);
   assert.equal(tinyText(info({ points: [size] })), null);
+});
+
+test("a view from far away has a reason", () => {
+  const of = (fits, distance, most_drawn = 3) => farText(info({ probe: { ...info().probe, fits, distance, most_drawn } }));
+  assert.equal(of(40, 100), null);
+  assert.match(of(40, 200), /from about 5\.1 m/);
+  assert.match(of(3000, 6000), /from about 152 m/);
+  assert.equal(of(6, 4000, 0), null);
 });
 
 test("an effect that does not finish has a reason", () => {

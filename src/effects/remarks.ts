@@ -30,13 +30,14 @@ export const RULES: Rule[] = [
   [/in another build of the game/, "differs", "The game was updated, so some layers may lie over each other in another order.", IN_GAME],
   [/lies over the others is worked out|does not sort its sprites|changes only what is under|takes its turn among the others|lie before or behind it as sprites do|very same place/, "same", "Which layer lies on top follows the game's own rules, but was not compared with the game for this effect."],
   [/put in order by the box/, "maybe", "Where its model is seen through, another layer may lie on top once the model moves."],
-  [/only darken/, "light", "The game can darken it a little more. That is left out here, as it is not known when it does."],
+  [/only darken/, "light", "The game can darken it at times. That is left out here, as it is not known when and how much."],
   [/only some of its pixels are drawn/, "light", "Where it is half clear, its fine grain has another pattern than in the game."],
   [/bends nothing where|only adds shows nothing|how much it then hides|all of its map of normals|seen only as a glow|which frame of its animation/, "same", "Fine details of how it is drawn were not compared with the game for this effect."],
   [/random numbers of the game's own/, "same", "The game rolls some of it anew each time, so no two casts look alike."],
   [/hitboxes/, "maybe", "Its particles move along with the model here. On a model without hitboxes the game can leave some of them behind."],
+  [/own code paused/, "maybe", "It starts all its layers here. The game can hold one of them back.", IN_GAME],
   [/animation does not play|as it was built, not as it moves|moves only its bones|surface does not shake|change into its other colour/, "differs", "Its model does not move or change as it does in the game.", IN_GAME],
-  [/stays behind: it is the hero/, "differs", "Part of it follows a hero, and nobody stands here.", "Pick a hero on the right."],
+  [/stays behind: it is the hero|drawn as the hero, and none/, "differs", "Part of it needs a hero, and nobody stands here.", "Pick a hero on the right."],
   [/ is not drawn: |names no material|cannot be read|that model/, "differs", "A texture, material or model it needs could not be read, so part of it is invisible.", "Check that the file is in the game or in your mod."],
   [/outline is not|details is not|does not bend what|first set of texture|first skin|all of it is drawn at once|only the first \d+ of its/, "differs", "Part of its surface is drawn more simply than in the game.", IN_GAME],
   [/how long the pictures of a texture play/, "differs", "Its particles may live longer or shorter than in the game.", IN_GAME],
@@ -132,14 +133,15 @@ export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, en
 /** The reason in one line, to stand beside the verdict. */
 export function inShort(info: EffectInfo | JointInfo, of: Verdict): string | null {
   if (of === "edited") return "You changed what plays. Your mod stays as it is.";
-  if (of !== "close" && of !== "not") return null;
+  const carried = of !== "not" && info.stand && standText(info);
+  if (of === "exact" || of === "seeded") return carried || null;
   const all = remarks(info);
   const seen = all.filter((r) => r.look === (of === "close" ? "maybe" : "differs")).map((r) => r.text);
-  const carried = of === "close" && info.stand && standText(info);
   if (carried) seen.push(carried);
-  if (seen.length) return seen[0] + (seen.length > 1 ? ` And ${seen.length - 1} more.` : "");
+  const light = of === "close" && all.some((r) => r.look === "light");
+  if (seen.length) return seen[0] + (seen.length > 1 ? ` And ${seen.length - 1} more.` : "") + (light ? " Its light or shading differs too." : "");
   if (of === "not") return brokenText(info.points.length > 0);
-  return all.some((r) => r.look === "light") ? "Only its light or shading differs." : "It should look the same.";
+  return light ? "Only its light or shading differs." : "It should look the same.";
 }
 
 export function words(names: string[]): string {

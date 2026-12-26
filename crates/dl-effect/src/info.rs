@@ -288,7 +288,9 @@ pub struct Probe {
     pub most_drawn: usize,
     /// Inches from the centre to the farthest edge of a sprite.
     pub reach: f32,
-    /// Inches from which the whole effect is seen and nothing is faded for being near.
+    /// Inches that its size asks for.
+    pub fits: f32,
+    /// Inches from which it is seen: farther when most of it fades or is cut off near the camera.
     pub distance: f32,
     /// A sprite is lit by the map in the game.
     pub lit: bool,

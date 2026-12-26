@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
 import { changeEffect, fetchFrames, fetchModel, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { enter, follow, momentOf, type Moment } from "./change";
-import { brokenText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
+import { brokenText, farText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { drawnIn } from "./packet";
 import { Player, sliderEnd } from "./player";
@@ -421,6 +421,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
           )}
           {hud.broken && !none && <div className="efx-note">{brokenText(info.points.length > 0)}</div>}
           {!Object.keys(hand).length && !none && tinyText(info) && <div className="efx-note">{tinyText(info)}</div>}
+          {!Object.keys(hand).length && !none && farText(info) && <div className="efx-note">{farText(info)}</div>}
           {backdrop === "dark" && !none && needsBackdrop(info) && <div className="efx-note">This effect darkens or brightens what is behind it. Pick the grey background to see it.</div>}
         </div>
         <div className="efx-tools">

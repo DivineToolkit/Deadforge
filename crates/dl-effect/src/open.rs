@@ -655,8 +655,11 @@ fn judge_following(lists: &mut [PartList], animated: bool, lost: Option<Lost>) {
             lower(p, PartState::About, "it follows the model as it was built, not as it moves".into());
         }
         if let Some(lost) = lost {
-            let why = if lost == Lost::NoHero { "it is the hero, and none is chosen" } else { "that model cannot be read" };
-            lower(p, PartState::About, format!("what should follow a model it draws stays behind: {why}"));
+            let why = match lost {
+                Lost::NoHero => "what should follow a model it draws stays behind: it is the hero, and none is chosen",
+                Lost::Unread => "what should follow a model it draws stays behind: that model cannot be read",
+            };
+            lower(p, PartState::About, why.into());
         }
     }
 }

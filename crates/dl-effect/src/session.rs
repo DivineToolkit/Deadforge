@@ -415,8 +415,8 @@ impl Runner {
         p.remarks = self.state.remarks();
         p.remarks.extend(first.unnumbered());
         self.state = first;
-        let whole = (p.reach * 2.6).min(spread.most() * 3.2).clamp(6.0, 4000.0);
-        p.distance = seen.stand(whole);
+        p.fits = (p.reach * 2.6).min(spread.most() * 3.2).clamp(6.0, 4000.0);
+        p.distance = seen.stand(p.fits);
         p
     }
 }

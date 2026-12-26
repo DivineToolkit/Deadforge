@@ -105,7 +105,8 @@ fn note(how: &str, path: &str, drawn: usize) {
 fn every_effect_opens() {
     let (files, tables) = game();
     let paths: Vec<String> = files.0[0].entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vpcf_c")).collect();
-    let (mut exact, mut whole, mut seen, mut slow, mut gone, mut busiest) = (0, 0, 0, Vec::new(), std::collections::BTreeMap::new(), (0, String::new()));
+    let (mut exact, mut whole, mut seen, mut far, mut slow, mut gone, mut busiest) =
+        (0, 0, 0, 0, Vec::new(), std::collections::BTreeMap::new(), (0, String::new()));
     for path in &paths {
         let started = Instant::now();
         let mut e = Effect::open(path, files.clone(), Some(tables.clone()), None, Role::default()).unwrap_or_else(|e| panic!("{e}"));
@@ -115,6 +116,7 @@ fn every_effect_opens() {
         exact += usize::from(e.info.exact);
         let p = e.info.probe.unwrap();
         seen += usize::from(p.most_drawn > 0);
+        far += usize::from(p.distance > 4.0 * p.fits || p.distance > 4000.0);
         note("alone", path, p.most_drawn);
         whole += usize::from(e.info.exact && p.most_drawn > 0);
         if p.most_drawn > busiest.0 {
@@ -129,7 +131,7 @@ fn every_effect_opens() {
     }
     slow.sort_unstable();
     slow.reverse();
-    println!("{} effects, {exact} exact, {seen} draw something, {whole} both; busiest {busiest:?}", paths.len());
+    println!("{} effects, {exact} exact, {seen} draw something, {whole} both, {far} from far away; busiest {busiest:?}", paths.len());
     println!("median open {} ms, slowest {:?}", slow[slow.len() / 2].0, &slow[..5]);
     println!("{} textures not drawn: {gone:#?}", gone.len());
 }
