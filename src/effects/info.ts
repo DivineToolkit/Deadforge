@@ -1,6 +1,9 @@
 // What the backend says about an effect, and what the page makes of it. Shapes of `crates/dl-effect/src/info.rs`.
 import { className, plainName } from "./classes.ts";
+import { brokenText, pointNames, words } from "./remarks.ts";
 import type { Setting } from "./settings";
+
+export { brokenText, verdict } from "./remarks.ts";
 
 /** `unsure`: it runs, by a rule that nobody proved. */
 export type PartState = "exact" | "about" | "unsure" | "missing" | "off";
@@ -239,61 +242,14 @@ export function countText(n: Counts): string {
   const all = n.exact + n.about + n.unsure + n.missing;
   if (!all) return "This file has no parts that run.";
   if (n.exact === all) return `${all === 1 ? "Its one part runs" : `All ${all} parts run`} as in the game.`;
-  return [`${n.exact} of ${all} parts run as in the game`, n.about && `${n.about} about right`, n.unsure && `for ${n.unsure} it cannot be said`, n.missing && `${n.missing} missing`].filter(Boolean).join(", ") + ".";
+  return [`${n.exact} of ${all} parts run as in the game`, n.about && `${n.about} about right`, n.unsure && `${n.unsure} not compared with it`, n.missing && `${n.missing} missing`].filter(Boolean).join(", ") + ".";
 }
 
-const pointNames = (p: PointUse[]) => `control point${p.length > 1 ? "s" : ""} ${words(p.map((u) => String(u.point)))}`;
-
-/** What is not known about the control points it reads. */
-function pointNotes(points: PointUse[]): string[] {
-  const of = (...from: Origin[]) => points.filter((p) => from.includes(p.from));
-  const [filed, coded, open] = [of("file"), of("code"), of("open", "child")];
-  const it = (p: PointUse[]) => (p.length > 1 ? "them" : "it");
-  const out: string[] = [];
-  if (filed.length) out.push(`It reads ${pointNames(filed)}. ${filed.length > 1 ? "They begin" : "It begins"} where the effect's file says, as in the game, but an ability may move ${it(filed)} while it runs.`);
-  if (coded.length) out.push(`It reads ${pointNames(coded)}. ${coded.length > 1 ? "They stand" : "It stands"} where the code of an ability puts ${it(coded)}${coded.every((p) => p.code?.sure) ? "" : ", as far as that is known"}.`);
-  if (open.length) out.push(`The game sets ${pointNames(open)}, and to what is not known. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you place ${it(open)}: see Control points.`);
-  return out;
-}
-
-export type Verdict = "exact" | "seeded" | "unsure" | "not" | "edited";
-/** One word for what is seen: one system, or all together. Nothing changed by hand, and nothing nobody checked, is ever
- *  called exact. `ended`: it is told to end, which abilities do in a way that is inferred. `seeded`: with a seed, which
- *  the game does not give its effects. */
-export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, ended = false, seeded = false): Verdict {
-  if (!info) return "not";
-  if (edited) return "edited";
-  if (info.exact) return ended ? "unsure" : seeded ? "seeded" : "exact";
-  const n = "counts" in info ? info.counts : countParts(info);
-  const others = "counts" in info ? jointNotes({ ...info, unproven: [] }) : differences(info);
-  const open = n.unsure || ("counts" in info && info.unproven.length);
-  return open && !n.about && !n.missing && !others.length ? "unsure" : "not";
-}
-
-/** What keeps the preview from being the game's effect, the parts of the lists aside. */
-export function differences(info: EffectInfo): string[] {
-  const kids = info.children.filter((c) => !c.disabled).length;
-  const alone = kids ? [kids === 1 ? "Its child effect is not played with it." : `Its ${kids} child effects are not played with it.`] : [];
-  return [...alone, ...sharedNotes(info), ...info.system];
-}
-
-function sharedNotes(info: Playable): string[] {
-  const out: string[] = [];
-  if (info.table.state === "missing") out.push(info.session == null ? "The game's random number table was not found, so it does not play." : "The game's random number table was not found. It plays with other numbers, so sizes, places and times differ.");
-  if (info.table.state === "new_build") out.push("The game was updated: its random numbers were found, but the rules were checked with the version before.");
-  out.push(...pointNotes(info.points));
-  if (info.probe?.lit) out.push("The map lights it in the game. Here it gets one light from all sides: a dim blue as at one place of a map at night, or white.");
-  if (info.probe?.broken) out.push(brokenText(info.points.length > 0));
-  return out;
-}
+export type Verdict = "exact" | "seeded" | "close" | "not" | "edited";
 
 /** What an effect that is carried around does otherwise in the game: said even when all of it is exact. */
 export const standText = ({ stand }: Pick<Playable, "stand">): string | null =>
   stand.follows && stand.classes.length ? "In the game it moves with what it is attached to. Here it stands still, so trails and spread can look different." : null;
-
-/** Why sprites are left out. */
-export const brokenText = (hasPoints: boolean) =>
-  `Some sprites are left out: by the game's own rule their colour or direction is not a number here.${hasPoints ? " That happens when a control point stands at zero: give it another place on the right." : ""}`;
 
 /** Why an effect is hardly more than a dot, when a number the ability sets may be the reason. */
 export function tinyText({ probe, points }: Playable): string | null {
@@ -311,12 +267,6 @@ export function whyNotOver(info: EffectInfo | null, alive: number): string {
   if (missing.length) return `The preview does not run ${words(missing)} yet, which may be what removes its particles in the game.`;
   if (!parts.some((p) => /Decay|Kill|Cull/.test(p.class))) return "Nothing in this file removes its particles.";
   return "Its particles live longer than that.";
-}
-
-/** What keeps an effect that plays with everything it starts from being the game's. */
-export function jointNotes(info: JointInfo): string[] {
-  const gone = info.missing.map((p) => p.split("/").pop()!.replace(/\.vpcf_c$/, ""));
-  return [...sharedNotes(info), ...(gone.length ? [`Not in the game's files: ${words(gone)}.`] : []), ...info.unproven, ...info.system];
 }
 
 /** The effect only darkens or brightens what is behind it, so it needs a background to work on. */
@@ -343,9 +293,4 @@ export function nothingSeen(info: EffectInfo): string | null {
   if (wantsHero(info)) return wantsHero(info);
   if (info.probe.most_alive > 0 && info.points.length) return `Particles live, but nothing is drawn: sizes or other values come from ${pointNames(info.points)}, which the game sets while the ability runs. Try other values on the right.${kids}`;
   return info.probe.most_alive > 0 ? `Particles live, but nothing is drawn in the first seconds.${kids}` : `No particles are made in the first seconds.${kids}`;
-}
-
-function words(names: string[]): string {
-  const all = [...new Set(names)];
-  return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all.join("");
 }

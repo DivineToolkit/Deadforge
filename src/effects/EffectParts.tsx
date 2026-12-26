@@ -12,7 +12,7 @@ import TextureThumb from "./TextureThumb";
 export const STATE: Record<PartState, { text: string; tag: string; hint: string }> = {
   exact: { text: "exact", tag: "ok", hint: "Runs by the game's own rules" },
   about: { text: "about right", tag: "warn", hint: "Runs, with the difference named below" },
-  unsure: { text: "cannot say", tag: "warn", hint: "Runs, but by a rule that is not proven from the game yet" },
+  unsure: { text: "should match", tag: "warn", hint: "Runs by a rule read from the game, but the result was not compared with it" },
   missing: { text: "missing", tag: "bad", hint: "The preview does not run this yet" },
   off: { text: "not run", tag: "", hint: "The game does not run it either" },
 };

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countParts, countText, differences, jointNotes, madeAlike, nothingSeen, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, madeAlike, nothingSeen, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { inShort, remarks } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
 const point = (n) => ({ point: n, is_place: true, is_value: false, classes: [], start: [0, 0, 0], from: "open", filed: null, code: null, hint: null, attach: null });
@@ -33,50 +34,75 @@ const unseen = { ends: null, most_alive: 0, most_drawn: 0, reach: 0, distance: 4
 test("the parts are counted; what the file turns off does not count", () => {
   assert.equal(countText(countParts(info())), "All 2 parts run as in the game.");
   const lists = [{ name: "Operators", parts: [part("A"), part("B", "about"), part("C", "missing"), part("D", "off"), part("E", "unsure")] }];
-  assert.equal(countText(countParts({ lists })), "1 of 4 parts run as in the game, 1 about right, for 1 it cannot be said, 1 missing.");
+  assert.equal(countText(countParts({ lists })), "1 of 4 parts run as in the game, 1 about right, 1 not compared with it, 1 missing.");
 });
 
-test("everything that differs from the game is said", () => {
-  assert.deepEqual(differences(info()), []);
+const said = (i) => remarks(i).map((r) => `${r.look}: ${r.text} ${r.todo ?? ""}`).join("\n");
+
+test("everything that differs from the game is said, with what to do", () => {
+  assert.deepEqual(remarks(info()), []);
   const child = (disabled) => ({ path: "a", found: true, disabled, end_cap: false, delay: 0 });
-  assert.match(differences(info({ children: [child(false), child(true)] })).join(), /Its child effect is not played/);
-  assert.deepEqual(differences(info({ children: [child(true)] })), []);
-  assert.match(differences(info({ table: { state: "missing", why: "x" }, session: null })).join(), /does not play/);
-  assert.match(differences(info({ table: { state: "missing", why: "x" } })).join(), /random number table was not found. It plays with other numbers/);
-  assert.match(differences(info({ table: { state: "new_build", why: null } })).join(), /updated/);
-  assert.match(differences(info({ points: [point(1), point(4)] })).join(), /sets control points 1 and 4, .* you place them/);
-  const filed = differences(info({ points: [{ ...point(1), from: "file" }, point(4)] }));
-  assert.match(filed[0], /control point 1\. It begins where the effect's file says/);
-  assert.match(filed[1], /The game sets control point 4, and to what is not known/);
-  assert.match(differences(info({ probe: { ...info().probe, lit: true } })).join(), /map lights it/);
+  assert.match(said(info({ children: [child(false), child(true)] })), /differs: You see one layer. The game plays another with it. Pick “Together”/);
+  assert.deepEqual(remarks(info({ children: [child(true)] })), []);
+  assert.match(said(info({ table: { state: "missing", why: "x" }, session: null })), /It does not play.*Settings/);
+  assert.match(said(info({ table: { state: "missing", why: "x" } })), /plays with other random numbers/);
+  assert.match(said(info({ table: { state: "new_build", why: null } })), /same: The game was updated/);
+  const open = remarks(info({ points: [{ ...point(1), from: "file" }, point(4), point(5)] }));
+  assert.deepEqual(open.map((r) => r.look), ["differs", "same"], "what is seen most first");
+  assert.match(open[0].todo, /Control points/);
+  assert.match(open[0].detail[0], /The game sets control points 4 and 5/);
+  assert.match(open[1].detail[0], /Its file sets control point 1/);
+  assert.match(said(info({ probe: { ...info().probe, lit: true } })), /light: The map lights it.*moon/);
 });
 
-test("only what is checked and untouched is called exact", () => {
+test("a reason of the engine becomes a plain one, with the engine's own words behind it", () => {
+  const of = (state, ...reasons) => remarks(info({ lists: [{ name: "Renderers", parts: [{ ...part("C_OP_RenderSprites", state), reasons }] }] }));
+  const looks = (...of) => of.map((r) => r.look);
+  const bent = of("about", "that it bends nothing where the solid world hides it is likely, not proven", "some of the game's programs for it only darken: when it uses them is not known");
+  assert.deepEqual([looks(...bent), bent[0].detail.length], [["same"], 2], "one text for both");
+  assert.match(bent[0].detail[0], /^.+: that it bends nothing/);
+  assert.deepEqual(looks(...of("about", "it lights the floor, the hero and models; how bright those are is only about right")), ["light"]);
+  assert.deepEqual(looks(...of("about", "its texture x.vtex_c is not drawn: gone")), ["differs"]);
+  assert.deepEqual([looks(...of("about", "m_bNew is set and not run")), looks(...of("unsure", "not proven: a")), looks(...of("missing"))], [["differs"], ["same"], ["differs"]], "what no rule names goes by how the part runs");
+  for (const r of [...bent, ...of("missing"), ...of("unsure", "a")]) assert.doesNotMatch(r.text + (r.todo ?? ""), /proven|m_|control point/);
+});
+
+test("the badge tells a small difference from one that is seen", () => {
   const of = (more, edited = false) => verdict(info(more), edited);
   assert.equal(of({ exact: true }), "exact");
   assert.equal(of({ exact: true }, true), "edited");
-  assert.equal(verdict(info({ exact: true }), false, true), "unsure", "how abilities end an effect is inferred");
+  assert.equal(verdict(info({ exact: true }), false, true), "close", "how abilities end an effect is inferred");
   assert.equal(verdict(info({ exact: true }), false, false, true), "seeded", "the game gives its effects no seed");
-  assert.equal(verdict(info({ exact: true }), false, true, true), "unsure");
-  assert.equal(verdict(info({ exact: false, points: [point(1)] }), false, false, true), "not");
+  assert.equal(verdict(info({ exact: true }), false, true, true), "close");
+  assert.equal(verdict(null, false), "not");
+  const lit = { exact: false, probe: { ...info().probe, lit: true } };
+  assert.equal(of(lit), "close");
+  assert.equal(inShort(info(lit), "close"), "Only its light or shading differs.");
   const guess = { exact: false, lists: [{ name: "Operators", parts: [part("C_OP_New", "unsure")] }] };
-  assert.equal(of(guess), "unsure");
-  assert.equal(of({ ...guess, points: [point(1)] }), "not");
-  assert.equal(of({ exact: false, points: [point(1)] }), "not");
+  assert.equal(of(guess), "close");
+  assert.equal(inShort(info(guess), "close"), "It should look the same.");
+  const both = { ...guess, points: [point(1)], system: ["It plays on a hero, and none is chosen."] };
+  assert.equal(of(both), "not");
+  assert.match(inShort(info(both), "not"), /not known here.* And 1 more\.$/);
+  assert.equal(inShort(info(), "exact"), null);
 });
 
 test("an effect with what it starts is judged by all its systems", () => {
   const counts = { exact: 9, about: 0, unsure: 0, missing: 0, off: 1 };
-  const joint = (more = {}) => ({ ...info(), exact: false, counts, unproven: [], missing: [], system: [], members: [], ...more });
+  const joint = (more = {}) => ({ ...info(), exact: false, counts, lowered: [], unproven: [], missing: [], system: [], members: [], ...more });
+  const lowered = (state, reason) => ({ class: "C_OP_New", state, reason, parts: 2 });
   assert.equal(verdict(joint({ exact: true }), false), "exact");
   assert.equal(verdict(joint({ exact: true }), true), "edited");
-  assert.equal(verdict(joint({ counts: { ...counts, unsure: 1 } }), false), "unsure");
-  assert.equal(verdict(joint({ counts: { ...counts, missing: 1 } }), false), "not");
-  const order = joint({ unproven: ["Which lies on top is not proven."] });
-  assert.deepEqual([verdict(order, false), jointNotes(order)], ["unsure", order.unproven]);
-  assert.equal(verdict({ ...order, missing: ["a"] }, false), "not");
-  const gone = joint({ missing: ["particles/a/gone.vpcf_c"], system: ["a snapshot"] });
-  assert.deepEqual([verdict(gone, false), jointNotes(gone)], ["not", ["Not in the game's files: gone.", "a snapshot"]]);
+  assert.equal(verdict(joint({ lowered: [lowered("unsure", "not proven: a")] }), false), "close");
+  const left = joint({ lowered: [lowered("missing", "the preview does not run this class yet")] });
+  assert.equal(verdict(left, false), "not");
+  assert.match(remarks(left)[0].detail[0], /\(2 parts\): the preview does not run/);
+  const order = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
+  assert.equal(verdict(joint({ unproven: [order] }), false), "close");
+  assert.equal(verdict(joint({ unproven: [order + " For some it is a guess: they start at the same depth."] }), false), "not");
+  const gone = joint({ missing: ["particles/a/gone.vpcf_c"] });
+  assert.equal(verdict(gone, false), "not");
+  assert.match(remarks(gone)[0].detail[0], /gone\.vpcf_c/);
 });
 
 test("an effect that is carried around says that it stands still here", () => {
@@ -102,8 +128,8 @@ test("an empty picture has a reason", () => {
 
 test("sprites without a number are explained", () => {
   const broken = { ...info().probe, broken: true };
-  assert.match(differences(info({ probe: broken, points: [point(4)] })).join(), /not a number here. That happens when a control point stands at zero/);
-  assert.doesNotMatch(differences(info({ probe: broken })).join(), /control point/);
+  assert.match(said(info({ probe: broken, points: [point(4)] })), /cannot be worked out here. That happens when a control point stands at zero/);
+  assert.doesNotMatch(said(info({ probe: broken })), /control point/);
   assert.match(nothingSeen(info({ probe: { ...broken, most_drawn: 0 } })), /left out/);
   assert.match(nothingSeen(info({ on_hero: true, hero: null, probe: { ...unseen, most_alive: 1 }, points: [point(1)] })), /Pick a hero/);
 });
