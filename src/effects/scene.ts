@@ -298,7 +298,7 @@ export class Layer {
     };
     for (const u of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation"]) uniforms[u] = { value: 0 };
     uses.forEach((use, i) => {
-      const map = use.texture == null ? null : uploads.picture(use.texture, info.blend !== "mod2x" && !info.refract, use.clamp || (info.strip?.clamp_v ? "v" : false));
+      const map = use.texture == null ? null : uploads.picture(use.texture, info.blend !== "mod2x" && !info.as_stored, use.clamp || (info.strip?.clamp_v ? "v" : false));
       const sheet = use.texture == null ? null : uploads.sheet(use.texture);
       uniforms[`map${i}`] = { value: map };
       uniforms[`sheet${i}`] = { value: sheet };

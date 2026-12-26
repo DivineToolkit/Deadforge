@@ -35,6 +35,7 @@ test("a texture is uploaded once for all that draw with it", () => {
   // Its colours are read otherwise, and past its edge it goes on otherwise.
   const c = uniforms(new Layer(renderer({ blend: "mod2x", textures: [use(0), use(0, { clamp: true }), use(1)] }), up));
   assert.deepEqual([a.map0.value.colorSpace, c.map0.value.colorSpace], [THREE.SRGBColorSpace, THREE.NoColorSpace]);
+  assert.equal(uniforms(new Layer(renderer({ as_stored: true }), up)).map0.value.colorSpace, THREE.NoColorSpace);
   assert.deepEqual([c.map0.value.wrapS, c.map1.value.wrapS], [THREE.RepeatWrapping, THREE.ClampToEdgeWrapping]);
   assert.equal(c.map2.value, b.map1.value, "a half float holds linear light either way");
   let gone = 0;
@@ -57,7 +58,7 @@ test("a map of normals is no colour, and one that did not arrive leaves the spri
 
 test("all that bend the picture share one copy of it, as it is before the first that draws", () => {
   const behind = new Behind();
-  const [layer, second, empty] = [0, 1, 2].map(() => new Layer(renderer({ refract: { solid: false } }), new Uploads([picture()]), undefined, behind));
+  const [layer, second, empty] = [0, 1, 2].map(() => new Layer(renderer({ refract: { solid: false }, as_stored: true }), new Uploads([picture()]), undefined, behind));
   const v = new THREE.Vector3();
   for (const l of [layer, second]) {
     l.show(batch(1, Array(8).fill(1), { bends: 0.3 }));

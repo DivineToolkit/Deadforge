@@ -15,8 +15,8 @@ use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Part, PartList, PartState, PointUse, Probe, Refract, Relief, Renderer,
-    Surface, Table, TableState, Texture, TextureUse,
+    Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Outline, Part, PartList, PartState, PointUse, Probe, Refract, Relief,
+    Renderer, SoftEdges, Surface, Table, TableState, Texture, TextureUse,
 };
 use crate::order::{Features, MEASURED_IN, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
@@ -107,8 +107,8 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
         let features = Features::of(&now, d.index, d.strip.is_some(), d.blend());
         let refraction = d.settings.refraction;
-        // The shader's rules turn it off beside a map of normals.
-        let refract = refraction.filter(|_| d.settings.normal_map.is_none()).map(|r| Refract { solid: r.solid });
+        let refract = refraction.map(|r| Refract { solid: r.solid });
+        let as_stored = matches!(stored(&now, d.index, "m_bRefract"), Some(Value::Bool(true)));
         let lit = refract.is_none() && (r.blend != "mod2x" || relief.is_some()) && is_lit(&now, d.index);
         let whole = relief.and_then(|m| stock.textures.list.get(m.texture)).is_some_and(|t| t.sequences == 0);
         // The renderers are the last list.
@@ -119,7 +119,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
                 lower(p, PartState::About, "how the light falls on its relief is only about right".into());
             }
             if refraction.is_some() {
-                judge_refract(p, d.settings.normal_map.is_some(), r.blend == "add");
+                judge_refract(p, r.blend == "add");
             }
             if times_all(&r, refract.is_some()) {
                 lower(p, PartState::Unsure, UNDER_ALL.into());
@@ -133,7 +133,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             }
         }
         let glow = is_glow(&now, d.index);
-        renderers.push(Renderer { index: first + r.index, system: number, features, lit, glow, relief, refract, ..r });
+        renderers.push(Renderer { index: first + r.index, system: number, features, lit, glow, relief, refract, as_stored, ..r });
     }
     let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == "add");
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
@@ -307,6 +307,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     textures: Vec::new(),
     relief: None,
     refract: None,
+    as_stored: false,
     outline: None,
     soft_edges: None,
 };
@@ -687,12 +688,7 @@ fn judge_glow(p: &mut Part) {
     }
 }
 
-fn judge_refract(p: &mut Part, bumps: bool, adds: bool) {
-    if bumps {
-        p.reasons.retain(|r| !r.contains("m_bRefract"));
-        lower(p, PartState::Unsure, "that its map of normals counts and it bends nothing is likely, not proven".into());
-        return;
-    }
+fn judge_refract(p: &mut Part, adds: bool) {
     lower(p, PartState::About, "where it is half clear only some of its pixels are drawn, as in the game, but by another pattern than the game's".into());
     lower(p, PartState::Unsure, "that a sprite at the very same place lies over it, and is not bent, is likely, not proven".into());
     lower(p, PartState::Unsure, "that it bends nothing where the solid world hides it is likely, not proven".into());
@@ -1070,7 +1066,8 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         textures: uses,
         relief: None,
         refract: None,
-        outline: None,
-        soft_edges: None,
+        as_stored: false,
+        outline: s.outline.map(|o| Outline { color: o.color, alpha: o.alpha, start0: o.start0, start1: o.start1, end0: o.end0, end1: o.end1 }),
+        soft_edges: s.soft_edges.map(|e| SoftEdges { start: e.start, end: e.end }),
     }
 }

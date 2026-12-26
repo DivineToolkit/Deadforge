@@ -245,6 +245,8 @@ pub struct Renderer {
     /// With it no colour is added of the sprite itself.
     pub relief: Option<Relief>,
     pub refract: Option<Refract>,
+    /// Its textures are read as they are stored, never as sRGB.
+    pub as_stored: bool,
     pub outline: Option<Outline>,
     pub soft_edges: Option<SoftEdges>,
 }

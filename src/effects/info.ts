@@ -80,6 +80,8 @@ export type RendererInfo = {
   /** With it no colour is added of the sprite itself. */
   relief: Relief | null;
   refract: Refract | null;
+  /** Its textures are read as they are stored, never as sRGB. */
+  as_stored: boolean;
   outline: Outline | null;
   soft_edges: SoftEdges | null;
   draws: "sprites" | "strips" | "models" | "cables" | "lights" | "decals";

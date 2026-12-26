@@ -133,7 +133,26 @@ fn what_bends_the_picture_behind_it_is_no_picture() {
     both.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_bRefract", yes()), ("m_vecTexturesInput", entries)])])));
     let info = open(files(both)).info;
     let said = info.lists[6].parts[0].reasons.join("\n");
-    assert!(info.renderers[0].refract.is_none() && said.contains("bends nothing") && !said.contains("m_bRefract"), "{said}");
+    assert!(info.renderers[0].refract.is_none() && info.renderers[0].as_stored && !said.contains("bends") && !said.contains("m_bRefract"), "{said}");
+}
+
+#[test]
+fn an_outline_and_soft_edges_go_to_the_page() {
+    let opened = |more: Vec<(&'static str, Node)>| {
+        let info = open(files(sprite(more))).info;
+        let said = info.lists[6].parts[0].reasons.join("\n");
+        assert!(!said.contains("m_bOutline") && !said.contains("m_bDistanceAlpha") && !said.contains("m_bSoftEdges"), "{said}");
+        let r = &info.renderers[0];
+        assert!(!r.as_stored);
+        (r.outline.map(|o| (o.color, [o.alpha, o.start0, o.start1, o.end0, o.end1])), r.soft_edges.map(|e| [e.start, e.end]))
+    };
+    let color = arr([0, 255, 0].map(int).into());
+    let lined = || vec![("m_bOutline", yes()), ("m_OutlineColor", color.clone()), ("m_nOutlineAlpha", int(51)), ("m_flOutlineEnd1", num(0.75))];
+    let soft = || vec![("m_bDistanceAlpha", yes()), ("m_bSoftEdges", yes()), ("m_flEdgeSoftnessEnd", num(0.25))];
+    assert_eq!(opened(vec![]), (None, None));
+    assert_eq!(opened([lined(), soft()].concat()), (Some(([0.0, 1.0, 0.0], [0.2, 0.5, 0.6, 0.7, 0.75])), Some([0.6, 0.25])));
+    let cut = vec![("m_nPerParticleAlphaReference", s("SPRITECARD_TEXTURE_PP_SCALE_PARTICLE_AGE"))];
+    assert_eq!(opened([lined(), soft(), cut].concat()), (None, None));
 }
 
 #[test]
