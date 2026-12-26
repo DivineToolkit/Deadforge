@@ -89,6 +89,25 @@ pub struct Refract {
     pub solid: bool,
 }
 
+/// A band of the texture's alpha in one colour; it comes in from `start0` to `start1` and goes from `end0` to `end1`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Outline {
+    /// Linear.
+    pub color: [f32; 3],
+    pub alpha: f32,
+    pub start0: f32,
+    pub start1: f32,
+    pub end0: f32,
+    pub end1: f32,
+}
+
+/// The texture's alpha becomes a step from `end` up to `start`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SoftEdges {
+    pub start: f32,
+    pub end: f32,
+}
+
 /// What the alpha of a surface does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -226,6 +245,8 @@ pub struct Renderer {
     /// With it no colour is added of the sprite itself.
     pub relief: Option<Relief>,
     pub refract: Option<Refract>,
+    pub outline: Option<Outline>,
+    pub soft_edges: Option<SoftEdges>,
 }
 
 /// Whether the random numbers are the game's.

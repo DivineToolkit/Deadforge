@@ -307,6 +307,8 @@ pub(crate) const PLAIN: Renderer = Renderer {
     textures: Vec::new(),
     relief: None,
     refract: None,
+    outline: None,
+    soft_edges: None,
 };
 
 impl Effect {
@@ -1068,5 +1070,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         textures: uses,
         relief: None,
         refract: None,
+        outline: None,
+        soft_edges: None,
     }
 }
