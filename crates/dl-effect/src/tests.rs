@@ -751,17 +751,45 @@ fn a_model_has_a_turn_among_sprites_when_it_can_move() {
         buf.encode()
     };
     let known = Memory([("models/a.vmdl_c".to_owned(), model(vec![s("idle")])), ("models/b.vmdl_c".to_owned(), model(vec![]))].into());
-    let turn = |among: bool, name: &str| {
+    let turn_of = |among: bool, clear: bool, apart: bool, name: &str| {
         let mut m = burst(1, GLOW);
         m.retain(|(k, _)| *k != "m_Renderers");
         let mut own = vec![("m_ModelList", arr(vec![obj(vec![("m_model", res(name))])]))];
         own.extend(among.then(|| ("m_bForceDrawInterlevedWithSiblings", yes())));
+        own.extend(apart.then(|| ("m_bDoNotDrawInParticlePass", yes())));
         m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", own)])));
         let file = s2_particle::ParticleFile::read(&effect(m)).unwrap();
-        crate::open::has_turn(&crate::sim::Program::build(&file).unwrap().models()[0].1, &known)
+        crate::open::has_turn(&crate::sim::Program::build(&file).unwrap().models()[0].1, clear, &known)
     };
+    let turn = |among, name| turn_of(among, false, false, name);
     assert_eq!((turn(true, "models/a.vmdl"), turn(false, "models/a.vmdl")), (true, false));
     assert_eq!((turn(true, "models/b.vmdl"), turn(true, "models/gone.vmdl")), (false, false));
+    let clear = |apart, name| turn_of(false, true, apart, name);
+    assert_eq!((clear(false, "models/a.vmdl"), clear(true, "models/a.vmdl"), clear(false, "models/b.vmdl")), (true, false, false));
+}
+
+#[test]
+fn what_the_order_and_the_drawing_leave_out_is_said() {
+    let said = |class_name: &str, own: Vec<(&'static str, Node)>, more: Vec<(&'static str, Node)>| {
+        let mut m = burst(2, GLOW);
+        m.retain(|(k, _)| *k != "m_Renderers");
+        let entry = |name: &str, kind: &str| obj(vec![("m_hTexture", res(name)), ("m_nTextureType", s(kind))]);
+        let mut all = vec![("m_vecTexturesInput", arr(vec![entry(GLOW, "SPRITECARD_TEXTURE_DIFFUSE"), entry(GLOW, "SPRITECARD_TEXTURE_NORMALMAP")]))];
+        all.retain(|(k, _)| !own.iter().any(|(o, _)| o == k));
+        all.extend(own);
+        m.push(("m_Renderers", arr(vec![class(class_name, all)])));
+        m.extend(more);
+        let said = open(files(m)).info.lists[6].parts[0].reasons.join("; ");
+        (said.contains("map of normals is not drawn"), said.contains("moves the effect"), said.contains("among the sprites is only"))
+    };
+    assert_eq!(said("C_OP_RenderRopes", vec![], vec![]), (true, false, false));
+    let off =
+        obj(vec![("m_hTexture", res(GLOW)), ("m_nTextureType", s("SPRITECARD_TEXTURE_NORMALMAP")), ("m_bEnabled", Node::new(WireType::False, Val::None))]);
+    assert_eq!(said("C_OP_RenderRopes", vec![("m_vecTexturesInput", arr(vec![off]))], vec![]), (false, false, false));
+    assert_eq!(said("C_OP_RenderSprites", vec![], vec![("m_flDepthSortBias", num(-20.0))]), (false, true, false));
+    assert_eq!(said("C_OP_RenderSprites", vec![], vec![("m_nSortOverridePositionCP", int(1))]), (false, true, false));
+    let watched = vec![("VisibilityInputs", obj(vec![("m_nCPin", int(0))]))];
+    assert_eq!(said("C_OP_RenderModels", watched, vec![]), (false, false, true));
 }
 
 #[test]

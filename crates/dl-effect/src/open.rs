@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use s2_kv3::NodeRef;
 use s2_particle::snapshot::Snapshot;
 use s2_particle::typed::{FloatSource, Value};
-use s2_particle::{Entry, List, ParticleFile};
+use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim::draw::{CableSettings, LightKind, ModelSettings};
 
 use crate::body::Body;
@@ -114,6 +115,9 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             if relief.is_some() && matches!(stored(&now, d.index, "m_bRefract"), Some(Value::Bool(true))) {
                 lower(p, PartState::Unsure, "how the game draws one that has a map of normals and bends what is behind it is not known".into());
             }
+            if d.strip.is_some() && has_normals(&now, d.index) {
+                lower(p, PartState::About, "its map of normals is not drawn".into());
+            }
             if whole && lit {
                 lower(p, PartState::Unsure, "that all of its map of normals lies on each sprite is likely, not proven".into());
             }
@@ -155,7 +159,16 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             _ => Some(Lost::Unread),
         });
         // The game's settings let a model fade without a turn of its own.
-        solid(index, Renderer { in_turn: has_turn(&s, stock.files), ..PLAIN }, surfaces, faults, stock);
+        let clear = troupe.models.iter().flatten().flat_map(|d| d.paints.iter().flatten()).filter_map(|p| stock.surfaces.get(*p));
+        let clear = clear.into_iter().any(|s| s.alpha == Alpha::Blend);
+        let in_turn = has_turn(&s, clear, stock.files);
+        if in_turn && !s.interleaved {
+            faults.push((PartState::Unsure, "that it is drawn in turn with the sprites is likely, not proven".into()));
+        }
+        if !in_turn && is_placed_otherwise(&now, index) {
+            faults.push((PartState::About, "where it lies among the sprites is only about right".into()));
+        }
+        solid(index, Renderer { in_turn, ..PLAIN }, surfaces, faults, stock);
         props.troupes.insert(index, troupe);
     }
     for (index, s) in program.cables() {
@@ -222,15 +235,53 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     judge_following(&mut lists, animated, lost);
     renderers.sort_by_key(|r| r.index);
     if let Some(l) = lists.last_mut() {
+        if is_moved_in_order(&now) {
+            let drawn = l.parts.iter_mut().filter(|p| renderers.iter().any(|r| r.index == first + p.index));
+            drawn.for_each(|p| lower(p, PartState::About, "the file moves the effect before or behind what else is seen through; that is left out".into()));
+        }
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
     }
     Opened { system: System { props, first }, lists, renderers }
 }
 
-/// Whether models have their turn among the sprites: the game asks for sequences too, or for a model that a point names.
-pub(crate) fn has_turn(s: &ModelSettings, files: &dyn Files) -> bool {
+/// Whether models have their turn among the sprites (particles `2E91F0`): when they ask for it or are seen through, `clear`, and
+/// one has sequences or a point names it.
+pub(crate) fn has_turn(s: &ModelSettings, clear: bool, files: &dyn Files) -> bool {
     let moves = |m: &String| files.read(&compiled(m)).ok().and_then(|b| scene::names(&b)).is_some_and(|n| !n.is_empty());
-    s.interleaved && (s.point.is_some() || s.models.iter().flatten().any(moves))
+    !s.apart && (s.interleaved || clear) && (s.point.is_some() || s.models.iter().flatten().any(moves))
+}
+
+/// A renderer as it is stored.
+fn raw(file: &ParticleFile, index: usize) -> Option<Function<'_>> {
+    file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index)
+}
+
+fn member<'a>(of: &NodeRef<'a>, name: &str) -> Option<NodeRef<'a>> {
+    of.members().find(|(k, _)| *k == name).map(|(_, v)| v)
+}
+
+/// What the game asks of a model besides, before it gives it a turn (particles `2E8BC0`).
+fn is_placed_otherwise(file: &ParticleFile, index: usize) -> bool {
+    let watched = raw(file, index).and_then(|f| member(&f.get("VisibilityInputs")?, "m_nCPin")?.as_i64()).is_some_and(|p| p >= 0);
+    watched || matches!(stored(file, index, "m_bOnlyRenderInEffectsWaterPass"), Some(Value::Bool(true)))
+}
+
+/// Whether a renderer uses a map of normals.
+fn has_normals(file: &ParticleFile, index: usize) -> bool {
+    let textures = raw(file, index).and_then(|f| f.get("m_vecTexturesInput"));
+    let is_one = |t: NodeRef<'_>| {
+        let kind = member(&t, "m_nTextureType");
+        let off = member(&t, "m_bEnabled").and_then(|v| v.as_bool()) == Some(false);
+        !off && kind.is_some_and(|k| k.as_str() == Some("SPRITECARD_TEXTURE_NORMALMAP") || k.as_i64() == Some(5))
+    };
+    textures.is_some_and(|t| t.items().any(is_one))
+}
+
+/// Whether the file moves the whole effect in the game's order of what is seen through.
+fn is_moved_in_order(file: &ParticleFile) -> bool {
+    let system = file.system();
+    let bias = system.get("m_flDepthSortBias").and_then(|v| v.as_f64()).is_some_and(|b| b != 0.0);
+    bias || system.get("m_nSortOverridePositionCP").and_then(|v| v.as_i64()).is_some_and(|p| p >= 0)
 }
 
 /// Seen as a glow alone.
@@ -518,8 +569,7 @@ fn is_lit(file: &ParticleFile, index: usize) -> bool {
 
 /// What a renderer stores for a field.
 fn stored(file: &ParticleFile, index: usize, field: &str) -> Option<Value> {
-    let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index);
-    renderer.and_then(|f| f.typed().ok()?.get(field).ok()?)
+    raw(file, index).and_then(|f| f.typed().ok()?.get(field).ok()?)
 }
 
 fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
