@@ -10,7 +10,7 @@ import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
 import { afterPending, hasPending, onPending, setPending } from "./pending";
 import { LEFT, asOneStep, askNow, editsRunning, forgetSteps, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, undoStep } from "./undo";
-import { savedQuestion, saveOverQuestion, unplayedQuestion, type OwnPack, type Unplayed } from "./pack";
+import { savedQuestion, saveOverQuestion, unplayedQuestion, type EditCounts, type OwnPack, type Unplayed } from "./pack";
 
 export { askNow };
 
@@ -48,7 +48,7 @@ const EDIT_LABELS: Record<string, string> = {
   phys_revert: "undo physics",
 };
 
-export type EditState = { edits: number; dirty: boolean; undo: string | null; redo?: string | null; saved: boolean; unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack; start_here?: boolean; set_aside?: string };
+export type EditState = { edits: number; /** By kind; missing with none. */ counts?: EditCounts; dirty: boolean; undo: string | null; redo?: string | null; saved: boolean; unloaded_save?: boolean; other_mod?: boolean; own_pack?: OwnPack; start_here?: boolean; set_aside?: string };
 
 /** The app's edits changed (an edit, undo, save, restore). `external` = not by the page itself. */
 export function notifyEdits(external = false) {

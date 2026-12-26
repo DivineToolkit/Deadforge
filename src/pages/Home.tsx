@@ -4,7 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { recentVpks, type Opened, type Recent } from "./Browser";
 import { HeroArt } from "../components/ThemeArt";
 import { useSettings } from "../lib/settings";
-import { editList, editTotal, type AddonsInfo } from "../lib/pack";
+import { editsCard, type AddonsInfo } from "../lib/pack";
+import { useEditState } from "../lib/edits";
 
 type Go = "browser" | "voicelines" | "vfx" | "mods";
 
@@ -62,11 +63,13 @@ const TOOLS: { id: Go; title: string; text: string; art: LucideIcon; needsVpk: b
 export default function Home({
   active,
   opened,
+  epoch,
   go,
   openVpk,
   startTour,
 }: {
   active: boolean;
+  epoch: number;
   opened: Opened | null;
   go: (id: Go) => void;
   openVpk: (path?: string) => void;
@@ -92,7 +95,7 @@ export default function Home({
       .catch(() => setFound(null));
   }, [active, opened]);
 
-  const edits = game ? editTotal(game) : 0;
+  const card = editsCard(opened != null, useEditState(epoch));
 
   return (
     <div className="home">
@@ -145,14 +148,10 @@ export default function Home({
         </div>
         <div className="stat">
           <div className="stat-label">
-            <span className={"dot" + (edits ? " warn" : "")} /> Edits to pack
+            <span className={"dot" + (card.edits ? " warn" : "")} /> Edits to pack
           </div>
-          <div className="stat-value">
-            {edits} edit{edits === 1 ? "" : "s"}
-          </div>
-          <div className="stat-sub">
-            {!game ? "Open a mod to see your edits." : edits ? editList(game) : "Nothing changed yet."}
-          </div>
+          <div className="stat-value">{card.title}</div>
+          <div className="stat-sub">{card.text}</div>
         </div>
         <div className="stat">
           <div className="stat-label">

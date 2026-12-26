@@ -254,6 +254,7 @@ function MainApp() {
           <Home
             active={page === "home"}
             opened={opened}
+            epoch={epoch}
             go={go}
             startTour={() => setTouring(true)}
             openVpk={(path) => {

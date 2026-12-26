@@ -57,14 +57,13 @@ fn restored(s: &AppState, mut v: Edits) -> Edits {
     v
 }
 
-fn count(s: &AppState) -> usize {
-    crate::EditCounts::of(&s.edits()).total()
-}
-
 #[derive(Serialize)]
 pub struct EditState {
     /// Edits waiting to be packed.
     edits: usize,
+    /// The same by kind; left out with none. Home lists these.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    counts: Option<crate::EditCounts>,
     /// Changes since the last save.
     dirty: bool,
     /// What Ctrl+Z would undo next.
@@ -132,7 +131,10 @@ pub fn edit_state_of(s: &AppState) -> EditState {
         let h = held(&s.history.steps);
         (h.dirty(), h.next_undo().map(str::to_string), h.next_redo().map(str::to_string))
     };
-    EditState { edits: count(s), dirty, undo, redo, saved, unloaded_save, other_mod, own_pack, start_here }
+    let counts = crate::EditCounts::of(&s.edits());
+    let edits = counts.total();
+    let counts = (edits > 0).then_some(counts);
+    EditState { edits, counts, dirty, undo, redo, saved, unloaded_save, other_mod, own_pack, start_here }
 }
 
 /// The creator goes on from the opened pack as it is; what was saved before stays on disk.

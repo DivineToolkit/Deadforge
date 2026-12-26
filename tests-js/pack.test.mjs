@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { asideLine, backupChoices, backupsSize, editList, editTotal, forSavesLine, freedText, freeQuestion, installedText, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
+import { asideLine, backupChoices, backupsSize, editList, editsCard, editTotal, forSavesLine, freedText, freeQuestion, installedText, packChoice, packLine, putBackMoves, savedQuestion, saveOverQuestion } from "../src/lib/pack.ts";
 
 const none = { voice_edits: 0, vfx_edits: 0, tex_edits: 0, anim_edits: 0, clip_edits: 0, camera_edits: 0, model_edits: 0, phys_edits: 0, data_edits: 0 };
 const info = (more) => ({ paks: [{ name: "pak01_dir.vpk" }, { name: "pak05_dir.vpk" }], opened: null, free: "pak02_dir.vpk", vpk: "C:/a.vpk", game: false, ...none, ...more });
@@ -147,4 +147,13 @@ test("packs kept for saved changes say how many, how much, and what deleting the
   assert.equal(q.choices.find((c) => c.primary).id, "cancel");
   assert.equal(freedText({ deleted: ["a", "b"], left: ["c (in use)"] }), "Deleted a, b. Could not delete c (in use).");
   assert.equal(freedText({ deleted: [] }), "Nothing was deleted.");
+});
+
+test("home counts what the bar counts", () => {
+  const state = { edits: 3, counts: { ...none, vfx_edits: 3 } };
+  assert.deepEqual(editsCard(true, state), { edits: 3, title: "3 edits", text: "3 effects" });
+  assert.equal(editsCard(true, { edits: 0 }).text, "Nothing changed yet.");
+  // Before the answer is there it says so, not "0 edits".
+  assert.equal(editsCard(true, null).title, "Counting…");
+  assert.equal(editsCard(false, state).text, "Open a mod to see your edits.");
 });

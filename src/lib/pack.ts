@@ -23,6 +23,10 @@ export type AddonsInfo = {
   vpk: string;
   /** That file is the game's own: only the changes are packed. */
   game: boolean;
+} & EditCounts;
+
+/** The changes waiting to be packed, by kind. */
+export type EditCounts = {
   voice_edits: number;
   vfx_edits: number;
   tex_edits: number;
@@ -206,7 +210,7 @@ export function packChoice(cur: Choice | null, i: Pick<AddonsInfo, "vpk" | "open
   return { vpk: i.vpk, name: i.opened ?? i.free ?? "" };
 }
 
-const KINDS: [keyof AddonsInfo, string, string][] = [
+const KINDS: [keyof EditCounts, string, string][] = [
   ["voice_edits", "voiceline", "voicelines"],
   ["vfx_edits", "effect", "effects"],
   ["tex_edits", "image or title", "images or titles"],
@@ -218,13 +222,21 @@ const KINDS: [keyof AddonsInfo, string, string][] = [
   ["data_edits", "ability preview", "ability previews"],
 ];
 
-export const editTotal = (i: AddonsInfo) => KINDS.reduce((n, [k]) => n + (i[k] as number), 0);
+export const editTotal = (i: EditCounts) => KINDS.reduce((n, [k]) => n + i[k], 0);
 
 /** "2 voicelines, 1 effect" */
-export const editList = (i: AddonsInfo) =>
+export const editList = (i: EditCounts) =>
   KINDS.filter(([k]) => i[k])
     .map(([k, one, many]) => `${i[k]} ${i[k] === 1 ? one : many}`)
     .join(", ");
+
+/** Home's card of the changes, from the same answer the bar at the top counts. */
+export function editsCard(open: boolean, s: { edits: number; counts?: EditCounts } | null): { edits: number; title: string; text: string } {
+  const edits = open ? (s?.edits ?? 0) : 0;
+  const title = open && !s ? "Counting…" : `${edits} edit${edits === 1 ? "" : "s"}`;
+  const text = !open ? "Open a mod to see your edits." : !s ? "" : !edits ? "Nothing changed yet." : s.counts ? editList(s.counts) : "";
+  return { edits, title, text };
+}
 
 export function packLine(i: AddonsInfo): string {
   const n = editTotal(i);

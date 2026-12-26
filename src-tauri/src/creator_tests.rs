@@ -1191,3 +1191,18 @@ fn recolor_over_the_game_lists_nothing_until_asked_and_reads_no_file() {
     open(&h, &f, &f.a_mod("one_dir.vpk"));
     assert_eq!(list(json!(["*"])).get("whole_game"), None);
 }
+
+#[test]
+fn the_edit_state_counts_by_kind_what_the_pack_card_counts() {
+    let f = Files::new();
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    let state = || h.call("edit_state", json!({})).ok().clone();
+    assert_eq!(state().get("counts"), None);
+    mute(&h, LINE);
+    edit(&h, "vfx_hide", json!({ "paths": ["particles/hat.vpcf_c"] })).ok();
+    let (now, card) = (state(), h.call("game_addons", json!({})).ok().clone());
+    let counts = now["counts"].as_object().unwrap();
+    assert!(counts.iter().all(|(kind, n)| card[kind] == *n), "{now} {card}");
+    assert_eq!(now["edits"].as_u64(), Some(counts.values().filter_map(Value::as_u64).sum()));
+}
