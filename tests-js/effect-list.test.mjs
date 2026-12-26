@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { effectFiles, effectFolder, effectName, filterEffects, visibleRows } from "../src/effects/list.ts";
+import { abilityLabels, effectFiles, effectFolder, effectName, filterEffects, visibleRows } from "../src/effects/list.ts";
 
 const list = {
   mod_files: ["particles/abilities/astro/astro_glow.vpcf_c"],
@@ -49,4 +49,17 @@ test("only the rows on screen are drawn", () => {
   assert.deepEqual(visibleRows(3, 42, 0, 600), { from: 0, to: 3 });
   // The search got shorter while the list was scrolled down.
   assert.deepEqual(visibleRows(3, 42, 420000, 600), { from: 3, to: 3 });
+});
+
+test("items go by the name players know, those without one apart", () => {
+  const all = [
+    { code: "upgrade_zed", name: "Tesla Bullets" },
+    { code: "upgrade_a_b", name: null },
+    { code: "upgrade_silencer", name: "Silencer" },
+    { code: "upgrade_proc_silence", name: "Silencer" },
+    { code: "ability_x", name: "Beam" },
+  ];
+  const { named, unnamed } = abilityLabels(all);
+  assert.deepEqual(named.map((n) => n[1]), ["Beam", "Silencer · upgrade proc silence", "Silencer · upgrade silencer", "Tesla Bullets"]);
+  assert.deepEqual([named[0][0], unnamed], ["ability_x", [["upgrade_a_b", "upgrade a b"]]]);
 });

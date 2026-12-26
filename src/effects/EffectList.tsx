@@ -1,7 +1,7 @@
 // The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { effectFolder, effectName, filterEffects, visibleRows, type EffectFile } from "./list";
+import { abilityLabels, effectFolder, effectName, filterEffects, visibleRows, type EffectFile } from "./list";
 import { KINDS, type Ability, type Kind, type Known, type Plays } from "./tree";
 
 const ROW = 42;
@@ -22,8 +22,6 @@ type Props = {
   heroes: Record<string, string>;
 };
 
-const code = (s: string) => s.replace(/_/g, " ");
-
 export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, abilities, heroes }: Props) {
   const [hero, setHero] = useState("");
   const [ability, setAbility] = useState("");
@@ -39,10 +37,15 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const mine = onlyMod && hasMod;
   const heroNames = useMemo(() => [...new Set(files.flatMap((f) => f.hero ?? []))].sort((a, b) => a.localeCompare(b)), [files]);
   // Without a hero: what belongs to none, such as items.
-  const offered = useMemo(() => {
-    const of = abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length));
-    return of.map((a) => ({ ...a, label: a.name ?? code(a.code) })).sort((a, b) => a.label.localeCompare(b.label));
-  }, [abilities, heroes, hero]);
+  const offered = useMemo(() => abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length)), [abilities, heroes, hero]);
+  const { named, unnamed } = useMemo(() => abilityLabels(offered), [offered]);
+  const many = useMemo(() => new Map(offered.map((a) => [a.code, a.effects.length])), [offered]);
+  const options = (of: [string, string][]) =>
+    of.map(([code, label]) => (
+      <option key={code} value={code} title={code}>
+        {label} ({many.get(code)})
+      </option>
+    ));
   const found = useMemo(() => {
     const one = offered.find((a) => a.code === ability);
     // An ability may start effects of another hero's folder.
@@ -114,11 +117,8 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         </select>
         <select aria-label={hero ? "Ability" : "Item"} value={ability} disabled={!offered.length} onChange={(e) => setAbility(e.target.value)}>
           <option value="">{hero ? "Any ability" : "Any item"}</option>
-          {offered.map((a) => (
-            <option key={a.code} value={a.code} title={a.code}>
-              {a.label} ({a.effects.length})
-            </option>
-          ))}
+          {options(named)}
+          {unnamed.length > 0 && <optgroup label="Without a name in the game">{options(unnamed)}</optgroup>}
         </select>
         <select aria-label="How it draws" value={kind} disabled={!known} title={known ? undefined : "Reading what the effects are made of…"} onChange={(e) => setKind(e.target.value as Kind | "")}>
           <option value="">Any kind</option>

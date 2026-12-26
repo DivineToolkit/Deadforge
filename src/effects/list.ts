@@ -42,6 +42,16 @@ export function filterEffects(files: EffectFile[], search: string, onlyMod = fal
 export const effectName = (path: string) => (path.split("/").pop() ?? path).replace(/\.vpcf(_c)?$/, "").replace(/_/g, " ");
 export const effectFolder = (path: string) => path.split("/").slice(0, -1).join("/").replace(/^particles\/?/, "") || "particles";
 
+/** What an ability or item is called in a choice, by name; those the game gives no name come apart. */
+export function abilityLabels(all: { code: string; name?: string | null }[]): { named: [code: string, label: string][]; unnamed: [code: string, label: string][] } {
+  const plain = (code: string) => code.replace(/_/g, " ");
+  const count = new Map<string, number>();
+  for (const { name } of all) if (name) count.set(name, (count.get(name) ?? 0) + 1);
+  const label = (a: { code: string; name?: string | null }): [string, string] => [a.code, !a.name ? plain(a.code) : count.get(a.name)! > 1 ? `${a.name} · ${plain(a.code)}` : a.name];
+  const sorted = (some: typeof all) => some.map(label).sort((a, b) => a[1].localeCompare(b[1]));
+  return { named: sorted(all.filter((a) => a.name)), unnamed: sorted(all.filter((a) => !a.name)) };
+}
+
 /** The rows to draw of a list with rows of one height, a few more than are seen. */
 export function visibleRows(count: number, row: number, scrollTop: number, height: number, extra = 6): { from: number; to: number } {
   const from = Math.max(0, Math.min(count, Math.floor(scrollTop / row) - extra));

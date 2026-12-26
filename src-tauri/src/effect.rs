@@ -352,16 +352,13 @@ pub fn effect_abilities(state: State<AppState>) -> Result<Vec<Ability>, String> 
             }
         }
     }
-    let text = game_dir(&layers).and_then(|g| std::fs::read(g.join("citadel").join(ABILITY_TEXT)).ok()).unwrap_or_default();
-    let names: HashMap<String, String> = s2_loc::LocFile::parse(&text, &s2_loc::Options::default())
-        .map(|f| f.tokens().map(|t| (t.name.to_ascii_lowercase(), t.value.into_owned())).collect())
-        .unwrap_or_default();
+    let names = game_dir(&layers).map(|g| english_names(&g.join("citadel"))).unwrap_or_default();
     let mut out = Vec::new();
     for (code, a) in all.first().and_then(Value::as_object).unwrap_or_default() {
         let mut effects = BTreeSet::new();
         effects_in(a, &mut effects);
         if !effects.is_empty() {
-            let name = names.get(&code.to_ascii_lowercase()).filter(|n| !n.is_empty()).cloned();
+            let name = names.get(&code.to_ascii_lowercase()).cloned();
             out.push(Ability {
                 heroes: owners.get(code.as_str()).cloned().unwrap_or_default(),
                 code: code.clone(),
@@ -373,7 +370,21 @@ pub fn effect_abilities(state: State<AppState>) -> Result<Vec<Ability>, String> 
     Ok(out)
 }
 
-const ABILITY_TEXT: &str = "resource/localization/citadel_heroes/citadel_heroes_english.txt";
+/// Where the names of abilities and items are; the first one that has a name counts.
+const NAME_TEXTS: [&str; 4] = ["citadel_heroes", "citadel_gc_mod_names", "citadel_main", "citadel_seasonal"];
+
+/// The English names in the text files below `citadel`, by code name in lower case.
+fn english_names(citadel: &Path) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    for t in NAME_TEXTS {
+        let text = std::fs::read(citadel.join(format!("resource/localization/{t}/{t}_english.txt"))).unwrap_or_default();
+        let Ok(file) = s2_loc::LocFile::parse(&text, &s2_loc::Options::default()) else { continue };
+        for t in file.tokens().filter(|t| !t.value.trim().is_empty()) {
+            names.entry(t.name.to_ascii_lowercase()).or_insert_with(|| t.value.into_owned());
+        }
+    }
+    names
+}
 
 /// Every effect named anywhere in `v`.
 fn effects_in(v: &Value, out: &mut BTreeSet<String>) {
@@ -440,4 +451,41 @@ pub fn effect_model(session: u32, model: usize, state: State<AppState>) -> Resul
 pub fn effect_close(session: u32, state: State<AppState>) {
     held(&state.effect.session).take_if(|(id, _)| *id == session);
     held(&state.effect.still).take_if(|(id, _)| *id == session);
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::command_golden::harness::{Harness, Reply};
+    use crate::creator_tests::Files;
+
+    #[test]
+    fn a_name_comes_from_the_first_text_that_has_it() {
+        let f = Files::new();
+        let put = |t: &str, tokens: &str| {
+            let dir = f.0.join("resource/localization").join(t);
+            std::fs::create_dir_all(&dir).unwrap();
+            let text = format!("\"lang\"\n{{\n\"Language\" \"English\"\n\"Tokens\"\n{{\n{tokens}\n}}\n}}\n");
+            std::fs::write(dir.join(format!("{t}_english.txt")), text).unwrap();
+        };
+        put("citadel_heroes", "\"Ability_Beam\" \"Beam\"\n\"upgrade_clip\" \"\"");
+        put("citadel_gc_mod_names", "\"upgrade_clip\" \"Extended Magazine\"\n\"ability_beam\" \"Other\"");
+        let names = english_names(&f.0);
+        let of = |c: &str| names.get(c).map(String::as_str);
+        assert_eq!((of("ability_beam"), of("upgrade_clip"), of("upgrade_gone")), (Some("Beam"), Some("Extended Magazine"), None));
+    }
+
+    #[test]
+    fn without_a_mod_a_hero_comes_from_the_game() {
+        let f = Files::new();
+        let pak = f.0.join("game_dir.vpk");
+        s2_vpk::write_vpk(&pak, &[("models/a.vmdl_c".into(), b"no model".to_vec())]).unwrap();
+        let l = Arc::new(Layers::new(VpkArchive::open(&pak).unwrap(), None));
+        let h = Harness::new();
+        *held(&h.state().effect.game) = Some((stamp(l.top()), l));
+        let Reply::Err(e) = h.call("model_thumb_glb", json!({ "path": "models/a.vmdl_c" })) else { panic!("that is no model") };
+        assert_ne!(e, json!("no VPK open"));
+    }
 }
