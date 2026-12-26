@@ -6,8 +6,8 @@ use s2_particle::ParticleFile;
 use crate::open::stored;
 
 /// How many shader files the game had loaded before that of the sprites, one number for all effects. No file holds it:
-/// it is read off pictures of the game. Without it they lie in the order of the file.
-pub(crate) const SHADERS_BEFORE: Option<u64> = None;
+/// it is measured on pictures of game build 6916 and can change with an update. Without it they lie in the order of the file.
+pub(crate) const SHADERS_BEFORE: Option<u64> = Some(6);
 
 /// What a renderer turns on in the shader of the sprites.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -234,6 +234,93 @@ mod tests {
         assert!(!guessed(of(0, "add", true), of(1, "add", true)), "both bend the same picture");
         assert!(guessed(of(0, "add", true), of(1, "add", false)) && guessed(of(0, "add", false), of(1, "lighten", false)));
         assert!(!guessed(of(0, "add", true), of(0, "alpha", false)), "one system has its own order");
+    }
+
+    const TRAIL: Features = Features { trail: true, ..NONE };
+    /// The children of the test effect, the one underneath first, as four runs of the game drew them.
+    const NINE: [(&str, Features); 9] = [
+        ("nova", SPLATTER),
+        ("darks_stretch", TRAIL),
+        ("shockwave_ring", BODY),
+        ("rays", SMOKE),
+        ("sparks", Features { layers: 2, ..TRAIL }),
+        ("smoke", NONE),
+        ("emissive_stretch", Features { layers: 1, ..TRAIL }),
+        ("loop", Features { no_depth: true, ..NONE }),
+        ("flash", Features { normal: true, ..NONE }),
+    ];
+
+    #[test]
+    fn nine_kinds_lie_as_the_game_drew_them() {
+        let mut all: Vec<Renderer> =
+            NINE.iter().rev().enumerate().map(|(system, (_, f))| Renderer { system, features: Some(*f), late: true, draws: Draws::Sprites, ..PLAIN }).collect();
+        take_turns(&mut all, |_| 1, SHADERS_BEFORE);
+        assert_eq!(all.iter().map(|r| r.turn).collect::<Vec<_>>(), [8, 7, 6, 5, 4, 3, 2, 1, 0]);
+        assert!(order_of_systems(&all, |_| 1, SHADERS_BEFORE).iter().all(|u| !u.contains("a guess")));
+    }
+
+    /// Effects of the game itself. A pair with one that multiplies tells nothing: that is under the others whatever its key.
+    #[test]
+    fn eight_pairs_lie_as_the_game_drew_them() {
+        let [trail, more, most] = [0, 1, 2].map(|layers| Features { layers, ..TRAIL });
+        let [flat, near] = [Features { normal: true, ..NONE }, Features { no_depth: true, ..NONE }];
+        let under = [(SMOKE, NONE), (trail, SMOKE), (trail, more), (trail, NONE), (BODY, NONE), (BODY, SMOKE), (most, flat), (NONE, near)];
+        let key = |f: Features| f.key(SHADERS_BEFORE.unwrap());
+        assert!(under.iter().all(|(a, b)| key(*a) < key(*b)));
+        assert!(key(SPLATTER) < key(SMOKE), "strands under the smoke");
+    }
+
+    #[test]
+    fn what_no_picture_settled_stays_a_guess() {
+        let of = |system, features| Renderer { system, features, late: true, draws: Draws::Sprites, ..PLAIN };
+        let guessed = |a, b| order_of_systems(&[of(0, a), of(1, b)], |_| 1, SHADERS_BEFORE)[0].contains("a guess");
+        assert!(!guessed(Some(SMOKE), Some(NONE)));
+        assert!(guessed(Some(SMOKE), None) && guessed(Some(SMOKE), Some(SMOKE)));
+    }
+
+    #[test]
+    fn one_that_multiplies_is_under_all_others() {
+        let times = |system, features, bends: bool| Renderer {
+            system,
+            features,
+            blend: "mod2x",
+            late: true,
+            draws: Draws::Sprites,
+            refract: bends.then_some(crate::info::Refract { solid: false }),
+            ..PLAIN
+        };
+        let other = Renderer { system: 1, features: Some(SMOKE), late: true, draws: Draws::Sprites, ..PLAIN };
+        let of = |a, b| order_of_systems(&[a, b], |_| 1, SHADERS_BEFORE);
+        let guessed = |a, b| of(a, b).iter().any(|u| u.contains("a guess"));
+        let own = Some(Features { mod2x: true, ..NONE });
+        assert!(!guessed(times(0, own, false), other.clone()));
+        assert!(!guessed(times(0, Some(SMOKE), false), other.clone()), "even with the same key");
+        assert!(guessed(times(0, None, false), other.clone()), "a shader of its own");
+        assert!(guessed(times(0, Some(SMOKE), true), other), "one that bends has no such rule");
+        assert!(of(times(0, own, false), times(1, own, false)).is_empty(), "products have no order");
+    }
+
+    /// The packs that were in the game when those pictures were taken: B lists the children the other way round, C has one more.
+    #[test]
+    #[ignore = "reads the packs of the order test"]
+    fn the_test_effect_lies_as_the_game_drew_it() {
+        let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.superpowers/sdd/vfx/order-test");
+        for pack in ["a", "b", "c"] {
+            let files = std::sync::Arc::new(Pack(s2_vpk::VpkArchive::open(at.join(format!("order-{pack}_dir.vpk"))).unwrap()));
+            let info = crate::Joint::open("particles/npc/tier3boss/tier3_boss_death.vpcf_c", files, None, None, crate::Role::default()).unwrap().info;
+            let mut all: Vec<&Renderer> = info.renderers.iter().collect();
+            all.sort_by_key(|r| r.turn);
+            let name = |r: &&Renderer| {
+                let path = &info.members[r.system].path;
+                path.split("tier3_boss_death_").nth(1).unwrap().split('.').next().unwrap().to_owned()
+            };
+            // The page draws those that multiply before all others.
+            all.sort_by_key(|r| r.blend != "mod2x");
+            let under = ["lateral_burst"].into_iter().filter(|_| pack == "c");
+            assert_eq!(all.iter().map(name).collect::<Vec<_>>(), under.chain(NINE.map(|n| n.0)).collect::<Vec<_>>(), "{pack}");
+            assert!(all.iter().all(|r| r.late), "{pack}");
+            assert!(!info.unproven.iter().any(|u| u.contains("a guess")), "{pack}: {:?}", info.unproven);
+        }
     }
 
     struct Pack(s2_vpk::VpkArchive);

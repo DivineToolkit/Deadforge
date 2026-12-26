@@ -130,6 +130,18 @@ fn what_bends_the_picture_behind_it_is_no_picture() {
 }
 
 #[test]
+fn what_is_not_proven_of_one_that_multiplies_is_told() {
+    let said = |mode, bends: bool| {
+        let more = [vec![("m_nOutputBlendMode", int(mode))], if bends { vec![("m_bRefract", yes())] } else { vec![] }].concat();
+        let part = open(files(sprite(more))).info.lists[6].parts[0].clone();
+        let all = part.reasons.join("\n");
+        (part.state != PartState::Exact, ["while refraction is on", "models that are seen through", "no picture of the game"].map(|w| all.contains(w)))
+    };
+    assert_eq!(said(5, false), (true, [true; 3]));
+    assert_eq!((said(1, false).1, said(5, true).1), ([false; 3], [false; 3]));
+}
+
+#[test]
 fn particles_without_a_hitbox_are_told_of_before_they_come() {
     let told = |follows: bool| {
         let mut m = burst(1, GLOW);

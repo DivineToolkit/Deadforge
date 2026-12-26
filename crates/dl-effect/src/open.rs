@@ -121,6 +121,10 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             if refraction.is_some() {
                 judge_refract(p, d.settings.normal_map.is_some());
             }
+            if times_all(&r, refract.is_some()) {
+                lower(p, PartState::Unsure, UNDER_ALL.into());
+                lower(p, PartState::Unsure, UNDER_BENT.into());
+            }
             if whole && lit {
                 lower(p, PartState::Unsure, "that all of its map of normals lies on each sprite is likely, not proven".into());
             }
@@ -517,10 +521,20 @@ pub(crate) fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> us
     order.into_iter().enumerate().for_each(|(turn, r)| r.turn = turn);
 }
 
-/// Whether two look the same whichever comes first: sums and maxima do among their own kind. What bends the picture takes
+/// The game draws particles into the scene and into a layer that it lays over the scene later. One that multiplies changes only
+/// the scene, so it is under all others; one that bends the picture has no such rule.
+fn times_all(r: &Renderer, bends: bool) -> bool {
+    r.blend == "mod2x" && !bends
+}
+
+const UNDER_ALL: &str = "it changes only what is under all other particles: in the game that holds while refraction is on, and for models that are seen through it is likely, not proven";
+const UNDER_BENT: &str = "where a sprite that bends the picture lies before it, it takes its turn among the others: that is read from the game's code, and no picture of the game shows it";
+
+/// Whether two look the same whichever comes first: sums, maxima and products do among their own kind. What bends the picture takes
 /// it once, before the first that does, so all that bend agree too, but not with one that does not.
 fn commute(a: &Renderer, b: &Renderer) -> bool {
-    a.blend == b.blend && ANY_ORDER.contains(&a.blend) && a.refract.is_some() == b.refract.is_some()
+    let (a_bends, b_bends) = (a.refract.is_some(), b.refract.is_some());
+    a.blend == b.blend && a_bends == b_bends && (ANY_ORDER.contains(&a.blend) || times_all(a, a_bends))
 }
 
 /// Several systems over each other: the trace says which begins, not that it holds in the main view.
@@ -531,10 +545,13 @@ pub(crate) fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> 
         return Vec::new();
     }
     let late: Vec<(usize, &Renderer)> = flat().filter(|r| r.late).map(|r| (depth(r.system), r)).collect();
+    let under = |r: &Renderer| times_all(r, r.refract.is_some());
     let known = |a: &Renderer, b: &Renderer| matches!((key(a, shaders), key(b, shaders)), (Some(a), Some(b)) if a != b);
-    let guessed = late.iter().any(|(d, r)| late.iter().any(|(e, o)| d == e && matter(r, o) && !known(r, o)));
+    let guessed = late.iter().any(|(d, r)| late.iter().any(|(e, o)| d == e && matter(r, o) && under(r) == under(o) && !known(r, o)))
+        // The rule is that of the sprites' own shader.
+        || flat().any(|r| under(r) && r.features.is_none() && flat().any(|o| matter(r, o)));
     let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
-    let guess = " For those started at the same depth it is a guess: here they lie in the order of the file.";
+    let guess = " For some it is a guess: they start at the same depth and their materials count the same, or one has a shader of its own.";
     vec![format!("{reason}{}", if guessed { guess } else { "" })]
 }
 

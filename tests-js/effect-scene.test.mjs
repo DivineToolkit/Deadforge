@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
-import { BEFORE, BEHIND, boneRows, Cable, CABLES, Statues, surfaceFragment, TURNS } from "../src/effects/solids.ts";
+import { BEFORE, BEHIND, boneRows, Cable, CABLES, Statues, surfaceFragment, TURNS, UNDER } from "../src/effects/solids.ts";
 import { lampUniforms } from "../src/effects/shaders.ts";
 import { Floor, setLamps } from "../src/effects/floor.ts";
-import { Behind, EffectScene, faint, LIGHTS, Layer, middleOf, Uploads } from "../src/effects/scene.ts";
+import { Behind, EffectScene, faint, LIGHTS, Layer, middleOf, putInOrder, Uploads } from "../src/effects/scene.ts";
 
 const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
@@ -229,7 +229,7 @@ test("a model that is seen through lies over sprites whose middle is farther tha
   assert.deepEqual(drawn(null).slice(2).map(([o]) => o), [BEFORE, BEFORE, BEFORE]);
   s.show([{ items: [item(1, 50, { tint: new Float32Array([1, 1, 1, 0.5]) })], bones: still, turn: 2 }]);
   assert.deepEqual(drawn(new THREE.Vector3(50, 0, 0)).slice(0, 1), [[BEFORE, 50]], "fading gives no turn");
-  assert.ok(BEHIND < CABLES && CABLES < TURNS && TURNS < BEFORE);
+  assert.ok(0 < UNDER && UNDER < BEHIND && BEHIND < CABLES && CABLES < TURNS && TURNS < BEFORE);
 });
 
 test("a model that moves finds its bones among those of the frame", () => {
@@ -352,4 +352,19 @@ test("sprites are drawn in their turns, not in the order of the file", () => {
   s.load({ renderers, models: [], surfaces: [], decals: [] }, [picture()]);
   const of = (mesh) => s.layers.find((l) => l.mesh === mesh).info.index;
   assert.deepEqual(scene.children.toSorted((a, b) => a.renderOrder - b.renderOrder).map(of), [1, 2, 0]);
+});
+
+test("what multiplies is under all others, but behind one that bends the picture it takes its turn", () => {
+  const layer = (over, x, y = 0) => ({ info: renderer({ glow: false, ...over }), mesh: {}, around: () => (x == null ? null : { center: [x, y, 0], radius: 5 }) });
+  const orders = (layers, eye = [0, 0, 0]) => (putInOrder(layers, new THREE.Vector3(...eye)), layers.map((l) => l.mesh.renderOrder));
+  const bends = { refract: { solid: false } };
+  const times = (turn, x, y) => layer({ blend: "mod2x", turn }, x, y);
+  assert.deepEqual(orders([layer({ turn: 0 }, 50), times(1, 10), times(5, 90)]), [TURNS, UNDER, UNDER], "whatever its turn");
+  const surface = layer({ turn: 3, ...bends }, 50);
+  assert.deepEqual(orders([surface, times(1, 90), times(5, 90)]), [TURNS + 3, TURNS + 1, TURNS + 2.5], "in turn, and bent");
+  assert.deepEqual(orders([surface, times(1, 10), times(1, 90, 60)]), [TURNS + 3, UNDER, UNDER], "before it, or beside it");
+  assert.deepEqual(orders([surface, times(1, 10)], [100, 0, 0]), [TURNS + 3, TURNS + 1], "seen from the other side");
+  assert.deepEqual(orders([layer({ turn: 3, ...bends }), times(1, 90)]), [TURNS + 3, UNDER], "one that shows nothing");
+  assert.deepEqual(orders([layer({ turn: 3, ...bends, glow: true }, 50), times(1, 90)]), [TURNS + 3, UNDER], "in another picture");
+  assert.deepEqual(orders([layer({ turn: 2, blend: "mod2x", ...bends }, 50)]), [TURNS + 2]);
 });

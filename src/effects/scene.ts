@@ -5,7 +5,7 @@ import type { Playable, Probe, RendererInfo, Vec3 } from "./info";
 import { bounds, drawOrder, framing, SHEET_SLOTS, SPRITE, STRIP, type Batch, type Frame, type PiecePacket, type TexturePacket } from "./packet.ts";
 import { Finish } from "./finish.ts";
 import { Floor, setLamps, shade } from "./floor.ts";
-import { Cable, CABLES, Statues, TURNS } from "./solids.ts";
+import { Cable, CABLES, Statues, TURNS, UNDER } from "./solids.ts";
 import { beforeCurve, BLEND, lampUniforms, type LampUniforms, MAX_STEPS, MAX_TEXTURES, ropeSteps, spriteFragment, spriteVertex, stripVertex } from "./shaders.ts";
 
 /** Metres in an inch: the page's space is in metres. */
@@ -375,10 +375,38 @@ export class Layer {
     this.mesh.geometry.instanceCount = b.count;
   }
 
+  /** The ball round what it shows, or null without any. */
+  around() {
+    return this.mesh.geometry.instanceCount && this.batch ? bounds(this.batch) : null;
+  }
+
   dispose() {
     this.behind.remove(this.mesh);
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
+  }
+}
+
+type Ball = { center: readonly number[]; radius: number };
+
+/** Whether `a` is farther from the eye than `b` and they meet in the picture. */
+function isBehind(a: Ball, b: Ball, eye: THREE.Vector3): boolean {
+  const [to, over] = [a, b].map((o) => new THREE.Vector3().fromArray(o.center).sub(eye));
+  const wide = (o: Ball, far: number) => (far > o.radius ? Math.asin(o.radius / far) : Math.PI);
+  return to.length() > over.length() && to.angleTo(over) < wide(a, to.length()) + wide(b, over.length());
+}
+
+/** Puts the layers in order. The game lays other particles over the scene later, so what multiplies is under them all. Only behind
+ * one that bends the picture it takes its turn, and is bent. The game decides that for each pixel, this for a whole layer. */
+export function putInOrder(layers: Pick<Layer, "info" | "mesh" | "around">[], eye: THREE.Vector3) {
+  const bent = layers.flatMap((l) => (l.info.refract ? [{ info: l.info, ball: l.around() }] : []));
+  for (const l of layers) {
+    const { turn, blend, refract, glow } = l.info;
+    l.mesh.renderOrder = TURNS + turn;
+    if (blend !== "mod2x" || refract) continue;
+    const own = bent.length ? l.around() : null;
+    const over = bent.filter(({ info, ball }) => own && ball && info.glow === glow && isBehind(own, ball, eye));
+    l.mesh.renderOrder = over.length ? TURNS + Math.min(turn, ...over.map((o) => o.info.turn - 0.5)) : UNDER;
   }
 }
 
@@ -553,7 +581,7 @@ export class EffectScene {
     this.layers = info.renderers.filter((r) => r.draws === "sprites" || r.draws === "strips").map((r) => new Layer(r, uploads, this.lamps, this.behind[r.glow ? 1 : 0]));
     this.ground.load(info.decals, picture);
     this.cables.forEach((c) => (c.mesh.renderOrder = CABLES));
-    this.layers.forEach((l) => (l.mesh.renderOrder = TURNS + l.info.turn));
+    putInOrder(this.layers, new THREE.Vector3());
     this.turns = new Map(info.renderers.map((r) => [r.index, r.turn]));
     [...this.cables, ...this.layers].forEach((l) => (l.info.glow ? this.glow : this.scene).add(l.mesh));
     this.lit(this.light);
@@ -629,6 +657,7 @@ export class EffectScene {
     for (const s of [this.ground, ...this.cables]) s.place({ clip, eye });
     for (const s of this.statues) s.place({ clip, eye }, this.middle);
     for (const l of this.layers) l.place(clip, eye, forward, up, this.camera.projectionMatrix.elements[5]);
+    putInOrder(this.layers, eye);
     for (const [i, scene, target] of [[0, this.scene, this.finish.frame], [1, this.glow, this.finish.glow]] as const) {
       this.behind[i].forget();
       this.behind[i].find(this.renderer, scene, this.camera, target);

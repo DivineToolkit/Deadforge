@@ -197,8 +197,9 @@ const values = (m: THREE.RawShaderMaterial, from: Float32Array) => (m.uniforms.s
 /** What a renderer draws, and its turn among the sprites, which not every model takes. */
 export type Turned = Pick<ModelBatch, "items" | "bones"> & { turn: number };
 
-/** Drawn after what hides others: models that begin farther away than the sprites, cables, the sprites in their turns, nearer models. */
-export const [BEHIND, CABLES, TURNS, BEFORE] = [1, 2, 3, 1e6];
+/** Drawn after what hides others: sprites that multiply, models that begin farther away than the sprites, cables, the sprites in
+ * their turns, nearer models. */
+export const [UNDER, BEHIND, CABLES, TURNS, BEFORE] = [1, 2, 3, 4, 1e6];
 
 type Shown = { item: Item; surface: Surface; turn: number; first: number };
 type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null; veil: THREE.RawShaderMaterial | null; among: THREE.RawShaderMaterial | null };

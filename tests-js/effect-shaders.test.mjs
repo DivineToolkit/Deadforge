@@ -268,6 +268,13 @@ test("what is seen of a pixel", () => {
   near(pixel([{}], white, "mod2x").shown.slice(0, 1), [0.25 * (c * 0.5 - 0.5) * 0.5 + 0.5]);
 });
 
+test("a dark square that multiplies hardly darkens what is behind it", () => {
+  const v = ((70 / 255 + 0.055) / 1.055) ** 2.4;
+  const [out] = pixel([{}], { map0: () => [1, 1, 1, 1], tint: [v, v, v, 1] }, "mod2x").shown;
+  // Two of the game's own pictures give 0.955 and 0.941.
+  assert.ok(Math.abs(2 * out - 0.946) < 0.001, `${2 * out}`);
+});
+
 test("a control point shifts hue, saturation and value of the texture times the particle", () => {
   const of = (hsv, tint = [1, 0.5, 0.25, 1]) => pixel([{}], { map0: () => [1, 1, 1, 1], tint, hsv }).shown.slice(0, 3);
   near(of([1 / 3, 0, 0]), [0.25, 1, 0.5], "a third of a turn");
