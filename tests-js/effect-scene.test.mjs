@@ -5,7 +5,8 @@ import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
 import { BEFORE, BEHIND, boneRows, Cable, CABLES, Statues, surfaceFragment, TURNS, UNDER } from "../src/effects/solids.ts";
 import { lampUniforms } from "../src/effects/shaders.ts";
 import { Floor, setLamps } from "../src/effects/floor.ts";
-import { Behind, EffectScene, faint, LIGHTS, Layer, farOff, putInOrder, Uploads } from "../src/effects/scene.ts";
+import { farthest } from "../src/effects/fit.ts";
+import { Behind, clearer, EffectScene, seenIn, faint, LIGHTS, Layer, farOff, putInOrder, Uploads } from "../src/effects/scene.ts";
 
 const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
@@ -404,4 +405,30 @@ test("what multiplies is under all others, but takes its turn where something be
   assert.deepEqual(orders(layer(bends, 0), times), [TURNS + 3, UNDER], "one that shows nothing");
   assert.deepEqual(orders(layer({ ...bends, glow: true }), times), [TURNS + 3, UNDER], "in another picture");
   assert.deepEqual(orders(layer({ ...bends, blend: "mod2x" })), [TURNS + 3]);
+});
+
+test("only what gets lost before the dark is shown on grey", () => {
+  const picture = (...light) => new Uint8ClampedArray(light.flatMap((v) => [v, v, v, 255]));
+  assert.equal(seenIn(picture(11, 11, 11), picture(0, 40, 200)), 2, "black on nearly black is not seen");
+  assert.equal(seenIn(picture(110, 110, 110), picture(0, 120, 200)), 2);
+  assert.deepEqual([clearer(0, 0), clearer(0, 5), clearer(100, 150), clearer(100, 90), clearer(10, 400)], ["dark", "grey", "dark", "dark", "grey"]);
+});
+
+test("the view steps back for fixed places and never nearer", () => {
+  assert.equal(farthest({ at: [[0, 3, 4], [1, 0, 0]], point: 0 }, []), 15);
+  assert.equal(farthest({ at: [[0, 3, 4]], point: 2 }, [{ point: 2, start: [10, 0, 0] }]), 45);
+  const view = (from, target = [0, 0, 0]) => {
+    const s = Object.assign(Object.create(EffectScene.prototype), { camera: new THREE.PerspectiveCamera(), grid: new THREE.Group(), controls: { target: new THREE.Vector3(...target), update() {} } });
+    s.camera.position.set(...from);
+    return s;
+  };
+  const near = view([0, 0, 1]);
+  near.widen(100);
+  assert.ok(Math.abs(near.camera.position.z - 2.54) < 1e-6 && Math.abs(near.camera.position.x) < 1e-9, "from the same side");
+  const far = view([0, 3, 4], [0.1, 0, 0]);
+  far.widen(100);
+  assert.deepEqual(far.camera.position.toArray(), [0, 3, 4]);
+  const aside = view([5, 0, 3], [5, 0, 0]);
+  aside.widen(100);
+  assert.deepEqual(aside.controls.target.toArray(), [0, 0, 0], "turned back to the places");
 });

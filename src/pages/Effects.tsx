@@ -11,6 +11,7 @@ import EffectReport, { EffectBadge, Facts } from "../effects/EffectReport";
 import EffectStage from "../effects/EffectStage";
 import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
+import type { Fit } from "../effects/fit";
 import { madeAlike, nothingSeen, nothingTogether, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectName, type EffectFile } from "../effects/list";
 import { Live } from "../effects/live";
@@ -67,6 +68,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const turn = useRef(0);
   const session = useRef<number | null>(null);
 
+  /** Places the editor just set. */
+  const fit = useRef<Fit | null>(null);
   const last = useRef<Open | null>(null);
   last.current = open;
 
@@ -297,7 +300,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             </div>
           </div>
         ) : play ? (
-          <EffectStage info={play} alone={info} active={active} busy={busy} again={!!open?.again} gone={fault} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
+          <EffectStage info={play} alone={info} active={active} busy={busy} again={!!open?.again} fit={fit} gone={fault} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
         ) : (
           !picked && (
             <div className="empty-page">
@@ -312,7 +315,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       </div>
       {tree && open && (
         <aside className="efx-report" key={open.at.path}>
-          <EffectEditor root={tree} place={place} infos={joint?.members ?? (info ? [info] : [])} files={files} known={known} version={`${epoch}/${edits}`} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} />
+          <EffectEditor root={tree} place={place} infos={joint?.members ?? (info ? [info] : [])} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} />
           {play && !fault && (
             <EffectReport
               key={`report ${path}/${!!joint}`}

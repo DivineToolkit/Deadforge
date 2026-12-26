@@ -16,6 +16,16 @@ const toGame = (v: THREE.Vector3, scale = 1) => new THREE.Vector3(v.z, v.x, v.y)
 
 export const BACKDROPS = { dark: 0x0b0a10, grey: 0x6e6e74, light: 0xe6e6ea } as const;
 export type Backdrop = keyof typeof BACKDROPS;
+/** Of 255: less does not stand out from what is behind it. */
+const TOLD = 24;
+/** The pixels of a picture that an effect changes so much that it is seen. */
+export function seenIn(empty: Uint8ClampedArray, full: Uint8ClampedArray): number {
+  let n = 0;
+  for (let i = 0; i < full.length; i += 4) if ([0, 1, 2].some((c) => Math.abs(full[i + c] - empty[i + c]) >= TOLD)) n++;
+  return n;
+}
+/** Grey only for what gets lost before the dark: light effects look best there. */
+export const clearer = (dark: number, grey: number): Backdrop => (grey > dark * 2 ? "grey" : "dark");
 
 /** What lights a sprite that the map lights. The map's is measured from pictures of one place at night. */
 export const LIGHTS = { map: [0.12, 0.28, 0.47], white: [1, 1, 1] } as const;
@@ -590,6 +600,46 @@ export class EffectScene {
   aimAt(frame: Frame) {
     const f = framing(frame, (n) => this.layers.some((l) => l.info.index === n && l.info.strip?.limited));
     if (f) this.stand(f.center, f.distance);
+  }
+
+  /** Steps back until all within `distance` round the origin is seen, from the side it stands on; never nearer. */
+  widen(distance: number) {
+    const { target } = this.controls;
+    const off = this.camera.position.clone().sub(target);
+    const need = distance * INCH;
+    if (off.length() - target.length() >= need) return;
+    const to = off.setLength(Math.max(off.length(), need)).clone();
+    this.stand([0, 0, 0], to.length() / INCH);
+    this.camera.position.copy(to);
+    this.controls.update();
+    this.stale = true;
+  }
+
+  /** The background a frame shows best on, as seen from here. */
+  clearest(frame: Frame): Backdrop {
+    const [was, shown] = [this.scene.background, this.frame];
+    const seen = (b: Backdrop) => {
+      this.scene.background = seenAs(BACKDROPS[b]);
+      this.show(null);
+      const empty = this.small();
+      this.show(frame);
+      return seenIn(empty, this.small());
+    };
+    const best = clearer(seen("dark"), seen("grey"));
+    this.scene.background = was;
+    this.show(shown);
+    return best;
+  }
+
+  /** The picture in few pixels. */
+  private small(): Uint8ClampedArray {
+    this.stale = true;
+    this.draw();
+    const c = document.createElement("canvas");
+    [c.width, c.height] = [160, 120];
+    const g = c.getContext("2d", { willReadFrequently: true })!;
+    g.drawImage(this.renderer.domElement, 0, 0, c.width, c.height);
+    return g.getImageData(0, 0, c.width, c.height).data;
   }
 
   private stand(center: Vec3, distance: number) {

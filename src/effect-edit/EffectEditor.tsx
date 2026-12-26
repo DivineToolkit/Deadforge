@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Copy, Pencil, Power, Trash2, Undo2 } from "lucide-react";
 import { plainName, plainWhat } from "../effects/classes";
 import type { EffectInfo } from "../effects/info";
+import type { Fit } from "../effects/fit";
 import { effectName, type EffectFile } from "../effects/list";
 import { measured, type Unit } from "../effects/settings";
 import { placeKey } from "../effects/shown";
@@ -36,6 +37,8 @@ type Props = {
   version: string;
   /** Plays another system; missing when all of them play already. */
   show?: (place: number[]) => void;
+  /** Particles get fixed places with the next change; null when it is not made. */
+  placed: (at: Fit | null) => void;
 };
 
 // Stays open from one effect to the next.
@@ -66,7 +69,7 @@ async function duplicate(above: string, child: Child, say: (r: Refusal | null) =
   }
 }
 
-function Editor({ root, place, infos, files, known, version, show }: Props) {
+function Editor({ root, place, infos, files, known, version, show, placed }: Props) {
   const [chosen, setChosen] = useState(place);
   // What is edited is what plays.
   const choose = (to: number[]) => (setChosen(to), show?.(to));
@@ -112,7 +115,7 @@ function Editor({ root, place, infos, files, known, version, show }: Props) {
       {!known && <p className="muted small">Still looking up which other effects start this emitter…</p>}
       {known && !others.length && node.path.startsWith("particles/deadforge/") && <p className="muted small">Your mod's own copy: no other effect starts it.</p>}
       {edit.fault && <Refused why={edit.fault} />}
-      {doc && <Body key={doc.path} doc={doc} edit={edit} info={infos.find((i) => i.path === doc.path) ?? null} others={{ files, known }} say={setStopped} choose={(i) => choose([...at, i])} />}
+      {doc && <Body key={doc.path} doc={doc} edit={edit} info={infos.find((i) => i.path === doc.path) ?? null} others={{ files, known }} say={setStopped} choose={(i) => choose([...at, i])} placed={placed} />}
       {!doc && !edit.fault && <p className="muted small">Reading…</p>}
     </>
   );
@@ -209,7 +212,7 @@ function unitsOf(info: Info | null, list: string, index: number): Units {
   return (field) => unitText(settings.find((s) => s.field === field)?.unit);
 }
 
-function Body({ doc, edit, info, others, say, choose }: { doc: Doc; edit: Edit; info: Info | null; others: Others; say: (r: Refusal | null) => void; choose: (child: number) => void }) {
+function Body({ doc, edit, info, others, say, choose, placed }: { doc: Doc; edit: Edit; info: Info | null; others: Others; say: (r: Refusal | null) => void; choose: (child: number) => void; placed: Props["placed"] }) {
   const marks = useMemo(() => marksOf(doc.changes), [doc.changes]);
   const act = (label: string, op: Op) => void edit.apply(label, [op]);
   return (
@@ -226,7 +229,7 @@ function Body({ doc, edit, info, others, say, choose }: { doc: Doc; edit: Edit; 
       <Problems problems={doc.problems} doc={doc} />
       <Changes doc={doc} />
       <Basics doc={doc} edit={edit} marks={marks} info={info} />
-      {(doc.places.fixed || doc.lists.some((l) => l.list === "m_Emitters" && l.parts.length > 0)) && <FixedPlaces doc={doc} edit={edit} />}
+      {(doc.places.fixed || doc.lists.some((l) => l.list === "m_Emitters" && l.parts.length > 0)) && <FixedPlaces doc={doc} edit={edit} placed={placed} />}
       {doc.lists.map((l) => (
         <Parts key={l.list} list={l} edit={edit} marks={marks} info={info} act={act} add={<AddPart key={doc.path} doc={doc} list={l} edit={edit} others={others} />} />
       ))}

@@ -9,6 +9,7 @@ import { drawnIn } from "./packet";
 import { Player, sliderEnd } from "./player";
 import { placedPoints, pointRows, pointSource, type Hand } from "./points";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { farthest, type Fit } from "./fit";
 import { BACKDROPS, EffectScene, type Backdrop, type Light } from "./scene";
 
 const RATES = [30, 60, 144, 240, 360, 600];
@@ -33,6 +34,8 @@ type Props = {
   busy: boolean;
   /** `info` is what played before, changed: the view and the moment stay. */
   again: boolean;
+  /** Places the next change brings, all to be seen. */
+  fit: { current: Fit | null };
   /** Why it cannot be opened as it is now; the picture is the last one of what it was. */
   gone: string | null;
   /** Why there is nothing to see. */
@@ -54,7 +57,7 @@ type Props = {
   onBroken: () => void;
 };
 
-export default function EffectStage({ info, alone, active, busy, again: kept, gone, none, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
+export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -65,7 +68,10 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
   const [rate, setRate] = useState(60);
   const [speed, setSpeed] = useState(1);
   const [cast, setCast] = useState(1);
-  const [backdrop, setBackdrop] = useState<Backdrop>("dark");
+  /** Null: the one the effect shows best on. */
+  const [chosen, setChosen] = useState<Backdrop | null>(null);
+  const [best, setBest] = useState<Backdrop>("dark");
+  const backdrop = chosen ?? best;
   const [grid, setGrid] = useState(true);
   const [exposure, setExposure] = useState(1);
   const [light, setLight] = useState<Light>("map");
@@ -192,6 +198,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
     if (session == null) return scene.current?.clear();
     const missed: string[] = [];
     const lost = (e: unknown) => (missed.push(text(e)), null);
+    // The frame that shows the most tells which background it needs.
+    const full = !was && info.probe?.most_drawn ? fetchFrames(session, info.probe.best, 1).then((f) => f.frames[0] ?? null, () => null) : null;
     const load = Promise.all(info.textures.map((t, i) => (t.error ? null : fetchTexture(session, i).catch(lost))));
     const models = Promise.all(info.models.map((_, i) => fetchParts(session, i).catch(lost)));
     // The new session knows nothing yet of what was set by hand.
@@ -204,7 +212,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
       }
       return changeEffect(session, { ...all, shown: was.shown });
     };
-    void Promise.all([load, models]).then(async ([textures, models]) => {
+    void Promise.all([load, models, full]).then(async ([textures, models, full]) => {
       const s = scene.current;
       if (!live || !s) return;
       const p = new Player((from, count) => fetchFrames(session, from, count));
@@ -212,6 +220,12 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
       try {
         const near = await enter(stage, p, info.probe, was, send, () => new Promise(requestAnimationFrame), () => live);
         if (!live) return;
+        if (was && fit.current) s.widen(Math.max(info.probe?.distance ?? 0, farthest(fit.current, info.points)));
+        fit.current = null;
+        // A change may make it dark, but the background does not jump back and forth while somebody edits.
+        const frame = was ? p.frame : full;
+        const ground = frame ? s.clearest(frame) : "dark";
+        setBest((old) => (was && old === "grey" ? old : ground));
         setAgain(near ? 0 : 1);
       } catch (e) {
         if (live) setFault(`The effect cannot be drawn: ${text(e)}`);
@@ -411,8 +425,11 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
         </div>
         <div className="efx-tools">
           <span className="seg" role="group" aria-label="Background">
+            <button className={chosen ? "" : "on"} aria-pressed={!chosen} title={`Grey for effects that get lost before the dark, dark for all others. Now: ${best}`} onClick={() => setChosen(null)}>
+              Auto
+            </button>
             {(Object.keys(BACKDROPS) as Backdrop[]).map((b) => (
-              <button key={b} className={backdrop === b ? "on" : ""} aria-pressed={backdrop === b} onClick={() => setBackdrop(b)}>
+              <button key={b} className={chosen === b ? "on" : ""} aria-pressed={chosen === b} onClick={() => setChosen(b)}>
                 {b[0].toUpperCase() + b.slice(1)}
               </button>
             ))}
