@@ -242,7 +242,8 @@ pub fn put_together(addons: &Path, pak: &Path) -> Result<String, String> {
 }
 
 /// The numbered parts beside the mod at `pak` that go by its number but are another mod's. Fails when that can't be told.
-pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String> {
+/// With `moves`, also when a part of its own is used by another one too: that one would lose it.
+pub fn parts_of_others(addons: &Path, pak: &Path, moves: bool) -> Result<Vec<PathBuf>, String> {
     let (list, dir) = (name_of(pak).to_ascii_lowercase(), pak.parent().unwrap_or(addons));
     let v = VpkArchive::open(pak).ok();
     let named = v.as_ref().map(parts_of).unwrap_or_default();
@@ -273,7 +274,7 @@ pub fn parts_of_others(addons: &Path, pak: &Path) -> Result<Vec<PathBuf>, String
         // A copy of the list is no other mod.
         let content = v.as_ref().map(super::backups::content_of);
         let other = |p: &PathBuf| VpkArchive::open(p).ok().map(|v| super::backups::content_of(&v)) != content;
-        let shared = need.iter().find(|p| beside.contains(p) && other(p));
+        let shared = need.iter().find(|p| moves && beside.contains(p) && other(p));
         if let (Some(Fit::Proven), Some(other)) = (&own, shared) {
             return Err(format!(
                 "{} belongs to it, but {other} may need it too. If you do not need {other}, move it to another folder, then try again",

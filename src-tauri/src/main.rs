@@ -3175,7 +3175,7 @@ fn library_export(dir: String, id: String, output: String) -> Result<u64, String
     let folder = file.parent().ok_or("bad path")?.to_path_buf();
     let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let slot = dl_game::addons::parse_slot(&name).ok_or_else(|| format!("{name}: not a pakNN_dir.vpk the game mounts"))?;
-    let theirs = torn::parts_of_others(&addons, &file).map_err(|e| format!("{name} was not zipped. {e}."))?;
+    let theirs = torn::parts_of_others(&addons, &file, false).map_err(|e| format!("{name} was not zipped. {e}."))?;
     let mut names = pak_files(&folder, &format!("{slot:02}"));
     names.retain(|n| !theirs.contains(&folder.join(n)));
     names.sort();
@@ -3270,7 +3270,7 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
         let then = if t.ready { " Press \"Put it together\" on the mod first." } else { "" };
         return Err(format!("{name} was not turned {what}. {}{then}", t.text));
     }
-    let theirs = torn::parts_of_others(&addons, &was).map_err(|e| format!("{name} was not turned {what}. {e}."))?;
+    let theirs = torn::parts_of_others(&addons, &was, true).map_err(|e| format!("{name} was not turned {what}. {e}."))?;
     // Also by a part alone: it may belong to a backup.
     let taken = |n: &str| !pak_files(&to, n).is_empty();
     let new_num = if !taken(&num) { num.clone() } else { (1..=99).map(|n| format!("{n:02}")).find(|n| !taken(n)).ok_or("no free pak number left")? };

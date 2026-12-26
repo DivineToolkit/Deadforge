@@ -2867,6 +2867,13 @@ fn a_part_that_a_renamed_list_uses_too_is_not_moved() {
         let e = error(r);
         assert!(e.contains(r"but addons\pak05_dir.vpk.off may need it too"), "{e}");
         assert_eq!(all_files(&f), before);
+        // A zip only copies it.
+        let zip = f.0.join("mod.zip");
+        Harness::new().call("library_export", json!({ "dir": on, "id": "pak05_dir.vpk", "output": zip })).ok();
+        let zip = std::fs::read(zip).unwrap();
+        let part = files.iter().flat_map(|f| f.1.clone()).collect::<Vec<_>>();
+        assert!(zip.windows(part.len()).any(|w| w == part), "the part is not in the zip");
+        assert_eq!(all_files(&f), before);
     }
 }
 
