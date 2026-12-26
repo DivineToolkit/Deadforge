@@ -172,7 +172,7 @@ const WRAP = 0.8, SHARPNESS = 0.9, PLAIN = 0.25, TOWARDS_CAMERA = 0.35;
 const TARGETS = { up: 1, side: 0.5, down: 0.1 };
 const RIM = { strength: 2, falloff: 0.7, wrap: 0.7, up: 0.2, step: 0.5, gap: 2.5, range: 0.5 };
 /** The game's exposure is not known here: this makes its light as bright as in play. */
-const AMBIENT = 0.7;
+const AMBIENT = 1.1;
 const num = (n: number) => n.toFixed(6);
 
 // Light falls on a character in two tones with a short step between them.
