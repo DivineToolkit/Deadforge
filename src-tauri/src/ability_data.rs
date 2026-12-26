@@ -118,12 +118,16 @@ enum Place {
     Server,
 }
 
-/// The quick cast setting with which an effect plays.
+/// The casting mode of the player that an effect asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Quick {
+    /// Instant Cast or Quick Cast.
     On,
+    /// Confirm Cast or Quick Cast.
     Off,
+    /// Any but Instant Cast.
+    NotInstant,
 }
 
 const NOT_HELD: &str = "your game shows this only while a player holds the ability ready to aim, and this one is never held so";
@@ -137,11 +141,11 @@ const NO_RING: &str = "your game draws this ring only when the ability's Spotted
 /// Classes that take their ability in hand by themselves.
 const TAKES_ITSELF: [&str; 8] = [
     "ability_artist_inkbrush",
+    "ability_fencer_ultimate",
     "ability_lash_flog",
     "ability_scrap_blast",
     "ability_unicorn_dazzlingorb",
     "ability_unicorn_radiantblast",
-    "citadel_ability_fissure_wall",
     "citadel_ability_werewolf_frenzy",
     "drifter_blood_blast",
 ];
@@ -174,8 +178,10 @@ fn condition(field: &str, class: &str, own: &dyn Fn(&str) -> String) -> Result<O
     let held = || {
         let toggle = behaves("WEAPON_TOGGLE");
         let ready = cast(&["PRESS", "PRESS_TOGGLE", "ON_BUTTON_RELEASE", "INSTANT_CAST_ON_BUTTON_RELEASE"]) && !toggle;
-        if ready || behaves("IS_PRIMARY_WEAPON") || TAKES_ITSELF.contains(&class) {
+        if behaves("IS_PRIMARY_WEAPON") || TAKES_ITSELF.contains(&class) {
             Ok(None)
+        } else if ready {
+            Ok(quick.then_some(Quick::NotInstant))
         } else if quick && !toggle {
             Ok(Some(Quick::Off))
         } else {
@@ -183,7 +189,7 @@ fn condition(field: &str, class: &str, own: &dyn Fn(&str) -> String) -> Result<O
         }
     };
     let channelled = behaves("CHANNELLED");
-    // While it is channelled the game looks for targets only with this.
+    // A player who channels is busy, which hides these without this.
     let aimed = || if channelled && own("m_bShowTargetingPreviewWhileChanneling") == "true" { Ok(None) } else { held() };
     let need = |ok: bool, why| if ok { Ok(()) } else { Err(why) };
     match field {
@@ -198,11 +204,13 @@ fn condition(field: &str, class: &str, own: &dyn Fn(&str) -> String) -> Result<O
         "m_ConePreviewParticleOverride" => need(shape(&["CONE"]), NO_SHAPE).and_then(|()| aimed()),
         "m_LinePreviewParticleOverride" => need(shape(&["LINE"]), NO_SHAPE).and_then(|()| aimed()),
         DEPLOYED => aimed(),
+        "m_strAllyPositionPreview" => held(),
         "m_TargetingPreviewParticle" if class == "ability_deadpack_rocketeer" => Ok(None),
         "m_TargetingPreviewParticle" => {
             let by = held()?;
-            need(quick || !cast(&["INSTANT_CAST_ON_BUTTON_RELEASE"]), NOT_HELD)?;
-            need(class == "citadel_ability_void_sphere" || location(&["UNIT", "UNIT_OR_GROUND"]), NO_UNIT).map(|()| by)
+            let at_once = cast(&["INSTANT_CAST", "INSTANT_CAST_ON_BUTTON_RELEASE"]);
+            need(quick || !at_once, NOT_HELD)?;
+            need(class == "citadel_ability_void_sphere" || location(&["UNIT", "UNIT_OR_GROUND"]), NO_UNIT).map(|()| if at_once { Some(Quick::Off) } else { by })
         }
         MISS => {
             let unit = location(&["UNIT", "MINIMAP_UNIT"]) && !behaves("NO_TARGET");
@@ -358,7 +366,7 @@ pub(super) fn put(e: &mut Edits, layers: &Arc<Layers>, ability: &str, field: &st
         _ if name.is_none() => {}
         Place::Client(_) => {}
         Place::Idle(why) => return Err(format!("As far as Deadforge knows {ability} never plays the effect in {field}: {why}. So a file of its own would do nothing.")),
-        Place::Server => return Err(format!("This effect cannot get a file of its own. As far as Deadforge knows the server starts the one in {field}, for the other players at least, and a real server knows only the game's own. Change the effect at its own path.")),
+        Place::Server => return Err(format!("Deadforge gives this effect no file of its own. As far as it knows the server starts the one in {field}, for the other players at least. A new name may play in a match on your own PC, but a real server most likely knows only the game's own. Change the effect at its own path.")),
     }
     let now = text(&doc, ability, field).ok_or_else(|| format!("The ability data has no {field} for {ability}."))?;
     let name = name.map(str::to_owned).or_else(|| text(&stock, ability, field)).unwrap_or_else(|| now.clone());
@@ -657,9 +665,12 @@ pub mod tests {
         assert_eq!(is(["", "INSTANT_CAST", "", ""], held, "a"), Err(NOT_HELD));
         assert_eq!(is(["", "PASSIVE", "", ""], held, "a"), Err(NOT_HELD));
         assert_eq!(is([QUICK, "INSTANT_CAST", "", ""], held, "a"), Ok(Some(Quick::Off)));
+        assert_eq!(is([QUICK, "PRESS", "", ""], held, "a"), Ok(Some(Quick::NotInstant)));
+        assert_eq!(is([QUICK, "PRESS", "", ""], "m_strAllyPositionPreview", "citadel_ability_void_sphere"), Ok(Some(Quick::NotInstant)));
         assert_eq!(is(["CHANNELLED", "INSTANT_CAST", "", ""], held, "a"), Ok(None));
         assert_eq!(is(["CHANNELLED", "INSTANT_CAST", "", ""], DEPLOYED, "a"), Err(NOT_HELD));
-        assert_eq!(is(["", "INSTANT_CAST", "", ""], held, "ability_lash_flog"), Ok(None));
+        assert_eq!(is(["", "INSTANT_CAST", "", ""], held, "ability_fencer_ultimate"), Ok(None));
+        assert_eq!(is(["", "INSTANT_CAST", "", ""], held, "citadel_ability_fissure_wall"), Err(NOT_HELD));
 
         assert_eq!(is(["PROJECTILE", "PRESS", "", "CIRCLE"], ARC, "a"), Ok(None));
         assert_eq!(is(["PROJECTILE_X B", "PRESS", "", "CIRCLE"], ARC, "a"), Err(NO_ARC));
@@ -673,6 +684,7 @@ pub mod tests {
         let targets = "m_TargetingPreviewParticle";
         assert_eq!(is(["", "PRESS", "UNIT", ""], targets, "a"), Ok(None));
         assert_eq!(is(["", "INSTANT_CAST_ON_BUTTON_RELEASE", "UNIT", ""], targets, "a"), Err(NOT_HELD));
+        assert_eq!(is(["", "INSTANT_CAST", "UNIT", ""], targets, "ability_lash_flog"), Err(NOT_HELD));
         assert_eq!(is(["", "PRESS", "SELF", ""], targets, "a"), Err(NO_UNIT));
         assert_eq!(is(["", "PRESS", "DEPLOYED_OBJECT", ""], targets, "citadel_ability_void_sphere"), Ok(None));
 

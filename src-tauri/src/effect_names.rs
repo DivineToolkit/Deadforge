@@ -43,7 +43,7 @@ impl From<bool> for Omit {
     }
 }
 
-const SERVER: &str = "As far as Deadforge knows the server starts these effects, for the other players at least. It sends the number of the game's own file, which a game only looks up, so a new name would not play on a real server. Put each file at the path of the game's effect it replaces:";
+const SERVER: &str = "As far as Deadforge knows the server starts these effects, for the other players at least. It sends the number of the game's own file, which a game only looks up, so a new name may play in a match on your own PC, but most likely not on a real server. Put each file at the path of the game's effect it replaces:";
 const IDLE: &str = "As far as Deadforge knows your game never starts these effects where your mod names them, so they would not play. Put each file at the path of the game's effect it replaces:";
 const NOBODY: &str = "The game has no effects of these names, and Deadforge found nothing in your mod that starts them. Put each file at the path of the game's effect it replaces. Only an effect that your game itself starts from the ability data, such as a preview, can have a new name, and then your mod must hold the ability data with that name in it:";
 
@@ -422,7 +422,7 @@ mod tests {
         let (f, h) = with(vec![(file(NEW), starting(&[CHILD])), (file(CHILD), effect([9, 0, 0])), abilities(ICE, NEW)]);
         let said = pack(&f, &h, false).unwrap_err();
         assert!(!said.contains(CHILD) && said.contains("One more effect is started only by these."), "{said}");
-        assert!(said.contains("would not play on a real server") && said.contains("(ice, m_ExplodeParticle)"), "{said}");
+        assert!(said.contains("most likely not on a real server") && said.contains("(ice, m_ExplodeParticle)"), "{said}");
         assert_eq!(pack(&f, &h, true).unwrap(), [ability_data::path()]);
         // The client plays it too: it is still said, and stays in the pack.
         let (f, h) = with(vec![(file(NEW), effect([9, 0, 0])), abilities(NEW, NEW)]);
