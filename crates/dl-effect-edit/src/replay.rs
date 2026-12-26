@@ -268,7 +268,6 @@ mod tests {
     /// An update changes one setting in both parts of a pair, for every pair and value of both that differs in the game's files.
     #[test]
     #[ignore = "reads the installed game"]
-    #[expect(clippy::unwrap_used, reason = "a test")]
     fn pairs_of_game_parts_that_a_change_of_both_leaves_unsure() {
         let pack = VpkArchive::open(Corpus::open().unwrap().install().game_vpk()).unwrap();
         let values = [1.0e30, 2.0e30].map(|v| Node::new(WireType::Double, Val::Double(v)));
