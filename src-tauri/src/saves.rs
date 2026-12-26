@@ -285,6 +285,16 @@ pub fn made_on(dir: &Path) -> Option<String> {
     serde_json::from_slice::<Head>(&std::fs::read(dir.join("manifest.json")).ok()?).ok()?.content
 }
 
+const OLD_NAMES: &str =
+    "The saved changes are from an older Deadforge, which kept an ability's own effects in another way. This one cannot open them. Nothing was changed.";
+
+/// Whether the save holds ability data as Deadforge once wrote it: the names alone.
+fn of_old_names(manifest: &[u8]) -> bool {
+    let v: serde_json::Value = serde_json::from_slice(manifest).unwrap_or_default();
+    let data = v["edits"].as_array().into_iter().flatten().filter(|x| x["kind"] == "data");
+    data.filter_map(|x| x["edit"]["names"].as_object()).flat_map(|n| n.values()).filter_map(|f| f.as_object()).flat_map(|f| f.values()).any(|n| n.is_string())
+}
+
 /// The edits saved in `dir`.
 pub fn read(dir: &Path) -> Result<Edits, String> {
     let bytes = std::fs::read(dir.join("manifest.json")).map_err(|_| "nothing saved for this VPK")?;
@@ -295,7 +305,7 @@ pub fn read(dir: &Path) -> Result<Edits, String> {
     if let Some(f) = serde_json::from_slice::<Head>(&bytes).ok().and_then(|h| h.format).filter(|f| *f != FORMAT) {
         return Err(format!("this save is format {f}, and this Deadforge reads format {FORMAT}"));
     }
-    let m: Save = serde_json::from_slice(&bytes).map_err(|e| format!("the save is damaged: {e}"))?;
+    let m: Save = serde_json::from_slice(&bytes).map_err(|e| if of_old_names(&bytes) { OLD_NAMES.into() } else { format!("the save is damaged: {e}") })?;
     let store = BlobStore::new(dir.join("blobs"));
     edits_of(m.edits, &mut |n| store.get(n).map_err(|e| format!("blobs/{n}.bin: {e}")))
 }
@@ -711,6 +721,11 @@ mod tests {
         assert!(older.starts_with("the save is damaged: missing field `format`"), "{older}");
         let short = refused(r#"{"format": 2, "edits": []}"#);
         assert!(short.starts_with("the save is damaged: missing field `app`"), "{short}");
+        write(&dir, MadeOn::default(), &every_kind(), &none, &mut Names::default()).unwrap();
+        let mut m: Value = serde_json::from_slice(&std::fs::read(dir.join("manifest.json")).unwrap()).unwrap();
+        let data = m["edits"].as_array_mut().unwrap().iter_mut().find(|x| x["kind"] == "data").unwrap();
+        data["edit"]["names"] = json!({ "ice": { "m_previewParticle": "particles/a.vpcf" } });
+        assert_eq!(refused(&m.to_string()), OLD_NAMES);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
