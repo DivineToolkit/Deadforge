@@ -248,7 +248,7 @@ pub(crate) struct Troupe {
 pub(crate) struct Shown {
     pub items: Vec<Item>,
     /// What moves the bones of its models, one model after the other.
-    pub bones: Vec<[f32; 12]>,
+    pub bones: Vec<[f32; 8]>,
     /// How many hold a value that is no number.
     pub broken: usize,
 }

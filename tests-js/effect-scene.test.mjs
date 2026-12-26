@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
-import { BEFORE, BEHIND, Cable, CABLES, Statues, surfaceFragment, TURNS } from "../src/effects/solids.ts";
+import { BEFORE, BEHIND, boneRows, Cable, CABLES, Statues, surfaceFragment, TURNS } from "../src/effects/solids.ts";
 import { lampUniforms } from "../src/effects/shaders.ts";
 import { Floor, setLamps } from "../src/effects/floor.ts";
 import { EffectScene, faint, LIGHTS, Layer, middleOf, Uploads } from "../src/effects/scene.ts";
@@ -168,13 +168,14 @@ test("a model that is seen through lies over sprites whose middle is farther tha
 test("a model that moves finds its bones among those of the frame", () => {
   const bent = { ...piece, held: { bones: new Uint16Array(12), weights: new Uint8Array(12).fill(255) } };
   const s = new Statues([[bent, piece]], [surface()], () => null, lampUniforms());
-  const bones = (n, v) => new Float32Array(n * 12).fill(v);
+  // Unturned, at `x`.
+  const bones = (n, x) => new Float32Array(n * 8).map((_, i) => [0, 0, 0, 1, x, 0, 0, 1][i % 8]);
   s.show([{ items: [item(0, 1, { bones: 1 })], bones: bones(255, 1), turn: 0 }, { items: [item(0, 2, { bones: 3 }), item(0, 3, { bones: 3, piece: 1 }), item(0, 4)], bones: bones(4, 2), turn: 0 }]);
   s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
   const drawn = s.group.children.map((m) => (m.onBeforeRender(), [m.material.uniforms.rows.value[3], m.material.uniforms.first.value]));
   assert.deepEqual(drawn, [[1, 0], [2, 257], [3, -1], [4, -1]], "what no bone holds stands still");
   const { value: held } = s.group.children[0].material.uniforms.bones;
-  assert.deepEqual([held.image.width, held.image.height, held.image.data[255 * 12 - 1], held.image.data[255 * 12], held.image.data[259 * 12]], [768, 2, 1, 2, 0]);
+  assert.deepEqual([held.image.width, held.image.height, held.image.data[254 * 12 + 3], held.image.data[255 * 12 + 3], held.image.data[259 * 12 + 3]], [768, 2, 1, 2, 0]);
   const gone = freed(held);
   s.dispose();
   assert.equal(gone.count, 1);
@@ -191,6 +192,14 @@ test("the middle of what plays is that of the box round it", () => {
   assert.deepEqual(at({ batches: [b], models: [] }), [6, 0, 0]);
   assert.deepEqual(at({ batches: [], models: [{ items: [item(0, 7)] }] }), [7, 0, 0]);
 });
+test("a bone's turn, place and size make its matrix", () => {
+  const [turn, place] = [new THREE.Quaternion(1, 2, 3, 4).normalize(), new THREE.Vector3(5, 6, 7)];
+  const rows = new Float32Array(24);
+  boneRows(new Float32Array([...turn.toArray(), ...place.toArray(), 1.5]), rows, 12);
+  const like = new THREE.Matrix4().compose(place, turn, new THREE.Vector3(1.5, 1.5, 1.5)).transpose().toArray().slice(0, 12);
+  like.forEach((v, i) => assert.ok(Math.abs(rows[12 + i] - v) < 1e-5));
+});
+
 
 test("a surface names only what it needs", () => {
   const plain = surfaceFragment(surface({ lit: false }), [true, false, false, false]);

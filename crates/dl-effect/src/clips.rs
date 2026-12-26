@@ -162,16 +162,16 @@ impl Clips {
         Some(out)
     }
 
-    /// What moves the meshes from where they were built to where the bones are: three rows of four for each bone that
-    /// holds a vertex.
-    pub fn moves(&self, places: &[Transform]) -> Vec<[f32; 12]> {
-        let rows = |bone: &u16| {
+    /// What moves the meshes from where they were built to where the bones are: for each bone that holds a vertex a
+    /// turn (x, y, z, w), a place and a size.
+    pub fn moves(&self, places: &[Transform]) -> Vec<[f32; 8]> {
+        let numbers = |bone: &u16| {
             let i = usize::from(*bone);
             let moved = self.bones.get(i).zip(places.get(i)).map_or(Transform::IDENTITY, |(b, at)| at.then(back(&b.bind)));
-            let [x, y, z] = moved.matrix();
-            [x, y, z].concat().try_into().unwrap_or_default()
+            let ([a, b, c, d], [x, y, z]) = (moved.rotation, moved.position);
+            [a, b, c, d, x, y, z, moved.scale]
         };
-        self.holding.iter().map(rows).collect()
+        self.holding.iter().map(numbers).collect()
     }
 
     /// An attachment, by its name in small letters, when the bones are there.
@@ -248,9 +248,9 @@ mod tests {
     #[test]
     fn bones_move_the_meshes_from_where_they_were_built() {
         let c = clips(Vec::new());
-        let at = |place: Transform, [x, y, z]: [f32; 3]| {
-            let m = c.moves(&[place])[0];
-            [0, 4, 8].map(|k| m[k] * x + m[k + 1] * y + m[k + 2] * z + m[k + 3])
+        let at = |place: Transform, v: [f32; 3]| {
+            let [a, b, c, d, x, y, z, scale] = c.moves(&[place])[0];
+            Transform { position: [x, y, z], rotation: [a, b, c, d], scale }.place(v)
         };
         let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-4);
         let bind = c.bones[0].bind;

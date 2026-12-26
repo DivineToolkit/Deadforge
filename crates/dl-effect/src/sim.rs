@@ -1160,7 +1160,7 @@ mod tests {
             around: [50.0, 60.0, 70.0, 8.0],
             values,
         };
-        let bones = vec![[0.5; 12], std::array::from_fn(|i| 400.0 + i as f32)];
+        let bones = vec![[0.5; 8], std::array::from_fn(|i| 400.0 + i as f32)];
         let mut list = DrawList::default();
         (list.sprites, list.strips, list.cables) = (vec![batch], vec![strip], vec![cable]);
         let drawn = Drawn {
@@ -1175,7 +1175,7 @@ mod tests {
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0 }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5 }, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v8.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v9.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

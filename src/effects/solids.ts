@@ -16,6 +16,27 @@ const flow = (f: number) => {
 
 /** Bones in one line of their texture, three texels each. */
 export const BONES_ACROSS = 256;
+const ROWS = 12;
+
+/** The matrices of `bones`, row by row. */
+export function boneRows(bones: Float32Array, out: Float32Array, at = 0) {
+  for (let i = 0; i < bones.length; i += BONE_VALUES, at += ROWS) {
+    const [x, y, z, w, px, py, pz, size] = bones.subarray(i, i + BONE_VALUES);
+    const two = 2 * size;
+    out[at] = size - two * (y * y + z * z);
+    out[at + 1] = two * (x * y - z * w);
+    out[at + 2] = two * (x * z + y * w);
+    out[at + 3] = px;
+    out[at + 4] = two * (x * y + z * w);
+    out[at + 5] = size - two * (x * x + z * z);
+    out[at + 6] = two * (y * z - x * w);
+    out[at + 7] = py;
+    out[at + 8] = two * (x * z - y * w);
+    out[at + 9] = two * (y * z + x * w);
+    out[at + 10] = size - two * (x * x + y * y);
+    out[at + 11] = pz;
+  }
+}
 
 export const MODEL_VERTEX = `precision highp float;
 in vec3 position, normal;
@@ -238,13 +259,13 @@ export class Statues {
     const lines = Math.ceil(count / BONES_ACROSS);
     if (!this.bones || this.bones.image.height < lines) {
       this.bones?.dispose();
-      this.bones = new THREE.DataTexture(new Float32Array(lines * BONES_ACROSS * BONE_VALUES), BONES_ACROSS * 3, lines, THREE.RGBAFormat, THREE.FloatType);
+      this.bones = new THREE.DataTexture(new Float32Array(lines * BONES_ACROSS * ROWS), BONES_ACROSS * 3, lines, THREE.RGBAFormat, THREE.FloatType);
       for (const m of this.dress.flatMap(worn)) m.uniforms.bones.value = this.bones;
     }
     let at = 0;
     for (const { bones } of all) {
-      (this.bones.image.data as unknown as Float32Array).set(bones, at);
-      at += bones.length;
+      boneRows(bones, this.bones.image.data as unknown as Float32Array, at);
+      at += (bones.length / BONE_VALUES) * ROWS;
     }
     this.bones.needsUpdate = true;
   }

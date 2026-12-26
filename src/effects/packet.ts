@@ -1,6 +1,6 @@
 // The binary replies of `crates/dl-effect`: frames of records, textures and models. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x38584644; // "DFX8"
+const FRAMES = 0x39584644; // "DFX9"
 const TEXTURE = 0x31544644; // "DFT1"
 const MODEL = 0x324d4644; // "DFM2"
 
@@ -52,8 +52,8 @@ export type Item = {
   around: Float32Array<ArrayBuffer>;
   values: Float32Array<ArrayBuffer>;
 };
-/** Floats of one bone: what moves it from where it was built, three rows of four. */
-export const BONE_VALUES = 12;
+/** Floats of one bone: what moves it from where it was built, a turn (x, y, z, w), a place and a size. */
+export const BONE_VALUES = 8;
 export type ModelBatch = { renderer: number; items: Item[]; bones: Float32Array<ArrayBuffer> };
 export type CableBatch = Pick<Batch, "renderer" | "count" | "floats" | "bytes"> & {
   layout: typeof STRIP;
