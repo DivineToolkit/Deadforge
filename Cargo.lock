@@ -836,7 +836,9 @@ dependencies = [
 name = "dl-material"
 version = "0.2.0"
 dependencies = [
+ "s2-kv3",
  "s2-material",
+ "s2-resource",
  "s2-testkit",
  "s2-vpk",
 ]

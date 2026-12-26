@@ -35,9 +35,9 @@ fn as_many_materials_lose_a_feature_as_in_the_engine() {
         let bytes = pack.read(e).unwrap();
         let mut m = Material::parse(&bytes).unwrap();
         let off = settle(&mut m).unwrap();
-        assert!(off.iter().all(|f| m.get(Kind::Int, f) == Some(Value::Int(0))), "{}", e.path());
+        assert!(off.iter().all(|(f, _)| m.get(Kind::Int, f) == Some(Value::Int(0))), "{}", e.path());
         materials += usize::from(!off.is_empty());
-        off.into_iter().for_each(|f| *lost.entry(f).or_insert(0) += 1);
+        off.into_iter().for_each(|(f, _)| *lost.entry(f).or_insert(0) += 1);
     }
     println!("{materials} {lost:?}");
     let engine =

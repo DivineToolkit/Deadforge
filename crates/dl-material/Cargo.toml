@@ -9,7 +9,9 @@ license.workspace = true
 s2-material.workspace = true
 
 [dev-dependencies]
+s2-kv3.workspace = true
 s2-material = { workspace = true, features = ["shader"] }
+s2-resource.workspace = true
 s2-testkit.workspace = true
 s2-vpk.workspace = true
 
