@@ -229,10 +229,9 @@ export function readModel(buf: ArrayBuffer): PiecePacket[] {
 export const drawnIn = (f: Frame) => [...f.batches, ...f.cables].reduce((n, b) => n + b.count, 0) + f.models.reduce((n, m) => n + m.items.length, 0) + f.decals.reduce((n, d) => n + d.marks.length, 0);
 
 /** The middle of what a frame shows and how far to stand from it, in inches; null when it shows nothing. `fading`: strips that
- * fade near the camera, as all sprites do. */
+ * fade near the camera, as all sprites do. It steps back for that only when less than half would be seen. */
 export function framing(frame: Frame, fading: (renderer: number) => boolean = () => false): { center: [number, number, number]; distance: number } | null {
-  const seen: { at: Float32Array; radius: number; weight: number }[] = [];
-  let clear = 0;
+  const seen: { at: Float32Array; radius: number; weight: number; start?: number; end?: number; bias?: number }[] = [];
   for (const { around, tint } of frame.models.flatMap((m) => m.items)) if (tint[3] > 0) seen.push({ at: around.subarray(0, 3), radius: around[3], weight: around[3] * tint[3] * 255 });
   // Above or below its box the floor has nothing of a decal.
   for (const { values: v } of frame.decals.flatMap((d) => d.marks)) if (Math.abs(v[2]) < v[3] && v[19] > 0) seen.push({ at: new Float32Array([v[0], v[1], 0]), radius: v[3] / 2, weight: (v[3] / 2) * v[19] * 255 });
@@ -243,11 +242,8 @@ export function framing(frame: Frame, fading: (renderer: number) => boolean = ()
       const weight = radius * b.bytes[(from + b.layout.colors[end]) * 4 + 3];
       if (!(weight > 0)) continue;
       const place = from + b.layout.places[end];
-      seen.push({ at: b.floats.subarray(place, place + 3), radius, weight });
-      if (!("params" in b)) continue;
-      if ((!b.strip || fading(b.renderer)) && b.params.startFade > 0) clear = Math.max(clear, radius / b.params.startFade);
-      // A depth bias must not reach past the camera.
-      clear = Math.max(clear, b.params.depthBias * 1.2);
+      const fades = "params" in b && (!b.strip || fading(b.renderer));
+      seen.push({ at: b.floats.subarray(place, place + 3), radius, weight, bias: "params" in b ? b.params.depthBias : 0, ...(fades && { start: b.params.startFade, end: b.params.endFade }) });
     }
   const all = seen.reduce((n, s) => n + s.weight, 0);
   if (!all) return null;
@@ -255,7 +251,15 @@ export function framing(frame: Frame, fading: (renderer: number) => boolean = ()
   const center: [number, number, number] = [mean((s) => s.at[0]), mean((s) => s.at[1]), mean((s) => s.at[2])];
   const spread = Math.sqrt(mean((s) => (s.at[0] - center[0]) ** 2 + (s.at[1] - center[1]) ** 2 + (s.at[2] - center[2]) ** 2));
   // One speck far away does not count for much.
-  return { center, distance: Math.max((spread * 1.6 + mean((s) => s.radius)) * 2.2, clear, 2) };
+  const distance = Math.max((spread * 1.6 + mean((s) => s.radius)) * 2.2, 2);
+  const share = (d: number) => mean(({ radius, start = 0, end = 0, bias = 0 }) => {
+    const wide = radius / d;
+    // A depth bias must not reach past the camera.
+    return d < bias * 1.2 ? 0 : !(start > 0) || wide <= start ? 1 : wide >= end ? 0 : (end - wide) / (end - start);
+  });
+  if (share(distance) >= 0.5) return { center, distance };
+  for (let d = distance; d < 16384; d *= 2 ** 0.125) if (share(d) >= 0.75) return { center, distance: d };
+  return { center, distance };
 }
 
 /** Blends whose result does not depend on the order. */

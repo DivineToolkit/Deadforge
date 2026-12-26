@@ -22,6 +22,7 @@ use crate::compiled;
 use crate::decal::{Mark, Marks};
 use crate::figure::{Paints, Shown, Troupe};
 use crate::info::{Cut, Part, PartList, PartState, Runs, Strip, TableState};
+use crate::near::Near;
 use crate::order::MEASURED_IN;
 use crate::packet::{put_f32s, put_u32, LAMP, PARAMS, SURFACE_VALUES, TEXTURE_PARAMS};
 use crate::points;
@@ -910,39 +911,34 @@ impl Drawn {
         self.list.sprites.len() + self.list.strips.len() + self.pieces.len() + self.list.cables.len() + self.lamps.len() + self.marks.len()
     }
 
-    /// Calls `each` with the distance of everything drawn from the centre to its far edge, its radius, its opacity, and from how far
-    /// it is seen whole.
-    pub fn measure(&self, mut each: impl FnMut(f32, f32, f32, f32)) {
-        // A fade starts at a radius over distance; a depth bias must not reach past the camera.
-        let clear = |radius: f32, fade: f32, bias: f32| (bias * 1.2).max(if fade > 0.0 { radius / fade } else { 0.0 });
+    /// Calls `each` with the distance of everything drawn from the centre to its far edge, its radius, its opacity, and what
+    /// happens to it near the camera.
+    pub fn measure(&self, mut each: impl FnMut(f32, f32, f32, Near)) {
+        let near = |p: &SpriteParams| Near { start: p.start_fade_size, end: p.end_fade_size, bias: p.depth_bias };
         for b in &self.list.sprites {
             for r in b.records.iter().filter(|r| r.color[3] > 0 && (r.radius > 0.0 || b.params.min_size > 0.0)) {
                 let [x, y, z] = r.position;
-                each(
-                    (x * x + y * y + z * z).sqrt() + r.radius,
-                    r.radius,
-                    f32::from(r.color[3]) / 255.0,
-                    clear(r.radius, b.params.start_fade_size, b.params.depth_bias),
-                );
+                each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, f32::from(r.color[3]) / 255.0, near(&b.params));
             }
         }
         for i in self.pieces.iter().flat_map(|(_, s)| &s.items).filter(|i| i.tint[3] > 0.0) {
             let [x, y, z, reach] = i.around;
-            each((x * x + y * y + z * z).sqrt() + reach, reach, i.tint[3], 0.0);
+            each((x * x + y * y + z * z).sqrt() + reach, reach, i.tint[3], Near::default());
         }
         for [x, y, z, reach, ..] in self.marks.iter().flat_map(|(_, m)| m).map(|m| m.values) {
             // Off the floor it is not seen.
             if z.abs() < reach {
-                each((x * x + y * y).sqrt() + reach / 2.0_f32.sqrt(), reach / 2.0, 1.0, 0.0);
+                each((x * x + y * y).sqrt() + reach / 2.0_f32.sqrt(), reach / 2.0, 1.0, Near::default());
             }
         }
-        let fades = |b: &StripBatch| if self.props.fading.contains(&b.renderer) { b.params.start_fade_size } else { 0.0 };
-        let strips = self.list.strips.iter().map(|b| (&b.records, fades(b), b.params.depth_bias));
-        for (records, fade, bias) in strips.chain(self.list.cables.iter().map(|b| (&b.records, 0.0, 0.0))) {
+        let fades =
+            |b: &StripBatch| if self.props.fading.contains(&b.renderer) { near(&b.params) } else { Near { bias: b.params.depth_bias, ..Near::default() } };
+        let strips = self.list.strips.iter().map(|b| (&b.records, fades(b)));
+        for (records, near) in strips.chain(self.list.cables.iter().map(|b| (&b.records, Near::default()))) {
             for r in records {
                 for (p, color) in r.points[1..3].iter().zip(r.colors).filter(|(p, c)| c[3] > 0 && p.radius > 0.0) {
                     let [x, y, z] = p.position;
-                    each((x * x + y * y + z * z).sqrt() + p.radius, p.radius, f32::from(color[3]) / 255.0, clear(p.radius, fade, bias));
+                    each((x * x + y * y + z * z).sqrt() + p.radius, p.radius, f32::from(color[3]) / 255.0, near);
                 }
             }
         }

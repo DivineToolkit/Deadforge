@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::body::Body;
 use crate::figure;
 use crate::info::Probe;
+use crate::near::Seen;
 use crate::open::{Picture, Statue};
 use crate::packet::{Frames, Head};
 use crate::scene::Scene;
@@ -381,8 +382,7 @@ impl Runner {
         let started = Instant::now();
         let first = self.state.clone();
         let mut p = Probe::default();
-        // From here nothing is too near to be seen.
-        let mut clear = 0.0_f32;
+        let mut seen = Seen::default();
         let mut spread = Spread::default();
         let (mut tick, mut most_shown) = (0, 0.0_f32);
         // On a busy machine, what draws late needs longer.
@@ -395,12 +395,12 @@ impl Runner {
             let (mut drawn, mut shown) = (0, 0.0);
             for d in &self.drawn {
                 p.broken |= d.broken() > 0;
-                d.measure(|far, radius, opacity, from| {
+                d.measure(|far, radius, opacity, near| {
                     drawn += 1;
                     p.reach = p.reach.max(far.min(f32::MAX));
                     shown += radius * opacity;
                     spread.add(far, radius * opacity);
-                    clear = clear.max(from);
+                    seen.add(radius, radius * opacity, near);
                 });
             }
             p.most_drawn = p.most_drawn.max(drawn);
@@ -415,7 +415,8 @@ impl Runner {
         p.remarks = self.state.remarks();
         p.remarks.extend(first.unnumbered());
         self.state = first;
-        p.distance = (p.reach * 2.6).min(spread.most() * 3.2).max(clear).clamp(6.0, 4000.0);
+        let whole = (p.reach * 2.6).min(spread.most() * 3.2).clamp(6.0, 4000.0);
+        p.distance = seen.stand(whole);
         p
     }
 }

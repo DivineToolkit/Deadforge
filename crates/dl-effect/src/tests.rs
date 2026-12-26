@@ -160,7 +160,9 @@ fn a_wide_trail_is_seen_from_where_it_does_not_fade() {
     let from = |fades: Node| {
         let mut all = burst(1, GLOW);
         all.retain(|(k, _)| *k != "m_Renderers");
-        all.push(("m_Renderers", arr(vec![class("C_OP_RenderTrails", vec![("m_bEnableFadingAndClamping", fades), ("m_flStartFadeSize", num(0.01))])])));
+        let sizes = [("m_flStartFadeSize", num(0.01)), ("m_flEndFadeSize", num(0.02))];
+        let trail = [vec![("m_bEnableFadingAndClamping", fades)], sizes.to_vec()].concat();
+        all.push(("m_Renderers", arr(vec![class("C_OP_RenderTrails", trail)])));
         for (k, list) in &mut all {
             if *k == "m_Initializers" {
                 let speed = vec![("m_fSpeedMin", num(100.0)), ("m_fSpeedMax", num(100.0))];

@@ -8,6 +8,7 @@ pub mod driving;
 mod figure;
 pub mod info;
 mod motion;
+mod near;
 mod open;
 mod order;
 pub mod packet;

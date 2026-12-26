@@ -51,8 +51,10 @@ test("a small picture stands before what is seen", () => {
   assert.ok(Math.abs(f.center[0] - 1.5) < 1e-3 && f.center[1] === 100 && f.center[2] === -200, JSON.stringify(f));
   assert.ok(f.distance > 24 && f.distance < 32, JSON.stringify(f));
   const near = frame.batches[1];
-  const strip = { ...frame, ...none, batches: [{ ...near, params: { ...near.params, startFade: 0.01 } }] };
+  const strip = { ...frame, ...none, batches: [{ ...near, params: { ...near.params, startFade: 0.01, endFade: 0.02 } }] };
   assert.ok(framing(strip, (n) => n === near.renderer).distance > 5 * framing(strip).distance, "far enough for a strip that fades");
+  const some = { ...strip, batches: [{ ...near, params: { ...near.params, startFade: 0.01, endFade: 90 } }] };
+  assert.equal(framing(some, () => true).distance, framing(some).distance, "it stays where more than half is seen");
   const biased = { ...frame, ...none, batches: [{ ...frame.batches[0], params: { ...frame.batches[0].params, depthBias: 300 } }] };
   assert.ok(framing(biased).distance > 300, "a depth bias does not reach past the camera");
   assert.equal(framing(readFrames(fixture()).frames[0]), null);
