@@ -47,7 +47,7 @@ pub fn left_over(layers: &Arc<Layers>, edits: &Edits) -> BTreeSet<String> {
         return left;
     }
     let all = of_the_mod(&view_of(layers.clone(), edits), edits);
-    let named: Vec<String> = edits.data_edits.values().flat_map(|d| d.names.values()).flat_map(|f| f.values()).map(|n| compiled(n)).collect();
+    let named: Vec<String> = edits.data_edits.values().flat_map(|d| d.names.values()).flat_map(|f| f.values()).map(|n| compiled(&n.name)).collect();
     let mut next: Vec<&String> = all.iter().filter(|(p, _)| !left.contains(p)).flat_map(|(_, s)| s).chain(&named).collect();
     while let Some(p) = next.pop() {
         if left.remove(p) {

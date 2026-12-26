@@ -494,7 +494,8 @@ mod tests {
         e.placed_clips.insert("models/c.vnmclip_c".into(), ("a".into(), "b".into(), "skel".into()));
         let settings = PhysSettings { loose: 0.25, ..Default::default() };
         e.phys_edits.insert("models/t.vmdl_c".into(), PhysEdit { bytes: b("physics"), settings, skipped: 2 });
-        let names = BTreeMap::from([("ability_a".to_string(), BTreeMap::from([("m_previewParticle".to_string(), "particles/p.vpcf".to_string())]))]);
+        let named = ability_data::Named { name: "particles/p.vpcf".into(), was: "particles/q.vpcf".into(), class: "a".into() };
+        let names = BTreeMap::from([("ability_a".to_string(), BTreeMap::from([("m_previewParticle".to_string(), named)]))]);
         e.data_edits.insert("scripts/abilities.vdata_c".into(), ability_data::DataEdit { bytes: b("data"), names });
         e
     }

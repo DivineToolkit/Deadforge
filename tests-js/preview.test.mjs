@@ -15,19 +15,32 @@ test("a pack without what never plays is a choice, never the first one", () => {
 });
 
 test("a preview says whom a change reaches", () => {
-  const p = { ability: "a", field: "m_previewParticle", changed: false };
+  const p = { ability: "a", field: "m_previewParticle", class: "", changed: false };
   assert.ok(!previewText(p, "Ice", 1).includes("other places"));
   assert.ok(previewText(p, "Ice", 2).includes("other places"));
   assert.match(previewText(p, "Ice", 1), /^Ice starts this effect while you aim\./);
   assert.match(previewText({ ...p, field: "m_Buff/m_strParticleEffect" }, "Ice", 1), /^Ice starts this effect\. With/);
+  assert.match(previewText({ ...p, field: "m_skillshotMissParticle" }, "Ice", 1), /^Ice starts this effect when a cast is refused, .*out of range\. With/);
+  // The server shows the game's own one to the others.
+  assert.match(previewText(p, "Ice", 1), /only there\. Other players may still see the game's own effect\. Your mod/);
+  assert.match(previewText({ ...p, field: "m_deploymentInfo/m_previewParticle", changed: true }, "Ice", 1), /Other players may still see/);
+  assert.ok(!previewText({ ...p, field: "m_PreviewPathParticle" }, "Ice", 1).includes("Other players"));
   // The warning about the ability data stays on the page of the copy.
   assert.match(previewText({ ...p, changed: true }, "Ice", 1), /^Ice plays this file of your mod.*after a game update.*pack the mod again\.$/);
 });
 
 test("each place of an ability can be told apart", () => {
-  const at = (ability, field) => ({ ability, field, changed: false });
-  const all = [at("b", "x"), at("a", "x"), at("b", "y")];
-  assert.deepEqual(placeLabels(all, (a) => a.toUpperCase()).map((x) => [x.label, x.id]), [["A", "a x"], ["B (place 1)", "b x"], ["B (place 2)", "b y"]]);
+  const at = (ability, field, c = "") => ({ ability, field, class: c, changed: false });
+  const labels = (all, name = (a) => a.toUpperCase()) => placeLabels(all, name).map((x) => [x.label, x.id]);
+  assert.deepEqual(labels([at("b", "x"), at("a", "x")]), [["A", "a x"], ["B", "b x"]]);
+  // Two abilities of one name, then places of one ability by class, field and at last a number.
+  assert.deepEqual(labels([at("a", "x"), at("b", "x")], () => "Ice"), [["Ice (a)", "a x"], ["Ice (b)", "b x"]]);
+  assert.deepEqual(
+    labels([at("a", "l/[0]/m_strParticleEffect", "modifier_viscous_goo_aura"), at("a", "l/[1]/m_strParticleEffect", "CCitadel_Slow")]).map((x) => x[0]),
+    ["A (ccitadel slow)", "A (viscous goo aura)"],
+  );
+  assert.deepEqual(labels([at("a", "m_HitParticle"), at("a", "m_strCastEffect")]).map((x) => x[0]), ["A (cast effect)", "A (hit particle)"]);
+  assert.deepEqual(labels([at("a", "l/[0]/x", "c"), at("a", "l/[1]/x", "c")]).map((x) => x[0]), ["A (place 1)", "A (place 2)"]);
 });
 
 test("a pack says what it goes without and that its ability data is another one", () => {

@@ -44,6 +44,7 @@ impl From<bool> for Omit {
 }
 
 const SERVER: &str = "As far as Deadforge knows the server starts these effects, for the other players at least. It sends the number of the game's own file, which a game only looks up, so a new name would not play on a real server. Put each file at the path of the game's effect it replaces:";
+const IDLE: &str = "As far as Deadforge knows your game never starts these effects where your mod names them, so they would not play. Put each file at the path of the game's effect it replaces:";
 const NOBODY: &str = "The game has no effects of these names, and Deadforge found nothing in your mod that starts them. Put each file at the path of the game's effect it replaces. Only an effect that your game itself starts from the ability data, such as a preview, can have a new name, and then your mod must hold the ability data with that name in it:";
 
 fn scripts(v: &VpkArchive) -> impl Iterator<Item = VpkEntry<'_>> {
@@ -175,7 +176,7 @@ pub fn unplayed(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> Result
 
     let gone = |n: &&String| !files.has(&compiled(n));
     for (ability, fields) in edits.data_edits.values().flat_map(|d| &d.names) {
-        if let Some(name) = fields.values().find(gone) {
+        if let Some(name) = fields.values().map(|n| &n.name).find(gone) {
             return Err(format!(
                 "{ability} is to play your copy {name}, which is not in the mod any more. Give the ability the game's own effect back first (Effects page)."
             ));
@@ -191,14 +192,17 @@ pub fn unplayed(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> Result
 
     // The scripts of the mod: what the client reads in them, and what only the server does.
     let mut server: BTreeMap<String, String> = BTreeMap::new();
-    let mut client = Vec::new();
+    let (mut client, mut idle_at) = (Vec::new(), BTreeMap::new());
     let mut script = |path: &str, file: &[u8]| {
         let Some(v) = read(file) else { return };
         let mut starts = BTreeSet::new();
         if path == ability_data::path() {
             for s in ability_data::started(&v) {
                 starts.insert(format!("{}/{}", s.ability, s.field));
-                client.push(s.file);
+                match s.idle {
+                    None => client.push(s.file),
+                    Some(why) => drop(idle_at.entry(s.file).or_insert_with(|| format!("{}, {}: {why}", s.ability, s.field))),
+                }
             }
         }
         named(&v, &mut Vec::new(), &mut |way, effect| {
@@ -233,14 +237,19 @@ pub fn unplayed(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> Result
     let packed = |p: &String| !only_edits || made.contains_key(p);
     new.retain(packed);
     server.retain(|p, _| packed(p));
+    // One that something else starts plays all the same.
+    idle_at.retain(|p, _| new.contains(p) && !server.contains_key(p));
     let below: BTreeSet<&String> = new.iter().flat_map(|p| all.get(p).into_iter().flatten().filter(move |c| *c != p)).collect();
-    let nobody: Vec<&String> = new.iter().filter(|p| !server.contains_key(*p)).collect();
+    let nobody: Vec<&String> = new.iter().filter(|p| !server.contains_key(*p) && !idle_at.contains_key(*p)).collect();
     let first: Vec<&String> = nobody.iter().filter(|p| !below.contains(**p)).copied().collect();
-    let nobody = if first.is_empty() && server.is_empty() { nobody } else { first };
-    let under = new.len() - new.iter().filter(|p| server.contains_key(*p) || nobody.contains(p)).count();
+    let nobody = if first.is_empty() && server.is_empty() && idle_at.is_empty() { nobody } else { first };
+    let under = new.len() - new.iter().filter(|p| server.contains_key(*p) || idle_at.contains_key(*p) || nobody.contains(p)).count();
     let mut said = Vec::new();
     if !server.is_empty() {
         said.push(format!("{SERVER} {}.", listed(server.iter().map(|(p, by)| format!("{p} ({by})")).collect())));
+    }
+    if !idle_at.is_empty() {
+        said.push(format!("{IDLE} {}.", listed(idle_at.iter().map(|(p, at)| format!("{p} ({at})")).collect())));
     }
     if !nobody.is_empty() {
         said.push(format!("{NOBODY} {}.", listed(nobody.into_iter().cloned().collect())));
@@ -304,7 +313,7 @@ mod tests {
 
     use crate::ability_data::{
         self,
-        tests::{data, every_field, placed},
+        tests::{data, every_field, placed, placed_in},
     };
     use crate::command_golden::harness::Harness;
     use crate::creator_tests::{effect, error, open, paths, Files};
@@ -421,6 +430,19 @@ mod tests {
         }
         let said = refused("m_Intrinsic/[0]/m_strParticleEffect", "modifier_viscous_goo_aura").unwrap();
         assert!(said.contains("real server") && said.contains("(ice, m_Intrinsic, [0], m_strParticleEffect)"), "{said}");
+    }
+
+    #[test]
+    fn an_arc_of_an_ability_that_throws_nothing_is_refused_with_the_reason() {
+        let own = (ability_data::path().to_owned(), placed_in(&[], "m_PreviewPathParticle", "a", NEW));
+        let (f, h) = with(vec![(file(NEW), starting(&[CHILD])), (file(CHILD), effect([9, 0, 0])), own.clone()]);
+        let said = pack(&f, &h, false).unwrap_err();
+        assert!(said.contains("(ice, m_PreviewPathParticle: your game draws this arc only for") && !said.contains("found nothing"), "{said}");
+        assert!(said.contains("One more effect"), "{said}");
+        assert_eq!(pack(&f, &h, true).unwrap(), [ability_data::path()]);
+        // Something else starts it.
+        let (f, h) = with(vec![(file(NEW), effect([9, 0, 0])), (file(BOOM), starting(&[NEW])), own]);
+        assert_eq!(pack(&f, &h, false).unwrap().len(), 3);
     }
 
     /// A compiled layout whose effect stands in its tree only.

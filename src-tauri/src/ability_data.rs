@@ -7,7 +7,7 @@ use dl_effect_edit::compiled;
 use dl_workspace::Blob;
 use s2_kv3::{same_values, Document, Path, Value};
 use s2_resource::{FourCC, Resource};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use super::effect_copy::left_over;
@@ -22,10 +22,13 @@ const OF_ABILITY: [&str; 8] = [
     "m_ConePreviewParticleOverride",
     "m_LinePreviewParticleOverride",
     "m_TargetingPreviewParticle",
-    "m_PreviewPathParticle",
+    ARC,
     MISS,
     DEPLOYED,
 ];
+/// The arc along which something would fly.
+const ARC: &str = "m_PreviewPathParticle";
+/// Plays for the caster when a cast is refused, not when a shot misses.
 const MISS: &str = "m_skillshotMissParticle";
 const DEPLOYED: &str = "m_deploymentInfo/m_previewParticle";
 
@@ -104,16 +107,53 @@ const NOT_IN: [(&str, &[&str]); 3] = [
     ("m_strParticleStatusEffect", &["modifier_cadence_gun_spikes", "modifier_thumper_ability_2"]),
 ];
 
-/// Whether the client starts the effect that an ability names at `field`, in an object of the class `class`.
-fn by_client(field: &str, class: &str) -> bool {
+/// What becomes of the effect that an ability names at a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    /// The client starts it by its name.
+    Client,
+    /// The client would, but the rest of the ability never lets it. With the reason.
+    Idle(&'static str),
+    /// The server starts it, as far as is known.
+    Server,
+}
+
+const NO_ARC: &str = "your game draws this arc only for an ability that throws something";
+const NO_MISS: &str = "your game plays this effect only when a cast is refused, and only for an ability that is aimed at a unit";
+
+/// The place `field`, in an object of the class `class`, of an ability whose own values `own` gives.
+fn place(field: &str, class: &str, own: &dyn Fn(&str) -> String) -> Place {
     let last = field.rsplit('/').next().unwrap_or(field);
     let of = |all: &[(&str, &[&str])]| all.iter().any(|(f, classes)| *f == last && classes.contains(&class));
     let modifier = field.contains('/') && class.contains("modifier") && OF_MODIFIER.contains(&last);
-    (OF_ABILITY.contains(&field) || modifier || of(&OF_CLASS)) && !of(&NOT_IN)
+    let behaves = |b: &str| own("m_AbilityBehaviorsBits").split('|').any(|x| x.trim() == b);
+    if !(OF_ABILITY.contains(&field) || modifier || of(&OF_CLASS)) || of(&NOT_IN) {
+        Place::Server
+    } else if field == ARC && (!behaves("CITADEL_ABILITY_BEHAVIOR_PROJECTILE") || class == "ability_baba_hexing_brew_throw") {
+        Place::Idle(NO_ARC)
+    } else if field == MISS
+        && !["CITADEL_ABILITY_TARGETING_LOCATION_UNIT", "CITADEL_ABILITY_TARGETING_LOCATION_MINIMAP_UNIT"]
+            .contains(&own("m_eAbilityTargetingLocation").as_str())
+        && !behaves("CITADEL_ABILITY_BEHAVIOR_ALWAYS_PREVIEW_RADIUS")
+    {
+        Place::Idle(NO_MISS)
+    } else {
+        Place::Client
+    }
 }
 
-/// Ability -> way to the field, such as `m_AutoIntrinsicModifiers/[0]/m_strParticleEffect` -> the effect's name, without `_c`.
-pub type Names = BTreeMap<String, BTreeMap<String, String>>;
+/// Ability -> way to the field, such as `m_AutoIntrinsicModifiers/[0]/m_strParticleEffect` -> what stands there.
+pub type Names = BTreeMap<String, BTreeMap<String, Named>>;
+
+/// An effect's name put into the ability data, and what it was put on. Names are without `_c`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    pub name: String,
+    /// The name that stood there.
+    pub was: String,
+    /// The class of the object it stands in.
+    pub class: String,
+}
 
 /// The ability data with other names in it.
 #[derive(Clone)]
@@ -131,10 +171,20 @@ fn at(ability: &str, field: &str) -> Path {
     field.split('/').fold(Path::root().key(ability), |p, s| if let Some(i) = place(s) { p.index(i) } else { p.key(s) })
 }
 
+/// The text at `field` of `ability`.
+fn text(doc: &Document, ability: &str, field: &str) -> Option<String> {
+    doc.get(&at(ability, field))?.as_str().map(str::to_owned)
+}
+
+/// What becomes of an effect at `field` of `ability`.
+fn place_in(doc: &Document, ability: &str, field: &str) -> Place {
+    place(field, &class(doc, ability, field), &|key| text(doc, ability, key).unwrap_or_default())
+}
+
 /// The class of the object that holds `field`.
 fn class(doc: &Document, ability: &str, field: &str) -> String {
     let class = field.rsplit_once('/').map_or("_class".into(), |(above, _)| format!("{above}/_class"));
-    doc.get(&at(ability, &class)).and_then(|n| n.as_str().map(str::to_owned)).unwrap_or_default()
+    text(doc, ability, &class).unwrap_or_default()
 }
 
 fn document(file: &[u8]) -> Result<Document, String> {
@@ -150,8 +200,8 @@ pub fn renamed(file: &[u8], names: &Names) -> Result<Vec<u8>, String> {
     let was = document(file)?;
     let mut doc = was.clone();
     for (ability, fields) in names {
-        for (field, name) in fields {
-            doc.set_str(&at(ability, field), name).map_err(|_| format!("The ability data has no {field} for {ability}."))?;
+        for (field, named) in fields {
+            doc.set_str(&at(ability, field), &named.name).map_err(|_| format!("The ability data has no {field} for {ability}."))?;
         }
     }
     if doc == was {
@@ -165,30 +215,42 @@ pub fn renamed(file: &[u8], names: &Names) -> Result<Vec<u8>, String> {
     Ok(buf.encode())
 }
 
-/// An effect that the client starts: the ability, the way to the field and the file.
+/// An effect that the client can start by its name: the ability, the way to the field, the class of the object there and the file.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Start {
     pub ability: String,
     pub field: String,
+    pub class: String,
     pub file: String,
+    /// Why it never does, if so.
+    pub idle: Option<&'static str>,
 }
 
-/// Every effect that the client starts by a name in `data`.
+/// Every place of `data` whose effect the client starts by name, and those where only the rest of the ability keeps it from that.
 pub fn started(data: &Value) -> Vec<Start> {
     let mut out = Vec::new();
     for (ability, a) in data.as_object().unwrap_or_default() {
-        below(a, "", &mut |field, file| out.push(Start { ability: ability.clone(), field, file }));
+        let own = |key: &str| a.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        below(a, "", &mut |field, class, name| {
+            let idle = match place(&field, class, &own) {
+                Place::Client => None,
+                Place::Idle(why) => Some(why),
+                Place::Server => return,
+            };
+            out.push(Start { ability: ability.clone(), field, class: class.to_owned(), file: compiled(name), idle });
+        });
     }
     out
 }
 
-fn below(v: &Value, way: &str, out: &mut dyn FnMut(String, String)) {
+/// Every text of `v` that is not empty, with the way to it and the class of its object.
+fn below(v: &Value, way: &str, out: &mut dyn FnMut(String, &str, &str)) {
     let on = |s: &str| if way.is_empty() { s.to_owned() } else { format!("{way}/{s}") };
     let class = v.get("_class").and_then(Value::as_str).unwrap_or_default();
     for (k, x) in v.as_object().unwrap_or_default() {
         match x.as_str() {
-            Some(name) if !name.is_empty() && by_client(&on(k), class) => out(on(k), compiled(name)),
-            Some(_) => {}
+            Some("") => {}
+            Some(name) => out(on(k), class, name),
             None => below(x, &on(k), out),
         }
     }
@@ -208,18 +270,20 @@ pub(super) fn put(e: &mut Edits, layers: &Arc<Layers>, ability: &str, field: &st
     let below = read(layers.read(path()))?;
     let game = read(View::new(layers.clone()).game(path()).map(Vec::from))?;
     let (doc, stock) = (document(&below)?, document(&game)?);
-    if !by_client(field, &class(&doc, ability, field)) {
-        return Err(format!("This effect cannot get a file of its own. As far as Deadforge knows the server starts the one in {field}, for the other players at least, and a real server knows only the game's own. Change the effect at its own path."));
+    match place_in(&doc, ability, field) {
+        _ if name.is_none() => {}
+        Place::Client => {}
+        Place::Idle(why) => return Err(format!("As far as Deadforge knows {ability} never plays the effect in {field}: {why}. So a file of its own would do nothing.")),
+        Place::Server => return Err(format!("This effect cannot get a file of its own. As far as Deadforge knows the server starts the one in {field}, for the other players at least, and a real server knows only the game's own. Change the effect at its own path.")),
     }
-    let of = |d: &Document| d.get(&at(ability, field))?.as_str().map(str::to_owned);
-    let now = of(&doc).ok_or_else(|| format!("The ability data has no {field} for {ability}."))?;
-    let name = name.map(str::to_owned).or_else(|| of(&stock)).unwrap_or_else(|| now.clone());
+    let now = text(&doc, ability, field).ok_or_else(|| format!("The ability data has no {field} for {ability}."))?;
+    let name = name.map(str::to_owned).or_else(|| text(&stock, ability, field)).unwrap_or_else(|| now.clone());
     let mut names = e.data_edits.get(path()).map(|x| x.names.clone()).unwrap_or_default();
     let fields = names.entry(ability.to_owned()).or_default();
     if name == now {
         fields.remove(field);
     } else {
-        fields.insert(field.to_owned(), name);
+        fields.insert(field.to_owned(), Named { name, was: now, class: class(&doc, ability, field) });
     }
     names.retain(|_, f| !f.is_empty());
     if names.is_empty() {
@@ -237,6 +301,10 @@ pub(super) fn put(e: &mut Edits, layers: &Arc<Layers>, ability: &str, field: &st
     Ok(())
 }
 
+fn ended(why: String) -> String {
+    format!("{}.", why.trim_end_matches('.'))
+}
+
 /// Puts the names of `e` into the ability data as it is under them now, after an update of the game too. Returns what no longer fits.
 pub fn put_again(e: &mut Edits, layers: &Layers) -> Vec<String> {
     let mut lost = Vec::new();
@@ -248,12 +316,28 @@ pub fn put_again(e: &mut Edits, layers: &Layers) -> Vec<String> {
             return vec![format!("The ability data cannot be read ({why}). So your abilities play the game's own effects again, not your copies.")];
         }
     };
+    let doc = match document(&below) {
+        Ok(d) => d,
+        Err(why) => {
+            e.data_edits.remove(path());
+            return vec![format!("{} So your abilities play the game's own effects again, not your copies.", ended(why))];
+        }
+    };
     let mut names = Names::new();
     for (ability, fields) in old.names {
-        let one: Names = [(ability.clone(), fields.clone())].into();
-        match renamed(&below, &one) {
-            Ok(_) => drop(names.insert(ability, fields)),
-            Err(why) => lost.push(format!("{}. So it plays the game's own effect again, not your copy.", why.trim_end_matches('.'))),
+        for (field, named) in fields {
+            // After an update another modifier may stand at the same place of a list.
+            let why = match text(&doc, &ability, &field) {
+                None => format!("The ability data has no {field} for {ability}"),
+                Some(now) if now != named.was || class(&doc, &ability, &field) != named.class => {
+                    format!("The game now has something else at {field} of {ability} than when you made your copy")
+                }
+                Some(_) => {
+                    names.entry(ability.clone()).or_default().insert(field, named);
+                    continue;
+                }
+            };
+            lost.push(format!("{why}. So it plays the game's own effect again, not your copy {}.", named.name));
         }
     }
     e.data_edits.remove(path());
@@ -268,6 +352,7 @@ pub fn put_again(e: &mut Edits, layers: &Layers) -> Vec<String> {
 pub struct Preview {
     ability: String,
     field: String,
+    class: String,
     /// The game names another one there.
     changed: bool,
 }
@@ -279,12 +364,12 @@ pub fn ability_previews(effect: String, state: State<AppState>) -> Result<Vec<Pr
     let view = view_of(layers, &edits);
     let read = |b: Result<Blob, s2_vpk::VpkError>| read(&b.map_err(|e| format!("{}: {e}", path()))?);
     let now = read(view.current(path()))?;
-    let named: Vec<Start> = started(&now).into_iter().filter(|s| s.file == effect).collect();
+    let named: Vec<Start> = started(&now).into_iter().filter(|s| s.file == effect && s.idle.is_none()).collect();
     if named.is_empty() {
         return Ok(Vec::new());
     }
     let stock: BTreeSet<Start> = started(&read(view.game(path()))?).into_iter().collect();
-    Ok(named.into_iter().map(|s| Preview { changed: !stock.contains(&s), ability: s.ability, field: s.field }).collect())
+    Ok(named.into_iter().map(|s| Preview { changed: !stock.contains(&s), ability: s.ability, field: s.field, class: s.class }).collect())
 }
 
 #[derive(Serialize)]
@@ -347,12 +432,22 @@ pub mod tests {
         file(object(abilities.iter().map(|(a, f)| ((*a).to_owned(), one(f))).collect()))
     }
 
-    /// Ability data where `ice` names `effect` at `field`, in an object of the class `class`.
+    /// Ability data where `ice`, which throws something at a unit, names `effect` at `field`, in an object of the class `class`.
     pub fn placed(field: &str, class: &str, effect: &str) -> Vec<u8> {
+        let own =
+            [("m_AbilityBehaviorsBits", "A | CITADEL_ABILITY_BEHAVIOR_PROJECTILE"), ("m_eAbilityTargetingLocation", "CITADEL_ABILITY_TARGETING_LOCATION_UNIT")];
+        placed_in(&own, field, class, effect)
+    }
+
+    /// The same in an ability with the values `own`.
+    pub fn placed_in(own: &[(&str, &str)], field: &str, class: &str, effect: &str) -> Vec<u8> {
         let (above, last) = field.rsplit_once('/').unwrap_or(("", field));
         let mut v = object(vec![("_class".into(), name(class)), (last.into(), name(effect))]);
         for s in above.rsplit('/').filter(|s| !s.is_empty()) {
             v = if s == "[0]" { Node::new(WireType::Array, s2_kv3::Val::Array(vec![v])) } else { object(vec![(s.into(), v)]) };
+        }
+        if let s2_kv3::Val::Object(m) = &mut v.value {
+            m.extend(own.iter().map(|(k, x)| ((*k).to_owned(), name(x))));
         }
         file(object(vec![("ice".into(), v)]))
     }
@@ -376,8 +471,13 @@ pub mod tests {
         buf.encode()
     }
 
+    fn put_at(ability: &str, field: &str, name: &str) -> Names {
+        let named = Named { name: name.to_owned(), was: ICE.to_owned(), class: String::new() };
+        [(ability.to_owned(), [(field.to_owned(), named)].into())].into()
+    }
+
     fn names(ability: &str, name: &str) -> Names {
-        [(ability.to_owned(), [(FIELD.to_owned(), name.to_owned())].into())].into()
+        put_at(ability, FIELD, name)
     }
 
     /// The paths of every value in which two files differ, found by making them equal one by one.
@@ -417,9 +517,9 @@ pub mod tests {
     fn a_field_counts_only_where_the_client_starts_it() {
         for (field, class) in every_field() {
             let file = placed(&field, class, ICE);
-            let start = Start { ability: "ice".into(), field: field.clone(), file: format!("{ICE}_c") };
+            let start = Start { ability: "ice".into(), field: field.clone(), class: class.into(), file: format!("{ICE}_c"), idle: None };
             assert_eq!(started(&read(&file).unwrap()), [start], "{field}");
-            let new: Names = [("ice".to_owned(), [(field.clone(), "particles/new.vpcf".to_owned())].into())].into();
+            let new = put_at("ice", &field, "particles/new.vpcf");
             let made = renamed(&file, &new).unwrap();
             assert_eq!(differences(&file, &made), [format!("ice/{}", field.replace("[0]", "[]"))]);
         }
@@ -434,6 +534,69 @@ pub mod tests {
     }
 
     #[test]
+    fn an_arc_and_a_refused_cast_need_the_right_ability() {
+        let idle = |own: &[(&str, &str)], field: &str, class: &str| started(&read(&placed_in(own, field, class, ICE)).unwrap())[0].idle;
+        let bits = |b| [("m_AbilityBehaviorsBits", b)];
+        let at = |l| [("m_eAbilityTargetingLocation", l)];
+        assert_eq!(idle(&bits("CITADEL_ABILITY_BEHAVIOR_PROJECTILE"), ARC, "a"), None);
+        assert_eq!(idle(&bits("CITADEL_ABILITY_BEHAVIOR_PROJECTILE_X | B"), ARC, "a"), Some(NO_ARC));
+        assert_eq!(idle(&bits("CITADEL_ABILITY_BEHAVIOR_PROJECTILE"), ARC, "ability_baba_hexing_brew_throw"), Some(NO_ARC));
+        assert_eq!(idle(&at("CITADEL_ABILITY_TARGETING_LOCATION_UNIT"), MISS, "a"), None);
+        assert_eq!(idle(&at("CITADEL_ABILITY_TARGETING_LOCATION_MINIMAP_UNIT"), MISS, "a"), None);
+        assert_eq!(idle(&bits("B | CITADEL_ABILITY_BEHAVIOR_ALWAYS_PREVIEW_RADIUS"), MISS, "a"), None);
+        assert_eq!(idle(&at("CITADEL_ABILITY_TARGETING_LOCATION_UNIT_OR_GROUND"), MISS, "a"), Some(NO_MISS));
+        assert_eq!(idle(&[], MISS, "a"), Some(NO_MISS));
+
+        let f = Files::new();
+        f.game(vec![(format!("{ICE}_c"), effect([1, 0, 0])), (path().into(), placed_in(&[], ARC, "a", ICE))]);
+        let h = Harness::new();
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        assert_eq!(h.call("ability_previews", json!({ "effect": format!("{ICE}_c") })).ok(), &json!([]));
+        let r = edit(&h, "ability_effect_own", json!({ "ability": "ice", "field": ARC }));
+        assert!(matches!(r, Reply::Err(e) if e.to_string().contains("only for an ability that throws")));
+    }
+
+    #[test]
+    fn after_an_update_a_name_goes_only_where_the_same_modifier_stands() {
+        const LIST: &str = "m_Intrinsic/[0]/m_strParticleEffect";
+        let list = |all: &[(&str, &str)]| {
+            let one = |(class, effect): &(&str, &str)| object(vec![("_class".into(), name(class)), ("m_strParticleEffect".into(), name(effect))]);
+            let array = Node::new(WireType::Array, s2_kv3::Val::Array(all.iter().map(one).collect()));
+            file(object(vec![("ice".into(), object(vec![("m_Intrinsic".into(), array)]))]))
+        };
+        let cold = ("modifier_cold", ICE);
+        for (now, kept) in [
+            (vec![cold, ("modifier_new", ICE)], true),
+            (vec![("modifier_new", ICE), cold], false),
+            (vec![("modifier_viscous_goo_aura", ICE), cold], false),
+            (vec![("modifier_cold", "particles/later.vpcf")], false),
+            (vec![], false),
+        ] {
+            let f = Files::new();
+            let game = |data| f.game(vec![(format!("{ICE}_c"), effect([1, 0, 0])), (path().into(), data)]);
+            game(list(&[cold]));
+            let h = Harness::new();
+            open(&h, &f, &f.a_mod("one_dir.vpk"));
+            let copy = edit(&h, "ability_effect_own", json!({ "ability": "ice", "field": LIST })).ok()["path"].as_str().unwrap().to_owned();
+            h.call("edits_save", json!({})).ok();
+            drop(h);
+            let new = list(&now);
+            game(new.clone());
+            let h = Harness::new();
+            open(&h, &f, &f.0.join("mods").join("one_dir.vpk"));
+            let notes = h.call("edits_load", json!({})).ok()["notes"].to_string();
+            assert_eq!(notes.contains(LIST) && notes.contains("not your copy"), !kept, "{now:?} {notes}");
+            let view = crate::view(&h.state()).unwrap();
+            if kept {
+                assert_eq!(current(&view, "ice", LIST).unwrap(), copy);
+            } else {
+                assert!(h.state().edits().data_edits.is_empty());
+                assert_eq!(view.current(path()).unwrap()[..], new[..]);
+            }
+        }
+    }
+
+    #[test]
     fn a_modifier_inside_an_ability_gets_a_copy() {
         let field = "m_Intrinsic/[0]/m_strParticleEffect";
         let f = Files::new();
@@ -442,7 +605,10 @@ pub mod tests {
         open(&h, &f, &f.a_mod("one_dir.vpk"));
         let copy = edit(&h, "ability_effect_own", json!({ "ability": "ice", "field": field })).ok()["path"].as_str().unwrap().to_owned();
         assert_eq!(current(&crate::view(&h.state()).unwrap(), "ice", field).unwrap(), copy);
-        assert_eq!(h.call("ability_previews", json!({ "effect": copy })).ok(), &json!([{ "ability": "ice", "field": field, "changed": true }]));
+        assert_eq!(
+            h.call("ability_previews", json!({ "effect": copy })).ok(),
+            &json!([{ "ability": "ice", "field": field, "class": "modifier_cold", "changed": true }])
+        );
         let out = f.0.join("out_dir.vpk");
         h.call("pack_vpk", json!({ "output": out, "onlyEdits": false })).ok();
         assert!(paths(&out).contains(&copy));
@@ -478,8 +644,8 @@ pub mod tests {
         assert_eq!((named(&h, "ice"), named(&h, "other")), (copy.clone(), format!("{ICE}_c")));
         assert_eq!(crate::effect_edit::starts(&copy), dl_effect_edit::Starts::ByGame, "the ability's code knows its points");
         let shown = |path: &str| h.call("ability_previews", json!({ "effect": path })).ok().clone();
-        assert_eq!(shown(&copy), json!([{ "ability": "ice", "field": FIELD, "changed": true }]));
-        assert_eq!(shown(&format!("{ICE}_c")), json!([{ "ability": "other", "field": FIELD, "changed": false }]));
+        assert_eq!(shown(&copy), json!([{ "ability": "ice", "field": FIELD, "class": "", "changed": true }]));
+        assert_eq!(shown(&format!("{ICE}_c")), json!([{ "ability": "other", "field": FIELD, "class": "", "changed": false }]));
         h.call("edits_save", json!({})).ok();
         let out = f.0.join("out_dir.vpk");
         let r = h.call("pack_vpk", json!({ "output": out, "onlyEdits": false })).ok().clone();
@@ -508,7 +674,7 @@ pub mod tests {
         own(&h, "ice");
         h.call("edits_save", json!({})).ok();
         drop(h);
-        for (data, said) in [(None, "cannot be read ("), (Some(b"no".to_vec()), ". So it plays the game's own")] {
+        for (data, said) in [(None, "cannot be read ("), (Some(b"no".to_vec()), "need 16. So your abilities play the game's own")] {
             let mut files = vec![(format!("{ICE}_c"), effect([1, 0, 0]))];
             files.extend(data.map(|d| (path().to_owned(), d)));
             f.game(files);
@@ -573,7 +739,7 @@ pub mod tests {
         assert_eq!(s2_kv3::payload(&block).unwrap(), s2_kv3::payload(&anew).unwrap());
         // Every field and class of the lists is in the game, and a name can go to the first place of each.
         let value = read(&file).unwrap();
-        let all = started(&value);
+        let (all, idle): (Vec<_>, Vec<_>) = started(&value).into_iter().partition(|s| s.idle.is_none());
         let mut seen = BTreeMap::<String, (BTreeSet<&str>, &Start)>::new();
         for s in &all {
             let last = if s.field == DEPLOYED { DEPLOYED } else { s.field.rsplit('/').next().unwrap() };
@@ -581,10 +747,13 @@ pub mod tests {
         }
         for (field, (abilities, first)) in &seen {
             println!("{field}: {} abilities, {} {}", abilities.len(), first.ability, first.field);
-            let one: Names = [(first.ability.clone(), [(first.field.clone(), new.to_owned())].into())].into();
+            let one = put_at(&first.ability, &first.field, new);
             assert_eq!(differences(&file, &renamed(&file, &one).unwrap()).len(), 1);
         }
         let absent: Vec<_> = every_field().into_iter().map(|(f, _)| f).filter(|f| f != DEPLOYED && !seen.contains_key(f.rsplit('/').next().unwrap())).collect();
+        for why in [NO_ARC, NO_MISS] {
+            println!("{} places idle: {why}", idle.iter().filter(|s| s.idle == Some(why)).count());
+        }
         println!("{} places; named by none: {absent:?}", all.len());
         assert_eq!(started(&read(&made).unwrap()).iter().filter(|s| s.file == format!("{new}_c")).count(), 1);
     }
