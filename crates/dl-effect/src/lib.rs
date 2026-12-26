@@ -2,6 +2,7 @@
 //! [`Session`] simulates it on its own thread and answers with binary frames ([`packet`]).
 
 mod body;
+mod clips;
 mod decal;
 pub mod driving;
 mod figure;

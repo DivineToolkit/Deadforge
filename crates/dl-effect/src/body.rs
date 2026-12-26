@@ -27,7 +27,12 @@ impl Limbs {
     pub fn of(model: &Model<'_>) -> s2_model::Result<Limbs> {
         let shape = shape(model)?;
         let attachments = model.attachments()?;
-        let attachments = attachments.iter().filter_map(|a| Some((a.key.to_ascii_lowercase(), attached(a, &shape)?))).collect();
+        let attachments = attachments
+            .iter()
+            .filter_map(|a| {
+                Some((a.key.to_ascii_lowercase(), attached(a, |bone| shape.bones.iter().find(|b| b.name.eq_ignore_ascii_case(bone)).map(|b| b.bind))?))
+            })
+            .collect();
         Ok(Limbs { shape: Arc::new(shape), attachments })
     }
 }
@@ -73,11 +78,10 @@ fn shape(model: &Model<'_>) -> s2_model::Result<ModelShape> {
     Ok(ModelShape { bones, hitbox_sets: model.hitbox_sets()?.into_iter().map(set).collect() })
 }
 
-/// Between its bones by their weights, turned as the heaviest says.
-fn attached(a: &Attachment, shape: &ModelShape) -> Option<Transform> {
-    let bone = |name: &str| shape.bones.iter().find(|b| b.name.eq_ignore_ascii_case(name)).map_or(Transform::IDENTITY, |b| b.bind);
+/// Between its bones by their weights, turned as the heaviest says; `bone` gives the place of one.
+pub(crate) fn attached(a: &Attachment, bone: impl Fn(&str) -> Option<Transform>) -> Option<Transform> {
     let places = a.influences.iter().map(|i| {
-        let of = if i.root_transform { Transform::IDENTITY } else { bone(&i.bone) };
+        let of = if i.root_transform { Transform::IDENTITY } else { bone(&i.bone).unwrap_or(Transform::IDENTITY) };
         (i.weight, of.then(Transform { position: i.offset, rotation: i.rotation, scale: 1.0 }))
     });
     let places: Vec<(f32, Transform)> = places.collect();

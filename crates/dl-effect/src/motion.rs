@@ -48,7 +48,7 @@ fn clips(all: &Value, group: &Value, bones: &[(String, f32)]) -> BTreeMap<String
     list(all, "m_animArray").iter().filter_map(of).collect()
 }
 
-fn list<'a>(of: &'a Value, key: &str) -> &'a [Value] {
+pub(crate) fn list<'a>(of: &'a Value, key: &str) -> &'a [Value] {
     of.get(key).and_then(Value::as_array).unwrap_or_default()
 }
 

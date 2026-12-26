@@ -20,7 +20,7 @@ use s2_particle_sim::model::ModelSequence;
 use crate::body::Body;
 use crate::compiled;
 use crate::decal::{Mark, Marks};
-use crate::figure::{Item, Paints, Troupe};
+use crate::figure::{Paints, Shown, Troupe};
 use crate::info::{Cut, Part, PartList, PartState, Runs, Strip, TableState};
 use crate::packet::{put_f32s, put_u32, LAMP, PARAMS, SURFACE_VALUES, TEXTURE_PARAMS};
 use crate::points;
@@ -601,7 +601,7 @@ pub(crate) struct Drawn {
     list: DrawList,
     props: Props,
     /// The pieces of each model renderer.
-    pieces: Vec<(usize, Vec<Item>)>,
+    pieces: Vec<(usize, Shown)>,
     /// The numbers of each cable's surface.
     values: Vec<[f32; SURFACE_VALUES]>,
     lamps: Vec<(usize, Vec<[f32; LAMP]>)>,
@@ -720,9 +720,9 @@ fn draw(sim: &engine::Sim, out: &mut Drawn) {
     pieces.clear();
     for b in &list.models {
         if let Some(t) = props.troupes.get(&b.renderer) {
-            let (items, lost) = t.play(b, &props.paints, time);
-            pieces.push((b.renderer, items));
-            *broken += lost;
+            let shown = t.play(b, &props.paints, time);
+            *broken += shown.broken;
+            pieces.push((b.renderer, shown));
         }
     }
     list.cables.retain(|b| props.cables.contains_key(&b.renderer));
@@ -859,10 +859,11 @@ impl Drawn {
             write_head(out, [1, first + b.renderer, b.textures.len(), b.records.len()], &b.params, &[b.particles as f32, b.v[0], b.v[1]], &b.textures);
             b.write(out);
         }
-        for (renderer, items) in &self.pieces {
-            [2, first + renderer, 0, items.len()].into_iter().for_each(|v| put_u32(out, v as u32));
+        for (renderer, Shown { items, bones, .. }) in &self.pieces {
+            [2, first + renderer, bones.len(), items.len()].into_iter().for_each(|v| put_u32(out, v as u32));
+            put_f32s(out, bones.as_flattened());
             for i in items {
-                [i.model, i.piece, i.surface, usize::from(i.in_turn)].into_iter().for_each(|v| put_u32(out, v as u32));
+                [i.model, i.piece, i.surface, usize::from(i.in_turn), i.bones.map_or(0, |b| b + 1)].into_iter().for_each(|v| put_u32(out, v as u32));
                 put_f32s(out, &i.matrix);
                 put_f32s(out, &i.tint);
                 put_f32s(out, &i.around);
@@ -898,7 +899,7 @@ impl Drawn {
                 each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, f32::from(r.color[3]) / 255.0, b.params.start_fade_size);
             }
         }
-        for i in self.pieces.iter().flat_map(|(_, i)| i).filter(|i| i.tint[3] > 0.0) {
+        for i in self.pieces.iter().flat_map(|(_, s)| &s.items).filter(|i| i.tint[3] > 0.0) {
             let [x, y, z, reach] = i.around;
             each((x * x + y * y + z * z).sqrt() + reach, reach, i.tint[3], 0.0);
         }
@@ -972,6 +973,7 @@ mod tests {
     use s2_particle_sim::draw::{SpriteRecord, StripPoint};
 
     use super::*;
+    use crate::figure::Item;
     use crate::packet::{Frames, Head};
 
     #[test]
@@ -1147,16 +1149,33 @@ mod tests {
         let matrix = std::array::from_fn(|i| 100.0 + i as f32);
         let lamp = std::array::from_fn(|i| 200.0 + i as f32);
         let mark = Mark { decal: 4, values: std::array::from_fn(|i| 300.0 + i as f32) };
-        let item = Item { model: 1, piece: 2, surface: 3, matrix, in_turn: true, tint: [0.25, 0.5, 0.75, 1.0], around: [50.0, 60.0, 70.0, 8.0], values };
+        let item = Item {
+            model: 1,
+            piece: 2,
+            surface: 3,
+            matrix,
+            in_turn: true,
+            bones: Some(1),
+            tint: [0.25, 0.5, 0.75, 1.0],
+            around: [50.0, 60.0, 70.0, 8.0],
+            values,
+        };
+        let bones = vec![[0.5; 12], std::array::from_fn(|i| 400.0 + i as f32)];
         let mut list = DrawList::default();
         (list.sprites, list.strips, list.cables) = (vec![batch], vec![strip], vec![cable]);
-        let drawn =
-            Drawn { list, pieces: vec![(4, vec![item])], values: vec![values], lamps: vec![(6, vec![lamp])], marks: vec![(7, vec![mark])], ..Drawn::default() };
+        let drawn = Drawn {
+            list,
+            pieces: vec![(4, Shown { items: vec![item], bones, broken: 0 })],
+            values: vec![values],
+            lamps: vec![(6, vec![lamp])],
+            marks: vec![(7, vec![mark])],
+            ..Drawn::default()
+        };
         let mut f = Frames::new(7);
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0 }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5 }, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v7.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v8.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

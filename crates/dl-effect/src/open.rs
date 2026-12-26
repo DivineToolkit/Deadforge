@@ -10,6 +10,7 @@ use s2_particle_sim::draw::{CableSettings, LightKind, ModelSettings};
 use s2_particle_sim::model::ModelSequence;
 
 use crate::body::Body;
+use crate::clips::Clips;
 use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
@@ -154,13 +155,17 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             (true, false) if stock.hero.is_none() => Some(Lost::NoHero),
             _ => Some(Lost::Unread),
         });
-        let moves = s.point.is_some() || stock.listed(&s).any(|m| !m.sequences.is_empty());
-        let in_turn = has_turn(&s, moves, stock.listed(&s).any(|m| m.translucent));
-        let plays = in_turn || s.animated && moves;
+        let [in_turn, plays] = stock.turn(&s);
         if plays {
-            faults.push((PartState::About, "its animation does not play: it stands as it was built".into()));
+            let (all, whole) = troupe.plays(s.point.is_some());
+            if !all {
+                faults.push((PartState::About, "its animation does not play: it stands as it was built".into()));
+            }
+            if !whole {
+                faults.push((PartState::About, "its animation moves only its bones: what it does to shapes and materials is left out".into()));
+            }
+            animated |= !all;
         }
-        animated |= plays;
         solid(index, Renderer { in_turn, ..PLAIN }, surfaces, faults, stock);
         props.troupes.insert(index, troupe);
     }
@@ -678,6 +683,8 @@ struct Stock<'a> {
     hero: Option<&'a Body>,
     textures: Textures<'a>,
     figures: Figures,
+    /// What the models play, by name; `None` when it cannot be read.
+    clips: BTreeMap<String, Option<Arc<Clips>>>,
     sizes: BTreeMap<String, Size>,
     models: Vec<String>,
     statues: Vec<Statue>,
@@ -700,6 +707,7 @@ impl<'a> Stock<'a> {
             hero,
             textures,
             figures: Figures::default(),
+            clips: BTreeMap::new(),
             sizes: BTreeMap::new(),
             models: Vec::new(),
             statues: Vec::new(),
@@ -724,6 +732,13 @@ impl<'a> Stock<'a> {
         let sequences = sequences.into_iter().map(|n| ModelSequence::new(n, figure.corners)).collect();
         let translucent = figure.worn.iter().any(|m| self.files.read(&compiled(m)).is_ok_and(|b| is_translucent(&b)));
         Size { corners: figure.corners, sequences, translucent }
+    }
+
+    /// Whether a renderer has a turn among the sprites, and whether its models play sequences.
+    fn turn(&self, s: &ModelSettings) -> [bool; 2] {
+        let moves = s.point.is_some() || self.listed(s).any(|m| !m.sequences.is_empty());
+        let turn = has_turn(s, moves, self.listed(s).any(|m| m.translucent));
+        [turn, turn || s.animated && moves]
     }
 
     /// The models of a renderer's list that could be read.
@@ -801,7 +816,7 @@ impl<'a> Stock<'a> {
             let surface = self.surface(other.unwrap_or(own));
             paints.push(surface.map_err(|e| faults.push((PartState::About, e))).ok());
         }
-        Some(Dressed { number, figure, paints })
+        Some(Dressed { number, figure, paints, clips: None })
     }
 
     /// What a model renderer draws with; `skin` is what its file has for that.
@@ -818,13 +833,21 @@ impl<'a> Stock<'a> {
             },
             Some(_) => 0,
         };
-        let models: Vec<Option<Dressed>> = s.models.iter().map(|m| self.dressed(&compiled(m.as_deref()?), s, skin, faults)).collect();
+        let mut models: Vec<Option<Dressed>> = s.models.iter().map(|m| self.dressed(&compiled(m.as_deref()?), s, skin, faults)).collect();
         for (name, d) in s.models.iter().zip(&models).filter_map(|(name, d)| Some((name.as_ref()?, d.as_ref()?))) {
             if !self.sizes.contains_key(name) {
                 let size = self.size(name, &d.figure);
                 self.sizes.insert(name.clone(), size);
             }
         }
+        if let [_, true] = self.turn(s) {
+            for (name, d) in s.models.iter().zip(&mut models).filter_map(|(name, d)| Some((name.as_ref()?, d.as_mut()?))).filter(|(_, d)| d.figure.moves) {
+                let read = || self.files.read(&compiled(name)).and_then(|b| Clips::read(&b)).ok().map(Arc::new);
+                d.clips = self.clips.entry(name.clone()).or_insert_with(read).clone();
+            }
+        }
+        // Looked up in the first model for all of them.
+        let sequence = models.first().and_then(|d| d.as_ref()?.clips.as_ref()?.named(&s.sequence, &s.activity));
         let own = self.hero.filter(|_| s.point.is_some()).and_then(|_| self.dressed(HERO, s, skin, faults));
         if !figure::knows(s.meshes) {
             faults.push((PartState::About, "how it picks the parts of its model is not known to the preview yet".into()));
@@ -836,7 +859,7 @@ impl<'a> Stock<'a> {
             let why = if s.point.is_some() && self.hero.is_none() { "it is drawn as the hero, and none is chosen" } else { "nothing of it is drawn" };
             faults.push((PartState::Missing, why.into()));
         }
-        Troupe { models, own, center: s.center, meshes: s.meshes, names: s.variables.iter().map(|n| named(n)).collect() }
+        Troupe { models, own, center: s.center, meshes: s.meshes, names: s.variables.iter().map(|n| named(n)).collect(), sequence, looping: s.looping }
     }
 
     /// The number of a material on the floor.

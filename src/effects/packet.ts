@@ -1,8 +1,8 @@
 // The binary replies of `crates/dl-effect`: frames of records, textures and models. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x37584644; // "DFX7"
+const FRAMES = 0x38584644; // "DFX8"
 const TEXTURE = 0x31544644; // "DFT1"
-const MODEL = 0x314d4644; // "DFM1"
+const MODEL = 0x324d4644; // "DFM2"
 
 /** Where a record holds what the page reads, in floats; `colors` and what else is in bytes too. */
 export const SPRITE = { floats: 19, colors: [8], places: [9], radii: [15] } as const;
@@ -42,6 +42,8 @@ export type Item = {
   surface: number;
   /** Drawn in its renderer's turn among the sprites, else as the map sorts it. */
   in_turn: boolean;
+  /** Its first among the bones of the batch, counted from 1; 0 when it stands as it was built. */
+  bones: number;
   /** Three rows of four. */
   matrix: Float32Array<ArrayBuffer>;
   /** Linear, with the alpha. */
@@ -50,7 +52,9 @@ export type Item = {
   around: Float32Array<ArrayBuffer>;
   values: Float32Array<ArrayBuffer>;
 };
-export type ModelBatch = { renderer: number; items: Item[] };
+/** Floats of one bone: what moves it from where it was built, three rows of four. */
+export const BONE_VALUES = 12;
+export type ModelBatch = { renderer: number; items: Item[]; bones: Float32Array<ArrayBuffer> };
 export type CableBatch = Pick<Batch, "renderer" | "count" | "floats" | "bytes"> & {
   layout: typeof STRIP;
   /** Repeats round and along, then what is added to both. */
@@ -127,11 +131,12 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
       const textures = r.u32();
       const records = r.u32();
       if (kind === 2) {
+        const moved = r.floats(textures * BONE_VALUES);
         const item = (): Item => {
-          const [model, piece, surface, turn] = [r.u32(), r.u32(), r.u32(), r.u32()];
-          return { model, piece, surface, in_turn: turn === 1, matrix: r.floats(12), tint: r.floats(4), around: r.floats(4), values: r.floats(SURFACE_VALUES) };
+          const [model, piece, surface, turn, bones] = [r.u32(), r.u32(), r.u32(), r.u32(), r.u32()];
+          return { model, piece, surface, in_turn: turn === 1, bones, matrix: r.floats(12), tint: r.floats(4), around: r.floats(4), values: r.floats(SURFACE_VALUES) };
         };
-        models.push({ renderer, items: Array.from({ length: records }, item) });
+        models.push({ renderer, items: Array.from({ length: records }, item), bones: moved });
         continue;
       }
       if (kind === 3) {
@@ -192,17 +197,26 @@ export type PiecePacket = {
   normals: Float32Array<ArrayBuffer>;
   uvs: Float32Array<ArrayBuffer>;
   colors: Uint8Array<ArrayBuffer>;
+  /** Four bones a vertex and how much each holds it; null when none does. */
+  held: { bones: Uint16Array<ArrayBuffer>; weights: Uint8Array<ArrayBuffer> } | null;
   faces: Uint32Array<ArrayBuffer>;
 };
 
 export function readModel(buf: ArrayBuffer): PiecePacket[] {
   const r = reader(buf, MODEL);
   const pieces = Array.from({ length: r.u32() }, () => {
-    const [vertices, indices] = [r.u32(), r.u32()];
+    const [vertices, indices, bends] = [r.u32(), r.u32(), r.u32() === 1];
     const [places, normals, uvs] = [r.floats(vertices * 3), r.floats(vertices * 3), r.floats(vertices * 2)];
     const colors = r.bytes(vertices * 4);
+    const own = bends ? r.bytes(vertices * 12) : null;
+    const held = own && { bones: new Uint16Array(vertices * 4), weights: new Uint8Array(vertices * 4) };
+    // A vertex has its bones and their weights together.
+    for (let i = 0; own && held && i < vertices; i++) {
+      for (let k = 0; k < 4; k++) held.bones[i * 4 + k] = own[i * 12 + k * 2] | (own[i * 12 + k * 2 + 1] << 8);
+      held.weights.set(own.subarray(i * 12 + 8, i * 12 + 12), i * 4);
+    }
     const faces = r.bytes(indices * 4);
-    return { places, normals, uvs, colors, faces: new Uint32Array(buf, faces.byteOffset, indices) };
+    return { places, normals, uvs, colors, held, faces: new Uint32Array(buf, faces.byteOffset, indices) };
   });
   r.end();
   return pieces;

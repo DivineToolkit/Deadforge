@@ -9,6 +9,7 @@ use s2_particle_sim::model::HeldModel;
 use s2_particle_sim::{ControlPoint, Pose, Transform};
 
 use crate::body::Limbs;
+use crate::clips::{Clips, Moment};
 use crate::info::{Alpha, Surface};
 use crate::packet::{put_f32s, put_u32, MODEL};
 use crate::paint::{linear, Paint};
@@ -158,6 +159,8 @@ fn write(model: &Model<'_>) -> s2_model::Result<Vec<u8>> {
         let count = |f: fn(&s2_model::Part) -> usize| parts.iter().map(f).sum::<usize>() as u32;
         put_u32(&mut out, count(|p| p.positions.len()));
         put_u32(&mut out, count(|p| p.triangles.len() * 3));
+        let bends = parts.iter().any(|p| p.influences > 0);
+        put_u32(&mut out, bends.into());
         parts.iter().flat_map(|p| &p.positions).for_each(|v| put_f32s(&mut out, v));
         for p in &parts {
             (0..p.positions.len()).for_each(|i| put_f32s(&mut out, p.normals.get(i).unwrap_or(&[0.0, 0.0, 1.0])));
@@ -168,6 +171,10 @@ fn write(model: &Model<'_>) -> s2_model::Result<Vec<u8>> {
         for p in &parts {
             (0..p.positions.len()).for_each(|i| out.extend(p.colors.get(i).map_or([255; 4], |c| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8))));
         }
+        for held in parts.iter().filter(|_| bends).flat_map(holds) {
+            held.iter().for_each(|(bone, _)| out.extend(bone.to_le_bytes()));
+            out.extend(held.map(|(_, weight)| weight));
+        }
         let mut first = 0;
         for p in &parts {
             p.triangles.iter().flatten().for_each(|i| put_u32(&mut out, first + i));
@@ -175,6 +182,19 @@ fn write(model: &Model<'_>) -> s2_model::Result<Vec<u8>> {
         }
     }
     Ok(out)
+}
+
+/// For each vertex the four bones that hold it most, and how much.
+fn holds(p: &s2_model::Part) -> impl Iterator<Item = [(u16, u8); 4]> + '_ {
+    (0..p.positions.len()).map(|i| {
+        let own = i * p.influences..(i + 1) * p.influences;
+        let bones = p.joints.get(own.clone()).unwrap_or_default().iter().copied();
+        let mut all: Vec<(u16, f32)> = bones.zip(p.weights.get(own).unwrap_or_default().iter().copied()).collect();
+        all.sort_by(|a, b| b.1.total_cmp(&a.1));
+        all.resize(4, (0, 0.0));
+        let whole: f32 = all.iter().map(|(_, w)| w).sum();
+        std::array::from_fn(|k| (all[k].0, if whole > 0.0 { (all[k].1 / whole * 255.0).round() as u8 } else { 0 }))
+    })
 }
 
 /// A model of a renderer with what covers each of its pieces.
@@ -185,6 +205,8 @@ pub(crate) struct Dressed {
     pub figure: Arc<Figure>,
     /// The number of each piece's surface; `None` is not drawn.
     pub paints: Vec<Option<usize>>,
+    /// What it plays; `None` when it stands as it was built.
+    pub clips: Option<Arc<Clips>>,
 }
 
 /// What a model renderer draws with.
@@ -197,6 +219,20 @@ pub(crate) struct Troupe {
     pub meshes: Meshes,
     /// The hashes of the variables' names.
     pub names: Vec<u32>,
+    /// Its models play this sequence, or the one of the particle.
+    pub sequence: Option<usize>,
+    /// Loops whatever the sequence says.
+    pub looping: bool,
+}
+
+/// What a frame of a model renderer shows.
+#[derive(Default)]
+pub(crate) struct Shown {
+    pub items: Vec<Item>,
+    /// What moves the bones of its models, one model after the other.
+    pub bones: Vec<[f32; 12]>,
+    /// How many hold a value that is no number.
+    pub broken: usize,
 }
 
 /// Every surface of an effect.
@@ -210,6 +246,8 @@ pub(crate) struct Item {
     pub matrix: [f32; 12],
     /// Drawn in the renderer's turn among the sprites.
     pub in_turn: bool,
+    /// Where its bones begin among those of the renderer; `None` when it stands as it was built.
+    pub bones: Option<usize>,
     /// Linear, with the alpha.
     pub tint: [f32; 4],
     /// The middle of the model and how far it reaches from there.
@@ -246,17 +284,42 @@ impl Troupe {
         let figure = &self.of(r.model)?.figure;
         let limbs = figure.limbs.as_ref()?;
         let place = transform(self.place(r, figure));
-        let held = HeldModel::new(Arc::clone(&limbs.shape), Arc::new(Pose::rest(&limbs.shape, place)));
-        let at = attachment.and_then(|a| limbs.attachments.get(&a.to_ascii_lowercase())).map(|a| place.then(*a));
+        let moved = self.of(r.model).and_then(|d| Some((d.clips.as_ref()?, self.moment(d, r)?))).and_then(|(c, at)| Some((c, c.places(at)?)));
+        let pose = match &moved {
+            Some((_, bones)) => Pose { place, bones: bones.iter().map(|b| place.then(*b)).collect(), bounds: None },
+            None => Pose::rest(&limbs.shape, place),
+        };
+        let held = HeldModel::new(Arc::clone(&limbs.shape), Arc::new(pose));
+        let at = attachment.map(str::to_ascii_lowercase).and_then(|a| match &moved {
+            Some((clips, bones)) => clips.attachment(&a, bones),
+            None => limbs.attachments.get(&a).copied(),
+        });
+        let at = at.map(|a| place.then(a));
         Some(match at {
             Some(at) => held.with_attachment(ControlPoint::at(at.position).turned(at.rotation)),
             None => held,
         })
     }
 
-    /// The pieces that a frame of the renderer shows, and how many hold a value that is no number.
-    pub fn play(&self, batch: &ModelBatch, paints: &[Paint], time: f32) -> (Vec<Item>, usize) {
-        let (mut out, mut broken) = (Vec::new(), 0);
+    /// Whether everything it may draw plays its sequences, and whether that is all they do; `own` when it can be the model
+    /// of a control point, whose sequences are not in its file.
+    pub fn plays(&self, own: bool) -> (bool, bool) {
+        let of = |d: &Dressed| match &d.clips {
+            Some(c) => c.plays(self.sequence),
+            None => (!d.figure.moves, true),
+        };
+        self.models.iter().flatten().map(of).fold((!own, true), |a, b| (a.0 && b.0, a.1 && b.1))
+    }
+
+    fn moment(&self, d: &Dressed, r: &ModelRecord) -> Option<Moment> {
+        d.clips.as_ref()?.moment(self.sequence.or(usize::try_from(r.sequence).ok()), self.looping, r.time, r.rate)
+    }
+
+    /// What a frame of the renderer shows.
+    pub fn play(&self, batch: &ModelBatch, paints: &[Paint], time: f32) -> Shown {
+        let mut out = Shown::default();
+        // Many particles are often at the same moment.
+        let mut posed: Vec<(usize, Moment, Option<usize>)> = Vec::new();
         for (i, r) in batch.records.iter().enumerate() {
             let Some(d) = self.of(r.model) else { continue };
             let variables = batch.variables.iter().skip(i * self.names.len());
@@ -267,17 +330,29 @@ impl Troupe {
             let largest = [0, 1, 2].map(|c| (0..3).map(|k| matrix[k * 4 + c].powi(2)).sum::<f32>().sqrt()).into_iter().fold(0.0, f32::max);
             let around = [x, y, z, around.1 * largest];
             let shown = d.figure.mask(self.meshes, r.meshes);
+            let bones = self.moment(d, r).filter(|_| batch.animated).and_then(|at| {
+                if let Some((.., first)) = posed.iter().find(|(model, of, _)| (*model, *of) == (d.number, at)) {
+                    return *first;
+                }
+                let moves = d.clips.as_ref().and_then(|c| Some(c.moves(&c.places(at)?))).filter(|m| m.iter().flatten().all(|v| v.is_finite()));
+                let first = moves.map(|m| {
+                    out.bones.extend(m);
+                    out.bones.len() - d.clips.as_ref().map_or(0, |c| c.count())
+                });
+                posed.push((d.number, at, first));
+                first
+            });
             for (piece, surface) in d.paints.iter().enumerate().filter(|(p, _)| d.figure.pieces.get(*p).is_some_and(|p| p.groups & shown != 0)) {
                 let Some((surface, paint)) = surface.and_then(|s| Some((s, paints.get(s)?))) else { continue };
                 let values = paint.values(&attributes, time);
                 if matrix.iter().chain(&around).chain(&values).all(|v| v.is_finite()) {
-                    out.push(Item { model: d.number, piece, surface, matrix, in_turn: batch.blended, tint: tint(r.color), around, values });
+                    out.items.push(Item { model: d.number, piece, surface, matrix, in_turn: batch.blended, bones, tint: tint(r.color), around, values });
                 } else {
-                    broken += 1;
+                    out.broken += 1;
                 }
             }
         }
-        (out, broken)
+        out
     }
 
     fn place(&self, r: &ModelRecord, figure: &Figure) -> [f32; 12] {
@@ -325,8 +400,8 @@ pub(crate) fn made(hero: &crate::body::Body, center: [f32; 3]) -> Troupe {
         moves: false,
         limbs,
     };
-    let dressed = Dressed { number: 0, figure: Arc::new(figure), paints: Vec::new() };
-    Troupe { models: vec![Some(dressed)], own: None, center: true, meshes: Meshes::Default, names: Vec::new() }
+    let dressed = Dressed { number: 0, figure: Arc::new(figure), paints: Vec::new(), clips: None };
+    Troupe { models: vec![Some(dressed)], own: None, center: true, meshes: Meshes::Default, names: Vec::new(), sequence: None, looping: false }
 }
 
 /// Whether the material a renderer names takes the place of a model's own when it does not replace all.

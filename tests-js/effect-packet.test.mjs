@@ -7,7 +7,7 @@ const none = { models: [], cables: [], lights: [], decals: [] };
 const [RECORD_FLOATS, RECORD_BYTES, POSITION_AT, COLOR_AT] = [SPRITE.floats, SPRITE.floats * 4, SPRITE.places[0], SPRITE.colors[0] * 4];
 
 // Written by the tests of `crates/dl-effect`.
-const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v7.bin", import.meta.url));
+const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v8.bin", import.meta.url));
 const fixture = () => file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
 
 test("the page reads the frames the backend packs", () => {
@@ -91,6 +91,7 @@ test("the page reads models and cables where the backend puts them", () => {
   assert.deepEqual([f.models.length, f.models[0].renderer, f.cables[0].renderer, f.lights[0].renderer, f.decals[0].renderer, drawnIn(f)], [1, 8, 9, 10, 11, 6]);
   const [i] = f.models[0].items;
   assert.deepEqual([i.model, i.piece, i.surface, i.in_turn, i.matrix[0], i.matrix[11], [...i.tint], [...i.around]], [1, 2, 3, true, 100, 111, [0.25, 0.5, 0.75, 1], [50, 60, 70, 8]]);
+  assert.deepEqual([i.bones, f.models[0].bones.length, f.models[0].bones[0], f.models[0].bones[23]], [2, 24, 0.5, 411]);
   assert.deepEqual([...i.values], Array.from({ length: 55 }, (_, k) => k));
   const [c] = f.cables;
   assert.deepEqual([[...c.lies], c.values[54], c.count, c.floats[STRIP.places[0]]], [[2, 0.5, 0.25, 0.75], 54, 1, 2]);
@@ -98,11 +99,16 @@ test("the page reads models and cables where the backend puts them", () => {
 });
 
 test("a model arrives in pieces", () => {
-  const buf = new ArrayBuffer(16 + 3 * (12 + 12 + 8 + 4) + 12);
+  const buf = new ArrayBuffer(20 + 3 * (12 + 12 + 8 + 4 + 12) + 12);
   const v = new DataView(buf);
-  [0x314d4644, 1, 3, 3].forEach((n, i) => v.setUint32(i * 4, n, true));
-  v.setFloat32(16, 7, true);
+  [0x324d4644, 1, 3, 3, 1].forEach((n, i) => v.setUint32(i * 4, n, true));
+  v.setFloat32(20, 7, true);
+  // The second vertex.
+  const held = 20 + 3 * 36 + 12;
+  v.setUint16(held, 300, true);
+  v.setUint8(held + 8, 255);
   v.setUint32(buf.byteLength - 4, 2, true);
   const [p] = readModel(buf);
   assert.deepEqual([p.places[0], p.uvs.length, p.colors.length, [...p.faces]], [7, 6, 12, [0, 0, 2]]);
+  assert.deepEqual([p.held.bones[4], p.held.weights[4], p.held.bones.length], [300, 255, 12]);
 });

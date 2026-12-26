@@ -132,14 +132,15 @@ const surface = (over = {}) => ({
   name: "m", textures: [0, null, null, null], mean: [0.5, 0.5, 0.5], alpha: "none", additive: false, both_sides: false, keeps_depth: false, depth_first: false, lit: true, glows: false,
   two_alphas: null, masks_tint: true, masks_particle: true, particle_first: false, painted: false, levels: false, left_out: [], ...over,
 });
-const piece = { places: new Float32Array(9), normals: new Float32Array(9), uvs: new Float32Array(6), colors: new Uint8Array(12), faces: new Uint32Array([0, 1, 2]) };
+const piece = { places: new Float32Array(9), normals: new Float32Array(9), uvs: new Float32Array(6), colors: new Uint8Array(12), held: null, faces: new Uint32Array([0, 1, 2]) };
+const still = new Float32Array(0);
 const item = (surface, x, over = {}) => ({
-  model: 0, piece: 0, surface, matrix: new Float32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]), tint: new Float32Array([1, 1, 1, 1]), around: new Float32Array([x, 0, 0, 1]), values: new Float32Array(55), ...over,
+  model: 0, piece: 0, surface, bones: 0, matrix: new Float32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]), tint: new Float32Array([1, 1, 1, 1]), around: new Float32Array([x, 0, 0, 1]), values: new Float32Array(55), ...over,
 });
 
 test("what hides others is drawn first, then what is seen through, far to near", () => {
   const s = new Statues([[piece]], [surface({ alpha: "blend", depth_first: true }), surface()], () => null, lampUniforms());
-  const show = (...items) => s.show([{ items, turn: 0 }]);
+  const show = (...items) => s.show([{ items, bones: still, turn: 0 }]);
   show(item(0, 5), item(0, 90), item(1, 50), item(1, 1, { piece: 7 }));
   const drawn = () => s.group.children.filter((m) => m.visible).map((m) => (m.onBeforeRender(), [m.material.uniforms.rows.value[3], m.material.transparent, m.material.colorWrite]));
   s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
@@ -153,15 +154,30 @@ test("what hides others is drawn first, then what is seen through, far to near",
 test("a model that is seen through lies over sprites whose middle is farther than its box", () => {
   const ball = { ...piece, places: new Float32Array([-9, -9, -9, 9, 9, 9, 0, 0, 0]) };
   const s = new Statues([[ball]], [surface({ alpha: "blend" }), surface()], () => null, lampUniforms());
-  s.show([{ items: [item(0, 50), item(0, 61), item(0, 0, { matrix: new Float32Array([2, 0, 0, 60, 0, 2, 0, 0, 0, 0, 2, 0]) }), item(1, 50)], turn: 0 }, { items: [item(1, 70, { in_turn: true })], turn: 2 }]);
+  s.show([{ items: [item(0, 50), item(0, 61), item(0, 0, { matrix: new Float32Array([2, 0, 0, 60, 0, 2, 0, 0, 0, 0, 2, 0]) }), item(1, 50)], bones: still, turn: 0 }, { items: [item(1, 70, { in_turn: true })], bones: still, turn: 2 }]);
   const drawn = (middle) => (s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() }, middle), s.group.children.map((m) => (m.onBeforeRender(), [m.renderOrder, m.material.uniforms.rows.value[3]])));
   // They begin at 41, 52 and 42.
   assert.deepEqual(drawn(new THREE.Vector3(50, 0, 0)), [[0, 50], [TURNS + 2, 70], [BEHIND, 61], [BEFORE, 60], [BEFORE, 50]]);
   assert.deepEqual([s.group.children[1].material.transparent, s.group.children[1].material.depthWrite], [true, true], "what hides others waits for its turn too");
   assert.deepEqual(drawn(null).slice(2).map(([o]) => o), [BEFORE, BEFORE, BEFORE]);
-  s.show([{ items: [item(1, 50, { tint: new Float32Array([1, 1, 1, 0.5]) })], turn: 2 }]);
+  s.show([{ items: [item(1, 50, { tint: new Float32Array([1, 1, 1, 0.5]) })], bones: still, turn: 2 }]);
   assert.deepEqual(drawn(new THREE.Vector3(50, 0, 0)).slice(0, 1), [[BEFORE, 50]], "fading gives no turn");
   assert.ok(BEHIND < CABLES && CABLES < TURNS && TURNS < BEFORE);
+});
+
+test("a model that moves finds its bones among those of the frame", () => {
+  const bent = { ...piece, held: { bones: new Uint16Array(12), weights: new Uint8Array(12).fill(255) } };
+  const s = new Statues([[bent, piece]], [surface()], () => null, lampUniforms());
+  const bones = (n, v) => new Float32Array(n * 12).fill(v);
+  s.show([{ items: [item(0, 1, { bones: 1 })], bones: bones(255, 1), turn: 0 }, { items: [item(0, 2, { bones: 3 }), item(0, 3, { bones: 3, piece: 1 }), item(0, 4)], bones: bones(4, 2), turn: 0 }]);
+  s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
+  const drawn = s.group.children.map((m) => (m.onBeforeRender(), [m.material.uniforms.rows.value[3], m.material.uniforms.first.value]));
+  assert.deepEqual(drawn, [[1, 0], [2, 257], [3, -1], [4, -1]], "what no bone holds stands still");
+  const { value: held } = s.group.children[0].material.uniforms.bones;
+  assert.deepEqual([held.image.width, held.image.height, held.image.data[255 * 12 - 1], held.image.data[255 * 12], held.image.data[259 * 12]], [768, 2, 1, 2, 0]);
+  const gone = freed(held);
+  s.dispose();
+  assert.equal(gone.count, 1);
 });
 
 test("the middle of what plays is that of the box round it", () => {
@@ -228,7 +244,7 @@ const freed = (...all) => {
 
 test("models and cables give their memory back", () => {
   const s = new Statues([[piece, piece]], [surface()], () => null, lampUniforms());
-  s.show([{ items: [item(0, 1), item(0, 2, { piece: 1 })], turn: 0 }]);
+  s.show([{ items: [item(0, 1), item(0, 2, { piece: 1 })], bones: still, turn: 0 }]);
   s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
   const pieces = freed(...s.group.children.map((m) => m.geometry));
   s.dispose();

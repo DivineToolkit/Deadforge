@@ -1,7 +1,7 @@
 // Models that particles are drawn as, and cables: the game's model shader for what effects use of it.
 import * as THREE from "three";
 import type { RendererInfo, Surface } from "./info";
-import { STRIP, SURFACE_VALUES, type CableBatch, type Item, type PiecePacket } from "./packet.ts";
+import { BONE_VALUES, STRIP, SURFACE_VALUES, type CableBatch, type Item, type ModelBatch, type PiecePacket } from "./packet.ts";
 import { LAMPS, type LampUniforms } from "./shaders.ts";
 
 /** Where the values of a surface begin; the order is that of `crates/dl-effect/src/paint.rs`. */
@@ -14,22 +14,41 @@ const flow = (f: number) => {
   return `vec2(dot(${v3(at)}, vec3(uv, 1.0)), dot(${v3(at + 3)}, vec3(uv, 1.0)))`;
 };
 
+/** Bones in one line of their texture, three texels each. */
+export const BONES_ACROSS = 256;
+
 export const MODEL_VERTEX = `precision highp float;
 in vec3 position, normal;
 in vec2 uv0;
-in vec4 color;
+// As floats: a mesh without them has none to give.
+in vec4 color, joints, weights;
 uniform mat4 clip;
 uniform vec4 rows[3];
+uniform highp sampler2D bones;
+uniform int first; // of its bones, -1 without
 out vec3 at, faces;
 out vec2 uv;
 out vec4 painted, tint;
 uniform vec4 particle;
+vec4 row(int bone, int k) { return texelFetch(bones, ivec2(bone % ${BONES_ACROSS} * 3 + k, bone / ${BONES_ACROSS}), 0); }
 void main() {
   vec4 p = vec4(position, 1.0);
+  vec3 up = normal;
+  float held = dot(weights, vec4(1.0));
+  if (first >= 0 && held > 0.0) {
+    vec4 x = vec4(0.0), y = vec4(0.0), z = vec4(0.0);
+    for (int i = 0; i < 4; i++) {
+      int bone = first + int(joints[i]);
+      float share = weights[i] / held;
+      if (share > 0.0) { x += share * row(bone, 0); y += share * row(bone, 1); z += share * row(bone, 2); }
+    }
+    p.xyz = vec3(dot(x, p), dot(y, p), dot(z, p));
+    up = vec3(dot(x.xyz, normal), dot(y.xyz, normal), dot(z.xyz, normal));
+  }
   at = vec3(dot(rows[0], p), dot(rows[1], p), dot(rows[2], p));
   mat3 m = transpose(mat3(rows[0].xyz, rows[1].xyz, rows[2].xyz));
   // A squeezed model keeps its normals upright.
-  vec3 n = normal / max(vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])), 1e-12);
+  vec3 n = up / max(vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])), 1e-12);
   faces = m * n;
   uv = uv0;
   painted = color;
@@ -132,6 +151,8 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
       ...Object.fromEntries(maps.map((value, i) => [`map${i}`, { value }])),
       s: { value: new Float32Array(Math.ceil(SURFACE_VALUES / 4) * 4) },
       rows: { value: new Float32Array(12) },
+      bones: { value: null },
+      first: { value: -1 },
       particle: { value: new THREE.Vector4() },
       lies: { value: new THREE.Vector4() },
       clip: { value: new THREE.Matrix4() },
@@ -154,12 +175,12 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
 const values = (m: THREE.RawShaderMaterial, from: Float32Array) => (m.uniforms.s.value as Float32Array).set(from);
 
 /** What a renderer draws, and its turn among the sprites, which not every model takes. */
-export type Turned = { items: Item[]; turn: number };
+export type Turned = Pick<ModelBatch, "items" | "bones"> & { turn: number };
 
 /** Drawn after what hides others: models that begin farther away than the sprites, cables, the sprites in their turns, nearer models. */
 export const [BEHIND, CABLES, TURNS, BEFORE] = [1, 2, 3, 1e6];
 
-type Shown = { item: Item; surface: Surface; turn: number };
+type Shown = { item: Item; surface: Surface; turn: number; first: number };
 type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null; veil: THREE.RawShaderMaterial | null; among: THREE.RawShaderMaterial | null };
 const worn = (d: Dress) => [d.color, d.depth, d.veil, d.among].filter((m) => m != null);
 const PLACE = new THREE.Matrix4();
@@ -175,6 +196,8 @@ export class Statues {
   private dress: Dress[];
   private pool: THREE.Mesh<THREE.BufferGeometry, THREE.RawShaderMaterial>[] = [];
   private items: Shown[] = [];
+  /** Every moved bone of a frame. */
+  private bones: THREE.DataTexture | null = null;
 
   constructor(models: (PiecePacket[] | null)[], surfaces: Surface[], picture: Pictures, lamps: LampUniforms) {
     this.surfaces = surfaces;
@@ -185,6 +208,10 @@ export class Statues {
       g.setAttribute("normal", new THREE.BufferAttribute(p.normals, 3));
       g.setAttribute("uv0", new THREE.BufferAttribute(p.uvs, 2));
       g.setAttribute("color", new THREE.BufferAttribute(p.colors, 4, true));
+      if (p.held) {
+        g.setAttribute("joints", new THREE.BufferAttribute(p.held.bones, 4));
+        g.setAttribute("weights", new THREE.BufferAttribute(p.held.weights, 4, true));
+      }
       g.setIndex(new THREE.BufferAttribute(p.faces, 1));
       return g;
     }));
@@ -198,7 +225,28 @@ export class Statues {
   }
 
   show(all: Turned[]) {
-    this.items = all.flatMap(({ items, turn }) => items.flatMap((item) => (this.surfaces[item.surface] && this.pieces[item.model]?.[item.piece] ? [{ item, surface: this.surfaces[item.surface], turn }] : [])));
+    let before = 0;
+    const starts = all.map(({ bones }) => (before += bones.length / BONE_VALUES) - bones.length / BONE_VALUES);
+    this.items = all.flatMap(({ items, turn }, n) => items.flatMap((item) => {
+      const [surface, piece] = [this.surfaces[item.surface], this.pieces[item.model]?.[item.piece]];
+      return surface && piece ? [{ item, surface, turn, first: item.bones && piece.hasAttribute("joints") ? starts[n] + item.bones - 1 : -1 }] : [];
+    }));
+    if (before) this.move(all, before);
+  }
+
+  private move(all: Turned[], count: number) {
+    const lines = Math.ceil(count / BONES_ACROSS);
+    if (!this.bones || this.bones.image.height < lines) {
+      this.bones?.dispose();
+      this.bones = new THREE.DataTexture(new Float32Array(lines * BONES_ACROSS * BONE_VALUES), BONES_ACROSS * 3, lines, THREE.RGBAFormat, THREE.FloatType);
+      for (const m of this.dress.flatMap(worn)) m.uniforms.bones.value = this.bones;
+    }
+    let at = 0;
+    for (const { bones } of all) {
+      (this.bones.image.data as unknown as Float32Array).set(bones, at);
+      at += bones.length;
+    }
+    this.bones.needsUpdate = true;
   }
 
   /** `middle` of the sprites: the game compares how far it is with where the box of a model begins. */
@@ -209,10 +257,10 @@ export class Statues {
     apart.sort((a, b) => b.far - a.far);
     const sprites = middle?.distanceTo(eye) ?? Infinity;
     let used = 0;
-    const put = (order: number, { item }: Shown) => {
+    const put = (order: number, { item, first }: Shown) => {
       const { color, depth, veil, among } = this.dress[item.surface];
-      if (depth) this.draw(used++, order, item, depth);
-      this.draw(used++, order, item, (fades(item) && veil) || (item.in_turn && among) || color);
+      if (depth) this.draw(used++, order, item, first, depth);
+      this.draw(used++, order, item, first, (fades(item) && veil) || (item.in_turn && among) || color);
     };
     solid.forEach((i) => put(0, i));
     inTurn.forEach((i) => put(TURNS + i.turn, i));
@@ -224,7 +272,7 @@ export class Statues {
     }
   }
 
-  private draw(at: number, order: number, item: Item, material: THREE.RawShaderMaterial) {
+  private draw(at: number, order: number, item: Item, first: number, material: THREE.RawShaderMaterial) {
     let mesh = this.pool[at];
     if (!mesh) {
       mesh = this.pool[at] = new THREE.Mesh(this.pieces[item.model][item.piece]!, material);
@@ -241,6 +289,7 @@ export class Statues {
       values(material, item.values);
       (material.uniforms.rows.value as Float32Array).set(item.matrix);
       material.uniforms.particle.value.fromArray(item.tint);
+      material.uniforms.first.value = first;
       material.uniformsNeedUpdate = true;
     };
   }
@@ -248,6 +297,7 @@ export class Statues {
   dispose() {
     this.group.clear();
     this.pieces.flat().forEach((g) => g?.dispose());
+    this.bones?.dispose();
     this.dress.flatMap(worn).forEach((m) => m.dispose());
   }
 }

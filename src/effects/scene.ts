@@ -485,7 +485,7 @@ export class EffectScene {
     const all = <B extends { renderer: number }>(b: B[] | undefined) => (b ?? []).filter((b) => this.seen(b.renderer));
     setLamps(this.lamps, all(frame?.lights).flatMap((l) => l.lamps));
     this.ground.show(all(frame?.decals).flatMap((d) => d.marks));
-    this.statues.forEach((s, glow) => s.show(all(frame?.models).filter((m) => this.glows.has(m.renderer) === !!glow).map((m) => ({ items: m.items, turn: this.turns.get(m.renderer) ?? 0 }))));
+    this.statues.forEach((s, glow) => s.show(all(frame?.models).filter((m) => this.glows.has(m.renderer) === !!glow).map((m) => ({ items: m.items, bones: m.bones, turn: this.turns.get(m.renderer) ?? 0 }))));
     this.middle = frame && middleOf(frame);
     this.stale = true;
   }
