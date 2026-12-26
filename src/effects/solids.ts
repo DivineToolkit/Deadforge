@@ -128,8 +128,7 @@ out vec4 shown;
 ${s.lit ? LAMPS : ""}
 void main() {
   vec4 by = tint${s.painted ? " * painted" : ""};
-  if (by.a <= 0.0) discard;
-  vec3 toEye = normalize(eye - at);
+${s.alpha === "blend" ? "  // Where it is clear it still hides what is drawn after it.\n" : "  if (by.a <= 0.0) discard;\n"}  vec3 toEye = normalize(eye - at);
   vec3 n = normalize(faces) * (gl_FrontFacing ? 1.0 : -1.0);
 ${alpha}
 ${s.alpha === "cut" ? `  if (a < ${v(SURFACE.cut)}) discard;` : ""}
@@ -152,7 +151,6 @@ ${s.glows ? `  float where = ${has[3] ? `texture(map3, ${flow(3)}).r` : "1.0"}, 
   c = mix(c, glow, clamp(scale, 0.0, 1.0) * where);` : ""}
   vec3 rgb = ${s.lit ? `c * (light * (0.6 + 0.4 * n.z) + lamps(at, n))${s.glows ? " + c * scale * where" : ""}` : `c${s.additive ? ` * ${v(SURFACE.gain)}` : ""}`};
 ${s.alpha === "blend" ? `  a = clamp(a * ${v(SURFACE.opacity)}, 0.0, 1.0);
-  if (a <= 0.0) discard;
   shown = vec4(min(max(rgb, 0.0) * a, 65000.0), ${s.additive ? "0.0" : "a"});` : veil ? "  shown = vec4(min(max(rgb, 0.0) * by.a, 65000.0), by.a);" : "  shown = vec4(min(max(rgb, 0.0), 65000.0), 1.0);"}
 }`;
 }

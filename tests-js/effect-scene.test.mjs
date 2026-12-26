@@ -267,6 +267,7 @@ test("models and cables give their memory back", () => {
   s.show([{ items: [item(0, 1), item(0, 2, { piece: 1 })], bones: still, turn: 0 }]);
   s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
   const pieces = freed(...s.group.children.map((m) => m.geometry));
+  assert.deepEqual([plain, rich].map((f) => f.includes("discard")), [true, false], "what is seen through hides what comes later even where it is clear");
   s.dispose();
   assert.equal(pieces.count, 2);
   const cable = new Cable(renderer({ draws: "cables" }), surface(), () => null, lampUniforms());
