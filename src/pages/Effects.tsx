@@ -7,11 +7,11 @@ import EffectHero from "../effects/EffectHero";
 import EffectList from "../effects/EffectList";
 import EffectParts from "../effects/EffectParts";
 import EffectPoints from "../effects/EffectPoints";
-import EffectReport, { Facts, VERDICT } from "../effects/EffectReport";
+import EffectReport, { EffectBadge, Facts } from "../effects/EffectReport";
 import EffectStage from "../effects/EffectStage";
 import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
-import { madeAlike, nothingSeen, verdict, wantsHero, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
+import { madeAlike, nothingSeen, nothingTogether, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectName, type EffectFile } from "../effects/list";
 import { Live } from "../effects/live";
 import type { Hand } from "../effects/points";
@@ -232,7 +232,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   );
   const edited = off.length > 0 || Object.keys(hand).length > 0 || !allShown(shown);
   const word = broken && !edited ? "not" : verdict(play, edited, ends != null, seeded);
-  const none = joint ? (joint.session == null ? "The game's random number table was not found, so nothing plays." : joint.probe?.most_drawn ? null : wantsHero(joint) ?? "Nothing is drawn in the first seconds.") : info && nothingSeen(info);
+  const none = joint ? nothingTogether(joint) : info && nothingSeen(info);
   const parents = useMemo(() => (path && known ? (known.get(path)?.parents ?? []) : null), [path, known]);
   const setPlace = useCallback((point: number, at: Vec3) => setHand((h) => ({ ...h, [point]: at })), []);
   const hero = files.find((f) => f.path === open?.at.path)?.hero;
@@ -268,7 +268,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               </nav>
             )}
             <h1>{effectName(path!)}</h1>
-            {play && !busy && <span className={"efx-badge " + word}>{VERDICT[word].word}</span>}
+            {play && !busy && <EffectBadge verdict={word} info={play} />}
             {busy && <Loader2 size={15} className="spin" />}
             {others > 0 && (
               <span className="seg efx-mode" role="group" aria-label="What plays">
@@ -313,6 +313,29 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       {tree && open && (
         <aside className="efx-report" key={open.at.path}>
           <EffectEditor root={tree} place={place} infos={joint?.members ?? (info ? [info] : [])} files={files} known={known} version={`${epoch}/${edits}`} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} />
+          {play && !fault && (
+            <EffectReport
+              key={`report ${path}/${!!joint}`}
+              verdict={word}
+              info={info}
+              joint={joint}
+              node={node}
+              ended={ends != null}
+              seeded={seeded}
+              edited={edited}
+              cut={off.length > 0}
+              busy={busy}
+              playAnyway={() => {
+                inexact.current = true;
+                void go(open.at, tree);
+              }}
+              reset={() => {
+                setOff(NOTHING_OFF);
+                setHand(NOTHING_PLACED);
+                setShown(ALL_SHOWN);
+              }}
+            />
+          )}
           <EffectTree
             root={tree}
             hero={hero}
@@ -325,26 +348,6 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           />
           {play && !fault && (
             <div key={`${path}/${!!joint}`}>
-              <EffectReport
-                verdict={word}
-                info={info}
-                joint={joint}
-                node={node}
-                ended={ends != null}
-                seeded={seeded}
-                edited={edited}
-                cut={off.length > 0}
-                busy={busy}
-                playAnyway={() => {
-                  inexact.current = true;
-                  void go(open.at, tree);
-                }}
-                reset={() => {
-                  setOff(NOTHING_OFF);
-                  setHand(NOTHING_PLACED);
-                  setShown(ALL_SHOWN);
-                }}
-              />
               <EffectUse uses={tree.uses} fault={tree.uses_fault} chosen={open.at.use} choose={(use) => void go({ ...open.at, use }, tree)} abilities={abilities} busy={busy} />
               <AbilityEffect path={open.at.path} edits={edits} names={abilityNames} busy={busy} open={openPath} />
               {play.on_hero && <EffectHero hero={play.hero} names={names} choose={(hero) => void go({ ...open.at, hero }, tree)} busy={busy} />}

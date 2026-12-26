@@ -60,7 +60,7 @@
 .efx-report h3 { display: flex; gap: 6px; margin: 0 0 4px; font-size: 13px; font-weight: 650; }
 .efx-report ul { list-style: none; margin: 0; padding: 0; }
 .efx-report p { margin: 0 0 6px; }
-.efx-verdict { padding: 12px 14px; border-radius: 10px; font-size: 12.5px; overflow-wrap: anywhere; }
+.efx-verdict { margin-top: 14px; padding: 12px 14px; border-radius: 10px; font-size: 12.5px; overflow-wrap: anywhere; }
 .efx-verdict.exact, .efx-verdict.seeded { background: color-mix(in srgb, var(--ok) 11%, transparent); }
 .efx-verdict.close { background: color-mix(in srgb, var(--ok) 6%, transparent); }
 .efx-verdict.not { background: color-mix(in srgb, var(--bad) 11%, transparent); }

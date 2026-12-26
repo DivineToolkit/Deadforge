@@ -292,5 +292,38 @@ export function nothingSeen(info: EffectInfo): string | null {
   if (!info.probe) return null;
   if (wantsHero(info)) return wantsHero(info);
   if (info.probe.most_alive > 0 && info.points.length) return `Particles live, but nothing is drawn: sizes or other values come from ${pointNames(info.points)}, which the game sets while the ability runs. Try other values on the right.${kids}`;
-  return info.probe.most_alive > 0 ? `Particles live, but nothing is drawn in the first seconds.${kids}` : `No particles are made in the first seconds.${kids}`;
+  return `${info.probe.most_alive > 0 ? "Particles live, but nothing is drawn" : "No particles are made"} in the first seconds. ${firstStart(info.lists) ?? UNKNOWN}${kids}`;
+}
+
+const UNKNOWN = "The reason is not known here. Try it in the game.";
+const running = (lists: PartList[], name: string) => (lists.find((l) => l.name === name)?.parts ?? []).filter((p) => p.state !== "off");
+const LATE = 5;
+const late = (from: number) => `It begins only after ${Math.round(from * 10) / 10} s: let it play, or drag the time slider there.`;
+
+/** When its particles come only after the seconds that were looked at. */
+function firstStart(lists: PartList[]): string | null {
+  const starts = running(lists, "Emitters").map((p) => p.settings.find((s) => s.field === "m_flStartTime")?.value);
+  const from = Math.min(...starts.map((s) => (s?.kind === "number" ? s.value : 0)));
+  return Number.isFinite(from) && from >= LATE ? late(from) : null;
+}
+
+/** The same for an effect with everything it starts. */
+export function nothingTogether(info: JointInfo): string | null {
+  if (info.session == null) return "The game's random number table was not found, so nothing plays.";
+  if (info.probe?.most_drawn) return null;
+  if (wantsHero(info)) return wantsHero(info);
+  if (info.probe?.broken) return brokenText(info.points.length > 0);
+  const drawing = info.members.filter((m) => running(m.lists, "Renderers").length);
+  if (!drawing.length) return "None of its systems draws anything: it may only play a sound, shake the view or start something else.";
+  const drawn = drawing.flatMap((m) => running(m.lists, "Renderers"));
+  if (drawn.every((p) => p.state === "missing")) return `The preview cannot draw ${words(drawn.map((p) => plainName(p.class)))} yet, and this effect draws with nothing else.`;
+  if (drawing.every((m) => !running(m.lists, "Emitters").length)) return "None of the systems that draw makes particles.";
+  // What starts with the end does not start before it, nor does what that one starts.
+  const above = (m: JointInfo["members"][number]) => info.members.filter((a) => a.place.every((n, i) => m.place[i] === n));
+  if (drawing.every((m) => above(m).some((a) => a.at_end))) return "What it draws belongs to its ending. Press “End it now” to see it.";
+  const from = Math.min(...drawing.map((m) => above(m).reduce((n, a) => n + a.delay, 0)));
+  if (from >= LATE) return late(from);
+  const open = info.points.filter((p) => p.from === "open" || p.from === "child");
+  if (open.length) return `It seems to wait for the ability, which sets ${pointNames(open)} while it runs. Give ${open.length > 1 ? "them" : "it"} other places or values under Control points on the right.`;
+  return `Nothing is drawn in the first seconds. ${UNKNOWN}`;
 }

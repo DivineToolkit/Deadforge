@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countParts, countText, madeAlike, nothingSeen, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, madeAlike, nothingSeen, nothingTogether, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 import { inShort, remarks } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
@@ -122,8 +122,26 @@ test("an empty picture has a reason", () => {
   assert.match(why([part("E")], [part("C_OP_RenderRopes", "missing")]), /cannot draw RenderRopes yet/);
   assert.match(why([part("C_OP_NoiseEmitter", "missing")], [part("R")]), /cannot run NoiseEmitter yet/);
   assert.match(why([], [part("R")]), /no emitter/);
-  assert.match(why([part("E")], [part("R")]), /No particles are made/);
+  assert.match(why([part("E")], [part("R")]), /No particles are made.*reason is not known here/);
+  const from = (value) => ({ ...part("E"), settings: [{ field: "m_flStartTime", value: { kind: "number", value } }] });
+  assert.match(why([from(6)], [part("R")]), /only after 6 s/);
+  assert.match(why([from(6), part("E")], [part("R")]), /not known/, "one of them starts at once");
   assert.match(nothingSeen(info({ probe: { ...unseen, most_alive: 1 }, points: [point(1)] })), /come from control point 1,/);
+});
+
+test("an empty picture of several systems has a reason too", () => {
+  const lists = (r, e = "exact") => [{ name: "Emitters", parts: [part("E", e)] }, { name: "Renderers", parts: r ? [part("C_OP_RenderSprites", r)] : [] }];
+  const member = (place, r, more = {}) => ({ path: "a", place, delay: 0, at_end: false, lists: lists(r), ...more });
+  const why = (members, more = {}) => nothingTogether({ ...info({ probe: unseen, ...more }), members });
+  const root = member([], null);
+  assert.equal(why([root], { probe: { ...unseen, most_drawn: 1 } }), null);
+  assert.match(why([root]), /None of its systems draws/);
+  assert.match(why([root, member([0], "missing")]), /cannot draw/);
+  assert.match(why([root, member([0], "exact", { lists: lists("exact", "off") })]), /makes particles/);
+  assert.match(why([root, member([0], null, { at_end: true }), member([0, 1], "exact")]), /End it now/);
+  assert.match(why([root, member([0], null, { delay: 4 }), member([0, 1], "exact", { delay: 2.5 })]), /only after 6.5 s/);
+  assert.match(why([root, member([0], "exact")], { points: [point(4)] }), /wait for the ability, which sets control point 4/);
+  assert.match(why([root, member([0], "exact")], { points: [{ ...point(4), from: "file" }] }), /reason is not known here/);
 });
 
 test("sprites without a number are explained", () => {
