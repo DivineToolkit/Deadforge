@@ -175,15 +175,27 @@ fn unmet(path: &str, host: &ParticleFile, child: &str, files: &dyn Files) -> Opt
     let new = load(child).ok()?;
     let group = new.systems().first()?.program.definition().group;
     let given: BTreeSet<usize> = load(path).ok()?.given(0, group).iter().map(|g| g.point).collect();
-    let open: Vec<usize> = new.needs().iter().filter(|n| n.is_open() && n.point != 0 && !given.contains(&n.point)).map(|n| n.point).collect();
+    let needs = new.needs();
+    let open: Vec<_> = needs.iter().filter(|n| n.is_open() && n.point != 0 && !given.contains(&n.point)).collect();
+    let what = match (open.iter().any(|n| !n.is_value()), open.iter().any(|n| n.is_value())) {
+        (true, true) => "where to be and how big or what colour to be",
+        (false, true) => "how big or what colour to be",
+        _ => "where to be",
+    };
+    let open: Vec<usize> = open.iter().map(|n| n.point).collect();
     let list = match open.split_last()? {
         (one, []) => format!("control point {one}"),
         (last, rest) => format!("control points {} and {last}", rest.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")),
     };
-    Some(format!(
-        "“{}” also needs {list}, and nothing in this emitter sets that. It works only where the game's code or an emitter above does.",
-        file_name(child)
-    ))
+    let name = file_name(child);
+    Some(if open.iter().all(|p| code_point(*p as i64).is_some()) {
+        format!("“{name}” is told {what} by the game while it plays ({list}), so it can look different here. Look at it in the game before you share the mod.")
+    } else {
+        format!(
+            "“{name}” has to be told {what} ({list}), and this effect does not do that. In the game it may be missing, too small or in the wrong \
+             place. Try it there. If it looks wrong, remove it and pick another one."
+        )
+    })
 }
 
 /// Told when children change place: parts that name them by position.

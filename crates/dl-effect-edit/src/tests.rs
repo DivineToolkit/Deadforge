@@ -325,13 +325,19 @@ fn points_the_games_code_sets_are_marked() {
 #[test]
 fn a_new_child_tells_which_points_it_lacks() {
     let (mut s, mut files) = (session(), files());
-    let mut needy = file(&[(List::Emitters, "C_OP_InstantaneousEmitter"), (List::Initializers, "C_INIT_CreateWithinSphereTransform")], &[]);
-    let place = Value::Transform(s2_particle::typed::TransformInput::control_point(5).unwrap());
-    needy.function_mut(List::Initializers, 0).unwrap().set("m_TransformInput", &place).unwrap();
-    files.0.insert("particles/needy.vpcf_c".into(), needy.write().unwrap());
-    let notes = s.apply("add", vec![Op::AddChild { index: 9, name: "particles/needy.vpcf".into() }], &files).unwrap();
-    let said = "“needy” also needs control point 5, and nothing in this emitter sets that. It works only where the game's code or an emitter above does.";
-    assert_eq!(notes, [said]);
+    let mut noted = |name: &str, point: i64| {
+        let mut f = file(&[(List::Emitters, "C_OP_InstantaneousEmitter"), (List::Initializers, "C_INIT_CreateWithinSphereTransform")], &[]);
+        let place = Value::Transform(s2_particle::typed::TransformInput::control_point(point).unwrap());
+        f.function_mut(List::Initializers, 0).unwrap().set("m_TransformInput", &place).unwrap();
+        files.0.insert(format!("particles/{name}.vpcf_c"), f.write().unwrap());
+        s.apply("add", vec![Op::AddChild { index: 9, name: format!("particles/{name}.vpcf") }], &files).unwrap()
+    };
+    let needy = "“needy” has to be told where to be (control point 5), and this effect does not do that. In the game it may be missing, too small or in \
+                 the wrong place. Try it there. If it looks wrong, remove it and pick another one.";
+    assert_eq!(noted("needy", 5), [needy]);
+    let told = "“told” is told where to be by the game while it plays (control point 15), so it can look different here. Look at it in the game before \
+                you share the mod.";
+    assert_eq!(noted("told", 15), [told]);
 }
 
 #[test]
