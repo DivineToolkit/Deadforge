@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use dl_effect_edit::{At, Choice, Field, FieldView, Files, FloatIn, Map, On, Op, PartData, Saved, Session, Source, Starts, Step, ValueState, VecIn, LEVELS};
+use dl_effect_edit::{
+    plain_textures, At, Choice, Field, FieldView, Files, FloatIn, Map, On, Op, PartData, Places, Saved, Session, Source, Starts, Step, ValueState, VecIn,
+    LEVELS,
+};
 use s2_kv3::same_values;
 use s2_particle::List;
 use s2_testkit::Corpus;
@@ -380,4 +383,68 @@ fn parts_of_game_files_go_into_others() {
     let missing: Vec<_> = used.iter().filter(|(k, _)| !offered.contains(k)).collect();
     println!("{} classes offered, {} used by these files, not offered: {missing:#?}", offered.len(), used.len());
     assert!(taken > 5000);
+}
+
+/// Fixed places go into effects of the game and away again.
+#[test]
+#[ignore = "reads the installed game"]
+fn places_go_into_game_files() {
+    let (game, names) = game();
+    let to = Places { at: vec![[0.0, 10.0, 0.0], [5.0, 0.0, 0.5], [0.0, -10.0, 99.0]], point: 0, again: true };
+    let (mut done, mut had, mut refused) = (0, Vec::new(), BTreeMap::<String, usize>::new());
+    for path in names.iter().step_by(6) {
+        let Ok(mut s) = Session::open(path, game.read(path).unwrap().into(), Starts::ByGame) else { continue };
+        let before = s.doc();
+        let on = |d: &dl_effect_edit::Doc| {
+            d.lists.iter().find(|l| l.list == "m_Initializers").unwrap().parts.iter().map(|p| (p.class.clone(), p.enabled)).collect::<Vec<_>>()
+        };
+        if let Some(p) = &before.places.fixed {
+            had.push(format!("{path}: {} places", p.at.len()));
+            continue;
+        }
+        let ops = s.place(&to).unwrap();
+        // As they go to the page and back.
+        let ops: Vec<Op> = serde_json::from_str(&serde_json::to_string(&ops).unwrap()).unwrap();
+        if let Err(e) = s.apply("places", ops, &game) {
+            *refused.entry(e.said).or_default() += 1;
+            continue;
+        }
+        let now = s.doc().places;
+        assert!(now.fixed.as_ref() == Some(&to) && now.others.is_empty(), "{path}: {now:?}");
+        let ops = s.unplace().unwrap();
+        s.apply("away", ops, &game).unwrap();
+        let (was, is) = (on(&before), on(&s.doc()));
+        // Without another placer the part that puts them on the point stays.
+        assert!(is == was || before.places.others.is_empty() && is.len() == was.len() + 1, "{path}: {was:?} {is:?}");
+        done += 1;
+    }
+    println!("{done} files; refused {refused:#?}; {} had places: {had:#?}", had.len());
+    assert!(done > 2500 && refused.is_empty());
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn plain_textures_look_as_they_say() {
+    let (game, _) = game();
+    let all = plain_textures(&game);
+    let corner_middle = |name: &str| {
+        let t = all.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name} is not there"));
+        let b = game.read(&format!("{}_c", t.file)).unwrap();
+        let m = s2_texture::Texture::parse(&b).unwrap().decode(0, 0).unwrap();
+        let s2_texture::Pixels::Rgba8(px) = &m.pixels else { panic!("{name}") };
+        let (w, h) = (m.width as usize, m.height as usize);
+        let is_flat = px.chunks(4).all(|p| p.iter().zip(&px[..4]).all(|(a, b)| a.abs_diff(*b) < 3));
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&px[(y * w + x) * 4..][..4]).unwrap();
+        let brightest = (0..w).map(|x| at(x, h / 2)[3]).max().unwrap();
+        (is_flat, at(0, 0), at(w / 2, h / 2), brightest)
+    };
+    let flat = ["White", "Black", "Clear", "Flat normal"].map(|n| (n, corner_middle(n)));
+    for ((name, seen), want) in flat.into_iter().zip([[255; 4], [0, 0, 0, 255], [0; 4], [129, 128, 255, 255]]) {
+        assert!(seen.0 && seen.1 == want, "{name}: {seen:?}");
+    }
+    for (name, middle) in [("Soft dot", true), ("Soft strip", true), ("Ring", false)] {
+        let (_, corner, mid, brightest) = corner_middle(name);
+        assert!(corner[3] == 0 && (mid[3] > 240) == middle && brightest > 240, "{name}: {corner:?} {mid:?} {brightest}");
+    }
+    assert_eq!(all.len(), 7);
 }

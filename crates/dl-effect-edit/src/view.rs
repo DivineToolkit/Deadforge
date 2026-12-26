@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use crate::field::Field;
 use crate::op::{is_on, look, At, Change, On, VERSION};
+use crate::places::PlacesView;
 use crate::refusal::{field_name, list_name, part_name, Refusal};
 use crate::session::Session;
 
@@ -21,6 +22,8 @@ pub struct Doc {
     pub lists: Vec<ListView>,
     pub children: Vec<ChildView>,
     pub points: Vec<PointView>,
+    /// Where new particles start.
+    pub places: PlacesView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -89,6 +92,9 @@ pub struct FieldView {
     /// What the items of a list are.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<&'static str>,
+    /// The kind of file a "file" is, by its ending.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ending: Option<&'static str>,
     /// It is decided for each particle, so a particle's age and values can decide it.
     pub per_particle: bool,
     pub state: ValueState,
@@ -172,6 +178,7 @@ impl Session {
             lists: List::ALL.map(list).into(),
             children: system.children().iter().map(child).collect(),
             points: self.points(),
+            places: self.places(),
         }
     }
 
@@ -217,6 +224,7 @@ pub(crate) fn views(o: ObjectRef<'_>, left_out: impl Fn(&str) -> bool) -> Vec<Fi
             name: field_name(f.name),
             takes: takes(f.ty),
             items,
+            ending: f.ty.resource_extension(),
             per_particle: per_particle(f.ty),
             state,
             value,

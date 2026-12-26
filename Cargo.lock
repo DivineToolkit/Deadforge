@@ -818,6 +818,7 @@ dependencies = [
  "s2-particle",
  "s2-particle-sim",
  "s2-testkit",
+ "s2-texture",
  "s2-vpk",
  "serde",
  "serde_json",

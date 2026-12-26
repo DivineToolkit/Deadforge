@@ -4,7 +4,10 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use dl_effect_edit::{same_effect, At, Doc, FieldView, Files, Lost, NeedView, NewPart, On, Op, PartData, ProblemView, Refusal, Session, Starts};
+use dl_effect_edit::{
+    plain_textures, same_effect, At, Doc, FieldView, Files, Lost, NeedView, NewPart, On, Op, PartData, Places, PlainTexture, ProblemView, Refusal, Session,
+    Starts,
+};
 use s2_particle::List;
 use s2_vpk::VpkArchive;
 use serde::Serialize;
@@ -361,6 +364,23 @@ pub fn effect_edit_part(path: String, target: On, state: State<AppState>) -> Res
     session(&mut open, &path, &now)?.session.part(&target)
 }
 
+/// The changes that make new particles start at fixed places, or without `places` that take those away.
+#[tauri::command(async)]
+pub fn effect_edit_place_ops(path: String, places: Option<Places>, state: State<AppState>) -> Result<Vec<Op>, Refusal> {
+    let mut open = held(&state.effect_edit.0);
+    let now = moment(&state, &path)?;
+    let s = &session(&mut open, &path, &now)?.session;
+    places.map_or_else(|| s.unplace(), |p| s.place(&p))
+}
+
+/// The plain textures the game or the mod has.
+#[tauri::command(async)]
+pub fn effect_edit_plain_textures(state: State<AppState>) -> Result<Vec<PlainTexture>, Refusal> {
+    let (_, layers, edits) = state.now().map_err(|e| refuse("The textures cannot be shown.", "Open a mod first.", Some(e)))?;
+    let view = view_of(layers, &edits);
+    Ok(plain_textures(&Now::new(view, edits)))
+}
+
 /// Takes back everything the editor changed in an effect. Its recolor stays.
 #[tauri::command(async)]
 pub fn effect_edit_revert(path: String, drop: Option<bool>, state: State<AppState>) -> Result<(), No> {
@@ -484,6 +504,40 @@ mod tests {
         h.call("pack_vpk", json!({ "output": out, "onlyEdits": false })).ok();
         let v = s2_vpk::VpkArchive::open(&out).unwrap();
         assert_eq!(v.read(v.get(PATH).unwrap()).unwrap(), h.state().edits().vfx_edits[PATH].bytes);
+    }
+
+    #[test]
+    fn fixed_places_are_steps_like_any_other_and_are_saved() {
+        let (f, h, own) = start();
+        let places = |at: Value| json!({ "at": at, "point": 0, "again": false });
+        let to = |h: &Harness, places: Value| {
+            let ops = h.call("effect_edit_place_ops", json!({ "path": PATH, "places": places })).ok().clone();
+            apply(h, ops).ok();
+        };
+        let fixed = |h: &Harness| opened(h)["places"]["fixed"].clone();
+        let two = places(json!([[0.0, 0.0, 8.0], [16.0, -4.0, 8.0]]));
+        let three = places(json!([[0.0, 0.0, 8.0], [16.0, -4.0, 8.0], [32.0, 0.0, 0.5]]));
+        assert_eq!(fixed(&h), Value::Null);
+        to(&h, two.clone());
+        assert_eq!(fixed(&h), two);
+        to(&h, three.clone());
+        assert_eq!(fixed(&h), three);
+        h.call("undo", json!({})).ok();
+        assert_eq!(fixed(&h), two);
+        h.call("redo", json!({})).ok();
+        let changes = opened(&h)["changes"].clone();
+        h.call("edits_save", json!({ "replace": true })).ok();
+        let saved = h.state().edits().vfx_edits[PATH].bytes.clone();
+        let h = Harness::new();
+        open(&h, &f, &own);
+        h.call("edits_load", json!({})).ok();
+        assert_eq!((fixed(&h), &opened(&h)["changes"]), (three, &changes));
+        assert_eq!(h.state().edits().vfx_edits[PATH].bytes, saved);
+        to(&h, Value::Null);
+        assert_eq!(fixed(&h), Value::Null);
+        let none = h.call("effect_edit_place_ops", json!({ "path": PATH, "places": places(json!([])) }));
+        let Reply::Err(e) = none else { panic!("it was taken") };
+        assert!(e.to_string().contains("The places were not changed."), "{e}");
     }
 
     /// What a creator sees of the three: the number the editor set, the blue of the recolor, and whether it draws.

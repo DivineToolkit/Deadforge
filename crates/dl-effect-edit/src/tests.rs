@@ -6,6 +6,8 @@ use s2_particle::{List, ParticleFile};
 
 use crate::*;
 
+mod places;
+
 const PATH: &str = "particles/hat.vpcf_c";
 const SMOKE: &str = "particles/smoke.vpcf";
 const GLOW: &str = "materials/glow.vtex";
@@ -895,4 +897,13 @@ fn a_number_that_is_none_is_not_shown() {
     assert_eq!(Field::of(&Value::Vector([0.0, f64::NAN, 0.0])), None);
     assert_eq!(Field::of(&Value::List(vec![Value::Float(1.0), Value::Float(f64::INFINITY)])), None);
     assert!(Field::of(&Value::Float(f64::MAX)).is_some());
+}
+
+#[test]
+fn only_plain_textures_that_are_there_are_offered() {
+    let mut m = Memory::default();
+    assert!(plain_textures(&m).is_empty());
+    m.0.insert("materials/default/default_normal.vtex_c".into(), Vec::new());
+    let all = serde_json::to_value(plain_textures(&m)).unwrap();
+    assert_eq!((all.as_array().unwrap().len(), &all[0]["name"], &all[0]["layer"]), (1, &"Flat normal".into(), &"SPRITECARD_TEXTURE_NORMALMAP".into()));
 }

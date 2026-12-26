@@ -19,7 +19,7 @@ pub struct NewPart {
     pub part: PartData,
 }
 
-fn blank(class: &str) -> Option<Part> {
+pub(crate) fn blank(class: &str) -> Option<Part> {
     let name = Node::new(WireType::String, Val::String(class.to_owned()));
     Part::from_node(Node::new(WireType::Object, Val::Object(vec![("_class".to_owned(), name)]))).ok()
 }

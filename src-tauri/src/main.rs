@@ -4187,6 +4187,8 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect_edit::effect_edit_new_parts,
             effect_edit::effect_edit_part_fields,
             effect_edit::effect_edit_part,
+            effect_edit::effect_edit_place_ops,
+            effect_edit::effect_edit_plain_textures,
             effect_copy::effect_edit_own,
             effect_copy::effect_edit_duplicate,
             effect_copy::effect_edit_borrow,
