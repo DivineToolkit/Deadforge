@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask } from "../lib/ask";
 import { invoke as edit, invokeGroup } from "../lib/edits";
 import { dropText } from "./changes.ts";
-import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Setting } from "./model.ts";
+import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Places, type PlainTexture, type Setting } from "./model.ts";
 
 /** Asks before copies with changes in them are deleted too. */
 async function asking<T>(run: (drop: boolean) => Promise<T>): Promise<T> {
@@ -48,6 +48,11 @@ export const newParts = (path: string, list: string) => invoke<NewPart[]>("effec
 export const partFields = (path: string, list: string, part: PartData) => invoke<Setting[]>("effect_edit_part_fields", { path, list, part });
 /** A part of the effect `path` as it is, to put into another one. */
 export const partOf = (path: string, target: On) => invoke<PartData>("effect_edit_part", { path, target });
+
+/** The changes that put new particles on these places, or with null on none. */
+export const placeOps = (path: string, places: Places | null) => invoke<Op[]>("effect_edit_place_ops", { path, places });
+/** The plain textures that are there. */
+export const plainTextures = () => invoke<PlainTexture[]>("effect_edit_plain_textures");
 
 /** `path`: the copy. */
 export type Made = { path: string; notes: string[] };

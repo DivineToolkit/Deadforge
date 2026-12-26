@@ -141,6 +141,7 @@ export type Doc = {
   lists: PartList[];
   children: Child[];
   points: Point[];
+  places: { fixed: Places | null; /** The control point new particles start at. */ point: number; /** Parts that place them too, by position: fixed places turn them off. */ others: number[]; /** Operators that move the particles off their places later. */ movers: number[] };
   /** The file it began with is not the one the mod or the game has now. */
   other_start: boolean;
   /** Changed by an older version of the app, which kept no list of it. */
@@ -153,6 +154,10 @@ export type Doc = {
   /** The control points it reads and does not surely set, open ones first. */
   needs: Need[];
 };
+/** `at`: forward, left and up from the control point, for one particle after another. `again`: those after the last start over. */
+export type Places = { at: Vec3[]; point: number; again: boolean };
+/** `look`: a CSS background. `layer`: what a texture layer has to be for it. */
+export type PlainTexture = { file: string; name: string; what: string; look: string; layer?: string };
 /** `part`: its list and position. `is_error`: the game leaves something out because of it. */
 export type Problem = { said: string; detail: string; part: [string, number] | null; is_error: boolean };
 /** `is_open`: nothing in the effect sets it. `is_value`: read for numbers, not as a place. `code`: what the game's code sets it to. */
@@ -166,6 +171,8 @@ export type Setting = {
   takes: Takes;
   /** What the items of a list are. */
   items?: Takes;
+  /** The kind of file, by its ending. */
+  ending?: string;
   /** It is decided for each particle, so the age and values of a particle can decide it. */
   per_particle: boolean;
   /** `unknown`: not stored, and the game's default is not known. `unreadable`: it can only be replaced. */

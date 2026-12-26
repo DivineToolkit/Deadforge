@@ -17,6 +17,7 @@ import { Small } from "./Controls";
 import { marksOf, marksOn, type Mark } from "./marks";
 import { onChild, onPart, refusalOf, SYSTEM, at, type Child, type Doc, type Lost, type Need, type On, type Op, type Part, type PartList, type Problem, type Refusal, type Setting } from "./model";
 import { stepped, switched } from "./ops";
+import FixedPlaces from "./FixedPlaces";
 import SettingRows, { SettingRow, useSettings, type Units } from "./SettingRows";
 import { useEdit, type Edit } from "./useEdit";
 import "./effect-edit.css";
@@ -225,6 +226,7 @@ function Body({ doc, edit, info, others, say, choose }: { doc: Doc; edit: Edit; 
       <Problems problems={doc.problems} doc={doc} />
       <Changes doc={doc} />
       <Basics doc={doc} edit={edit} marks={marks} info={info} />
+      {(doc.places.fixed || doc.lists.some((l) => l.list === "m_Emitters" && l.parts.length > 0)) && <FixedPlaces doc={doc} edit={edit} />}
       {doc.lists.map((l) => (
         <Parts key={l.list} list={l} edit={edit} marks={marks} info={info} act={act} add={<AddPart key={doc.path} doc={doc} list={l} edit={edit} others={others} />} />
       ))}

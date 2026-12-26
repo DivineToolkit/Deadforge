@@ -1,5 +1,5 @@
 // The changes behind the editor's buttons.
-import type { At, Change, On, Op, PartData, PartList, Value } from "./model";
+import type { At, Change, On, Op, PartData, PartList, PlainTexture, Value } from "./model";
 
 /** Turns off what is on, and on what is off. */
 export const switched = (target: On, now: { enabled: boolean }): Op => ({ op: "turn", target, enabled: !now.enabled });
@@ -18,3 +18,10 @@ export const backTo = (at: At, was: NonNullable<Change["was"]>): Op => (was.stat
 
 /** Changes one item of a list. */
 export const withItem = (at: At, items: Value[], i: number, value: Value): Op => ({ op: "set", at, value: { kind: "list", items: items.map((v, n) => (n === i ? value : v)) } });
+
+/** Gives a setting a plain texture, and its layer the use that goes with it. */
+export function plainPicked(at: At, t: PlainTexture): Op[] {
+  const ops: Op[] = [{ op: "set", at, value: { kind: "file", name: t.file } }];
+  if (t.layer && at.path[0] === "m_vecTexturesInput") ops.push({ op: "set", at: { ...at, path: [...at.path.slice(0, -1), "m_nTextureType"] }, value: { kind: "choice", choice: t.layer } });
+  return ops;
+}

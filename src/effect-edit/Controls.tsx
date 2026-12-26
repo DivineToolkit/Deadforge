@@ -5,7 +5,8 @@ import ColorPicker from "../components/ColorPicker";
 import { cssColor, cssGradient, curvePath, digits, type Rgba } from "../effects/settings";
 import { usePending } from "../lib/edits";
 import type { Rgb } from "../vfx/color";
-import type { Choice, Color, Curve, FloatInput, Pair, Setting, Stop, Value, Vec3, VecInput } from "./model";
+import PlainTextures from "./PlainTextures";
+import type { Choice, Color, Curve, FloatInput, Pair, PlainTexture, Setting, Stop, Value, Vec3, VecInput } from "./model";
 import { commit as commitTyped, exact, type Typed } from "./typed";
 import { attributes, choiceNames, HOW, howOf, isStraight, sourceName, straight, VEC_HOW, vecHowOf, vecSourceName, withHow, withVecHow } from "./words";
 
@@ -439,7 +440,7 @@ function VecFields({ label, v, set, particle }: { label: string; v: VecInput; se
   }
 }
 
-function Switch({ label, on, set }: { label: string; on: boolean; set: Put<boolean> }) {
+export function Switch({ label, on, set }: { label: string; on: boolean; set: Put<boolean> }) {
   const id = useId();
   return (
     <label className="fxe-switch" htmlFor={id}>
@@ -449,10 +450,10 @@ function Switch({ label, on, set }: { label: string; on: boolean; set: Put<boole
   );
 }
 
-type About = Pick<Setting, "takes" | "choices" | "per_particle">;
+type About = Pick<Setting, "takes" | "choices" | "per_particle" | "ending">;
 
 /** The control for a value; null for lists and groups, which the settings show themselves. */
-export function ValueField({ label, value, about, unit, set }: { label: string; value: Value; about: About; unit?: string; set: Put<Value> }) {
+export function ValueField({ label, value, about, unit, set, plain }: { label: string; value: Value; about: About; unit?: string; set: Put<Value>; /** Takes a plain texture instead of `set`. */ plain?: (t: PlainTexture) => void }) {
   switch (value.kind) {
     case "bool":
       return <Switch label={label} on={value.on} set={(on) => set({ ...value, on })} />;
@@ -470,7 +471,12 @@ export function ValueField({ label, value, about, unit, set }: { label: string; 
     case "text":
       return <Text label={label} value={value.text} set={(text) => set({ ...value, text })} />;
     case "file":
-      return <Text label={label} value={value.name} hint="no file" set={(name) => set({ ...value, name })} />;
+      return (
+        <span className="fxe-stack">
+          <Text label={label} value={value.name} hint="no file" set={(name) => set({ ...value, name })} />
+          {about.ending === "vtex" && <PlainTextures label={label} now={value.name} pick={plain ?? ((t) => void set({ ...value, name: t.file }))} />}
+        </span>
+      );
     case "float_input":
       return <FloatField label={label} input={value} particle={about.per_particle} unit={unit} set={(f) => set({ kind: "float_input", ...f })} />;
     case "vec_input":

@@ -71,3 +71,14 @@
 .fxe-begins dt { color: var(--muted); }
 .fxe-begins dd { margin: 0; overflow-wrap: anywhere; }
 .fxe-note .small-btn { margin-top: 4px; }
+.fxe-places > .fxe-stack { margin-top: 6px; font-size: 12px; }
+.fxe-places p { margin: 0; }
+.fxe-spots { width: 100%; max-height: 320px; margin: 0; padding: 0 0 0 24px; overflow: auto; }
+.fxe-spots li { padding: 2px 0; }
+.fxe-spots li::marker { color: var(--muted); }
+.fxe-spots li > .fxe-three { display: inline-grid; width: calc(100% - 52px); vertical-align: middle; }
+.fxe-spots .fxe-acts { width: 48px; margin-left: 2px; justify-content: flex-end; vertical-align: middle; }
+.fxe-spots .efx-mini { width: 20px; height: 20px; }
+.fxe-plain { width: 100%; }
+.fxe-plain .efx-open.on b { color: var(--accent); }
+.fxe-plain-look { flex: none; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 4px; }

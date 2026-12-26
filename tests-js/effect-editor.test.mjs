@@ -5,8 +5,9 @@ import { registerHooks } from "node:module";
 import { basicParts, basicsOf } from "../src/effect-edit/basics.ts";
 import { changeText, dropText, newerFile, settingLabel } from "../src/effect-edit/changes.ts";
 import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
-import { appended, backTo, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
+import { appended, backTo, plainPicked, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
 import { emitterName, othersOf, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
+import { arranged, firstPlaces, MOST_PLACES, oneMore } from "../src/effect-edit/places.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
 import { blank, brief, choiceNames, howOf, isStraight, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
 
@@ -18,11 +19,11 @@ const fixed = (value) => ({ source: { from: "literal", value }, map: { map: "dir
 test("every command that changes an effect counts as an edit, so it can be undone and the stage reloads", () => {
   const labels = source("lib/edits.ts").match(/const EDIT_LABELS[^}]*}/)[0];
   const calls = readdirSync(new URL("../src/effect-edit", import.meta.url)).flatMap((f) => source(`effect-edit/${f}`).match(/"effect_edit_\w+"/g) ?? []);
-  const changing = [...new Set(calls)].filter((c) => !/_(open|fields|new_parts|part)"/.test(c)).map((c) => c.slice(1, -1));
+  const changing = [...new Set(calls)].filter((c) => !/_(open|fields|new_parts|part|place_ops|plain_textures)"/.test(c)).map((c) => c.slice(1, -1));
   assert.deepEqual(changing.sort(), ["effect_edit_apply", "effect_edit_borrow", "effect_edit_duplicate", "effect_edit_own", "effect_edit_replay", "effect_edit_revert"]);
   for (const c of changing) assert.match(labels, new RegExp(`\\b${c}: "`));
   // Reading is none.
-  assert.doesNotMatch(labels, /effect_edit_(open|fields|new_parts|part)/);
+  assert.doesNotMatch(labels, /effect_edit_(open|fields|new_parts|part|place_ops|plain_textures)/);
 });
 
 test("an old version of the file can always be left", () => {
@@ -312,4 +313,46 @@ test("an emitter is shared when others start it, or one above it", () => {
   assert.deepEqual(othersOf(root, [1], known), []);
   assert.deepEqual(othersOf(root, [], known), ["boss"]);
   assert.deepEqual(othersOf(root, [0], null), []);
+});
+
+test("places are laid out around the middle, each as far from the next", () => {
+  assert.deepEqual(arranged("row", 3, 20), [[0, 20, 0], [0, 0, 0], [0, -20, 0]]);
+  assert.deepEqual(arranged("grid", 5, 10), [[5, 10, 0], [5, 0, 0], [5, -10, 0], [-5, 10, 0], [-5, 0, 0]]);
+  for (const shape of ["row", "ring", "grid"]) {
+    assert.deepEqual(arranged(shape, 1, 20), [[0, 0, 0]]);
+    for (const n of [2, 6, MOST_PLACES]) {
+      const at = arranged(shape, n, 20);
+      assert.equal(new Set(at.map(String)).size, n);
+      assert.ok(Math.abs(Math.hypot(at[1][0] - at[0][0], at[1][1] - at[0][1]) - 20) < 0.02);
+    }
+  }
+  const middle = arranged("ring", 6, 20).reduce(([a, b], [x, y]) => [a + x, b + y], [0, 0]);
+  assert.ok(Math.hypot(...middle) < 0.05);
+});
+
+test("one more place goes on in the same way, never on top of the last", () => {
+  assert.deepEqual(oneMore([[0, 20, 0], [0, 0, 5]]), [[0, 20, 0], [0, 0, 5], [0, -20, 10]]);
+  assert.deepEqual(oneMore([[1, 2, 3]]), [[1, 2, 3], [1, -18, 3]]);
+  assert.deepEqual(oneMore([[1, 2, 3], [1, 2, 3]])[2], [1, -18, 3]);
+});
+
+test("a stream starts over at the first place, one burst does not", () => {
+  const doc = (...emitters) => ({ lists: [{ list: "m_Emitters", parts: emitters.map(([cls, enabled], index) => ({ index, class: cls, enabled })) }], places: { fixed: null, point: 3, others: [], movers: [] } });
+  const burst = ["C_OP_InstantaneousEmitter", true];
+  const stream = (on) => ["C_OP_ContinuousEmitter", on];
+  const at = [[0, 0, 0]];
+  assert.deepEqual(firstPlaces(doc(burst), at), { at, point: 3, again: false });
+  assert.deepEqual([doc(burst, stream(false)), doc(burst, stream(true)), doc(stream(true)), doc()].map((d) => firstPlaces(d, at).again), [false, true, true, true]);
+});
+
+test("a flat normal texture makes its layer a normal map", () => {
+  const on = part(0, "C_OP_RenderSprites", "m_Renderers");
+  const at = (...path) => ({ ...on, path });
+  const file = "materials/flat.vtex";
+  const use = { op: "set", at: at("m_vecTexturesInput", 1, "m_nTextureType"), value: { kind: "choice", choice: "NORMAL" } };
+  const picked = (path, layer) => plainPicked(at(...path), { file, name: "", what: "", look: "", layer });
+  const put = (...path) => ({ op: "set", at: at(...path), value: { kind: "file", name: file } });
+  assert.deepEqual(picked(["m_vecTexturesInput", 1, "m_hTexture"], "NORMAL"), [put("m_vecTexturesInput", 1, "m_hTexture"), use]);
+  assert.deepEqual(picked(["m_vecTexturesInput", 1, "m_hTexture"]), [put("m_vecTexturesInput", 1, "m_hTexture")]);
+  assert.deepEqual(picked(["m_hTexture"], "NORMAL"), [put("m_hTexture")]);
 });

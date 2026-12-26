@@ -6,7 +6,7 @@ import { settingLabel } from "./changes";
 import { Add, Small, ValueField } from "./Controls";
 import { markAt, type Mark } from "./marks";
 import { at, refusalOf, type At, type On, type Op, type Setting, type Value } from "./model";
-import { backTo, withItem } from "./ops";
+import { backTo, plainPicked, withItem } from "./ops";
 import type { Edit } from "./useEdit";
 import { blank } from "./words";
 
@@ -109,7 +109,7 @@ export function SettingRow({ edit, on, marks, path, setting: s, name = fieldName
             <span className="muted">not set</span>
           )
         ) : value && value.kind !== "null" ? (
-          <ValueField label={name} value={value} about={s} unit={unit} set={put} />
+          <ValueField label={name} value={value} about={s} unit={unit} set={put} plain={(t) => quiet(plainPicked(here, t))} />
         ) : (
           <Missing setting={s} put={put} />
         )}
