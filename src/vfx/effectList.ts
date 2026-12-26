@@ -10,6 +10,12 @@ export function withChanged(files: Row[], heroes: string[], changed: Iterable<st
   return [...here, ...more.map((path) => ({ path, size: 0, origin: "game", hero: null, colors: null, error: null }))];
 }
 
+/** The hero choice that stands for every effect the game has. */
+export const EVERY = "*";
+
+/** The hero to show first when the opened VPK is the game itself: picking all of them would list everything. */
+export const firstHero = (s: { whole_game?: boolean; heroes: string[]; all_heroes: string[] }, last: string | null) => (s.whole_game && !s.heroes.length ? (last ?? s.all_heroes[0] ?? null) : last);
+
 /** Another text with every change of the effect editor, and the same one after a recolor. */
 export const madeText = (changed: Iterable<{ path: string; own?: number }>) => [...changed].flatMap((x) => (x.own == null ? [] : `${x.path} ${x.own}`)).join();
 

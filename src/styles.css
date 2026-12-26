@@ -240,7 +240,7 @@ code { background: #251f31; padding: 1px 5px; border-radius: 4px; }
 /* VFX recolor */
 .vfx { display: flex; height: 100%; min-height: 0; }
 .vfx-list { width: 320px; border-right: 1px solid var(--line); padding: 10px; display: flex; flex-direction: column; min-height: 0; }
-.vfx-list ul { list-style: none; margin: 8px 0 0; padding: 0; overflow: auto; flex: 1; }
+.vfx-list ul { list-style: none; margin: 8px 0 0; padding: 0; overflow: auto; flex: 1; min-height: 120px; }
 .vfx-count { font-size: 12px; margin-top: 6px; }
 .vfx-file { width: 100%; text-align: left; background: transparent; border-color: transparent; padding: 4px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vfx-file.active { background: #282235; border-color: var(--line); }
@@ -333,7 +333,7 @@ code { background: #251f31; padding: 1px 5px; border-radius: 4px; }
 .vfx-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; background: var(--panel); max-width: 1060px; }
 .vfx-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 2px 0 12px; }
 .vfx-head h2 { margin: 0; font-size: 20px; text-transform: capitalize; }
-.vfx-heroes { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px; }
+.vfx-heroes { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 6px; flex: none; max-height: 92px; overflow-y: auto; }
 .chip { padding: 2px 10px; border-radius: 999px; font-size: 12px; }
 .chip.on { border-color: var(--accent); color: var(--accent); }
 .chip-add { font-size: 12px; padding: 2px 6px; border-radius: 999px; background: var(--bg); color: var(--text); border: 1px solid var(--line); }

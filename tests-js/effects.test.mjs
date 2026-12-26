@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { changesNothing } from "../src/vfx/color.ts";
-import { madeText, nextStep, withChanged } from "../src/vfx/effectList.ts";
+import { firstHero, madeText, nextStep, withChanged } from "../src/vfx/effectList.ts";
 import { loadLayers } from "../src/vfx/layers.ts";
 
 test("only sliders at their start change nothing", () => {
@@ -45,4 +45,12 @@ test("child effects that cannot be read are counted, once each", async () => {
   assert.deepEqual(layers.map((l) => [l.path, l.delay, l.parent]), [["root", 0, -1], ["a", 1, 0]]);
   assert.equal(unread, 2);
   await assert.rejects(loadLayers("bad", read), (e) => e === "no");
+});
+
+test("the game itself starts with one hero, never all of them", () => {
+  const game = { whole_game: true, heroes: [], all_heroes: ["astro", "haze"] };
+  assert.equal(firstHero(game, null), "astro");
+  assert.equal(firstHero(game, "haze"), "haze");
+  assert.equal(firstHero({ ...game, whole_game: false }, null), null);
+  assert.equal(firstHero({ ...game, heroes: ["haze"] }, null), null);
 });

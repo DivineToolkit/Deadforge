@@ -1176,3 +1176,18 @@ fn a_material_nobody_gave_a_picture_offers_no_undo_for_a_copy() {
     let cards = h.call("texture_cards", json!({ "path": c })).ok().clone();
     assert_eq!((&cards["picture"], &cards["picture_files"]), (&json!(false), &json!([])));
 }
+
+#[test]
+fn recolor_over_the_game_lists_nothing_until_asked_and_reads_no_file() {
+    let f = Files::new();
+    let h = Harness::new();
+    open(&h, &f, &f.game_vpk());
+    let list = |heroes: Value| h.call("vfx_list", json!({ "includeGame": true, "heroes": heroes })).ok().clone();
+    let first = list(Value::Null);
+    assert_eq!((&first["whole_game"], &first["heroes"], &first["detected"], &first["files"]), (&json!(true), &json!([]), &json!([]), &json!([])));
+    let every = list(json!(["*"]))["files"].clone();
+    let row = every.as_array().unwrap().iter().find(|r| r["path"] == "particles/hat.vpcf_c").cloned().unwrap();
+    assert_eq!((&row["path"], &row["origin"], &row["colors"]), (&json!("particles/hat.vpcf_c"), &json!("game"), &Value::Null));
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    assert_eq!(list(json!(["*"])).get("whole_game"), None);
+}

@@ -2191,7 +2191,13 @@ struct VfxList {
     /// Every known hero, to pick more from.
     all_heroes: Vec<String>,
     files: Vec<VfxFile>,
+    /// The opened VPK is the game itself: nothing in it is the creator's own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    whole_game: bool,
 }
+
+/// Among the chosen heroes: every effect of the game.
+const EVERY_EFFECT: &str = "*";
 
 /// Hero names, taken from the game's voice events. Built once and kept.
 fn known_heroes(state: &State<AppState>, layers: &Arc<Layers>) -> Vec<String> {
@@ -2219,23 +2225,27 @@ fn hero_of(path: &str, heroes: &[String]) -> Option<String> {
 
 /// Particle files for the VFX tab: the opened (custom) VPK's own and copies made in the effect editor, each already scanned for
 /// colors, so the tab fills itself. `include_game` adds the game's particles of the mod's
-/// hero(es) (or of `heroes`, when the user picked them), never the whole game.
+/// hero(es) (or of `heroes`, when the user picked them). Over the game's own archive no hero is
+/// detected and no file is read: only names are listed.
 #[tauri::command(async)]
 fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppState>) -> Result<VfxList, String> {
     let layers = open_archive(&state)?;
     let known = known_heroes(&state, &layers);
-    let detected = dl_voice::detect_heroes(layers.top().entries().iter().map(|e| e.path()), &known);
+    let whole_game = layers.opened_game();
+    let detected = if whole_game { Vec::new() } else { dl_voice::detect_heroes(layers.top().entries().iter().map(|e| e.path()), &known) };
+    let every = whole_game && heroes.as_ref().is_some_and(|h| h.iter().any(|x| x == EVERY_EFFECT));
     let heroes: Vec<String> = match heroes {
-        Some(h) => h.into_iter().filter(|x| known.contains(x)).collect(),
+        Some(h) => h.into_iter().filter(|x| known.contains(x) || (every && x == EVERY_EFFECT)).collect(),
         None => detected.clone(),
     };
     let mut files: Vec<VfxFile> = layers
         .search(".vpcf_c")
         .filter(|(_, e)| e.path().ends_with(".vpcf_c"))
         .filter_map(|(origin, e)| {
-            let mine = matches!(origin, Origin::Mod);
+            let mine = matches!(origin, Origin::Mod) && !whole_game;
             let hero = hero_of(e.path(), &heroes);
-            if !mine && !(include_game && hero.is_some()) {
+            let asked = (include_game || whole_game) && hero.is_some();
+            if !mine && !asked && !every {
                 return None;
             }
             let (colors, error) = if mine {
@@ -2249,6 +2259,7 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
             } else {
                 (None, None)
             };
+            let origin = if mine { Origin::Mod } else { Origin::Game };
             Some(VfxFile { path: e.path().to_owned(), size: e.size(), origin: origin.as_str().to_string(), hero, colors, error, only_edit: false })
         })
         .collect();
@@ -2267,7 +2278,7 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
         VfxFile { path: p.clone(), size, origin: Origin::Mod.as_str().into(), hero, colors, error, only_edit: true }
     }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(VfxList { heroes, detected, all_heroes: playable(&state, known), files })
+    Ok(VfxList { heroes, detected, all_heroes: playable(&state, known), files, whole_game })
 }
 
 /// The whole decoded particle file as JSON text, for the live preview: without its recolor, or with every edit.

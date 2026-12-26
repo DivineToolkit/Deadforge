@@ -8,17 +8,19 @@ import ColorChangeWheel from "../components/ColorChangeWheel";
 import EffectPreview from "../components/EffectPreview";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
-import { madeText, nextStep, withChanged } from "../vfx/effectList";
+import { EVERY, firstHero, madeText, nextStep, withChanged } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
 type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null; only_edit?: boolean };
-type List = { heroes: string[]; detected: string[]; all_heroes: string[]; files: Row[] };
+type List = { heroes: string[]; detected: string[]; all_heroes: string[]; files: Row[]; /** The opened VPK is the game itself. */ whole_game?: boolean };
 /** A color slot and the particle file (the effect or one of its child effects) it is in. */
 type FileSlot = ColorSlot & { file: string };
 /** An effect changed in the mod: how many colors it changed, and how many could not be written. */
 type Saved = { path: string; changed: number; skipped: number; error: string | null; hidden?: boolean; /** Changed on this page, not only in the effect editor. */ look?: boolean; /** Another number with every change of the effect editor. */ own?: number };
 
 const PAGE = 12;
+/** Rows the list shows before "Show more". */
+const ROWS = 200;
 
 export default function VfxEditor({ active, epoch }: { active: boolean; epoch: number }) {
   const [query, setQuery] = useState("");
@@ -35,6 +37,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [onlyColored, setOnlyColored] = useState(true);
   const [view, setView] = useState<"edit" | "all">("edit");
   const [page, setPage] = useState(0);
+  const [rows, setRows] = useState(ROWS);
   const [file, setFile] = useState<string | null>(null);
   const [slots, setSlots] = useState<ColorSlot[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -90,11 +93,13 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     invoke<List>("vfx_list", { includeGame: withGame, heroes: heroPick })
       .then((l) => {
         if (stale) return;
-        const last = heroPick || !withGame ? null : rememberedHero(l.all_heroes, l.detected, heroNames);
-        if (last) return setHeroPick([last]);
+        const last = heroPick || (!withGame && !l.whole_game) ? null : firstHero(l, rememberedHero(l.all_heroes, l.detected, heroNames));
+        // Only the first answer of a mod picks: an emptied choice stays empty.
+        if (!heroPick && last) return setHeroPick([last]);
         setList(l);
         setErr(null);
         setPage(0);
+        setRows(ROWS);
         setFile((cur) => {
           if (cur && l.files.some((r) => r.path === cur)) return cur;
           // Your own recolorable effect first; else the hero's first game effect.
@@ -309,17 +314,18 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     <div className="vfx">
       <aside className="vfx-list">
         <div className="step-head"><span className="step-n">1</span> Pick an effect</div>
-        <input placeholder="Search effects" value={query} onChange={(e) => (setQuery(e.target.value), setPage(0))} />
-        {withGame && (
+        <input placeholder="Search effects" value={query} onChange={(e) => (setQuery(e.target.value), setPage(0), setRows(ROWS))} />
+        {(withGame || list.whole_game) && (
           <div className="vfx-heroes">
             <span className="muted small">Hero:</span>
             {list.heroes.map((h) => (
               <button key={h} className="chip on" title="Remove this hero" onClick={() => setHeroPick(list.heroes.filter((x) => x !== h))}>
-                {heroLabel(h, heroNames)} ×
+                {h === EVERY ? "Every effect" : heroLabel(h, heroNames)} ×
               </button>
             ))}
-            <select className="chip-add" value="" onChange={(e) => e.target.value && (setHeroPick([...list.heroes, e.target.value]), rememberHero(e.target.value, heroNames))}>
+            <select className="chip-add" value="" onChange={(e) => e.target.value && (setHeroPick([...list.heroes, e.target.value]), e.target.value !== EVERY && rememberHero(e.target.value, heroNames))}>
               <option value="">+ hero</option>
+              {list.whole_game && !list.heroes.includes(EVERY) && <option value={EVERY}>Every effect in the game</option>}
               {list.all_heroes
                 .filter((h) => !list.heroes.includes(h))
                 .map((h) => (
@@ -344,7 +350,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
           </p>
         )}
         <ul>
-          {shown.slice(0, 800).map((f) => (
+          {shown.slice(0, rows).map((f) => (
             <li key={f.path}>
               <button
                 className={"vfx-file" + (f.path === file ? " active" : "")}
@@ -358,10 +364,15 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
               </button>
             </li>
           ))}
+          {shown.length > rows && (
+            <li>
+              <button className="ghost small" onClick={() => setRows(rows + ROWS)}>Show more ({shown.length - rows})</button>
+            </li>
+          )}
         </ul>
         <details className="vfx-options">
           <summary>List options</summary>
-          <label className="vfx-check"><input type="checkbox" checked={withGame} onChange={(e) => setWithGame(e.target.checked)} /> include the hero's effects from the game</label>
+          <label className="vfx-check"><input type="checkbox" checked={withGame || !!list.whole_game} disabled={list.whole_game} onChange={(e) => setWithGame(e.target.checked)} /> include the hero's effects from the game</label>
           <label className="vfx-check"><input type="checkbox" checked={onlyColored} onChange={(e) => setOnlyColored(e.target.checked)} /> hide my mod's files without colors</label>
         </details>
       </aside>
