@@ -9,6 +9,7 @@ tauri-build.workspace = true
 
 [dependencies]
 crc32fast.workspace = true
+miniz_oxide.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 serde.workspace = true

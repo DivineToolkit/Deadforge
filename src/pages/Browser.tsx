@@ -200,7 +200,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       path ??
       (await open({
         multiple: false,
-        filters: [{ name: "VPK", extensions: ["vpk"] }],
+        filters: [{ name: "Mod (.vpk, or an exported .zip)", extensions: ["vpk", "zip"] }],
       }));
     if (typeof picked !== "string") return;
     try {

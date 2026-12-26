@@ -22,6 +22,7 @@ mod golden;
 #[cfg(test)]
 mod install_tests;
 
+mod modzip;
 mod moves;
 mod packing;
 mod panorama;
@@ -1289,6 +1290,7 @@ fn open_vpk(path: String, game_path: Option<String>, discard: Option<bool>, stat
 }
 
 fn open_mod(state: &AppState, path: String, game_path: Option<String>, discard: bool) -> Result<SearchResult, String> {
+    let path = modzip::vpk_of(&path)?;
     let top = VpkArchive::open(&path).map_err(|e| e.to_string())?;
     let opened = std::path::Path::new(&path);
     let base = match game_path.filter(|g| !is_same_file(std::path::Path::new(g), opened)) {

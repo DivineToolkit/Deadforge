@@ -38,6 +38,7 @@ base64 = "0.22"
 blake3 = "1.8"
 bytes = "1"
 crc32fast = "1"
+miniz_oxide = "0.8"
 gltf = { version = "1", default-features = false, features = ["names", "utils"] }
 half = "2"
 image = { version = "0.25", default-features = false }

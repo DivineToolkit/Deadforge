@@ -642,6 +642,7 @@ dependencies = [
  "dl-voice",
  "dl-workspace",
  "image",
+ "miniz_oxide 0.8.9",
  "s2-anim",
  "s2-kv3",
  "s2-loc",
