@@ -375,7 +375,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, go
           {again > 0 && !fault && <div className="efx-note">Your change is in. It plays from the start, as going on from here would take too long.</div>}
           {loading && <div className="efx-note">Loading its textures and models…</div>}
           {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
-          {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen === "no VPK open" ? "open a mod or the game's pak01_dir.vpk first" : unseen}.</div>}
+          {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen}.</div>}
           {stuck && (
             <div className="efx-note">
               Paused: it still runs {PATIENCE} s after its end. {stuck}

@@ -1,7 +1,7 @@
 //! Getting things out: any files as a VPK of their own, mods of the library as files or one
 //! VPK, models with everything they use; and the cheap data behind thumbnails.
 
-use super::{cached, is_same_file, open_archive, view, AppState, VpkResolver};
+use super::{cached, effect, is_same_file, open_archive, view, view_of, AppState, VpkResolver};
 use dl_preview::ModelSession;
 use dl_workspace::Kind;
 use s2_vpk::{VpkArchive, VpkWriter};
@@ -220,7 +220,9 @@ pub fn model_thumb_glb(path: String, state: State<AppState>) -> Result<tauri::ip
     if let Some(p) = cached(&state, &path) {
         return Ok(tauri::ipc::Response::new(p.glb.clone()));
     }
-    let v = view(&state)?;
+    // Without a mod it is the game's.
+    let (layers, edits) = effect::layers(&state)?;
+    let v = view_of(layers, &edits);
     let bytes = v.current(&path).map_err(|e| e.to_string())?;
     let src = VpkResolver(v);
     let s = ModelSession::open(&bytes, &path, &src).map_err(|e| e.to_string())?;
