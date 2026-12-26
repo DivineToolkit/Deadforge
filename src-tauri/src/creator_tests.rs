@@ -30,7 +30,7 @@ impl Files {
         for d in [f.citadel(), f.0.join("mods"), f.addons()] {
             std::fs::create_dir_all(d.join("test-saves")).unwrap();
         }
-        f.game(vec![(LINE.into(), clip(1, 44100, -1)), (OTHER_LINE.into(), clip(1, 88200, -1))]);
+        f.game(vec![(LINE.into(), clip(1, 44100, -1)), (OTHER_LINE.into(), clip(1, 88200, -1)), ("particles/hat.vpcf_c".into(), effect([1, 2, 3]))]);
         f
     }
 
@@ -196,7 +196,7 @@ fn the_games_own_archive_packs_only_the_changes() {
     }
     // A small zip: one stored file.
     assert!(std::fs::metadata(zip).unwrap().len() < std::fs::metadata(f.game_vpk()).unwrap().len());
-    assert_eq!(paths(&f.game_vpk()).len(), 2);
+    assert_eq!(paths(&f.game_vpk()).len(), 3);
 }
 
 #[test]

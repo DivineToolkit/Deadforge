@@ -15,6 +15,7 @@ mod creator_tests;
 mod effect;
 mod effect_copy;
 mod effect_edit;
+mod effect_names;
 mod extra;
 #[cfg(test)]
 mod golden;
@@ -36,6 +37,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::ModelSession;
 use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
+use effect_names::Omit;
 use particle_edit::{Recolor, VfxEdit};
 use s2_vpk::{write_vpk, Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
@@ -1897,6 +1899,9 @@ struct PackResult {
     /// Copies of effects in the mod that nothing starts any more.
     #[serde(skip_serializing_if = "is_zero")]
     left_out: usize,
+    /// Effects of the mod left out because the game never plays them.
+    #[serde(skip_serializing_if = "is_zero")]
+    unplayed: usize,
 }
 
 /// The edits as the archive writer takes them: the bytes are copied here.
@@ -1913,15 +1918,15 @@ thread_local! {
 /// Write `out` from the opened VPK's files plus the edits (edits win), or just the edits,
 /// then read it back: a pack that does not open or fails its checksums is worse than none.
 /// The file is written next to `out` first and moved into place at the end.
-/// `omit_bundled_media` leaves out the mod's own UI images and voice (not the edits).
+/// `omit` leaves out effects, or with `true` the mod's own UI images and voice (not the edits).
 fn write_pack(
     out: &std::path::Path,
     layers: &Layers,
     edits: std::collections::BTreeMap<String, Vec<u8>>,
     only_edits: bool,
-    omit_bundled_media: bool,
+    omit: impl Into<Omit>,
 ) -> Result<(usize, usize, u64), String> {
-    write_pack_noted(out, layers, edits, only_edits, omit_bundled_media, |_| (), |tmp| std::fs::rename(tmp, out).map_err(|e| format!("{}: {e}", out.display())))
+    write_pack_noted(out, layers, edits, only_edits, omit, |_| (), |tmp| std::fs::rename(tmp, out).map_err(|e| format!("{}: {e}", out.display())))
 }
 
 /// `write_pack` that shows the checked pack to `note`, and moves it into place with `place`.
@@ -1930,15 +1935,17 @@ fn write_pack_noted(
     layers: &Layers,
     edits: std::collections::BTreeMap<String, Vec<u8>>,
     only_edits: bool,
-    omit_bundled_media: bool,
+    omit: impl Into<Omit>,
     note: impl FnOnce(&VpkArchive),
     place: impl FnOnce(&std::path::Path) -> Result<(), String>,
 ) -> Result<(usize, usize, u64), String> {
+    let omit = omit.into();
     // Edits are compared with the game's lowercase paths; spellings that differ by case merge here.
     let edits: std::collections::BTreeMap<String, Vec<u8>> = edits.into_iter().map(|(p, b)| (packing::game_path(&p), b)).collect();
     let (mut files, edited) = layers
-        .mod_files_with(edits, only_edits, |game, entry, data, edited| stock::skip(game, entry, data, omit_bundled_media && !edited))
+        .mod_files_with(edits, only_edits, |game, entry, data, edited| stock::skip(game, entry, data, omit.media && !edited))
         .map_err(|e| e.to_string())?;
+    files.retain(|(p, _)| omit.effects.is_empty() || !omit.effects.contains(&packing::game_path(p)));
     if files.is_empty() {
         return Err("Nothing to pack. No new files or changes from the game defaults.".into());
     }
@@ -1993,9 +2000,16 @@ fn packs_only_edits(layers: &Layers, edits: &dl_workspace::Files, asked: bool) -
 /// Write a VPK with the opened VPK's files plus the edits (voice and recolors; edits win), or
 /// with just the edits. The result is one `*_dir.vpk` to copy into the game's addons folder.
 #[tauri::command(async)]
-fn pack_vpk(output: String, only_edits: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<PackResult, String> {
+fn pack_vpk(
+    output: String,
+    only_edits: bool,
+    omit_bundled_media: Option<bool>,
+    leave_unplayed: Option<bool>,
+    state: State<AppState>,
+) -> Result<PackResult, String> {
     let layers = open_archive(&state)?;
-    let (edits, left_out) = effect_copy::without_left_over(&layers, &state.edits());
+    let store = state.edits();
+    let (edits, left_out) = effect_copy::without_left_over(&layers, &store);
     let only_edits = packs_only_edits(&layers, &edits, only_edits)?;
     let out = std::path::Path::new(&output);
     if !output.to_lowercase().ends_with("_dir.vpk") {
@@ -2004,8 +2018,10 @@ fn pack_vpk(output: String, only_edits: bool, omit_bundled_media: Option<bool>, 
     if is_same_file(out, &backups::opened_path(&state, &layers)) || layers.base().is_some_and(|b| is_same_file(out, b.dir_path())) {
         return Err("Choose a different output file to avoid overwriting the mod or game archive.".into());
     }
-    let (files, edited, bytes) = write_pack(out, &layers, packed(edits), only_edits, omit_bundled_media.unwrap_or(false))?;
-    Ok(PackResult { path: output, files, edited, bytes, left_out })
+    let omit = effect_names::omitted(&layers, &store, only_edits, omit_bundled_media.unwrap_or(false), leave_unplayed.unwrap_or(false))?;
+    let unplayed = omit.effects.len();
+    let (files, edited, bytes) = write_pack(out, &layers, packed(edits), only_edits, omit)?;
+    Ok(PackResult { path: output, files, edited, bytes, left_out, unplayed })
 }
 
 /// A zip holding `files` (name, bytes) without compression (VPK data barely compresses).
@@ -2077,6 +2093,9 @@ struct DmmExport {
     /// Copies of effects in the mod that nothing starts any more.
     #[serde(skip_serializing_if = "is_zero")]
     left_out: usize,
+    /// Effects of the mod left out because the game never plays them.
+    #[serde(skip_serializing_if = "is_zero")]
+    unplayed: usize,
 }
 
 /// The addon name inside a mod zip: one the game mounts, `pak01_dir.vpk` when none is given.
@@ -2090,24 +2109,33 @@ fn dmm_pak_name(name: Option<String>) -> Result<String, String> {
 
 /// Export the mod (opened VPK + every edit) as a .zip with one `pakNN_dir.vpk` inside, ready to share.
 #[tauri::command(async)]
-fn export_dmm(output: String, pak_name: Option<String>, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<DmmExport, String> {
+fn export_dmm(
+    output: String,
+    pak_name: Option<String>,
+    omit_bundled_media: Option<bool>,
+    leave_unplayed: Option<bool>,
+    state: State<AppState>,
+) -> Result<DmmExport, String> {
     let layers = open_archive(&state)?;
     if extra::is_dirty(&state) {
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
-    let (edits, left_out) = effect_copy::without_left_over(&layers, &state.edits());
+    let store = state.edits();
+    let (edits, left_out) = effect_copy::without_left_over(&layers, &store);
     let only_edits = packs_only_edits(&layers, &edits, false)?;
     let pak = dmm_pak_name(pak_name)?;
+    let omit = effect_names::omitted(&layers, &store, only_edits, omit_bundled_media.unwrap_or(false), leave_unplayed.unwrap_or(false))?;
+    let unplayed = omit.effects.len();
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let tmp = tmp_dir.join(&pak);
-    let res = write_pack(&tmp, &layers, packed(edits), only_edits, omit_bundled_media.unwrap_or(false));
+    let res = write_pack(&tmp, &layers, packed(edits), only_edits, omit);
     let out = res.and_then(|(files, edited, _)| {
         let data = std::fs::read(&tmp).map_err(|e| e.to_string())?;
         let out = std::path::Path::new(&output);
         write_stored_zip(out, &[(pak.clone(), data)])?;
         let bytes = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
-        Ok(DmmExport { path: output.clone(), files, edited, bytes, left_out })
+        Ok(DmmExport { path: output.clone(), files, edited, bytes, left_out, unplayed })
     });
     let _ = std::fs::remove_dir_all(&tmp_dir);
     out
@@ -3474,6 +3502,9 @@ struct TestResult {
     /// Copies of effects in the mod that nothing starts any more.
     #[serde(skip_serializing_if = "is_zero")]
     left_out: usize,
+    /// Effects of the mod left out because the game never plays them.
+    #[serde(skip_serializing_if = "is_zero")]
+    unplayed: usize,
     /// Where the old file was kept, when one was replaced.
     backup: Option<String>,
     /// Where the files are kept that another program put there while this was packed.
@@ -3493,7 +3524,13 @@ struct TestResult {
 
 /// Packs the opened mod with every edit into addons as `name`; over the opened file, the edits stay on the mod as it was.
 #[tauri::command(async)]
-fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, state: State<AppState>) -> Result<TestResult, String> {
+fn test_in_game(
+    name: String,
+    launch: bool,
+    omit_bundled_media: Option<bool>,
+    leave_unplayed: Option<bool>,
+    state: State<AppState>,
+) -> Result<TestResult, String> {
     let _one = held(&state.files);
     let (of, layers, store) = state.now()?;
     if !is_pak_name(&name) {
@@ -3512,6 +3549,8 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
     }
     let (edits, left_out) = effect_copy::without_left_over(&layers, &store);
     let only_edits = packs_only_edits(&layers, &edits, false)?;
+    let omit = effect_names::omitted(&layers, &store, only_edits, omit, leave_unplayed.unwrap_or(false))?;
+    let unplayed = omit.effects.len();
     let base = replacing_opened && held(&state.replaced).is_none();
     // A save that was not restored keeps its own note.
     let noted = replacing_opened && !extra::has_unloaded_save(&state, &opened);
@@ -3558,6 +3597,7 @@ fn test_in_game(name: String, launch: bool, omit_bundled_media: Option<bool>, st
         edited,
         bytes,
         left_out,
+        unplayed,
         backup,
         late: backups::listing(&late),
         put_back,
@@ -4059,6 +4099,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect_copy::ability_effect_own,
             ability_data::ability_effect_set,
             ability_data::ability_previews,
+            effect_names::pack_unplayed,
             texture_alpha,
             texture_image,
             texture_edits,

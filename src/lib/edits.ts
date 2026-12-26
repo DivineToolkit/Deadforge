@@ -10,7 +10,7 @@ import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
 import { afterPending, hasPending, onPending, setPending } from "./pending";
 import { LEFT, asOneStep, askNow, editsRunning, forgetSteps, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, undoStep } from "./undo";
-import { savedQuestion, saveOverQuestion, type OwnPack } from "./pack";
+import { savedQuestion, saveOverQuestion, unplayedQuestion, type OwnPack, type Unplayed } from "./pack";
 
 export { askNow };
 
@@ -64,6 +64,14 @@ export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: Invoke
     await allSaved();
     await finished(pack ? "Pack" : "Bring them back");
     await allSaved();
+  }
+  if (pack || cmd === "export_dmm") {
+    const more = args as { onlyEdits?: boolean };
+    const never = await coreInvoke<Unplayed>("pack_unplayed", { onlyEdits: !!more.onlyEdits });
+    if (never) {
+      if ((await ask(unplayedQuestion(never))) !== "leave") throw "Nothing was packed.";
+      args = { ...more, leaveUnplayed: true };
+    }
   }
   if (cmd === "open_vpk") {
     const r = await openingMod(() => coreInvoke<T>(cmd, args, options));
