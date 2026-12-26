@@ -484,6 +484,26 @@ pub(crate) fn is_on(v: Option<Value>) -> bool {
     v != Some(Value::Bool(true))
 }
 
+/// The file without the switches that say only what holds without them.
+pub(crate) fn without_idle_switches(mut file: ParticleFile) -> Result<ParticleFile, ValueError> {
+    for list in List::ALL {
+        for i in 0..file.system().functions(list).len() {
+            // One that cannot be read stays as it is.
+            let Ok(mut o) = file.function_mut(list, i) else { continue };
+            if o.as_ref().get(OFF)? == Some(Value::Bool(false)) {
+                o.reset(OFF)?;
+            }
+        }
+    }
+    for i in 0..file.system().children().len() {
+        let Ok(mut o) = file.child_mut(i) else { continue };
+        if o.as_ref().get(CHILD_OFF)? == Some(Value::Bool(false)) {
+            o.reset(CHILD_OFF)?;
+        }
+    }
+    Ok(file)
+}
+
 impl Op {
     /// Whether children after it stand at other places than before.
     pub(crate) fn moves_children(&self, before: &ParticleFile) -> bool {

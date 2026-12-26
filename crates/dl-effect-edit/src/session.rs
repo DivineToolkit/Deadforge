@@ -7,7 +7,7 @@ use s2_particle::validate::{validate, Report};
 use s2_particle::ParticleFile;
 use serde::{Deserialize, Serialize};
 
-use crate::op::{Change, On, Op, Original};
+use crate::op::{without_idle_switches, Change, On, Op, Original};
 use crate::refusal::{Refusal, Why};
 use crate::{checks, Files};
 
@@ -189,9 +189,22 @@ impl Session {
             notes.extend(checks::overwritten(&file));
         }
         let (bytes, file) = write(&file)?;
-        let mut changes = self.now.changes.clone();
-        changes.extend(made.into_iter().map(Arc::new));
-        Ok(Planned { label: label.to_owned(), start: self.start_hash.clone(), state: State { bytes, changes }, file, report, changed: true, notes })
+        let (state, file) = match self.back_at_start(&file) {
+            Some(start) => (State { bytes: self.start.clone(), changes: Vec::new() }, start),
+            None => {
+                let mut changes = self.now.changes.clone();
+                changes.extend(made.into_iter().map(Arc::new));
+                (State { bytes, changes }, file)
+            }
+        };
+        Ok(Planned { label: label.to_owned(), start: self.start_hash.clone(), state, file, report, changed: true, notes })
+    }
+
+    /// The file it started from, when `file` differs from it at most in switches that change nothing.
+    fn back_at_start(&self, file: &ParticleFile) -> Option<ParticleFile> {
+        let start = read(&self.start).ok()?;
+        let [a, b] = [&start, file].map(|f| without_idle_switches(f.clone()));
+        same_values(&a.ok()?.document().root, &b.ok()?.document().root).then_some(start)
     }
 
     /// Makes a planned step. It must be the last one planned from the state there is now.

@@ -51,7 +51,7 @@ const PLACERS: [&str; 24] = [
     "C_INIT_RingWave",
 ];
 /// Classes that later put particles somewhere of their own.
-const MOVERS: [&str; 13] = [
+const MOVERS: [&str; 14] = [
     "C_OP_LockPoints",
     "C_OP_LockToPointList",
     "C_OP_LockToSavedSequentialPath",
@@ -60,6 +60,7 @@ const MOVERS: [&str; 13] = [
     "C_OP_MovementMaintainOffset",
     "C_OP_MovementMoveAlongSkinnedCPSnapshot",
     "C_OP_MovementPlaceOnGround",
+    "C_OP_MovementRigidAttachToCP",
     "C_OP_MovementRotateParticleAroundAxis",
     "C_OP_MovementSkinnedPositionFromCPSnapshot",
     "C_OP_MoveToHitbox",
@@ -67,11 +68,14 @@ const MOVERS: [&str; 13] = [
     "C_OP_SetToCP",
 ];
 /// These write the place only to carry particles along with their point or bone.
-const CARRIERS: [&str; 3] = ["C_OP_LockToBone", "C_OP_MovementRigidAttachToCP", "C_OP_PositionLock"];
+const CARRIERS: [&str; 2] = ["C_OP_LockToBone", "C_OP_PositionLock"];
 /// Below behavior version 6: initializers before this position are skipped when what they write is set already; all of
 /// them when it is negative or not there.
 const LIMIT: &str = "m_nFirstMultipleOverride_BackwardCompat";
 const LIMITED: i64 = 6;
+/// The look of a status effect: fixed places do nothing useful there.
+const LOOK: &str = "C_INIT_StatusEffectCitadel";
+const AT_ONCE: &str = "m_nInitialParticles";
 const MOST: &str = "m_nMaxParticles";
 /// Fields of the placers that also set particles going.
 const SPEEDS: [&str; 15] = [
@@ -118,6 +122,10 @@ pub struct PlacesView {
     pub is_counted: bool,
     /// The file had them when it was opened, so what was there before is not known.
     pub is_from_file: bool,
+    /// It makes the look of a status effect, where places may do nothing.
+    pub is_look: bool,
+    /// Particles that are there before the first is emitted: they get the first places too.
+    pub at_once: i64,
 }
 
 /// One part that is on.
@@ -322,7 +330,12 @@ impl Session {
         let fixed = own.and_then(|(_, o)| o.fixed);
         let point = fixed.as_ref().map(|p| p.point).or_else(|| others.iter().find_map(|p| p.point)).unwrap_or(0);
         let others = others.iter().map(|p| p.index).collect();
-        PlacesView { fixed, point, others, movers: self.movers(), fast, is_counted: self.counted().is_some(), is_from_file }
+        let is_look = functions
+            .iter()
+            .filter_map(|e| e.function())
+            .any(|f| f.class() == LOOK && f.typed().is_ok_and(|o| is_on(o.get("m_bDisableOperator").ok().flatten())));
+        let at_once = self.whole(AT_ONCE).unwrap_or(0);
+        PlacesView { fixed, point, others, movers: self.movers(), fast, is_counted: self.counted().is_some(), is_from_file, is_look, at_once }
     }
 
     /// The changes that make new particles start at `to` and nowhere else. Another number of places also sets how many come.
@@ -411,7 +424,12 @@ impl Session {
     }
 
     fn most(&self) -> Option<i64> {
-        match self.file().system().typed().ok().and_then(|o| field(o, MOST)) {
+        self.whole(MOST)
+    }
+
+    /// A whole number of the effect itself.
+    fn whole(&self, name: &str) -> Option<i64> {
+        match self.file().system().typed().ok().and_then(|o| field(o, name)) {
             Some(Field::Int { value }) => Some(value),
             _ => None,
         }

@@ -13,7 +13,7 @@ fn to(at: &[[f64; 3]]) -> Places {
 }
 
 fn view(fixed: Option<Places>, others: Vec<usize>) -> PlacesView {
-    PlacesView { fixed, point: 0, others, movers: vec![], fast: vec![], is_counted: true, is_from_file: false }
+    PlacesView { fixed, point: 0, others, movers: vec![], fast: vec![], is_counted: true, is_from_file: false, is_look: false, at_once: 0 }
 }
 
 fn away(s: &mut Session) {
@@ -21,13 +21,9 @@ fn away(s: &mut Session) {
     s.apply("away", ops, &files()).unwrap();
 }
 
-/// `s` is `f` again, with a switch written out.
+/// `s` is `f` again.
 fn as_it_was(s: &Session, f: &ParticleFile) {
-    let mut o = session_of(f, Starts::ByGame);
-    let turn = |enabled| Op::Turn { target: part(List::Initializers, 0, SPHERE), enabled };
-    o.apply("off", vec![turn(false)], &files()).unwrap();
-    o.apply("on", vec![turn(true)], &files()).unwrap();
-    assert!(same_effect(s.bytes(), o.bytes()));
+    assert!(same_effect(s.bytes(), session_of(f, Starts::ByGame).bytes()) && !s.is_changed());
 }
 
 fn number(f: &mut ParticleFile, list: List, i: usize, field: &str, v: f64) {
@@ -205,13 +201,61 @@ fn a_speed_that_goes_with_a_part_is_told() {
 
 #[test]
 fn what_carries_particles_along_keeps_them_on_their_places() {
-    for class in ["C_OP_PositionLock", "C_OP_LockToBone", "C_OP_MovementRigidAttachToCP"] {
+    for class in ["C_OP_PositionLock", "C_OP_LockToBone"] {
         let parts = [(List::Emitters, "C_OP_InstantaneousEmitter"), (List::Operators, "C_OP_BasicMovement"), (List::Operators, class)];
         let mut s = session_of(&file(&parts, &[]), Starts::ByGame);
         put(&mut s, &to(&THREE));
         assert!(s.doc().places.movers.is_empty(), "{class}");
         near(&born(&s, &[], 9), &THREE);
     }
+}
+
+/// 1801E55C0: puts each particle at the point plus an attribute. The simulator does not play it, so only its name is checked.
+#[test]
+fn a_rigid_attachment_is_named_as_a_mover() {
+    let parts = [(List::Emitters, "C_OP_InstantaneousEmitter"), (List::Operators, "C_OP_MovementRigidAttachToCP")];
+    let mut s = session_of(&file(&parts, &[]), Starts::ByGame);
+    put(&mut s, &to(&THREE));
+    assert_eq!(s.doc().places.movers, [0]);
+}
+
+#[test]
+fn where_places_may_not_hold_is_told() {
+    const LOOK: &str = "C_INIT_StatusEffectCitadel";
+    let mut f = wide();
+    f.insert_function(List::Initializers, 1, LOOK).unwrap();
+    f.definition_mut().unwrap().set("m_nInitialParticles", &Value::Int(2)).unwrap();
+    let mut s = session_of(&f, Starts::ByGame);
+    let p = s.doc().places;
+    assert!(p.is_look && p.at_once == 2);
+    s.apply("off", vec![Op::Turn { target: part(List::Initializers, 1, LOOK), enabled: false }], &files()).unwrap();
+    assert!(!s.doc().places.is_look);
+}
+
+#[test]
+fn back_at_the_start_nothing_counts_as_changed() {
+    let mut s = session_of(&wide(), Starts::ByGame);
+    let turn = |enabled| Op::Turn { target: part(List::Initializers, 0, SPHERE), enabled };
+    put(&mut s, &to(&THREE));
+    assert!(s.is_changed() && !s.changes().is_empty());
+    let p = s.plan("away", s.unplace().unwrap(), &files()).unwrap();
+    assert!(p.is_change() && p.is_back() && p.count() == 0);
+    s.commit(p);
+    assert!(!s.is_changed() && s.changes().is_empty() && s.saved().is_empty());
+    // The steps are still there to go through.
+    s.undo().unwrap();
+    assert_eq!(s.doc().places.fixed, Some(to(&THREE)));
+    s.redo().unwrap();
+    assert!(!s.is_changed());
+    s.apply("off", vec![turn(false)], &files()).unwrap();
+    assert!(s.is_changed());
+    s.apply("on", vec![turn(true)], &files()).unwrap();
+    assert!(!s.is_changed());
+    // Another change stays one.
+    s.apply("most", vec![most(50)], &files()).unwrap();
+    put(&mut s, &to(&THREE));
+    away(&mut s);
+    assert!(s.is_changed() && !s.saved().is_empty());
 }
 
 #[test]

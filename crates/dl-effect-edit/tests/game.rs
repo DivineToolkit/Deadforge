@@ -407,7 +407,7 @@ fn places_go_into_game_files() {
     let (game, names) = game();
     let to = Places { at: vec![[0.0, 10.0, 0.0], [5.0, 0.0, 0.5], [0.0, -10.0, 99.0]], point: 0, again: true };
     let (mut done, mut had, mut refused) = (0, Vec::new(), BTreeMap::<String, usize>::new());
-    let (mut old, mut seen, mut astray) = (0, 0, Vec::new());
+    let (mut old, mut seen, mut still, mut astray) = (0, 0, Vec::new(), Vec::new());
     for (i, path) in names.iter().enumerate() {
         let Ok(mut s) = Session::open(path, game.read(path).unwrap().into(), Starts::ByGame) else { continue };
         let is_old = s.file().system().behavior_version() < 6;
@@ -445,8 +445,13 @@ fn places_go_into_game_files() {
         let (was, is) = (on(&before), on(&s.doc()));
         // Without another placer the part that puts them on the point stays.
         assert!(is == was || before.places.others.is_empty() && is.len() == was.len() + 1, "{path}: {was:?} {is:?}");
+        // Without another placer one was put in for good.
+        if s.is_changed() && !before.places.others.is_empty() {
+            still.push(path);
+        }
         done += 1;
     }
+    println!("{} still count as changed: {:#?}", still.len(), &still[..still.len().min(9)]);
     println!("{done} files; refused {refused:#?}; {} had places: {had:#?}", had.len());
     println!("{old} old ones, {seen} of them gave particles; not on their places: {astray:#?}");
     assert!(done > 2500 && refused.is_empty());
