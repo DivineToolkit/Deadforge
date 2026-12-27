@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use s2_particle::typed::TransformInput;
+use s2_particle::typed::{FloatInput, FloatMap, FloatSource, TransformInput};
 
 use super::*;
 
@@ -63,6 +63,19 @@ fn a_plan_says_what_comes_along_and_what_is_needed() {
     let b = Branch::read(HOST, &m, LEAD).unwrap();
     let n = &b.plan(&below_nine, None, &m, LEAD).unwrap().needs;
     assert_eq!((n[0].point, n[0].host, n[0].best), (9, Some(Has::Given), Fix::Same));
+}
+
+#[test]
+fn numbers_take_no_place() {
+    let mut m = theirs();
+    let mut f = file(&[(List::Emitters, "C_OP_ContinuousEmitter")], &[]);
+    let from = FloatInput { source: FloatSource::ControlPoint { control_point: 9, component: 0 }, map: FloatMap::Direct };
+    f.function_mut(List::Emitters, 0).unwrap().set("m_flEmissionDuration", &Value::FloatInput(from)).unwrap();
+    m.0.insert(FROM.into(), f.write().unwrap());
+    let n = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, None, &m, LEAD).unwrap().needs.remove(0);
+    // The host has a place at 9, and may have either at 3.
+    assert_eq!((n.point, n.is_value, n.host, n.others), (9, true, None, vec![3]));
+    assert_eq!((n.best, n.by), (Fix::Fixed { value: [1.0; 3] }, vec![("C_OP_ContinuousEmitter".into(), "m_flEmissionDuration".into())]));
 }
 
 #[test]

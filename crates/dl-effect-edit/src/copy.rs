@@ -106,6 +106,20 @@ fn load(path: &str, files: &dyn Files) -> Option<Effect> {
     Effect::load(path.trim_end_matches("_c"), |n| ParticleFile::read(&files.read(&compiled(n))?).ok(), EffectLimits::default()).ok()
 }
 
+/// A control point of the new effect.
+#[derive(Debug, Clone, Copy)]
+struct There {
+    has: Has,
+    /// It takes numbers from the point, or a place; `None` when either may be there.
+    is_value: Option<bool>,
+}
+
+impl There {
+    fn fits(&self, need: &Need) -> bool {
+        self.is_value.is_none_or(|v| v == need.is_value())
+    }
+}
+
 /// The effects a file names: children, those that are off too, and what stands in for it.
 fn named(f: &ParticleFile) -> Vec<String> {
     f.system().references().iter().filter(|r| r.extension() == Some("vpcf")).map(|r| compiled(r.name)).collect()
@@ -138,12 +152,13 @@ impl Branch {
         self.files.iter().map(|(p, _)| p.as_str())
     }
 
-    /// The control points a renumbering of the whole copy can take `point` to.
-    fn others(&self, point: i64, host: &BTreeMap<i64, Has>) -> Vec<i64> {
+    /// The control points a renumbering of the whole copy can take the needed one to.
+    fn others(&self, need: &Need, host: &BTreeMap<i64, There>) -> Vec<i64> {
+        let point = need.point as i64;
         let points = |f: &ParticleFile| f.system().points().unwrap_or_default().into_iter().map(|u| u.point);
         let used: BTreeSet<i64> = self.files.iter().flat_map(|(_, f)| points(f)).collect();
         let follows = |to: i64| self.files.iter().all(|(_, f)| f.clone().renumber_points(&[(point, to)]).is_ok());
-        host.keys().copied().filter(|to| !used.contains(to) && follows(*to)).collect()
+        host.iter().filter(|(to, t)| t.fits(need) && !used.contains(*to) && follows(**to)).map(|(to, _)| *to).collect()
     }
 
     /// The numbers a point had where the emitter was made, or usual ones.
@@ -192,7 +207,7 @@ impl Branch {
                 .collect();
             by.sort_unstable();
             by.dedup();
-            let has = there.get(&point).copied();
+            let has = there.get(&point).filter(|t| t.fits(n)).map(|t| t.has);
             let fixed = (!carried).then(|| self.usual(n));
             let best = match fixed {
                 Some(value) if has.is_none() => Fix::Fixed { value },
@@ -207,7 +222,7 @@ impl Branch {
                 by,
                 host: has,
                 was_set: was.contains(&point),
-                others: self.others(point, &there),
+                others: self.others(n, &there),
                 fixed,
                 best,
             });
@@ -233,11 +248,11 @@ impl Branch {
     }
 
     /// The control points a new child of the host would find.
-    fn supply(&self, host: &Host<'_>, group: i64, files: &dyn Files) -> BTreeMap<i64, Has> {
+    fn supply(&self, host: &Host<'_>, group: i64, files: &dyn Files) -> BTreeMap<i64, There> {
         let mut all = BTreeMap::new();
         let Some(root) = load(host.root, files) else { return all };
         for n in root.needs() {
-            all.insert(n.point as i64, Has::Given);
+            all.insert(n.point as i64, There { has: Has::Given, is_value: Some(n.is_value()) });
         }
         // Without its place in the root, the file alone says what it sets.
         let at = root.systems().iter().position(|s| compiled(&s.name) == host.path);
@@ -245,8 +260,8 @@ impl Branch {
             Some(i) => points_of(&root.given(i, group as i32)),
             None => load(host.path, files).map_or(BTreeSet::new(), |e| points_of(&e.given(0, group as i32))),
         };
-        all.extend(given.into_iter().map(|p| (p, Has::Set)));
-        all.insert(0, Has::Given);
+        all.extend(given.into_iter().map(|p| (p, There { has: Has::Set, is_value: None })));
+        all.insert(0, There { has: Has::Given, is_value: Some(false) });
         all
     }
 
