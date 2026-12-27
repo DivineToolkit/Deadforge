@@ -14,8 +14,8 @@ export const readTree = (path: string) => invoke<Node & { uses: Use[]; uses_faul
 /** `inexact` plays with stand-in random numbers when the game's are not found; `by`: as this use of it; `hero`: on this
  *  one, "" for nobody, null for the one whose ability that is. */
 export const openEffect = (path: string, inexact: boolean, by: Use | null, hero: string | null) => invoke<EffectInfo>("effect_open", { path, inexact, by, hero });
-/** The effect with everything it starts. */
-export const openTogether = (path: string, inexact: boolean, by: Use | null, hero: string | null) => invoke<JointInfo>("effect_open_together", { path, inexact, by, hero });
+/** The effect with everything it starts. `part`: only the system at that place is shown, with what it starts. */
+export const openTogether = (path: string, inexact: boolean, by: Use | null, hero: string | null, part: number[] = []) => invoke<JointInfo>("effect_open_together", { path, inexact, by, hero, part });
 /** A model of the open mod or the game, with small textures. */
 export const fetchModel = (path: string) => invoke<ArrayBuffer>("model_thumb_glb", { path });
 /** Beside the effect that plays, for a small picture; it lasts until the next one. */

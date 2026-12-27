@@ -12,13 +12,13 @@ import EffectStage from "../effects/EffectStage";
 import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
 import type { Fit } from "../effects/fit";
-import { madeAlike, nothingSeen, nothingTogether, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
+import { madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectName, type EffectFile } from "../effects/list";
 import { Live } from "../effects/live";
 import type { Hand } from "../effects/points";
 import { forgetStills } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
-import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
+import { homesOf, leftOut, placeIn, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
 import { useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { memory, remember } from "../lib/settings";
@@ -27,13 +27,15 @@ import "../effects/effects.css";
 /** What is open: an effect, the way down to one of its systems, whether that plays with what it starts, and as which use
  *  of the game: the first when none is chosen, the file alone for -1. `hero`: on whom, "" for nobody; when none is
  *  chosen, on the one whose ability it is. */
-type At = { path: string; place: number[]; together: boolean; use?: number; hero?: string };
+type At = { path: string; place: number[]; together: boolean; use?: number; hero?: string; /** All of the effect plays, and only the system at `place` is seen. */ inside?: boolean; /** The effect that was picked, when it plays inside another. */ picked?: string };
 type Root = Node & { uses: Use[]; uses_fault: string | null };
 /** `again`: the same as before, after an edit. */
 type Open = { at: At; tree: Root; info: EffectInfo | null; joint: JointInfo | null; again?: boolean };
 /** The same effect, played the same way. */
-const sameAt = (a: At, b: At) => a.path === b.path && placeKey(a.place) === placeKey(b.place) && a.together === b.together && a.use === b.use && a.hero === b.hero;
+const sameAt = (a: At, b: At) => a.path === b.path && placeKey(a.place) === placeKey(b.place) && a.together === b.together && a.use === b.use && a.hero === b.hero && !a.inside === !b.inside;
 
+/** Effects looked at to play one inside. */
+const MOST_HOMES = 8;
 const NOTHING_OFF: Off[] = [];
 const NOTHING_PLACED: Hand = {};
 
@@ -88,7 +90,12 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       const place = at.place.slice(0, way.length - 1);
       const path = way[way.length - 1].path;
       const by = useOf(root.uses, at.use);
-      const [info, joint] = at.together ? [null, await openTogether(path, inexact.current, by, at.hero ?? null)] : [await openEffect(path, inexact.current, by, at.hero ?? null), null];
+      const inside = at.inside && place.length > 0;
+      const [info, joint] = inside
+        ? [null, await openTogether(root.path, inexact.current, by, at.hero ?? null, place)]
+        : at.together
+          ? [null, await openTogether(path, inexact.current, by, at.hero ?? null)]
+          : [await openEffect(path, inexact.current, by, at.hero ?? null), null];
       if (mine !== turn.current) return;
       session.current = (joint ?? info)!.session;
       const before = last.current;
@@ -106,9 +113,9 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       }
       setBroken(false);
       setFault(null);
-      setPicked({ ...at, place });
-      setOpen({ at: { ...at, place }, tree: root, info, joint, again });
-      remember({ effect: at.path });
+      setPicked({ ...at, place, inside });
+      setOpen({ at: { ...at, place, inside }, tree: root, info, joint, again });
+      remember({ effect: at.picked ?? at.path });
     } catch (e) {
       if (mine !== turn.current) return;
       // It may still play when only the tree of the new one could not be read.
@@ -121,7 +128,23 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     }
     setBusy(false);
   }, []);
-  const openPath = useCallback((path: string) => void go({ path, place: [], together: false }), [go]);
+  const named = useMemo(() => new Set(abilities.flatMap((a) => a.effects)), [abilities]);
+  /** What only others start plays inside the first of them that does: they give it its control points. */
+  const openPath = useCallback(
+    async (path: string) => {
+      const mine = ++turn.current;
+      const homes = known && !named.has(path) ? homesOf(path, known, named) : [];
+      if (homes.length) setBusy(true);
+      for (const home of homes.slice(0, MOST_HOMES)) {
+        const root = await readTree(home).catch(() => null);
+        if (mine !== turn.current) return;
+        const place = root && placeIn(root, path);
+        if (place) return void go({ path: home, place, together: false, inside: true, picked: path }, root);
+      }
+      void go({ path, place: [], together: false });
+    },
+    [go, known, named],
+  );
 
   // Another mod, or an edit made on another page: the open effect may have changed.
   const old = useRef<"edited" | "another" | null>(null);
@@ -223,6 +246,10 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const way = tree ? wayTo(tree, place) : [];
   const node = way.length ? way[way.length - 1] : null;
   const path = node?.path ?? picked?.path;
+  const inside = !!open?.at.inside;
+  const within = !!tree && place.length > 0 && !leftOut(tree, place);
+  const homes = useMemo(() => (path && known && !place.length && !named.has(path) ? homesOf(path, known, named) : []), [path, known, place, named]);
+  const starter = within ? tree!.path : homes[0];
   // Systems that would play together with this one.
   const others = useMemo(() => (node ? rowsOf(node).filter((r) => r.place.length && !leftOut(node, r.place)).length : 0), [node]);
   const systems = useMemo(() => new Map(joint?.members.map((m, i) => [placeKey(m.place), i])), [joint]);
@@ -247,7 +274,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           <p className="efx-none vfx-err">{listFault}</p>
         </div>
       ) : list ? (
-        <EffectList files={files} picked={picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} abilities={abilities} heroes={names} />
+        <EffectList files={files} picked={picked?.picked ?? picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} abilities={abilities} heroes={names} />
       ) : (
         <div className="efx-list">
           <p className="efx-none muted">
@@ -262,7 +289,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               <nav className="efx-way" aria-label="The effects that start this one">
                 {way.slice(0, -1).map((n, i) => (
                   <span key={i}>
-                    <button className="efx-link" disabled={busy} title={n.path} onClick={() => void go({ ...open!.at, place: place.slice(0, i), together: false }, tree!)}>
+                    <button className="efx-link" disabled={busy} title={n.path} onClick={() => void go({ ...open!.at, place: place.slice(0, i), together: false, inside: false, picked: undefined }, tree!)}>
                       {effectName(n.path)}
                     </button>
                     <ChevronRight size={13} />
@@ -273,20 +300,33 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             <h1>{effectName(path!)}</h1>
             {play && !busy && <EffectBadge verdict={word} info={play} />}
             {busy && <Loader2 size={15} className="spin" />}
-            {others > 0 && (
+            {(others > 0 || starter) && (
               <span className="seg efx-mode" role="group" aria-label="What plays">
-                <button className={joint ? "" : "on"} aria-pressed={!joint} disabled={busy} onClick={() => joint && void go({ ...open!.at, together: false }, tree!)}>
+                <button className={joint ? "" : "on"} aria-pressed={!joint} disabled={busy} onClick={() => joint && void go({ ...open!.at, together: false, inside: false }, tree!)}>
                   This system alone
                 </button>
-                <button
-                  className={joint ? "on" : ""}
-                  aria-pressed={!!joint}
-                  disabled={busy}
-                  title="Plays it with everything it starts, as the game does"
-                  onClick={() => !joint && void go({ ...open!.at, together: true }, tree!)}
-                >
-                  Together with {others} more
-                </button>
+                {others > 0 && (
+                  <button
+                    className={joint && !inside ? "on" : ""}
+                    aria-pressed={!!joint && !inside}
+                    disabled={busy}
+                    title="Plays it with everything it starts, as the game does"
+                    onClick={() => (!joint || inside) && void go({ ...open!.at, together: true, inside: false }, tree!)}
+                  >
+                    Together with {others} more
+                  </button>
+                )}
+                {starter && (
+                  <button
+                    className={inside ? "on" : ""}
+                    aria-pressed={inside}
+                    disabled={busy}
+                    title={`${effectName(starter)} starts it in the game and tells it where to stand. All of that plays, and only this part is shown`}
+                    onClick={() => !inside && (within ? void go({ ...open!.at, together: false, inside: true }, tree!) : void openPath(path!))}
+                  >
+                    Inside its effect
+                  </button>
+                )}
               </span>
             )}
             <span className="muted small efx-path">{path}</span>
@@ -315,10 +355,10 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       </div>
       {tree && open && (
         <aside className="efx-report" key={open.at.path}>
-          <EffectEditor root={tree} place={place} infos={joint?.members ?? (info ? [info] : [])} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} />
+          <EffectEditor root={tree} place={place} infos={joint ? shownMembers(joint) : info ? [info] : []} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} />
           {play && !fault && (
             <EffectReport
-              key={`report ${path}/${!!joint}`}
+              key={`report ${path}/${!!joint}/${inside}`}
               verdict={word}
               info={info}
               joint={joint}
@@ -344,8 +384,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             hero={hero}
             place={place}
             busy={busy}
-            open={(to) => void go({ ...open.at, place: to, together: false }, tree)}
-            together={joint && { from: place, systems, shown, setShown, live }}
+            open={(to) => void go({ ...open.at, place: to, together: false, inside: false, picked: undefined }, tree)}
+            together={joint && { from: inside ? [] : place, only: joint.part, systems, shown, setShown, live }}
             parents={parents}
             openPath={openPath}
           />

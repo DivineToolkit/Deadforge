@@ -39,6 +39,24 @@ export function leftOut(root: Node, place: number[]): string | null {
   return null;
 }
 
+/** The effects from which the game starts one, the likeliest first: those that an ability names, then those that nothing starts. */
+export function homesOf(path: string, known: Map<string, Known>, named: Set<string>): string[] {
+  const [seen, homes] = [new Set([path]), [] as string[]];
+  for (let below = [path]; below.length; ) {
+    const above = [...new Set(below.flatMap((p) => known.get(p)?.parents ?? []))].filter((p) => !seen.has(p));
+    above.forEach((p) => seen.add(p));
+    homes.push(...above.filter((p) => named.has(p) || !known.get(p)?.parents.length));
+    below = above;
+  }
+  return [...homes.filter((p) => named.has(p)), ...homes.filter((p) => !named.has(p))];
+}
+
+/** Where the effect at `root` plays `path` before it is told to end; null when it does not. */
+export function placeIn(root: Node, path: string): number[] | null {
+  const plays = ({ node, place }: Row) => node.path === path && place.length > 0 && !leftOut(root, place) && !wayTo(root, place).some((n) => n.end_cap);
+  return rowsOf(root).find(plays)?.place ?? null;
+}
+
 /** How a system draws. */
 export type Kind = "sprites" | "ropes" | "trails" | "models" | "starts";
 export const KINDS: Record<Kind, string> = {

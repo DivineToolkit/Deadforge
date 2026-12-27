@@ -175,7 +175,7 @@ test("the badge tells a small difference from one that is seen", () => {
 
 test("an effect with what it starts is judged by all its systems", () => {
   const counts = { exact: 9, about: 0, unsure: 0, missing: 0, off: 1 };
-  const joint = (more = {}) => ({ ...info(), exact: false, counts, lowered: [], unproven: [], missing: [], system: [], members: [], ...more });
+  const joint = (more = {}) => ({ ...info(), exact: false, counts, lowered: [], unproven: [], missing: [], system: [], part: [], members: [], ...more });
   const lowered = (state, reason) => ({ class: "C_OP_New", state, reason, parts: 2 });
   assert.equal(verdict(joint({ exact: true }), false), "exact");
   assert.equal(verdict(joint({ exact: true }), true), "edited");
@@ -218,7 +218,7 @@ test("an empty picture has a reason", () => {
 test("an empty picture of several systems has a reason too", () => {
   const lists = (r, e = "exact") => [{ name: "Emitters", parts: [part("E", e)] }, { name: "Renderers", parts: r ? [part("C_OP_RenderSprites", r)] : [] }];
   const member = (place, r, more = {}) => ({ path: "a", place, delay: 0, at_end: false, lists: lists(r), ...more });
-  const why = (members, more = {}) => nothingTogether({ ...info({ probe: unseen, ...more }), members });
+  const why = (members, more = {}) => nothingTogether({ part: [], ...info({ probe: unseen, ...more }), members });
   const root = member([], null);
   assert.equal(why([root], { probe: { ...unseen, most_drawn: 1 } }), null);
   assert.match(why([root]), /None of its systems draws/);
@@ -228,6 +228,7 @@ test("an empty picture of several systems has a reason too", () => {
   assert.match(why([root, member([0], null, { delay: 4 }), member([0, 1], "exact", { delay: 2.5 })]), /only after 6.5 s/);
   assert.match(why([root, member([0], "exact")], { points: [point(4)] }), /wait for the ability, which sets control point 4/);
   assert.match(why([root, member([0], "exact")], { points: [{ ...point(4), from: "file" }] }), /reason is not known here/);
+  assert.match(why([root, member([0], null), member([1], "exact")], { part: [0] }), /None of its systems draws/, "what draws beside it does not count");
 });
 
 test("sprites without a number are explained", () => {

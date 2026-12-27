@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ALL_SHOWN, allShown, isShown, placeKey, toggled } from "../src/effects/shown.ts";
-import { isKind, leftOut, namesClass, readIndex, rowsOf, wayTo } from "../src/effects/tree.ts";
+import { homesOf, isKind, leftOut, namesClass, placeIn, readIndex, rowsOf, wayTo } from "../src/effects/tree.ts";
 
 const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, delay: 0, counts: {}, draws: [], plays: "fully", children, ...more });
 const root = node("a", [node("b", [node("c"), node("d", [node("g", [], { end_cap: true })], { end_cap: true })]), node("e", [node("f")], { disabled: true })]);
@@ -43,4 +43,12 @@ test("the index says who starts an effect and what it is made of", () => {
 test("a class is found by its full name or its short one", () => {
   const own = ["C_OP_PositionLock"];
   assert.deepEqual(["c_op_positionlock", "c_op_position", "positionlock", "position", "lock"].map((w) => namesClass(w, own)), [true, true, true, false, false]);
+});
+
+test("what only others start plays inside the likeliest of them", () => {
+  const of = (parents) => ({ classes: [], plays: "fully", parents });
+  const known = new Map(Object.entries({ kid: of(["mid", "loop"]), loop: of(["kid"]), mid: of(["top", "cast"]), cast: of(["set"]), top: of([]), set: of([]) }));
+  assert.deepEqual(homesOf("kid", known, new Set(["cast"])), ["cast", "top", "set"], "one an ability names comes first");
+  assert.deepEqual([homesOf("top", known, new Set()), homesOf("gone", known, new Set())], [[], []]);
+  assert.deepEqual(["c", "a", "f", "d", "x"].map((p) => placeIn(root, p)), [[0, 0], null, null, null, null], "not itself, nor what is off or waits for the end");
 });

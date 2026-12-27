@@ -459,10 +459,12 @@ pub struct Lowered {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct JointInfo {
     pub table: Table,
+    /// The [`Member::place`] of the system that is shown with what it starts; all when empty.
+    pub part: Vec<usize>,
     /// Every system runs as in the game, with the game's checked numbers.
     pub exact: bool,
     pub members: Vec<Member>,
-    /// The parts of all systems.
+    /// The parts of all systems that are shown.
     pub counts: Counts,
     /// Why some of those parts are not as in the game.
     pub lowered: Vec<Lowered>,

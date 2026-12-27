@@ -215,13 +215,15 @@ pub fn effect_open(path: String, inexact: bool, by: Option<driving::Use>, hero: 
     })
 }
 
-/// Opens an effect and starts it with everything it starts in the game.
+/// Opens an effect and starts it with everything it starts in the game. `part`: only the system there is shown, with what
+/// that one starts.
 #[tauri::command(async)]
 pub fn effect_open_together(
     path: String,
     inexact: bool,
     by: Option<driving::Use>,
     hero: Option<String>,
+    part: Vec<usize>,
     state: State<AppState>,
 ) -> Result<Opened<JointInfo>, String> {
     play(&state, || {
@@ -229,7 +231,7 @@ pub fn effect_open_together(
         let (hero, body) = self::hero(&state, &r.files, hero.as_deref(), by.as_ref()).unzip();
         let body = body.flatten();
         let role = Role { by: by.as_ref(), on: body.as_ref() };
-        let mut joint = Joint::open(&path, r.files, r.tables, r.why, role)?;
+        let mut joint = Joint::open_part(&path, &part, r.files, r.tables, r.why, role)?;
         Ok((joint.play()?, hero, joint.info))
     })
 }

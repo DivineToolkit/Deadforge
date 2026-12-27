@@ -255,7 +255,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     if let Some(l) = lists.last_mut() {
         mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
     }
-    Opened { system: System { props, first }, lists, renderers }
+    Opened { system: System { props, first, seen: true }, lists, renderers }
 }
 
 /// Whether models have their turn among the sprites (particles `2E91F0`, `2E8BC0`): some always, others when they ask for it or
@@ -393,6 +393,12 @@ pub struct Joint {
 
 impl Joint {
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Joint, String> {
+        Self::open_part(path, &[], files, tables, why, role)
+    }
+
+    /// Plays all of the effect at `path`, but shows and judges only the system at `part`, a [`Member::place`], and what that
+    /// one starts. So it stands and moves as the game has it.
+    pub fn open_part(path: &str, part: &[usize], files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Joint, String> {
         // Says why, when the effect itself cannot be read.
         read(path, &*files)?;
         let whole = Whole::load(path, |path| read(path, &*files).ok(), |path| snapshot(path, &*files))?;
@@ -416,13 +422,22 @@ impl Joint {
             let above = s.parent.and_then(|p| Some((placed.get(p)?, members.get(p)?)));
             let mut known = above.map(|(p, _)| p.clone()).unwrap_or_default();
             points::add_parts(&mut known, own.places.clone().into_iter().chain(whole.given(i)));
-            let place = above.map(|(_, m)| m.place.iter().copied().chain([s.child]).collect()).unwrap_or_default();
-            own.beyond(&known).into_iter().for_each(|p| points.merge(p));
+            let place: Vec<usize> = above.map(|(_, m)| m.place.iter().copied().chain([s.child]).collect()).unwrap_or_default();
+            let seen = place.starts_with(part);
+            // What those above it do moves it too; how they are drawn does not.
+            let counts_too = seen || part.starts_with(&place);
+            if counts_too {
+                own.beyond(&known).into_iter().for_each(|p| points.merge(p));
+            }
             heroes.extend(points::heroes(&s.program, &known));
             placed.push(known);
-            counts.add(&Counts::of(&o.lists));
-            why_lowered(&o.lists, &mut lowered);
-            asks.extend(s.asks);
+            if counts_too {
+                let judged = if seen { &o.lists[..] } else { o.lists.split_last().map_or(&[][..], |(_, rest)| rest) };
+                counts.add(&Counts::of(judged));
+                why_lowered(judged, &mut lowered);
+                asks.extend(s.asks);
+            }
+            o.system.seen = seen;
             members.push(Member { path: s.path, place, delay: s.delay, at_end: s.at_end, lists: o.lists });
             renderers.extend(o.renderers);
             systems.push(o.system);
@@ -440,6 +455,12 @@ impl Joint {
         }
         let hero = role.stand(heroes.into_iter(), &begins);
         let on_hero = on_hero(&hero, &begins, &points, &mut asks);
+        if !part.is_empty() {
+            if !members.iter().any(|m| m.place == part) {
+                return Err("The effect has no such system.".into());
+            }
+            renderers.retain(|r| systems.get(r.system).is_some_and(|s| s.seen));
+        }
         let state = tables.as_ref().map_or(TableState::Missing, Tables::state);
         let checked = counts.about + counts.unsure + counts.missing == 0;
         let depth = |s: usize| members.get(s).map_or(0, |m| m.place.len());
@@ -456,14 +477,21 @@ impl Joint {
         }
         let (mut goods, textures, models, surfaces, decals) = stock.done();
         systems.iter_mut().for_each(|s| goods.lend(&mut s.props));
+        let missing = whole.missing();
         let info = JointInfo {
             table: Table { state, why },
-            exact: whole.is_exact() && asks.is_empty() && checked && unproven.is_empty() && state == TableState::Verified && points.is_empty(),
+            part: part.to_vec(),
+            exact: (whole.is_exact() || !part.is_empty() && missing.is_empty())
+                && asks.is_empty()
+                && checked
+                && unproven.is_empty()
+                && state == TableState::Verified
+                && points.is_empty(),
             members,
             counts,
             lowered,
             unproven,
-            missing: whole.missing(),
+            missing,
             system: asks,
             stand,
             on_hero,
@@ -1062,5 +1090,49 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         as_stored: false,
         outline: s.outline.map(|o| Outline { color: o.color, alpha: o.alpha, start0: o.start0, start1: o.start1, end0: o.end0, end1: o.end1 }),
         soft_edges: s.soft_edges.map(|e| SoftEdges { start: e.start, end: e.end }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{arr, burst, class, effect, files, int, num, obj, res, s, GLOW, PATH};
+
+    /// A parent that sets point 1 for its two children, of which only the first reads it.
+    fn family() -> Arc<dyn Files> {
+        let sized = |point: i64| {
+            let mut m = burst(point, GLOW);
+            m.retain(|(k, _)| *k != "m_Initializers");
+            let by = obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(point)), ("m_nVectorComponent", int(0))]);
+            let life = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(0.5))]);
+            m.push(("m_Initializers", arr(vec![life, class("C_INIT_InitFloat", vec![("m_nOutputField", int(3)), ("m_InputValue", by)])])));
+            m
+        };
+        let mut parent = burst(7, GLOW);
+        let at = obj(vec![("m_iControlPoint", int(1)), ("m_iAttachType", s("PATTACH_WORLDORIGIN")), ("m_vecOffset", arr(vec![num(12.0), num(0.0), num(0.0)]))]);
+        parent.push(("m_controlPointConfigurations", arr(vec![obj(vec![("m_name", s("game")), ("m_drivers", arr(vec![at]))])])));
+        parent.push(("m_Children", arr(["particles/one.vpcf", "particles/two.vpcf"].map(|p| obj(vec![("m_ChildRef", res(p))])).to_vec())));
+        let mut all = Arc::try_unwrap(files(parent)).ok().unwrap();
+        for (name, point) in [("one", 1), ("two", 2)] {
+            all.0.insert(format!("particles/{name}.vpcf_c"), effect(sized(point)));
+        }
+        Arc::new(all)
+    }
+
+    #[test]
+    fn a_part_plays_where_the_one_above_puts_it() {
+        let open = |path: &str, part: &[usize]| Joint::open_part(path, part, family(), Some(Tables::stand_in()), None, Role::default());
+        let known = |i: &JointInfo| i.points.iter().map(|p| (p.point, p.from)).collect::<Vec<_>>();
+        assert_eq!(known(&open("particles/one.vpcf_c", &[]).unwrap().info), [(1, Origin::Open)]);
+        assert_eq!(known(&open(PATH, &[]).unwrap().info), [(1, Origin::File), (2, Origin::Open)]);
+        let mut j = open(PATH, &[0]).unwrap();
+        assert_eq!((known(&j.info), j.info.members.len()), (vec![(1, Origin::File)], 3), "what only its brother reads does not count");
+        assert_eq!(j.info.renderers.iter().map(|r| r.system).collect::<Vec<_>>(), [1]);
+        let session = j.play().unwrap().unwrap();
+        let p = j.info.probe.as_ref().unwrap();
+        assert_eq!((p.most_alive, p.most_drawn), (1, 1), "the others play unseen");
+        let frame = &crate::testutil::read(&session.frames(3, 1).unwrap()).1[0];
+        assert_eq!((&frame.batches[..], &frame.sizes[..]), (&[(j.info.renderers[0].index as u32, 1)][..], &[12.0][..]));
+        assert!(open(PATH, &[4]).is_err());
     }
 }

@@ -77,6 +77,8 @@ pub(crate) struct System {
     pub props: Props,
     /// What the numbers of its renderers begin with.
     pub first: usize,
+    /// Else it only runs, for what it does to others.
+    pub seen: bool,
 }
 
 /// The hero, and the control points it stands at.
@@ -335,8 +337,8 @@ impl Runner {
             self.draw();
             let alive = self.state.alive();
             let (drawn, systems) = (&self.drawn, &self.systems);
-            let write = |o: &mut Vec<u8>| drawn.iter().zip(systems).map(|(d, s)| d.write(s.first, o)).sum();
-            let broken = drawn.iter().map(Drawn::broken).sum();
+            let write = |o: &mut Vec<u8>| drawn.iter().zip(systems).filter(|(_, s)| s.seen).map(|(d, s)| d.write(s.first, o)).sum();
+            let broken = drawn.iter().zip(systems).filter(|(_, s)| s.seen).map(|(d, _)| d.broken()).sum();
             let (ended, sort) = (self.state.is_finished(), self.state.sort());
             out.add(&Head { tick: self.tick, seconds: self.state.seconds(), alive: &alive, ended, broken, sort }, write);
         }
@@ -391,9 +393,9 @@ impl Runner {
             self.advance();
             self.draw();
             tick += 1;
-            p.most_alive = p.most_alive.max(self.state.alive().iter().sum());
+            p.most_alive = p.most_alive.max(self.state.alive().iter().zip(&self.systems).filter(|(_, s)| s.seen).map(|(n, _)| n).sum());
             let (mut drawn, mut shown) = (0, 0.0);
-            for d in &self.drawn {
+            for (d, _) in self.drawn.iter().zip(&self.systems).filter(|(_, s)| s.seen) {
                 p.broken |= d.broken() > 0;
                 d.measure(|far, radius, opacity, near| {
                     drawn += 1;

@@ -208,8 +208,10 @@ export type EffectInfo = Playable & {
   max_particles: number;
 };
 export type JointInfo = Playable & {
+  /** The `place` of the one member that is shown with what it starts, while all play; every one when empty. */
+  part: number[];
   exact: boolean;
-  /** The parts of all systems. */
+  /** The parts of all systems that are shown. */
   counts: Counts;
   /** Why some of those parts are not as in the game. */
   lowered: { class: string; state: PartState; reason: string; parts: number }[];
@@ -316,13 +318,16 @@ function firstStart(lists: PartList[]): string | null {
   return Number.isFinite(from) && from >= LATE ? late(from) : null;
 }
 
+/** The members that are shown. */
+export const shownMembers = ({ members, part }: Pick<JointInfo, "members" | "part">) => members.filter((m) => part.every((n, i) => m.place[i] === n));
+
 /** The same for an effect with everything it starts. */
 export function nothingTogether(info: JointInfo): string | null {
   if (info.session == null) return "The game's random number table was not found, so nothing plays.";
   if (info.probe?.most_drawn) return null;
   if (wantsHero(info)) return wantsHero(info);
   if (info.probe?.broken) return brokenText(info.points.length > 0);
-  const drawing = info.members.filter((m) => running(m.lists, "Renderers").length);
+  const drawing = shownMembers(info).filter((m) => running(m.lists, "Renderers").length);
   if (!drawing.length) return "None of its systems draws anything: it may only play a sound, shake the view or start something else.";
   const drawn = drawing.flatMap((m) => running(m.lists, "Renderers"));
   if (drawn.every((p) => p.state === "missing")) return `The preview cannot draw ${words(drawn.map((p) => plainName(p.class)))} yet, and this effect draws with nothing else.`;
