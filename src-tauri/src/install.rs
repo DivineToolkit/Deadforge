@@ -12,7 +12,7 @@ use serde::Serialize;
 use tauri::{Manager, State};
 
 use super::effect_names::Omit;
-use super::error::{AppError, ErrorKind};
+use super::error::AppError;
 use super::game::{mark, Mark};
 use super::jobs::Progress;
 #[cfg(test)]
@@ -574,60 +574,35 @@ impl Place {
     }
 }
 
-/// The copy of what was at a place, made before a pack goes there.
-struct Kept {
-    backup: Option<String>,
-    /// It was made just now.
-    new: bool,
-    /// What was known of the place before.
-    known: Option<Packed>,
-}
-
-impl Kept {
-    fn make(state: &AppState, at: &Place) -> Result<Kept, String> {
-        let (there, known) = (backups::of(&at.out), held(&state.packed).get(&at.out).cloned());
-        let backup = keep_backup(state, &at.out, at.base)?;
-        let new = backup.as_ref().is_some_and(|b| !there.iter().any(|t| t == Path::new(b)));
-        Ok(Kept { backup, new, known })
-    }
-
-    /// The pack was stopped: while the file is still there, the copy just made of it is one too many.
-    fn take_back(&self, state: &AppState, at: &Place) {
-        let Some(copy) = self.backup.as_ref().filter(|_| self.new && at.seen.is_some() && stamp(&at.out) == at.seen) else { return };
-        if std::fs::remove_file(copy).is_ok() {
-            let mut packed = held(&state.packed);
-            match &self.known {
-                Some(w) => packed.insert(at.out.clone(), w.clone()),
-                None => packed.remove(&at.out),
-            };
-        }
-    }
-}
-
 fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, launch: bool, leave: LeaveOut) -> Result<TestResult, AppError> {
     let _one = held(&state.files);
     let (of, layers, store) = state.now()?;
     let at = Place::find(state, &layers, name, leave)?;
     let plan = Plan::new(layers.clone(), &store, false, leave)?;
     let (left_out, unplayed, other_data) = (plan.left_out, plan.omit.effects.len(), plan.omit.other_data);
-    let kept = Kept::make(state, &at)?;
-    let original = if at.base { kept.backup.clone().map(PathBuf::from) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
+    let mut backup = keep_backup(state, &at.out, at.base)?;
+    // Over a pack of ours the backup is of the mod under it, not of the pack.
+    let copy = backup.as_ref().map(PathBuf::from).filter(|_| held(&state.packed).get(&at.out).is_none_or(|w| !w.mine));
+    let original = if at.base { backup.clone().map(PathBuf::from) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
 
-    let (mut put_back, mut unrecorded, mut late) = (Vec::new(), None, Vec::new());
+    let (mut put_back, mut unrecorded, mut late, mut instead) = (Vec::new(), None, Vec::new(), None);
     let note = |pack: &VpkArchive| {
         if at.over_opened && !at.base {
             put_back = backups::taken_out(&at.out, pack, layers.top());
         }
         unrecorded = at.note(pack, layers.top(), original.as_ref()).err();
     };
-    let place = |tmp: &Path| backups::put_over(tmp, &at.out, at.seen, &mut late).map_err(|e| format!("{}: {e}", at.out.display()));
+    let place = |tmp: &Path| {
+        instead = backups::put_over(tmp, &at.out, at.seen, copy.as_deref(), &mut late).map_err(|e| format!("{}: {e}", at.out.display()))?;
+        Ok(())
+    };
     let wrote = write_pack_noted(job, &at.out, &layers, plan.edits, plan.only_edits, plan.omit, note, place);
-    if wrote.as_ref().is_err_and(|e| e.kind() == ErrorKind::Cancelled) {
-        kept.take_back(state, &at);
-    }
     let (files, edited, bytes) = wrote.map_err(|e| if late.is_empty() { e } else { backups::with_late(e.into(), &late).into() })?;
 
-    pack_is_there(state, of, &at, kept.backup.as_ref());
+    if let Some(p) = instead {
+        backup = Some(p.display().to_string());
+    }
+    pack_is_there(state, of, &at, backup.as_ref());
     let dropped = backups::drop_old(state, &at.out);
     let launched = launch && play().is_ok();
     Ok(TestResult {
@@ -638,7 +613,7 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
         left_out,
         unplayed,
         other_data,
-        backup: kept.backup,
+        backup,
         late: backups::listing(&late),
         put_back,
         dropped,

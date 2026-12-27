@@ -3299,3 +3299,92 @@ fn a_torn_mod_is_not_zipped_without_its_data() {
     assert!(e.starts_with("pak05_dir.vpk was not zipped. ") && e.contains(&torn_mods(&f)[0].1) && e.contains("Put it together"), "{e}");
     assert!(!zip.exists());
 }
+
+/// Whether a file beside `pak`, but not `pak` itself, has these bytes.
+fn is_kept(pak: &Path, bytes: &[u8]) -> bool {
+    files_in(pak.parent().unwrap()).iter().map(|n| pak.with_file_name(n)).any(|p| p != pak && std::fs::read(p).unwrap() == bytes)
+}
+
+/// Window A made the only backup, B counts on it, and then A is stopped.
+#[test]
+fn a_stopped_test_pack_leaves_the_backup_another_window_counts_on() {
+    use std::sync::{mpsc::channel, Mutex};
+    use tauri::{Listener, Manager};
+    let _alone = held(&seams::ALONE);
+    let soon = std::time::Duration::from_secs(60);
+    // With another mod open in B, and with this one.
+    for over in [false, true] {
+        let f = Files::new();
+        let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+        let test = json!({ "name": "pak05_dir.vpk", "launch": false });
+        let (f, pak, test) = (&f, &pak, &test);
+        let ((copied, a_copied), (packed, b_packed), (stopped, a_stopped)) = (channel(), channel(), channel::<()>());
+        let r = std::thread::scope(|s| {
+            let b = s.spawn(move || {
+                let h = Harness::new();
+                open(&h, f, &if over { pak.clone() } else { with_effect(f, "two_dir.vpk") });
+                shift(&h);
+                a_copied.recv_timeout(soon).unwrap();
+                let wait = move || {
+                    packed.send(()).unwrap();
+                    a_stopped.recv_timeout(soon).unwrap();
+                };
+                *held(&seams::BEFORE_RENAME) = Some((pak.clone(), Box::new(wait)));
+                h.call("test_in_game", test.clone()).ok().clone()
+            });
+            let a = Harness::new();
+            open(&a, f, &with_effect(f, "one_dir.vpk"));
+            let (app, first) = (a.window(), Mutex::new(Some((copied, b_packed))));
+            a.window().listen_any("job", move |e| {
+                let Some((copied, b_packed)) = held(&first).take() else { return };
+                copied.send(()).unwrap();
+                b_packed.recv_timeout(soon).unwrap();
+                let e: Value = serde_json::from_str(e.payload()).unwrap();
+                app.state::<crate::jobs::Jobs>().cancel(e["id"].as_u64().unwrap());
+            });
+            assert_eq!(error(a.call("test_in_game", test.clone())), "Cancelled.");
+            stopped.send(()).unwrap();
+            b.join().unwrap()
+        });
+        assert!(is_kept(pak, &theirs), "the mod is gone (over the open one: {over}): {:?}", files_in(&f.addons()));
+        assert!(std::fs::read(r["backup"].as_str().unwrap()).unwrap() == theirs, "{r}");
+    }
+}
+
+/// The backup is deleted, or something else is in it, while the pack is written.
+#[test]
+fn a_mod_whose_backup_is_lost_meanwhile_is_kept_and_told() {
+    let _alone = held(&seams::ALONE);
+    for over in [false, true] {
+        for gone in [false, true] {
+            let f = Files::new();
+            let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+            let lose = |pak: &Path, copy: &str| {
+                let copy = pak.with_file_name(copy);
+                let lost = move || if gone { std::fs::remove_file(copy).unwrap() } else { std::fs::write(copy, b"another").unwrap() };
+                *held(&seams::BEFORE_RENAME) = Some((pak.to_path_buf(), Box::new(lost)));
+            };
+            let h = Harness::new();
+            open(&h, &f, &if over { pak.clone() } else { with_effect(&f, "one_dir.vpk") });
+            shift(&h);
+            lose(&pak, "pak05_dir.vpk.bak");
+            let r = pack_now(&h);
+            let at = PathBuf::from(r["backup"].as_str().unwrap());
+            assert!(at != pak && std::fs::read(&at).is_ok_and(|b| b == theirs), "over {over}, gone {gone}: {r}");
+            assert_eq!(packed_color(&pak), color(&h));
+            if over {
+                // The edits lie on the mod, not on what came to its first backup.
+                assert_eq!(held(&h.state().replaced).as_ref().unwrap().original, at);
+                edit(&h, "vfx_revert", json!({ "paths": null })).ok();
+                assert_eq!(color(&h), own());
+            }
+            // The same while a backup is put back.
+            let (pak, theirs) = downloaded(&f, "pak06_dir.vpk");
+            s2_vpk::write_vpk(f.addons().join("pak06_dir.vpk.bak"), &[(EFFECT.into(), effect([1, 2, 3]))]).unwrap();
+            lose(&pak, "pak06_dir.vpk.bak2");
+            let r = h.call("backup_restore", json!({ "pak": "pak06_dir.vpk", "backup": "pak06_dir.vpk.bak" })).ok().clone();
+            assert!(std::fs::read(r["kept"].as_str().unwrap()).is_ok_and(|b| b == theirs), "gone {gone}: {r}");
+            assert_eq!(packed_color(&pak), [1.0, 2.0, 3.0]);
+        }
+    }
+}

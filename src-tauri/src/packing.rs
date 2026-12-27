@@ -623,7 +623,9 @@ pub(crate) mod tests {
             assert_eq!(events[0]["kind"], kind);
             assert_eq!(std::fs::read(to).unwrap(), old, "{cmd}");
             assert!(leftovers(to.parent().unwrap()).is_empty(), "{cmd}");
-            assert_eq!(crate::backups::of(to), Vec::<PathBuf>::new(), "{cmd}");
+            // The copy stays: another window may count on it.
+            let copies: Vec<_> = crate::backups::of(to).iter().map(|b| std::fs::read(b).unwrap()).collect();
+            assert_eq!(copies, if cmd == "test_in_game" { vec![old.clone()] } else { vec![] }, "{cmd}");
             let (r, events) = job_of(&h, cmd, args, false);
             assert_eq!((&r.ok()["files"], ended(&events)), (&json!(5), (5, 5, "done")), "{cmd}");
             assert_ne!(std::fs::read(to).unwrap(), old, "{cmd}");
