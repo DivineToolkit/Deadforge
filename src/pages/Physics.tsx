@@ -9,7 +9,7 @@ import { notPut } from "../lib/pending";
 import { toast } from "../lib/toast";
 import { ask } from "../lib/ask";
 import { heroCode, useHeroNames } from "../lib/heroes";
-import { heroRank } from "../lib/modelHeroes";
+import { heroRank, tellApart } from "../lib/modelHeroes";
 import { decideLeave } from "../lib/leave";
 import { useUndoable } from "../lib/undo";
 import { AddedPhysics, AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
@@ -145,6 +145,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       [...models].sort((a, b) => heroRank(a.path, names, heroCode) - heroRank(b.path, names, heroCode) || modelLabel(a.path, names).localeCompare(modelLabel(b.path, names))),
     [models, names],
   );
+  const labels = useMemo(() => tellApart((models ?? []).map((m) => m.path), (p) => modelLabel(p, names)), [models, names]);
 
   const dirty = JSON.stringify(clean(settings)) !== JSON.stringify(clean(whole(JSON.parse(saved || "{}"))));
 
@@ -361,7 +362,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
         <div className="phys-models">
           {listed?.map((m) => (
             <button key={m.path} className={`phys-model${m.path === path ? " on" : ""}`} onClick={() => openModel(m.path)} title={m.path}>
-              <span className="phys-model-name">{modelLabel(m.path, names)}</span>
+              <span className="phys-model-name">{labels.get(m.path)}</span>
               <span className="muted small">{m.dynamic ? count(m.dynamic, "moving point") : "no physics yet"}</span>
               {m.origin === "mod" && <span className="tag">mod</span>}
               {m.error && <span className="tag bad" title={m.error}>!</span>}
@@ -467,7 +468,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
         {path && (
           <>
             <div className="phys-head">
-              <strong>{modelLabel(path, names)}</strong>
+              <strong>{labels.get(path) ?? modelLabel(path, names)}</strong>
               <ShaderToggle />
               <span className="muted small" title={path}>
                 {path.split("/").slice(0, -1).join("/")}

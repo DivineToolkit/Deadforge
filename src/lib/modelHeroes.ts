@@ -18,3 +18,11 @@ export function heroRank(path: string, names: Record<string, string>, codeOf: Co
   if (!names[code]) return 2;
   return codeOf(m[2], names) === code ? 0 : 1;
 }
+
+/** The name of each model; those that would read the same get their folder, to tell the files apart. */
+export function tellApart(paths: string[], name: (path: string) => string): Map<string, string> {
+  const names = paths.map(name);
+  const often = new Map<string, number>();
+  for (const x of names) often.set(x, (often.get(x) ?? 0) + 1);
+  return new Map(paths.map((p, i) => [p, often.get(names[i])! > 1 ? `${names[i]} · ${p.split("/").slice(1, -1).join("/")}` : names[i]]));
+}

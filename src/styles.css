@@ -1449,6 +1449,8 @@ input.grad-range::-moz-range-track { background: transparent; }
 .phys-list { width: 320px; flex: none; border-right: 1px solid var(--line); background: var(--panel); padding: 14px; display: flex; flex-direction: column; gap: 8px; overflow: auto; }
 .phys-models, .phys-groups { display: flex; flex-direction: column; gap: 3px; }
 .phys-models { max-height: 36vh; overflow: auto; flex: none; }
+/* Nothing below it yet: the list takes the column. */
+.phys-models:last-child { flex: 1; min-height: 0; max-height: none; }
 .phys-model { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; text-align: left; background: transparent; border-color: transparent; padding: 5px 8px; }
 .phys-model.on, .phys-group.on { background: rgba(var(--accent-rgb), .16); border-color: rgba(var(--accent-rgb), .45); }
 .phys-model .phys-model-name { flex-basis: 100%; }

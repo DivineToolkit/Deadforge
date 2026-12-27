@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { blamed, isShown, reduce, stateText, unsaid } from "../src/lib/jobs.ts";
+import { tellApart } from "../src/lib/modelHeroes.ts";
 
 const source = (p) => readFileSync(new URL("../src/" + p, import.meta.url), "utf8");
 const ev = (id, kind, outcome) => ({ id, kind, done: 0, total: 1, item: "", over: !!outcome, outcome });
@@ -29,4 +30,11 @@ test("a failed row carries its reason, whether the event or the answer comes fir
   assert.deepEqual(two.map((j) => j.reason), [undefined, why, undefined]);
   for (const file of ["lib/extract.ts", "components/GameTest.tsx", "pages/Browser.tsx", "pages/Voicelines.tsx", "pages/Library.tsx", "pages/Animations.tsx"])
     assert.match(source(file), /blame\(/, file);
+});
+
+test("two files of one hero are told apart, and the physics list takes the column", () => {
+  const paths = ["models/heroes_staging/inferno_v4/inferno.vmdl_c", "models/heroes_wip/inferno/inferno.vmdl_c", "models/heroes_wip/geist/geist.vmdl_c"];
+  const labels = tellApart(paths, (p) => (p.includes("geist") ? "Geist (geist)" : "Infernus (inferno)"));
+  assert.deepEqual([...labels.values()], ["Infernus (inferno) · heroes_staging/inferno_v4", "Infernus (inferno) · heroes_wip/inferno", "Geist (geist)"]);
+  assert.match(source("styles.css"), /\.phys-models:last-child \{ flex: 1; min-height: 0; max-height: none; \}/);
 });
