@@ -20,7 +20,7 @@ const vertex = ({ aRandom = 0, age = 0, ...over } = {}, layers = 1, look = {}) =
   for (let i = 0; i < layers; i++) Object.assign(none, { [`hasSheet${i}`]: false, [`place${i}`]: [1, 1, 0, 0], [`turn${i}`]: 0, [`scatter${i}`]: false });
   return run(spriteVertex(looks(layers, look)), {
     ...camera, corner: [1, 0], aData: [aRandom, 1.5, age, 2.5], sequence: [0, 0], color: [1, 1, 1, 1], origin: [0, 0, 0], angles: [0, 0, 0], radius: 10, normal: [0, 0, 1],
-    sizes: [0, 100, 100, 200], center: [0, 0], fadeDot: [0, 0], orientation: 0, gammaColors: false, sheetFps: false, sheetBlend: false, sheetRate: 1, ...none, ...over,
+    sizes: [0, 100, 100, 200], center: [0, 0], fadeDot: [0, 0], orientation: 0, pull: 0, gammaColors: false, sheetFps: false, sheetBlend: false, sheetRate: 1, ...none, ...over,
   });
 };
 const at = (over) => vertex(over).gl_Position.slice(0, 3);
@@ -38,6 +38,13 @@ test("a bias moves the depth to the camera, never the place", () => {
   near(seen(0), [-10, 10, 199, 200]);
   near(seen(100), [-10, 10, 198, 200], "nearer by 100");
   near(seen(-200), [-10, 10, 199.5, 200], "farther by 200");
+});
+
+test("a sprite that moves to the camera is seen larger, not elsewhere", () => {
+  const clip = [[0, 1, 0, 0], [0, 0, 1, 0], [1, 0, 0, 0], [1, 0, 0, 0]];
+  const seen = (pull) => { const [x, y, , w] = vertex({ clip, eye: [0, 0, 0], origin: [200, 0, 0], pull }).gl_Position; return [x / w, y / w, w]; };
+  near(seen(0), [-0.05, 0.05, 200]);
+  near(seen(100), [-0.1, 0.1, 100]);
 });
 
 test("a roll turns against the clock, a yaw about the way up", () => {

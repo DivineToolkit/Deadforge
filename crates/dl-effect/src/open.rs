@@ -21,7 +21,7 @@ use crate::info::{
 use crate::order::{Features, MEASURED_IN, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
-use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
+use crate::sim::{factors, knows_falloff, seeds, unwatched, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
 use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
@@ -135,7 +135,11 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             }
         }
         let glow = is_glow(&now, d.index);
-        renderers.push(Renderer { index: first + r.index, system: number, features, lit, glow, relief, refract, as_stored, ..r });
+        let pull = if d.strip.is_none() { unwatched(&now, d.index).unwrap_or(0.0) } else { 0.0 };
+        if pull != 0.0 {
+            props.pulls.insert(d.index, pull);
+        }
+        renderers.push(Renderer { index: first + r.index, system: number, features, lit, glow, relief, refract, as_stored, pull, ..r });
     }
     let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == "add");
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
@@ -287,6 +291,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     blend: "alpha",
     orientation: 0,
     sorted: false,
+    pull: 0.0,
     gamma_colors: true,
     lit: false,
     glow: false,
@@ -1087,6 +1092,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         blend: d.blend(),
         orientation: d.orientation(),
         sorted: d.is_sorted(),
+        pull: 0.0,
         gamma_colors: s.gamma_correct_colors,
         lit: false,
         glow: false,

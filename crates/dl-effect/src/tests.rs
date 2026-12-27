@@ -195,6 +195,26 @@ fn a_sprite_drawn_far_before_its_place_is_seen() {
 }
 
 #[test]
+fn sprites_move_to_the_camera_and_a_point_is_only_watched_when_named() {
+    let opened = |class_name: &str, inputs: Vec<(&'static str, Node)>| {
+        let mut all = burst(1, GLOW);
+        all.retain(|(k, _)| *k != "m_Renderers");
+        all.push(("m_Renderers", arr(vec![class(class_name, vec![("VisibilityInputs", obj(inputs))])])));
+        let info = open(files(all)).info;
+        let told = info.lists[6].parts[0].reasons.iter().any(|r| r.contains("VisibilityInputs"));
+        (info.renderers.first().map(|r| r.pull), told)
+    };
+    let sprites = |inputs| opened("C_OP_RenderSprites", inputs);
+    let bias = || ("m_flCameraBias", num(24.0));
+    assert_eq!(sprites(vec![bias(), ("m_flProxyRadius", num(9.0))]), (Some(24.0), false));
+    assert_eq!(sprites(vec![bias(), ("m_nCPin", int(0))]), (Some(0.0), true));
+    assert_eq!(sprites(vec![("m_flRadiusScaleFOVBase", num(90.0))]), (Some(0.0), true));
+    assert_eq!(opened("C_OP_RenderTrails", vec![bias()]), (Some(0.0), false));
+    assert!(opened("C_OP_RenderModels", vec![bias()]).1);
+    assert!(!opened("C_OP_RenderModels", vec![("m_flAlphaScaleMin", num(1.0))]).1);
+}
+
+#[test]
 fn a_frame_says_where_the_effect_counts_as_being() {
     let sort = |more: Vec<(&'static str, Node)>| {
         let s = open(files([burst(3, GLOW), more].concat())).play().unwrap().unwrap();

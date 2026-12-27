@@ -229,8 +229,8 @@ export function readModel(buf: ArrayBuffer): PiecePacket[] {
 export const drawnIn = (f: Frame) => [...f.batches, ...f.cables].reduce((n, b) => n + b.count, 0) + f.models.reduce((n, m) => n + m.items.length, 0) + f.decals.reduce((n, d) => n + d.marks.length, 0);
 
 /** The middle of what a frame shows and how far to stand from it, in inches; null when it shows nothing. `fading`: strips that
- * fade near the camera, as all sprites do. It steps back for that only when less than half would be seen. */
-export function framing(frame: Frame, fading: (renderer: number) => boolean = () => false): { center: [number, number, number]; distance: number } | null {
+ * fade near the camera, as all sprites do; `pull`: how far sprites move towards it. It steps back for that only when less than half would be seen. */
+export function framing(frame: Frame, fading: (renderer: number) => boolean = () => false, pull: (renderer: number) => number = () => 0): { center: [number, number, number]; distance: number } | null {
   const seen: { at: Float32Array; radius: number; weight: number; start?: number; end?: number; bias?: number }[] = [];
   for (const { around, tint } of frame.models.flatMap((m) => m.items)) if (tint[3] > 0) seen.push({ at: around.subarray(0, 3), radius: around[3], weight: around[3] * tint[3] * 255 });
   // Above or below its box the floor has nothing of a decal.
@@ -243,7 +243,7 @@ export function framing(frame: Frame, fading: (renderer: number) => boolean = ()
       if (!(weight > 0)) continue;
       const place = from + b.layout.places[end];
       const fades = "params" in b && (!b.strip || fading(b.renderer));
-      seen.push({ at: b.floats.subarray(place, place + 3), radius, weight, bias: "params" in b ? b.params.depthBias : 0, ...(fades && { start: b.params.startFade, end: b.params.endFade }) });
+      seen.push({ at: b.floats.subarray(place, place + 3), radius, weight, bias: "params" in b ? b.params.depthBias + pull(b.renderer) : 0, ...(fades && { start: b.params.startFade, end: b.params.endFade }) });
     }
   const all = seen.reduce((n, s) => n + s.weight, 0);
   if (!all) return null;

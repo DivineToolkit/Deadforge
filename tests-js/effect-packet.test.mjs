@@ -57,6 +57,7 @@ test("a small picture stands before what is seen", () => {
   assert.equal(framing(some, () => true).distance, framing(some).distance, "it stays where more than half is seen");
   const biased = { ...frame, ...none, batches: [{ ...frame.batches[0], params: { ...frame.batches[0].params, depthBias: 300 } }] };
   assert.ok(framing(biased).distance > 300, "a depth bias does not reach past the camera");
+  assert.ok(framing(some, undefined, () => 300).distance > 300, "nor does a sprite that moves to it");
   assert.equal(framing(readFrames(fixture()).frames[0]), null);
 });
 

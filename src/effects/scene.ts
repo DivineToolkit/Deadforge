@@ -290,6 +290,7 @@ export class Layer {
       sizes: { value: new THREE.Vector4() },
       center: { value: new THREE.Vector2() },
       depthBias: { value: 0 },
+      ...(!info.strip && { pull: { value: info.pull } }),
       fadeDot: { value: new THREE.Vector2(...info.fade_dot) },
       orientation: { value: info.orientation },
       gammaColors: { value: info.gamma_colors },
@@ -598,7 +599,7 @@ export class EffectScene {
 
   /** Stands before what a frame shows. */
   aimAt(frame: Frame) {
-    const f = framing(frame, (n) => this.layers.some((l) => l.info.index === n && l.info.strip?.limited));
+    const f = framing(frame, (n) => this.layers.some((l) => l.info.index === n && l.info.strip?.limited), (n) => this.layers.find((l) => l.info.index === n)?.info.pull ?? 0);
     if (f) this.stand(f.center, f.distance);
   }
 

@@ -173,6 +173,7 @@ in vec3 origin;
 in vec3 angles;
 in float radius;
 in vec3 normal;
+uniform float pull;
 
 void main() {
   vec2 q = vec2(corner.x, corner.y);
@@ -182,7 +183,8 @@ void main() {
   Cell c;
 ${placed(r, "q = mix(c.crop.xy, c.crop.zw, corner);")}
 ${r.relief ? reliefPlaced(r) : ""}
-  vec3 toEye = eye - origin;
+  vec3 stands = origin + pull * (eye - origin) / max(length(eye - origin), 1e-6);
+  vec3 toEye = eye - stands;
   float d = length(toEye);
   float wide = radius;
   tint = vec4(gammaColors ? toLinear(color.rgb) : color.rgb, color.a);
@@ -206,7 +208,7 @@ ${SIZED}
   top = top * k - right * s;
   side = side * cos(angles.y) + cross(top, side) * sin(angles.y);
   vec2 at = vec2(2.0 * q.x - 1.0, 1.0 - 2.0 * q.y) + center;
-  vec3 place = origin + wide * (at.x * side + at.y * top);
+  vec3 place = stands + wide * (at.x * side + at.y * top);
 ${r.relief ? "  spot = place;\n  across = side;\n  over = top;" : r.lit ? "  near = lamps(place, normalize(eye - place));" : ""}
   gl_Position = onScreen(place);
 }`;

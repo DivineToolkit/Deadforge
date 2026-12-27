@@ -258,6 +258,8 @@ pub struct Renderer {
     pub orientation: u8,
     /// Far to near, else as stored.
     pub sorted: bool,
+    /// How far its sprites move towards the camera.
+    pub pull: f32,
     pub gamma_colors: bool,
     /// The light of the map falls on it in the game.
     pub lit: bool,

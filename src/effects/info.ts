@@ -65,6 +65,8 @@ export type RendererInfo = {
   orientation: number;
   /** Far to near, else as stored. */
   sorted: boolean;
+  /** How far its sprites move towards the camera. */
+  pull: number;
   gamma_colors: boolean;
   /** Seen as a glow alone, never sharp. */
   glow: boolean;

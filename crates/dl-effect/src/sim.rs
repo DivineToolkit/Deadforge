@@ -270,18 +270,20 @@ impl Program {
     pub fn lists(&self, file: &ParticleFile) -> Vec<PartList> {
         let functions = &self.0.report().functions;
         let part = |f: &engine::FunctionReport| {
-            let left = |r: &[engine::Reason]| r.iter().filter(|r| !is_done(&f.class, r)).map(reason).collect();
+            let index = f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None }).unwrap_or(0);
+            let quiet = UNWATCHED.contains(&f.class.as_str()) && unwatched(file, index).is_some_and(|pull| pull == 0.0 || f.class != MODELS);
+            let is_done = |r: &engine::Reason| is_done(&f.class, r) || quiet && matches!(r, engine::Reason::Field { field } if field == INPUTS);
+            let left = |r: &[engine::Reason]| r.iter().filter(|r| !is_done(r)).map(reason).collect();
             let (state, reasons) = match &f.state {
                 engine::State::Implemented => (PartState::Exact, Vec::new()),
-                engine::State::Approximate(r) if r.iter().all(|r| is_done(&f.class, r)) => (PartState::Exact, Vec::new()),
-                engine::State::Approximate(r) if r.iter().all(|r| is_open(r) || is_done(&f.class, r)) => (PartState::Unsure, left(r)),
+                engine::State::Approximate(r) if r.iter().all(is_done) => (PartState::Exact, Vec::new()),
+                engine::State::Approximate(r) if r.iter().all(|r| is_open(r) || is_done(r)) => (PartState::Unsure, left(r)),
                 engine::State::Approximate(r) => (PartState::About, left(r)),
                 engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
                 engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
                 _ => (PartState::About, vec!["how well it runs is not known to the preview yet".into()]),
             };
             let (state, reasons) = if f.disabled { (PartState::Off, vec!["it is turned off in the file".into()]) } else { (state, reasons) };
-            let index = f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None }).unwrap_or(0);
             Part { index, class: f.class.clone(), state, reasons, runs: Runs::Always, settings: Vec::new() }
         };
         let of = |l: List| functions.iter().filter(move |f| f.path.to_string().starts_with(&format!("{}[", l.key())));
@@ -348,6 +350,23 @@ fn runs(f: &Function<'_>) -> Runs {
         Some(Value::Enum(e)) if e.value == 1 => Runs::After,
         _ => Runs::Always,
     }
+}
+
+const INPUTS: &str = "VisibilityInputs";
+const MODELS: &str = "C_OP_RenderModels";
+const UNWATCHED: [&str; 4] = ["C_OP_RenderSprites", "C_OP_RenderTrails", "C_OP_RenderRopes", MODELS];
+
+/// Without a point to watch and a field of view to go by, a renderer reads of its inputs only how far it moves its particles
+/// towards the camera, and trails and ropes not even that.
+pub(crate) fn unwatched(file: &ParticleFile, index: usize) -> Option<f32> {
+    let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index)?;
+    let inputs = renderer.typed().ok()?.object(INPUTS).ok()?;
+    let number = |field| match inputs.effective(field).ok()?.value()? {
+        Value::Int(v) => Some(*v as f32),
+        Value::Float(v) => Some(*v as f32),
+        _ => None,
+    };
+    (number("m_nCPin")? < 0.0 && number("m_flRadiusScaleFOVBase").unwrap_or(0.0) <= 0.0).then(|| number("m_flCameraBias").unwrap_or(0.0))
 }
 
 /// The simulation leaves it to [`draw`]. A rope's sheet runs by the system's time.
@@ -611,6 +630,8 @@ pub(crate) struct Props {
     pub clocks: BTreeMap<usize, Animation>,
     /// Strips that fade near the camera, as sprites do.
     pub fading: BTreeSet<usize>,
+    /// How far sprites move towards the camera, where they do.
+    pub pulls: BTreeMap<usize, f32>,
     pub troupes: BTreeMap<usize, Troupe>,
     pub cables: BTreeMap<usize, Cable>,
     pub lights: BTreeMap<usize, LightSettings>,
@@ -931,9 +952,15 @@ impl Drawn {
     pub fn measure(&self, mut each: impl FnMut(f32, f32, f32, Near)) {
         let near = |p: &SpriteParams| Near { start: p.start_fade_size, end: p.end_fade_size, bias: p.depth_bias };
         for b in &self.list.sprites {
+            let pull = self.props.pulls.get(&b.renderer).copied().unwrap_or(0.0);
             for r in b.records.iter().filter(|r| r.color[3] > 0 && (r.radius > 0.0 || b.params.min_size > 0.0)) {
                 let [x, y, z] = r.position;
-                each((x * x + y * y + z * z).sqrt() + r.radius, r.radius, f32::from(r.color[3]) / 255.0, near(&b.params));
+                each(
+                    (x * x + y * y + z * z).sqrt() + r.radius,
+                    r.radius,
+                    f32::from(r.color[3]) / 255.0,
+                    Near { bias: b.params.depth_bias + pull, ..near(&b.params) },
+                );
             }
         }
         for i in self.pieces.iter().flat_map(|(_, s)| &s.items).filter(|i| i.tint[3] > 0.0) {
