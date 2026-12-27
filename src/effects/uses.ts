@@ -1,16 +1,17 @@
 // How the game's code plays an effect, from `crates/dl-effect/src/driving.rs`.
+import { effectName } from "./list.ts";
 import type { DrivingSet } from "../lib/commands.gen";
 import type { Ability } from "./tree";
 
 export type UseKind =
   | "modifier" | "screen" | "muzzle" | "cast_event" | "carried" | "cast" | "shot" | "melee" | "projectile" | "tracer"
-  | "bullet_impact" | "hit" | "impact" | "explosion" | "ground" | "beam" | "tether" | "preview" | "other";
+  | "bullet_impact" | "hit" | "impact" | "explosion" | "ground" | "beam" | "tether" | "preview" | "clip" | "model" | "map" | "panel" | "code" | "other";
 /** How the game ends it: nobody does, with its ending, or gone at once. */
 export type Ends = "alone" | "full" | "gone" | "unknown";
 /** A control point that code writes, always with three numbers; null: that number is not known, and the file's stays. `on`: an attachment of the hero that it follows. */
 export type PointSet = DrivingSet;
-/** `whole`: its code sets no other point. */
-export type Use = { by: string; field: string; kind: UseKind; ends: Ends; configuration: string | null; sets: PointSet[]; whole: boolean };
+/** `whole`: its code sets no other point. `like`: the effect that starts this one, or that the game takes it for: all of it is that one's. */
+export type Use = { by: string; field: string; kind: UseKind; ends: Ends; configuration: string | null; sets: PointSet[]; whole: boolean; like: string | null };
 
 export const KIND: Record<UseKind, string> = {
   modifier: "on somebody, as its data says",
@@ -31,6 +32,11 @@ export const KIND: Record<UseKind, string> = {
   beam: "a beam",
   tether: "a tether",
   preview: "a preview of the target",
+  clip: "at a moment of an animation",
+  model: "on a model",
+  map: "at a place of the map",
+  panel: "on a panel of the screen",
+  code: "by the game's own code",
   other: "in a way not known",
 };
 
@@ -53,7 +59,8 @@ const ENDS: Record<Ends, string> = {
 /** What is said below the choice. */
 export function useText(use: Use | null, named: boolean): string {
   if (!use) return named ? "The file alone: its own control points, none of an ability." : "No ability, unit or modifier in the game's data names this effect, so what the game sets for it is not known here. It plays as its file says.";
+  if (use.like) return `The game starts it through ${effectName(use.like)}, or in its place. It gets what that one gets here, which is likely, not read. ${ENDS[use.ends]}`;
   const read = use.sets.some((s) => s.sure || s.chosen);
-  const how = use.whole && use.sets.some((s) => !s.sure && !s.chosen) ? "Which points its code sets was read from the game, but not all that it puts there." : read || use.whole ? "What this ability's code sets was read from the game." : use.sets.length ? "What its code sets goes by what the game does for this kind of use, not by this ability's own code." : "";
+  const how = use.whole && use.sets.some((s) => !s.sure && !s.chosen) ? "Which points its code sets was read from the game, but not all that it puts there." : read || use.whole ? "What the game sets for it was read from the game." : use.sets.length ? "What its code sets goes by what the game does for this kind of use, not by this ability's own code." : "";
   return [how, use.sets.some((s) => s.at.some((v) => v)) && "Sizes and times are those without upgrades.", ENDS[use.ends]].filter(Boolean).join(" ");
 }

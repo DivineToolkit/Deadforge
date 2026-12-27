@@ -474,6 +474,8 @@ pub enum Plays {
 pub struct EffectInfo {
     /// It changes with the place it is looked at from.
     pub watches: bool,
+    /// No starter was found for it in the game's data and code, and no ability is chosen.
+    pub unstarted: bool,
     /// What the hero plays instead of standing idle, as the author of the effect had it.
     pub pose: Option<String>,
     pub path: String,
@@ -529,6 +531,8 @@ pub struct Lowered {
 pub struct JointInfo {
     /// As in [`EffectInfo::watches`], for one of its systems.
     pub watches: bool,
+    /// As in [`EffectInfo::unstarted`].
+    pub unstarted: bool,
     /// As in [`EffectInfo::pose`].
     pub pose: Option<String>,
     pub table: Table,

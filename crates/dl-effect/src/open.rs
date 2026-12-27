@@ -386,6 +386,7 @@ impl Effect {
         let info = EffectInfo {
             path: path.to_owned(),
             watches: program.watches(&file),
+            unstarted: role.by.is_none() && crate::driving::unstarted(path),
             table: Table { state, why },
             exact,
             lists,
@@ -548,6 +549,7 @@ impl Joint {
         let missing = whole.missing();
         let info = JointInfo {
             watches,
+            unstarted: role.by.is_none() && crate::driving::unstarted(path),
             table: Table { state, why },
             part: part.to_vec(),
             exact: (whole.is_exact() || !part.is_empty() && missing.is_empty())

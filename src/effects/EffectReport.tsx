@@ -1,8 +1,8 @@
 // Whether what plays is the game's effect, and why not.
 import { useState } from "react";
-import { CircleCheck, Pencil, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleHelp, Pencil, TriangleAlert } from "lucide-react";
 import { countParts, countText, standText, type EffectInfo, type JointInfo, type Verdict } from "./info";
-import { brokenText, inShort, LOOK, remarks, type Look, type Remark } from "./remarks";
+import { brokenText, inShort, LOOK, remarks, UNUSED, type Look, type Remark } from "./remarks";
 import { leftOut, rowsOf, type Node } from "./tree";
 import { effectName } from "./list";
 
@@ -11,6 +11,7 @@ export const VERDICT: Record<Verdict, { word: string; Icon: typeof Pencil }> = {
   seeded: { word: "Exact for this seed", Icon: CircleCheck },
   close: { word: "Close to the game", Icon: CircleCheck },
   not: { word: "Differs from the game", Icon: TriangleAlert },
+  unused: { word: "Not started by the game", Icon: CircleHelp },
   edited: { word: "Edited preview", Icon: Pencil },
 };
 
@@ -19,6 +20,7 @@ const LEVELS = [
   ["Exact for this seed", "the game would play it so with this cast. It rolls a new one each time."],
   ["Close to the game", "as it plays here, it looks like the game. Its light or fine details can differ, and an ability can move it or change its size."],
   ["Differs from the game", "something is missing here, or looks or moves otherwise in the game. The list says what, and what you can do."],
+  ["Not started by the game", "no starter was found in the game's data and code, so you will most likely never see it there unless a mod uses it. The list says how the preview plays it."],
   ["Edited preview", "you turned parts off, hid them or moved control points. Your mod does not change."],
   ["Never shown here", "the light of the place where it is cast, fog, and soft edges at walls."],
   ["Close up", "the game fades a sprite that fills the view. Zoom out when an effect vanishes."],
@@ -74,6 +76,7 @@ export default function EffectReport({ verdict, info, joint, node, ended, seeded
         <Icon size={18} />
         {word}
       </h2>
+      {verdict === "unused" && <p>{UNUSED}</p>}
       {edited && (
         <p>
           You changed what plays. Your mod stays as it is.{" "}

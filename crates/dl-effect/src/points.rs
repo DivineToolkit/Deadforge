@@ -221,7 +221,7 @@ pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: 
     for p in points {
         let Some(set) = by.sets.iter().find(|s| s.point == p.point) else {
             if by.whole && p.point > 0 && matches!(p.from, Origin::Open | Origin::Child) {
-                (p.start, p.from, p.code) = ([0.0; 3], Origin::Code, Some(Code { what: String::new(), sure: true, known: true, chosen: false }));
+                (p.start, p.from, p.code) = ([0.0; 3], Origin::Code, Some(Code { what: String::new(), sure: by.like.is_none(), known: true, chosen: false }));
             }
             continue;
         };

@@ -91,20 +91,24 @@ static ALL: LazyLock<HashMap<&str, Row>> = LazyLock::new(|| include_str!("writte
 /// By the class and the field, as the line has them.
 fn line(l: &'static str) -> Option<(&'static str, Row)> {
     let of = l.match_indices(' ').nth(1).map_or(l, |(end, _)| &l[..end]);
+    (!l.starts_with('#')).then_some((of, points(l[of.len()..].trim_end())?))
+}
+
+/// The points of a line, and what its end says of the others.
+pub(super) fn points(rest: &'static str) -> Option<Row> {
     let point = |w: &'static str| {
         let (point, gets) = w.split_once('=')?;
         let told = [("maybe:", Told::Maybe), ("chosen:", Told::Chosen)].into_iter().find_map(|(p, told)| Some((gets.strip_prefix(p)?, told)));
         let (gets, told) = told.unwrap_or((gets, Told::Read));
         Some((point.parse().ok()?, gets_of(gets)?, told))
     };
-    let rest = l[of.len()..].trim_end();
     let (points, closed, habit) = match (rest.strip_suffix(" ..."), rest.strip_suffix(" +")) {
         (Some(points), _) => (points, false, false),
         (_, Some(points)) => (points, false, true),
         _ => (rest, true, false),
     };
     let points = points.split_whitespace().map(point).collect::<Option<_>>()?;
-    (!l.starts_with('#')).then_some((of, Row { points, closed, habit }))
+    Some(Row { points, closed, habit })
 }
 
 fn gets_of(s: &'static str) -> Option<Gets> {

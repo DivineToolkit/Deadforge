@@ -2,11 +2,13 @@
 //!
 //! The rows of [`exact`] and of [`written`] were read in the code. The rest is the habit of the code for one kind of use.
 
+mod starters;
 mod written;
 
 use s2_kv3::Value;
 use serde::{Deserialize, Serialize};
 
+use starters::Starter;
 use written::{Base, Gets, Number, Place, Told};
 
 /// Units of the game in a metre.
@@ -38,6 +40,15 @@ pub enum Kind {
     Beam,
     Tether,
     Preview,
+    /// A moment of an animation.
+    Clip,
+    /// A model that has it by itself.
+    Model,
+    Map,
+    /// A piece of the screen.
+    Panel,
+    /// The game's own code, with no data.
+    Code,
     Other,
 }
 
@@ -89,12 +100,60 @@ pub struct Use {
     /// All that this code writes is in `sets`: any other point that the file leaves open stays at 0.
     #[serde(default)]
     pub whole: bool,
+    /// The effect that starts this one or that the game takes it for: all of this was read for that one.
+    #[serde(default)]
+    pub like: Option<String>,
 }
 
-/// Every way `scripts` play the effect at `path`, each once.
+/// How often one effect stands for another.
+const STEPS: usize = 4;
+
+/// Every way `scripts` play the effect at `path`, each once; else how what else starts it does.
 pub fn uses<'a>(scripts: impl IntoIterator<Item = &'a Value>, path: &str) -> Vec<Use> {
+    let scripts: Vec<&Value> = scripts.into_iter().collect();
+    let (mut at, mut like) = (path.to_owned(), None);
+    for _ in 0..STEPS {
+        let mut found = in_scripts(&scripts, &at);
+        match starters::of(&at) {
+            Some(Starter::Like(other)) if found.is_empty() => {
+                at = format!("particles/{other}.vpcf_c");
+                like = Some(at.clone());
+                continue;
+            }
+            Some(Starter::By { name, kind, configuration, row }) if found.is_empty() => {
+                let way = Vec::new();
+                let data = Data { way: &way };
+                let (sets, configuration) = (of_row(row, *kind, &data), configuration.map(str::to_owned));
+                found.push(Use {
+                    by: (*name).into(),
+                    field: String::new(),
+                    kind: *kind,
+                    ends: Ends::Unknown,
+                    configuration,
+                    sets,
+                    whole: row.closed,
+                    like: None,
+                });
+            }
+            _ => {}
+        }
+        for u in found.iter_mut().filter(|_| like.is_some()) {
+            u.like.clone_from(&like);
+            u.sets.iter_mut().for_each(|s| s.sure = false);
+        }
+        return found;
+    }
+    Vec::new()
+}
+
+/// Whether no starter of the effect at `path` was found in the game's data and code.
+pub fn unstarted(path: &str) -> bool {
+    starters::of(path) == Some(&Starter::None)
+}
+
+fn in_scripts(scripts: &[&Value], path: &str) -> Vec<Use> {
     let mut out = Vec::new();
-    for (entry, v) in scripts.into_iter().filter_map(Value::as_object).flatten() {
+    for (entry, v) in scripts.iter().filter_map(|v| v.as_object()).flatten() {
         let mut found = Vec::new();
         walk(v, &mut vec![("", v)], &mut |way| {
             if way.last().and_then(|(_, v)| v.as_str()).is_some_and(|s| names(s, path)) {
@@ -122,7 +181,7 @@ pub fn on_no_hero(path: &str, by: Option<&Use>) -> bool {
     let mut words = name.split('.').next().unwrap_or_default().split('_');
     folders.split('/').nth(1).is_some_and(|f| FOLDERS.contains(&f))
         || words.any(|w| w.ends_with("boss") || NAMES.contains(&w))
-        || by.is_some_and(|b| b.by.starts_with("npc_") || b.by.contains("pickup"))
+        || by.is_some_and(|b| b.by.starts_with("npc_") || b.by.contains("pickup") || matches!(b.kind, Kind::Map | Kind::Panel))
 }
 
 /// Every effect that `scripts` name.
@@ -303,7 +362,7 @@ fn one(by: &str, way: &Way<'_>, path: &str) -> Use {
         (None, None) => (usual(kind, &data), ends(kind)),
     };
     let whole = row.is_some_and(|r| r.closed && r.points.iter().all(|(p, ..)| *p == 0 || sets.iter().any(|s| s.point == *p)));
-    Use { by: by.to_owned(), field: field.to_owned(), kind, ends, configuration, sets, whole }
+    Use { by: by.to_owned(), field: field.to_owned(), kind, ends, configuration, sets, whole, like: None }
 }
 
 /// The points that the code for this field writes. What it puts there may be known by the habit of its kind alone.
@@ -374,7 +433,7 @@ fn ends(kind: Kind) -> Ends {
     match kind {
         Kind::Modifier | Kind::Screen | Kind::Carried | Kind::Projectile | Kind::Tracer | Kind::Ground | Kind::Tether => Ends::Full,
         Kind::Beam | Kind::Preview => Ends::Gone,
-        Kind::Other => Ends::Unknown,
+        Kind::Other | Kind::Clip | Kind::Model | Kind::Map | Kind::Panel | Kind::Code => Ends::Unknown,
         _ => Ends::Alone,
     }
 }
@@ -399,7 +458,7 @@ fn usual(kind: Kind, data: &Data<'_>) -> Vec<Set> {
             let point = data.beside("m_nAmbientParticleRadiusControlPoint").and_then(Value::as_i64).unwrap_or(32);
             radius.map(|r| set(point, [Some(r), OPEN, OPEN], "the radius of the aura", true)).into_iter().collect()
         }
-        Kind::Screen | Kind::Muzzle | Kind::CastEvent | Kind::Other => Vec::new(),
+        Kind::Screen | Kind::Muzzle | Kind::CastEvent | Kind::Other | Kind::Clip | Kind::Model | Kind::Map | Kind::Panel | Kind::Code => Vec::new(),
         Kind::Carried => {
             let mut out = vec![at_origin("the origin of the hero who carries it"), apply("that hero")];
             out.extend(
@@ -734,6 +793,33 @@ mod tests {
             "maybe"
         };
         (s.at.iter().map(|v| v.map_or(-1.0, |v| (v * 100.0).round() / 100.0)).collect(), if s.what.is_empty() { "nobody" } else { told })
+    }
+
+    #[test]
+    fn what_no_script_names_goes_by_who_else_starts_it() {
+        let of = |scripts: &[Value], path: &str| uses(scripts, &format!("particles/{path}.vpcf_c"));
+        let put = |u: &Use, p: i64| u.sets.iter().find(|s| s.point == p).map(|s| (s.at, s.sure, s.chosen)).unwrap();
+        let zero = [Some(0.0); 3];
+        let clip = &of(&[], "abilities/drifter/drifter_anim_wall_scratch_l")[0];
+        assert!(clip.kind == Kind::Clip && clip.configuration.as_deref() == Some("preview") && clip.whole && clip.sets.is_empty() && clip.like.is_none());
+        assert_eq!(of(&[], "npc/tier1boss/tier1boss_melee_staff")[0].configuration.as_deref(), Some("anim"));
+        let lamp = &of(&[], "environmental/street_light_glow_02")[0];
+        assert_eq!((put(lamp, 1), lamp.whole), (([Some(31.0), Some(36.0), Some(28.0)], false, true), false));
+        assert_eq!(put(&of(&[], "impact_fx/impact_dirt")[0], 1), (zero, false, true));
+        let child = &of(&[], "impact_fx/impact_dirt_back")[0];
+        assert!(child.like.as_deref() == Some("particles/impact_fx/impact_dirt.vpcf_c") && child.sets.iter().all(|s| !s.sure));
+        // A child and a replacement go by the ability of the other effect.
+        let named = |path: &str| object(vec![("ability_a", object(vec![("_class", text("ability_a")), ("m_CastParticle", text(path))]))]);
+        let warden = [named("particles/abilities/warden/warden_keep_out_aoe.vpcf")];
+        assert_eq!(of(&warden, "abilities/warden/warden_keep_out_aoe_endcap")[0].by, "ability_a");
+        let shiv = [named("particles/abilities/shiv/shiv_stuck_dagger_blood.vpcf")];
+        assert_eq!(of(&shiv, "abilities/shiv/shiv_stuck_dagger_blood_lv").len(), 1);
+        assert!(of(&[], "abilities/shiv/shiv_stuck_dagger_blood_lv").is_empty(), "nobody starts the other one");
+        // What a mod names itself counts first.
+        let own = [named("particles/environmental/street_light_glow_02.vpcf")];
+        assert_eq!(of(&own, "environmental/street_light_glow_02")[0].by, "ability_a");
+        let unused = "particles/abilities/abrams/abrams_anim_leap_inair_book_ring.vpcf_c";
+        assert!(unstarted(unused) && uses(&[], unused).is_empty() && !unstarted("particles/impact_fx/impact_dirt.vpcf_c"));
     }
 
     #[test]

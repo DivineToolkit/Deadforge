@@ -417,7 +417,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
                   ref={(el) => void (el ? pins.current.set(r.point, el) : pins.current.delete(r.point))}
                   className={"efx-pin" + (r.byHand ? " hand" : "")}
                   aria-label={`Control point ${r.point}. Drag to move it, or type its place on the right.`}
-                  title={`Control point ${r.point}. ${pointSource(r, !!model)} Drag to move it.`}
+                  title={`Control point ${r.point}. ${pointSource(r, !!model, info.unstarted)} Drag to move it.`}
                   onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
                   onPointerMove={(e) => drag(e, r.point)}
                 >

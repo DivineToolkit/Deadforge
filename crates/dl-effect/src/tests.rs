@@ -1169,6 +1169,7 @@ fn points_begin_where_the_file_says() {
             configuration: None,
             sets: vec![set(1, 5.0), set(2, 6.0)],
             whole: false,
+            like: None,
         };
         let mut j = Joint::open(PATH, family(own), Some(Tables::stand_in()), None, Role { by: Some(&by), on: None }).unwrap();
         let one = &j.info.points[0];
@@ -1179,7 +1180,7 @@ fn points_begin_where_the_file_says() {
     assert_eq!(driven(vec![(1, 12.0)], false), ((Origin::File, None, false), vec![12.0, 6.0]));
     assert_eq!(sizes(vec![(1, 12.0), (2, 4.0)]), (vec![Origin::File; 2], vec![12.0, 4.0]));
     // Code that writes no other point leaves them at 0, and what the file says stays.
-    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: Vec::new(), whole: true };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: Vec::new(), whole: true, like: None };
     let i = Joint::open(PATH, family(vec![(1, 12.0)]), Some(Tables::stand_in()), None, Role { by: Some(&by), on: None }).unwrap().info;
     let said: Vec<_> = i.points.iter().map(|p| (p.from, p.start[0], p.code.as_ref().map(|c| (c.what.is_empty(), c.sure)))).collect();
     assert_eq!(said, [(Origin::File, 12.0, None), (Origin::Code, 0.0, Some((true, true)))]);
@@ -1365,7 +1366,7 @@ fn a_point_begins_at_the_attachment() {
         written: true,
         chosen: false,
     };
-    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
     let i = Effect::open(PATH, files(looks(&[1])), None, None, Role { by: Some(&by), on: Some(&hero) }).unwrap().info;
     let p = &i.points[0];
     assert_eq!((i.on_hero, p.from, p.start, p.follows), (true, Origin::Code, [10.0, 0.0, 70.0], true), "as code puts it there");

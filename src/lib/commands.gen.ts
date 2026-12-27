@@ -296,6 +296,7 @@ export type EffectBuildSlot = {
 };
 export type EffectInfo = {
   watches: boolean;
+  unstarted: boolean;
   pose: string | null;
   path: string;
   table: Table;
@@ -439,6 +440,7 @@ export type Jitter = {
 };
 export type JointInfo = {
   watches: boolean;
+  unstarted: boolean;
   pose: string | null;
   table: Table;
   part: number[];
@@ -479,6 +481,11 @@ export type Kind =
   | "beam"
   | "tether"
   | "preview"
+  | "clip"
+  | "model"
+  | "map"
+  | "panel"
+  | "code"
   | "other";
 export type KindStat = { ext: string; count: number; bytes: number };
 export type Lasts = "alike" | "longer" | "shorter" | "unknown";
@@ -1023,6 +1030,7 @@ export type Use = {
   configuration: string | null;
   sets: DrivingSet[];
   whole: boolean;
+  like: string | null;
 };
 export type UseArg = {
   by: string;
@@ -1032,6 +1040,7 @@ export type UseArg = {
   configuration?: string | null;
   sets: DrivingSetArg[];
   whole?: boolean;
+  like?: string | null;
 };
 export type ValueState = "stored" | "default" | "unknown" | "unreadable";
 export type VecIn =

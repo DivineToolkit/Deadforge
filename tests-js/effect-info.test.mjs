@@ -160,6 +160,17 @@ test("the rules and the sentences of the backend still fit", (t) => {
   assert.deepEqual(all.filter((t) => !RULES.some(([rule]) => rule.test(t))).sort(), [...GENERAL, ...NO_REASON].sort(), "a new sentence needs a rule, or a line above");
 });
 
+test("an effect that nobody starts is graded apart", () => {
+  const i = info({ exact: true, unstarted: true });
+  assert.deepEqual([verdict(i, false), verdict(i, false, true, true), verdict(i, true)], ["unused", "unused", "edited"]);
+  assert.match(inShort(i, "unused"), /No starter was found for it in the game's data and code.*were not searched/);
+  const open = info({ exact: false, unstarted: true, points: [point(1)] });
+  assert.equal(verdict(open, false), "unused");
+  assert.deepEqual(remarks(open).map((r) => r.look), ["maybe"], "no point of it is called one that the game sets");
+  assert.match(remarks(open)[0].detail[0], /^Nothing was found that sets control point 1/);
+  assert.equal(verdict(info({ exact: false, points: [point(1)] }), false), "not");
+});
+
 test("the tags and the verdict tell one story", () => {
   const lists = (reasons, state = "missing") => ({ exact: false, lists: [{ name: "Operators", parts: [part("C_OP_BasicMovement"), { ...part("C_OP_New", state), reasons }] }] });
   const note = (more, each = "part") => tagNote(info(more), verdict(info(more), false), each);
@@ -232,7 +243,7 @@ test("a point that no code sets is known", () => {
   const i = info({ exact: false, points: [{ ...point(1), ...code("") }, { ...point(2), ...code("the radius") }] });
   assert.equal(verdict(i, false), "close");
   const [r] = remarks(i);
-  assert.match(r.detail[0], /The ability's code sets control point 2\./);
+  assert.match(r.detail[0], /The game sets control point 2\./);
   assert.match(r.detail[1], /^Nothing in the game's code sets control point 1, so it stays at 0/);
 });
 
@@ -245,7 +256,7 @@ test("a point the page chose or worked out is said, and never passes for a known
     ["In play control points 1 and 2 change. Here you see one case; move them on the right to see others."],
     ["No code that was found sets control point 3, so it stays at 0."],
   ]);
-  assert.equal(remarks(i).some((r) => /are those that the ability gives it/.test(r.text)), false);
+  assert.equal(remarks(i).some((r) => /are those that the game gives it/.test(r.text)), false);
   assert.match(inShort(i, "close"), /^Some of its places or sizes change in play\. The preview picked one case/);
   const one = (more) => inShort(info({ exact: false, points: [at(1, more)] }), "close");
   assert.match(one({}), /picked one case/);

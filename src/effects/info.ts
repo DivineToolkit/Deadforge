@@ -198,6 +198,8 @@ export type Playable = {
   session: number | null;
   /** It changes with the place it is looked at from. */
   watches: boolean;
+  /** No starter was found for it in the game's data and code, and no ability is chosen. */
+  unstarted: boolean;
   /** What the hero plays instead of standing idle, as the author of the effect had it. */
   pose: string | null;
   table: Table;
@@ -267,7 +269,7 @@ export function countText(n: Counts): string {
   return [`${n.exact} of ${all} parts run as in the game`, n.about && `${n.about} about right`, n.unsure && `${n.unsure} not compared with it`, n.missing && `${n.missing} missing`].filter(Boolean).join(", ") + ".";
 }
 
-export type Verdict = "exact" | "seeded" | "close" | "not" | "edited";
+export type Verdict = "exact" | "seeded" | "close" | "not" | "unused" | "edited";
 
 /** What an effect that is carried around does otherwise in the game: said even when all of it is exact. */
 export const standText = ({ stand }: Pick<Playable, "stand">): string | null =>

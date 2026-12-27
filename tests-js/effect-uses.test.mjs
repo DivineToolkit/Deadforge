@@ -19,8 +19,11 @@ test("it is said how far the use is known and how it ends", () => {
   const set = (sure) => ({ sets: [{ point: 1, at: [276, null, null], what: "", sure, over: true }] });
   assert.match(useText(use("a", "beam", set(true)), true), /was read from the game.*without upgrades.*Destroy at once/);
   assert.match(useText(use("a", "ground", { ...set(false), ends: "full" }), true), /this kind of use.*End it now/);
-  assert.match(useText(use("a", "modifier", { whole: true }), true), /^What this ability's code sets was read/, "that it adds nothing");
+  assert.match(useText(use("a", "modifier", { whole: true }), true), /^What the game sets for it was read/, "that it adds nothing");
   assert.match(useText(use("a", "ground", { ...set(false), whole: true }), true), /not all that it puts there/);
+  const child = useText(use("a", "ground", { ...set(false), like: "particles/a/keep_out.vpcf_c" }), true);
+  assert.match(child, /^The game starts it through keep out, or in its place\. .*likely, not read/);
+  assert.match(useNames([use("reload_run", "clip")], [])[0], /reload_run: at a moment of an animation/);
   assert.match(useText(null, true), /file alone/);
   assert.match(useText(null, false), /No ability/);
 });

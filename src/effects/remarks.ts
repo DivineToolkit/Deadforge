@@ -86,12 +86,15 @@ const ofParts = (all: Lowered[]) => all.map((l) => said(l.reason, l.state, `${pl
 
 export const pointNames = (p: PointUse[]) => `control point${p.length > 1 ? "s" : ""} ${words(p.map((u) => String(u.point)))}`;
 
-function ofPoints(points: PointUse[]): Remark[] {
+function ofPoints(points: PointUse[], unstarted: boolean): Remark[] {
   const part = points.filter((p) => p.code && !p.code.known && p.from !== "open" && p.from !== "child");
   const of = (...from: PointUse["from"][]) => points.filter((p) => from.includes(p.from) && !part.includes(p));
   const [filed, coded, open] = [of("file"), of("code"), of("open", "child")];
   const out: Remark[] = [];
-  if (open.length + part.length) out.push({ look: "differs", text: "The game gives this effect places or sizes that are not known here, so its position, length or size can be wrong.", todo: PLACE, detail: [
+  if (unstarted && open.length) out.push({ look: "maybe", text: "It reads places or sizes that nothing sets, as far as was found.", todo: PLACE, detail: [
+    `Nothing was found that sets ${pointNames(open)}, so ${open.length > 1 ? "they stand" : "it stands"} at 0 until you change that.`,
+  ] });
+  else if (open.length + part.length) out.push({ look: "differs", text: "The game gives this effect places or sizes that are not known here, so its position, length or size can be wrong.", todo: PLACE, detail: [
     open.length && `The game sets ${pointNames(open)}. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you change that.`,
     part.length && `The game sets ${pointNames(part)}, and not all of what it puts there is known here.`,
   ].filter((d) => typeof d === "string") });
@@ -103,11 +106,11 @@ function ofPoints(points: PointUse[]): Remark[] {
     `In play ${pointNames(chosen)} change${chosen.length > 1 ? "" : "s"}. Here you see one case; move ${chosen.length > 1 ? "them" : "it"} on the right to see others.`,
   ] });
   if (likely.length) out.push({ look: "maybe", text: "Some of its places or sizes are worked out, not read from the game, and can be wrong.", todo: PLACE, detail: [
-    set(likely).length && `What the ability's code puts in ${pointNames(set(likely))} is worked out from what the game does for this kind of use.`,
+    set(likely).length && `What the game puts in ${pointNames(set(likely))} is worked out from what the game does for this kind of use.`,
     unset(likely).length && `No code that was found ${stay(unset(likely))}`,
   ].filter((d) => typeof d === "string") });
-  if (read.length) out.push({ look: "same", text: "Its places and sizes are those that the ability gives it.", detail: [
-    set(read).length && `The ability's code sets ${pointNames(set(read))}.`,
+  if (read.length) out.push({ look: "same", text: "Its places and sizes are those that the game gives it.", detail: [
+    set(read).length && `The game sets ${pointNames(set(read))}.`,
     unset(read).length && `Nothing in the game's code ${stay(unset(read))}`,
   ].filter((d) => typeof d === "string") });
   if (filed.length) out.push({ look: "maybe", text: "It plays as its file says. The game can move it or change its size.", detail: [`Its file sets ${pointNames(filed)}.`] });
@@ -132,7 +135,7 @@ function ofTable({ table, session }: Playable): Remark[] {
 
 function shared(info: Playable): Remark[] {
   const { probe } = info;
-  const out = [...(isSpeck(info) ? [SPECK] : []), ...ofPoints(info.points)];
+  const out = [...(isSpeck(info) ? [SPECK] : []), ...ofPoints(info.points, info.unstarted)];
   if (probe?.lit) out.push({ look: "light", text: "The map lights it in the game, so it gets brighter, darker or tinted from place to place.", todo: "Click the moon under the picture to see it in dim and in white light.", detail: ["Here one light falls on it from all sides: a dim blue as at one place of a map at night, or white."] });
   if (probe?.broken) out.push({ look: "differs", text: brokenText(info.points.length > 0), detail: ["By the game's own rule a value that is no number is not drawn."] });
   return out;
@@ -190,7 +193,7 @@ export function tagNote(info: EffectInfo | JointInfo, of: Verdict, each: "system
   if (of === "exact" || of === "seeded") return null;
   if (of === "edited") return `Each tag is for one ${each} alone, before your changes.`;
   const lead = `Each tag is for one ${each} alone. The words at the top are for the whole effect.`;
-  if (of === "close" || (each === "part") === "members" in info) return lead;
+  if (of === "close" || of === "unused" || (each === "part") === "members" in info) return lead;
   const names = [...new Set(lowered(info).filter((l) => said(l.reason, l.state).look === "differs").map((l) => plainName(l.class)))];
   if (!names.length) return `${lead} No ${each} is what differs here: the list at the top says what does.`;
   const shown = names.length > FEW ? [...names.slice(0, FEW), `${names.length - FEW} more`] : names;
@@ -202,13 +205,18 @@ export function tagNote(info: EffectInfo | JointInfo, of: Verdict, each: "system
 export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, ended = false, seeded = false): Verdict {
   if (!info) return "not";
   if (edited) return "edited";
+  if (info.unstarted) return "unused";
   if (info.exact) return ended ? "close" : seeded ? "seeded" : "exact";
   return remarks(info).some((r) => r.look === "differs") ? "not" : "close";
 }
 
+/** What is said of an effect that nobody starts. */
+export const UNUSED = "No starter was found for it in the game's data and code, so there is nothing in the game to compare it with. Language packs and addons were not searched.";
+
 /** The reason in one line, to stand beside the verdict. */
 export function inShort(info: EffectInfo | JointInfo, of: Verdict): string | null {
   if (of === "edited") return "You changed what plays. Your mod stays as it is.";
+  if (of === "unused") return UNUSED;
   const carried = of !== "not" && info.stand && standText(info);
   if (of === "exact" || of === "seeded") return (isSpeck(info) && SPECK.text) || carried || null;
   const all = remarks(info);
