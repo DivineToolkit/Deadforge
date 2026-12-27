@@ -229,11 +229,8 @@ fn hold_saves(s: &AppState, dir: &Path, opened: &Path) -> Result<(), String> {
         return Ok(());
     }
     let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
-    // Beside the folder of the saves, as a save folder is renamed and moved.
-    let locks = dir.parent().and_then(Path::parent).unwrap_or(dir).join("locks");
+    let (locks, lock, who) = lock_of(dir);
     std::fs::create_dir_all(&locks).map_err(fail)?;
-    let name = dir.file_name().unwrap_or_default().to_string_lossy();
-    let (lock, who) = (locks.join(format!("{name}.lock")), locks.join(format!("{name}.who")));
     let mut all = held(&HOLDS);
     let file = match all.get(&lock).and_then(std::sync::Weak::upgrade) {
         Some(file) => file,
@@ -261,6 +258,25 @@ fn hold_saves(s: &AppState, dir: &Path, opened: &Path) -> Result<(), String> {
     *held(&s.history.found) = None;
     *hold = Some((dir.to_path_buf(), file));
     Ok(())
+}
+
+/// The folder of locks, and the files that say who has the saves in `dir`.
+fn lock_of(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    // Beside the folder of the saves, as a save folder is renamed and moved.
+    let locks = dir.parent().and_then(Path::parent).unwrap_or(dir).join("locks");
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let (lock, who) = (locks.join(format!("{name}.lock")), locks.join(format!("{name}.who")));
+    (locks, lock, who)
+}
+
+/// Whether another running Deadforge has the saves in `dir`.
+fn held_elsewhere(dir: &Path) -> bool {
+    let (_, lock, _) = lock_of(dir);
+    if held(&HOLDS).get(&lock).is_some_and(|w| w.strong_count() > 0) {
+        return false;
+    }
+    let file = std::fs::File::options().read(true).append(true).open(lock);
+    file.is_ok_and(|f| matches!(f.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 /// The open mod moves to `now`: a window that has its saves takes them there too, so no other one writes them unseen.
@@ -316,6 +332,9 @@ pub fn save_goes_along(from: &Path, to: &Path) -> Result<(), String> {
     let (old, new) = (save_dir_for(from), save_dir_for(to));
     if old == new {
         return Ok(());
+    }
+    if held_elsewhere(&new) {
+        return Err("another Deadforge that is running has changes saved where the mod is now, so both were left as they are".into());
     }
     let content = VpkArchive::open(to).ok().map(|v| backups::content_of(&v));
     let rank = |d: &Path| {

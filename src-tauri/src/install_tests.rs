@@ -3046,3 +3046,25 @@ fn a_window_that_has_a_mods_saves_has_them_where_the_mod_moves_to() {
     toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
     assert!(!free(&pak) && free(&off));
 }
+
+#[test]
+fn saves_another_window_has_where_a_mod_moves_to_are_left_alone() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    std::fs::create_dir_all(off.parent().unwrap()).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    mute(&h, LINE);
+    h.call("edits_save", json!({})).ok();
+    let (old, new) = (crate::extra::save_dir_for(&pak), crate::extra::save_dir_for(&off));
+    // Another Deadforge has the saves of the new place.
+    let locks = new.parent().unwrap().parent().unwrap().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let other = std::fs::File::create(locks.join(format!("{}.lock", new.file_name().unwrap().to_str().unwrap()))).unwrap();
+    other.lock().unwrap();
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.contains("but not its saved changes") && e.contains("another Deadforge"), "{e}");
+    assert_eq!((crate::saves::count(&old), new.join("manifest.json").exists()), (Some(1), false));
+}
