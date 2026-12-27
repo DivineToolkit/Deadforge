@@ -1,4 +1,4 @@
-import { CustomToneMapping, DepthTexture, DoubleSide, Light, Material, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type MeshPhysicalMaterial, type Scene, type Texture, type WebGLRenderer } from "three";
+import { CustomToneMapping, DepthTexture, DoubleSide, Light, Material, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type MeshPhysicalMaterial, type MeshStandardMaterial, type Scene, type Texture, type WebGLRenderer } from "three";
 import { CURVE } from "../effects/shaders.ts";
 
 /** How strong the preview's lights are under the game's curve, so that a lit grey looks as a film curve showed it. */
@@ -41,22 +41,28 @@ export const around = { dfPlace: { value: null as Texture | null }, dfPlaced: { 
 /** The most pixels of the picture that glass shows: everything opaque is drawn once more for it. */
 const GLASS_PIXELS = 1_400_000;
 
+/** The materials that cut out in their own way, by the material they stand in for. Their maker disposes of them. */
+export const cuts = new WeakMap<Material, MeshBasicMaterial | MeshStandardMaterial>();
+
 function measure(scene: Scene) {
   const targets: WebGLRenderTarget[] = [];
   let busy = false;
   const copy = new Vector4();
   const flat = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false });
   const none = new MeshBasicMaterial({ visible: false });
-  const cuts = new WeakMap<Material, MeshBasicMaterial>();
+  const plain = new WeakMap<Material, MeshBasicMaterial>();
 
   // What a material leaves of its surface: hair and fur are cut out of cards.
   function solid(mat: Material) {
     const { map, alphaTest, opacity, vertexColors } = mat as MeshBasicMaterial;
-    if (!map || !(alphaTest > 0)) return flat;
-    let cut = cuts.get(mat);
+    if (!(alphaTest > 0)) return flat;
+    const own = cuts.get(mat);
+    if (own) return Object.assign(own, { map, alphaTest, opacity });
+    if (!map) return flat;
+    let cut = plain.get(mat);
     if (!cut) {
       const made = cut = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false, vertexColors });
-      cuts.set(mat, made);
+      plain.set(mat, made);
       mat.addEventListener("dispose", () => made.dispose());
     }
     return Object.assign(cut, { map, alphaTest, opacity });

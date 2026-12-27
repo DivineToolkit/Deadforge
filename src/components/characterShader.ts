@@ -1,8 +1,8 @@
-import { BackSide, Color, CustomBlending, Material, Matrix3, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ReplaceStencilOp, ShaderChunk, SkinnedMesh, SrcColorFactor, SRGBColorSpace, Texture, Vector3, Vector4, ZeroFactor } from "three";
+import { BackSide, Color, CustomBlending, DoubleSide, Material, Matrix3, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ReplaceStencilOp, ShaderChunk, SkinnedMesh, SrcColorFactor, SRGBColorSpace, Texture, Vector3, Vector4, ZeroFactor } from "three";
 import type { MeshPhysicalMaterial } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { changes, moves, place, valueAt, type Code, type Flow } from "./materialMotion.ts";
-import { around, cover, depth, DEPTH_LAYER, GLASS_LAYER, screen } from "./gameLight.ts";
+import { around, cover, cuts, depth, DEPTH_LAYER, GLASS_LAYER, screen } from "./gameLight.ts";
 
 type Glow = {
   /** The texture of its mask, and of the colour without the glow when the shown one has it mixed in. */
@@ -515,6 +515,19 @@ function solidOutline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: 
   return { ink, tick: (time: number) => parts.forEach(p => p.tick?.(time)) };
 }
 
+// What the measuring picture takes in place of a material whose opacity is more than the colour's alpha.
+function cutOut(mat: Shaded, params: SourceMaterial, { veil: second }: Maps) {
+  const { map, alphaTest, vertexColors } = mat;
+  const own = { map, alphaTest, vertexColors, side: DoubleSide, colorWrite: false };
+  // The angle of view counts the bumps.
+  const cut = params.thin && mat instanceof MeshStandardMaterial
+    ? new MeshStandardMaterial({ ...own, normalMap: mat.normalMap, normalScale: mat.normalScale })
+    : new MeshBasicMaterial(own);
+  const parts = [...(params.veil ? [veils(cut, params, params.veil, second)] : []), ...(params.thin ? [thins(cut, params.thin)] : [])];
+  join(cut, parts);
+  return { cut, tick: (time: number) => parts.forEach(p => p.tick?.(time)) };
+}
+
 const all = (mesh: Mesh, is: (m: Shaded) => boolean) => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).every(m => is(m as Shaded));
 
 function shell(mesh: Mesh, inks: Map<Shaded, Material>) {
@@ -585,8 +598,11 @@ function enter(mat: Shaded, { params, maps }: Entry) {
   if (params.glow && maps.mask) parts.push(glows(mat, params, params.glow, maps.mask, detailed));
   if (params.thin) parts.push(thins(mat, params.thin));
   join(mat, parts);
+  const measured = alphaTest > 0 && (params.veil || params.thin) ? cutOut(mat, params, maps) : undefined;
+  if (measured) cuts.set(mat, measured.cut);
   return {
     tick(time: number) {
+      measured?.tick(time);
       for (const { flow, tex } of placed) place(flow, time, tex.matrix);
       for (const p of parts) p.tick?.(time);
       if (params.opacity) mat.opacity = valueAt(params.opacity, time);
@@ -594,6 +610,8 @@ function enter(mat: Shaded, { params, maps }: Entry) {
       if (params.cutoff) mat.alphaTest = Math.max(valueAt(params.cutoff, time), 1e-4);
     },
     restore() {
+      cuts.delete(mat);
+      measured?.cut.dispose();
       FLOWS.forEach(([slot], i) => { if (slot in mat) own[slot] = before[i]; });
       placed.forEach(({ tex }) => tex.dispose());
       Object.assign(mat, { onBeforeCompile, customProgramCacheKey, opacity, alphaTest });

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BackSide, BoxGeometry, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, NotEqualStencilFunc, OneFactor, PerspectiveCamera, Scene, ShaderChunk, ShaderLib, SrcColorFactor, SRGBColorSpace, Texture, ZeroFactor } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
-import { cover, depth, DEPTH_LAYER, gameLight, GLASS_LAYER, LIGHT, screen } from "../src/components/gameLight.ts";
+import { cover, cuts, depth, DEPTH_LAYER, gameLight, GLASS_LAYER, LIGHT, screen } from "../src/components/gameLight.ts";
 
 function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, more = {}, own = {}, Kind = MeshStandardMaterial) {
   const mat = new Kind({ map: new Texture(), ...own });
@@ -491,6 +491,24 @@ test("an outline is cut out by the same two textures", async () => {
     assert.equal(shader.uniforms.dfAlphaAt.value.elements[7], 0.25);
     effect.dispose();
   }
+});
+
+test("what is cut out by more than the colour's alpha is measured by the same", async () => {
+  const veil = { map: 3, mode: 0, first: { speed: [0, 0.5] } };
+  const { mat, effect } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, { veil, thin: 2 }, { alphaTest: 0.5, normalMap: new Texture() });
+  const cut = cuts.get(mat);
+  const shader = { ...ShaderLib.standard, uniforms: {} };
+  cut.onBeforeCompile(shader);
+  assert.deepEqual([cut.colorWrite, cut.normalMap], [false, mat.normalMap]);
+  assert.match(shader.fragmentShader, /texture2D\(dfVeil, dfVeilUv\)\.r[^]*if \(diffuseColor\.a < alphaTest\) discard;/);
+  effect.tick(0.5);
+  assert.deepEqual([shader.uniforms.dfAlphaAt.value.elements[7], shader.uniforms.dfThin.value.z], [0.25, 2]);
+  let gone = 0;
+  cut.addEventListener("dispose", () => gone++);
+  await effect.set(false);
+  assert.deepEqual([cuts.has(mat), gone], [false, 1]);
+  // The colour's alpha alone needs none of its own, and neither does what is not cut out.
+  for (const [more, own] of [[{ over: { map: 3, scale: 1 } }, { alphaTest: 0.5 }], [{ veil }, {}]]) assert.equal(cuts.has((await compiled({}, {}, more, own)).mat), false);
 });
 
 test("opacity follows the angle of view, with or without character lighting", async () => {
