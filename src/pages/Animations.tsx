@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { invoke, notifyEdits, useExternalEdits } from "../lib/edits";
+import { notifyEdits, useExternalEdits } from "../lib/edits";
+import { editCall } from "../lib/editCall";
 import type { AddonsInfo } from "../lib/pack";
 import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { clipFolder, clipName, graphGroups, homeFolder, screenOf, words } from "../lib/animNames";
@@ -37,7 +38,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
 
   // Build the hero's model in the background, so Preview opens the viewer at once.
   useEffect(() => {
-    if (h?.model) invoke("model_prepare", { path: h.model }).catch(() => {});
+    if (h?.model) editCall("model_prepare", { path: h.model }).catch(() => {});
   }, [h?.model]);
 
   // Reading the heroes also puts moved menu cameras back, so it is done again after every undo.
@@ -46,7 +47,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   mod.current = epoch;
   const loadHeroes = async () => {
     const id = ++request.current;
-    const hs = await invoke<AnimHero[]>("anim_heroes");
+    const hs = await editCall<AnimHero[]>("anim_heroes");
     // A repair is a change of the mod: the bar shows it as not saved.
     if (hs.some((x) => x.cameras?.changed.length || x.physics_dropped?.length)) notifyEdits();
     // A drop is told only once, so keep it even from a reply that came too late.
@@ -70,7 +71,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const heroNames = useHeroNames();
   const loadGraphs = () =>
     hero
-      ? invoke<GraphRow[]>("anim_graphs", { variation: hero }).then((gs) => {
+      ? editCall<GraphRow[]>("anim_graphs", { variation: hero }).then((gs) => {
           setGraphs(gs);
           setGraph((cur) => (gs.some((g) => g.path === cur) ? cur : (gs.find((g) => g.name === "hero_ui") ?? gs[0])?.path ?? ""));
         })
@@ -92,7 +93,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     listed.current = skeleton;
     if (!skeleton) return;
     let live = true;
-    invoke<Clip[]>("anim_clips", { skeleton, model: viewed })
+    editCall<Clip[]>("anim_clips", { skeleton, model: viewed })
       .then((c) => live && (setClips(c), setNoClips(!c.length)))
       .catch((e) => live && setErr(String(e)));
     return () => {
@@ -100,14 +101,14 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     };
   }, [skeleton, viewed, heroes]);
 
-  const loadView = () => (graph ? invoke<GraphView>("anim_graph", { path: graph }).then(setView) : Promise.resolve(setView(null)));
+  const loadView = () => (graph ? editCall<GraphView>("anim_graph", { path: graph }).then(setView) : Promise.resolve(setView(null)));
   useEffect(() => {
     setPickFor(null);
     loadView().catch((e) => setErr(String(e)));
   }, [graph, heroes]);
 
   const refreshEdits = () =>
-    invoke<AddonsInfo>("game_addons")
+    editCall<AddonsInfo>("game_addons")
       .then((i) => {
         setEdits(i.anim_edits + i.clip_edits + i.camera_edits);
         setBump((n) => n + 1);
@@ -134,13 +135,13 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const NO_VIEW = "The 3D viewer can't play this one: this hero's model does not have it";
   const preview = (name: string) => {
     if (!viewed) return;
-    invoke("open_viewer_window", { path: viewed, clip: name }).catch((e) => setErr(String(e)));
+    editCall("open_viewer_window", { path: viewed, clip: name }).catch((e) => setErr(String(e)));
   };
 
   async function swap(slot: Slot, to: string | null, from?: Clip) {
     setErr("");
     try {
-      await invoke("anim_swap", { graph, original: slot.clip, new: to, embedded: from?.embedded ?? null, skeleton: skeleton || null });
+      await editCall("anim_swap", { graph, original: slot.clip, new: to, embedded: from?.embedded ?? null, skeleton: skeleton || null });
       await Promise.all([loadView(), loadGraphs(), refreshEdits()]);
       setPickFor(null);
     } catch (e) {
@@ -151,7 +152,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   async function setLoop(slot: Slot, on: boolean) {
     setErr("");
     try {
-      await invoke("anim_loop", { graph, slot: slot.index, on });
+      await editCall("anim_loop", { graph, slot: slot.index, on });
       await Promise.all([loadView(), loadGraphs(), refreshEdits()]);
     } catch (e) {
       setErr(String(e));
@@ -162,8 +163,8 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     setErr("");
     setSoftening(c.clip);
     try {
-      await invoke("anim_soften", { skeleton, clip: c.clip, on, embedded: c.embedded });
-      setClips(await invoke<Clip[]>("anim_clips", { skeleton, model: viewed }));
+      await editCall("anim_soften", { skeleton, clip: c.clip, on, embedded: c.embedded });
+      setClips(await editCall<Clip[]>("anim_clips", { skeleton, model: viewed }));
       await refreshEdits();
     } catch (e) {
       setErr(String(e));
@@ -173,7 +174,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   }
 
   async function revertAll() {
-    const dropped = await invoke<string[]>("anim_revert", { graph: null });
+    const dropped = await editCall<string[]>("anim_revert", { graph: null });
     setErr("");
     if (dropped.length) setLost((cur) => [...new Set([...cur, ...dropped])]);
     await reload().catch((e) => setErr(String(e)));

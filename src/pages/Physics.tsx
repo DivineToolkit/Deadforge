@@ -1,9 +1,10 @@
 import { filesToVpk } from "../lib/extract";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { invoke as coreInvoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import { Loader2, Pause, Play, RotateCcw, Save, Undo2, Wind, PackagePlus } from "lucide-react";
 import type { BoneConstraint, ClipInfo } from "../types";
-import { invoke, useExternalEdits, useModelSwaps, usePending } from "../lib/edits";
+import { useExternalEdits, useModelSwaps, usePending } from "../lib/edits";
+import { editCall } from "../lib/editCall";
 import { notPut } from "../lib/pending";
 import { toast } from "../lib/toast";
 import { ask } from "../lib/ask";
@@ -32,7 +33,7 @@ function defaultClip(clips: ClipInfo[]): ClipInfo | undefined {
 
 /** One game clip of `path`: `u32 LE json_len`, info JSON, then a bones-only glb. */
 async function fetchPhysClip(path: string, index: number): Promise<PhysicsClip> {
-  const buf = await coreInvoke<ArrayBuffer>("phys_clip_glb", { path, index });
+  const buf = await call<ArrayBuffer>("phys_clip_glb", { path, index });
   const jsonLen = new DataView(buf).getUint32(0, true);
   const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, jsonLen)));
   return { glb: buf.slice(4 + jsonLen), motion: meta.root_motion, looping: !!meta.looping, additive: !!meta.additive };
@@ -103,7 +104,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const viewer = useRef<PhysicsViewerHandle>(null);
 
   const loadModels = () => {
-    coreInvoke<PhysModel[]>("phys_models", { game: withGame })
+    call<PhysModel[]>("phys_models", { game: withGame })
       .then(setModels)
       .catch((e) => (setErr(String(e)), setModels([])));
   };
@@ -192,12 +193,12 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     const request = modelRequest.current;
     setBusy("Reading the physics…");
     try {
-      const inf = await coreInvoke<PhysInfo>("phys_read", { path: p });
+      const inf = await call<PhysInfo>("phys_read", { path: p });
       if (request !== modelRequest.current) return;
       const s = whole(inf.settings);
       builtFor.current = addedKey(s);
       setInfo(inf);
-      const bones = await coreInvoke<AddInfo>("phys_bones", { path: p }).catch((e) => {
+      const bones = await call<AddInfo>("phys_bones", { path: p }).catch((e) => {
         if (request === modelRequest.current) setBonesErr(String(e));
         return null;
       });
@@ -206,11 +207,11 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       resetSettings(s);
       setSaved(JSON.stringify(s));
       setBusy("Building the model…");
-      const model = await coreInvoke<ArrayBuffer>("model_preview_glb", { path: p });
+      const model = await call<ArrayBuffer>("model_preview_glb", { path: p });
       if (request !== modelRequest.current) return;
       setGlb(model);
       setBusy("Finding the animations…");
-      const sum = await coreInvoke<Summary>("phys_clips", { path: p }).catch(() => ({ clips: [] }) as Summary);
+      const sum = await call<Summary>("phys_clips", { path: p }).catch(() => ({ clips: [] }) as Summary);
       if (request !== modelRequest.current) return;
       setClips(sum.clips);
       setConstraints(sum.constraints ?? []);
@@ -225,7 +226,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   /** Reads the model's saved tuning again. Changes not saved yet stay on the page. */
   const reread = () => {
     if (!path) return;
-    coreInvoke<PhysInfo>("phys_read", { path })
+    call<PhysInfo>("phys_read", { path })
       .then((inf) => {
         const s = whole(inf.settings);
         const json = JSON.stringify(s);
@@ -253,7 +254,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     if (!path || !info || wanted === builtFor.current) return;
     let stale = false;
     const t = setTimeout(() => {
-      coreInvoke<PhysInfo>("phys_preview", { path, settings })
+      call<PhysInfo>("phys_preview", { path, settings })
         .then((inf) => {
           if (stale) return;
           builtFor.current = wanted;
@@ -280,7 +281,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     setErr("");
     try {
       const c = clean(settings);
-      const r = await invoke<{ changed: number; skipped: number }>("phys_apply", { path, settings: c });
+      const r = await editCall<{ changed: number; skipped: number }>("phys_apply", { path, settings: c });
       setSaved(JSON.stringify(c));
       setInfo((i) => (i ? { ...i, edited: r.changed > 0 } : i));
       setNote(
@@ -309,7 +310,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   });
   const revert = async () => {
     if (!path) return;
-    await invoke("phys_revert", { path }).catch((e) => setErr(String(e)));
+    await editCall("phys_revert", { path }).catch((e) => setErr(String(e)));
     const s = emptySettings();
     setSel(null);
     setSettings(s);
