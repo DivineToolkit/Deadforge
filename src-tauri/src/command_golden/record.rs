@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::harness::{Harness, Reply};
-use super::normalise::{to_text, Normaliser};
+use super::normalise::{import_name, to_text, Normaliser};
 
 /// The undo labels of `src/lib/edits.ts`: the page saves a checkpoint before these.
-const EDIT_LABELS: [(&str, &str); 23] = [
+const EDIT_LABELS: [(&str, &str); 26] = [
     ("voice_replace", "replace voiceline"),
     ("voice_revert", "undo voiceline"),
     ("voice_mute_clips", "mute voicelines"),
@@ -20,6 +20,9 @@ const EDIT_LABELS: [(&str, &str); 23] = [
     ("vfx_revert", "undo recolor"),
     ("vfx_hide", "hide effect"),
     ("vfx_heat", "recolor"),
+    ("effect_edit_revert", "undo effect changes"),
+    ("ability_effect_own", "give an ability its own effect"),
+    ("ability_effect_set", "change an ability's effect"),
     ("texture_alpha", "add transparency"),
     ("texture_image", "replace image"),
     ("texture_revert", "undo texture"),
@@ -120,8 +123,14 @@ impl<'a> Scenario<'a> {
 
     /// A call, recorded.
     pub fn call(&mut self, cmd: &str, args: Value) -> Reply {
+        self.call_kept(cmd, args, Value::clone)
+    }
+
+    /// A call of whose JSON reply only what `keep` picks is recorded.
+    pub fn call_kept(&mut self, cmd: &str, args: Value, keep: impl Fn(&Value) -> Value) -> Reply {
         let r = self.h.call(cmd, args.clone());
-        self.record(cmd, &args, &r);
+        let kept = if let Reply::Json(v) = &r { Reply::Json(keep(v)) } else { r.clone() };
+        self.record(cmd, &args, &kept);
         r
     }
 
@@ -136,6 +145,11 @@ impl<'a> Scenario<'a> {
     /// A call as the page's `invoke` wrapper makes it: a checkpoint first, discarded on failure.
     pub fn edit(&mut self, cmd: &str, args: Value) -> Reply {
         let label = edit_label(cmd).unwrap_or_else(|| panic!("{cmd} has no undo label"));
+        self.step(label, cmd, args)
+    }
+
+    /// The same under a label the page gives.
+    pub fn step(&mut self, label: &str, cmd: &str, args: Value) -> Reply {
         self.call("undo_checkpoint", json!({ "label": label }));
         let r = self.call(cmd, args);
         if matches!(r, Reply::Err(_)) {
@@ -223,6 +237,9 @@ fn copy_tree(root: &Path, dir: &Path, to: &Path, norm: &Normaliser, seen: &mut H
     let mut drops = 0;
     for p in items {
         let mut rel: Vec<String> = p.strip_prefix(root).unwrap().components().map(|c| stable_name(&c.as_os_str().to_string_lossy())).collect();
+        if let Some(i) = rel.iter().position(|c| c == "imports").map(|i| i + 1).filter(|i| *i < rel.len()) {
+            rel[i] = import_name(&rel[i]);
+        }
         if let Some(ext) = rel.last().and_then(|n| drop_ext(n)) {
             // Clock-named, so numbered in the order they were staged.
             drops += 1;

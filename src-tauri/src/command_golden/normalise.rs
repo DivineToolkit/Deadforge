@@ -28,7 +28,7 @@ impl Normaliser {
             if let Some(i) = lower.match_indices(p.as_str()).map(|(i, _)| i).find(|&i| ends_a_component(&lower[i + p.len()..])) {
                 let head = self.text(&flat[..i]);
                 let rest = self.text(&flat[i + p.len()..]);
-                return temp_names(&format!("{head}{name}{rest}"));
+                return imports(&temp_names(&format!("{head}{name}{rest}")));
             }
         }
         s.to_string()
@@ -81,6 +81,21 @@ fn temp_names(s: &str) -> String {
     format!("{}drop-<n>{}", &s[..i], &s[i + 5 + digits..])
 }
 
+/// The folder of an opened zip, `<stem>_<8 hex digits of the zip's path>`, without the digits: they change with the machine.
+pub fn import_name(c: &str) -> String {
+    match c.rsplit_once('_') {
+        Some((stem, h)) if h.len() == 8 && h.chars().all(|x| x.is_ascii_hexdigit()) => format!("{stem}_ID"),
+        _ => c.to_string(),
+    }
+}
+
+fn imports(s: &str) -> String {
+    const IN: &str = "/imports/";
+    let Some(i) = s.find(IN).map(|i| i + IN.len()) else { return s.to_string() };
+    let end = s[i..].find('/').map_or(s.len(), |n| i + n);
+    format!("{}{}{}", &s[..i], import_name(&s[i..end]), &s[end..])
+}
+
 fn data_url(s: &str) -> Option<Vec<u8>> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let rest = s.strip_prefix("data:")?;
@@ -102,6 +117,7 @@ fn paths_become_placeholders_with_forward_slashes() {
     assert_eq!(n.text(r"\\?\c:\temp\BOX\out"), "<sandbox>/out");
     assert_eq!(n.text(r"game VPK d:/steam/deadlock/game/citadel/pak01_dir.vpk: not found"), "game VPK <game>/game/citadel/pak01_dir.vpk: not found");
     assert_eq!(n.text(r"C:\Temp\box\temp\deadlock-tool-drops\drop-1734567890123.wav"), "<sandbox>/temp/deadlock-tool-drops/drop-<n>.wav");
+    assert_eq!(n.text(r"C:\Temp\box\imports\my_mod_01ab23cd\c-89abcdef\pak01_dir.vpk"), "<sandbox>/imports/my_mod_ID/c-89abcdef/pak01_dir.vpk");
     assert_eq!(n.text("models/heroes/haze.vmdl_c"), "models/heroes/haze.vmdl_c");
     assert_eq!(n.text(r"C:\Other\x"), r"C:\Other\x");
 }

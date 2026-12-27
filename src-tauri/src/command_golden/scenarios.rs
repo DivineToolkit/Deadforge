@@ -1,6 +1,6 @@
 //! The scenarios of the backend rework, in a fixed order, each from a freshly opened mod.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -33,7 +33,12 @@ impl Ctx<'_> {
 
 /// The page asks before it drops what the last scenario left unsaved.
 pub fn open(c: &Ctx, s: &mut Scenario) -> Value {
-    let mut args = json!({ "path": c.inp.mod_vpk, "gamePath": c.inp.game });
+    open_at(c, s, &c.inp.mod_vpk)
+}
+
+/// Another file than the scenarios' own mod.
+pub fn open_at(c: &Ctx, s: &mut Scenario, path: &Path) -> Value {
+    let mut args = json!({ "path": path, "gamePath": c.inp.game });
     if c.h.call("edit_state", json!({})).ok()["dirty"] == true {
         args["discard"] = json!(true);
     }
@@ -124,5 +129,13 @@ pub fn all(c: &Ctx) {
     super::s_cover_voice::s22_sound_names(c);
     super::s_cover_edits::s24_dependents(c);
     super::s_cover_edits::s25_alpha_patch(c);
+    super::s_effects::s26_ability_data(c);
+    super::s_packs::s27_mod_in_a_zip(c);
+    super::s_effects::s28_effect_editor(c);
+    super::s_effects::s29_recolor_then_hide(c);
+    super::s_effects::s30_effect_report(c);
+    super::s_effects::s31_game_pack(c);
+    super::s_packs::s32_numbered_parts(c);
+    super::s_packs::s33_other_packs(c);
     super::s_cover_files::s23_restart_load(c);
 }
