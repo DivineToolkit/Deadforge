@@ -2,7 +2,9 @@ import { sameNames, storeGroup, storeLabel, storeSections, modelHero } from "../
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Copy, Download, Image as ImageIcon, ImageUp, PackagePlus, Search, SquareCheck, Undo2 } from "lucide-react";
-import { invoke, useExternalEdits } from "../lib/edits";
+import { useExternalEdits } from "../lib/edits";
+import { showError } from "../lib/call";
+import { editCall } from "../lib/editCall";
 import { filesToVpk, safeName } from "../lib/extract";
 import { toast } from "../lib/toast";
 import { heroCode, heroLabel, useHeroNames } from "../lib/heroes";
@@ -149,7 +151,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     setModels([]);
     setChosenHero("");
     setView("included");
-    invoke<{ rows: { path: string }[] }>("search_vpk", { query: ".vmdl_c", game: false })
+    editCall<{ rows: { path: string }[] }>("search_vpk", { query: ".vmdl_c", game: false })
       .then(({ rows }) => { if (live) setModels(rows.filter((r) => r.path.endsWith(".vmdl_c")).map((r) => r.path)); })
       .catch(() => {}); // Image paths and manual hero selection still work.
     return () => { live = false; };
@@ -168,7 +170,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
   const request = useRef(0);
   const load = () => {
     const id = ++request.current;
-    return invoke<ImageEntry[]>("image_list", { prefix: ROOT })
+    return editCall<ImageEntry[]>("image_list", { prefix: ROOT })
       .then((l) => {
         if (id !== request.current) return;
         setList(l);
@@ -221,10 +223,10 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     setBefore(false);
     if (!main) return;
     let live = true;
-    invoke<TexturePreview>("preview_texture", { path: main, maxDim: 512 })
+    editCall<TexturePreview>("preview_texture", { path: main, maxDim: 512 })
       .then((p) => live && setBig(p))
-      .catch((e) => live && toast(`Can't show it: ${e}`));
-    invoke<string>("image_png", { path: main, original: true, max: 512 })
+      .catch((e) => live && showError(e, "Can't show it"));
+    editCall<string>("image_png", { path: main, original: true, max: 512 })
       .then((u) => live && setOrig(u))
       .catch(() => {});
     return () => {
@@ -322,7 +324,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
       const resized = x.png_width !== x.width || x.png_height !== x.height;
       toast(paths.length > 1 ? `Replaced ${paths.length} images.` : `Replaced ${nice(paths[0])}${resized ? `, resized from ${x.png_width}×${x.png_height} to ${x.width}×${x.height}` : ""}.`);
     } catch (e) {
-      toast(`Could not replace it: ${e}`);
+      showError(e, "Could not replace it");
     } finally {
       setBusy(null);
       fresh();
@@ -347,7 +349,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     }
   }
   async function revert(paths: string[]) {
-    await invoke("texture_revert", { paths }).catch((e) => toast(String(e)));
+    await editCall("texture_revert", { paths }).catch((e) => showError(e));
     fresh();
   }
   async function savePng(paths: string[]) {
@@ -359,15 +361,15 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
           filters: [{ name: "PNG", extensions: ["png"] }],
         });
         if (!out) return;
-        await invoke("image_save", { path: paths[0], out });
+        await editCall("image_save", { path: paths[0], out });
         toast(`Saved ${out}`);
       } else {
         const dir = await open({ directory: true, title: `Where to save ${paths.length} images` });
         if (typeof dir !== "string") return;
-        toast(`Saved ${await invoke<number>("images_save", { paths, dir })} images in ${dir}`);
+        toast(`Saved ${await editCall<number>("images_save", { paths, dir })} images in ${dir}`);
       }
     } catch (e) {
-      toast(`Could not save: ${e}`);
+      showError(e, "Could not save");
     }
   }
   const menu = (e: React.MouseEvent, path: string) => {
@@ -400,7 +402,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
       if (!many) setSel([path]);
       await replace(many ? sel : [path], file);
     } catch (er) {
-      toast(`Could not use that file: ${er}`);
+      showError(er, "Could not use that file");
     }
   };
   const dropProps = (path: string, key = path) => ({
@@ -570,7 +572,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
                           <Thumb
                             id={`img:${ver}:${e.path}`}
                             className="img-thumb"
-                            load={() => invoke<TexturePreview>("preview_texture", { path: e.path, maxDim: 192 }).then((p) => p.data_url)}
+                            load={() => editCall<TexturePreview>("preview_texture", { path: e.path, maxDim: 192 }).then((p) => p.data_url)}
                             fallback={<ImageIcon size={20} />}
                           />
                           <div className="img-name">{hm && (tab === "icons" || tab === "mod") ? (variants.get(e.path) ?? KIND[hm[2]] ?? nice(e.path)) : displayName(e.path)}</div>

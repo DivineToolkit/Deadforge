@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FileUp, ImageUp, Type, Undo2 } from "lucide-react";
-import { invoke, useExternalEdits } from "../lib/edits";
+import { useExternalEdits } from "../lib/edits";
+import { showError } from "../lib/call";
+import { editCall } from "../lib/editCall";
 import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { toast } from "../lib/toast";
@@ -55,7 +57,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     seen.current = epoch;
     setHeroes(null);
     setErr("");
-    invoke<Hero[]>("select_heroes")
+    editCall<Hero[]>("select_heroes")
       .then((l) => {
         const sorted = [...l].sort((a, b) => Number(b.in_mod) - Number(a.in_mod) || (names[a.code] ?? a.code).localeCompare(names[b.code] ?? b.code));
         setHeroes(sorted);
@@ -80,14 +82,14 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
   useEffect(() => {
     if (!hero || !active) return;
     let live = true;
-    invoke<HeroText>("select_text", { code: hero.code })
+    editCall<HeroText>("select_text", { code: hero.code })
       .then((t) => live && setText(t))
-      .catch((e) => live && toast(String(e)));
-    invoke<{ path: string }[]>("texture_edits")
+      .catch((e) => live && showError(e));
+    editCall<{ path: string }[]>("texture_edits")
       .then((l) => live && setEdited(new Set(l.map((x) => x.path))))
       .catch(() => {});
     for (const { path, role } of hero.pictures)
-      invoke<Preview>("preview_texture", { path, maxDim: role === "background" ? 1280 : 320 })
+      editCall<Preview>("preview_texture", { path, maxDim: role === "background" ? 1280 : 320 })
         .then((p) => live && setPics((m) => ({ ...m, [path]: p })))
         .catch(() => {});
     return () => {
@@ -115,13 +117,13 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
       const said = await f();
       if (said) toast(said);
     } catch (e) {
-      toast(String(e));
+      showError(e);
     } finally {
       setBusy("");
       fresh();
     }
   }
-  const setTitle = (svg: string) => run("Changing…", () => invoke<void>("hero_title_set", { code, svg }).then(() => "Title changed."));
+  const setTitle = (svg: string) => run("Changing…", () => editCall<void>("hero_title_set", { code, svg }).then(() => "Title changed."));
   const replace = (path: string, file: string, role = hero?.pictures.find((p) => p.path === path)?.role) =>
     run("Rebuilding…", async () => {
       const x = (await replaceImages([path], file, oldShape))[0];
@@ -137,7 +139,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     if (!f) return;
     setPart(to);
     if (to === "title") return /\.svg$/i.test(f.name) ? void setTitle(await f.text()) : toast("The title takes an SVG file.");
-    if (to !== "name") await stage(f).then((file) => replace(to, file), (er) => toast(String(er)));
+    if (to !== "name") await stage(f).then((file) => replace(to, file), (er) => showError(er));
   }
   /** What makes something on the stage a part you can pick and drop on. */
   const bind = (id: Part, label: string) => ({
@@ -218,9 +220,9 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
         </div>
         <aside className="img-side">
           {part === "title" ? (
-            <TitleTool key={code} name={text?.name ?? ""} busy={busy} edited={!!text?.title_edited} onUse={setTitle} onReset={() => void run("", () => invoke<void>("texture_revert", { paths: hero.titles }))} />
+            <TitleTool key={code} name={text?.name ?? ""} busy={busy} edited={!!text?.title_edited} onUse={setTitle} onReset={() => void run("", () => editCall<void>("texture_revert", { paths: hero.titles }))} />
           ) : part === "name" ? (
-            <NameTool key={code + (text?.name ?? "")} name={text?.name ?? ""} busy={!!busy} edited={!!text?.name_edited} onSet={(name) => void run("Renaming…", () => invoke<void>("hero_name_set", { code, name }).then(() => (name ? `Called ${name} in every language.` : "Back to the old name.")))} />
+            <NameTool key={code + (text?.name ?? "")} name={text?.name ?? ""} busy={!!busy} edited={!!text?.name_edited} onSet={(name) => void run("Renaming…", () => editCall<void>("hero_name_set", { code, name }).then(() => (name ? `Called ${name} in every language.` : "Back to the old name.")))} />
           ) : current ? (
             <>
               <div className="fd-name">{ROLE[current.role]}</div>
@@ -231,7 +233,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
                   <ImageUp size={14} /> {busy || "Replace…"}
                 </button>
                 {edited.has(current.path) && (
-                  <button disabled={!!busy} onClick={() => void run("", () => invoke<void>("texture_revert", { paths: [current.path] }))}>
+                  <button disabled={!!busy} onClick={() => void run("", () => editCall<void>("texture_revert", { paths: [current.path] }))}>
                     <Undo2 size={14} /> Original
                   </button>
                 )}
@@ -265,7 +267,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
   const [bad, setBad] = useState("");
   const words = typed ?? name.toUpperCase();
   useEffect(() => {
-    void invoke<Font[]>("title_fonts").then((l) => {
+    void editCall<Font[]>("title_fonts").then((l) => {
       setFonts(l);
       setFont((f) => f ?? l.find((x) => x.name === "Impact") ?? l[0] ?? null);
     });
@@ -274,7 +276,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
     if (!font || !words.trim()) return setSvg("");
     let live = true;
     const h = setTimeout(() => {
-      invoke<string>("title_draw", { text: words, font: font.path, index: font.index, color, spacing }).then(
+      editCall<string>("title_draw", { text: words, font: font.path, index: font.index, color, spacing }).then(
         (s) => live && (setSvg(s), setBad("")),
         (e) => live && (setSvg(""), setBad(String(e))),
       );
@@ -291,7 +293,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
   }
   async function pickSvg() {
     const f = await open({ multiple: false, title: "Title picture", filters: [{ name: "SVG", extensions: ["svg"] }] });
-    if (typeof f === "string") await invoke<string>("svg_read", { path: f }).then(onUse, (e) => toast(String(e)));
+    if (typeof f === "string") await editCall<string>("svg_read", { path: f }).then(onUse, (e) => showError(e));
   }
   return (
     <>

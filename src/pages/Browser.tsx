@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, leaveMod, notifyEdits, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
+import { leaveMod, notifyEdits, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
+import { showError } from "../lib/call";
+import { editCall } from "../lib/editCall";
 import { afterPending } from "../lib/pending";
 import { cardUndo, droppedHead, droppedText, type Dropped } from "../lib/dropped";
 import { listen } from "@tauri-apps/api/event";
@@ -71,7 +73,7 @@ function playSound(path: string) {
   const same = player && !player.paused && player.dataset.path === path;
   player?.pause();
   if (same) return;
-  invoke<ArrayBuffer>("voice_audio", { clip: path })
+  editCall<ArrayBuffer>("voice_audio", { clip: path })
     .then((b) => {
       const url = URL.createObjectURL(new Blob([b], { type: "audio/mpeg" }));
       player = new Audio(url);
@@ -79,7 +81,7 @@ function playSound(path: string) {
       player.onended = () => URL.revokeObjectURL(url);
       return player.play();
     })
-    .catch((e) => toast(`Can't play it: ${e}`));
+    .catch((e) => showError(e, "Can't play it"));
 }
 
 export default function Browser({ onChanged, onMoved, request }: { onChanged: (o: Opened) => void; onMoved: (path: string) => void; request?: OpenRequest }) {
@@ -111,7 +113,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   // Every file changed in the mod, in lowercase.
   const [changed, setChanged] = useState<Set<string>>(new Set());
   const loadChanged = () =>
-    void invoke<string[]>("edited_paths")
+    void editCall<string[]>("edited_paths")
       .then((l) => setChanged(new Set(l.map((p) => p.toLowerCase()))))
       .catch(() => {});
   useEffect(() => {
@@ -123,7 +125,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const [reloads, setReloads] = useState(0);
   const loadTexEdits = useCallback(async () => {
     try {
-      const l = await invoke<{ path: string; transparent: number }[]>("texture_edits");
+      const l = await editCall<{ path: string; transparent: number }[]>("texture_edits");
       setTexEdits(new Map(l.map((e) => [e.path, e.transparent])));
     } catch {
       /* nothing open yet */
@@ -179,7 +181,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
 
   const loadDir = useCallback(async (d: string) => {
     try {
-      setListing(await invoke<DirResult>("list_dir", { dir: d, game: gameRef.current }));
+      setListing(await editCall<DirResult>("list_dir", { dir: d, game: gameRef.current }));
       if (d !== dirRef.current) setFocused(null);
       setDir(d);
       dirRef.current = d;
@@ -187,7 +189,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       setMost(400);
       gridRef.current?.scrollTo(0, 0);
       setSamples({});
-      invoke<Record<string, string[]>>("dir_samples", { dir: d, game: gameRef.current })
+      editCall<Record<string, string[]>>("dir_samples", { dir: d, game: gameRef.current })
         .then((x) => d === dirRef.current && setSamples(x))
         .catch(() => {});
     } catch (e) {
@@ -212,10 +214,10 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       const prev = saved();
       let r: SearchResult;
       try {
-        r = await invoke<SearchResult>("open_vpk", { path: picked, gamePath: prev, discard });
+        r = await editCall<SearchResult>("open_vpk", { path: picked, gamePath: prev, discard });
       } catch (e) {
         if (!prev) throw e;
-        r = await invoke<SearchResult>("open_vpk", { path: picked, discard });
+        r = await editCall<SearchResult>("open_vpk", { path: picked, discard });
       }
       if (r.layers.game_path) remember(r.layers.game_path);
       setLayers(r.layers);
@@ -232,7 +234,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       setStatus("");
       setRecent(withOpened(recentVpks(), picked, r.total_files, Date.now()));
       onChanged({ path: picked, files: r.total_files, game: r.layers.game_path });
-      void offerSaved().catch((e) => toast(String(e)));
+      void offerSaved().catch((e) => showError(e));
     } catch (e) {
       setStatus(`Error: ${e}`);
       toast(`Could not open ${fileName(picked)}: ${e}`); // seen from every page
@@ -253,7 +255,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     }
     try {
       setStatus("Updating…");
-      const r = await afterPending(() => invoke<SearchResult>("set_game_vpk", { path: picked }));
+      const r = await afterPending(() => editCall<SearchResult>("set_game_vpk", { path: picked }));
       if (picked) remember(picked);
       setLayers(r.layers);
       setReloads((n) => n + 1);
@@ -283,9 +285,9 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
 
   /** Files with every word of `q`; `only` = of one type. */
   const find = async (q: string, only: string | null) => {
-    const all = await invoke<SearchResult>("search_vpk", { query: q, game: gameRef.current });
+    const all = await editCall<SearchResult>("search_vpk", { query: q, game: gameRef.current });
     const exts = only ? Object.keys(all.exts).filter((x) => fileKind(x).id === only) : [];
-    return exts.length ? await invoke<SearchResult>("search_vpk", { query: q, exts, game: gameRef.current }) : all;
+    return exts.length ? await editCall<SearchResult>("search_vpk", { query: q, exts, game: gameRef.current }) : all;
   };
 
   // Debounced global search. Empty query = back to folder view.
@@ -321,7 +323,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     if (typeof out !== "string") return;
     try {
       setStatus("Extracting…");
-      const n = await invoke<number>("extract_entries", { paths, outDir: out });
+      const n = await editCall<number>("extract_entries", { paths, outDir: out });
       setStatus(`Extracted ${n} file(s) to ${out}`);
     } catch (e) {
       setStatus(`Error: ${e}`);
@@ -341,7 +343,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const sorted = sort === "name" ? unsorted : [...unsorted].sort((a, b) => (sort === "size" ? b.size - a.size : fileKind(a.ext).label.localeCompare(fileKind(b.ext).label) || a.path.localeCompare(b.path)));
   const rows = sorted.slice(0, most);
   const thumbVer = `${vpkPath}:${previewVer}`;
-  const openModel = (path: string) => void invoke("open_viewer_window", { path }).catch((e) => toast(String(e)));
+  const openModel = (path: string) => void editCall("open_viewer_window", { path }).catch((e) => showError(e));
   /** Right click on a file: it, or everything ticked when it is one of those. */
   const fileMenu = (e: React.MouseEvent, r: EntryInfo) => {
     const many = selected.has(r.path) && selected.size > 1;
@@ -365,7 +367,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     openMenu(e, [
       { title: full },
       { label: "Open", icon: FolderOpen, run: () => void loadDir(full) },
-      { label: "Extract folder…", icon: Download, run: () => void toFolder((out) => invoke<number>("extract_folder", { dir: full, outDir: out, game: gameFiles }).then((n) => `Extracted ${fileCount(n)} to ${out}`)) },
+      { label: "Extract folder…", icon: Download, run: () => void toFolder((out) => editCall<number>("extract_folder", { dir: full, outDir: out, game: gameFiles }).then((n) => `Extracted ${fileCount(n)} to ${out}`)) },
       { label: "Extract folder to VPK…", icon: PackagePlus, run: () => void filesToVpk(name, { folders: [full], game: gameFiles }) },
       "line",
       { label: "Copy path", icon: Copy, run: () => void navigator.clipboard?.writeText(full).then(() => toast("Copied")) },
@@ -857,7 +859,7 @@ function TextureCards({ file, ver, onPatched }: { file: EntryInfo; ver: number; 
   const [cards, setCards] = useState<TexCards | null>(null);
   useEffect(() => {
     let live = true;
-    invoke<TexCards>("texture_cards", { path: file.path })
+    editCall<TexCards>("texture_cards", { path: file.path })
       .then((c) => live && setCards(c))
       .catch(() => live && setCards(null));
     return () => {
@@ -898,7 +900,7 @@ function ImageCard({ file, cards, both, onPatched }: CardProps) {
     setBusy(true);
     setErr("");
     try {
-      setLast(await invoke<NonNullable<typeof last>>("texture_image", { path: file.path, pngPath: img }));
+      setLast(await editCall<NonNullable<typeof last>>("texture_image", { path: file.path, pngPath: img }));
       onPatched();
     } catch (e) {
       setErr(String(e));
@@ -907,7 +909,7 @@ function ImageCard({ file, cards, both, onPatched }: CardProps) {
     }
   }
   async function undo() {
-    await invoke("texture_revert", { paths: cards?.picture_files ?? [], material: file.ext === "vmat_c" ? file.path : null }).catch((e) => setErr(String(e)));
+    await editCall("texture_revert", { paths: cards?.picture_files ?? [], material: file.ext === "vmat_c" ? file.path : null }).catch((e) => setErr(String(e)));
     setLast(null);
     onPatched();
   }
@@ -955,7 +957,7 @@ function AlphaCard({ file, cards, both, onPatched }: CardProps) {
     setBusy(true);
     setErr("");
     try {
-      await invoke("texture_alpha", { path: file.path, pngPath: png, outline });
+      await editCall("texture_alpha", { path: file.path, pngPath: png, outline });
       onPatched();
     } catch (e) {
       setErr(String(e));
@@ -964,7 +966,7 @@ function AlphaCard({ file, cards, both, onPatched }: CardProps) {
     }
   }
   async function undo() {
-    await invoke("texture_revert", { paths: cards?.alpha_files ?? [], material: file.ext === "vmat_c" ? file.path : null }).catch((e) => setErr(String(e)));
+    await editCall("texture_revert", { paths: cards?.alpha_files ?? [], material: file.ext === "vmat_c" ? file.path : null }).catch((e) => setErr(String(e)));
     onPatched();
   }
   return (
@@ -1016,7 +1018,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
   const [note, setNote] = useState<{ head: string; list: Dropped[] } | null>(null);
   const [showMissing, setShowMissing] = useState(false);
   const load = () =>
-    invoke<ModelEditInfo[]>("model_edits")
+    editCall<ModelEditInfo[]>("model_edits")
       .then((l) => setEdit(l.find((e) => e.target === file.path) ?? null))
       .catch(() => {});
   useEffect(() => {
@@ -1042,7 +1044,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
     setBusy(true);
     setErr("");
     try {
-      const r = await invoke<ModelReplaced>("model_replace", { target: file.path, source, model: model ?? null });
+      const r = await editCall<ModelReplaced>("model_replace", { target: file.path, source, model: model ?? null });
       tell(r.dropped, "replace");
       setEdit(r);
       setChoices(null);
@@ -1062,7 +1064,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
     if (typeof src !== "string") return;
     setErr("");
     try {
-      const models = await invoke<string[]>("model_sources", { source: src });
+      const models = await editCall<string[]>("model_sources", { source: src });
       const name = baseName(file.path);
       const auto = models.find((m) => m === file.path) ?? models.find((m) => baseName(m) === name) ?? (models.length === 1 ? models[0] : null);
       if (auto) await replace(src, auto);
@@ -1079,7 +1081,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
         onChanged();
         return;
       }
-      const gone = await invoke<Dropped[]>("model_revert", { targets: [file.path] });
+      const gone = await editCall<Dropped[]>("model_revert", { targets: [file.path] });
       tell(gone, "revert");
     } catch (e) {
       setErr(String(e));
@@ -1162,6 +1164,6 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
 }
 
 async function listDirFolders(dir: string, game = false): Promise<{ name: string; file_count: number }[]> {
-  const r = await invoke<DirResult>("list_dir", { dir, game });
+  const r = await editCall<DirResult>("list_dir", { dir, game });
   return r.folders;
 }
