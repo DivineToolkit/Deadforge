@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { builtFrom, collect, render, uncommitted } from "../scripts/notices.mjs";
 
 const pkg = (name, texts = ["text of " + name], license = "MIT") => ({ name, version: "1.0.0", license, url: "u", texts, read: (f) => `${name}/${f}` });
@@ -41,8 +41,16 @@ test("the commit built from does not make the notices stale", () => {
   assert.notEqual(uncommitted(a), uncommitted(builtFrom("0.3.0", null)));
 });
 
-test("the committed notices are current and name what they must", () => {
+test("the committed notices are current", (t) => {
+  if (!existsSync(new URL("../../DTK/deadlock-toolkit/Cargo.toml", import.meta.url))) {
+    const why = "the toolkit is not beside the app (../DTK/deadlock-toolkit), so the crates cannot be listed";
+    if (process.env.CI) assert.fail(why);
+    return t.skip(why);
+  }
   execFileSync(process.execPath, ["scripts/notices.mjs", "--check"], { stdio: "inherit" });
+});
+
+test("the committed notices name what they must", () => {
   const file = readFileSync("THIRD-PARTY-NOTICES.txt", "utf8");
   for (const s of ["Uses LAME (LGPL) for MP3 encoding", "GNU GENERAL PUBLIC LICENSE", "not affiliated with or endorsed by Valve", "SIL OPEN FONT LICENSE", "Intel Corporation", "Yann Collet", "https://github.com/DivineToolkit/Deadforge", "[patch.crates-io]", "nsis_tauri_utils", "VoidZero"]) assert.ok(file.includes(s), s);
 });
