@@ -45,7 +45,12 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   mod.current = epoch;
   const loadHeroes = async () => {
     const id = ++request.current;
-    const hs = await editCall("anim_heroes");
+    // A read that was overtaken has nothing to say, not even that it failed.
+    const hs = await editCall("anim_heroes").catch((e) => {
+      if (id === request.current) throw e;
+      return null;
+    });
+    if (!hs) return;
     // A repair is a change of the mod: the bar shows it as not saved.
     if (hs.some((x) => x.cameras?.changed.length || x.physics_dropped?.length)) notifyEdits();
     // A drop is told only once, so keep it even from a reply that came too late.
@@ -64,6 +69,11 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     loadHeroes().then(refreshEdits).catch(fail);
   };
   useEffect(() => {
+    // Another mod: what is listed belongs to the last one.
+    setHeroes(null);
+    setGraphs(null);
+    setGraph("");
+    setView(null);
     setLost([]);
     readAll();
   }, [epoch]);

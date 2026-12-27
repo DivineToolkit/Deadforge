@@ -154,3 +154,10 @@ test("a cancel the page noted leaves the strip", () => {
   assert.match(extract, /if \(!wasCancelled\(e\)\) return setStatus\(`Error: \$\{e\}`\);\s+notedCancel\("extract"\);\s+setStatus\(EXTRACT_CANCELLED\);/);
   assert.doesNotMatch(extract, /Extracting…/);
 });
+
+test("another mod's animations page does not keep the last mod's heroes", () => {
+  const page = readFileSync(new URL("../src/pages/Animations.tsx", import.meta.url), "utf8");
+  assert.match(page, /setHeroes\(null\);[^}]*readAll\(\);\s+\}, \[epoch\]\);/);
+  // The older read's late failure is not said over the newer one.
+  assert.match(page, /editCall\("anim_heroes"\)\.catch\(\(e\) => \{\s+if \(id === request\.current\) throw e;/);
+});
