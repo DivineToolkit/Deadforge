@@ -45,7 +45,7 @@ export default function EffectTile({ path, name, recolor, edits, version, onOpen
         ) : (
           last.current && <img src={last.current} alt="" />
         )}
-        {still === undefined && !last.current && <span className="efx-nothing">Loading…</span>}
+        {still === undefined && !last.current && <span className="efx-nothing">Drawing its picture…</span>}
         {still === null && <span className="efx-nothing">{why ?? "Its picture could not be drawn."}</span>}
       </span>
       <span>

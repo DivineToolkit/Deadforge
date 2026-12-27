@@ -1,4 +1,4 @@
-import { sameNames, storeGroup, storeLabel, storeSections, modelHero } from "../lib/imageCatalog";
+import { sameNames, storeGroup, storeLabel, storeSections, modelHero, fileStemFor, heroPicture, pictureName } from "../lib/imageCatalog";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Copy, Download, Image as ImageIcon, ImageUp, PackagePlus, Search, SquareCheck, Undo2 } from "lucide-react";
@@ -37,10 +37,6 @@ const base = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.vtex_c$/,
 const tidy = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 const nice = (p: string) => tidy(base(p).replace(/_(psd|png|tga)(_[0-9a-f]{8})?$/, ""));
 const displayName = (path: string) => path.startsWith(ROOT + "shop/") ? storeLabel(path) : nice(path);
-/** Hero images are named <hero>_<kind>_psd. */
-const HERO = /^([a-z0-9]+?)_(card_critical|card_gloat|card|mm|sm|vertical|bg|gun)(?:_|$)/;
-const KIND: Record<string, string> = { card: "Card", card_critical: "Card, low health", card_gloat: "Card, gloating", mm: "Minimap", sm: "Small portrait", vertical: "Tall portrait", bg: "Background", gun: "Gun" };
-const heroImg = (p: string) => (p.startsWith(ROOT + "heroes/") ? HERO.exec(base(p)) : null);
 type ModView = "included" | "hero" | "shared" | "store";
 const sharedPick = (p: string) => p.startsWith(ROOT + "main_menu/pick_screen/") ||
   p === ROOT + "main_menu/play/card_roster_subject_psd.vtex_c" || p === ROOT + "masks/hero_roster_psd.vtex_c";
@@ -54,7 +50,7 @@ function heroCatalog(images: ImageEntry[], models: string[], names: Record<strin
     if (names[code]) aliases.set(names[code].toLowerCase().replace(/[^a-z0-9]/g, ""), code);
   }
   for (const e of images) {
-    const raw = heroImg(e.path)?.[1] ?? /^hud\/abilities\/([^/]+)\//.exec(e.path.slice(ROOT.length))?.[1];
+    const raw = heroPicture(e.path)?.hero ?? /^hud\/abilities\/([^/]+)\//.exec(e.path.slice(ROOT.length))?.[1];
     if (raw) register(raw);
   }
   if (aliases.has("gigawatt")) aliases.set("giga", "gigawatt");
@@ -63,7 +59,7 @@ function heroCatalog(images: ImageEntry[], models: string[], names: Record<strin
   for (const e of images) {
     const rel = e.path.slice(ROOT.length);
     // Ability folders take precedence over names in the file (e.g. hornet/vindicta_flight).
-    const raw = /^hud\/abilities\/([^/]+)\//.exec(rel)?.[1] ?? heroImg(e.path)?.[1];
+    const raw = /^hud\/abilities\/([^/]+)\//.exec(rel)?.[1] ?? heroPicture(e.path)?.hero;
     if (rel.startsWith("shop/")) continue;
     const background = /^heroes\/backgrounds\/(.+)_bg_/.exec(rel)?.[1];
     const code = raw ? aliases.get(raw) : (background && aliases.get(heroCode(background, names))) ||
@@ -111,9 +107,9 @@ type Group = { id: string; hero?: string; name?: string };
 /** Where an image belongs on a tab: a hero, or a folder. */
 function groupOf(p: string, tab: TabId, names: Record<string, string>): Group {
   const rel = p.slice(ROOT.length);
-  const hm = heroImg(p);
+  const hm = heroPicture(p);
   const hero = (x: string) => ({ id: heroCode(x, names), hero: heroCode(x, names) });
-  if ((tab === "icons" || tab === "mod") && hm) return hero(hm[1]);
+  if ((tab === "icons" || tab === "mod") && hm) return hero(hm.hero);
   const ab = /^hud\/abilities\/([^/]+)\//.exec(rel);
   if (ab) return hero(ab[1]);
   const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
@@ -315,6 +311,9 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     else setSel([path]);
   };
 
+  const named = (p: string) => pictureName(p, (raw) => names[heroCode(raw, names)] ?? tidy(raw), displayName);
+  /** What a saved file is offered as. */
+  const stemFor = (p: string) => (heroPicture(p) ? fileStemFor(named(p)) : base(p).replace(/_(psd|png|tga)$/, ""));
   async function replace(paths: string[], file?: string) {
     const img = file ?? (await pickImage());
     if (!img) return;
@@ -322,7 +321,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     try {
       const x = (await replaceImages(paths, img))[0];
       const resized = x.png_width !== x.width || x.png_height !== x.height;
-      toast(paths.length > 1 ? `Replaced ${paths.length} images.` : `Replaced ${nice(paths[0])}${resized ? `, resized from ${x.png_width}×${x.png_height} to ${x.width}×${x.height}` : ""}.`);
+      toast(paths.length > 1 ? `Replaced ${paths.length} images.` : `Replaced ${named(paths[0])}${resized ? `, resized from ${x.png_width}×${x.png_height} to ${x.width}×${x.height}` : ""}.`);
     } catch (e) {
       showError(e, "Could not replace it");
     } finally {
@@ -357,7 +356,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
       if (paths.length === 1) {
         const out = await save({
           title: "Save the image",
-          defaultPath: safeName(base(paths[0]).replace(/_(psd|png|tga)$/, "")) + ".png",
+          defaultPath: safeName(stemFor(paths[0])) + ".png",
           filters: [{ name: "PNG", extensions: ["png"] }],
         });
         if (!out) return;
@@ -378,12 +377,12 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     if (!many) setSel([path]);
     const edits = paths.filter((p) => edited.has(p));
     const items: MenuItem[] = [
-      { title: many ? `${paths.length} images` : nice(path) },
+      { title: many ? `${paths.length} images` : named(path) },
       { label: "Replace…", icon: ImageUp, run: () => void replace(paths) },
       { label: "Back to the original", icon: Undo2, off: !edits.length, run: () => void revert(edits) },
       "line",
       { label: many ? "Save as PNG files…" : "Save as PNG…", icon: Download, run: () => void savePng(paths) },
-      { label: "Extract to VPK…", icon: PackagePlus, run: () => void filesToVpk(many ? "images" : base(path), { paths }) },
+      { label: "Extract to VPK…", icon: PackagePlus, run: () => void filesToVpk(many ? "images" : stemFor(path), { paths }) },
       { label: "Pick the whole group", icon: SquareCheck, run: () => setSel(groups.find((g) => g.list.some((x) => x.path === path))?.list.map((x) => x.path) ?? []) },
       { label: "Copy path", icon: Copy, run: () => void navigator.clipboard?.writeText(paths.join("\n")).then(() => toast("Copied")) },
     ];
@@ -443,13 +442,13 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     () =>
       tab === "icons" || tab === "mod"
         ? sameNames(inTab.map((e) => e.path), (p) => {
-            const m = heroImg(p);
-            return m && { of: m[1] + "_" + m[2], label: m[2] === "sm" ? "Small" : KIND[m[2]] };
+            const m = heroPicture(p);
+            return m && { of: m.hero + "_" + m.label, label: m.kind === "sm" && m.label === "Small portrait" ? "Small" : m.label };
           })
         : new Map<string, string>(),
     [tab, inTab],
   );
-  const mainHero = main && (tab === "icons" || tab === "mod") ? heroImg(main) : null;
+  const mainHero = main && (tab === "icons" || tab === "mod") ? heroPicture(main) : null;
   let left = limit;
   return (
     <div className="img-page ui-page">
@@ -509,7 +508,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
               <Search size={14} />
               <input placeholder={tab === "icons" || tab === "mod" || tab === "abilities" ? "Search a hero or image" : "Search"} value={q} onChange={(e) => setQ(e.target.value)} />
             </label>
-            <span className="muted small">{list ? `${flat.length.toLocaleString()} images` : "Loading…"}</span>
+            <span className="muted small">{list ? `${flat.length.toLocaleString()} images` : "Reading the game's images…"}</span>
             {changedHere > 0 && (
               <button className={"chip" + (onlyChanged ? " on" : "")} onClick={() => setOnlyChanged(!onlyChanged)}>
                 {changedHere} changed
@@ -558,7 +557,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
                   </h3>
                   <div className="img-grid">
                     {part.map((e) => {
-                      const hm = heroImg(e.path);
+                      const hm = heroPicture(e.path);
                       return (
                         <div
                           key={e.path}
@@ -575,7 +574,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
                             load={() => pictureUrl(e.path, 192)}
                             fallback={<ImageIcon size={20} />}
                           />
-                          <div className="img-name">{hm && (tab === "icons" || tab === "mod") ? (variants.get(e.path) ?? KIND[hm[2]] ?? nice(e.path)) : displayName(e.path)}</div>
+                          <div className="img-name">{hm && (tab === "icons" || tab === "mod") ? (variants.get(e.path) ?? hm.label) : displayName(e.path)}</div>
                           {e.edited ? <span className="tbadge ft-purple img-badge">changed</span> :
                             tab === "mod" && view !== "included" && <span className="img-source">{e.origin === "mod" ? "In mod" : "Game default"}</span>}
                         </div>
@@ -596,7 +595,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
           {entry && main ? (
             <>
               <div className={"img-big" + (dropOn === "big" ? " drop" : "")} {...dropProps(main, "big")}>
-                {big ? <img src={before ? (orig ?? big.data_url) : (shot ?? big.data_url)} alt="" /> : <span className="muted small">Loading…</span>}
+                {big ? <img src={before ? (orig ?? big.data_url) : (shot ?? big.data_url)} alt="" /> : <span className="muted small">Reading this picture…</span>}
                 {orig && (entry.edited || shot) && (
                   <span className="seg img-ba">
                     <button className={before ? "on" : ""} onClick={() => setBefore(true)}>
@@ -609,7 +608,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
                 )}
               </div>
               <div className="fd-name" title={entry.path}>
-                {sel.length > 1 ? `${sel.length} images picked` : mainHero ? `${heroLabel(heroCode(mainHero[1], names), names)}: ${variants.get(main) ?? KIND[mainHero[2]]}` : displayName(main)}
+                {sel.length > 1 ? `${sel.length} images picked` : mainHero ? `${heroLabel(heroCode(mainHero.hero, names), names)}: ${variants.get(main) ?? mainHero.label}` : displayName(main)}
               </div>
               {big && sel.length === 1 && (
                 <div className="muted small">
@@ -623,7 +622,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
                 <button disabled={!!busy} onClick={() => void savePng(sel)} title="Save as PNG, to draw on it in another program">
                   <Download size={14} /> PNG
                 </button>
-                <button disabled={!!busy} onClick={() => void filesToVpk(sel.length > 1 ? "images" : base(main), { paths: sel })} title="Put it in a VPK of its own">
+                <button disabled={!!busy} onClick={() => void filesToVpk(sel.length > 1 ? "images" : stemFor(main), { paths: sel })} title="Put it in a VPK of its own">
                   <PackagePlus size={14} /> VPK
                 </button>
               </div>

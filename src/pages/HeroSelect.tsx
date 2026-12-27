@@ -197,7 +197,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
             {tile && <button {...bind(tile.path, "Roster tile")} className={bind(tile.path, "").className + " hs-tile"}>{img(tile)}</button>}
             <button {...bind("name", "Name in lists")} className={bind("name", "").className + " hs-name"}>{text?.name ?? "…"}</button>
             {hero.titles.length > 0 && (
-              <button {...bind("title", "Title")} className={bind("title", "").className + " hs-title"}>{text?.title ? <img src={svgUrl(text.title)} alt={text.name ?? ""} draggable={false} /> : "…"}</button>
+              <button {...bind("title", "Title")} className={bind("title", "").className + " hs-title"}>{text?.title ? <img src={svgUrl(text.title)} alt={text.name ?? ""} draggable={false} /> : "Reading the title…"}</button>
             )}
             <div className="hs-abilities">
               {abilities.map((p, i) => (
@@ -309,10 +309,11 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
         <div className="sec-title">
           <Type size={13} /> Or write it
         </div>
-        <div className="hs-draw">{svg ? <img src={svgUrl(svg)} alt={words} /> : <span className={"small " + (bad ? "vfx-err" : "muted")}>{bad || "…"}</span>}</div>
+        <div className="hs-draw">{svg ? <img src={svgUrl(svg)} alt={words} /> : <span className={"small " + (bad ? "vfx-err" : "muted")}>{bad || (fonts.length ? "Drawing your title…" : "Reading the fonts on this computer. This can take a while…")}</span>}</div>
         <input aria-label="Title text" value={words} maxLength={40} onChange={(e) => setTyped(e.target.value)} />
         <input aria-label="Find a font" placeholder="Find a font" value={find} onChange={(e) => setFind(e.target.value)} />
         <select aria-label="Font" size={6} value={font ? `${font.path}|${font.index}` : ""} onChange={(e) => setFont(fonts.find((f) => `${f.path}|${f.index}` === e.target.value) ?? null)}>
+          {!fonts.length && <option disabled>Reading the fonts…</option>}
           {font && !fonts.includes(font) && <option value={`${font.path}|${font.index}`}>{font.name}</option>}
           {list.map((f) => (
             <option key={f.path + f.index} value={`${f.path}|${f.index}`}>

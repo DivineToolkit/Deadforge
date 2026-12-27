@@ -9,6 +9,7 @@ import { notPut } from "../lib/pending";
 import { toast } from "../lib/toast";
 import { ask } from "../lib/ask";
 import { heroCode, useHeroNames } from "../lib/heroes";
+import { heroRank } from "../lib/modelHeroes";
 import { decideLeave } from "../lib/leave";
 import { useUndoable } from "../lib/undo";
 import { AddedPhysics, AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
@@ -136,6 +137,14 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     const list = clips;
     return q ? list.filter((c) => c.name.toLowerCase().includes(q) || c.index === clipIdx) : list;
   }, [clips, clipFilter, clipIdx]);
+
+  // Heroes first: the props outnumber them.
+  const listed = useMemo(
+    () =>
+      models &&
+      [...models].sort((a, b) => heroRank(a.path, names, heroCode) - heroRank(b.path, names, heroCode) || modelLabel(a.path, names).localeCompare(modelLabel(b.path, names))),
+    [models, names],
+  );
 
   const dirty = JSON.stringify(clean(settings)) !== JSON.stringify(clean(whole(JSON.parse(saved || "{}"))));
 
@@ -350,7 +359,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
         )}
         {models?.length === 0 && <p className="muted small">No model in this mod. Tick "include the heroes from the game" to change a hero's own hair and cloth.</p>}
         <div className="phys-models">
-          {models?.map((m) => (
+          {listed?.map((m) => (
             <button key={m.path} className={`phys-model${m.path === path ? " on" : ""}`} onClick={() => openModel(m.path)} title={m.path}>
               <span className="phys-model-name">{modelLabel(m.path, names)}</span>
               <span className="muted small">{m.dynamic ? count(m.dynamic, "moving point") : "no physics yet"}</span>

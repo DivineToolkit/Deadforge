@@ -235,7 +235,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
       <div className="fx-side" ref={hosts[1]} onPointerDownCapture={() => (lead.current = "after")}>
         {state && !fault && !refused && after && !(compare && lines[0] === after) && <span className="fx-msg">{after}</span>}
       </div>
-      {loading && <span className="fx-msg">Loading…</span>}
+      {loading && <span className="fx-msg">Reading the effect and its textures…</span>}
       {(fault ?? refused) && <span className="fx-msg fx-bad">Cannot preview: {fault ?? refused}</span>}
       {state && !state.dealt && <span className="fx-msg fx-low">Plays with other random numbers: the game's were not found.</span>}
     </div>

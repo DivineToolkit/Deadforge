@@ -19,6 +19,12 @@ const VARIANTS: [RegExp, string][] = [
   [/^item/, "using an item"],
 ];
 
+/** The button that softens a clip's neck twist. */
+export const softenLabel = (headTurn: number | null | undefined) => (headTurn == null ? "Soften neck" : `Soften neck (${Math.round(headTurn)}°)`);
+/** Said above the buttons: one click changes the mod. */
+export const SOFTEN_HELP =
+  "“Soften neck” changes that clip in your mod at once, for this hero only: it spreads a head turn over the neck and upper back, and the head still faces the same way. The number is how far the head turns against the neck. “softened ×” puts the clip back.";
+
 export const words = (s: string) => s.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
 export const clipName = (clip: string) => (clip.split("/").pop() ?? clip).replace(/\.vnmclip$/, "");
 

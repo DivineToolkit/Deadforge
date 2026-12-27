@@ -89,7 +89,7 @@ const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 export default function App() {
   if (VIEWER)
     return (
-      <Suspense fallback={<p className="muted">Loading viewer…</p>}>
+      <Suspense fallback={<p className="muted">Opening the model viewer: loading the 3D parts of the app…</p>}>
         <ViewerWindow />
       </Suspense>
     );
@@ -292,7 +292,7 @@ function MainApp() {
         )}
         {visited.has("effects") && (
           <div className="page" hidden={page !== "effects"}>
-            <Suspense fallback={<p className="muted">Loading…</p>}>
+            <Suspense fallback={<p className="muted">Opening the Effects page: loading the 3D preview. This takes a moment the first time…</p>}>
               <Effects active={page === "effects"} epoch={epoch} />
             </Suspense>
           </div>

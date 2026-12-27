@@ -1012,7 +1012,7 @@ You can undo it with Reset on the branch.`,
                                     {branchHead(tp, t.id, `${t.count.toLocaleString()} line${t.count === 1 ? "" : "s"}`, t.count, "", true)}
                                     {openGroups.has(tk) && (
                                       <div className="vo-topic-rows">
-                                        {!page && <p className="muted small vo-msg">Loading…</p>}
+                                        {!page && <p className="muted small vo-msg">Reading these lines…</p>}
                                         {page?.rows.map((r) => renderRow(r, tk))}
                                         {page && page.matches > page.rows.length && (
                                           <p className="muted small vo-msg">

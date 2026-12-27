@@ -38,6 +38,31 @@ export function storeLabel(path: string) {
   return label.charAt(0).toUpperCase() + label.slice(1) + (variant ? " (" + variant.toUpperCase() + ")" : "");
 }
 
+const HERO = /^([a-z0-9]+?)_(card_critical|card_gloat|card|mm|sm|vertical|bg|gun)(?:_|$)/;
+export const PICTURE_KIND: Record<string, string> = {
+  card: "Card", card_critical: "Card, low health", card_gloat: "Card, gloating", mm: "Minimap", sm: "Small portrait", vertical: "Tall portrait", bg: "Background", gun: "Gun",
+};
+const stemOf = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.vtex_c$/, "").replace(/_(psd|png|tga)(_[0-9a-f]{8})?$/, "");
+
+/** A hero's picture by its file, `<hero>_<kind>[_<what else>]`. */
+export function heroPicture(path: string): { hero: string; kind: string; label: string } | null {
+  if (!path.startsWith("panorama/images/heroes/")) return null;
+  const file = stemOf(path);
+  const m = HERO.exec(file);
+  if (!m) return null;
+  const more = file.slice(m[0].length).replace(/_/g, " ").trim();
+  return { hero: m[1], kind: m[2], label: PICTURE_KIND[m[2]] + (more ? `, ${more}` : "") };
+}
+
+/** A picture as the creator knows it: "Abrams card". `other` names what is no hero's. */
+export function pictureName(path: string, heroName: (raw: string) => string, other: (path: string) => string): string {
+  const p = heroPicture(path);
+  return p ? `${heroName(p.hero)} ${p.label.charAt(0).toLowerCase()}${p.label.slice(1)}` : other(path);
+}
+
+/** The name a file is offered under. */
+export const fileStemFor = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+
 /** Names for pictures that share one, told apart by their format: "Card (PNG)". `name` = null leaves a picture out. */
 export function sameNames(paths: string[], name: (path: string) => { of: string; label: string } | null): Map<string, string> {
   const groups = new Map<string, string[]>();
@@ -48,9 +73,15 @@ export function sameNames(paths: string[], name: (path: string) => { of: string;
   const out = new Map<string, string>();
   for (const same of groups.values()) {
     if (same.length < 2) continue;
-    for (const p of same) {
+    const said = new Map<string, number>();
+    // The shorter file name is the plain one: it keeps the name without a number.
+    for (const p of [...same].sort((a, b) => a.length - b.length)) {
       const format = /_(png|psd|tga)(?:_|\.|$)/.exec(p.slice(p.lastIndexOf("/") + 1))?.[1];
-      if (format) out.set(p, `${name(p)!.label} (${format.toUpperCase()})`);
+      if (!format) continue;
+      const label = `${name(p)!.label} (${format.toUpperCase()})`;
+      const n = (said.get(label) ?? 0) + 1;
+      said.set(label, n);
+      out.set(p, n > 1 ? `${label} ${n}` : label);
     }
   }
   return out;

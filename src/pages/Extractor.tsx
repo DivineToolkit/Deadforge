@@ -5,7 +5,8 @@ import type { ExtractResult as Result, ModelEntry } from "../lib/commands.gen";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
-import { heroLabel, heroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
+import { heroCode, heroFace, heroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
+import { folderHero } from "../lib/modelHeroes";
 import { fetchOpening } from "../lib/backend";
 import type { BoneConstraint } from "../types";
 import ModelPreview from "../components/ModelPreview";
@@ -41,10 +42,14 @@ const saved = (): { pak?: string; out?: string; glb?: boolean; raw?: boolean } =
 };
 const save = (p: object) => localStorage.setItem(KEY, JSON.stringify({ ...saved(), ...p }));
 
-/** The hero a model belongs to: models/heroes_staging/<hero>/... */
+/** The hero folder a model lies in: models/heroes_staging/<hero>/... */
 const heroOf = (p: string) => /^models\/heroes[^/]*\/([^/_][^/]*)\//.exec(p)?.[1] ?? null;
 /** Its portrait: panorama/images/heroes/<hero>_sm_psd (without _v2 and the like). */
-const portrait = (hero: string) => `panorama/images/heroes/${hero.replace(/_v\d+$/, "")}_sm_psd.vtex_c`;
+const portrait = (hero: string) => `panorama/images/heroes/${heroFace(hero)}_sm_psd.vtex_c`;
+const modelHero = (p: string, names: Record<string, string>) => {
+  const folder = heroOf(p);
+  return folder ? folderHero(folder, names, heroCode) : null;
+};
 const fmt = (b: number) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
 const stem = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.vmdl_c$/, "");
 const img = (path: string, max = 128) => call("extractor_image", { path, max });
@@ -76,7 +81,7 @@ export default function Extractor({ active }: { active: boolean }) {
       const found = await call("extractor_models");
       setModels(found);
       const known = await heroNames();
-      setHero((cur) => cur ?? rememberedHero(found.flatMap((m) => heroOf(m.path) ?? []), [], known));
+      setHero((cur) => cur ?? rememberedHero(found.flatMap((m) => modelHero(m.path, known)?.key ?? []), [], known));
     } catch (e) {
       setErr(String(e));
     }
@@ -94,12 +99,12 @@ export default function Extractor({ active }: { active: boolean }) {
 
   // Heroes with models, by name.
   const heroes = useMemo(() => {
-    const m = new Map<string, number>();
+    const m = new Map<string, { name: string; n: number }>();
     for (const x of models ?? []) {
-      const h = heroOf(x.path);
-      if (h) m.set(h, (m.get(h) ?? 0) + 1);
+      const h = modelHero(x.path, names);
+      if (h) m.set(h.key, { name: h.name, n: (m.get(h.key)?.n ?? 0) + 1 });
     }
-    return [...m.entries()].sort((a, b) => heroLabel(a[0], names).localeCompare(heroLabel(b[0], names)));
+    return [...m.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
   }, [models, names]);
 
   const shown = useMemo(() => {
@@ -108,9 +113,9 @@ export default function Extractor({ active }: { active: boolean }) {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     return models.filter((m) => {
       if (!g.test(m.path)) return false;
-      const h = heroOf(m.path);
-      if (group === "heroes" && hero && h !== hero) return false;
-      const hay = (m.path + " " + (h ? heroLabel(h, names) : "")).toLowerCase();
+      const h = modelHero(m.path, names);
+      if (group === "heroes" && hero && h?.key !== hero) return false;
+      const hay = (m.path + " " + (h?.name ?? "")).toLowerCase();
       return words.every((w) => hay.includes(w));
     });
   }, [models, group, hero, q, names]);
@@ -187,7 +192,7 @@ export default function Extractor({ active }: { active: boolean }) {
             </button>
           )}
         </label>
-        <span className="muted small">{models ? `${shown.length.toLocaleString()} models` : pak ? "Loading the game files…" : ""}</span>
+        <span className="muted small">{models ? `${shown.length.toLocaleString()} models` : pak ? "Reading the list of models from the game files…" : ""}</span>
         <span className="ex2-src muted small" title={pak ?? ""}>
           <FolderOpen size={13} /> {pak ? pak.split(/[\\/]/).slice(-3).join("/") : "game files not found"}
           <button
@@ -210,10 +215,10 @@ export default function Extractor({ active }: { active: boolean }) {
             </span>
             <span className="ex2-hname">All heroes</span>
           </button>
-          {heroes.map(([h, n]) => (
-            <button key={h} className={"ex2-hero" + (hero === h ? " on" : "")} onClick={() => (setHero(hero === h ? null : h), rememberHero(h, names))} title={`${heroLabel(h, names)}: ${n} models`}>
-              <Thumb id={"ex:" + portrait(h)} className="ex2-portrait" load={() => img(portrait(h), 96)} fallback={<span>{heroLabel(h, names).slice(0, 1)}</span>} />
-              <span className="ex2-hname">{heroLabel(h, names).replace(/ \(.*\)$/, "")}</span>
+          {heroes.map(([h, { name, n }]) => (
+            <button key={h} className={"ex2-hero" + (hero === h ? " on" : "")} onClick={() => (setHero(hero === h ? null : h), rememberHero(h, names))} title={`${name}: ${n} models`}>
+              <Thumb id={"ex:" + portrait(h)} className="ex2-portrait" load={() => img(portrait(h), 96)} fallback={<span>{name.slice(0, 1)}</span>} />
+              <span className="ex2-hname">{name}</span>
               <span className="ex2-hcount">{n}</span>
             </button>
           ))}
@@ -225,12 +230,13 @@ export default function Extractor({ active }: { active: boolean }) {
       <div className="ex2-body">
         <div className="ex2-list" ref={listRef} tabIndex={0} onKeyDown={onKey}>
           {rows.map((m) => {
-            const h = heroOf(m.path);
+            const h = modelHero(m.path, names);
+            const folder = m.path.slice(7, m.path.lastIndexOf("/"));
             return (
               <div key={m.path} data-p={m.path} className={"ex2-row" + (focus === m.path ? " focus" : "") + (picked.has(m.path) ? " on" : "")} onClick={() => setFocus(m.path)} title={m.path}>
                 <input type="checkbox" checked={picked.has(m.path)} onClick={(e) => e.stopPropagation()} onChange={() => toggle(m.path)} />
                 {h ? (
-                  <Thumb id={"ex:" + portrait(h)} className="ex2-mini" load={() => img(portrait(h), 96)} fallback={<Boxes size={14} />} />
+                  <Thumb id={"ex:" + portrait(h.key)} className="ex2-mini" load={() => img(portrait(h.key), 96)} fallback={<Boxes size={14} />} />
                 ) : (
                   <span className="ex2-mini">
                     <Boxes size={14} />
@@ -238,7 +244,7 @@ export default function Extractor({ active }: { active: boolean }) {
                 )}
                 <span className="ex2-rname">
                   <b>{stem(m.path)}</b>
-                  <span className="muted small">{m.path.slice(7, m.path.lastIndexOf("/"))}</span>
+                  <span className="muted small">{h && names[h.key] ? `${h.name} · ${folder}` : folder}</span>
                 </span>
                 <span className="muted small ex2-size">{fmt(m.size)}</span>
               </div>
@@ -354,7 +360,7 @@ function FocusCard({
       live = false;
     };
   }, [path]);
-  const h = heroOf(path);
+  const h = modelHero(path, names);
   const textures = sum?.materials.flatMap((m) => m.textures.filter((t) => t.found && !t.path.startsWith("materials/default/"))) ?? [];
   const uniq = [...new Map(textures.map((t) => [t.file, t])).values()];
   return (
@@ -364,7 +370,18 @@ function FocusCard({
           <div className="ex2-fname">{stem(path)}</div>
           <div className="muted small mono">{path}</div>
         </div>
-        {h && <span className="tbadge ft-purple">{heroLabel(h, names)}</span>}
+        {h && <span className="tbadge ft-purple">{h.name}</span>}
+      </div>
+      <div className="ex2-actions">
+        <button className={picked ? "" : "primary"} onClick={onPick}>
+          {picked ? <Check size={14} /> : <Plus size={14} />} {picked ? "On the extract list" : "Add to extract list"}
+        </button>
+        <button onClick={onExtract} disabled={busy}>
+          <Download size={14} /> Extract just this
+        </button>
+        <button onClick={onVpk} disabled={busy} title="This model and every file it uses, in a VPK">
+          <PackagePlus size={14} /> To VPK…
+        </button>
       </div>
       <ModelPreview
         id={path}
@@ -393,17 +410,6 @@ function FocusCard({
           </span>
         </div>
       )}
-      <div className="ex2-actions">
-        <button className={picked ? "" : "primary"} onClick={onPick}>
-          {picked ? <Check size={14} /> : <Plus size={14} />} {picked ? "On the extract list" : "Add to extract list"}
-        </button>
-        <button onClick={onExtract} disabled={busy}>
-          <Download size={14} /> Extract just this
-        </button>
-        <button onClick={onVpk} disabled={busy} title="This model and every file it uses, in a VPK">
-          <PackagePlus size={14} /> To VPK…
-        </button>
-      </div>
       {uniq.length > 0 && (
         <>
           <div className="sec-title">Textures</div>

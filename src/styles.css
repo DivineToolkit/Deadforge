@@ -1448,8 +1448,9 @@ input.grad-range::-moz-range-track { background: transparent; }
 .phys-list { width: 320px; flex: none; border-right: 1px solid var(--line); background: var(--panel); padding: 14px; display: flex; flex-direction: column; gap: 8px; overflow: auto; }
 .phys-models, .phys-groups { display: flex; flex-direction: column; gap: 3px; }
 .phys-models { max-height: 36vh; overflow: auto; flex: none; }
-.phys-model { display: flex; align-items: center; gap: 8px; text-align: left; background: transparent; border-color: transparent; padding: 5px 8px; }
+.phys-model { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; text-align: left; background: transparent; border-color: transparent; padding: 5px 8px; }
 .phys-model.on, .phys-group.on { background: rgba(var(--accent-rgb), .16); border-color: rgba(var(--accent-rgb), .45); }
+.phys-model .phys-model-name { flex-basis: 100%; }
 .phys-model-name, .phys-group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phys-group { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; font-size: 13px; }
 .phys-group:hover { background: rgba(255,255,255,.04); }
@@ -1810,3 +1811,15 @@ div.hs-bg { display: grid; place-items: center; }
 .jobbar-count { font-variant-numeric: tabular-nums; }
 .jobbar-item { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .jobbar-row button { flex: none; margin-left: auto; }
+
+/* A short window: the extractor's rows give their room to the model and its buttons. */
+@media (max-height: 700px) {
+  .ex2 { gap: 6px; padding: 8px 12px; }
+  .ex2-heroes { padding-bottom: 2px; }
+  .ex2-hero { padding: 2px 4px; gap: 2px; }
+  .ex2-portrait { width: 36px; height: 36px; }
+  .ex2-focus { gap: 6px; }
+  .ex2-focus .mp { height: 200px !important; }
+}
+.anim-clip .anim-soften { flex: none; font-size: 11px; }
+.anim-clip .anim-soften.warn { color: #f5a524; border-color: rgba(245,165,36,.45); }
