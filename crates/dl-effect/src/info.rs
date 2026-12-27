@@ -206,6 +206,19 @@ pub struct Decal {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub enum Blend {
+    Alpha,
+    Add,
+    BlendAdd,
+    HalfBlendAdd,
+    NegHalfBlendAdd,
+    #[serde(rename = "mod2x")]
+    Mod2x,
+    Lighten,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Draws {
     Sprites,
     Strips,
@@ -261,7 +274,7 @@ pub struct Renderer {
     /// Of models: they have their turn among the sprites, else they are sorted with the rest of the map.
     #[serde(skip)]
     pub in_turn: bool,
-    pub blend: &'static str,
+    pub blend: Blend,
     pub orientation: u8,
     /// Far to near, else as stored.
     pub sorted: bool,
@@ -461,6 +474,8 @@ pub enum Plays {
 pub struct EffectInfo {
     /// It changes with the place it is looked at from.
     pub watches: bool,
+    /// What the hero plays instead of standing idle, as the author of the effect had it.
+    pub pose: Option<String>,
     pub path: String,
     pub table: Table,
     /// Every part, picture and child runs as in the game, with the game's checked numbers.
@@ -514,6 +529,8 @@ pub struct Lowered {
 pub struct JointInfo {
     /// As in [`EffectInfo::watches`], for one of its systems.
     pub watches: bool,
+    /// As in [`EffectInfo::pose`].
+    pub pose: Option<String>,
     pub table: Table,
     /// The [`Member::place`] of the system that is shown with what it starts; all when empty.
     pub part: Vec<usize>,

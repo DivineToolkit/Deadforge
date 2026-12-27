@@ -11,16 +11,28 @@ use serde::Serialize;
 use crate::points;
 use crate::sim::Program;
 
-/// Which of these an emitter draws; the names the page knows.
-fn word(k: DrawKind) -> Option<&'static str> {
+/// What an emitter draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Drawn {
+    Sprites,
+    Ropes,
+    Trails,
+    Models,
+    Decals,
+    Lights,
+    Look,
+}
+
+fn drawn(k: DrawKind) -> Option<Drawn> {
     Some(match k {
-        DrawKind::Sprites => "sprites",
-        DrawKind::Ropes => "ropes",
-        DrawKind::Trails => "trails",
-        DrawKind::Models => "models",
-        DrawKind::Decals => "decals",
-        DrawKind::Lights => "lights",
-        DrawKind::ModelLook => "look",
+        DrawKind::Sprites => Drawn::Sprites,
+        DrawKind::Ropes => Drawn::Ropes,
+        DrawKind::Trails => Drawn::Trails,
+        DrawKind::Models => Drawn::Models,
+        DrawKind::Decals => Drawn::Decals,
+        DrawKind::Lights => Drawn::Lights,
+        DrawKind::ModelLook => Drawn::Look,
         _ => return None,
     })
 }
@@ -28,7 +40,7 @@ fn word(k: DrawKind) -> Option<&'static str> {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Look {
     /// Each kind of drawing once; empty for one that shows nothing itself.
-    pub kinds: Vec<&'static str>,
+    pub kinds: Vec<Drawn>,
     /// Everything it draws adds light to what is behind.
     pub glows: bool,
     /// Particles come at once, and one after another.
@@ -65,7 +77,7 @@ pub(crate) fn of(file: &ParticleFile, program: &Program) -> (Look, BTreeSet<u8>)
         Amount::Between(a, b) => Some([a as f32, b as f32]),
         _ => None,
     };
-    let shown: Vec<_> = t.draws.iter().filter_map(|d| Some((word(d.kind)?, d))).collect();
+    let shown: Vec<_> = t.draws.iter().filter_map(|d| Some((drawn(d.kind)?, d))).collect();
     look.glows = !shown.is_empty()
         && shown.iter().all(|(_, d)| matches!(d.blend, Some(BlendMode::Add | BlendMode::BlendAdd | BlendMode::HalfBlendAdd | BlendMode::Lighten)));
     for (kind, d) in shown {

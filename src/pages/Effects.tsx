@@ -506,7 +506,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             <div key={`${path}/${!!joint}`}>
               <EffectUse uses={tree.uses} fault={tree.uses_fault} chosen={open.at.use} choose={(use) => void go({ ...open.at, use }, tree)} abilities={abilities} busy={busy} />
               <AbilityEffect path={open.at.path} edits={edits} names={abilityNames} busy={busy} open={openPath} />
-              {play.on_hero && <EffectHero hero={play.hero} names={names} choose={(hero) => void go({ ...open.at, hero }, tree)} busy={busy} />}
+              {play.on_hero && <EffectHero hero={play.hero} pose={play.pose} names={names} choose={(hero) => void go({ ...open.at, hero }, tree)} busy={busy} />}
               {play.session != null && <EffectPoints info={play} hand={hand} setHand={setHand} />}
               {info && (
                 <div className="efx-parts">

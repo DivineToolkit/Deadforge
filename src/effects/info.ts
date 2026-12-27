@@ -198,6 +198,8 @@ export type Playable = {
   session: number | null;
   /** It changes with the place it is looked at from. */
   watches: boolean;
+  /** What the hero plays instead of standing idle, as the author of the effect had it. */
+  pose: string | null;
   table: Table;
   points: PointUse[];
   /** Point 0: where the effect stands. */

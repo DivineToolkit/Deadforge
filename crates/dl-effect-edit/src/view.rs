@@ -88,15 +88,39 @@ pub enum ValueState {
     Unreadable,
 }
 
+/// What a setting takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Takes {
+    Bool,
+    Int,
+    Attribute,
+    Float,
+    Vector,
+    Color,
+    Text,
+    File,
+    Choice,
+    FloatInput,
+    VecInput,
+    Transform,
+    Model,
+    Curve,
+    Gradient,
+    List,
+    Object,
+    Unknown,
+}
+
 /// One setting with what it takes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FieldView {
     pub field: &'static str,
     pub name: String,
-    pub takes: &'static str,
+    pub takes: Takes,
     /// What the items of a list are.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub items: Option<&'static str>,
+    pub items: Option<Takes>,
     /// The kind of file a "file" is, by its ending.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ending: Option<&'static str>,
@@ -121,26 +145,26 @@ pub fn code_point(point: i64) -> Option<&'static str> {
 }
 
 /// The kind of [`Field`] a type takes.
-fn takes(ty: Type) -> &'static str {
+fn takes(ty: Type) -> Takes {
     match ty {
-        Type::Bool | Type::Bitfield => "bool",
-        Type::Int32 | Type::UInt32 | Type::UInt16 => "int",
-        Type::AttributeIndex => "attribute",
-        Type::Float32 => "float",
-        Type::Vector | Type::QAngle => "vector",
-        Type::Color => "color",
-        Type::String | Type::FixedString(_) | Type::NamedValueRef => "text",
-        Type::Resource(_) => "file",
-        Type::Enum(_) => "choice",
-        Type::FloatInput(_) => "float_input",
-        Type::VecInput(_) => "vec_input",
-        Type::TransformInput => "transform",
-        Type::ModelInput => "model",
-        Type::Curve => "curve",
-        Type::Gradient => "gradient",
-        Type::Vec(_) => "list",
-        Type::Class(_) | Type::Pointer(_) => "object",
-        _ => "unknown",
+        Type::Bool | Type::Bitfield => Takes::Bool,
+        Type::Int32 | Type::UInt32 | Type::UInt16 => Takes::Int,
+        Type::AttributeIndex => Takes::Attribute,
+        Type::Float32 => Takes::Float,
+        Type::Vector | Type::QAngle => Takes::Vector,
+        Type::Color => Takes::Color,
+        Type::String | Type::FixedString(_) | Type::NamedValueRef => Takes::Text,
+        Type::Resource(_) => Takes::File,
+        Type::Enum(_) => Takes::Choice,
+        Type::FloatInput(_) => Takes::FloatInput,
+        Type::VecInput(_) => Takes::VecInput,
+        Type::TransformInput => Takes::Transform,
+        Type::ModelInput => Takes::Model,
+        Type::Curve => Takes::Curve,
+        Type::Gradient => Takes::Gradient,
+        Type::Vec(_) => Takes::List,
+        Type::Class(_) | Type::Pointer(_) => Takes::Object,
+        _ => Takes::Unknown,
     }
 }
 

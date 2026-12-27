@@ -106,6 +106,7 @@ export type At = { path: Step[] } & On;
 export type Backup = { name: string; bytes: number; ours: boolean; from?: string; at: number; base?: boolean };
 export type Before = { of_mod: boolean } & CopyPlan;
 export type Bias = { shape: Choice; parameter: number };
+export type Blend = "alpha" | "add" | "blend_add" | "half_blend_add" | "neg_half_blend_add" | "mod2x" | "lighten";
 export type BoneConstraint = {
   kind: string;
   slave: string;
@@ -229,6 +230,7 @@ export type Doc = {
   points: PointView[];
   places: PlacesView;
 };
+export type Drawn = "sprites" | "ropes" | "trails" | "models" | "decals" | "lights" | "look";
 export type Draws = "sprites" | "strips" | "models" | "cables" | "lights" | "decals";
 export type DrivingSet = {
   point: number;
@@ -294,6 +296,7 @@ export type EffectBuildSlot = {
 };
 export type EffectInfo = {
   watches: boolean;
+  pose: string | null;
   path: string;
   table: Table;
   exact: boolean;
@@ -368,8 +371,8 @@ export type FieldStop = { position: number; color: number[] };
 export type FieldView = {
   field: string;
   name: string;
-  takes: string;
-  items?: string;
+  takes: Takes;
+  items?: Takes;
   ending?: string;
   per_particle: boolean;
   state: ValueState;
@@ -436,6 +439,7 @@ export type Jitter = {
 };
 export type JointInfo = {
   watches: boolean;
+  pose: string | null;
   table: Table;
   part: number[];
   exact: boolean;
@@ -484,7 +488,7 @@ export type LibraryPak = { id: string; enabled: boolean; name: string; bytes: nu
 export type ListView = { list: string; name: string; parts: PartView[] };
 export type Loaded = { notes?: string[] } & EditState;
 export type Look = {
-  kinds: string[];
+  kinds: Drawn[];
   glows: boolean;
   burst: boolean;
   stream: boolean;
@@ -761,7 +765,7 @@ export type Renderer = {
   index: number;
   system: number;
   turn: number;
-  blend: string;
+  blend: Blend;
   orientation: number;
   sorted: boolean;
   pull: number;
@@ -897,6 +901,25 @@ export type Surface = {
 };
 export type Table = { state: TableState; why: string | null };
 export type TableState = "verified" | "new_build" | "missing";
+export type Takes =
+  | "bool"
+  | "int"
+  | "attribute"
+  | "float"
+  | "vector"
+  | "color"
+  | "text"
+  | "file"
+  | "choice"
+  | "float_input"
+  | "vec_input"
+  | "transform"
+  | "model"
+  | "curve"
+  | "gradient"
+  | "list"
+  | "object"
+  | "unknown";
 export type TestResult = {
   path: string;
   files: number;

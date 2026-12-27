@@ -140,24 +140,28 @@ function shared(info: Playable): Remark[] {
 
 const STOOD = /this one stands in/;
 const IDLE = /hero stands idle/;
+const POSED = /in the pose the author of the effect looked at it in \((.+)\);/;
 
 const ofSystem = (all: string[]) => all.filter((s) => !HERO.test(s)).map((s) => said(s, "about"));
 
 /** What is said of the hero, in as few sentences as that takes. */
 function ofHero(all: string[]): Remark[] {
   const [stood, idle] = [STOOD, IDLE].map((r) => all.find((s) => r.test(s)));
+  const posed = all.find((s) => POSED.test(s));
+  if (stood && posed) return [{ look: "maybe", text: "Nobody chose a hero, so this one was picked for you, in the pose that the author of the effect used. The game was not seen to use that pose, and there the effect moves with the hero.", todo: "Pick another hero on the right.", detail: [stood, posed] }, ...all.filter((s) => HERO.test(s) && s !== stood && s !== posed).map(oneOfHero)];
   if (!stood || !idle) return all.filter((s) => HERO.test(s)).map(oneOfHero);
   const text = "Nobody chose a hero, so this one was picked for you and stands idle. In the game the effect moves with the hero, and on another it can sit or look otherwise.";
   const rest = all.filter((s) => HERO.test(s) && s !== stood && s !== idle);
   return [{ look: "maybe", text, todo: "Pick another hero on the right.", detail: [stood, idle] }, ...rest.map(oneOfHero)];
 }
 
-const HERO = /none is chosen|a hero stands in for that|leaves particles behind|this one stands in|hero stands idle|hero stands still/;
+const HERO = /none is chosen|a hero stands in for that|leaves particles behind|this one stands in|hero stands idle|hero stands still|in the pose the author/;
 function oneOfHero(s: string): Remark {
   if (/none is chosen/.test(s)) return { look: "differs", text: "It plays on a hero, and nobody stands here.", todo: "Pick a hero on the right.", detail: [s] };
   if (/a hero stands in for that/.test(s)) return { look: "differs", text: "In the game this plays on a creature, a thing or a part of the map, not on a hero.", todo: IN_GAME, detail: [s] };
   if (/leaves particles behind/.test(s)) return { look: "differs", text: "The hero stays in one place here. In the game its particles are drawn out behind the hero.", todo: IN_GAME, detail: [s] };
   if (STOOD.test(s)) return { look: "maybe", text: "It plays on a hero, and this one was picked for you. On another it can sit or look otherwise.", todo: "Pick another hero on the right.", detail: [s] };
+  if (POSED.test(s)) return { look: "maybe", text: "The hero is in the pose that the author of the effect used, over and over. The game was not seen to use that pose, and there the effect also moves with the hero's steps and casts.", detail: [s] };
   if (IDLE.test(s)) return { look: "maybe", text: "The hero stands idle here. In the game the effect also moves with the hero's steps and casts.", detail: [s] };
   return { look: "differs", text: "The hero stands still here. In the game the effect moves with the hero.", todo: IN_GAME, detail: [s] };
 }

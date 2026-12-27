@@ -87,6 +87,7 @@ const GENERAL = [
   "A system of this effect has no file.",
   "It plays on a hero, and none is chosen.",
   "It plays on a hero and leaves particles behind. Here the hero stays in one place; in the game they are drawn out behind the hero.",
+  "It plays on a hero. Here the hero is in the pose the author of the effect looked at it in ({}); in the game the hero also runs, turns and casts.",
   "It plays on a hero. Here the hero stands idle; in the game the hero also runs, turns and casts.",
   "It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.",
   "PF_TYPE_INVALID counts as 0",
@@ -210,6 +211,9 @@ test("the badge names the hero first", () => {
   const [badge, line] = of(IDLE, STOOD);
   assert.equal(badge, "close");
   assert.match(line, /^Nobody chose a hero, so this one was picked for you and stands idle\..* And 1 more\./, "in one sentence");
+  const posed = "It plays on a hero. Here the hero is in the pose the author of the effect looked at it in (ability_leap); in the game the hero also runs, turns and casts.";
+  assert.match(of(posed)[1], /^The hero is in the pose that the author of the effect used, over and over\. The game was not seen to use that pose/);
+  assert.equal(of(posed)[0], "close");
   assert.equal(remarks(info({ system: [IDLE, STOOD] }))[0].detail.length, 2);
 });
 

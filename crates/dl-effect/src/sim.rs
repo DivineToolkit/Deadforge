@@ -22,7 +22,7 @@ use crate::body::Body;
 use crate::compiled;
 use crate::decal::{Mark, Marks};
 use crate::figure::{Paints, Shown, Troupe};
-use crate::info::{Cut, Part, PartList, PartState, Runs, Strip, TableState};
+use crate::info::{Blend, Cut, Part, PartList, PartState, Runs, Strip, TableState};
 use crate::near::Near;
 use crate::order::MEASURED_IN;
 use crate::packet::{put_f32s, put_u32, LAMP, PARAMS, SURFACE_VALUES, TEXTURE_PARAMS};
@@ -292,6 +292,10 @@ impl Program {
         sim
     }
 
+    pub fn configurations(&self) -> &[engine::Configuration] {
+        self.0.configurations()
+    }
+
     pub fn max_particles(&self) -> usize {
         self.0.definition().max_particles
     }
@@ -527,21 +531,21 @@ impl Drawer {
         self.strip.is_some_and(|s| s.along)
     }
 
-    fn known_blend(&self) -> Option<&'static str> {
+    fn known_blend(&self) -> Option<Blend> {
         Some(match self.settings.blend {
-            BlendMode::Alpha => "alpha",
-            BlendMode::Add => "add",
-            BlendMode::BlendAdd => "blend_add",
-            BlendMode::HalfBlendAdd => "half_blend_add",
-            BlendMode::NegHalfBlendAdd => "neg_half_blend_add",
-            BlendMode::Mod2x => "mod2x",
-            BlendMode::Lighten => "lighten",
+            BlendMode::Alpha => Blend::Alpha,
+            BlendMode::Add => Blend::Add,
+            BlendMode::BlendAdd => Blend::BlendAdd,
+            BlendMode::HalfBlendAdd => Blend::HalfBlendAdd,
+            BlendMode::NegHalfBlendAdd => Blend::NegHalfBlendAdd,
+            BlendMode::Mod2x => Blend::Mod2x,
+            BlendMode::Lighten => Blend::Lighten,
             _ => return None,
         })
     }
 
-    pub fn blend(&self) -> &'static str {
-        self.known_blend().unwrap_or("alpha")
+    pub fn blend(&self) -> Blend {
+        self.known_blend().unwrap_or(Blend::Alpha)
     }
 
     /// `m_nOrientationType`.
@@ -578,7 +582,7 @@ impl Drawer {
 }
 
 /// The set of control points that the game takes when an ability names none.
-const CONFIGURATION: &str = "game";
+pub(crate) const CONFIGURATION: &str = "game";
 
 #[derive(Debug, Clone, PartialEq)]
 enum On {

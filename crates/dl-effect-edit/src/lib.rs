@@ -30,7 +30,7 @@ pub use refusal::{field_name, part_name, Refusal};
 pub use session::{same_effect, Bytes, Lost, Planned, Saved, Session, Starts, LEVELS};
 pub use shapes::{shape, Shape};
 pub use stand_in::{stand_in, GivenAs, Lasts, StandIn, StandInPoint};
-pub use view::{code_point, ChildView, Doc, FieldView, ListView, PartView, PlaceView, PointView, ValueState};
+pub use view::{code_point, ChildView, Doc, FieldView, ListView, PartView, PlaceView, PointView, Takes, ValueState};
 
 /// The files beside the edited one, by compiled path: the open mod over the game.
 pub trait Files {

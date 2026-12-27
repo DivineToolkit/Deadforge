@@ -15,13 +15,13 @@ use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Outline, Part, PartList, PartState, PointUse, Probe, Refract, Relief,
+    Blend, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Outline, Part, PartList, PartState, PointUse, Probe, Refract, Relief,
     Renderer, SoftEdges, Surface, Table, TableState, Texture, TextureUse,
 };
 use crate::order::{Features, Flags, MEASURED_IN, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
-use crate::sim::{factors, knows_falloff, seeds, unwatched, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
+use crate::sim::{factors, knows_falloff, seeds, unwatched, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole, CONFIGURATION};
 use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
@@ -68,6 +68,10 @@ fn on_hero(stand: &Stand, begins: &[Start], points: &[PointUse], left: &[i64], a
     let moves = |p: i64| stand.points.iter().any(|s| *s as i64 == p) || begins.iter().any(|s| s.follows && s.point as i64 == p);
     match &stand.hero {
         Some(_) if on && left.iter().any(|p| moves(*p)) => asks.push(LEFT_BEHIND.into()),
+        Some(h) if on && h.shown().is_some() => asks.push(format!(
+            "It plays on a hero. Here the hero is in the pose the author of the effect looked at it in ({}); in the game the hero also runs, turns and casts.",
+            h.shown().unwrap_or_default()
+        )),
         Some(h) if on && h.idles() => asks.push("It plays on a hero. Here the hero stands idle; in the game the hero also runs, turns and casts.".into()),
         Some(_) if on => asks.push("It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.".into()),
         None if looks => asks.push("It plays on a hero, and none is chosen.".into()),
@@ -140,7 +144,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         let refraction = d.settings.refraction;
         let refract = refraction.map(|r| Refract { solid: r.solid });
         let as_stored = matches!(stored(&now, d.index, "m_bRefract"), Some(Value::Bool(true)));
-        let lit = refract.is_none() && (r.blend != "mod2x" || relief.is_some()) && is_lit(&now, d.index);
+        let lit = refract.is_none() && (r.blend != Blend::Mod2x || relief.is_some()) && is_lit(&now, d.index);
         let whole = relief.and_then(|m| stock.textures.list.get(m.texture)).is_some_and(|t| t.sequences == 0);
         // The renderers are the last list.
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == d.index)) {
@@ -150,13 +154,13 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
                 lower(p, PartState::About, "how the light falls on its relief is only about right".into());
             }
             if refraction.is_some() {
-                judge_refract(p, r.blend == "add");
+                judge_refract(p, r.blend == Blend::Add);
             }
             if times_all(&r, refract.is_some()) {
                 lower(p, PartState::Unsure, UNDER_ALL.into());
                 lower(p, PartState::Unsure, UNDER_BENT.into());
             }
-            if r.blend == "lighten" {
+            if r.blend == Blend::Lighten {
                 lower(p, PartState::Unsure, HIDES_AS_USUAL.into());
             }
             if whole && lit {
@@ -170,7 +174,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         }
         renderers.push(Renderer { index: first + r.index, system: number, features, flags, lit, glow, relief, refract, as_stored, pull, ..r });
     }
-    let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == "add");
+    let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == Blend::Add);
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
     let mut solid = |index: usize, own: Renderer, surfaces: Vec<usize>, faults: Vec<(PartState, String)>, stock: &Stock<'_>| {
         let surfaces = || surfaces.iter().filter_map(|s| stock.surfaces.get(*s));
@@ -320,7 +324,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     features: None,
     flags: Flags { crops: false, feathers: false, lit: false },
     in_turn: false,
-    blend: "alpha",
+    blend: Blend::Alpha,
     orientation: 0,
     sorted: false,
     pull: 0.0,
@@ -349,9 +353,11 @@ pub(crate) const PLAIN: Renderer = Renderer {
 impl Effect {
     /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none.
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Effect, String> {
-        let mut stock = Stock::new(&*files, role.on);
         let file = read(path, &*files)?;
         let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?.with_snapshot(|path| snapshot(path, &*files));
+        let shown = role.on.and_then(|h| h.as_shown(program.configurations(), role.configuration().unwrap_or(CONFIGURATION)));
+        let role = Role { on: shown.as_ref().or(role.on), ..role };
+        let mut stock = Stock::new(&*files, role.on);
         let Opened { mut system, mut lists, mut renderers } = open(&file, &program, &mut stock, 0, 0);
         take_turns(&mut renderers, |_| 0, SHADERS_BEFORE);
         add_settings(&file, &mut lists);
@@ -387,6 +393,7 @@ impl Effect {
             children,
             points,
             stand,
+            pose: shown.as_ref().filter(|_| on_hero).and_then(Body::shown).map(str::to_owned),
             on_hero,
             textures: list,
             models,
@@ -453,6 +460,9 @@ impl Joint {
         // Says why, when the effect itself cannot be read.
         read(path, &*files)?;
         let whole = Whole::load(path, |path| read(path, &*files).ok(), |path| snapshot(path, &*files))?;
+        let own = whole.systems().into_iter().next();
+        let shown = role.on.zip(own).and_then(|(h, s)| h.as_shown(s.program.configurations(), role.configuration().unwrap_or(CONFIGURATION)));
+        let role = Role { on: shown.as_ref().or(role.on), ..role };
         let mut stock = Stock::new(&*files, role.on);
         let mut points = points::Points::default();
         let (mut systems, mut members, mut renderers) = (Vec::new(), Vec::<Member>::new(), Vec::<Renderer>::new());
@@ -553,6 +563,7 @@ impl Joint {
             missing,
             system: asks,
             stand,
+            pose: shown.as_ref().filter(|_| on_hero).and_then(Body::shown).map(str::to_owned),
             on_hero,
             textures,
             models,
@@ -632,7 +643,7 @@ pub(crate) fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> us
 /// The game draws particles into the scene and into a layer that it lays over the scene later. One that multiplies changes only
 /// the scene, so it is under all others; one that bends the picture has no such rule.
 fn times_all(r: &Renderer, bends: bool) -> bool {
-    r.blend == "mod2x" && !bends
+    r.blend == Blend::Mod2x && !bends
 }
 
 const UNDER_ALL: &str = "it changes only what is under all other particles: in the game that holds while refraction is on, and for models that are seen through it is likely, not proven";
@@ -785,7 +796,7 @@ fn judge_following(lists: &mut [PartList], animated: bool, lost: Option<Lost>) {
 }
 
 /// Blends whose result does not depend on what is drawn first, among their own kind.
-const ANY_ORDER: [&str; 2] = ["add", "lighten"];
+const ANY_ORDER: [Blend; 2] = [Blend::Add, Blend::Lighten];
 
 /// Drawn into the glow round bright things and nowhere else.
 fn judge_glow(p: &mut Part, glow: bool) {

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use dl_effect_edit::{
     compiled, plain_textures, stand_in, At, Branch, Choice, Field, FieldView, Files, Fix, FloatIn, Host, Map, On, Op, PartData, Places, PointFix, Saved,
-    Session, Source, Starts, Step, ValueState, VecIn, WholeFile, LEVELS,
+    Session, Source, Starts, Step, Takes, ValueState, VecIn, WholeFile, LEVELS,
 };
 use s2_kv3::same_values;
 use s2_particle::{List, ParticleFile};
@@ -136,7 +136,7 @@ impl Dice {
             at.path.push(Step::Field(f.field.to_owned()));
             match &f.value {
                 Some(Field::Object { .. }) => {}
-                Some(Field::List { items }) if f.items == Some("object") && !items.is_empty() && self.below(2) == 0 => {
+                Some(Field::List { items }) if f.items == Some(Takes::Object) && !items.is_empty() && self.below(2) == 0 => {
                     at.path.push(Step::Item(self.below(items.len())))
                 }
                 _ => return Some((at, f)),

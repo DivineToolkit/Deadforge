@@ -943,7 +943,7 @@ fn an_index_says_what_uses_what_and_what_plays() {
     let names: Vec<&str> = i.files[kid].classes.iter().map(|c| i.classes[*c as usize].as_str()).collect();
     assert!(names.contains(&"C_OP_Decay") && names.contains(&"C_OP_RenderSprites"), "{names:?}");
     let look = &i.files[kid].look;
-    assert_eq!((look.kinds.as_slice(), look.burst, look.stream), (&["sprites"][..], true, false));
+    assert_eq!((look.kinds.as_slice(), look.burst, look.stream), (&[crate::look::Drawn::Sprites][..], true, false));
     let told = std::sync::Mutex::new(Vec::new());
     read_entries(&vec![PATH.into(); 250], &*files, &|n| told.lock().unwrap().push(n));
     let mut told = told.into_inner().unwrap();

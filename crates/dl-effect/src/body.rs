@@ -1,17 +1,17 @@
-//! The hero an effect plays on, standing idle: its bones and hitboxes for the simulation, its attachments for control points.
+//! The hero an effect plays on, standing idle or as the author of the effect had it: its bones and hitboxes for the simulation, its attachments for control points.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use s2_model::{Attachment, BonePose, HitboxShape as Shape, Model};
 use s2_particle_sim::model::{Bone, Hitbox, HitboxSet, HitboxShape};
-use s2_particle_sim::{Anchor, ControlPoint, ModelShape, Pose, Transform};
+use s2_particle_sim::{Anchor, Configuration, ControlPoint, ModelShape, Pose, Transform};
 
 use crate::clips::{Clips, Moment};
 use crate::packet::{put_f32s, put_u32, MOTION};
 
 /// What heroes play while they stand with their weapon, by the names their files have for it; the first that is there counts.
-const IDLES: [&str; 8] = [
+pub(crate) const IDLES: [&str; 8] = [
     "primary_stand_idle",
     "primary_idle",
     "weapon_stand_idle",
@@ -33,12 +33,16 @@ pub struct Body {
     pub(crate) pose: Arc<Pose>,
     root: Transform,
     idle: Option<Arc<Idle>>,
+    /// What it plays instead of standing idle.
+    shown: Option<String>,
+    /// The model by its own name.
+    name: String,
     /// Where its bones are, unless it stands as it was built.
     moved: Option<Arc<Vec<Transform>>>,
 }
 
 struct Idle {
-    clips: Clips,
+    clips: Arc<Clips>,
     sequence: usize,
     root: Option<usize>,
 }
@@ -75,10 +79,25 @@ impl Body {
         let idle = Clips::read(vmdl).ok().and_then(|clips| {
             let plays = |n: &&str| clips.named(n, "").filter(|s| clips.moves_bones(Some(*s)));
             let sequence = IDLES.iter().find_map(plays)?;
-            Some(Arc::new(Idle { clips, sequence, root: first }))
+            Some(Arc::new(Idle { clips: Arc::new(clips), sequence, root: first }))
         });
-        let built = Body { file: vmdl.into(), limbs: Arc::new(limbs), pose: Arc::new(pose), root, idle, moved: None };
+        let name = model.data_document().to_value().get("m_name").and_then(|n| Some(n.as_str()?.to_ascii_lowercase())).unwrap_or_default();
+        let built = Body { file: vmdl.into(), limbs: Arc::new(limbs), pose: Arc::new(pose), root, idle, shown: None, name, moved: None };
         Ok(built.at(0.0).unwrap_or(built))
+    }
+
+    /// The same in the pose that the author of an effect looked at it in, when the file names one for this very model.
+    /// `used`: the configuration that plays.
+    pub(crate) fn as_shown(&self, of: &[Configuration], used: &str) -> Option<Body> {
+        let idle = self.idle.as_ref()?;
+        let (sequence, name) = idle.clips.shown(of, &self.name, used)?;
+        let idle = Some(Arc::new(Idle { clips: idle.clips.clone(), sequence, root: idle.root }));
+        Body { idle, shown: Some(name), ..self.clone() }.at(0.0)
+    }
+
+    /// What it plays when that is not how it stands idle.
+    pub(crate) fn shown(&self) -> Option<&str> {
+        self.shown.as_deref()
     }
 
     /// Whether it moves as it does in the game while nobody plays it.
@@ -185,7 +204,7 @@ pub(crate) fn made(bone: &str, at: [f32; 3], radius: f32) -> Body {
     let shape = ModelShape { bones: vec![Bone { name: bone.into(), bind }], hitbox_sets: vec![HitboxSet { name: "default".into(), boxes }] };
     let pose = Pose::rest(&shape, Transform::IDENTITY);
     let limbs = Limbs { shape: Arc::new(shape), attachments: BTreeMap::from([("hand".into(), bind)]) };
-    Body { file: Arc::new([]), limbs: Arc::new(limbs), pose: Arc::new(pose), root: bind, idle: None, moved: None }
+    Body { file: Arc::new([]), limbs: Arc::new(limbs), pose: Arc::new(pose), root: bind, idle: None, shown: None, name: String::new(), moved: None }
 }
 
 #[cfg(test)]
