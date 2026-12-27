@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use s2_kv3::same_values;
-use s2_particle::typed::{Value, ValueError};
+use s2_particle::typed::{FloatInput, Value, ValueError};
 use s2_particle::{Format, List, ParticleFile};
 
 use crate::*;
@@ -948,17 +948,12 @@ fn changes_saved_before_the_ends_of_a_bolt_moved_go_to_their_new_place() {
     let int = |n| Some(Value::Int(n));
     let files = files();
 
-    // The game's new version of the file has other ends.
+    // The game's new version of the file has something else about it.
     let mut new = bolt();
-    {
-        let mut o = new.function_mut(List::PreEmission, 0).unwrap();
-        let mut path = o.object("m_PathParams").unwrap();
-        path.set("m_nStartControlPointNumber", &Value::Int(3)).unwrap();
-        path.set("m_nEndControlPointNumber", &Value::Int(4)).unwrap();
-    }
+    new.function_mut(List::PreEmission, 0).unwrap().set("m_flSegments", &Value::FloatInput(FloatInput::literal(8.0))).unwrap();
     let new: Bytes = new.write().unwrap().into();
     let (s, lost) = Session::replay(PATH, &old, new.clone(), Starts::ByGame, saved(&[set("m_nCPStartPnt", 7)]), &files).unwrap();
-    assert_eq!((bolt_ends(s.file()), lost), ([int(7), int(4)], vec![]));
+    assert_eq!((bolt_ends(s.file()), lost), ([int(7), int(1)], vec![]));
     let (s, lost) = Session::replay(PATH, &old, new, Starts::ByGame, saved(&[set("m_nCPStartPnt", 7), set("m_nCPEndPnt", 9)]), &files).unwrap();
     assert_eq!((bolt_ends(s.file()), lost), ([int(7), int(9)], vec![]));
     assert_eq!(ParticleFile::read(s.bytes()).unwrap().format(), Format::CURRENT);
@@ -969,6 +964,32 @@ fn changes_saved_before_the_ends_of_a_bolt_moved_go_to_their_new_place() {
     let on = part(List::PreEmission, 0, BOLT);
     s.apply("end", vec![Op::Set { at: at(on, &["m_PathParams", "m_nEndControlPointNumber"]), value: Field::Int { value: 5 } }], &files).unwrap();
     assert_eq!((s.changes().len(), bolt_ends(s.file())), (1, [int(7), int(5)]));
+}
+
+#[test]
+fn a_bolt_between_other_points_is_another_bolt() {
+    let bolt = |ends: [Option<i64>; 2], segments: f64| {
+        let mut f = file(&[(List::PreEmission, BOLT)], &[]);
+        let mut o = f.function_mut(List::PreEmission, 0).unwrap();
+        o.set("m_flSegments", &Value::FloatInput(FloatInput::literal(segments))).unwrap();
+        for (name, end) in ["m_nStartControlPointNumber", "m_nEndControlPointNumber"].into_iter().zip(ends) {
+            let Some(end) = end else { continue };
+            o.object("m_PathParams").unwrap().set(name, &Value::Int(end)).unwrap();
+        }
+        f
+    };
+    let lost = |old: [Option<i64>; 2], new: [Option<i64>; 2]| {
+        let mut s = session_of(&bolt(old, 4.0), Starts::ByGame);
+        let offset = set(part(List::PreEmission, 0, BOLT), &["m_flOffset"], Field::FloatInput(FloatIn::literal(9.0)));
+        s.apply("a", vec![offset], &files()).unwrap();
+        Session::replay(PATH, s.start(), bolt(new, 8.0).write().unwrap().into(), Starts::ByGame, s.saved(), &files()).unwrap().1.len()
+    };
+    assert_eq!(lost([Some(1), Some(2)], [Some(3), Some(4)]), 1);
+    assert_eq!(lost([Some(1), Some(2)], [Some(1), Some(4)]), 1);
+    assert_eq!(lost([Some(1), Some(2)], [Some(1), Some(2)]), 0);
+    // Said or not, it goes from 0 to 1.
+    assert_eq!(lost([None, None], [Some(0), Some(1)]), 0);
+    assert_eq!(lost([None, None], [Some(0), Some(0)]), 1);
 }
 
 #[test]
