@@ -9,6 +9,10 @@ test("the viewer says which features of a material it does not follow", () => {
   for (const f of ["F_SELF_ILLUM", "F_USE_NPR_LIGHTING", "F_GLASS"]) assert.equal(notFollowed("pbr.vfx", f), undefined);
 });
 
+test("a solid outline is drawn, and said to be unsettled", () => {
+  assert.match(notFollowed("pbr.vfx", "F_SOLID_COLOR_OUTLINE"), /^its outline darkens .* unsettled until seen in the game$/);
+});
+
 test("a name the game's shader does not know is not called missing", () => {
   const nothing = "does nothing, the game's shader does not know it";
   assert.equal(notFollowed("pbr.vfx", "F_FRESNEL_GLOW"), nothing);

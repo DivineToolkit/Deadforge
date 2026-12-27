@@ -1,4 +1,4 @@
-import { BackSide, Color, CustomBlending, Material, Matrix3, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, OneFactor, ShaderChunk, SkinnedMesh, SRGBColorSpace, Texture, Vector3, Vector4, ZeroFactor } from "three";
+import { BackSide, Color, CustomBlending, Material, Matrix3, Mesh, MeshBasicMaterial, MeshStandardMaterial, NoColorSpace, NotEqualStencilFunc, OneFactor, OneMinusSrcAlphaFactor, ReplaceStencilOp, ShaderChunk, SkinnedMesh, SrcColorFactor, SRGBColorSpace, Texture, Vector3, Vector4, ZeroFactor } from "three";
 import type { MeshPhysicalMaterial } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { changes, moves, place, valueAt, type Code, type Flow } from "./materialMotion.ts";
@@ -260,10 +260,11 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
   const throughMap = maps.g_tNprTransmissiveColor;
   const glass = isGlass(mat);
   const glassMap = maps.g_tGlass;
-  mat.customProgramCacheKey = () => 'deadlock-v5-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
+  const reflects = vectors.g_flGlassReflectance1?.[0] ?? 0.04;
+  mat.customProgramCacheKey = () => 'deadlock-v6-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
   mat.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, depth, cover, screen, around, {
-      dfRim: { value: rim }, dfRimMap: { value: rimMap }, dfThroughMap: { value: throughMap }, dfGlassMap: { value: glassMap },
+      dfRim: { value: rim }, dfRimMap: { value: rimMap }, dfThroughMap: { value: throughMap }, dfGlassMap: { value: glassMap }, dfReflects: { value: reflects },
       dfSeen: { value: new Vector4(...(vectors["seen through"] ?? [0, 0, 0, 0])) },
     });
     // How long a unit of the game is here.
@@ -279,7 +280,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
     shader.fragmentShader = `
       varying vec2 dfUv;
       varying float dfUnit;
-      uniform float dfRim;
+      uniform float dfRim, dfReflects;
       uniform sampler2D dfRimMap, dfThroughMap, dfGlassMap;
       uniform highp sampler2D dfDepth, dfCover;
       uniform mat4 dfLens;
@@ -288,6 +289,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
     ` + tone(shader.fragmentShader).replace('#include <lights_physical_fragment>', `
       vec3 dfBase = diffuseColor.rgb;
       #include <lights_physical_fragment>
+      ${glass ? "material.specularColor = mix(vec3(dfReflects), dfBase, metalnessFactor);" : ""}
       ${matte ? `
       // What is fully rough has no shine at all, and its metal takes light as cloth does: the game's step from 254 to 255.
       float dfShine = clamp(255.0 - 255.0 * roughnessFactor, 0.0, 1.0);
@@ -343,10 +345,10 @@ const GLASS = (map: boolean) => `
 `;
 
 const outlined = (mat: Shaded, { ints, vectors }: SourceMaterial) =>
-  !!ints?.F_USE_NPR_LIGHTING && !ints.F_DISABLE_NPR_OUTLINE && !mat.transparent && !isGlass(mat) && thickness(vectors) > 0;
+  !!ints?.F_USE_NPR_LIGHTING && !ints.F_DISABLE_NPR_OUTLINE && !ints.F_CLOAK && !mat.transparent && !isGlass(mat) && thickness(vectors) > 0;
 const thickness = (vectors: SourceMaterial["vectors"]) => vectors?.g_flOverrideNprOutlineThickness1?.[0] ?? 0.1;
 
-// What the game sets for every outline. Whether a solid one shows its own tint is unsettled until seen in the game.
+// What the game sets for every outline but a solid one.
 const INK = new Color().setRGB(10 / 255, 1 / 255, 1 / 255, SRGBColorSpace);
 
 // The game's outline: the model once more, blown up along its normals by a mask, of which only the inside is seen.
@@ -382,12 +384,56 @@ function outline(mat: Shaded, { ints, vectors, glow }: SourceMaterial, { g_tNprO
   return { ink, tick: (time: number) => parts.forEach(p => p.tick?.(time)) };
 }
 
+// A solid outline darkens the picture by its tint, each point once. Unsettled until seen in the game.
+function solidOutline(mat: Shaded, { vectors }: SourceMaterial, { g_tNprOutlineMask: mask }: Maps) {
+  const [r, g, b] = vectors?.g_vSolidOutlineTint1 ?? [0.1, 0.1, 0.1];
+  const flat = vectors?.TextureNprOutlineMask1?.[0] ?? 0.85;
+  const ink = new MeshBasicMaterial({
+    side: BackSide, map: mat.map, alphaTest: mat.alphaTest, vertexColors: mat.vertexColors, toneMapped: false, depthWrite: false,
+    // Where nothing is drawn the page behind the canvas darkens, by the tint's brightness.
+    blending: CustomBlending, blendSrc: ZeroFactor, blendDst: SrcColorFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor,
+    stencilWrite: true, stencilRef: 16, stencilFuncMask: 16, stencilWriteMask: 16, stencilFunc: NotEqualStencilFunc, stencilZPass: ReplaceStencilOp,
+  });
+  ink.userData.solid = true;
+  ink.customProgramCacheKey = () => "deadlock-solid-" + Number(!!mask);
+  ink.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, {
+      dfTint: { value: new Color().setRGB(r, g, b, SRGBColorSpace) }, dfPaint: { value: vectors?.g_fSolidOutlineVertexColorTint1?.[0] ?? 0 },
+      dfMask: { value: mask }, dfFlat: { value: flat }, dfThick: { value: thickness(vectors) },
+    });
+    const masked = mask ? "texture2D(dfMask, dfUv).r" : "dfFlat";
+    const head = "uniform sampler2D dfMask;\nuniform float dfFlat;\nvarying vec2 dfUv;\n";
+    shader.vertexShader = head + "uniform float dfThick;\n" + shader.vertexShader.replace("#include <project_vertex>", `
+      dfUv = uv;
+      #ifdef USE_SKINNING
+        vec3 dfWay = objectNormal;
+      #else
+        vec3 dfWay = normal;
+      #endif
+      transformed += normalize(dfWay) * dfThick * ${masked};
+      #include <project_vertex>`);
+    shader.fragmentShader = head + "uniform vec3 dfTint;\nuniform float dfPaint;\n" + shader.fragmentShader
+      .replace("#include <opaque_fragment>", `
+        vec3 dfShade = dfTint;
+        #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
+          dfShade *= mix(vec3(1.0), vColor.rgb, dfPaint);
+        #endif
+        gl_FragColor = vec4(mix(vec3(1.0), dfShade, ${masked}), 1.0);`)
+      .replace("#include <colorspace_fragment>", "#include <colorspace_fragment>\n gl_FragColor.a = 1.0 - dot(gl_FragColor.rgb, vec3(0.2125, 0.7154, 0.0721));");
+  };
+  ink.onBeforeRender = () => { ink.map = mat.map; ink.alphaTest = mat.alphaTest; ink.wireframe = mat.wireframe; };
+  return { ink, tick() {} };
+}
+
 const all = (mesh: Mesh, is: (m: Shaded) => boolean) => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).every(m => is(m as Shaded));
 
 function shell(mesh: Mesh, inks: Map<Shaded, Material>) {
   const none = () => { const m = new Material(); m.visible = false; return m; };
   const of = (m: Material) => inks.get(m as Shaded) ?? none();
-  return twin(mesh, Array.isArray(mesh.material) ? mesh.material.map(of) : of(mesh.material));
+  const out = twin(mesh, Array.isArray(mesh.material) ? mesh.material.map(of) : of(mesh.material));
+  // Solid outlines come after all that is opaque.
+  out.renderOrder = Number([out.material].flat().some(m => m.userData.solid));
+  return out;
 }
 
 // See-through parts keep the order of the file. One that writes its depth first is drawn twice, the first time unseen: with
@@ -498,7 +544,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
   let ready: Promise<void> | undefined;
   function draw() {
     for (const [mat, { params, maps }] of materials) if (outlined(mat, params)) {
-      const { ink, tick } = outline(mat, params, maps);
+      const { ink, tick } = params.ints?.F_SOLID_COLOR_OUTLINE ? solidOutline(mat, params, maps) : outline(mat, params, maps);
       tick(clock);
       glowing.push(tick);
       inks.set(mat, ink);

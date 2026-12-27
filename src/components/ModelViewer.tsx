@@ -66,7 +66,7 @@ function disposeTree(root: THREE.Object3D) {
 
 function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   // Transparent canvas: the backdrop gradient is CSS (.mv-canvas), so it costs nothing to draw.
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);

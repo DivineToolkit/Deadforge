@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BackSide, BoxGeometry, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, PerspectiveCamera, Scene, ShaderChunk, ShaderLib, SRGBColorSpace, Texture } from "three";
+import { BackSide, BoxGeometry, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, NotEqualStencilFunc, OneFactor, PerspectiveCamera, Scene, ShaderChunk, ShaderLib, SrcColorFactor, SRGBColorSpace, Texture, ZeroFactor } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
 import { cover, depth, DEPTH_LAYER, gameLight, GLASS_LAYER, LIGHT, screen } from "../src/components/gameLight.ts";
 
@@ -123,9 +123,40 @@ test("an outline is as thick as in the game: 0.1 or the material's own, by its m
 });
 
 test("an outline is a quarter of the material's colour and the game's ink", async () => {
-  const { shader } = await outlined({ F_SOLID_COLOR_OUTLINE: 1 }, { g_vSolidOutlineTint1: [0.5, 0.25, 1] });
+  const { shader, scene } = await outlined();
+  assert.ok(scene.children.every(o => o.children[0].renderOrder === 0));
   assert.deepEqual(shader.uniforms.dfInk.value, new Color().setRGB(10 / 255, 1 / 255, 1 / 255, SRGBColorSpace));
   assert.match(shader.fragmentShader, /mix\(diffuseColor\.rgb, dfInk, 191\.0 \/ 255\.0\)/);
+});
+
+test("a solid outline multiplies the picture by its tint, once and after all that is opaque", async () => {
+  const vectors = { g_vSolidOutlineTint1: [0.5, 0.25, 1], g_fSolidOutlineVertexColorTint1: [0.75] };
+  const { ink, scene, mat } = await outlined({ F_SOLID_COLOR_OUTLINE: 1 }, vectors, {}, new Texture());
+  const shader = { ...ShaderLib.basic, uniforms: {} };
+  ink.onBeforeCompile(shader);
+  assert.deepEqual(shader.uniforms.dfTint.value, new Color().setRGB(0.5, 0.25, 1, SRGBColorSpace));
+  assert.deepEqual([shader.uniforms.dfPaint.value, shader.uniforms.dfThick.value], [0.75, 0.1]);
+  assert.match(shader.fragmentShader, /gl_FragColor = vec4\(mix\(vec3\(1\.0\), dfShade, texture2D\(dfMask, dfUv\)\.r\), 1\.0\)/);
+  assert.match(shader.vertexShader, /normalize\(dfWay\) \* dfThick \* texture2D\(dfMask, dfUv\)\.r/);
+  assert.deepEqual([ink.side, ink.transparent, ink.depthWrite, ink.toneMapped], [BackSide, false, false, false]);
+  assert.deepEqual([ink.blending, ink.blendSrc, ink.blendDst], [CustomBlending, ZeroFactor, SrcColorFactor]);
+  assert.deepEqual([ink.stencilWrite, ink.stencilFunc, ink.stencilRef], [true, NotEqualStencilFunc, 16]);
+  assert.ok(scene.children.every(o => o.children[0].renderOrder === 1));
+  mat.alphaTest = 0.25;
+  ink.onBeforeRender();
+  assert.equal(ink.alphaTest, 0.25);
+});
+
+test("what the game can cloak has no outline", async () => {
+  assert.equal((await outlined({ F_CLOAK: 1 })).ink, undefined);
+});
+
+test("glass reflects as much as its material says", async () => {
+  const of = async vectors => (await compiled({ F_USE_NPR_LIGHTING: 1 }, vectors, {}, { transmission: 0.9 }, MeshPhysicalMaterial)).shader;
+  assert.equal((await of({ g_flGlassReflectance1: [0.5] })).uniforms.dfReflects.value, 0.5);
+  const plain = await of({});
+  assert.equal(plain.uniforms.dfReflects.value, 0.04);
+  assert.match(plain.fragmentShader, /material\.specularColor = mix\(vec3\(dfReflects\), dfBase, metalnessFactor\)/);
 });
 
 test("glass colours what lies behind it and gets its own way back", async () => {

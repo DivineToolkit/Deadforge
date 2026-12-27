@@ -11,7 +11,7 @@ async function build(): Promise<Kit> {
   const { RoomEnvironment } = await import("three/examples/jsm/environments/RoomEnvironment.js");
   const SIZE = 320;
   const canvas = new OffscreenCanvas(SIZE, SIZE);
-  const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+  const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, stencil: true, preserveDrawingBuffer: true });
   r.setSize(SIZE, SIZE, false);
   r.outputColorSpace = THREE.SRGBColorSpace;
   r.setClearColor(0, 0);
