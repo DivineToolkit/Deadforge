@@ -21,7 +21,7 @@ use crate::info::{
 use crate::order::{Features, Flags, MEASURED_IN, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
-use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole, CONFIGURATION};
+use crate::sim::{factors, fades_by_sight, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole, CONFIGURATION};
 use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
@@ -153,6 +153,9 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             judge_drawing(p, &d, program);
             if relief.is_some() && lit {
                 lower(p, PartState::About, "how the light falls on its relief is only about right".into());
+            }
+            if d.strip.is_none() && fades_by_sight(&now, d.index) {
+                lower(p, PartState::About, "it goes by how much of a control point is seen, and here nothing hides that point".into());
             }
             if refraction.is_some() {
                 judge_refract(p, r.blend == Blend::Add);

@@ -113,6 +113,21 @@ fn looks_at_point(file: &ParticleFile, index: usize) -> bool {
     renderer.and_then(looks).unwrap_or(false)
 }
 
+/// Whether how strong and large its sprites are goes by how much of a point is seen.
+pub(crate) fn fades_by_sight(file: &ParticleFile, index: usize) -> bool {
+    let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index);
+    let even = |f: Function<'_>| {
+        let inputs = f.typed().ok()?.object("VisibilityInputs").ok()?;
+        let [from, to] = ["m_flInputMin", "m_flInputMax"].map(|n| match inputs.effective(n).ok()?.value()? {
+            Value::Int(v) => Some(*v as f64),
+            Value::Float(v) => Some(*v),
+            _ => None,
+        });
+        Some(from? == to?)
+    };
+    looks_at_point(file, index) && !renderer.and_then(even).unwrap_or(false)
+}
+
 /// Classes that ask where the camera is.
 const WATCHING: [&str; 3] = ["C_OP_ControlPointToRadialScreenSpace", "C_OP_DecayOffscreen", "C_OP_RenderScreenVelocityRotate"];
 

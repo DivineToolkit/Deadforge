@@ -215,6 +215,21 @@ fn sprites_move_to_the_camera_and_a_point_is_only_watched_when_named() {
 }
 
 #[test]
+fn a_point_that_could_be_hidden_is_told() {
+    let of = |class_name: &str, inputs: Vec<(&'static str, Node)>| {
+        let mut all = burst(1, GLOW);
+        all.retain(|(k, _)| *k != "m_Renderers");
+        all.push(("m_Renderers", arr(vec![class(class_name, vec![("VisibilityInputs", obj(inputs))])])));
+        let p = open(files(all)).info.lists.swap_remove(6).parts.swap_remove(0);
+        p.reasons.iter().any(|r| r.contains("nothing hides that point")).then_some(p.state)
+    };
+    let sight = |point, to| vec![("m_nCPin", int(point)), ("m_flInputMin", num(0.0)), ("m_flInputMax", num(to))];
+    assert_eq!(of("C_OP_RenderSprites", sight(1, 1.0)), Some(PartState::About));
+    let without = [of("C_OP_RenderSprites", sight(-1, 1.0)), of("C_OP_RenderSprites", sight(1, 0.0)), of("C_OP_RenderTrails", sight(1, 1.0))];
+    assert_eq!(without, [None; 3]);
+}
+
+#[test]
 fn what_an_older_file_watches_is_read_too() {
     let mut all = burst(1, GLOW);
     all.retain(|(k, _)| *k != "m_Renderers");

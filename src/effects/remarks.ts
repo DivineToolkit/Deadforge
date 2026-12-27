@@ -35,6 +35,7 @@ export const RULES: Rule[] = [
   [/outline is left out while/, "maybe", "Its outline is left out here. The game may draw one."],
   [/its solid outline is read/, "maybe", "Its outline was not compared with the game, and its colour can be wrong."],
   [/it goes by the camera/, "maybe", "It changes with where you look from. In the game a player looks from somewhere else."],
+  [/here nothing hides that point/, "maybe", "In the game part of it gets weaker when something hides the point it watches. Here that point is always seen."],
   [/the wind of a map is not here/, "maybe", "Wind on a map can push its particles. There is none here."],
   [OUTLINE, "maybe", "Its outline was not compared with the game."],
   [/texture of details is read|surface shakes is read/, "maybe", "Its fine surface pattern or its shaking was not compared with the game."],
