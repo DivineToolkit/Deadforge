@@ -105,7 +105,7 @@ pub struct Opening {
 const HERO_SELECT: &str = "Hero_UI/Hero_Select/ui_hero_select";
 
 fn opening_of(graph: &[u8]) -> Option<Opening> {
-    let info = dl_vfx::anim::graph_info(graph).ok()?;
+    let info = dl_model::anim::graph_info(graph).ok()?;
     let slot = info.slots.into_iter().find(|s| !s.clip.is_empty() && s.used_by.iter().any(|u| u == HERO_SELECT))?;
     Some(Opening { file: format!("{}_c", slot.clip.to_lowercase()), looping: slot.looping, index: None })
 }
@@ -277,7 +277,7 @@ impl ModelSession {
         let stats = scene.stats(embedded.as_ref().map_or(0, |e| e.animations().len()) + loose.len());
         let additive = embedded
             .as_ref()
-            .map_or_else(Vec::new, |all| all.animations().iter().enumerate().map(|(i, a)| a.delta || dl_vfx::anim::holds_offsets(all, i)).collect());
+            .map_or_else(Vec::new, |all| all.animations().iter().enumerate().map(|(i, a)| a.delta || dl_model::anim::holds_offsets(all, i)).collect());
         Self { scene, embedded, additive, loose, opening: None, model_dir: dir.to_string(), model_stem: stem.to_string(), stats, constraints: Vec::new() }
     }
 

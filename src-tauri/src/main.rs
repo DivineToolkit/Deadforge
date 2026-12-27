@@ -2284,9 +2284,9 @@ fn repair_menu_cameras(layers: &Layers, state: &AppState, of: u64, model: &str) 
         (Ok(g), Ok(m)) => (g, m),
         (Err(e), _) | (_, Err(e)) => return failed(e.to_string()),
     };
-    let r = match dl_vfx::anim::restore_menu_cameras(&mine, &game) {
+    let r = match dl_model::anim::restore_menu_cameras(&mine, &game) {
         Ok(r) => r,
-        Err(e) => return failed(e),
+        Err(e) => return failed(e.to_string()),
     };
     let mut dropped = vec![];
     // The report is always about the bytes that get packed.
@@ -2320,7 +2320,7 @@ fn anim_heroes(state: State<AppState>) -> Result<Vec<AnimHero>, String> {
             continue;
         }
         let Ok(b) = layers.read(p) else { continue };
-        let Some((skeleton, variation)) = dl_vfx::anim::graph_skeleton(&b) else { continue };
+        let Some((skeleton, variation)) = dl_model::anim::graph_skeleton(&b) else { continue };
         let model = graph_model(&state, &layers, p, &skeleton);
         let in_mod = model.as_ref().map(|m| layers.top().entries().iter().any(|x| x.path() == m)).unwrap_or(false);
         let (cameras, physics_dropped) = match (in_mod, &model) {
@@ -2376,7 +2376,7 @@ fn all_graphs(state: &AppState, layers: &Arc<Layers>) -> Arc<anim_graphs::AnimGr
 
 #[derive(Serialize)]
 struct AnimGraphView {
-    info: dl_vfx::anim::GraphInfo,
+    info: dl_model::anim::GraphInfo,
     /// Original clip -> the clip it plays now.
     swaps: std::collections::BTreeMap<String, String>,
     /// Slot -> loop choice the user changed.
@@ -2392,13 +2392,13 @@ struct AnimGraphView {
 fn anim_graph(path: String, state: State<AppState>) -> Result<AnimGraphView, String> {
     let layers = open_archive(&state)?;
     let b = layers.read(&path).map_err(|e| format!("{path}: {e}"))?;
-    let info = dl_vfx::anim::graph_info(&b)?;
+    let info = dl_model::anim::graph_info(&b)?;
     let (swaps, loops) = state.edits().anim_edits.get(&path).map(|e| (e.swaps.clone(), e.loops.clone())).unwrap_or_default();
     let own_pose = if is_menu(&path) {
         let game = game_graph(&layers, &path);
-        let own = |s: &dl_vfx::anim::GraphSlot| game.as_ref().and_then(|g| g.slots.get(s.index)).map_or(&s.clip, |g| &g.clip).clone();
+        let own = |s: &dl_model::anim::GraphSlot| game.as_ref().and_then(|g| g.slots.get(s.index)).map_or(&s.clip, |g| &g.clip).clone();
         let skel = read_skeleton(&layers, &info.skeleton).ok();
-        let file = |s: &dl_vfx::anim::GraphSlot| skel.as_ref().and_then(|k| slot_clip(&layers, &format!("{}_c", own(s)), k));
+        let file = |s: &dl_model::anim::GraphSlot| skel.as_ref().and_then(|k| slot_clip(&layers, &format!("{}_c", own(s)), k));
         info.slots.iter().filter(|s| takes_only_poses(file(s).as_deref())).map(|s| s.index).collect()
     } else {
         Vec::new()
@@ -2462,14 +2462,18 @@ fn clips_of_model(state: &AppState, layers: &Arc<Layers>, model: &str) -> Vec<St
 
 /// What `head_turn` / `soften_neck` need for a skeleton: its NM bone names and its model's
 /// rest rotations.
-fn neck_data(layers: &Layers, skeleton: &str, model: &str) -> Option<(dl_vfx::anim::AnimSkeleton, std::collections::HashMap<String, dl_vfx::anim::AnimQuat>)> {
+fn neck_data(
+    layers: &Layers,
+    skeleton: &str,
+    model: &str,
+) -> Option<(dl_model::anim::AnimSkeleton, std::collections::HashMap<String, dl_model::anim::AnimQuat>)> {
     let skel = read_skeleton(layers, skeleton).ok()?;
-    let rest = dl_vfx::anim::rest_rotations(&layers.read(model).ok()?).ok()?;
+    let rest = dl_model::anim::rest_rotations(&layers.read(model).ok()?).ok()?;
     Some((skel, rest))
 }
 
-fn read_skeleton(layers: &Layers, skeleton: &str) -> Result<dl_vfx::anim::AnimSkeleton, String> {
-    dl_vfx::anim::decode_skeleton(&layers.read(&format!("{skeleton}_c")).map_err(|e| format!("{skeleton}: {e}"))?)
+fn read_skeleton(layers: &Layers, skeleton: &str) -> Result<dl_model::anim::AnimSkeleton, String> {
+    Ok(dl_model::anim::decode_skeleton(&layers.read(&format!("{skeleton}_c")).map_err(|e| format!("{skeleton}: {e}"))?)?)
 }
 
 /// Skeleton -> the clip files made for it, wherever they lie: a hero's clips are not always beside its skeleton.
@@ -2485,7 +2489,7 @@ fn clip_files(state: &AppState, layers: &Arc<Layers>) -> Arc<ClipFiles> {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
     let mut files = ClipFiles::new();
     std::thread::scope(|s| {
-        let of = |p: &&str| Some((dl_vfx::anim::clip_skeleton(&layers.read(p).ok()?)?, p.to_string()));
+        let of = |p: &&str| Some((dl_model::anim::clip_skeleton(&layers.read(p).ok()?)?, p.to_string()));
         let parts: Vec<_> =
             paths.chunks(paths.len().div_ceil(threads).max(1)).map(|part| s.spawn(move || part.iter().filter_map(of).collect::<Vec<_>>())).collect();
         for (skeleton, path) in parts.into_iter().filter_map(|t| t.join().ok()).flatten() {
@@ -2498,10 +2502,10 @@ fn clip_files(state: &AppState, layers: &Arc<Layers>) -> Arc<ClipFiles> {
 }
 
 /// A clip of `skel`, to build another in its shape: one that plays on its own when there is any.
-fn template_clip(state: &AppState, layers: &Arc<Layers>, skel: &dl_vfx::anim::AnimSkeleton) -> Option<Blob> {
+fn template_clip(state: &AppState, layers: &Arc<Layers>, skel: &dl_model::anim::AnimSkeleton) -> Option<Blob> {
     let mut fallback = None;
     for p in clip_files(state, layers).get(skel.id())? {
-        let Some((b, m)) = layers.read(p).ok().and_then(|b| dl_vfx::anim::clip_meta(&b).ok().map(|m| (b, m))) else { continue };
+        let Some((b, m)) = layers.read(p).ok().and_then(|b| dl_model::anim::clip_meta(&b).ok().map(|m| (b, m))) else { continue };
         if !m.additive {
             return Some(b.into());
         }
@@ -2536,9 +2540,9 @@ fn anim_clips(skeleton: String, model: Option<String>, state: State<AppState>) -
     let paths: Vec<(String, &str, bool)> = near.map(|(n, p, v)| (n, p.as_str(), v)).chain(elsewhere.into_iter().map(|(n, p)| (n, p, found))).collect();
     for (name, p, viewable) in paths {
         let Ok(original) = layers.read(p) else { continue };
-        let Ok(m) = dl_vfx::anim::clip_meta(&original) else { continue };
+        let Ok(m) = dl_model::anim::clip_meta(&original) else { continue };
         let b = edited.get(p).map_or(&original[..], |x| &x[..]);
-        let head_turn = neck.as_ref().and_then(|(sk, rest)| dl_vfx::anim::head_turn(b, sk, rest));
+        let head_turn = neck.as_ref().and_then(|(sk, rest)| dl_model::anim::head_turn(b, sk, rest));
         out.push(AnimClip {
             clip: p.trim_end_matches("_c").to_string(),
             name,
@@ -2556,13 +2560,13 @@ fn anim_clips(skeleton: String, model: Option<String>, state: State<AppState>) -
     if let Some(model) = source.filter(|_| !out.is_empty()) {
         if let Ok(vm) = layers.read(&model) {
             let playable: Option<std::collections::BTreeSet<String>> = (shown != model)
-                .then(|| layers.read(&shown).map_or_else(|_| Default::default(), |b| dl_vfx::anim::embedded_names(&b).into_iter().map(|x| x.0).collect()));
+                .then(|| layers.read(&shown).map_or_else(|_| Default::default(), |b| dl_model::anim::embedded_names(&b).into_iter().map(|x| x.0).collect()));
             let taken: std::collections::BTreeSet<String> = out.iter().map(|c| c.name.clone()).collect();
-            for (name, duration, additive) in dl_vfx::anim::embedded_names(&vm) {
+            for (name, duration, additive) in dl_model::anim::embedded_names(&vm) {
                 let file = if taken.contains(&name) { format!("{name}_legacy") } else { name.clone() };
                 let path = format!("{dir}/{}/{file}.vnmclip_c", dl_data::newest().paths.animation.clips);
                 let copy = || placed.iter().find(|(_, from)| from.0 == path).and_then(|(copy, _)| edited.get(copy));
-                let head_turn = edited.get(&path).or_else(copy).and_then(|b| neck.as_ref().and_then(|(sk, rest)| dl_vfx::anim::head_turn(b, sk, rest)));
+                let head_turn = edited.get(&path).or_else(copy).and_then(|b| neck.as_ref().and_then(|(sk, rest)| dl_model::anim::head_turn(b, sk, rest)));
                 out.push(AnimClip {
                     clip: path.trim_end_matches("_c").to_string(),
                     name: file,
@@ -2592,10 +2596,10 @@ fn anim_soften(skeleton: String, clip: String, on: bool, embedded: Option<String
     let (skel, rest) = model.and_then(|m| neck_data(&layers, &skeleton, &m)).ok_or("could not read this hero's skeleton or model")?;
     let out = match &embedded {
         Some(name) => converted(&state, &layers, &skeleton, name, None, on)?,
-        None if on => dl_vfx::anim::soften_neck(&game_clip(&layers, &path)?, &skel, &rest, 0.35)?.into(),
+        None if on => dl_model::anim::soften_neck(&game_clip(&layers, &path)?, &skel, &rest, 0.35)?.into(),
         None => game_clip(&layers, &path)?,
     };
-    let turn = dl_vfx::anim::head_turn(&out, &skel, &rest);
+    let turn = dl_model::anim::head_turn(&out, &skel, &rest);
     change(&state, of, |e| {
         if on {
             e.soft_clips.insert(path.clone());
@@ -2652,7 +2656,7 @@ fn refresh_placed(state: &AppState, layers: &Arc<Layers>, e: &mut Edits, source:
                 Some(b) => b,
                 None => game_clip(layers, source)?,
             };
-            dl_vfx::anim::place_clip(&src, &reference, &read_skeleton(layers, &skeleton)?)?.into()
+            dl_model::anim::place_clip(&src, &reference, &read_skeleton(layers, &skeleton)?)?.into()
         };
         e.clip_edits.insert(copy, out);
     }
@@ -2664,20 +2668,20 @@ fn refresh_placed(state: &AppState, layers: &Arc<Layers>, e: &mut Edits, source:
 /// would otherwise hand its own converted clip back as the template and position reference.
 fn game_slot_clip(layers: &Layers, graph: &str, original: &str) -> String {
     let game = game_graph(layers, graph);
-    let mine = layers.read(graph).ok().and_then(|b| dl_vfx::anim::graph_info(&b).ok());
+    let mine = layers.read(graph).ok().and_then(|b| dl_model::anim::graph_info(&b).ok());
     let idx = mine.and_then(|m| m.slots.iter().find(|s| s.clip.eq_ignore_ascii_case(original)).map(|s| s.index));
     game.zip(idx).and_then(|(g, i)| g.slots.into_iter().find(|s| s.index == i)).map_or_else(|| original.to_string(), |s| s.clip)
 }
 
 /// A slot's own clip in the game. Some slots name one the game does not ship, an empty one or another character's:
 /// nothing to stand in for.
-fn slot_clip(layers: &Arc<Layers>, path: &str, skel: &dl_vfx::anim::AnimSkeleton) -> Option<Blob> {
-    game_clip(layers, path).ok().filter(|b| dl_vfx::anim::clip_meta(b).is_ok_and(|m| m.skeleton == skel.id()))
+fn slot_clip(layers: &Arc<Layers>, path: &str, skel: &dl_model::anim::AnimSkeleton) -> Option<Blob> {
+    game_clip(layers, path).ok().filter(|b| dl_model::anim::clip_meta(b).is_ok_and(|m| m.skeleton == skel.id()))
 }
 
-fn game_graph(layers: &Layers, graph: &str) -> Option<dl_vfx::anim::GraphInfo> {
+fn game_graph(layers: &Layers, graph: &str) -> Option<dl_model::anim::GraphInfo> {
     let base = layers.base()?;
-    dl_vfx::anim::graph_info(&base.read(base.get(graph)?).ok()?).ok()
+    dl_model::anim::graph_info(&base.read(base.get(graph)?).ok()?).ok()
 }
 
 /// Make a graph slot play another clip (`new` = None puts the original back). Always rebuilt
@@ -2697,7 +2701,7 @@ fn anim_swap(
     let new = new.filter(|n| !n.eq_ignore_ascii_case(&original));
     let slot = format!("{}_c", game_slot_clip(&layers, &graph, &original).trim_end_matches("_c"));
     // The game plays nothing where a clip of another skeleton sits.
-    let sk = dl_vfx::anim::graph_info(&b)?.skeleton;
+    let sk = dl_model::anim::graph_info(&b)?.skeleton;
     let skel = read_skeleton(&layers, &sk);
     let slot_file = skel.as_ref().ok().and_then(|s| slot_clip(&layers, &slot, s));
     let foreign = |n: &str| format!("\"{}\" is made for another character, so it can't play here. Pick one from the list.", clip_stem(n));
@@ -2711,7 +2715,7 @@ fn anim_swap(
             made = Some((source.clone(), name.clone()));
             embedded_adds(&state, &layers, &sk, name)
         } else {
-            let meta = dl_vfx::anim::clip_meta(&game_clip(&layers, &source)?)?;
+            let meta = dl_model::anim::clip_meta(&game_clip(&layers, &source)?)?;
             if skel.map_err(|_| "The game has no skeleton for this graph, so no clip can play here.")?.id() != meta.skeleton {
                 return Err(foreign(n));
             }
@@ -2751,7 +2755,7 @@ fn anim_swap(
 /// Whether the model's old-format animation `name` only adds motion.
 fn embedded_adds(state: &AppState, layers: &Arc<Layers>, skeleton: &str, name: &str) -> bool {
     let model = model_of(state, layers, skeleton).and_then(|m| layers.read(&m).ok());
-    model.is_some_and(|vm| dl_vfx::anim::embedded_names(&vm).iter().any(|(n, _, adds)| *adds && n == name))
+    model.is_some_and(|vm| dl_model::anim::embedded_names(&vm).iter().any(|(n, _, adds)| *adds && n == name))
 }
 
 /// Whether the slot gets its own placed copy of `clip`. One that only adds motion is refused where a pose is needed.
@@ -2773,11 +2777,11 @@ fn converted(state: &AppState, layers: &Arc<Layers>, skeleton: &str, name: &str,
     let template = slot.or(any.as_deref()).ok_or("this hero has no clip files to start from")?;
     let model = model_of(state, layers, skeleton).ok_or("no model of this hero was found")?;
     let vm = layers.read(&model).map_err(|e| format!("{model}: {e}"))?;
-    let clip = dl_vfx::anim::clip_from_embedded(template, &skel, &vm, name)?;
+    let clip = dl_model::anim::clip_from_embedded(template, &skel, &vm, name)?;
     if !soft {
         return Ok(clip.into());
     }
-    Ok(dl_vfx::anim::soften_neck(&clip, &skel, &dl_vfx::anim::rest_rotations(&vm)?, 0.35)?.into())
+    Ok(dl_model::anim::soften_neck(&clip, &skel, &dl_model::anim::rest_rotations(&vm)?, 0.35)?.into())
 }
 
 fn is_menu(graph: &str) -> bool {
@@ -2786,7 +2790,7 @@ fn is_menu(graph: &str) -> bool {
 
 /// A menu slot shows the hero by itself, unless its own clip already only adds motion.
 fn takes_only_poses(own: Option<&[u8]>) -> bool {
-    !own.and_then(|b| dl_vfx::anim::clip_meta(b).ok()).is_some_and(|m| m.additive)
+    !own.and_then(|b| dl_model::anim::clip_meta(b).ok()).is_some_and(|m| m.additive)
 }
 
 fn clip_stem(clip: &str) -> &str {
@@ -2844,16 +2848,16 @@ fn store_graph_edit(
         return Ok(());
     }
     let pairs: Vec<(String, String)> = swaps.iter().map(|(a, b)| (a.clone(), copy_or_clip(placed, a, b))).collect();
-    let mut bytes = dl_vfx::anim::swap_clips(original, &pairs)?;
+    let mut bytes = dl_model::anim::swap_clips(original, &pairs)?;
     for (&slot, &on) in &loops {
-        bytes = dl_vfx::anim::set_slot_looping(&bytes, slot, on)?;
+        bytes = dl_model::anim::set_slot_looping(&bytes, slot, on)?;
     }
     edits.insert(graph, AnimEdit { swaps, loops, bytes: bytes.into() });
     Ok(())
 }
 
 /// A loop choice goes to every slot that loops with this one; the game's own value drops them all.
-fn choose_loop(loops: &mut std::collections::BTreeMap<usize, bool>, game: &dl_vfx::anim::GraphSlot, on: Option<bool>) {
+fn choose_loop(loops: &mut std::collections::BTreeMap<usize, bool>, game: &dl_model::anim::GraphSlot, on: Option<bool>) {
     for &s in std::iter::once(&game.index).chain(&game.linked) {
         match on.filter(|v| *v != game.looping) {
             Some(v) => loops.insert(s, v),
@@ -2868,7 +2872,7 @@ fn anim_loop(graph: String, slot: usize, on: Option<bool>, state: State<AppState
     let of = state.mod_no();
     let layers = open_archive(&state)?;
     let b = layers.read(&graph).map_err(|e| format!("{graph}: {e}"))?;
-    let info = dl_vfx::anim::graph_info(&b)?;
+    let info = dl_model::anim::graph_info(&b)?;
     let game = info.slots.get(slot).ok_or("no such slot")?;
     change(&state, of, |e| {
         let (swaps, mut loops) = e.anim_edits.get(&graph).map(|e| (e.swaps.clone(), e.loops.clone())).unwrap_or_default();
@@ -4866,7 +4870,7 @@ mod store_tests {
 mod loop_tests {
     #[test]
     fn a_loop_choice_goes_to_the_linked_slots_and_back_leaves_nothing() {
-        let game = dl_vfx::anim::GraphSlot { index: 0, clip: String::new(), used_by: vec![], looping: true, linked: vec![1] };
+        let game = dl_model::anim::GraphSlot { index: 0, clip: String::new(), used_by: vec![], looping: true, linked: vec![1] };
         let mut loops = std::collections::BTreeMap::from([(4, false)]);
         super::choose_loop(&mut loops, &game, Some(false));
         assert_eq!(loops, [(0, false), (1, false), (4, false)].into());

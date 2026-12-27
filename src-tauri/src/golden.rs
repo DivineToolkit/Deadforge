@@ -203,25 +203,25 @@ fn voice(game: &VpkArchive, layers: &Layers, run: &mut Run) {
 
 fn animation(layers: &Layers, run: &mut Run) {
     let g = layers.read(GRAPH).unwrap();
-    let info = dl_vfx::anim::graph_info(&g).unwrap();
+    let info = dl_model::anim::graph_info(&g).unwrap();
     // The first two clip slots some node plays.
     let clips: Vec<_> = info.slots.iter().filter(|s| s.clip.ends_with(".vnmclip") && !s.used_by.is_empty()).collect();
     let (a, b) = (clips[0], clips[1]);
     run.note(format!("anim: slots {} {} and {} {}", a.index, a.clip, b.index, b.clip));
-    let swapped = dl_vfx::anim::swap_clips(&g, &[(a.clip.clone(), b.clip.clone())]).unwrap();
+    let swapped = dl_model::anim::swap_clips(&g, &[(a.clip.clone(), b.clip.clone())]).unwrap();
     run.put("anim_swap", GRAPH, swapped.clone());
-    run.put("anim_loop", GRAPH, dl_vfx::anim::set_slot_looping(&swapped, a.index, !a.looping).unwrap());
+    run.put("anim_loop", GRAPH, dl_model::anim::set_slot_looping(&swapped, a.index, !a.looping).unwrap());
     let model = info.skeleton.strip_suffix(".vnmskel").map(|m| format!("{m}.vmdl_c")).unwrap();
     let (skel, rest) = neck_data(layers, &info.skeleton, &model).expect("skeleton and model");
     let src = layers.read(&compiled(&b.clip)).unwrap();
     let reference = layers.read(&compiled(&a.clip)).unwrap();
-    run.put("anim_soften", &compiled(&b.clip), dl_vfx::anim::soften_neck(&src, &skel, &rest, 0.35).unwrap());
+    run.put("anim_soften", &compiled(&b.clip), dl_model::anim::soften_neck(&src, &skel, &rest, 0.35).unwrap());
     let vm = layers.read(&model).unwrap();
-    run.put("anim_place", &compiled(&placed_copy_name(&a.clip, &b.clip)), dl_vfx::anim::place_clip(&src, &reference, &skel).unwrap());
-    match dl_vfx::anim::embedded_names(&vm).first() {
+    run.put("anim_place", &compiled(&placed_copy_name(&a.clip, &b.clip)), dl_model::anim::place_clip(&src, &reference, &skel).unwrap());
+    match dl_model::anim::embedded_names(&vm).first() {
         Some((name, ..)) => {
             let dir = info.skeleton.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            let clip = dl_vfx::anim::clip_from_embedded(&reference, &skel, &vm, name).unwrap();
+            let clip = dl_model::anim::clip_from_embedded(&reference, &skel, &vm, name).unwrap();
             run.put("anim_embedded", &format!("{dir}/clips/{name}.vnmclip_c"), clip);
         }
         None => run.note(format!("anim_embedded: {model} has no embedded animations")),

@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 dl-material.workspace = true
-dl-vfx.workspace = true
+dl-model.workspace = true
 lz4_flex.workspace = true
 s2-anim.workspace = true
 s2-kv3.workspace = true

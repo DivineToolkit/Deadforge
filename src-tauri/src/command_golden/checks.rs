@@ -102,7 +102,7 @@ fn damaged_models_give_an_error_in_the_preview() {
 #[test]
 #[ignore = "reads the installed game; run alone"]
 fn each_character_of_a_shared_folder_gets_its_own_clips() {
-    use dl_vfx::anim::{clip_meta, decode_skeleton};
+    use dl_model::anim::{clip_meta, decode_skeleton};
     let game = s2_testkit::Corpus::open().unwrap().install().game_vpk();
     let v = VpkArchive::open(&game).unwrap();
     let mut counts = Vec::new();
@@ -333,7 +333,7 @@ fn the_voice_page_tells_heroes_from_other_voices() {
 #[test]
 #[ignore = "reads the installed game; run alone"]
 fn every_graph_takes_only_clips_of_its_own_skeleton() {
-    use dl_vfx::anim::{clip_meta, decode_skeleton, graph_info};
+    use dl_model::anim::{clip_meta, decode_skeleton, graph_info};
     let game = s2_testkit::Corpus::open().unwrap().install().game_vpk();
     let v = VpkArchive::open(&game).unwrap();
     let (mut taken, mut helpers, mut refused) = (0, 0, 0);
@@ -400,7 +400,7 @@ fn every_graph_takes_only_clips_of_its_own_skeleton() {
 }
 
 /// Where the head is in a clip's first frame.
-fn head_of(clip: &[u8], skel: &dl_vfx::anim::AnimSkeleton) -> [f32; 3] {
+fn head_of(clip: &[u8], skel: &dl_model::anim::AnimSkeleton) -> [f32; 3] {
     let frame = s2_anim::Clip::parse(clip).unwrap().frame(0).unwrap();
     let mut at = skel.bone_index("head").unwrap();
     let mut t = frame[at];
@@ -419,7 +419,7 @@ fn an_old_animation_is_framed_for_every_slot_it_plays_in() {
     let read = |p: &str| super::inputs::read(&v, &format!("{p}_c"));
     with_mod("two-slots", notes, |h| {
         let (skeleton, ui) = menu_of(h, "haze");
-        let skel = dl_vfx::anim::decode_skeleton(&read(&skeleton)).unwrap();
+        let skel = dl_model::anim::decode_skeleton(&read(&skeleton)).unwrap();
         let clips = h.call("anim_clips", json!({ "skeleton": skeleton })).ok().clone();
         let old = clips.as_array().unwrap().iter().find(|c| c["name"] == "WallAttach_forward" && c["embedded"].is_string()).unwrap();
         let (slots, _) = slots_and_clips(h, &skeleton, &ui);
@@ -433,7 +433,7 @@ fn an_old_animation_is_framed_for_every_slot_it_plays_in() {
         let heads = |slot: &str| {
             let e = h.state().edits();
             let at = slots.iter().find(|s| s["clip"] == slot).unwrap()["index"].as_u64().unwrap() as usize;
-            let now = dl_vfx::anim::graph_info(&e.anim_edits[&ui].bytes).unwrap().slots[at].clip.clone();
+            let now = dl_model::anim::graph_info(&e.anim_edits[&ui].bytes).unwrap().slots[at].clip.clone();
             let file = e.clip_edits.iter().find(|(p, _)| p.eq_ignore_ascii_case(&format!("{now}_c"))).unwrap().1;
             (head_of(file, &skel), head_of(&read(slot), &skel))
         };
@@ -558,10 +558,10 @@ fn a_new_clip_takes_its_shape_from_one_that_plays_alone() {
         let layers = crate::open_archive(&state).unwrap();
         let mut first_adds = 0;
         for (skeleton, files) in crate::clip_files(&state, &layers).iter() {
-            let additive = |p: &String| dl_vfx::anim::clip_meta(&layers.read(p).unwrap()).unwrap().additive;
+            let additive = |p: &String| dl_model::anim::clip_meta(&layers.read(p).unwrap()).unwrap().additive;
             let Ok(skel) = crate::read_skeleton(&layers, skeleton) else { continue };
             let template = crate::template_clip(&state, &layers, &skel).unwrap();
-            let adds = dl_vfx::anim::clip_meta(&template).unwrap().additive;
+            let adds = dl_model::anim::clip_meta(&template).unwrap().additive;
             assert_eq!(adds, files.iter().all(additive), "{skeleton}");
             first_adds += usize::from(additive(&files[0]) && !adds);
         }

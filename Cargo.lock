@@ -871,7 +871,15 @@ dependencies = [
 name = "dl-model"
 version = "0.2.0"
 dependencies = [
+ "dl-vfx",
+ "s2-anim",
+ "s2-kv3",
+ "s2-model",
  "s2-resource",
+ "s2-testkit",
+ "s2-vpk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -879,7 +887,7 @@ name = "dl-preview"
 version = "0.2.0"
 dependencies = [
  "dl-material",
- "dl-vfx",
+ "dl-model",
  "gltf",
  "half",
  "image",
@@ -900,13 +908,10 @@ dependencies = [
 name = "dl-vfx"
 version = "0.2.0"
 dependencies = [
- "s2-anim",
  "s2-kv3",
- "s2-model",
  "s2-particle",
  "s2-resource",
  "s2-testkit",
- "s2-vpk",
  "serde",
  "serde_json",
 ]

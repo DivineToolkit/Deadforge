@@ -10,6 +10,8 @@ use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+use crate::Error;
+
 /// One clip slot of a graph variation.
 #[derive(Debug, Clone, Serialize)]
 pub struct GraphSlot {
@@ -33,7 +35,7 @@ pub struct GraphInfo {
 }
 
 fn decode(bytes: &[u8]) -> Result<Value, String> {
-    crate::data_json(bytes, None)
+    dl_vfx::data_json(bytes, None)
 }
 
 /// Just the skeleton and variation id (cheap enough to run over every hero's main graph).
@@ -51,7 +53,7 @@ pub struct GraphLinks {
     pub graphs: Vec<(String, String)>,
 }
 
-pub fn graph_links(bytes: &[u8]) -> Result<GraphLinks, String> {
+pub fn graph_links(bytes: &[u8]) -> Result<GraphLinks, Error> {
     let doc = s2_resource::kv3::data_document(bytes, s2_kv3::DecodeOptions::default()).map_err(|e| e.to_string())?.to_value();
     let list = |k: &str| doc.get(k).and_then(Kv::as_array).unwrap_or_default();
     let resources = list("m_resources");
@@ -68,7 +70,7 @@ pub fn graph_links(bytes: &[u8]) -> Result<GraphLinks, String> {
     })
 }
 
-pub fn graph_info(bytes: &[u8]) -> Result<GraphInfo, String> {
+pub fn graph_info(bytes: &[u8]) -> Result<GraphInfo, Error> {
     let v = decode(bytes)?;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
     let resources: Vec<String> =
@@ -161,7 +163,7 @@ fn write_data(original: &[u8], doc: &s2_kv3::Document) -> Result<Vec<u8>, String
 
 /// Make data slot `slot` loop (or play once and hold the last frame): its clip nodes and every blend over
 /// them, which takes the other slots of those blends along (`GraphSlot::linked`).
-pub fn set_slot_looping(bytes: &[u8], slot: usize, on: bool) -> Result<Vec<u8>, String> {
+pub fn set_slot_looping(bytes: &[u8], slot: usize, on: bool) -> Result<Vec<u8>, Error> {
     let v = decode(bytes)?;
     let Some(list) = v.get("m_nodes").and_then(Value::as_array) else {
         return Err("graph has no nodes".into());
@@ -175,18 +177,18 @@ pub fn set_slot_looping(bytes: &[u8], slot: usize, on: bool) -> Result<Vec<u8>, 
     for i in hits {
         doc.set_value(&nodes.clone().index(i).key("m_bAllowLooping"), &Kv::Bool(on)).map_err(|e| e.to_string())?;
     }
-    write_data(bytes, &doc)
+    Ok(write_data(bytes, &doc)?)
 }
 
 /// Point clips of a graph at others: `(old, new)` clip names as the graph stores them
 /// (`models/.../x.vnmclip`). Every slot naming `old` changes, and the file's precache list
 /// follows. Returns the new file.
-pub fn swap_clips(bytes: &[u8], swaps: &[(String, String)]) -> Result<Vec<u8>, String> {
+pub fn swap_clips(bytes: &[u8], swaps: &[(String, String)]) -> Result<Vec<u8>, Error> {
     let map: Vec<(String, String)> = swaps.iter().filter(|(a, b)| !a.eq_ignore_ascii_case(b)).cloned().collect();
     if map.is_empty() {
         return Ok(bytes.to_vec());
     }
-    repoint_refs(bytes, &map)
+    Ok(repoint_refs(bytes, &map)?)
 }
 
 // Every DATA string naming an old resource names the new one; the reference list follows.
@@ -238,7 +240,7 @@ pub struct ClipMeta {
 }
 
 /// Length and kind of a compiled clip (`.vnmclip_c`).
-pub fn clip_meta(bytes: &[u8]) -> Result<ClipMeta, String> {
+pub fn clip_meta(bytes: &[u8]) -> Result<ClipMeta, Error> {
     let c = Clip::parse(bytes).map_err(e)?;
     Ok(ClipMeta { duration: c.duration(), frames: c.frame_count(), additive: c.is_additive(), skeleton: c.skeleton().to_string() })
 }
@@ -273,8 +275,8 @@ fn e(e: s2_anim::Error) -> String {
     e.to_string()
 }
 
-pub fn decode_skeleton(vnmskel_c: &[u8]) -> Result<AnimSkeleton, String> {
-    AnimSkeleton::parse(vnmskel_c).map_err(e)
+pub fn decode_skeleton(vnmskel_c: &[u8]) -> Result<AnimSkeleton, Error> {
+    Ok(AnimSkeleton::parse(vnmskel_c).map_err(e)?)
 }
 
 /// The bone of this name in any spelling: some heroes have `Pelvis` or `Spine_1`.
@@ -283,7 +285,7 @@ fn bone_named(skel: &AnimSkeleton, name: &str) -> Option<usize> {
 }
 
 /// Rest (bind) rotation of each bone, parent-relative, from a model's `m_modelSkeleton`; names in lower case.
-pub fn rest_rotations(vmdl_c: &[u8]) -> Result<HashMap<String, AnimQuat>, String> {
+pub fn rest_rotations(vmdl_c: &[u8]) -> Result<HashMap<String, AnimQuat>, Error> {
     let model = s2_model::Model::parse_with(vmdl_c, s2_model::Limits::default().with_lenient(true)).map_err(|e| e.to_string())?;
     Ok(model.skeleton().map_err(|e| e.to_string())?.into_iter().map(|b| (b.name.to_ascii_lowercase(), b.rotation)).collect())
 }
@@ -326,7 +328,7 @@ pub fn head_turn(clip_bytes: &[u8], skel: &AnimSkeleton, rest: &HashMap<String, 
 /// Spread the head's turn over head, neck and upper spine: the head keeps `keep` of its turn
 /// away from rest, the neck takes the rest (and passes part of its own on to `spine_3`). The
 /// head ends up facing the same way in every frame.
-pub fn soften_neck(clip_bytes: &[u8], skel: &AnimSkeleton, rest: &HashMap<String, AnimQuat>, keep: f32) -> Result<Vec<u8>, String> {
+pub fn soften_neck(clip_bytes: &[u8], skel: &AnimSkeleton, rest: &HashMap<String, AnimQuat>, keep: f32) -> Result<Vec<u8>, Error> {
     let mut clip = Clip::parse(clip_bytes).map_err(e)?;
     if clip.is_additive() {
         return Err("additive clips are left alone".into());
@@ -348,7 +350,7 @@ pub fn soften_neck(clip_bytes: &[u8], skel: &AnimSkeleton, rest: &HashMap<String
         f[s].rotation = qnorm(qmul(qmul(qs, new_n), qconj(new_n2)));
     }
     repose(&mut clip, &frames, &[h, n, s])?;
-    clip.to_bytes().map_err(e)
+    Ok(clip.to_bytes().map_err(e)?)
 }
 
 // ---- Writing clips ---------------------------------------------------------------------------
@@ -429,13 +431,13 @@ fn rest_turns(bones: impl Iterator<Item = (Option<usize>, AnimQuat)>) -> Vec<Ani
 /// `skel`, using `template` (any clip of that skeleton) for the file's references, its
 /// legacy events and the place to stand. Bones the old animation lacks hold the skeleton's
 /// reference pose. Stored offsets become an additive clip.
-pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], name: &str) -> Result<Vec<u8>, String> {
+pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], name: &str) -> Result<Vec<u8>, Error> {
     let missing = || format!("the model has no animation named {name}");
     let old = EmbeddedAnimations::parse(vmdl_c).map_err(e)?.ok_or_else(missing)?;
     let at = old.find(name).ok_or_else(missing)?;
     let anim = &old.animations()[at];
     if anim.delta {
-        return Err(format!("{name} only adds to another animation, so it can't play on its own"));
+        return Err(format!("{name} only adds to another animation, so it can't play on its own").into());
     }
     let template = Clip::parse(template).map_err(e)?;
     let (keys, bones) = (old.bones(), skel.bones());
@@ -449,7 +451,7 @@ pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], n
     // The count is the file's own word, and every pose is kept.
     let size = u64::from(anim.frame_count) * (bones.len() * size_of::<Transform>()) as u64;
     if size > s2_anim::Limits::default().max_kv3_heap {
-        return Err(format!("{name} has too many frames ({})", anim.frame_count));
+        return Err(format!("{name} has too many frames ({})", anim.frame_count).into());
     }
     let offsets = holds_offsets(&old, at);
     let (old_rest, new_rest) = if offsets {
@@ -514,7 +516,7 @@ pub fn clip_from_embedded(template: &[u8], skel: &AnimSkeleton, vmdl_c: &[u8], n
     let mut clip = Clip::from_poses(&template, skel, &frames, duration_for(anim.frame_count, fps), offsets).map_err(e)?;
     // Sounds and footsteps belong to the template's own animation; menu clips use a legacy event to hold cloth still.
     clip.events_mut().extend(template.events().iter().filter(|x| matches!(x.kind, EventKind::Legacy { .. })).cloned());
-    clip.to_bytes().map_err(e)
+    Ok(clip.to_bytes().map_err(e)?)
 }
 
 /// The turn about the vertical and the move that put `have` where `reference` stands at its first frame, with the
@@ -562,7 +564,7 @@ fn go(frames: &mut [Vec<Transform>], way: &Transform, skel: &AnimSkeleton) -> Ve
 }
 
 /// A copy of `clip_bytes` placed where `reference_bytes` stands (see `way_to`).
-pub fn place_clip(clip_bytes: &[u8], reference_bytes: &[u8], skel: &AnimSkeleton) -> Result<Vec<u8>, String> {
+pub fn place_clip(clip_bytes: &[u8], reference_bytes: &[u8], skel: &AnimSkeleton) -> Result<Vec<u8>, Error> {
     let mut clip = Clip::parse(clip_bytes).map_err(e)?;
     if clip.is_additive() {
         return Err("additive clips are left where they are".into());
@@ -573,7 +575,7 @@ pub fn place_clip(clip_bytes: &[u8], reference_bytes: &[u8], skel: &AnimSkeleton
         let moved = go(&mut frames, &way, skel);
         repose(&mut clip, &frames, &moved)?;
     }
-    clip.to_bytes().map_err(e)
+    Ok(clip.to_bytes().map_err(e)?)
 }
 
 /// Names, lengths (seconds) and whether it only adds motion, of a model's embedded (old-format) animations.
@@ -715,7 +717,7 @@ pub struct CameraRepair {
 }
 
 /// Put the camera attachments of a mod model back where the game's model has them, one attachment at a time.
-pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraRepair, String> {
+pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraRepair, Error> {
     use s2_model::{Limits, Model};
     let lenient = Limits::default().with_lenient(true);
     let err = |e: s2_model::Error| e.to_string();
@@ -1041,7 +1043,7 @@ mod tests {
         let mut graph = ResourceBuf::new(0);
         graph.push(FourCC::DATA, kv3(&clips(&["models/a.vnmclip"]))).unwrap();
         let err = swap_clips(&graph.encode(), &[("models/x.vnmclip".into(), "models/b.vnmclip".into())]).unwrap_err();
-        assert_eq!(err, "resource reference not found in DATA: models/x.vnmclip");
+        assert_eq!(err.to_string(), "resource reference not found in DATA: models/x.vnmclip");
     }
 
     #[test]

@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 
 mod adapter;
-pub mod anim;
 pub mod heat;
 mod particle;
 pub use adapter::{data_json, raw_json, to_json, PARALLEL_MAX_HEAP};

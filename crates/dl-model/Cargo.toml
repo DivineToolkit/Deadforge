@@ -7,7 +7,17 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+dl-vfx.workspace = true
+s2-anim.workspace = true
+s2-kv3.workspace = true
+s2-model.workspace = true
 s2-resource.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+s2-testkit.workspace = true
+s2-vpk.workspace = true
 
 [lints]
 workspace = true

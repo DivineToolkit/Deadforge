@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use dl_vfx::anim::holds_offsets;
+use dl_model::anim::holds_offsets;
 use s2_anim::{Clip, EmbeddedAnimation, EmbeddedAnimations, Skeleton, Transform};
 use s2_resource::{FourCC, Resource};
 use serde_json::json;

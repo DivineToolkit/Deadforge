@@ -2,7 +2,7 @@
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 #![expect(clippy::expect_used, reason = "a test fails by panicking")]
 
-use dl_vfx::anim;
+use dl_model::anim;
 use s2_anim::{rotation_difference, Clip, EmbeddedAnimations, EventKind, Skeleton, Transform};
 use s2_vpk::VpkArchive;
 
@@ -270,7 +270,7 @@ fn an_embedded_animation_with_a_false_frame_count_is_refused() {
     buf.replace(at, patched.bytes).unwrap();
     let template = rig.clips.iter().map(|c| read(&v, c)).find(|b| Clip::parse(b).is_ok_and(|c| !c.is_additive())).unwrap();
     let e = anim::clip_from_embedded(&template, &skel, &buf.encode(), &name).unwrap_err();
-    assert!(e.contains("too many frames"), "{e}");
+    assert!(e.to_string().contains("too many frames"), "{e}");
 }
 
 #[test]
@@ -291,7 +291,9 @@ fn an_embedded_animation_keeps_its_poses_as_a_clip() {
         };
         for (i, a) in em.animations().iter().enumerate().step_by(20) {
             let what = format!("{} {}", rig.path, a.name);
-            let made = anim::clip_from_embedded(&template, &skel, &model, &a.name).and_then(|b| Clip::parse(&b).map_err(|e| format!("does not read: {e}")));
+            let made = anim::clip_from_embedded(&template, &skel, &model, &a.name)
+                .map_err(String::from)
+                .and_then(|b| Clip::parse(&b).map_err(|e| format!("does not read: {e}")));
             let out = match made {
                 Ok(c) => c,
                 Err(e) => {

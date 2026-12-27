@@ -1,7 +1,7 @@
 //! "Plays once" on the game's own animation graph.
 #![expect(clippy::unwrap_used, reason = "a test fails by panicking")]
 
-use dl_vfx::anim;
+use dl_model::anim;
 use s2_vpk::VpkArchive;
 
 const IDLE: &str = "animgraphs/animgraph2/hero/haze/haze_abilityset_idle.vnmgraph_c";
