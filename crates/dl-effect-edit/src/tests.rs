@@ -925,6 +925,67 @@ fn a_file_of_a_newer_game_is_not_called_damaged() {
     assert_eq!(said, [format!(" {newer}")]);
 }
 
+const BOLT: &str = "C_OP_LightningSnapshotGenerator";
+
+/// The points where the bolt of `f` starts and ends.
+fn bolt_ends(f: &ParticleFile) -> [Option<Value>; 2] {
+    let all = f.system().functions(List::PreEmission);
+    let path = all[0].function().unwrap().get("m_PathParams").unwrap().to_value();
+    ["m_nStartControlPointNumber", "m_nEndControlPointNumber"]
+        .map(|k| path.get(k).and_then(|v| if let s2_kv3::Value::Int(n) = v { Some(Value::Int(*n)) } else { None }))
+}
+
+#[test]
+fn changes_saved_before_the_ends_of_a_bolt_moved_go_to_their_new_place() {
+    let bolt = || file(&[(List::PreEmission, BOLT)], &[]);
+    let old: Bytes = of_format(&bolt(), Format::Vpcf(66).guid().unwrap().0).into();
+    let there = |path: &str| format!(r#""at":{{"on":"part","list":"m_PreEmissionOperators","index":0,"class":"{BOLT}","path":["{path}"]}}"#);
+    let saved =
+        |ops: &[String]| -> Saved { serde_json::from_str(&format!(r#"{{"start":"{}","changes":[{}]}}"#, blake3::hash(&old).to_hex(), ops.join(","))).unwrap() };
+    let set = |path: &str, n: i64| {
+        format!(r#"{{"op":"set",{},"value":{},"was":{{"state":"unset"}}}}"#, there(path), serde_json::to_string(&Field::Int { value: n }).unwrap())
+    };
+    let int = |n| Some(Value::Int(n));
+    let files = files();
+
+    // The game's new version of the file has other ends.
+    let mut new = bolt();
+    {
+        let mut o = new.function_mut(List::PreEmission, 0).unwrap();
+        let mut path = o.object("m_PathParams").unwrap();
+        path.set("m_nStartControlPointNumber", &Value::Int(3)).unwrap();
+        path.set("m_nEndControlPointNumber", &Value::Int(4)).unwrap();
+    }
+    let new: Bytes = new.write().unwrap().into();
+    let (s, lost) = Session::replay(PATH, &old, new.clone(), Starts::ByGame, saved(&[set("m_nCPStartPnt", 7)]), &files).unwrap();
+    assert_eq!((bolt_ends(s.file()), lost), ([int(7), int(4)], vec![]));
+    let (s, lost) = Session::replay(PATH, &old, new, Starts::ByGame, saved(&[set("m_nCPStartPnt", 7), set("m_nCPEndPnt", 9)]), &files).unwrap();
+    assert_eq!((bolt_ends(s.file()), lost), ([int(7), int(9)], vec![]));
+    assert_eq!(ParticleFile::read(s.bytes()).unwrap().format(), Format::CURRENT);
+
+    // Of the same start the list goes on, and one more change of the setting is no second one.
+    let made: Bytes = s.bytes().clone();
+    let mut s = Session::resume(PATH, old.clone(), made, Starts::ByGame, &saved(&[set("m_nCPEndPnt", 9)])).unwrap();
+    let on = part(List::PreEmission, 0, BOLT);
+    s.apply("end", vec![Op::Set { at: at(on, &["m_PathParams", "m_nEndControlPointNumber"]), value: Field::Int { value: 5 } }], &files).unwrap();
+    assert_eq!((s.changes().len(), bolt_ends(s.file())), (1, [int(7), int(5)]));
+}
+
+#[test]
+fn an_end_of_a_bolt_that_is_not_set_is_point_1() {
+    let mut s = session_of(&file(&[(List::PreEmission, BOLT)], &[]), Starts::ByGame);
+    let end = || at(part(List::PreEmission, 0, BOLT), &["m_PathParams", "m_nEndControlPointNumber"]);
+    let shown = |s: &Session| {
+        let above = At { path: end().path[..1].to_vec(), ..end() };
+        s.fields(&above).unwrap().into_iter().find(|f| f.field == "m_nEndControlPointNumber").unwrap().value
+    };
+    let one = Some(Field::Int { value: 1 });
+    assert_eq!(shown(&s), one);
+    s.apply("end", vec![Op::Set { at: end(), value: Field::Int { value: 5 } }], &files()).unwrap();
+    s.apply("back", vec![Op::Reset { at: end() }], &files()).unwrap();
+    assert_eq!(shown(&s), one);
+}
+
 #[test]
 fn names_are_words() {
     assert_eq!(part_name("C_INIT_CreateWithinSphereTransform"), "Create within sphere transform");

@@ -1,13 +1,13 @@
 //! The effect as the page shows it for editing.
 
-use s2_kv3::NodeRef;
+use s2_kv3::{Node, NodeRef, Val};
 use s2_particle::schema::{schema, Type};
-use s2_particle::typed::{Effective, ObjectRef, Value};
+use s2_particle::typed::{default_node, Effective, ObjectRef, Value};
 use s2_particle::List;
 use serde::Serialize;
 
 use crate::field::Field;
-use crate::op::{is_on, look, At, Change, On, VERSION};
+use crate::op::{is_on, look, At, Change, On, Step, VERSION};
 use crate::places::{PlacesView, WRITES};
 use crate::refusal::{field_name, list_name, part_name, Refusal};
 use crate::session::Session;
@@ -242,8 +242,29 @@ impl Session {
     /// Every setting of what `at` leads to, those at their default too. An empty path is the part, child or emitter itself.
     pub fn fields(&self, at: &At) -> Result<Vec<FieldView>, Refusal> {
         let top = at.on == On::System && at.path.is_empty();
-        look(self.file(), at, |o| views(o.as_ref(), |name| top && (name == "m_Children" || name == VERSION || List::from_key(name).is_some())))
+        let mut out = look(self.file(), at, |o| views(o.as_ref(), |name| top && (name == "m_Children" || name == VERSION || List::from_key(name).is_some())))?;
+        let Some((Step::Field(name), above)) = at.path.split_last() else { return Ok(out) };
+        let own = look(self.file(), &At { on: at.on.clone(), path: above.to_vec() }, |o| defaults_inside(o.class().name, name))?;
+        for f in out.iter_mut().filter(|f| f.state == ValueState::Default) {
+            if let Some((_, value)) = own.iter().find(|(k, _)| *k == f.field) {
+                f.value = Some(value.clone());
+            }
+        }
+        Ok(out)
     }
+}
+
+/// What a part starts the settings inside its setting `name` with: that can differ from what their own class does.
+fn defaults_inside(class: &str, name: &str) -> Vec<(&'static str, Field)> {
+    let Some((owner, field)) = schema().field(class, name) else { return Vec::new() };
+    let Type::Class(inside) = field.ty else { return Vec::new() };
+    let Some((node, _)) = default_node(owner, field) else { return Vec::new() };
+    let Val::Object(members) = &node.value else { return Vec::new() };
+    let one = |(k, n): &(String, Node)| {
+        let (_, f) = schema().field(inside, k)?;
+        Some((f.name, Field::of(&Value::read(f.ty, n.into()).ok()?)?))
+    };
+    members.iter().filter_map(one).collect()
 }
 
 /// Every setting of an object but those `left_out` names.

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use s2_kv3::same_values;
 use s2_particle::validate::{validate, Report};
 use s2_particle::{Format, ParticleFile};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::op::{without_leftovers, Change, On, Op, Original};
 use crate::refusal::{Refusal, Why, NEWER, TOO_OLD};
@@ -98,7 +98,15 @@ impl Planned {
 pub struct Saved {
     /// BLAKE3 of the file they start from.
     start: String,
+    #[serde(deserialize_with = "of_this_format")]
     changes: Vec<Arc<Change>>,
+}
+
+/// Changes that an older version of the app saved, at the names that settings have now.
+fn of_this_format<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Arc<Change>>, D::Error> {
+    let mut all = Vec::<Change>::deserialize(d)?;
+    all.iter_mut().for_each(|c| c.op.rename_settings());
+    Ok(all.into_iter().map(Arc::new).collect())
 }
 
 /// A saved change that does not fit the file any more.

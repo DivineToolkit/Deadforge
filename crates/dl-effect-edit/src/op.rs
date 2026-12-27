@@ -575,7 +575,22 @@ pub(crate) fn without_leftovers(mut file: ParticleFile) -> Result<ParticleFile, 
     Ok(file)
 }
 
+/// Settings that the newer format of a class has inside another: the class, the old name, and both new ones.
+const RENAMED: [(&str, &str, [&str; 2]); 2] = [
+    ("C_OP_LightningSnapshotGenerator", "m_nCPStartPnt", ["m_PathParams", "m_nStartControlPointNumber"]),
+    ("C_OP_LightningSnapshotGenerator", "m_nCPEndPnt", ["m_PathParams", "m_nEndControlPointNumber"]),
+];
+
 impl Op {
+    /// Points a change of an older format at where the setting is now, as the file itself is converted.
+    pub(crate) fn rename_settings(&mut self) {
+        let (Op::Set { at, .. } | Op::Reset { at }) = self else { return };
+        let (On::Part { class, .. }, [Step::Field(name)]) = (&at.on, at.path.as_slice()) else { return };
+        if let Some((.., to)) = RENAMED.iter().find(|(c, old, _)| c == class && old == name) {
+            at.path = to.iter().map(|k| Step::Field((*k).into())).collect();
+        }
+    }
+
     /// Whether children after it stand at other places than before.
     pub(crate) fn moves_children(&self, before: &ParticleFile) -> bool {
         let count = before.system().children().len();
