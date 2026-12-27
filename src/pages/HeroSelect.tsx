@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FileUp, ImageUp, Type, Undo2 } from "lucide-react";
 import { useExternalEdits } from "../lib/edits";
 import { showError } from "../lib/call";
+import type { Font, Hero, HeroText, Picture } from "../lib/commands.gen";
 import { editCall } from "../lib/editCall";
 import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
@@ -10,10 +11,6 @@ import { toast } from "../lib/toast";
 import ColorTool, { adjusted, isAdj, NO_ADJ, type Adj } from "../components/ColorTool";
 import GameTest from "../components/GameTest";
 
-type Picture = { role: string; path: string };
-type Hero = { code: string; in_mod: boolean; titles: string[]; pictures: Picture[] };
-type HeroText = { title: string | null; name: string | null; title_edited: boolean; name_edited: boolean };
-type Font = { name: string; path: string; index: number };
 type Preview = { data_url: string; source_width: number; source_height: number };
 /** "title", "name", or the path of a picture. */
 type Part = string;
@@ -57,7 +54,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     seen.current = epoch;
     setHeroes(null);
     setErr("");
-    editCall<Hero[]>("select_heroes")
+    editCall("select_heroes")
       .then((l) => {
         const sorted = [...l].sort((a, b) => Number(b.in_mod) - Number(a.in_mod) || (names[a.code] ?? a.code).localeCompare(names[b.code] ?? b.code));
         setHeroes(sorted);
@@ -82,7 +79,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
   useEffect(() => {
     if (!hero || !active) return;
     let live = true;
-    editCall<HeroText>("select_text", { code: hero.code })
+    editCall("select_text", { code: hero.code })
       .then((t) => live && setText(t))
       .catch((e) => live && showError(e));
     editCall<{ path: string }[]>("texture_edits")
@@ -267,7 +264,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
   const [bad, setBad] = useState("");
   const words = typed ?? name.toUpperCase();
   useEffect(() => {
-    void editCall<Font[]>("title_fonts").then((l) => {
+    void editCall("title_fonts").then((l) => {
       setFonts(l);
       setFont((f) => f ?? l.find((x) => x.name === "Impact") ?? l[0] ?? null);
     });
@@ -276,7 +273,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
     if (!font || !words.trim()) return setSvg("");
     let live = true;
     const h = setTimeout(() => {
-      editCall<string>("title_draw", { text: words, font: font.path, index: font.index, color, spacing }).then(
+      editCall("title_draw", { text: words, font: font.path, index: font.index, color, spacing }).then(
         (s) => live && (setSvg(s), setBad("")),
         (e) => live && (setSvg(""), setBad(String(e))),
       );
@@ -293,7 +290,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
   }
   async function pickSvg() {
     const f = await open({ multiple: false, title: "Title picture", filters: [{ name: "SVG", extensions: ["svg"] }] });
-    if (typeof f === "string") await editCall<string>("svg_read", { path: f }).then(onUse, (e) => showError(e));
+    if (typeof f === "string") await editCall("svg_read", { path: f }).then(onUse, (e) => showError(e));
   }
   return (
     <>

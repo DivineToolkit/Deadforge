@@ -110,7 +110,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await editCall<{ kept: string | null; moved?: boolean; ours?: boolean }>("backup_restore", { pak, backup });
+      const r = await editCall("backup_restore", { pak, backup });
       setNote({ ok: true, text: `${pak} is ${backup} again.` + (r.kept ? ` The file that was there is kept as ${r.kept}.` : "") + (r.moved ? movedText(r.ours) : "") });
       void load();
     } catch (e) {
@@ -148,7 +148,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await editCall<{ deleted: string[]; left?: string[] }>("backups_free");
+      const r = await editCall("backups_free");
       setNote({ ok: !r.left, text: freedText(r) });
     } catch (e) {
       setNote({ ok: false, text: String(e) });

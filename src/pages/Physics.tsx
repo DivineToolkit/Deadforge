@@ -33,7 +33,7 @@ function defaultClip(clips: ClipInfo[]): ClipInfo | undefined {
 
 /** One game clip of `path`: `u32 LE json_len`, info JSON, then a bones-only glb. */
 async function fetchPhysClip(path: string, index: number): Promise<PhysicsClip> {
-  const buf = await call<ArrayBuffer>("phys_clip_glb", { path, index });
+  const buf = await call("phys_clip_glb", { path, index });
   const jsonLen = new DataView(buf).getUint32(0, true);
   const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, jsonLen)));
   return { glb: buf.slice(4 + jsonLen), motion: meta.root_motion, looping: !!meta.looping, additive: !!meta.additive };
@@ -104,8 +104,8 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const viewer = useRef<PhysicsViewerHandle>(null);
 
   const loadModels = () => {
-    call<PhysModel[]>("phys_models", { game: withGame })
-      .then(setModels)
+    call("phys_models", { game: withGame })
+      .then((l) => setModels(l as PhysModel[]))
       .catch((e) => (setErr(String(e)), setModels([])));
   };
   useEffect(() => {
@@ -193,12 +193,12 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     const request = modelRequest.current;
     setBusy("Reading the physics…");
     try {
-      const inf = await call<PhysInfo>("phys_read", { path: p });
+      const inf = (await call("phys_read", { path: p })) as PhysInfo;
       if (request !== modelRequest.current) return;
       const s = whole(inf.settings);
       builtFor.current = addedKey(s);
       setInfo(inf);
-      const bones = await call<AddInfo>("phys_bones", { path: p }).catch((e) => {
+      const bones = await (call("phys_bones", { path: p }) as Promise<AddInfo>).catch((e) => {
         if (request === modelRequest.current) setBonesErr(String(e));
         return null;
       });
@@ -211,7 +211,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       if (request !== modelRequest.current) return;
       setGlb(model);
       setBusy("Finding the animations…");
-      const sum = await call<Summary>("phys_clips", { path: p }).catch(() => ({ clips: [] }) as Summary);
+      const sum = await (call("phys_clips", { path: p }) as Promise<Summary>).catch(() => ({ clips: [] }) as Summary);
       if (request !== modelRequest.current) return;
       setClips(sum.clips);
       setConstraints(sum.constraints ?? []);
@@ -226,7 +226,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   /** Reads the model's saved tuning again. Changes not saved yet stay on the page. */
   const reread = () => {
     if (!path) return;
-    call<PhysInfo>("phys_read", { path })
+    (call("phys_read", { path }) as Promise<PhysInfo>)
       .then((inf) => {
         const s = whole(inf.settings);
         const json = JSON.stringify(s);
@@ -254,7 +254,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     if (!path || !info || wanted === builtFor.current) return;
     let stale = false;
     const t = setTimeout(() => {
-      call<PhysInfo>("phys_preview", { path, settings })
+      (call("phys_preview", { path, settings }) as Promise<PhysInfo>)
         .then((inf) => {
           if (stale) return;
           builtFor.current = wanted;
@@ -281,7 +281,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
     setErr("");
     try {
       const c = clean(settings);
-      const r = await editCall<{ changed: number; skipped: number }>("phys_apply", { path, settings: c });
+      const r = await editCall("phys_apply", { path, settings: c });
       setSaved(JSON.stringify(c));
       setInfo((i) => (i ? { ...i, edited: r.changed > 0 } : i));
       setNote(

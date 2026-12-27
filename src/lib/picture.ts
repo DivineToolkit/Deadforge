@@ -2,7 +2,7 @@
 import { call } from "./call.ts";
 
 /** Where the picture of a texture or material is, at most `max` on a side. It changes when the file does. */
-export const pictureUrl = (path: string, max: number, opaque = false) => call<string>("picture_url", { path, max, opaque });
+export const pictureUrl = (path: string, max: number, opaque = false) => call("picture_url", { path, max, opaque });
 
 /** `url` once its picture is there to show; fails when there is none. */
 export function loaded(url: string): Promise<string> {

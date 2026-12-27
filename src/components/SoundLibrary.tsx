@@ -1,6 +1,6 @@
 import { AUDIO_FILTERS } from "../lib/audioFiles";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { call } from "../lib/call";
+import { call, type Reply } from "../lib/call";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ChevronRight, Folder, FolderOpen, FolderPlus, Music, Pause, Play, Plus, Trash2 } from "lucide-react";
 
@@ -9,8 +9,8 @@ export const SOUND_MIME = "application/x-df-sounds";
 /** dataTransfer type of a library entry being moved inside the library: its relative path. */
 const MOVE_MIME = "application/x-df-sound-move"; // JSON array of relative paths
 
-type Entry = { path: string; name: string; dir: boolean; size: number };
-type Lib = { root: string; entries: Entry[] };
+type Lib = Reply<"sounds_list">;
+type Entry = Lib["entries"][number];
 
 const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
 const kb = (b: number) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
@@ -33,7 +33,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
   const audio = useRef<HTMLAudioElement | null>(null);
 
   const load = () =>
-    call<Lib>("sounds_list")
+    call("sounds_list")
       .then(setLib)
       .catch((e) => onNote(false, String(e)));
   useEffect(() => {
@@ -96,7 +96,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
     }
     audio.current?.pause();
     try {
-      const buf = await call<ArrayBuffer>("sounds_read", { path: rel });
+      const buf = await call("sounds_read", { path: rel });
       const a = new Audio(URL.createObjectURL(new Blob([buf])));
       a.onended = () => setPlaying(null);
       audio.current = a;
@@ -113,7 +113,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
     if (!files) return;
     const list = Array.isArray(files) ? files : [files];
     try {
-      const { added: n, refused = [] } = await call<{ added: number; refused?: string[] }>("sounds_import", { dir: cur, paths: list });
+      const { added: n, refused = [] } = await call("sounds_import", { dir: cur, paths: list });
       onNote(!refused.length, `Added ${n} sound${n === 1 ? "" : "s"}${cur ? ` to ${cur}` : ""}.` + (refused.length ? ` Not added: ${refused.join("; ")}` : ""));
       setOpenDirs((s) => new Set(s).add(cur));
       void load();

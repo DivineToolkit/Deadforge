@@ -1,22 +1,12 @@
 // The game cache: pictures and ready-made models of the whole game on disk (see cache.rs).
-import { call, showError } from "./call";
+import { call, showError, type Reply } from "./call";
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { drawModel } from "../components/modelThumb";
 import { toast } from "./toast";
 
 export type CacheMode = "off" | "pictures" | "all";
-export type CacheInfo = {
-  mode: CacheMode | null;
-  folder: string;
-  bytes: number;
-  free: number | null;
-  game: boolean;
-  running: boolean;
-  done: number;
-  total: number;
-  error: string | null;
-};
+export type CacheInfo = Omit<Reply<"cache_info">, "mode"> & { mode: CacheMode | null };
 
 /** What each choice takes for the whole game, measured in December 2026. */
 export const NEEDS: Record<"pictures" | "all", { bytes: number; minutes: string }> = {
@@ -56,7 +46,7 @@ async function draw() {
   drawing = true;
   const one = async () => {
     for (;;) {
-      const b = await call<ArrayBuffer>("cache_model_next");
+      const b = await call("cache_model_next");
       if (b.byteLength < 4) return;
       const n = new DataView(b).getUint32(0, true);
       const path = new TextDecoder().decode(new Uint8Array(b, 4, n));
@@ -73,6 +63,8 @@ async function draw() {
   }
 }
 
+const read = async () => (await call("cache_info")) as CacheInfo;
+
 /** Read how it stands, and go on with what is missing (after a game update, say). */
 export async function beginCache() {
   await listen<CacheInfo>("game-cache", (e) => {
@@ -80,20 +72,20 @@ export async function beginCache() {
     set(e.payload);
     if (first && e.payload.done < e.payload.total) void draw();
   });
-  set(await call<CacheInfo>("cache_info"));
+  set(await read());
   // Not while the app is still starting.
   if (info?.mode && info.mode !== "off" && info.game) setTimeout(() => void startCache(), 4000);
 }
 
-const run = async (cmd: string, args?: Record<string, unknown>) => {
+const run = async (answer: Promise<Reply<"cache_info">>) => {
   try {
-    set(await call<CacheInfo>(cmd, args));
+    set((await answer) as CacheInfo);
   } catch (e) {
     showError(e);
-    set(await call<CacheInfo>("cache_info"));
+    set(await read());
   }
 };
-export const startCache = (mode?: CacheMode) => run("cache_start", { mode: mode ?? null });
-export const stopCache = () => run("cache_stop");
-export const deleteCache = () => run("cache_delete");
-export const moveCache = (folder: string | null) => run("cache_folder", { folder });
+export const startCache = (mode?: CacheMode) => run(call("cache_start", { mode: mode ?? null }));
+export const stopCache = () => run(call("cache_stop"));
+export const deleteCache = () => run(call("cache_delete"));
+export const moveCache = (folder: string | null) => run(call("cache_folder", { folder }));
