@@ -1,81 +1,21 @@
-//! Replacing models, and what a replaced model takes with it.
+//! Replacing models, and what a replaced model takes with it. What a swap brings is found in `dl_model::model_swap`.
 
+use dl_model::model_swap;
 use dl_voice::EventsMap;
 use dl_workspace::{Blob, Shared};
-use s2_vpk::{Layers, VpkArchive};
+use s2_vpk::Layers;
 use serde::Serialize;
 use std::sync::Arc;
-use tauri::{Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
+use super::error::AppError;
+use super::jobs::run_blocking;
 use super::{change, events_map, follow_voice_events, held, open_archive, AppState, Clips, Edits, MatEdit, ModelEdit};
 
-// ---- Replacing a model ------------------------------------------------------------------
-
-/// A source of a new model: a VPK, or a compiled `.vmdl_c` sitting in a folder tree
-/// (`.../models/x/y.vmdl_c`, with its meshes and materials under the same root).
-enum ModelSource {
-    Vpk(VpkArchive),
-    /// The file, its path as the game would name it, and the folders that could be its root.
-    Loose {
-        file: std::path::PathBuf,
-        model: String,
-        roots: Vec<std::path::PathBuf>,
-    },
-}
-
-impl ModelSource {
-    pub(crate) fn open(path: &str) -> Result<Self, String> {
-        let p = std::path::Path::new(path);
-        let lower = path.to_ascii_lowercase();
-        if lower.ends_with(".vpk") {
-            return VpkArchive::open(p).map(ModelSource::Vpk).map_err(|e| format!("{path}: {e}"));
-        }
-        if !lower.ends_with(".vmdl_c") {
-            return Err("pick a compiled model (.vmdl_c) or a VPK".into());
-        }
-        if !p.is_file() {
-            return Err(format!("{path}: file not found"));
-        }
-        let roots: Vec<std::path::PathBuf> = p.ancestors().skip(1).map(|a| a.to_path_buf()).collect();
-        // Its game path: from the nearest folder named "models" up.
-        let parts: Vec<String> = p.components().map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase()).collect();
-        let model = match parts.iter().rposition(|c| c == "models") {
-            Some(i) => parts[i..].join("/"),
-            None => parts.last().cloned().unwrap_or_default(),
-        };
-        Ok(ModelSource::Loose { file: p.to_path_buf(), model, roots })
-    }
-
-    pub(crate) fn models(&self) -> Vec<String> {
-        match self {
-            ModelSource::Vpk(v) => v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")).map(|e| e.path().to_owned()).collect(),
-            ModelSource::Loose { model, .. } => vec![model.clone()],
-        }
-    }
-
-    pub(crate) fn read(&self, path: &str) -> Option<Vec<u8>> {
-        match self {
-            ModelSource::Vpk(v) => v.get(path).and_then(|e| v.read(e).ok()),
-            ModelSource::Loose { file, model, roots } => {
-                if path.eq_ignore_ascii_case(model) {
-                    return std::fs::read(file).ok();
-                }
-                roots.iter().map(|r| r.join(path)).find(|f| f.is_file()).and_then(|f| std::fs::read(f).ok())
-            }
-        }
-    }
-}
-
 /// The models a VPK (or a loose `.vmdl_c`) offers as a replacement.
-#[tauri::command(async)]
-pub(crate) fn model_sources(source: String) -> Result<Vec<String>, String> {
-    let s = ModelSource::open(&source)?;
-    let mut m = s.models();
-    m.sort();
-    if m.is_empty() {
-        return Err("no models (.vmdl_c) in that file".into());
-    }
-    Ok(m)
+#[tauri::command]
+pub(crate) async fn model_sources(source: String) -> Result<Vec<String>, AppError> {
+    run_blocking(move || model_swap::sources(&source)).await
 }
 
 #[derive(Serialize, Clone)]
@@ -227,55 +167,38 @@ fn model_info(target: &str, e: &ModelEdit) -> ModelEditInfo {
 /// Put `model` from `source` (a VPK or a `.vmdl_c` file) in place of `target`, bringing every
 /// mesh, material and texture it needs that the source has. Kept until packed, like the other
 /// edits, and shown by the model viewer.
-#[tauri::command(async)]
-pub(crate) fn model_replace<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    target: String,
-    source: String,
-    model: Option<String>,
-    state: State<AppState>,
-) -> Result<ModelReplaced, String> {
+#[tauri::command]
+pub(crate) async fn model_replace<R: Runtime>(app: AppHandle<R>, target: String, source: String, model: Option<String>) -> Result<ModelReplaced, AppError> {
+    run_blocking(move || {
+        let done = replace(&app.state(), target, source, model)?;
+        shown_again(&app);
+        Ok::<_, AppError>(done)
+    })
+    .await
+}
+
+fn replace(state: &State<AppState>, target: String, source: String, model: Option<String>) -> Result<ModelReplaced, AppError> {
     let of = state.mod_no();
-    let vpk = open_archive(&state)?;
-    if !target.ends_with(".vmdl_c") {
-        return Err("only models (.vmdl_c) can be replaced here".into());
-    }
-    let src = ModelSource::open(&source)?;
-    let models = src.models();
-    let model = match model {
-        Some(m) => m,
-        None => {
-            // One model, or the one with the same path, or the same file name.
-            let name = target.rsplit('/').next().unwrap_or(&target);
-            models
-                .iter()
-                .find(|m| m.eq_ignore_ascii_case(&target))
-                .or_else(|| models.iter().find(|m| m.rsplit('/').next() == Some(name)))
-                .or_else(|| if models.len() == 1 { models.first() } else { None })
-                .cloned()
-                .ok_or("that VPK has more than one model: pick which one")?
-        }
-    };
-    let mut g = dl_model::model_swap::gather(&model, &target, |p| src.read(p))?;
-    // Engine-wide default textures some builds ship: replacing them would change every
-    // material in the game that falls back to them, so keep the game's own.
-    let defaults = dl_data::newest().paths.materials.defaults.as_str();
-    g.files.retain(|p, _| !(p.starts_with(defaults) && vpk.contains(p)));
-    // A file missing from the source is fine when the opened mod or the game has it.
-    let missing: Vec<String> = g.missing.into_iter().filter(|p| !vpk.contains(p)).collect();
-    let edit = ModelEdit { source: source.clone(), model, files: g.files.into_iter().map(|(p, b)| (p, Blob::from(b))).collect(), missing };
+    let vpk = open_archive(state)?;
+    let new = model_swap::swap(&source, model, &target, |p| vpk.contains(p))?;
+    let files = new.files.into_iter().map(|(p, b)| (p, Blob::from(b))).collect();
+    let edit = ModelEdit { source, model: new.model, files, missing: new.missing };
     let info = model_info(&target, &edit);
     // What was made on the old model or on the files this swap brings does not fit it.
-    let map = map_for_drops(&state, &vpk);
-    let dropped = change(&state, of, |e| {
+    let map = map_for_drops(state, &vpk);
+    let dropped = change(state, of, |e| {
         let dropped = clear_for_swap(e, &target, &edit.files);
-        resync_dropped(e, &vpk, || map.unwrap_or_else(|| events_map(&state, &vpk)), &dropped);
+        resync_dropped(e, &vpk, || map.unwrap_or_else(|| events_map(state, &vpk)), &dropped);
         e.model_edits.insert(target, edit);
         Ok(dropped)
     })?;
-    state.previews.clear();
-    let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(ModelReplaced { info, dropped })
+}
+
+/// Models built before the change are old, and the viewer draws its own again.
+fn shown_again<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<AppState>().previews.clear();
+    let _ = app.emit_to("viewer", "textures-changed", ());
 }
 
 #[tauri::command]
@@ -285,12 +208,21 @@ pub(crate) fn model_edits(state: State<AppState>) -> Vec<ModelEditInfo> {
 
 /// Undo model replacements (`None` = all of them), with the edits made on the files they
 /// brought. Returns those edits.
-#[tauri::command(async)]
-pub(crate) fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec<String>>, state: State<AppState>) -> Result<Vec<Dropped>, String> {
+#[tauri::command]
+pub(crate) async fn model_revert<R: Runtime>(app: AppHandle<R>, targets: Option<Vec<String>>) -> Result<Vec<Dropped>, AppError> {
+    run_blocking(move || {
+        let dropped = revert(&app.state(), targets)?;
+        shown_again(&app);
+        Ok::<_, AppError>(dropped)
+    })
+    .await
+}
+
+fn revert(state: &State<AppState>, targets: Option<Vec<String>>) -> Result<Vec<Dropped>, AppError> {
     let of = state.mod_no();
     let layers = held(&state.vpk).clone();
-    let map = layers.as_ref().and_then(|l| map_for_drops(&state, l));
-    let dropped = change(&state, of, |e| {
+    let map = layers.as_ref().and_then(|l| map_for_drops(state, l));
+    let dropped = change(state, of, |e| {
         let gone: Vec<(String, ModelEdit)> = match targets {
             Some(t) => t.into_iter().filter_map(|x| e.model_edits.remove(&x).map(|e| (x, e))).collect(),
             None => std::mem::take(&mut e.model_edits).iter().map(|(t, e)| (t.clone(), e.clone())).collect(),
@@ -299,11 +231,32 @@ pub(crate) fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets:
         keep_shared(e, None, &mut paths);
         let dropped = drop_built_on(e, &paths, &Default::default());
         if let Some(layers) = &layers {
-            resync_dropped(e, layers, || map.unwrap_or_else(|| events_map(&state, layers)), &dropped);
+            resync_dropped(e, layers, || map.unwrap_or_else(|| events_map(state, layers)), &dropped);
         }
         Ok(dropped)
     })?;
-    state.previews.clear();
-    let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(dropped)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::command_golden::harness::Harness;
+    use crate::creator_tests::{error, open, Files};
+    use serde_json::json;
+
+    #[test]
+    fn the_page_gets_the_reason_as_text() {
+        let f = Files::new();
+        let h = Harness::new();
+        let replace = |target: &str, source: &str| error(h.call("model_replace", json!({ "target": target, "source": source })));
+        assert_eq!(replace("m/a.txt", "none.txt"), "no VPK open");
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        h.take_events();
+        assert_eq!(replace("m/a.txt", "none.txt"), "only models (.vmdl_c) can be replaced here");
+        assert_eq!(replace("m/a.vmdl_c", "none.txt"), "pick a compiled model (.vmdl_c) or a VPK");
+        assert_eq!(replace("m/a.vmdl_c", "none.vmdl_c"), "none.vmdl_c: file not found");
+        assert_eq!(error(h.call("model_sources", json!({ "source": "none.txt" }))), "pick a compiled model (.vmdl_c) or a VPK");
+        assert_eq!(h.call("model_edits", json!({})).ok(), &json!([]));
+        assert_eq!(h.call("model_revert", json!({ "targets": ["m/a.vmdl_c"] })).ok(), &json!([]));
+    }
 }
