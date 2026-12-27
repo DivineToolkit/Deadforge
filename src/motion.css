@@ -149,7 +149,6 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
   .details { width: 250px; }
   .details.wide { width: 46%; }
   .list-head, .files .row, .files .row.folder { grid-template-columns: 22px minmax(0, 1fr) 84px 64px; gap: 8px; }
-  .phys-list { width: 250px; }
 }
 @media (max-width: 1000px) and (max-height: 700px) {
   .phys-stage { height: 340px; }
