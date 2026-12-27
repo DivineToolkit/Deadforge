@@ -1,0 +1,12 @@
+[package]
+name = "dl-model"
+description = "Model swaps, animation graphs and clips, and model physics"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
