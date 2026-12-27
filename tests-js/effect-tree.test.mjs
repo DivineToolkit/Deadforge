@@ -28,14 +28,15 @@ test("hiding and soloing count for everything below", () => {
 test("the index says who starts an effect and what it is made of", () => {
   const known = readIndex({
     classes: ["C_OP_RenderSprites", "C_OP_PositionLock", "C_OP_RenderRopes"],
+    uses: ["a.vtex", "b.vtex"],
     files: [
-      { path: "p", classes: [], children: [1, 1, 2], plays: "partly" },
-      { path: "x", classes: [0, 1], children: [], plays: "fully" },
-      { path: "y", classes: [0, 2], children: [2], plays: "partly" },
+      { path: "p", classes: [], children: [1, 1, 2], plays: "partly", look: {}, uses: [], alike: 0 },
+      { path: "x", classes: [0, 1], children: [], plays: "fully", look: { glows: true, uses: [] }, uses: [1], alike: 1 },
+      { path: "y", classes: [0, 2], children: [2], plays: "partly", look: {}, uses: [], alike: 1 },
     ],
   });
-  assert.deepEqual(known.get("x"), { classes: ["C_OP_RenderSprites", "C_OP_PositionLock"], plays: "fully", parents: ["p"] });
-  assert.deepEqual(known.get("y").parents, ["p"], "not itself");
+  assert.deepEqual(known.get("x"), { classes: ["C_OP_RenderSprites", "C_OP_PositionLock"], plays: "fully", parents: ["p"], look: { glows: true, uses: ["b.vtex"] }, alike: "x" });
+  assert.deepEqual([known.get("y").parents, known.get("y").alike], [["p"], "x"], "not itself");
   const kinds = (p) => ["sprites", "ropes", "trails", "models", "starts"].filter((k) => isKind(known.get(p).classes, k));
   assert.deepEqual([kinds("p"), kinds("x"), kinds("y")], [["starts"], ["sprites"], ["ropes"]]);
 });

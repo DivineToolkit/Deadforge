@@ -82,3 +82,14 @@
 .fxe-plain { width: 100%; }
 .fxe-plain .efx-open.on b { color: var(--accent); }
 .fxe-plain-look { flex: none; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 4px; }
+.efx .fxe-warn { color: var(--accent); }
+.fxe-sheet { display: flex; flex-direction: column; width: min(620px, 92vw); max-height: 88vh; }
+.fxe-sheet-head { display: flex; gap: 16px; }
+.fxe-sheet-head > div { flex: 1; min-width: 0; }
+.fxe-sheet-head select { flex: 1; min-width: 0; font-size: 12.5px; }
+.fxe-sheet p { margin: 6px 0 0; }
+.fxe-sheet-body { min-height: 0; margin: 12px 0 16px; padding-right: 6px; overflow: auto; gap: 4px; }
+.fxe-sheet-body h4 { margin: 10px 0 0; font-size: 13px; }
+.fxe-sheet-body ul { margin: 0; padding: 0; list-style: none; }
+.fxe-sheet-body li { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
+.fxe-sheet-body li .fxe-line + .fxe-line { margin-top: 6px; }

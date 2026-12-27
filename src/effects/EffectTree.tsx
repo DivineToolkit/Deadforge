@@ -1,10 +1,12 @@
 // The systems an effect starts, down to the last: open one alone, or choose which are seen while all play.
-import { Eye, EyeOff, Headphones } from "lucide-react";
+import { Copy, Eye, EyeOff, Headphones } from "lucide-react";
 import { useLive, type Live } from "./live";
 import { effectName } from "./list";
+import { lookText, usesText } from "./look";
 import { isShown, placeKey, toggled, type Shown } from "./shown";
 import Still from "./Still";
-import { leftOut, rowsOf, type Node } from "./tree";
+import { leftOut, rowsOf, wayTo, type Node } from "./tree";
+import type { Taken } from "../effect-edit/taken";
 
 const PLAYS = {
   alike: { text: "plays as in the game", tag: "ok", hint: "Every part of it and of what it starts runs here by the game's rules" },
@@ -40,9 +42,11 @@ type Props = {
   together: { from: number[]; /** Only what is below it is seen, while all play. */ only: number[]; systems: Map<string, number>; shown: Shown; setShown: (s: Shown) => void; live: Live<number[]> } | null;
   parents: string[] | null;
   openPath: (path: string) => void;
+  /** Keeps an emitter, to put it into another effect. */
+  take: (t: Taken) => void;
 };
 
-export default function EffectTree({ root, hero, place, busy, open, together, parents, openPath }: Props) {
+export default function EffectTree({ root, hero, place, busy, open, together, parents, openPath, take }: Props) {
   const rows = rowsOf(root);
   const here = placeKey(place);
   return (
@@ -64,7 +68,7 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
           const plays = PLAYS[node.plays];
           return (
             <li key={key} className={"efx-node" + (key === here && (!together || together.only.length) ? " on" : "") + (seen ? "" : " unseen")} style={{ paddingLeft: Math.min(at.length, 5) * 14 }}>
-              <Still path={node.found ? node.path : null} />
+              <Still path={node.found ? node.path : null} moving="always" className="of-row" />
               <div className="efx-node-text">
                 {node.found ? (
                   <button className="efx-link" title={node.path} disabled={busy} aria-current={key === here && (!together || together.only.length) ? "true" : undefined} onClick={() => open(at)}>
@@ -72,6 +76,12 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
                   </button>
                 ) : (
                   <span>{node.path ? effectName(node.path) : "No file named"}</span>
+                )}
+                {node.found && (
+                  <span className="efx-node-look" title={node.look.uses.join("\n") || undefined}>
+                    {lookText(node.look)}
+                    {node.look.uses.length > 0 && <span className="muted"> · {usesText(node.look.uses)}</span>}
+                  </span>
                 )}
                 <span className="efx-node-more">
                   {node.found && node.plays !== "alike" && (
@@ -100,6 +110,11 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
                   {node.found && <span>{parts(node)}</span>}
                 </span>
               </div>
+              {node.found && at.length > 0 && (
+                <button className="efx-mini" aria-label={`Take ${effectName(node.path)} for another effect`} title="Take it for another effect" onClick={() => take({ path: node.path, above: wayTo(root, at.slice(0, -1)).pop()?.path })}>
+                  <Copy size={13} />
+                </button>
+              )}
               {together && part && system != null && (
                 <span className="efx-node-acts">
                   <Alive live={together.live} system={system} />

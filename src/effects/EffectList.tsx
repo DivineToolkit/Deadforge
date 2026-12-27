@@ -1,6 +1,6 @@
 // The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { LayoutGrid, Loader2 } from "lucide-react";
 import { abilityLabels, effectFolder, effectName, filterEffects, visibleRows, type EffectFile } from "./list";
 import { KINDS, type Ability, type Kind, type Known, type Plays } from "./tree";
 
@@ -20,9 +20,11 @@ type Props = {
   abilities: Ability[];
   /** Heroes' code names to the names players know. */
   heroes: Record<string, string>;
+  /** Opens the library of emitters. */
+  library: () => void;
 };
 
-export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, abilities, heroes }: Props) {
+export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, abilities, heroes, library }: Props) {
   const [hero, setHero] = useState("");
   const [ability, setAbility] = useState("");
   const [kind, setKind] = useState<Kind | "">("");
@@ -100,6 +102,9 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const { from, to } = visibleRows(found.length, ROW, top, height);
   return (
     <div className="efx-list" onKeyDown={move}>
+      <button className="small-btn efx-lib-open" title="See every emitter of the game, and copy one into the open effect" onKeyDown={(e) => e.stopPropagation()} onClick={library}>
+        <LayoutGrid size={13} /> Emitter library
+      </button>
       <input className="search" type="search" placeholder="Hero, name or C_OP_ class…" title="Every word must match: a hero, a part of the name, or a class such as C_OP_PositionLock" aria-label="Search effects" value={search} onChange={(e) => setSearch(e.target.value)} />
       <div className="efx-filters">
         <select

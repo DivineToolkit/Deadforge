@@ -1,13 +1,15 @@
 // The tree of an effect's systems, and what the page works out from it and from the index of all effects.
 import { className } from "./classes.ts";
 import type { Child, Counts } from "./info";
+import type { Look } from "./look";
 
 /** `alike`: every part as in the game. `fully`: every part is there, some only about right. */
 export type Plays = "alike" | "fully" | "partly" | "nothing";
-export type Node = Child & { counts: Counts & { before_end: number; after_end: number }; draws: string[]; plays: Plays; children: Node[] };
-/** `classes` and `children` are places in `EffectIndex.classes` and in `files`. */
-export type IndexRow = { path: string; classes: number[]; children: number[]; plays: Plays };
-export type EffectIndex = { classes: string[]; files: IndexRow[] };
+export type Node = Child & { counts: Counts & { before_end: number; after_end: number }; draws: string[]; look: Look; plays: Plays; children: Node[] };
+/** `classes`, `uses`, `children` and `alike` are places in the lists of `EffectIndex`. `alike`: the first file that holds
+ *  the same. The names its look uses are in `uses`. */
+export type IndexRow = { path: string; classes: number[]; children: number[]; plays: Plays; look: Look; uses: number[]; alike: number };
+export type EffectIndex = { classes: string[]; uses: string[]; files: IndexRow[] };
 export type Ability = { code: string; name: string | null; heroes: string[]; effects: string[] };
 
 /** The systems from the effect down to `place`; it ends early where the tree does. */
@@ -73,10 +75,11 @@ export function isKind(classes: string[], kind: Kind): boolean {
   return draws.includes({ ropes: "C_OP_RenderRopes", trails: "C_OP_RenderTrails", models: "C_OP_RenderModels" }[kind]);
 }
 
-export type Known = { classes: string[]; plays: Plays; parents: string[] };
+/** `alike`: the first file that holds the same. */
+export type Known = { classes: string[]; plays: Plays; parents: string[]; look: Look; alike: string };
 /** What the index says about each effect, by path. */
 export function readIndex(index: EffectIndex): Map<string, Known> {
-  const known = new Map<string, Known>(index.files.map((f) => [f.path, { classes: f.classes.map((c) => index.classes[c]), plays: f.plays, parents: [] }]));
+  const known = new Map<string, Known>(index.files.map((f) => [f.path, { classes: f.classes.map((c) => index.classes[c]), plays: f.plays, parents: [], look: { ...f.look, uses: f.uses.map((u) => index.uses[u]) }, alike: index.files[f.alike].path }]));
   for (const f of index.files)
     for (const c of new Set(f.children)) {
       const child = index.files[c];

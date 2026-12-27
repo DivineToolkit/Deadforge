@@ -61,7 +61,8 @@ pub struct CopyNeed {
     pub reads: [bool; 3],
     /// What the game's code sets it to, as a rule.
     pub code: Option<&'static str>,
-    pub classes: Vec<String>,
+    /// The classes that read it, each with the field that does.
+    pub by: Vec<(String, String)>,
     /// `None`: nothing in the new effect speaks of it.
     pub host: Option<Has>,
     /// The emitter above it sets the point where it comes from.
@@ -180,17 +181,17 @@ impl Branch {
         for n in effect.needs().iter().filter(|n| n.is_open() && n.point != 0) {
             let point = n.point as i64;
             let carried = n.uses.iter().any(|u| matches!(u.kind, PointKind::Snapshot | PointKind::Model));
-            let mut classes: Vec<String> = n
+            let mut by: Vec<(String, String)> = n
                 .uses
                 .iter()
                 .filter_map(|u| {
                     let report = effect.systems().get(u.system)?.program.report();
                     let at = u.function.as_ref()?;
-                    report.functions.iter().find(|f| f.path == *at).map(|f| f.class.to_string())
+                    report.functions.iter().find(|f| f.path == *at).map(|f| (f.class.to_string(), u.field.clone()))
                 })
                 .collect();
-            classes.sort_unstable();
-            classes.dedup();
+            by.sort_unstable();
+            by.dedup();
             let has = there.get(&point).copied();
             let fixed = (!carried).then(|| self.usual(n));
             let best = match fixed {
@@ -203,7 +204,7 @@ impl Branch {
                 is_color: n.uses.iter().all(|u| u.kind == PointKind::Color),
                 reads: n.components(),
                 code: code_point(point),
-                classes,
+                by,
                 host: has,
                 was_set: was.contains(&point),
                 others: self.others(point, &there),

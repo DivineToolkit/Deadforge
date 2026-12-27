@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask } from "../lib/ask";
 import { invoke as edit, invokeGroup } from "../lib/edits";
 import { dropText } from "./changes.ts";
+import type { CopyPlan, PointFix } from "./copying.ts";
 import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Places, type PlainTexture, type Setting } from "./model.ts";
 
 /** Asks before copies with changes in them are deleted too. */
@@ -60,7 +61,9 @@ export type Made = { path: string; notes: string[] };
 export const makeOwn = (root: string, place: number[]) => edit<Made>("effect_edit_own", { root, place });
 /** Duplicates an emitter that `path` starts, with a file of its own; the answer's `path` is empty where both must share one. */
 export const duplicateEmitter = (path: string, target: On) => edit<Made>("effect_edit_duplicate", { path, target });
-/** Copies the effect `from` into the mod, started by the emitter `path`. */
-export const borrow = (path: string, from: string) => edit<Made>("effect_edit_borrow", { path, from });
+/** What copying `from` below `path` brings and needs. `root`: the effect `path` plays in; `above`: what starts `from` now. */
+export const planBorrow = (path: string, from: string, root: string, above?: string) => invoke<CopyPlan>("effect_edit_borrow_plan", { path, from, root, above });
+/** Copies the emitter `from` with all below it into the mod, started by the emitter `path`. */
+export const borrow = (path: string, from: string, above?: string, points: PointFix[] = []) => edit<Made>("effect_edit_borrow", { path, from, above, points });
 /** Makes the changes again on the file as the mod or the game has it now. */
 export const replayEdit = (path: string) => asking((drop) => edit<{ effect: Doc; lost: Lost[] }>("effect_edit_replay", { path, drop }));

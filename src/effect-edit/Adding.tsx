@@ -5,11 +5,12 @@ import { fieldName, plainName, plainWhat } from "../effects/classes";
 import { effectFolder, effectName, filterEffects, type EffectFile } from "../effects/list";
 import type { Known } from "../effects/tree";
 import { toast } from "../lib/toast";
-import { borrow, newParts, openEdit, partFields, partOf } from "./api";
-import { onPart, refusalOf, type Doc, type NewPart, type PartList, type Refusal, type Setting } from "./model";
+import { newParts, openEdit, partFields, partOf } from "./api";
+import { onPart, refusalOf, type Doc, type NewPart, type PartList, type Setting } from "./model";
 import { partNames } from "./parts";
 import { appended } from "./ops";
 import { usesOf } from "./parts";
+import { useTaken, type Taken } from "./taken";
 import type { Edit } from "./useEdit";
 import { brief } from "./words";
 
@@ -265,50 +266,21 @@ function TheirParts({ path, list, put, choose }: { path: string; list: PartList;
   );
 }
 
-/** "Add an emitter" below the emitters an effect starts. */
-export function AddEmitter({ path, others, say }: { path: string; others: Others; say: (r: Refusal | null) => void }) {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const take = async (from: string) => {
-    setBusy(true);
-    try {
-      const made = await borrow(path, from);
-      setOpen(false);
-      say(null);
-      toast([`“${effectName(from)}” added. Your mod has a copy of its own, so changing it changes no other effect.`, ...made.notes].join(" "));
-    } catch (e) {
-      say(refusalOf(e));
-    }
-    setBusy(false);
-  };
+/** Below the emitters an effect starts: opens the library, or adds the one picked before. */
+export function AddEmitter({ library, sheet }: { library: () => void; sheet: (from: Taken) => void }) {
+  const taken = useTaken();
   return (
     <div className="fxe-add">
-      <button className="small-btn ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Plus size={12} /> Add an emitter from another effect
-      </button>
-      {open && <Pick others={others} but={path} show={(from) => <TheirEmitters path={from} busy={busy} take={take} />} />}
-    </div>
-  );
-}
-
-function TheirEmitters({ path, busy, take }: { path: string; busy: boolean; take: (from: string) => Promise<void> }) {
-  const { doc, why } = useDoc(path);
-  if (why) return <Fault why={why} />;
-  if (!doc) return <p className="muted small">Reading…</p>;
-  const all = [{ path, what: doc.children.length ? "with every emitter it starts" : "" }, ...startedBy(doc).map((p) => ({ path: p, what: "one of those it starts" }))];
-  return (
-    <ul className="fxe-choose">
-      {all.map((e) => (
-        <li key={e.path} className="efx-part-head">
-          <span className="fxe-grow">
-            <b>{effectName(e.path)}</b>
-            <span className="efx-what">{e.what}</span>
-          </span>
-          <button className="small-btn" disabled={busy} aria-label={`Add ${effectName(e.path)}`} onClick={() => void take(e.path)}>
-            Add
+      <div className="fxe-line">
+        <button className="small-btn" onClick={library}>
+          <Plus size={12} /> Add an emitter from the library
+        </button>
+        {taken && (
+          <button className="small-btn ghost" title={taken.path} onClick={() => sheet(taken)}>
+            Add “{effectName(taken.path)}”
           </button>
-        </li>
-      ))}
-    </ul>
+        )}
+      </div>
+    </div>
   );
 }

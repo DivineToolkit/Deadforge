@@ -732,6 +732,13 @@ export class EffectScene {
     return toGame(v, 1 / INCH).toArray() as Vec3;
   }
 
+  /** Puts what is drawn now into another picture. */
+  paint(to: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+    this.stale = true;
+    this.draw();
+    to.drawImage(this.renderer.domElement, x, y, w, h);
+  }
+
   /** What is drawn now, as a picture for an `img`. */
   picture(): string {
     this.stale = true;

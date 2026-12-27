@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { closeEffect, indexEffects, listAbilities, listEffects, openEffect, openTogether, readTree, type Off } from "../effects/api";
 import AbilityEffect from "../components/AbilityEffect";
+import CopySheet from "../effect-edit/CopySheet";
 import EffectEditor from "../effect-edit/EffectEditor";
+import { take, type Taken } from "../effect-edit/taken";
 import EffectHero from "../effects/EffectHero";
 import EffectList from "../effects/EffectList";
 import EffectParts from "../effects/EffectParts";
@@ -14,6 +16,7 @@ import EffectUse from "../effects/EffectUse";
 import type { Fit } from "../effects/fit";
 import { madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
 import { effectFiles, effectName, type EffectFile } from "../effects/list";
+import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
 import type { Hand } from "../effects/points";
 import { forgetStills } from "../effects/stills";
@@ -22,6 +25,7 @@ import { homesOf, leftOut, placeIn, readIndex, rowsOf, wayTo, type Ability, type
 import { useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { memory, remember } from "../lib/settings";
+import { toast } from "../lib/toast";
 import "../effects/effects.css";
 
 /** What is open: an effect, the way down to one of its systems, whether that plays with what it starts, and as which use
@@ -64,6 +68,10 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   /** A value that is no number came up after the first seconds were looked at. */
   const [broken, setBroken] = useState(false);
   const [live] = useState(() => new Live<number[]>([]));
+
+  /** The library is open, for the emitter at `place` to start what is taken. */
+  const [library, setLibrary] = useState<{ place: number[] } | null>(null);
+  const [sheet, setSheet] = useState<{ from: Taken; place: number[] } | null>(null);
 
   // Once allowed, other random numbers are fine for every effect until the app closes.
   const inexact = useRef(false);
@@ -132,6 +140,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   /** What only others start plays inside the first of them that does: they give it its control points. */
   const openPath = useCallback(
     async (path: string) => {
+      setLibrary(null);
       const mine = ++turn.current;
       const homes = known && !named.has(path) ? homesOf(path, known, named) : [];
       if (homes.length) setBusy(true);
@@ -274,7 +283,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           <p className="efx-none vfx-err">{listFault}</p>
         </div>
       ) : list ? (
-        <EffectList files={files} picked={picked?.picked ?? picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} abilities={abilities} heroes={names} />
+        <EffectList library={() => setLibrary({ place: [] })} files={files} picked={picked?.picked ?? picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} abilities={abilities} heroes={names} />
       ) : (
         <div className="efx-list">
           <p className="efx-none muted">
@@ -282,7 +291,20 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           </p>
         </div>
       )}
-      <div className="efx-main">
+      {library && <EmitterLibrary files={files} known={known} fault={indexFault} into={tree ? effectName(tree.path) : null} take={(from) => setSheet({ from, place: library.place })} open={openPath} close={() => setLibrary(null)} />}
+      {sheet && tree && (
+        <CopySheet
+          from={sheet.from}
+          root={tree}
+          place={sheet.place}
+          close={() => setSheet(null)}
+          done={() => {
+            setSheet(null);
+            setLibrary(null);
+          }}
+        />
+      )}
+      <div className="efx-main" hidden={!!library}>
         {picked && (
           <header className="efx-head">
             {way.length > 1 && (
@@ -340,7 +362,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             </div>
           </div>
         ) : play ? (
-          <EffectStage info={play} alone={info} active={active} busy={busy} again={!!open?.again} fit={fit} gone={fault} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
+          <EffectStage info={play} alone={info} active={active && !library} busy={busy} again={!!open?.again} fit={fit} gone={fault} none={none} seen={seen} off={off} hand={hand} place={setPlace} ends={ends} setEnds={setEnds} seeded={seeded} setSeeded={setSeeded} live={live} onBroken={() => setBroken(true)} />
         ) : (
           !picked && (
             <div className="empty-page">
@@ -354,8 +376,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
         )}
       </div>
       {tree && open && (
-        <aside className="efx-report" key={open.at.path}>
-          <EffectEditor root={tree} place={place} infos={joint ? shownMembers(joint) : info ? [info] : []} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} />
+        <aside className="efx-report" key={open.at.path} hidden={!!library}>
+          <EffectEditor root={tree} place={place} infos={joint ? shownMembers(joint) : info ? [info] : []} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} library={(place) => setLibrary({ place })} sheet={(from, place) => setSheet({ from, place })} />
           {play && !fault && (
             <EffectReport
               key={`report ${path}/${!!joint}/${inside}`}
@@ -388,6 +410,10 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
             together={joint && { from: inside ? [] : place, only: joint.part, systems, shown, setShown, live }}
             parents={parents}
             openPath={openPath}
+            take={(t) => {
+              take(t);
+              toast(`“${effectName(t.path)}” is taken. Open the effect it should go into, edit it, and add it under “Emitters it starts”.`);
+            }}
           />
           {play && !fault && (
             <div key={`${path}/${!!joint}`}>

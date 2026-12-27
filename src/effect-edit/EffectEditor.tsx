@@ -20,6 +20,7 @@ import { onChild, onPart, refusalOf, SYSTEM, at, type Child, type Doc, type Lost
 import { stepped, switched } from "./ops";
 import FixedPlaces from "./FixedPlaces";
 import SettingRows, { SettingRow, useSettings, type Units } from "./SettingRows";
+import type { Taken } from "./taken";
 import { useEdit, type Edit } from "./useEdit";
 import "./effect-edit.css";
 
@@ -39,6 +40,10 @@ type Props = {
   show?: (place: number[]) => void;
   /** Particles get fixed places with the next change; null when it is not made. */
   placed: (at: Fit | null) => void;
+  /** Opens the library, to take an emitter that the one at `place` is to start. */
+  library: (place: number[]) => void;
+  /** Asks how to copy an emitter below the one at `place`. */
+  sheet: (from: Taken, place: number[]) => void;
 };
 
 // Stays open from one effect to the next.
@@ -69,7 +74,7 @@ async function duplicate(above: string, child: Child, say: (r: Refusal | null) =
   }
 }
 
-function Editor({ root, place, infos, files, known, version, show, placed }: Props) {
+function Editor({ root, place, infos, files, known, version, show, placed, library, sheet }: Props) {
   const [chosen, setChosen] = useState(place);
   // What is edited is what plays.
   const choose = (to: number[]) => (setChosen(to), show?.(to));
@@ -115,7 +120,7 @@ function Editor({ root, place, infos, files, known, version, show, placed }: Pro
       {!known && <p className="muted small">Still looking up which other effects start this emitter…</p>}
       {known && !others.length && node.path.startsWith("particles/deadforge/") && <p className="muted small">Your mod's own copy: no other effect starts it.</p>}
       {edit.fault && <Refused why={edit.fault} />}
-      {doc && <Body key={doc.path} doc={doc} edit={edit} info={infos.find((i) => i.path === doc.path) ?? null} others={{ files, known }} say={setStopped} choose={(i) => choose([...at, i])} placed={placed} />}
+      {doc && <Body key={doc.path} doc={doc} edit={edit} info={infos.find((i) => i.path === doc.path) ?? null} others={{ files, known }} say={setStopped} choose={(i) => choose([...at, i])} placed={placed} add={<AddEmitter library={() => library(at)} sheet={(from) => sheet(from, at)} />} />}
       {!doc && !edit.fault && <p className="muted small">Reading…</p>}
     </>
   );
@@ -212,7 +217,7 @@ function unitsOf(info: Info | null, list: string, index: number): Units {
   return (field) => unitText(settings.find((s) => s.field === field)?.unit);
 }
 
-function Body({ doc, edit, info, others, say, choose, placed }: { doc: Doc; edit: Edit; info: Info | null; others: Others; say: (r: Refusal | null) => void; choose: (child: number) => void; placed: Props["placed"] }) {
+function Body({ doc, edit, info, others, say, choose, placed, add }: { doc: Doc; edit: Edit; info: Info | null; others: Others; say: (r: Refusal | null) => void; choose: (child: number) => void; placed: Props["placed"]; add: ReactNode }) {
   const marks = useMemo(() => marksOf(doc.changes), [doc.changes]);
   const act = (label: string, op: Op) => void edit.apply(label, [op]);
   return (
@@ -233,7 +238,7 @@ function Body({ doc, edit, info, others, say, choose, placed }: { doc: Doc; edit
       {doc.lists.map((l) => (
         <Parts key={l.list} list={l} edit={edit} marks={marks} info={info} act={act} add={<AddPart key={doc.path} doc={doc} list={l} edit={edit} others={others} />} />
       ))}
-      <Children all={doc.children} hidden={doc.hidden} marks={marks} act={act} copy={(c) => void duplicate(doc.path, c, say)} choose={choose} add={<AddEmitter path={doc.path} others={others} say={say} />} />
+      <Children all={doc.children} hidden={doc.hidden} marks={marks} act={act} copy={(c) => void duplicate(doc.path, c, say)} choose={choose} add={add} />
       <Needs doc={doc} />
       <Emitter edit={edit} marks={marks} />
     </>
