@@ -1,4 +1,5 @@
 import { call, showError } from "../lib/call";
+import { editCall } from "../lib/editCall";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, ExternalLink, FolderOpen, Heart, PackagePlus, Redo2, ShoppingBag, Undo2 } from "lucide-react";
 import { recentVpks, type Opened } from "../pages/Browser";
@@ -29,7 +30,8 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
   ];
   const pack = (onlyEdits: boolean, omitBundledMedia = false) =>
     toVpk(onlyEdits ? `${base}_changes` : omitBundledMedia ? `${base}_swap` : base,
-      (output) => call<VpkOut>("pack_vpk", { output, onlyEdits, omitBundledMedia }));
+      // As on the pages: the save check and the question about effects that never play.
+      (output) => editCall<VpkOut>("pack_vpk", { output, onlyEdits, omitBundledMedia }));
   const packSwap = async () => {
     const ok = await confirm(
       "Leave out this mod's own voicelines and UI images (icons, portraits, store art) wherever the game has a file of the same name?\n\nOther mods, or the game, then supply them. Images and voicelines you edited here, and files with new names, stay in.",
