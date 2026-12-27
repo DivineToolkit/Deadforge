@@ -6,7 +6,8 @@ import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, us
 import { clipFolder, clipName, graphGroups, homeFolder, screenOf, words, softenLabel, SOFTEN_HELP } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
-import { noted, wasCancelled } from "../lib/jobs";
+import { blame, noted, wasCancelled } from "../lib/jobs";
+import { latest } from "../lib/latest";
 
 
 /** Head turns past this twist a bare neck visibly (most gameplay clips stay under 25°). */
@@ -40,17 +41,26 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   }, [h?.model]);
 
   // Reading the heroes also puts moved menu cameras back, so it is done again after every undo.
-  const request = useRef(0);
+  const asked = useRef(latest()).current;
+  const onScreen = useRef(active);
+  // How a read ended while another page was open.
+  const unseen = useRef<"cancelled" | "failed" | null>(null);
   const mod = useRef(epoch);
   mod.current = epoch;
   const loadHeroes = async () => {
-    const id = ++request.current;
+    const newest = asked();
+    unseen.current = null;
     // A read that was overtaken has nothing to say, not even that it failed.
     const hs = await editCall("anim_heroes").catch((e) => {
-      // The page says it, so the strip does not.
-      noted("animations", wasCancelled(e) ? "cancelled" : "failed");
-      if (id === request.current) throw e;
-      return null;
+      if (!newest()) return null;
+      const how = wasCancelled(e) ? "cancelled" : "failed";
+      // The strip says it while the page is not there to.
+      if (onScreen.current) noted("animations", how);
+      else {
+        unseen.current = how;
+        if (how === "failed") blame("animations", e);
+      }
+      throw e;
     });
     if (!hs) return;
     // A repair is a change of the mod: the bar shows it as not saved.
@@ -59,7 +69,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const gone = mod.current === epoch ? hs.flatMap((x) => x.physics_dropped ?? []) : [];
     if (gone.length) setLost((cur) => [...new Set([...cur, ...gone])]);
     const names = await readHeroNames();
-    if (id !== request.current) return;
+    if (!newest()) return;
     setHeroes(hs);
     const own = hs.filter((x) => x.in_mod).map((x) => x.variation);
     const first = rememberedHero(hs.map((x) => x.variation), own, names) ?? hs[0]?.variation ?? "";
@@ -134,9 +144,18 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const stale = useRef(false);
   useExternalEdits(() => {
     setErr("");
+    unseen.current = null;
     if (active) void reload().catch(fail);
     else stale.current = true;
   });
+  useEffect(() => {
+    onScreen.current = active;
+    if (active && unseen.current) {
+      noted("animations", unseen.current);
+      unseen.current = null;
+    }
+    return () => void (onScreen.current = false);
+  }, [active]);
   useEffect(() => {
     if (!active || !stale.current) return;
     stale.current = false;

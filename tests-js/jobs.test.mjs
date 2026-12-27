@@ -119,8 +119,8 @@ test("the voice jobs have names, and their page alone says how one ended early",
     assert.equal(isShown(last(kind, "failed"), 0), false);
     assert.equal(isShown(last(kind, "cancelled"), 0), false);
   }
-  // The animations page notes a failure by itself (animations-read.test.mjs).
-  assert.equal(isShown(last("animations", "cancelled"), 0), false);
+  // The animations page notes how a read ended while it is on screen (animations-read.test.mjs).
+  assert.equal(isShown(last("animations", "cancelled"), 0), true);
   assert.equal(isShown(last("animations", "failed"), 0), true);
   assert.equal(isShown(last("pack", "failed"), 0), true);
   assert.equal(isShown(last("pack", "cancelled"), 0), true);
@@ -180,5 +180,5 @@ test("another mod's animations page does not keep the last mod's heroes", () => 
   const page = readFileSync(new URL("../src/pages/Animations.tsx", import.meta.url), "utf8");
   assert.match(page, /setHeroes\(null\);[^}]*readAll\(\);\s+\}, \[epoch\]\);/);
   // The older read's late failure is not said over the newer one.
-  assert.match(page, /editCall\("anim_heroes"\)\.catch\(\(e\) => \{[^}]+if \(id === request\.current\) throw e;/);
+  assert.match(page, /editCall\("anim_heroes"\)\.catch\(\(e\) => \{\s+if \(!newest\(\)\) return null;/);
 });

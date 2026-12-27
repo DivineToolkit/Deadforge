@@ -57,53 +57,101 @@ const settle = async () => {
   for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 1));
 };
 const text = (x) => (Array.isArray(x) ? x.map(text).join("") : typeof x === "string" ? x : "");
-const count = (all, what) => all.filter((x) => x.includes(what)).length;
 
 let strip = [];
-const Strip = () => ((strip = useJobs().map(stateText)), null);
+const Strip = () => ((strip = useJobs().filter((j) => j.state !== "running").map(stateText)), null);
 let job = 0;
 const event = (id, outcome) => tell({ id, kind: "animations", done: 0, total: 5, item: "", over: !!outcome, outcome });
+// Each test starts after the rows of the one before are gone.
+const now = Date.now;
+let ahead = 0;
+Date.now = () => now() + ahead;
 
 /** The page as it starts to read, with the job that does it. */
 async function start() {
+  ahead += 60_000;
   reads = [];
   const root = createRoot({ ...on, nodeType: 1, tagName: "DIV", ownerDocument: document, textContent: "" });
-  const show = async (epoch) => {
-    root.render([React.createElement(Strip, { key: 1 }), React.createElement(Animations, { key: 2, active: true, epoch })]);
+  let epoch = 0;
+  /** `null`: the page is closed. */
+  const show = async (active) => {
+    root.render([React.createElement(Strip, { key: 1 }), active !== null && React.createElement(Animations, { key: 2, active, epoch })]);
     await settle();
-    event(++job);
-    return job;
   };
-  return { id: await show(0), show, said: () => drawn.map((p) => text(p.children)), end: async () => (root.unmount(), await settle()) };
+  await show(true);
+  event(++job);
+  return {
+    id: job,
+    show,
+    nextMod: async () => (epoch++, await show(true), event(++job), job),
+    said: (words) => drawn.filter((p) => text(p.children).includes(words)).length,
+    end: async () => (root.unmount(), await settle()),
+  };
+}
+
+/** The job's last event and the command's answer, in either order. */
+async function finish(first, id, outcome, answer, error) {
+  const steps = [() => event(id, outcome), () => answer(error)];
+  if (first === "answer") steps.reverse();
+  for (const step of steps) {
+    step();
+    await settle();
+  }
 }
 
 const TORN = { message: "the file is torn", kind: "other" };
 const ENDS = [
-  ["failed", "failed", TORN, "Could not read animations: the file is torn"],
-  ["was cancelled", "cancelled", { message: "Cancelled.", kind: "cancelled" }, "Reading the animations was cancelled."],
+  ["failed", "failed", TORN, "Could not read animations: the file is torn", "Read animations failed: the file is torn"],
+  ["was cancelled", "cancelled", { message: "Cancelled.", kind: "cancelled" }, "Reading the animations was cancelled.", "Read animations cancelled."],
 ];
-for (const [what, outcome, error, words] of ENDS)
-  for (const first of ["event", "answer"])
+for (const first of ["event", "answer"]) {
+  for (const [what, outcome, error, words, row] of ENDS) {
     test(`a read that ${what} is said once, on the page, when the ${first} comes first`, async () => {
       const p = await start();
-      const steps = [() => event(p.id, outcome), () => reads[0](error)];
-      if (first === "answer") steps.reverse();
-      for (const step of steps) {
-        step();
-        await settle();
-      }
-      assert.equal(count(p.said(), words), 1);
-      assert.deepEqual(strip, []);
+      await finish(first, p.id, outcome, reads[0], error);
+      assert.deepEqual([p.said(words), strip], [1, []]);
       await p.end();
     });
 
-test("a failed read of the last mod is said nowhere", async () => {
+    test(`a read that ${what} behind another page is in the strip until the page is opened, when the ${first} comes first`, async () => {
+      const p = await start();
+      await p.show(false);
+      await finish(first, p.id, outcome, reads[0], error);
+      assert.deepEqual(strip, [row]);
+      await p.show(true);
+      assert.deepEqual([p.said(words), strip], [1, []]);
+      await p.end();
+    });
+  }
+
+  test(`the late answer of an older read leaves the newer job alone, when its ${first} comes first`, async () => {
+    const p = await start();
+    const next = await p.nextMod();
+    await finish(first, p.id, "failed", reads[0], TORN);
+    assert.equal(p.said("torn"), 0);
+    await p.show(false);
+    await finish("event", next, "failed", reads[1], TORN);
+    assert.equal(strip.length, 2);
+    await p.end();
+  });
+}
+
+test("a page opened between the answer and the event says it alone", async () => {
   const p = await start();
-  const next = await p.show(1);
-  event(p.id, "failed");
+  await p.show(false);
   reads[0](TORN);
   await settle();
-  assert.deepEqual([count(p.said(), "torn"), count(strip, "failed")], [0, 0]);
-  event(next, "done");
+  await p.show(true);
+  event(p.id, "failed");
+  await settle();
+  assert.deepEqual([p.said(ENDS[0][3]), strip], [1, []]);
+  await p.end();
+});
+
+test("a read that failed after the page was closed is in the strip", async () => {
+  const p = await start();
+  await p.show(null);
+  await finish("event", p.id, "failed", reads[0], TORN);
+  assert.deepEqual(strip, [ENDS[0][4]]);
   await p.end();
 });

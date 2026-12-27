@@ -49,10 +49,8 @@ export const wasCancelled = (e: unknown) => String(e) === "Cancelled.";
 const NAMES: Record<string, string> = { extract: "Extract", pack: "Pack", export: "Export", test: "Test in game",
   voice_open: "Read voicelines", voice_mute: "Mute voicelines", voice_replace: "Replace voicelines",
   animations: "Read animations", recolor: "Recolor" };
-/** Their page says why they failed, next to what failed. */
+/** Their page says how they ended, next to what failed. */
 const PAGE_SAYS = new Set(["voice_open", "voice_mute", "voice_replace", "recolor"]);
-/** Their page notes a cancel too. */
-const PAGE_NOTES_CANCEL = new Set([...PAGE_SAYS, "animations"]);
 export const jobName = (kind: string) => NAMES[kind] ?? (kind.charAt(0).toUpperCase() + kind.slice(1)).replace(/[_-]+/g, " ");
 
 export const countText = (done: number, total: number) =>
@@ -97,7 +95,7 @@ const over = (j: Job, now: number) => j.state !== "running" && now - j.endedAt! 
 export const prune = (jobs: Job[], now: number) => (jobs.some((j) => over(j, now)) ? jobs.filter((j) => !over(j, now)) : jobs);
 
 export function isShown(j: Job, now: number): boolean {
-  if (over(j, now) || j.said === j.state || (j.state === "failed" && PAGE_SAYS.has(j.kind)) || (j.state === "cancelled" && PAGE_NOTES_CANCEL.has(j.kind))) return false;
+  if (over(j, now) || j.said === j.state || ((j.state === "failed" || j.state === "cancelled") && PAGE_SAYS.has(j.kind))) return false;
   if (j.state === "running") return now - j.since >= SHOW_AFTER;
   // A quick success was never on screen; a failure is said all the same.
   return j.state === "failed" || j.state === "cancelled" || j.endedAt! - j.since >= SHOW_AFTER;
