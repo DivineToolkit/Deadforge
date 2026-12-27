@@ -203,13 +203,6 @@ function keep(key: string, clip: Clip) {
   }
 }
 
-function picture(path: string, kind: Kind): Promise<Made> {
-  const key = `${kind} ${path}`;
-  const known = made.get(key);
-  if (known) return known;
-  const job = new Promise<Made>((done) => {
-    const j = { key, path, kind, done };
-    // The still ones come first: they are what a list needs.
 /** Lets go of the oldest still pictures nobody looks at. */
 function tooMany() {
   const stills = [...made.keys()].filter((k) => k.startsWith("still "));
@@ -219,11 +212,19 @@ function tooMany() {
   }
 }
 
+function picture(path: string, kind: Kind): Promise<Made> {
+  const key = `${kind} ${path}`;
+  const known = made.get(key);
+  if (known) return known;
+  const job = new Promise<Made>((done) => {
+    const j = { key, path, kind, done };
+    // The still ones come first: they are what a list needs.
     const at = kind === "still" ? queue.findIndex((q) => q.kind === "clip") : -1;
     if (at < 0) queue.push(j);
     else queue.splice(at, 0, j);
   });
   made.set(key, job);
+  if (kind === "still") tooMany();
   void work();
   return job;
 }
@@ -231,7 +232,6 @@ function tooMany() {
 /** The still picture of the first of these effects that has one. */
 export async function pictureOf(paths: string[]): Promise<string | null> {
   for (const path of paths) {
-  if (kind === "still") tooMany();
     want(`still ${path}`, 1);
     const got = await picture(path, "still").finally(() => want(`still ${path}`, -1));
     if (typeof got === "string") return got;
