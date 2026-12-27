@@ -152,13 +152,20 @@ test("only opening an effect moves the view; an edited one shows its first frame
   old.seek(90);
   await run(old, 0.1);
   old.playing = false;
-  const was = momentOf(old);
+  const was = momentOf(old, { most_drawn: 1 });
   for (const [most, first, playing] of [[4000, old.tick, false], [10, 0, true]]) {
     const p = new Player(b.fetch);
     const send = answers(b, most);
     s = stage();
     assert.equal(await enter(s, p, null, was, (w) => send(w.shown), settle, always), first > 0);
     assert.deepEqual([s.did, p.playing], [["load", first], playing]);
+  }
+  // The view on an empty effect says nothing of where the first emitter is seen.
+  const [none, ring] = [{ most_drawn: 0, distance: 200 }, { most_drawn: 2, distance: 955 }];
+  for (const [before, after, did] of [[none, ring, ["load", "aim", 0]], [null, ring, ["load", "aim", 0]], [ring, ring, ["load", 0]], [none, none, ["load", 0]]]) {
+    s = stage();
+    await enter(s, new Player(b.fetch), after, momentOf(old, before), (w) => answers(b, 10)(w.shown), settle, always);
+    assert.deepEqual(s.did, did);
   }
   // Another one was opened meanwhile.
   s = stage();

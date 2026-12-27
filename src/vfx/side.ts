@@ -52,7 +52,7 @@ export class Side {
         aim: this.scene.aim.bind(this.scene),
       };
       const from = old && (lead() ?? this.player);
-      await enter(stage, p, info.probe, from && momentOf(from), (was) => changeEffect(session, { seeded: false, shown: was.shown }), frame, live);
+      await enter(stage, p, info.probe, from && old && momentOf(from, old.info.probe), (was) => changeEffect(session, { seeded: false, shown: was.shown }), frame, live);
       if (!live()) return this.drop(session);
       this.close();
       [this.shown, this.player] = [next, p];
