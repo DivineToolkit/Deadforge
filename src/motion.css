@@ -105,15 +105,28 @@ input, select, textarea, .search-box { transition: border-color .15s, box-shadow
 @media (max-height: 790px) { .sidebar .nav { padding-top: 4px; padding-bottom: 4px; } }
 .sidebar { transition: width .3s var(--ease-out), padding .3s var(--ease-out); }
 @media (max-width: 1000px) {
-  .sidebar { width: 60px !important; padding: 12px 8px !important; overflow: hidden; }
+  html:not([data-layout="topbar"]) .sidebar { width: 60px !important; padding: 12px 8px !important; overflow: hidden auto; }
   .sidebar .brand span, .sidebar .nav-label, .sidebar .nav-hint, .side-foot-name, .side-foot .small { display: none; }
-  .sidebar .brand { justify-content: center; padding: 4px 0 12px; }
-  .sidebar .nav { align-items: center; justify-content: center; padding: 9px 0; }
+  html:not([data-layout="topbar"]) .sidebar .brand { justify-content: center; padding: 4px 0 12px; }
+  html:not([data-layout="topbar"]) .sidebar .nav { align-items: center; justify-content: center; padding: 9px 0; }
   .nav-pill { left: 8px; right: 8px; }
   .nav-pill::before { left: -8px; }
-  .side-foot { padding: 8px 0 !important; display: flex; justify-content: center; }
+  html:not([data-layout="topbar"]) .side-foot { padding: 8px 0 !important; display: flex; justify-content: center; }
   .side-foot-title { font-size: 0; gap: 0; }
+  /* The bar across the top wraps: nothing may sit past the edge. */
+  html[data-layout="topbar"] .sidebar { height: auto; min-height: 56px; flex-wrap: wrap; padding: 6px 8px; }
+  html[data-layout="topbar"] .sidebar .nav { padding: 6px 9px; }
+  html[data-layout="topbar"] .side-undo { flex-direction: row; }
   .home-cols, .panes { grid-template-columns: 1fr !important; }
+}
+/* A short, narrow window: the tools go two to a row, so all of the sidebar fits. */
+@media (max-width: 1000px) and (max-height: 700px) {
+  html:not([data-layout="topbar"]) .sidebar .brand { padding: 0 0 6px; }
+  html:not([data-layout="topbar"]) .sidebar .nav { flex: none; height: 28px; padding: 0; }
+  html:not([data-layout="topbar"]) .side-tools { display: grid; grid-template-columns: 1fr 1fr; flex: none; padding: 4px 0; }
+  html:not([data-layout="topbar"]) .side-undo { display: contents; }
+  html:not([data-layout="topbar"]) .side-tools button { width: auto; min-width: 0; height: 28px; padding: 0; }
+  html:not([data-layout="topbar"]) .side-foot { margin-top: 0; }
 }
 @media (max-width: 760px) {
   .stats { grid-template-columns: 1fr !important; }

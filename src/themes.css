@@ -395,7 +395,7 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 /* ---- Opening screen ---- */
 .welcome { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center;
   background: radial-gradient(700px 380px at 50% 30%, rgba(var(--accent-rgb), .28), transparent 70%), var(--bg); }
-.welcome-card { width: min(560px, 90vw); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.welcome-card { width: min(560px, 90vw); max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .welcome-logo { width: 64px; height: 64px; border-radius: 16px; }
 .welcome-card h1 { font-size: 32px; line-height: 1.2; margin: 6px 0 0; }
 .welcome-card h1 span { background: linear-gradient(90deg, var(--lilac), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -411,7 +411,7 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .welcome-choice:hover { border-color: rgba(var(--lilac-rgb), .5) !important; }
 .welcome-choice.primary-choice { border-color: rgba(var(--lilac-rgb), .4) !important; box-shadow: 0 10px 30px -12px rgba(var(--accent-rgb), .7); }
 .ask-dim { position: fixed; inset: 0; z-index: 95; display: grid; place-items: center; background: rgba(0, 0, 0, .55); }
-.ask-card { width: min(520px, 90vw); padding: 20px 22px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
+.ask-card { width: min(520px, 90vw); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 20px 22px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line-strong); box-shadow: 0 20px 60px rgba(0, 0, 0, .5); }
 .ask-card h3 { margin: 0 0 8px; font-size: 17px; }
 .ask-card p { margin: 0 0 16px; color: var(--text-2); font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .ask-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
