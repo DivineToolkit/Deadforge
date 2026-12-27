@@ -55,6 +55,17 @@ struct Writer {
     _lock: File,
 }
 
+impl Writer {
+    fn write(&mut self, line: &Line, bytes: &[u8]) -> Result<(), String> {
+        let mut text = serde_json::to_vec(line).map_err(|e| e.to_string())?;
+        text.push(b'\n');
+        let full = |e: std::io::Error| format!("could not write the cache: {e}");
+        self.data.write_all(bytes).and_then(|()| self.index.write_all(&text)).map_err(full)?;
+        self.end += bytes.len() as u64;
+        Ok(())
+    }
+}
+
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct Config {
     /// What the user chose: `off`, `pictures` or `all`. Missing: not asked yet.
@@ -304,15 +315,15 @@ impl Cache {
     }
 
     fn put(&self, key: String, bytes: &[u8], deps: Deps) -> Result<(), String> {
-        let mut w = held(&self.writer);
-        let w = w.as_mut().ok_or("stopped")?;
-        let full = |e: std::io::Error| format!("could not write the cache: {e}");
+        let mut writer = held(&self.writer);
+        let w = writer.as_mut().ok_or("stopped")?;
         let line = Line { k: key, o: w.end, l: bytes.len() as u32, d: deps };
-        w.data.write_all(bytes).map_err(full)?;
-        let mut text = serde_json::to_vec(&line).map_err(|e| e.to_string())?;
-        text.push(b'\n');
-        w.index.write_all(&text).map_err(full)?;
-        w.end += bytes.len() as u64;
+        if let Err(e) = w.write(&line, bytes) {
+            // The files may hold part of it, so nothing more is written after it.
+            *writer = None;
+            self.fail(e.clone());
+            return Err(e);
+        }
         writing(&self.store).items.insert(line.k, (line.o, line.l, line.d));
         Ok(())
     }
@@ -778,6 +789,29 @@ mod tests {
         assert_eq!(c.missing(&l, true).0.len(), 2);
         wipe(&c).unwrap();
         assert!(!d.join("game cache").exists());
+    }
+
+    #[test]
+    fn nothing_is_written_after_a_failed_write() {
+        let d = scratch("df_cache_full");
+        let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a", b"one")]), None));
+        let get = |c: &Cache, k: &str| c.get(k, &l, &|_| false);
+        let c = cache_in(&d);
+        c.open_writer().unwrap();
+        c.put("before".into(), b"here", vec![]).unwrap();
+        // The bytes go in, the line of the index does not.
+        held(&c.writer).as_mut().unwrap().index = File::open(d.join("game cache/index.txt")).unwrap();
+        let e = c.put("cut".into(), b"half", vec![]).unwrap_err();
+        assert!(e.starts_with("could not write the cache"), "{e}");
+        assert_eq!(c.put("after".into(), b"lost", vec![]).unwrap_err(), "stopped");
+        assert_eq!(held(&c.error).as_ref(), Some(&e), "the reason stays");
+        let c = cache_in(&d);
+        c.open_writer().unwrap();
+        c.put("next".into(), b"right", vec![]).unwrap();
+        assert_eq!((get(&c, "before").unwrap(), get(&c, "next").unwrap()), (b"here".to_vec(), b"right".to_vec()));
+        assert!(get(&c, "cut").is_none() && get(&c, "after").is_none());
+        drop(c);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     /// Small pictures made the quick way look like the ones made from the full texture.
