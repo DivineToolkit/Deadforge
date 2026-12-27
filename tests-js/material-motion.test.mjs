@@ -58,6 +58,16 @@ test("an offset that follows the clock stops where the engine holds it", () => {
   near(at(100).x, -1);
 });
 
+test("a scale follows its formula, down to nothing", () => {
+  const flow = { scale: [["time", 0, 8, "clamp"], 1] };
+  const at = time => place(flow, time, new Matrix3()).elements;
+  assert.ok([0, 2, 100].every(t => at(t).every(Number.isFinite)));
+  near(at(0)[0], 0);
+  near(at(2)[0], 2);
+  near(at(100)[0], 8);
+  assert.equal(moves(flow), true);
+});
+
 test("only a scroll or a formula needs frames", () => {
   assert.equal(moves({ scale: [2, 2] }), false);
   assert.equal(moves({ speed: [1, 0] }), true);

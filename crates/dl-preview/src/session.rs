@@ -74,6 +74,9 @@ pub struct MaterialInfo {
     /// Those of the features that the engine turns off, and why.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub off: BTreeMap<String, String>,
+    /// Values only the running game sets, and the names it sets them by. Here they stay as stored.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub by_game: BTreeMap<String, Vec<String>>,
     pub textures: Vec<TextureRef>,
 }
 
@@ -218,6 +221,7 @@ pub(crate) struct MaterialParts {
     /// `F_*` int params that are not 0, by name.
     features: Vec<String>,
     off: BTreeMap<String, String>,
+    by_game: BTreeMap<String, Vec<String>>,
     /// Texture slot and `.vtex` path, by slot.
     textures: Vec<(String, String)>,
 }
@@ -233,6 +237,7 @@ pub(crate) fn material_parts(bytes: &[u8]) -> Option<MaterialParts> {
         shader: m.shader().to_string(),
         features: ints.into_iter().filter(|(k, v)| k.starts_with("F_") && *v != 0).map(|(k, _)| k.to_string()).collect(),
         off: off.into_iter().map(|(f, why)| (f.to_string(), why.to_string())).collect(),
+        by_game: crate::surface::by_game(&m),
         textures: textures.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
     })
 }
@@ -362,6 +367,7 @@ impl ModelSession {
                         shader: m.shader,
                         features: m.features,
                         off: m.off,
+                        by_game: m.by_game,
                         textures: m
                             .textures
                             .into_iter()
@@ -375,6 +381,7 @@ impl ModelSession {
                         shader: String::new(),
                         features: Vec::new(),
                         off: BTreeMap::new(),
+                        by_game: BTreeMap::new(),
                         textures: Vec::new(),
                     },
                 }
@@ -414,16 +421,17 @@ mod tests {
         let vpk = s2_vpk::VpkArchive::open(corpus.install().game_vpk()).unwrap();
         let pins: serde_json::Value = serde_json::from_str(include_str!("../tests/pins/materials.json")).unwrap();
         let mut pins = pins.as_object().unwrap().clone();
-        let mut n = 0;
+        let (mut n, mut left) = (0, 0);
         for e in vpk.entries().iter().filter(|e| e.path().ends_with(".vmat_c")) {
             let m = material_parts(&vpk.read(e).unwrap()).unwrap_or_else(|| panic!("{}", e.path()));
             n += 1;
+            left += usize::from(!m.by_game.is_empty());
             if let Some(want) = pins.remove(e.path()) {
                 let textures: std::collections::BTreeMap<_, _> = m.textures.into_iter().collect();
                 assert_eq!(serde_json::json!({ "features": m.features, "shader": m.shader, "textures": textures }), want, "{}", e.path());
             }
         }
-        println!("{n} materials");
+        println!("{n} materials, {left} with values of the game");
         assert!(n >= 4_601 && pins.is_empty(), "{n} materials; not found: {pins:?}");
     }
     use std::collections::BTreeSet as Set;
@@ -561,6 +569,24 @@ mod tests {
         assert_eq!(m.off, BTreeMap::from([("F_SELF_ILLUM".to_owned(), "the shader does not allow it with F_UNLIT".to_owned())]));
         assert_eq!(parts(&[("F_ADDITIVE_BLEND", 1)]).off["F_ADDITIVE_BLEND"], "the shader allows it only with F_TRANSLUCENT");
         assert!(parts(&[("F_SELF_ILLUM", 1)]).off.is_empty());
+    }
+
+    #[test]
+    fn values_only_the_game_sets_are_named() {
+        use s2_material::expr::{attribute_hash, Expr, Function, Op};
+        let float2 = Op::Func(Function::by_name("float2").unwrap());
+        let of = |ops: &[Op]| {
+            let code = Expr::from_ops(ops.iter().copied()).encode();
+            material_parts(&crate::testing::moving("pbr.vfx", &[], &[], &[], &[], &[("g_vX", &code)])).unwrap().by_game
+        };
+        let [offset, other, clock] = ["$OFFSET", "$OTHER", "time"].map(|n| Op::Attribute(attribute_hash(n)));
+        let named = |by: &[String]| BTreeMap::from([("g_vX".to_owned(), by.to_vec())]);
+        assert_eq!(of(&[Op::Float(0.0), offset, float2, Op::End]), named(&["$OFFSET".to_owned()]));
+        // The clock runs here too.
+        assert!(of(&[clock, Op::End]).is_empty() && of(&[Op::Float(1.0), Op::End]).is_empty());
+        assert_eq!(of(&[clock, offset, Op::Mul, Op::End]), named(&["$OFFSET".to_owned()]));
+        // A name the file does not list shows as its number.
+        assert_eq!(of(&[other, Op::End]), named(&[format!("#{:08x}", attribute_hash("$OTHER"))]));
     }
 
     #[test]

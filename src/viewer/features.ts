@@ -30,15 +30,26 @@ const FOLLOWED: Record<string, string[]> = { "pbr.vfx": ["F_SECONDARY_UV", "F_DE
 /** Any of these leaves a material without an outline. */
 const NO_OUTLINE = ["F_DISABLE_NPR_OUTLINE", "F_TRANSLUCENT", "F_UNLIT", "F_CLOAK", "F_GLASS"];
 
-/** Why a feature that is on does not show in the viewer, or may show otherwise than in the game. `on`: all that the game leaves on. */
-export function notFollowed(shader: string, feature: string, on: string[]): string | undefined {
+/** The values that place a feature's textures and say how much of them shows. */
+const PLACED: Record<string, RegExp> = { F_DETAIL: /Detail/, F_ADVANCED_TRANSLUCENCY: /Transluc/ };
+
+/** What the material leaves to the running game, a line for each value. */
+export const byGame = (values: Record<string, string[]> = {}) =>
+  Object.entries(values).map(([name, by]) => `${name}: set by the running game (${by.join(", ")}), here the stored value counts`);
+
+/** Why a feature that is on does not show in the viewer, or may show otherwise than in the game. `on`: all that the game leaves on. `slots`: the textures it names. `values`: what it leaves to the running game. */
+export function notFollowed(shader: string, feature: string, on: string[], slots: string[] = [], values: Record<string, string[]> = {}): string | undefined {
   if (UNKNOWN[shader.toLowerCase()]?.includes(feature)) return "does nothing, the game's shader does not know it";
   if (feature === "F_SOLID_COLOR_OUTLINE") {
     // Drawn as the game's code says.
     if (!on.includes("F_USE_NPR_LIGHTING") || NO_OUTLINE.some((f) => on.includes(f))) return "it has no outline";
     return "its outline darkens what is behind it by its own tint, which is unsettled until seen in the game";
   }
-  if (FOLLOWED[shader.toLowerCase()]?.includes(feature)) return undefined;
+  if (FOLLOWED[shader.toLowerCase()]?.includes(feature)) {
+    if (feature === "F_DETAIL" && !slots.includes("g_tDetail")) return "it is on but names no texture of details, so none are shown here";
+    const left = Object.keys(values).filter((v) => PLACED[feature]?.test(v));
+    return left.length ? `not all followed here: the running game sets ${left.join(", ")}, here the stored value counts` : undefined;
+  }
   const instead = NOT_FOLLOWED[feature];
   return instead && `not followed here: ${instead}`;
 }

@@ -36,6 +36,8 @@ export type MaterialInfo = {
   features: string[];
   /** Those that the game turns off, and why. */
   off?: Record<string, string>;
+  /** Values only the running game sets, and the names it sets them by. */
+  by_game?: Record<string, string[]>;
   textures: TextureRef[];
 };
 

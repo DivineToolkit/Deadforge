@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{DynamicImage, RgbaImage};
 use s2_material::alpha::{color_alpha, AlphaMeaning, AlphaMode};
-use s2_material::expr::{attribute_hash, evaluate, Expr, Inputs, Op, Slot, Want, FUNCTIONS};
+use s2_material::expr::{attribute_hash, evaluate, EvalError, Expr, Inputs, Op, Slot, Want, FUNCTIONS};
 use s2_material::packing::{normal_slot, unpack_normal_alpha_green, unpack_normal_roughness, NormalPacking};
 use s2_material::{Kind, Material, Value};
 use s2_texture::{Pixels, Texture};
@@ -375,6 +375,7 @@ const GLOW_SCALE: [f32; 2] = [0.0, 10.0];
 /// The shader's own limits, which the engine holds a formula to as well.
 const SPEED: [f32; 2] = [-10.0, 10.0];
 const SHIFT: [f32; 2] = [-1.0, 1.0];
+const GROWN: [f32; 2] = [0.0, 8.0];
 const TURN: [f32; 2] = [0.0, 360.0];
 const THIN: [f32; 2] = [-8.0, 8.0];
 
@@ -498,9 +499,9 @@ impl Params<'_> {
         }
         if self.on("F_ENABLE_TEXTURE_TRANSFORMS") {
             let angle = format!("g_fl{texture}Rotation{end}");
-            put("scale", self.pair(&format!("g_v{texture}Scale{end}"), [0.0, 8.0], 1.0));
+            put("scale", self.pair(&format!("g_v{texture}Scale{end}"), GROWN, 1.0));
             put("shift", self.pair(&format!("g_v{texture}Offset{end}"), SHIFT, 0.0));
-            put("angle", self.curve(&angle, TURN).or_else(|| self.float(&angle).filter(|v| *v != 0.0).map(Json::from)));
+            put("angle", self.curve(&angle, TURN).or_else(|| self.float(&angle).map(|v| v.clamp(TURN[0], TURN[1])).filter(|v| *v != 0.0).map(Json::from)));
         }
         (!out.is_empty()).then_some(Json::Object(out))
     }
@@ -511,6 +512,26 @@ impl Params<'_> {
             _ => None,
         })
     }
+}
+
+/// The values that need an attribute only the running game sets, with the names of those attributes.
+pub(crate) fn by_game(m: &Material) -> BTreeMap<String, Vec<String>> {
+    let p = &Params(m);
+    let listed = m.render_attributes();
+    let named = |h: u32| listed.iter().find(|n| attribute_hash(n) == h).map_or_else(|| format!("#{h:08x}"), |n| n.to_string());
+    let of = |kind, want: Want| {
+        m.params(kind).filter_map(move |v| match v.value {
+            Value::Expression(code) => {
+                // Which way it goes can hang on the time.
+                let lacks = |i: u8| matches!(evaluate(code, &p.at(f32::from(i) * 0.971), want), Err(EvalError::MissingAttribute { .. }));
+                (0..50).any(lacks).then(|| (v.name.to_string(), Expr::decode(code).map(|e| e.attributes()).unwrap_or_default()))
+            }
+            _ => None,
+        })
+    };
+    let all: Vec<(String, Vec<u32>)> = of(Kind::Dynamic, Want::Value).chain(of(Kind::DynamicTexture, Want::Texture)).collect();
+    let clock = attribute_hash("time");
+    all.into_iter().map(|(name, by)| (name, by.into_iter().filter(|h| *h != clock).map(named).collect())).collect()
 }
 
 fn look(m: &Material) -> Look {
@@ -670,7 +691,7 @@ fn look(m: &Material) -> Look {
             moving.insert("flow".into(), flows.into());
         }
         let angle = "g_flAlphaAnglePower1";
-        let thin = p.curve_or(angle, THIN, p.played(angle, THIN).or_else(|| p.float(angle)).unwrap_or(0.0));
+        let thin = p.curve_or(angle, THIN, p.played(angle, THIN).or_else(|| p.float(angle)).unwrap_or(0.0).clamp(THIN[0], THIN[1]));
         if alpha != Alpha::Opaque && thin.as_f64() != Some(0.0) {
             moving.insert("thin".into(), thin);
         }
@@ -750,8 +771,11 @@ fn detail(p: &Params) -> Option<Json> {
         p.flow("DetailTexCoord", "Detail", "1")
     } else {
         // Without transforms it grows from the corner, not the middle.
-        let [x, y, ..] = p.vector("g_vDetailTexCoordScale1").unwrap_or([1.0; 4]).map(|v| v.clamp(0.0, 8.0));
-        ([x, y] != [1.0; 2]).then(|| json!({ "scale": [x, y], "shift": [(x - 1.0) / 2.0, (y - 1.0) / 2.0] }))
+        let half = |v: &Json| match v {
+            Json::Array(code) => Json::Array(code.iter().cloned().chain([1.into(), "-".into(), 2.into(), "/".into()]).collect()),
+            _ => v.as_f64().map(|v| (v - 1.0) / 2.0).into(),
+        };
+        p.pair("g_vDetailTexCoordScale1", GROWN, 1.0).map(|s| json!({ "scale": s, "shift": [half(&s[0]), half(&s[1])] }))
     };
     if let Some(flow) = flow {
         out["flow"] = flow;
@@ -1675,6 +1699,21 @@ mod tests {
         assert_eq!(of(&[clock, Op::End]), json!([both, both]));
         // What only the game knows leaves what is stored.
         assert_eq!(of(&[Op::Float(0.0), Op::Attribute(attribute_hash("$OFFSET")), call("float2"), Op::End]), json!([0.0, 0.25]));
+    }
+
+    #[test]
+    fn a_scale_may_follow_the_clock() {
+        let code = Expr::from_ops([Op::Attribute(attribute_hash("time")), Op::End]).encode();
+        let of = |name: &str, on: i64| {
+            let ints = [("F_DETAIL", 1), ("F_ENABLE_TEXTURE_TRANSFORMS", on)];
+            let slots = [("g_tColor", "t.vtex"), ("g_tDetail", "t.vtex")];
+            made(moving("pbr.vfx", &ints, &[], &[], &slots, &[(name, &code)]), &[("t", 8, RED)]).at("extras/source2").clone()
+        };
+        let grows = json!(["time", 0.0, 8.0, "clamp"]);
+        assert_eq!(of("g_vAlbedoTexcoordScale1", 1)["flow"]["color"], json!({ "scale": [grows, grows] }));
+        // Without transforms a detail stays at its corner.
+        let from = json!(["time", 0.0, 8.0, "clamp", 1, "-", 2, "/"]);
+        assert_eq!(of("g_vDetailTexCoordScale1", 0)["detail"]["flow"], json!({ "scale": [grows, grows], "shift": [from, from] }));
     }
 
     #[test]

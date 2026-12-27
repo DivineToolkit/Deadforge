@@ -9,7 +9,7 @@ export type Flow = {
   speed?: [Code, Code];
   /** Moves in steps of so many seconds. */
   every?: number;
-  scale?: [number, number];
+  scale?: [Code, Code];
   /** In degrees. */
   angle?: Code;
   shift?: [Code, Code];
@@ -56,12 +56,12 @@ export function valueAt(code: Code, time: number): number {
 }
 
 export const changes = (code?: Code) => Array.isArray(code);
-export const moves = (flow?: Flow) => !!flow && (!!flow.speed || changes(flow.angle) || !!flow.shift?.some(changes));
+export const moves = (flow?: Flow) => !!flow && (!!flow.speed || changes(flow.angle) || [...(flow.scale ?? []), ...(flow.shift ?? [])].some(changes));
 
 /** The matrix that takes a vertex's texture coordinates to where the game reads the texture. */
 export function place(flow: Flow, time: number, out: Matrix3): Matrix3 {
-  const { speed = [0, 0], every, scale: [sx, sy] = [1, 1], shift = [0, 0] } = flow;
-  const [dx, dy] = shift.map(s => valueAt(s, time));
+  const { speed = [0, 0], every, scale = [1, 1], shift = [0, 0] } = flow;
+  const [sx, sy, dx, dy] = [...scale, ...shift].map(s => valueAt(s, time));
   const t = every ? even(time / every) * every : time;
   const [u, v] = speed.map(s => valueAt(s, time) * t).map(s => s - Math.floor(s));
   const a = valueAt(flow.angle ?? 0, time) * Math.PI / 180;

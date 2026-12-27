@@ -1,16 +1,34 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { notFollowed } from "../src/viewer/features.ts";
+import { byGame, notFollowed } from "../src/viewer/features.ts";
 
 test("the viewer says which features of a material it does not follow", () => {
   assert.match(notFollowed("pbr.vfx", "F_DISABLE_Z_PREPASS", []), /^not followed here/);
   for (const f of ["F_SECONDARY_UV", "F_DETAIL", "F_ADVANCED_TRANSLUCENCY"]) {
-    assert.equal(notFollowed("pbr.vfx", f, []), undefined);
+    assert.equal(notFollowed("pbr.vfx", f, [], ["g_tDetail"]), undefined);
     assert.match(notFollowed("generic.vfx", f, []), /^not followed here/);
   }
   assert.match(notFollowed("pbr.vfx", "F_DO_NOT_CAST_SHADOWS", []), /no shadows/);
   assert.match(notFollowed("environment_blend.vfx", "F_UV_OVERLAY", []), /^not followed here/);
   for (const f of ["F_SELF_ILLUM", "F_USE_NPR_LIGHTING", "F_GLASS"]) assert.equal(notFollowed("pbr.vfx", f, []), undefined);
+});
+
+test("details without a texture are said to show nothing", () => {
+  assert.match(notFollowed("pbr.vfx", "F_DETAIL", [], ["g_tColor"]), /names no texture of details/);
+});
+
+test("the values that only the running game sets are named", () => {
+  assert.deepEqual(byGame({ g_vTranslucentTexcoordOffset0_1: ["$OFFSETX", "$OFFSETY"] }),
+    ["g_vTranslucentTexcoordOffset0_1: set by the running game ($OFFSETX, $OFFSETY), here the stored value counts"]);
+  assert.deepEqual(byGame(undefined), []);
+});
+
+test("details and opacity are said to be half followed where the game places them", () => {
+  const says = (f, ...names) => notFollowed("pbr.vfx", f, [], ["g_tDetail"], Object.fromEntries(names.map(n => [n, ["$X"]])));
+  assert.match(says("F_DETAIL", "g_flDetailTexCoordRotation1", "g_vColorTint1"), /^not all followed here: the running game sets g_flDetailTexCoordRotation1, here/);
+  assert.match(says("F_ADVANCED_TRANSLUCENCY", "g_vTranslucentTexcoordOffset0_1"), /g_vTranslucentTexcoordOffset0_1/);
+  assert.equal(says("F_DETAIL", "g_vColorTint1"), undefined);
+  assert.equal(says("F_ADVANCED_TRANSLUCENCY", "g_flDetailBlendFactor1"), undefined);
 });
 
 test("a solid outline is said to be unsettled only where there is one", () => {
