@@ -437,6 +437,17 @@ impl Cache {
         self.stop.load(Relaxed) || self.done.load(Relaxed) >= self.total.load(Relaxed)
     }
 
+    /// Says that a filling runs, unless one does already. A stop from here on ends it.
+    fn begin(&self) -> bool {
+        let mut running = held(&self.running);
+        if *running {
+            return false;
+        }
+        *running = true;
+        self.stop.store(false, Relaxed);
+        true
+    }
+
     fn ended(&self) {
         *held(&self.running) = false;
         self.bell.notify_all();
@@ -581,13 +592,12 @@ pub fn cache_start<R: tauri::Runtime>(app: tauri::AppHandle<R>, mode: Option<Str
         Some("pictures") => false,
         _ => return Ok(info(&c)),
     };
-    if std::mem::replace(&mut *held(&c.running), true) {
+    if !c.begin() {
         return Ok(info(&c));
     }
     let ready = (|| {
         let pak = super::extra::game_pak().ok_or("Deadlock was not found on this computer")?;
         let l = state.game.alone(&pak).map_err(|e| format!("{}: {e}", pak.display()))?;
-        c.stop.store(false, Relaxed);
         c.done.store(0, Relaxed);
         c.total.store(0, Relaxed);
         *held(&c.error) = None;
@@ -627,9 +637,10 @@ impl Drop for Filling<'_> {
 }
 
 fn halt(c: &Cache) {
+    let running = held(&c.running);
     c.stop.store(true, Relaxed);
     c.bell.notify_all();
-    drop(c.bell.wait_timeout_while(held(&c.running), Duration::from_secs(60), |running| *running));
+    drop(c.bell.wait_timeout_while(running, Duration::from_secs(60), |running| *running));
 }
 
 /// Stop for now. What is done stays; it goes on from there next time.
@@ -838,6 +849,34 @@ mod tests {
         });
         assert_eq!((c.done.load(Relaxed), c.total.load(Relaxed)), (0, 1));
         drop(l);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_stop_while_the_filling_starts_is_not_lost() {
+        let d = scratch("df_cache_early_stop");
+        // Without a stop this never ends: only the window can draw the model.
+        let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vmdl_c", b"model")]), None));
+        let c = cache_in(&d);
+        assert!(c.begin() && !c.begin());
+        std::thread::scope(|s| {
+            let stopping = s.spawn(|| {
+                let t = Instant::now();
+                halt(&c);
+                t.elapsed()
+            });
+            while !c.stop.load(Relaxed) {
+                std::thread::yield_now();
+            }
+            // The game is open only now.
+            c.open_writer().unwrap();
+            let filling = Filling(&c);
+            c.fill(&l, false, &|| {});
+            drop(filling);
+            assert!(stopping.join().unwrap() < Duration::from_secs(30));
+        });
+        assert!(c.begin() && !c.stop.load(Relaxed), "it can start again");
+        drop((c, l));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
