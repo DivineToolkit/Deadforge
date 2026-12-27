@@ -122,12 +122,14 @@ enum Place {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Quick {
-    /// Instant Cast or Quick Cast.
+    /// Instant Cast, or Quick Cast with a very short press.
     On,
     /// Confirm Cast or Quick Cast.
     Off,
     /// Any but Instant Cast.
     NotInstant,
+    /// Any but Confirm Cast.
+    NotConfirm,
 }
 
 const NOT_HELD: &str = "your game shows this only while a player holds the ability ready to aim, and this one is never held so";
@@ -215,9 +217,9 @@ fn condition(field: &str, class: &str, own: &dyn Fn(&str) -> String) -> Result<O
         MISS => {
             let unit = location(&["UNIT", "MINIMAP_UNIT"]) && !behaves("NO_TARGET");
             let refused = unit || location(&["GROUND", "UNIT_OR_GROUND", "DEPLOYED_OBJECT"]) || REFUSES_ITSELF.contains(&class);
-            let at_once = cast(&["INSTANT_CAST", "ON_BUTTON_RELEASE"]) || behaves("ALWAYS_PREVIEW_RADIUS");
-            need(refused && (at_once || quick) && !behaves("SILENT_CAST_FAILURE_FEEDBACK"), NO_MISS)?;
-            Ok((!at_once).then_some(Quick::On))
+            let (always, at_once) = (behaves("ALWAYS_PREVIEW_RADIUS"), cast(&["INSTANT_CAST", "ON_BUTTON_RELEASE"]));
+            need(refused && (always || at_once || quick) && !behaves("SILENT_CAST_FAILURE_FEEDBACK"), NO_MISS)?;
+            Ok((quick && !always).then_some(if at_once { Quick::NotConfirm } else { Quick::On }))
         }
         _ if field.ends_with("/m_InvisDetectRadiusParticle") => {
             let radius = own("m_mapAbilityProperties/SpottedRadius/m_strValue");
@@ -694,6 +696,9 @@ pub mod tests {
         assert_eq!(is(["", "ON_BUTTON_RELEASE", "UNIT", ""], MISS, "a"), Ok(None));
         assert_eq!(is(["ALWAYS_PREVIEW_RADIUS", "PRESS", "UNIT", ""], MISS, "a"), Ok(None));
         assert_eq!(is([QUICK, "PRESS", "UNIT", ""], MISS, "a"), Ok(Some(Quick::On)));
+        assert_eq!(is([QUICK, "INSTANT_CAST", "UNIT", ""], MISS, "a"), Ok(Some(Quick::NotConfirm)));
+        assert_eq!(is([QUICK, "ON_BUTTON_RELEASE", "UNIT", ""], MISS, "a"), Ok(Some(Quick::NotConfirm)));
+        assert_eq!(is(["CAN_SET_QUICK_CAST ALWAYS_PREVIEW_RADIUS", "INSTANT_CAST", "UNIT", ""], MISS, "a"), Ok(None));
         assert_eq!(is(["", "PRESS", "UNIT", ""], MISS, "a"), Err(NO_MISS));
         assert_eq!(is(["NO_TARGET", "INSTANT_CAST", "UNIT", ""], MISS, "a"), Err(NO_MISS));
         assert_eq!(is(["SILENT_CAST_FAILURE_FEEDBACK", "INSTANT_CAST", "UNIT", ""], MISS, "a"), Err(NO_MISS));

@@ -1,5 +1,5 @@
 /** A place in an ability whose data names the open effect. `class`: of the part of the ability it stands in. `changed`: the game names another one there. `quick`: the casting mode it asks of the player, if any. */
-export type Preview = { ability: string; field: string; class: string; changed: boolean; quick?: "on" | "off" | "not_instant" };
+export type Preview = { ability: string; field: string; class: string; changed: boolean; quick?: "on" | "off" | "not_instant" | "not_confirm" };
 
 const id = (p: Preview) => `${p.ability} ${p.field}`;
 const last = (p: Preview) => p.field.split("/").pop() ?? "";
@@ -33,9 +33,10 @@ const WHEN: Record<string, string> = {
 
 // The names are those of the game's settings.
 const QUICK = {
-  on: " It plays only for a player whose casting mode for this ability is Instant Cast or Quick Cast.",
+  on: " It plays only for a player whose casting mode for this ability is Instant Cast, or with Quick Cast after a very short press.",
   off: " It shows only for a player whose casting mode for this ability is Confirm Cast or Quick Cast.",
   not_instant: " It does not show for a player whose casting mode for this ability is Instant Cast.",
+  not_confirm: " It does not play for a player whose casting mode for this ability is Confirm Cast.",
 };
 
 /** `all`: how many places in the ability data start this effect. */

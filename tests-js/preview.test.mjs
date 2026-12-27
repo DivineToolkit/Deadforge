@@ -26,7 +26,8 @@ test("a preview says whom a change reaches", () => {
   assert.match(previewText({ ...p, field: "m_deploymentInfo/m_previewParticle", changed: true }, "Ice", 1), /Other players may still see/);
   assert.ok(!previewText({ ...p, field: "m_PreviewPathParticle" }, "Ice", 1).includes("Other players"));
   // What the player's own setting decides is said.
-  assert.match(previewText({ ...p, field: "m_skillshotMissParticle", quick: "on" }, "Ice", 1), /mode for this ability is Instant Cast or Quick Cast\./);
+  assert.match(previewText({ ...p, field: "m_skillshotMissParticle", quick: "on" }, "Ice", 1), /only for a player whose casting mode for this ability is Instant Cast, or with Quick Cast after a very short press\./);
+  assert.match(previewText({ ...p, field: "m_skillshotMissParticle", quick: "not_confirm" }, "Ice", 1), /does not play for a player .* is Confirm Cast\./);
   assert.match(previewText({ ...p, quick: "off", changed: true }, "Ice", 1), /is Confirm Cast or Quick Cast\. Other players/);
   assert.match(previewText({ ...p, quick: "not_instant" }, "Ice", 1), /does not show for a player .* is Instant Cast\. Other players/);
   assert.ok(!previewText(p, "Ice", 1).includes("casting mode"));
