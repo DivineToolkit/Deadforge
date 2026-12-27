@@ -674,7 +674,7 @@ export type PhysInfo = {
   edited: boolean;
   skipped: number;
 };
-export type PhysModel = { path: string; dynamic: number; origin: string; error?: string };
+export type PhysModel = { path: string; dynamic: number; origin: string; not_main?: boolean; error?: string };
 export type PhysNode = {
   name: string;
   pinned: boolean;

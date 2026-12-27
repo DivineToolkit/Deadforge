@@ -19,6 +19,11 @@ export function heroRank(path: string, names: Record<string, string>, codeOf: Co
   return codeOf(m[2], names) === code ? 0 : 1;
 }
 
+/** The place in the physics list: what the game's hero data says of its own files, else what the name says. */
+export function listRank(m: { path: string; origin: string; not_main?: boolean }, names: Record<string, string>, codeOf: CodeOf): number {
+  return m.origin === "game" ? (m.not_main ? 1 : 0) : heroRank(m.path, names, codeOf);
+}
+
 /** The name of each model; those that would read the same get their folder, to tell the files apart. */
 export function tellApart(paths: string[], name: (path: string) => string): Map<string, string> {
   const names = paths.map(name);

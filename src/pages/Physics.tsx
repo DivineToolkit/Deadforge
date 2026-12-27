@@ -9,7 +9,7 @@ import { notPut } from "../lib/pending";
 import { toast } from "../lib/toast";
 import { ask } from "../lib/ask";
 import { heroCode, useHeroNames } from "../lib/heroes";
-import { heroRank, tellApart } from "../lib/modelHeroes";
+import { listRank, tellApart } from "../lib/modelHeroes";
 import { decideLeave } from "../lib/leave";
 import { useUndoable } from "../lib/undo";
 import { AddedPhysics, AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
@@ -21,7 +21,7 @@ import { DEFAULT_GROUP, type PhysicsClip, type AddChain, type GroupSetting, type
 // three.js is big: only load it when this page shows a model.
 const PhysicsViewer = lazy(() => import("../components/PhysicsViewer"));
 
-type PhysModel = { path: string; dynamic: number; origin: "mod" | "game"; error?: string };
+type PhysModel = { path: string; dynamic: number; origin: "mod" | "game"; not_main?: boolean; error?: string };
 
 type Summary = { clips: ClipInfo[]; constraints?: BoneConstraint[] };
 
@@ -142,7 +142,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const listed = useMemo(
     () =>
       models &&
-      [...models].sort((a, b) => heroRank(a.path, names, heroCode) - heroRank(b.path, names, heroCode) || modelLabel(a.path, names).localeCompare(modelLabel(b.path, names))),
+      [...models].sort((a, b) => listRank(a, names, heroCode) - listRank(b, names, heroCode) || modelLabel(a.path, names).localeCompare(modelLabel(b.path, names))),
     [models, names],
   );
   const labels = useMemo(() => tellApart((models ?? []).map((m) => m.path), (p) => modelLabel(p, names)), [models, names]);
@@ -365,6 +365,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
               <span className="phys-model-name">{labels.get(m.path)}</span>
               <span className="muted small">{m.dynamic ? count(m.dynamic, "moving point") : "no physics yet"}</span>
               {m.origin === "mod" && <span className="tag">mod</span>}
+              {m.not_main && <span className="tag" title="The game's hero data names another file as this hero's model, or no hero has this one. It can be an older model, or a form a hero takes.">not a main model</span>}
               {m.error && <span className="tag bad" title={m.error}>!</span>}
             </button>
           ))}
