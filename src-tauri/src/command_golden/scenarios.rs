@@ -18,7 +18,37 @@ pub struct Ctx<'a> {
     pub out: PathBuf,
 }
 
+/// Where a scenario's files are: in the sandbox, or beside a small made-up game.
+pub struct Place {
+    pub game: PathBuf,
+    pub addons: PathBuf,
+    pub out: PathBuf,
+}
+
+impl Place {
+    /// The page asks before it drops what is unsaved.
+    pub fn open(&self, s: &mut Scenario, path: &Path) -> Value {
+        let mut args = json!({ "path": path, "gamePath": self.game });
+        if s.h.call("edit_state", json!({})).ok()["dirty"] == true {
+            args["discard"] = json!(true);
+        }
+        s.call("open_vpk", args).ok().clone()
+    }
+
+    /// What the page does before packing: refuse while unsaved, so save first.
+    pub fn save_then_pack(&self, s: &mut Scenario, name: &str, only_edits: bool, omit: bool) -> Reply {
+        if s.call("edit_state", json!({})).ok()["dirty"] == true {
+            s.call("edits_save", json!({}));
+        }
+        s.call("pack_vpk", json!({ "output": self.out.join(name), "onlyEdits": only_edits, "omitBundledMedia": omit }))
+    }
+}
+
 impl Ctx<'_> {
+    pub fn place(&self) -> Place {
+        Place { game: self.inp.game.clone(), addons: self.sb.addons(), out: self.sb.out() }
+    }
+
     pub fn scenario(&self, name: &str) -> Scenario<'_> {
         Scenario::new(self.h, self.norm, self.out.join(name))
     }
@@ -31,26 +61,18 @@ impl Ctx<'_> {
     }
 }
 
-/// The page asks before it drops what the last scenario left unsaved.
+/// The scenarios' own mod.
 pub fn open(c: &Ctx, s: &mut Scenario) -> Value {
     open_at(c, s, &c.inp.mod_vpk)
 }
 
 /// Another file than the scenarios' own mod.
 pub fn open_at(c: &Ctx, s: &mut Scenario, path: &Path) -> Value {
-    let mut args = json!({ "path": path, "gamePath": c.inp.game });
-    if c.h.call("edit_state", json!({})).ok()["dirty"] == true {
-        args["discard"] = json!(true);
-    }
-    s.call("open_vpk", args).ok().clone()
+    c.place().open(s, path)
 }
 
-/// What the page does before packing: refuse while unsaved, so save first.
 pub fn save_then_pack(c: &Ctx, s: &mut Scenario, name: &str, only_edits: bool, omit: bool) -> Reply {
-    if s.call("edit_state", json!({})).ok()["dirty"] == true {
-        s.call("edits_save", json!({}));
-    }
-    s.call("pack_vpk", json!({ "output": c.sb.out().join(name), "onlyEdits": only_edits, "omitBundledMedia": omit }))
+    c.place().save_then_pack(s, name, only_edits, omit)
 }
 
 /// The mod's first particle with colors to change.
@@ -137,4 +159,15 @@ pub fn all(c: &Ctx) {
     super::s_packs::s32_numbered_parts(c);
     super::s_packs::s33_other_packs(c);
     super::s_cover_files::s23_restart_load(c);
+    super::s_effect_editor::s34_effect_copies(c);
+    super::s_effect_editor::s35_effect_pieces(c);
+    super::s_effect_editor::s36_effect_made_here(c);
+    super::s_effect_editor::s37_effect_new_version(c);
+    super::s_effect_page::s38_effect_page(c);
+    super::s_files::s39_mod_in_two_places(c);
+    super::s_files::s40_installed_over(c);
+    super::s_files::s41_saves_set_aside(c);
+    super::s_files::s42_packs_for_saves(c);
+    super::s_files::s43_cache_folder(c);
+    super::s_viewer::s44_viewer_and_pictures(c);
 }

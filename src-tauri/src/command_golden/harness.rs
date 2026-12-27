@@ -29,6 +29,14 @@ impl Reply {
             other => panic!("expected a JSON reply, got {other:?}"),
         }
     }
+
+    /// The binary reply; panics on any other.
+    pub fn raw(&self) -> &[u8] {
+        match self {
+            Reply::Raw(b) => b,
+            other => panic!("expected bytes, got {other:?}"),
+        }
+    }
 }
 
 pub struct Harness {
@@ -91,6 +99,13 @@ impl Harness {
     /// The app's own state.
     pub fn state(&self) -> tauri::State<'_, crate::AppState> {
         tauri::Manager::state(&self.window)
+    }
+
+    /// What `open_viewer_window` leaves for the viewer to ask, without its window.
+    pub fn show_in_viewer(&self, model: &str, clip: Option<&str>) {
+        let state = self.state();
+        let mut v = crate::held(&state.viewer);
+        (v.target, v.clip) = (Some(model.to_owned()), clip.map(str::to_owned));
     }
 
     /// The window, to call from other threads (the app itself stays on this one).

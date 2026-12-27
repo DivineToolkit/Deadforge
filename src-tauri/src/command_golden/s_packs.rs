@@ -13,7 +13,7 @@ use super::scenarios::{open, open_at, save_then_pack, Ctx};
 const MUTED: &str = "sounds/vo/haze/emote/haze_effort_dash_01.vsnd_c";
 
 /// A small mod: each file of the game with the bytes of the next one of its kind, so none is the game's own.
-fn small(c: &Ctx) -> Vec<(String, Vec<u8>)> {
+pub fn small(c: &Ctx) -> Vec<(String, Vec<u8>)> {
     let game = s2_vpk::VpkArchive::open(&c.inp.game).unwrap();
     let mut files = Vec::new();
     for (prefix, suffix, n) in [(PARTICLES, ".vpcf_c", 3), ("panorama/images/hud/", ".vtex_c", 2), ("sounds/vo/haze/", ".vsnd_c", 2)] {
@@ -51,7 +51,7 @@ pub fn s27_mod_in_a_zip(c: &Ctx) {
 
 /// Writes `files` as `<stem>_dir.vpk` with two numbered parts. Every third file is in the index itself, and the first of
 /// each kind has its first bytes there.
-fn in_parts(dir: &Path, stem: &str, files: &[(String, Vec<u8>)]) -> PathBuf {
+pub fn in_parts(dir: &Path, stem: &str, files: &[(String, Vec<u8>)]) -> PathBuf {
     const INDEX: usize = 2;
     std::fs::create_dir_all(dir).unwrap();
     let mut kinds = BTreeMap::<&str, BTreeMap<&str, BTreeMap<&str, &[u8]>>>::new();

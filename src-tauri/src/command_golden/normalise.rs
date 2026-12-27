@@ -28,10 +28,10 @@ impl Normaliser {
             if let Some(i) = lower.match_indices(p.as_str()).map(|(i, _)| i).find(|&i| ends_a_component(&lower[i + p.len()..])) {
                 let head = self.text(&flat[..i]);
                 let rest = self.text(&flat[i + p.len()..]);
-                return imports(&temp_names(&format!("{head}{name}{rest}")));
+                return aside_names(&imports(&temp_names(&format!("{head}{name}{rest}"))));
             }
         }
-        s.to_string()
+        aside_names(s)
     }
 
     /// `v` with sorted keys and placeholders; data URLs go to `side` and leave their index.
@@ -68,6 +68,15 @@ fn ends_a_component(rest: &str) -> bool {
         None => true,
         Some('.') => !c.next().is_some_and(char::is_alphanumeric),
         Some(x) => !(x.is_alphanumeric() || x == '_' || x == '-'),
+    }
+}
+
+/// A save set aside is `<stem>_<16 hex digits of its VPK's path>.aside<n>`: the digits change with the machine.
+pub fn aside_names(s: &str) -> String {
+    let hash = s.find(".aside").and_then(|i| s.get(i.checked_sub(17)?..i));
+    match hash.filter(|h| h.strip_prefix('_').is_some_and(|h| h.chars().all(|x| x.is_ascii_hexdigit()))) {
+        Some(h) => s.replace(h, "_HASH"),
+        None => s.to_string(),
     }
 }
 
@@ -118,6 +127,8 @@ fn paths_become_placeholders_with_forward_slashes() {
     assert_eq!(n.text(r"game VPK d:/steam/deadlock/game/citadel/pak01_dir.vpk: not found"), "game VPK <game>/game/citadel/pak01_dir.vpk: not found");
     assert_eq!(n.text(r"C:\Temp\box\temp\deadlock-tool-drops\drop-1734567890123.wav"), "<sandbox>/temp/deadlock-tool-drops/drop-<n>.wav");
     assert_eq!(n.text(r"C:\Temp\box\imports\my_mod_01ab23cd\c-89abcdef\pak01_dir.vpk"), "<sandbox>/imports/my_mod_ID/c-89abcdef/pak01_dir.vpk");
+    assert_eq!(n.text(r"C:\Temp\box\saves\pak05_dir_00ab12cd34ef5678.aside1"), "<sandbox>/saves/pak05_dir_HASH.aside1");
+    assert_eq!(n.text("pak05_dir_00ab12cd34ef5678.aside1"), "pak05_dir_HASH.aside1");
     assert_eq!(n.text("models/heroes/haze.vmdl_c"), "models/heroes/haze.vmdl_c");
     assert_eq!(n.text(r"C:\Other\x"), r"C:\Other\x");
 }

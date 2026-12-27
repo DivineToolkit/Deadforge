@@ -11,9 +11,9 @@ use super::s_edits::shift;
 use super::scenarios::{open, open_at, save_then_pack, Ctx};
 use crate::ability_data::{path, renamed, Named};
 
-const ICE: &str = "ability_ice_grenade";
-const PREVIEW: &str = "m_previewParticle";
-const ICE_PREVIEW: &str = "particles/abilities/kelvin/kelvin_ice_grenade_preview.vpcf_c";
+pub const ICE: &str = "ability_ice_grenade";
+pub const PREVIEW: &str = "m_previewParticle";
+pub const ICE_PREVIEW: &str = "particles/abilities/kelvin/kelvin_ice_grenade_preview.vpcf_c";
 /// The server starts this one.
 const EXPLODE: &str = "m_ExplodeParticle";
 const BOLO: &str = "ability_kali_trappers_bolo";
@@ -32,7 +32,7 @@ fn data(game: &s2_vpk::VpkArchive, texts: &[(&str, &str, &str)]) -> (String, Vec
     (path().into(), renamed(&read(game, path()), &names).unwrap())
 }
 
-fn most(value: i64) -> Value {
+pub fn most(value: i64) -> Value {
     json!([{ "op": "set", "at": { "on": "system", "path": ["m_nMaxParticles"] }, "value": { "kind": "int", "value": value } }])
 }
 
