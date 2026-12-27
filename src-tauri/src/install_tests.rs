@@ -3184,3 +3184,53 @@ fn the_library_calls_no_mod_torn_while_files_are_moved() {
     drop(moving);
     assert_eq!(scan()["torn"]["ready"], true);
 }
+
+#[test]
+fn a_switch_of_a_mod_that_is_gone_moves_nothing() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let pak = in_parts(&f, "pak05_dir.vpk");
+    session(&f, &pak, |h| {
+        shift(h);
+        save(h);
+    });
+    std::fs::rename(&pak, f.0.join("taken_dir.vpk")).unwrap();
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert_eq!(e, "pak05_dir.vpk: not found in the addons folder");
+    assert_eq!(all_files(&f), [vec!["pak05_000.vpk".to_string()], vec![]]);
+    std::fs::rename(f.0.join("taken_dir.vpk"), &pak).unwrap();
+    assert_eq!(session(&f, &pak, state)["saved"], true);
+}
+
+#[test]
+fn a_zip_never_goes_over_the_mod_nor_takes_a_file_from_elsewhere() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    let paks = [in_parts(&f, "pak05_dir.vpk"), on.join("pak05_000.vpk")];
+    let bytes = paks.clone().map(|p| std::fs::read(p).unwrap());
+    let export = |id: &Path, out: &Path| error(Harness::new().call("library_export", json!({ "dir": on, "id": id, "output": out })));
+    for p in &paks {
+        assert_eq!(export(Path::new("pak05_dir.vpk"), p), "pick another file than the mod itself");
+    }
+    assert!(paks.clone().map(|p| std::fs::read(p).unwrap()) == bytes);
+    let other = f.0.join("pak07_dir.vpk");
+    std::fs::copy(&paks[0], &other).unwrap();
+    let zip = f.0.join("mod.zip");
+    assert!(export(&other, &zip).ends_with("not found in the addons folder"));
+    assert!(!zip.exists());
+}
+
+#[test]
+fn a_torn_mod_is_not_zipped_without_its_data() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    in_parts(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    std::fs::rename(f.addons().join("pak05_000.vpk"), off.join("pak05_000.vpk")).unwrap();
+    let zip = f.0.join("mod.zip");
+    let e = error(Harness::new().call("library_export", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "output": zip })));
+    assert!(e.starts_with("pak05_dir.vpk was not zipped. ") && e.contains(&torn_mods(&f)[0].1) && e.contains("Put it together"), "{e}");
+    assert!(!zip.exists());
+}

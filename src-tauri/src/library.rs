@@ -5,7 +5,10 @@ use tauri::{Emitter, State};
 
 #[cfg(test)]
 use super::seams;
-use super::{addons_dir, backups, deadlock_running, extra, held, is_pak_name, modzip, moves, open_archive, packing, read_opened_again, saves, torn, AppState};
+use super::{
+    addons_dir, backups, deadlock_running, extra, held, is_pak_name, is_same_file, modzip, moves, open_archive, packing, read_opened_again, saves, torn,
+    AppState,
+};
 
 #[derive(Serialize)]
 pub(crate) struct LibraryPak {
@@ -67,22 +70,33 @@ pub(crate) fn library_scan(game_vpk: Option<String>, state: State<AppState>) -> 
 #[tauri::command(async)]
 pub(crate) fn library_export(dir: String, id: String, output: String) -> Result<u64, String> {
     let addons = std::path::PathBuf::from(&dir);
-    let file = addons.join(&id);
-    if id.contains("..") || !file.is_file() {
-        return Err(format!("{id}: not found in the addons folder"));
-    }
+    let file = packing::library_pak(&dir, &id)?;
     let folder = file.parent().ok_or("bad path")?.to_path_buf();
     let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let slot = dl_game::addons::parse_slot(&name).ok_or_else(|| format!("{name}: not a pakNN_dir.vpk the game mounts"))?;
+    if let Some(t) = torn::look(&addons, &file) {
+        return Err(format!("{name} was not zipped. {}{}", t.text, first_together(&t)));
+    }
     let theirs = torn::parts_of_others(&addons, &file, false).map_err(|e| format!("{name} was not zipped. {e}."))?;
     let mut names = pak_files(&folder, &format!("{slot:02}"));
     names.retain(|n| !theirs.contains(&folder.join(n)));
     names.sort();
+    if names.iter().any(|n| is_same_file(&folder.join(n), std::path::Path::new(&output))) {
+        return Err("pick another file than the mod itself".into());
+    }
     let files = names.into_iter().map(|n| match std::fs::File::open(folder.join(&n)) {
         Ok(f) => Ok((n, f)),
         Err(e) => Err(format!("{n}: {e}")),
     });
     modzip::write(std::path::Path::new(&output), files)
+}
+
+fn first_together(t: &torn::Torn) -> &'static str {
+    if t.ready {
+        " Press \"Put it together\" on the mod first."
+    } else {
+        ""
+    }
 }
 
 /// Turned-off mods wait here, inside addons (the game only loads `pakNN_dir.vpk` files that
@@ -160,6 +174,10 @@ pub(crate) fn library_toggle<R: tauri::Runtime>(
     let (from, to) = if enable { (off.clone(), addons.clone()) } else { (addons.clone(), off.clone()) };
     let _one = held(&state.files);
     let was = from.join(&name);
+    // The page may show a mod that another program took away since.
+    if !was.is_file() {
+        return Err(format!("{id}: not found in the addons folder"));
+    }
     let open = open_archive(&state).ok().filter(|l| backups::same_place(&backups::opened_path(&state, l), &was));
     let what = if enable { "on" } else { "off" };
     if open.is_some_and(|l| held(&state.replaced).is_some() && !backups::in_one_file(l.top())) {
@@ -169,8 +187,7 @@ pub(crate) fn library_toggle<R: tauri::Runtime>(
     }
     std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
     if let Some(t) = torn::look(&addons, &was) {
-        let then = if t.ready { " Press \"Put it together\" on the mod first." } else { "" };
-        return Err(format!("{name} was not turned {what}. {}{then}", t.text));
+        return Err(format!("{name} was not turned {what}. {}{}", t.text, first_together(&t)));
     }
     let theirs = torn::parts_of_others(&addons, &was, true).map_err(|e| format!("{name} was not turned {what}. {e}."))?;
     // Also by a part alone: it may belong to a backup.
