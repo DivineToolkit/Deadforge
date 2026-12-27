@@ -198,8 +198,42 @@ test("glass that is no character's lets the page through where it is empty", asy
   assert.equal(text().uniforms.dfGlassMap.value, mask);
   assert.notEqual(mat.customProgramCacheKey(), key);
   assert.ok(scene.children.some(o => o.layers.isEnabled(GLASS_LAYER)));
-  await effect.set(false);
-  assert.equal(mat.customProgramCacheKey(), key);
+});
+
+test("what is not glass stays solid with the switch off too", async () => {
+  for (const ints of [{}, { F_USE_NPR_LIGHTING: 1 }]) {
+    const mask = new Texture(), asked = [];
+    const { mat, effect, draws } = fixture(async (_, index) => (asked.push(index), mask), ints, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
+    mat.userData.source2.textures.g_tGlass = 3;
+    const masked = () => {
+      const shader = { ...ShaderLib.standard, uniforms: {} };
+      mat.onBeforeCompile(shader);
+      return /float dfGlass = texture2D\(dfGlassMap/.test(shader.fragmentShader) && shader.uniforms.dfGlassMap.value === mask;
+    };
+    const { version } = mat;
+    // The page draws a small picture as soon as this is done.
+    await effect.set(false);
+    assert.ok(masked());
+    assert.ok(mat.version > version);
+    assert.deepEqual([asked, draws()], [[3], 1]);
+    await effect.set(true);
+    assert.ok(masked());
+    await effect.set(false);
+    assert.ok(masked());
+    let gone = 0;
+    mask.addEventListener("dispose", () => gone++);
+    effect.dispose();
+    assert.equal(gone, 1);
+  }
+});
+
+test("a mask that comes while the switch changes is kept", async () => {
+  const mask = new Texture();
+  const { mat, effect } = fixture(async () => mask, {}, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
+  mat.userData.source2.textures.g_tGlass = 3;
+  await Promise.all([effect.set(true), effect.set(false)]);
+  assert.equal(mat.customProgramCacheKey(), "deadlock-glass-1");
+  effect.dispose();
 });
 
 test("reflections are as bright as the light around a character", async () => {

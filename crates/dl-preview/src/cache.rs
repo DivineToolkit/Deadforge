@@ -32,7 +32,7 @@ pub type PicMeta = (u32, u32, u32, u32, Option<Vec<SheetSequence>>);
 const PICTURE: &str = "t2:";
 /// A model, the drawing of one, and a picture on one.
 const MODEL: &str = "m16:";
-const DRAWING: &str = "d12:";
+const DRAWING: &str = "d13:";
 const IMAGE: &str = "i3:";
 
 #[derive(Debug)]

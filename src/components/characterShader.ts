@@ -689,6 +689,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
   let disposed = false;
   let clock = 0;
   let ready: Promise<void> | undefined;
+  let masked: Promise<void> | undefined;
   function draw() {
     for (const [mat, { params, maps }] of materials) if (outlined(mat, params)) {
       const { ink, tick } = params.ints?.F_SOLID_COLOR_OUTLINE ? solidOutline(mat, params, maps) : outline(mat, params, maps);
@@ -716,14 +717,25 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
     extra.add(copy);
     return copy;
   }
-  async function load() {
+  // What is glass and what is not holds without the switch too.
+  const masking = () => [...materials].filter(([mat, { params }]) => isGlass(mat) && params.textures?.g_tGlass != null);
+  async function masks(named: [Shaded, Entry][]) {
+    await load(named.map(([, entry]) => entry), ["g_tGlass"]);
+    if (disposed) return;
+    for (const [mat, { params, maps }] of named) if (maps.g_tGlass) {
+      clear(mat, params, maps.g_tGlass);
+      mat.needsUpdate = true;
+    }
+    invalidate();
+  }
+  async function load(entries: Iterable<Entry>, only?: (keyof Maps)[]) {
     const pending = new Map<number, Array<{ maps: Maps; slot: keyof Maps }>>();
-    for (const { params, maps } of materials.values()) {
+    for (const { params, maps } of entries) {
       const want: [keyof Maps, number | undefined][] = slots.map(slot => [slot, params.textures?.[slot]]);
       want.push(["mask", params.glow?.mask], ["color", params.glow?.color], ["over", params.over?.map],
         ["detail", params.detail?.map], ["detailMask", params.detail?.mask], ["veil", params.veil?.map]);
       for (const [slot, index] of want) {
-        if (index == null || !gltf.parser.json.textures?.[index]) continue;
+        if (index == null || (only && !only.includes(slot)) || !gltf.parser.json.textures?.[index]) continue;
         if (!pending.has(index)) pending.set(index, []);
         pending.get(index)!.push({ maps, slot });
       }
@@ -741,9 +753,14 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
   }
   return {
     async set(on: boolean) {
-      if (disposed || active === on) return;
+      if (disposed) return;
+      const same = active === on;
       active = on;
-      if (on) await (ready ??= load());
+      // First, for these stay when the switch goes off again.
+      const named = masking();
+      if (named.length) await (masked ??= masks(named));
+      if (same) return;
+      if (on) await (ready ??= load(materials.values()));
       if (disposed || on !== active || shown === on) return;
       shown = on;
       for (const [mat, entry] of materials) {
