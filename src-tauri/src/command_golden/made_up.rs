@@ -64,10 +64,11 @@ fn recorded(name: &str, body: impl FnOnce(&mut Scenario, &Place, &Files)) -> Vec
     all.into_iter().map(one).collect()
 }
 
-/// The commands that were refused, and a part of why.
+/// The commands that were refused, and a part of why, which is never empty.
 #[track_caller]
 fn refused(calls: &[(String, Value)], want: &[(&str, &str)]) {
     let got: Vec<(&str, String)> = calls.iter().filter_map(|(c, v)| Some((c.as_str(), v.get("err")?.to_string()))).collect();
+    assert!(want.iter().all(|(_, why)| !why.is_empty()));
     let as_wanted = got.len() == want.len() && got.iter().zip(want).all(|((c, e), (cmd, why))| c == cmd && e.contains(why));
     assert!(as_wanted, "{got:#?}");
 }
@@ -128,7 +129,7 @@ fn an_effect_made_here_goes_to_an_ability_and_is_deleted() {
     let why = [
         ("effect_put", "Nothing in it draws"),
         ("effect_edit_new_parts", "There is no such list"),
-        ("effect_edit_first_ops", ""),
+        ("effect_edit_first_ops", "There are parts in it already"),
         ("effect_slots", "The game has no ability nobody"),
         ("effect_put", "It is this effect itself"),
         ("effect_put", "would be lost"),
@@ -163,7 +164,7 @@ fn an_effect_plays_alone_together_and_as_a_picture() {
     });
     // This game has no heroes, no pictures and no random numbers, without which a picture does not play.
     let why = [
-        ("effect_abilities", ""),
+        ("effect_abilities", "scripts/heroes.vdata_c"),
         ("effect_texture", "no such texture"),
         ("effect_model", "no such model"),
         ("effect_model", "no such model"),
@@ -181,7 +182,11 @@ fn a_mod_in_two_places_is_put_together() {
         let files: Vec<_> = game().into_iter().filter(|(p, _)| p.ends_with(".vpcf_c")).collect();
         in_two_places(s, at, &files);
     });
-    let why = [("library_toggle", "do not lie together"), ("library_put_together", "another file has its place"), ("library_put_together", "")];
+    let why = [
+        ("library_toggle", "do not lie together"),
+        ("library_put_together", "another file has its place"),
+        ("library_put_together", "pak06_dir.vpk: not found in the addons folder"),
+    ];
     refused(&calls, &why);
     let ready: Vec<Value> = replies(&calls, "library_scan").iter().map(|v| v["paks"][0]["torn"]["ready"].clone()).collect();
     assert_eq!(ready, [json!(true), json!(false), Value::Null]);
