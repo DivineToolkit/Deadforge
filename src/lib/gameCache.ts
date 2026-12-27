@@ -1,12 +1,12 @@
 // The game cache: pictures and ready-made models of the whole game on disk (see cache.rs).
-import { call, showError, type Reply } from "./call";
+import { call, showError } from "./call";
+import type { CacheInfo, CacheMode } from "./commands.gen";
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { drawModel } from "../components/modelThumb";
 import { toast } from "./toast";
 
-export type CacheMode = "off" | "pictures" | "all";
-export type CacheInfo = Omit<Reply<"cache_info">, "mode"> & { mode: CacheMode | null };
+export type { CacheInfo, CacheMode };
 
 /** What each choice takes for the whole game, measured in December 2026. */
 export const NEEDS: Record<"pictures" | "all", { bytes: number; minutes: string }> = {
@@ -63,8 +63,6 @@ async function draw() {
   }
 }
 
-const read = async () => (await call("cache_info")) as CacheInfo;
-
 /** Read how it stands, and go on with what is missing (after a game update, say). */
 export async function beginCache() {
   await listen<CacheInfo>("game-cache", (e) => {
@@ -72,17 +70,17 @@ export async function beginCache() {
     set(e.payload);
     if (first && e.payload.done < e.payload.total) void draw();
   });
-  set(await read());
+  set(await call("cache_info"));
   // Not while the app is still starting.
   if (info?.mode && info.mode !== "off" && info.game) setTimeout(() => void startCache(), 4000);
 }
 
-const run = async (answer: Promise<Reply<"cache_info">>) => {
+const run = async (answer: Promise<CacheInfo>) => {
   try {
-    set((await answer) as CacheInfo);
+    set(await answer);
   } catch (e) {
     showError(e);
-    set(await read());
+    set(await call("cache_info"));
   }
 };
 export const startCache = (mode?: CacheMode) => run(call("cache_start", { mode: mode ?? null }));
