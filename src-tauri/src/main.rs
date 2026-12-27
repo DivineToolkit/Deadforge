@@ -2304,7 +2304,10 @@ fn retune_physics(state: &AppState, of: u64, models: &[String]) -> Vec<String> {
         let redone = physics::retune(&v, m, &p.settings);
         let written = match redone {
             Ok(Some(x)) => put(state, of, |g| drop(g.phys_edits.insert(m.clone(), x))),
-            Ok(None) => put(state, of, |g| drop(g.phys_edits.remove(m))),
+            Ok(None) => {
+                notes.push(format!("physics of {m} dropped, your settings change nothing in the model as it is now"));
+                put(state, of, |g| drop(g.phys_edits.remove(m)))
+            }
             Err(physics::NotTuned::NoFit(x)) => {
                 notes.push(format!("physics of {m} dropped, it no longer applies: {x}"));
                 put(state, of, |g| drop(g.phys_edits.remove(m)))
@@ -4410,6 +4413,18 @@ mod store_tests {
         let notes = super::retune_physics(&state, 0, &["models/gone.vmdl_c".into()]);
         assert!(state.edits().phys_edits.contains_key("models/gone.vmdl_c"));
         assert!(notes.len() == 1 && notes[0].contains("not tuned again"), "{notes:?}");
+    }
+
+    #[test]
+    fn physics_whose_settings_change_nothing_any_more_is_dropped_with_a_note() {
+        let (_dir, layers) = game_with("retune-none", vec![("models/x.vmdl_c".into(), crate::phys_add::tests::small_model(1))]);
+        let state = super::AppState::default();
+        *super::held(&state.vpk) = Some(layers);
+        let settings = serde_json::from_value(serde_json::json!({ "groups": { "b:gone": { "stiffness": 0.5 } } })).unwrap();
+        super::held(&state.store).phys_edits.insert("models/x.vmdl_c".into(), PhysEdit { bytes: Blob::from_static(b"p"), settings, skipped: 0 });
+        let notes = super::retune_physics(&state, 0, &["models/x.vmdl_c".into()]);
+        assert!(notes.len() == 1 && notes[0].contains("models/x.vmdl_c"), "{notes:?}");
+        assert!(state.edits().phys_edits.is_empty() && super::has_unsaved(&state));
     }
 
     #[test]
