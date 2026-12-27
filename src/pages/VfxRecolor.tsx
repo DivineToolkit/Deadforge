@@ -8,6 +8,7 @@ import ColorPicker from "../components/ColorPicker";
 import ColorChangeWheel from "../components/ColorChangeWheel";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
+import { wasCancelled } from "../lib/jobs";
 import { endsLine, EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, withChanged, type Found } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
@@ -48,7 +49,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [raw, setRaw] = useState<string | null>(null);
   // Effects changed in the mod, by file.
   const [saved, setSaved] = useState<Map<string, Saved>>(new Map());
-  const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string; muted?: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
   const made = useMemo(() => madeText(saved.values()), [saved]);
   const version = `${epoch} ${made}`;
@@ -162,7 +163,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
           (ok.length ? " Save your changes (Ctrl+S), then try it in the game below." : ""),
       });
     } catch (e) {
-      setSaveNote({ ok: false, text: String(e) });
+      setSaveNote(wasCancelled(e) ? { ok: false, muted: true, text: "Recolor cancelled." } : { ok: false, text: String(e) });
     } finally {
       setSaving(false);
       void loadSaved();
@@ -187,7 +188,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
             : "Nothing to hide: these files emit no particles of their own.",
       });
     } catch (e) {
-      setSaveNote({ ok: false, text: String(e) });
+      setSaveNote(wasCancelled(e) ? { ok: false, muted: true, text: "Hiding cancelled." } : { ok: false, text: String(e) });
     } finally {
       setSaving(false);
       void loadSaved();
@@ -470,7 +471,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                         : "Nothing applied yet. The preview alone does not change your mod."}
                   </p>
                   {ending && <p className="muted small">{ending}</p>}
-                  {saveNote && <p className={"small " + (saveNote.ok ? "ok-text" : "vfx-err")}>{saveNote.text}</p>}
+                  {saveNote && <p className={"small " + (saveNote.muted ? "muted" : saveNote.ok ? "ok-text" : "vfx-err")}>{saveNote.text}</p>}
                 </div>
 
                 <div className="vfx-card">

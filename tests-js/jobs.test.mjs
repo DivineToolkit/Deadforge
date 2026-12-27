@@ -129,3 +129,15 @@ test("a cancelled reading of the animations is no error and can be tried again",
   assert.doesNotMatch(page, /(reload|loadHeroes)\(\)[^;]*setErr\(String/);
   assert.match(page, /stopped \? <p className="muted">\{err\} \{tryAgain\}<\/p>/);
 });
+
+test("a recolor that failed or was cancelled is said once, on its page", () => {
+  const last = (outcome) => run([ev(1, 1, 5, false, "a", "recolor"), { ...ev(1, 1, 5, true, "", "recolor"), outcome }])[0];
+  assert.equal(isShown(last("failed"), 0), false);
+  assert.equal(isShown(last("cancelled"), 0), false);
+  assert.equal(jobName("recolor"), "Recolor");
+  const [running] = run([ev(1, 1, 5, false, "a", "recolor")]);
+  assert.equal(isShown(running, SHOW_AFTER), true);
+  const page = readFileSync(new URL("../src/pages/VfxRecolor.tsx", import.meta.url), "utf8");
+  for (const said of ["Recolor cancelled.", "Hiding cancelled."]) assert.ok(page.includes(`wasCancelled(e) ? { ok: false, muted: true, text: "${said}" }`), said);
+  assert.match(page, /saveNote\.muted \? "muted"/);
+});
