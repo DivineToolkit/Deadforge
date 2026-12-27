@@ -1,7 +1,7 @@
 //! Particle edits on small hand-made files, checked as the engine reads them.
 
 use dl_vfx::heat::{heat_vpcf, Stop};
-use s2_kv3::{Compression, Document, Flag, Header, Node, Val, Version, WireType};
+use s2_kv3::{Compression, Document, Flag, Guid, Header, Node, Val, Version, WireType};
 use s2_particle::typed::{Color, ColorValue, FloatSource, GradientStop, Value, VecInput};
 use s2_particle::{Format, List, ParticleFile};
 use s2_resource::{FourCC, ResourceBuf};
@@ -313,4 +313,12 @@ fn the_written_heat_operator_is_what_the_game_stores() {
             },
         })
     );
+}
+
+#[test]
+fn a_file_of_a_newer_game_says_so() {
+    let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::DATA, Document::new(header, class("CParticleSystemDefinition", vec![])).encode().unwrap()).unwrap();
+    assert!(dl_vfx::scan_vpcf(&buf.encode()).unwrap_err().to_string().contains("newer version of the game"));
 }

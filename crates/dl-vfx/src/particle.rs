@@ -6,7 +6,7 @@ use s2_kv3::{Path, Seg};
 use s2_particle::schema::schema;
 use s2_particle::typed::{Color, ColorSite, ColorValue, Value};
 use s2_particle::validate::{validate, Rule};
-use s2_particle::{List, ParticleFile};
+use s2_particle::{Error, Format, List, ParticleFile};
 
 use crate::{Scale, Slot, VfxError};
 
@@ -28,7 +28,12 @@ const WHOLE: [Rule; 3] = [Rule::UnknownClass, Rule::Unflagged, Rule::TooDeep];
 /// The file converted as the engine loads it; refused when the engine would refuse it whole.
 pub fn open(bytes: &[u8]) -> Result<ParticleFile, VfxError> {
     let mut f = ParticleFile::read(bytes).map_err(VfxError::unread)?;
-    f.upgrade().map_err(VfxError::unread)?;
+    f.upgrade().map_err(|e| match e {
+        Error::Unconvertible(Format::Unknown(_)) => {
+            VfxError::Refused("it was made by a newer version of the game than this version of the app knows. Look for an update of the app".into())
+        }
+        e => VfxError::unread(e),
+    })?;
     if let Some(p) = validate(&f, None).errors().find(|p| WHOLE.contains(&p.rule)) {
         let unknown = f.system().all_functions().into_iter().find(|x| x.path() == p.path && schema().class(x.class()).is_none());
         if let Some(x) = unknown {

@@ -140,6 +140,7 @@ const NO_REASON = [
   "the water below {whose}",
   "what the effect plays on",
   "{path} cannot be run: {e}",
+  "{path} was made by a newer version of the game than this version of the app knows. Look for an update of the app.",
 ];
 
 test("the rules and the sentences of the backend still fit", (t) => {

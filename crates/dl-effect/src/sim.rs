@@ -281,8 +281,8 @@ impl Source {
 }
 
 impl Program {
-    pub fn build(file: &ParticleFile) -> Result<Program, String> {
-        engine::Program::build(file).map(|p| Program(Arc::new(p), None)).map_err(|e| e.to_string())
+    pub fn build(file: &ParticleFile) -> Result<Program, engine::SimError> {
+        engine::Program::build(file).map(|p| Program(Arc::new(p), None))
     }
 
     /// `load` gives the snapshot of a path.

@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use s2_particle::snapshot::Snapshot;
 use s2_particle::typed::{FloatSource, Value};
-use s2_particle::{Entry, List, ParticleFile};
+use s2_particle::{Entry, Format, List, ParticleFile};
 use s2_particle_sim::draw::{CableSettings, Feathering, LightKind, ModelSettings};
 use s2_particle_sim::model::ModelSequence;
+use s2_particle_sim::SimError;
 
 use crate::body::Body;
 use crate::clips::Clips;
@@ -100,6 +101,16 @@ struct Opened {
 
 fn read(path: &str, files: &dyn Files) -> Result<ParticleFile, String> {
     ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))
+}
+
+/// Why the effect does not run.
+pub(crate) fn unrun(path: &str, e: SimError) -> String {
+    match e {
+        SimError::File(s2_particle::Error::Unconvertible(Format::Unknown(_))) => {
+            format!("{path} was made by a newer version of the game than this version of the app knows. Look for an update of the app.")
+        }
+        e => format!("{path} cannot be run: {e}"),
+    }
 }
 
 fn snapshot(path: &str, files: &dyn Files) -> Option<Snapshot> {
@@ -367,7 +378,7 @@ impl Effect {
     /// Reads `path`. Without `tables` the effect is only described; `why` says why there are none.
     pub fn open(path: &str, files: Arc<dyn Files>, tables: Option<Tables>, why: Option<String>, role: Role<'_>) -> Result<Effect, String> {
         let file = read(path, &*files)?;
-        let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?.with_snapshot(|path| snapshot(path, &*files));
+        let program = Program::build(&file).map_err(|e| unrun(path, e))?.with_snapshot(|path| snapshot(path, &*files));
         let shown = role.on.and_then(|h| h.as_shown(program.configurations(), role.configuration().unwrap_or(CONFIGURATION)));
         let role = Role { on: shown.as_ref().or(role.on), ..role };
         let mut stock = Stock::new(&*files, role.on);

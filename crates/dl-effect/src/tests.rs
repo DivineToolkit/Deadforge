@@ -729,6 +729,15 @@ fn a_broken_file_is_an_error() {
 }
 
 #[test]
+fn an_effect_of_a_newer_game_says_so() {
+    let unknown = effect_of(u8::MAX, burst(1, GLOW));
+    let f = Memory([(PATH.to_owned(), unknown)].into());
+    let whole = crate::tree(PATH, &f).unwrap_err();
+    let one = Effect::open(PATH, Arc::new(f), Some(Tables::stand_in()), None, Role::default()).err().unwrap();
+    assert!(whole == one && one.contains("newer version of the game") && one.contains(PATH), "{whole} {one}");
+}
+
+#[test]
 fn a_renderer_the_page_cannot_draw_is_missing() {
     let part = |index, state| Part { index, class: "C_OP_RenderNew".into(), state, reasons: Vec::new(), runs: Runs::Always, settings: Vec::new() };
     let mut parts = [part(0, PartState::Exact), part(1, PartState::Exact), part(2, PartState::Off)];

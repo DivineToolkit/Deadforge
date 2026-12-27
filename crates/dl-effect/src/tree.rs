@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::info::{Child, Counts, PartState, Plays};
 use crate::look::{self, Look};
-use crate::open::{child, judge_drawing, lower, mark_undrawn, mark_unseen, DARK};
+use crate::open::{child, judge_drawing, lower, mark_undrawn, mark_unseen, unrun, DARK};
 use crate::sim::Program;
 use crate::Files;
 
@@ -48,7 +48,7 @@ struct Glance {
 
 fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
     let file = ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))?;
-    let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
+    let program = Program::build(&file).map_err(|e| unrun(path, e))?;
     let mut lists = program.lists(&file, &[]);
     let drawers = program.drawers();
     let solids: Vec<usize> = program.solids().collect();
