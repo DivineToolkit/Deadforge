@@ -476,7 +476,7 @@ fn typed_color(c: &[u8]) -> Result<t::Color, ValueError> {
     match *c {
         [r, g, b] => Ok(t::Color::rgb(r, g, b)),
         [r, g, b, a] => Ok(t::Color::rgba(r, g, b, a)),
-        _ => Err(ValueError::OutOfRange { what: "a colour", value: format!("of {} numbers", c.len()) }),
+        _ => Err(ValueError::OutOfRange { what: "a color", value: format!("of {} numbers", c.len()) }),
     }
 }
 

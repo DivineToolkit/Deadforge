@@ -221,8 +221,8 @@ fn unmet(path: &str, host: &ParticleFile, child: &str, files: &dyn Files) -> Opt
     let needs = new.needs();
     let open: Vec<_> = needs.iter().filter(|n| n.is_open() && n.point != 0 && !given.contains(&n.point)).collect();
     let what = match (open.iter().any(|n| !n.is_value()), open.iter().any(|n| n.is_value())) {
-        (true, true) => "where to be and how big or what colour to be",
-        (false, true) => "how big or what colour to be",
+        (true, true) => "where to be and how big or what color to be",
+        (false, true) => "how big or what color to be",
         _ => "where to be",
     };
     let open: Vec<usize> = open.iter().map(|n| n.point).collect();

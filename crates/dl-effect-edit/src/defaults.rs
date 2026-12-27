@@ -9,7 +9,7 @@ enum Own {
     On(bool),
     Whole(i64),
     Number(f64),
-    /// The colour white.
+    /// The color white.
     White,
     Empty,
 }

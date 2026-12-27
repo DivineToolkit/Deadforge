@@ -137,7 +137,7 @@ pub fn code_point(point: i64) -> Option<&'static str> {
     Some(match point {
         0 => "the place of the effect",
         1 => "the hero's ability attachment or, for an effect at a place, numbers with the radius in x",
-        15 | 16 | 60..=62 => "colours and switches",
+        15 | 16 | 60..=62 => "colors and switches",
         30 => "an end of a beam",
         32 => "the radius of an aura",
         _ => return None,

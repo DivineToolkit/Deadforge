@@ -167,7 +167,7 @@ fn holds(ty: Type) -> String {
         Type::AttributeIndex => "the number of a particle value",
         Type::Float32 => "a number the game can hold",
         Type::Vector | Type::QAngle => "three numbers the game can hold",
-        Type::Color => "a colour",
+        Type::Color => "a color",
         Type::String | Type::NamedValueRef => "a text without special signs",
         Type::FixedString(n) => return format!("This must be a text of at most {} letters.", n.saturating_sub(1)),
         Type::Resource(_) => "the name of a file",
