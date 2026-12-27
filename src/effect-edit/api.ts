@@ -6,7 +6,7 @@ import { invokeGroup } from "../lib/edits";
 import { dropText, dropTitle } from "./changes.ts";
 import type { CopyPlan, End, PointFix } from "./copying.ts";
 import type { Slot, StandIn } from "./slots.ts";
-import type { Piece, Taken } from "./taken.ts";
+import { above, type Piece, type Taken } from "./taken.ts";
 import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Places, type PlainTexture, type Setting, type Shape } from "./model.ts";
 
 /** Asks before anything a creator changed is lost. */
@@ -68,10 +68,10 @@ export type Made = { path: string; notes: string[] };
 export const makeOwn = (root: string, place: number[]) => editCall<Made>("effect_edit_own", { root, place });
 /** Duplicates an emitter that `path` starts, with a file of its own; the answer's `path` is empty where both must share one. */
 export const duplicateEmitter = (path: string, target: On) => editCall<Made>("effect_edit_duplicate", { path, target });
-/** What copying `from` below `path` brings and needs. `root`: the effect `path` plays in; `above`: what starts `from` now, and `higher` what starts that. */
-export const planBorrow = (path: string, from: Taken, root: string) => call<CopyPlan>("effect_edit_borrow_plan", { path, from: from.path, root, above: from.above, higher: from.higher, piece: from.piece?.id });
+/** What copying `from` below `path` brings and needs. `root`: the effect `path` plays in; `above`: what starts `from` now. */
+export const planBorrow = (path: string, from: Taken, root: string) => call<CopyPlan>("effect_edit_borrow_plan", { path, from: from.path, root, above: above(from), ways: from.ways, piece: from.piece?.id });
 /** Copies the emitter `from` with all below it into the mod, started by the emitter `path`. */
-export const borrow = (path: string, from: Taken, points: PointFix[], atEnd: boolean, end: End | null) => editCall<Made>("effect_edit_borrow", { path, from: from.path, above: from.above, points, atEnd, end, piece: from.piece?.id });
+export const borrow = (path: string, from: Taken, points: PointFix[], atEnd: boolean, end: End | null) => editCall<Made>("effect_edit_borrow", { path, from: from.path, above: above(from), points, atEnd, end, piece: from.piece?.id });
 
 /** Makes an effect of the mod that draws nothing yet. */
 export const newEffect = (name: string) => editCall<Made>("effect_new", { name });

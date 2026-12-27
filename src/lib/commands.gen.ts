@@ -174,6 +174,7 @@ export type CopyNeed = {
   fixed: [number, number, number] | null;
   filed: boolean;
   ends: number[];
+  flies: boolean;
   best: Fix;
 };
 export type CopyPlan = {
@@ -1194,7 +1195,7 @@ export interface Commands {
   effect_delete: { args: { path: string; drop?: boolean | null }; reply: null };
   effect_edit_apply: { args: { path: string; label: string; ops: OpArg[]; drop?: boolean | null }; reply: Applied };
   effect_edit_borrow: { args: { path: string; from: string; above?: string | null; points?: PointFix[] | null; atEnd?: boolean | null; end?: End | null; piece?: string | null }; reply: Made };
-  effect_edit_borrow_plan: { args: { path: string; from: string; root?: string | null; above?: string | null; higher?: string[] | null; piece?: string | null }; reply: Before };
+  effect_edit_borrow_plan: { args: { path: string; from: string; root?: string | null; above?: string | null; ways?: string[][] | null; piece?: string | null }; reply: Before };
   effect_edit_duplicate: { args: { path: string; target: On }; reply: Made };
   effect_edit_fields: { args: { path: string; at: At }; reply: FieldView[] };
   effect_edit_first_ops: { args: { path: string }; reply: Op[] };

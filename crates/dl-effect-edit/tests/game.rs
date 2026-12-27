@@ -715,12 +715,12 @@ fn a_beam_that_its_file_has_no_length_for_takes_that_of_its_effect() {
     let host = names.iter().find(|n| n.ends_with("/abrams_charge.vpcf_c")).unwrap();
     let above = "particles/abilities/ghost/ghost_life_drain.vpcf_c";
     let branch = Branch::read("particles/abilities/ghost/ghost_life_drain_beam.vpcf_c", &game, "").unwrap();
-    let end = |above: &[String]| {
+    let end = |above: &[Vec<String>]| {
         let plan = branch.plan(&Host { path: host, root: host }, above, &game, "").unwrap();
         let n = plan.needs.into_iter().find(|n| n.point == 1).unwrap();
         (n.fixed.unwrap(), n.ends)
     };
-    assert_eq!(end(&[above.into()]), ([-500.0, 0.0, 0.0], vec![0]));
+    assert_eq!(end(&[vec![above.into()]]), ([-500.0, 0.0, 0.0], vec![0]));
     assert_eq!(end(&[]), ([-1.0; 3], vec![0]), "so the page warns");
 }
 

@@ -78,7 +78,9 @@ test("the sheet says what becomes of each control point", () => {
   const place = need({ is_value: false, ends: [0] });
   assert.match(fixText(place, { fix: "fixed", value: [-1, -1, -1] }, "hat").text, /only 1\.7 inches from the place of the effect, .* almost no length/);
   for (const x of [-500, 150, 20]) assert.equal(fixText(place, { fix: "fixed", value: [x, 0, 0] }, "hat").ok, true);
-  assert.match(fixText(place, here, "hat").text, /no length/);
+  assert.match(fixText(place, here, "hat").text, /beam or chain between them has no length/);
+  assert.match(fixText({ ...place, flies: true }, here, "hat").text, /same place as the place of the effect, so the particles that fly between them have no way to go and may not show/);
+  assert.match(fixText({ ...place, flies: true }, { fix: "fixed", value: [3, 0, 0] }, "hat").text, /only 3 inches .* almost no way to go/);
   assert.deepEqual([fixText(place, here, "hat").ok, fixText(place, guess, "hat").ok, fixText({ ...place, ends: [] }, here, "hat").ok], [false, true, true]);
   assert.match(fixText(need({ clash: true }), same, "hat").text, /“hat” has something else than numbers at this point/);
   assert.match(fixText(need(), { fix: "renumber", to: 3 }, "hat").text, /control point 3 of “hat”/);

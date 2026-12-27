@@ -326,7 +326,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           </p>
         </div>
       )}
-      {library && <EmitterLibrary files={files} known={known} fault={indexFault} read={read} into={tree ? effectName(tree.path) : null} take={(from) => setSheet({ from, place: library.place })} open={openPath} close={() => setLibrary(null)} />}
+      {library && <EmitterLibrary files={files} known={known} named={named} fault={indexFault} read={read} into={tree ? effectName(tree.path) : null} take={(from) => setSheet({ from, place: library.place })} open={openPath} close={() => setLibrary(null)} />}
       {sheet && tree && (
         <CopySheet
           from={sheet.from}

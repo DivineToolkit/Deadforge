@@ -1,5 +1,6 @@
 //! Taking an emitter with everything below it from another effect: what comes along, what it needs, and the files.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use s2_particle::typed::{EnumValue, TransformInput, Value, ValueError, VecInput};
@@ -82,6 +83,8 @@ pub struct CopyNeed {
     pub filed: bool,
     /// The other ends of a beam that has one here, 0 for the place of the effect.
     pub ends: Vec<i64>,
+    /// Particles fly from one of them to the other, and nothing is drawn between.
+    pub flies: bool,
     pub best: Fix,
 }
 
@@ -140,9 +143,10 @@ pub fn draws(path: &str, files: &dyn Files, hidden: impl Fn(&str) -> bool) -> bo
 
 /// Inches between the ends of a beam that cannot be seen as one. The page's `SHORT` is the same.
 const SHORT: f64 = 20.0;
-/// What draws from particle to particle, or sends them from where they are to a point: all places its emitter reads can
-/// be ends.
-const JOINS: [&str; 3] = ["C_OP_RenderRopes", "C_OP_RenderCables", "C_INIT_MoveBetweenPoints"];
+/// What draws from particle to particle: all places its emitter reads can be ends.
+const JOINS: [&str; 2] = ["C_OP_RenderRopes", "C_OP_RenderCables"];
+/// What sends particles from where they are to a point, so the same goes for it.
+const FLIES: [&str; 1] = ["C_INIT_MoveBetweenPoints"];
 
 fn apart(a: [f64; 3], b: [f64; 3]) -> bool {
     a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt() >= SHORT
@@ -159,9 +163,12 @@ fn ends(effect: &Effect, all: &[Need], need: &Need) -> Vec<i64> {
     if !one_part.is_empty() {
         return one_part;
     }
-    let joins =
-        |i: usize| effect.systems().get(i).is_some_and(|s| s.program.report().functions.iter().any(|f| !f.disabled && JOINS.contains(&f.class.as_str())));
-    with(&|a, b| a.system == b.system && joins(a.system))
+    with(&|a, b| a.system == b.system && (has_any(effect, a.system, &JOINS) || has_any(effect, a.system, &FLIES)))
+}
+
+/// Whether a part of these classes is on in a system.
+fn has_any(effect: &Effect, system: usize, classes: &[&str]) -> bool {
+    effect.systems().get(system).is_some_and(|s| s.program.report().functions.iter().any(|f| !f.disabled && classes.contains(&f.class.as_str())))
 }
 
 /// Where a configuration has a point, as seen from the effect.
@@ -271,17 +278,20 @@ impl Branch {
         host.iter().filter(|(to, t)| t.fits(need).is_some() && !used.contains(*to) && follows(**to)).map(|(to, _)| *to).collect()
     }
 
-    /// What a point had where the emitter was made; a place as seen from the effect. For a beam whose own files have
-    /// all `ends` together, those `above` it, the nearest first, tell where they are.
-    fn filed(&self, need: &Need, ends: &[i64], above: &[ParticleFile]) -> Option<[f64; 3]> {
-        let of = |f: &ParticleFile| Program::build(f).map_or(Vec::new(), |p| p.configurations().to_vec());
-        let own: Vec<Configuration> = self.files.iter().flat_map(|(_, f)| of(f)).collect();
+    /// What a point had where the emitter was made; a place as seen from the effect. The game goes by the topmost file
+    /// alone, so for a beam those are asked first, then its own files, then what is between.
+    fn filed<'a>(&self, need: &Need, ends: &[i64], above: impl FnOnce() -> &'a Above) -> Option<[f64; 3]> {
+        let own: Vec<Configuration> = self.files.iter().flat_map(|(_, f)| configurations(f)).collect();
         let long = |c: &Configuration| {
             let here = seen(c, need.point)?;
             let far = |p: &i64| usize::try_from(*p).ok().and_then(|p| seen(c, p)).is_some_and(|there| apart(here, there));
             ends.iter().any(far).then_some(here)
         };
-        let beam = own.iter().find_map(long).or_else(|| above.iter().find_map(|f| of(f).iter().find_map(long)));
+        let of_beam = || {
+            let Above { tops, between } = above();
+            tops.iter().chain(&own).chain(between).find_map(long)
+        };
+        let beam = if ends.is_empty() { None } else { of_beam() };
         beam.or_else(|| Self::filed_in(own, need)).filter(|at| *at != [0.0; 3])
     }
 
@@ -316,16 +326,17 @@ impl Branch {
         steered.then(|| report.free_group(0))
     }
 
-    /// What copying it below `host` brings and needs; `above` is what starts it where it comes from, then what
-    /// starts that, and so on.
-    pub fn plan(&self, host: &Host<'_>, above: &[String], files: &dyn Files, lead: &str) -> Result<CopyPlan, Refusal> {
+    /// What copying it below `host` brings and needs. `ways` lead up to it where it comes from, the likeliest first: each
+    /// has what starts it, then what starts that, and so on.
+    pub fn plan(&self, host: &Host<'_>, ways: &[Vec<String>], files: &dyn Files, lead: &str) -> Result<CopyPlan, Refusal> {
         let (from, first) = self.files.first().ok_or_else(|| Why::plain("It is empty.").refuse(lead))?;
         let name = from.as_str();
         let effect = load(name, files).ok_or_else(|| Why::plain("The emitter cannot be read as a whole.").refuse(lead))?;
         let own_group = first.system().get(GROUP).and_then(|n| n.as_i64()).unwrap_or(0);
         let there = self.supply(host, self.group(host.path, files).unwrap_or(own_group), files);
+        let above = ways.first().map_or(&[][..], Vec::as_slice);
         let was = given_by(above, own_group as i32, files);
-        let starters: Vec<ParticleFile> = above.iter().filter_map(|a| read(&files.read(a)?).ok()).collect();
+        let starters = OnceCell::new();
         let all = effect.needs();
         let mut needs = Vec::new();
         for n in all.iter().filter(|n| n.is_open() && n.point != 0) {
@@ -344,7 +355,8 @@ impl Branch {
             by.dedup();
             let has = there.get(&point).and_then(|t| t.fits(n));
             let ends = ends(&effect, &all, n);
-            let filed = self.filed(n, &ends, &starters).filter(|_| !carried);
+            let among = |classes: &[&str]| n.uses.iter().any(|u| has_any(&effect, u.system, classes));
+            let filed = self.filed(n, &ends, || starters.get_or_init(|| Above::read(ways, files))).filter(|_| !carried);
             let fixed = (!carried).then(|| filed.unwrap_or_else(|| Self::usual(n)));
             let best = match fixed {
                 Some(value) if has.is_none() => Fix::Fixed { value },
@@ -363,6 +375,7 @@ impl Branch {
                 others: self.others(n, &there),
                 fixed,
                 filed: filed.is_some(),
+                flies: !ends.is_empty() && among(&FLIES) && !among(&JOINS),
                 ends,
                 best,
             });
@@ -517,6 +530,29 @@ fn sets_of(effect: &Effect, at: usize, group: i64) -> Vec<(i64, Holds)> {
         all.extend(if known.is_empty() { vec![Holds::Numbers, Holds::Place] } else { known }.into_iter().map(|h| (point, h)));
     }
     all
+}
+
+fn configurations(f: &ParticleFile) -> Vec<Configuration> {
+    Program::build(f).map_or(Vec::new(), |p| p.configurations().to_vec())
+}
+
+/// Where the files above an emitter have their control points.
+struct Above {
+    tops: Vec<Configuration>,
+    between: Vec<Configuration>,
+}
+
+impl Above {
+    /// Each file once, those nearer to the top first.
+    fn read(ways: &[Vec<String>], files: &dyn Files) -> Above {
+        let mut seen = BTreeSet::new();
+        let mut of = |path: &String| {
+            let file = seen.insert(path.clone()).then(|| read(&files.read(path)?).ok()).flatten();
+            file.map_or(Vec::new(), |f| configurations(&f))
+        };
+        let tops = ways.iter().filter_map(|w| w.last()).flat_map(&mut of).collect();
+        Above { tops, between: ways.iter().flat_map(|w| w.iter().rev().skip(1)).flat_map(&mut of).collect() }
+    }
 }
 
 /// The control points that those above an emitter set for it, the nearest of them first.

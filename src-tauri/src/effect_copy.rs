@@ -297,21 +297,21 @@ pub(super) fn from_a_mod<'a>(view: &View, mut paths: impl Iterator<Item = &'a st
 }
 
 /// What copying the emitter `from` below `path` would bring and need. `root`: the effect `path` plays in; `above`: what
-/// starts `from` where it comes from; `higher`: what starts that, and so on.
+/// starts `from` where it comes from; `ways`: all known ways up from `from`, each from what starts it to the top.
 #[tauri::command(async)]
 pub fn effect_edit_borrow_plan(
     path: String,
     from: String,
     root: Option<String>,
     above: Option<String>,
-    higher: Option<Vec<String>>,
+    ways: Option<Vec<Vec<String>>>,
     piece: Option<String>,
     state: State<AppState>,
 ) -> Result<Before, Refusal> {
     let (now, branch, saved) = branch(&state, &path, &from, piece.as_deref())?;
     let host = Host { path: &path, root: root.as_deref().unwrap_or(&path) };
-    let above: Vec<String> = above.into_iter().flat_map(|a| std::iter::once(a).chain(higher.clone().unwrap_or_default())).collect();
-    let plan = branch.plan(&host, &above, &With(&now.files, &saved), NOT_ADDED)?;
+    let ways = ways.unwrap_or_else(|| above.into_iter().map(|a| vec![a]).collect());
+    let plan = branch.plan(&host, &ways, &With(&now.files, &saved), NOT_ADDED)?;
     let of_mod = match &piece {
         Some(id) => effect_pieces::is_of_a_mod(&state, id),
         None => from_a_mod(now.files.view(), branch.paths()),

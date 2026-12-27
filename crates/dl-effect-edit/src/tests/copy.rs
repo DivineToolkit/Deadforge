@@ -63,7 +63,7 @@ fn reads(f: &ParticleFile) -> Vec<i64> {
 fn a_plan_says_what_comes_along_and_what_is_needed() {
     let m = theirs();
     let host = Host { path: HOST, root: HOST };
-    let p = Branch::read(FROM, &m, LEAD).unwrap().plan(&host, &["particles/source.vpcf_c".to_owned()], &m, LEAD).unwrap();
+    let p = Branch::read(FROM, &m, LEAD).unwrap().plan(&host, &[vec!["particles/source.vpcf_c".to_owned()]], &m, LEAD).unwrap();
     assert_eq!(p.files, [FROM, BELOW]);
     assert_eq!((p.delay, p.end_cap, p.draws_nothing), (0.5, true, true));
     let needs: Vec<_> = p.needs.iter().map(|n| (n.point, n.is_value, n.host, n.others.clone())).collect();
@@ -190,7 +190,7 @@ fn beam_ends(from: i64, to: i64, own: &[(i64, [f64; 3])], above: &[(i64, [f64; 3
     let mut f = file(&[], &["particles/theirs.vpcf"]);
     starts_at(&mut f, above);
     m.0.insert(ABOVE.into(), f.write().unwrap());
-    let plan = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, &[ABOVE.to_owned()], &m, LEAD).unwrap();
+    let plan = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, &[vec![ABOVE.to_owned()]], &m, LEAD).unwrap();
     plan.needs.into_iter().map(|n| (n.point, n.fixed.unwrap(), n.ends)).collect()
 }
 
@@ -201,7 +201,9 @@ fn along(x: f64) -> [f64; 3] {
 #[test]
 fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
     let own = [(0, [0.0, 0.0, 50.0]), (5, [1000.0, 0.0, 50.0])];
-    assert_eq!(beam_ends(0, 5, &own, &[(0, along(300.0)), (5, along(0.0))]), [(5, along(1000.0), vec![0])], "as seen from the effect");
+    assert_eq!(beam_ends(0, 5, &own, &[]), [(5, along(1000.0), vec![0])], "as seen from the effect");
+    assert_eq!(beam_ends(0, 5, &own, &[(5, along(0.0))]), [(5, along(1000.0), vec![0])]);
+    assert_eq!(beam_ends(0, 5, &own, &[(0, along(300.0)), (5, along(0.0))]), [(5, along(-300.0), vec![0])], "the game goes by the top one");
     // Both ends in one place, as many files have it, are no length. What starts it tells more.
     let own = [(0, [1.0; 3]), (5, [0.0; 3])];
     assert_eq!(beam_ends(0, 5, &own, &[]), [(5, [-1.0; 3], vec![0])]);
@@ -211,9 +213,10 @@ fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
 }
 
 #[test]
-fn what_starts_the_starter_tells_too() {
+fn all_that_start_it_tell_and_the_top_one_first() {
     const MID: &str = "particles/source.vpcf_c";
     const TOP: &str = "particles/top.vpcf_c";
+    const LONG: &str = "particles/long.vpcf_c";
     let mut m = theirs();
     m.0.insert(FROM.into(), beam(0, 5).write().unwrap());
     let mut mid = file(&[], &["particles/theirs.vpcf"]);
@@ -223,13 +226,19 @@ fn what_starts_the_starter_tells_too() {
     starts_at(&mut top, &[(0, along(0.0)), (5, along(700.0))]);
     writes(&mut top, 5, at(0));
     m.0.insert(TOP.into(), top.write().unwrap());
-    let need = |above: &[&str]| {
-        let above: Vec<String> = above.iter().map(|a| (*a).to_owned()).collect();
-        let n = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, &above, &m, LEAD).unwrap().needs.remove(0);
+    let mut long = file(&[], &["particles/theirs.vpcf"]);
+    starts_at(&mut long, &[(0, along(0.0)), (5, along(400.0))]);
+    m.0.insert(LONG.into(), long.write().unwrap());
+    let need = |ways: &[&[&str]]| {
+        let ways: Vec<Vec<String>> = ways.iter().map(|w| w.iter().map(|a| (*a).to_owned()).collect()).collect();
+        let n = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, &ways, &m, LEAD).unwrap().needs.remove(0);
         (n.fixed.unwrap(), n.was_set)
     };
-    assert_eq!(need(&[MID]), ([0.0; 3], false));
-    assert_eq!(need(&[MID, TOP]), (along(700.0), true));
+    assert_eq!(need(&[&[MID]]), ([0.0; 3], false));
+    assert_eq!(need(&[&[MID, TOP]]), (along(700.0), true));
+    assert_eq!(need(&[&[LONG, TOP]]).0, along(700.0), "the game uses the top one alone");
+    assert_eq!(need(&[&[LONG, MID]]).0, along(400.0), "better than no length");
+    assert_eq!(need(&[&[MID], &[MID, TOP], &[LONG]]), (along(700.0), false), "another way up knows it");
 }
 
 #[test]
@@ -239,15 +248,20 @@ fn particles_that_fly_to_a_point_need_a_way_to_go() {
     f.function_mut(List::Initializers, 1).unwrap().set("m_nEndControlPointNumber", &Value::Int(5)).unwrap();
     m.0.insert(FROM.into(), f.write().unwrap());
     let n = plan(&m).needs.remove(0);
-    assert_eq!((n.point, n.ends), (5, vec![0]), "they begin at the effect");
+    assert_eq!((n.point, n.ends, n.flies), (5, vec![0], true), "they begin at the effect");
+    f.insert_function(List::Renderers, 0, "C_OP_RenderRopes").unwrap();
+    m.0.insert(FROM.into(), f.write().unwrap());
+    let n = plan(&m).needs.remove(0);
+    assert_eq!((n.ends, n.flies), (vec![0], false), "a rope is between them too");
 }
 
 #[test]
 fn a_beam_between_two_other_points_is_measured_between_them() {
-    // A near end is right as it is, whatever starts it says.
+    // A near end is right as it is, when nothing above says otherwise.
     let own = [(0, along(0.0)), (1, along(5.0)), (2, along(500.0))];
     let above = [(0, along(0.0)), (1, along(200.0)), (2, along(900.0))];
-    assert_eq!(beam_ends(1, 2, &own, &above), [(1, along(5.0), vec![2]), (2, along(500.0), vec![1])]);
+    assert_eq!(beam_ends(1, 2, &own, &[]), [(1, along(5.0), vec![2]), (2, along(500.0), vec![1])]);
+    assert_eq!(beam_ends(1, 2, &own, &above), [(1, along(200.0), vec![2]), (2, along(900.0), vec![1])]);
     // Together, though far from the effect: both ends come from above, or stay.
     let own = [(0, along(0.0)), (1, along(100.0)), (2, along(100.0))];
     assert_eq!(beam_ends(1, 2, &own, &above), [(1, along(200.0), vec![2]), (2, along(900.0), vec![1])]);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ALL_SHOWN, allShown, isShown, placeKey, toggled } from "../src/effects/shown.ts";
-import { homesOf, isKind, leftOut, namesClass, placeIn, readIndex, rowsOf, startersAbove, takenAt, wayTo } from "../src/effects/tree.ts";
+import { homesOf, isKind, leftOut, namesClass, placeIn, readIndex, rowsOf, takenAt, waysUp, wayTo } from "../src/effects/tree.ts";
 
 const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, delay: 0, counts: {}, draws: [], plays: "fully", children, ...more });
 const root = node("a", [node("b", [node("c"), node("d", [node("g", [], { end_cap: true })], { end_cap: true })]), node("e", [node("f")], { disabled: true })]);
@@ -48,10 +48,18 @@ test("a class is found by its full name or its short one", () => {
 });
 
 test("a taken emitter knows all that starts it", () => {
-  assert.deepEqual(takenAt(root, [0, 0]), { path: "c", above: wayTo(root, [0])[1].path, higher: [root.path] });
-  assert.deepEqual(takenAt(root, []), { path: root.path, above: undefined, higher: [] });
-  const known = new Map(Object.entries({ kid: ["mid"], mid: ["top", "x"], top: ["mid"] }).map(([p, parents]) => [p, { classes: [], plays: "fully", parents }]));
-  assert.deepEqual([startersAbove("kid", known), startersAbove("top", known), startersAbove(undefined, known), startersAbove("kid", null)], [["mid", "top"], ["mid", "x"], [], []]);
+  assert.deepEqual(takenAt(root, [0, 0]), { path: "c", ways: [["b", "a"]] });
+  assert.deepEqual(takenAt(root, []), { path: "a", ways: [] });
+});
+
+test("one from the library knows every way up", () => {
+  const all = { kid: ["mid", "side"], twin: ["far"], mid: ["top", "loop"], side: ["cast"], loop: ["mid"], cast: ["set"], top: [], set: [], far: [] };
+  const known = new Map(Object.entries(all).map(([p, parents]) => [p, { classes: [], plays: "fully", parents }]));
+  const ways = waysUp(["kid", "twin"], known, new Set(["cast"]));
+  assert.deepEqual(ways, [["side", "cast"], ["mid", "top"], ["mid", "loop"], ["side", "cast", "set"], ["far"]], "what an ability names first");
+  assert.deepEqual([waysUp(["top"], known, new Set(["top"])), waysUp(["kid"], null, new Set())], [[], []]);
+  known.set("spark", { classes: [], plays: "fully", parents: Array.from({ length: 500 }, (_, i) => `e${i}`) });
+  assert.equal(waysUp(["spark"], known, new Set()).length, 40);
 });
 
 test("what only others start plays inside the likeliest of them", () => {

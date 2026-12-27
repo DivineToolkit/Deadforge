@@ -57,20 +57,29 @@ export function homesOf(path: string, known: Map<string, Known>, named: Set<stri
 }
 
 /** An emitter of an open effect, with what starts it there. */
-export function takenAt(root: Node, place: number[]): { path: string; above?: string; higher: string[] } {
-  const [node, above, ...higher] = wayTo(root, place).map((n) => n.path).reverse();
-  return { path: node, above, higher };
+export function takenAt(root: Node, place: number[]): { path: string; ways: string[][] } {
+  const [path, ...way] = wayTo(root, place).map((n) => n.path).reverse();
+  return { path, ways: way.length ? [way] : [] };
 }
 
-/** One way up from `path` in the game, the nearest first: what starts it, what starts that, and so on. */
-export function startersAbove(path: string | undefined, known: Map<string, Known> | null): string[] {
-  const way: string[] = [];
-  for (let at = path; at; ) {
-    const next: string | undefined = known?.get(at)?.parents.find((p) => p !== path && !way.includes(p));
-    if (next) way.push(next);
-    at = next;
-  }
-  return way;
+/** More are not asked for the length of a beam. */
+const MOST_WAYS = 40;
+/** The ways up from files that hold the same emitter, each from what starts it to the top. Every effect above is on one;
+ *  those of the first file come first, and of each file those from an effect that an ability names. */
+export function waysUp(paths: string[], known: Map<string, Known> | null, named: Set<string>): string[][] {
+  const of = (path: string) => {
+    const below = new Map<string, string | null>([[path, null]]);
+    // A map also goes over what is added meanwhile.
+    for (const [p] of below) for (const above of known?.get(p)?.parents ?? []) if (!below.has(above)) below.set(above, p);
+    const inner = new Set(below.values());
+    const tops = [...below.keys()].filter((p) => p !== path && (named.has(p) || !inner.has(p)));
+    return [...tops.filter((p) => named.has(p)), ...tops.filter((p) => !named.has(p))].map((top) => {
+      const way: string[] = [];
+      for (let p: string | null | undefined = top; p && p !== path; p = below.get(p)) way.unshift(p);
+      return way;
+    });
+  };
+  return paths.flatMap(of).slice(0, MOST_WAYS);
 }
 
 /** Where the effect at `root` plays `path` before it is told to end; null when it does not. */

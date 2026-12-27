@@ -30,6 +30,8 @@ export type CopyNeed = {
   filed: boolean;
   /** The other ends of a beam that has one here, 0 for the place of the effect. */
   ends: number[];
+  /** Particles fly from one of them to the other. */
+  flies: boolean;
   best: Fix;
 };
 /** `fade`: what lives plays out; `clear` and `cut`: it goes at once. Shape of `crates/dl-effect-edit/src/ending.rs`. */
@@ -78,8 +80,10 @@ export function fixText(n: CopyNeed, fix: Fix, into: string, fixes: Record<numbe
     const near = tooNear(n, fix.value, fixes);
     if (near) {
       const other = near.point === 0 ? "the place of the effect" : `control point ${near.point}`;
-      const where = near.far === 0 ? `This is the same place as ${other}, so the beam or chain between them has no length` : `This is only ${Number(near.far.toFixed(1))} inches from ${other}, so the beam or chain between them has almost no length`;
-      return { ok: false, text: `${where} and may not show. Set one of them farther away.` };
+      const where = near.far === 0 ? `This is the same place as ${other}` : `This is only ${Number(near.far.toFixed(1))} inches from ${other}`;
+      const few = near.far === 0 ? "no" : "almost no";
+      const so = n.flies ? `the particles that fly between them have ${few} way to go` : `the beam or chain between them has ${few} length`;
+      return { ok: false, text: `${where}, so ${so} and may not show. Set one of them farther away.` };
     }
     return { ok: true, text: "Forward, left and up from the effect, in inches. It moves and turns with the effect." };
   }

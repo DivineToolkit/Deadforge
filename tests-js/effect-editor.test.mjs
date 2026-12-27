@@ -91,7 +91,7 @@ test("a step sends all its changes under its own name", async () => {
   await makeOwn("a.vpcf_c", [0, 2]);
   await duplicateEmitter("a.vpcf_c", target);
   const points = [{ point: 5, fix: "renumber", to: 1 }];
-  await borrow("a.vpcf_c", { path: "b.vpcf_c", above: "c.vpcf_c" }, points, true, null);
+  await borrow("a.vpcf_c", { path: "b.vpcf_c", ways: [["c.vpcf_c", "d.vpcf_c"]] }, points, true, null);
   assert.deepEqual(sent, [["effect_edit_own", { root: "a.vpcf_c", place: [0, 2] }], ["effect_edit_duplicate", { path: "a.vpcf_c", target }], ["effect_edit_borrow", { path: "a.vpcf_c", from: "b.vpcf_c", above: "c.vpcf_c", points, atEnd: true, end: null, piece: undefined }]]);
 });
 
