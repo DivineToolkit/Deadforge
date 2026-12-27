@@ -39,6 +39,10 @@ export function catchUp(before: Player, after: Player): number | null {
   return Math.abs(before.tick - after.tick) > APART ? before.tick : null;
 }
 
+/** Whether `before` has to wait: the one after has not come as far. */
+export const ahead = (before: Player, after: Player) =>
+  !after.fault && (after.waits || (!after.frame?.finished && before.tick - after.tick >= APART));
+
 /** What a texture is known by while the effect stays the same; null for a gradient, which has no file. */
 export const textureKey = (t: TextureInfo, i: number) => (t.name.includes("/") ? `${i} ${t.name}` : null);
 

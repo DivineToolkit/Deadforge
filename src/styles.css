@@ -377,6 +377,7 @@ button.primary:disabled { opacity: .45; }
 .vfx-tile { background: var(--panel); border-radius: 8px; }
 .vfx-tile .efx-nothing { max-width: none; white-space: normal; text-transform: none; }
 .vfx-tile > span { display: flex; align-items: center; gap: 6px; text-transform: capitalize; }
+.vfx-tile .tag { flex: none; }
 .vfx-colors-row { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
 .vfx-colors-left { flex: 1; min-width: 300px; }
 .vfx-colors-left .vfx-tweak { flex-direction: column; align-items: stretch; gap: 10px; }

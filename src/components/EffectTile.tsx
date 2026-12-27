@@ -49,7 +49,7 @@ export default function EffectTile({ path, name, recolor, edits, version, onOpen
         {still === null && <span className="efx-nothing">{why ?? "Its picture could not be drawn."}</span>}
       </span>
       <span>
-        {name} {edits.has(path) && <span className="tag ok">{edits.get(path)!.hidden ? "hidden" : "changed"}</span>}
+        <span>{name}</span> {edits.has(path) && <span className="tag ok">{edits.get(path)!.hidden ? "hidden" : "changed"}</span>}
       </span>
     </button>
   );

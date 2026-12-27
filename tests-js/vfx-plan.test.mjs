@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { catchUp, colorsOf, drawnAlike, planOf, textureKey } from "../src/vfx/plan.ts";
+import { ahead, catchUp, colorsOf, drawnAlike, planOf, textureKey } from "../src/vfx/plan.ts";
 
 const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, delay: 0, draws: ["C_OP_RenderSprites"], children, ...more });
 const root = (path, children, uses = []) => ({ ...node(path, children), uses });
@@ -29,6 +29,15 @@ test("the two pictures show the same moment", () => {
   assert.equal(catchUp(player(0), player(100)), 0, "both start over");
   assert.equal(catchUp(player(100), player(90, { waits: true })), null, "one jump at a time");
   assert.equal(catchUp(player(100), player(1, { frame: { finished: true } })), null, "what is over stays over");
+});
+
+test("the one before waits for the other, but not for one that ended or failed", () => {
+  assert.ok(!ahead(player(100), player(99)));
+  assert.ok(ahead(player(100), player(98)));
+  assert.ok(ahead(player(0), player(0, { waits: true })));
+  assert.ok(!ahead(player(0), player(100)), "it starts over first");
+  assert.ok(!ahead(player(100), player(50, { frame: { finished: true } })));
+  assert.ok(!ahead(player(100), player(50, { fault: "gone" })));
 });
 
 const packet = (n) => ({ half: false, sheet: null, mips: [{ width: 1, height: 1, data: new Uint8Array([n, 0, 0, 255]) }] });

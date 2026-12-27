@@ -5,7 +5,7 @@ import { changesNothing, type Recolor } from "../vfx/color";
 import { planInside, planNow } from "../vfx/open";
 import { hiddenOf } from "../vfx/effectList";
 import { afterLine, lineOf, noteOf, Watch, type Note } from "../vfx/notes";
-import { catchUp, colorsOf, type Colors, type Plan } from "../vfx/plan";
+import { ahead, catchUp, colorsOf, type Colors, type Plan } from "../vfx/plan";
 import { Side } from "../vfx/side";
 
 type Props = {
@@ -30,6 +30,8 @@ type State = { path: string; dealt: boolean };
 /** Of the two pictures, the one before first. */
 type Two<T> = [T, T];
 const NO_NOTES: Two<Note | null> = [null, null];
+/** Milliseconds before a word is said about colours that are on their way. */
+const LATE = 400;
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
 export default function EffectPreview({ path, recolor, compare, zoom, playing, restart, onFiles, edits, version }: Props) {
@@ -42,6 +44,8 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
   const [fault, setFault] = useState<string | null>(null);
   /** Why the last colours are not shown. */
   const [refused, setRefused] = useState<string | null>(null);
+  /** New colours that take a while to come. */
+  const [late, setLate] = useState(false);
   const [notes, setNotes] = useState(NO_NOTES);
   const note = (i: number, n: Note | null) => setNotes((was) => (i ? [was[0], n] : [n, was[1]]));
   const [empty, setEmpty] = useState<Two<boolean>>([false, false]);
@@ -80,10 +84,11 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
       last = t;
       if (!visible.current) return;
       const [a, b] = [before.player, after.player];
+      const held = a && b && ahead(a, b);
       for (const s of made) {
         if (!s.player) continue;
         s.player.playing = now.current.playing;
-        if (s.player.advance(passed)) s.scene.show(s.player.frame);
+        if (s.player.advance(held && s === before ? 0 : passed)) s.scene.show(s.player.frame);
         if (s.player.fault) setFault(s.player.fault);
       }
       const [e, f] = made.map((s, i) => watches[i].see(s.player?.frame ?? null, passed));
@@ -170,6 +175,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
         const { plan, colors } = want.current;
         want.current = null;
         const { before, after } = sides.current;
+        const slow = setTimeout(() => setLate(true), LATE);
         await after.open(plan, colors, () => before.player).then(
           (info) => {
             if (!info) return;
@@ -183,6 +189,8 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
             note(1, { none: `It does not play as it is in the mod: ${text(e)}`, hard: null });
           },
         );
+        clearTimeout(slow);
+        setLate(false);
       }
       busy.current = false;
     };
@@ -212,7 +220,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
   };
   const loading = near && !state && !fault;
   const lines = notes.map((n, i) => n && lineOf(n, empty[i] || !sides.current?.[i ? "after" : "before"].player));
-  const after = plan && afterLine(hiddenOf(plan.drawn, edits), !changesNothing(recolor), lines[1]);
+  const after = late ? "Changing the colors…" : plan && afterLine(hiddenOf(plan.drawn, edits), !changesNothing(recolor), lines[1]);
   return (
     <div
       className="fx-wrap"
