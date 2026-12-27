@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { clipTicks } from "../src/effects/clip.ts";
 import { ANY, emitters, findEmitters, shownTiles } from "../src/effects/library.ts";
 import { lookText, pointsText, useName, usesText } from "../src/effects/look.ts";
-import { changedFiles, touched } from "../src/effects/stale.ts";
+import { changedFiles, overLimit, touched } from "../src/effects/stale.ts";
 import { readText } from "../src/effects/tree.ts";
 import { alsoIn, choicesOf, comesText, fixText, idOf, needText, remarksOf } from "../src/effect-edit/copying.ts";
 
@@ -111,3 +111,5 @@ test("an edit makes old the pictures of what it changed and what starts that, an
   assert.equal(readText([4200, 18022]), " 4,200 of 18,022");
   assert.equal(readText(null), "");
 });
+  assert.deepEqual(overLimit(["a", "b", "c", "d"], 2, (k) => k === "a"), ["b", "c"]);
+  assert.deepEqual(overLimit(["a", "b"], 2, () => false), []);

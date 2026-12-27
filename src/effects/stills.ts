@@ -6,7 +6,7 @@ import type { EffectInfo, Probe } from "./info";
 import type { Frame } from "./packet";
 import { clipTicks } from "./clip";
 import { EffectScene } from "./scene";
-import { changedFiles, touched, type Edited } from "./stale";
+import { changedFiles, overLimit, touched, type Edited } from "./stale";
 import type { Known } from "./tree";
 
 const [WIDTH, HEIGHT] = [160, 120];
@@ -15,6 +15,8 @@ const MOST = 128;
 const BRIGHT = 150;
 /** Moving pictures kept; each takes some hundred kilobytes. */
 const CLIPS = 120;
+/** Still ones kept, of some ten kilobytes each. */
+const STILLS = 3000;
 
 /** Pictures beside each other in one, and how long all of them take. */
 export type Clip = { url: string; count: number; seconds: number };
@@ -201,6 +203,15 @@ function picture(path: string, kind: Kind): Promise<Made> {
   const job = new Promise<Made>((done) => {
     const j = { key, path, kind, done };
     // The still ones come first: they are what a list needs.
+/** Lets go of the oldest still pictures nobody looks at. */
+function tooMany() {
+  const stills = [...made.keys()].filter((k) => k.startsWith("still "));
+  for (const key of overLimit(stills, STILLS, (k) => !!wanted.get(k))) {
+    made.delete(key);
+    failed.delete(key);
+  }
+}
+
     const at = kind === "still" ? queue.findIndex((q) => q.kind === "clip") : -1;
     if (at < 0) queue.push(j);
     else queue.splice(at, 0, j);
@@ -213,6 +224,7 @@ function picture(path: string, kind: Kind): Promise<Made> {
 /** The still picture of the first of these effects that has one. */
 export async function pictureOf(paths: string[]): Promise<string | null> {
   for (const path of paths) {
+  if (kind === "still") tooMany();
     want(`still ${path}`, 1);
     const got = await picture(path, "still").finally(() => want(`still ${path}`, -1));
     if (typeof got === "string") return got;

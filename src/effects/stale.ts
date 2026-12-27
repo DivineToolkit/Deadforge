@@ -16,3 +16,9 @@ export function touched(changed: Iterable<string>, known: Map<string, Pick<Known
   for (const p of out) known.get(p)?.parents.forEach((up) => out.add(up));
   return out;
 }
+
+/** Which of these, the oldest first, go so that `most` stay; none that is in use. */
+export function overLimit(all: string[], most: number, inUse: (key: string) => boolean): string[] {
+  const over = all.length - most;
+  return over > 0 ? all.filter((k) => !inUse(k)).slice(0, over) : [];
+}
