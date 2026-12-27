@@ -393,9 +393,9 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .gt-save input { flex: 1; min-width: 0; }
 
 /* ---- Opening screen ---- */
-.welcome { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center;
+.welcome { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; overflow-y: auto; padding: 12px 0; box-sizing: border-box;
   background: radial-gradient(700px 380px at 50% 30%, rgba(var(--accent-rgb), .28), transparent 70%), var(--bg); }
-.welcome-card { width: min(560px, 90vw); max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+.welcome-card { width: min(560px, 90vw); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
 .welcome-logo { width: 64px; height: 64px; border-radius: 16px; }
 .welcome-card h1 { font-size: 32px; line-height: 1.2; margin: 6px 0 0; }
 .welcome-card h1 span { background: linear-gradient(90deg, var(--lilac), var(--accent-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
