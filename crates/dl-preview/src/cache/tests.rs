@@ -179,6 +179,7 @@ fn nothing_is_written_after_a_failed_write() {
     let c = cache_in(&d);
     c.open_writer().unwrap();
     c.put("before".into(), b"here", vec![]).unwrap();
+    held(&c.writer).as_mut().unwrap().settle().unwrap();
     // The bytes go in, the line of the index does not.
     held(&c.writer).as_mut().unwrap().index = File::open(d.join("game cache/index.txt")).unwrap();
     let e = c.put("cut".into(), b"half", vec![]).unwrap_err().to_string();
@@ -346,6 +347,42 @@ fn the_choice_and_the_folder_are_kept() {
     c.set_config(|_| ()).unwrap();
     assert_eq!(Cache::new(HOST).info(false).mode, Some(CacheMode::Off));
     std::fs::remove_dir_all(settings_in()).unwrap();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn what_was_not_on_the_drive_is_forgotten() {
+    let d = scratch("df_cache_power_cut");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a", b"one")]), None));
+    let get = |c: &Cache, k: &str| c.get(k, &l, &|_| false);
+    let put = |k: &str, b: &[u8]| {
+        let c = cache_in(&d);
+        c.open_writer().unwrap();
+        c.put(k.into(), b, vec![]).unwrap();
+        *held(&c.writer) = None;
+    };
+    put("k", b"hello");
+    let (data, index) = (d.join("game cache/data.bin"), d.join("game cache/index.txt"));
+    let append = |p: &Path, b: &[u8]| File::options().append(true).open(p).unwrap().write_all(b).unwrap();
+    // The line reached the drive, its bytes did not.
+    append(&data, &[0; 4]);
+    append(&index, b"{\"k\":\"cut\",\"o\":5,\"l\":4,\"d\":[]}\n");
+    let c = cache_in(&d);
+    assert_eq!(get(&c, "k").unwrap(), b"hello");
+    assert!(get(&c, "cut").is_none());
+    drop(c);
+    // Later marks do not bring it back.
+    put("z", b"more");
+    let c = cache_in(&d);
+    assert_eq!((get(&c, "k").unwrap(), get(&c, "z").unwrap()), (b"hello".to_vec(), b"more".to_vec()));
+    assert!(get(&c, "cut").is_none());
+    drop(c);
+    // An index of an older version has no marks and is used as it is.
+    std::fs::write(&index, "{\"k\":\"k\",\"o\":0,\"l\":5,\"d\":[]}\n").unwrap();
+    put("y", b"new");
+    let c = cache_in(&d);
+    assert_eq!((get(&c, "k").unwrap(), get(&c, "y").unwrap()), (b"hello".to_vec(), b"new".to_vec()));
+    drop((c, l));
     std::fs::remove_dir_all(&d).unwrap();
 }
 

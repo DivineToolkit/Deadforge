@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,16 @@ struct Line {
     d: Deps,
 }
 
+/// Of the items listed since the last mark, those that end before `f` were on the drive when it was written.
+#[derive(Serialize, Deserialize)]
+struct Mark {
+    f: u64,
+}
+
+/// A mark is written after this much data, or this long after the last one.
+const MARK_BYTES: u64 = 32 << 20;
+const MARK_TIME: Duration = Duration::from_secs(5);
+
 /// Each item's place, length and what it was made from.
 type Items = HashMap<String, (u64, u32, Deps)>;
 
@@ -33,6 +44,8 @@ type Items = HashMap<String, (u64, u32, Deps)>;
 pub struct Store {
     items: Items,
     read: Option<File>,
+    /// The last mark; `None` in an index of an older version.
+    safe: Option<u64>,
 }
 
 impl Store {
@@ -40,15 +53,23 @@ impl Store {
     pub fn read(dir: &Path) -> Self {
         let (Ok(index), Ok(data)) = (File::open(dir.join("index.txt")), File::open(dir.join("data.bin"))) else { return Store::default() };
         let end = data.metadata().map_or(0, |m| m.len());
-        let mut items = HashMap::new();
+        let (mut items, mut unsure, mut safe) = (HashMap::new(), Vec::new(), None);
         for line in BufReader::new(index).split(b'\n').map_while(Result::ok) {
             // A line cut short by a crash is skipped.
-            let Ok(i) = serde_json::from_slice::<Line>(&line) else { continue };
-            if i.o + u64::from(i.l) <= end && !OLD.iter().any(|o| i.k.starts_with(o)) {
-                items.insert(i.k, (i.o, i.l, i.d));
+            if let Ok(i) = serde_json::from_slice::<Line>(&line) {
+                if i.o + u64::from(i.l) <= end && !OLD.iter().any(|o| i.k.starts_with(o)) {
+                    unsure.push((i.k, (i.o, i.l, i.d)));
+                }
+            } else if let Ok(m) = serde_json::from_slice::<Mark>(&line) {
+                items.extend(unsure.drain(..).filter(|(_, (o, l, _))| o + u64::from(*l) <= m.f));
+                safe = Some(m.f.min(end));
             }
         }
-        Store { items, read: Some(data) }
+        // After a power cut the data behind the last mark may be zeros.
+        if safe.is_none() {
+            items.extend(unsure);
+        }
+        Store { items, read: Some(data), safe }
     }
 
     pub fn deps(&self, key: &str) -> Option<&Deps> {
@@ -87,7 +108,7 @@ impl Store {
             self.read = File::open(dir.join("data.bin")).ok();
             return Err(left(e));
         }
-        *self = Store { items, read: File::open(dir.join("data.bin")).ok() };
+        *self = Store { items, read: File::open(dir.join("data.bin")).ok(), safe: None };
         std::fs::rename(&ni, dir.join("index.txt")).map_err(CacheError::Tidy)
     }
 }
@@ -96,6 +117,8 @@ pub struct Writer {
     data: File,
     pub(super) index: File,
     pub(super) end: u64,
+    /// Where the last mark is, and when it was written.
+    marked: (u64, Instant),
     /// Held so a second Deadforge does not write to the same files.
     _lock: File,
 }
@@ -109,7 +132,25 @@ impl Writer {
         let _ = index.write_all(b"\n"); // after a line cut short
         let end = data.metadata()?.len();
         store.read = Some(File::open(dir.join("data.bin"))?);
-        Ok(Writer { data, index, end, _lock: lock })
+        data.sync_data()?;
+        let mut w = Writer { data, index, end, marked: (end, Instant::now()), _lock: lock };
+        // What the store left out must stay out.
+        w.mark(store.safe.unwrap_or(end))?;
+        Ok(w)
+    }
+
+    fn mark(&mut self, safe: u64) -> Result<(), CacheError> {
+        let mut text = serde_json::to_vec(&Mark { f: safe })?;
+        text.push(b'\n');
+        self.index.write_all(&text).map_err(CacheError::Write)?;
+        self.marked = (self.end, Instant::now());
+        Ok(())
+    }
+
+    /// Waits until the data is on the drive, and marks that.
+    pub(super) fn settle(&mut self) -> Result<(), CacheError> {
+        self.data.sync_data().map_err(CacheError::Write)?;
+        self.mark(self.end)
     }
 
     /// Writes one item and says where it is.
@@ -119,7 +160,16 @@ impl Writer {
         text.push(b'\n');
         self.data.write_all(bytes).and_then(|()| self.index.write_all(&text)).map_err(CacheError::Write)?;
         self.end += bytes.len() as u64;
+        if self.end - self.marked.0 >= MARK_BYTES || self.marked.1.elapsed() >= MARK_TIME {
+            self.settle()?;
+        }
         Ok((line.o, line.l))
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        let _ = self.settle();
     }
 }
 
@@ -138,6 +188,7 @@ fn copy_used(old: &File, items: &Items, data: &Path, index: &Path) -> std::io::R
         out.insert(line.k, (line.o, line.l, line.d));
     }
     data.flush()?;
+    data.get_ref().sync_data()?;
     index.flush()?;
     Ok(out)
 }
