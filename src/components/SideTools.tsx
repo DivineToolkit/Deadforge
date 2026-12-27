@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { call, showError } from "../lib/call";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, ExternalLink, FolderOpen, Heart, PackagePlus, Redo2, ShoppingBag, Undo2 } from "lucide-react";
 import { recentVpks, type Opened } from "../pages/Browser";
@@ -6,7 +6,6 @@ import { openMenu, type MenuItem } from "./ContextMenu";
 import { toVpk, type VpkOut } from "../lib/extract";
 import { useEditState } from "../lib/edits";
 import { useUndoPeek } from "../lib/undo";
-import { toast } from "../lib/toast";
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 const ask = (what: "undo" | "redo") => window.dispatchEvent(new CustomEvent("df-do", { detail: what }));
@@ -15,7 +14,7 @@ export const MOD_SITES = [
   { id: "deadlocker", name: "Deadlocker", url: "deadlocker.net" },
   { id: "divineskins", name: "Divine Skins", url: "divineskins.gg" },
 ];
-export const openSite = (id: string) => invoke("open_link", { which: id }).catch((e) => toast(String(e)));
+export const openSite = (id: string) => call("open_link", { which: id }).catch((e) => showError(e));
 
 /** At the bottom of the sidebar, so on every page: open a VPK, undo, extract, find mods, support the author. */
 export default function SideTools({ opened, epoch, openVpk }: { opened: Opened | null; epoch: number; openVpk: (path?: string) => void }) {
@@ -30,7 +29,7 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
   ];
   const pack = (onlyEdits: boolean, omitBundledMedia = false) =>
     toVpk(onlyEdits ? `${base}_changes` : omitBundledMedia ? `${base}_swap` : base,
-      (output) => invoke<VpkOut>("pack_vpk", { output, onlyEdits, omitBundledMedia }));
+      (output) => call<VpkOut>("pack_vpk", { output, onlyEdits, omitBundledMedia }));
   const packSwap = async () => {
     const ok = await confirm(
       "Leave out this mod's own voicelines and UI images (icons, portraits, store art) wherever the game has a file of the same name?\n\nOther mods, or the game, then supply them. Images and voicelines you edited here, and files with new names, stay in.",
@@ -78,7 +77,7 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
       <button className="side-mods" onClick={(e) => openMenu(e, sites)} title="Sites with mods to download">
         <ShoppingBag size={14} /> <span>Looking for mods?</span>
       </button>
-      <button className="side-kofi" onClick={() => invoke("open_kofi").catch(() => {})} title="ko-fi.com/ceerel: Deadforge is made by ceerel">
+      <button className="side-kofi" onClick={() => call("open_kofi").catch(() => {})} title="ko-fi.com/ceerel: Deadforge is made by ceerel">
         <Heart size={14} /> <span>Help pay for my guitar</span>
       </button>
     </div>

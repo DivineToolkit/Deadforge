@@ -1,5 +1,5 @@
 // Pictures of models, for the file grid and the game cache.
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 
 let worker: Worker | null = null;
 let last = 0;
@@ -34,6 +34,6 @@ export function drawModel(glb: ArrayBuffer, shader = false): Promise<string> {
 
 /** A picture of a model of the opened mod or the game: the kept one, else a new one. */
 export async function modelThumb(path: string, shader: boolean): Promise<string> {
-  const kept = shader ? null : await invoke<string | null>("model_thumb_kept", { path }).catch(() => null);
-  return kept ?? drawModel(await invoke<ArrayBuffer>("model_thumb_glb", { path }), shader);
+  const kept = shader ? null : await call<string | null>("model_thumb_kept", { path }).catch(() => null);
+  return kept ?? drawModel(await call<ArrayBuffer>("model_thumb_glb", { path }), shader);
 }

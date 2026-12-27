@@ -1,5 +1,5 @@
 import { User } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import { heroCode, heroFace, useHeroNames } from "../lib/heroes";
 import Thumb from "./Thumb";
 
@@ -13,7 +13,7 @@ export default function HeroFace({ hero, size = 26 }: { hero: string | null | un
         <Thumb
           key={h}
           id={"face:" + h}
-          load={() => invoke<{ data_url: string }>("preview_texture", { path: `panorama/images/heroes/${h}_sm_psd.vtex_c`, maxDim: 96 }).then((p) => p.data_url)}
+          load={() => call<{ data_url: string }>("preview_texture", { path: `panorama/images/heroes/${h}_sm_psd.vtex_c`, maxDim: 96 }).then((p) => p.data_url)}
           fallback={<User size={size * 0.55} />}
         />
       ) : (

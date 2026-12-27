@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import { fetchOpening } from "../lib/backend";
 import type { BoneConstraint, TexturePreview } from "../types";
 import { Bone, Clapperboard, Layers, Maximize2, Minimize2, Triangle } from "lucide-react";
@@ -12,7 +12,7 @@ function ModelInline({ path }: { path: string }) {
   const [sum, setSum] = useState<Summary | null>(null);
   useEffect(() => {
     let live = true;
-    invoke<Summary>("model_preview", { path }).then((s) => live && setSum(s), () => {});
+    call<Summary>("model_preview", { path }).then((s) => live && setSum(s), () => {});
     return () => {
       live = false;
     };
@@ -21,7 +21,7 @@ function ModelInline({ path }: { path: string }) {
     <>
       <ModelPreview
         id={path}
-        load={() => invoke<ArrayBuffer>("model_preview_glb", { path })}
+        load={() => call<ArrayBuffer>("model_preview_glb", { path })}
         opening={() => fetchOpening(path)}
         constraints={sum?.constraints}
         height={280}
@@ -53,7 +53,7 @@ function SoundInline({ path }: { path: string }) {
   useEffect(() => {
     let u: string | null = null;
     let live = true;
-    invoke<ArrayBuffer>("voice_audio", { clip: path })
+    call<ArrayBuffer>("voice_audio", { clip: path })
       .then((b) => {
         if (!live) return;
         u = URL.createObjectURL(new Blob([b], { type: "audio/mpeg" }));
@@ -96,7 +96,7 @@ export default function Preview({ path, ext, wide, onToggleWide }: Props) {
     }
     let cancelled = false; // ignore results of a file the user already left
     setState({ kind: "loading" });
-    invoke<TexturePreview>("preview_texture", { path })
+    call<TexturePreview>("preview_texture", { path })
       .then((data) => !cancelled && setState({ kind: "texture", data }))
       .catch((e) => !cancelled && setState({ kind: "error", msg: String(e) }));
     return () => {
@@ -106,7 +106,7 @@ export default function Preview({ path, ext, wide, onToggleWide }: Props) {
 
   // Build the model in the background as soon as it's picked, so the viewer opens at once.
   useEffect(() => {
-    if (ext === "vmdl_c") invoke("model_prepare", { path }).catch(() => {});
+    if (ext === "vmdl_c") call("model_prepare", { path }).catch(() => {});
   }, [path, ext]);
 
   if (ext === "vsnd_c") return <SoundInline path={path} />;
@@ -116,7 +116,7 @@ export default function Preview({ path, ext, wide, onToggleWide }: Props) {
         <ModelInline path={path} />
         <button
           className="primary"
-          onClick={() => invoke("open_viewer_window", { path }).catch((e) => setOpenErr(String(e)))}
+          onClick={() => call("open_viewer_window", { path }).catch((e) => setOpenErr(String(e)))}
         >
           <Maximize2 size={14} /> Open full viewer with animations
         </button>

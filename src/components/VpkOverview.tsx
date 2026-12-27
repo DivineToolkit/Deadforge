@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import { Folder, MousePointerClick, Package } from "lucide-react";
 import { fileCount, fileKind, fmtSize } from "./fileTypes";
 
@@ -15,7 +15,7 @@ type Overview = {
 export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) => void }) {
   const [o, setO] = useState<Overview | null>(null);
   useEffect(() => {
-    invoke<Overview>("vpk_overview").then(setO, () => setO(null));
+    call<Overview>("vpk_overview").then(setO, () => setO(null));
   }, []);
   if (!o)
     return (

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { bringBack, invoke, saveEdits, useEditState } from "../lib/edits";
+import { bringBack, saveEdits, useEditState } from "../lib/edits";
+import { editCall } from "../lib/editCall";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
@@ -37,7 +38,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   const unsaved = !!es?.dirty;
 
   const load = () =>
-    invoke<AddonsInfo>("game_addons")
+    editCall<AddonsInfo>("game_addons")
       .then((i) => {
         setInfo(i);
         setErr(null);
@@ -59,7 +60,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<{ path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number }>("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
+      const r = await editCall<{ path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number }>("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
       if (name) setModTitle(name, modName.trim());
       setNote({
         ok: true,
@@ -76,7 +77,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<TestResult>("test_in_game", { name, launch, omitBundledMedia: omitMedia });
+      const r = await editCall<TestResult>("test_in_game", { name, launch, omitBundledMedia: omitMedia });
       setModTitle(name, modName.trim());
       setNote({ ok: true, text: installedText(r, name) + (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : "") });
       void load();
@@ -101,7 +102,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<{ kept: string | null; moved?: boolean; ours?: boolean }>("backup_restore", { pak, backup });
+      const r = await editCall<{ kept: string | null; moved?: boolean; ours?: boolean }>("backup_restore", { pak, backup });
       setNote({ ok: true, text: `${pak} is ${backup} again.` + (r.kept ? ` The file that was there is kept as ${r.kept}.` : "") + (r.moved ? movedText(r.ours) : "") });
       void load();
     } catch (e) {
@@ -139,7 +140,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<{ deleted: string[]; left?: string[] }>("backups_free");
+      const r = await editCall<{ deleted: string[]; left?: string[] }>("backups_free");
       setNote({ ok: !r.left, text: freedText(r) });
     } catch (e) {
       setNote({ ok: false, text: String(e) });

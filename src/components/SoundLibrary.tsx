@@ -1,6 +1,6 @@
 import { AUDIO_FILTERS } from "../lib/audioFiles";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import { open } from "@tauri-apps/plugin-dialog";
 import { ChevronRight, Folder, FolderOpen, FolderPlus, Music, Pause, Play, Plus, Trash2 } from "lucide-react";
 
@@ -33,7 +33,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
   const audio = useRef<HTMLAudioElement | null>(null);
 
   const load = () =>
-    invoke<Lib>("sounds_list")
+    call<Lib>("sounds_list")
       .then(setLib)
       .catch((e) => onNote(false, String(e)));
   useEffect(() => {
@@ -96,7 +96,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
     }
     audio.current?.pause();
     try {
-      const buf = await invoke<ArrayBuffer>("sounds_read", { path: rel });
+      const buf = await call<ArrayBuffer>("sounds_read", { path: rel });
       const a = new Audio(URL.createObjectURL(new Blob([buf])));
       a.onended = () => setPlaying(null);
       audio.current = a;
@@ -113,7 +113,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
     if (!files) return;
     const list = Array.isArray(files) ? files : [files];
     try {
-      const { added: n, refused = [] } = await invoke<{ added: number; refused?: string[] }>("sounds_import", { dir: cur, paths: list });
+      const { added: n, refused = [] } = await call<{ added: number; refused?: string[] }>("sounds_import", { dir: cur, paths: list });
       onNote(!refused.length, `Added ${n} sound${n === 1 ? "" : "s"}${cur ? ` to ${cur}` : ""}.` + (refused.length ? ` Not added: ${refused.join("; ")}` : ""));
       setOpenDirs((s) => new Set(s).add(cur));
       void load();
@@ -127,7 +127,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
     if (!n) return;
     const p = cur ? `${cur}/${n}` : n;
     try {
-      await invoke("sounds_mkdir", { path: p });
+      await call("sounds_mkdir", { path: p });
       setOpenDirs((s) => new Set(s).add(cur).add(p));
       setCur(p);
       void load();
@@ -142,7 +142,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
     try {
       // Folders last-first so a folder and its own files don't trip over each other.
       for (const p of list.sort((a, b) => b.length - a.length)) {
-        await invoke("sounds_delete", { path: p }).catch(() => {});
+        await call("sounds_delete", { path: p }).catch(() => {});
         if (cur === p || cur.startsWith(p + "/")) setCur("");
       }
       setSel(new Set());
@@ -186,7 +186,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
           let n = 0;
           for (const p of moving) {
             if (parentOf(p) === dir || dir === p || dir.startsWith(p + "/")) continue;
-            await invoke("sounds_move", { path: p, toDir: dir });
+            await call("sounds_move", { path: p, toDir: dir });
             n++;
           }
           if (n) onNote(true, `Moved ${n} item${n === 1 ? "" : "s"} to ${dir || "the top"}.`);
@@ -196,7 +196,7 @@ export default function SoundLibrary({ onNote }: { onNote: (ok: boolean, text: s
           const failed: string[] = [];
           for (const f of files) {
             try {
-              await invoke("sounds_add", await f.arrayBuffer(), { headers: { "x-name": encodeURIComponent(f.name), "x-dir": encodeURIComponent(dir) } });
+              await call("sounds_add", await f.arrayBuffer(), { headers: { "x-name": encodeURIComponent(f.name), "x-dir": encodeURIComponent(dir) } });
               n++;
             } catch (e) {
               failed.push(String(e));

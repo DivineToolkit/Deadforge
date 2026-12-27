@@ -1,6 +1,6 @@
 // What a file looks like, without opening it: pictures, models, the colors of effects and the
 // shape of sounds.
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import type { ReactNode } from "react";
 import type { ColorSlot } from "../types";
 import { fileKind } from "./fileTypes";
@@ -17,7 +17,7 @@ const canvas = (w: number, h: number) => {
 
 /** An effect: a glow made of its own colors. */
 async function effectThumb(path: string): Promise<string> {
-  const slots = await invoke<ColorSlot[]>("vfx_scan", { path });
+  const slots = await call<ColorSlot[]>("vfx_scan", { path });
   const seen = new Map<string, number>();
   for (const s of slots) seen.set(s.rgb.join(), (seen.get(s.rgb.join()) ?? 0) + 1);
   // Plain white and black say nothing about an effect, unless that is all there is.
@@ -49,7 +49,7 @@ async function effectThumb(path: string): Promise<string> {
 let audio: OfflineAudioContext | null = null;
 /** A sound: its waveform. */
 async function soundThumb(path: string): Promise<string> {
-  const bytes = await invoke<ArrayBuffer>("voice_audio", { clip: path });
+  const bytes = await call<ArrayBuffer>("voice_audio", { clip: path });
   const buf = await (audio ??= new OfflineAudioContext(1, 1, 22050)).decodeAudioData(bytes);
   const d = buf.getChannelData(0);
   const [c, g] = canvas(160, 160);
@@ -96,6 +96,6 @@ export default function FileThumb({ path, ext, ver, className, icon = 30 }: { pa
         ? () => effectThumb(path)
         : ext === "vsnd_c"
           ? () => soundThumb(path)
-          : () => invoke<{ data_url: string }>("preview_texture", { path, maxDim: 256, opaque: /^(materials|models)\//.test(path) }).then((d) => d.data_url);
+          : () => call<{ data_url: string }>("preview_texture", { path, maxDim: 256, opaque: /^(materials|models)\//.test(path) }).then((d) => d.data_url);
   return <Thumb id={`f:${ver}:${path}${shader ? ":shader" : ""}`} lane={ext === "vmdl_c" ? "model" : "file"} className={cls + (ext === "vtex_c" ? " checker" : "")} load={load} fallback={<k.icon size={icon} />} />;
 }
