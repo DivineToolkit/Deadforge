@@ -4,7 +4,7 @@
 use super::error::AppError;
 use super::images::{Ask, Source};
 use super::jobs::{self, run_blocking, Progress};
-use super::{effect, is_same_file, open_archive, view, view_of, AppState, VpkResolver};
+use super::{effect, is_same_file, open_archive, open_url, view, view_of, AppState, VpkResolver};
 use dl_images::{picture, samples::Samples};
 use dl_preview::ModelSession;
 pub(crate) use dl_workspace::game_path;
@@ -234,9 +234,8 @@ fn mod_to_vpk(job: &dyn Progress, dir: &str, id: &str, output: &str) -> Result<V
 }
 
 #[tauri::command]
-pub fn library_reveal(dir: String, id: String) -> Result<(), String> {
-    let f = library_pak(&dir, &id)?;
-    reveal(&f)
+pub async fn library_reveal(dir: String, id: String) -> Result<(), AppError> {
+    run_blocking(move || reveal(&library_pak(&dir, &id)?)).await
 }
 
 /// Show a file in Windows Explorer.
@@ -249,14 +248,13 @@ fn reveal(f: &Path) -> Result<(), String> {
 
 /// The web pages the app can open. Fixed addresses: the page can't open others.
 #[tauri::command]
-pub fn open_link(which: String) -> Result<(), String> {
+pub async fn open_link(which: String) -> Result<(), AppError> {
     let url = match which.as_str() {
         "deadlocker" => "https://deadlocker.net",
         "divineskins" => "https://divineskins.gg",
         _ => return Err("unknown link".into()),
     };
-    std::process::Command::new("explorer").arg(url).spawn().map_err(|e| e.to_string())?;
-    Ok(())
+    run_blocking(move || open_url(url).map_err(|e| e.to_string())).await
 }
 
 /// Game models and everything they use, as one VPK (from the Extractor's game files).
@@ -747,7 +745,7 @@ pub(crate) mod tests {
         assert_ne!(out.path, again.path, "never into a folder that exists");
         assert!(unpack_mod(&(), &dir, "../pak07_dir.vpk", &d, "x").is_err());
         assert!(mod_to_vpk(&(), &dir, "pak07_dir.vpk", &format!("{dir}/pak07_dir.vpk")).is_err());
-        assert!(open_link("https://example.com".into()).is_err());
+        assert!(tauri::async_runtime::block_on(open_link("https://example.com".into())).is_err());
         assert!(write_checked(&(), 0, &format!("{dir}/none.vpk"), std::iter::empty::<Result<(String, Blob), AppError>>()).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }

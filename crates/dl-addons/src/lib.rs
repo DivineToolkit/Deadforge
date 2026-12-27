@@ -4,6 +4,7 @@
 mod error;
 mod files;
 pub mod moves;
+mod slots;
 mod switch;
 mod torn;
 
@@ -13,6 +14,7 @@ use serde::Serialize;
 
 pub use error::AddonsError;
 pub use files::{backups_of, content_of, in_one_file, is_pak_name, list_backups, listing, place, same_place};
+pub use slots::{every_pak_name, first_free, mounted, reads_addons};
 pub use switch::{told_back, Switched};
 pub use torn::{missing_parts, with_parts_of, Torn};
 

@@ -3,12 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use dl_addons::{every_pak_name, first_free, is_pak_name};
 use dl_images::panorama;
 use dl_model::phys_add;
 use dl_workspace::Blob;
 use s2_vpk::{Layers, VpkArchive, VpkEntry};
 use serde::Serialize;
-use tauri::State;
+use tauri::{Manager, State};
 
 use super::effect_names::Omit;
 use super::error::{AppError, ErrorKind};
@@ -305,13 +306,6 @@ pub(crate) struct AddonsInfo {
     pub(crate) edits: EditCounts,
 }
 
-/// Whether the install around `dir` (its `game/citadel/addons`) mounts it as a `GAME` search path.
-fn reads_addons(dir: &Path) -> bool {
-    let root = dir.parent().and_then(Path::parent).and_then(Path::parent);
-    let install = root.and_then(|r| dl_game::GameInstall::at(r).ok());
-    install.is_some_and(|g| g.reads_addons(&dl_game::gameinfo::Settings::default()).unwrap_or(false))
-}
-
 pub(crate) fn addons_dir(layers: &Layers) -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(d) = seams::ADDONS.lock().ok().and_then(|g| g.clone()) {
@@ -325,20 +319,10 @@ pub(crate) fn addons_dir(layers: &Layers) -> Option<PathBuf> {
     own.or(from_base).filter(|d| d.is_dir()).or(from_top)
 }
 
-/// The order the game searches addon paks in: on NTFS the lower number first.
-fn in_search_order(paks: &mut [AddonPak]) {
-    paks.sort_by_key(|p| dl_game::addons::parse_slot(&p.name));
-}
-
-pub(crate) fn is_pak_name(n: &str) -> bool {
-    dl_game::addons::parse_slot(n).is_some()
-}
-
 /// The author's Ko-fi page, in the default browser. A fixed address: the page can't open others.
 #[tauri::command]
-pub(crate) fn open_kofi() -> Result<(), String> {
-    std::process::Command::new("explorer").arg("https://ko-fi.com/ceerel").spawn().map_err(|e| e.to_string())?;
-    Ok(())
+pub(crate) async fn open_kofi() -> Result<(), AppError> {
+    jobs::run_blocking(|| open_url("https://ko-fi.com/ceerel").map_err(|e| e.to_string())).await
 }
 
 /// Opens a web page or a `steam://` link as Windows does by itself.
@@ -419,10 +403,15 @@ mod running_tests {
     }
 }
 
-#[tauri::command(async)]
-pub(crate) fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> {
-    let layers = open_archive(&state)?;
-    let opened = backups::opened_path(&state, &layers);
+/// What stands in the game's addons folder, for the "Test in game" window.
+#[tauri::command]
+pub(crate) async fn game_addons<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<AddonsInfo, AppError> {
+    jobs::run_blocking(move || addons_info(&app.state::<AppState>())).await
+}
+
+fn addons_info(state: &State<AppState>) -> Result<AddonsInfo, AppError> {
+    let layers = open_archive(state)?;
+    let opened = backups::opened_path(state, &layers);
     let mut info = AddonsInfo {
         dir: None,
         enabled: false,
@@ -439,24 +428,17 @@ pub(crate) fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> 
         edits: EditCounts::of(&state.edits()),
     };
     let Some(dir) = addons_dir(&layers) else { return Ok(info) };
-    info.enabled = reads_addons(&dir);
+    info.enabled = dl_addons::reads_addons(&dir);
     let packs = backups::Packs::read(&dir.join("pak01_dir.vpk"));
-    info.paks = std::fs::read_dir(&dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            is_pak_name(&name).then(|| AddonPak { bytes: e.metadata().map(|m| m.len()).unwrap_or(0), name, mine: packs.has(&state, &e.path()) })
-        })
-        .collect();
-    in_search_order(&mut info.paks);
+    let paks = dl_addons::mounted(&dir)?.into_iter();
+    info.paks = paks.map(|(name, bytes)| AddonPak { mine: packs.has(state, &dir.join(&name)), name, bytes }).collect();
     info.opened = info.paks.iter().find(|p| is_same_file(&dir.join(&p.name), &opened)).map(|p| p.name.clone());
-    let every = || (1..=99).map(|n| format!("pak{n:02}_dir.vpk"));
-    info.free = every().find(|n| !info.paks.iter().any(|p| p.name.eq_ignore_ascii_case(n)));
+    info.free = first_free(info.paks.iter().map(|p| p.name.as_str()));
     // Also of a pak that is gone.
-    info.backups = every().map(|n| (backups::listed(&state, &packs, &dir.join(&n)), n)).filter(|(b, _)| !b.is_empty()).map(|(b, n)| (n, b)).collect();
-    info.lost = info.backups.iter().filter(|(n, b)| packs.lost(&state, &dir.join(n), b)).map(|(n, _)| n.clone()).collect();
-    info.for_saves = backups::for_saves(&state, &dir);
+    let kept = every_pak_name().map(|n| (backups::listed(state, &packs, &dir.join(&n)), n));
+    info.backups = kept.filter(|(b, _)| !b.is_empty()).map(|(b, n)| (n, b)).collect();
+    info.lost = info.backups.iter().filter(|(n, b)| packs.lost(state, &dir.join(n), b)).map(|(n, _)| n.clone()).collect();
+    info.for_saves = backups::for_saves(state, &dir);
     info.dir = Some(dir.display().to_string());
     Ok(info)
 }
@@ -677,78 +659,13 @@ fn pack_is_there(state: &AppState, of: u64, at: &Place, backup: Option<&String>)
 }
 
 #[cfg(test)]
-mod gameinfo_tests {
-    use std::sync::atomic::{AtomicU32, Ordering};
-
-    const GAMEINFO: &str = "\"GameInfo\"\r\n{\r\n\tFileSystem\r\n\t{\r\n\t\tSearchPaths\r\n\t\t{\r\n\t\t\tGame_LowViolence\tcitadel_lv\r\n\t\t\tGame\t\t\t\tCitadel/Addons\r\n\t\t\tGame\t\t\t\tcitadel\r\n\t\t}\r\n\t}\r\n}\r\n";
-
-    /// A fake install with these gameinfo files: does it read its addons folder?
-    fn mounts(gameinfo: &str, branch: Option<&str>) -> bool {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let root = std::env::temp_dir().join(format!("df-gameinfo-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-        let citadel = root.join("game").join("citadel");
-        std::fs::create_dir_all(citadel.join("addons")).unwrap();
-        std::fs::write(citadel.join("pak01_dir.vpk"), b"x").unwrap();
-        std::fs::write(citadel.join("gameinfo.gi"), gameinfo).unwrap();
-        if let Some(b) = branch {
-            std::fs::write(citadel.join("gameinfo_branchspecific.gi"), b).unwrap();
-        }
-        let got = super::reads_addons(&citadel.join("addons"));
-        let _ = std::fs::remove_dir_all(&root);
-        got
-    }
-
-    #[test]
-    fn the_addons_path_is_a_game_search_path() {
-        assert!(mounts(GAMEINFO, None));
-        let off = [
-            GAMEINFO.replace("\t\t\tGame\t\t\t\tCitadel/Addons", "\t\t\t// Game\t\t\t\tcitadel/addons"),
-            GAMEINFO.replace("Citadel/Addons", "citadel/addons_old"),
-            GAMEINFO.replace("Game\t\t\t\tCitadel", "Write\t\t\t\tCitadel"),
-            GAMEINFO.replace("\t\tSearchPaths", "\t\t// paths\\\n\t\tSearchPaths"),
-        ];
-        for gi in off {
-            assert!(!mounts(&gi, None), "{gi}");
-        }
-        assert!(!mounts("\"GameInfo\" {", None));
-    }
-
-    #[test]
-    fn the_addons_path_is_mounted_as_the_engine_reads_gameinfo() {
-        let on = [GAMEINFO.replace("Citadel/Addons", "citadel\\addons"), GAMEINFO.replace("Citadel/Addons", "./citadel//addons/")];
-        for gi in on {
-            assert!(mounts(&gi, None), "{gi}");
-        }
-        let off = GAMEINFO.replace("Citadel/Addons", "citadel/addons [$LINUX]");
-        assert!(!mounts(&off, None), "{off}");
-        let branch = "\"GameInfo\" { FileSystem { SearchPaths { Game citadel } } }";
-        assert!(!mounts(GAMEINFO, Some(branch)), "the branch file's search paths replace the main ones");
-    }
-
-    #[test]
-    fn addon_paks_are_listed_in_the_order_the_game_searches_them() {
-        let mut paks: Vec<super::AddonPak> =
-            ["pak10_dir.vpk", "PAK05_dir.vpk", "pak04_dir.vpk"].map(|n| super::AddonPak { name: n.into(), bytes: 0, mine: false }).into_iter().collect();
-        super::in_search_order(&mut paks);
-        assert_eq!(paks.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["pak04_dir.vpk", "PAK05_dir.vpk", "pak10_dir.vpk"]);
-    }
-
+mod tests {
     #[test]
     fn a_mod_manager_zip_holds_a_pak_the_game_mounts() {
         assert_eq!(super::dmm_pak_name(Some("pak42_dir.vpk".into())).unwrap(), "pak42_dir.vpk");
         assert_eq!(super::dmm_pak_name(None).unwrap(), "pak01_dir.vpk");
         for bad in ["pak00_dir.vpk", "pak123_dir.vpk", "pakxx_dir.vpk"] {
             assert!(super::dmm_pak_name(Some(bad.into())).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn only_the_paks_the_engine_mounts_are_addons() {
-        for good in ["pak01_dir.vpk", "PAK99_DIR.VPK"] {
-            assert!(super::is_pak_name(good), "{good}");
-        }
-        for bad in ["pak00_dir.vpk", "pak1_dir.vpk", "pak001_dir.vpk", "pak01_000.vpk", "pak0a_dir.vpk"] {
-            assert!(!super::is_pak_name(bad), "{bad}");
         }
     }
 }

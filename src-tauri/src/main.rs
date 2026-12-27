@@ -50,7 +50,7 @@ mod viewer;
 mod voice;
 mod watch;
 
-use dl_addons::DISABLED;
+use dl_addons::{is_pak_name, DISABLED};
 use dl_images::material::color_texture as material_color_texture;
 use dl_workspace::{Blob, Kind, View};
 use s2_vpk::Layers;
@@ -68,7 +68,7 @@ use dl_images::material::picture_textures as material_picture_textures;
 use dl_model::phys_add;
 #[cfg(test)]
 use dl_voice::EventsMap;
-use install::{addons_dir, deadlock_running, is_pak_name, stamp, Packed, Stamp};
+use install::{addons_dir, deadlock_running, open_url, stamp, Packed, Stamp};
 #[cfg(test)]
 use install::{keep_backup, write_pack, FAIL_READBACK};
 #[cfg(test)]
