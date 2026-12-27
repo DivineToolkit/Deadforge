@@ -188,6 +188,7 @@ export type CopyPlan = {
   lasts: boolean;
   ends: number | null;
   end: End | null;
+  end_fault?: Refusal;
   needs: CopyNeed[];
   reads_parent: boolean;
   on_model: boolean;
@@ -888,7 +889,7 @@ export type Source =
   | { from: "rope_share" }
   | { from: "other"; choice: Choice };
 export type SpreadInfo = { clips: number; files: number; max_uses: number; reencoded?: number };
-export type StandIn = { points: StandInPoint[]; lasts: Lasts; end: End | null };
+export type StandIn = { points: StandInPoint[]; lasts: Lasts; end: End | null; end_fault?: Refusal };
 export type StandInPoint = { point: number; is_value: boolean; given: GivenAs };
 export type Step = number | string;
 export type Strip = { limited: boolean; clamp_v: boolean; along: boolean; steps: [number, number]; step_scale: number };

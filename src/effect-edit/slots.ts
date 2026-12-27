@@ -19,7 +19,7 @@ export type Slot = {
   missing: boolean;
 };
 /** Shapes of `crates/dl-effect-edit/src/stand_in.rs`. */
-export type StandIn = { points: { point: number; is_value: boolean; given: "fits" | "other" | "nothing" }[]; lasts: "alike" | "longer" | "shorter" | "unknown"; /** The end it can be given where it lasts longer. */ end: End | null };
+export type StandIn = { points: { point: number; is_value: boolean; given: "fits" | "other" | "nothing" }[]; lasts: "alike" | "longer" | "shorter" | "unknown"; /** The end it can be given where it lasts longer. */ end: End | null; /** Why no end could even be tried. */ end_fault?: { said: string } };
 
 /** Effects a creator began from nothing. */
 export const isMade = (path: string) => /^particles\/deadforge\/[^/]+\/made\//.test(path);
@@ -70,7 +70,7 @@ export function standInText(c: StandIn, use: Use | null, end: End | null = null)
   if (c.lasts === "longer") {
     if (end) out.push({ ok: true, text: "The old effect ends by itself, and all of yours then ends too, also what would have gone on a little longer." });
     else if (isEnded(use)) out.push({ ok: true, text: "Yours has no end of its own. By the game's code, the ability tells the effect here to end." });
-    else out.push({ ok: false, text: `The old effect ends by itself and yours goes on. In the game it may never go away.${c.end ? "" : " Nothing safe ends it, so better use another one."}` });
+    else out.push({ ok: false, text: `The old effect ends by itself and yours goes on. In the game it may never go away.${c.end ? "" : c.end_fault ? ` ${c.end_fault.said}` : " Nothing safe ends it, so better use another one."}` });
   }
   if (c.lasts === "unknown") {
     if (isEnded(use)) out.push({ ok: true, text: "Yours has no end of its own. By the game's code, the ability tells the effect here to end." });

@@ -7,8 +7,8 @@ use s2_particle_sim::{Effect, EffectLimits};
 use serde::Serialize;
 
 use crate::copy::{load, Branch};
-use crate::ending::{ends_by, host_ends, way, End, SHORTEST};
-use crate::refusal::Refusal;
+use crate::ending::{end_for, ends_by, host_ends, told, End, SHORTEST};
+use crate::refusal::{Refusal, Why};
 use crate::session::read;
 use crate::{compiled, Files};
 
@@ -49,6 +49,9 @@ pub struct StandIn {
     pub lasts: Lasts,
     /// The end it can be given where it lasts longer: when the old one is over. `None` when nothing ends it.
     pub end: Option<End>,
+    /// Why no end could even be tried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_fault: Option<Refusal>,
 }
 
 /// How the effect at `new` does in the place of the one at `old`. `sets`: points that the game's code writes there.
@@ -84,16 +87,20 @@ pub fn stand_in(new: &str, old: &str, sets: &[i64], files: &dyn Files) -> Result
         (Some(true), None) => Lasts::Unknown,
         _ => Lasts::Alike,
     };
-    let end = over.flatten().filter(|_| lasts == Lasts::Longer).and_then(|s| end_of(new, s.max(SHORTEST), files));
-    Ok(StandIn { points, lasts, end })
+    let (end, end_fault) = match over.flatten() {
+        Some(s) if lasts == Lasts::Longer => told(end_of(new, s.max(SHORTEST), files)),
+        _ => (None, None),
+    };
+    Ok(StandIn { points, lasts, end, end_fault })
 }
 
-fn end_of(path: &str, seconds: f64, files: &dyn Files) -> Option<End> {
+fn end_of(path: &str, seconds: f64, files: &dyn Files) -> Result<Option<End>, Why> {
     // Read in the current format, or no part goes in.
-    let first = read(&files.read(path)?).ok()?;
+    let gone = || Why::detailed("Neither the game nor your mod has it.", path);
+    let first = read(&files.read(path).ok_or_else(gone)?)?;
     let whole = |first: &ParticleFile| {
         let one = |n: &str| if compiled(n) == path { Some(first.clone()) } else { ParticleFile::read(&files.read(&compiled(n))?).ok() };
-        Effect::load(path.trim_end_matches("_c"), one, EffectLimits::default()).ok()
+        Effect::load(path.trim_end_matches("_c"), one, EffectLimits::default())
     };
-    way(&first, seconds, whole).map(|way| End { seconds, way })
+    end_for(&first, seconds, whole)
 }

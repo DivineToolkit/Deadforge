@@ -36,7 +36,7 @@ export type CopyNeed = {
 };
 /** `fade`: what lives plays out; `clear` and `cut`: it goes at once. Shape of `crates/dl-effect-edit/src/ending.rs`. */
 export type End = { seconds: number; way: "fade" | "clear" | "cut" };
-export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** When the effect it goes into is over by itself; null when it goes on until it is told to end or shows nothing by itself. */ host_ends: number | null; /** It shows something here, which tells whether it ends. */ host_known: boolean; /** It goes on long after that. */ lasts: boolean; /** When the copy is over by itself, after its own start; null when it `lasts`. */ ends: number | null; /** The end it can be given. */ end: End | null; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
+export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** When the effect it goes into is over by itself; null when it goes on until it is told to end or shows nothing by itself. */ host_ends: number | null; /** It shows something here, which tells whether it ends. */ host_known: boolean; /** It goes on long after that. */ lasts: boolean; /** When the copy is over by itself, after its own start; null when it `lasts`. */ ends: number | null; /** The end it can be given. */ end: End | null; /** Why no end could even be tried. */ end_fault?: { said: string }; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
 
 /** What a point is to the emitter. */
 export function needText(n: CopyNeed): string {
@@ -150,7 +150,8 @@ export function alsoIn(others: string[], into: string): string | null {
 /** Whether the copy would stay when the effect is over. Nothing tells one that starts with the end to stop. */
 export const staysOn = (p: Pick<CopyPlan, "lasts" | "host_ends">, atEnd: boolean) => p.lasts && (p.host_ends !== null || atEnd);
 /** What becomes of a copy that would stay; `end` is the one it gets. */
-export function endText(p: Pick<CopyPlan, "end">, end: End | null, into: string): { text: string; ok: boolean } {
+export function endText(p: Pick<CopyPlan, "end" | "end_fault">, end: End | null, into: string): { text: string; ok: boolean } {
+  if (!p.end && p.end_fault) return { ok: false, text: `This emitter never ends. ${p.end_fault.said} In the game it stays after “${into}” is over.` };
   if (!p.end) return { ok: false, text: `This emitter never ends, and nothing safe ends it. In the game it stays after “${into}” is over. Better take another one.` };
   if (!end) return { ok: false, text: `Without an end the copy stays in the game after “${into}” is over.` };
   return { ok: true, text: end.way === "fade" ? "Then all of the copy stops giving particles, also what would have stopped by itself later. Those there play out." : "Its particles have no end of their own, so then they all go at once, also what would have ended by itself later." };

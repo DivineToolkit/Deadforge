@@ -9,7 +9,7 @@ use s2_particle::{List, ParticleFile};
 use s2_particle_sim::{Anchor, Configuration, Effect, EffectLimits, Given, Need, NeedUse, PointKind, Program, Traits};
 use serde::{Deserialize, Serialize};
 
-use crate::ending::{ends_by, host_ends, way, End, SHORTEST};
+use crate::ending::{end_for, ends_by, host_ends, told, End, Told, SHORTEST};
 use crate::refusal::{file_name, Refusal, Why};
 use crate::session::{read, write, Bytes};
 use crate::view::code_point;
@@ -108,6 +108,9 @@ pub struct CopyPlan {
     pub ends: Option<f64>,
     /// The end it can be given: with the effect, or a second after the end of that began. `None` when nothing ends it.
     pub end: Option<End>,
+    /// Why no end could even be tried.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_fault: Option<Refusal>,
     pub needs: Vec<CopyNeed>,
     /// It does something with the particles of the emitter that starts it.
     pub reads_parent: bool,
@@ -388,7 +391,7 @@ impl Branch {
             Some(s) if !at_end => (s - delay).max(SHORTEST),
             _ => 1.0,
         };
-        let (ends, end) = self.ending(&needs, host, over.unwrap_or(0.0), seconds, files, lead)?;
+        let (ends, (end, end_fault)) = self.ending(&needs, host, over.unwrap_or(0.0), seconds, files, lead)?;
         let uses = self.uses();
         let traits: Vec<Traits> = self.files.iter().filter_map(|(_, f)| Traits::read(f).ok()).collect();
         Ok(CopyPlan {
@@ -402,6 +405,7 @@ impl Branch {
             lasts: ends.is_none(),
             ends,
             end,
+            end_fault,
             needs,
             reads_parent: traits.first().is_some_and(|t| !t.parent.is_empty()),
             on_model: traits.iter().any(|t| t.models.iter().any(|m| m.bones || !m.hitbox_set.is_empty())),
@@ -410,15 +414,7 @@ impl Branch {
     }
 
     /// When a copy with all points as proposed is over; without one before long after `over` seconds, the end it can be given.
-    fn ending(
-        &self,
-        needs: &[CopyNeed],
-        host: &Host<'_>,
-        over: f64,
-        seconds: f64,
-        files: &dyn Files,
-        lead: &str,
-    ) -> Result<(Option<f64>, Option<End>), Refusal> {
+    fn ending(&self, needs: &[CopyNeed], host: &Host<'_>, over: f64, seconds: f64, files: &dyn Files, lead: &str) -> Result<(Option<f64>, Told), Refusal> {
         let names: BTreeMap<String, String> = self.paths().enumerate().map(|(i, p)| (p.to_owned(), format!("{TRIAL}{i}.vpcf_c"))).collect();
         let fixes: Vec<PointFix> = needs.iter().map(|n| PointFix { point: n.point, fix: n.best }).collect();
         let made = self.copies(&names, &fixes, host.path, files, lead)?;
@@ -426,7 +422,7 @@ impl Branch {
         for (path, bytes) in &made {
             all.insert(path.clone(), read(bytes).map_err(|w| w.refuse(lead))?);
         }
-        let Some((top, _)) = made.first() else { return Ok((Some(0.0), None)) };
+        let Some((top, _)) = made.first() else { return Ok((Some(0.0), (None, None))) };
         let whole = |first: &ParticleFile| {
             let one = |n: &str| {
                 let path = compiled(n);
@@ -436,12 +432,12 @@ impl Branch {
                     all.get(&path).cloned().or_else(|| ParticleFile::read(&files.read(&path)?).ok())
                 }
             };
-            Effect::load(top.trim_end_matches("_c"), one, EffectLimits::default()).ok()
+            Effect::load(top.trim_end_matches("_c"), one, EffectLimits::default())
         };
-        let Some(first) = all.get(top) else { return Ok((Some(0.0), None)) };
-        Ok(match whole(first).map_or(Some(0.0), |e| ends_by(&e, over)) {
-            Some(s) => (Some(s), None),
-            None => (None, way(first, seconds, whole).map(|way| End { seconds, way })),
+        let Some(first) = all.get(top) else { return Ok((Some(0.0), (None, None))) };
+        Ok(match whole(first).ok().map_or(Some(0.0), |e| ends_by(&e, over)) {
+            Some(s) => (Some(s), (None, None)),
+            None => (None, told(end_for(first, seconds, whole))),
         })
     }
 

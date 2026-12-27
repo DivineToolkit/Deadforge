@@ -49,6 +49,8 @@ test("what an effect gets in the place of another is told, good and bad", () => 
   const longer = (ends) => standInText({ points: [], lasts: "longer" }, use({ ends }))[1];
   assert.equal(longer("full").ok, true);
   assert.match(longer("alone").text, /never go away\. Nothing safe ends it/);
+  const failed = standInText({ points: [], lasts: "longer", end: null, end_fault: { said: "No end could be made for it. Its file is damaged." } }, use())[1];
+  assert.deepEqual([failed.ok, /never go away\. No end could be made for it\. Its file is damaged\.$/.test(failed.text)], [false, true]);
   const end = { seconds: 1, way: "fade" };
   const ended = (e) => standInText({ points: [], lasts: "longer", end }, use(), e)[1];
   assert.deepEqual([ended(end).ok, ended(null).ok, /Nothing safe/.test(ended(null).text)], [true, false, false]);

@@ -112,6 +112,7 @@ test("the sheet says what comes along", () => {
   const end = { seconds: 1.5, way: "fade" };
   assert.deepEqual([staysOn(plan, false), staysOn({ ...plan, host_ends: null }, false), staysOn({ ...plan, host_ends: null }, true), staysOn({ ...plan, lasts: false }, true)], [true, false, true, false]);
   assert.match(endText(plan, null, "hat").text, /nothing safe ends it/);
+  assert.match(endText({ end: null, end_fault: { said: "No end could be made for it. Why." } }, null, "hat").text, /never ends\. No end could be made for it\. Why\. In the game it stays after “hat”/);
   const late = (more, atEnd = false) => lateText({ ends: 11.4, host_ends: 1.5, delay: 0.5, ...more }, atEnd, "hat");
   assert.match(late({}), /ends by itself, about 10 s after “hat” is over/);
   assert.match(late({}, true), /about 11 s after/);
