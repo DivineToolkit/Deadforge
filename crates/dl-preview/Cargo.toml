@@ -4,6 +4,7 @@ description = "Turn Source 2 resources (vtex_c, later vmdl_c / vsnd_c) into thin
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 dl-material.workspace = true

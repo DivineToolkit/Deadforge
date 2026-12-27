@@ -1,7 +1,9 @@
 [package]
 name = "deadlock-tool"
+description = "Deadforge: a modding tool for Deadlock"
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 edition.workspace = true
 
 [build-dependencies]

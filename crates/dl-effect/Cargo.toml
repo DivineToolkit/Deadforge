@@ -4,6 +4,7 @@ description = "Plays one particle effect for the page: what it is made of, its f
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 blake3.workspace = true

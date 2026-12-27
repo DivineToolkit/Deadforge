@@ -4,6 +4,7 @@ description = "Changes one particle effect file step by step, with undo and refu
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 base64.workspace = true

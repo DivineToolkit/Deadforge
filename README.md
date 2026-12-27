@@ -131,6 +131,10 @@ Project layout:
 
 Format references: ValveResourceFormat (MIT). The voiceline index follows vpkmerge (MIT).
 
+## Licence
+
+Deadforge is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)). The libraries and other software it contains stay under their own licences, listed with their texts in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which the installer ships and **Settings → Licences** shows. It uses LAME (LGPL) for MP3 encoding; that file says how to build Deadforge with a changed version of it.
+
 ## Credits
 
 Made by **[CeerelXP](https://github.com/CeerelXP)** (ceerel).

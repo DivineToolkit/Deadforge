@@ -8,6 +8,7 @@ default-members = ["crates/*"]
 edition = "2021"
 version = "0.2.0"
 license = "Apache-2.0"
+repository = "https://github.com/DivineToolkit/Deadforge"
 
 [workspace.dependencies]
 dl-audio = { path = "crates/dl-audio" }
