@@ -88,10 +88,10 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 - It runs in the background, can be paused or deleted in **Settings**, and only redoes what a game update changed.
 
 ### Look and feel
+- A **GMod** theme (Settings) with a full-screen main menu like Garry's Mod, over Deadlock's own hero backgrounds, which are read from your installed game.
 - Several themes, compact or comfortable spacing, and smooth animations.
 - A **Reduce motion** setting, which Windows' own motion setting also triggers.
-- A full-screen main menu with moving backgrounds, and a bar at the bottom of every page to switch tools.
-- Adapts to small windows: the bar folds to icons.
+- Adapts to small windows: the sidebar folds to icons.
 
 ## Safety
 

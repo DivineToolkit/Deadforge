@@ -1,34 +1,26 @@
-/* The main menu, the backdrop and the bottom bar, in the manner of a sandbox game's menu: a big
-   picture with plain white lines over it, and pages as flat panels in front of the blurred picture.
-   Loaded last. */
+/* The GMod theme: a full-screen main menu in the manner of Garry's Mod. A big picture with plain
+   white lines over it, and pages as flat panels in front of the blurred picture. Its colors are in
+   themes.css. Loaded last. */
 
 :root { --bar: 52px; --ink: rgba(0,0,0,.62); --glow: var(--lilac); }
-html[data-theme="sandbox"] { --glow: #ffe17a; }
 
 /* ---------- backdrop ---------- */
-.backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: #10161b; }
-.backdrop-pic { position: absolute; inset: -14px; background: center / cover no-repeat; opacity: 0; transition: opacity 1.6s linear; }
-.backdrop-pic.on { opacity: 1; }
-.backdrop.menu .backdrop-pic { animation: bd-drift 46s ease-in-out infinite alternate; }
-.backdrop:not(.menu) .backdrop-pic { filter: blur(12px) brightness(.72); transition: none; }
-.backdrop.menu::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.6), rgba(0,0,0,.3) 34%, transparent 62%); }
-@keyframes bd-drift { from { transform: scale(1.01); } to { transform: scale(1.1) translate(-1.4%, 1%); } }
-
-/* Dark purple: the same scenes, in purple and black. */
-html[data-theme="purple"] .backdrop.menu .backdrop-pic { filter: brightness(.62) contrast(1.12); }
-html[data-theme="purple"] .backdrop.menu .backdrop-pic:first-child { filter: brightness(.3) contrast(1.25); }
-html[data-theme="purple"] .backdrop:not(.menu) .backdrop-pic { filter: blur(12px) brightness(.2); }
-html[data-theme="purple"] .backdrop::before { content: ""; position: absolute; inset: 0; z-index: 1; background: #57309a; mix-blend-mode: color; }
-html[data-theme="purple"] .backdrop.menu::after { z-index: 2; background: linear-gradient(90deg, rgba(5,3,9,.8), rgba(5,3,9,.4) 38%, transparent 70%), linear-gradient(0deg, rgba(5,3,9,.7), transparent 45%); }
-html[data-theme="purple"] .bar { background: rgba(7,5,11,.92); }
-html[data-theme="purple"] .mm-box { background: rgba(9,6,15,.82); }
+.backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: #08060c; }
+.backdrop-pic { position: absolute; inset: -14px; background: center / cover no-repeat; animation: bd-in 1.6s linear both; }
+.backdrop.menu .backdrop-pic { animation: bd-in 1.6s linear both, bd-drift 30s ease-out both; }
+/* The scenes of our own are toned to the theme; the game's art is shown as it is. */
+.backdrop-pic.own::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(87,48,154,.55), rgba(20,8,40,.7)); }
+.backdrop:not(.menu) .backdrop-pic { filter: blur(12px) brightness(.45); }
+.backdrop.menu::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(5,3,9,.82), rgba(5,3,9,.4) 36%, transparent 66%), linear-gradient(0deg, rgba(5,3,9,.65), transparent 40%); }
+@keyframes bd-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes bd-drift { from { transform: scale(1.01); } to { transform: scale(1.09) translate(-1.2%, .8%); } }
 
 /* ---------- the window ---------- */
-.shell { position: relative; flex-direction: column; }
-.content { position: relative; z-index: 1; min-height: 0; }
+html[data-theme="gmod"] .shell { position: relative; flex-direction: column; }
+html[data-theme="gmod"] .content { position: relative; z-index: 1; min-height: 0; }
 .content.paged { margin: 14px 16px; background: var(--bg); border-radius: 4px; overflow: hidden; box-shadow: 0 6px 40px rgba(0,0,0,.45); }
-.edit-toast { bottom: calc(var(--bar) + 14px); }
-.pick-bar { bottom: calc(var(--bar) + 26px); }
+html[data-theme="gmod"] .edit-toast { bottom: calc(var(--bar) + 14px); }
+html[data-theme="gmod"] .pick-bar { bottom: calc(var(--bar) + 26px); }
 
 /* ---------- main menu ---------- */
 .mm { flex: 1; min-height: 0; overflow: auto; display: flex; justify-content: space-between; align-items: stretch; gap: 32px; padding: 34px 40px 20px 48px; color: #fff; }
@@ -47,7 +39,7 @@ html .shell .mm-item:active { transform: none; }
 html .shell .mm-item:focus-visible { outline: 2px solid var(--glow); outline-offset: 0; }
 .mm-file { font-weight: 500; opacity: .85; }
 .mm-side { width: 300px; flex: none; align-self: flex-end; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.mm-box { background: rgba(8,14,19,.76); border-radius: 4px; padding: 12px; color: #fff; }
+.mm-box { background: rgba(9,6,15,.82); border-radius: 4px; padding: 12px; color: #fff; }
 .mm-box h2 { margin: 0 0 8px; font-size: 14px; font-weight: 700; color: #fff; background: none; }
 .mm-none { margin: 0; color: #c9d2d8; }
 .mm-recent { display: flex; flex-direction: column; max-height: 264px; overflow: auto; margin: 0 -12px -6px; }
@@ -62,7 +54,7 @@ html .shell .mm-row:hover { background: rgba(255,255,255,.14); box-shadow: none;
 .mm-state p > span:last-child { grid-column: 2; font-size: 12px; line-height: 17px; color: #c9d2d8; }
 
 /* ---------- bottom bar ---------- */
-.bar { position: relative; z-index: 2; flex: none; height: var(--bar); display: flex; align-items: center; gap: 12px; padding: 0 12px; background: rgba(10,15,19,.86); color: #fff; white-space: nowrap; }
+.bar { position: relative; z-index: 2; flex: none; height: var(--bar); display: flex; align-items: center; gap: 12px; padding: 0 12px; background: rgba(7,5,11,.92); color: #fff; white-space: nowrap; }
 html .shell .bar button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; min-width: 34px; padding: 0 8px; border: 0; border-radius: 3px; background: none; box-shadow: none; color: #e6ebee; font-size: 13px; text-transform: none; letter-spacing: 0; transform: none; }
 html .shell .bar button:hover:not(:disabled) { background: rgba(255,255,255,.16); color: #fff; }
 html .shell .bar button:focus-visible { outline: 2px solid var(--glow); }
@@ -87,26 +79,8 @@ html .shell .bar .bar-open button:last-child { border-radius: 0 3px 3px 0; min-w
 html .shell .bar .gc-status { width: 164px; flex: none; margin: 0; flex-direction: column; align-items: stretch; gap: 3px; }
 
 /* ---------- the opening screen, over the picture ---------- */
-.welcome { background: linear-gradient(rgba(6,10,14,.45), rgba(6,10,14,.45)); }
-.welcome-card { padding: 28px 32px; background: var(--bg); border-radius: 4px; box-shadow: 0 6px 40px rgba(0,0,0,.5); }
-
-/* ---------- light theme ---------- */
-html[data-theme="sandbox"] .tag.ok, html[data-theme="sandbox"] .ok-text { color: #14703a; }
-html[data-theme="sandbox"] :is(.tag.bad, .banner.bad, .small-btn.danger, .ctx button.danger, .vfx-err, .vfx-bad) { color: #b3261e; }
-html[data-theme="sandbox"] :is(.chip.warn, .chip.warn svg, .anim-warn) { color: #8f5a00; }
-html[data-theme="sandbox"] .img-badge { background: var(--accent); color: #fff; }
-html[data-theme="sandbox"] .ft-teal { --ft: #0f8a7c; }
-html[data-theme="sandbox"] .ft-amber { --ft: #a86a00; }
-html[data-theme="sandbox"] .ft-purple { --ft: #7c3fc4; }
-html[data-theme="sandbox"] .ft-green { --ft: #1c8a45; }
-html[data-theme="sandbox"] .ft-pink { --ft: #c02f7c; }
-html[data-theme="sandbox"] .ft-blue { --ft: #1f66c9; }
-html[data-theme="sandbox"] .ft-slate { --ft: #5a656d; }
-/* The stages stay dark: effects and models are lit for it. */
-html[data-theme="sandbox"] :is(.fx-wrap, .efx-view, .vfx-still, .viewer, .mp, .phys-stage, .hs-stage, .hs-draw) {
-  --tint: 255,255,255; --text: #eef1f3; --text-2: #d5dbdf; --muted: #aab5bc; --line: #333d44; --panel: #1b2227; --panel-2: #20282e; --field: #263037; --lilac: #7cc4ff; --icon: #7cc4ff; --bg-rgb: 20,26,30;
-  color: var(--text); color-scheme: dark;
-}
+html[data-theme="gmod"] .welcome { background: linear-gradient(rgba(6,10,14,.45), rgba(6,10,14,.45)); }
+html[data-theme="gmod"] .welcome-card { padding: 28px 32px; background: var(--bg); border-radius: 4px; box-shadow: 0 6px 40px rgba(0,0,0,.5); }
 
 /* ---------- narrow windows ---------- */
 @media (max-width: 1500px) { .bar-title ~ .bar-mod .bar-mod-about, .bar-title ~ .bar-tools > .bar-word span { display: none; } }
@@ -116,7 +90,7 @@ html[data-theme="sandbox"] :is(.fx-wrap, .efx-view, .vfx-still, .viewer, .mp, .p
   .bar-title { display: none; }
   .mm-side { width: 260px; }
 }
-@media (max-width: 1040px) { .bar-back span { display: none; } .content.paged { margin: 8px; } }
+@media (max-width: 1040px) { .bar-back span { display: none; } html[data-theme="gmod"] .content.paged { margin: 8px; } }
 @media (max-height: 740px) {
   .mm { padding-top: 20px; padding-bottom: 10px; }
   .mm-logo { font-size: 40px; margin-bottom: 12px; }

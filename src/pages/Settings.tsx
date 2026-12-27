@@ -4,7 +4,7 @@ import { Heart } from "lucide-react";
 import { CacheSettings } from "../components/GameCache";
 import logoUrl from "../assets/logo.png";
 import { Check } from "lucide-react";
-import { BACKDROPS, forget, resetSettings, setSettings, THEMES, useSettings, type Settings as S } from "../lib/settings";
+import { forget, GMOD, LAYOUTS, resetSettings, setSettings, THEMES, useSettings, type Settings as S } from "../lib/settings";
 
 function Toggle({ k, title, text }: { k: keyof S; title: string; text: string }) {
   const s = useSettings();
@@ -56,18 +56,20 @@ export default function Settings({ startTour }: { startTour: () => void }) {
 
       <section className="set-card">
         <h2>Layout</h2>
-        <div className="set-row">
-          <div className="set-text">
-            <b>Background</b>
-            <span>The scene behind the main menu.</span>
-          </div>
-          <div className="seg">
-            {BACKDROPS.map((b) => (
-              <button key={b.id} className={s.backdrop === b.id ? "on" : ""} onClick={() => setSettings({ backdrop: b.id })}>
-                {b.name}
-              </button>
-            ))}
-          </div>
+        {s.theme === GMOD && <p className="muted">The GMod theme has its own menu, bottom bar and square corners. These choices come back with any other theme.</p>}
+        <div className="layout-grid">
+          {LAYOUTS.map((l) => (
+            <button key={l.id} className={"layout-card" + (s.layout === l.id ? " on" : "")} onClick={() => setSettings({ layout: l.id })}>
+              <div className={"layout-mini lm-" + l.id} aria-hidden>
+                <i className="lm-nav" />
+                <i className="lm-body" />
+              </div>
+              <div className="theme-name">
+                {l.name} {s.layout === l.id && <Check size={13} style={{ verticalAlign: -2 }} />}
+              </div>
+              <div className="theme-blurb">{l.blurb}</div>
+            </button>
+          ))}
         </div>
         <div className="set-row">
           <div className="set-text">
@@ -127,7 +129,7 @@ export default function Settings({ startTour }: { startTour: () => void }) {
       <section className="set-card">
         <h2>Memory</h2>
         <Toggle k="reopenLast" title="Reopen the last mod" text="When the greeting is off: opens the mod you had open last time." />
-        <Toggle k="rememberPage" title="Remember the last page" text="When the greeting is off: starts on the page you were on instead of the main menu." />
+        <Toggle k="rememberPage" title="Remember the last page" text="When the greeting is off: starts on the page you were on instead of Home." />
         <div className="set-row">
           <div className="set-text">
             <b>Forget recent mods</b>

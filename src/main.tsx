@@ -6,7 +6,7 @@ import "./styles.css";
 import "./themes.css";
 import "./skins.css";
 import "./motion.css";
-import "./menu.css";
+import "./gmod.css";
 import { applySettings } from "./lib/settings";
 
 applySettings();

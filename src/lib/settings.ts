@@ -1,11 +1,10 @@
 import { useSyncExternalStore } from "react";
-import { LOOK, withNewLook } from "./look";
 
 /** App themes: id, name, a few words, and the swatch colors shown in Settings. */
 export const THEMES: { id: string; name: string; blurb: string; swatch: [string, string, string] }[] = [
-  { id: "purple", name: "Dark purple", blurb: "Purple on black", swatch: ["#08060c", "#6a2bc2", "#b98cff"] },
-  { id: "sandbox", name: "Sandbox", blurb: "Light panels and menu blue", swatch: ["#eceff1", "#0c74c4", "#ffffff"] },
   { id: "celestial", name: "Celestial", blurb: "The divine skin theme", swatch: ["#0b0a0f", "#783cb5", "#c084fc"] },
+  { id: "gmod", name: "GMod", blurb: "Full-screen menu like Garry's Mod, with Deadlock art behind it", swatch: ["#08060c", "#6a2bc2", "#ffffff"] },
+  { id: "purple", name: "Dark purple", blurb: "Purple on black", swatch: ["#08060c", "#6a2bc2", "#b98cff"] },
   { id: "deadlock", name: "Deadlock", blurb: "Brass, copper and old paper", swatch: ["#100d09", "#b8692e", "#e8c27a"] },
   { id: "christmas", name: "Christmas", blurb: "Red, pine green, gold and snow", swatch: ["#08110d", "#c8303c", "#f3c969"] },
   { id: "league", name: "League", blurb: "Navy, gold and a touch of teal", swatch: ["#010a13", "#c8aa6e", "#0ac8b9"] },
@@ -21,20 +20,21 @@ export const THEMES: { id: string; name: string; blurb: string; swatch: [string,
   { id: "mono", name: "Mono", blurb: "Plain grey, no color", swatch: ["#0b0b0c", "#52525b", "#e4e4e7"] },
 ];
 
-/** What is behind the menu: every scene in turn, or one of them. */
-export const BACKDROPS: { id: string; name: string }[] = [
-  { id: "cycle", name: "All in turn" },
-  { id: "construct", name: "Construct" },
-  { id: "dusk", name: "City" },
-  { id: "night", name: "Ritual" },
+/** The theme that brings a layout of its own: a main menu and a bottom bar in place of the sidebar. */
+export const GMOD = "gmod";
+
+/** Ways to lay out the app around the pages. */
+export const LAYOUTS: { id: string; name: string; blurb: string }[] = [
+  { id: "classic", name: "Classic", blurb: "Sidebar with names" },
+  { id: "rail", name: "Rail", blurb: "Slim icon bar, more room" },
+  { id: "topbar", name: "Top bar", blurb: "Pages across the top" },
+  { id: "floating", name: "Floating", blurb: "Glass panels with space around" },
 ];
 
 export type Settings = {
   theme: string;
-  /** The picture behind the menu: an id of BACKDROPS. */
-  backdrop: string;
-  /** The look these settings were made for (see look.ts). */
-  look: number;
+  /** How the navigation sits: classic, rail, topbar or floating. */
+  layout: string;
   /** Spacing: comfortable or compact. */
   density: string;
   /** Corners: round or sharp. */
@@ -60,11 +60,10 @@ export type Settings = {
 };
 
 const DEFAULTS: Settings = {
-  theme: "purple",
-  backdrop: "cycle",
-  look: LOOK,
+  theme: "celestial",
+  layout: "classic",
   density: "comfortable",
-  corners: "sharp",
+  corners: "round",
   scale: 1,
   reduceMotion: false,
   effects: true,
@@ -80,7 +79,7 @@ const KEY = "dl.settings";
 function load(): Settings {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    const s = withNewLook<Settings>(v && typeof v === "object" ? v : {}, DEFAULTS);
+    const s = { ...DEFAULTS, ...(v && typeof v === "object" ? v : {}) };
     if (s.theme === "deadforge") s.theme = "celestial"; // its name before
     return s;
   } catch {
@@ -94,9 +93,12 @@ const listeners = new Set<() => void>();
 /** Put the theme, size and motion settings on the page. */
 export function applySettings(s: Settings = current) {
   const el = document.documentElement;
-  el.dataset.theme = THEMES.some((t) => t.id === s.theme) ? s.theme : "purple";
+  el.dataset.theme = THEMES.some((t) => t.id === s.theme) ? s.theme : "celestial";
+  // Its menu takes the place of every layout, and its panels are square.
+  const gmod = el.dataset.theme === GMOD;
+  el.dataset.layout = gmod ? "menu" : LAYOUTS.some((l) => l.id === s.layout) ? s.layout : "classic";
   el.dataset.density = s.density === "compact" ? "compact" : "comfortable";
-  el.dataset.corners = s.corners === "sharp" ? "sharp" : "round";
+  el.dataset.corners = gmod || s.corners === "sharp" ? "sharp" : "round";
   el.style.setProperty("zoom", String(Math.min(1.25, Math.max(0.85, s.scale))));
   el.classList.toggle("reduce-motion", s.reduceMotion);
 }
