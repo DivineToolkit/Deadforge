@@ -193,16 +193,16 @@ fn heat_replaces_the_stops_of_an_existing_operator() {
 
 #[test]
 fn heat_needs_an_operator_list() {
-    let err = heat_vpcf(&file(66, vec![("m_nBehaviorVersion", int(12))]), &stops()).unwrap_err();
+    let err = heat_vpcf(&file(66, vec![("m_nBehaviorVersion", int(12))]), &stops()).unwrap_err().to_string();
     assert_eq!(err, "this part of the effect has no operators to add colors to");
 }
 
 #[test]
 fn a_file_the_game_refuses_whole_is_not_edited() {
     let f = file(66, vec![("m_nBehaviorVersion", int(12)), ("m_Operators", list(vec![class("CParticleFunctionOperator", vec![])]))]);
-    let err = dl_vfx::scan_vpcf(&f).unwrap_err();
+    let err = dl_vfx::scan_vpcf(&f).unwrap_err().to_string();
     assert!(err.starts_with("the game refuses this file: error: m_Operators[0]: "), "{err}");
-    assert!(dl_vfx::hide_vpcf(&f).unwrap_err().starts_with("the game refuses this file: "));
+    assert!(dl_vfx::hide_vpcf(&f).unwrap_err().to_string().starts_with("the game refuses this file: "));
 }
 
 #[test]
@@ -210,9 +210,9 @@ fn a_class_the_app_does_not_know_is_named_and_nothing_is_written() {
     let f = file(66, vec![("m_nBehaviorVersion", int(12)), ("m_Operators", list(vec![class("C_OP_NotAClass", vec![])]))]);
     let want =
         "m_Operators[0]: C_OP_NotAClass is a particle class this version of the app does not know (the game may be newer than the app); the file is not edited";
-    assert_eq!(dl_vfx::scan_vpcf(&f).unwrap_err(), want);
-    assert_eq!(dl_vfx::hide_vpcf(&f).unwrap_err(), want);
-    assert_eq!(dl_vfx::recolor_vpcf(&f, |c| c).unwrap_err(), want);
+    assert_eq!(dl_vfx::scan_vpcf(&f).unwrap_err().to_string(), want);
+    assert_eq!(dl_vfx::hide_vpcf(&f).unwrap_err().to_string(), want);
+    assert_eq!(dl_vfx::recolor_vpcf(&f, |c| c).unwrap_err().to_string(), want);
 }
 
 #[test]

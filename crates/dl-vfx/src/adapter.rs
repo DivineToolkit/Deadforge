@@ -7,6 +7,8 @@
 use s2_kv3::Value as Kv;
 use serde_json::{Map, Value};
 
+use crate::VfxError;
+
 /// A heap limit for decodes that run on many threads at once (the largest block in the game needs 65.9 MiB).
 pub const PARALLEL_MAX_HEAP: u64 = 96 << 20;
 
@@ -34,8 +36,8 @@ pub fn to_json(v: &Kv) -> Value {
 
 /// The whole particle file as pretty JSON text (cut at `max` bytes), for looking at what is
 /// really in it when the color scan finds nothing.
-pub fn raw_json(bytes: &[u8], max: usize) -> Result<String, String> {
-    let mut text = serde_json::to_string_pretty(&data_json(bytes, None)?).map_err(|e| e.to_string())?;
+pub fn raw_json(bytes: &[u8], max: usize) -> Result<String, VfxError> {
+    let mut text = serde_json::to_string_pretty(&data_json(bytes, None).map_err(VfxError::Unread)?).map_err(VfxError::unread)?;
     if text.len() > max {
         let mut cut = max;
         while !text.is_char_boundary(cut) {

@@ -34,7 +34,7 @@ impl VfxFile {
 }
 
 fn colors_in(read: Result<Vec<u8>, String>) -> (Option<usize>, Option<String>) {
-    match read.and_then(|b| scan_vpcf(&b)) {
+    match read.and_then(|b| Ok(scan_vpcf(&b)?)) {
         Ok(slots) => (Some(slots.len()), None),
         Err(e) => (None, Some(e)),
     }

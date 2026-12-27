@@ -3,10 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 mod adapter;
+mod error;
 pub mod heat;
 pub mod list;
 mod particle;
 pub use adapter::{data_json, raw_json, to_json, PARALLEL_MAX_HEAP};
+pub use error::VfxError;
 pub use particle::{hide_vpcf, recolor_vpcf, scan_vpcf, Patched};
 
 /// How a color is stored in the data.
