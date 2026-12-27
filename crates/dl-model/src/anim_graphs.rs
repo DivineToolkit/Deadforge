@@ -2,11 +2,14 @@
 //! name more, and the hero's model names its menu graph.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 use std::sync::Arc;
 
-use crate::anim::GraphLinks;
 use s2_vpk::Layers;
+use serde::Serialize;
 
+use crate::anim::GraphLinks;
+use crate::anim_clips::{graph_model, Opened};
 use crate::anim_models::AnimModels;
 
 /// The graphs all heroes share: the state there that plays a graph says what it is for.
@@ -26,6 +29,51 @@ pub struct HeroGraph {
     pub helper: bool,
     /// Other heroes that play the same file.
     pub shared: Vec<String>,
+}
+
+/// A graph as the page lists it.
+#[derive(Debug, Clone, Serialize)]
+pub struct AnimGraphRow {
+    pub path: String,
+    /// `hero_ui`, `hero_melee`, ... (with the variation's suffix, e.g. `hero_aim (ooc)`).
+    pub name: String,
+    pub edited: usize,
+    /// What plays it: `Idle`, `HasPath`, `Reload`, ...
+    pub roles: Vec<String>,
+    pub helper: bool,
+    /// Other heroes a change reaches too.
+    pub shared: Vec<String>,
+}
+
+/// A hero with an animation graph.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphHero {
+    pub variation: String,
+    pub skeleton: String,
+    /// The model the hero's graph moves, when it exists.
+    pub model: Option<String>,
+    /// The opened mod changes this hero's model.
+    pub in_mod: bool,
+}
+
+/// Every hero with an animation graph, one for each main graph. `step` hears how far it is, and stops it on `Break`: `None`.
+pub fn heroes(o: &impl Opened, step: impl Fn(usize, usize, &str) -> ControlFlow<()>) -> Option<Vec<GraphHero>> {
+    let layers = o.layers();
+    let main = dl_data::newest().paths.animation.hero_graph.as_str();
+    let hero = |p: &str| p.strip_prefix(main)?.strip_suffix(".vnmgraph_c").map(String::from);
+    let paths: Vec<(&str, String)> = layers.entries().filter_map(|(_, e)| Some((e.path(), hero(e.path())?))).collect();
+    let mut out = Vec::new();
+    for (i, (p, hero)) in paths.iter().enumerate() {
+        if step(i, paths.len(), hero).is_break() {
+            return None;
+        }
+        let Ok(b) = layers.read(p) else { continue };
+        let Some((skeleton, variation)) = crate::anim::graph_skeleton(&b) else { continue };
+        let model = graph_model(o, p, &skeleton);
+        let in_mod = model.as_ref().is_some_and(|m| layers.top().entries().iter().any(|e| e.path() == m));
+        out.push(GraphHero { variation, skeleton, model, in_mod });
+    }
+    step(paths.len(), paths.len(), "").is_continue().then_some(out)
 }
 
 /// Hero, as the files name them -> the graphs that play clips.
@@ -145,6 +193,19 @@ impl AnimGraphs {
     /// Graphs name some heroes with capitals (`Bookworm`); file paths have none.
     pub fn of_hero(&self, hero: &str) -> &[HeroGraph] {
         self.0.get(&hero.to_lowercase()).map_or(&[], Vec::as_slice)
+    }
+
+    /// The graphs of a hero for the page; `edited` counts the changes in one.
+    pub fn rows(&self, hero: &str, edited: impl Fn(&str) -> usize) -> Vec<AnimGraphRow> {
+        let row = |g: &HeroGraph| AnimGraphRow {
+            path: g.path.clone(),
+            name: g.name.clone(),
+            edited: edited(&g.path),
+            roles: g.roles.clone(),
+            helper: g.helper,
+            shared: g.shared.clone(),
+        };
+        self.of_hero(hero).iter().map(row).collect()
     }
 }
 

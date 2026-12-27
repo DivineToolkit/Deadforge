@@ -716,6 +716,15 @@ pub struct CameraRepair {
     pub unread: Vec<String>,
 }
 
+/// [`restore_menu_cameras`] on a model of the opened mod; `None` when the game has no such model.
+pub fn repair_menu_cameras(layers: &s2_vpk::Layers, model: &str) -> Result<Option<CameraRepair>, Error> {
+    let base = layers.base().ok_or("no game files are linked, so there is nothing to compare them with")?;
+    let Some(game) = base.get(model) else { return Ok(None) };
+    let game = base.read(game).map_err(|e| e.to_string())?;
+    let mine = layers.read(model).map_err(|e| e.to_string())?;
+    restore_menu_cameras(&mine, &game).map(Some)
+}
+
 /// Put the camera attachments of a mod model back where the game's model has them, one attachment at a time.
 pub fn restore_menu_cameras(mod_vmdl: &[u8], game_vmdl: &[u8]) -> Result<CameraRepair, Error> {
     use s2_model::{Limits, Model};
