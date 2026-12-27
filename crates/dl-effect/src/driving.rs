@@ -151,6 +151,11 @@ pub fn unstarted(path: &str) -> bool {
     starters::of(path) == Some(&Starter::None)
 }
 
+/// The same for the part `part` that is shown inside the effect at `path`.
+pub(crate) fn part_unstarted(path: &str, part: Option<&str>) -> bool {
+    unstarted(path) && part.and_then(starters::of).is_none_or(|s| *s == Starter::None)
+}
+
 fn in_scripts(scripts: &[&Value], path: &str) -> Vec<Use> {
     let mut out = Vec::new();
     for (entry, v) in scripts.iter().filter_map(|v| v.as_object()).flatten() {
@@ -819,6 +824,11 @@ mod tests {
         let own = [named("particles/environmental/street_light_glow_02.vpcf")];
         assert_eq!(of(&own, "environmental/street_light_glow_02")[0].by, "ability_a");
         let unused = "particles/abilities/abrams/abrams_anim_leap_inair_book_ring.vpcf_c";
+        let own = |part| part_unstarted("particles/abilities/chargedsnipe_shotlaser_cutter_sparks.vpcf_c", Some(part));
+        assert!(
+            own("particles/abilities/chargedsnipe_shotlaser_cutter_sparks_b.vpcf_c")
+                && !own("particles/abilities/chargedsnipe_shotlaser_cutter_sparks_e.vpcf_c")
+        );
         assert!(unstarted(unused) && uses(&[], unused).is_empty() && !unstarted("particles/impact_fx/impact_dirt.vpcf_c"));
     }
 

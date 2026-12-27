@@ -549,7 +549,7 @@ impl Joint {
         let missing = whole.missing();
         let info = JointInfo {
             watches,
-            unstarted: role.by.is_none() && crate::driving::unstarted(path),
+            unstarted: role.by.is_none() && crate::driving::part_unstarted(path, members.iter().find(|m| m.place == part).map(|m| m.path.as_str())),
             table: Table { state, why },
             part: part.to_vec(),
             exact: (whole.is_exact() || !part.is_empty() && missing.is_empty())
