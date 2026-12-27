@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use dl_model::anim::GraphLinks;
+use crate::anim::GraphLinks;
 use s2_vpk::Layers;
 
 use crate::anim_models::AnimModels;
@@ -81,7 +81,7 @@ impl AnimGraphs {
     pub fn read(layers: &Arc<Layers>, models: &AnimModels) -> Self {
         let folder = dl_data::newest().paths.animation.graphs.as_str();
         let paths: Vec<&str> = layers.entries().map(|(_, e)| e.path()).filter(|p| p.starts_with(folder) && p.ends_with(".vnmgraph_c")).collect();
-        let one = |p: &&str| Some((p.strip_suffix("_c")?.to_string(), dl_model::anim::graph_links(&layers.read(p).ok()?).ok()?));
+        let one = |p: &&str| Some((p.strip_suffix("_c")?.to_string(), crate::anim::graph_links(&layers.read(p).ok()?).ok()?));
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
         let links: Links = std::thread::scope(|s| {
             let parts: Vec<_> =

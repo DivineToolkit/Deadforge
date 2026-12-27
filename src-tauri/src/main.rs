@@ -4,8 +4,6 @@
 use std::sync::{Arc, Mutex};
 
 mod ability_data;
-mod anim_graphs;
-mod anim_models;
 mod backups;
 mod cache;
 #[cfg(test)]
@@ -43,6 +41,7 @@ mod torn;
 use dl_images::material::{color_texture as material_color_texture, picture_textures as material_picture_textures};
 use dl_images::panorama;
 use dl_images::picture::{self, TexturePreview};
+use dl_model::{anim_graphs, anim_models};
 use dl_preview::ModelSession;
 use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
