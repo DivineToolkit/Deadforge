@@ -1,0 +1,211 @@
+// "Use for an ability": which effect of which ability the open one takes the place of.
+import { useEffect, useMemo, useState } from "react";
+import { abilityLabels, effectName, type EffectFile } from "../effects/list";
+import Still from "../effects/Still";
+import type { Ability, Known } from "../effects/tree";
+import { toast } from "../lib/toast";
+import { checkPut, giveBack, putAlone, putEffect, readSlots, revertEdit } from "./api";
+import { refusalOf } from "./model";
+import { othersText, slotNames, standInText, unnamedOf, type Slot, type StandIn } from "./slots";
+
+type Props = {
+  /** The effect that is put somewhere. */
+  from: string;
+  files: EffectFile[];
+  known: Map<string, Known> | null;
+  abilities: Ability[];
+  /** Heroes' code names to the names players know. */
+  heroes: Record<string, string>;
+  close: () => void;
+  /** It is put: opens the file at this path; `notes`: what to know about it. */
+  done: (path: string, notes: string[]) => void;
+};
+type Chosen = { path: string; slot: Slot | null };
+
+// The same when it is opened again.
+let last = { hero: "", ability: "" };
+
+export default function SlotSheet({ from, files, known, abilities, heroes, close, done }: Props) {
+  const [hero, setHero] = useState(last.hero);
+  const [ability, setAbility] = useState(last.ability);
+  const [slots, setSlots] = useState<Slot[] | null>(null);
+  const [chosen, setChosen] = useState<Chosen | null>(null);
+  const [check, setCheck] = useState<StandIn | null>(null);
+  const [why, setWhy] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [round, setRound] = useState(0);
+  last = { hero, ability };
+  const names = useMemo(() => [...new Set(abilities.flatMap((a) => a.heroes.map((h) => heroes[h])).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [abilities, heroes]);
+  const offered = useMemo(() => abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length)), [abilities, heroes, hero]);
+  const { named, unnamed } = useMemo(() => abilityLabels(offered), [offered]);
+  const nameOf = useMemo(() => new Map(abilities.map((a) => [a.code, a.name || a.code.replace(/_/g, " ")])), [abilities]);
+  const others = useMemo(() => (hero && known ? unnamedOf(files, hero, new Set(abilities.flatMap((a) => a.effects)), known) : []), [files, hero, known, abilities]);
+
+  useEffect(() => {
+    let live = true;
+    setSlots(null);
+    setChosen(null);
+    setWhy(null);
+    if (ability)
+      readSlots(ability).then(
+        (s) => live && setSlots(s),
+        (e) => live && setWhy(refusalOf(e).said),
+      );
+    return () => void (live = false);
+  }, [ability, round]);
+  useEffect(() => {
+    let live = true;
+    setCheck(null);
+    if (!chosen) return;
+    setWhy(null);
+    checkPut(from, chosen.path, chosen.slot?.use.sets.map((s) => s.point) ?? []).then(
+      (c) => live && setCheck(c),
+      (e) => live && setWhy(refusalOf(e).said),
+    );
+    return () => void (live = false);
+  }, [from, chosen]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && (e.stopPropagation(), close());
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [close]);
+
+  const act = async (run: () => Promise<void>) => {
+    setBusy(true);
+    setWhy(null);
+    try {
+      await run();
+    } catch (e) {
+      setWhy(refusalOf(e).said);
+    }
+    setBusy(false);
+  };
+  const name = effectName(from);
+  const put = (alone: boolean) =>
+    act(async () => {
+      const { path, slot } = chosen!;
+      const made = alone ? await putAlone(from, ability, slot!.alone.map((a) => a.field)) : await putEffect(from, path);
+      const where = slot ? `${nameOf.get(ability)} plays “${name}” now.` : `“${name}” is in the place of “${effectName(path)}” now.`;
+      toast(where);
+      done(made.path, ["From here on change it in this place. The one you made stays as it is.", ...made.notes]);
+    });
+  const back = (s: Slot) =>
+    act(async () => {
+      if (isOwnFile(s)) for (const a of s.alone) await giveBack(ability, a.field);
+      else await revertEdit(s.path);
+      setRound((n) => n + 1);
+    });
+  const labels = slots ? slotNames(slots) : [];
+  const slot = chosen?.slot;
+  const own = !!slot && isOwnFile(slot);
+  const shared = slot && othersText(slot.others, (c) => nameOf.get(c) ?? c);
+  return (
+    <div className="ask-dim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+      <div className="ask-card fxe-sheet" role="dialog" aria-label={`Use ${name} for an ability`}>
+        <h3>Use “{name}” for an ability</h3>
+        <div className="fxe-line">
+          <select
+            aria-label="Hero"
+            value={hero}
+            disabled={busy}
+            onChange={(e) => {
+              setHero(e.target.value);
+              setAbility("");
+              setChosen(null);
+            }}
+          >
+            <option value="">Items and others</option>
+            {names.map((h) => (
+              <option key={h}>{h}</option>
+            ))}
+          </select>
+          <select aria-label="Ability" value={ability} disabled={busy} onChange={(e) => setAbility(e.target.value)}>
+            <option value="">{hero ? "Pick an ability…" : "Pick an item…"}</option>
+            {[...named, ...unnamed].map(([code, label]) => (
+              <option key={code} value={code} title={code}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="fxe fxe-sheet-body">
+          {!ability && <p className="muted small">Pick whose effect it replaces. You then see every effect that the ability plays.</p>}
+          {ability && !slots && !why && <p className="muted small">Reading what it plays…</p>}
+          {slots && (
+            <ul role="radiogroup" aria-label="Effects of the ability">
+              {slots.map((s, i) => (
+                <li key={`${s.path} ${s.use.field} ${i}`} className="fxe-slot">
+                  <label>
+                    <input type="radio" name="slot" disabled={busy || s.missing || s.path === from} checked={chosen?.slot === s} onChange={() => setChosen({ path: s.path, slot: s })} />
+                    <Still path={known?.get(s.path)?.shows ?? s.path} className="of-row" />
+                    <span className="fxe-grow">
+                      <b>{labels[i]}</b>
+                      <span className="muted small" title={s.path}>
+                        {effectName(s.path)}
+                      </span>
+                      {s.missing && <span className="small fxe-warn">The game does not have this file.</span>}
+                      {s.now && <span className="small">“{effectName(s.now)}” is here in your mod.</span>}
+                    </span>
+                  </label>
+                  {(s.now || (isOwnFile(s) && s.alone.length > 0)) && (
+                    <button className="small-btn ghost" disabled={busy} onClick={() => void back(s)}>
+                      Give the game's back
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {others.length > 0 && (
+            <label className="fxe-stack">
+              <span className="muted small">Or one of {hero}'s effects that no ability names. We do not know when the game plays these, and many are likely unused.</span>
+              <select value={chosen && !chosen.slot ? chosen.path : ""} disabled={busy} onChange={(e) => setChosen(e.target.value ? { path: e.target.value, slot: null } : null)}>
+                <option value="">Pick one of {others.length}…</option>
+                {others.map((f) => (
+                  <option key={f.path} value={f.path} title={f.path}>
+                    {effectName(f.path)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {chosen && check && (
+            <>
+              <h4>What it gets there</h4>
+              {standInText(check, slot?.use ?? null).map(({ text, ok }) => (
+                <p key={text} className={"small " + (ok ? "muted" : "fxe-warn")}>
+                  {text}
+                </p>
+              ))}
+              {shared && !own && <p className="small">{shared} It changes there as well{slot!.alone.length > 0 ? ", unless you put it here only" : ""}.</p>}
+              {slot?.now && <p className="small">What is there in your mod now is replaced.</p>}
+            </>
+          )}
+          {why && (
+            <p className="fxe-bad" role="alert">
+              {why}
+            </p>
+          )}
+        </div>
+        <div className="ask-row">
+          <button className="ghost" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+          {slot && slot.alone.length > 0 && (own || slot.others.length > 0) && (
+            <button className={own ? "primary" : ""} disabled={!check || busy} title="The ability data in your mod then names a file of its own. Pack again after each game update" onClick={() => void put(true)}>
+              Put it here only
+            </button>
+          )}
+          {!own && (
+            <button className="primary" disabled={!check || busy} onClick={() => void put(false)}>
+              Put it here
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The ability data of the mod names a file of the mod's own there. */
+const isOwnFile = (s: Slot) => s.path.startsWith("particles/deadforge/");

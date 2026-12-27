@@ -10,7 +10,7 @@ export type Ends = "alone" | "full" | "gone" | "unknown";
 export type PointSet = { point: number; at: (number | null)[]; what: string; sure: boolean; over: boolean };
 export type Use = { by: string; field: string; kind: UseKind; ends: Ends; configuration: string | null; sets: PointSet[] };
 
-const KIND: Record<UseKind, string> = {
+export const KIND: Record<UseKind, string> = {
   modifier: "on somebody, as its data says",
   screen: "on the screen",
   muzzle: "at a muzzle",

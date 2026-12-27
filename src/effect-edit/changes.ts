@@ -43,6 +43,8 @@ export function changeText(c: Change): string {
       return `${targetName(c.at)}: one less in ${pathName(c.at.path).toLowerCase()}`;
     case "move_item":
       return `${targetName(c.at)}: another order in ${pathName(c.at.path).toLowerCase()}`;
+    case "replace":
+      return `“${fileName(c.name)}” put here instead`;
     case "renumber":
       return `Control points ${c.points.map(([a, b]) => `${a} → ${b}`).join(", ")}`;
   }

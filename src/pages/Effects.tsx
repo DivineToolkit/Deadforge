@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
-import { closeEffect, indexEffects, listAbilities, listEffects, openEffect, openTogether, readTree, type Off } from "../effects/api";
+import { closeEffect, indexEffects, indexReads, listAbilities, listEffects, openEffect, openTogether, readTree, type Off } from "../effects/api";
+import { newEffect } from "../effect-edit/api";
+import EffectActions from "../effect-edit/EffectActions";
+import NameSheet from "../effect-edit/NameSheet";
+import SlotSheet from "../effect-edit/SlotSheet";
+import { isMade } from "../effect-edit/slots";
 import AbilityEffect from "../components/AbilityEffect";
 import CopySheet from "../effect-edit/CopySheet";
 import EffectEditor from "../effect-edit/EffectEditor";
@@ -19,7 +24,7 @@ import { effectFiles, effectName, realHeroes, type EffectFile } from "../effects
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
 import type { Hand } from "../effects/points";
-import { forgetStills } from "../effects/stills";
+import { forgetStills, stillsKnow } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
 import { homesOf, leftOut, onlyStarts, placeIn, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
 import { useOf, type Use } from "../effects/uses";
@@ -52,6 +57,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const [listFault, setListFault] = useState<string | null>(null);
   const [known, setKnown] = useState<Map<string, Known> | null>(null);
   const [indexFault, setIndexFault] = useState<string | null>(null);
+  const [read, setRead] = useState<[number, number] | null>(null);
   const [abilities, setAbilities] = useState<Ability[]>([]);
   const [abilityFault, setAbilityFault] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -73,6 +79,11 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   /** The library is open, for the emitter at `place` to start what is taken. */
   const [library, setLibrary] = useState<{ place: number[] } | null>(null);
   const [sheet, setSheet] = useState<{ from: Taken; place: number[] } | null>(null);
+  /** The effect that is to take the place of another one. */
+  const [putting, setPutting] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
+  /** What to know after a change of the effect at `path`, until it is closed. */
+  const [told, setTold] = useState<{ path: string; notes: string[] } | null>(null);
 
   // Once allowed, other random numbers are fine for every effect until the app closes.
   const inexact = useRef(false);
@@ -155,10 +166,12 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setBusy(true);
       const root = await readTree(path).catch(() => undefined);
       if (mine !== turn.current) return;
-      void go({ path, place: [], together: !!root && onlyStarts(root) }, root);
+      // One begun from nothing only starts others.
+      void go({ path, place: [], together: isMade(path) || (!!root && onlyStarts(root)) }, root);
     },
     [go, known, named],
   );
+  const whole = useCallback((path: string) => go({ path, place: [], together: true }), [go]);
 
   // Another mod, or an edit made on another page: the open effect may have changed.
   const old = useRef<"edited" | "another" | null>(null);
@@ -199,6 +212,12 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     );
     return () => void (live = false);
   }, [edits]);
+  useEffect(() => {
+    if (known) return;
+    const stop = indexReads(setRead);
+    return () => void stop.then((f) => f());
+  }, [known]);
+  useEffect(() => stillsKnow(known), [known]);
   // Reading the whole game takes some seconds once: after the page is seen, and again for edits.
   const indexed = useRef("");
   useEffect(() => {
@@ -288,7 +307,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           <p className="efx-none vfx-err">{listFault}</p>
         </div>
       ) : list ? (
-        <EffectList library={() => setLibrary({ place: [] })} files={files} picked={picked?.picked ?? picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} abilities={abilities} heroes={names} />
+        <EffectList library={() => setLibrary({ place: [] })} make={() => setNaming(true)} files={files} picked={picked?.picked ?? picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} read={read} abilities={abilities} heroes={names} />
       ) : (
         <div className="efx-list">
           <p className="efx-none muted">
@@ -296,16 +315,49 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           </p>
         </div>
       )}
-      {library && <EmitterLibrary files={files} known={known} fault={indexFault} into={tree ? effectName(tree.path) : null} take={(from) => setSheet({ from, place: library.place })} open={openPath} close={() => setLibrary(null)} />}
+      {library && <EmitterLibrary files={files} known={known} fault={indexFault} read={read} into={tree ? effectName(tree.path) : null} take={(from) => setSheet({ from, place: library.place })} open={openPath} close={() => setLibrary(null)} />}
       {sheet && tree && (
         <CopySheet
           from={sheet.from}
           root={tree}
           place={sheet.place}
+          known={known}
           close={() => setSheet(null)}
-          done={() => {
+          done={(notes) => {
             setSheet(null);
             setLibrary(null);
+            setTold({ path: tree.path, notes });
+            // The copy is seen only when all of it plays.
+            if (!open?.at.together || place.length) void whole(tree.path);
+          }}
+        />
+      )}
+      {putting && (
+        <SlotSheet
+          from={putting}
+          files={files}
+          known={known}
+          abilities={abilities}
+          heroes={names}
+          close={() => setPutting(null)}
+          done={(path, notes) => {
+            setPutting(null);
+            setTold({ path, notes });
+            void whole(path);
+          }}
+        />
+      )}
+      {naming && (
+        <NameSheet
+          title="New effect"
+          text="It begins empty, in your mod. Fill it with emitters from the library, then use it for an ability."
+          button="Create"
+          close={() => setNaming(false)}
+          act={async (name) => {
+            const { path } = await newEffect(name);
+            setNaming(false);
+            await whole(path);
+            setLibrary({ place: [] });
           }}
         />
       )}
@@ -382,7 +434,35 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       </div>
       {tree && open && (
         <aside className="efx-report" key={open.at.path} hidden={!!library}>
-          <EffectEditor root={tree} place={place} infos={joint ? shownMembers(joint) : info ? [info] : []} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} library={(place) => setLibrary({ place })} sheet={(from, place) => setSheet({ from, place })} />
+          {told?.path === open.at.path && told.notes.length > 0 && (
+            <section className="fxe">
+              <div className="fxe-note" role="status">
+                {told.notes.map((n) => (
+                  <p key={n}>{n}</p>
+                ))}
+                <button className="small-btn" onClick={() => setTold(null)}>
+                  OK
+                </button>
+              </div>
+            </section>
+          )}
+          <EffectEditor root={tree} place={place} infos={joint ? shownMembers(joint) : info ? [info] : []} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} library={(place) => setLibrary({ place })} sheet={(from, place) => setSheet({ from, place })} tell={(notes) => setTold({ path: open.at.path, notes })} />
+          {node && (
+            <EffectActions
+              key={node.path}
+              root={tree}
+              node={node}
+              use={() => setPutting(open.at.path)}
+              gone={() => {
+                turn.current++;
+                if (session.current != null) void closeEffect(session.current).catch(() => {});
+                session.current = null;
+                setPicked(null);
+                setOpen(null);
+                setFault(null);
+              }}
+            />
+          )}
           {play && !fault && (
             <EffectReport
               key={`report ${path}/${!!joint}/${inside}`}

@@ -10,7 +10,7 @@ import { onPart, refusalOf, type Doc, type NewPart, type PartList, type Setting 
 import { partNames } from "./parts";
 import { appended } from "./ops";
 import { usesOf } from "./parts";
-import { useTaken, type Taken } from "./taken";
+import { takenName, useTaken, type Taken } from "./taken";
 import type { Edit } from "./useEdit";
 import { brief } from "./words";
 
@@ -277,7 +277,7 @@ export function AddEmitter({ library, sheet }: { library: () => void; sheet: (fr
         </button>
         {taken && (
           <button className="small-btn ghost" title={taken.path} onClick={() => sheet(taken)}>
-            Add “{effectName(taken.path)}”
+            Add “{takenName(taken)}”
           </button>
         )}
       </div>

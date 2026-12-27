@@ -91,8 +91,8 @@ export type OwnPack = { at?: number; from?: string; has_saved: boolean; emptied?
 /** What `test_in_game` answers. `put_back`: files that were not in your pack any more, because something had changed it. */
 export type TestResult = { path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number; other_data?: boolean; backup: string | null; late?: string; put_back?: string[]; dropped?: string[]; unrecorded?: string; launched: boolean };
 
-/** Effects copied into the mod that nothing starts any more. */
-export const leftOutText = (r: { left_out?: number }) => (r.left_out ? ` ${r.left_out === 1 ? "One copied effect" : `${r.left_out} copied effects`} that nothing starts any more ${r.left_out === 1 ? "was" : "were"} left out.` : "");
+/** Effects of the mod's own that nothing starts: copies nothing needs any more, and new ones not put anywhere. */
+export const leftOutText = (r: { left_out?: number }) => (r.left_out ? ` ${r.left_out === 1 ? "One effect of your mod" : `${r.left_out} effects of your mod`} that nothing starts ${r.left_out === 1 ? "was" : "were"} left out.` : "");
 
 /** Effects under a new name that the game most likely never plays. */
 export const unplayedText = (r: { unplayed?: number }) => (r.unplayed ? ` ${r.unplayed === 1 ? "One effect that most likely never plays was" : `${r.unplayed} effects that most likely never play were`} left out.` : "");

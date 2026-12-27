@@ -1,43 +1,49 @@
 // Before an emitter is copied into an effect: what comes along, where it goes, and what it needs there.
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { effectName } from "../effects/list";
 import { placeKey } from "../effects/shown";
-import Still from "../effects/Still";
-import { rowsOf, wayTo, type Node } from "../effects/tree";
+import Still, { Picture } from "../effects/Still";
+import { rowsOf, wayTo, type Known, type Node } from "../effects/tree";
 import { toast } from "../lib/toast";
 import { borrow, planBorrow } from "./api";
 import { ColorField, Num } from "./Controls";
-import { choicesOf, comesText, fixText, idOf, needText, remarksOf, type CopyNeed, type CopyPlan, type Fix } from "./copying";
+import { alsoIn, choicesOf, comesText, fixText, idOf, needText, remarksOf, type CopyNeed, type CopyPlan, type Fix } from "./copying";
 import { refusalOf } from "./model";
-import { emitterName } from "./parts";
-import type { Taken } from "./taken";
+import { emitterName, othersOf } from "./parts";
+import { takenName, type Taken } from "./taken";
 
 type Props = {
   from: Taken;
   /** The effect it goes into, and which of its emitters is to start it. */
   root: Node;
   place: number[];
+  /** What the index says; null while it is read. */
+  known: Map<string, Known> | null;
   close: () => void;
-  done: () => void;
+  /** It is there; `notes`: what to know about it. */
+  done: (notes: string[]) => void;
 };
 
-export default function CopySheet({ from, root, place, close, done }: Props) {
+export default function CopySheet({ from, root, place, known, close, done }: Props) {
   const [under, setUnder] = useState(place);
   const [plan, setPlan] = useState<CopyPlan | null>(null);
   const [fixes, setFixes] = useState<Record<number, Fix>>({});
+  const [atEnd, setAtEnd] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const way = wayTo(root, under);
   const host = way[way.length - 1].path;
   const into = effectName(host);
+  const also = useMemo(() => alsoIn(othersOf(root, under, known), into), [root, under, known, into]);
   useEffect(() => {
     let live = true;
     setPlan(null);
     setWhy(null);
-    planBorrow(host, from.path, root.path, from.above).then(
+    planBorrow(host, from, root.path).then(
       (p) => {
         if (!live) return;
         setPlan(p);
+        setAtEnd(p.end_cap);
         setFixes(Object.fromEntries(p.needs.map((n) => [n.point, n.best])));
       },
       (e) => live && setWhy(refusalOf(e).said),
@@ -55,20 +61,20 @@ export default function CopySheet({ from, root, place, close, done }: Props) {
     setWhy(null);
     try {
       const points = Object.entries(fixes).filter(([, f]) => f.fix !== "same").map(([point, f]) => ({ ...f, point: Number(point) }));
-      const made = await borrow(host, from.path, from.above, points);
-      toast([`“${effectName(from.path)}” is in “${into}” now. Your mod has its own copy, so changing it changes no other effect.`, ...made.notes].join(" "));
-      done();
+      const made = await borrow(host, from, points, atEnd);
+      toast(`“${takenName(from)}” is in “${into}” now, as your mod's own copy.`);
+      done(made.notes);
     } catch (e) {
       setWhy(refusalOf(e).said);
       setBusy(false);
     }
   };
-  const name = effectName(from.path);
+  const name = takenName(from);
   return (
     <div className="ask-dim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <div className="ask-card fxe-sheet" role="dialog" aria-label={`Copy ${name}`}>
         <div className="fxe-sheet-head">
-          <Still path={from.path} moving="always" className="of-sheet" />
+          {from.piece ? <Picture url={from.piece.picture} className="of-sheet" /> : <Still path={from.path} moving="always" className="of-sheet" />}
           <div>
             <h3>Copy “{name}”</h3>
             <label className="fxe-line">
@@ -84,11 +90,18 @@ export default function CopySheet({ from, root, place, close, done }: Props) {
                   ))}
               </select>
             </label>
+            {plan && (
+              <label className="fxe-line small">
+                <input type="checkbox" checked={atEnd} disabled={busy} onChange={(e) => setAtEnd(e.target.checked)} />
+                Start it only when “{into}” ends{plan.end_cap && ", as it did"}
+              </label>
+            )}
             {plan && <p className="muted small">{comesText(plan)}</p>}
           </div>
         </div>
         <div className="fxe fxe-sheet-body">
           {!plan && !why && <p className="muted small">Reading what it needs…</p>}
+          {also && <p className="small">{also}</p>}
           {plan && remarksOf(plan, into).map((t) => <p className="small" key={t}>{t}</p>)}
           {plan && plan.needs.length === 0 && <p className="small">It needs nothing but the place of the effect.</p>}
           {plan && plan.needs.length > 0 && (

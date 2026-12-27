@@ -1,8 +1,8 @@
 // The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { LayoutGrid, Loader2 } from "lucide-react";
+import { LayoutGrid, Loader2, Plus } from "lucide-react";
 import { abilityLabels, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
-import { KINDS, type Ability, type Kind, type Known, type Plays } from "./tree";
+import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
 
 const ROW = 42;
 /** Milliseconds the arrow keys rest on a row before it opens. */
@@ -17,14 +17,18 @@ type Props = {
   /** What the index says; null while the game's files are read. */
   known: Map<string, Known> | null;
   indexFault: string | null;
+  /** How many files the index has read, and of how many. */
+  read: [number, number] | null;
   abilities: Ability[];
   /** Heroes' code names to the names players know. */
   heroes: Record<string, string>;
   /** Opens the library of emitters. */
   library: () => void;
+  /** Begins an effect from nothing. */
+  make: () => void;
 };
 
-export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, abilities, heroes, library }: Props) {
+export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, read, abilities, heroes, library, make }: Props) {
   const [hero, setHero] = useState("");
   const [ability, setAbility] = useState("");
   const [kind, setKind] = useState<Kind | "">("");
@@ -109,6 +113,9 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
       <button className="small-btn efx-lib-open" title="See every emitter of the game, and copy one into the open effect" onKeyDown={(e) => e.stopPropagation()} onClick={library}>
         <LayoutGrid size={13} /> Emitter library
       </button>
+      <button className="small-btn ghost efx-lib-open" title="Begin an empty effect in your mod and fill it from the library" onKeyDown={(e) => e.stopPropagation()} onClick={make}>
+        <Plus size={13} /> New effect
+      </button>
       <input className="search" type="search" placeholder="Hero, name or C_OP_ class…" title="Every word must match: a hero, a part of the name, or a class such as C_OP_PositionLock" aria-label="Search effects" value={search} onChange={(e) => setSearch(e.target.value)} />
       <div className="efx-filters">
         <select
@@ -150,7 +157,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         <span>{found.length === files.length ? `${files.length.toLocaleString("en")} effects` : `${found.length.toLocaleString("en")} of ${files.length.toLocaleString("en")} effects`}</span>
         {!known && !indexFault && files.length > 0 && (
           <span className="efx-reading" title="The filters below the search, class names and “Started by” work once this is done">
-            <Loader2 size={11} className="spin" /> reading parts…
+            <Loader2 size={11} className="spin" /> reading parts…{readText(read)}
           </span>
         )}
         {isNarrow && (

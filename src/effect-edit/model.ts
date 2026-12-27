@@ -116,7 +116,9 @@ export type Op =
   | { op: "add_item"; at: At; index: number; item: PartData | null }
   | { op: "remove_item"; at: At; index: number }
   | { op: "move_item"; at: At; index: number; to: number }
-  | { op: "renumber"; points: Pair[] };
+  | { op: "renumber"; points: Pair[] }
+  /** Another effect in the place of the whole file. */
+  | { op: "replace"; name: string; file: string };
 
 /** `was`, for a changed value: what was stored before. */
 export type Change = Op & { was?: { state: "unset" } | { state: "unreadable" } | { state: "stored"; value: Value }; /** The class of a part that was put in. */ part_class?: string };

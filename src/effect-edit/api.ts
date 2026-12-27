@@ -4,6 +4,8 @@ import { ask } from "../lib/ask";
 import { invoke as edit, invokeGroup } from "../lib/edits";
 import { dropText } from "./changes.ts";
 import type { CopyPlan, PointFix } from "./copying.ts";
+import type { Slot, StandIn } from "./slots.ts";
+import type { Piece, Taken } from "./taken.ts";
 import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Places, type PlainTexture, type Setting } from "./model.ts";
 
 /** Asks before copies with changes in them are deleted too. */
@@ -62,8 +64,27 @@ export const makeOwn = (root: string, place: number[]) => edit<Made>("effect_edi
 /** Duplicates an emitter that `path` starts, with a file of its own; the answer's `path` is empty where both must share one. */
 export const duplicateEmitter = (path: string, target: On) => edit<Made>("effect_edit_duplicate", { path, target });
 /** What copying `from` below `path` brings and needs. `root`: the effect `path` plays in; `above`: what starts `from` now. */
-export const planBorrow = (path: string, from: string, root: string, above?: string) => invoke<CopyPlan>("effect_edit_borrow_plan", { path, from, root, above });
+export const planBorrow = (path: string, from: Taken, root: string) => invoke<CopyPlan>("effect_edit_borrow_plan", { path, from: from.path, root, above: from.above, piece: from.piece?.id });
 /** Copies the emitter `from` with all below it into the mod, started by the emitter `path`. */
-export const borrow = (path: string, from: string, above?: string, points: PointFix[] = []) => edit<Made>("effect_edit_borrow", { path, from, above, points });
+export const borrow = (path: string, from: Taken, points: PointFix[], atEnd: boolean) => edit<Made>("effect_edit_borrow", { path, from: from.path, above: from.above, points, atEnd, piece: from.piece?.id });
+
+/** Makes an effect of the mod that draws nothing yet. */
+export const newEffect = (name: string) => edit<Made>("effect_new", { name });
+export const deleteEffect = (path: string) => asking((drop) => edit<void>("effect_delete", { path, drop }));
+/** The effects an ability plays, and how. */
+export const readSlots = (ability: string) => invoke<Slot[]>("effect_slots", { ability });
+/** How `from` does in the place of `to`, where code writes the points `sets`. */
+export const checkPut = (from: string, to: string, sets: number[]) => invoke<StandIn>("effect_put_check", { from, to, sets });
+/** Puts `from` in the place of the file `to`, for everything that plays that. */
+export const putEffect = (from: string, to: string) => asking((drop) => edit<Made>("effect_put", { from, to, drop }));
+/** Lets only `ability` play `from` in these places of its data. */
+export const putAlone = (from: string, ability: string, fields: string[]) => edit<Made>("effect_put_alone", { from, ability, fields });
+/** Gives an ability the game's own effect back where its data names one. */
+export const giveBack = (ability: string, field: string) => edit<Made>("ability_effect_set", { ability, field });
+
+/** Pieces: emitters kept on this computer, for any mod. */
+export const listPieces = () => invoke<Piece[]>("piece_list");
+export const savePiece = (path: string, name: string, picture: string | null) => invoke<Made>("piece_save", { path, name, picture });
+export const deletePiece = (id: string) => invoke<void>("piece_delete", { id });
 /** Makes the changes again on the file as the mod or the game has it now. */
 export const replayEdit = (path: string) => asking((drop) => edit<{ effect: Doc; lost: Lost[] }>("effect_edit_replay", { path, drop }));

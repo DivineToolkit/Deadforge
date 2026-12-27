@@ -4,8 +4,9 @@ import { Loader2, X } from "lucide-react";
 import { emitters, findEmitters, shownTiles, ANY, type Emitter, type Wanted } from "./library";
 import { effectFolder, effectName, type EffectFile } from "./list";
 import { DRAWN_AS, lookText, pointsText, useName, type DrawnAs } from "./look";
+import Pieces from "./Pieces";
 import Still from "./Still";
-import type { Known } from "./tree";
+import { readText, type Known } from "./tree";
 import type { Taken } from "../effect-edit/taken";
 
 const TILE: [number, number] = [172, 176];
@@ -19,6 +20,8 @@ type Props = {
   /** What the index says; null while the game's files are read. */
   known: Map<string, Known> | null;
   fault: string | null;
+  /** How many files the index has read, and of how many. */
+  read: [number, number] | null;
   /** The effect an emitter goes into, by name; null when none is open. */
   into: string | null;
   take: (t: Taken) => void;
@@ -26,8 +29,9 @@ type Props = {
   close: () => void;
 };
 
-export default function EmitterLibrary({ files, known, fault, into, take, open, close }: Props) {
+export default function EmitterLibrary({ files, known, fault, read, into, take, open, close }: Props) {
   const [wanted, setWanted] = useState(last);
+  const [mine, setMine] = useState(false);
   const [chosen, setChosen] = useState<Emitter | null>(null);
   const [top, setTop] = useState(0);
   const [[width, height], setSize] = useState([0, 0]);
@@ -57,12 +61,21 @@ export default function EmitterLibrary({ files, known, fault, into, take, open, 
     <div className="efx-lib">
       <header className="efx-head">
         <h1>Emitter library</h1>
+        <span className="seg" role="group" aria-label="Which emitters">
+          <button className={mine ? "" : "on"} aria-pressed={!mine} onClick={() => setMine(false)}>
+            All emitters
+          </button>
+          <button className={mine ? "on" : ""} aria-pressed={mine} title="What you saved on this computer, for any mod" onClick={() => setMine(true)}>
+            My pieces
+          </button>
+        </span>
         <span className="muted small">{into ? `Pick one to copy it into “${into}”.` : "Open an effect first to copy an emitter into it."}</span>
         <button className="small-btn ghost efx-lib-close" onClick={close}>
           <X size={13} /> {into ? "Back to the effect" : "Close"}
         </button>
       </header>
-      <div className="efx-lib-filters">
+      {mine && <Pieces into={into} take={take} />}
+      <div className="efx-lib-filters" hidden={mine}>
         <input className="search" type="search" placeholder="Hero, effect or texture…" aria-label="Search emitters" value={wanted.search} onChange={(e) => want({ search: e.target.value })} autoFocus />
         <select aria-label="Hero" value={wanted.hero} onChange={(e) => want({ hero: e.target.value })}>
           <option value="">Any hero</option>
@@ -88,13 +101,14 @@ export default function EmitterLibrary({ files, known, fault, into, take, open, 
         {chip("helpers", "Helpers too", "Also emitters that draw nothing themselves and only start or steer others")}
         <span className="muted small efx-lib-count">{known ? `${found.length.toLocaleString("en")} emitter${found.length === 1 ? "" : "s"}` : ""}</span>
       </div>
-      <div className="efx-lib-body">
+      <div className="efx-lib-body" hidden={mine}>
         <div className="efx-lib-tiles" ref={box} role="listbox" aria-label="Emitters" tabIndex={0} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
           {!known && (
             <p className={"efx-none " + (fault ? "vfx-err" : "muted")}>
               {fault ?? (
                 <>
-                  <Loader2 size={13} className="spin" /> Reading every emitter of the game. This can take a minute the first time…
+                  <Loader2 size={13} className="spin" /> Reading every emitter of the game. This can take a minute the first time…{readText(read)}
+                  {read && <progress className="efx-lib-read" value={read[0]} max={read[1]} />}
                 </>
               )}
             </p>
@@ -144,7 +158,7 @@ function Chosen({ emitter: e, into, take, open }: { emitter: Emitter; into: stri
           </ul>
         </>
       )}
-      <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: e.path, above: e.parents[0] })}>
+      <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: e.path, above: e.starters[0] })}>
         Copy into {into ? `“${into}”` : "my effect"}
       </button>
       <button className="ghost" onClick={() => open(e.path)}>

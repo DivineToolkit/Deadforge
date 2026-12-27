@@ -13,6 +13,8 @@ export type Emitter = {
   heroes: string[];
   /** The effects that start it. */
   parents: string[];
+  /** Those that start `path` itself. */
+  starters: string[];
   look: Look;
   /** What a search looks in. */
   text: string;
@@ -48,7 +50,7 @@ export function emitters(files: EffectFile[], known: Map<string, Known>): Emitte
     const heroes = [...new Set([...all.map((f) => f.hero), ...parents.map((p) => heroOf.get(p))].filter((h): h is string => !!h))];
     const look = known.get(first.path)!.look;
     const text = [...all.map((f) => f.path), ...heroes, ...parents.map(effectName), ...look.uses.map(useName), ...look.kinds.map((k) => DRAWN_AS[k])].join(" ").toLowerCase();
-    return { path: first.path, files: all.map((f) => f.path), mod: first.mod, heroes, parents, look, text };
+    return { path: first.path, files: all.map((f) => f.path), mod: first.mod, heroes, parents, starters: known.get(first.path)!.parents, look, text };
   });
 }
 

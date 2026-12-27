@@ -44,6 +44,8 @@ type Props = {
   library: (place: number[]) => void;
   /** Asks how to copy an emitter below the one at `place`. */
   sheet: (from: Taken, place: number[]) => void;
+  /** Shows what to know after a change, until it is closed. */
+  tell: (notes: string[]) => void;
 };
 
 // Stays open from one effect to the next.
@@ -63,18 +65,19 @@ export default function EffectEditor(props: Props) {
 }
 
 /** Duplicates an emitter that `above` starts, so that each can be changed alone. */
-async function duplicate(above: string, child: Child, say: (r: Refusal | null) => void) {
+async function duplicate(above: string, child: Child, say: (r: Refusal | null) => void, tell: Props["tell"]) {
   try {
     const made = await duplicateEmitter(above, onChild(child));
     say(null);
     const name = effectName(child.name);
-    toast([made.path ? `“${name}” duplicated. The copy has a file of its own, so each can be changed alone.` : `“${name}” duplicated.`, ...made.notes].join(" "));
+    toast(`“${name}” duplicated.`);
+    tell([...(made.path ? ["The copy has a file of its own, so each can be changed alone."] : []), ...made.notes]);
   } catch (e) {
     say(refusalOf(e));
   }
 }
 
-function Editor({ root, place, infos, files, known, version, show, placed, library, sheet }: Props) {
+function Editor({ root, place, infos, files, known, version, show, placed, library, sheet, tell }: Props) {
   const [chosen, setChosen] = useState(place);
   // What is edited is what plays.
   const choose = (to: number[]) => (setChosen(to), show?.(to));
@@ -108,33 +111,34 @@ function Editor({ root, place, infos, files, known, version, show, placed, libra
           ))}
         </select>
       </label>
-      {above && <Itself key={placeKey(at)} above={above.path} version={version} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} gone={() => choose(at.slice(0, -1))} />}
+      {above && <Itself key={placeKey(at)} above={above.path} version={version} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} tell={tell} gone={() => choose(at.slice(0, -1))} />}
       {stopped && <Refused why={stopped} close={() => setStopped(null)} />}
       {others.length > 0 && (
         <p className="fxe-note">
           {others.length === 1 ? `“${effectName(others[0])}” starts this emitter too` : `${others.length} other effects start this emitter too`}. What you change here changes there as well.
-          {at.length > 0 && <MakeOwn root={root.path} place={at} name={effectName(node.path)} say={setStopped} />}
+          {at.length > 0 && <MakeOwn root={root.path} place={at} name={effectName(node.path)} say={setStopped} tell={tell} />}
         </p>
       )}
       {shared && <p className="fxe-note">{shared} To change one alone, duplicate it and remove the first one.</p>}
       {!known && <p className="muted small">Still looking up which other effects start this emitter…</p>}
       {known && !others.length && node.path.startsWith("particles/deadforge/") && <p className="muted small">Your mod's own copy: no other effect starts it.</p>}
       {edit.fault && <Refused why={edit.fault} />}
-      {doc && <Body key={doc.path} doc={doc} edit={edit} info={infos.find((i) => i.path === doc.path) ?? null} others={{ files, known }} say={setStopped} choose={(i) => choose([...at, i])} placed={placed} add={<AddEmitter library={() => library(at)} sheet={(from) => sheet(from, at)} />} />}
+      {doc && <Body key={doc.path} doc={doc} edit={edit} info={infos.find((i) => i.path === doc.path) ?? null} others={{ files, known }} say={setStopped} tell={tell} choose={(i) => choose([...at, i])} placed={placed} add={<AddEmitter library={() => library(at)} sheet={(from) => sheet(from, at)} />} />}
       {!doc && !edit.fault && <p className="muted small">Reading…</p>}
     </>
   );
 }
 
 /** Gives this effect a copy of an emitter that others start too. */
-function MakeOwn({ root, place, name, say }: { root: string; place: number[]; name: string; say: (r: Refusal | null) => void }) {
+function MakeOwn({ root, place, name, say, tell }: { root: string; place: number[]; name: string; say: (r: Refusal | null) => void; tell: Props["tell"] }) {
   const [busy, setBusy] = useState(false);
   const act = async () => {
     setBusy(true);
     try {
       const made = await makeOwn(root, place);
       say(null);
-      toast([`Your mod has its own “${name}” now. What you change in it changes no other effect.`, ...made.notes].join(" "));
+      toast(`Your mod has its own “${name}” now.`);
+      tell(["What you change in it changes no other effect.", ...made.notes]);
     } catch (e) {
       say(refusalOf(e));
     }
@@ -148,13 +152,11 @@ function MakeOwn({ root, place, name, say }: { root: string; place: number[]; na
 }
 
 /** Turns the chosen emitter off, copies or removes it, in the file above it. */
-function Itself({ above, version, index, name, say, gone }: { above: string; version: string; index: number; name: string; say: (r: Refusal | null) => void; gone: () => void }) {
+function Itself({ above, version, index, name, say, tell, gone }: { above: string; version: string; index: number; name: string; say: (r: Refusal | null) => void; tell: Props["tell"]; gone: () => void }) {
   const [child, setChild] = useState<Child | null>(null);
   const [n, setN] = useState(0);
   const edit = useEdit(above, `${version}/${n}`);
   useEffect(() => setChild(edit.doc?.children.find((c) => c.index === index) ?? null), [edit.doc, index]);
-  // The panel may show another emitter by then.
-  const tell = (notes: string[]) => notes.length > 0 && toast(notes.join(" "));
   const act = async (run: (now: Child) => Promise<Refusal | null | void>, after?: () => void) => {
     try {
       // Something else may have changed the file above.
@@ -175,7 +177,7 @@ function Itself({ above, version, index, name, say, gone }: { above: string; ver
       <button className="small-btn" aria-pressed={!child.enabled} onClick={() => void act(change(child.enabled ? "turn off" : "turn on", (target) => switched(target, child)))}>
         <Power size={12} /> {child.enabled ? "Turn off" : "Turn on"}
       </button>
-      <button className="small-btn" onClick={() => void act((now) => duplicate(above, now, say))}>
+      <button className="small-btn" onClick={() => void act((now) => duplicate(above, now, say, tell))}>
         <Copy size={12} /> Duplicate
       </button>
       <button className="small-btn" onClick={() => void act(change("remove", (target) => ({ op: "remove", target })), gone)}>
@@ -217,7 +219,7 @@ function unitsOf(info: Info | null, list: string, index: number): Units {
   return (field) => unitText(settings.find((s) => s.field === field)?.unit);
 }
 
-function Body({ doc, edit, info, others, say, choose, placed, add }: { doc: Doc; edit: Edit; info: Info | null; others: Others; say: (r: Refusal | null) => void; choose: (child: number) => void; placed: Props["placed"]; add: ReactNode }) {
+function Body({ doc, edit, info, others, say, tell, choose, placed, add }: { doc: Doc; edit: Edit; info: Info | null; others: Others; say: (r: Refusal | null) => void; tell: Props["tell"]; choose: (child: number) => void; placed: Props["placed"]; add: ReactNode }) {
   const marks = useMemo(() => marksOf(doc.changes), [doc.changes]);
   const act = (label: string, op: Op) => void edit.apply(label, [op]);
   return (
@@ -238,7 +240,7 @@ function Body({ doc, edit, info, others, say, choose, placed, add }: { doc: Doc;
       {doc.lists.map((l) => (
         <Parts key={l.list} list={l} edit={edit} marks={marks} info={info} act={act} add={<AddPart key={doc.path} doc={doc} list={l} edit={edit} others={others} />} />
       ))}
-      <Children all={doc.children} hidden={doc.hidden} marks={marks} act={act} copy={(c) => void duplicate(doc.path, c, say)} choose={choose} add={add} />
+      <Children all={doc.children} hidden={doc.hidden} marks={marks} act={act} copy={(c) => void duplicate(doc.path, c, say, tell)} choose={choose} add={add} />
       <Needs doc={doc} />
       <Emitter edit={edit} marks={marks} />
     </>

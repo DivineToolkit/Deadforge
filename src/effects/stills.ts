@@ -1,11 +1,13 @@
-// Small pictures of effects, still at the moment they show the most, or moving. Made one after another, kept until files
-// change.
+// Small pictures of effects, still at the moment they show the most, or moving. Made one after another, kept until the
+// files they show change.
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { closeEffect, fetchFrames, fetchParts, fetchTexture, openStill } from "./api";
+import { closeEffect, editedFiles, fetchFrames, fetchParts, fetchTexture, openStill } from "./api";
 import type { EffectInfo, Probe } from "./info";
 import type { Frame } from "./packet";
 import { clipTicks } from "./clip";
 import { EffectScene } from "./scene";
+import { changedFiles, touched, type Edited } from "./stale";
+import type { Known } from "./tree";
 
 const [WIDTH, HEIGHT] = [160, 120];
 /** Textures need no more pixels than this in so small a picture. */
@@ -22,25 +24,65 @@ type Job = { key: string; path: string; kind: Kind; done: (m: Made) => void };
 
 const made = new Map<string, Promise<Made>>();
 const clips = new Map<string, Clip>();
+/** Those that could not be made, which is not the same as nothing to see. */
+const failed = new Set<string>();
 let queue: Job[] = [];
 let busy = false;
 let scene: EffectScene | null = null;
-/** Raised when every picture has to be made again. */
+/** Raised when every picture has to be made again, and when those of one effect have. */
 let round = 0;
+const rounds = new Map<string, number>();
+const roundOf = (path: string | null) => round + (rounds.get(path ?? "") ?? 0);
 const askers = new Set<() => void>();
 
-/** The files are others now. */
-export function forgetStills() {
-  made.clear();
-  clips.forEach((c) => URL.revokeObjectURL(c.url));
-  clips.clear();
-  const late = queue;
-  queue = [];
+/** Drops the pictures of these effects, or all of them. */
+function forget(paths?: Set<string>) {
+  const gone = (path: string) => !paths || paths.has(path);
+  for (const key of [...made.keys()]) if (gone(key.slice(key.indexOf(" ") + 1))) made.delete(key);
+  for (const [key, c] of [...clips]) {
+    if (!gone(key.slice(key.indexOf(" ") + 1))) continue;
+    URL.revokeObjectURL(c.url);
+    clips.delete(key);
+  }
+  const late = queue.filter((j) => gone(j.path));
+  queue = queue.filter((j) => !gone(j.path));
   late.forEach((j) => j.done(null));
-  round++;
+  if (paths) paths.forEach((p) => rounds.set(p, (rounds.get(p) ?? 0) + 1));
+  else round++;
   askers.forEach((ask) => ask());
 }
-window.addEventListener("df-edits", forgetStills);
+
+/** What the edits held when the pictures were made; null when that is not known. */
+let before: Edited | null = null;
+let known: Map<string, Known> | null = null;
+/** Changed after `known` was read. */
+let since = new Set<string>();
+let looking: Promise<void> = Promise.resolve();
+
+/** The files are others now: another mod, or the game after an update. */
+export function forgetStills() {
+  before = null;
+  forget();
+  looking = looking.then(async () => void (before = await editedFiles().catch(() => null)));
+}
+/** What starts what, as the files are now. */
+export function stillsKnow(index: Map<string, Known> | null) {
+  known = index;
+  since = new Set();
+}
+window.addEventListener("df-edits", () => {
+  // An edit before the first look: nobody can say what it changed.
+  const blind = !before;
+  if (blind) forget();
+  looking = looking.then(async () => {
+    const now = await editedFiles().catch(() => null);
+    const changed = before && now && !blind ? changedFiles(before, now) : null;
+    before = now;
+    changed?.forEach((p) => since.add(p));
+    if (blind || changed?.length === 0) return;
+    forget((changed && touched(since, known)) ?? undefined);
+  });
+});
 const listen = (ask: () => void) => (askers.add(ask), () => void askers.delete(ask));
 
 function studio(): EffectScene {
@@ -130,13 +172,13 @@ async function work() {
       done(null);
       continue;
     }
-    const now = round;
-    const got = await (kind === "still" ? shoot(path, (s) => s.picture) : film(path)).catch(() => null);
+    const now = roundOf(path);
+    const got = await (kind === "still" ? shoot(path, (s) => s.picture) : film(path)).then((g) => (failed.delete(key), g), () => (failed.add(key), null));
     if (got && typeof got === "object") {
-      if (now === round) keep(key, got);
+      if (now === roundOf(path)) keep(key, got);
       else URL.revokeObjectURL(got.url);
     }
-    done(now === round ? got : null);
+    done(now === roundOf(path) ? got : null);
   }
   busy = false;
 }
@@ -168,15 +210,25 @@ function picture(path: string, kind: Kind): Promise<Made> {
   return job;
 }
 
+/** The still picture of the first of these effects that has one. */
+export async function pictureOf(paths: string[]): Promise<string | null> {
+  for (const path of paths) {
+    want(`still ${path}`, 1);
+    const got = await picture(path, "still").finally(() => want(`still ${path}`, -1));
+    if (typeof got === "string") return got;
+  }
+  return null;
+}
+
 function usePicture(path: string | null, kind: Kind): Made | undefined {
-  const now = useSyncExternalStore(listen, () => round);
+  const now = useSyncExternalStore(listen, () => roundOf(path));
   const [got, setGot] = useState<{ path: string; round: number; made: Made } | null>(null);
   useEffect(() => {
     if (!path) return;
     let live = true;
     const key = `${kind} ${path}`;
     want(key, 1);
-    void picture(path, kind).then((made) => live && now === round && setGot({ path, round: now, made }));
+    void picture(path, kind).then((made) => live && now === roundOf(path) && setGot({ path, round: now, made }));
     return () => {
       live = false;
       want(key, -1);
@@ -188,5 +240,7 @@ function usePicture(path: string | null, kind: Kind): Made | undefined {
 
 /** The picture of an effect: undefined while it is made, null when there is nothing to see. */
 export const useStill = (path: string | null) => usePicture(path, "still") as string | null | undefined;
+/** Whether there is no picture because it could not be made. */
+export const stillFailed = (path: string | null) => failed.has(`still ${path}`);
 /** The same, moving. */
 export const useClip = (path: string | null) => usePicture(path, "clip") as Clip | null | undefined;

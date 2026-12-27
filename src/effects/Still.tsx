@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useClip, useStill } from "./stills";
+import { stillFailed, useClip, useStill } from "./stills";
 
 type Props = {
   path: string | null;
@@ -8,6 +8,11 @@ type Props = {
   over?: boolean;
   className?: string;
 };
+
+/** A picture that is there already, in the same frame. */
+export const Picture = ({ url, className = "" }: { url: string | null; className?: string }) => (
+  <span className={`efx-still ${className}`}>{url ? <img src={url} alt="" /> : <span className="efx-nothing">no picture</span>}</span>
+);
 
 /** A small picture of an effect that plays; an empty frame while there is none. */
 export default function Still({ path, moving, over = false, className = "" }: Props) {
@@ -23,7 +28,7 @@ export default function Still({ path, moving, over = false, className = "" }: Pr
       ) : (
         url && <img src={url} alt="" />
       )}
-      {url === null && <span className="efx-nothing">nothing to see alone</span>}
+      {url === null && <span className="efx-nothing">{stillFailed(path) ? "no picture could be made" : "nothing to see alone"}</span>}
     </span>
   );
 }

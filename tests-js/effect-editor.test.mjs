@@ -18,9 +18,9 @@ const fixed = (value) => ({ source: { from: "literal", value }, map: { map: "dir
 
 test("every command that changes an effect counts as an edit, so it can be undone and the stage reloads", () => {
   const labels = source("lib/edits.ts").match(/const EDIT_LABELS[^}]*}/)[0];
-  const calls = readdirSync(new URL("../src/effect-edit", import.meta.url)).flatMap((f) => source(`effect-edit/${f}`).match(/"effect_edit_\w+"/g) ?? []);
-  const changing = [...new Set(calls)].filter((c) => !/_(open|fields|new_parts|part|place_ops|plain_textures|borrow_plan)"/.test(c)).map((c) => c.slice(1, -1));
-  assert.deepEqual(changing.sort(), ["effect_edit_apply", "effect_edit_borrow", "effect_edit_duplicate", "effect_edit_own", "effect_edit_replay", "effect_edit_revert"]);
+  const calls = readdirSync(new URL("../src/effect-edit", import.meta.url)).flatMap((f) => source(`effect-edit/${f}`).match(/"(ability_)?effect_\w+"/g) ?? []);
+  const changing = [...new Set(calls)].filter((c) => !/_(open|fields|new_parts|part|place_ops|plain_textures|borrow_plan|slots|put_check|age)"/.test(c)).map((c) => c.slice(1, -1));
+  assert.deepEqual(changing.sort(), ["ability_effect_set", "effect_delete", "effect_edit_apply", "effect_edit_borrow", "effect_edit_duplicate", "effect_edit_own", "effect_edit_replay", "effect_edit_revert", "effect_new", "effect_put", "effect_put_alone"]);
   for (const c of changing) assert.match(labels, new RegExp(`\\b${c}: "`));
   // Reading is none.
   assert.doesNotMatch(labels, /effect_edit_(open|fields|new_parts|part|place_ops|plain_textures|borrow_plan)/);
@@ -89,8 +89,8 @@ test("a step sends all its changes under its own name", async () => {
   await makeOwn("a.vpcf_c", [0, 2]);
   await duplicateEmitter("a.vpcf_c", target);
   const points = [{ point: 5, fix: "renumber", to: 1 }];
-  await borrow("a.vpcf_c", "b.vpcf_c", "c.vpcf_c", points);
-  assert.deepEqual(sent, [["effect_edit_own", { root: "a.vpcf_c", place: [0, 2] }], ["effect_edit_duplicate", { path: "a.vpcf_c", target }], ["effect_edit_borrow", { path: "a.vpcf_c", from: "b.vpcf_c", above: "c.vpcf_c", points }]]);
+  await borrow("a.vpcf_c", { path: "b.vpcf_c", above: "c.vpcf_c" }, points, true);
+  assert.deepEqual(sent, [["effect_edit_own", { root: "a.vpcf_c", place: [0, 2] }], ["effect_edit_duplicate", { path: "a.vpcf_c", target }], ["effect_edit_borrow", { path: "a.vpcf_c", from: "b.vpcf_c", above: "c.vpcf_c", points, atEnd: true, piece: undefined }]]);
 });
 
 test("a mark stays on its part when others are removed, copied, added or moved", () => {

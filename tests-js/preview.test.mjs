@@ -52,5 +52,5 @@ test("each place of an ability can be told apart", () => {
 
 test("a pack says what it goes without and that its ability data is another one", () => {
   assert.equal(packNotes({}), "");
-  assert.match(packNotes({ left_out: 1, unplayed: 1, other_data: true }), /nothing starts any more was left out\. One effect .* left out\. The ability data in your mod is not the game's of today\./);
+  assert.match(packNotes({ left_out: 1, unplayed: 1, other_data: true }), /nothing starts was left out\. One effect .* left out\. The ability data in your mod is not the game's of today\./);
 });

@@ -1,5 +1,6 @@
 // The Effects page's calls to the backend (`src-tauri/src/effect.rs`).
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { EffectInfo, JointInfo, Vec3 } from "./info";
 import { readFrames, readModel, readTexture } from "./packet";
 import type { Ability, EffectIndex, Node } from "./tree";
@@ -8,6 +9,10 @@ import type { Use } from "./uses";
 export const listEffects = () => invoke<{ mod_files: string[]; game_files: string[] }>("effect_list");
 /** What every effect is made of. The first call reads the whole game: some seconds. */
 export const indexEffects = () => invoke<EffectIndex>("effect_index");
+/** Calls `tell` with how many files it has read, and of how many. Answers how to stop that. */
+export const indexReads = (tell: (read: [number, number]) => void) => listen<[number, number]>("effect-index", (e) => tell(e.payload));
+/** Each file the edits hold, with a number of what is in it. */
+export const editedFiles = () => invoke<Record<string, number>>("effect_edited_files");
 export const listAbilities = () => invoke<Ability[]>("effect_abilities");
 /** With every way the game's code plays the effect, or why that is not known. */
 export const readTree = (path: string) => invoke<Node & { uses: Use[]; uses_fault: string | null }>("effect_tree", { path });

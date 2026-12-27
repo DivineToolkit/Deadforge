@@ -1,5 +1,6 @@
 // Taking an emitter from another effect: what the sheet says before it is copied.
 import { fieldName, plainName } from "../effects/classes.ts";
+import { effectName } from "../effects/list.ts";
 import { useName } from "../effects/look.ts";
 
 /** Shapes of `crates/dl-effect-edit/src/copy.rs`. */
@@ -18,14 +19,20 @@ export type CopyNeed = {
   by: [string, string][];
   /** Whether the new effect sets the point, reads it itself, or neither. */
   host: "set" | "given" | null;
+  /** The new effect has the point, for something of another kind. */
+  clash: boolean;
   /** The emitter above it sets the point where it comes from. */
   was_set: boolean;
   /** Points of the new effect it can take. */
   others: number[];
   fixed: [number, number, number] | null;
+  /** `fixed` is what its files say, not a guess. */
+  filed: boolean;
+  /** It draws between this place and another one. */
+  far_end: boolean;
   best: Fix;
 };
-export type CopyPlan = { files: string[]; uses: string[]; delay: number; end_cap: boolean; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean };
+export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** It has no end, and the effect it goes into has one. */ outlasts: boolean; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
 
 /** What a point is to the emitter. */
 export function needText(n: CopyNeed): string {
@@ -37,10 +44,19 @@ export function needText(n: CopyNeed): string {
 
 /** What will happen with it; `into` is the new effect's name. */
 export function fixText(n: CopyNeed, fix: Fix, into: string): { text: string; ok: boolean } {
-  if (fix.fix === "fixed") return { ok: true, text: n.is_value ? "The copy always uses these numbers." : "Forward, left and up from the effect, in inches. It moves and turns with the effect." };
+  if (fix.fix === "fixed") {
+    const still = !n.filed && !!n.fixed && fix.value.every((v, i) => v === n.fixed![i]);
+    if (n.is_value) {
+      if (still && !n.is_color) return { ok: false, text: "These numbers are a guess, as its files say none. If the copy shows nothing, try others." };
+      return { ok: true, text: "The copy always uses these numbers." };
+    }
+    if (n.far_end && fix.value.every((v) => v === 0)) return { ok: false, text: "This is the place of the effect itself, so a beam or chain to it has no length and may not show. Set how far away it is." };
+    return { ok: true, text: "Forward, left and up from the effect, in inches. It moves and turns with the effect." };
+  }
   if (fix.fix === "renumber") return { ok: true, text: fix.to === 0 ? `It follows the place of “${into}”.` : `It follows control point ${fix.to} of “${into}”.` };
   if (n.host === "set") return { ok: true, text: `“${into}” sets this point.` };
   if (n.host === "given") return { ok: true, text: `“${into}” uses this point as well, so it has one in the game.` };
+  if (n.clash) return { ok: false, text: `“${into}” has ${n.is_value ? "something else than numbers" : "something of another kind"} at this point, so the copy may look wrong or not show.` };
   const was = n.was_set ? "Where it comes from, the emitter above it sets this point." : n.code ? `The game often sets it to ${n.code}.` : "An ability's code sets it where it comes from.";
   return { ok: false, text: `Nothing in “${into}” sets this point. ${was} In the game the copy may be missing or in the wrong place.` };
 }
@@ -66,10 +82,19 @@ export function comesText({ files, uses }: Pick<CopyPlan, "files" | "uses">): st
 /** What else to know before it is copied. */
 export function remarksOf(p: CopyPlan, into: string): string[] {
   return [
+    p.gone.length > 0 && `Neither the game nor your mod has ${[...new Set(p.gone.map(useName))].join(", ")}. What draws with ${p.gone.length === 1 ? "it" : "them"} will not look right until your mod has ${p.gone.length === 1 ? "that file" : "those files"}.`,
     p.delay > 0 && `It starts ${Number(p.delay.toFixed(2))} s after “${into}”, as it did.`,
-    p.end_cap && `It starts only when “${into}” ends, as it did.`,
-    p.reads_parent && `It works with the particles of the emitter that starts it. Under “${into}” it takes those, so it can look different.`,
+    p.outlasts && `It goes on until it is told to end, but “${into}” ends by itself. Where the game never stops “${into}”, the copy stays.`,
+    p.reads_parent && `It works with the particles of the emitter that starts it. Under “${into}” it takes those, so it can look different or not show at all.`,
     p.on_model && "It asks for bones or hitboxes of a hero's model. On another hero they may have other names.",
+    p.of_mod && "It comes from a mod, not from the game. If someone else made that mod, ask them before you share the copy.",
     p.draws_nothing && "It draws nothing itself. It only steers others.",
   ].filter((t): t is string => !!t);
+}
+
+/** Who else shows the copy, when the emitter it goes under plays elsewhere too. */
+export function alsoIn(others: string[], into: string): string | null {
+  if (!others.length) return null;
+  const names = others.map(effectName);
+  return `“${into}” also plays in ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}. The copy shows there as well.`;
 }

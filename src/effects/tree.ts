@@ -78,8 +78,11 @@ export function isKind(classes: string[], kind: Kind): boolean {
   return draws.includes({ ropes: "C_OP_RenderRopes", trails: "C_OP_RenderTrails", models: "C_OP_RenderModels" }[kind]);
 }
 
+/** " 4,200 of 18,022", or nothing before the first word. */
+export const readText = (read: [number, number] | null) => (read ? ` ${read[0].toLocaleString("en")} of ${read[1].toLocaleString("en")}` : "");
+
 /** `alike`: the first file that holds the same. */
-export type Known = { classes: string[]; plays: Plays; parents: string[]; look: Look; alike: string };
+export type Known = { classes: string[]; plays: Plays; parents: string[]; look: Look; alike: string; /** Itself, or the first below it that draws. */ shows?: string };
 /** What the index says about each effect, by path. */
 export function readIndex(index: EffectIndex): Map<string, Known> {
   const known = new Map<string, Known>(index.files.map((f) => [f.path, { classes: f.classes.map((c) => index.classes[c]), plays: f.plays, parents: [], look: { ...f.look, uses: f.uses.map((u) => index.uses[u]) }, alike: index.files[f.alike].path }]));
@@ -88,6 +91,16 @@ export function readIndex(index: EffectIndex): Map<string, Known> {
       const child = index.files[c];
       if (child && child !== f) known.get(child.path)!.parents.push(f.path);
     }
+  const seen = new Map<number, string | undefined>();
+  const shows = (i: number): string | undefined => {
+    const f = index.files[i];
+    if (!f || seen.has(i)) return seen.get(i);
+    seen.set(i, undefined);
+    if (f.look.kinds.some((k) => k !== "lights" && k !== "look")) seen.set(i, f.path);
+    else for (const c of f.children) if (!seen.get(i)) seen.set(i, shows(c));
+    return seen.get(i);
+  };
+  index.files.forEach((f, i) => (known.get(f.path)!.shows = shows(i)));
   return known;
 }
 

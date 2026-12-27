@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { clipTicks } from "../src/effects/clip.ts";
 import { ANY, emitters, findEmitters, shownTiles } from "../src/effects/library.ts";
 import { lookText, pointsText, useName, usesText } from "../src/effects/look.ts";
-import { choicesOf, comesText, fixText, idOf, needText, remarksOf } from "../src/effect-edit/copying.ts";
+import { changedFiles, touched } from "../src/effects/stale.ts";
+import { readText } from "../src/effects/tree.ts";
+import { alsoIn, choicesOf, comesText, fixText, idOf, needText, remarksOf } from "../src/effect-edit/copying.ts";
 
 const look = (more = {}) => ({ kinds: ["sprites"], glows: false, burst: true, stream: false, endless: false, moves: false, life: null, uses: [], points: [], ...more });
 const known = (path, more = {}) => [path, { classes: [], plays: "fully", parents: [], look: look(), alike: path, ...more }];
@@ -64,12 +66,19 @@ test("a small moving picture shows the whole of a short effect and the best part
   assert.ok(clipTicks({ ends: 0, best: 0 }).ticks.every((t, i, all) => i === 0 || t > all[i - 1]));
 });
 
-const need = (more = {}) => ({ point: 5, is_value: true, is_color: false, reads: [true, false, false], code: null, by: [["C_OP_ContinuousEmitter", "m_flEmissionDuration"]], host: null, was_set: false, others: [0, 3], fixed: [100, 0, 0], best: { fix: "same" }, ...more });
+const need = (more = {}) => ({ point: 5, is_value: true, is_color: false, reads: [true, false, false], code: null, by: [["C_OP_ContinuousEmitter", "m_flEmissionDuration"]], host: null, clash: false, was_set: false, others: [0, 3], fixed: [100, 0, 0], filed: true, far_end: false, best: { fix: "same" }, ...more });
 
 test("the sheet says what becomes of each control point", () => {
   const same = { fix: "same" };
   assert.deepEqual([fixText(need(), same, "hat").ok, fixText(need({ host: "set" }), same, "hat").ok, fixText(need({ host: "given" }), same, "hat").ok], [false, true, true]);
   assert.match(fixText(need({ was_set: true }), same, "hat").text, /the emitter above it sets this point/);
+  const [guess, here] = [{ fix: "fixed", value: [100, 0, 0] }, { fix: "fixed", value: [0, 0, 0] }];
+  assert.deepEqual([fixText(need(), guess, "hat").ok, fixText(need({ filed: false }), guess, "hat").ok, fixText(need({ filed: false }), here, "hat").ok], [true, false, true]);
+  assert.equal(fixText(need({ filed: false, is_color: true }), guess, "hat").ok, true);
+  const place = need({ is_value: false, far_end: true });
+  assert.match(fixText(place, here, "hat").text, /no length/);
+  assert.deepEqual([fixText(place, here, "hat").ok, fixText(place, guess, "hat").ok, fixText({ ...place, far_end: false }, here, "hat").ok], [false, true, true]);
+  assert.match(fixText(need({ clash: true }), same, "hat").text, /“hat” has something else than numbers at this point/);
   assert.match(fixText(need(), { fix: "renumber", to: 3 }, "hat").text, /control point 3 of “hat”/);
   assert.deepEqual(choicesOf(need()).map((c) => c.id), ["same", "fixed", "to 0", "to 3"]);
   assert.deepEqual(choicesOf(need({ fixed: null, others: [] })).map((c) => c.id), ["same"]);
@@ -81,7 +90,24 @@ test("the sheet says what becomes of each control point", () => {
 test("the sheet says what comes along", () => {
   assert.equal(comesText({ files: ["a"], uses: [] }), "This emitter, with a file of its own.");
   assert.equal(comesText({ files: ["a", "b", "c"], uses: ["m/x.vtex"] }), "This emitter and 2 it starts, each with a file of its own. It keeps its textures and models: x.");
-  const plan = { files: [], uses: [], needs: [], delay: 0.5, end_cap: true, reads_parent: true, on_model: false, draws_nothing: false };
-  assert.equal(remarksOf(plan, "hat").length, 3);
+  const plan = { files: [], uses: [], gone: [], needs: [], delay: 0.5, end_cap: true, outlasts: false, reads_parent: true, on_model: false, draws_nothing: false, of_mod: false };
+  assert.equal(remarksOf(plan, "hat").length, 2);
+  assert.match(remarksOf({ ...plan, outlasts: true }, "hat")[1], /^It goes on until it is told to end, but “hat” ends by itself/);
+  assert.match(remarksOf({ ...plan, of_mod: true }, "hat")[2], /ask them before you share/);
+  assert.equal(alsoIn([], "hat"), null);
+  assert.equal(alsoIn(["particles/a.vpcf_c", "particles/b.vpcf_c"], "hat"), "“hat” also plays in a, b. The copy shows there as well.");
   assert.deepEqual(remarksOf({ ...plan, delay: 0, end_cap: false, reads_parent: false }, "hat"), []);
+  assert.match(remarksOf({ ...plan, gone: ["m/my_glow.vtex"] }, "hat")[0], /nor your mod has my glow\. What draws with it/);
+});
+
+test("an edit makes old the pictures of what it changed and what starts that, and no others", () => {
+  const start = { "a.vpcf_c": 1, "s.vsnd_c": 5 };
+  assert.deepEqual(changedFiles(start, { ...start }), []);
+  assert.deepEqual(changedFiles(start, { "a.vpcf_c": 2, "b.vpcf_c": 1 }), ["a.vpcf_c", "s.vsnd_c", "b.vpcf_c"]);
+  const parents = new Map([["a.vpcf_c", { parents: ["up.vpcf_c"] }], ["up.vpcf_c", { parents: ["top.vpcf_c", "a.vpcf_c"] }]]);
+  assert.deepEqual([...touched(["a.vpcf_c", "s.vsnd_c"], parents)], ["a.vpcf_c", "up.vpcf_c", "top.vpcf_c"]);
+  assert.equal(touched(["a.vpcf_c", "glow.vtex_c"], parents), null);
+  assert.equal(touched(["a.vpcf_c"], null), null);
+  assert.equal(readText([4200, 18022]), " 4,200 of 18,022");
+  assert.equal(readText(null), "");
 });
