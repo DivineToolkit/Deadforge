@@ -1,8 +1,8 @@
 import { modelsToVpk } from "../lib/extract";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../lib/call";
+import { blame, noted } from "../lib/jobs";
 import type { ExtractResult as Result, ModelEntry } from "../lib/commands.gen";
-import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
 import { heroCode, heroFace, heroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
@@ -67,7 +67,8 @@ export default function Extractor({ active }: { active: boolean }) {
   const [out, setOut] = useState(saved().out ?? "");
   const [glb, setGlb] = useState(saved().glb ?? true);
   const [raw, setRaw] = useState(saved().raw ?? false);
-  const [progress, setProgress] = useState<{ i: number; n: number; path: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [stopped, setStopped] = useState("");
   const [results, setResults] = useState<Result[] | null>(null);
   const names = useHeroNames();
   const listRef = useRef<HTMLDivElement>(null);
@@ -90,12 +91,6 @@ export default function Extractor({ active }: { active: boolean }) {
     if (active && !pak) void openPak(saved().pak);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
-  useEffect(() => {
-    const un = listen<[number, number, string]>("extract-progress", (e) => setProgress({ i: e.payload[0], n: e.payload[1], path: e.payload[2] }));
-    return () => {
-      void un.then((f) => f());
-    };
-  }, []);
 
   // Heroes with models, by name.
   const heroes = useMemo(() => {
@@ -163,13 +158,18 @@ export default function Extractor({ active }: { active: boolean }) {
     const dir = out || (await pickOut());
     if (!dir || !paths.length) return;
     setResults(null);
-    setProgress({ i: 0, n: paths.length, path: "" });
+    setErr("");
+    setStopped("");
+    setBusy(true);
     try {
       setResults(await call("extractor_export", { paths, outDir: dir, glb, raw }));
     } catch (e) {
-      setErr(String(e));
+      // It says how many are done.
+      if (!String(e).startsWith("Cancelled.")) return blame("extract", e), setErr(String(e));
+      noted("extract");
+      setStopped(String(e));
     } finally {
-      setProgress(null);
+      setBusy(false);
     }
   }
 
@@ -256,7 +256,7 @@ export default function Extractor({ active }: { active: boolean }) {
 
         <section className="ex2-preview">
           {focus ? (
-            <FocusCard key={focus} path={focus} names={names} picked={picked.has(focus)} onPick={() => toggle(focus)} onExtract={() => extract([focus])} onVpk={() => void modelsToVpk(stem(focus), [focus])} busy={!!progress} />
+            <FocusCard key={focus} path={focus} names={names} picked={picked.has(focus)} onPick={() => toggle(focus)} onExtract={() => extract([focus])} onVpk={() => void modelsToVpk(stem(focus), [focus])} busy={busy} />
           ) : (
             <div className="details-empty">
               <Boxes size={30} />
@@ -300,18 +300,13 @@ export default function Extractor({ active }: { active: boolean }) {
               <FolderOpen size={13} /> Folder…
             </button>
           </div>
-          <button className="primary" disabled={!picked.size || (!glb && !raw) || !!progress} onClick={() => extract([...picked])}>
-            <Download size={14} /> {progress ? `Extracting ${Math.min(progress.i + 1, progress.n)} of ${progress.n}…` : `Extract ${picked.size || ""}`}
+          <button className="primary" disabled={!picked.size || (!glb && !raw) || busy} onClick={() => extract([...picked])}>
+            <Download size={14} /> {busy ? "Extracting…" : `Extract ${picked.size || ""}`}
           </button>
-          <button disabled={!picked.size || !!progress} onClick={() => void modelsToVpk(picked.size === 1 ? stem([...picked][0]) : "models", [...picked])} title="The models with every material, texture and file they use, in one VPK">
+          <button disabled={!picked.size || busy} onClick={() => void modelsToVpk(picked.size === 1 ? stem([...picked][0]) : "models", [...picked])} title="The models with every material, texture and file they use, in one VPK">
             <PackagePlus size={14} /> Extract to VPK…
           </button>
-          {progress && (
-            <div className="ex2-bar">
-              <span style={{ width: `${(progress.i / Math.max(1, progress.n)) * 100}%` }} />
-            </div>
-          )}
-          {progress?.path && <p className="muted small mono">{stem(progress.path)}</p>}
+          {stopped && <p className="muted small">{stopped}</p>}
           {results && (
             <div className="ex-results small">
               <p className="ok-text">

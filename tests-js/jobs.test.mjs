@@ -166,6 +166,11 @@ test("a cancel the page noted leaves the strip", () => {
   assert.doesNotMatch(extract, /Extracting…/);
 });
 
+test("the extractor says once that it was cancelled, and how far it came", () => {
+  const page = readFileSync(new URL("../src/pages/Extractor.tsx", import.meta.url), "utf8");
+  assert.match(page, /startsWith\("Cancelled\."\)\) return blame\("extract", e\), setErr\(String\(e\)\);\s+noted\("extract"\);\s+setStopped\(String\(e\)\);/);
+});
+
 test("another mod's animations page does not keep the last mod's heroes", () => {
   const page = readFileSync(new URL("../src/pages/Animations.tsx", import.meta.url), "utf8");
   assert.match(page, /setHeroes\(null\);[^}]*readAll\(\);\s+\}, \[epoch\]\);/);

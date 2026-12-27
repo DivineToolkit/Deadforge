@@ -1,17 +1,18 @@
 //! The model extractor: models of the game, shown and saved to disk.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use dl_preview::ModelSession;
-use dl_workspace::View;
+use dl_workspace::{Scratch, UnpackError, View};
 use s2_vpk::Layers;
 use serde::Serialize;
-use tauri::{Emitter, State};
+use tauri::{AppHandle, Runtime, State};
 
 use super::{game_pak, Preview};
-use crate::error::AppError;
+use crate::error::{AppError, ErrorKind};
 use crate::images::{Ask, Source};
+use crate::jobs::{self, Progress};
 use crate::{held, AppState, VpkResolver};
 
 #[derive(Serialize)]
@@ -61,56 +62,80 @@ pub struct ExtractResult {
 }
 
 /// Save models out of the game: as `.glb` (mesh, skeleton and textures, for 3D programs)
-/// and/or as the raw compiled files (the model and everything it uses).
-#[tauri::command(async)]
-pub fn extractor_export<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
+/// and/or as the raw compiled files (the model and everything it uses). A cancel leaves the models that are done.
+#[tauri::command]
+pub async fn extractor_export<R: Runtime>(
+    app: AppHandle<R>,
     paths: Vec<String>,
     out_dir: String,
     glb: bool,
     raw: bool,
-    state: State<AppState>,
-) -> Result<Vec<ExtractResult>, String> {
-    let l = extractor(&state)?;
-    let out = PathBuf::from(&out_dir);
-    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let mut results = Vec::new();
-    for (i, path) in paths.iter().enumerate() {
-        let _ = app.emit("extract-progress", (i, paths.len(), path.clone()));
-        let mut files = Vec::new();
-        let r: Result<(), String> = (|| {
-            let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".vmdl_c").to_string();
-            if glb {
-                let bytes = l.read(path).map_err(|e| e.to_string())?;
-                let src = VpkResolver(View::new(l.clone()));
-                let s = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
-                let g = s.glb(&src, 2048).map_err(|e| e.to_string())?;
-                let f = out.join(format!("{stem}.glb"));
-                std::fs::write(&f, g).map_err(|e| e.to_string())?;
-                files.push(f.display().to_string());
-            }
-            if raw {
-                let g = dl_model::model_swap::gather(path, path, |p| l.read(p).ok())?;
-                let base = out.join(format!("{stem}_files"));
-                for (p, b) in &g.files {
-                    // A path from inside the game files must stay inside the output folder.
-                    if p.split(['/', '\\']).any(|c| c == ".." || c.contains(':')) || p.starts_with('/') || p.starts_with('\\') {
-                        continue;
-                    }
-                    let f = base.join(p);
-                    if let Some(d) = f.parent() {
-                        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-                    }
-                    std::fs::write(&f, b).map_err(|e| e.to_string())?;
-                }
-                files.push(base.display().to_string());
-            }
-            Ok(())
-        })();
-        results.push(ExtractResult { path: path.clone(), ok: r.is_ok(), files, error: r.err() });
+) -> Result<Vec<ExtractResult>, AppError> {
+    jobs::run(app, "extract", move |state, job| export(state, job, &paths, Path::new(&out_dir), glb, raw)).await
+}
+
+fn export(state: &AppState, job: &dyn Progress, paths: &[String], out: &Path, glb: bool, raw: bool) -> Result<Vec<ExtractResult>, AppError> {
+    let l = extractor(state)?;
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let left = dl_workspace::left_behind(out);
+    if !left.is_empty() {
+        return Err(UnpackError::CutOff { to: out.to_path_buf(), left }.into());
     }
-    let _ = app.emit("extract-progress", (paths.len(), paths.len(), String::new()));
+    let mut results: Vec<ExtractResult> = Vec::new();
+    for (i, path) in paths.iter().enumerate() {
+        let mut files = Vec::new();
+        let r = job.go_on(i, paths.len(), path).and_then(|()| save(&l, job, path, out, glb, raw, &mut files));
+        if r.as_ref().is_err_and(|e| e.kind() == ErrorKind::Cancelled) {
+            let done = results.iter().filter(|r| r.ok).count();
+            let said = format!("Cancelled. {done} of {} models were extracted to {}.", paths.len(), out.display());
+            return Err(AppError::new(ErrorKind::Cancelled, said));
+        }
+        results.push(ExtractResult { path: path.clone(), ok: r.is_ok(), files, error: r.err().map(|e| e.to_string()) });
+    }
+    // All are there: too late to stop.
+    let _ = job.step(paths.len(), paths.len(), "");
     Ok(results)
+}
+
+/// Saves one model into `out`, the `.glb` and the raw files each whole or not at all; `files` hears what is there.
+fn save(l: &Arc<Layers>, job: &dyn Progress, path: &str, out: &Path, glb: bool, raw: bool, files: &mut Vec<String>) -> Result<(), AppError> {
+    let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".vmdl_c");
+    let scratch = || Scratch::new(out).map_err(|e| format!("{}: {e}", out.display()));
+    if glb {
+        let bytes = l.read(path).map_err(|e| e.to_string())?;
+        let src = VpkResolver(View::new(l.clone()));
+        let s = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
+        let g = s.glb(&src, 2048).map_err(|e| e.to_string())?;
+        let (new, name) = (scratch()?, PathBuf::from(format!("{stem}.glb")));
+        std::fs::write(new.path().join(&name), g).map_err(|e| e.to_string())?;
+        job.still()?;
+        new.place(std::slice::from_ref(&name), out)?;
+        files.push(out.join(name).display().to_string());
+    }
+    if raw {
+        let gathered = dl_model::model_swap::gather(path, path, |p| if job.stopped() { None } else { l.read(p).ok() });
+        // Stopped: what it gathered is not all.
+        job.still()?;
+        let (new, base) = (scratch()?, PathBuf::from(format!("{stem}_files")));
+        let mut made = Vec::new();
+        for (p, b) in &gathered?.files {
+            // A path from inside the game files must stay inside the output folder.
+            if p.split(['/', '\\']).any(|c| c == ".." || c.contains(':')) || p.starts_with('/') || p.starts_with('\\') {
+                continue;
+            }
+            job.still()?;
+            let f = base.join(p);
+            let at = new.path().join(&f);
+            if let Some(d) = at.parent() {
+                std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&at, b).map_err(|e| e.to_string())?;
+            made.push(f);
+        }
+        new.place(&made, out)?;
+        files.push(out.join(base).display().to_string());
+    }
+    Ok(())
 }
 
 fn ex_prepared(state: &AppState, path: &str) -> Result<Preview, String> {
@@ -163,4 +188,42 @@ pub fn extractor_image(path: String, max: Option<u32>, state: State<AppState>) -
     }
     let opaque = crate::cache::opaque(&path);
     Ask { source: Source::Game, path, max: max.unwrap_or(256), opaque }.url(&View::new(l))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command_golden::harness::Harness;
+    use crate::creator_tests::{error, Files};
+    use crate::packing::tests::{compiled, ended, job_of, names, StopAt};
+    use serde_json::json;
+
+    #[test]
+    fn a_cancelled_list_of_models_keeps_those_that_are_done() {
+        let f = Files::new();
+        let out = f.0.join("out");
+        let model = |n: &str| (format!("models/{n}.vmdl_c"), compiled(&["materials/x.vmat"]));
+        f.game(vec![model("a"), model("b"), ("materials/x.vmat_c".into(), compiled(&[]))]);
+        let h = Harness::new();
+        h.call("extractor_open", json!({ "path": f.game_vpk() })).ok();
+        let paths = ["a", "none", "b"].map(|n| format!("models/{n}.vmdl_c"));
+        let args = json!({ "paths": paths, "outDir": out, "glb": false, "raw": true });
+        let said = |n: usize| format!("Cancelled. {n} of 3 models were extracted to {}.", out.display());
+
+        let (r, events) = job_of(&h, "extractor_export", args.clone(), true);
+        assert_eq!((error(r), ended(&events), &events[0]["kind"]), (said(0), (0, 3, "cancelled"), &json!("extract")));
+        assert!(names(&out).is_empty());
+        // The second was not there to extract.
+        let e = export(&h.state(), &StopAt(2), &paths, &out, false, true).err().unwrap();
+        assert_eq!((e.to_string(), e.kind()), (said(1), ErrorKind::Cancelled));
+        assert_eq!(names(&out), ["a_files"]);
+
+        let (r, events) = job_of(&h, "extractor_export", args, false);
+        let made = r.ok().as_array().unwrap();
+        assert_eq!(made.iter().map(|m| m["ok"] == true).collect::<Vec<_>>(), [true, false, true]);
+        assert_eq!((ended(&events), &events[0]["item"]), ((3, 3, "done"), &json!(paths[0])));
+        assert_eq!(names(&out), ["a_files", "b_files"]);
+        assert_eq!(std::fs::read(out.join("b_files/models/b.vmdl_c")).unwrap(), compiled(&["materials/x.vmat"]));
+        assert_eq!(names(&out.join("b_files/materials")), ["x.vmat_c"]);
+    }
 }

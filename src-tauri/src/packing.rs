@@ -577,7 +577,7 @@ pub(crate) mod tests {
     }
 
     /// A compiled file that names `uses`.
-    fn compiled(uses: &[&str]) -> Vec<u8> {
+    pub(crate) fn compiled(uses: &[&str]) -> Vec<u8> {
         use s2_resource::{rerl, FourCC, ResourceBuf};
         let mut buf = ResourceBuf::new(0);
         buf.push(FourCC::RERL, rerl::write(&uses.iter().map(|n| rerl::ExtRef::named(n)).collect::<Vec<_>>())).unwrap();
