@@ -35,7 +35,7 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
     setPacking(true);
     return toVpk(onlyEdits ? `${base}_changes` : omitBundledMedia ? `${base}_swap` : base,
       // As on the pages: the save check and the question about effects that never play.
-      (output) => editCall("pack_vpk", { output, onlyEdits, omitBundledMedia })).finally(() => setPacking(false));
+      (output) => editCall("pack_vpk", { output, onlyEdits, omitBundledMedia }), "pack").finally(() => setPacking(false));
   };
   const packSwap = async () => {
     const ok = await confirm(

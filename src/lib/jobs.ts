@@ -98,8 +98,8 @@ export function nextChange(jobs: Job[], now: number): number | null {
   return at.length ? Math.min(...at) : null;
 }
 
-/** `jobs` without the cancelled ones of `kind`. */
-export const unsaid = (jobs: Job[], kind: string) => jobs.filter((j) => !(j.kind === kind && j.state === "cancelled"));
+/** `jobs` without those of `kind` that ended as `state`. */
+export const unsaid = (jobs: Job[], kind: string, state: "cancelled" | "failed" = "cancelled") => jobs.filter((j) => !(j.kind === kind && j.state === state));
 
 let all: Job[] = [];
 let shown: Job[] = [];
@@ -134,8 +134,8 @@ function subscribe(f: () => void) {
 /** The jobs to put on screen. */
 export const useJobs = () => useSyncExternalStore(subscribe, () => shown);
 
-/** A page noted the cancel itself: the strip does not say it again. */
-export const notedCancel = (kind: string) => set(unsaid(all, kind));
+/** A page said itself how the job ended: the strip does not say it again. */
+export const noted = (kind: string, state?: "cancelled" | "failed") => set(unsaid(all, kind, state));
 
 const patch = (id: number, change: (j: Job) => Job) => set(all.map((j) => (j.id === id ? change(j) : j)));
 

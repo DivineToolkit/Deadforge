@@ -151,7 +151,7 @@ test("a cancel the page noted leaves the strip", () => {
   assert.deepEqual(unsaid(jobs, "extract").map((j) => j.id), [2, 3]);
   const page = readFileSync(new URL("../src/pages/Browser.tsx", import.meta.url), "utf8");
   const extract = page.slice(page.indexOf("async function extractPaths"), page.indexOf("const searching ="));
-  assert.match(extract, /if \(!wasCancelled\(e\)\) return setStatus\(`Error: \$\{e\}`\);\s+notedCancel\("extract"\);\s+setStatus\(EXTRACT_CANCELLED\);/);
+  assert.match(extract, /if \(!wasCancelled\(e\)\) return setStatus\(`Error: \$\{e\}`\);\s+noted\("extract"\);\s+setStatus\(EXTRACT_CANCELLED\);/);
   assert.doesNotMatch(extract, /Extracting…/);
 });
 

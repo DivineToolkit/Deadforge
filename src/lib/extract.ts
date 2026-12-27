@@ -2,7 +2,7 @@
 import { call, showError } from "./call";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fmtSize } from "../components/fileTypes";
-import { wasCancelled } from "./jobs";
+import { noted, wasCancelled } from "./jobs";
 import { packNotes } from "./pack";
 import { toast } from "./toast";
 
@@ -13,8 +13,11 @@ const said = (r: VpkOut) => {
   return `${r.files.toLocaleString()} file${r.files === 1 ? "" : "s"} (${fmtSize(r.bytes)}) in ${r.path}${notes && "."}${notes}`;
 };
 
-/** Ask for a name and write a VPK with `run`. */
-export async function toVpk(name: string, run: (output: string) => Promise<VpkOut>): Promise<string | null> {
+/** The backend's answer to a pack that would hold nothing: here that is no failure. */
+const empty = (e: unknown) => String(e).startsWith("Nothing to pack");
+
+/** Ask for a name and write a VPK with `run`, a job of `kind`. */
+export async function toVpk(name: string, run: (output: string) => Promise<VpkOut>, kind: "extract" | "pack" = "extract"): Promise<string | null> {
   const output = await save({ title: "Extract to VPK", defaultPath: `${safeName(name)}_dir.vpk`, filters: [{ name: "VPK", extensions: ["vpk"] }] });
   if (!output) return null;
   try {
@@ -22,8 +25,12 @@ export async function toVpk(name: string, run: (output: string) => Promise<VpkOu
     toast(text);
     return text;
   } catch (e) {
+    if (kind === "pack" && empty(e)) {
+      noted(kind, "failed");
+      toast("Nothing to extract: the mod has no changes");
+    }
     // The job strip says it was cancelled.
-    if (!wasCancelled(e)) showError(e, "Could not extract");
+    else if (!wasCancelled(e)) showError(e, "Could not extract");
     return null;
   }
 }
