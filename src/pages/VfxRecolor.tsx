@@ -9,7 +9,7 @@ import ColorChangeWheel from "../components/ColorChangeWheel";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
 import { wasCancelled } from "../lib/jobs";
-import { endsLine, EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, withChanged, type Found } from "../vfx/effectList";
+import { endsLine, EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, noColors, withChanged, type Found } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
 const EffectPreview = lazy(() => import("../components/EffectPreview"));
@@ -224,7 +224,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const mineRows = files.filter((f) => f.origin === "mod");
   const mine = mineRows.length;
   const withColors = mineRows.filter((f) => (f.colors ?? 0) > 0).length;
-  const unreadable = mineRows.filter((f) => f.error);
+  const colorless = noColors(mineRows);
   // If the scan found no colors anywhere, hiding "files without colors" would hide everything.
   const hideEmpty = onlyColored && withColors > 0;
 
@@ -356,13 +356,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
             ? "Reading particle files…"
             : `${shown.length} effect${shown.length === 1 ? "" : "s"}${mine ? ` · ${mine} from your mod` : ""}${saved.size ? ` · ${saved.size} changed` : ""}`}
         </div>
-        {!loading && mine > 0 && withColors === 0 && (
-          <p className="vfx-err vfx-note">
-            {unreadable.length > 0
-              ? `${unreadable.length} of ${mine} could not be read: ${unreadable[0].error}`
-              : "Your mod's files were read but no colors were found in them."}
-          </p>
-        )}
+        {!loading && colorless && <p className={(colorless.bad ? "vfx-err" : "muted small") + " vfx-note"}>{colorless.text}</p>}
         <ul>
           {shown.slice(0, rows).map((f) => (
             <li key={f.path}>
@@ -421,7 +415,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                 <div className="vfx-card">
                   <div className="vfx-bar">
                     <button onClick={() => setPlaying((p) => !p)}>{playing ? "❚❚ Pause" : "▶ Play"}</button>
-                    <button onClick={() => setRestart((n) => n + 1)}>↻ Restart</button>
+                    <button onClick={() => (setPlaying(true), setRestart((n) => n + 1))}>↻ Restart</button>
                     <span className="seg">
                       <button className={compare ? "on" : ""} onClick={() => setCompare(true)}>Before | after</button>
                       <button className={!compare ? "on" : ""} onClick={() => setCompare(false)}>After only</button>

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { changesNothing } from "../src/vfx/color.ts";
-import { endsLine, filesHere, firstHero, hiddenOf, madeText, nextStep, withChanged } from "../src/vfx/effectList.ts";
+import { endsLine, filesHere, firstHero, hiddenOf, madeText, nextStep, noColors, withChanged } from "../src/vfx/effectList.ts";
 
 test("only sliders at their start change nothing", () => {
   const shift = (o) => changesNothing({ mode: "shift", t: { hue: 0, sat: 1, val: 1, ...o } });
@@ -59,6 +59,15 @@ test("changed effects are listed while no hero is chosen", () => {
   assert.deepEqual(withChanged([row, copy], ["haze"], [copy.path]), [row, copy]);
   assert.deepEqual(withChanged([row, copy], [], []), [row]);
   assert.deepEqual(withChanged([row], ["haze"], [copy.path]).map((r) => r.path), ["a", copy.path]);
+});
+
+test("a mod whose effects store no color is told what to do, and that is no error", () => {
+  const row = (colors, error = null) => ({ colors, error });
+  assert.equal(noColors([]), null);
+  assert.equal(noColors([row(0), row(2)]), null);
+  assert.deepEqual([noColors([row(0)]).bad, noColors([row(0), row(0)]).bad], [false, false]);
+  assert.match(noColors([row(0)]).text, /^The effect of your mod stores no color of its own.*Edit this effect/);
+  assert.deepEqual(noColors([row(0), row(null, "bad file")]), { bad: true, text: "1 of 2 could not be read: bad file" });
 });
 
 test("the game itself starts with one hero, never all of them", () => {
