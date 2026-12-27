@@ -13,7 +13,9 @@ mod plain;
 mod refusal;
 mod replay;
 mod session;
+mod shapes;
 mod stand_in;
+mod starts;
 mod view;
 
 pub use checks::{NeedView, ProblemView};
@@ -26,6 +28,7 @@ pub use places::{Places, PlacesView, MOST_PLACES};
 pub use plain::{plain_textures, PlainTexture};
 pub use refusal::{field_name, part_name, Refusal};
 pub use session::{same_effect, Bytes, Lost, Planned, Saved, Session, Starts, LEVELS};
+pub use shapes::{shape, Shape};
 pub use stand_in::{stand_in, GivenAs, Lasts, StandIn, StandInPoint};
 pub use view::{code_point, ChildView, Doc, FieldView, ListView, PartView, PlaceView, PointView, ValueState};
 

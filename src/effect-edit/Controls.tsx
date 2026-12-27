@@ -6,6 +6,7 @@ import { cssColor, cssGradient, curvePath, digits, type Rgba } from "../effects/
 import { usePending } from "../lib/edits";
 import type { Rgb } from "../vfx/color";
 import PlainTextures from "./PlainTextures";
+import SnapshotPicker from "./SnapshotPicker";
 import { BENDS, bendOf, pointAdded, pointBent, pointMoved, pointRemoved } from "./curves";
 import type { Choice, Color, Curve, FloatInput, Pair, PlainTexture, Setting, Stop, Value, Vec3, VecInput } from "./model";
 import { commit as commitTyped, exact, type Typed } from "./typed";
@@ -480,6 +481,7 @@ export function ValueField({ label, value, about, unit, set, plain }: { label: s
       return (
         <span className="fxe-stack">
           <Text label={label} value={value.name} hint="no file" set={(name) => set({ ...value, name })} />
+          {about.ending === "vsnap" && <SnapshotPicker label={label} now={value.name} pick={(name) => void set({ ...value, name })} />}
           {about.ending === "vtex" && <PlainTextures label={label} now={value.name} pick={plain ?? ((t) => void set({ ...value, name: t.file }))} />}
         </span>
       );

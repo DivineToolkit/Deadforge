@@ -6,7 +6,7 @@ import { dropText, dropTitle } from "./changes.ts";
 import type { CopyPlan, End, PointFix } from "./copying.ts";
 import type { Slot, StandIn } from "./slots.ts";
 import type { Piece, Taken } from "./taken.ts";
-import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Places, type PlainTexture, type Setting } from "./model.ts";
+import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Places, type PlainTexture, type Setting, type Shape } from "./model.ts";
 
 /** Asks before anything a creator changed is lost. */
 async function asking<T>(run: (drop: boolean) => Promise<T>): Promise<T> {
@@ -54,6 +54,10 @@ export const partOf = (path: string, target: On) => invoke<PartData>("effect_edi
 
 /** The changes that put new particles on these places, or with null on none. */
 export const placeOps = (path: string, places: Places | null) => invoke<Op[]>("effect_edit_place_ops", { path, places });
+/** The changes that put a first emitter into an effect without parts. */
+export const firstOps = (path: string) => invoke<Op[]>("effect_edit_first_ops", { path });
+/** The snapshots that are there. */
+export const shapes = () => invoke<Shape[]>("effect_edit_shapes");
 /** The plain textures that are there. */
 export const plainTextures = () => invoke<PlainTexture[]>("effect_edit_plain_textures");
 

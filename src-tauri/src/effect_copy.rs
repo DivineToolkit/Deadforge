@@ -952,7 +952,11 @@ mod tests {
             let ops = json!([{ "op": "insert", "list": list, "index": 0, "part": part }]);
             edit(&h, "effect_edit_apply", json!({ "path": HAT, "label": "add", "ops": ops }))
         };
-        add("m_Renderers", &sprites["part"]).ok();
+        // The common ones come first, with values.
+        assert_eq!((&sprites["is_common"], &sprites["name"]), (&json!(true), &json!("A soft glow")));
+        assert!(fields.as_array().unwrap().iter().any(|f| f["field"] == "m_flOverbrightFactor" && f["state"] == "stored"));
+        let bare = all.as_array().unwrap().iter().find(|p| p["class"] == "C_OP_RenderSprites" && p["is_common"] == false).unwrap();
+        add("m_Renderers", &bare["part"]).ok();
         let target = json!({ "on": "part", "list": "m_Emitters", "index": 0, "class": "C_OP_InstantaneousEmitter" });
         let burst = h.call("effect_edit_part", json!({ "path": SPARK, "target": target })).ok().clone();
         add("m_Emitters", &burst).ok();

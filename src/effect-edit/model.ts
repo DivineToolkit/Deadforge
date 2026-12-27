@@ -122,8 +122,10 @@ export type Op =
 
 /** `was`, for a changed value: what was stored before. */
 export type Change = Op & { was?: { state: "unset" } | { state: "unreadable" } | { state: "stored"; value: Value }; /** The class of a part that was put in. */ part_class?: string };
-/** A part of a class that sets nothing yet. */
-export type NewPart = { class: string; name: string; part: PartData };
+/** A part of a class that sets nothing yet, or a common one: that has values, and its name says what it does. */
+export type NewPart = { class: string; name: string; is_common: boolean; part: PartData };
+/** The stored points of a snapshot. `size`: how far they lie apart; `dots`: some of them, right and down from 0 to 1. */
+export type Shape = { file: string; points: number; holds: string[]; size: Vec3; dots: Pair[] };
 /** A change that does not fit the new version of the file. */
 export type Lost = { change: Change; why: Refusal };
 

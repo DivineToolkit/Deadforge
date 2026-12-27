@@ -11,11 +11,13 @@ use crate::refusal::{part_name, Refusal, Why};
 use crate::view::{views, FieldView};
 use crate::Session;
 
-/// A class the game takes in a list, as a part that sets nothing yet.
+/// A class the game takes in a list: a part that sets nothing yet, or a common one with values to start from.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NewPart {
     pub class: &'static str,
     pub name: String,
+    /// It has values, and `name` says what it then does.
+    pub is_common: bool,
     pub part: PartData,
 }
 
@@ -36,7 +38,7 @@ impl Session {
                 let part = blank(c.name)?;
                 let at = file.insert_part(list, usize::MAX, &part).ok()?;
                 file.remove_function(list, at).ok()?;
-                Some(NewPart { class: c.name, name: part_name(c.name), part: PartData(part) })
+                Some(NewPart { class: c.name, name: part_name(c.name), is_common: false, part: PartData(part) })
             })
             .collect();
         all.sort_by(|a, b| a.name.cmp(&b.name));

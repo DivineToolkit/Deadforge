@@ -9,6 +9,7 @@ use crate::*;
 mod copy;
 mod places;
 mod stand_in;
+mod starts;
 
 const PATH: &str = "particles/hat.vpcf_c";
 const SMOKE: &str = "particles/smoke.vpcf";

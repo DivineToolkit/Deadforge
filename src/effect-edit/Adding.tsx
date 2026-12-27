@@ -5,7 +5,7 @@ import { fieldName, plainName, plainWhat } from "../effects/classes";
 import { effectFolder, effectName, filterEffects, type EffectFile } from "../effects/list";
 import type { Known } from "../effects/tree";
 import { toast } from "../lib/toast";
-import { newParts, openEdit, partFields, partOf } from "./api";
+import { firstOps, newParts, openEdit, partFields, partOf } from "./api";
 import { onPart, refusalOf, type Doc, type NewPart, type PartList, type Setting } from "./model";
 import { partNames } from "./parts";
 import { appended } from "./ops";
@@ -22,6 +22,28 @@ const Fault = ({ why }: { why: string | null }) =>
       {why}
     </p>
   ) : null;
+
+/** For an effect without parts: a whole small emitter at once. */
+export function FirstEmitter({ doc, edit }: { doc: Doc; edit: Edit }) {
+  const [why, setWhy] = useState<string | null>(null);
+  const add = async () => {
+    try {
+      const no = await edit.apply("add a first emitter", await firstOps(doc.path), true);
+      setWhy(no?.said ?? null);
+    } catch (e) {
+      setWhy(refusalOf(e).said);
+    }
+  };
+  return (
+    <div className="fxe-note">
+      <p>This emitter has no parts yet. You can begin with a small burst of glowing sprites and change it step by step.</p>
+      <button className="small-btn" onClick={() => void add()}>
+        <Plus size={12} /> Begin with a burst of glows
+      </button>
+      <Fault why={why} />
+    </div>
+  );
+}
 
 /** "Add" below a list of parts. */
 export function AddPart({ doc, list, edit, others }: { doc: Doc; list: PartList; edit: Edit; others: Others }) {
@@ -69,21 +91,27 @@ function NewParts({ path, list, known, put }: { path: string; list: string; know
   if (why) return <Fault why={why} />;
   if (!all) return <p className="muted small">Reading…</p>;
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = all
-    .filter((p) => words.every((w) => `${plainName(p.class)} ${plainWhat(p.class) ?? ""} ${p.class}`.toLowerCase().includes(w)))
+  const matches = all.filter((p) => words.every((w) => `${p.is_common ? p.name : ""} ${plainName(p.class)} ${plainWhat(p.class) ?? ""} ${p.class}`.toLowerCase().includes(w)));
+  const ready = matches.filter((p) => p.is_common);
+  const found = matches
+    .filter((p) => !p.is_common)
     .sort((a, b) => (uses.get(b.class) ?? 0) - (uses.get(a.class) ?? 0) || plainName(a.class).localeCompare(plainName(b.class)));
   // Without the index nothing is known about what the game uses.
   const common = known ? found.filter((p) => uses.has(p.class)) : found;
   const rest = found.length - common.length;
+  const row = (p: NewPart) => <NewRow key={p.class + p.name} part={p} path={path} list={list} uses={known ? (uses.get(p.class) ?? 0) : null} put={put} />;
   return (
     <>
       <input className="fxe-text" type="search" placeholder="What should it do?" aria-label="Search parts" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <ul className="fxe-choose">
-        {(unused ? found : common).map((p) => (
-          <NewRow key={p.class} part={p} path={path} list={list} uses={known ? (uses.get(p.class) ?? 0) : null} put={put} />
-        ))}
-      </ul>
-      {!found.length && <p className="muted small">No part matches. Try fewer words.</p>}
+      {ready.length > 0 && (
+        <>
+          <p className="fxe-group-head">Ready to use, with values as the game's effects have them</p>
+          <ul className="fxe-choose">{ready.map(row)}</ul>
+          {found.length > 0 && <p className="fxe-group-head">Every kind, without values</p>}
+        </>
+      )}
+      <ul className="fxe-choose">{(unused ? found : common).map(row)}</ul>
+      {!found.length && !ready.length && <p className="muted small">No part matches. Try fewer words.</p>}
       {rest > 0 && (
         <button className="small-btn" aria-expanded={unused} onClick={() => setUnused(!unused)}>
           {unused ? "Only those the game uses" : `${rest} more that no effect of the game uses`}
@@ -106,7 +134,8 @@ function NewRow({ part: p, path, list, uses, put }: { part: NewPart; path: strin
     );
     return () => void (live = false);
   }, [open, settings, path, list, p.part]);
-  const name = plainName(p.class);
+  const name = p.is_common ? p.name : plainName(p.class);
+  const what = p.is_common ? plainName(p.class) : plainWhat(p.class);
   return (
     <li>
       <div className="efx-part-head">
@@ -114,7 +143,7 @@ function NewRow({ part: p, path, list, uses, put }: { part: NewPart; path: strin
           <ChevronRight size={13} />
           <span>
             <b>{name}</b>
-            <span className="efx-what">{[plainWhat(p.class), uses != null && (uses ? `in ${uses.toLocaleString("en")} effects` : "in no effect of the game")].filter(Boolean).join(" · ")}</span>
+            <span className="efx-what">{[what, uses != null && (uses ? `in ${uses.toLocaleString("en")} effects` : "in no effect of the game")].filter(Boolean).join(" · ")}</span>
           </span>
         </button>
         <button className="small-btn" aria-label={`Add ${name}`} onClick={() => void put(name, p.part)}>
@@ -124,20 +153,20 @@ function NewRow({ part: p, path, list, uses, put }: { part: NewPart; path: strin
       {open && (
         <div className="efx-inside">
           <Fault why={why} />
-          {settings && <Begins settings={settings} />}
+          {settings && <Begins settings={settings} own={p.is_common} />}
         </div>
       )}
     </li>
   );
 }
 
-/** What the settings of a part are before anybody sets them. */
-function Begins({ settings }: { settings: Setting[] }) {
+/** What the settings of a part are before anybody sets them. `own`: it brings values, and only those are shown. */
+function Begins({ settings, own }: { settings: Setting[]; own: boolean }) {
   // Every part has those of its base; they say nothing about this one.
   const shown = settings.filter((s) => s.takes !== "unknown" && !/^m_(bDisableOperator|Notes|flOp|nOp|nToolsState|bNormalizeToStopTime)/.test(s.field));
   if (!shown.length) return <p className="muted small">It has no settings of its own.</p>;
-  const known = shown.filter((s) => s.value);
-  const rest = shown.filter((s) => !s.value).map((s) => fieldName(s.field).toLowerCase());
+  const known = shown.filter((s) => (own ? s.state === "stored" : s.value));
+  const rest = shown.filter((s) => !known.includes(s)).map((s) => fieldName(s.field).toLowerCase());
   return (
     <>
       {known.length > 0 && (
@@ -153,7 +182,7 @@ function Begins({ settings }: { settings: Setting[] }) {
       {rest.length > 0 && (
         <p className="muted small">
           {known.length ? "You can also set" : "You can set"} {rest.slice(0, 12).join(", ")}
-          {rest.length > 12 && ` and ${rest.length - 12} more`}. The game decides what they are until you do.
+          {rest.length > 12 && ` and ${rest.length - 12} more`}. The game has its own values for them until you do.
         </p>
       )}
     </>

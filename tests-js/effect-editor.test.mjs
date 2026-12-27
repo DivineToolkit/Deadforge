@@ -6,6 +6,8 @@ import { basicParts, basicsOf } from "../src/effect-edit/basics.ts";
 import { changeText, dropText, newerFile, settingLabel } from "../src/effect-edit/changes.ts";
 import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
 import { appended, backTo, plainPicked, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
+import { formulaOf } from "../src/effect-edit/formula.ts";
+import { shapeText } from "../src/effect-edit/shapes.ts";
 import { emitterName, othersOf, partNames, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { arranged, firstPlaces, MOST_PLACES, oneMore } from "../src/effect-edit/places.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
@@ -19,11 +21,11 @@ const fixed = (value) => ({ source: { from: "literal", value }, map: { map: "dir
 test("every command that changes an effect counts as an edit, so it can be undone and the stage reloads", () => {
   const labels = source("lib/edits.ts").match(/const EDIT_LABELS[^}]*}/)[0];
   const calls = readdirSync(new URL("../src/effect-edit", import.meta.url)).flatMap((f) => source(`effect-edit/${f}`).match(/"(ability_)?effect_\w+"/g) ?? []);
-  const changing = [...new Set(calls)].filter((c) => !/_(open|fields|new_parts|part|place_ops|plain_textures|borrow_plan|slots|put_check|age)"/.test(c)).map((c) => c.slice(1, -1));
+  const changing = [...new Set(calls)].filter((c) => !/_(open|fields|new_parts|part|first_ops|place_ops|plain_textures|shapes|borrow_plan|slots|put_check|age)"/.test(c)).map((c) => c.slice(1, -1));
   assert.deepEqual(changing.sort(), ["ability_effect_set", "effect_delete", "effect_edit_apply", "effect_edit_borrow", "effect_edit_duplicate", "effect_edit_own", "effect_edit_replay", "effect_edit_revert", "effect_new", "effect_put", "effect_put_alone"]);
   for (const c of changing) assert.match(labels, new RegExp(`\\b${c}: "`));
   // Reading is none.
-  assert.doesNotMatch(labels, /effect_edit_(open|fields|new_parts|part|place_ops|plain_textures|borrow_plan)/);
+  assert.doesNotMatch(labels, /effect_edit_(open|fields|new_parts|part|first_ops|place_ops|plain_textures|shapes|borrow_plan)/);
 });
 
 test("an old version of the file can always be left", () => {
@@ -360,4 +362,52 @@ test("a flat normal texture makes its layer a normal map", () => {
   assert.deepEqual(picked(["m_vecTexturesInput", 1, "m_hTexture"], "NORMAL"), [put("m_vecTexturesInput", 1, "m_hTexture"), use]);
   assert.deepEqual(picked(["m_vecTexturesInput", 1, "m_hTexture"]), [put("m_vecTexturesInput", 1, "m_hTexture")]);
   assert.deepEqual(picked(["m_hTexture"], "NORMAL"), [put("m_hTexture")]);
+});
+
+test("a part that works something out says what it does", () => {
+  const s = (field, value, state = "stored") => ({ field, value, state });
+  const pick = (choice) => s("m_nExpression", { kind: "choice", choice });
+  const num = (field, source, map = { map: "direct" }) => s(field, { kind: "float_input", source, map });
+  const out = (n) => s("m_nOutputField", { kind: "int", value: n });
+  const point = { from: "point", point: 1, component: 2 };
+  const two = [num("m_flInput1", { from: "attribute", attribute: 7 }), num("m_flInput2", point, { map: "times", factor: 0.5 }), out(3)];
+  const say = (cls, all) => formulaOf(cls, all)?.text;
+  const op = "C_OP_SetAttributeToScalarExpression";
+  assert.equal(say(op, [pick("SCALAR_EXPRESSION_MUL"), ...two]), "Size becomes opacity × (z of control point 1 × 0.5).");
+  const by = (choice) => s("m_nSetMethod", { kind: "choice", choice });
+  assert.equal(say(op, [pick("SCALAR_EXPRESSION_ADD"), ...two, by("PARTICLE_SET_SCALE_CURRENT_VALUE")]), "Size is multiplied at every step by this: opacity + (z of control point 1 × 0.5).");
+  assert.equal(say("C_INIT_SetAttributeToScalarExpression", [pick("SCALAR_EXPRESSION_INPUT_1"), ...two, by("PARTICLE_SET_ADD_TO_CURRENT_VALUE")]), "Size grows by this: opacity.");
+  assert.deepEqual(formulaOf(op, [pick("SCALAR_EXPRESSION_INPUT_1"), ...two]).idle, ["the second input"]);
+  assert.deepEqual(formulaOf(op, [pick("SCALAR_EXPRESSION_LT"), ...two]).idle, []);
+  // Nothing stored for an input is 0.
+  assert.equal(say(op, [pick("SCALAR_EXPRESSION_GT"), two[0], s("m_flInput2", null, "default"), out(3)]), "Size becomes 1 while opacity is more than 0, else 0.");
+
+  const vec = (field, input) => s(field, { kind: "vec_input", input });
+  const [here, there] = [vec("m_vecInput1", { from: "point", point: 0, scale: [1, 1, 1] }), vec("m_vecInput2", { from: "point", point: 1, scale: [1, 1, 1] })];
+  const to = [s("m_nOutputCP", { kind: "int", value: 10 }), s("m_nOutVectorField", { kind: "int", value: 1 })];
+  const from = "C_OP_SetControlPointFieldFromVectorExpression";
+  assert.equal(say(from, [pick("VECTOR_FLOAT_EXPRESSION_DISTANCE"), here, there, ...to]), "y of control point 10 becomes the distance from control point 0 to control point 1.");
+  assert.deepEqual(formulaOf(from, [pick("VECTOR_FLOAT_EXPRESSION_INPUT1_NOISE"), here, there, ...to]).idle, ["the second input"]);
+  assert.equal(formulaOf("C_OP_Decay", []), null);
+  assert.equal(formulaOf(op, [pick("SCALAR_EXPRESSION_UNINITIALIZED"), ...two]), null);
+});
+
+test("every way to work something out has words", () => {
+  const all = {
+    SCALAR: ["ADD", "SUBTRACT", "MUL", "DIVIDE", "INPUT_1", "MIN", "MAX", "MOD", "EQUAL", "GT", "LT"],
+    VECTOR: ["ADD", "SUBTRACT", "MUL", "DIVIDE", "INPUT_1", "MIN", "MAX", "CROSSPRODUCT", "LERP"],
+    VECTOR_FLOAT: ["DOTPRODUCT", "DISTANCE", "DISTANCESQR", "INPUT1_LENGTH", "INPUT1_LENGTHSQR", "INPUT1_NOISE"],
+  };
+  for (const [kind, names] of Object.entries(all)) {
+    const choices = ["UNINITIALIZED", ...names].map((n) => `${kind}_EXPRESSION_${n}`);
+    const shown = choiceNames(choices);
+    assert.deepEqual(shown.map(([c]) => c), choices.slice(1));
+    assert.equal(new Set(shown.map(([, name]) => name)).size, names.length);
+    for (const choice of choices.slice(1)) assert.ok(formulaOf("C_OP_SetAttributeToScalarExpression", [{ field: "m_nExpression", value: { kind: "choice", choice }, state: "stored" }]), choice);
+  }
+});
+
+test("a snapshot is told by its points and what they carry", () => {
+  const shape = { file: "particles/models/sign_fx.vsnap", points: 1200, holds: ["position", "normal", "skinning"], size: [10.4, 0, 88.6], dots: [] };
+  assert.deepEqual(shapeText(shape), { name: "sign fx", what: "1,200 points, 10 × 0 × 89 units, with directions and the bones of its model" });
 });

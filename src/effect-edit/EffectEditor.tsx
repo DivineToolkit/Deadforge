@@ -9,7 +9,7 @@ import { measured, type Unit } from "../effects/settings";
 import { placeKey } from "../effects/shown";
 import { rowsOf, wayTo, type Known, type Node } from "../effects/tree";
 import { toast } from "../lib/toast";
-import { AddEmitter, AddPart, type Others } from "./Adding";
+import { AddEmitter, AddPart, FirstEmitter, type Others } from "./Adding";
 import { duplicateEmitter, makeOwn, openEdit, replayEdit, revertEdit } from "./api";
 import { basicParts, basicsOf, type Basic } from "./basics";
 import { emitterName, othersOf, partNames, sharedText, timesIn } from "./parts";
@@ -235,6 +235,7 @@ function Body({ doc, edit, info, others, say, tell, choose, placed, add }: { doc
       <Newer doc={doc} />
       <Problems problems={doc.problems} doc={doc} />
       <Changes doc={doc} />
+      {!doc.children.length && doc.lists.every((l) => !l.parts.length) && <FirstEmitter doc={doc} edit={edit} />}
       <Basics doc={doc} edit={edit} marks={marks} info={info} />
       {(doc.places.fixed || doc.lists.some((l) => l.list === "m_Emitters" && l.parts.length > 0)) && <FixedPlaces doc={doc} edit={edit} placed={placed} />}
       {doc.lists.map((l) => (

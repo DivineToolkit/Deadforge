@@ -403,6 +403,42 @@ fn born(file: &ParticleFile) -> Vec<[f32; 3]> {
 
 #[test]
 #[ignore = "reads the installed game"]
+fn every_snapshot_of_the_game_tells_its_shape() {
+    let (game, _) = game();
+    let names: Vec<String> = game.0[0].entries().iter().map(|e| e.path().to_string()).filter(|p| p.ends_with(".vsnap_c")).collect();
+    let all: Vec<_> = names.iter().map(|n| dl_effect_edit::shape(n, &game.read(n).unwrap()).unwrap()).collect();
+    println!("{} snapshots, {} letters to send", all.len(), serde_json::to_string(&all).unwrap().len());
+    assert!(all.len() > 100);
+    for s in all {
+        assert!(s.points > 0 && !s.dots.is_empty() && s.dots.len() <= 160, "{}", s.file);
+        assert!(s.dots.iter().flatten().all(|v| (0.0..=1.0).contains(v)), "{}", s.file);
+    }
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn common_parts_go_into_game_files() {
+    let (game, names) = game();
+    let (mut put, mut old) = (0, 0);
+    for name in names.iter().step_by(97) {
+        let Ok(mut s) = Session::open(name, game.read(name).unwrap().into(), Starts::ByGame) else { continue };
+        for list in List::ALL {
+            let common = s.common(list);
+            old += usize::from(common.is_empty());
+            for p in common {
+                let r = s.apply("add", vec![Op::Insert { list, index: 99, part: p.part }], &game);
+                r.unwrap_or_else(|e| panic!("{name}, {}: {e:?}", p.name));
+                put += 1;
+                s.undo().unwrap();
+            }
+        }
+    }
+    println!("{put} parts put in; {old} lists of files take none");
+    assert!(put > 1000);
+}
+
+#[test]
+#[ignore = "reads the installed game"]
 fn places_go_into_game_files() {
     let (game, names) = game();
     let to = Places { at: vec![[0.0, 10.0, 0.0], [5.0, 0.0, 0.5], [0.0, -10.0, 99.0]], point: 0, again: true };

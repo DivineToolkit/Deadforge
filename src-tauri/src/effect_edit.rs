@@ -1,12 +1,12 @@
 //! Editing one effect file. The result is a particle edit of the mod; the recolor page's work lies on top of it.
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use dl_effect_edit::{
-    plain_textures, same_effect, At, Doc, FieldView, Files, Lost, NeedView, NewPart, On, Op, PartData, Places, PlainTexture, ProblemView, Refusal, Session,
-    Starts,
+    plain_textures, same_effect, shape, At, Doc, FieldView, Files, Lost, NeedView, NewPart, On, Op, PartData, Places, PlainTexture, ProblemView, Refusal,
+    Session, Shape, Starts,
 };
 use s2_particle::List;
 use s2_vpk::VpkArchive;
@@ -361,12 +361,21 @@ fn list_of(key: &str) -> Result<List, Refusal> {
     List::from_key(key).ok_or_else(|| refuse("The parts cannot be shown.", "There is no such list.", Some(key.to_owned())))
 }
 
-/// Every kind of part the game takes in a list of this effect, ready to put in.
+/// Every kind of part the game takes in a list of this effect, ready to put in: first the common ones, with values.
 #[tauri::command(async)]
 pub fn effect_edit_new_parts(path: String, list: String, state: State<AppState>) -> Result<Vec<NewPart>, Refusal> {
     let mut open = held(&state.effect_edit.0);
     let now = moment(&state, &path)?;
-    Ok(session(&mut open, &path, &now)?.session.addable(list_of(&list)?))
+    let (s, list) = (&session(&mut open, &path, &now)?.session, list_of(&list)?);
+    Ok(s.common(list).into_iter().chain(s.addable(list)).collect())
+}
+
+/// The changes that give an effect without parts a first emitter.
+#[tauri::command(async)]
+pub fn effect_edit_first_ops(path: String, state: State<AppState>) -> Result<Vec<Op>, Refusal> {
+    let mut open = held(&state.effect_edit.0);
+    let now = moment(&state, &path)?;
+    session(&mut open, &path, &now)?.session.first_parts()
 }
 
 /// The settings a part would have in a list of this effect.
@@ -402,6 +411,16 @@ pub fn effect_edit_plain_textures(state: State<AppState>) -> Result<Vec<PlainTex
     Ok(plain_textures(&Now::new(view, edits)))
 }
 
+/// The snapshots the game or the mod has, by name.
+#[tauri::command(async)]
+pub fn effect_edit_shapes(state: State<AppState>) -> Result<Vec<Shape>, Refusal> {
+    let (_, layers, edits) = state.now().map_err(|e| refuse("The snapshots cannot be shown.", "Open a mod first.", Some(e)))?;
+    let view = view_of(layers, &edits);
+    let named = view.layers().entries().filter(|(_, e)| e.extension() == "vsnap_c").map(|(_, e)| e.path().to_owned());
+    let all: BTreeSet<String> = named.collect();
+    Ok(all.iter().filter_map(|p| shape(p, &view.current(p).ok()?)).collect())
+}
+
 /// Takes back everything the editor changed in an effect. Its recolor stays.
 #[tauri::command(async)]
 pub fn effect_edit_revert(path: String, drop: Option<bool>, state: State<AppState>) -> Result<(), No> {
@@ -416,6 +435,8 @@ pub fn effect_edit_revert(path: String, drop: Option<bool>, state: State<AppStat
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use serde_json::{json, Value};
 
     use crate::command_golden::harness::{Harness, Reply};
@@ -494,6 +515,46 @@ mod tests {
         assert!(h.state().edits().same_as(&before));
         apply(&h, json!([{ "op": "add_child", "index": 0, "name": "particles/other.vpcf" }])).ok();
         assert_eq!(opened(&h)["children"][0]["name"], "particles/other.vpcf");
+    }
+
+    /// A snapshot of points on a line, one unit apart.
+    fn line(count: i64) -> Vec<u8> {
+        use s2_kv3::{Compression, Document, Header, Node, Value as V, Version};
+        let places: Vec<u8> = (0..count).flat_map(|i| [0.0, i as f32, 0.0]).flat_map(f32::to_le_bytes).collect();
+        let text = |k: &str, v: &str| (k.to_owned(), V::String(v.into()));
+        let int = |k: &str, v| (k.to_owned(), V::Int(v));
+        let place = V::Object(vec![text("name", "position"), text("type", "float3"), int("data_offset", 0), int("data_size", 12 * count)]);
+        let root = V::Object(vec![int("num_particles", count), ("attributes".into(), V::Array(vec![place]))]);
+        let header = Header { version: Version::V5, format: s2_kv3::Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+        let mut buf = s2_resource::ResourceBuf::new(1);
+        buf.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&root, Version::V5).unwrap()).encode().unwrap()).unwrap();
+        // The top bit says that the bytes are stored as they are.
+        buf.push(s2_resource::FourCC::SNAP, [&(places.len() as u32 | 0x8000_0000).to_le_bytes()[..], &places].concat()).unwrap();
+        buf.encode()
+    }
+
+    #[test]
+    fn snapshots_are_offered_by_how_their_points_lie() {
+        let f = Files::new();
+        f.game(vec![("particles/line.vsnap_c".into(), line(3)), ("particles/torn.vsnap_c".into(), vec![1]), (PATH.into(), effect([1, 0, 0]))]);
+        let h = Harness::new();
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        let all = h.call("effect_edit_shapes", json!({})).ok().clone();
+        let dots = json!([[1.0, 0.5], [0.5, 0.5], [0.0, 0.5]]);
+        assert_eq!(all, json!([{ "file": "particles/line.vsnap", "points": 3, "holds": ["position"], "size": [0.0, 2.0, 0.0], "dots": dots }]));
+    }
+
+    #[test]
+    fn a_first_emitter_goes_only_into_an_empty_effect() {
+        let (_f, h, _) = start();
+        let Reply::Err(e) = h.call("effect_edit_first_ops", json!({ "path": PATH })) else { panic!("it has parts") };
+        assert_eq!(e["said"], "The parts were not added. There are parts in it already.");
+        let made = edit(&h, "effect_new", json!({ "name": "first" })).ok()["path"].clone();
+        let ops = h.call("effect_edit_first_ops", json!({ "path": made })).ok().clone();
+        // The page passes them on as they are.
+        assert!(ops.as_array().unwrap().iter().all(|o| o["op"] == "insert" && o["index"].as_u64().unwrap() < 9));
+        let named = |o: &Value| o["list"].as_str().unwrap().to_owned();
+        assert_eq!(ops.as_array().unwrap().iter().map(named).collect::<BTreeSet<_>>().len(), 4);
     }
 
     #[test]
