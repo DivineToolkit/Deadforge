@@ -4,8 +4,8 @@
 use super::{cached, effect, is_same_file, open_archive, view, view_of, AppState, VpkResolver};
 use dl_preview::ModelSession;
 pub(crate) use dl_workspace::game_path;
-use dl_workspace::Kind;
-use s2_vpk::{VpkArchive, VpkWriter};
+use dl_workspace::{Blob, Kind};
+use s2_vpk::VpkArchive;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -18,8 +18,8 @@ pub struct VpkOut {
     bytes: u64,
 }
 
-/// Write `files` one at a time beside `output`, read it back, then move it into place.
-fn write_checked(output: &str, files: impl IntoIterator<Item = Result<(String, Vec<u8>), String>>) -> Result<VpkOut, String> {
+/// Write `files` as the VPK `output`, one at a time.
+fn write_checked<B: Into<Blob>>(output: &str, files: impl IntoIterator<Item = Result<(String, B), String>>) -> Result<VpkOut, String> {
     let mut files = files.into_iter().peekable();
     if files.peek().is_none() {
         return Err("there is nothing to put in the VPK".into());
@@ -28,36 +28,14 @@ fn write_checked(output: &str, files: impl IntoIterator<Item = Result<(String, V
         return Err("the file name must end with .vpk".into());
     }
     let out = Path::new(output);
-    // The archive reader wants the name a VPK of its own has.
-    let tmp = out.with_file_name(format!("deadforge_writing_{}_dir.vpk", std::process::id()));
-    let r = (|| {
-        let mut w = VpkWriter::create(&tmp).map_err(|e| e.to_string())?;
-        let mut seen = std::collections::HashSet::new();
-        for file in files {
-            let (path, bytes) = file?;
-            let path = game_path(&path);
-            w.add(&path, &bytes).map_err(|e| e.to_string())?;
-            seen.insert(path);
-        }
-        let added = seen.len();
-        w.finish().map_err(|e| e.to_string())?;
-        let back = VpkArchive::open(&tmp).map_err(|e| format!("the VPK does not read back: {e}"))?;
-        if back.entries().len() != added {
-            return Err(format!("the VPK holds {} of {} files", back.entries().len(), added));
-        }
-        for e in back.entries() {
-            back.read(e).map_err(|x| format!("{}: {x}", e.path()))?;
-        }
-        drop(back);
-        std::fs::rename(&tmp, out).map_err(|e| format!("{output}: {e}"))?;
-        Ok(added)
-    })();
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    let files = r?;
+    let files = files.map(|f| f.map(|(p, b)| (p, b.into())));
+    let files = dl_workspace::write_pack(out, files, |pack, tmp| {
+        drop(pack);
+        std::fs::rename(tmp, out).map_err(|e| format!("{output}: {e}"))
+    })?;
     Ok(VpkOut { path: output.into(), files, bytes: std::fs::metadata(out).map(|m| m.len()).unwrap_or(0) })
 }
+
 fn not_opened(output: &str, state: &State<AppState>) -> Result<(), String> {
     if let Ok(l) = open_archive(state) {
         let out = Path::new(output);
@@ -87,9 +65,9 @@ pub fn extract_vpk(paths: Vec<String>, folders: Vec<String>, game: Option<bool>,
     }
     let mut total = 0usize;
     let files = want.into_keys().map(|p| {
-        let b = v.current(&p).map(Vec::from).map_err(|e| format!("{p}: {e}"))?;
+        let b = v.current(&p).map_err(|e| format!("{p}: {e}"))?;
         // As in a pack: a larger Panorama image gets its drawn size.
-        let b = crate::panorama::filled(&l, &game_path(&p), &b)?.unwrap_or(b);
+        let b = crate::panorama::filled(&l, &game_path(&p), &b)?.map_or(b, Blob::from);
         total += b.len();
         if total > 3_500_000_000 {
             return Err("that is more than 3.5 GB: pick less".to_string());
@@ -201,11 +179,13 @@ pub fn extractor_vpk(paths: Vec<String>, output: String, state: State<AppState>)
     if is_same_file(Path::new(&output), l.top().dir_path()) {
         return Err("pick another file: that is the game's own".into());
     }
-    let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for p in &paths {
-        files.extend(dl_vfx::model_swap::gather(p, p, |x| l.read(x).ok()).map_err(|e| format!("{p}: {e}"))?.files);
-    }
-    write_checked(&output, files.into_iter().map(Ok))
+    // One model at a time; what several use goes in once.
+    let mut seen = std::collections::HashSet::new();
+    let files = paths.iter().flat_map(|p| match dl_vfx::model_swap::gather(p, p, |x| l.read(x).ok()) {
+        Ok(g) => g.files.into_iter().filter(|(f, _)| seen.insert(f.clone())).map(Ok).collect(),
+        Err(e) => vec![Err(format!("{p}: {e}"))],
+    });
+    write_checked(&output, files)
 }
 
 // ---- Thumbnails -----------------------------------------------------------------------------
@@ -379,7 +359,7 @@ mod tests {
         assert!(library_extract(dir.clone(), "../pak07_dir.vpk".into(), dir.clone(), "x".into()).is_err());
         assert!(library_vpk(dir.clone(), "pak07_dir.vpk".into(), format!("{dir}/pak07_dir.vpk")).is_err());
         assert!(open_link("https://example.com".into()).is_err());
-        assert!(write_checked(&format!("{dir}/none.vpk"), std::iter::empty()).is_err());
+        assert!(write_checked(&format!("{dir}/none.vpk"), std::iter::empty::<Result<(String, Blob), String>>()).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
