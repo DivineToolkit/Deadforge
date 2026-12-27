@@ -33,6 +33,8 @@ export type Job = {
   stopping: boolean;
   /** Why it failed, as the command answered. */
   reason?: string;
+  /** A page says itself that it ended this way. */
+  said?: "cancelled" | "failed";
   since: number;
   endedAt: number | null;
 };
@@ -95,7 +97,7 @@ const over = (j: Job, now: number) => j.state !== "running" && now - j.endedAt! 
 export const prune = (jobs: Job[], now: number) => (jobs.some((j) => over(j, now)) ? jobs.filter((j) => !over(j, now)) : jobs);
 
 export function isShown(j: Job, now: number): boolean {
-  if (over(j, now) || (j.state === "failed" && PAGE_SAYS.has(j.kind)) || (j.state === "cancelled" && PAGE_NOTES_CANCEL.has(j.kind))) return false;
+  if (over(j, now) || j.said === j.state || (j.state === "failed" && PAGE_SAYS.has(j.kind)) || (j.state === "cancelled" && PAGE_NOTES_CANCEL.has(j.kind))) return false;
   if (j.state === "running") return now - j.since >= SHOW_AFTER;
   // A quick success was never on screen; a failure is said all the same.
   return j.state === "failed" || j.state === "cancelled" || j.endedAt! - j.since >= SHOW_AFTER;
@@ -109,8 +111,16 @@ export function nextChange(jobs: Job[], now: number): number | null {
   return at.length ? Math.min(...at) : null;
 }
 
-/** `jobs` without those of `kind` that ended as `state`. */
-export const unsaid = (jobs: Job[], kind: string, state: "cancelled" | "failed" = "cancelled") => jobs.filter((j) => !(j.kind === kind && j.state === state));
+/**
+ * `jobs` without those of `kind` that ended as `state`. When the last event is still to come, the
+ * running job of `kind` is marked instead, and stays unsaid if it ends that way.
+ */
+export function unsaid(jobs: Job[], kind: string, state: "cancelled" | "failed" = "cancelled"): Job[] {
+  const left = jobs.filter((j) => !(j.kind === kind && j.state === state));
+  if (left.length < jobs.length) return left;
+  const job = jobs.filter((j) => j.kind === kind && j.state === "running").pop();
+  return job ? jobs.map((j) => (j === job ? { ...j, said: state } : j)) : jobs;
+}
 
 /**
  * The last event says only that a job failed: gives the reason to the failed job of `kind`, or to the

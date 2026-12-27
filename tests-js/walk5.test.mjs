@@ -56,3 +56,21 @@ test("the browser's path is not squeezed by the tools beside it, at any width", 
 test("the hero select title stays inside its selection box", () => {
   assert.match(source("styles.css"), /\.hs-title \{[^}]*height: 17%; grid-template: 100% \/ 100%; \}/);
 });
+
+test("a page's note keeps the row out of the strip, whether the event or the answer comes first", () => {
+  for (const state of ["cancelled", "failed"]) {
+    // The event first: the ended job is dropped.
+    assert.deepEqual(unsaid(run([ev(1, "export", state)]), "export", state), []);
+    // The answer first: the running job is marked, and its end is not shown.
+    const early = unsaid(run([ev(2, "export")]), "export", state);
+    assert.equal(isShown(early[0], 9000), true, "still running");
+    const [ended] = reduce(early, ev(2, "export", state), 9000);
+    assert.deepEqual([ended.state, isShown(ended, 9000)], [state, false]);
+    // Ending another way, it is said.
+    const [other] = reduce(early, ev(2, "export", state === "failed" ? "cancelled" : "failed"), 9000);
+    assert.equal(isShown(other, 9000), true);
+  }
+  // Only one running job of the kind is marked, and none of another kind.
+  const two = unsaid(run([ev(3, "export"), ev(4, "export"), ev(5, "pack")]), "export");
+  assert.deepEqual(two.map((j) => j.said), [undefined, "cancelled", undefined]);
+});
