@@ -1,11 +1,11 @@
 //! Watching the opened file, and closing the app.
 
-use s2_vpk::Layers;
+use s2_vpk::{Layers, VpkArchive};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tauri::{Emitter, Manager, State};
 
-use super::game::{vpk_signature, Signature};
+use super::game::{vpk_signature, Game, Signature};
 use super::{archive_changed, backups, held, is_same_file, stamp, AppState};
 
 /// Reads the opened mod again from `path`, under its edits. False when another mod was opened meanwhile.
@@ -43,14 +43,24 @@ fn read_game_again(state: &AppState, cur: &Arc<Layers>) -> Option<bool> {
 /// A VPK on disk as the watcher last saw it.
 #[derive(Default)]
 struct Seen {
+    /// The archive that is shown for it.
+    of: Weak<VpkArchive>,
     last: Option<(PathBuf, Signature)>,
     pending: Option<Signature>,
 }
 
 impl Seen {
-    /// How the file at `path` is now, when it was changed and its writer is done (same signature twice in a row).
-    fn changed(&mut self, path: &Path) -> Option<Signature> {
+    /// How the file at `path`, shown as `of`, is now, when it was changed and its writer is done (same signature twice in a row).
+    fn changed(&mut self, game: &Game, of: &Arc<VpkArchive>, path: &Path) -> Option<Signature> {
         let sig = vpk_signature(path)?;
+        if self.of.as_ptr() != Arc::as_ptr(of) {
+            self.of = Arc::downgrade(of);
+            // It may have changed between being read and this look.
+            if let Some(read) = game.as_read(of).filter(|_| of.dir_path() == path) {
+                self.last = Some((path.to_path_buf(), read));
+                self.pending = None;
+            }
+        }
         match &self.last {
             Some((p, s)) if p == path && *s == sig => return None,
             Some((p, _)) if p == path => {}
@@ -86,21 +96,17 @@ impl Watch {
     }
 
     fn look_at_game(&mut self, state: &AppState, cur: &Arc<Layers>) -> Option<PathBuf> {
-        let path = cur.base()?.dir_path().to_path_buf();
-        let sig = self.game.changed(&path)?;
+        let base = cur.base_arc()?;
+        let path = base.dir_path().to_path_buf();
+        self.game.changed(&state.game, base, &path)?;
         let _one = held(&state.files);
         // Half-written: the next look.
-        let read = read_game_again(state, cur)?;
-        if !read {
-            return None;
-        }
-        self.game.last = Some((path.clone(), sig));
-        Some(path)
+        read_game_again(state, cur)?.then_some(path)
     }
 
     fn look_at_opened(&mut self, state: &AppState, cur: &Arc<Layers>) -> Option<PathBuf> {
         let path = backups::opened_path(state, cur);
-        let sig = self.opened.changed(&path)?;
+        let sig = self.opened.changed(&state.game, cur.top_arc(), &path)?;
         // Our own pack of this mod: what is shown is the same.
         if held(&state.packed).iter().any(|(p, w)| w.mine && w.stamp == stamp(&path) && is_same_file(p, &path)) {
             self.opened.last = Some((path, sig));
@@ -112,9 +118,7 @@ impl Watch {
             return None;
         }
         // Half-written: the next look.
-        let read = read_opened_again(state, cur, &path).ok()?;
-        self.opened.last = read.then(|| (path.clone(), sig));
-        read.then_some(path)
+        read_opened_again(state, cur, &path).ok()?.then_some(path)
     }
 }
 

@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime};
 
 use s2_vpk::{Layers, VpkArchive, VpkError};
@@ -66,8 +66,8 @@ pub fn vpk_signature(dir: &Path) -> Option<Signature> {
 
 /// The archive and its numbered files as they are now: after an update of the game old places hold something else.
 /// `None` when one was changed so lately that a further change could look the same.
-fn stamp(path: &Path) -> Option<Stamp> {
-    let files = vpk_signature(path)?;
+fn stamp(path: &Path, files: Option<Signature>) -> Option<Stamp> {
+    let files = files?;
     settled(&files, SystemTime::now()).then(|| (path.to_path_buf(), files))
 }
 
@@ -79,6 +79,8 @@ fn settled(files: &Signature, now: SystemTime) -> bool {
 #[derive(Default)]
 pub struct Game {
     kept: Mutex<Option<(Stamp, Arc<Layers>)>>,
+    /// How the files of each archive still in use were when it was read.
+    read: Mutex<Vec<(Weak<VpkArchive>, Signature)>>,
     /// Where the installed game was found.
     found: Mutex<Option<PathBuf>>,
 }
@@ -87,11 +89,12 @@ impl Game {
     /// The archive at `path` with nothing over it. Whoever asks meanwhile waits, so it is not opened twice.
     pub fn alone(&self, path: &Path) -> Result<Arc<Layers>, VpkError> {
         let mut kept = held(&self.kept);
-        let now = stamp(path);
+        let files = vpk_signature(path);
+        let now = stamp(path, files.clone());
         if let Some((_, l)) = kept.as_ref().filter(|(s, _)| Some(s) == now.as_ref()) {
             return Ok(l.clone());
         }
-        let l = Arc::new(Layers::new(VpkArchive::open(path)?, None));
+        let l = self.read(path, files)?;
         *kept = now.map(|s| (s, l.clone()));
         Ok(l)
     }
@@ -105,13 +108,27 @@ impl Game {
         self.archive(layers.base()?.dir_path()).ok()
     }
 
+    fn read(&self, path: &Path, files: Option<Signature>) -> Result<Arc<Layers>, VpkError> {
+        let l = Arc::new(Layers::new(VpkArchive::open(path)?, None));
+        let mut read = held(&self.read);
+        read.retain(|(a, _)| a.strong_count() > 0);
+        read.extend(files.map(|f| (Arc::downgrade(l.top_arc()), f)));
+        Ok(l)
+    }
+
+    /// How the files of `archive` were just before it was read.
+    pub fn as_read(&self, archive: &Arc<VpkArchive>) -> Option<Signature> {
+        held(&self.read).iter().find(|(a, _)| a.as_ptr() == Arc::as_ptr(archive)).map(|(_, f)| f.clone())
+    }
+
     /// The archive a creator opens: shared when it is the game itself, a mod never takes the game's place here.
     pub fn opened(&self, path: &Path) -> Result<Arc<VpkArchive>, VpkError> {
-        let now = stamp(path);
+        let files = vpk_signature(path);
+        let now = stamp(path, files.clone());
         if let Some((_, l)) = held(&self.kept).as_ref().filter(|(s, _)| Some(s) == now.as_ref()) {
             return Ok(l.top_arc().clone());
         }
-        let l = Arc::new(Layers::new(VpkArchive::open(path)?, None));
+        let l = self.read(path, files)?;
         if l.opened_game() {
             *held(&self.kept) = now.map(|s| (s, l.clone()));
         }

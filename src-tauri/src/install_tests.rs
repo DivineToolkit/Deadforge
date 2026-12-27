@@ -2124,6 +2124,33 @@ fn an_update_of_the_game_goes_under_the_open_mod() {
     assert_eq!(read(), b"newer");
 }
 
+/// Before the watcher looked for the first time.
+#[test]
+fn a_file_changed_right_after_it_was_opened_is_read_again() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    let mut watch = super::Watch::default();
+    let mut looks = || [(); 3].map(|()| watch.look(&h.state()));
+    let game = |text: &[u8]| f.game(vec![(EFFECT.into(), effect([1, 2, 3])), ("a/of_today.txt".into(), text.to_vec())]);
+    let read = || super::view(&h.state()).unwrap().current("a/of_today.txt").unwrap().to_vec();
+    open(&h, &f, &pak);
+    game(b"new");
+    assert_eq!(looks(), [None, Some(f.game_vpk()), None]);
+    assert_eq!(read(), b"new");
+    // Opened again after an update nobody looked at: what is shown is new already.
+    game(b"newer");
+    open(&h, &f, &pak);
+    assert_eq!((looks(), read()), ([None, None, None], b"newer".to_vec()));
+    // The mod itself.
+    open(&h, &f, &pak);
+    let other = [10, 200, 90];
+    s2_vpk::write_vpk(&pak, &[(EFFECT.into(), effect(other))]).unwrap();
+    assert_eq!(looks(), [None, Some(pak.clone()), None]);
+    assert_eq!(color(&h), other.map(|c| c as f64));
+}
+
 #[test]
 fn a_file_of_the_same_size_and_time_as_our_pack_is_kept() {
     let _alone = held(&seams::ALONE);
