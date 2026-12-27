@@ -248,6 +248,8 @@ const DEFAULT_METAL_INPUT: &str = "materials/default/default_metal.tga";
 
 /// The most that compression leaves of the default metalness, which is 0.
 const DEFAULT_METAL_NOISE: u8 = 4;
+/// A colour texture at most this wide and high is one flat colour, with no room for a pattern.
+const FLAT: u32 = 4;
 
 /// Whether the edit info of a colour texture names the default metalness image among its inputs; `None` without inputs.
 fn default_metal_input(vtex_c: &[u8]) -> Option<bool> {
@@ -381,9 +383,9 @@ pub struct AlphaPatch {
 }
 
 /// `vtex_c`: the compiled texture. `png`: an image whose alpha channel is the wanted mask
-/// (any size; it is scaled to the texture). `picture`: an image whose colours it gets too. `filters`: the mips its
-/// material asks for, else its own.
-/// Fails when the PNG is fully opaque, since that would change nothing.
+/// (any size; it is scaled to the texture, but a flat colour texture of a few pixels is written at the PNG's size).
+/// `picture`: an image whose colours it gets too. `filters`: the mips its material asks for, else its own.
+/// Fails when nothing of the PNG's transparency would be left.
 pub fn patch_alpha(vtex_c: &[u8], png: &[u8], picture: Option<&[u8]>, filters: Option<MipFilters>) -> Result<AlphaPatch, PreviewError> {
     let hdr = "HDR textures cannot take a PNG alpha";
     let tex = parsed(vtex_c, hdr)?;
@@ -402,12 +404,27 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8], picture: Option<&[u8]>, filters: O
     if mask.pixels().all(|p| p.0[0] >= 250) {
         return Err(PreviewError::Refused("this PNG is fully opaque, so there is no transparency to copy".into()));
     }
-    let (mut rgba, w, h) = stored(&tex, hdr)?;
+    let (mut rgba, mut w, mut h) = stored(&tex, hdr)?;
 
     // Non power-of-two textures are padded; the picture fills only the top-left part.
     let (dw, dh) = crate::shown_size(&tex);
-    let (aw, ah) = (dw.clamp(1, w), dh.clamp(1, h));
+    let (mut aw, mut ah) = (dw.clamp(1, w), dh.clamp(1, h));
+    let grown = aw.max(ah) <= FLAT && (pw > aw || ph > ah);
+    if grown {
+        let colour = [rgba[0], rgba[1], rgba[2], rgba[3]];
+        let flat = (0..ah).all(|y| (0..aw).all(|x| rgba[((y * w + x) * 4) as usize..][..3] == colour[..3]));
+        if !flat && picture.is_none() {
+            return Err(PreviewError::Refused(format!("this texture is only {aw}x{ah} pixels, too small to hold the pattern of this PNG")));
+        }
+        let side = |n: u32| n.next_power_of_two().clamp(FLAT, 2048);
+        (w, h) = (side(pw), side(ph));
+        (aw, ah) = (w, h);
+        rgba = colour.repeat((w * h) as usize);
+    }
     let mask = if (pw, ph) == (aw, ah) { mask } else { image::imageops::resize(&mask, aw, ah, FilterType::Triangle) };
+    if mask.pixels().all(|p| p.0[0] >= 250) {
+        return Err(PreviewError::Refused(format!("this PNG's transparency is too fine for a texture of {aw}x{ah} pixels, so nothing would change")));
+    }
 
     if let Some(picture) = picture {
         let src = image::load_from_memory(picture).map_err(|e| PreviewError::Picture(e.to_string()))?.to_rgba8();
@@ -433,7 +450,12 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8], picture: Option<&[u8]>, filters: O
     let alpha = GrayImage::from_fn(w, h, |x, y| image::Luma([rgba[((y * w + x) * 4 + 3) as usize]]));
 
     // Every mip is written raw; a compressed mip table then lists the raw sizes.
-    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?, filters)?;
+    let image = Image::rgba8(w, h, rgba).map_err(failed("texture"))?;
+    let out = if grown && !tex.header().format.is_inline() {
+        tex.resize_filtered(&image, filters.unwrap_or_else(|| tex.mip_filters())).map_err(failed("texture"))?
+    } else {
+        written(&tex, &image, filters)?
+    };
     Ok(AlphaPatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, transparent: clear as f32 / (aw * ah) as f32, alpha })
 }
 
@@ -658,6 +680,46 @@ mod shape_tests {
         let ati1n = crate::tests::vtex(27, 0, (4, 4), 1, &[], &[0; 8]);
         let e = patch_alpha(&ati1n, &png(0), None, None).err().map(|e| e.to_string()).unwrap_or_default();
         assert_eq!(e, "this texture is ATI1N, which keeps no transparency, so it cannot take a PNG alpha");
+    }
+
+    // BGRA8888 of one colour, one mip.
+    fn flat(w: u16, h: u16) -> Vec<u8> {
+        crate::tests::vtex(28, 0, (w, h), 1, &[], &[30, 20, 10, 255].repeat(usize::from(w) * usize::from(h)))
+    }
+
+    /// The pattern cannot live in one pixel, so the texture grows to hold it, in its own colour.
+    #[test]
+    fn a_flat_texture_of_one_pixel_is_written_at_the_size_of_the_png() {
+        let p = patch_alpha(&flat(1, 1), &png(0), None, None).unwrap();
+        assert_eq!((p.width, p.height, p.transparent), (16, 16, 0.5));
+        let tex = s2_texture::Texture::parse(&p.vtex_c).unwrap();
+        assert_eq!((tex.header().width, tex.header().height, tex.header().mip_count), (16, 16, 5));
+        let px = pixels(&p.vtex_c);
+        assert!(px.chunks(4).enumerate().all(|(i, c)| c[..3] == [10, 20, 30] && c[3] == if i % 16 < 8 { 0 } else { 255 }), "{:?}", &px[..64]);
+    }
+
+    #[test]
+    fn transparency_that_would_vanish_is_refused() {
+        let one = encoded(&image::RgbaImage::from_fn(64, 64, |x, y| image::Rgba([0, 0, 0, if (x, y) == (0, 0) { 0 } else { 255 }])));
+        let e = refusal(patch_alpha(&flat(8, 8), &one, None, None));
+        assert!(e.contains("too fine") && e.contains("8x8"), "{e}");
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn the_one_pixel_materials_of_the_game_keep_the_pattern() {
+        for name in ["mcginnis/materials/mcginnis_greenglass", "baba/materials/baba_glasses"] {
+            let path = format!("models/heroes_wip/{name}.vmat_c");
+            let Some(vmat_c) = crate::tests::game_file(&path) else { return };
+            let read = |p: &str| crate::tests::game_file(p).ok_or_else(|| "no game".to_string());
+            let mask = encoded(&image::RgbaImage::from_fn(64, 64, |x, _| image::Rgba([0, 0, 0, if x < 32 { 0 } else { 255 }])));
+            let input = ColorInput::Alpha { png: &mask, picture: None };
+            let p = patch_material_alpha(&vmat_c, &path, &read, input, false, &|_| TextureUse::default(), &|_| true).unwrap();
+            let c = &p.color;
+            assert_eq!((c.width, c.height, c.transparent), (64, 64, 0.5), "{path}");
+            let px = pixels(&c.vtex_c);
+            assert!((px[3], px[63 * 4 + 3]) == (0, 255), "{path}: {} {}", px[3], px[63 * 4 + 3]);
+        }
     }
 
     #[test]
