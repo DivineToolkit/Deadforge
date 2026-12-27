@@ -53,7 +53,7 @@ const NOTHING_PLACED: Hand = {};
 export default function Effects({ active, epoch }: { active: boolean; epoch: number }) {
   const every = useHeroNames();
   const names = useMemo(() => realHeroes(every), [every]);
-  const [list, setList] = useState<{ mod_files: string[]; game_files: string[] } | null>(null);
+  const [list, setList] = useState<{ mod_files: string[]; changed: string[]; game_files: string[] } | null>(null);
   const [files, setFiles] = useState<EffectFile[]>([]);
   const [listFault, setListFault] = useState<string | null>(null);
   const [known, setKnown] = useState<Map<string, Known> | null>(null);
@@ -90,6 +90,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const inexact = useRef(false);
   const turn = useRef(0);
   const session = useRef<number | null>(null);
+  /** The effect whose tree is still read, so how it plays is not known. */
+  const opening = useRef<string | null>(null);
 
   /** Places the editor just set. */
   const fit = useRef<Fit | null>(null);
@@ -99,6 +101,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   /** `edited`: what plays may have changed, and is not another effect. */
   const go = useCallback(async (at: At, tree?: Root, edited = false) => {
     const mine = ++turn.current;
+    opening.current = null;
     setPicked(at);
     setBusy(true);
     if (!edited) setFault(null);
@@ -155,6 +158,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     async (path: string) => {
       setLibrary(null);
       const mine = ++turn.current;
+      opening.current = path;
       const homes = known && !named.has(path) ? homesOf(path, known, named) : [];
       if (homes.length) setBusy(true);
       for (const home of homes.slice(0, MOST_HOMES)) {
@@ -208,7 +212,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     if (!edits) return;
     let live = true;
     listEffects().then(
-      (l) => live && setList((now) => (now && now.mod_files.join() === l.mod_files.join() ? now : l)),
+      (l) => live && setList((now) => (now && now.mod_files.join() === l.mod_files.join() && now.changed.join() === l.changed.join() ? now : l)),
       () => {},
     );
     return () => void (live = false);
@@ -263,7 +267,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     if (!active || !old.current) return;
     const edited = old.current === "edited";
     old.current = null;
-    if (picked) void go(picked, undefined, edited);
+    if (opening.current) void openPath(opening.current);
+    else if (picked) void go(picked, undefined, edited);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch, edits]);
   useEffect(
@@ -453,9 +458,11 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               key={node.path}
               root={tree}
               node={node}
+              busy={busy}
               use={() => setPutting(open.at.path)}
               gone={() => {
                 turn.current++;
+                opening.current = null;
                 if (session.current != null) void closeEffect(session.current).catch(() => {});
                 session.current = null;
                 setPicked(null);

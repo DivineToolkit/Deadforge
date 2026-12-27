@@ -97,6 +97,8 @@ fn tables(state: &AppState, game: Option<&Path>) -> Result<Tables, String> {
 #[derive(Serialize)]
 pub struct EffectList {
     mod_files: Vec<String>,
+    /// Those of `game_files` that the mod changes.
+    changed: Vec<String>,
     game_files: Vec<String>,
 }
 
@@ -104,7 +106,7 @@ pub struct EffectList {
 #[tauri::command(async)]
 pub fn effect_list(state: State<AppState>) -> Result<EffectList, String> {
     let (layers, edits) = layers(&state)?;
-    let mut list = EffectList { mod_files: Vec::new(), game_files: Vec::new() };
+    let mut list = EffectList { mod_files: Vec::new(), changed: Vec::new(), game_files: Vec::new() };
     for (origin, e) in layers.entries().filter(|(_, e)| e.extension() == "vpcf_c") {
         let own = matches!(origin, s2_vpk::Origin::Mod) && !layers.opened_game();
         if own { &mut list.mod_files } else { &mut list.game_files }.push(e.path().to_owned());
@@ -112,6 +114,7 @@ pub fn effect_list(state: State<AppState>) -> Result<EffectList, String> {
     list.mod_files.extend(edits.vfx_edits.keys().filter(|p| !layers.contains(p)).cloned());
     list.mod_files.sort_unstable();
     list.game_files.sort_unstable();
+    list.changed = list.game_files.iter().filter(|p| edits.vfx_edits.contains_key(*p)).cloned().collect();
     Ok(list)
 }
 

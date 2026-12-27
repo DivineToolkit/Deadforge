@@ -4,7 +4,8 @@
 body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-width: min(520px, 45vw); }
 .efx-list { width: 280px; flex: none; display: flex; flex-direction: column; min-height: 0; padding: 10px 0 0; border-right: 1px solid var(--line); background: var(--panel); }
 .efx-list .search { margin: 0 10px; }
-.efx-count { display: flex; align-items: center; justify-content: space-between; min-height: 34px; padding: 0 12px; }
+.efx-count { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px; min-height: 34px; padding: 4px 12px; }
+.efx-count > span { white-space: nowrap; }
 .efx-reading { display: inline-flex; align-items: center; gap: 4px; }
 .efx-rows { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); }
 .efx-rows:focus-visible, .efx-view:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

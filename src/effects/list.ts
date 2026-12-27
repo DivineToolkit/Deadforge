@@ -1,15 +1,16 @@
 // The Effects page's list: which files a search finds, and which rows are on screen.
 import { isKind, namesClass, type Ability, type Kind, type Known, type Plays } from "./tree.ts";
 
-export type EffectFile = { path: string; mod: boolean; /** Who the effect belongs to, by the name players know. */ hero?: string };
+export type EffectFile = { path: string; /** The mod has it, or changes the one of the game. */ mod: boolean; /** Who the effect belongs to, by the name players know. */ hero?: string };
 
 /** The opened mod's own files first, then the game's, each by path. */
-export function effectFiles(list: { mod_files: string[]; game_files: string[] }, heroOf: (folder: string) => string | undefined = () => undefined, ownerOf: (path: string) => string | undefined = () => undefined): EffectFile[] {
+export function effectFiles(list: { mod_files: string[]; changed: string[]; game_files: string[] }, heroOf: (folder: string) => string | undefined = () => undefined, ownerOf: (path: string) => string | undefined = () => undefined): EffectFile[] {
   const known = new Map<string, string | undefined>();
+  const changed = new Set(list.changed);
   const file = (mod: boolean) => (path: string) => {
     const folder = effectFolder(path);
     if (!known.has(folder)) known.set(folder, heroOf(folder));
-    return { path, mod, hero: known.get(folder) ?? ownerOf(path) };
+    return { path, mod: mod || changed.has(path), hero: known.get(folder) ?? ownerOf(path) };
   };
   return [...list.mod_files.map(file(true)), ...list.game_files.map(file(false))];
 }

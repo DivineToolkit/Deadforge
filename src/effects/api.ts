@@ -6,7 +6,7 @@ import { readFrames, readModel, readMotion, readTexture } from "./packet";
 import type { Ability, EffectIndex, Node } from "./tree";
 import type { Use } from "./uses";
 
-export const listEffects = () => call<{ mod_files: string[]; game_files: string[] }>("effect_list");
+export const listEffects = () => call<{ mod_files: string[]; changed: string[]; game_files: string[] }>("effect_list");
 /** What every effect is made of. The first call reads the whole game: some seconds. */
 export const indexEffects = () => call<EffectIndex>("effect_index");
 /** Calls `tell` with how many files it has read, and of how many. Answers how to stop that. */

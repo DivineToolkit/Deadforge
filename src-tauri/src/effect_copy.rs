@@ -780,6 +780,7 @@ mod tests {
         assert_eq!((&row["origin"], &row["only_edit"], &row["colors"], &row["error"]), (&json!("mod"), &json!(true), &json!(1), &Value::Null));
         let effects = h.call("effect_list", json!({})).ok().clone();
         assert_eq!((&effects["mod_files"], effects["game_files"].as_array().unwrap().len()), (&json!([mid]), 4));
+        assert_eq!(effects["changed"], json!([HAT, MID]));
         assert!(h.call("effect_index", json!({})).ok()["files"].as_array().unwrap().iter().any(|f| f["path"] == mid.as_str()));
         assert_eq!(h.call("vfx_scan", json!({ "path": mid })).ok()[0]["rgb"], json!([2, 0, 0]));
         // Hidden as the one it was made from, and shown alone.
