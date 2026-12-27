@@ -53,7 +53,7 @@ fn an_empty_effect_gets_a_first_emitter_that_shows_moves_and_ends() {
     all.0.insert(PATH.into(), s.bytes().to_vec());
     assert!(draws(PATH, &all, |_| false));
 
-    let made = ParticleFile::read(&s.bytes()).unwrap();
+    let made = ParticleFile::read(s.bytes()).unwrap();
     let mut sim = Sim::new(Arc::new(Program::build(&made).unwrap()), Arc::new(Tables::substitute()), Options::seeded(7)).unwrap();
     sim.set_point(0, ControlPoint::at([0.0; 3]));
     let far = |sim: &Sim| {
