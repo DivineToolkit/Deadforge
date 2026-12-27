@@ -1,5 +1,5 @@
 // Changing an effect: its emitters, the parts of each, and every setting. What is changed goes into the mod.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, Copy, Pencil, Power, Trash2, Undo2 } from "lucide-react";
 import { plainName, plainWhat } from "../effects/classes";
 import type { EffectInfo } from "../effects/info";
@@ -38,6 +38,8 @@ type Props = {
   version: string;
   /** Plays another system; missing when all of them play already. */
   show?: (place: number[]) => void;
+  /** The emitter at `from` was removed, maybe long after that was asked for. */
+  left: (from: number[], to: number[]) => void;
   /** Particles get fixed places with the next change; null when it is not made. */
   placed: (at: Fit | null) => void;
   /** Opens the library, to take an emitter that the one at `place` is to start. */
@@ -77,10 +79,12 @@ async function duplicate(above: string, child: Child, say: (r: Refusal | null) =
   }
 }
 
-function Editor({ root, place, infos, files, known, version, show, placed, library, sheet, tell }: Props) {
+function Editor({ root, place, infos, files, known, version, show, left, placed, library, sheet, tell }: Props) {
   const [chosen, setChosen] = useState(place);
   // What is edited is what plays.
   const choose = (to: number[]) => (setChosen(to), show?.(to));
+  const latest = useRef(chosen);
+  latest.current = chosen;
   const here = placeKey(place);
   useEffect(() => setChosen(place), [here]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = rowsOf(root).filter((r) => r.node.found);
@@ -95,6 +99,11 @@ function Editor({ root, place, infos, files, known, version, show, placed, libra
   const [stopped, setStopped] = useState<Refusal | null>(null);
   useEffect(() => setStopped(null), [node.path, version]);
 
+  const removed = () => {
+    if (placeKey(latest.current) !== placeKey(at)) return;
+    setChosen(at.slice(0, -1));
+    left(at, at.slice(0, -1));
+  };
   // The emitter itself is a line in the file of the one that starts it.
   const above = way.length > 1 ? way[way.length - 2] : null;
   return (
@@ -111,7 +120,7 @@ function Editor({ root, place, infos, files, known, version, show, placed, libra
           ))}
         </select>
       </label>
-      {above && <Itself key={placeKey(at)} above={above.path} version={version} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} tell={tell} gone={() => choose(at.slice(0, -1))} />}
+      {above && <Itself key={placeKey(at)} above={above.path} version={version} index={at[at.length - 1]} name={effectName(node.path)} say={setStopped} tell={tell} gone={removed} />}
       {stopped && <Refused why={stopped} close={() => setStopped(null)} />}
       {others.length > 0 && (
         <p className="fxe-note">

@@ -28,7 +28,7 @@ export default function EffectActions({ root, node, busy, use, gone }: Props) {
   return (
     <section className="fxe">
       <button className="fxe-start" disabled={busy} onClick={use}>
-        <Swords size={13} /> Use it for an ability…
+        <Swords size={13} /> {node === root ? "Use it" : `Use “${effectName(root.path)}”`} for an ability…
       </button>
       <div className="fxe-line">
         <button className="small-btn" disabled={busy} title="Keeps it on this computer, with what it starts, to copy into any mod" onClick={() => setNaming(true)}>

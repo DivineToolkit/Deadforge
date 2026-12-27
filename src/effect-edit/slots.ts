@@ -80,12 +80,12 @@ export function standInText(c: StandIn, use: Use | null, end: End | null = null)
   return out;
 }
 
-/** Effects of a hero that nothing we read plays. */
 export type Start = { from: string; hero: string; ability: string };
 /** Where the choice begins: with the hero of the effect, or where it was left, for the same effect or one of no hero. */
 export const startAt = (from: string, own: string | undefined, offered: string[], last: Start): Start =>
   own && offered.includes(own) && own !== last.hero && from !== last.from ? { from, hero: own, ability: "" } : { ...last, from };
 
+/** Effects of a hero that nothing we read plays. */
 export function unnamedOf(files: EffectFile[], hero: string, named: Set<string>, known: Map<string, Known>): EffectFile[] {
   const alone = (f: EffectFile) => !isOwn(f.path) && f.hero === hero && !named.has(f.path) && known.get(f.path)?.parents.length === 0;
   return files.filter(alone).sort((a, b) => effectName(a.path).localeCompare(effectName(b.path)));

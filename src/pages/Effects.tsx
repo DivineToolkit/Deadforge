@@ -5,7 +5,6 @@ import { newEffect } from "../effect-edit/api";
 import EffectActions from "../effect-edit/EffectActions";
 import NameSheet from "../effect-edit/NameSheet";
 import SlotSheet from "../effect-edit/SlotSheet";
-import { isMade } from "../effect-edit/slots";
 import AbilityEffect from "../components/AbilityEffect";
 import CopySheet from "../effect-edit/CopySheet";
 import EffectEditor from "../effect-edit/EffectEditor";
@@ -24,28 +23,21 @@ import { madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type Ef
 import { effectFiles, effectName, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
+import { homesFor, Opening, sameAt, wayIn, type At } from "../effects/opening";
 import type { Hand } from "../effects/points";
 import { forgetStills, stillsKnow } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
-import { homesOf, leftOut, onlyStarts, placeIn, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
+import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
 import { useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { memory, remember } from "../lib/settings";
 import { toast } from "../lib/toast";
 import "../effects/effects.css";
 
-/** What is open: an effect, the way down to one of its systems, whether that plays with what it starts, and as which use
- *  of the game: the first when none is chosen, the file alone for -1. `hero`: on whom, "" for nobody; when none is
- *  chosen, on the one whose ability it is. */
-type At = { path: string; place: number[]; together: boolean; use?: number; hero?: string; /** All of the effect plays, and only the system at `place` is seen. */ inside?: boolean; /** The effect that was picked, when it plays inside another. */ picked?: string };
 type Root = Node & { uses: Use[]; uses_fault: string | null };
 /** `again`: the same as before, after an edit. */
 type Open = { at: At; tree: Root; info: EffectInfo | null; joint: JointInfo | null; again?: boolean };
-/** The same effect, played the same way. */
-const sameAt = (a: At, b: At) => a.path === b.path && placeKey(a.place) === placeKey(b.place) && a.together === b.together && a.use === b.use && a.hero === b.hero && !a.inside === !b.inside;
 
-/** Effects looked at to play one inside. */
-const MOST_HOMES = 8;
 const NOTHING_OFF: Off[] = [];
 const NOTHING_PLACED: Hand = {};
 
@@ -88,27 +80,27 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
 
   // Once allowed, other random numbers are fine for every effect until the app closes.
   const inexact = useRef(false);
-  const turn = useRef(0);
   const session = useRef<number | null>(null);
-  /** The effect whose tree is still read, so how it plays is not known. */
-  const opening = useRef<string | null>(null);
+  const [opening] = useState(() => new Opening());
 
   /** Places the editor just set. */
   const fit = useRef<Fit | null>(null);
   const last = useRef<Open | null>(null);
   last.current = open;
+  const now = useRef<At | null>(null);
+  now.current = picked;
 
-  /** `edited`: what plays may have changed, and is not another effect. */
-  const go = useCallback(async (at: At, tree?: Root, edited = false) => {
-    const mine = ++turn.current;
-    opening.current = null;
+  /** `edited`: what plays may have changed, and is not another effect. `found`: `openPath` found this way to play it. */
+  const go = useCallback(async (at: At, tree?: Root, why?: "edited" | "found") => {
+    const edited = why === "edited";
+    const isNewest = opening.play(why === "found");
     setPicked(at);
     setBusy(true);
     if (!edited) setFault(null);
     let root = tree;
     try {
       root ??= await readTree(at.path);
-      if (mine !== turn.current) return;
+      if (!isNewest()) return;
       const way = wayTo(root, at.place);
       // After an edit the way down may be shorter.
       const place = at.place.slice(0, way.length - 1);
@@ -120,7 +112,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
         : at.together
           ? [null, await openTogether(path, inexact.current, by, at.hero ?? null)]
           : [await openEffect(path, inexact.current, by, at.hero ?? null), null];
-      if (mine !== turn.current) return;
+      if (!isNewest()) return;
       session.current = (joint ?? info)!.session;
       const before = last.current;
       const played = before && (before.joint ?? before.info);
@@ -141,7 +133,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setOpen({ at: { ...at, place, inside }, tree: root, info, joint, again });
       remember({ effect: at.picked ?? at.path });
     } catch (e) {
-      if (mine !== turn.current) return;
+      if (!isNewest()) return;
       // It may still play when only the tree of the new one could not be read.
       if (session.current != null) void closeEffect(session.current).catch(() => {});
       session.current = null;
@@ -151,30 +143,22 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setFault(String(e));
     }
     setBusy(false);
-  }, []);
+  }, [opening]);
   const named = useMemo(() => new Set(abilities.flatMap((a) => a.effects)), [abilities]);
+  /** What starts each effect is read: without it, one that others start opens alone. */
+  const isKnown = !!known && (abilities.length > 0 || !!abilityFault);
   /** What only others start plays inside the first of them that does: they give it its control points. */
   const openPath = useCallback(
     async (path: string) => {
       setLibrary(null);
-      const mine = ++turn.current;
-      opening.current = path;
-      const homes = known && !named.has(path) ? homesOf(path, known, named) : [];
-      if (homes.length) setBusy(true);
-      for (const home of homes.slice(0, MOST_HOMES)) {
-        const root = await readTree(home).catch(() => null);
-        if (mine !== turn.current) return;
-        const place = root && placeIn(root, path);
-        if (place) return void go({ path: home, place, together: false, inside: true, picked: path }, root);
-      }
-      setPicked({ path, place: [], together: false });
+      const isNewest = opening.find(path, isKnown);
+      const homes = homesFor(path, known, named);
+      if (!homes.length) setPicked({ path, place: [], together: false });
       setBusy(true);
-      const root = await readTree(path).catch(() => undefined);
-      if (mine !== turn.current) return;
-      // One begun from nothing only starts others.
-      void go({ path, place: [], together: isMade(path) || (!!root && onlyStarts(root)) }, root);
+      const way = await wayIn(path, homes, readTree, isNewest);
+      if (way) void go(way.at, way.tree, "found");
     },
-    [go, known, named],
+    [go, opening, isKnown, known, named],
   );
   const whole = useCallback((path: string) => go({ path, place: [], together: true }), [go]);
 
@@ -267,16 +251,17 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     if (!active || !old.current) return;
     const edited = old.current === "edited";
     old.current = null;
-    if (opening.current) void openPath(opening.current);
-    else if (picked) void go(picked, undefined, edited);
+    const again = opening.edited(picked);
+    if (again && "find" in again) void openPath(again.find);
+    else if (again) void go(again.play, undefined, edited ? "edited" : undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch, edits]);
   useEffect(
     () => () => {
-      turn.current++;
+      opening.stop();
       if (session.current != null) void closeEffect(session.current).catch(() => {});
     },
-    [],
+    [opening],
   );
 
   const { info = null, joint = null, tree = null } = open ?? {};
@@ -287,7 +272,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const path = node?.path ?? picked?.path;
   const inside = !!open?.at.inside;
   const within = !!tree && place.length > 0 && !leftOut(tree, place);
-  const homes = useMemo(() => (path && known && !place.length && !named.has(path) ? homesOf(path, known, named) : []), [path, known, place, named]);
+  const homes = useMemo(() => (path && !place.length ? homesFor(path, known, named) : []), [path, known, place, named]);
   const starter = within ? tree!.path : homes[0];
   // Systems that would play together with this one.
   const others = useMemo(() => (node ? rowsOf(node).filter((r) => r.place.length && !leftOut(node, r.place)).length : 0), [node]);
@@ -300,6 +285,13 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     [joint, shown],
   );
   const edited = off.length > 0 || Object.keys(hand).length > 0 || !allShown(shown);
+  useEffect(() => {
+    if (!active || !isKnown) return;
+    const isTouched = edited || ends != null || !!(sheet || library || putting || naming);
+    const again = opening.known(isTouched, (p) => !!now.current?.inside !== homesFor(p, known, named).length > 0);
+    if (again) void openPath(again);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, isKnown]);
   const word = broken && !edited ? "not" : verdict(play, edited, ends != null, seeded);
   const none = joint ? nothingTogether(joint) : info && nothingSeen(info);
   const parents = useMemo(() => (path && known ? (known.get(path)?.parents ?? []) : null), [path, known]);
@@ -452,7 +444,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               </div>
             </section>
           )}
-          <EffectEditor root={tree} place={place} infos={joint ? shownMembers(joint) : info ? [info] : []} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} library={(place) => setLibrary({ place })} sheet={(from, place) => setSheet({ from, place })} tell={(notes) => setTold({ path: open.at.path, notes })} />
+          <EffectEditor root={tree} place={place} infos={joint ? shownMembers(joint) : info ? [info] : []} files={files} known={known} version={`${epoch}/${edits}`} placed={(to) => (fit.current = to)} show={joint ? undefined : (to) => void go({ ...open.at, place: to })} left={(from, to) => !joint && opening.isAt(now.current, open.at.path, from) && void go({ ...now.current, place: to })} library={(place) => setLibrary({ place })} sheet={(from, place) => setSheet({ from, place })} tell={(notes) => setTold({ path: open.at.path, notes })} />
           {node && (
             <EffectActions
               key={node.path}
@@ -461,8 +453,9 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               busy={busy}
               use={() => setPutting(open.at.path)}
               gone={() => {
-                turn.current++;
-                opening.current = null;
+                // Another effect may have been picked meanwhile.
+                if (!opening.isAt(now.current, tree.path)) return;
+                opening.stop();
                 if (session.current != null) void closeEffect(session.current).catch(() => {});
                 session.current = null;
                 setPicked(null);
