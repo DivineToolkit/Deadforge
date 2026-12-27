@@ -17,7 +17,6 @@ use super::{held, open_archive, view, AppState, TexEdit};
 
 pub(crate) use dl_heroes::edit_count;
 pub(crate) use dl_heroes::list::vdata;
-pub(crate) use dl_heroes::names::english_names;
 #[cfg(test)]
 pub(crate) use dl_heroes::{
     names::{name_bytes, name_files, renamed},

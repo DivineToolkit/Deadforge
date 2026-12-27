@@ -1,22 +1,27 @@
-//! Undo / save of edits, the sound library, hero names, the image (icon / HUD) list and the
-//! model extractor.
+//! Undo / save of edits, hero names and the image (icon / HUD) list. Beside it: the sound library and
+//! the model extractor.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use dl_preview::ModelSession;
-use dl_workspace::{Kind, View};
+use dl_heroes::names::{english_names, names_in};
+use dl_images::list::{images, ImageEntry};
+use dl_workspace::Kind;
 use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
-use tauri::{Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::error::AppError;
-use super::images::{Ask, Source};
-use super::{
-    backups, clear_voice, events_map, held, is_pak_name, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver, DISABLED,
-};
+use super::jobs::run_blocking;
+use super::{backups, clear_voice, events_map, held, is_pak_name, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, DISABLED};
+
+mod extractor;
+mod sounds;
+
+pub(crate) use extractor::*;
+pub(crate) use sounds::*;
 
 // ---- Undo -----------------------------------------------------------------------------------
 
@@ -147,14 +152,18 @@ pub fn edit_state_of(s: &AppState) -> EditState {
 
 /// The creator goes on from the opened pack as it is; what was saved before stays on disk.
 #[tauri::command]
-pub fn edits_start_here(state: State<AppState>) -> EditState {
-    state.history.start_here.store(true, Ordering::Relaxed);
-    edit_state_of(&state)
+pub async fn edits_start_here<R: Runtime>(app: AppHandle<R>) -> Result<EditState, AppError> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        state.history.start_here.store(true, Ordering::Relaxed);
+        Ok::<_, AppError>(edit_state_of(&state))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn edit_state(state: State<AppState>) -> EditState {
-    edit_state_of(&state)
+pub async fn edit_state<R: Runtime>(app: AppHandle<R>) -> Result<EditState, AppError> {
+    run_blocking(move || Ok::<_, AppError>(edit_state_of(&app.state::<AppState>()))).await
 }
 
 /// Called by the UI right before an edit: remembers the edits as they are now.
@@ -178,20 +187,21 @@ fn discard_checkpoint(s: &AppState) {
 
 /// Put the edits back to the last checkpoint. Returns what was undone.
 #[tauri::command]
-pub fn undo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
-    let mut g = held(&state.store);
-    let (label, snap) = held(&state.history.steps).undo(g.clone())?;
-    *g = restored(&state, snap);
-    drop(g);
-    let _ = app.emit_to("viewer", "textures-changed", ());
-    Some(label)
+pub async fn undo<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, AppError> {
+    run_blocking(move || Ok::<_, AppError>(step(&app, |h, now| h.undo(now)))).await
 }
 
 /// Do the last undone change again. Returns what it was.
 #[tauri::command]
-pub fn redo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Option<String> {
+pub async fn redo<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, AppError> {
+    run_blocking(move || Ok::<_, AppError>(step(&app, |h, now| h.redo(now)))).await
+}
+
+/// Puts the edits that `take` gives for those of now in their place.
+fn step<R: Runtime>(app: &AppHandle<R>, take: impl FnOnce(&mut dl_workspace::History<Edits>, Edits) -> Option<(String, Edits)>) -> Option<String> {
+    let state = app.state::<AppState>();
     let mut g = held(&state.store);
-    let (label, snap) = held(&state.history.steps).redo(g.clone())?;
+    let (label, snap) = take(&mut held(&state.history.steps), g.clone())?;
     *g = restored(&state, snap);
     drop(g);
     let _ = app.emit_to("viewer", "textures-changed", ());
@@ -394,15 +404,19 @@ pub struct SavedNow {
 
 /// Write every edit of the opened VPK to disk, so nothing is lost and it can be applied later.
 /// Refuses to replace a save that was not loaded, unless `replace`. An edit that ends meanwhile stays unsaved.
-#[tauri::command(async)]
-pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<SavedNow, String> {
+#[tauri::command]
+pub async fn edits_save<R: Runtime>(app: AppHandle<R>, replace: Option<bool>) -> Result<SavedNow, AppError> {
+    run_blocking(move || save(&app.state(), replace == Some(true))).await
+}
+
+fn save(state: &State<AppState>, replace: bool) -> Result<SavedNow, AppError> {
     let _one = held(&state.files);
     let (of, layers, snap) = state.now()?;
-    let opened = backups::opened_path(&state, &layers);
+    let opened = backups::opened_path(state, &layers);
     let dir = save_dir_for(&opened);
-    hold_saves(&state, &dir, &opened)?;
-    let old = edit_state_of(&state);
-    if old.unloaded_save && !old.start_here && replace != Some(true) {
+    hold_saves(state, &dir, &opened)?;
+    let old = edit_state_of(state);
+    if old.unloaded_save && !old.start_here && !replace {
         return Err("You saved changes for this mod before and did not restore them. Nothing was saved, so they are still there.".into());
     }
     let v = view_of(layers.clone(), &snap);
@@ -413,7 +427,7 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<Saved
     let loses = (other_work || crate::EditCounts::of(&snap).total() == 0) && saves::count(&dir) != Some(0);
     let aside = if old.start_here || loses { Some(saves::set_aside(&dir)?) } else { None };
     if let Some(from) = aside.as_ref().filter(|_| !old.start_here) {
-        backups::note_stays(from, &dir).map_err(|e| e.to_string())?;
+        backups::note_stays(from, &dir).map_err(|e| AppError::internal(e.to_string()))?;
     }
     let set_aside = aside.map(|d| d.display().to_string());
     let told = |e: String| match &set_aside {
@@ -433,7 +447,7 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<Saved
         }
     }
     drop(g);
-    Ok(SavedNow { state: edit_state_of(&state), set_aside })
+    Ok(SavedNow { state: edit_state_of(state), set_aside })
 }
 
 /// A save that was set aside.
@@ -458,16 +472,20 @@ pub fn asides(opened: &Path) -> Vec<Aside> {
 }
 
 /// Makes a save that was set aside the save of the open mod again; the one there is now is set aside for it.
-#[tauri::command(async)]
-pub fn aside_bring_back(name: String, state: State<AppState>) -> Result<EditState, String> {
+#[tauri::command]
+pub async fn aside_bring_back<R: Runtime>(app: AppHandle<R>, name: String) -> Result<EditState, AppError> {
+    run_blocking(move || bring_back(&app.state(), &name)).await
+}
+
+fn bring_back(state: &State<AppState>, name: &str) -> Result<EditState, AppError> {
     let _one = held(&state.files);
-    let layers = open_archive(&state)?;
-    let opened = backups::opened_path(&state, &layers);
+    let layers = open_archive(state)?;
+    let opened = backups::opened_path(state, &layers);
     let dir = save_dir_for(&opened);
-    hold_saves(&state, &dir, &opened)?;
-    let from = saves::asides(&dir).into_iter().find(|p| p.file_name().is_some_and(|n| n == name.as_str()));
+    hold_saves(state, &dir, &opened)?;
+    let from = saves::asides(&dir).into_iter().find(|p| p.file_name().is_some_and(|n| n == name));
     let from = from.ok_or_else(|| format!("{name}: there is no such save of this mod"))?;
-    if is_dirty(&state) {
+    if is_dirty(state) {
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
     saves::read(&from)?;
@@ -477,12 +495,12 @@ pub fn aside_bring_back(name: String, state: State<AppState>) -> Result<EditStat
         if let Some(n) = now {
             let _ = std::fs::rename(n, &dir);
         }
-        return Err(format!("{name} could not be brought back: {e}"));
+        return Err(AppError::internal(format!("{name} could not be brought back: {e}")));
     }
     state.history.save_known.store(false, Ordering::Relaxed);
     state.history.start_here.store(false, Ordering::Relaxed);
     *held(&state.history.found) = None;
-    Ok(edit_state_of(&state))
+    Ok(edit_state_of(state))
 }
 
 #[derive(Serialize)]
@@ -502,8 +520,13 @@ const IN_PARTS: &str =
     "The file from before your changes comes in several files. To go on from it, put it back first (Backups, where you pack), then restore your changes again. Until then they lie on the pack, and doing one of them again adds to it.";
 
 /// Bring back the edits saved for the opened VPK (they replace the current ones).
-#[tauri::command(async)]
-pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<Loaded, String> {
+#[tauri::command]
+pub async fn edits_load<R: Runtime>(app: AppHandle<R>) -> Result<Loaded, AppError> {
+    run_blocking(move || load(&app)).await
+}
+
+fn load<R: Runtime>(app: &AppHandle<R>) -> Result<Loaded, AppError> {
+    let state = app.state::<AppState>();
     let _one = held(&state.files);
     let of = state.mod_no();
     let mut layers = open_archive(&state)?;
@@ -556,208 +579,6 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     Ok(Loaded { state: edit_state_of(&state), notes })
 }
 
-// ---- Sound library --------------------------------------------------------------------------
-
-fn sounds_root() -> Result<PathBuf, String> {
-    let d = data_root().join("sounds");
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    Ok(d)
-}
-
-/// A path inside the library from a relative one, refusing anything that climbs out.
-fn in_library(rel: &str) -> Result<PathBuf, String> {
-    let root = sounds_root()?;
-    let mut p = root.clone();
-    for part in rel.split(['/', '\\']).filter(|s| !s.is_empty()) {
-        if part == ".." || part == "." || part.contains(':') {
-            return Err("bad path".into());
-        }
-        p.push(part);
-    }
-    Ok(p)
-}
-
-#[derive(Serialize)]
-pub struct SoundEntry {
-    /// Relative to the library, with `/`.
-    path: String,
-    name: String,
-    dir: bool,
-    size: u64,
-}
-
-#[derive(Serialize)]
-pub struct SoundLibrary {
-    root: String,
-    entries: Vec<SoundEntry>,
-}
-
-const AUDIO_EXT: [&str; 7] = ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus"];
-
-fn walk(root: &Path, dir: &Path, out: &mut Vec<SoundEntry>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    let mut items: Vec<_> = rd.flatten().collect();
-    items.sort_by_key(|e| e.file_name().to_ascii_lowercase());
-    for e in items {
-        let p = e.path();
-        let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
-        let name = e.file_name().to_string_lossy().into_owned();
-        if p.is_dir() {
-            out.push(SoundEntry { path: rel, name, dir: true, size: 0 });
-            walk(root, &p, out);
-        } else {
-            let ext = p.extension().map(|x| x.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-            if AUDIO_EXT.contains(&ext.as_str()) {
-                out.push(SoundEntry { path: rel, name, dir: false, size: e.metadata().map(|m| m.len()).unwrap_or(0) });
-            }
-        }
-    }
-}
-
-#[tauri::command]
-pub fn sounds_list() -> Result<SoundLibrary, String> {
-    let root = sounds_root()?;
-    let mut entries = Vec::new();
-    walk(&root, &root, &mut entries);
-    Ok(SoundLibrary { root: root.display().to_string(), entries })
-}
-
-#[tauri::command]
-pub fn sounds_mkdir(path: String) -> Result<(), String> {
-    std::fs::create_dir_all(in_library(&path)?).map_err(|e| e.to_string())
-}
-
-fn free_name(dir: &Path, name: &str) -> PathBuf {
-    let p = dir.join(name);
-    if !p.exists() {
-        return p;
-    }
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((s, e)) => (s.to_string(), format!(".{e}")),
-        None => (name.to_string(), String::new()),
-    };
-    let mut i = 2u64;
-    loop {
-        let p = dir.join(format!("{stem} ({i}){ext}"));
-        if !p.exists() {
-            return p;
-        }
-        i += 1;
-    }
-}
-
-#[derive(Serialize)]
-pub struct Imported {
-    added: usize,
-    /// Files that are no sound a line can use, with why.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    refused: Vec<String>,
-}
-
-/// Puts a sound into the library folder `dir`, when a voiceline can use it.
-fn add_sound(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
-    dl_voice::prepare(bytes).map_err(|e| format!("{name}: {e}"))?;
-    let out = free_name(dir, name);
-    std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
-    Ok(out)
-}
-
-fn import_sounds(dir: &Path, paths: &[String]) -> Imported {
-    let mut r = Imported { added: 0, refused: Vec::new() };
-    for p in paths {
-        let src = Path::new(p);
-        let Some(name) = src.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
-        match std::fs::read(src).map_err(|e| format!("{name}: {e}")).and_then(|b| add_sound(dir, &name, &b)) {
-            Ok(_) => r.added += 1,
-            Err(e) => r.refused.push(e),
-        }
-    }
-    r
-}
-
-/// Copy files from disk into a library folder.
-#[tauri::command(async)]
-pub fn sounds_import(dir: String, paths: Vec<String>) -> Result<Imported, String> {
-    let d = in_library(&dir)?;
-    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
-    Ok(import_sounds(&d, &paths))
-}
-
-/// A file dropped from the desktop: its bytes, with `x-name` and `x-dir` (library folder) headers.
-#[tauri::command]
-pub fn sounds_add(request: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected the file's bytes".into());
-    };
-    let h = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(|s| s.to_string());
-    let name = h("x-name").map(|n| percent_decode(&n)).unwrap_or_else(|| "sound.mp3".into());
-    let name: String = name.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect();
-    let dir = in_library(&h("x-dir").map(|n| percent_decode(&n)).unwrap_or_default())?;
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let name = name.trim().trim_matches('.').to_string();
-    let out = add_sound(&dir, if name.is_empty() { "sound.mp3" } else { &name }, bytes)?;
-    Ok(out.display().to_string())
-}
-
-fn percent_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-#[tauri::command]
-pub fn sounds_delete(path: String) -> Result<(), String> {
-    let p = in_library(&path)?;
-    if p == sounds_root()? {
-        return Err("cannot delete the library itself".into());
-    }
-    if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }.map_err(|e| e.to_string())
-}
-
-/// Move a sound or folder into another folder ("" = the top).
-#[tauri::command]
-pub fn sounds_move(path: String, to_dir: String) -> Result<(), String> {
-    let from = in_library(&path)?;
-    let dir = in_library(&to_dir)?;
-    if dir.starts_with(&from) {
-        return Err("cannot move a folder into itself".into());
-    }
-    let name = from.file_name().ok_or("bad path")?.to_string_lossy().into_owned();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    std::fs::rename(&from, free_name(&dir, &name)).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn sounds_rename(path: String, name: String) -> Result<(), String> {
-    let from = in_library(&path)?;
-    let name: String = name.chars().filter(|c| !"\\/:*?\"<>|".contains(*c)).collect();
-    if name.trim().trim_matches('.').is_empty() {
-        return Err("empty name".into());
-    }
-    let to = from.parent().ok_or("bad path")?.join(name.trim());
-    if to.exists() {
-        return Err("that name is taken".into());
-    }
-    std::fs::rename(&from, &to).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-pub fn sounds_read(path: String) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(std::fs::read(in_library(&path)?).map_err(|e| e.to_string())?))
-}
-
 // ---- Hero names -----------------------------------------------------------------------------
 
 pub fn game_pak() -> Option<PathBuf> {
@@ -765,215 +586,33 @@ pub fn game_pak() -> Option<PathBuf> {
 }
 
 /// Hero code names (`astro`) -> their names in game (`Holliday`), from the game's own text.
-#[tauri::command(async)]
-pub fn hero_names(state: State<AppState>) -> BTreeMap<String, String> {
-    // A rename not packed yet counts.
-    if let Some(m) = super::view(&state).ok().and_then(|v| crate::select::english_names(&v)).map(|b| names_in(&b)).filter(|m| !m.is_empty()) {
-        return m;
-    }
-    let l = &dl_data::newest().paths.localization;
-    let file = game_pak().and_then(|p| std::fs::read(p.parent()?.join(&l.hero_names).join(&l.hero_names_english)).ok());
-    file.map(|b| names_in(&b)).unwrap_or_default()
-}
-
-/// Hero code names -> names: the tokens the game stores as `hero_<code>`, case ignored, the last value winning.
-fn names_in(file: &[u8]) -> BTreeMap<String, String> {
-    let Ok(f) = s2_loc::LocFile::parse(file, &s2_loc::Options::default()) else { return BTreeMap::new() };
-    let mut out = BTreeMap::new();
-    for t in f.tokens() {
-        let name = t.name.to_ascii_lowercase();
-        let Some(code) = name.strip_prefix("hero_") else { continue };
-        if !code.contains(':') && !code.ends_with("_search") && !code.ends_with("_sort") && !t.value.is_empty() {
-            out.insert(code.to_string(), t.value.into_owned());
+#[tauri::command]
+pub async fn hero_names<R: Runtime>(app: AppHandle<R>) -> Result<BTreeMap<String, String>, AppError> {
+    run_blocking(move || {
+        // A rename not packed yet counts.
+        let now = super::view(&app.state::<AppState>()).ok().and_then(|v| english_names(&v)).map(|b| names_in(&b));
+        if let Some(m) = now.filter(|m| !m.is_empty()) {
+            return Ok::<_, AppError>(m);
         }
-    }
-    out
+        let l = &dl_data::newest().paths.localization;
+        let file = game_pak().and_then(|p| std::fs::read(p.parent()?.join(&l.hero_names).join(&l.hero_names_english)).ok());
+        Ok(file.map(|b| names_in(&b)).unwrap_or_default())
+    })
+    .await
 }
 
 // ---- Images (icons, HUD) --------------------------------------------------------------------
 
-#[derive(Serialize)]
-pub struct ImageEntry {
-    path: String,
-    size: u64,
-    /// `mod` when the opened VPK has it.
-    origin: String,
-    edited: bool,
-}
-
 /// Panorama images (`.vtex_c`) under `prefix` in the opened VPK and the game.
-#[tauri::command(async)]
-pub fn image_list(prefix: String, state: State<AppState>) -> Result<Vec<ImageEntry>, String> {
-    let layers = open_archive(&state)?;
-    let edited = state.edits().tex_edits;
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
-    let mut add = |v: &VpkArchive, origin: &str| {
-        for e in v.entries() {
-            if e.path().starts_with(&prefix) && e.path().ends_with(".vtex_c") && seen.insert(e.path().to_owned()) {
-                out.push(ImageEntry { path: e.path().to_owned(), size: e.size(), origin: origin.into(), edited: edited.contains_key(e.path()) });
-            }
-        }
-    };
-    add(layers.top(), if layers.opened_game() { "game" } else { "mod" });
-    if let Some(b) = layers.base() {
-        add(b, "game");
-    }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(out)
-}
-
-// ---- Model extractor ------------------------------------------------------------------------
-
-#[derive(Serialize)]
-pub struct ExtractorInfo {
-    path: String,
-    models: usize,
-}
-
-pub fn extractor(state: &AppState) -> Result<Arc<Layers>, String> {
-    held(&state.history.extractor).clone().ok_or_else(|| "the game files are not open".into())
-}
-
-/// Open the game's `pak01_dir.vpk` for the extractor (`path`, or found on its own).
-#[tauri::command(async)]
-pub fn extractor_open(path: Option<String>, state: State<AppState>) -> Result<ExtractorInfo, String> {
-    let p = match path.filter(|p| !p.is_empty()) {
-        Some(p) => PathBuf::from(p),
-        None => game_pak().ok_or("Deadlock was not found: pick its game/citadel/pak01_dir.vpk")?,
-    };
-    let l = state.game.alone(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-    let models = l.top().entries().iter().filter(|e| e.path().ends_with(".vmdl_c")).count();
-    *held(&state.history.extractor) = Some(l);
-    Ok(ExtractorInfo { path: p.display().to_string(), models })
-}
-
-#[derive(Serialize)]
-pub struct ModelEntry {
-    path: String,
-    size: u64,
-}
-
-#[tauri::command(async)]
-pub fn extractor_models(state: State<AppState>) -> Result<Vec<ModelEntry>, String> {
-    let l = extractor(&state)?;
-    let mut out: Vec<ModelEntry> =
-        l.top().entries().iter().filter(|e| e.path().ends_with(".vmdl_c")).map(|e| ModelEntry { path: e.path().to_owned(), size: e.size() }).collect();
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(out)
-}
-
-#[derive(Serialize)]
-pub struct ExtractResult {
-    path: String,
-    ok: bool,
-    files: Vec<String>,
-    error: Option<String>,
-}
-
-/// Save models out of the game: as `.glb` (mesh, skeleton and textures, for 3D programs)
-/// and/or as the raw compiled files (the model and everything it uses).
-#[tauri::command(async)]
-pub fn extractor_export<R: tauri::Runtime>(
-    app: tauri::AppHandle<R>,
-    paths: Vec<String>,
-    out_dir: String,
-    glb: bool,
-    raw: bool,
-    state: State<AppState>,
-) -> Result<Vec<ExtractResult>, String> {
-    let l = extractor(&state)?;
-    let out = PathBuf::from(&out_dir);
-    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let mut results = Vec::new();
-    for (i, path) in paths.iter().enumerate() {
-        let _ = app.emit("extract-progress", (i, paths.len(), path.clone()));
-        let mut files = Vec::new();
-        let r: Result<(), String> = (|| {
-            let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".vmdl_c").to_string();
-            if glb {
-                let bytes = l.read(path).map_err(|e| e.to_string())?;
-                let src = VpkResolver(View::new(l.clone()));
-                let s = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
-                let g = s.glb(&src, 2048).map_err(|e| e.to_string())?;
-                let f = out.join(format!("{stem}.glb"));
-                std::fs::write(&f, g).map_err(|e| e.to_string())?;
-                files.push(f.display().to_string());
-            }
-            if raw {
-                let g = dl_model::model_swap::gather(path, path, |p| l.read(p).ok())?;
-                let base = out.join(format!("{stem}_files"));
-                for (p, b) in &g.files {
-                    // A path from inside the game files must stay inside the output folder.
-                    if p.split(['/', '\\']).any(|c| c == ".." || c.contains(':')) || p.starts_with('/') || p.starts_with('\\') {
-                        continue;
-                    }
-                    let f = base.join(p);
-                    if let Some(d) = f.parent() {
-                        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
-                    }
-                    std::fs::write(&f, b).map_err(|e| e.to_string())?;
-                }
-                files.push(base.display().to_string());
-            }
-            Ok(())
-        })();
-        results.push(ExtractResult { path: path.clone(), ok: r.is_ok(), files, error: r.err() });
-    }
-    let _ = app.emit("extract-progress", (paths.len(), paths.len(), String::new()));
-    Ok(results)
-}
-
-fn ex_prepared(state: &AppState, path: &str) -> Result<Preview, String> {
-    {
-        let c = held(&state.history.ex_cache);
-        if let Some((_, p)) = c.iter().find(|(k, _)| k == path) {
-            return Ok(p.clone());
-        }
-    }
-    let l = extractor(state)?;
-    let p = Arc::new(match state.cache.model(path, &l, &|_| false) {
-        Some(kept) => kept,
-        None => {
-            let bytes = l.read(path).map_err(|e| format!("{path}: {e}"))?;
-            let src = VpkResolver(View::new(l.clone()));
-            let s = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
-            let summary = s.summary(&src);
-            let glb = s.glb(&src, 1024).map_err(|e| e.to_string())?;
-            (summary, glb)
-        }
-    });
-    let mut c = held(&state.history.ex_cache);
-    c.retain(|(k, _)| k != path);
-    c.push((path.to_string(), p.clone()));
-    while c.len() > 6 {
-        c.remove(0);
-    }
-    Ok(p)
-}
-
-/// Details of a game model for the extractor's preview (stats, materials, animations).
-#[tauri::command(async)]
-pub fn extractor_preview(path: String, state: State<AppState>) -> Result<dl_preview::SessionSummary, String> {
-    Ok(ex_prepared(&state, &path)?.0.clone())
-}
-
-/// The game model's textured mesh, for the extractor's 3D preview.
-#[tauri::command(async)]
-pub fn extractor_glb(path: String, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
-    Ok(tauri::ipc::Response::new(ex_prepared(&state, &path)?.1.clone()))
-}
-
-/// Where the page finds a texture (or a material's color texture) of the game files.
-/// Empty when the file is not there (hero portraits that don't exist, for example).
-#[tauri::command(async)]
-pub fn extractor_image(path: String, max: Option<u32>, state: State<AppState>) -> Result<String, AppError> {
-    let l = extractor(&state)?;
-    if !l.contains(&path) {
-        return Ok(String::new());
-    }
-    let opaque = crate::cache::opaque(&path);
-    Ask { source: Source::Game, path, max: max.unwrap_or(256), opaque }.url(&View::new(l))
+#[tauri::command]
+pub async fn image_list<R: Runtime>(app: AppHandle<R>, prefix: String) -> Result<Vec<ImageEntry>, AppError> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let layers = open_archive(&state)?;
+        let edited = state.edits().tex_edits;
+        Ok::<_, AppError>(images(&layers, &prefix, |p| edited.contains_key(p)))
+    })
+    .await
 }
 
 /// Changes not saved yet.
@@ -989,38 +628,9 @@ pub fn is_unsaved(state: &AppState, now: &Edits) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn my_sounds_takes_sounds_only() {
-        let d = std::env::temp_dir().join(format!("df-my-sounds-{}", std::process::id()));
-        let lib = d.join("lib");
-        std::fs::create_dir_all(&lib).unwrap();
-        std::fs::write(d.join("tone.wav"), dl_voice::testdata::wav(44100, 1, 4410)).unwrap();
-        std::fs::write(d.join("text.mp3"), b"this is a text file, not a sound").unwrap();
-        let paths = ["tone.wav", "text.mp3", "gone.mp3"].map(|n| d.join(n).display().to_string());
-        let r = import_sounds(&lib, &paths);
-        assert_eq!(r.added, 1);
-        assert!(r.refused.len() == 2 && r.refused[0].starts_with("text.mp3: ") && r.refused[1].starts_with("gone.mp3: "), "{:?}", r.refused);
-        assert!(add_sound(&lib, "drop.mp3", b"text").is_err());
-        let there: Vec<String> = std::fs::read_dir(&lib).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        assert_eq!(there, ["tone.wav"]);
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn hero_names_are_the_tokens_of_the_name_file() {
-        let file = "\u{feff}\"lang\"\r\n{\r\n\t\"Language\"\t\"english\"\r\n\t\"Tokens\"\r\n\t{\r\n\t\t// \"hero_fake:n\" \"Nobody\"\r\n\t\t\"hero_Astro:n\" \"Holliday\"\r\n\t\t\"hero_astro_search:n\" \"Holliday\"\r\n\t\t\"hero_bull:n\"\r\n\t\t\t\"Ab\\\"rams\"\r\n\t\t\"hero_empty:n\" \"\"\r\n\t}\r\n}\r\n";
-        let want = BTreeMap::from([("astro".to_string(), "Holliday".to_string()), ("bull".to_string(), "Ab\"rams".to_string())]);
-        assert_eq!(names_in(file.as_bytes()), want);
-        assert!(names_in(b"\"lang\" {").is_empty());
-    }
-
-    #[test]
-    fn hero_names_are_the_stored_tokens_last_one_winning() {
-        let file = "\u{feff}\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"hero_astro:n\" \"Old\"\r\n\t\t\"HERO_ASTRO:n\" \"Holliday\"\r\n\t\t\"hero_bull\" \"A\\tb\"\r\n\t\t\"hero_bull:f\" \"Not a name\"\r\n\t\t\"Steam_RP_hero_bull\" \"Playing\"\r\n\t}\r\n}\r\n";
-        let want = BTreeMap::from([("astro".to_string(), "Holliday".to_string()), ("bull".to_string(), "A\\tb".to_string())]);
-        assert_eq!(names_in(file.as_bytes()), want);
-    }
+    use crate::command_golden::harness::Harness;
+    use crate::creator_tests::{edit, error, mute, open, Files, LINE, OTHER_LINE};
+    use serde_json::{json, Value};
 
     fn checkpoint(s: &AppState, label: &str) {
         let now = s.edits();
@@ -1042,5 +652,106 @@ mod tests {
         held(&s.store).voice_edits.insert("sounds/a.vsnd_c".into(), vec![1u8].into());
         discard_checkpoint(&s);
         assert!(held(&s.history.steps).dirty());
+    }
+
+    /// The mod `one` open with `LINE` muted and saved, and where its save is.
+    fn saved_once(f: &Files) -> (Harness, PathBuf) {
+        let (h, path) = (Harness::new(), f.a_mod("one_dir.vpk"));
+        open(&h, f, &path);
+        mute(&h, LINE);
+        h.call("edits_save", json!({})).ok();
+        (h, save_dir_for(&path))
+    }
+
+    fn lines(dir: &Path) -> Vec<String> {
+        saves::read(dir).unwrap().voice_edits.keys().cloned().collect()
+    }
+
+    #[test]
+    fn a_save_that_cannot_be_brought_back_leaves_both_where_they_were() {
+        let f = Files::new();
+        let (_, dir) = saved_once(&f);
+        let aside = saves::set_aside(&dir).unwrap();
+        let (h, dir) = {
+            let h = Harness::new();
+            open(&h, &f, &f.0.join("mods").join("one_dir.vpk"));
+            mute(&h, OTHER_LINE);
+            h.call("edits_save", json!({})).ok();
+            (h, dir)
+        };
+        let name = aside.file_name().unwrap().to_str().unwrap();
+        // A file open in it keeps its folder from being renamed.
+        let kept = std::fs::File::open(aside.join("manifest.json")).unwrap();
+        let e = error(h.call("aside_bring_back", json!({ "name": name })));
+        assert!(e.starts_with(&format!("{name} could not be brought back: ")), "{e}");
+        assert_eq!((lines(&dir), lines(&aside)), (vec![OTHER_LINE.to_string()], vec![LINE.to_string()]));
+        assert_eq!(saves::asides(&dir), std::slice::from_ref(&aside));
+        drop(kept);
+        h.call("aside_bring_back", json!({ "name": name })).ok();
+        let others: Vec<_> = saves::asides(&dir).iter().map(|d| lines(d)).collect();
+        assert_eq!((lines(&dir), others), (vec![LINE.to_string()], vec![vec![OTHER_LINE.to_string()]]));
+    }
+
+    #[test]
+    fn a_save_that_fails_after_the_old_one_was_moved_says_where_that_is() {
+        let f = Files::new();
+        let (_, dir) = saved_once(&f);
+        let h = Harness::new();
+        open(&h, &f, &f.0.join("mods").join("one_dir.vpk"));
+        mute(&h, OTHER_LINE);
+        h.call("edits_start_here", json!({})).ok();
+        // A number that is not finite cannot be saved.
+        let settings = super::super::physics::PhysSettings { loose: f64::NAN, ..Default::default() };
+        let bad = super::super::physics::PhysEdit { bytes: super::super::Blob::from_static(b"x"), settings, skipped: 0 };
+        held(&h.state().store).phys_edits.insert("m/x.vmdl_c".into(), bad);
+        let e = error(h.call("edits_save", json!({})));
+        let aside = saves::asides(&dir).pop().unwrap();
+        assert!(e.starts_with("cannot save physics edit of m/x.vmdl_c") && e.ends_with(&format!("before are in {}.", aside.display())), "{e}");
+        assert_eq!(lines(&aside), [LINE]);
+        let now = h.call("edit_state", json!({})).ok().clone();
+        assert_eq!((&now["edits"], &now["dirty"]), (&json!(2), &json!(true)), "the changes are still here");
+    }
+
+    #[test]
+    fn a_save_that_cannot_be_read_changes_nothing() {
+        let f = Files::new();
+        let (_, dir) = saved_once(&f);
+        let h = Harness::new();
+        open(&h, &f, &f.0.join("mods").join("one_dir.vpk"));
+        mute(&h, OTHER_LINE);
+        let blobs = dir.join("blobs");
+        std::fs::rename(&blobs, dir.join("gone")).unwrap();
+        let e = error(h.call("edits_load", json!({})));
+        assert!(e.starts_with("blobs/"), "{e}");
+        assert_eq!(h.state().edits().voice_edits.keys().collect::<Vec<_>>(), [OTHER_LINE]);
+        assert_eq!(h.call("edit_state", json!({})).ok()["undo"], "voice_mute_clips");
+        std::fs::rename(dir.join("gone"), &blobs).unwrap();
+        h.call("edits_load", json!({})).ok();
+        assert_eq!(h.state().edits().voice_edits.keys().collect::<Vec<_>>(), [LINE]);
+        // What the load replaced comes back.
+        assert_eq!(h.call("undo", json!({})).ok(), "load saved changes");
+        assert_eq!(h.state().edits().voice_edits.keys().collect::<Vec<_>>(), [OTHER_LINE]);
+    }
+
+    #[test]
+    fn undo_and_redo_name_what_they_did() {
+        let f = Files::new();
+        let h = Harness::new();
+        assert_eq!((h.call("undo", json!({})).ok(), h.call("redo", json!({})).ok()), (&Value::Null, &Value::Null));
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        edit(&h, "voice_mute_clips", json!({ "clips": [LINE], "mute": true })).ok();
+        let edits = || h.call("edit_state", json!({})).ok()["edits"].clone();
+        assert_eq!((h.call("undo", json!({})).ok(), edits()), (&json!("voice_mute_clips"), json!(0)));
+        assert_eq!((h.call("redo", json!({})).ok(), edits()), (&json!("voice_mute_clips"), json!(1)));
+    }
+
+    #[test]
+    fn no_open_mod_is_said_as_before() {
+        let h = Harness::new();
+        for (cmd, args) in
+            [("edits_save", json!({})), ("edits_load", json!({})), ("aside_bring_back", json!({ "name": "x" })), ("image_list", json!({ "prefix": "" }))]
+        {
+            assert_eq!(error(h.call(cmd, args)), "no VPK open", "{cmd}");
+        }
     }
 }
