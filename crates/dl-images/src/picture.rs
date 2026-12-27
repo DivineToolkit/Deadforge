@@ -34,18 +34,20 @@ pub fn preview(path: &str, vtex_c: &[u8], max: u32, opaque: bool) -> Result<Text
     })
 }
 
-fn png(path: &str, vtex_c: &[u8], max: u32) -> Result<Vec<u8>, ImageError> {
-    dl_preview::texture_to_png(vtex_c, max).map(|p| p.png).map_err(|e| ImageError::Image { path: path.into(), why: e.to_string() })
+/// The texture of `path` as a PNG, at most `max` on a side.
+pub fn png(path: &str, vtex_c: &[u8], max: u32, opaque: bool) -> Result<Vec<u8>, ImageError> {
+    let png = if opaque { dl_preview::texture_to_png_opaque } else { dl_preview::texture_to_png };
+    png(vtex_c, max).map(|p| p.png).map_err(|e| ImageError::Image { path: path.into(), why: e.to_string() })
 }
 
 /// The texture of `path` as a PNG data URL, at most `max` on a side.
 pub fn url(path: &str, vtex_c: &[u8], max: u32) -> Result<String, ImageError> {
-    png(path, vtex_c, max).map(|p| data_url(&p))
+    png(path, vtex_c, max, false).map(|p| data_url(&p))
 }
 
 /// Writes the texture of `path` to the PNG file `out`.
 pub fn save(path: &str, vtex_c: &[u8], out: &str) -> Result<(), ImageError> {
-    let p = png(path, vtex_c, 8192)?;
+    let p = png(path, vtex_c, 8192, false)?;
     std::fs::write(out, p).map_err(|e| ImageError::Write { out: out.into(), why: e.to_string() })
 }
 

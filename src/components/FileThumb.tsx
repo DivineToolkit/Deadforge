@@ -1,6 +1,7 @@
 // What a file looks like, without opening it: pictures, models, the colors of effects and the
 // shape of sounds.
 import { call } from "../lib/call";
+import { pictureUrl } from "../lib/picture";
 import type { ReactNode } from "react";
 import type { ColorSlot } from "../types";
 import { fileKind } from "./fileTypes";
@@ -96,6 +97,6 @@ export default function FileThumb({ path, ext, ver, className, icon = 30 }: { pa
         ? () => effectThumb(path)
         : ext === "vsnd_c"
           ? () => soundThumb(path)
-          : () => call<{ data_url: string }>("preview_texture", { path, maxDim: 256, opaque: /^(materials|models)\//.test(path) }).then((d) => d.data_url);
+          : () => pictureUrl(path, 256, /^(materials|models)\//.test(path));
   return <Thumb id={`f:${ver}:${path}${shader ? ":shader" : ""}`} lane={ext === "vmdl_c" ? "model" : "file"} className={cls + (ext === "vtex_c" ? " checker" : "")} load={load} fallback={<k.icon size={icon} />} />;
 }

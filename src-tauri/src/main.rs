@@ -21,6 +21,7 @@ mod extra;
 mod game;
 #[cfg(test)]
 mod golden;
+mod images;
 #[cfg(test)]
 mod install_tests;
 
@@ -500,7 +501,8 @@ fn list_dir(dir: String, game: Option<bool>, state: State<AppState>) -> Result<D
 fn preview_texture(path: String, max_dim: Option<u32>, opaque: Option<bool>, state: State<AppState>) -> Result<TexturePreview, String> {
     let v = view(&state)?;
     if max_dim.is_some_and(|m| m <= 256) && opaque.unwrap_or(false) == cache::opaque(&path) {
-        if let Some((m, data_url)) = state.cache.picture(&path, v.layers(), &|p| edited(&v, p)) {
+        if let Some((m, b)) = state.cache.picture(&path, v.layers(), &|p| edited(&v, p)) {
+            let data_url = images::data_url(&b);
             return Ok(TexturePreview { width: m.0, height: m.1, source_width: m.2, source_height: m.3, data_url, sheet: m.4 });
         }
     }
@@ -3900,6 +3902,7 @@ fn quit<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
 fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol(images::SCHEME, |ctx, req, out| images::serve(ctx.app_handle().clone(), req.uri().to_string(), out))
         .manage(AppState::default())
         .manage(jobs::Jobs::default())
         .setup(|app| {
@@ -3936,6 +3939,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             list_dir,
             extract_entries,
             preview_texture,
+            images::picture_url,
             model_open,
             model_glb,
             model_clip_glb,

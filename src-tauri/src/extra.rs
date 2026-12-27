@@ -10,12 +10,12 @@ use dl_preview::ModelSession;
 use dl_workspace::{Kind, View};
 use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, State};
 
 use super::error::AppError;
+use super::images::{Ask, Source};
 use super::{
-    backups, clear_voice, events_map, held, is_pak_name, jobs, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver,
-    DISABLED,
+    backups, clear_voice, events_map, held, is_pak_name, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver, DISABLED,
 };
 
 // ---- Undo -----------------------------------------------------------------------------------
@@ -945,30 +945,16 @@ pub fn extractor_glb(path: String, state: State<AppState>) -> Result<tauri::ipc:
     Ok(tauri::ipc::Response::new(ex_prepared(&state, &path)?.1.clone()))
 }
 
-/// A texture (or a material's color texture) from the game files, as a PNG data URL.
+/// Where the page finds a texture (or a material's color texture) of the game files.
 /// Empty when the file is not there (hero portraits that don't exist, for example).
-#[tauri::command]
-pub async fn extractor_image<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String, max: Option<u32>) -> Result<String, AppError> {
-    jobs::thumbnails().run(move || image_url(&app.state::<AppState>(), path, max)).await
-}
-
-fn image_url(state: &State<AppState>, path: String, max: Option<u32>) -> Result<String, String> {
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
-    let l = extractor(state)?;
-    let max = max.unwrap_or(256);
-    if max <= 256 {
-        if let Some((_, url)) = state.cache.picture(&path, &l, &|_| false) {
-            return Ok(url);
-        }
+#[tauri::command(async)]
+pub fn extractor_image(path: String, max: Option<u32>, state: State<AppState>) -> Result<String, AppError> {
+    let l = extractor(&state)?;
+    if !l.contains(&path) {
+        return Ok(String::new());
     }
-    let Ok(mut bytes) = l.read(&path) else { return Ok(String::new()) };
-    if path.ends_with(".vmat_c") {
-        let tex = super::material_color_texture(&bytes).ok_or("no color texture")?;
-        bytes = l.read(&tex).map_err(|e| e.to_string())?;
-    }
-    let png = if crate::cache::opaque(&path) { dl_preview::texture_to_png_opaque } else { dl_preview::texture_to_png };
-    let p = png(&bytes, max).map_err(|e| e.to_string())?;
-    Ok(format!("data:image/png;base64,{}", STANDARD.encode(&p.png)))
+    let opaque = crate::cache::opaque(&path);
+    Ask { source: Source::Game, path, max: max.unwrap_or(256), opaque }.url(&View::new(l))
 }
 
 /// Changes not saved yet.

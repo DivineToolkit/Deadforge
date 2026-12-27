@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { loaded } from "../lib/picture";
 
 const cache = new Map<string, string>();
 // Decoding is work: only a few at a time, so scrolling stays smooth. Models are slower and
@@ -23,7 +24,7 @@ export const clearThumbs = (prefix = "") => {
   for (const k of [...cache.keys()]) if (k.startsWith(prefix)) cache.delete(k);
 };
 
-/** An image that loads only once it scrolls into view. `load` returns a data URL ("" = none). */
+/** An image that loads only once it scrolls into view. `load` returns its URL ("" = none). */
 export default function Thumb({ id, load, fallback, className, lane = "file" }: { id: string; load: () => Promise<string>; fallback: ReactNode; className?: string; lane?: "file" | "model" }) {
   const [src, setSrc] = useState<string | null>(cache.get(id) ?? null);
   const host = useRef<HTMLDivElement>(null);
@@ -51,7 +52,8 @@ export default function Thumb({ id, load, fallback, className, lane = "file" }: 
       }
       io.disconnect();
       try {
-        cache.set(id, await load());
+        // The turn is over once the picture is there, not when its URL is.
+        cache.set(id, await loaded(await load()));
       } catch {
         cache.set(id, "");
       } finally {
@@ -75,7 +77,7 @@ export default function Thumb({ id, load, fallback, className, lane = "file" }: 
   }, [id]);
   return (
     <div ref={host} className={"thumb" + (className ? " " + className : "") + (src === null ? " loading-shimmer" : "")}>
-      {src ? <img src={src} alt="" draggable={false} /> : fallback}
+      {src ? <img src={src} alt="" draggable={false} onError={() => setSrc("")} /> : fallback}
     </div>
   );
 }

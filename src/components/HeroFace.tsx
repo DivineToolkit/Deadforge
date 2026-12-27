@@ -1,6 +1,6 @@
 import { User } from "lucide-react";
-import { call } from "../lib/call";
 import { heroCode, heroFace, useHeroNames } from "../lib/heroes";
+import { pictureUrl } from "../lib/picture";
 import Thumb from "./Thumb";
 
 /** A hero's little portrait, from the game. */
@@ -13,7 +13,7 @@ export default function HeroFace({ hero, size = 26 }: { hero: string | null | un
         <Thumb
           key={h}
           id={"face:" + h}
-          load={() => call<{ data_url: string }>("preview_texture", { path: `panorama/images/heroes/${h}_sm_psd.vtex_c`, maxDim: 96 }).then((p) => p.data_url)}
+          load={() => pictureUrl(`panorama/images/heroes/${h}_sm_psd.vtex_c`, 96)}
           fallback={<User size={size * 0.55} />}
         />
       ) : (

@@ -77,6 +77,12 @@ impl Harness {
         }
     }
 
+    /// The picture at `url` as a data URL, or why there is none; nothing when `url` is not a picture's.
+    pub fn picture(&self, url: &str) -> Option<String> {
+        let r = crate::images::is_url(url).then(|| crate::images::answer(&self.state(), url))?;
+        Some(if r.status().is_success() { crate::images::data_url(r.body()) } else { format!("no picture: {}", String::from_utf8_lossy(r.body())) })
+    }
+
     /// The clip file the edits hold at `path`.
     pub fn clip_edit(&self, path: &str) -> Option<Vec<u8>> {
         self.state().edits().clip_edits.get(path).map(|b| b.to_vec())

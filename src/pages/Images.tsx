@@ -12,6 +12,7 @@ import { openMenu, type MenuItem } from "../components/ContextMenu";
 import HeroFace from "../components/HeroFace";
 import GameTest from "../components/GameTest";
 import ColorTool, { adjusted, isAdj, NO_ADJ, type Adj } from "../components/ColorTool";
+import { pictureUrl } from "../lib/picture";
 import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
 import Thumb, { clearThumbs } from "../components/Thumb";
 
@@ -572,7 +573,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
                           <Thumb
                             id={`img:${ver}:${e.path}`}
                             className="img-thumb"
-                            load={() => editCall<TexturePreview>("preview_texture", { path: e.path, maxDim: 192 }).then((p) => p.data_url)}
+                            load={() => pictureUrl(e.path, 192)}
                             fallback={<ImageIcon size={20} />}
                           />
                           <div className="img-name">{hm && (tab === "icons" || tab === "mod") ? (variants.get(e.path) ?? KIND[hm[2]] ?? nice(e.path)) : displayName(e.path)}</div>

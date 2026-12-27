@@ -6,7 +6,6 @@
 //! them or an edit never shows an old picture.
 
 use super::{held, material_color_texture, AppState, VpkResolver};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
 use dl_workspace::View;
 use s2_vpk::Layers;
@@ -320,12 +319,13 @@ impl Cache {
         self.bytes(self.fresh(key, l, edited)?)
     }
 
-    /// A texture's (or a material's) small picture, as a data URL.
-    pub fn picture(&self, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<(PicMeta, String)> {
-        let b = self.get(&format!("{PICTURE}{path}"), l, edited)?;
+    /// A texture's (or a material's) small picture: a PNG or a JPEG.
+    pub fn picture(&self, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<(PicMeta, Vec<u8>)> {
+        let mut b = self.get(&format!("{PICTURE}{path}"), l, edited)?;
         let (meta, img) = cut_head(&b)?;
-        let kind = if img.starts_with(&[0xff, 0xd8]) { "jpeg" } else { "png" };
-        Some((meta, format!("data:image/{kind};base64,{}", STANDARD.encode(img))))
+        let head = b.len() - img.len();
+        b.drain(..head);
+        Some((meta, b))
     }
 
     /// A model's details and its textured mesh.

@@ -129,7 +129,7 @@ impl<'a> Scenario<'a> {
     /// A call of whose JSON reply only what `keep` picks is recorded.
     pub fn call_kept(&mut self, cmd: &str, args: Value, keep: impl Fn(&Value) -> Value) -> Reply {
         let r = self.h.call(cmd, args.clone());
-        let kept = if let Reply::Json(v) = &r { Reply::Json(keep(v)) } else { r.clone() };
+        let kept = if let Reply::Json(v) = &r { Reply::Json(drawn(&keep(v), &|url| self.h.picture(url))) } else { r.clone() };
         self.record(cmd, &args, &kept);
         r
     }
@@ -218,6 +218,16 @@ fn name_of(dir: &Path) -> String {
     dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+/// `v` with each picture's URL replaced by the picture `get` finds there, as a data URL.
+fn drawn(v: &Value, get: &dyn Fn(&str) -> Option<String>) -> Value {
+    match v {
+        Value::String(s) => get(s).map_or_else(|| v.clone(), Value::String),
+        Value::Array(a) => Value::Array(a.iter().map(|x| drawn(x, get)).collect()),
+        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), drawn(x, get))).collect()),
+        other => other.clone(),
+    }
+}
+
 /// `v` with the values of `keys` replaced, at any depth.
 fn masked(v: &Value, keys: &[&str]) -> Value {
     match v {
@@ -301,6 +311,16 @@ fn staged_files_are_numbered_in_order() {
 fn masked_values_hide_at_any_depth() {
     let v = json!({ "free": 5, "a": [{ "done": 1, "keep": 2 }] });
     assert_eq!(masked(&v, &["free", "done"]), json!({ "free": "<varies>", "a": [{ "done": "<varies>", "keep": 2 }] }));
+}
+
+#[test]
+fn a_picture_url_is_recorded_as_its_picture() {
+    let get = |s: &str| s.strip_prefix("url ").map(|p| format!("data:image/png;base64,{p}"));
+    let v = json!({ "data_url": "url AAE=", "more": ["url AAI=", "text", 3] });
+    let mut side = Vec::new();
+    let shown = Normaliser::new(&[]).value(&drawn(&v, &get), &mut side);
+    assert_eq!(shown, json!({ "data_url": "data-url #1", "more": ["data-url #2", "text", 3] }));
+    assert_eq!(side, [[0, 1], [0, 2]]);
 }
 
 #[test]
