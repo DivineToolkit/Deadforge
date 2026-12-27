@@ -38,3 +38,9 @@ test("two files of one hero are told apart, and the physics list takes the colum
   assert.deepEqual([...labels.values()], ["Infernus (inferno) · heroes_staging/inferno_v4", "Infernus (inferno) · heroes_wip/inferno", "Geist (geist)"]);
   assert.match(source("styles.css"), /\.phys-models:last-child \{ flex: 1; min-height: 0; max-height: none; \}/);
 });
+
+test("a cancel a page notes is not said again by the strip", () => {
+  for (const [file, kinds] of [["components/GameTest.tsx", ["export", "test"]], ["pages/Voicelines.tsx", ["pack"]], ["pages/Library.tsx", ["export"]]])
+    for (const kind of kinds) assert.match(source(file), new RegExp(`wasCancelled\\(e\\)\\)[^;]*noted\\("${kind}"\\)`), `${file} ${kind}`);
+  assert.deepEqual(unsaid(run([ev(1, "export", "cancelled")]), "export"), []);
+});

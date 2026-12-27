@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "../lib/call";
-import { blame, wasCancelled } from "../lib/jobs";
+import { blame, noted, wasCancelled } from "../lib/jobs";
 import { busyText, exportMod, extractMod, NO_ADDONS, putModTogether, tornNote, turnMod } from "../lib/library";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Download, ExternalLink, FileArchive, FolderOpen, FolderOutput, FolderSearch, ImagePlus, Loader2, MoreHorizontal, Package, PackagePlus, Pencil, Play, Power, RefreshCw, Search, Sparkles, X } from "lucide-react";
@@ -147,8 +147,10 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
       const bytes = await exportMod(info, p.id, out);
       setNote(`Exported ${out} (${fmtSize(bytes)}). In Deadlock Mod Manager: Add Local Mod and drop it in.`);
     } catch (e) {
-      if (wasCancelled(e)) setNote("Export cancelled.");
-      else {
+      if (wasCancelled(e)) {
+        noted("export");
+        setNote("Export cancelled.");
+      } else {
         blame("export", e);
         setErr(String(e));
       }
