@@ -3,7 +3,7 @@
 
 use super::error::AppError;
 use super::images::{Ask, Source};
-use super::jobs::{self, run_blocking, Progress};
+use super::jobs::{self, run_blocking, Passes, Progress};
 use super::{effect, is_same_file, open_archive, open_url, view, view_of, AppState, VpkResolver};
 use dl_images::{picture, samples::Samples};
 use dl_preview::ModelSession;
@@ -32,13 +32,16 @@ pub fn clean_up() {
     dl_workspace::sweep(&std::env::temp_dir());
 }
 
-/// Write `files` as the VPK `output`, one at a time. They tell `job` themselves; it can stop the pack until it is placed.
+/// Write `files`, of `bytes` in all, as the VPK `output`, one at a time. They tell `job` themselves; it can stop the pack until it is placed.
 fn write_checked<B: Into<Blob>>(
     job: &dyn Progress,
     total: usize,
+    bytes: u64,
     output: &str,
     files: impl IntoIterator<Item = Result<(String, B), AppError>>,
 ) -> Result<VpkOut, AppError> {
+    let passes = Passes::new(job, 2, bytes);
+    passes.at(0, 0, bytes);
     let mut files = files.into_iter().peekable();
     if files.peek().is_none() {
         return Err("there is nothing to put in the VPK".into());
@@ -47,13 +50,24 @@ fn write_checked<B: Into<Blob>>(
         return Err(AppError::user("the file name must end with .vpk"));
     }
     let out = Path::new(output);
-    let files = files.map(|f| f.map(|(p, b)| (p, b.into())));
+    let mut read = 0;
+    let files = files.map(|f| {
+        let (p, b) = f?;
+        let b: Blob = b.into();
+        read += b.len() as u64;
+        passes.at(0, read, bytes);
+        Ok((p, b))
+    });
     let files = dl_workspace::write_pack_watched(
         out,
         files,
-        || job.go_on(total, total, ""),
+        |done, of| {
+            passes.at(1, done, of);
+            job.go_on(total, total, "")
+        },
         |pack, tmp| {
             drop(pack);
+            passes.at(1, 1, 1);
             job.go_on(total, total, "")?;
             std::fs::rename(tmp, out).map_err(|e| AppError::from(format!("{output}: {e}")))
         },
@@ -103,7 +117,8 @@ fn extract_to_vpk(state: &State<AppState>, job: &dyn Progress, paths: Vec<String
     }
     let too_much = || AppError::user("that is more than 3.5 GB: pick less");
     let size = |p: &str| edits.get(p).map_or_else(|| l.get(p).map_or(0, |(_, e)| e.size()), |b| b.len() as u64);
-    if want.keys().map(|p| size(p)).sum::<u64>() > MOST {
+    let bytes = want.keys().map(|p| size(p)).sum::<u64>();
+    if bytes > MOST {
         return Err(too_much());
     }
     let (count, mut total) = (want.len(), 0u64);
@@ -118,7 +133,7 @@ fn extract_to_vpk(state: &State<AppState>, job: &dyn Progress, paths: Vec<String
         }
         Ok((p, b))
     });
-    write_checked(job, count, output, files)
+    write_checked(job, count, bytes, output, files)
 }
 
 /// Every file under some folders, on disk.
@@ -207,7 +222,7 @@ fn mod_to_vpk(job: &dyn Progress, dir: &str, id: &str, output: &str) -> Result<V
         job.go_on(i, count, e.path())?;
         Ok((e.path().to_owned(), v.read(e).map_err(|x| format!("{}: {x}", e.path()))?))
     });
-    write_checked(job, count, output, files)
+    write_checked(job, count, v.entries().iter().map(|e| e.size()).sum(), output, files)
 }
 
 #[tauri::command]
@@ -261,7 +276,7 @@ fn models_to_vpk(state: &State<AppState>, job: &dyn Progress, paths: &[String], 
         job.go_on(i, list.len(), p)?;
         Ok((p.clone(), l.read(p).map_err(|e| format!("{p}: {e}"))?))
     });
-    write_checked(job, list.len(), output, files)
+    write_checked(job, list.len(), list.iter().map(|f| f.1).sum(), output, files)
 }
 
 // ---- Thumbnails -----------------------------------------------------------------------------
@@ -460,6 +475,7 @@ pub(crate) mod tests {
         let (r, events) = job_of(&h, "extract_vpk", args, false);
         assert_eq!(r.ok(), &json!({ "path": to, "files": 5, "bytes": std::fs::metadata(&to).unwrap().len() }));
         assert_eq!(events[0]["item"], "d/0.txt");
+        assert_eq!(events.last().unwrap()["bytes"], json!([50, 50]));
         assert_eq!(ended(&events), (5, 5, "done"));
         assert_eq!(names(&out), ["x_dir.vpk"]);
     }
@@ -628,6 +644,9 @@ pub(crate) mod tests {
             assert_eq!(copies, if cmd == "test_in_game" { vec![old.clone()] } else { vec![] }, "{cmd}");
             let (r, events) = job_of(&h, cmd, args, false);
             assert_eq!((&r.ok()["files"], ended(&events)), (&json!(5), (5, 5, "done")), "{cmd}");
+            let bytes: Vec<_> = events.iter().map(|e| (e["bytes"][0].as_u64().unwrap(), &e["bytes"][1])).collect();
+            assert!(bytes.is_sorted_by_key(|b| b.0) && bytes.iter().all(|b| b.1 == 50), "{cmd}: {bytes:?}");
+            assert_eq!((bytes[0].0, bytes.last().unwrap().0), (0, 50), "{cmd}");
             assert_ne!(std::fs::read(to).unwrap(), old, "{cmd}");
             assert!(leftovers(to.parent().unwrap()).is_empty(), "{cmd}");
         }
@@ -713,7 +732,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let dir = d.display().to_string();
         let files = vec![("models/a/b.vmdl_c".to_string(), vec![1u8; 5000]), ("sounds/x.vsnd_c".to_string(), vec![2, 3])];
-        let o = write_checked(&(), 2, &format!("{dir}/pak07_dir.vpk"), files.into_iter().map(Ok)).unwrap();
+        let o = write_checked(&(), 2, 0, &format!("{dir}/pak07_dir.vpk"), files.into_iter().map(Ok)).unwrap();
         assert_eq!(o.files, 2);
         // A mod of the library: as one VPK, and as files.
         let c = mod_to_vpk(&(), &dir, "pak07_dir.vpk", &format!("{dir}/copy.vpk")).unwrap();
@@ -725,7 +744,7 @@ pub(crate) mod tests {
         assert!(unpack_mod(&(), &dir, "../pak07_dir.vpk", &d, "x").is_err());
         assert!(mod_to_vpk(&(), &dir, "pak07_dir.vpk", &format!("{dir}/pak07_dir.vpk")).is_err());
         assert!(tauri::async_runtime::block_on(open_link("https://example.com".into())).is_err());
-        assert!(write_checked(&(), 0, &format!("{dir}/none.vpk"), std::iter::empty::<Result<(String, Blob), AppError>>()).is_err());
+        assert!(write_checked(&(), 0, 0, &format!("{dir}/none.vpk"), std::iter::empty::<Result<(String, Blob), AppError>>()).is_err());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -734,7 +753,7 @@ pub(crate) mod tests {
         let d = std::env::temp_dir().join(format!("df_packing_case_{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let out = d.join("pak08_dir.vpk");
-        let o = write_checked(&(), 1, &out.display().to_string(), [Ok(("Models/A/B.vmdl_c".to_string(), vec![7u8, 8, 9]))]).unwrap();
+        let o = write_checked(&(), 1, 0, &out.display().to_string(), [Ok(("Models/A/B.vmdl_c".to_string(), vec![7u8, 8, 9]))]).unwrap();
         assert_eq!(o.files, 1);
         let v = VpkArchive::open(&out).unwrap();
         assert_eq!(v.entries().len(), 1);
@@ -772,7 +791,7 @@ pub(crate) mod tests {
         // write_checked: the later file wins and the count is the archive's.
         let out = d.join("pak03_dir.vpk");
         let files = [Ok(("Models/X.vmdl_c".to_string(), vec![1u8])), Ok(("models/x.vmdl_c".to_string(), vec![2u8]))];
-        let o = write_checked(&(), 2, &out.display().to_string(), files).unwrap();
+        let o = write_checked(&(), 2, 0, &out.display().to_string(), files).unwrap();
         assert_eq!(o.files, 1);
         let v = VpkArchive::open(&out).unwrap();
         assert_eq!(v.entries().len(), 1);

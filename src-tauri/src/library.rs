@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::error::AppError;
-use super::jobs::{self, run_blocking, Progress};
+use super::jobs::{self, run_blocking, Passes, Progress};
 #[cfg(test)]
 use super::seams;
 use super::{addons_dir, backups, deadlock_running, extra, held, is_same_file, modzip, open_archive, read_opened_again, saves, AppState};
@@ -80,13 +80,20 @@ fn zip_mod(job: &dyn Progress, dir: &str, id: &str, output: &Path) -> Result<u64
         return Err(AppError::user("pick another file than the mod itself"));
     }
     let count = files.len();
+    let bytes = files.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum::<u64>();
+    let passes = Passes::new(job, 1, bytes);
+    passes.at(0, 0, bytes);
     let files = files.into_iter().enumerate().map(|(i, p)| {
         let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         // A stop here is seen at the first piece of the file.
         let _ = job.step(i, count, &name);
         std::fs::File::open(&p).map_err(|e| format!("{name}: {e}")).map(|f| (name, f))
     });
-    let size = modzip::write_watched(output, files, || if job.stopped() { Err(AppError::cancelled()) } else { Ok(()) })?;
+    let go_on = |read: u64| {
+        passes.at(0, read, bytes);
+        job.still()
+    };
+    let size = modzip::write_watched(output, files, go_on)?;
     // The zip is there: too late to stop.
     let _ = job.step(count, count, "");
     Ok(size)
@@ -237,6 +244,8 @@ mod tests {
         let (r, events) = job_of(&h, "library_export", args, false);
         assert_eq!((events[0]["kind"].as_str(), events[0]["item"].as_str()), (Some("export"), Some("pak07_000.vpk")));
         assert_eq!((r.ok().as_u64().unwrap(), ended(&events)), (std::fs::metadata(&zip).unwrap().len(), (2, 2, "done")));
+        let bytes = events.last().unwrap()["bytes"].clone();
+        assert!(bytes[0].as_u64() > Some(0) && bytes[0] == bytes[1], "{bytes}");
         // Once it is there, a stop comes too late.
         assert!(zip_mod(&StopAt(2), on.to_str().unwrap(), "pak07_dir.vpk", &zip).is_ok());
         assert_eq!(names(&out), ["mod.zip"]);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { countLabel, countText, isShown, jobName, nextChange, percent, prune, reduce, SHOW_AFTER, stateText, tooLate, unsaid, wasCancelled } from "../src/lib/jobs.ts";
+import { countLabel, countText, isShown, jobName, nextChange, percent, prune, reduce, share, SHOW_AFTER, stateText, tooLate, unsaid, wasCancelled } from "../src/lib/jobs.ts";
 
 const ev = (id, done, total, over = false, item = `f${done}`, kind = "pack") => ({ id, kind, done, total, item: over ? "" : item, over });
 const run = (events, at = 0) => events.reduce((jobs, e) => reduce(jobs, e, at), []);
@@ -93,6 +93,16 @@ test("a total of 0 reads as gathering", () => {
   assert.equal(percent(j.done, j.total), null);
   assert.equal(countLabel({ ...j, done: 2, total: 8 }), "2 of 8");
   assert.equal(countLabel({ ...j, kind: "pack" }), "");
+});
+
+test("bytes move the bar while the count of files stands still", () => {
+  const MB = 1024 * 1024;
+  const at = (done) => ({ ...ev(1, 0, 2, false, "pak05_000.vpk", "export"), bytes: [done * MB, 880 * MB] });
+  const [j] = run([at(0), at(220)]);
+  assert.deepEqual([share(j), countLabel(j)], [25, "220.0 MB of 880.0 MB"]);
+  const [files] = run([ev(1, 1, 2)]);
+  assert.deepEqual([share(files), countLabel(files)], [50, "1 of 2"]);
+  assert.equal(share({ ...files, bytes: [0, 0] }), 50);
 });
 
 test("the answer of a cancelled command is told apart from an error", () => {

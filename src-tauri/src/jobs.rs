@@ -1,5 +1,6 @@
 //! Long work: jobs with an id, progress and cancel, and the threads that draw thumbnails.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::ControlFlow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -34,6 +35,9 @@ pub struct JobEvent {
     pub done: usize,
     pub total: usize,
     pub item: String,
+    /// How many bytes are done of all, where they are counted too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<(u64, u64)>,
     /// The last event of the job.
     pub over: bool,
     /// Said with the last event.
@@ -51,6 +55,17 @@ pub trait Progress: Sync {
         false
     }
 
+    /// How many bytes are done of `_total`: told with the next step.
+    fn bytes(&self, _done: u64, _total: u64) {}
+
+    /// Between two pieces of one file: tells how far it is, and ends the work when asked to.
+    fn still(&self) -> Result<(), AppError> {
+        if self.stopped() {
+            return Err(AppError::cancelled());
+        }
+        Ok(())
+    }
+
     /// `step`, for work that ends with an error.
     fn go_on(&self, done: usize, total: usize, item: &str) -> Result<(), AppError> {
         if self.step(done, total, item).is_break() {
@@ -64,6 +79,32 @@ pub trait Progress: Sync {
 impl Progress for () {
     fn step(&self, _: usize, _: usize, _: &str) -> ControlFlow<()> {
         ControlFlow::Continue(())
+    }
+}
+
+/// The bytes of work that goes through all its files several times: each time is an equal share.
+pub struct Passes<'a> {
+    pub job: &'a dyn Progress,
+    count: u64,
+    total: Cell<u64>,
+}
+
+impl<'a> Passes<'a> {
+    pub fn new(job: &'a dyn Progress, count: u64, total: u64) -> Passes<'a> {
+        Passes { job, count, total: Cell::new(total) }
+    }
+
+    /// For a total that is known only later.
+    pub fn set_total(&self, total: u64) {
+        self.total.set(total);
+    }
+
+    /// Pass `pass`, the first is 0, has done `done` of its `of` bytes.
+    pub fn at(&self, pass: u64, done: u64, of: u64) {
+        let (done, of) = if of == 0 { (1, 1) } else { (done.min(of), of) };
+        let (all, wide) = (self.total.get(), u128::from);
+        let done = (wide(pass) * wide(of) + wide(done)) * wide(all) / (wide(self.count) * wide(of));
+        self.job.bytes(done as u64, all);
     }
 }
 
@@ -83,7 +124,7 @@ impl Jobs {
         let cancel = Arc::new(AtomicBool::new(false));
         held(&self.running).insert(id, cancel.clone());
         tracing::info!(job = id, kind, "job started");
-        Job { id, kind, cancel, running: self.running.clone(), sink: Box::new(sink), last: Mutex::new((None, 0, 0)), outcome: None }
+        Job { id, kind, cancel, running: self.running.clone(), sink: Box::new(sink), last: Mutex::default(), outcome: None }
     }
 
     /// Asks job `id` to stop. `false` when there is no such job any more.
@@ -92,14 +133,24 @@ impl Jobs {
     }
 }
 
+/// A job's last step.
+#[derive(Default)]
+struct Last {
+    /// When the last event went.
+    told: Option<Instant>,
+    done: usize,
+    total: usize,
+    item: String,
+    bytes: Option<(u64, u64)>,
+}
+
 pub struct Job {
     id: u64,
     kind: &'static str,
     cancel: Arc<AtomicBool>,
     running: Running,
     sink: Box<dyn Fn(&JobEvent) + Send + Sync>,
-    /// When the last event went, and how far the job was at its last step.
-    last: Mutex<(Option<Instant>, usize, usize)>,
+    last: Mutex<Last>,
     /// Not known when the work broke off.
     outcome: Option<Outcome>,
 }
@@ -124,7 +175,8 @@ impl Job {
     }
 
     fn tell(&self, done: usize, total: usize, item: &str, outcome: Option<Outcome>) {
-        (self.sink)(&JobEvent { id: self.id, kind: self.kind, done, total, item: item.to_string(), over: outcome.is_some(), outcome });
+        let bytes = held(&self.last).bytes;
+        (self.sink)(&JobEvent { id: self.id, kind: self.kind, done, total, item: item.to_string(), bytes, over: outcome.is_some(), outcome });
     }
 }
 
@@ -133,17 +185,29 @@ impl Progress for Job {
         self.cancelled()
     }
 
+    fn bytes(&self, done: u64, total: u64) {
+        held(&self.last).bytes = Some((done, total));
+    }
+
+    fn still(&self) -> Result<(), AppError> {
+        let (done, total, item) = {
+            let last = held(&self.last);
+            (last.done, last.total, last.item.clone())
+        };
+        self.go_on(done, total, &item)
+    }
+
     fn step(&self, done: usize, total: usize, item: &str) -> ControlFlow<()> {
         if self.cancelled() {
             return ControlFlow::Break(());
         }
         let due = {
             let mut last = held(&self.last);
-            let news = total != last.2 || (total > 0 && done >= total && done != last.1);
-            let due = news || last.0.is_none_or(|t| t.elapsed() >= PACE);
-            (last.1, last.2) = (done, total);
+            let news = total != last.total || (total > 0 && done >= total && done != last.done);
+            let due = news || last.told.is_none_or(|t| t.elapsed() >= PACE);
+            (last.done, last.total, last.item) = (done, total, item.to_string());
             if due {
-                last.0 = Some(Instant::now());
+                last.told = Some(Instant::now());
             }
             due
         };
@@ -160,7 +224,10 @@ impl Progress for Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        let (_, done, total) = *held(&self.last);
+        let (done, total) = {
+            let last = held(&self.last);
+            (last.done, last.total)
+        };
         let outcome = self.outcome.unwrap_or(Outcome::Failed);
         tracing::info!(job = self.id, done, total, ?outcome, "job over");
         self.tell(done, total, "", Some(outcome));
@@ -361,6 +428,26 @@ mod tests {
         let told: Vec<_> = held(&events).iter().map(|e| (e.done, e.total)).collect();
         assert_eq!(told[0], (0, 0));
         assert!(told.contains(&(0, 4)) && told.contains(&(4, 4)), "{told:?}");
+    }
+
+    #[test]
+    fn bytes_move_while_one_file_is_worked_on() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let jobs = Jobs::default();
+        let job = jobs.start("test", heard(&events));
+        let passes = Passes::new(&job, 2, 100);
+        passes.at(0, 0, 100);
+        assert!(held(&events).is_empty(), "told with the step");
+        job.go_on(0, 2, "big").unwrap();
+        for (pass, done, of) in [(0, 100, 100), (1, 3, 6), (1, 9, 6), (1, 0, 0)] {
+            passes.at(pass, done, of);
+            std::thread::sleep(PACE);
+            job.still().unwrap();
+        }
+        let told: Vec<_> = held(&events).iter().map(|e| (e.item.clone(), e.done, e.bytes.unwrap())).collect();
+        assert_eq!(told, [0, 50, 75, 100, 100].map(|b| ("big".to_string(), 0, (b, 100))));
+        jobs.cancel(job.id());
+        assert_eq!(job.still(), Err(AppError::cancelled()));
     }
 
     #[test]

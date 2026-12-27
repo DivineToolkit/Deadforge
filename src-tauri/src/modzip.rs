@@ -342,14 +342,14 @@ fn clean(imports: &Path) {
 /// Gives the size of the zip.
 #[cfg(test)]
 pub fn write<R: Read>(out: &Path, files: impl IntoIterator<Item = Result<(String, R), String>>) -> Result<u64, String> {
-    write_watched(out, files, || Ok(()))
+    write_watched(out, files, |_| Ok(()))
 }
 
-/// [`write`] that asks `go_on` before each piece; an error from it ends the zip.
+/// [`write`] that tells `go_on` before each piece how many bytes of the files it has read; an error from it ends the zip.
 pub fn write_watched<R: Read, E: From<String>>(
     out: &Path,
     files: impl IntoIterator<Item = Result<(String, R), String>>,
-    go_on: impl FnMut() -> Result<(), E>,
+    go_on: impl FnMut(u64) -> Result<(), E>,
 ) -> Result<u64, E> {
     let said = |e: std::io::Error| format!("{}: {e}", out.display());
     // What an earlier version left of this zip when it was cut off.
@@ -370,10 +370,11 @@ fn store<R: Read, E: From<String>>(
     files: impl IntoIterator<Item = Result<(String, R), String>>,
     most: u64,
     said: impl Fn(std::io::Error) -> String,
-    mut go_on: impl FnMut() -> Result<(), E>,
+    mut go_on: impl FnMut(u64) -> Result<(), E>,
 ) -> Result<u64, E> {
     let (mut list, mut count, mut at) = (Vec::new(), 0u16, 0u64);
     let mut piece = vec![0; 1 << 20];
+    let mut read = 0;
     for file in files {
         let (name, mut from) = file?;
         let head = at;
@@ -387,7 +388,7 @@ fn store<R: Read, E: From<String>>(
         at += 30 + name.len() as u64;
         let (mut size, mut crc) = (0u64, crc32fast::Hasher::new());
         loop {
-            go_on()?;
+            go_on(read)?;
             let n = match from.read(&mut piece) {
                 Ok(0) => break,
                 Ok(n) => n,
@@ -395,6 +396,7 @@ fn store<R: Read, E: From<String>>(
                 Err(e) => return Err(format!("{name}: {e}").into()),
             };
             size += n as u64;
+            read += n as u64;
             if at + size >= most {
                 return Err("the mod is too big for a zip (over 4 GB)".to_string().into());
             }
@@ -453,14 +455,14 @@ mod tests {
     fn a_zip_is_written_byte_for_byte_as_before() {
         let files: [(&str, &[u8]); 2] = [("pak01_dir.vpk", b"hello vpk"), ("p\u{e4}k02_dir.vpk", b"")];
         let mut z = Cursor::new(Vec::new());
-        let n = store(&mut z, files.map(|(n, b)| Ok((n.to_string(), b))), MOST, |e| e.to_string(), || Ok::<_, String>(())).unwrap();
+        let n = store(&mut z, files.map(|(n, b)| Ok((n.to_string(), b))), MOST, |e| e.to_string(), |_| Ok::<_, String>(())).unwrap();
         let z = z.into_inner();
         assert_eq!((n, z.len(), crc32fast::hash(&z)), (z.len() as u64, 237, 0x1ee0_ae34));
     }
 
     #[test]
     fn a_zip_over_its_limit_or_with_an_unreadable_file_is_refused() {
-        let put = |files: Vec<Result<(String, &[u8]), String>>| store(&mut Cursor::new(Vec::new()), files, 100, |e| e.to_string(), || Ok::<_, String>(()));
+        let put = |files: Vec<Result<(String, &[u8]), String>>| store(&mut Cursor::new(Vec::new()), files, 100, |e| e.to_string(), |_| Ok::<_, String>(()));
         assert!(put(vec![Ok(("a".into(), &[1; 50]))]).is_ok());
         assert_eq!(put(vec![Ok(("a".into(), &[1; 50])), Ok(("b".into(), &[1; 50]))]).unwrap_err(), "the mod is too big for a zip (over 4 GB)");
         assert_eq!(put(vec![Ok(("a".into(), &[1; 5])), Err("gone".into())]).unwrap_err(), "gone");
@@ -481,7 +483,8 @@ mod tests {
         // Three pieces and the end of the file.
         for stop in 0..4 {
             let mut asked = 0;
-            let go_on = || {
+            let go_on = |read: u64| {
+                assert_eq!(read, asked << 20);
                 asked += 1;
                 if asked > stop {
                     Err("stopped".to_string())

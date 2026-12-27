@@ -1,4 +1,4 @@
-import { cancelJob, countLabel, jobName, percent, stateText, useJobs } from "../lib/jobs";
+import { cancelJob, countLabel, jobName, share, stateText, useJobs } from "../lib/jobs";
 
 /** The running jobs, below the page. */
 export default function JobBar() {
@@ -13,7 +13,7 @@ export default function JobBar() {
               {stateText(j)}
             </div>
           );
-        const p = percent(j.done, j.total);
+        const p = share(j);
         return (
           <div key={j.id} className="jobbar-row">
             <b>{jobName(j.kind)}</b>

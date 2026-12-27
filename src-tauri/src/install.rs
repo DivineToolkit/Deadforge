@@ -14,7 +14,7 @@ use tauri::{Manager, State};
 use super::effect_names::Omit;
 use super::error::AppError;
 use super::game::{mark, Mark};
-use super::jobs::Progress;
+use super::jobs::{Passes, Progress};
 #[cfg(test)]
 use super::seams;
 use super::{backups, effect_copy, effect_names, extra, held, is_same_file, is_zero, jobs, modzip, open_archive, saves, stock, AppState, EditCounts, Edits};
@@ -45,6 +45,7 @@ thread_local! {
 /// Write `out` from the opened VPK's files plus the edits (edits win), or just the edits,
 /// then read it back: a pack that does not open or fails its checksums is worse than none.
 /// `omit` leaves out effects, or with `true` the mod's own UI images and voice (not the edits).
+#[cfg(test)]
 pub(crate) fn write_pack(
     job: &dyn Progress,
     out: &Path,
@@ -53,13 +54,18 @@ pub(crate) fn write_pack(
     only_edits: bool,
     omit: impl Into<Omit>,
 ) -> Result<(usize, usize, u64), AppError> {
-    write_pack_noted(job, out, layers, edits, only_edits, omit, |_| (), |tmp| std::fs::rename(tmp, out).map_err(|e| format!("{}: {e}", out.display())))
+    write_pack_noted(&Passes::new(job, 2, 0), out, layers, edits, only_edits, omit, |_| (), over(out))
+}
+
+/// Moves a finished pack to `out`.
+fn over(out: &Path) -> impl FnOnce(&Path) -> Result<(), String> + '_ {
+    move |tmp| std::fs::rename(tmp, out).map_err(|e| format!("{}: {e}", out.display()))
 }
 
 /// `write_pack` that shows the checked pack to `note`, and moves it into place with `place`.
 #[expect(clippy::too_many_arguments, reason = "each is one choice of a pack")]
 fn write_pack_noted(
-    job: &dyn Progress,
+    passes: &Passes,
     out: &Path,
     layers: &Layers,
     edits: impl IntoIterator<Item = (String, impl Into<Blob>)>,
@@ -68,20 +74,23 @@ fn write_pack_noted(
     note: impl FnOnce(&VpkArchive),
     place: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(usize, usize, u64), AppError> {
-    let omit = omit.into();
+    let (job, omit) = (passes.job, omit.into());
     // Edits are compared with the game's lowercase paths; spellings that differ by case merge here.
     let edits: dl_workspace::Files = edits.into_iter().map(|(p, b)| (dl_workspace::game_path(&p), b.into())).collect();
+    let size = dl_workspace::mod_size(layers, &edits, only_edits);
+    passes.set_total(size);
     let (edited, total) = (std::cell::Cell::new(0), std::cell::Cell::new(0));
     // `look`: only to see what there is.
     let list = |look: bool| {
         edited.set(0);
         let skip = |game: &VpkArchive, entry: VpkEntry<'_>, data: &[u8], edited: bool| stock::skip(game, entry, data, omit.media && !edited);
         let (job, edited, total, omit) = (job, &edited, &total, &omit);
-        let next = move |i: usize, count: usize, path: &str| {
+        let next = move |i: usize, count: usize, read: u64, path: &str| {
             total.set(count);
             if look {
                 job.go_on(0, 0, path)
             } else {
+                passes.at(0, read, size);
                 job.go_on(i, count, path)
             }
         };
@@ -99,14 +108,17 @@ fn write_pack_noted(
         let sizes = list(true).map(|f| f.map(|(p, b)| (p, b.len() as u64))).collect::<Result<Vec<_>, _>>()?;
         dl_workspace::fits(sizes.iter().map(|(p, size)| (p.as_str(), *size)))?;
     }
-    let go_on = || job.go_on(total.get(), total.get(), "");
+    let go_on = |done: u64, of: u64| {
+        passes.at(1, done, of);
+        job.go_on(total.get(), total.get(), "")
+    };
     let count = dl_workspace::write_pack_watched(out, list(false), go_on, |pack, tmp| {
         #[cfg(test)]
         if FAIL_READBACK.with(std::cell::Cell::get) {
             return Err(AppError::from("forced read-back failure"));
         }
         // The last moment to stop: from here on the pack is noted and placed.
-        go_on()?;
+        go_on(1, 1)?;
         note(&pack);
         drop(pack);
         #[cfg(test)]
@@ -166,8 +178,8 @@ impl Plan {
     }
 
     /// Writes it to `out`: how many files it has, how many of them are edited, and its size.
-    fn write(self, job: &dyn Progress, out: &Path) -> Result<(usize, usize, u64), AppError> {
-        write_pack(job, out, &self.layers, self.edits, self.only_edits, self.omit)
+    fn write(self, passes: &Passes, out: &Path) -> Result<(usize, usize, u64), AppError> {
+        write_pack_noted(passes, out, &self.layers, self.edits, self.only_edits, self.omit, |_| (), over(out))
     }
 }
 
@@ -195,7 +207,7 @@ fn pack_to_vpk(state: &State<AppState>, job: &dyn Progress, output: String, only
     }
     let plan = Plan::new(layers, &state.edits(), only_edits, leave)?;
     let (left_out, unplayed, other_data) = (plan.left_out, plan.omit.effects.len(), plan.omit.other_data);
-    let (files, edited, bytes) = plan.write(job, out)?;
+    let (files, edited, bytes) = plan.write(&Passes::new(job, 2, 0), out)?;
     Ok(PackResult { path: output, files, edited, bytes, left_out, unplayed, other_data })
 }
 
@@ -253,9 +265,14 @@ pub(crate) fn export_zip(
     let (left_out, unplayed, other_data) = (plan.left_out, plan.omit.effects.len(), plan.omit.other_data);
     let scratch = dl_workspace::Scratch::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
     let tmp = scratch.path().join(&pak);
-    let (files, edited, _) = plan.write(job, &tmp)?;
+    let passes = Passes::new(job, 3, 0);
+    let (files, edited, _) = plan.write(&passes, &tmp)?;
     let file = std::fs::File::open(&tmp).map_err(|e| e.to_string())?;
-    let go_on = || if job.stopped() { Err(AppError::cancelled()) } else { Ok(()) };
+    let size = file.metadata().map_or(0, |m| m.len());
+    let go_on = |read: u64| {
+        passes.at(2, read, size);
+        job.still()
+    };
     let bytes = modzip::write_watched(Path::new(&output), [Ok((pak, file))], go_on)?;
     Ok(DmmExport { path: output, files, edited, bytes, left_out, unplayed, other_data })
 }
@@ -599,7 +616,7 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
         old = backups::put_over(tmp, &at.out, at.seen, copy.as_deref(), &mut late).map_err(|e| format!("{}: {e}", at.out.display()))?;
         Ok(())
     };
-    let wrote = write_pack_noted(job, &at.out, &layers, plan.edits, plan.only_edits, plan.omit, note, place);
+    let wrote = write_pack_noted(&Passes::new(job, 2, 0), &at.out, &layers, plan.edits, plan.only_edits, plan.omit, note, place);
     let (files, edited, bytes) = wrote.map_err(|e| if late.is_empty() { e } else { backups::with_late(e.into(), &late).into() })?;
 
     let mut left = None;

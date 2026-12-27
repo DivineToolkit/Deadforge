@@ -2,6 +2,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { call, showError } from "./call.ts";
+import { mb } from "./pack.ts";
 
 /** The `job` event, as the backend sends it. */
 export type JobEvent = {
@@ -10,6 +11,8 @@ export type JobEvent = {
   done: number;
   total: number;
   item: string;
+  /** Done and all, where bytes are counted too. */
+  bytes?: [number, number];
   over: boolean;
   /** With the last event. */
   outcome?: "done" | "failed" | "cancelled";
@@ -24,6 +27,7 @@ export type Job = {
   done: number;
   total: number;
   item: string;
+  bytes?: [number, number];
   state: "running" | Outcome;
   /** Cancel was pressed. */
   stopping: boolean;
@@ -53,10 +57,13 @@ export const countText = (done: number, total: number) =>
   total > 0 ? `${Math.min(done, total).toLocaleString()} of ${total.toLocaleString()}` : "";
 
 /** A total of 0: the files are still being found. */
-export const countLabel = (j: Job) => countText(j.done, j.total) || (j.kind === "extract" ? "gathering" : "");
+export const countLabel = (j: Job) => (j.bytes?.[1] ? `${mb(j.bytes[0])} of ${mb(j.bytes[1])}` : "") || countText(j.done, j.total) || (j.kind === "extract" ? "gathering" : "");
 
 /** `null` while the total is not known. */
 export const percent = (done: number, total: number) => (total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : null);
+
+/** Of a running job: by its bytes where they are known. */
+export const share = (j: Job) => (j.bytes?.[1] ? percent(...j.bytes) : percent(j.done, j.total));
 
 export const stateText = (j: Job) =>
   j.state === "failed" && j.reason
@@ -75,7 +82,7 @@ export function reduce(jobs: Job[], e: JobEvent, now: number): Job[] {
   // A step that was overtaken.
   if (old && !e.over && e.total === old.total && e.done < old.done) return jobs;
   let job: Job = old ?? { id: e.id, kind: e.kind, done: 0, total: 0, item: "", state: "running", stopping: false, since: now, endedAt: null };
-  job = { ...job, done: Math.max(e.done, e.total === job.total ? job.done : 0), total: e.total, item: e.item };
+  job = { ...job, done: Math.max(e.done, e.total === job.total ? job.done : 0), total: e.total, item: e.item, bytes: e.bytes };
   if (e.over) {
     const all = job.total > 0 && job.done >= job.total;
     job = end(job, e.outcome ?? (all ? "done" : job.stopping ? "cancelled" : "ended"), now);

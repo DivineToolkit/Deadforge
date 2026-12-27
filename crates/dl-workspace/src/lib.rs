@@ -20,7 +20,7 @@ mod unpack;
 pub use blobs::BlobStore;
 pub use history::{History, LEVELS};
 pub use listing::{list_dir, overview, search, DirResult, EntryInfo, FolderRow, KindStat, LayerInfo, SearchResult, VpkOverview};
-pub use pack::{fits, game_path, mod_files, mod_fits, write_pack, write_pack_watched, PackError, PackFile};
+pub use pack::{fits, game_path, mod_files, mod_fits, mod_size, write_pack, write_pack_watched, PackError, PackFile};
 pub use scratch::{left_behind, sweep, Scratch};
 pub use shared::Shared;
 pub use unpack::{unpack, UnpackError};

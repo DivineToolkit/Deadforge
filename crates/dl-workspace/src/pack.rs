@@ -69,6 +69,12 @@ pub fn mod_fits(layers: &Layers, edits: &Files, only_edits: bool) -> bool {
     fits(own.iter().map(|(p, e)| (p.as_str(), e.size())).chain(edits.iter().map(|(p, b)| (p.as_str(), b.len() as u64)))).is_ok()
 }
 
+/// How many bytes [`mod_files`] reads.
+pub fn mod_size(layers: &Layers, edits: &Files, only_edits: bool) -> u64 {
+    let own: u64 = own(layers, edits, only_edits).iter().map(|(_, e)| e.size()).sum();
+    own + edits.values().map(|b| b.len() as u64).sum::<u64>()
+}
+
 enum Source<'a> {
     Mod(VpkEntry<'a>),
     Edit(&'a Blob),
@@ -76,13 +82,14 @@ enum Source<'a> {
 
 /// The mod's files, unless `only_edits` or the game itself is open, then `edits`, whose keys are [`game_path`]s.
 /// Files equal to the game's are left out, and those `skip` (game, its entry, bytes, edited) calls equal.
-/// Each file is read when it is asked for, after `next` was told its number, how many there are and its path.
+/// Each file is read when it is asked for, after `next` was told its number, how many there are, the bytes read before it
+/// and its path.
 pub fn mod_files<'a, E: From<VpkError> + 'a>(
     layers: &'a Layers,
     edits: &'a Files,
     only_edits: bool,
     skip: impl Fn(&VpkArchive, VpkEntry<'_>, &[u8], bool) -> bool + 'a,
-    next: impl Fn(usize, usize, &str) -> Result<(), E> + 'a,
+    next: impl Fn(usize, usize, u64, &str) -> Result<(), E> + 'a,
 ) -> impl Iterator<Item = Result<PackFile, E>> + 'a {
     let (top, direct) = (layers.top(), layers.opened_game());
     let game = if direct { Some(top) } else { layers.base() };
@@ -94,8 +101,13 @@ pub fn mod_files<'a, E: From<VpkError> + 'a>(
     let own = own(layers, edits, only_edits);
     let count = own.len() + edits.len();
     let all = own.into_iter().map(|(p, e)| (p, Source::Mod(e))).chain(edits.iter().map(|(p, b)| (p.clone(), Source::Edit(b))));
-    let read = move |(i, (path, from)): (usize, (String, Source<'a>))| -> Result<Option<PackFile>, E> {
-        next(i, count, &path)?;
+    let mut before = 0;
+    let mut read = move |(i, (path, from)): (usize, (String, Source<'a>))| -> Result<Option<PackFile>, E> {
+        next(i, count, before, &path)?;
+        before += match &from {
+            Source::Mod(e) => e.size(),
+            Source::Edit(b) => b.len() as u64,
+        };
         let f = match from {
             Source::Mod(e) => PackFile { path, bytes: top.read(e)?.into(), edited: false },
             Source::Edit(b) => PackFile { path, bytes: b.clone(), edited: true },
@@ -136,14 +148,15 @@ pub fn write_pack<E: From<PackError>>(
     files: impl IntoIterator<Item = Result<(String, Blob), E>>,
     place: impl FnOnce(VpkArchive, &Path) -> Result<(), E>,
 ) -> Result<usize, E> {
-    write_pack_watched(out, files, || Ok(()), place)
+    write_pack_watched(out, files, |_, _| Ok(()), place)
 }
 
-/// [`write_pack`] that asks `go_on` before each piece it reads back; an error from it ends the pack.
+/// [`write_pack`] that tells `go_on` before each piece it reads back how many bytes it has read of all; an error from it
+/// ends the pack.
 pub fn write_pack_watched<E: From<PackError>>(
     out: &Path,
     files: impl IntoIterator<Item = Result<(String, Blob), E>>,
-    mut go_on: impl FnMut() -> Result<(), E>,
+    mut go_on: impl FnMut(u64, u64) -> Result<(), E>,
     place: impl FnOnce(VpkArchive, &Path) -> Result<(), E>,
 ) -> Result<usize, E> {
     out.file_name().and_then(|n| n.to_str()).ok_or(PackError::Name)?;
@@ -171,8 +184,11 @@ pub fn write_pack_watched<E: From<PackError>>(
     if back.entries().len() != paths.len() {
         return Err(PackError::Missing { held: back.entries().len(), of: paths.len() }.into());
     }
+    let all = back.entries().iter().map(|e| e.size()).sum();
+    let mut before = 0;
     for e in back.entries() {
-        verify(&back, e, &mut go_on)?;
+        verify(&back, e, &mut |at| go_on(before + at, all))?;
+        before += e.size();
     }
     place(back, &tmp)?;
     Ok(paths.len())
@@ -181,11 +197,11 @@ pub fn write_pack_watched<E: From<PackError>>(
 /// How much of a file is read back at once.
 const PIECE: u64 = 4 << 20;
 
-/// Reads a file of `pack` and checks its checksum, asking `go_on` before each piece.
-fn verify<E: From<PackError>>(pack: &VpkArchive, e: VpkEntry<'_>, go_on: &mut impl FnMut() -> Result<(), E>) -> Result<(), E> {
+/// Reads a file of `pack` and checks its checksum, telling `go_on` before each piece where it starts.
+fn verify<E: From<PackError>>(pack: &VpkArchive, e: VpkEntry<'_>, go_on: &mut impl FnMut(u64) -> Result<(), E>) -> Result<(), E> {
     let mut sum = crc32fast::Hasher::new();
     for at in (0..e.size().max(1)).step_by(PIECE as usize) {
-        go_on()?;
+        go_on(at)?;
         sum.update(&pack.read_range(e, at, PIECE).map_err(PackError::Check)?);
     }
     let actual = sum.finalize();
@@ -242,7 +258,7 @@ mod tests {
     }
 
     fn listed(l: &Layers, edits: &Files, only: bool) -> Vec<(String, Vec<u8>, bool)> {
-        let files = mod_files(l, edits, only, |_, _, b, _| b == b"as good as stock", |_, _, _| Ok::<_, VpkError>(()));
+        let files = mod_files(l, edits, only, |_, _, b, _| b == b"as good as stock", |_, _, _, _| Ok::<_, VpkError>(()));
         files.map(|f| f.map(|f| (f.path, f.bytes.to_vec(), f.edited)).unwrap()).collect()
     }
 
@@ -271,8 +287,8 @@ mod tests {
         let l = layers(&d);
         let edits: Files = [("d.txt".to_string(), Blob::from_static(b"new d"))].into();
         let told = std::cell::RefCell::new(Vec::new());
-        let next = |i: usize, of: usize, p: &str| {
-            told.borrow_mut().push((i, of, p.to_string()));
+        let next = |i: usize, of: usize, read: u64, p: &str| {
+            told.borrow_mut().push((i, of, read, p.to_string()));
             if i == 3 {
                 Err(VpkError::Truncated)
             } else {
@@ -284,8 +300,14 @@ mod tests {
         assert!(matches!(&files[..], [Ok(a), Ok(c), Err(VpkError::Truncated), Ok(_)] if a.path == "a.txt" && c.path == "c.txt"));
         assert_eq!(
             told.into_inner(),
-            [(0, 5, "a.txt"), (1, 5, "b.txt"), (2, 5, "c.txt"), (3, 5, "e.txt"), (4, 5, "d.txt")].map(|(i, n, p)| (i, n, p.to_string()))
+            [(0, 5, 0, "a.txt"), (1, 5, 5, "b.txt"), (2, 5, 11, "c.txt"), (3, 5, 27, "e.txt"), (4, 5, 27, "d.txt")].map(|(i, n, read, p)| (
+                i,
+                n,
+                read,
+                p.to_string()
+            ))
         );
+        assert_eq!(mod_size(&l, &edits, false), 5 + 6 + 16 + 16 + 5);
         assert!(mod_fits(&l, &edits, false));
     }
 
@@ -342,10 +364,10 @@ mod tests {
         // Three pieces, one, and one for the empty file.
         let files = || [("a.bin", vec![7; 2 * PIECE as usize + 1]), ("b.txt", vec![1]), ("c.txt", vec![])].map(|(p, b)| Ok((p.to_string(), Blob::from(b))));
         let pack = |stop: usize| {
-            let mut asked = 0;
-            let go_on = || {
-                asked += 1;
-                if asked > stop {
+            let mut asked = Vec::new();
+            let go_on = |done: u64, of: u64| {
+                asked.push((done, of));
+                if asked.len() > stop {
                     Err("stopped".to_string())
                 } else {
                     Ok(())
@@ -355,10 +377,12 @@ mod tests {
             (made, asked)
         };
         for stop in 0..5 {
-            assert_eq!(pack(stop), (Err("stopped".into()), stop + 1));
+            let (made, asked) = pack(stop);
+            assert_eq!((made, asked.len()), (Err("stopped".into()), stop + 1));
             assert_eq!((std::fs::read(&out).unwrap(), d.names()), (b"old".to_vec(), vec!["pak01_dir.vpk".to_string()]));
         }
-        assert_eq!(pack(5), (Ok(3), 5));
+        let all = 2 * PIECE + 2;
+        assert_eq!(pack(5), (Ok(3), [0, PIECE, 2 * PIECE, all - 1, all].map(|done| (done, all)).to_vec()));
     }
 
     #[test]
@@ -370,7 +394,7 @@ mod tests {
         let at = d.0.join("x_dir.vpk");
         let check = || {
             let pack = VpkArchive::open(&at).unwrap();
-            let made = verify(&pack, pack.get("a.bin").unwrap(), &mut || Ok::<_, PackError>(()));
+            let made = verify(&pack, pack.get("a.bin").unwrap(), &mut |_| Ok::<_, PackError>(()));
             made.map_err(|e| e.to_string())
         };
         assert_eq!(check(), Ok(()));
