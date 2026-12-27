@@ -320,7 +320,21 @@ impl Default for Look {
 }
 
 /// The names the page's character shading reads.
-const EXTRA_INTS: [&str; 3] = ["F_USE_NPR_LIGHTING", "F_DISABLE_NPR_OUTLINE", "F_NO_SPECULAR_AT_FULL_ROUGHNESS"];
+const EXTRA_INTS: [&str; 6] = [
+    "F_USE_NPR_LIGHTING",
+    "F_DISABLE_NPR_OUTLINE",
+    "F_NO_SPECULAR_AT_FULL_ROUGHNESS",
+    "F_CLOAK",
+    SOLID,
+    // The page only says that it does not follow it.
+    "F_USE_FRONT_FACE_NORMALS_FOR_BACK_FACES",
+];
+/// An outline that multiplies what is behind it by its tint, a stored sRGB colour, and how much of the painted colour that takes.
+const SOLID: &str = "F_SOLID_COLOR_OUTLINE";
+const SOLID_TINT: &str = "g_vSolidOutlineTint1";
+const SOLID_PAINT: &str = "g_fSolidOutlineVertexColorTint1";
+/// What a glass that is no metal reflects, seen straight on.
+const REFLECTS: &str = "g_flGlassReflectance1";
 /// Of the outline, when the material sets its own.
 const THICKNESS: &str = "g_flOverrideNprOutlineThickness1";
 const EXTRA_VECTORS: [&str; 2] = ["TextureNprOutlineMask1", "TextureRimLightMask1"];
@@ -626,6 +640,9 @@ fn look(m: &Material) -> Look {
             .filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into())))
             .chain(p.on("F_OVERRIDE_NPR_OUTLINE").then(|| (THICKNESS.to_string(), json!([p.float(THICKNESS).unwrap_or(0.2)]))))
             .chain((character && p.on("F_GLASS")).then(|| (SEEN.to_string(), json!(seen_through(&p)))))
+            .chain((character && p.on("F_GLASS")).then(|| (REFLECTS.to_string(), json!([p.float(REFLECTS).unwrap_or(0.04)]))))
+            .chain(p.on(SOLID).then(|| (SOLID_TINT.to_string(), json!(p.settled(SOLID_TINT).unwrap_or([0.1; 3])))))
+            .chain(p.on(SOLID).then(|| (SOLID_PAINT.to_string(), json!([p.float(SOLID_PAINT).unwrap_or(0.0)]))))
             .chain(share.map(|s| (SHARE.to_string(), json!([s]))))
             .collect(),
         pictures,
@@ -1636,6 +1653,19 @@ mod tests {
         assert_eq!(seen(&[])[SEEN], json!([0.075_f32, 0.005_f32, 0.005_f32, 0.5]));
         let set = [("g_flCloakFactor1", 0.5), ("g_flCloakRefractAmount1", 0.25), ("g_flCloakBlurAmount1", 0.5), ("g_flCloakBlurFactorMaxRoughness1", 0.25)];
         assert_eq!(seen(&set)[SEEN], json!([0.125, 0.5, 0.125, 0.5]));
+        let reflects = |set: &[(&str, f32)]| seen(set)[REFLECTS].clone();
+        assert_eq!((reflects(&[]), reflects(&[(REFLECTS, 0.5)])), (json!([0.04_f32]), json!([0.5])));
+        // So does the tint of a solid outline; a stored colour stays as it is.
+        let solid = |on, floats: &[(&str, f32)], vectors: &[(&str, [f32; 4])]| {
+            let ints = [("F_USE_NPR_LIGHTING", 1), (SOLID, on), ("F_CLOAK", 1)];
+            made(material("pbr.vfx", &ints, floats, vectors, &[]), &[]).at("extras/source2").clone()
+        };
+        let x = solid(1, &[(SOLID_PAINT, 0.25)], &[(SOLID_TINT, [0.5, 0.25, 1.0, 0.0])]);
+        assert_eq!((&x["vectors"][SOLID_TINT], &x["vectors"][SOLID_PAINT]), (&json!([0.5, 0.25, 1.0]), &json!([0.25])));
+        assert_eq!((&x["ints"][SOLID], &x["ints"]["F_CLOAK"]), (&json!(1), &json!(1)));
+        let x = solid(1, &[], &[]);
+        assert_eq!((&x["vectors"][SOLID_TINT], &x["vectors"][SOLID_PAINT]), (&json!([0.1_f32, 0.1_f32, 0.1_f32]), &json!([0.0])));
+        assert!(solid(0, &[], &[(SOLID_TINT, [0.5; 4])])["vectors"][SOLID_TINT].is_null());
         // The outline's thickness counts with its flag only.
         let thick = |on, set: &[(&str, f32)]| {
             let ints = [("F_USE_NPR_LIGHTING", 1), ("F_OVERRIDE_NPR_OUTLINE", on)];
