@@ -1,14 +1,16 @@
 //! The physics page's commands, and the tuned model kept until packed. The work is in `dl_model::physics`.
 
 use dl_model::phys_add::{self, AddInfo, Output};
-use dl_model::physics::{bones_to_add_to, build, phys_dynamic, read_info, PhysApplied, PhysInfo};
-pub(crate) use dl_model::physics::{donor_models, tune, PhysSettings};
+use dl_model::physics::{build, list_models, read_info, PhysApplied, PhysInfo, PhysModel};
 #[cfg(test)]
-pub(crate) use dl_model::physics::{group_ids, GroupSetting};
-use serde::Serialize;
-use tauri::State;
+pub(crate) use dl_model::physics::{donor_models, group_ids, GroupSetting};
+pub(crate) use dl_model::physics::{tune, PhysSettings};
+use tauri::ipc::Response;
+use tauri::{AppHandle, Manager, Runtime, State};
 
-use super::{open_archive, AppState};
+use super::error::AppError;
+use super::jobs::run_blocking;
+use super::{open_archive, view, AppState};
 use dl_workspace::{Kind, View};
 
 /// A tuned physics model kept until packed: the rebuilt file and the settings that made it.
@@ -36,16 +38,17 @@ pub(crate) enum NotTuned {
 /// Physics tuned with `settings` again, on the model as the edits before physics now leave it.
 pub(crate) fn retune(v: &View, path: &str, settings: &PhysSettings) -> Result<Option<PhysEdit>, NotTuned> {
     let bytes = model_of(v, path).map_err(NotTuned::Unread)?;
-    let donors = if settings.builds() { donor_models(v.layers().base().unwrap_or(v.layers().top())) } else { Vec::new() };
-    Ok(tune(bytes, settings, &donors).map_err(|e| NotTuned::NoFit(e.into()))?.map(|(bytes, a)| PhysEdit {
+    Ok(tune(bytes, settings, &settings.donors(v.layers())).map_err(|e| NotTuned::NoFit(e.into()))?.map(|(bytes, a)| PhysEdit {
         bytes: bytes.into(),
         settings: settings.clone(),
         skipped: a.skipped,
     }))
 }
 
-fn current_model(path: &str, state: &State<AppState>) -> Result<Vec<u8>, String> {
-    model_of(&super::view(state)?, path)
+impl From<dl_model::Error> for AppError {
+    fn from(e: dl_model::Error) -> AppError {
+        AppError::refused(e.to_string())
+    }
 }
 
 /// What the page is told about the tuning already kept.
@@ -53,140 +56,91 @@ fn saved(edit: &Option<PhysEdit>) -> Option<(&PhysSettings, usize)> {
     edit.as_ref().map(|e| (&e.settings, e.skipped))
 }
 
-/// `bytes` with the added physics of `s` (if any), for reading only: nothing here is saved.
-fn with_added(bytes: Vec<u8>, s: &PhysSettings, state: &State<AppState>) -> Result<Vec<u8>, String> {
-    if !s.builds() {
-        return Ok(bytes);
+/// The physics of the model at `path` with what `settings` adds to it, for reading only: nothing here is saved.
+fn read(state: &State<AppState>, path: &str, settings: Option<&PhysSettings>) -> Result<PhysInfo, AppError> {
+    let edit = state.edits().phys_edits.get(path).cloned();
+    let v = view(state)?;
+    let mut bytes = model_of(&v, path)?;
+    phys_add::one_physics(&bytes)?;
+    if let Some(s) = settings.or(edit.as_ref().map(|e| &e.settings)) {
+        bytes = build(bytes, s, &s.donors(v.layers()), Output::Preview)?;
     }
-    let layers = open_archive(state)?;
-    Ok(build(bytes, s, &donor_models(layers.base().unwrap_or(layers.top())), Output::Preview)?)
+    Ok(read_info(path, &bytes, saved(&edit))?)
 }
 
 /// The physics of a model, as the game has it (the original numbers) plus any saved tuning.
-#[tauri::command(async)]
-pub fn phys_read(path: String, state: State<AppState>) -> Result<PhysInfo, String> {
-    let edit = state.edits().phys_edits.get(&path).cloned();
-    let mut bytes = current_model(&path, &state)?;
-    phys_add::one_physics(&bytes)?;
-    if let Some(e) = &edit {
-        bytes = with_added(bytes, &e.settings, &state)?;
-    }
-    Ok(read_info(&path, &bytes, saved(&edit))?)
+#[tauri::command]
+pub async fn phys_read<R: Runtime>(app: AppHandle<R>, path: String) -> Result<PhysInfo, AppError> {
+    run_blocking(move || read(&app.state(), &path, None)).await
 }
 
 /// The physics with bones added (nothing is saved): for the live preview.
-#[tauri::command(async)]
-pub fn phys_preview(path: String, settings: PhysSettings, state: State<AppState>) -> Result<PhysInfo, String> {
-    let bytes = current_model(&path, &state)?;
-    phys_add::one_physics(&bytes)?;
-    let bytes = with_added(bytes, &settings, &state)?;
-    let edit = state.edits().phys_edits.get(&path).cloned();
-    Ok(read_info(&path, &bytes, saved(&edit))?)
+#[tauri::command]
+pub async fn phys_preview<R: Runtime>(app: AppHandle<R>, path: String, settings: PhysSettings) -> Result<PhysInfo, AppError> {
+    run_blocking(move || read(&app.state(), &path, Some(&settings))).await
 }
 
 /// The model's own bones and body shapes, to add physics to.
-#[tauri::command(async)]
-pub fn phys_bones(path: String, state: State<AppState>) -> Result<AddInfo, String> {
-    Ok(phys_add::offer(&current_model(&path, &state)?)?)
-}
-
-#[derive(Serialize)]
-pub struct PhysModel {
-    path: String,
-    /// Simulated points (0 = no physics).
-    dynamic: usize,
-    /// "mod" (in the opened VPK or replaced) or "game".
-    origin: &'static str,
-    /// Why the model is not read.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
+#[tauri::command]
+pub async fn phys_bones<R: Runtime>(app: AppHandle<R>, path: String) -> Result<AddInfo, AppError> {
+    run_blocking(move || {
+        let bytes = model_of(&view(&app.state::<AppState>())?, &path)?;
+        Ok::<_, AppError>(phys_add::offer(&bytes)?)
+    })
+    .await
 }
 
 /// Models to tune or add physics to: the opened mod's own (and replaced ones), plus with `game` the
 /// heroes' main models from the game.
-#[tauri::command(async)]
-pub fn phys_models(game: bool, state: State<AppState>) -> Result<Vec<PhysModel>, String> {
-    let layers = open_archive(&state)?;
-    let mut paths: Vec<(String, &'static str)> =
-        layers.top().entries().iter().map(|e| e.path().to_owned()).filter(|p| p.ends_with(".vmdl_c")).map(|p| (p, "mod")).collect();
-    let edits = state.edits();
-    for e in edits.model_edits.keys().chain(edits.phys_edits.keys()) {
-        if !paths.iter().any(|(p, _)| p == e) {
-            paths.push((e.clone(), "mod"));
-        }
-    }
-    if game {
-        if let Some(base) = layers.base() {
-            for e in base.entries() {
-                let p = e.path();
-                if !p.starts_with("models/heroes") || !p.ends_with(".vmdl_c") || paths.iter().any(|(q, _)| q == p) {
-                    continue;
-                }
-                // `models/heroes_wip/geist/geist.vmdl_c`: the hero's main model only.
-                let parts: Vec<&str> = p.split('/').collect();
-                if parts.len() == 4 && parts[3].strip_suffix(".vmdl_c") == Some(parts[2]) {
-                    paths.push((p.to_owned(), "game"));
-                }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    let v = super::view(&state)?;
-    for (p, origin) in paths {
-        if let Ok(b) = model_of(&v, &p) {
-            if let Err(e) = phys_add::one_physics(&b) {
-                out.push(PhysModel { path: p, dynamic: 0, origin, error: Some(e.into()) });
-                continue;
-            }
-            // Models without physics are listed too: it can be added to their bones.
-            let dynamic = match phys_dynamic(&b) {
-                Ok(n) => n,
-                Err(e) => {
-                    out.push(PhysModel { path: p, dynamic: 0, origin, error: Some(e.into()) });
-                    continue;
-                }
-            };
-            if dynamic > 0 || bones_to_add_to(&b) {
-                out.push(PhysModel { path: p, dynamic, origin, error: None });
-            }
-        }
-    }
-    out.sort_by(|a, b| (a.origin, &a.path).cmp(&(b.origin, &b.path)));
-    Ok(out)
+#[tauri::command]
+pub async fn phys_models<R: Runtime>(app: AppHandle<R>, game: bool) -> Result<Vec<PhysModel>, AppError> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        let layers = open_archive(&state)?;
+        let edits = state.edits();
+        let v = super::view_of(layers.clone(), &edits);
+        let edited = edits.model_edits.keys().chain(edits.phys_edits.keys());
+        Ok::<_, AppError>(list_models(&layers, edited, game, |p| model_of(&v, p).ok()))
+    })
+    .await
 }
 
 /// Write the tuned physics into the model (kept as an edit until packed). Settings at their
 /// defaults remove the edit.
-#[tauri::command(async)]
-pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) -> Result<PhysApplied, String> {
+#[tauri::command]
+pub async fn phys_apply<R: Runtime>(app: AppHandle<R>, path: String, settings: PhysSettings) -> Result<PhysApplied, AppError> {
+    run_blocking(move || apply(&app.state(), path, settings)).await
+}
+
+fn apply(state: &State<AppState>, path: String, settings: PhysSettings) -> Result<PhysApplied, AppError> {
     let of = state.mod_no();
-    let bytes = current_model(&path, &state)?;
-    let donors = if settings.builds() {
-        let layers = open_archive(&state)?;
-        donor_models(layers.base().unwrap_or(layers.top()))
-    } else {
-        Vec::new()
+    let v = view(state)?;
+    let made = tune(model_of(&v, &path)?, &settings, &settings.donors(v.layers()))?;
+    let (edit, applied) = match made {
+        Some((bytes, a)) => (Some(PhysEdit { bytes: bytes.into(), settings, skipped: a.skipped }), a),
+        None => (None, PhysApplied { changed: 0, skipped: 0 }),
     };
-    match tune(bytes, &settings, &donors)? {
-        Some((bytes, applied)) => {
-            let skipped = applied.skipped;
-            super::put(&state, of, |e| e.phys_edits.insert(path, PhysEdit { bytes: bytes.into(), settings, skipped }))?;
-            state.previews.clear();
-            Ok(applied)
-        }
-        None => {
-            super::put(&state, of, |e| e.phys_edits.remove(&path))?;
-            state.previews.clear();
-            Ok(PhysApplied { changed: 0, skipped: 0 })
-        }
-    }
+    keep(state, of, path, edit)?;
+    Ok(applied)
+}
+
+/// Keeps `edit` as the tuning of `path`, or drops the one there is.
+fn keep(state: &State<AppState>, of: u64, path: String, edit: Option<PhysEdit>) -> Result<(), AppError> {
+    super::put(state, of, |e| match edit {
+        Some(x) => e.phys_edits.insert(path, x),
+        None => e.phys_edits.remove(&path),
+    })?;
+    state.previews.clear();
+    Ok(())
 }
 
 #[tauri::command]
-pub fn phys_revert(path: String, state: State<AppState>) -> Result<(), String> {
-    super::put(&state, state.mod_no(), |e| e.phys_edits.remove(&path))?;
-    state.previews.clear();
-    Ok(())
+pub async fn phys_revert<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), AppError> {
+    run_blocking(move || {
+        let state = app.state::<AppState>();
+        keep(&state, state.mod_no(), path, None)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -195,27 +149,83 @@ pub fn phys_edits(state: State<AppState>) -> Vec<String> {
 }
 
 /// The model's own game animations (and bone constraints), for the live preview.
-#[tauri::command(async)]
-pub fn phys_clips(path: String, state: State<AppState>) -> Result<dl_preview::SessionSummary, String> {
-    Ok(super::prepare(&state, &path)?.summary.clone())
+#[tauri::command]
+pub async fn phys_clips<R: Runtime>(app: AppHandle<R>, path: String) -> Result<dl_preview::SessionSummary, AppError> {
+    run_blocking(move || super::prepare(&app.state(), &path).map(|p| p.summary.clone())).await
 }
 
 /// One game animation of `path`: `u32 LE json_len`, the clip info as JSON, then a bones-only glb.
-#[tauri::command(async)]
-pub fn phys_clip_glb(path: String, index: usize, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
-    let p = super::prepare(&state, &path)?;
-    let clip = p.session(&state)?.clip_glb(index, &super::VpkResolver(super::view(&state)?)).map_err(|e| e.to_string())?;
-    let json = serde_json::to_vec(&clip.info).map_err(|e| e.to_string())?;
+#[tauri::command]
+pub async fn phys_clip_glb<R: Runtime>(app: AppHandle<R>, path: String, index: usize) -> Result<Response, AppError> {
+    run_blocking(move || clip_glb(&app.state(), &path, index)).await
+}
+
+fn clip_glb(state: &State<AppState>, path: &str, index: usize) -> Result<Response, AppError> {
+    let p = super::prepare(state, path)?;
+    let clip = p.session(state)?.clip_glb(index, &super::VpkResolver(view(state)?))?;
+    let json = serde_json::to_vec(&clip.info).map_err(|e| AppError::internal(e.to_string()))?;
     let mut out = Vec::with_capacity(4 + json.len() + clip.glb.len());
     out.extend_from_slice(&(json.len() as u32).to_le_bytes());
     out.extend_from_slice(&json);
     out.extend_from_slice(&clip.glb);
-    Ok(tauri::ipc::Response::new(out))
+    Ok(Response::new(out))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command_golden::harness::{Harness, Reply};
+    use crate::creator_tests::{edit, error, open, Files};
+    use serde_json::{json, Value};
+
+    const HAT: &str = "models/heroes_staging/hat/hat.vmdl_c";
+
+    #[test]
+    fn tuning_is_read_back_and_reverted() {
+        let f = Files::new();
+        f.game(vec![(HAT.into(), dl_model::phys_add::testdata::small_model(1))]);
+        let h = Harness::new();
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        let read = || h.call("phys_read", json!({ "path": HAT })).ok().clone();
+        let edits = || h.call("phys_edits", json!({})).ok().clone();
+        let was = read();
+        let soft = json!({ "groups": { "b:skirt": { "stiffness": 0.5 } } });
+        assert_eq!(h.call("phys_preview", json!({ "path": HAT, "settings": soft })).ok(), &was, "a preview keeps nothing");
+        assert_eq!(edits(), json!([]));
+        assert!(edit(&h, "phys_apply", json!({ "path": HAT, "settings": soft })).ok()["changed"].as_u64().unwrap() > 0);
+        assert_eq!(edits(), json!([HAT]));
+        assert_ne!(read(), was);
+        assert_eq!(edit(&h, "phys_revert", json!({ "path": HAT })).ok(), &Value::Null);
+        assert_eq!((edits(), read()), (json!([]), was));
+        edit(&h, "phys_apply", json!({ "path": HAT, "settings": soft })).ok();
+        let none = json!({ "changed": 0, "skipped": 0 });
+        assert_eq!(edit(&h, "phys_apply", json!({ "path": HAT, "settings": {} })).ok(), &none, "the defaults are no edit");
+        assert_eq!(edits(), json!([]));
+        assert!(matches!(h.call("phys_bones", json!({ "path": HAT })), Reply::Json(_)));
+    }
+
+    #[test]
+    fn the_page_gets_the_reason_as_text() {
+        let f = Files::new();
+        let h = Harness::new();
+        let calls = [
+            ("phys_read", json!({ "path": HAT })),
+            ("phys_preview", json!({ "path": HAT, "settings": {} })),
+            ("phys_bones", json!({ "path": HAT })),
+            ("phys_models", json!({ "game": true })),
+            ("phys_apply", json!({ "path": HAT, "settings": {} })),
+            ("phys_clips", json!({ "path": HAT })),
+            ("phys_clip_glb", json!({ "path": HAT, "index": 0 })),
+        ];
+        for (cmd, args) in &calls {
+            assert_eq!(error(h.call(cmd, args.clone())), "no VPK open", "{cmd}");
+        }
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        for (cmd, args) in calls.iter().filter(|(c, _)| ["phys_read", "phys_preview", "phys_bones", "phys_apply"].contains(c)) {
+            let e = error(h.call(cmd, args.clone()));
+            assert!(e.starts_with(&format!("{HAT}: ")), "{cmd}: {e}");
+        }
+    }
 
     /// Set DF_PHYS_DUMP to an output folder: writes Geist's physics JSON and preview glb.
     #[test]
