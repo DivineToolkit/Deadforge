@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
 import { changeEffect, fetchFrames, fetchModel, fetchMotion, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { enter, follow, momentOf, type Moment } from "./change";
-import { brokenText, farText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
+import { brokenText, farText, needsBackdrop, quietText, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { drawnIn } from "./packet";
 import { Player, sliderEnd } from "./player";
@@ -18,11 +18,15 @@ const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
 const HUD = 0.1;
 /** Seconds between two changes while a control point is dragged, and how long the page says that it starts over. */
 const [SETTLE, SAID] = [0.25, 3];
+/** Seconds without a picture before a word is said about it. */
+const QUIET = 1;
+/** Frames a second of the first look at an effect. */
+const PROBED = 60;
 /** Seconds after the end at which the page stops waiting: some effects never finish. */
 const PATIENCE = 10;
 
-type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number; over: number; stale: boolean };
-const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0, over: Infinity, stale: false };
+type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number; over: number; stale: boolean; quiet: boolean };
+const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0, over: Infinity, stale: false, quiet: false };
 
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -287,7 +291,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
   // The clock runs only while the page is seen.
   useEffect(() => {
     if (!active) return;
-    let [frame, last, since] = [0, performance.now(), HUD];
+    let [frame, last, since, quiet] = [0, performance.now(), HUD, 0];
     const run = (now: number) => {
       frame = requestAnimationFrame(run);
       // After a pause of the window the effect goes on where it was.
@@ -311,8 +315,9 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         if (pin && at) pin.style.transform = `translate(${at[0]}px, ${at[1]}px)`;
       }
       if (!p || closing.current || since < HUD) return;
-      since = 0;
       const f = p.frame;
+      quiet = f && !drawnIn(f) && !f.lights.length ? quiet + since : 0;
+      since = 0;
       const w = waiting.current;
       if (w && f && f.tick >= w.until && !f.finished && p.playing) {
         // Once: who plays on wants to see more.
@@ -334,6 +339,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         reached: p.reached,
         over: p.over,
         stale: p.stale,
+        quiet: quiet >= QUIET,
       };
       setHud((old) => ((Object.keys(next) as (keyof Hud)[]).every((k) => old[k] === next[k]) ? old : next));
     };
@@ -438,6 +444,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             {again > 0 && !fault && <div className="efx-note">Your change is in. It plays from the start, as going on from here would take too long.</div>}
             {loading && <div className="efx-note">Loading its textures and models…</div>}
             {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
+            {hud.quiet && !none && !gone && !fault && !hud.fault && !loading && <div className="efx-note">{quietText(info.probe?.most_drawn && !without.length && !Object.keys(hand).length ? info.probe.best / PROBED : null, hud.playing)}</div>}
             {hud.stale && !hud.fault && <div className="efx-note">The view was turned, but this effect is too heavy to play again up to this moment. Its particles still go by the earlier view: play it from the start to see it from here.</div>}
             {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen}.</div>}
             {stuck && (

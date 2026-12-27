@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { countParts, countText, farText, madeAlike, nothingSeen, nothingTogether, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, farText, madeAlike, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 import { inShort, remarks, RULES, tagNote } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
@@ -180,6 +180,30 @@ test("a sound is no difference that is seen", () => {
   assert.deepEqual(of("draws nothing, but the game can turn its particles into bodies of its physics").map((r) => r.look), ["maybe"]);
 });
 
+test("what is only a sound says so and is not graded by its look", () => {
+  const sound = { ...part("C_OP_RenderSound", "about"), reasons: ["draws nothing, but plays a sound at its particles"] };
+  const lists = (...r) => [{ name: "Emitters", parts: [part("E")] }, { name: "Renderers", parts: r }];
+  const one = (more, ...r) => info({ exact: false, probe: { ...unseen, most_alive: 1 }, lists: lists(...r), ...more });
+  const alone = one({}, sound);
+  assert.deepEqual([verdict(alone, false), verdict(alone, true), verdict({ ...alone, unstarted: true }, false)], ["sound", "edited", "unused"]);
+  for (const said of [nothingSeen(alone), inShort(alone, "sound"), nothingSeen({ ...alone, points: [point(1)] })]) assert.match(said, /^It is only a sound: there is nothing to see in the game either/);
+  assert.match(nothingSeen(one({ children: [{}] }, sound)), /child effects may draw/);
+  assert.equal(onlySound(one({}, sound, part("C_OP_RenderSprites"))), false);
+  assert.equal(onlySound(one({}, sound, part("C_OP_RenderSprites", "off"))), true, "what is off does not draw");
+  assert.equal(onlySound(one({})), false, "one without a renderer may do anything");
+  const member = (place, ...r) => ({ path: "a", place, delay: 0, at_end: false, lists: lists(...r) });
+  const joint = (members, more = {}) => ({ ...alone, part: [], missing: [], unproven: [], lowered: [], members, ...more });
+  assert.match(nothingTogether(joint([member([]), member([0], sound)])), /^It is only a sound/);
+  assert.equal(verdict(joint([member([], sound), member([0], part("C_OP_RenderSprites"))]), false) === "sound", false);
+  assert.equal(onlySound(joint([member([], sound)], { missing: ["b"] })), false, "nobody knows what the missing one does");
+});
+
+test("a moment without a picture is told", () => {
+  assert.equal(quietText(44 / 60, true), "Nothing is drawn at this moment. It shows most at about 0.7 s. Start it over or drag the time slider to see it.");
+  assert.equal(quietText(null, false), "Nothing is drawn at this moment. Play it or drag the time slider to see it.");
+  assert.doesNotMatch(quietText(0, true), /about/);
+});
+
 test("the tags and the verdict tell one story", () => {
   const lists = (reasons, state = "missing") => ({ exact: false, lists: [{ name: "Operators", parts: [part("C_OP_BasicMovement"), { ...part("C_OP_New", state), reasons }] }] });
   const note = (more, each = "part") => tagNote(info(more), verdict(info(more), false), each);
@@ -343,7 +367,7 @@ test("an empty picture has a reason", () => {
 test("an empty picture of several systems has a reason too", () => {
   const lists = (r, e = "exact") => [{ name: "Emitters", parts: [part("E", e)] }, { name: "Renderers", parts: r ? [part("C_OP_RenderSprites", r)] : [] }];
   const member = (place, r, more = {}) => ({ path: "a", place, delay: 0, at_end: false, lists: lists(r), ...more });
-  const why = (members, more = {}) => nothingTogether({ part: [], ...info({ probe: unseen, ...more }), members });
+  const why = (members, more = {}) => nothingTogether({ part: [], missing: [], ...info({ probe: unseen, ...more }), members });
   const root = member([], null);
   assert.equal(why([root], { probe: { ...unseen, most_drawn: 1 } }), null);
   assert.match(why([root]), /None of its systems draws/);

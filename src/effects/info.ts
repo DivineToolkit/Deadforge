@@ -273,7 +273,7 @@ export function countText(n: Counts): string {
   return [`${n.exact} of ${all} parts run as in the game`, n.about && `${n.about} about right`, n.unsure && `${n.unsure} not compared with it`, n.missing && `${n.missing} missing`].filter(Boolean).join(", ") + ".";
 }
 
-export type Verdict = "exact" | "seeded" | "close" | "not" | "unused" | "edited";
+export type Verdict = "exact" | "seeded" | "close" | "not" | "sound" | "unused" | "edited";
 
 /** What an effect that is carried around does otherwise in the game: said even when all of it is exact. */
 export const standText = ({ stand }: Pick<Playable, "stand">): string | null =>
@@ -316,6 +316,23 @@ export const needsBackdrop = (info: Playable) => info.renderers.length > 0 && in
 export const wantsHero = (info: Playable): string | null =>
   info.on_hero && !info.hero && !info.probe?.most_drawn ? "This effect plays on a hero, and nobody stands here. Pick a hero on the right to see it." : null;
 
+/** Everything that would draw in it plays a sound instead. */
+export function onlySound(info: EffectInfo | JointInfo): boolean {
+  if ("members" in info && info.missing.length) return false;
+  const lists = "members" in info ? shownMembers(info).flatMap((m) => m.lists) : info.lists;
+  const parts = lists.filter((l) => l.name === "Renderers").flatMap((l) => running([l], l.name));
+  return parts.length > 0 && parts.every((p) => p.reasons.some((r) => /plays a sound at its particles/.test(r)));
+}
+/** What is said of it then. */
+export function soundText(info: EffectInfo | JointInfo): string {
+  if ("members" in info || !info.children.length) return "It is only a sound: there is nothing to see in the game either. The sound is not played here.";
+  return "Alone it is only a sound, which is not played here. Its child effects may draw: play them together, or open one on the right.";
+}
+
+/** What is said while nothing of an effect is drawn that draws at other moments. `best`: the second that shows most, if known. */
+export const quietText = (best: number | null, playing: boolean) =>
+  `Nothing is drawn at this moment.${best && best >= 0.1 ? ` It shows most at about ${best.toFixed(1)} s.` : ""} ${playing ? "Start it over" : "Play it"} or drag the time slider to see it.`;
+
 /** Why there is nothing to see, or null when something is drawn. */
 export function nothingSeen(info: EffectInfo): string | null {
   if (info.session == null) return "The game's random number table was not found, so the effect does not play. You can play it with other numbers: see the right side.";
@@ -325,6 +342,7 @@ export function nothingSeen(info: EffectInfo): string | null {
   const lacks = (name: string) => parts(name).filter((p) => p.state === "missing").map((p) => className(p.class));
   const [emitters, renderers] = [parts("Emitters"), parts("Renderers")];
   const kids = info.children.length ? " Its child effects may: play them together, or open one on the right." : "";
+  if (onlySound(info)) return soundText(info);
   if (!renderers.length) return `This file draws nothing itself.${kids}`;
   if (lacks("Renderers").length === renderers.length) return `The preview cannot draw ${words(lacks("Renderers"))} yet, and this effect draws with nothing else.${kids}`;
   if (!emitters.length) return `This file has no emitter that runs, so no particles are made.${kids}`;
@@ -354,6 +372,7 @@ export const shownMembers = ({ members, part }: Pick<JointInfo, "members" | "par
 export function nothingTogether(info: JointInfo): string | null {
   if (info.session == null) return "The game's random number table was not found, so nothing plays.";
   if (info.probe?.most_drawn) return null;
+  if (onlySound(info)) return soundText(info);
   if (wantsHero(info)) return wantsHero(info);
   if (info.probe?.broken) return brokenText(info.points.length > 0);
   const drawing = shownMembers(info).filter((m) => running(m.lists, "Renderers").length);

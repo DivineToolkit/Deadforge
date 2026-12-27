@@ -1,7 +1,7 @@
 // Whether what plays is the game's effect, and why not.
 import { useState } from "react";
-import { CircleCheck, CircleHelp, Pencil, TriangleAlert } from "lucide-react";
-import { countParts, countText, standText, type EffectInfo, type JointInfo, type Verdict } from "./info";
+import { CircleCheck, CircleHelp, Pencil, TriangleAlert, Volume2 } from "lucide-react";
+import { countParts, countText, soundText, standText, type EffectInfo, type JointInfo, type Verdict } from "./info";
 import { brokenText, inShort, LOOK, remarks, UNUSED, type Look, type Remark } from "./remarks";
 import { leftOut, rowsOf, type Node } from "./tree";
 import { effectName } from "./list";
@@ -11,6 +11,7 @@ export const VERDICT: Record<Verdict, { word: string; Icon: typeof Pencil }> = {
   seeded: { word: "Exact for this seed", Icon: CircleCheck },
   close: { word: "Close to the game", Icon: CircleCheck },
   not: { word: "Differs from the game", Icon: TriangleAlert },
+  sound: { word: "Only a sound", Icon: Volume2 },
   unused: { word: "Not started by the game", Icon: CircleHelp },
   edited: { word: "Edited preview", Icon: Pencil },
 };
@@ -20,6 +21,7 @@ const LEVELS = [
   ["Exact for this seed", "the game would play it so with this cast. It rolls a new one each time."],
   ["Close to the game", "as it plays here, it looks like the game. Its light or fine details can differ, and an ability can move it or change its size."],
   ["Differs from the game", "something is missing here, or looks or moves otherwise in the game. The list says what, and what you can do."],
+  ["Only a sound", "it draws nothing, here or in the game. The sound is not played here."],
   ["Not started by the game", "no starter was found in the game's data and code, so you will most likely never see it there unless a mod uses it. The list says how the preview plays it."],
   ["Edited preview", "you turned parts off, hid them or moved control points. Your mod does not change."],
   ["Never shown here", "the light of the place where it is cast, fog, and soft edges at walls."],
@@ -77,6 +79,7 @@ export default function EffectReport({ verdict, info, joint, node, ended, seeded
         {word}
       </h2>
       {verdict === "unused" && <p>{UNUSED}</p>}
+      {verdict === "sound" && play && <p>{soundText(play)}</p>}
       {edited && (
         <p>
           You changed what plays. Your mod stays as it is.{" "}
@@ -86,7 +89,7 @@ export default function EffectReport({ verdict, info, joint, node, ended, seeded
         </p>
       )}
       {cut && <p>A part that is off also changes the random numbers of the others, as it would in the game. So not all that looks different is the work of that part.</p>}
-      {(Object.keys(LOOK) as Look[]).map((look) => {
+      {verdict !== "sound" && (Object.keys(LOOK) as Look[]).map((look) => {
         const of = all.filter((r) => r.look === look);
         return (
           of.length > 0 && (

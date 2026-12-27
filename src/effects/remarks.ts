@@ -1,6 +1,6 @@
 // What differs from the game, in the words of somebody who makes a mod: how much it changes the look and what to do.
 import { plainName } from "./classes.ts";
-import { isSpeck, standText } from "./info.ts";
+import { isSpeck, onlySound, soundText, standText } from "./info.ts";
 import type { EffectInfo, JointInfo, PartState, Playable, PointUse, Verdict } from "./info.ts";
 
 /** `same`: it should look right. `light`: brightness, colour or fine shading. `maybe`: it depends on the ability or the model.
@@ -201,7 +201,7 @@ export function tagNote(info: EffectInfo | JointInfo, of: Verdict, each: "system
   if (of === "exact" || of === "seeded") return null;
   if (of === "edited") return `Each tag is for one ${each} alone, before your changes.`;
   const lead = `Each tag is for one ${each} alone. The words at the top are for the whole effect.`;
-  if (of === "close" || of === "unused" || (each === "part") === "members" in info) return lead;
+  if (of === "close" || of === "unused" || of === "sound" || (each === "part") === "members" in info) return lead;
   const names = [...new Set(lowered(info).filter((l) => said(l.reason, l.state).look === "differs").map((l) => plainName(l.class)))];
   if (!names.length) return `${lead} No ${each} is what differs here: the list at the top says what does.`;
   const shown = names.length > FEW ? [...names.slice(0, FEW), `${names.length - FEW} more`] : names;
@@ -214,6 +214,7 @@ export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, en
   if (!info) return "not";
   if (edited) return "edited";
   if (info.unstarted) return "unused";
+  if (onlySound(info)) return "sound";
   if (info.exact) return ended ? "close" : seeded ? "seeded" : "exact";
   return remarks(info).some((r) => r.look === "differs") ? "not" : "close";
 }
@@ -225,6 +226,7 @@ export const UNUSED = "No starter was found for it in the game's data and code, 
 export function inShort(info: EffectInfo | JointInfo, of: Verdict): string | null {
   if (of === "edited") return "You changed what plays. Your mod stays as it is.";
   if (of === "unused") return UNUSED;
+  if (of === "sound") return soundText(info);
   const carried = of !== "not" && info.stand && standText(info);
   if (of === "exact" || of === "seeded") return (isSpeck(info) && SPECK.text) || carried || null;
   const all = remarks(info);

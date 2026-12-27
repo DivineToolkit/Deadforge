@@ -29,7 +29,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-why { font-size: 12.5px; color: var(--muted); }
 .efx-look h3 { margin: 8px 0 2px; font-size: 12.5px; }
 .efx-todo { display: block; color: var(--muted); }
-.efx-badge.unused { color: var(--muted); background: color-mix(in srgb, var(--muted) 15%, transparent); }
+.efx-badge.unused, .efx-badge.sound { color: var(--muted); background: color-mix(in srgb, var(--muted) 15%, transparent); }
 .efx-badge.not { color: var(--bad); background: color-mix(in srgb, var(--bad) 15%, transparent); }
 
 .efx-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -68,7 +68,7 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-verdict { margin-top: 14px; padding: 12px 14px; border-radius: 10px; font-size: 12.5px; overflow-wrap: anywhere; }
 .efx-verdict.exact, .efx-verdict.seeded { background: color-mix(in srgb, var(--ok) 11%, transparent); }
 .efx-verdict.close { background: color-mix(in srgb, var(--ok) 6%, transparent); }
-.efx-verdict.unused { background: color-mix(in srgb, var(--muted) 9%, transparent); }
+.efx-verdict.unused, .efx-verdict.sound { background: color-mix(in srgb, var(--muted) 9%, transparent); }
 .efx-verdict.not { background: color-mix(in srgb, var(--bad) 11%, transparent); }
 .efx-verdict h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 17px; }
 .efx-verdict.exact h2, .efx-verdict.seeded h2, .efx-verdict.close h2 { color: var(--ok); }
