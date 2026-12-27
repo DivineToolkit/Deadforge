@@ -70,7 +70,7 @@ pub fn gather(model: &str, target: &str, mut read: impl FnMut(&str) -> Option<Ve
 /// A source of a new model: a VPK, or a compiled `.vmdl_c` sitting in a folder tree
 /// (`.../models/x/y.vmdl_c`, with its meshes and materials under the same root).
 enum ModelSource {
-    Vpk(VpkArchive),
+    Vpk(Box<VpkArchive>),
     /// The file, its path as the game would name it, and the folders that could be its root.
     Loose {
         file: PathBuf,
@@ -84,7 +84,7 @@ impl ModelSource {
         let p = Path::new(path);
         let lower = path.to_ascii_lowercase();
         if lower.ends_with(".vpk") {
-            return VpkArchive::open(p).map(ModelSource::Vpk).map_err(|e| format!("{path}: {e}").into());
+            return VpkArchive::open(p).map(|v| ModelSource::Vpk(Box::new(v))).map_err(|e| format!("{path}: {e}").into());
         }
         if !lower.ends_with(".vmdl_c") {
             return Err("pick a compiled model (.vmdl_c) or a VPK".into());
