@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "../lib/call";
-import { exportMod, extractMod, NO_ADDONS, putModTogether, turnMod } from "../lib/library";
+import { busyText, exportMod, extractMod, NO_ADDONS, putModTogether, tornNote, turnMod } from "../lib/library";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { Download, ExternalLink, FileArchive, FolderOpen, FolderOutput, FolderSearch, ImagePlus, MoreHorizontal, Package, PackagePlus, Pencil, Play, Power, RefreshCw, Search, Sparkles, X } from "lucide-react";
+import { Download, ExternalLink, FileArchive, FolderOpen, FolderOutput, FolderSearch, ImagePlus, Loader2, MoreHorizontal, Package, PackagePlus, Pencil, Play, Power, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { MOD_SITES, openSite } from "../components/SideTools";
 import { safeName, toFolder, toVpk } from "../lib/extract";
@@ -90,14 +90,14 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
   const [find, setFind] = useState("");
   const [starting, setStarting] = useState(false);
 
-  const scan = () => {
+  const scan = (): Promise<unknown> => {
     let game: string | null = null;
     try {
       game = localStorage.getItem("dl.gameVpk");
     } catch {
       /* none */
     }
-    call("library_scan", { gameVpk: game })
+    return call("library_scan", { gameVpk: game })
       .then((i) => {
         setInfo(i);
         // New VPKs join the library on their own.
@@ -119,17 +119,28 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
   useEffect(() => {
     if (active) {
       setMeta(loadMeta());
-      scan();
+      void scan();
     }
   }, [active]);
 
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{ id: string; what: Parameters<typeof busyText>[0] } | null>(null);
+  /** The torn mod the message is about: it offers the repair. */
+  const [mend, setMend] = useState<string | null>(null);
+  /** Says so and answers true when the mod can't be extracted as it lies. */
+  const refuseTorn = (p: Pak) => {
+    const why = tornNote(p.torn);
+    if (!why) return false;
+    setNote(null);
+    setErr(why);
+    setMend(p.torn?.ready ? p.id : null);
+    return true;
+  };
 
   async function exportZip(p: Pak, title: string) {
     const base = (title || p.name.replace(/_dir\.vpk$/i, "")).replace(/[\\/:*?"<>|]+/g, "_");
     const out = await saveDialog({ title: "Export for Deadlock Mod Manager", defaultPath: `${base}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
     if (!out) return;
-    setBusy(p.id);
+    setBusy({ id: p.id, what: "export" });
     setErr(null);
     try {
       const bytes = await exportMod(info, p.id, out);
@@ -141,10 +152,12 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     }
   }
   /** Unpack a mod, files and all, into a folder named after it. */
-  const extract = (p: Pak, title: string) =>
-    toFolder((outDir) =>
+  const extract = async (p: Pak, title: string) => {
+    if (refuseTorn(p)) return;
+    await toFolder((outDir) =>
       extractMod(info, p.id, outDir, safeName(title || p.name.replace(/_dir\.vpk$/i, ""))).then((r) => `Extracted ${fileCount(r.files)} to ${r.path}`),
     );
+  };
   const menuFor = (e: React.MouseEvent, p: Pak, title: string) => {
     const dir = info?.dir;
     if (!dir) return;
@@ -152,7 +165,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
       { title: title || p.name },
       { label: "Open in Deadforge", icon: FolderOpen, run: () => openVpk(pathOf(p)) },
       { label: "Extract…", icon: FolderOutput, run: () => void extract(p, title) },
-      { label: "Extract to VPK…", icon: PackagePlus, run: () => void toVpk(title || p.name, (output) => call("library_vpk", { dir, id: p.id, output })) },
+      { label: "Extract to VPK…", icon: PackagePlus, run: () => void (refuseTorn(p) || toVpk(title || p.name, (output) => call("library_vpk", { dir, id: p.id, output }))) },
       { label: "Export for Mod Manager (.zip)…", icon: FileArchive, run: () => void exportZip(p, title) },
       "line",
       { label: p.enabled ? "Turn off" : "Turn on", icon: Power, run: () => void toggle(p) },
@@ -171,7 +184,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     pushStep({ label: p.enabled ? "turn a mod off" : "turn a mod on", owner: flip, undo: () => turn(p.enabled), redo: () => turn(!p.enabled) });
   };
   flip.current = async (was: string, enable: boolean) => {
-    setBusy(was);
+    setBusy({ id: was, what: enable ? "on" : "off" });
     setErr(null);
     setNote(null);
     try {
@@ -187,19 +200,20 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
         saveMeta(next);
         return next;
       });
-      scan();
+      // The switch shows the new place only once the folder was read.
+      await scan();
       return id;
     } catch (e) {
       setErr(String(e));
       // It may be torn since the last look.
-      scan();
+      await scan();
       return null;
     } finally {
       setBusy(null);
     }
   };
   async function putTogether(p: Pak) {
-    setBusy(p.id);
+    setBusy({ id: p.id, what: "together" });
     setErr(null);
     setNote(null);
     try {
@@ -207,8 +221,8 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     } catch (e) {
       setErr(String(e));
     } finally {
+      await scan();
       setBusy(null);
-      scan();
     }
   }
 
@@ -248,7 +262,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
           >
             <ExternalLink size={14} /> Looking for mods?
           </button>
-          <button onClick={scan}>
+          <button onClick={() => void scan()}>
             <RefreshCw size={14} /> Refresh
           </button>
           <button
@@ -274,7 +288,16 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
       </div>
       {(err || note) && (
         <div className="lib-told">
-          {err && <div className="banner bad">{err}</div>}
+          {err && (
+            <div className="banner bad">
+              {err}
+              {all.some((p) => p.id === mend && p.torn?.ready) && err === tornNote(all.find((p) => p.id === mend)?.torn) && (
+                <button className="primary" disabled={!!busy} onClick={() => void putTogether(all.find((p) => p.id === mend)!)}>
+                  Put it together
+                </button>
+              )}
+            </div>
+          )}
           {note && <div className="banner">{note}</div>}
         </div>
       )}
@@ -284,6 +307,11 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
           <span className="mono">{info.dir}</span> · {on} on, {all.length - on} off. Turned-off mods wait in the <span className="mono">_disabled</span> folder
           inside addons, so the game skips them.
         </div>
+      )}
+      {!info && !err && (
+        <p className="muted" role="status">
+          <Loader2 size={13} className="spin" /> Reading the mods in your addons folder…
+        </p>
       )}
       {info?.dir && all.length === 0 && <p className="muted">No mods in the addons folder yet. Use Test in game on any page to add one.</p>}
 
@@ -300,7 +328,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
               onEdit={() => setEditing(editing === p.id ? null : p.id)}
               onChange={(patch) => update(p.id, patch)}
               onToggle={() => toggle(p)}
-              busy={busy === p.id}
+              busy={busy?.id === p.id ? busyText(busy.what) : null}
               onPutTogether={() => void putTogether(p)}
               onOpen={() => openVpk(pathOf(p))}
               onExtract={() => void extract(p, m.title)}
@@ -341,7 +369,8 @@ function ModCard({
   onError: (e: string) => void;
   onToggle: () => void;
   onPutTogether: () => void;
-  busy: boolean;
+  /** What is being done to it. */
+  busy: string | null;
 }) {
   const file = useRef<HTMLInputElement>(null);
   const pick = () => file.current?.click();
@@ -424,7 +453,7 @@ function ModCard({
                 className={"switch" + (pak.enabled ? " on" : "")}
                 role="switch"
                 aria-checked={pak.enabled}
-                disabled={busy}
+                disabled={!!busy}
                 title={pak.enabled ? "On: the game loads this mod. Click to turn it off." : "Off: the game skips this mod. Click to turn it on."}
                 onClick={onToggle}
               />
@@ -436,11 +465,16 @@ function ModCard({
             <div className="mod-file muted small">
               <Package size={12} /> {pak.name} · {fmtSize(pak.bytes)} · {ago(pak.modified)}
             </div>
+            {busy && (
+              <div className="mod-busy small" role="status">
+                <Loader2 size={13} className="spin" /> {busy}
+              </div>
+            )}
             {pak.torn && (
               <div className="mod-torn small">
                 {pak.torn.text}
                 {pak.torn.ready && (
-                  <button className="primary" disabled={busy} onClick={onPutTogether}>
+                  <button className="primary" disabled={!!busy} onClick={onPutTogether}>
                     Put it together
                   </button>
                 )}
