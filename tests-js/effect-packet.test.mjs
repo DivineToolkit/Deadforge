@@ -122,10 +122,19 @@ test("the page reads models and cables where the backend puts them", () => {
   assert.deepEqual([f.lights[0].lamps[0][0], f.lights[0].lamps[0][18], f.decals[0].marks[0].decal, f.decals[0].marks[0].values[27]], [200, 218, 4, 327]);
 });
 
+test("a model can have a second set of texture coordinates", () => {
+  const buf = new ArrayBuffer(20 + 12 + 12 + 8 + 8 + 4);
+  const v = new DataView(buf);
+  [0x334d4644, 1, 1, 0, 2].forEach((n, i) => v.setUint32(i * 4, n, true));
+  [0.25, 0.5, 0.75, 1].forEach((n, i) => v.setFloat32(44 + i * 4, n, true));
+  const [p] = readModel(buf);
+  assert.deepEqual([[...p.uvs], [...p.seconds], p.held], [[0.25, 0.5], [0.75, 1], null]);
+});
+
 test("a model arrives in pieces", () => {
   const buf = new ArrayBuffer(20 + 3 * (12 + 12 + 8 + 4 + 12) + 12);
   const v = new DataView(buf);
-  [0x324d4644, 1, 3, 3, 1].forEach((n, i) => v.setUint32(i * 4, n, true));
+  [0x334d4644, 1, 3, 3, 1].forEach((n, i) => v.setUint32(i * 4, n, true));
   v.setFloat32(20, 7, true);
   // The second vertex.
   const held = 20 + 3 * 36 + 12;
@@ -135,4 +144,5 @@ test("a model arrives in pieces", () => {
   const [p] = readModel(buf);
   assert.deepEqual([p.places[0], p.uvs.length, p.colors.length, [...p.faces]], [7, 6, 12, [0, 0, 2]]);
   assert.deepEqual([p.held.bones[4], p.held.weights[4], p.held.bones.length], [300, 255, 12]);
+  assert.equal(p.seconds, p.uvs, "without a second set the first is taken");
 });

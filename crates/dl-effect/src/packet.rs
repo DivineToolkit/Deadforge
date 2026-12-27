@@ -17,8 +17,8 @@
 //! rows from the world into the box of side 1, linear colour and alpha, glow, width of the edge, whether and how softly the
 //! alpha cuts, strength of colour and glow, whether only what faces the middle has it, greyness.
 //!
-//! Model: magic, number of pieces; for each piece: number of vertices and of indices, 1 when bones hold it, places, normals
-//! and texture coordinates as floats, colours in bytes, for each vertex four bones (u16, counted among those that hold a vertex) and how much each holds (u8), indices.
+//! Model: magic, number of pieces; for each piece: number of vertices and of indices, 1 when bones hold it plus 2 when it has
+//! a second set of texture coordinates, places, normals, texture coordinates and the second set as floats, colours in bytes, for each vertex four bones (u16, counted among those that hold a vertex) and how much each holds (u8), indices.
 //!
 //! Hero: magic, number of bones and of moments, seconds of one round (f32); for each moment and bone, from its parent: a turn (x, y, z, w),
 //! a place and a size.
@@ -28,7 +28,7 @@
 
 pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXD");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
-pub const MODEL: u32 = u32::from_le_bytes(*b"DFM2");
+pub const MODEL: u32 = u32::from_le_bytes(*b"DFM3");
 pub const MOTION: u32 = u32::from_le_bytes(*b"DFH1");
 /// Floats a batch holds for its renderer.
 pub const PARAMS: usize = 22;

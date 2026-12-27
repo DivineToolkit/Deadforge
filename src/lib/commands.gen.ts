@@ -891,6 +891,7 @@ export type Strip = { limited: boolean; clamp_v: boolean; along: boolean; steps:
 export type Surface = {
   name: string;
   textures: [number | null, number | null, number | null, number | null, number | null, number | null, number | null, number | null];
+  second_uv: [boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean];
   mean: [number, number, number];
   alpha: Alpha;
   additive: boolean;

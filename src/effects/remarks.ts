@@ -54,7 +54,7 @@ export const RULES: Rule[] = [
   [/ is not drawn: |names no material|cannot be read|that model/, "differs", "A texture, material or model it needs could not be read, so part of it is invisible.", "Check that the file is in the game or in your mod."],
   [/can cloak it|give it another colour/, "maybe", "The game can cloak or recolour its model while something works on the hero. Here it keeps its own look."],
   [/keeps its own material always wears/, "maybe", "Part of its model may change its look in the game. Here it keeps the first one.", IN_GAME],
-  [/outline is not drawn|texture of details is not drawn|does not bend what|first set of texture|first skin|all of it is drawn at once|only the first \d+ of its/, "differs", "Part of its surface is drawn more simply than in the game.", IN_GAME],
+  [/outline is not drawn|texture of details is not drawn|does not bend what|first skin|all of it is drawn at once|only the first \d+ of its/, "differs", "Part of its surface is drawn more simply than in the game.", IN_GAME],
   [/how long the pictures of a texture play/, "differs", "Its particles may live longer or shorter than in the game.", IN_GAME],
 ];
 type Said = [Look, string, string?];

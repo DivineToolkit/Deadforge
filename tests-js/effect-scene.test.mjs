@@ -264,10 +264,11 @@ test("a hero stands as the effect has it", () => {
 });
 
 const surface = (over = {}) => ({
-  name: "m", textures: [0, null, null, null], mean: [0.5, 0.5, 0.5], alpha: "none", additive: false, both_sides: false, keeps_depth: false, depth_first: false, lit: true, glows: false,
+  name: "m", textures: [0, null, null, null], second_uv: Array(8).fill(false), mean: [0.5, 0.5, 0.5], alpha: "none", additive: false, both_sides: false, keeps_depth: false, depth_first: false, lit: true, glows: false,
   two_alphas: null, masks_tint: true, masks_particle: true, particle_first: false, painted: false, levels: false, details: null, outline: null, jitter: null, left_out: [], ...over,
 });
-const piece = { places: new Float32Array(9), normals: new Float32Array(9), uvs: new Float32Array(6), colors: new Uint8Array(12), held: null, faces: new Uint32Array([0, 1, 2]) };
+const uvs = new Float32Array(6);
+const piece = { places: new Float32Array(9), normals: new Float32Array(9), uvs, seconds: uvs, colors: new Uint8Array(12), held: null, faces: new Uint32Array([0, 1, 2]) };
 const still = new Float32Array(0);
 const item = (surface, x, over = {}) => ({
   model: 0, piece: 0, surface, bones: 0, matrix: new Float32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]), tint: new Float32Array([1, 1, 1, 1]), around: new Float32Array([x, 0, 0, 1]), values: new Float32Array(65), ...over,
@@ -359,6 +360,26 @@ test("details, shaking and outlines are there only when the surface has them", (
   const wide = modelVertex(surface({ outline: rim(false) }), all, true);
   assert.match(wide, /at \+= normalize\(faces\) \* float\(0\.1\) \* textureLod\(map4/);
   for (const f of [rich(0), rich(1), rich(2), wide, modelVertex(surface({ jitter: jitter(true) }), all)]) assert.equal(f.split("{").length, f.split("}").length);
+});
+
+test("textures lie by the second set of coordinates where the surface says so", () => {
+  const all = Array(8).fill(true);
+  const full = { alpha: "cut", two_alphas: 0, glows: true, details: 0, outline: rim(false), jitter: jitter(false) };
+  const lines = (code, what) => code.split("\n").filter((l) => what.test(l));
+  for (const [i, what] of [[0, /float a = /], [1, /float second = /], [3, /float where = /], [5, /vec3 detail = /]]) {
+    const own = surfaceFragment(surface({ ...full, second_uv: all.map((_, k) => k === i) }), all);
+    assert.ok(own.includes("in vec2 uv, second_uv;"));
+    assert.equal(lines(own, /vec3\(second_uv, 1\.0\)/).length, 1, "nothing else does");
+    assert.match(lines(own, what)[0], /vec3\(second_uv, 1\.0\).+vec3\(second_uv, 1\.0\)/);
+  }
+  assert.doesNotMatch(surfaceFragment(surface(full), all), /second_uv/, "a cable has none to give");
+  const by = (i, outline) => modelVertex(surface({ ...full, second_uv: all.map((_, k) => k === i) }), all, outline);
+  assert.match(by(4, true), /textureLod\(map4, uv1, 0\.0\)/);
+  assert.match(by(4, true), /textureLod\(map7, uv0/);
+  assert.match(by(7, true), /textureLod\(map7, uv1/);
+  const solid = surfaceFragment(surface({ ...full, outline: rim(true), second_uv: all.map((_, k) => k === 4) }), all, { outline: true });
+  assert.match(solid, /texture\(map4, second_uv\)/);
+  for (const code of [solid, by(4, true), by(7, true), surfaceFragment(surface({ ...full, second_uv: all }), all)]) assert.ok(!code.includes("${"), "every place is filled in");
 });
 
 test("the outline of a model comes after all that hides others and hides nothing", () => {

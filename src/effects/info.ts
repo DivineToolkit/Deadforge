@@ -102,6 +102,8 @@ export type Surface = {
   /** Indices into the textures: colour, second alpha, where the tint takes hold, where it glows, how wide its outline is, its
    *  details, where they show, where it shakes. */
   textures: (number | null)[];
+  /** Which of them lie by the second set of texture coordinates; of the colour's that is only its alpha. */
+  second_uv: boolean[];
   /** The mean of its colour texture, linear. */
   mean: [number, number, number];
   alpha: "none" | "cut" | "blend";

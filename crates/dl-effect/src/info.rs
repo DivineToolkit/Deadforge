@@ -125,6 +125,8 @@ pub struct Surface {
     /// Indices into [`EffectInfo::textures`]: colour, second alpha, where the tint takes hold, where it glows, how wide its
     /// outline is, its details, where they show, where it shakes.
     pub textures: [Option<usize>; 8],
+    /// Which of them lie by the second set of texture coordinates; of the colour's that is only its alpha.
+    pub second_uv: [bool; 8],
     /// The mean of the colour texture, linear; contrast turns about it.
     pub mean: [f32; 3],
     pub alpha: Alpha,

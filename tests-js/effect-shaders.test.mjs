@@ -479,7 +479,7 @@ test("a surface shakes in waves over its places, in steps when told", () => {
   const none = wave([0, 0, 0], 0, [[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
   const jitter = { in_world: true, every: 0, steps: 0, added: [0, 0, 1], waves: [wave([0.125, -0.25, 0], 2, [[4, 0, 0], [0, 8, 0], [0, 0, 0]]), none] };
   const shaken = (over, time, at) => {
-    const code = modelVertex({ jitter: { ...jitter, ...over }, outline: null }, []);
+    const code = modelVertex({ jitter: { ...jitter, ...over }, outline: null, second_uv: [] }, []);
     const own = code.slice(code.indexOf("uniform float time;"), code.indexOf("void main() {"));
     return run(`in vec3 from;\nout vec3 to;\n${own}void main() {\n  to = shaken(from);\n}`, { from: at, time }).to;
   };
