@@ -2,7 +2,7 @@ import { BackSide, Color, CustomBlending, Material, Matrix3, Mesh, MeshBasicMate
 import type { MeshPhysicalMaterial } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { changes, moves, place, valueAt, type Code, type Flow } from "./materialMotion.ts";
-import { around, depth, DEPTH_LAYER, screen } from "./gameLight.ts";
+import { around, cover, depth, DEPTH_LAYER, GLASS_LAYER, screen } from "./gameLight.ts";
 
 type Glow = {
   /** The texture of its mask, and of the colour without the glow when the shown one has it mixed in. */
@@ -260,9 +260,9 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
   const throughMap = maps.g_tNprTransmissiveColor;
   const glass = isGlass(mat);
   const glassMap = maps.g_tGlass;
-  mat.customProgramCacheKey = () => 'deadlock-v4-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
+  mat.customProgramCacheKey = () => 'deadlock-v5-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
   mat.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, depth, screen, around, {
+    Object.assign(shader.uniforms, depth, cover, screen, around, {
       dfRim: { value: rim }, dfRimMap: { value: rimMap }, dfThroughMap: { value: throughMap }, dfGlassMap: { value: glassMap },
       dfSeen: { value: new Vector4(...(vectors["seen through"] ?? [0, 0, 0, 0])) },
     });
@@ -281,7 +281,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
       varying float dfUnit;
       uniform float dfRim;
       uniform sampler2D dfRimMap, dfThroughMap, dfGlassMap;
-      uniform highp sampler2D dfDepth;
+      uniform highp sampler2D dfDepth, dfCover;
       uniform mat4 dfLens;
       uniform vec4 dfSeen;
       uniform vec2 dfScreen;
@@ -312,8 +312,12 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
 }
 
 // Glass takes no light of its own: it shows the picture behind it, bent and blurred, through its colour, deeper towards its
-// edges. A back wall is in that picture already. Where nothing is behind there is only light, as in an empty room.
+// edges. Only its nearest wall is seen, and only what glass covers counts. Where nothing is behind there is only light, as in an empty room.
 const GLASS = (map: boolean) => `
+  #ifdef FLIP_SIDED
+    // Always so, but a program that never writes a colour is an error.
+    if (gl_FragCoord.w > 0.0) discard;
+  #endif
   #ifdef USE_TRANSMISSION
     material.transmissionAlpha = 1.0;
     float dfNear = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
@@ -321,17 +325,22 @@ const GLASS = (map: boolean) => `
     vec2 dfGrain = fract(52.9829189 * fract(vec2(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)), dot(gl_FragCoord.yx, vec2(0.06711056, 0.00583715)))));
     vec2 dfAt = gl_FragCoord.xy / dfScreen + (projectionMatrix * vec4(normal, 0.0)).xy * dfSeen.x * (1.4 - dfNear)
       + dfWide * dfSeen.w * (2.0 * dfGrain - 1.0);
-    vec4 dfSum = textureLod(transmissionSamplerMap, clamp(dfAt, 0.0, 1.0), 0.0);
+    vec2 dfSpot = clamp(dfAt, 0.0, 1.0);
+    float dfOn = float(texture2D(dfCover, dfSpot).r < 1.0), dfHits = dfOn;
+    vec4 dfSum = dfOn * textureLod(transmissionSamplerMap, dfSpot, 0.0);
     // Clear glass would take the same place nine times.
     if (dfWide > 0.0) {
     ${[[-0.0876, 0.9703], [0.4802, 0.5651], [0.1851, 0.158], [-0.2616, -0.0617], [-0.5477, -0.6603], [-0.5325, 0.0711], [-0.0751, -0.8954], [0.6384, -0.4054]]
-      .map(([x, y]) => `dfSum += textureLod(transmissionSamplerMap, clamp(dfAt + dfWide * vec2(${num(x)}, ${num(-y)}), 0.0, 1.0), 0.0);`).join("\n    ")}
-    dfSum /= 9.0;
+      .map(([x, y]) => `dfSpot = clamp(dfAt + dfWide * vec2(${num(x)}, ${num(-y)}), 0.0, 1.0);
+    dfOn = float(texture2D(dfCover, dfSpot).r < 1.0);
+    dfSum += dfOn * textureLod(transmissionSamplerMap, dfSpot, 0.0);
+    dfHits += dfOn;`).join("\n    ")}
     }
+    dfSum = dfHits > 0.0 ? dfSum / dfHits : textureLod(transmissionSamplerMap, gl_FragCoord.xy / dfScreen, 0.0);
     // What is empty is half white here.
     float dfEmpty = 2.0 * (1.0 - dfSum.a);
     vec3 dfBehind = dfSum.rgb - 0.5 * dfEmpty + dfEmpty * dfAll;
-    totalDiffuse = mix(totalDiffuse, dfBehind * (1.0 - metalnessFactor) * pow(max(dfBase, vec3(0.01)), vec3(1.0 / max(dfNear, 0.01))),
+    totalDiffuse = mix(totalDiffuse, dfBehind * (1.0 - metalnessFactor) * min(pow(max(dfBase, vec3(0.01)), vec3(1.0 / max(dfNear, 0.01))), vec3(1.0)),
       ${map ? "texture2D(dfGlassMap, dfUv).r" : "1.0"});
   #endif
 `;
@@ -498,10 +507,11 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       inks.set(mat, ink);
     }
     meshes.forEach(m => { if (all(m, x => materials.has(x) && !x.transparent)) m.layers.enable(DEPTH_LAYER); });
+    meshes.forEach(m => { if ([m.material].flat().some(x => materials.get(x as Shaded)?.params.ints?.F_USE_NPR_LIGHTING && isGlass(x))) m.layers.enable(GLASS_LAYER); });
     shells = meshes.filter(m => !all(m, x => !inks.has(x))).map(m => shell(m, inks));
   }
   function wipe() {
-    meshes.forEach(m => m.layers.disable(DEPTH_LAYER));
+    meshes.forEach(m => { m.layers.disable(DEPTH_LAYER); m.layers.disable(GLASS_LAYER); });
     shells.forEach(s => s.removeFromParent());
     inks.forEach(m => m.dispose());
     shells = [];

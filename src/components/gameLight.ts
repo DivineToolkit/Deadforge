@@ -1,4 +1,4 @@
-import { CustomToneMapping, DepthTexture, DoubleSide, Light, Material, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type Scene, type Texture, type WebGLRenderer } from "three";
+import { CustomToneMapping, DepthTexture, DoubleSide, Light, Material, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type MeshPhysicalMaterial, type Scene, type Texture, type WebGLRenderer } from "three";
 import { CURVE } from "../effects/shaders.ts";
 
 /** How strong the preview's lights are under the game's curve, so that a lit grey looks as a film curve showed it. */
@@ -21,6 +21,7 @@ export function gameLight(renderer: WebGLRenderer, scene: Scene, strength = 1) {
     o.intensity *= LIGHT * strength;
     // Without lights in the measuring picture three takes them as changed, and checks every material anew.
     o.layers.enable(DEPTH_LAYER);
+    o.layers.enable(GLASS_LAYER);
   }
   measure(scene);
 }
@@ -29,6 +30,10 @@ export function gameLight(renderer: WebGLRenderer, scene: Scene, strength = 1) {
 export const DEPTH_LAYER = 5;
 /** How far the nearest surface is, and the camera that saw it. Only there while a picture is drawn. */
 export const depth = { dfDepth: { value: null as DepthTexture | null }, dfLens: { value: new Matrix4() } };
+/** The layer of glass, measured for the places it covers. */
+export const GLASS_LAYER = 6;
+/** How far the nearest glass is, 1 where there is none. Only there while a picture is drawn. */
+export const cover = { dfCover: { value: null as DepthTexture | null } };
 /** The size of the picture being drawn. */
 export const screen = { dfScreen: { value: new Vector2(1, 1) } };
 /** What stands around, for what shines; `dfPlaced` is 0 while there is only the light. */
@@ -37,10 +42,11 @@ export const around = { dfPlace: { value: null as Texture | null }, dfPlaced: { 
 const GLASS_PIXELS = 1_400_000;
 
 function measure(scene: Scene) {
-  let target: WebGLRenderTarget | undefined;
+  const targets: WebGLRenderTarget[] = [];
   let busy = false;
   const copy = new Vector4();
   const flat = new MeshBasicMaterial({ side: DoubleSide, colorWrite: false });
+  const none = new MeshBasicMaterial({ visible: false });
   const cuts = new WeakMap<Material, MeshBasicMaterial>();
 
   // What a material leaves of its surface: hair and fur are cut out of cards.
@@ -63,25 +69,33 @@ function measure(scene: Scene) {
     // On a camera that is not one of several, three takes only the size of that picture from here.
     const small = Math.min(1, Math.sqrt(GLASS_PIXELS / (size.x * size.y)));
     (camera as Camera & { viewport?: Vector4 }).viewport = copy.set(0, 0, Math.ceil(size.x * small), Math.ceil(size.y * small));
-    const seen: [Mesh, Mesh["material"]][] = [];
-    scene.traverseVisible(o => { if (o instanceof Mesh && o.layers.isEnabled(DEPTH_LAYER)) seen.push([o, o.material]); });
-    if (!seen.length) return;
-    target ??= new WebGLRenderTarget(size.x, size.y, { depthTexture: new DepthTexture(size.x, size.y) });
-    target.setSize(size.x, size.y);
-    const { mask } = camera.layers;
-    const shown = renderer.getRenderTarget();
-    busy = true;
-    camera.layers.set(DEPTH_LAYER);
-    for (const [mesh, own] of seen) mesh.material = Array.isArray(own) ? own.map(solid) : solid(own);
-    renderer.setRenderTarget(target);
-    renderer.render(scene, camera);
-    renderer.setRenderTarget(shown);
-    for (const [mesh, own] of seen) mesh.material = own;
-    camera.layers.mask = mask;
-    busy = false;
-    depth.dfDepth.value = target.depthTexture;
+    const far = pass(0, DEPTH_LAYER, solid);
+    const glass = pass(1, GLASS_LAYER, m => ((m as MeshPhysicalMaterial).transmission ? solid(m) : none));
+    // Each pass ends a picture, which clears both.
+    depth.dfDepth.value = far;
+    cover.dfCover.value = glass;
     depth.dfLens.value.copy(camera.projectionMatrix);
+
+    function pass(at: number, layer: number, as: (mat: Material) => Material) {
+      const seen: [Mesh, Mesh["material"]][] = [];
+      scene.traverseVisible(o => { if (o instanceof Mesh && o.layers.isEnabled(layer)) seen.push([o, o.material]); });
+      if (!seen.length) return null;
+      const target = targets[at] ??= new WebGLRenderTarget(size.x, size.y, { depthTexture: new DepthTexture(size.x, size.y) });
+      target.setSize(size.x, size.y);
+      const { mask } = camera.layers;
+      const shown = renderer.getRenderTarget();
+      busy = true;
+      camera.layers.set(layer);
+      for (const [mesh, own] of seen) mesh.material = Array.isArray(own) ? own.map(as) : as(own);
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(shown);
+      for (const [mesh, own] of seen) mesh.material = own;
+      camera.layers.mask = mask;
+      busy = false;
+      return target.depthTexture;
+    }
   };
   // The next picture may be another viewer's, and one that is closed is not to be held here.
-  scene.onAfterRender = () => { depth.dfDepth.value = null; };
+  scene.onAfterRender = () => { depth.dfDepth.value = cover.dfCover.value = null; };
 }

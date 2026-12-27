@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BackSide, BoxGeometry, Color, CustomBlending, CustomToneMapping, DirectionalLight, Mesh, MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, OneFactor, PerspectiveCamera, Scene, ShaderChunk, ShaderLib, SRGBColorSpace, Texture } from "three";
 import { characterShader } from "../src/components/characterShader.ts";
-import { depth, DEPTH_LAYER, gameLight, LIGHT, screen } from "../src/components/gameLight.ts";
+import { cover, depth, DEPTH_LAYER, gameLight, GLASS_LAYER, LIGHT, screen } from "../src/components/gameLight.ts";
 
 function fixture(getDependency, ints = { F_USE_NPR_LIGHTING: 1 }, vectors = {}, more = {}, own = {}, Kind = MeshStandardMaterial) {
   const mat = new Kind({ map: new Texture(), ...own });
@@ -131,8 +131,9 @@ test("an outline is a quarter of the material's colour and the game's ink", asyn
 test("glass colours what lies behind it and gets its own way back", async () => {
   const { shader, mat, effect } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
   assert.doesNotMatch(shader.fragmentShader, /#include <transmission_fragment>/);
-  assert.match(shader.fragmentShader, /dfBehind \* \(1\.0 - metalnessFactor\) \* pow\(max\(dfBase, vec3\(0\.01\)\)/);
-  assert.equal(shader.fragmentShader.split("textureLod(transmissionSamplerMap").length, 10);
+  // What is brighter than white lets no more through than white.
+  assert.match(shader.fragmentShader, /dfBehind \* \(1\.0 - metalnessFactor\) \* min\(pow\(max\(dfBase, vec3\(0\.01\)\), .*\), vec3\(1\.0\)\)/);
+  assert.equal(mat.transmission, 0.9);
   assert.equal(mat.transmission, 0.9);
   await effect.set(false);
   const plain = { ...ShaderLib.standard, uniforms: {} };
@@ -169,6 +170,30 @@ test("glass has no outline", async () => {
   await effect.set(true);
   assert.deepEqual(inks(scene), []);
   effect.dispose();
+});
+
+test("glass shows only what glass covers, else the place itself, and never its own back", async () => {
+  const { shader } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
+  const text = shader.fragmentShader;
+  assert.equal(shader.uniforms.dfCover, cover.dfCover);
+  // Nine places that count when covered, and the one that is not bent.
+  assert.equal(text.split("texture2D(dfCover, dfSpot).r < 1.0").length, 10);
+  assert.equal(text.split("textureLod(transmissionSamplerMap").length, 11);
+  assert.match(text, /dfHits > 0\.0 \? dfSum \/ dfHits : textureLod\(transmissionSamplerMap, gl_FragCoord\.xy \/ dfScreen, 0\.0\)/);
+  assert.match(text, /#ifdef FLIP_SIDED\s[^#]*discard;/);
+});
+
+test("only shown glass is measured as glass", async () => {
+  const layered = async (own, Kind) => {
+    const { effect, scene } = fixture(async () => null, { F_USE_NPR_LIGHTING: 1 }, {}, {}, own, Kind);
+    const on = () => scene.children.some(o => o.layers.isEnabled(GLASS_LAYER));
+    await effect.set(true);
+    const shown = on();
+    await effect.set(false);
+    return [shown, on()];
+  };
+  assert.deepEqual(await layered({ transmission: 0.9 }, MeshPhysicalMaterial), [true, false]);
+  assert.deepEqual(await layered({}), [false, false]);
 });
 
 test("a character takes light in two tones and a rim where it ends", async () => {
@@ -226,7 +251,11 @@ function measuring(draw = () => {}, size = [8, 4]) {
   const camera = new PerspectiveCamera();
   const renderer = {
     getDrawingBufferSize: v => v.set(...size), getRenderTarget: () => null, setRenderTarget() {},
-    render: () => draw(scene, camera),
+    render() {
+      scene.onBeforeRender(renderer, scene, camera);
+      draw(scene, camera);
+      scene.onAfterRender(renderer, scene, camera);
+    },
   };
   gameLight(renderer, scene);
   return { scene, camera, mesh: scene.children[1], picture(during = () => {}) {
@@ -243,6 +272,20 @@ test("a scene without a measured character has no depth left over from another",
   assert.equal(depth.dfDepth.value, null, "nothing is kept between pictures");
   mesh.layers.disable(DEPTH_LAYER);
   picture(() => assert.equal(depth.dfDepth.value, null));
+});
+
+test("where glass is gets measured apart from the figure", () => {
+  const used = [];
+  const { mesh, picture } = measuring(scene => used.push(scene.children[1].material));
+  const [glass, cloth] = [new MeshPhysicalMaterial({ transmission: 0.9 }), new MeshStandardMaterial()];
+  const own = mesh.material = [glass, cloth];
+  picture(() => assert.equal(cover.dfCover.value, null));
+  mesh.layers.enable(DEPTH_LAYER);
+  mesh.layers.enable(GLASS_LAYER);
+  picture(() => assert.ok(cover.dfCover.value.isDepthTexture && cover.dfCover.value !== depth.dfDepth.value));
+  assert.deepEqual(used.map(all => all.map(m => m.visible)), [[true, true], [true, false]]);
+  assert.equal(mesh.material, own);
+  assert.equal(cover.dfCover.value, null, "nothing is kept between pictures");
 });
 
 test("the measuring picture has the lights of the shown one", () => {
