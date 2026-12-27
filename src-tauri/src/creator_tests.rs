@@ -1220,3 +1220,33 @@ fn a_copy_of_the_games_pak_elsewhere_is_listed_like_the_game() {
     let all = list(json!(["*"]))["files"].clone();
     assert!(all.as_array().unwrap().iter().all(|r| r["origin"] == "game" && r["colors"].is_null()), "{all}");
 }
+
+#[test]
+fn a_second_instance_is_refused_the_saves_another_has() {
+    let f = Files::new();
+    let path = f.a_mod("one_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &path);
+    let dir = crate::extra::save_dir_for(&path);
+    // Another instance has these saves: the lock as its process holds it.
+    let locks = dir.parent().unwrap().parent().unwrap().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let name = dir.file_name().unwrap().to_str().unwrap();
+    let other = std::fs::File::create(locks.join(format!("{name}.lock"))).unwrap();
+    other.lock().unwrap();
+    std::fs::write(locks.join(format!("{name}.who")), " (process 4242)").unwrap();
+    mute(&h, LINE);
+    for (cmd, args) in [("edits_save", json!({})), ("edits_save", json!({ "replace": true })), ("edits_load", json!({}))] {
+        let e = error(h.call(cmd, args));
+        assert!(e.starts_with("one_dir.vpk: another Deadforge that is running (process 4242)"), "{cmd}: {e}");
+    }
+    assert!(!dir.join("manifest.json").exists());
+    let now = h.call("edit_state", json!({})).ok().clone();
+    assert_eq!((&now["edits"], &now["dirty"]), (&json!(1), &json!(true)));
+    // The other one lets go: the save works, and this process shares what it has.
+    drop(other);
+    h.call("edits_save", json!({})).ok();
+    let again = Harness::new();
+    open(&again, &f, &path);
+    again.call("edits_load", json!({})).ok();
+}

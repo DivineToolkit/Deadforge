@@ -30,6 +30,8 @@ pub struct History {
     pub names: Mutex<saves::Names>,
     /// The save on disk was loaded or written since the mod was opened, so writing over it loses nothing.
     pub save_known: AtomicBool,
+    /// The saved changes this window has, so no other running Deadforge reads or writes them.
+    hold: Mutex<Option<(PathBuf, Arc<std::fs::File>)>>,
     /// Counts the saves that were loaded.
     lines: AtomicU64,
     /// The `line` of the edits in the save on disk: writing others over it would lose them.
@@ -191,6 +193,7 @@ pub fn redo<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>)
 }
 
 pub fn clear_history(s: &AppState) {
+    *held(&s.history.hold) = None;
     s.history.save_known.store(false, Ordering::Relaxed);
     s.history.start_here.store(false, Ordering::Relaxed);
     s.history.archive_changed.store(false, Ordering::Relaxed);
@@ -207,6 +210,48 @@ fn data_root() -> PathBuf {
 pub fn never_ran(identifier: &str) -> bool {
     let window = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(identifier));
     !data_root().exists() && !window.is_some_and(|w| w.exists())
+}
+
+/// The locks this process has: it is one Deadforge, so all of it shares them.
+static HOLDS: Mutex<BTreeMap<PathBuf, std::sync::Weak<std::fs::File>>> = Mutex::new(BTreeMap::new());
+
+/// Takes the saved changes in `dir` until another mod is opened here, or says who has them.
+fn hold_saves(s: &AppState, dir: &Path, opened: &Path) -> Result<(), String> {
+    let mut hold = held(&s.history.hold);
+    if hold.as_ref().is_some_and(|(d, _)| d == dir) {
+        return Ok(());
+    }
+    let fail = |e: std::io::Error| format!("{}: {e}", dir.display());
+    // Beside the folder of the saves, as a save folder is renamed and moved.
+    let locks = dir.parent().and_then(Path::parent).unwrap_or(dir).join("locks");
+    std::fs::create_dir_all(&locks).map_err(fail)?;
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    let (lock, who) = (locks.join(format!("{name}.lock")), locks.join(format!("{name}.who")));
+    let mut all = held(&HOLDS);
+    let file = match all.get(&lock).and_then(std::sync::Weak::upgrade) {
+        Some(file) => file,
+        None => {
+            let file = std::fs::File::options().read(true).create(true).append(true).open(&lock).map_err(fail)?;
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    let by = std::fs::read_to_string(who).unwrap_or_default();
+                    let of = opened.file_name().unwrap_or_default().to_string_lossy();
+                    return Err(format!(
+                        "{of}: another Deadforge that is running{by} has the changes saved for this mod, so nothing was read or written here. Open another mod there or close that window, then try again."
+                    ));
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(fail(e)),
+            }
+            // Only for the message; the lock holds without it.
+            let _ = std::fs::write(who, format!(" (process {})", std::process::id()));
+            let file = Arc::new(file);
+            all.insert(lock, Arc::downgrade(&file));
+            file
+        }
+    };
+    *hold = Some((dir.to_path_buf(), file));
+    Ok(())
 }
 
 /// The folder of the save for the mod at `vpk`, whether that file is there now or not.
@@ -312,13 +357,14 @@ pub struct SavedNow {
 #[tauri::command(async)]
 pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<SavedNow, String> {
     let _one = held(&state.files);
+    let (of, layers, snap) = state.now()?;
+    let opened = backups::opened_path(&state, &layers);
+    let dir = save_dir_for(&opened);
+    hold_saves(&state, &dir, &opened)?;
     let old = edit_state_of(&state);
     if old.unloaded_save && !old.start_here && replace != Some(true) {
         return Err("You saved changes for this mod before and did not restore them. Nothing was saved, so they are still there.".into());
     }
-    let (of, layers, snap) = state.now()?;
-    let opened = backups::opened_path(&state, &layers);
-    let dir = save_dir_for(&opened);
     let v = view_of(layers.clone(), &snap);
     let below = |k: Kind, p: &str| v.below(k, p).ok().map(|b| (crc32fast::hash(&b), b.len()));
     let made_on = saves::MadeOn { vpk: opened.display().to_string(), content: Some(backups::content_of(layers.top())), game_build: saves::game_build(&layers) };
@@ -375,7 +421,9 @@ pub fn asides(opened: &Path) -> Vec<Aside> {
 pub fn aside_bring_back(name: String, state: State<AppState>) -> Result<EditState, String> {
     let _one = held(&state.files);
     let layers = open_archive(&state)?;
-    let dir = save_dir_for(&backups::opened_path(&state, &layers));
+    let opened = backups::opened_path(&state, &layers);
+    let dir = save_dir_for(&opened);
+    hold_saves(&state, &dir, &opened)?;
     let from = saves::asides(&dir).into_iter().find(|p| p.file_name().is_some_and(|n| n == name.as_str()));
     let from = from.ok_or_else(|| format!("{name}: there is no such save of this mod"))?;
     if is_dirty(&state) {
@@ -420,6 +468,7 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     let mut layers = open_archive(&state)?;
     let opened = backups::opened_path(&state, &layers);
     let dir = save_dir_for(&opened);
+    hold_saves(&state, &dir, &opened)?;
     let fits = saves::made_on(&dir).map_or(backups::Fits::Yes, |m| backups::fits(&dir, &m, layers.top(), &opened));
     let under = if let backups::Fits::Under(original) | backups::Fits::Beside(original) = &fits {
         let base = layers.base().and_then(|b| VpkArchive::open(b.dir_path()).ok());
