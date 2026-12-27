@@ -116,9 +116,10 @@ export function nextChange(jobs: Job[], now: number): number | null {
  * running job of `kind` is marked instead, and stays unsaid if it ends that way.
  */
 export function unsaid(jobs: Job[], kind: string, state: "cancelled" | "failed" = "cancelled"): Job[] {
-  const left = jobs.filter((j) => !(j.kind === kind && j.state === state));
+  // One noted before it ended stays here, hidden, until it is pruned: it is not the one meant now.
+  const left = jobs.filter((j) => !(j.kind === kind && j.state === state && !j.said));
   if (left.length < jobs.length) return left;
-  const job = jobs.filter((j) => j.kind === kind && j.state === "running").pop();
+  const job = jobs.filter((j) => j.kind === kind && j.state === "running" && !j.said).pop();
   return job ? jobs.map((j) => (j === job ? { ...j, said: state } : j)) : jobs;
 }
 

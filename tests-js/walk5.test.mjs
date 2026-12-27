@@ -74,3 +74,13 @@ test("a page's note keeps the row out of the strip, whether the event or the ans
   const two = unsaid(run([ev(3, "export"), ev(4, "export"), ev(5, "pack")]), "export");
   assert.deepEqual(two.map((j) => j.said), [undefined, "cancelled", undefined]);
 });
+
+test("a second cancel while the first is still held is not said twice", () => {
+  // The first was noted before its last event, so it stays in the list, hidden.
+  const [first] = reduce(unsaid(run([ev(1, "export")]), "export"), ev(1, "export", "cancelled"), 0);
+  const shown = (jobs) => jobs.filter((j) => j.state !== "running" && isShown(j, 1000)).map((j) => j.id);
+  // The second, in both orders.
+  const second = reduce([first], ev(2, "export"), 1000);
+  assert.deepEqual(shown(reduce(unsaid(second, "export"), ev(2, "export", "cancelled"), 1000)), []);
+  assert.deepEqual(shown(unsaid(reduce(second, ev(2, "export", "cancelled"), 1000), "export")), []);
+});
