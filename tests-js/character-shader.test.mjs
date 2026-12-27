@@ -164,10 +164,10 @@ test("glass bends and blurs as its material says", async () => {
   assert.deepEqual(await seen({}), [0, 0, 0, 0]);
 });
 
-test("glass is outlined after the copy that it shows", async () => {
+test("glass has no outline", async () => {
   const { effect, scene } = fixture(async () => null, { F_USE_NPR_LIGHTING: 1 }, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
   await effect.set(true);
-  assert.ok(inks(scene).some(m => m.transparent));
+  assert.deepEqual(inks(scene), []);
   effect.dispose();
 });
 

@@ -60,6 +60,7 @@ function complete(mat: Shaded, { additive, gain, hides }: SourceMaterial) {
 }
 
 type Shaded = MeshStandardMaterial | MeshBasicMaterial;
+const isGlass = (mat: Material) => !!(mat as MeshPhysicalMaterial).transmission;
 type Part = { uniforms: Record<string, { value: unknown }>; vertex?: [string, string]; head: string; color?: string; body: string; tick?(time: number): void };
 
 // The words of the two kinds of material: an unlit one has no normal of its own.
@@ -257,7 +258,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
   const rim = vectors.TextureRimLightMask1?.[0] ?? 1;
   const rimMap = maps.g_tTintMaskRimLightMask;
   const throughMap = maps.g_tNprTransmissiveColor;
-  const glass = !!(mat as MeshPhysicalMaterial).transmission;
+  const glass = isGlass(mat);
   const glassMap = maps.g_tGlass;
   mat.customProgramCacheKey = () => 'deadlock-v4-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
   mat.onBeforeCompile = shader => {
@@ -336,7 +337,7 @@ const GLASS = (map: boolean) => `
 `;
 
 const outlined = (mat: Shaded, { ints, vectors }: SourceMaterial) =>
-  !!ints?.F_USE_NPR_LIGHTING && !ints.F_DISABLE_NPR_OUTLINE && !mat.transparent && thickness(vectors) > 0;
+  !!ints?.F_USE_NPR_LIGHTING && !ints.F_DISABLE_NPR_OUTLINE && !mat.transparent && !isGlass(mat) && thickness(vectors) > 0;
 const thickness = (vectors: SourceMaterial["vectors"]) => vectors?.g_flOverrideNprOutlineThickness1?.[0] ?? 0.1;
 
 // The colour, its share and the thickness are what the game sets for every outline. A material's tint for a solid one is
@@ -349,8 +350,6 @@ function outline(mat: Shaded, { ints, vectors, glow }: SourceMaterial, { g_tNprO
   const ink = new MeshStandardMaterial({
     side: BackSide, roughness: 1, map: mat.map, color: mat.color, alphaTest: mat.alphaTest, vertexColors: mat.vertexColors,
     ...(mat instanceof MeshStandardMaterial && { aoMap: mat.aoMap, emissive: mat.emissive, emissiveMap: mat.emissiveMap, emissiveIntensity: mat.emissiveIntensity }),
-    // Glass is not to see its own outline behind it.
-    transparent: !!(mat as MeshPhysicalMaterial).transmission,
   });
   const share = vectors?.g_flSelfIllumAlbedoFactor1?.[0] ?? 1;
   ink.customProgramCacheKey = () => "deadlock-ink-v2-" + [mask, matte].map(v => Number(!!v)).join("");
