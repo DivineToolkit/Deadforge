@@ -2,9 +2,11 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use s2_particle::typed::{Curve, CurveKey};
 use s2_particle_sim::math;
+use s2_particle_sim::value::LightStyle;
 use s2_particle_sim::world::{FlatGround, Hit, Ray, View, World};
 use s2_resource::{FourCC, Resource};
 use serde::Deserialize;
@@ -72,11 +74,41 @@ pub(crate) struct Scene {
     names: Known<String>,
     /// How long the sequences of textures take.
     times: Known<f32>,
+    styles: OnceLock<BTreeMap<String, LightStyle>>,
+}
+
+/// Where the game keeps how its lights flicker.
+const STYLES: &str = "scripts/light_styles.vdata_c";
+
+/// The light styles of the game that can be read. One with colours is left out: none of the game has any.
+fn styles(vdata: &[u8]) -> Option<BTreeMap<String, LightStyle>> {
+    let all = s2_kv3::decode(Resource::parse(vdata).ok()?.find(FourCC::DATA)?.1).ok()?.to_value();
+    let known = |(name, style): &(String, s2_kv3::Value)| {
+        let plain = style.as_object()?.iter().all(|(k, _)| k == "dimmer" || k == "events");
+        let curve = curve(style.get("dimmer")?)?;
+        Some((name.clone(), LightStyle::new(&curve, None).ok().filter(|_| plain)?))
+    };
+    Some(all.as_object()?.iter().filter_map(known).collect())
+}
+
+fn curve(v: &s2_kv3::Value) -> Option<Curve> {
+    let list = |k: &str| v.get(k).and_then(|l| l.as_array()).unwrap_or_default();
+    let number = |k: &s2_kv3::Value, name: &str| k.get(name).map_or(Some(0.0), |n| n.as_f64());
+    let key =
+        |k| Some(CurveKey { x: number(k, "x")?, y: number(k, "y")?, slope_in: number(k, "m_flSlopeIncoming")?, slope_out: number(k, "m_flSlopeOutgoing")? });
+    let tangent = |t: &s2_kv3::Value| Some((t.get("m_nIncomingTangent")?.as_str()?.to_owned(), t.get("m_nOutgoingTangent")?.as_str()?.to_owned()));
+    let corner = |k: &str| if let [x, y] = list(k) { Some([x.as_f64()?, y.as_f64()?]) } else { None };
+    Some(Curve {
+        keys: list("m_spline").iter().map(key).collect::<Option<_>>()?,
+        tangents: list("m_tangents").iter().map(tangent).collect::<Option<_>>()?,
+        domain_min: corner("m_vDomainMins")?,
+        domain_max: corner("m_vDomainMaxs")?,
+    })
 }
 
 impl Scene {
     pub fn new(files: Arc<dyn Files>) -> Arc<Scene> {
-        Arc::new(Scene { camera: Mutex::default(), files, names: Mutex::default(), times: Mutex::default() })
+        Arc::new(Scene { camera: Mutex::default(), files, names: Mutex::default(), times: Mutex::default(), styles: OnceLock::new() })
     }
 
     /// One that looks nowhere changes nothing.
@@ -88,6 +120,10 @@ impl Scene {
 
     pub fn camera(&self) -> Camera {
         *self.camera.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn light_styles(&self) -> &BTreeMap<String, LightStyle> {
+        self.styles.get_or_init(|| self.files.read(STYLES).ok().and_then(|b| styles(&b)).unwrap_or_default())
     }
 
     /// Reads each file once.

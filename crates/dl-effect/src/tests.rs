@@ -102,6 +102,36 @@ fn a_map_of_normals_is_no_layer() {
 }
 
 #[test]
+fn a_gradient_stands_for_a_map_of_normals() {
+    let stop = |at: f64, c: [i64; 3]| obj(vec![("m_flPosition", num(at)), ("m_Color", arr(c.map(int).to_vec()))]);
+    let gradient = obj(vec![("m_Stops", arr(vec![stop(0.0, [128, 128, 255]), stop(1.0, [255, 128, 128])]))]);
+    let bump = obj(vec![("m_bReplaceTextureWithGradient", yes()), ("m_nTextureType", s("SPRITECARD_TEXTURE_NORMALMAP")), ("m_Gradient", gradient)]);
+    let mut m = burst(3, GLOW);
+    m.retain(|(k, _)| *k != "m_Renderers");
+    let entries = vec![obj(vec![("m_hTexture", res(GLOW))]), bump];
+    m.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(entries)), ("m_flBumpStrength", num(0.5))])])));
+    let info = open(files(m)).info;
+    let relief = info.renderers[0].relief.unwrap();
+    let t = &info.textures[relief.texture];
+    assert_eq!((t.width, t.error.is_none(), relief.strength, info.renderers[0].textures.len()), (64, true, 0.5, 1));
+    let said = info.lists[6].parts[0].reasons.join("; ");
+    assert!(!said.contains("not drawn") && !said.contains("Gradient"), "{said}");
+}
+
+#[test]
+fn a_reversed_depth_test_shows_what_is_behind() {
+    let of = |more: Vec<(&'static str, Node)>| {
+        let info = open(files(sprite(more))).info;
+        let said = info.lists[6].parts[0].reasons.iter().any(|r| r.contains("something solid stands before it"));
+        (info.renderers[0].depth_test, info.renderers[0].behind, said)
+    };
+    let behind = || ("m_bReverseZBuffering", yes());
+    assert_eq!([of(vec![]), of(vec![behind()])], [(true, false, false), (true, true, true)]);
+    assert_eq!(of(vec![behind(), ("m_bDisableZBuffering", yes())]), (false, false, false));
+    assert_eq!(of(vec![behind(), ("m_nOutputBlendMode", s("PARTICLE_OUTPUT_BLEND_MODE_LIGHTEN"))]), (true, false, false));
+}
+
+#[test]
 fn what_bends_the_picture_behind_it_is_no_picture() {
     let opened = |more: Vec<(&'static str, Node)>| {
         let mut e = open(files(sprite([vec![("m_bRefract", yes())], more].concat())));
@@ -1134,6 +1164,22 @@ fn a_texture_that_bends_or_colours_the_others_is_drawn() {
     let sprite = &e.info.lists[6].parts[0];
     assert_eq!((sprite.state, &sprite.reasons), (PartState::Exact, &vec![]));
     assert_eq!(e.info.renderers[0].textures.iter().map(|t| (t.texture, t.kind)).collect::<Vec<_>>(), [0, 1, 2, 3, 4].map(|k| (Some(0), k)));
+}
+
+#[test]
+fn a_texture_of_motion_is_told_while_it_moves_something() {
+    let sprite = |more: Vec<(&'static str, Node)>| {
+        let mut members = burst(1, GLOW);
+        members.retain(|(k, _)| *k != "m_Renderers");
+        let all = [0, 6].map(|kind| obj(vec![("m_hTexture", res(GLOW)), ("m_nTextureType", int(kind))])).to_vec();
+        members.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", [vec![("m_vecTexturesInput", arr(all))], more].concat())])));
+        let part = open(files(members)).info.lists[6].parts[0].clone();
+        (part.state, part.reasons)
+    };
+    let said = "a texture that moves its pictures or holds light worked out before is not used";
+    assert_eq!(sprite(vec![]), (PartState::About, vec![said.to_owned()]));
+    let still = vec![("m_flMotionVectorScaleU", num(0.0)), ("m_flMotionVectorScaleV", num(0.0))];
+    assert_eq!(sprite(still), (PartState::Exact, vec![]));
 }
 
 #[test]

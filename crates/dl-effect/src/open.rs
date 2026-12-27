@@ -138,8 +138,13 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         }
         props.clocks.extend(d.clock().map(|c| (d.index, c)));
         props.fading.extend(d.strip.filter(|s| s.limited).map(|_| d.index));
-        let relief =
-            d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
+        let relief = d.settings.normal_map.as_ref().and_then(|m| {
+            let texture = match &m.gradient {
+                Some(row) => stock.textures.gradient(row),
+                None => stock.textures.usable(&m.texture, &mut faults)?,
+            };
+            Some(Relief { texture, strength: m.strength })
+        });
         let features = Features::of(&now, d.index, d.strip.is_some(), d.blend());
         let flags = Flags::of(&now, d.index, d.settings.crops, d.settings.feathering != Feathering::Off);
         let refraction = d.settings.refraction;
@@ -153,6 +158,9 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             judge_drawing(p, &d, program);
             if relief.is_some() && lit {
                 lower(p, PartState::About, "how the light falls on its relief is only about right".into());
+            }
+            if d.settings.reverse_depth_test {
+                lower(p, PartState::Unsure, "it shows only where something solid stands before it".into());
             }
             if d.strip.is_none() && fades_by_sight(&now, d.index) {
                 lower(p, PartState::About, "it goes by how much of a control point is seen, and here nothing hides that point".into());
@@ -337,6 +345,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     glow: false,
     draws: Draws::Models,
     depth_test: true,
+    behind: false,
     surface: None,
     sides: None,
     cut: None,
@@ -1186,6 +1195,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         glow: false,
         draws: if d.strip.is_some() { Draws::Strips } else { Draws::Sprites },
         depth_test: !s.disable_depth_test,
+        behind: s.reverse_depth_test,
         surface: None,
         sides: None,
         cut: d.cut(),

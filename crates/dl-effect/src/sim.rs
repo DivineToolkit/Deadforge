@@ -461,6 +461,10 @@ fn reason(r: &engine::Reason) -> String {
         engine::Reason::Class => "the preview does not run this class yet".into(),
         engine::Reason::Dropped => "the game drops it when it loads the file".into(),
         engine::Reason::SheetTimes => "how long the pictures of a texture play could not be read, so what should live that long keeps the life it had".into(),
+        engine::Reason::LightStyle => "the light style by which it flickers could not be read, so it shines evenly".into(),
+        engine::Reason::Field { field } if field.ends_with(".m_nTextureType") => {
+            "a texture that moves its pictures or holds light worked out before is not used".into()
+        }
         r => r.to_string(),
     }
 }
@@ -508,6 +512,7 @@ impl Drawer {
         settings.end_fade_dot = s.end_fade_dot;
         settings.feathering = s.feathering;
         settings.disable_depth_test = s.disable_depth_test;
+        settings.reverse_depth_test = s.reverse_depth_test;
         settings.alpha_reference = s.alpha_reference;
         settings.crops = s.crops;
         settings.refraction = s.refraction;
@@ -771,6 +776,10 @@ impl Play {
             if !size.sequences.is_empty() {
                 sim.set_model_sequences(name, size.sequences.clone());
             }
+        }
+        let flickers = |s: &engine::Sim| s.program().renderers().any(|(_, r)| matches!(r, RendererSettings::Omni(o) if o.style.is_some()));
+        if sim.systems().into_iter().any(flickers) {
+            scene.light_styles().iter().for_each(|(name, style)| sim.set_light_style(name, style.clone()));
         }
         sim.set_world(Arc::<Scene>::clone(scene));
         Ok(Play(sim))
@@ -1234,6 +1243,40 @@ mod tests {
         let play = played(crate::testutil::Memory::default());
         assert!(play.0.remarks().is_empty(), "the one above knows nothing of it");
         assert!(matches!(&play.remarks()[..], [r] if r.contains("could not be read")), "{:?}", play.remarks());
+    }
+
+    #[test]
+    fn a_light_flickers_by_the_style_it_names() {
+        use crate::testutil::{arr, burst, class, effect, num, obj, s, vdata, Memory, GLOW};
+        let of = |fields| {
+            let mut m = burst(1, GLOW);
+            m.retain(|(k, _)| *k != "m_Renderers");
+            m.push(("m_Renderers", arr(vec![class("C_OP_RenderOmni2Light", fields)])));
+            let file = Box::new(ParticleFile::read(&effect(m)).unwrap());
+            Source::One { program: Program::build(&file).unwrap(), file, sizes: Sizes::default() }
+        };
+        let key = |x, y| obj(vec![("x", num(x)), ("y", num(y))]);
+        let line = || obj(vec![("m_nIncomingTangent", s("CURVE_TANGENT_LINEAR")), ("m_nOutgoingTangent", s("CURVE_TANGENT_LINEAR"))]);
+        let dimmer = obj(vec![
+            ("m_spline", arr(vec![key(0.0, 0.0), key(1.0, 1.0)])),
+            ("m_tangents", arr(vec![line(), line()])),
+            ("m_vDomainMins", arr(vec![num(0.0), num(0.0)])),
+            ("m_vDomainMaxs", arr(vec![num(1.0), num(1.0)])),
+        ]);
+        let styles = vdata(vec![("generic_data_type", s("light_styles")), ("ramp", obj(vec![("dimmer", dimmer)])), ("events", obj(vec![]))]);
+        let there = Memory([("scripts/light_styles.vdata_c".to_owned(), styles)].into());
+        let shine = |fields, files: Memory| {
+            let mut play = Play::new(&of(fields), &Tables::stand_in(), Cast::Game(1), &Scene::new(Arc::new(files))).unwrap();
+            play.step(0.1, &[]);
+            let mut drawn = [Drawn::new(Props::default())];
+            play.draw(&mut drawn);
+            (drawn[0].list.omni[0].records[0].color[0], play.remarks())
+        };
+        let named = |name| vec![("m_strLightStyle", s(name)), ("m_flLightStyleTime", num(2.25))];
+        let (even, _) = shine(vec![], Memory::default());
+        assert_eq!(shine(named("ramp"), there), (even * 0.25, vec![]));
+        let (lost, said) = shine(named("ramp"), Memory::default());
+        assert!(lost == even && matches!(&said[..], [r] if r.contains("shines evenly")), "{said:?}");
     }
 
     #[test]

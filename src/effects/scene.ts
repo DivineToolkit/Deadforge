@@ -348,6 +348,7 @@ export class Layer {
       side: THREE.DoubleSide,
       // Only models hide sprites.
       depthTest: info.depth_test,
+      depthFunc: info.behind ? THREE.GreaterDepth : THREE.LessEqualDepth,
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendEquation: lighten ? THREE.MaxEquation : THREE.AddEquation,
@@ -371,10 +372,10 @@ export class Layer {
       material.uniformsNeedUpdate = true;
     };
     if (info.refract) {
-      const { vertexShader, side, depthTest } = material;
+      const { vertexShader, side, depthTest, depthFunc } = material;
       // The nearest stays.
       const fragmentShader = spriteFragment({ ...drawn, refract: null }, info.strip != null, true);
-      behind.add(this.mesh, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader, fragmentShader, side, depthTest, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }));
+      behind.add(this.mesh, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms, vertexShader, fragmentShader, side, depthTest, depthFunc, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }));
     }
     this.grow(64);
   }

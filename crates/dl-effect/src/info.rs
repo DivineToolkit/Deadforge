@@ -291,6 +291,8 @@ pub struct Renderer {
     pub draws: Draws,
     /// Models that stand before it hide it.
     pub depth_test: bool,
+    /// It shows only where something solid stands before it.
+    pub behind: bool,
     /// Of cables: an index into the surfaces.
     pub surface: Option<usize>,
     /// Of cables: corners round the tube, when they are set.

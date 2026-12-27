@@ -92,6 +92,8 @@ export type RendererInfo = {
   draws: "sprites" | "strips" | "models" | "cables" | "lights" | "decals";
   /** Models before it hide it. */
   depth_test: boolean;
+  /** It shows only where something solid stands before it. */
+  behind: boolean;
   /** Of cables: an index into the surfaces, and the corners round the tube when they are set. */
   surface: number | null;
   sides: number | null;

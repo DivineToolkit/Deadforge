@@ -788,6 +788,7 @@ export type Renderer = {
   cut: Cut | null;
   draws: Draws;
   depth_test: boolean;
+  behind: boolean;
   surface: number | null;
   sides: number | null;
   strip: Strip | null;
