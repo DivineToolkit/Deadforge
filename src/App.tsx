@@ -26,7 +26,7 @@ import { beginCache, useCache } from "./lib/gameCache";
 import { askNow, invoke, leaveMod } from "./lib/edits";
 import { toast } from "./lib/toast";
 import { fileCount } from "./components/fileTypes";
-import { movedTo } from "./lib/recent";
+import { isGamePak, movedTo } from "./lib/recent";
 import { getSettings, memory, remember, setSettings, useSettings } from "./lib/settings";
 // three.js is big; only the viewer window and the Effects page need it.
 const ViewerWindow = lazy(() => import("./viewer/ViewerWindow"));
@@ -240,7 +240,7 @@ function MainApp() {
               </div>
               <div className="muted small">
                 {fileCount(opened.files)}
-                {opened.game ? " · game linked" : " · no game VPK"}
+                {opened.game ? " · game linked" : isGamePak(opened.path) ? " · the game's own" : " · no game VPK"}
               </div>
             </>
           ) : (

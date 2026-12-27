@@ -15,3 +15,12 @@ export const withMoved = (list: Recent[], from: string, to: string): Recent[] =>
 
 /** The open mod is at `path` now; nothing else about it changed. */
 export const movedTo = (o: Opened | null, path: string): Opened | null => o && { ...o, path };
+
+/** The game's own pak: it has the name the first installed mod gets, so it has to be told apart. */
+export const isGamePak = (path: string) => /[\\/]citadel[\\/]pak01_dir\.vpk$/i.test(path);
+
+/** The last folders of the file, which are what tell two files of one name apart. */
+export function shortFolder(path: string): string {
+  const folders = path.split(/[\\/]/).slice(0, -1);
+  return (folders.length > 3 ? "…/" : "") + folders.slice(-3).join("/");
+}

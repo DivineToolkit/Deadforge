@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { movedTo, withMoved, withOpened } from "../src/lib/recent.ts";
+import { isGamePak, movedTo, shortFolder, withMoved, withOpened } from "../src/lib/recent.ts";
 
 const ON = "C:\\addons\\pak05_dir.vpk";
 const OFF = "C:\\addons\\_disabled\\pak05_dir.vpk";
@@ -25,4 +25,11 @@ test("an opened mod comes first, once, and eight are kept", () => {
   const now = withOpened(list, "C:\\3.vpk", 9, 99);
   assert.deepEqual([now.length, now[0], now.filter((r) => r.path === "C:\\3.vpk").length], [8, { path: "C:\\3.vpk", files: 9, at: 99 }, 1]);
   assert.equal(withOpened(list, "C:\\new.vpk", 1, 1).length, 8);
+});
+
+test("the game's pak is told from a mod of the same name", () => {
+  assert.equal(isGamePak("C:\\Steam\\Deadlock\\game\\citadel\\pak01_dir.vpk"), true);
+  assert.equal(isGamePak("C:\\Steam\\Deadlock\\game\\citadel\\addons\\pak01_dir.vpk"), false);
+  assert.equal(shortFolder("C:\\Steam\\Deadlock\\game\\citadel\\addons\\pak01_dir.vpk"), "…/game/citadel/addons");
+  assert.equal(shortFolder("C:\\mods\\a.vpk"), "C:/mods");
 });

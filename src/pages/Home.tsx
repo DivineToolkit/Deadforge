@@ -7,6 +7,7 @@ import { useSettings } from "../lib/settings";
 import { editsCard, type AddonsInfo } from "../lib/pack";
 import { useEditAnswer } from "../lib/edits";
 import { fileCount } from "../components/fileTypes";
+import { isGamePak, shortFolder } from "../lib/recent";
 
 type Go = "browser" | "voicelines" | "vfx" | "mods";
 
@@ -19,7 +20,6 @@ const gameVpk = () => {
   }
 };
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
-const folderOf = (p: string) => p.split(/[\\/]/).slice(0, -1).join("/");
 function ago(t: number) {
   const m = Math.round((Date.now() - t) / 60000);
   if (m < 1) return "just now";
@@ -79,6 +79,8 @@ export default function Home({
   const { theme } = useSettings();
   const [recent, setRecent] = useState<Recent[]>([]);
   const [game, setGame] = useState<AddonsInfo | null>(null);
+  // Reading the addons takes seconds: an old answer is not shown as the present one.
+  const [asking, setAsking] = useState(false);
 
   // The addons folder, found without an open mod.
   const [found, setFound] = useState<{ dir: string | null; mods: number } | null>(null);
@@ -87,13 +89,15 @@ export default function Home({
   useEffect(() => {
     if (!active) return;
     setRecent(recentVpks());
+    setAsking(true);
     call<AddonsInfo>("game_addons")
       .then(setGame)
       .catch(() => {
         setGame(null);
         return call<{ dir: string | null; paks: { enabled: boolean }[] }>("library_scan", { gameVpk: gameVpk() }).then((l) => setFound({ dir: l.dir, mods: l.paks.filter((p) => p.enabled).length }));
       })
-      .catch(() => setFound(null));
+      .catch(() => setFound(null))
+      .finally(() => setAsking(false));
   }, [active, opened]);
 
   const answer = useEditAnswer(epoch);
@@ -138,7 +142,7 @@ export default function Home({
                 {fileName(opened.path)}
               </div>
               <div className="stat-sub">
-                {fileCount(opened.files)} · {opened.game ? "game files linked" : "no game VPK linked"}
+                {fileCount(opened.files)} · {opened.game ? "game files linked" : isGamePak(opened.path) ? "the game's own files" : "no game VPK linked"}
               </div>
             </>
           ) : (
@@ -161,7 +165,9 @@ export default function Home({
           </div>
           <div className="stat-value">{game?.dir ? (game.running ? "Deadlock is running" : "Ready to test") : found?.dir ? "Deadlock found" : "Not found yet"}</div>
           <div className="stat-sub">
-            {game?.dir
+            {asking
+              ? "Checking…"
+              : game?.dir
               ? `${mods(game.paks.length)}${game.enabled ? "" : " · addons not enabled in gameinfo.gi"}`
               : found?.dir
                 ? `${mods(found.mods)} · open one to change and test it`
@@ -204,8 +210,8 @@ export default function Home({
                 onClick={() => (opened?.path === r.path ? go("browser") : openVpk(r.path))}
                 title={r.path}
               >
-                <span className="recent-name">{fileName(r.path)}</span>
-                <span className="recent-dir">{folderOf(r.path)}</span>
+                <span className="recent-name">{fileName(r.path)}{isGamePak(r.path) && " · the game's own"}</span>
+                <span className="recent-dir">{shortFolder(r.path)}</span>
                 <span className="recent-meta"><Clock size={12} /> {opened?.path === r.path ? "open now" : ago(r.at)}</span>
               </button>
             ))}
