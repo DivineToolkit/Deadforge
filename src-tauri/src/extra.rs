@@ -338,6 +338,7 @@ pub fn data_for(_vpk: &Path) -> PathBuf {
 }
 
 /// The mod that was at `from` is at `to` now: its save goes along. Of two saves for it, the newer one counts.
+/// An error names what stayed where it was, and why.
 pub fn save_goes_along(from: &Path, to: &Path) -> Result<(), String> {
     let (old, new) = (save_dir_for(from), save_dir_for(to));
     if old == new {
@@ -345,31 +346,41 @@ pub fn save_goes_along(from: &Path, to: &Path) -> Result<(), String> {
     }
     if held_elsewhere(&new) {
         let has = |d: &Path| saves::count(d) != Some(0);
-        if !has(&old) && !saves::asides(&old).iter().any(|a| has(a)) {
-            return Ok(());
+        if has(&old) || saves::asides(&old).iter().any(|a| has(a)) {
+            return Err("its saved changes: another Deadforge that is running has changes saved where the mod is now, so both were left as they are".into());
         }
-        return Err("another Deadforge that is running has changes saved where the mod is now, so both were left as they are".into());
+        return backups::notes_in(&old).map_or(Ok(()), |at| {
+            Err(format!(
+                "the notes about its packs: another Deadforge that is running has the saves where the mod is now. The notes are still in {}.",
+                at.display()
+            ))
+        });
     }
+    take_save(&old, &new, to).map_err(|e| format!("its saved changes: {e}"))
+}
+
+/// Moves what is in the save folder `old` to `new`, the one of the mod at `to`.
+fn take_save(old: &Path, new: &Path, to: &Path) -> Result<(), String> {
     let content = VpkArchive::open(to).ok().map(|v| backups::content_of(&v));
     let rank = |d: &Path| {
         let at = std::fs::metadata(d.join("manifest.json")).and_then(|m| m.modified()).ok();
         // A pack is noted beside one of the two, and the other may have been made on the mod under it.
-        let about = |c: &String| backups::is_about(d, c) || [&old, &new].iter().any(|n| backups::is_under(n, d, c));
+        let about = |c: &String| backups::is_about(d, c) || [old, new].iter().any(|n| backups::is_under(n, d, c));
         (at.is_some() && content.as_ref().is_some_and(about), at)
     };
-    let stays = new.is_dir() && rank(&new) >= rank(&old);
+    let stays = new.is_dir() && rank(new) >= rank(old);
     if old.is_dir() {
         if new.is_dir() {
-            let (gone, counts) = if stays { (&old, &new) } else { (&new, &old) };
+            let (gone, counts) = if stays { (old, new) } else { (new, old) };
             backups::join_notes(gone, counts)?;
-            saves::move_aside(if stays { &old } else { &new }, &new)?;
+            saves::move_aside(gone, new)?;
         }
         if !stays {
-            std::fs::rename(&old, &new).map_err(|e| e.to_string())?;
+            std::fs::rename(old, new).map_err(|e| e.to_string())?;
         }
     }
-    for a in saves::asides(&old) {
-        saves::move_aside(&a, &new)?;
+    for a in saves::asides(old) {
+        saves::move_aside(&a, new)?;
     }
     Ok(())
 }

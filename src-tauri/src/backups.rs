@@ -498,6 +498,11 @@ pub fn is_under(notes: &Path, dir: &Path, content: &str) -> bool {
     super::saves::made_on(dir).is_some_and(|m| installed(notes).iter().any(|i| i.pack == content && i.original == m))
 }
 
+/// The file of notes about packs in the save folder `dir`, when there is one.
+pub fn notes_in(dir: &Path) -> Option<PathBuf> {
+    Some(dir.join(INSTALLED)).filter(|f| f.is_file())
+}
+
 /// Adds what is noted beside the save in `from` to the notes in `to`: the packs are still there, whichever save counts.
 pub fn join_notes(from: &Path, to: &Path) -> Result<(), String> {
     let mut all = installed(to);

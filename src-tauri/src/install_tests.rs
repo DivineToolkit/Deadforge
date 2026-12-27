@@ -3149,7 +3149,7 @@ fn saves_another_window_has_where_a_mod_moves_to_are_left_alone() {
 }
 
 #[test]
-fn a_mod_without_saved_changes_moves_without_a_word_about_them() {
+fn a_mod_without_saved_changes_tells_only_of_notes_left_behind() {
     let _alone = held(&seams::ALONE);
     let f = Files::new();
     let (pak, _) = downloaded(&f, "pak05_dir.vpk");
@@ -3163,11 +3163,22 @@ fn a_mod_without_saved_changes_moves_without_a_word_about_them() {
     let h = Harness::new();
     toggle(&h, &f, "pak05_dir.vpk", false);
     toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
-    // Nor does a folder with only notes of our packs count as a save.
-    std::fs::create_dir_all(&old).unwrap();
-    std::fs::write(old.join("installed.json"), b"{}").unwrap();
+    // Notes of our packs are no saved changes, but they stay behind.
+    open(&h, &f, &pak);
+    mute(&h, LINE);
+    install(&h, "pak05_dir.vpk");
+    let notes = old.join("installed.json");
+    let noted = std::fs::read(&notes).unwrap();
+    std::fs::remove_file(old.join("manifest.json")).unwrap();
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.starts_with("pak05_dir.vpk was moved to pak05_dir.vpk, but not the notes about its packs: another Deadforge"), "{e}");
+    assert!(e.ends_with(&format!("The notes are still in {}.", notes.display())) && !e.contains("saved changes"), "{e}");
+    assert!(off.exists() && std::fs::read(&notes).unwrap() == noted && !new.exists());
+    // Once the other window is gone they go along again.
+    drop(other);
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
     toggle(&h, &f, "pak05_dir.vpk", false);
-    assert!(off.exists() && old.join("installed.json").exists() && !new.exists());
+    assert!(std::fs::read(new.join("installed.json")).unwrap() == noted && !notes.exists());
 }
 
 #[test]

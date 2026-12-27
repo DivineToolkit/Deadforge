@@ -132,7 +132,7 @@ pub(crate) fn library_toggle<R: tauri::Runtime>(
         extra::save_moved(&state, save, now);
         let _ = app.emit("mod-moved", now.display().to_string());
     }
-    along.map_err(|e| format!("{name} was moved to {}, but not its saved changes: {e}", now.file_name().unwrap_or_default().to_string_lossy()))?;
+    along.map_err(|e| format!("{name} was moved to {}, but not {e}", now.file_name().unwrap_or_default().to_string_lossy()))?;
     Ok(Toggled { moved: format!("Turned {what}. {}", moved.moved()), id: moved.id })
 }
 
