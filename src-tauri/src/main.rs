@@ -4059,6 +4059,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect::effect_change,
             effect::effect_texture,
             effect::effect_model,
+            effect::effect_hero,
             effect::effect_close,
             effect_edit::effect_edit_open,
             effect_edit::effect_edit_fields,

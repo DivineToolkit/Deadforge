@@ -26,6 +26,10 @@ use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
+const OUTLINE: &str = "its outline is read from the game's code and was not compared with the game";
+const OUTLINE_IN_TURN: &str = "its outline is left out while it is put in order with sprites, and whether the game keeps it is not proven";
+const DETAILS: &str = "its texture of details is read from the game's shader and was not compared with the game";
+const SHAKES: &str = "how its surface shakes is read from the game's shader and was not compared with the game";
 /// The base and four layers.
 const MAX_TEXTURES: usize = 5;
 
@@ -50,12 +54,17 @@ impl Role<'_> {
     }
 }
 
+const LEFT_BEHIND: &str = "It plays on a hero and leaves particles behind. Here the hero stays in one place; in the game they are drawn out behind the hero.";
+
 /// Whether a hero makes a difference, and what is then not as in the game.
-fn on_hero(stand: &Stand, begins: &[Start], points: &[PointUse], asks: &mut Vec<String>) -> bool {
+/// `left`: the points at which particles stay behind.
+fn on_hero(stand: &Stand, begins: &[Start], points: &[PointUse], left: &[i64], asks: &mut Vec<String>) -> bool {
     let read = |s: &Start| s.point == 0 || points.iter().any(|p| p.point == s.point as i64);
     let looks = !stand.points.is_empty();
     let on = looks || begins.iter().any(|s| s.on_hero && read(s));
+    let moves = |p: i64| stand.points.iter().any(|s| *s as i64 == p) || begins.iter().any(|s| s.follows && s.point as i64 == p);
     match &stand.hero {
+        Some(_) if on && left.iter().any(|p| moves(*p)) => asks.push(LEFT_BEHIND.into()),
         Some(h) if on && h.idles() => asks.push("It plays on a hero. Here the hero stands idle; in the game the hero also runs, turns and casts.".into()),
         Some(_) if on => asks.push("It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.".into()),
         None if looks => asks.push("It plays on a hero, and none is chosen.".into()),
@@ -88,6 +97,16 @@ fn read(path: &str, files: &dyn Files) -> Result<ParticleFile, String> {
 
 fn snapshot(path: &str, files: &dyn Files) -> Option<Snapshot> {
     Snapshot::read(&files.read(path).ok()?).ok()
+}
+
+/// What of these surfaces was never seen beside the game.
+fn uncompared<'a, S: Iterator<Item = &'a Surface>>(surfaces: impl Fn() -> S, in_turn: bool) -> impl Iterator<Item = &'static str> {
+    let there = [
+        (surfaces().any(|s| s.outline.is_some()), if in_turn { OUTLINE_IN_TURN } else { OUTLINE }),
+        (surfaces().any(|s| s.details.is_some()), DETAILS),
+        (surfaces().any(|s| s.jitter.is_some()), SHAKES),
+    ];
+    there.into_iter().filter(|(there, _)| *there).map(|(_, why)| why)
 }
 
 /// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
@@ -153,12 +172,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             left.sort_unstable();
             left.dedup();
             left.into_iter().for_each(|why| lower(p, PartState::About, why.clone()));
-            if surfaces().any(|s| s.outline.is_some()) {
-                lower(p, PartState::Unsure, "its outline is read from the game's code and was not compared with the game".into());
-                if own.in_turn {
-                    lower(p, PartState::Unsure, "whether it keeps its outline while it is put in order with sprites is not proven".into());
-                }
-            }
+            uncompared(surfaces, own.in_turn).for_each(|why| lower(p, PartState::Unsure, why.into()));
             if lit {
                 lower(p, PartState::About, "the light on it is only about right, without highlights, relief and shadows".into());
             }
@@ -331,13 +345,14 @@ impl Effect {
         let mut begins = program.starts(role.configuration(), role.on);
         let uses = points::of(&file, &program);
         let set = uses.places.clone();
+        let left = points::leaves(&file, &program);
         let mut points = uses.begin(&begins, Origin::File).needed();
         let mut stand = points::stand(&begins, points::followers(&program));
         if let Some(by) = role.by {
             points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by);
         }
         let hero = role.stand(points::heroes(&program, &set), &begins);
-        let on_hero = on_hero(&hero, &begins, &points, &mut asks);
+        let on_hero = on_hero(&hero, &begins, &points, &left, &mut asks);
         let exact = state == TableState::Verified && whole && points.is_empty() && asks.is_empty() && active.all(|p| p.state == PartState::Exact);
         if program.measures() {
             stock.measure();
@@ -426,7 +441,7 @@ impl Joint {
         // What each system or one above it sets of points.
         let mut placed = Vec::<points::Parts>::new();
         let mut begins = whole.starts(role.configuration(), role.on);
-        let (mut followers, mut heroes) = (Vec::new(), Vec::new());
+        let (mut followers, mut heroes, mut left) = (Vec::new(), Vec::new(), Vec::new());
         for (i, s) in whole.systems().into_iter().enumerate() {
             let file = whole.file(&s.path).ok_or("A system of this effect has no file.")?;
             // A renderer's number is its place in the file, so a list with holes needs more room.
@@ -447,6 +462,9 @@ impl Joint {
                 own.beyond(&known).into_iter().for_each(|p| points.merge(p));
             }
             heroes.extend(points::heroes(&s.program, &known));
+            if seen {
+                left.extend(points::leaves(file, &s.program));
+            }
             placed.push(known);
             if counts_too {
                 let judged = if seen { &o.lists[..] } else { o.lists.split_last().map_or(&[][..], |(_, rest)| rest) };
@@ -471,7 +489,7 @@ impl Joint {
             points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by);
         }
         let hero = role.stand(heroes.into_iter(), &begins);
-        let on_hero = on_hero(&hero, &begins, &points, &mut asks);
+        let on_hero = on_hero(&hero, &begins, &points, &left, &mut asks);
         if !part.is_empty() {
             if !members.iter().any(|m| m.place == part) {
                 return Err("The effect has no such system.".into());
@@ -1119,7 +1137,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{arr, burst, class, effect, files, int, num, obj, res, s, GLOW, PATH};
+    use crate::testutil::{arr, burst, class, effect, files, int, material, num, obj, res, s, GLOW, PATH};
 
     /// A parent that sets point 1 for its two children, of which only the first reads it.
     fn family() -> Arc<dyn Files> {
@@ -1140,6 +1158,19 @@ mod tests {
             all.0.insert(format!("particles/{name}.vpcf_c"), effect(sized(point)));
         }
         Arc::new(all)
+    }
+
+    #[test]
+    fn a_surface_says_what_was_not_compared() {
+        let of = |ints: &[(&str, i64)], in_turn| {
+            let m = material("pbr.vfx", ints, &[("g_tDetail", GLOW)]);
+            let surface = Paint::read("m", &m, |_| Some(0)).unwrap().1;
+            uncompared(|| [&surface].into_iter(), in_turn).collect::<Vec<_>>()
+        };
+        let npr = ("F_USE_NPR_LIGHTING", 1);
+        assert_eq!(of(&[], false), Vec::<&str>::new());
+        assert_eq!([of(&[npr], false), of(&[npr], true)], [vec![OUTLINE], vec![OUTLINE_IN_TURN]]);
+        assert_eq!(of(&[("F_DETAIL", 1), ("F_JITTER_VERTICES", 1)], false), [DETAILS, SHAKES]);
     }
 
     #[test]

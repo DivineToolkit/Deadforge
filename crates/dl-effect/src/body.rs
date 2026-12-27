@@ -7,7 +7,8 @@ use s2_model::{Attachment, BonePose, HitboxShape as Shape, Model};
 use s2_particle_sim::model::{Bone, Hitbox, HitboxSet, HitboxShape};
 use s2_particle_sim::{Anchor, ControlPoint, ModelShape, Pose, Transform};
 
-use crate::clips::Clips;
+use crate::clips::{Clips, Moment};
+use crate::packet::{put_f32s, put_u32, MOTION};
 
 /// What heroes play while they stand with their weapon, by the names their files have for it; the first that is there counts.
 const IDLES: [&str; 8] = [
@@ -20,6 +21,9 @@ const IDLES: [&str; 8] = [
     "weapon_stand_idle1",
     "aim_idle",
 ];
+
+/// A longer round is sent with fewer moments.
+const MOST_MOMENTS: u32 = 240;
 
 #[derive(Clone)]
 pub struct Body {
@@ -78,15 +82,37 @@ impl Body {
     }
 
     /// Whether it moves as it does in the game while nobody plays it.
-    pub(crate) fn idles(&self) -> bool {
+    pub fn idles(&self) -> bool {
         self.moved.is_some()
+    }
+
+    /// One round of how it stands, for the picture of it: see [`crate::packet`]. Empty when it does not move.
+    pub(crate) fn motion(&self) -> Vec<u8> {
+        self.rounds().unwrap_or_default()
+    }
+
+    fn rounds(&self) -> Option<Vec<u8>> {
+        let idle = self.idle.as_ref().filter(|_| self.idles())?;
+        let (frames, seconds) = idle.clips.length(idle.sequence)?;
+        let moments = frames.clamp(1, MOST_MOMENTS);
+        let mut out = Vec::new();
+        [MOTION, self.limbs.shape.bones.len() as u32, moments].into_iter().for_each(|v| put_u32(&mut out, v));
+        put_f32s(&mut out, &[seconds]);
+        for m in 0..moments {
+            let part = m as f32 / (moments - 1).max(1) as f32;
+            let bones = idle.clips.turns(Moment { sequence: idle.sequence, part })?;
+            for bone in &bones {
+                let Transform { position: [x, y, z], rotation: [a, b, c, d], scale } = *Some(bone).filter(|b| whole(b))?;
+                put_f32s(&mut out, &[a, b, c, d, x, y, z, scale]);
+            }
+        }
+        Some(out)
     }
 
     /// The same so many seconds later; `None` when it does not move.
     pub(crate) fn at(&self, seconds: f32) -> Option<Body> {
         let idle = self.idle.as_ref()?;
         let bones = idle.clips.places(idle.clips.round(idle.sequence, seconds)?)?;
-        let whole = |t: &Transform| t.position.iter().chain(&t.rotation).chain([&t.scale]).all(|v| v.is_finite());
         if !bones.iter().all(whole) {
             return None;
         }
@@ -110,6 +136,10 @@ impl Body {
         };
         at.map_or_else(ControlPoint::default, |t| ControlPoint::at(t.position).turned(t.rotation))
     }
+}
+
+fn whole(t: &Transform) -> bool {
+    t.position.iter().chain(&t.rotation).chain([&t.scale]).all(|v| v.is_finite())
 }
 
 fn transform(p: &BonePose) -> Transform {
@@ -156,4 +186,45 @@ pub(crate) fn made(bone: &str, at: [f32; 3], radius: f32) -> Body {
     let pose = Pose::rest(&shape, Transform::IDENTITY);
     let limbs = Limbs { shape: Arc::new(shape), attachments: BTreeMap::from([("hand".into(), bind)]) };
     Body { file: Arc::new([]), limbs: Arc::new(limbs), pose: Arc::new(pose), root: bind, idle: None, moved: None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hero_that_stands_as_built_has_no_motion() {
+        assert!(made("head", [0.0; 3], 1.0).motion().is_empty());
+    }
+
+    /// The bones the page is given are where the effect has them.
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn the_picture_of_a_hero_stands_as_its_effect_has_it() {
+        let install = s2_testkit::Corpus::open().unwrap().install().clone();
+        let pack = s2_vpk::VpkArchive::open(install.game_vpk()).unwrap();
+        for path in ["models/heroes_wip/abrams/abrams.vmdl_c", "models/heroes_staging/haze_v2/haze_v2.vmdl_c", "models/heroes_wip/werewolf/werewolf.vmdl_c"] {
+            let Some(file) = pack.get(path) else { continue };
+            let hero = Body::read(&pack.read(file).unwrap()).unwrap();
+            let (motion, idle) = (hero.motion(), hero.idle.as_ref().unwrap());
+            let words: Vec<[u8; 4]> = motion.as_chunks::<4>().0.to_vec();
+            let [bones, moments] = [1, 2].map(|i| u32::from_le_bytes(words[i]) as usize);
+            let seconds = f32::from_le_bytes(words[3]);
+            let values: Vec<[f32; 8]> = words[4..].iter().map(|b| f32::from_le_bytes(*b)).collect::<Vec<_>>().as_chunks::<8>().0.to_vec();
+            assert_eq!((words[0], values.len()), (MOTION.to_le_bytes(), bones * moments));
+            println!("{path}: {bones} bones, {moments} moments, {seconds} s, {} bytes", motion.len());
+            let mut moved = 0.0_f32;
+            for m in [0, moments / 3, moments - 2] {
+                let own =
+                    values[m * bones..][..bones].iter().map(|&[a, b, c, d, x, y, z, scale]| Transform { position: [x, y, z], rotation: [a, b, c, d], scale });
+                let at = idle.clips.joined(&own.collect::<Vec<_>>());
+                let there = hero.at(m as f32 / (moments - 1) as f32 * seconds * 0.999_999).unwrap();
+                for ((a, b), built) in at.iter().zip(there.pose.bones.iter()).zip(&hero.limbs.shape.bones) {
+                    assert!((0..3).all(|k| (a.position[k] - b.position[k]).abs() < 0.05), "{path} {}: {a:?} {b:?}", built.name);
+                    moved = (0..3).map(|k| (b.position[k] - built.bind.position[k]).powi(2)).sum::<f32>().sqrt().max(moved);
+                }
+            }
+            println!("a bone is up to {moved} inches from where it was built");
+        }
+    }
 }

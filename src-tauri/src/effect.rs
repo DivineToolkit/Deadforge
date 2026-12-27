@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
 
 use dl_effect::{
@@ -152,11 +152,28 @@ pub struct OnHero {
     fault: Option<String>,
     /// Nobody chose that one.
     stands_in: bool,
+    /// Else it stands as it was built.
+    idles: bool,
 }
 
 /// Who stands where an effect takes a hero when neither the page nor its path says who.
 const ANY_HERO: &str = "atlas";
 const STANDS_IN: &str = "It plays on a hero, and nobody chose one: this one stands in.";
+
+const NO_HERO: &str = "In the game it plays on a creature, a thing or a part of the map, and a hero stands in for that.";
+
+/// The older code names that files still go by, with those of today; the page has them too.
+fn renamed(folder: &str) -> &str {
+    static OLD: LazyLock<HashMap<String, String>> = LazyLock::new(|| serde_json::from_str(include_str!("../../src/lib/oldHeroes.json")).unwrap_or_default());
+    OLD.get(folder).map_or(folder, String::as_str)
+}
+
+/// What a hero whom the page picked leaves open.
+fn stands_in(path: &str, by: Option<&driving::Use>) -> &'static str {
+    let place = ["npc", "trooper", "environment"].contains(&path.split('/').nth(1).unwrap_or_default());
+    let thing = by.is_some_and(|b| b.by.starts_with("npc_") || b.by.contains("pickup"));
+    if place || thing { NO_HERO } else { STANDS_IN }
+}
 
 /// A hero for an effect without one: the one its path names, or any.
 fn stand_in(state: &AppState, files: &Now, path: &str) -> Option<(OnHero, Body)> {
@@ -165,13 +182,13 @@ fn stand_in(state: &AppState, files: &Now, path: &str) -> Option<(OnHero, Body)>
         Some((OnHero { stands_in: true, ..hero }, body?))
     };
     let folders = path.rsplit_once('/').map_or("", |(f, _)| f).split('/').skip(2);
-    folders.chain([ANY_HERO]).find_map(of)
+    folders.map(renamed).chain([ANY_HERO]).find_map(of)
 }
 
 /// The hero `code`, or the one that has the ability `by`. An empty code is nobody.
 fn hero(state: &AppState, files: &Now, code: Option<&str>, by: Option<&driving::Use>) -> Option<(OnHero, Option<Body>)> {
     let nobody =
-        |why: String| code.filter(|c| !c.is_empty()).map(|c| (OnHero { code: c.to_owned(), model: String::new(), fault: Some(why), stands_in: false }, None));
+        |why: String| code.filter(|c| !c.is_empty()).map(|c| (OnHero { code: c.to_owned(), model: String::new(), fault: Some(why), stands_in: false, idles: false }, None));
     let scripts = match scripts(state) {
         Ok(s) => s,
         Err(e) => return nobody(format!("The game's scripts cannot be read: {e}")),
@@ -191,7 +208,8 @@ fn hero(state: &AppState, files: &Now, code: Option<&str>, by: Option<&driving::
         Ok(b) => (Some(b), None),
         Err(e) => (None, Some(e)),
     };
-    Some((OnHero { code: name.trim_start_matches("hero_").to_owned(), model, fault, stands_in: false }, body))
+    let idles = body.as_ref().is_some_and(Body::idles);
+    Some((OnHero { code: name.trim_start_matches("hero_").to_owned(), model, fault, stands_in: false, idles }, body))
 }
 
 /// Runs `start` and keeps its session, unless another effect was asked for meanwhile: a later click wins, whichever is
@@ -221,7 +239,7 @@ pub fn effect_open(path: String, inexact: bool, by: Option<driving::Use>, hero: 
         let mut effect = open(body.flatten().as_ref())?;
         if let Some((other, body)) = (free && hero.is_none() && effect.wants_hero()).then(|| stand_in(&state, &r.files, &path)).flatten() {
             effect = open(Some(&body))?;
-            effect.info.system.push(STANDS_IN.into());
+            effect.info.system.push(stands_in(&path, by.as_ref()).into());
             hero = Some(other);
         }
         Ok((effect.play()?, hero, effect.info))
@@ -246,7 +264,7 @@ pub fn effect_open_together(
         let mut joint = open(body.flatten().as_ref())?;
         if let Some((other, body)) = (free && hero.is_none() && joint.wants_hero()).then(|| stand_in(&state, &r.files, &path)).flatten() {
             joint = open(Some(&body))?;
-            joint.info.system.push(STANDS_IN.into());
+            joint.info.system.push(stands_in(&path, by.as_ref()).into());
             hero = Some(other);
         }
         Ok((joint.play()?, hero, joint.info))
@@ -479,6 +497,12 @@ pub fn effect_model(session: u32, model: usize, state: State<AppState>) -> Resul
     self::session(&state, session)?.model(model).map(Response::new)
 }
 
+/// How the hero of an effect stands, over and over; empty when nobody is there or moves.
+#[tauri::command(async)]
+pub fn effect_hero(session: u32, state: State<AppState>) -> Result<Response, String> {
+    self::session(&state, session).map(|s| Response::new(s.hero()))
+}
+
 #[tauri::command]
 pub fn effect_close(session: u32, state: State<AppState>) {
     held(&state.effect.session).take_if(|(id, _)| *id == session);
@@ -508,6 +532,19 @@ mod tests {
         let names = english_names(&f.0);
         let of = |c: &str| names.get(c).map(String::as_str);
         assert_eq!((of("ability_beam"), of("upgrade_clip"), of("upgrade_gone")), (Some("Beam"), Some("Extended Magazine"), None));
+    }
+
+    #[test]
+    fn a_folder_with_an_older_name_is_that_hero() {
+        assert_eq!(["sumo", "digger", "archer", "haze"].map(renamed), ["dynamo", "krill", "orion", "haze"]);
+    }
+
+    #[test]
+    fn a_hero_does_not_stand_in_for_a_creature() {
+        let of = |path: &str| stands_in(path, None);
+        assert_eq!(of("particles/npc/mother/mother_dot_body_glow.vpcf_c"), NO_HERO);
+        assert_eq!(of("particles/environment/winter/snow.vpcf_c"), NO_HERO);
+        assert_eq!(of("particles/abilities/sumo/sumo_charge_glow.vpcf_c"), STANDS_IN);
     }
 
     #[test]

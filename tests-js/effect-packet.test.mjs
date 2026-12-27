@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { bounds, drawOrder, framing, PARAMS, drawnIn, readFrames, readModel, readTexture, SPRITE, STRIP } from "../src/effects/packet.ts";
+import { bounds, drawOrder, framing, PARAMS, drawnIn, readFrames, readModel, readMotion, readTexture, SPRITE, STRIP } from "../src/effects/packet.ts";
 
 const none = { models: [], cables: [], lights: [], decals: [] };
 const [RECORD_FLOATS, RECORD_BYTES, POSITION_AT, COLOR_AT] = [SPRITE.floats, SPRITE.floats * 4, SPRITE.places[0], SPRITE.colors[0] * 4];
@@ -29,6 +29,21 @@ test("the page reads the frames the backend packs", () => {
     assert.deepEqual([r[0], r[2], r[4], r[12], r[15], r[18]], [0.5, 0.25, 2, 1.5, 12, 1]);
     assert.deepEqual([...b.bytes.subarray(i * RECORD_BYTES + COLOR_AT, i * RECORD_BYTES + COLOR_AT + 4)], [i + 1, 20, 30, 255]);
   }
+});
+
+test("the page reads how a hero stands", () => {
+  assert.equal(readMotion(new ArrayBuffer(0)), null, "nobody moves");
+  const packet = (values) => {
+    const buf = new ArrayBuffer(16 + values.length * 4);
+    new Uint32Array(buf, 0, 3).set([0x31484644, 1, 2]);
+    new Float32Array(buf, 12, 1)[0] = 1.5;
+    new Float32Array(buf, 16).set(values);
+    return buf;
+  };
+  const values = Array.from({ length: 16 }, (_, i) => i);
+  const m = readMotion(packet(values));
+  assert.deepEqual([m.bones, m.moments, m.seconds, [...m.values]], [1, 2, 1.5, values]);
+  assert.throws(() => readMotion(packet(values.slice(1))), /too early/);
 });
 
 test("the page reads a strip where the backend puts it", () => {

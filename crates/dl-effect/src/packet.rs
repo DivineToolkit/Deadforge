@@ -20,12 +20,16 @@
 //! Model: magic, number of pieces; for each piece: number of vertices and of indices, 1 when bones hold it, places, normals
 //! and texture coordinates as floats, colours in bytes, for each vertex four bones (u16, counted among those that hold a vertex) and how much each holds (u8), indices.
 //!
+//! Hero: magic, number of bones and of moments, seconds of one round (f32); for each moment and bone, from its parent: a turn (x, y, z, w),
+//! a place and a size.
+//!
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
 pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXC");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
 pub const MODEL: u32 = u32::from_le_bytes(*b"DFM2");
+pub const MOTION: u32 = u32::from_le_bytes(*b"DFH1");
 /// Floats a batch holds for its renderer.
 pub const PARAMS: usize = 22;
 /// Floats a batch holds for each texture.

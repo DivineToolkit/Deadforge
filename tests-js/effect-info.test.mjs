@@ -78,6 +78,7 @@ test("a reason of the engine becomes a plain one, with the engine's own words be
 const GENERAL = [
   "A system of this effect has no file.",
   "It plays on a hero, and none is chosen.",
+  "It plays on a hero and leaves particles behind. Here the hero stays in one place; in the game they are drawn out behind the hero.",
   "It plays on a hero. Here the hero stands idle; in the game the hero also runs, turns and casts.",
   "It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.",
   "PF_TYPE_INVALID counts as 0",
@@ -170,8 +171,43 @@ test("the badge tells a small difference from one that is seen", () => {
   assert.match(inShort(carried, "exact"), /^In the game it moves/);
   const both = { ...guess, points: [point(1)], system: ["It plays on a hero, and none is chosen."] };
   assert.equal(of(both), "not");
-  assert.match(inShort(info(both), "not"), /not known here.* And 1 more\.$/);
+  assert.match(inShort(info(both), "not"), /nobody stands here\. And 1 more\.$/);
   assert.equal(inShort(info(), "exact"), null);
+});
+
+const IDLE = "It plays on a hero. Here the hero stands idle; in the game the hero also runs, turns and casts.";
+const STOOD = "It plays on a hero, and nobody chose one: this one stands in.";
+
+test("the badge names the hero first", () => {
+  const filed = { exact: false, points: [{ ...point(1), from: "file" }], probe: { ...info().probe, lit: true } };
+  const of = (...system) => { const i = info({ ...filed, system }); return [verdict(i, false), inShort(i, "close")]; };
+  assert.match(of(IDLE)[1], /^The hero stands idle here\..* And 1 more\. Its light/);
+  const [badge, line] = of(IDLE, STOOD);
+  assert.equal(badge, "close");
+  assert.match(line, /^Nobody chose a hero, so this one was picked for you and stands idle\..* And 1 more\./, "in one sentence");
+  assert.equal(remarks(info({ system: [IDLE, STOOD] }))[0].detail.length, 2);
+});
+
+test("a hero that is not whom or how the game plays it on is a difference", () => {
+  const of = (...system) => { const i = info({ exact: false, points: [{ ...point(1), from: "file" }], system }); return [verdict(i, false), inShort(i, "not")]; };
+  const creature = of(IDLE, "In the game it plays on a creature, a thing or a part of the map, and a hero stands in for that.");
+  assert.ok(creature[0] === "not" && /not on a hero/.test(creature[1]), creature[1]);
+  const left = of("It plays on a hero and leaves particles behind. Here the hero stays in one place; in the game they are drawn out behind the hero.", STOOD);
+  assert.ok(left[0] === "not" && /drawn out behind the hero/.test(left[1]), left[1]);
+  const still = of("It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.");
+  assert.equal(still[0], "not");
+});
+
+test("what was never compared is said beside the badge", () => {
+  const of = (reasons, more = {}) => {
+    const i = info({ exact: false, lists: [{ name: "Renderers", parts: [{ ...part("C_OP_RenderModels", "unsure"), reasons }] }], ...more });
+    return [verdict(i, false), inShort(i, "close")];
+  };
+  const outline = "its outline is read from the game's code and was not compared with the game";
+  assert.deepEqual(of([outline]), ["close", "Its outline was not compared with the game."]);
+  assert.match(of([outline], { system: [IDLE], points: [{ ...point(1), from: "file" }] })[1], /^The hero stands idle.* Its outline was not compared with the game\. And 1 more\.$/);
+  assert.match(of(["its outline is left out while it is put in order with sprites, and whether the game keeps it is not proven"])[1], /^Its outline is left out here/);
+  for (const r of ["its texture of details is read from the game's shader and was not compared with the game", "how its surface shakes is read from the game's shader and was not compared with the game"]) assert.match(of([r])[1], /was not compared with the game/);
 });
 
 test("an effect with what it starts is judged by all its systems", () => {

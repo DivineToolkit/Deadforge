@@ -21,6 +21,8 @@ export const LOOK: Record<Look, string> = { differs: "You will see a difference"
 const IN_GAME = "Try it in the game before you rely on this part.";
 const PLACE = "Set them under Control points on the right.";
 
+const OUTLINE = /its outline is read|outline is left out while/;
+
 type Rule = [RegExp, Look, string, string?];
 /** The first that fits a reason of the backend counts. */
 export const RULES: Rule[] = [
@@ -29,10 +31,13 @@ export const RULES: Rule[] = [
   [/For some it is a guess/, "differs", "Some of its layers may lie over each other in another order than in the game.", IN_GAME],
   [/in another build of the game/, "differs", "The game was updated, so some layers may lie over each other in another order.", IN_GAME],
   [/lies over the others is worked out|does not sort its sprites|changes only what is under|takes its turn among the others|lie before or behind it as sprites do|very same place/, "same", "Which layer lies on top follows the game's own rules, but was not compared with the game for this effect."],
+  [/outline is left out while/, "maybe", "Its outline is left out here. The game may draw one."],
+  [OUTLINE, "maybe", "Its outline was not compared with the game."],
+  [/texture of details is read|surface shakes is read/, "maybe", "Its fine surface pattern or its shaking was not compared with the game."],
   [/put in order by the box/, "maybe", "Where its model is seen through, another layer may lie on top once the model moves."],
   [/only darken/, "light", "The game can darken it at times. That is left out here, as it is not known when and how much."],
   [/only some of its pixels are drawn/, "light", "Where it is half clear, its fine grain has another pattern than in the game."],
-  [/bends nothing where|only adds shows nothing|how much it then hides|all of its map of normals|seen only as a glow|which frame of its animation|its outline/, "same", "Fine details of how it is drawn were not compared with the game for this effect."],
+  [/bends nothing where|only adds shows nothing|how much it then hides|all of its map of normals|seen only as a glow|which frame of its animation/, "same", "Fine details of how it is drawn were not compared with the game for this effect."],
   [/random numbers of the game's own/, "same", "The game rolls some of it anew each time, so no two casts look alike."],
   [/hitboxes/, "maybe", "Its particles move along with the model here. On a model without hitboxes the game can leave some of them behind."],
   [/own code paused/, "maybe", "It starts all its layers here. The game can hold one of them back.", IN_GAME],
@@ -40,7 +45,7 @@ export const RULES: Rule[] = [
   [/stays behind: it is the hero|drawn as the hero, and none/, "differs", "Part of it needs a hero, and nobody stands here.", "Pick a hero on the right."],
   [/ is not drawn: |names no material|cannot be read|that model/, "differs", "A texture, material or model it needs could not be read, so part of it is invisible.", "Check that the file is in the game or in your mod."],
   [/can cloak it|give it another colour/, "maybe", "The game can cloak or recolour its model while something works on the hero. Here it keeps its own look."],
-  [/does not bend what|first set of texture|first skin|all of it is drawn at once|only the first \d+ of its/, "differs", "Part of its surface is drawn more simply than in the game.", IN_GAME],
+  [/outline is not drawn|texture of details is not drawn|does not bend what|first set of texture|first skin|all of it is drawn at once|only the first \d+ of its/, "differs", "Part of its surface is drawn more simply than in the game.", IN_GAME],
   [/how long the pictures of a texture play/, "differs", "Its particles may live longer or shorter than in the game.", IN_GAME],
 ];
 type Said = [Look, string, string?];
@@ -90,41 +95,60 @@ export const brokenText = (hasPoints: boolean) =>
 
 const SPECK: Remark = { look: "maybe", text: "It is only a speck from where the game shows it, so its look cannot be judged here.", todo: IN_GAME, detail: ["The game fades it or cuts it off close up."] };
 
-function shared(info: Playable): Remark[] {
+function ofTable({ table, session }: Playable): Remark[] {
   const out: Remark[] = [];
-  const { table, probe } = info;
   const why = table.why ? [table.why] : [];
-  if (table.state === "missing") out.push(info.session == null
+  if (table.state === "missing") out.push(session == null
     ? { look: "differs", text: "It does not play: the game's list of random numbers was not found.", todo: "Check in Settings that the game is found, or play it with other numbers below.", detail: why }
     : { look: "differs", text: "It plays with other random numbers than the game's, so sizes, places and times differ.", todo: "Check in Settings that the game is found.", detail: why });
   if (table.state === "new_build") out.push({ look: "same", text: "The game was updated since the preview was last checked against it.", todo: "If something looks odd, compare it in the game.", detail: ["Its random numbers were found, but the rules were checked with the version before.", ...why] });
-  if (isSpeck(info)) out.push(SPECK);
-  out.push(...ofPoints(info.points));
+  return out;
+}
+
+function shared(info: Playable): Remark[] {
+  const { probe } = info;
+  const out = [...(isSpeck(info) ? [SPECK] : []), ...ofPoints(info.points)];
   if (probe?.lit) out.push({ look: "light", text: "The map lights it in the game, so it gets brighter, darker or tinted from place to place.", todo: "Click the moon under the picture to see it in dim and in white light.", detail: ["Here one light falls on it from all sides: a dim blue as at one place of a map at night, or white."] });
   if (probe?.broken) out.push({ look: "differs", text: brokenText(info.points.length > 0), detail: ["By the game's own rule a value that is no number is not drawn."] });
   return out;
 }
 
-const ofSystem = (all: string[]) => all.map((s): Remark => {
+const STOOD = /this one stands in/;
+const IDLE = /hero stands idle/;
+
+const ofSystem = (all: string[]) => all.filter((s) => !HERO.test(s)).map((s) => said(s, "about"));
+
+/** What is said of the hero, in as few sentences as that takes. */
+function ofHero(all: string[]): Remark[] {
+  const [stood, idle] = [STOOD, IDLE].map((r) => all.find((s) => r.test(s)));
+  if (!stood || !idle) return all.filter((s) => HERO.test(s)).map(oneOfHero);
+  const text = "Nobody chose a hero, so this one was picked for you and stands idle. In the game the effect moves with the hero, and on another it can sit or look otherwise.";
+  const rest = all.filter((s) => HERO.test(s) && s !== stood && s !== idle);
+  return [{ look: "maybe", text, todo: "Pick another hero on the right.", detail: [stood, idle] }, ...rest.map(oneOfHero)];
+}
+
+const HERO = /none is chosen|a hero stands in for that|leaves particles behind|this one stands in|hero stands idle|hero stands still/;
+function oneOfHero(s: string): Remark {
   if (/none is chosen/.test(s)) return { look: "differs", text: "It plays on a hero, and nobody stands here.", todo: "Pick a hero on the right.", detail: [s] };
-  if (/this one stands in/.test(s)) return { look: "maybe", text: "It plays on a hero, and this one was picked for you. On another it can sit or look otherwise.", todo: "Pick another hero on the right.", detail: [s] };
-  if (/hero stands idle/.test(s)) return { look: "maybe", text: "The hero stands idle here. In the game the effect also moves with the hero's steps and casts.", detail: [s] };
-  if (/hero stands still/.test(s)) return { look: "differs", text: "The hero stands still here. In the game the effect moves with the hero.", todo: IN_GAME, detail: [s] };
-  return said(s, "about");
-});
+  if (/a hero stands in for that/.test(s)) return { look: "differs", text: "In the game this plays on a creature, a thing or a part of the map, not on a hero.", todo: IN_GAME, detail: [s] };
+  if (/leaves particles behind/.test(s)) return { look: "differs", text: "The hero stays in one place here. In the game its particles are drawn out behind the hero.", todo: IN_GAME, detail: [s] };
+  if (STOOD.test(s)) return { look: "maybe", text: "It plays on a hero, and this one was picked for you. On another it can sit or look otherwise.", todo: "Pick another hero on the right.", detail: [s] };
+  if (IDLE.test(s)) return { look: "maybe", text: "The hero stands idle here. In the game the effect also moves with the hero's steps and casts.", detail: [s] };
+  return { look: "differs", text: "The hero stands still here. In the game the effect moves with the hero.", todo: IN_GAME, detail: [s] };
+}
 
 /** Everything that differs from the game, what is seen most first. */
 export function remarks(info: EffectInfo | JointInfo): Remark[] {
   if ("members" in info) {
     const gone = info.missing.map((p) => p.split("/").pop()!);
     const lost: Remark[] = gone.length ? [{ look: "differs", text: "It starts effects whose files are not there, so part of it is missing.", todo: "In the game they are missing too, unless your mod brings them.", detail: [`Not found: ${words(gone)}.`] }] : [];
-    return joined([...lost, ...shared(info), ...ofParts(info.lowered), ...info.unproven.map((u) => said(u, "unsure")), ...ofSystem(info.system)]);
+    return joined([...lost, ...ofTable(info), ...ofHero(info.system), ...shared(info), ...ofParts(info.lowered), ...info.unproven.map((u) => said(u, "unsure")), ...ofSystem(info.system)]);
   }
   const kids = info.children.filter((c) => !c.disabled).length;
   const alone: Remark[] = kids ? [{ look: "differs", text: `You see one layer. The game plays ${kids === 1 ? "another" : `${kids} others`} with it.`, todo: "Pick “Together” above the picture.", detail: [`${kids} child effect${kids > 1 ? "s are" : " is"} not played with it.`] }] : [];
   const parts = info.lists.flatMap((l) => l.parts).filter((p) => p.state !== "exact" && p.state !== "off");
   const lowered = parts.flatMap((p) => (p.reasons.length ? p.reasons : ["the preview does not run it as the game does"]).map((reason) => ({ class: p.class, state: p.state, reason, parts: 1 })));
-  return joined([...alone, ...shared(info), ...ofParts(lowered), ...ofSystem(info.system)]);
+  return joined([...ofTable(info), ...alone, ...ofHero(info.system), ...shared(info), ...ofParts(lowered), ...ofSystem(info.system)]);
 }
 
 /** One word for what is seen: one system, or all together. Nothing changed by hand is ever called exact. `ended`: it is told to
@@ -142,7 +166,11 @@ export function inShort(info: EffectInfo | JointInfo, of: Verdict): string | nul
   const carried = of !== "not" && info.stand && standText(info);
   if (of === "exact" || of === "seeded") return (isSpeck(info) && SPECK.text) || carried || null;
   const all = remarks(info);
-  const seen = all.filter((r) => r.look === (of === "close" ? "maybe" : "differs")).map((r) => r.text);
+  const shown = all.filter((r) => r.look === (of === "close" ? "maybe" : "differs"));
+  const seen = shown.map((r) => r.text);
+  // No outline was compared yet, so that is always said.
+  const outline = shown.findIndex((r) => r.detail.some((d) => OUTLINE.test(d)));
+  if (outline > 0) seen[0] += ` ${seen.splice(outline, 1)[0]}`;
   if (carried) seen.push(carried);
   const light = of === "close" && all.some((r) => r.look === "light");
   if (seen.length) return seen[0] + (seen.length > 1 ? ` And ${seen.length - 1} more.` : "") + (light ? " Its light or shading differs too." : "");

@@ -148,8 +148,16 @@ impl Clips {
         self.moment(Some(sequence), true, seconds, self.stored.as_ref()?.animations().get(clip)?.fps)
     }
 
-    /// Every bone in the space of the model; `None` for what cannot be played.
-    pub fn places(&self, at: Moment) -> Option<Vec<Transform>> {
+    /// How many frames the clip of a sequence has, and the seconds of one round.
+    pub fn length(&self, sequence: usize) -> Option<(u32, f32)> {
+        let Shows::Clip(clip) = self.sequences.get(sequence)?.shows else { return None };
+        let clip = self.stored.as_ref()?.animations().get(clip)?;
+        let seconds = clip.frame_count.max(1) as f32 / clip.fps;
+        (seconds.is_finite() && seconds > 0.0).then_some((clip.frame_count, seconds))
+    }
+
+    /// Every bone from its parent; `None` for what cannot be played.
+    pub fn turns(&self, at: Moment) -> Option<Vec<Transform>> {
         let Shows::Clip(clip) = self.sequences.get(at.sequence)?.shows else { return None };
         let stored = self.stored.as_ref()?;
         let last = stored.animations().get(clip)?.frame_count.checked_sub(1)?;
@@ -159,13 +167,23 @@ impl Clips {
         if between > 0.0 && first < last {
             pose = pose.iter().zip(stored.pose(clip, first + 1).ok()?).map(|(a, b)| s2_anim::blend(a, &b, between)).collect();
         }
+        let own = |b: &Bone| b.stored.and_then(|k| pose.get(k)).map_or(b.rest, |t| Transform { position: t.translation, rotation: t.rotation, scale: t.scale });
+        Some(self.bones.iter().map(own).collect())
+    }
+
+    /// Every bone in the space of the model; `None` for what cannot be played.
+    pub fn places(&self, at: Moment) -> Option<Vec<Transform>> {
+        let turns = self.turns(at)?;
+        Some(self.joined(&turns))
+    }
+
+    /// Bones given from their parents, in the space of the model.
+    pub fn joined(&self, turns: &[Transform]) -> Vec<Transform> {
         let mut out = vec![Transform::IDENTITY; self.bones.len()];
-        for &i in &self.order {
-            let b = &self.bones[i];
-            let own = b.stored.and_then(|k| pose.get(k)).map_or(b.rest, |t| Transform { position: t.translation, rotation: t.rotation, scale: t.scale });
-            out[i] = b.parent.and_then(|p| out.get(p)).map_or(own, |p| p.then(own));
+        for (i, own) in self.order.iter().filter_map(|i| Some((*i, *turns.get(*i)?))) {
+            out[i] = self.bones[i].parent.and_then(|p| out.get(p)).map_or(own, |p| p.then(own));
         }
-        Some(out)
+        out
     }
 
     /// What moves the meshes from where they were built to where the bones are: for each bone that holds a vertex a

@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Playable, Probe, RendererInfo, Vec3 } from "./info";
-import { bounds, drawOrder, framing, SHEET_SLOTS, SPRITE, STRIP, type Batch, type Frame, type PiecePacket, type TexturePacket } from "./packet.ts";
+import { bounds, drawOrder, framing, SHEET_SLOTS, SPRITE, STRIP, type Batch, type Frame, type Motion, type PiecePacket, type TexturePacket } from "./packet.ts";
 import { Finish } from "./finish.ts";
 import { Floor, setLamps, shade } from "./floor.ts";
 import { Cable, CABLES, Statues, TURNS, UNDER } from "./solids.ts";
@@ -490,6 +490,26 @@ export function faint(model: THREE.Object3D, lamps: LampUniforms = lampUniforms(
   return model;
 }
 
+/** Puts the bones of a model where they are after `seconds`; a model with other bones stays as it is. */
+export function pose(model: THREE.Object3D, motion: Motion, seconds: number) {
+  const { bones, moments, values } = motion;
+  const at = (seconds / motion.seconds - Math.floor(seconds / motion.seconds)) * (moments - 1);
+  const [now, next] = [Math.floor(at), Math.min(Math.floor(at) + 1, moments - 1)].map((m) => m * bones * 8);
+  const part = at - Math.floor(at);
+  const all = new Set<THREE.Skeleton>();
+  model.traverse((o) => o instanceof THREE.SkinnedMesh && all.add(o.skeleton));
+  const [turn, place] = [new THREE.Quaternion(), new THREE.Vector3()];
+  for (const s of all) {
+    if (s.bones.length !== bones) continue;
+    s.bones.forEach((b, i) => {
+      const [from, to] = [now + i * 8, next + i * 8];
+      b.quaternion.fromArray(values, from).slerp(turn.fromArray(values, to), part);
+      b.position.fromArray(values, from + 4).lerp(place.fromArray(values, to + 4), part);
+      b.scale.setScalar(values[from + 7] + (values[to + 7] - values[from + 7]) * part);
+    });
+  }
+}
+
 /** How far a whole effect counts as being from `eye`. */
 export const farOff = ([x, y, z, more]: ArrayLike<number> & Iterable<number>, eye: THREE.Vector3) => Math.max(eye.distanceTo(new THREE.Vector3(x, y, z)) + more, 0);
 
@@ -507,6 +527,7 @@ export class EffectScene {
   private grid = new THREE.GridHelper(20, 20);
   /** Whom the effect plays on, faint and behind it. */
   private hero = new THREE.Group();
+  private motion: Motion | null = null;
   private layers: Layer[] = [];
   private cables: Cable[] = [];
   /** The models of what is seen, and of what only glows. */
@@ -574,9 +595,21 @@ export class EffectScene {
 
   /** A model that stands at the origin, or nobody. */
   stands(model: THREE.Object3D | null) {
-    this.hero.traverse((o) => o instanceof THREE.Mesh && (o.geometry.dispose(), (o.material as THREE.Material).dispose()));
+    this.hero.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
+      if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose();
+    });
     this.hero.clear();
     if (model) this.hero.add(faint(model, this.lamps));
+    this.moves(this.motion);
+  }
+
+  /** How whoever stands there moves; null: not at all. */
+  moves(motion: Motion | null) {
+    this.motion = motion;
+    if (motion) pose(this.hero, motion, this.frame?.time ?? 0);
     this.stale = true;
   }
 
@@ -717,6 +750,7 @@ export class EffectScene {
 
   show(frame: Frame | null) {
     this.frame = frame;
+    if (this.motion && this.hero.children.length) pose(this.hero, this.motion, frame?.time ?? 0);
     const own = <B extends { renderer: number }>(all: B[] | undefined, index: number) => (this.seen(index) && all?.find((b) => b.renderer === index)) || null;
     for (const l of this.layers) l.show(own(frame?.batches, l.info.index));
     for (const c of this.cables) c.show(own(frame?.cables, c.info.index));

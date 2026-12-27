@@ -152,10 +152,16 @@ export function shade(lamps: LampUniforms, inch: number): THREE.ShaderMaterial {
     glslVersion: THREE.GLSL3,
     uniforms: { ...lamps, color: { value: new THREE.Color(0x8f86b0) } },
     vertexShader: `out vec3 at, faces;
+#include <skinning_pars_vertex>
 void main() {
-  vec4 p = modelMatrix * vec4(position, 1.0);
+  #include <beginnormal_vertex>
+  #include <begin_vertex>
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  #include <skinning_vertex>
+  vec4 p = modelMatrix * vec4(transformed, 1.0);
   at = p.zxy / ${inch.toFixed(4)};
-  faces = (mat3(modelMatrix) * normal).zxy;
+  faces = (mat3(modelMatrix) * objectNormal).zxy;
   gl_Position = projectionMatrix * viewMatrix * p;
 }`,
     fragmentShader: `in vec3 at, faces;

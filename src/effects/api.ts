@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { EffectInfo, JointInfo, Vec3 } from "./info";
-import { readFrames, readModel, readTexture } from "./packet";
+import { readFrames, readModel, readMotion, readTexture } from "./packet";
 import type { Ability, EffectIndex, Node } from "./tree";
 import type { Use } from "./uses";
 
@@ -31,6 +31,8 @@ export const fetchFrames = async (session: number, from: number, count: number) 
 export const fetchTexture = async (session: number, index: number, most?: number) => readTexture(await invoke<ArrayBuffer>("effect_texture", { session, index, most }));
 /** A model that particles are drawn as. */
 export const fetchParts = async (session: number, model: number) => readModel(await invoke<ArrayBuffer>("effect_model", { session, model }));
+/** How the hero stands, over and over. */
+export const fetchMotion = async (session: number) => readMotion(await invoke<ArrayBuffer>("effect_hero", { session }));
 
 /** A part to play without: the system, the member of the file with its list, and its position there. */
 export type Off = { system: number; list: string; index: number };

@@ -3,6 +3,7 @@
 const FRAMES = 0x43584644; // "DFXC"
 const TEXTURE = 0x31544644; // "DFT1"
 const MODEL = 0x324d4644; // "DFM2"
+const MOTION = 0x31484644; // "DFH1"
 
 /** Where a record holds what the page reads, in floats; `colors` and what else is in bytes too. */
 export const SPRITE = { floats: 19, colors: [8], places: [9], radii: [15] } as const;
@@ -223,6 +224,19 @@ export function readModel(buf: ArrayBuffer): PiecePacket[] {
   });
   r.end();
   return pieces;
+}
+
+/** One round of how a hero stands: for each moment and bone, from its parent, a turn (x, y, z, w), a place and a size. */
+export type Motion = { bones: number; moments: number; seconds: number; values: Float32Array };
+
+/** Null when nobody is there or moves. */
+export function readMotion(buf: ArrayBuffer): Motion | null {
+  if (!buf.byteLength) return null;
+  const r = reader(buf, MOTION);
+  const [bones, moments, seconds] = [r.u32(), r.u32(), r.f32()];
+  const values = r.floats(bones * moments * 8);
+  r.end();
+  return bones && moments && seconds > 0 ? { bones, moments, seconds, values } : null;
 }
 
 /** How many sprites, pieces of models, decals and stretches of strips and cables a frame draws. */

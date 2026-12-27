@@ -2,6 +2,7 @@
 import { call } from "./call";
 import { useEffect, useState } from "react";
 import { startHero } from "./heroChoice";
+import oldHeroes from "./oldHeroes.json";
 import { memory, remember } from "./settings";
 
 let cache: Promise<Record<string, string>> | null = null;
@@ -23,7 +24,7 @@ export function heroNames(): Promise<Record<string, string>> {
 }
 
 // Images and abilities sometimes use a hero's older code name.
-const OLD: Record<string, string> = { bull: "atlas", archer: "orion", talon: "orion", engineer: "forge", digger: "krill", sumo: "dynamo", spectre: "ghost", geist: "ghost", kali: "viper", chess: "chessmaster", theboss: "yakuza", generic: "genericperson" };
+const OLD: Record<string, string> = oldHeroes;
 const FACE: Record<string, string> = { atlas: "bull", orion: "archer", forge: "engineer", krill: "digger", dynamo: "sumo", ghost: "spectre", viper: "kali" };
 const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 

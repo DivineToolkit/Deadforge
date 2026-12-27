@@ -108,6 +108,7 @@ pub struct Session {
     files: Arc<dyn Files>,
     pictures: Vec<Picture>,
     statues: Vec<Statue>,
+    hero: Option<Body>,
 }
 
 impl Session {
@@ -123,6 +124,7 @@ impl Session {
         let (asks, waiting) = sync_channel(8);
         let (ready, probed) = sync_channel(1);
         let scene = Scene::new(Arc::clone(&files));
+        let hero = stand.hero.clone();
         let run = move || match Runner::new(source, systems, tables, starts, stand, scene) {
             Ok(mut r) => {
                 if ready.send(Ok(r.probe())).is_ok() {
@@ -133,7 +135,7 @@ impl Session {
         };
         std::thread::Builder::new().name("effect".into()).spawn(run).map_err(|e| format!("The simulation could not start: {e}"))?;
         let probe = probed.recv().map_err(|_| GONE.to_string())??;
-        Ok((Session { asks, files, pictures, statues }, probe))
+        Ok((Session { asks, files, pictures, statues, hero }, probe))
     }
 
     /// Up to `count` frames from `from` on, fewer when they are large: see [`crate::packet`].
@@ -165,6 +167,11 @@ impl Session {
             Statue::File(name) => figure::packet(&self.files.read(name)?).map_err(|e| format!("{name}: {e}")),
             Statue::Hero(file) => figure::packet(file),
         }
+    }
+
+    /// How the hero stands, over and over: see [`crate::packet`]. Empty when nobody is there or moves.
+    pub fn hero(&self) -> Vec<u8> {
+        self.hero.as_ref().map(Body::motion).unwrap_or_default()
     }
 
     fn ask<T>(&self, ask: impl FnOnce(SyncSender<Result<T, String>>) -> Ask) -> Result<T, String> {

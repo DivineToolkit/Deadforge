@@ -1,7 +1,7 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
-import { changeEffect, fetchFrames, fetchModel, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
+import { changeEffect, fetchFrames, fetchModel, fetchMotion, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { enter, follow, momentOf, type Moment } from "./change";
 import { brokenText, farText, needsBackdrop, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
@@ -132,6 +132,18 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
       scene.current?.stands(null);
     };
   }, [model, person, tries]);
+  // It stands as the effect has it.
+  useEffect(() => {
+    if (session == null || !model || !person) return;
+    let live = true;
+    void fetchMotion(session)
+      .then((m) => live && scene.current?.moves(m))
+      .catch((e) => live && setUnseen(text(e)));
+    return () => {
+      live = false;
+      scene.current?.moves(null);
+    };
+  }, [session, model, person]);
   useEffect(() => scene.current?.exposure(exposure), [exposure]);
   useEffect(() => scene.current?.lit(light), [light]);
   useEffect(() => {

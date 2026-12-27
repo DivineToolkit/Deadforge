@@ -1,0 +1,14 @@
+{
+  "bull": "atlas",
+  "archer": "orion",
+  "talon": "orion",
+  "engineer": "forge",
+  "digger": "krill",
+  "sumo": "dynamo",
+  "spectre": "ghost",
+  "geist": "ghost",
+  "kali": "viper",
+  "chess": "chessmaster",
+  "theboss": "yakuza",
+  "generic": "genericperson"
+}

@@ -248,6 +248,12 @@ impl Paint {
             left_out: LEFT_OUT.iter().filter(|(f, _)| on(f)).map(|(_, why)| (*why).into()).collect(),
         };
         let mut surface = surface;
+        let undrawn = [
+            (on("F_DETAIL") && surface.details.is_none(), "its texture of details is not drawn"),
+            (on("F_JITTER_VERTICES") && surface.jitter.is_none(), "its surface does not shake"),
+            (cable && (on("F_SOLID_COLOR_OUTLINE") || on("F_OVERRIDE_NPR_OUTLINE")), "its outline is not drawn"),
+        ];
+        surface.left_out.extend(undrawn.into_iter().filter(|(on, _)| *on).map(|(_, why)| why.to_owned()));
         if shakes.is_some() && jitter().any(|n| paint.param(n.0).is_some_and(|p| p.code.is_some())) {
             surface.left_out.push(SHAKES_ALIKE.into());
         }

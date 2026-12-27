@@ -6,7 +6,7 @@ import { BEFORE, BEHIND, boneRows, Cable, CABLES, modelVertex, OUTLINES, Statues
 import { lampUniforms } from "../src/effects/shaders.ts";
 import { Floor, setLamps } from "../src/effects/floor.ts";
 import { farthest } from "../src/effects/fit.ts";
-import { Behind, clearer, EffectScene, seenIn, faint, LIGHTS, Layer, farOff, putInOrder, Uploads } from "../src/effects/scene.ts";
+import { Behind, clearer, EffectScene, seenIn, faint, LIGHTS, Layer, farOff, pose, putInOrder, Uploads } from "../src/effects/scene.ts";
 
 const [RECORD_FLOATS, RECORD_BYTES] = [SPRITE.floats, SPRITE.floats * 4];
 const picture = (sheet = null, half = false) => ({ half, sheet, mips: [{ width: 1, height: 1, data: half ? new Uint16Array(4) : new Uint8Array(4) }] });
@@ -237,6 +237,30 @@ test("a hero is seen faintly and hides nothing, but models hide it", () => {
   const m = mesh.material;
   assert.deepEqual([gone, m.transparent, m.depthWrite, m.depthTest], [1, true, false, true]);
   assert.ok(m.fragmentShader.includes("lamps("), "the light of the effect falls on it");
+});
+
+test("a hero stands as the effect has it", () => {
+  const [hip, hand] = [new THREE.Bone(), new THREE.Bone()];
+  hip.add(hand);
+  const body = new THREE.SkinnedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+  body.add(hip);
+  body.bind(new THREE.Skeleton([hip, hand]));
+  const own = (turn, x, scale) => [0, 0, Math.sin(turn / 2), Math.cos(turn / 2), x, 0, 0, scale];
+  const motion = { bones: 2, moments: 2, seconds: 2, values: new Float32Array([own(0, 1, 1), own(0, 10, 1), own(Math.PI / 2, 3, 1), own(0, 20, 3)].flat()) };
+  const at = (seconds) => {
+    pose(new THREE.Group().add(body), motion, seconds);
+    body.updateMatrixWorld(true);
+    return new THREE.Vector3().setFromMatrixPosition(hand.matrixWorld).toArray().map((v) => Math.round(v * 1e3) / 1e3);
+  };
+  const r = Math.SQRT1_2 * 15;
+  assert.deepEqual(at(0), [11, 0, 0]);
+  assert.deepEqual(at(1), [2 + r, r, 0].map((v) => Math.round(v * 1e3) / 1e3), "between two moments");
+  assert.equal(hand.scale.x, 2);
+  assert.deepEqual(at(5), at(1), "over and over");
+  pose(body, { ...motion, bones: 3 }, 0);
+  assert.equal(hand.scale.x, 2, "the bones of another model are not taken");
+  const { vertexShader } = faint(body).material;
+  assert.match(vertexShader, /#include <skinning_vertex>/, "its bones move what is drawn");
 });
 
 const surface = (over = {}) => ({

@@ -145,6 +145,47 @@ pub(crate) fn followers(program: &Program) -> Vec<String> {
     out
 }
 
+/// What keeps particles where the hero is.
+const HOLDS: [&str; 16] = [
+    "C_OP_PositionLock",
+    "C_OP_LockToBone",
+    "C_OP_LockPoints",
+    "C_OP_LockToPointList",
+    "C_OP_LockToSavedSequentialPath",
+    "C_OP_LockToSavedSequentialPathV2",
+    "C_OP_MaintainSequentialPath",
+    "C_OP_ConstrainDistanceToPath",
+    "C_OP_InheritFromParentParticlesV2",
+    "C_OP_MovementRigidAttachToCP",
+    "C_OP_MovementSkinnedPositionFromCPSnapshot",
+    "C_OP_MovementMoveAlongSkinnedCPSnapshot",
+    "C_OP_PinParticleToCP",
+    "C_OP_SetToCP",
+    "C_OP_SnapshotRigidSkinToBones",
+    "C_OP_SnapshotSkinToBones",
+];
+/// These write a place when they say no other field, or this one.
+const WRITES: [&str; 2] = ["C_OP_SetVec", "C_OP_SetVectorAttributeToVectorExpression"];
+
+/// The points at which it goes on making particles that then stay behind; none when something holds them.
+pub(crate) fn leaves(file: &ParticleFile, program: &Program) -> Vec<i64> {
+    let functions = || program.report().functions.iter().filter(runs);
+    let of = |f: &FunctionReport, l: List| f.path.to_string().starts_with(&format!("{}[", l.key()));
+    let number = |f: &FunctionReport, key: &str| file.document().get(&f.path).and_then(|n| member(n, key)?.as_f64());
+    let holds = |f: &FunctionReport| match f.class.as_str() {
+        // It lets go of them early.
+        "C_OP_PositionLock" => [("m_flStartTime_min", 1.0), ("m_flEndTime_min", 0.5)].iter().any(|(key, most)| number(f, key).unwrap_or(1.0) >= *most),
+        c if WRITES.contains(&c) => number(f, "m_nOutputField") == Some(0.0),
+        c => HOLDS.contains(&c),
+    };
+    let goes_on = functions().any(|f| of(f, List::Emitters) && f.class != "C_OP_InstantaneousEmitter");
+    if !goes_on || !functions().any(|f| of(f, List::Renderers)) || functions().any(holds) {
+        return Vec::new();
+    }
+    let begin = functions().filter(|f| of(f, List::Initializers)).flat_map(|f| &f.points);
+    begin.filter(|u| u.reads && !u.of_children).map(|u| u.point as i64).collect()
+}
+
 /// The points whose hero its running functions look at. `set` are those that something in the effect sets.
 pub(crate) fn heroes<'a>(program: &'a Program, set: &'a Parts) -> impl Iterator<Item = usize> + 'a {
     let uses = program.report().functions.iter().filter(runs).flat_map(|f| &f.points);

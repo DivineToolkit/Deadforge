@@ -585,7 +585,13 @@ fn a_material_says_what_is_missing_of_it() {
     let (exact, whole) = cable(&[unlit], GLOW);
     assert!(exact && whole.state == PartState::Exact, "{whole:?}");
     // A picture that is not there, and what the page does not do.
-    for (ints, texture, says) in [(vec![unlit], "materials/gone.vtex", "materials/gone.vtex_c"), (vec![unlit, ("F_SHEEN", 1)], GLOW, "sheen is not drawn")] {
+    for (ints, texture, says) in [
+        (vec![unlit], "materials/gone.vtex", "materials/gone.vtex_c"),
+        (vec![unlit, ("F_SHEEN", 1)], GLOW, "sheen is not drawn"),
+        (vec![unlit, ("F_DETAIL", 1)], GLOW, "details is not drawn"),
+        (vec![unlit, ("F_JITTER_VERTICES", 1)], GLOW, "does not shake"),
+        (vec![unlit, ("F_SOLID_COLOR_OUTLINE", 1)], GLOW, "outline is not drawn"),
+    ] {
         let (exact, part) = cable(&ints, texture);
         assert_eq!((exact, part.state), (false, PartState::About), "{part:?}");
         assert!(part.reasons.iter().any(|r| r.contains(says)), "{part:?}");
@@ -1238,6 +1244,32 @@ fn an_effect_plays_on_the_hero() {
     ));
     let i = Effect::open(PATH, files(m), None, None, Role { by: None, on: Some(&hero) }).unwrap().info;
     assert!(!i.on_hero);
+}
+
+#[test]
+fn particles_that_stay_behind_a_hero_are_told() {
+    let hero = crate::body::made("head", [10.0, 0.0, 70.0], 5.0);
+    let left = |emitter: &str, more: Vec<Node>| {
+        let mut m = burst(8, GLOW);
+        m.retain(|(k, _)| !["m_Initializers", "m_Emitters", "m_Operators"].contains(k));
+        m.push(("m_Initializers", arr(vec![class("C_INIT_CreateOnModel", vec![])])));
+        m.push(("m_Emitters", arr(vec![class(emitter, vec![])])));
+        m.push(("m_Operators", arr([vec![class("C_OP_Decay", vec![])], more].concat())));
+        let role = Role { by: None, on: Some(&hero) };
+        let one = Effect::open(PATH, files(m.clone()), None, None, role).unwrap().info.system;
+        let all = Joint::open(PATH, files(m), None, None, role).unwrap().info.system;
+        let told = [one, all].map(|asks| asks.iter().any(|a| a.contains("leaves particles behind")));
+        assert_eq!(told[0], told[1]);
+        told[0]
+    };
+    let lock = |more| class("C_OP_PositionLock", more);
+    let sets = |field| class("C_OP_SetVec", vec![("m_nOutputField", int(field))]);
+    assert!(left("C_OP_ContinuousEmitter", vec![]));
+    assert!(!left("C_OP_InstantaneousEmitter", vec![]), "one burst makes no trail");
+    assert!(!left("C_OP_ContinuousEmitter", vec![lock(vec![])]));
+    let early = vec![("m_flStartTime_min", num(0.0)), ("m_flEndTime_min", num(0.2))];
+    assert!(left("C_OP_ContinuousEmitter", vec![lock(early)]), "it lets go of them");
+    assert_eq!([0, 6].map(|f| left("C_OP_ContinuousEmitter", vec![sets(f)])), [false, true]);
 }
 
 #[test]

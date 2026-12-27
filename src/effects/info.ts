@@ -188,8 +188,8 @@ export type PointUse = {
   follows: boolean;
 };
 export type TextureInfo = { name: string; error: string | null; width: number; height: number; sequences: number; frames: number };
-/** `stands_in`: nobody chose it. */
-export type OnHero = { code: string; model: string; fault: string | null; stands_in?: boolean };
+/** `stands_in`: nobody chose it. `idles`: else it stands as it was built. */
+export type OnHero = { code: string; model: string; fault: string | null; stands_in?: boolean; idles?: boolean };
 /** What the viewport needs, for one system or for several that play together. */
 export type Playable = {
   /** Null when it cannot play: the random numbers were not found. */
