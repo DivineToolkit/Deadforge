@@ -223,6 +223,9 @@ test("an effect with what it starts is judged by all its systems", () => {
   const order = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
   assert.equal(verdict(joint({ unproven: [order] }), false), "close");
   assert.equal(verdict(joint({ unproven: [order + " For some it is a guess: they start at the same depth."] }), false), "not");
+  const last = joint({ unproven: [order + " For some the last part of the number they are sorted by decides, and that was not checked in the game."] });
+  assert.equal(verdict(last, false), "close");
+  assert.match(remarks(last)[0].text, /not checked in the game/);
   const gone = joint({ missing: ["particles/a/gone.vpcf_c"] });
   assert.equal(verdict(gone, false), "not");
   assert.match(remarks(gone)[0].detail[0], /gone\.vpcf_c/);

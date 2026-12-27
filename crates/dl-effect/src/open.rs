@@ -6,7 +6,7 @@ use std::sync::Arc;
 use s2_particle::snapshot::Snapshot;
 use s2_particle::typed::{FloatSource, Value};
 use s2_particle::{Entry, List, ParticleFile};
-use s2_particle_sim::draw::{CableSettings, LightKind, ModelSettings};
+use s2_particle_sim::draw::{CableSettings, Feathering, LightKind, ModelSettings};
 use s2_particle_sim::model::ModelSequence;
 
 use crate::body::Body;
@@ -18,7 +18,7 @@ use crate::info::{
     Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Outline, Part, PartList, PartState, PointUse, Probe, Refract, Relief,
     Renderer, SoftEdges, Surface, Table, TableState, Texture, TextureUse,
 };
-use crate::order::{Features, MEASURED_IN, SHADERS_BEFORE};
+use crate::order::{Features, Flags, MEASURED_IN, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
 use crate::sim::{factors, knows_falloff, seeds, unwatched, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole};
@@ -127,6 +127,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         let relief =
             d.settings.normal_map.as_ref().and_then(|m| Some(Relief { texture: stock.textures.usable(&m.texture, &mut faults)?, strength: m.strength }));
         let features = Features::of(&now, d.index, d.strip.is_some(), d.blend());
+        let flags = Flags::of(&now, d.index, d.settings.crops, d.settings.feathering != Feathering::Off);
         let refraction = d.settings.refraction;
         let refract = refraction.map(|r| Refract { solid: r.solid });
         let as_stored = matches!(stored(&now, d.index, "m_bRefract"), Some(Value::Bool(true)));
@@ -158,7 +159,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         if pull != 0.0 {
             props.pulls.insert(d.index, pull);
         }
-        renderers.push(Renderer { index: first + r.index, system: number, features, lit, glow, relief, refract, as_stored, pull, ..r });
+        renderers.push(Renderer { index: first + r.index, system: number, features, flags, lit, glow, relief, refract, as_stored, pull, ..r });
     }
     let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == "add");
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
@@ -301,6 +302,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     turn: 0,
     late: false,
     features: None,
+    flags: Flags { crops: false, feathers: false, lit: false },
     in_turn: false,
     blend: "alpha",
     orientation: 0,
@@ -579,7 +581,12 @@ fn why_lowered(lists: &[PartList], out: &mut Vec<Lowered>) {
 }
 
 fn key(r: &Renderer, shaders: Option<u64>) -> Option<u64> {
-    Some(r.features?.key(shaders?))
+    Some(r.features?.key(shaders?) << 16 | r.flags.low())
+}
+
+/// Whether only the last part of their numbers tells them apart.
+fn by_flags(a: &Renderer, b: &Renderer, shaders: Option<u64>) -> bool {
+    differ(a, b, shaders) && a.features == b.features
 }
 
 /// Whether their numbers tell which comes first.
@@ -621,9 +628,13 @@ pub(crate) fn rests_on_number(renderers: &[Renderer], depth: impl Fn(usize) -> u
     let late: Vec<(usize, &Renderer)> =
         renderers.iter().filter(|r| r.late && matches!(r.draws, Draws::Sprites | Draws::Strips)).map(|r| (depth(r.system), r)).collect();
     let under = |r: &Renderer| times_all(r, r.refract.is_some());
-    let decides = |a: &Renderer, b: &Renderer| a.system != b.system && !commute(a, b) && under(a) == under(b) && differ(a, b, shaders);
+    let decides =
+        |a: &Renderer, b: &Renderer| a.system != b.system && !commute(a, b) && under(a) == under(b) && differ(a, b, shaders) && !by_flags(a, b, shaders);
     late.iter().any(|(d, a)| late.iter().any(|(e, b)| d == e && decides(a, b)))
 }
+
+/// Said until a picture of the game shows it.
+pub(crate) const BY_FLAGS: &str = " For some the last part of the number they are sorted by decides, and that was not checked in the game.";
 
 /// Several systems over each other: the trace says which begins, not that it holds in the main view.
 pub(crate) fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> usize, shaders: Option<u64>) -> Vec<String> {
@@ -634,12 +645,16 @@ pub(crate) fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> 
     }
     let late: Vec<(usize, &Renderer)> = flat().filter(|r| r.late).map(|r| (depth(r.system), r)).collect();
     let under = |r: &Renderer| times_all(r, r.refract.is_some());
-    let guessed = late.iter().any(|(d, r)| late.iter().any(|(e, o)| d == e && matter(r, o) && under(r) == under(o) && !differ(r, o, shaders)))
+    let among = |of: &dyn Fn(&Renderer, &Renderer) -> bool| {
+        late.iter().any(|(d, r)| late.iter().any(|(e, o)| d == e && matter(r, o) && under(r) == under(o) && of(r, o)))
+    };
+    let guessed = among(&|r, o| !differ(r, o, shaders))
         // The rule is that of the sprites' own shader.
         || flat().any(|r| under(r) && r.features.is_none() && flat().any(|o| matter(r, o)));
     let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
     let guess = " For some it is a guess: they start at the same depth and their materials count the same, or one has a shader of its own.";
-    vec![format!("{reason}{}", if guessed { guess } else { "" })]
+    let flags = among(&|r, o| by_flags(r, o, shaders));
+    vec![format!("{reason}{}{}", if guessed { guess } else { "" }, if flags { BY_FLAGS } else { "" })]
 }
 
 /// The light of a map is not there, and what the game draws without a number was not looked at.
@@ -1106,6 +1121,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         turn: 0,
         late: false,
         features: None,
+        flags: Flags::default(),
         in_turn: false,
         blend: d.blend(),
         orientation: d.orientation(),

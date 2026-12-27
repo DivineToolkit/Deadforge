@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::order::Features;
+use crate::order::{Features, Flags};
 pub use crate::settings::{Setting, Shown};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -251,6 +251,8 @@ pub struct Renderer {
     /// What it turns on in the shader of the sprites.
     #[serde(skip)]
     pub(crate) features: Option<Features>,
+    #[serde(skip)]
+    pub(crate) flags: Flags,
     /// Of models: they have their turn among the sprites, else they are sorted with the rest of the map.
     #[serde(skip)]
     pub in_turn: bool,

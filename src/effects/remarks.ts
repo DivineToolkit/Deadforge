@@ -30,6 +30,7 @@ export const RULES: Rule[] = [
   [/sheen is not|glow at its edges|soft edges where it touches/, "light", "A fine shine or soft edge is missing."],
   [/For some it is a guess/, "differs", "Some of its layers may lie over each other in another order than in the game.", IN_GAME],
   [/in another build of the game/, "differs", "The game was updated, so some layers may lie over each other in another order.", IN_GAME],
+  [/last part of the number they are sorted by/, "same", "Which layer lies on top follows the game's own rules, but part of that was not checked in the game."],
   [/lies over the others is worked out|does not sort its sprites|changes only what is under|takes its turn among the others|lie before or behind it as sprites do|very same place/, "same", "Which layer lies on top follows the game's own rules, but was not compared with the game for this effect."],
   [/outline is left out while/, "maybe", "Its outline is left out here. The game may draw one."],
   [OUTLINE, "maybe", "Its outline was not compared with the game."],

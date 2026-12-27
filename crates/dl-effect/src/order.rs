@@ -1,7 +1,7 @@
 //! In which order the game draws waiting sprites of the same depth: by a number of their material, the least first.
 
 use s2_material::ComboIds;
-use s2_particle::typed::{ObjectValue, Value};
+use s2_particle::typed::{FloatSource, ObjectValue, Value};
 use s2_particle::ParticleFile;
 
 use crate::open::stored;
@@ -88,6 +88,33 @@ impl Features {
     }
 }
 
+/// What else of a renderer counts, after its features (`2D12D0`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Flags {
+    pub crops: bool,
+    pub feathers: bool,
+    pub lit: bool,
+}
+
+impl Flags {
+    pub fn of(file: &ParticleFile, index: usize, crops: bool, feathers: bool) -> Flags {
+        // One that is worked out as it plays: no effect of the game has it at 0.
+        let lit = match stored(file, index, "m_flDiffuseAmount") {
+            Some(Value::FloatInput(i)) => !matches!(i.source, FloatSource::Literal(v) if v <= 0.0),
+            _ => true,
+        };
+        Flags { crops, feathers, lit }
+    }
+
+    /// The last 16 bits of what the game sorts by.
+    pub fn low(self) -> u64 {
+        let f = u64::from(self.crops) + 2 * u64::from(self.feathers) + 4 * u64::from(self.lit);
+        let y = 0xBF58_476D_1CE4_E5B9_u64.wrapping_mul(f);
+        let z = (y ^ (y >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        (z ^ (z >> 31)) & 0xFFFF
+    }
+}
+
 /// The kind of a texture that is on.
 fn kind(entry: &Value) -> Option<i64> {
     let Value::Object(o) = entry else { return None };
@@ -106,8 +133,8 @@ fn number(o: &ObjectValue, field: &str) -> i64 {
 mod tests {
     use super::*;
     use crate::info::{Draws, Renderer};
-    use crate::open::{order_of_systems, take_turns, PLAIN};
-    use crate::testutil::{arr, class, effect, int, obj, yes};
+    use crate::open::{order_of_systems, rests_on_number, take_turns, BY_FLAGS, PLAIN};
+    use crate::testutil::{arr, class, effect, int, num, obj, yes};
     use s2_kv3::{Node, Val, WireType};
 
     const NONE: Features = Features {
@@ -161,6 +188,37 @@ mod tests {
         let known =
             [1, 4, 5, 6, 7, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 26, 27, 28, 30, 34, 36, 43, 44, 47, 48, 50, 52, 53, 56, 57, 59, 60, 61, 62];
         assert_eq!(first, known);
+    }
+
+    #[test]
+    fn the_flags_count_as_the_game_counts_them() {
+        let of = |f: u32| Flags { crops: f & 1 > 0, feathers: f & 2 > 0, lit: f & 4 > 0 };
+        assert_eq!([0, 1, 2, 3, 4, 6, 5, 7].map(|f| of(f).low()), [0, 1509, 5258, 10480, 10516, 13164, 17884, 57108]);
+        let lit = |more: Vec<(&'static str, Node)>| {
+            let bytes = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", more)]))]);
+            Flags::of(&ParticleFile::read(&bytes).unwrap(), 0, false, false).lit
+        };
+        assert!(lit(vec![]), "as the game has it when nothing is said");
+        assert!(!lit(vec![("m_flDiffuseAmount", num(0.0))]) && lit(vec![("m_flDiffuseAmount", num(0.5))]));
+    }
+
+    #[test]
+    fn the_flags_decide_among_those_with_the_same_features() {
+        let of = |system, features, flags| Renderer { system, features: Some(features), flags, late: true, draws: Draws::Sprites, ..PLAIN };
+        let [none, lit] = [Flags::default(), Flags { lit: true, ..Flags::default() }];
+        let turns = |mut all: [Renderer; 2]| {
+            take_turns(&mut all, |_| 1, SHADERS_BEFORE);
+            all.map(|r| r.turn)
+        };
+        let told = |all: &[Renderer]| order_of_systems(all, |_| 1, SHADERS_BEFORE).remove(0);
+        let two = [of(0, SMOKE, lit), of(1, SMOKE, none)];
+        assert!(told(&two).ends_with(BY_FLAGS) && !told(&two).contains("a guess"));
+        assert!(!rests_on_number(&two, |_| 1, SHADERS_BEFORE), "whatever else was loaded");
+        assert_eq!(turns(two), [1, 0]);
+        let features_first = [of(0, SMOKE, lit), of(1, NONE, none)];
+        assert!(!told(&features_first).contains(BY_FLAGS));
+        assert_eq!(turns(features_first), [0, 1]);
+        assert!(told(&[of(0, SMOKE, lit), of(1, SMOKE, lit)]).contains("a guess"));
     }
 
     #[test]
