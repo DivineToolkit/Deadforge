@@ -2124,6 +2124,25 @@ fn an_update_of_the_game_goes_under_the_open_mod() {
     assert_eq!(read(), b"newer");
 }
 
+#[test]
+fn a_file_of_the_same_size_and_time_as_our_pack_is_kept() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    mute(&h, LINE);
+    install(&h, "pak05_dir.vpk");
+    let pak = f.addons().join("pak05_dir.vpk");
+    let ours = std::fs::metadata(&pak).unwrap();
+    let theirs = vec![7; ours.len() as usize];
+    let next = f.addons().join("next");
+    std::fs::write(&next, &theirs).unwrap();
+    std::fs::File::options().write(true).open(&next).unwrap().set_modified(ours.modified().unwrap()).unwrap();
+    std::fs::rename(&next, &pak).unwrap();
+    install(&h, "pak05_dir.vpk");
+    assert_eq!(backups(&pak, &theirs), [("pak05_dir.vpk.bak".to_string(), true)]);
+}
+
 /// Writes `bytes` to `p` at step `at` of what comes next.
 fn lands_at(at: usize, p: &Path, bytes: &'static [u8]) -> Steps {
     let (p, mut n) = (p.to_path_buf(), 0);

@@ -10,7 +10,7 @@ use s2_vpk::{Layers, VpkArchive, VpkError};
 use super::held;
 
 /// Which file it is, its size and when it was changed.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mark {
     id: (u32, u64),
     size: u64,
@@ -47,7 +47,7 @@ fn id_of(f: &File) -> Option<(u32, u64)> {
 }
 
 #[cfg(windows)]
-fn mark(p: &Path) -> Option<Mark> {
+pub fn mark(p: &Path) -> Option<Mark> {
     use std::os::windows::fs::OpenOptionsExt;
     // Asks for no access, so it is in nobody's way.
     let f = File::options().access_mode(0).open(p).ok()?;

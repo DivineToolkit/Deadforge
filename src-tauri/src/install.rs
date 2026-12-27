@@ -9,6 +9,7 @@ use tauri::State;
 
 use super::effect_names::Omit;
 use super::error::AppError;
+use super::game::{mark, Mark};
 use super::jobs::Progress;
 use super::{backups, effect_copy, effect_names, extra, held, is_same_file, is_zero, jobs, modzip, open_archive, saves, stock, AppState, EditCounts};
 #[cfg(test)]
@@ -380,12 +381,11 @@ pub(crate) fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> 
     Ok(info)
 }
 
-/// Size and time of a file, to see whether it is still the one that was written.
-pub(crate) type Stamp = Option<(u64, std::time::SystemTime)>;
+/// Tells whether a file is still the one that was written.
+pub(crate) type Stamp = Option<Mark>;
 
 pub(crate) fn stamp(p: &std::path::Path) -> Stamp {
-    let m = std::fs::metadata(p).ok()?;
-    Some((m.len(), m.modified().ok()?))
+    mark(p)
 }
 
 /// A file in addons as this app last left it, and the backup of what was there first.
