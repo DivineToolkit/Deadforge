@@ -1622,7 +1622,7 @@ fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>)
             e.voice_edits.insert(clip, compiled.into());
         }
     })?;
-    let info = last.expect("at least one clip");
+    let info = last.ok_or("no clip to replace")?;
     Ok(ReplaceInfo { duration: info.duration, rate: info.rate, channels: info.channels, reencoded: audio.reencoded })
 }
 
