@@ -1,6 +1,6 @@
 //! Long work: jobs with an id, progress and cancel, and the threads that draw thumbnails.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::ops::ControlFlow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -8,6 +8,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use tauri::async_runtime::Receiver;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::error::{AppError, ErrorKind};
@@ -176,32 +177,60 @@ pub fn cancel_job(id: u64, jobs: State<Jobs>) -> bool {
 
 type Task = Box<dyn FnOnce() + Send>;
 
-/// A few threads that take work in the order it comes.
+/// Work no thread has taken yet.
+#[derive(Default)]
+struct Waiting {
+    first: VecDeque<Task>,
+    rest: VecDeque<Task>,
+}
+
+/// A few threads that take work in the order it comes, but for what goes first.
 pub struct Pool {
-    send: mpsc::Sender<Task>,
+    waiting: Arc<Mutex<Waiting>>,
+    /// One for each waiting task.
+    wake: mpsc::Sender<()>,
 }
 
 impl Pool {
     pub fn new(threads: usize) -> Pool {
-        let (send, take) = mpsc::channel::<Task>();
-        let take = Arc::new(Mutex::new(take));
+        let (wake, woken) = mpsc::channel::<()>();
+        let woken = Arc::new(Mutex::new(woken));
+        let waiting = Arc::new(Mutex::new(Waiting::default()));
         for n in 0..threads.max(1) {
-            let take = take.clone();
-            let work = move || loop {
-                let task = held(&take).recv();
-                let Ok(task) = task else { break };
-                task();
+            let (woken, waiting) = (woken.clone(), waiting.clone());
+            let next = move || {
+                held(&woken).recv().ok()?;
+                let mut waiting = held(&waiting);
+                waiting.first.pop_front().or_else(|| waiting.rest.pop_front())
+            };
+            let work = move || {
+                while let Some(task) = next() {
+                    task();
+                }
             };
             if let Err(e) = std::thread::Builder::new().name(format!("thumbnails-{n}")).spawn(work) {
                 tracing::error!("a thumbnail thread did not start: {e}");
             }
         }
-        Pool { send }
+        Pool { waiting, wake }
     }
 
     /// Runs `f` on one of the threads; a panic in it comes back as an error.
     pub async fn run<T: Send + 'static, E: Into<AppError>>(&self, f: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, AppError> {
-        let (out, mut back) = tauri::async_runtime::channel(1);
+        answer(self.queue(false, f)?).await
+    }
+
+    /// Like `run`, but ahead of all that waits there.
+    pub async fn run_first<T: Send + 'static, E: Into<AppError>>(&self, f: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, AppError> {
+        answer(self.queue(true, f)?).await
+    }
+
+    fn queue<T: Send + 'static, E: Into<AppError>>(
+        &self,
+        first: bool,
+        f: impl FnOnce() -> Result<T, E> + Send + 'static,
+    ) -> Result<Receiver<Result<T, AppError>>, AppError> {
+        let (out, back) = tauri::async_runtime::channel(1);
         let task: Task = Box::new(move || {
             let made = match catch_unwind(AssertUnwindSafe(f)) {
                 Ok(r) => r.map_err(Into::into),
@@ -213,9 +242,20 @@ impl Pool {
             // Nobody waits any more when the command was dropped.
             let _ = out.try_send(made);
         });
-        self.send.send(task).map_err(broke)?;
-        back.recv().await.unwrap_or_else(|| Err(broke("no answer")))
+        let mut waiting = held(&self.waiting);
+        if first {
+            waiting.first.push_back(task);
+        } else {
+            waiting.rest.push_back(task);
+        }
+        drop(waiting);
+        self.wake.send(()).map_err(broke)?;
+        Ok(back)
     }
+}
+
+async fn answer<T>(mut back: Receiver<Result<T, AppError>>) -> Result<T, AppError> {
+    back.recv().await.unwrap_or_else(|| Err(broke("no answer")))
 }
 
 fn broke(cause: impl std::fmt::Display) -> AppError {
@@ -418,6 +458,31 @@ mod tests {
         let got: Vec<usize> = all.into_iter().map(|h| tauri::async_runtime::block_on(h).unwrap().unwrap()).collect();
         assert_eq!(got, (0..8).collect::<Vec<_>>());
         assert!(most.load(Ordering::SeqCst) <= 2);
+    }
+
+    #[test]
+    fn a_large_picture_goes_ahead_of_waiting_thumbnails() {
+        let pool = Pool::new(1);
+        let (go, held_up) = mpsc::channel::<()>();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let draw = |name: &'static str| {
+            let order = order.clone();
+            move || {
+                held(&order).push(name);
+                Ok::<_, String>(())
+            }
+        };
+        // The one thread is busy until all wait.
+        let busy = pool.queue(false, move || held_up.recv().map_err(|e| e.to_string())).unwrap();
+        let mut all = vec![busy];
+        for (first, name) in [(false, "small 1"), (false, "small 2"), (true, "large 1"), (false, "small 3"), (true, "large 2")] {
+            all.push(pool.queue(first, draw(name)).unwrap());
+        }
+        go.send(()).unwrap();
+        for back in all {
+            tauri::async_runtime::block_on(answer(back)).unwrap();
+        }
+        assert_eq!(*held(&order), ["large 1", "large 2", "small 1", "small 2", "small 3"]);
     }
 
     #[test]

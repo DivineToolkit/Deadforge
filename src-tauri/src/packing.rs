@@ -335,7 +335,7 @@ fn samples_in(state: &State<AppState>, dir: &str, game: bool) -> Result<HashMap<
 pub async fn image_png<R: Runtime>(app: AppHandle<R>, path: String, original: bool, max: Option<u32>) -> Result<String, AppError> {
     let source = if original { Source::Below } else { Source::Mod };
     let ask = Ask { source, path, max: max.unwrap_or(4096), opaque: false };
-    jobs::thumbnails().run(move || ask.ready(&app.state::<AppState>())).await
+    jobs::thumbnails().run_first(move || ask.ready(&app.state::<AppState>())).await
 }
 
 /// Save one image as a PNG file.
