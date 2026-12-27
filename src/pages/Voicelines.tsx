@@ -71,6 +71,9 @@ const DROP_ATTR = "data-drop-clips";
 const BRANCH_ATTR = "data-drop-branch";
 type BranchDrop = { patch: Partial<VoiceFilter>; lines: number; name: string };
 
+/** Said instead of an error; it also keeps the page from reading again by itself. */
+const READ_CANCELLED = "Reading the voicelines was cancelled.";
+
 export default function Voicelines({ active, epoch }: { active: boolean; epoch: number }) {
   const [facets, setFacets] = useState<VoiceFacets | null>(null);
   const [info, setInfo] = useState<VoiceInfo | null>(null);
@@ -200,13 +203,15 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   /** Mute or unmute a whole tree branch: every line that passes the filter plus the branch. */
   async function muteBranch(patch: Partial<VoiceFilter>, name: string, mute: boolean) {
     setBusy(true);
-    setNote({ ok: true, text: mute ? `Muting ${name}…` : `Unmuting ${name}…` });
+    // Muting is a job, shown in the strip.
+    setNote(mute ? null : { ok: true, text: `Unmuting ${name}…` });
     try {
       const n = await editCall("voice_mute_matching", { filter: { ...filter, ...patch }, mute });
       await refreshEdits();
       setNote({ ok: true, text: mute ? `Muted ${n} clip(s) in ${name}.` : `Unmuted ${n} clip(s) in ${name}.` });
     } catch (e) {
-      fail(e);
+      if (wasCancelled(e)) setNote({ ok: true, text: "Muting cancelled." });
+      else fail(e);
     } finally {
       setBusy(false);
     }
@@ -270,7 +275,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         return last ? editCall("voice_set_scope", { heroes: [last] }) : i;
       })
       .then(applyInfo)
-      .catch((e) => setLoadError(String(e)))
+      .catch((e) => setLoadError(wasCancelled(e) ? READ_CANCELLED : String(e)))
       .finally(() => setLoading(false));
   }, [applyInfo]);
 
@@ -376,7 +381,7 @@ You can undo it with Reset on the branch.`,
   /** Deal several files over lines in shuffled order (each file used about equally). */
   async function spread(where: { clips?: string[]; filter?: VoiceFilter }, paths: string[], name: string) {
     setBusy(true);
-    setNote({ ok: true, text: `Replacing ${name}…` });
+    setNote(null);
     try {
       const r = await editCall("voice_replace_spread", {
         clips: where.clips ?? null,
@@ -392,7 +397,8 @@ You can undo it with Reset on the branch.`,
             : `Replaced ${r.clips} clip(s) in ${name} with ${r.files} files in random order (each file used at most ${r.max_uses} time${r.max_uses === 1 ? "" : "s"}).`,
       });
     } catch (e) {
-      fail(e);
+      if (wasCancelled(e)) setNote({ ok: true, text: "Replacing cancelled." });
+      else fail(e);
     } finally {
       setBusy(false);
     }
@@ -606,10 +612,11 @@ You can undo it with Reset on the branch.`,
   const num = (s: string) => (s.trim() === "" || isNaN(Number(s)) ? null : Number(s));
 
   if (loadError && !facets) {
+    const stopped = loadError === READ_CANCELLED;
     return (
       <div className="vo-msg">
-        <p className="vfx-err">{loadError}</p>
-        <p className="muted small">Open a VPK in the VPK Browser first (and a game VPK under it if it is a mod), then try again.</p>
+        <p className={stopped ? "muted" : "vfx-err"}>{loadError}</p>
+        {!stopped && <p className="muted small">Open a VPK in the VPK Browser first (and a game VPK under it if it is a mod), then try again.</p>}
         <button onClick={load}>Try again</button>
       </div>
     );

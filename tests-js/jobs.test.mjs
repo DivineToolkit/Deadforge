@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { countLabel, countText, isShown, jobName, nextChange, percent, prune, reduce, SHOW_AFTER, stateText, tooLate, wasCancelled } from "../src/lib/jobs.ts";
 
 const ev = (id, done, total, over = false, item = `f${done}`, kind = "pack") => ({ id, kind, done, total, item: over ? "" : item, over });
@@ -11,7 +12,7 @@ test("counts and percent", () => {
   assert.equal(percent(4200, 18022), 23);
   assert.equal(percent(3, 2), 100);
   assert.equal(percent(1, 0), null);
-  assert.deepEqual([jobName("pack"), jobName("voice_open")], ["Pack", "Voice open"]);
+  assert.deepEqual([jobName("pack"), jobName("anim_list")], ["Pack", "Anim list"]);
 });
 
 test("a bar comes only after a while", () => {
@@ -97,4 +98,25 @@ test("the answer of a cancelled command is told apart from an error", () => {
   assert.equal(wasCancelled("Cancelled."), true);
   assert.equal(wasCancelled(new Error("Cancelled.")), false);
   assert.equal(wasCancelled("Nothing was packed."), false);
+});
+
+test("the voice jobs have names, and their page alone says why one failed", () => {
+  const kinds = ["voice_open", "voice_mute", "voice_replace"];
+  assert.deepEqual(kinds.map(jobName), ["Read voicelines", "Mute voicelines", "Replace voicelines"]);
+  const last = (kind, outcome) => run([ev(1, 1, 5, false, "a", kind), { ...ev(1, 1, 5, true, "", kind), outcome }])[0];
+  for (const kind of kinds) {
+    assert.equal(isShown(last(kind, "failed"), 0), false);
+    assert.equal(isShown(last(kind, "cancelled"), 0), true);
+  }
+  assert.equal(isShown(last("pack", "failed"), 0), true);
+});
+
+test("the voice page tells a cancel from an error", () => {
+  const page = readFileSync(new URL("../src/pages/Voicelines.tsx", import.meta.url), "utf8");
+  const part = (from, to) => page.slice(page.indexOf(from), page.indexOf(to));
+  assert.match(part("const load = useCallback", "const seenEpoch"), /wasCancelled\(e\) \? READ_CANCELLED/);
+  assert.match(part("async function muteBranch", "async function saveClip"), /if \(wasCancelled\(e\)\)[^;]+Muting cancelled/);
+  assert.match(part("async function spread", "async function resetBranch"), /if \(wasCancelled\(e\)\)[^;]+Replacing cancelled/);
+  // Without a message the page would start reading again at once.
+  assert.match(page, /!loading && !loadError\) load\(\)/);
 });
