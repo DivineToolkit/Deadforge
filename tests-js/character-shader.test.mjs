@@ -136,7 +136,13 @@ test("a solid outline multiplies the picture by its tint, once and after all tha
   ink.onBeforeCompile(shader);
   assert.deepEqual(shader.uniforms.dfTint.value, new Color().setRGB(0.5, 0.25, 1, SRGBColorSpace));
   assert.deepEqual([shader.uniforms.dfPaint.value, shader.uniforms.dfThick.value], [0.75, 0.1]);
-  assert.match(shader.fragmentShader, /gl_FragColor = vec4\(mix\(vec3\(1\.0\), dfShade, texture2D\(dfMask, dfUv\)\.r\), 1\.0\)/);
+  assert.match(shader.fragmentShader, /gl_FragColor = vec4\(mix\(vec3\(1\.0\), dfShade\.rgb, dfShade\.a\), 1\.0\)/);
+  // The painted colour thins the line out as well.
+  assert.match(shader.fragmentShader, /vec4 dfShade = vec4\(dfTint, texture2D\(dfMask, dfUv\)\.r\);\s+dfShade \*= mix\(vec4\(1\.0\), dfPainted, dfPaint\);/);
+  assert.match(shader.vertexShader, /attribute vec4 color_1;[^]*dfPainted = color_1;/);
+  const plain = { ...ShaderLib.basic, uniforms: {} };
+  (await outlined({ F_SOLID_COLOR_OUTLINE: 1 })).ink.onBeforeCompile(plain);
+  assert.doesNotMatch(plain.vertexShader + plain.fragmentShader, /dfPainted|color_1/);
   assert.match(shader.vertexShader, /normalize\(dfWay\) \* dfThick \* texture2D\(dfMask, dfUv\)\.r/);
   assert.deepEqual([ink.side, ink.transparent, ink.depthWrite, ink.toneMapped], [BackSide, false, false, false]);
   assert.deepEqual([ink.blending, ink.blendSrc, ink.blendDst], [CustomBlending, ZeroFactor, SrcColorFactor]);

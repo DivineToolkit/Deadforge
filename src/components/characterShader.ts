@@ -388,6 +388,7 @@ function outline(mat: Shaded, { ints, vectors, glow }: SourceMaterial, { g_tNprO
 function solidOutline(mat: Shaded, { vectors }: SourceMaterial, { g_tNprOutlineMask: mask }: Maps) {
   const [r, g, b] = vectors?.g_vSolidOutlineTint1 ?? [0.1, 0.1, 0.1];
   const flat = vectors?.TextureNprOutlineMask1?.[0] ?? 0.85;
+  const paint = vectors?.g_fSolidOutlineVertexColorTint1?.[0] ?? 0;
   const ink = new MeshBasicMaterial({
     side: BackSide, map: mat.map, alphaTest: mat.alphaTest, vertexColors: mat.vertexColors, toneMapped: false, depthWrite: false,
     // Where nothing is drawn the page behind the canvas darkens, by the tint's brightness.
@@ -395,16 +396,17 @@ function solidOutline(mat: Shaded, { vectors }: SourceMaterial, { g_tNprOutlineM
     stencilWrite: true, stencilRef: 16, stencilFuncMask: 16, stencilWriteMask: 16, stencilFunc: NotEqualStencilFunc, stencilZPass: ReplaceStencilOp,
   });
   ink.userData.solid = true;
-  ink.customProgramCacheKey = () => "deadlock-solid-" + Number(!!mask);
+  ink.customProgramCacheKey = () => "deadlock-solid-v2-" + [mask, paint].map(v => Number(!!v)).join("");
   ink.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
-      dfTint: { value: new Color().setRGB(r, g, b, SRGBColorSpace) }, dfPaint: { value: vectors?.g_fSolidOutlineVertexColorTint1?.[0] ?? 0 },
+      dfTint: { value: new Color().setRGB(r, g, b, SRGBColorSpace) }, dfPaint: { value: paint },
       dfMask: { value: mask }, dfFlat: { value: flat }, dfThick: { value: thickness(vectors) },
     });
     const masked = mask ? "texture2D(dfMask, dfUv).r" : "dfFlat";
-    const head = "uniform sampler2D dfMask;\nuniform float dfFlat;\nvarying vec2 dfUv;\n";
-    shader.vertexShader = head + "uniform float dfThick;\n" + shader.vertexShader.replace("#include <project_vertex>", `
+    const head = "uniform sampler2D dfMask;\nuniform float dfFlat;\nvarying vec2 dfUv;\n" + (paint ? "varying vec4 dfPainted;\n" : "");
+    shader.vertexShader = head + (paint ? "attribute vec4 color_1;\n" : "") + "uniform float dfThick;\n" + shader.vertexShader.replace("#include <project_vertex>", `
       dfUv = uv;
+      ${paint ? "dfPainted = color_1;" : ""}
       #ifdef USE_SKINNING
         vec3 dfWay = objectNormal;
       #else
@@ -414,11 +416,9 @@ function solidOutline(mat: Shaded, { vectors }: SourceMaterial, { g_tNprOutlineM
       #include <project_vertex>`);
     shader.fragmentShader = head + "uniform vec3 dfTint;\nuniform float dfPaint;\n" + shader.fragmentShader
       .replace("#include <opaque_fragment>", `
-        vec3 dfShade = dfTint;
-        #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA)
-          dfShade *= mix(vec3(1.0), vColor.rgb, dfPaint);
-        #endif
-        gl_FragColor = vec4(mix(vec3(1.0), dfShade, ${masked}), 1.0);`)
+        vec4 dfShade = vec4(dfTint, ${masked});
+        ${paint ? "dfShade *= mix(vec4(1.0), dfPainted, dfPaint);" : ""}
+        gl_FragColor = vec4(mix(vec3(1.0), dfShade.rgb, dfShade.a), 1.0);`)
       .replace("#include <colorspace_fragment>", "#include <colorspace_fragment>\n gl_FragColor.a = 1.0 - dot(gl_FragColor.rgb, vec3(0.2125, 0.7154, 0.0721));");
   };
   ink.onBeforeRender = () => { ink.map = mat.map; ink.alphaTest = mat.alphaTest; ink.wireframe = mat.wireframe; };

@@ -14,8 +14,8 @@ use super::CacheError;
 pub type Deps = Vec<(String, u32)>;
 
 /// What older versions wrote, and made another way.
-const OLD: [&str; 20] =
-    ["t:", "m:", "d:", "i:", "m2:", "d2:", "i2:", "m3:", "d3:", "m4:", "d4:", "m5:", "d5:", "m6:", "m7:", "d6:", "m8:", "d7:", "m9:", "d8:"];
+const OLD: [&str; 22] =
+    ["t:", "m:", "d:", "i:", "m2:", "d2:", "i2:", "m3:", "d3:", "m4:", "d4:", "m5:", "d5:", "m6:", "m7:", "d6:", "m8:", "d7:", "m9:", "d8:", "m10:", "d9:"];
 
 /// One line of the index: name, place in the data file, length, and what it was made from.
 #[derive(Serialize, Deserialize)]

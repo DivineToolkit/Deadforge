@@ -118,12 +118,12 @@ impl Scene {
         let used: Vec<&str> = used.into_iter().collect();
         let mut looks = Vec::new();
         for s in surfaces(&mut g, &used, files, edge) {
-            looks.push((g.push(List::Materials, s.gltf), s.paint));
+            looks.push((g.push(List::Materials, s.gltf), s.paint, s.painted_line));
         }
         for group in &self.groups {
             let mut skin = None;
             for p in group.parts.iter().filter(|p| !p.triangles.is_empty()) {
-                let (material, paint) = looks[used.binary_search(&p.material.as_str()).unwrap_or_default()];
+                let (material, paint, painted_line) = looks[used.binary_search(&p.material.as_str()).unwrap_or_default()];
                 let mut attributes = json!({ "POSITION": g.floats(&p.positions, Use::Vertex, true)? });
                 if !p.normals.is_empty() {
                     attributes["NORMAL"] = g.floats(&p.normals, Use::Vertex, false)?.into();
@@ -139,6 +139,13 @@ impl Scene {
                 if paint != Paint::None && !p.colors.is_empty() {
                     let colors: Vec<[f32; 4]> = p.colors.iter().map(|c| painted(*c, paint)).collect();
                     attributes["COLOR_0"] = g.floats(&colors, Use::Vertex, false)?.into();
+                }
+                if painted_line {
+                    let plain = Paint::Tint { strength: 1.0, opacity: true };
+                    let mut colors: Vec<[f32; 4]> = p.colors.iter().map(|c| painted(*c, plain)).collect();
+                    // The page's shader reads it whether a part is painted or not.
+                    colors.resize(p.positions.len(), [1.0; 4]);
+                    attributes["COLOR_1"] = g.floats(&colors, Use::Vertex, false)?.into();
                 }
                 let skinned = nodes.as_ref().filter(|_| p.influences > 0);
                 if skinned.is_some() {
@@ -351,5 +358,23 @@ mod tests {
         assert_eq!(shown("generic.vfx", &[("F_VERTEX_COLOR", 1)], &[]), None);
         assert_eq!(shown("generic.vfx", &[("F_PAINT_VERTEX_COLORS", 1)], &[]), Some([1.0, 0.0, 0.5, 1.0]));
         assert_eq!(shown("zipline.vfx", &[("F_VERTEX_COLOR", 1)], &[]), None);
+    }
+
+    #[test]
+    fn a_solid_outline_gets_the_painted_colour_as_it_is() {
+        let file = model(&BONES, &[Triangle { color: [255, 0, 188, 128], ..triangle("a", "m/a.vmat", 0) }], &[]);
+        let shown = |more: &[(&str, i64)], share: f32| {
+            let ints = [&[("F_USE_NPR_LIGHTING", 1), ("F_SOLID_COLOR_OUTLINE", 1)][..], more].concat();
+            let floats = [("g_fVertexColorStrength1", 0.5), ("g_fSolidOutlineVertexColorTint1", share)];
+            let glb = scene(&file).glb(&One(material("pbr.vfx", &ints, &floats, &[], &[])), 64).unwrap();
+            let g = gltf::Gltf::from_slice(&glb).unwrap();
+            let p = g.document.meshes().next().unwrap().primitives().next().unwrap();
+            let c = p.reader(|_| g.blob.as_deref()).read_colors(1).map(|c| c.into_rgba_f32().next().unwrap());
+            c.map(|c| c.map(|x| (x * 100.0).round() / 100.0))
+        };
+        // Neither the strength of the paint nor an opaque surface changes it.
+        assert_eq!(shown(&[("F_VERTEX_COLOR", 1)], 0.5), Some([1.0, 0.0, 0.5, 0.5]));
+        assert_eq!(shown(&[("F_VERTEX_COLOR", 1)], 0.0), None);
+        assert_eq!(shown(&[], 0.5), None);
     }
 }

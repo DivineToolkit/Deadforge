@@ -36,6 +36,8 @@ pub(crate) enum Paint {
 pub(crate) struct Surface {
     pub gltf: Json,
     pub paint: Paint,
+    /// Its solid outline takes the painted colour as it is, which `paint` changes.
+    pub painted_line: bool,
 }
 
 /// How a texture holds a normal.
@@ -642,7 +644,7 @@ fn look(m: &Material) -> Look {
             .chain((character && p.on("F_GLASS")).then(|| (SEEN.to_string(), json!(seen_through(&p)))))
             .chain((character && p.on("F_GLASS")).then(|| (REFLECTS.to_string(), json!([p.float(REFLECTS).unwrap_or(0.04)]))))
             .chain(p.on(SOLID).then(|| (SOLID_TINT.to_string(), json!(p.settled(SOLID_TINT).unwrap_or([0.1; 3])))))
-            .chain(p.on(SOLID).then(|| (SOLID_PAINT.to_string(), json!([p.float(SOLID_PAINT).unwrap_or(0.0)]))))
+            .chain(p.on(SOLID).then(|| (SOLID_PAINT.to_string(), json!([p.float(SOLID_PAINT).filter(|_| paint != Paint::None).unwrap_or(0.0)]))))
             .chain(share.map(|s| (SHARE.to_string(), json!([s]))))
             .collect(),
         pictures,
@@ -830,7 +832,8 @@ impl Look {
         if !extensions.is_empty() {
             m["extensions"] = extensions.into();
         }
-        Surface { gltf: m, paint: self.paint }
+        let painted_line = self.vectors.get(SOLID_PAINT).is_some_and(|v| v[0].as_f64() != Some(0.0));
+        Surface { gltf: m, paint: self.paint, painted_line }
     }
 }
 
@@ -1657,7 +1660,7 @@ mod tests {
         assert_eq!((reflects(&[]), reflects(&[(REFLECTS, 0.5)])), (json!([0.04_f32]), json!([0.5])));
         // So does the tint of a solid outline; a stored colour stays as it is.
         let solid = |on, floats: &[(&str, f32)], vectors: &[(&str, [f32; 4])]| {
-            let ints = [("F_USE_NPR_LIGHTING", 1), (SOLID, on), ("F_CLOAK", 1)];
+            let ints = [("F_USE_NPR_LIGHTING", 1), (SOLID, on), ("F_CLOAK", 1), ("F_VERTEX_COLOR", 1)];
             made(material("pbr.vfx", &ints, floats, vectors, &[]), &[]).at("extras/source2").clone()
         };
         let x = solid(1, &[(SOLID_PAINT, 0.25)], &[(SOLID_TINT, [0.5, 0.25, 1.0, 0.0])]);
