@@ -122,7 +122,7 @@ pub struct Writer {
     /// Where the last mark is, and when it was written.
     marked: (u64, Instant),
     /// Held so a second Deadforge does not write to the same files.
-    _lock: File,
+    lock: Option<File>,
 }
 
 impl Writer {
@@ -135,10 +135,15 @@ impl Writer {
         let end = data.metadata()?.len();
         store.read = Some(File::open(dir.join("data.bin"))?);
         data.sync_data()?;
-        let mut w = Writer { data, index, end, marked: (end, Instant::now()), _lock: lock };
+        let mut w = Writer { data, index, end, marked: (end, Instant::now()), lock: Some(lock) };
         // What the store left out must stay out.
         w.mark(store.safe.unwrap_or(end))?;
         Ok(w)
+    }
+
+    /// Closes the files as they are, for deleting them. Returns their lock.
+    pub fn abandon(mut self) -> Option<File> {
+        self.lock.take()
     }
 
     fn mark(&mut self, safe: u64) -> Result<(), CacheError> {
@@ -171,7 +176,9 @@ impl Writer {
 
 impl Drop for Writer {
     fn drop(&mut self) {
-        let _ = self.settle();
+        if self.lock.is_some() {
+            let _ = self.settle();
+        }
     }
 }
 

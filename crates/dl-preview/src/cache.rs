@@ -183,16 +183,21 @@ fn checksum(l: &Arc<Layers>, path: &str) -> u32 {
 }
 
 /// Reads game files and writes down which ones were asked for.
-struct Recorder {
+struct Recorder<'a> {
     files: View,
+    /// Once set nothing more is read, so what is being made ends soon and is not kept.
+    stop: Option<&'a AtomicBool>,
     seen: Mutex<BTreeMap<String, u32>>,
     /// A file was not what its archive lists: the game was updated meanwhile.
     torn: AtomicBool,
 }
 
-impl Recorder {
+impl<'a> Recorder<'a> {
     fn new(l: &Arc<Layers>) -> Self {
-        Self { files: View::new(l.clone()), seen: Default::default(), torn: Default::default() }
+        Self { files: View::new(l.clone()), stop: None, seen: Default::default(), torn: Default::default() }
+    }
+    fn until(l: &Arc<Layers>, stop: &'a AtomicBool) -> Self {
+        Self { stop: Some(stop), ..Self::new(l) }
     }
     fn note(&self, path: &str) {
         if !held(&self.seen).contains_key(path) {
@@ -201,6 +206,10 @@ impl Recorder {
         }
     }
     fn read(&self, path: &str) -> Option<Vec<u8>> {
+        if self.stop.is_some_and(|s| s.load(Relaxed)) {
+            self.torn.store(true, Relaxed);
+            return None;
+        }
         let l = self.files.layers();
         let (from, entry) = l.get(path)?;
         let pack = match from {
@@ -216,14 +225,14 @@ impl Recorder {
     }
 }
 
-impl FileResolver for Recorder {
+impl FileResolver for Recorder<'_> {
     fn resolve(&self, path: &str) -> Option<Vec<u8>> {
         self.note(path);
         self.read(path)
     }
 }
 
-impl ResourceSource for Recorder {
+impl ResourceSource for Recorder<'_> {
     fn list_files(&self, dir: &str, suffix: &str) -> Vec<String> {
         self.note(&format!("L:{dir}|{suffix}"));
         self.files.list_files(dir, suffix)
@@ -351,15 +360,18 @@ impl Cache {
     /// `game`: whether the game was found.
     pub fn info(&self, game: bool) -> CacheInfo {
         let dir = self.dir();
+        let mode = self.config().mode;
+        // After a delete the workers may still be ending.
+        let count = |n: &AtomicUsize| if mode == Some(CacheMode::Off) { 0 } else { n.load(Relaxed) };
         CacheInfo {
-            mode: self.config().mode,
+            mode,
             bytes: store::size(&dir),
             free: store::free_space(&dir),
             folder: dir.display().to_string(),
             game,
             running: *held(&self.running),
-            done: self.done.load(Relaxed),
-            total: self.total.load(Relaxed),
+            done: count(&self.done),
+            total: count(&self.total),
             error: held(&self.error).clone(),
         }
     }
@@ -425,7 +437,11 @@ impl Cache {
 
     /// Keeps what was made from the files `src` read, empty when that failed.
     fn put_made(&self, key: String, made: Option<Vec<u8>>, src: Recorder) -> Result<(), CacheError> {
-        src.deps().map_or(Ok(()), |deps| self.put(key, &made.unwrap_or_default(), deps))
+        match src.deps() {
+            Some(deps) => self.put(key, &made.unwrap_or_default(), deps),
+            None if self.stop.load(Relaxed) => Err(CacheError::Stopped),
+            None => Ok(()),
+        }
     }
 
     /// Keep a picture of a model, named by what is in it, so models sharing it keep it once.
@@ -454,7 +470,7 @@ impl Cache {
     }
 
     fn make_picture(&self, l: &Arc<Layers>, path: &str) -> Result<(), CacheError> {
-        let src = Recorder::new(l);
+        let src = Recorder::until(l, &self.stop);
         let made = (|| {
             let mut bytes = src.resolve(path)?;
             if path.ends_with(".vmat_c") {
@@ -468,7 +484,7 @@ impl Cache {
     }
 
     fn make_model(&self, l: &Arc<Layers>, path: &str) -> Result<(), CacheError> {
-        let src = Recorder::new(l);
+        let src = Recorder::until(l, &self.stop);
         let made = (|| {
             let s = ModelSession::open_with(&src.resolve(path)?, path, &src, Some(dl_vfx::PARALLEL_MAX_HEAP)).ok()?;
             let glb = s.glb(&src, 1024).ok()?;
@@ -499,9 +515,11 @@ impl Cache {
         self.stop.load(Relaxed) || self.all_done()
     }
 
-    /// Says that a filling runs, unless one does already. A stop from here on ends it.
+    /// Says that a filling runs, unless one does already; one that is stopping is waited for. A stop from here on ends it.
     fn begin(self: &Arc<Self>) -> Option<Running> {
-        let mut running = held(&self.running);
+        let stopping = |running: &mut bool| *running && self.stop.load(Relaxed);
+        let waited = self.bell.wait_timeout_while(held(&self.running), Duration::from_secs(60), stopping);
+        let (mut running, _) = waited.unwrap_or_else(PoisonError::into_inner);
         if *running {
             return None;
         }
@@ -536,18 +554,39 @@ impl Cache {
         drop(self.bell.wait_timeout_while(running, Duration::from_secs(60), |running| *running));
     }
 
+    /// Stops the filling and takes its files, without a wait for what it is making: that is kept nowhere.
+    fn take_writer(&self) -> Option<Writer> {
+        let mut running = held(&self.running);
+        self.stop.store(true, Relaxed);
+        self.bell.notify_all();
+        loop {
+            // None while it still starts, or ends.
+            let writer = held(&self.writer).take();
+            if writer.is_some() || !*running {
+                return writer;
+            }
+            running = self.bell.wait_timeout(running, Duration::from_millis(20)).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
     fn wipe(&self) -> Result<(), CacheError> {
-        self.halt();
         let dir = self.dir();
-        let ours = if dir.is_dir() { Some(store::lock(&dir)?) } else { None };
+        let ours = match self.take_writer().and_then(Writer::abandon) {
+            None if dir.is_dir() => Some(store::lock(&dir)?),
+            lock => lock,
+        };
         *writing(&self.store) = Store::default();
         *held(&self.loaded) = false;
         store::delete(&dir)?;
         drop(ours);
         let _ = std::fs::remove_file(dir.join("in_use"));
         let _ = std::fs::remove_dir(&dir); // only when nothing else is in it
-        self.done.store(0, Relaxed);
-        self.total.store(0, Relaxed);
+
+        // A filling that still ends goes by them.
+        if !*held(&self.running) {
+            self.done.store(0, Relaxed);
+            self.total.store(0, Relaxed);
+        }
         Ok(())
     }
 
@@ -562,6 +601,7 @@ impl Cache {
         if folder.is_some_and(|f| !f.is_dir()) {
             return Err(CacheError::NoFolder);
         }
+        self.halt();
         self.wipe()?;
         self.set_config(|c| c.folder = folder.map(|f| f.join("Deadforge")))
     }

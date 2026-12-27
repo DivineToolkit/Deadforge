@@ -139,6 +139,113 @@ fn a_stop_while_the_filling_starts_is_not_lost() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// Where a test keeps a worker in the middle of an item until it lets go.
+struct Gate {
+    reached: AtomicBool,
+    open: AtomicBool,
+}
+
+impl Gate {
+    const fn new() -> Self {
+        Gate { reached: AtomicBool::new(false), open: AtomicBool::new(false) }
+    }
+    fn pass(&self) -> Option<String> {
+        self.reached.store(true, Relaxed);
+        until(|| self.open.load(Relaxed));
+        Some("a/x.vtex_c".into())
+    }
+}
+
+fn until(done: impl Fn() -> bool) {
+    let t = Instant::now();
+    while !done() {
+        assert!(t.elapsed() < Duration::from_secs(50), "it never came");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+const MATERIAL: [(&str, &[u8]); 2] = [("a/x.vmat_c", b"material"), ("a/x.vtex_c", b"texture")];
+
+#[test]
+fn a_delete_does_not_wait_for_what_is_being_made() {
+    static GATE: Gate = Gate::new();
+    let settings: fn() -> PathBuf = || settings_in().with_extension("delete");
+    let d = scratch("df_cache_delete");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &MATERIAL), None));
+    let c = Arc::new(Cache::new(Host { settings, color_texture: |_| GATE.pass(), ..HOST }));
+    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()) });
+    let start = || c.start(|| Ok::<_, CacheError>(l.clone())).unwrap();
+    let go_on = |_, _| ControlFlow::Continue(());
+    let filling = start().unwrap();
+    std::thread::scope(|s| {
+        let ended = s.spawn(|| filling.run(&go_on));
+        until(|| GATE.reached.load(Relaxed));
+        c.delete().unwrap();
+        assert!(*held(&c.running) && !d.join("game cache").exists());
+        let now = c.info(true);
+        assert_eq!((now.mode, now.done, now.total, now.bytes), (Some(CacheMode::Off), 0, 0, 0));
+        // Asked for again at once: it waits until the old workers are gone.
+        c.choose(CacheMode::Pictures).unwrap();
+        let again = s.spawn(start);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!again.is_finished() && !d.join("game cache").exists());
+        GATE.open.store(true, Relaxed);
+        assert_eq!(ended.join().unwrap(), Ended::Stopped);
+        assert_eq!(again.join().unwrap().unwrap().run(&go_on), Ended::Done);
+    });
+    assert!(held(&c.error).is_none() && c.missing(&l, false).0.is_empty());
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
+fn a_delete_while_the_filling_starts_leaves_nothing() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("early");
+    let d = scratch("df_cache_early_delete");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &MATERIAL), None));
+    let c = Arc::new(Cache::new(Host { settings, ..HOST }));
+    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()) });
+    std::thread::scope(|s| {
+        let mut deleting = None;
+        // The game is open only after the delete was asked for.
+        let filling = c.start(|| {
+            deleting = Some(s.spawn(|| c.delete()));
+            until(|| c.stop.load(Relaxed));
+            Ok::<_, CacheError>(l.clone())
+        });
+        deleting.unwrap().join().unwrap().unwrap();
+        assert_eq!(filling.unwrap().unwrap().run(&|_, _| ControlFlow::Continue(())), Ended::Stopped);
+    });
+    assert!(!d.join("game cache").exists() && !*held(&c.running));
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
+fn what_is_being_made_at_a_stop_ends_there_and_is_made_the_next_time() {
+    static GATE: Gate = Gate::new();
+    let d = scratch("df_cache_cut_off");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &MATERIAL[..1]), None));
+    let c = Arc::new(Cache::new(Host { color_texture: |_| GATE.pass(), ..HOST }));
+    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()) });
+    let filling = c.start(|| Ok::<_, CacheError>(l.clone())).unwrap().unwrap();
+    std::thread::scope(|s| {
+        let ended = s.spawn(|| filling.run(&|_, _| ControlFlow::Continue(())));
+        until(|| GATE.reached.load(Relaxed));
+        let stopping = s.spawn(|| c.halt());
+        until(|| c.stop.load(Relaxed));
+        GATE.open.store(true, Relaxed);
+        stopping.join().unwrap();
+        assert_eq!(ended.join().unwrap(), Ended::Stopped);
+    });
+    assert_eq!((c.done.load(Relaxed), c.total.load(Relaxed)), (0, 1));
+    assert_eq!(c.missing(&l, false).0, ["a/x.vmat_c"], "not kept as one with nothing to show");
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
 #[test]
 fn a_tidy_that_fails_leaves_the_cache_as_it_was() {
     let d = scratch("df_cache_tidy");
