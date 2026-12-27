@@ -39,7 +39,8 @@ const LINGER: Record<Outcome, number> = { done: 1500, ended: 1500, failed: 5000,
 export const wasCancelled = (e: unknown) => String(e) === "Cancelled.";
 
 const NAMES: Record<string, string> = { extract: "Extract", pack: "Pack", export: "Export", test: "Test in game",
-  voice_open: "Read voicelines", voice_mute: "Mute voicelines", voice_replace: "Replace voicelines" };
+  voice_open: "Read voicelines", voice_mute: "Mute voicelines", voice_replace: "Replace voicelines",
+  animations: "Read animations" };
 /** Their page says why they failed, next to what failed. */
 const PAGE_SAYS = new Set(["voice_open", "voice_mute", "voice_replace"]);
 export const jobName = (kind: string) => NAMES[kind] ?? (kind.charAt(0).toUpperCase() + kind.slice(1)).replace(/[_-]+/g, " ");

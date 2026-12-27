@@ -120,3 +120,12 @@ test("the voice page tells a cancel from an error", () => {
   // Without a message the page would start reading again at once.
   assert.match(page, /!loading && !loadError\) load\(\)/);
 });
+
+test("a cancelled reading of the animations is no error and can be tried again", () => {
+  assert.equal(jobName("animations"), "Read animations");
+  const page = readFileSync(new URL("../src/pages/Animations.tsx", import.meta.url), "utf8");
+  assert.match(page, /setErr\(wasCancelled\(e\) \? READ_CANCELLED : String\(e\)\)/);
+  // Every path that reads the heroes goes through it.
+  assert.doesNotMatch(page, /(reload|loadHeroes)\(\)[^;]*setErr\(String/);
+  assert.match(page, /stopped \? <p className="muted">\{err\} \{tryAgain\}<\/p>/);
+});

@@ -6,10 +6,14 @@ import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, us
 import { clipFolder, clipName, graphGroups, homeFolder, screenOf, words, softenLabel, SOFTEN_HELP } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
+import { wasCancelled } from "../lib/jobs";
 
 
 /** Head turns past this twist a bare neck visibly (most gameplay clips stay under 25°). */
 const BIG_TURN = 45;
+
+/** Said instead of an error. */
+const READ_CANCELLED = "Reading the animations was cancelled.";
 
 export default function Animations({ active = true, epoch }: { active?: boolean; epoch: number }) {
   const [heroes, setHeroes] = useState<AnimHero[] | null>(null);
@@ -54,12 +58,14 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const first = rememberedHero(hs.map((x) => x.variation), own, names) ?? hs[0]?.variation ?? "";
     setHero((cur) => (hs.some((x) => x.variation === cur) ? cur : first));
   };
-  useEffect(() => {
+  const fail = (e: unknown) => setErr(wasCancelled(e) ? READ_CANCELLED : String(e));
+  const readAll = () => {
     setErr("");
+    loadHeroes().then(refreshEdits).catch(fail);
+  };
+  useEffect(() => {
     setLost([]);
-    loadHeroes()
-      .then(refreshEdits)
-      .catch((e) => setErr(String(e)));
+    readAll();
   }, [epoch]);
 
   const heroNames = useHeroNames();
@@ -116,13 +122,13 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const stale = useRef(false);
   useExternalEdits(() => {
     setErr("");
-    if (active) void reload().catch((e) => setErr(String(e)));
+    if (active) void reload().catch(fail);
     else stale.current = true;
   });
   useEffect(() => {
     if (!active || !stale.current) return;
     stale.current = false;
-    void reload().catch((e) => setErr(String(e)));
+    void reload().catch(fail);
   }, [active]);
 
   const clipAt = (path: string) => clips.find((c) => c.clip.toLowerCase() === path.toLowerCase());
@@ -171,7 +177,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const dropped = await editCall("anim_revert", { graph: null });
     setErr("");
     if (dropped.length) setLost((cur) => [...new Set([...cur, ...dropped])]);
-    await reload().catch((e) => setErr(String(e)));
+    await reload().catch(fail);
   }
 
   const menu = useMemo(() => graphGroups(graphs ?? []), [graphs]);
@@ -187,6 +193,11 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     return clips.every((c) => clipFolder(c.clip) === home) ? [{ title: "", list: shown }] : [{ title: "Own", list: own }, { title: "Shared", list: shared }].filter((g) => g.list.length);
   }, [clips, shown, home]);
 
+  const stopped = err === READ_CANCELLED;
+  // Nothing reads again by itself after a cancel.
+  const tryAgain = <button className="small-btn" onClick={readAll}>Try again</button>;
+  const errLine = err && (stopped ? <p className="muted">{err} {tryAgain}</p> : <p className="vfx-err">{err}</p>);
+  if (stopped && !heroes) return <div style={{ padding: 20 }}>{errLine}</div>;
   if (err && !heroes) return <p className="vfx-err" style={{ padding: 20 }}>Could not read animations: {err}</p>;
   if (!heroes) return <p className="muted" style={{ padding: 20 }}>Reading every hero's animations from the game. This can take a while the first time…</p>;
   if (!heroes.length) return <p className="muted" style={{ padding: 20 }}>No hero animation graphs found. Link the game VPK in the VPK Browser.</p>;
@@ -256,7 +267,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
           <span className="muted small">{graph}</span>
         </div>
         {g && g.shared.length > 0 && <p className="small anim-note">The game plays the same animations for {others(g)}, so a change here changes {g.shared.length === 1 ? "that hero" : "those heroes"} too.</p>}
-        {err && !pickFor && <p className="vfx-err">{err}</p>}
+        {!pickFor && errLine}
         {lost.length > 0 && (
           <div className="vfx-err small">
             A change to the menu cameras dropped physics you had tuned:
@@ -362,7 +373,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                 ? `Animations of ${heroLabel(hero, heroNames)}'s helper (${clips.length})`
                 : `All of ${heroLabel(hero, heroNames)}'s animations (${clips.length})`}
           </div>
-          {err && pickFor && <p className="vfx-err">{err}</p>}
+          {pickFor && errLine}
           <input className="anim-search" placeholder="Search animations (idle, select, taunt…)" value={query} onChange={(e) => setQuery(e.target.value)} />
           <p className="muted small anim-note">{SOFTEN_HELP}</p>
           <div className="anim-clips">
