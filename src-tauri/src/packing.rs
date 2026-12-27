@@ -48,11 +48,16 @@ fn write_checked<B: Into<Blob>>(
     }
     let out = Path::new(output);
     let files = files.map(|f| f.map(|(p, b)| (p, b.into())));
-    let files = dl_workspace::write_pack(out, files, |pack, tmp| {
-        drop(pack);
-        job.go_on(total, total, "")?;
-        std::fs::rename(tmp, out).map_err(|e| AppError::from(format!("{output}: {e}")))
-    })?;
+    let files = dl_workspace::write_pack_watched(
+        out,
+        files,
+        || job.go_on(total, total, ""),
+        |pack, tmp| {
+            drop(pack);
+            job.go_on(total, total, "")?;
+            std::fs::rename(tmp, out).map_err(|e| AppError::from(format!("{output}: {e}")))
+        },
+    )?;
     Ok(VpkOut { path: output.into(), files, bytes: std::fs::metadata(out).map(|m| m.len()).unwrap_or(0) })
 }
 
@@ -337,6 +342,7 @@ mod tests {
     use crate::held;
     use serde_json::{json, Value};
     use std::ops::ControlFlow;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use tauri::{Listener, Manager};
 
@@ -349,6 +355,19 @@ mod tests {
                 ControlFlow::Break(())
             } else {
                 ControlFlow::Continue(())
+            }
+        }
+    }
+
+    /// Stops the work after it was asked this often with every file done.
+    struct StopBack(AtomicUsize);
+
+    impl Progress for StopBack {
+        fn step(&self, done: usize, total: usize, _: &str) -> ControlFlow<()> {
+            if total == 0 || done < total || self.0.fetch_sub(1, Ordering::Relaxed) > 0 {
+                ControlFlow::Continue(())
+            } else {
+                ControlFlow::Break(())
             }
         }
     }
@@ -418,6 +437,11 @@ mod tests {
         for n in 1..=5 {
             let e = extract_to_vpk(&h.state(), &StopAt(n), vec![], &["d".into()], false, to.to_str().unwrap()).err().unwrap();
             assert_eq!(e, AppError::cancelled(), "after {n}");
+        }
+        // While each of the five is read back, and just before the pack is placed.
+        for n in 0..=5 {
+            let e = extract_to_vpk(&h.state(), &StopBack(n.into()), vec![], &["d".into()], false, to.to_str().unwrap()).err().unwrap();
+            assert_eq!(e, AppError::cancelled(), "read back {n}");
         }
         assert_eq!((std::fs::read(&to).unwrap(), names(&out)), (b"old".to_vec(), vec!["x_dir.vpk".to_string()]));
 

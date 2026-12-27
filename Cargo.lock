@@ -958,6 +958,7 @@ version = "0.2.0"
 dependencies = [
  "blake3",
  "bytes",
+ "crc32fast",
  "s2-vpk",
 ]
 

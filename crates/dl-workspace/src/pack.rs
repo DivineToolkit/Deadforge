@@ -136,6 +136,16 @@ pub fn write_pack<E: From<PackError>>(
     files: impl IntoIterator<Item = Result<(String, Blob), E>>,
     place: impl FnOnce(VpkArchive, &Path) -> Result<(), E>,
 ) -> Result<usize, E> {
+    write_pack_watched(out, files, || Ok(()), place)
+}
+
+/// [`write_pack`] that asks `go_on` before each piece it reads back; an error from it ends the pack.
+pub fn write_pack_watched<E: From<PackError>>(
+    out: &Path,
+    files: impl IntoIterator<Item = Result<(String, Blob), E>>,
+    mut go_on: impl FnMut() -> Result<(), E>,
+    place: impl FnOnce(VpkArchive, &Path) -> Result<(), E>,
+) -> Result<usize, E> {
     out.file_name().and_then(|n| n.to_str()).ok_or(PackError::Name)?;
     // The pack closes its files before the folder goes.
     let mut scratch: Option<Scratch> = None;
@@ -162,10 +172,27 @@ pub fn write_pack<E: From<PackError>>(
         return Err(PackError::Missing { held: back.entries().len(), of: paths.len() }.into());
     }
     for e in back.entries() {
-        back.read_verified(e).map_err(PackError::Check)?;
+        verify(&back, e, &mut go_on)?;
     }
     place(back, &tmp)?;
     Ok(paths.len())
+}
+
+/// How much of a file is read back at once.
+const PIECE: u64 = 4 << 20;
+
+/// Reads a file of `pack` and checks its checksum, asking `go_on` before each piece.
+fn verify<E: From<PackError>>(pack: &VpkArchive, e: VpkEntry<'_>, go_on: &mut impl FnMut() -> Result<(), E>) -> Result<(), E> {
+    let mut sum = crc32fast::Hasher::new();
+    for at in (0..e.size().max(1)).step_by(PIECE as usize) {
+        go_on()?;
+        sum.update(&pack.read_range(e, at, PIECE).map_err(PackError::Check)?);
+    }
+    let actual = sum.finalize();
+    if actual != e.crc() {
+        return Err(PackError::Check(VpkError::CrcMismatch { path: e.path().to_owned(), expected: e.crc(), actual }).into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -305,6 +332,53 @@ mod tests {
         std::fs::write(left.join(".tmpAbC123"), "half a pack").unwrap();
         assert_eq!(write_pack(&out, [file("a.txt", b"1")], move_to(&out)), Ok(1));
         assert_eq!(d.names(), ["pak01_dir.vpk"]);
+    }
+
+    #[test]
+    fn a_pack_can_be_stopped_at_each_piece_that_is_read_back() {
+        let d = Dir::new("back");
+        let out = d.0.join("pak01_dir.vpk");
+        std::fs::write(&out, b"old").unwrap();
+        // Three pieces, one, and one for the empty file.
+        let files = || [("a.bin", vec![7; 2 * PIECE as usize + 1]), ("b.txt", vec![1]), ("c.txt", vec![])].map(|(p, b)| Ok((p.to_string(), Blob::from(b))));
+        let pack = |stop: usize| {
+            let mut asked = 0;
+            let go_on = || {
+                asked += 1;
+                if asked > stop {
+                    Err("stopped".to_string())
+                } else {
+                    Ok(())
+                }
+            };
+            let made = write_pack_watched(&out, files(), go_on, move_to(&out));
+            (made, asked)
+        };
+        for stop in 0..5 {
+            assert_eq!(pack(stop), (Err("stopped".into()), stop + 1));
+            assert_eq!((std::fs::read(&out).unwrap(), d.names()), (b"old".to_vec(), vec!["pak01_dir.vpk".to_string()]));
+        }
+        assert_eq!(pack(5), (Ok(3), 5));
+    }
+
+    #[test]
+    fn a_changed_byte_is_found_when_it_is_read_back() {
+        let d = Dir::new("changed");
+        let mut bytes = vec![0; PIECE as usize + 9];
+        bytes[PIECE as usize..].copy_from_slice(b"last ones");
+        drop(d.vpk("x_dir.vpk", &[("a.bin", &bytes[..])]));
+        let at = d.0.join("x_dir.vpk");
+        let check = || {
+            let pack = VpkArchive::open(&at).unwrap();
+            let made = verify(&pack, pack.get("a.bin").unwrap(), &mut || Ok::<_, PackError>(()));
+            made.map_err(|e| e.to_string())
+        };
+        assert_eq!(check(), Ok(()));
+        let mut file = std::fs::read(&at).unwrap();
+        let n = file.windows(9).position(|w| w == b"last ones").unwrap();
+        file[n] = b'L';
+        std::fs::write(&at, file).unwrap();
+        assert!(check().unwrap_err().starts_with("packed file failed its check: crc mismatch for a.bin"));
     }
 
     #[test]
