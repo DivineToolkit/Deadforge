@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::io::Write;
 use std::ops::ControlFlow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -332,7 +333,13 @@ impl Cache {
         f(&mut c);
         let dir = (self.host.settings)();
         std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join("cache.json"), serde_json::to_vec_pretty(&c)?)?;
+        // Beside it first: one cut short would lose the choice and the folder.
+        let part = dir.join("cache.json.part");
+        let mut f = std::fs::File::create(&part)?;
+        f.write_all(&serde_json::to_vec_pretty(&c)?)?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::rename(&part, dir.join("cache.json"))?;
         *held(&self.config) = Some(c);
         Ok(())
     }

@@ -367,3 +367,15 @@ fn nothing_is_kept_of_a_game_updated_meanwhile() {
     drop((c, l));
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn a_choice_that_cannot_be_written_leaves_the_old_one() {
+    let host = Host { settings: || settings_in().with_extension("part"), ..HOST };
+    let dir = (host.settings)();
+    Cache::new(host).choose(CacheMode::Pictures).unwrap();
+    std::fs::create_dir(dir.join("cache.json.part")).unwrap();
+    let c = Cache::new(host);
+    assert!(c.choose(CacheMode::All).is_err());
+    assert_eq!((c.info(true).mode, Cache::new(host).info(true).mode), (Some(CacheMode::Pictures), Some(CacheMode::Pictures)));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
