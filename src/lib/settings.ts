@@ -143,6 +143,8 @@ export type Memory = {
   hero?: string;
   /** The effect opened last on the Effects page. */
   effect?: string;
+  /** The effect that one played inside. */
+  within?: string;
 };
 export function memory(): Memory {
   try {

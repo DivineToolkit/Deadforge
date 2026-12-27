@@ -93,10 +93,11 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   // A slow action may ask before the page is drawn again.
   const pick = useCallback((at: At | null) => setPicked((now.current = at)), []);
 
-  /** `edited`: what plays may have changed, and is not another effect. `found`: `openPath` found this way to play it. */
-  const go = useCallback(async (at: At, tree?: Root, why?: "edited" | "found") => {
+  /** `why`, when nobody chose this way to play it. `edited`: what plays may have changed, and is not another effect.
+   *  `another`: another mod is open. `found`: `openPath` found it. */
+  const go = useCallback(async (at: At, tree?: Root, why?: "edited" | "another" | "found") => {
     const edited = why === "edited";
-    const isNewest = opening.play(why === "found");
+    const isNewest = opening.play(!why);
     pick(at);
     setBusy(true);
     if (!edited) setFault(null);
@@ -134,7 +135,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setFault(null);
       pick({ ...at, place, inside });
       setOpen({ at: { ...at, place, inside }, tree: root, info, joint, again });
-      remember({ effect: at.picked ?? at.path });
+      remember({ effect: at.picked ?? at.path, within: at.picked && inside ? at.path : undefined });
     } catch (e) {
       if (!isNewest()) return;
       // It may still play when only the tree of the new one could not be read.
@@ -155,7 +156,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     async (path: string) => {
       setLibrary(null);
       const isNewest = opening.find(path, isKnown);
-      const homes = homesFor(path, known, named);
+      const before = memory();
+      const homes = !isKnown && before.effect === path && before.within ? [before.within] : homesFor(path, known, named);
       if (!homes.length) pick({ path, place: [], together: false });
       setBusy(true);
       const way = await wayIn(path, homes, readTree, isNewest);
@@ -260,11 +262,11 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   }, [active, list]);
   useEffect(() => {
     if (!active || !old.current) return;
-    const edited = old.current === "edited";
+    const why = old.current;
     old.current = null;
     const again = opening.edited(now.current);
     if (again && "find" in again) void openPath(again.find);
-    else if (again) void go(again.play, undefined, edited ? "edited" : undefined);
+    else if (again) void go(again.play, undefined, why);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch, edits]);
   useEffect(

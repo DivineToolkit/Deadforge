@@ -32,10 +32,10 @@ export class Opening {
     this.blind = isKnown ? null : path;
     return this.next();
   }
-  /** `found`: the way `find` looked for, not one that was chosen by hand. */
-  play(found = false): () => boolean {
+  /** `byHand`: this way was chosen, so the index does not change it. */
+  play(byHand = true): () => boolean {
     this.path = null;
-    if (!found) this.blind = null;
+    if (byHand) this.blind = null;
     return this.next();
   }
   stop() {

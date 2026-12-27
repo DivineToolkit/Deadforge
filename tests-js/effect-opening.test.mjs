@@ -12,8 +12,8 @@ const plain = (path) => ({ path, place: [], together: false });
 function page(index = null) {
   const o = new Opening();
   const p = { o, index, picked: null, played: [], wait: null };
-  p.play = async (at, found) => {
-    const isNewest = o.play(found);
+  p.play = async (at, byHand) => {
+    const isNewest = o.play(byHand);
     p.picked = at;
     await p.wait;
     if (isNewest()) p.played.push([at.picked ?? at.path, !!at.inside]);
@@ -21,11 +21,11 @@ function page(index = null) {
   p.open = async (path) => {
     const isNewest = o.find(path, !!p.index);
     const way = await wayIn(path, homesFor(path, p.index, new Set()), read, isNewest);
-    if (way) await p.play(way.at, true);
+    if (way) await p.play(way.at, false);
   };
   p.edit = async () => {
     const again = o.edited(p.picked);
-    if (again) await ("find" in again ? p.open(again.find) : p.play(again.play));
+    if (again) await ("find" in again ? p.open(again.find) : p.play(again.play, false));
   };
   p.learn = async (isTouched = false, isTyping = false) => {
     p.index = known;
@@ -81,7 +81,7 @@ test("the index changes nothing where it need not or may not", async () => {
   assert.equal(await ran("other"), 0, "nothing starts it");
   assert.equal(await ran("kid", null, true), 0, "changed by hand");
   assert.equal(await ran("kid", (p) => p.play({ ...plain("kid"), together: true })), 0, "chosen otherwise");
-  assert.equal(await ran("kid", (p) => p.edit()), 0, "edited");
+  assert.equal(await ran("kid", (p) => p.edit()), 1, "an edit is no choice of how it plays");
 });
 
 test("the index comes while the effect still opens", async () => {
@@ -103,7 +103,7 @@ test("a slow delete or removal leaves a newer click alone", async () => {
 });
 
 test("a value that is typed and not sent keeps the effect as it is until it is", async () => {
-  for (const [then, left] of [[() => {}, [["kid", true]]], [(p) => p.edit(), [["kid", false]]]]) {
+  for (const [then, left] of [[() => {}, [["kid", true]]], [(p) => p.edit(), [["kid", false], ["kid", true]]]]) {
     const p = page();
     await p.open("kid");
     await p.learn(false, true);
