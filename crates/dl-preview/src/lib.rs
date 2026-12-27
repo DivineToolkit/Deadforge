@@ -1,10 +1,10 @@
 //! Preview helpers: Source 2 resource bytes in, UI-friendly bytes out.
 
-pub mod constraints;
 pub use alpha_patch::{
     color_mip_filters, opaque_color, opaque_color_users, outline_mask, outline_texture, patch_alpha, patch_material_alpha, picture_has_alpha, replace_image,
     replace_image_filtered, replace_image_shaped, texture_users, AlphaPatch, AlphaUse, ColorInput, ImagePatch, MaterialPatch, TextureUse,
 };
+pub use dl_model::constraints;
 use std::fmt;
 use std::io::Cursor;
 
@@ -447,6 +447,27 @@ pub(crate) mod tests {
         std::fs::write(dir.join("sphere.glb"), ball(24, 32).glb(&Fixtures, 1024).unwrap()).unwrap();
         // Same sphere with no textures found: shows the viewer's own lighting.
         std::fs::write(dir.join("sphere_plain.glb"), ball(24, 32).glb(&Nothing, 1024).unwrap()).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod constraints_tests {
+    use crate::constraints::{model_constraints, model_constraints_with};
+
+    #[test]
+    fn a_model_with_an_empty_typed_list_still_gives_its_constraints() {
+        let text = r#"{ BoneConstraintList = [ { _class = "COrientConstraint" m_slaves = [ { m_nBoneHash = 1538437714 } ]
+            m_targets = [ { m_qOffset = [ 0.0, 0.0, 0.0, 1.0 ] m_vOffset = [ 0.0, 0.0, 0.0 ] m_nBoneHash = 162587645 } ] } ] }"#;
+        let info =
+            s2_kv3::Value::Object(vec![("m_modelInfo".into(), s2_kv3::Value::Object(vec![("m_keyValueText".into(), s2_kv3::Value::String(text.into()))]))]);
+        let data = crate::empty_typed::block(|n| crate::empty_typed::document(&info, n));
+        let mut model = s2_resource::ResourceBuf::new(0);
+        model.push(s2_resource::FourCC::DATA, data).unwrap();
+        let names = vec!["pelvis".to_string(), "pelvis_fit".to_string()];
+        let c = model_constraints(&model.encode(), &names);
+        assert_eq!(c.iter().map(|c| c.slave.as_str()).collect::<Vec<_>>(), ["pelvis_fit"]);
+        // A heap limit too small for the block gives none.
+        assert!(model_constraints_with(&model.encode(), &names, Some(1)).is_empty());
     }
 }
 
