@@ -2,18 +2,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use s2_vpk::{Layers, VpkArchive, VpkError};
 
-use super::held;
+use super::{held, vpk_signature, Signature};
 
-type Stamp = (PathBuf, u64, Option<SystemTime>);
+type Stamp = (PathBuf, Signature);
 
-/// The file as it is now: after an update of the game its old places in the pack hold something else.
+/// The archive and its numbered files as they are now: after an update of the game old places hold something else.
 fn stamp(path: &Path) -> Option<Stamp> {
-    let m = std::fs::metadata(path).ok()?;
-    Some((path.to_path_buf(), m.len(), m.modified().ok()))
+    Some((path.to_path_buf(), vpk_signature(path)?))
 }
 
 #[derive(Default)]
@@ -105,5 +103,32 @@ mod tests {
         assert!(g.under(&l).is_none(), "nothing lies under the game");
         drop((opened, l, m, new, g));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_numbered_file_replaced_after_its_list_is_noticed() {
+        let d = std::env::temp_dir().join(format!("df-game-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (pak, part) = (d.join("pak01_dir.vpk"), d.join("pak01_000.vpk"));
+        // An update half done: the list already names the new bytes, the numbered file has the old ones.
+        let mut tree = b"txt\0 \0a\0".to_vec();
+        tree.extend(crc32fast::hash(b"new").to_le_bytes());
+        tree.extend([0; 8]);
+        tree.extend([3, 0, 0, 0, 0xff, 0xff, 0, 0, 0]);
+        let mut dir = [0x55aa_1234u32, 1, tree.len() as u32].map(u32::to_le_bytes).concat();
+        dir.extend(tree);
+        std::fs::write(&pak, dir).unwrap();
+        std::fs::write(&part, b"old").unwrap();
+        let g = Game::default();
+        let early = g.alone(&pak).unwrap();
+        assert_eq!(early.read("a.txt").unwrap(), b"old");
+        assert!(Arc::ptr_eq(&early, &g.alone(&pak).unwrap()));
+
+        std::fs::write(d.join("fresh"), b"new").unwrap();
+        std::fs::rename(d.join("fresh"), &part).unwrap();
+        assert_eq!(g.alone(&pak).unwrap().read("a.txt").unwrap(), b"new");
+        assert_eq!(g.opened(&pak).unwrap().read(g.opened(&pak).unwrap().get("a.txt").unwrap()).unwrap(), b"new");
+        drop((early, g));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
