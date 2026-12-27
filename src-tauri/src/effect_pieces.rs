@@ -7,6 +7,7 @@ use std::time::UNIX_EPOCH;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_effect_edit::{compiled, draws, Branch, Files, Refusal};
+use dl_model::model_swap::resource_refs;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -161,9 +162,10 @@ fn notes(path: &str, branch: &Branch, seen: &Seen) -> Vec<String> {
     let layers = view.layers();
     let game = |p: &str| layers.opened_game() || layers.base().is_some_and(|b| b.get(p).is_some()) || now.is_the_engines(p);
     let brought = |p: &str| view.is_edited(p) || (!layers.opened_game() && layers.top().get(p).is_some());
-    let changed = |p: &str| brought(p) && view.current(p).ok() != view.game(p).ok();
+    let changed_file = |p: &str| brought(p) && view.current(p).ok() != view.game(p).ok();
     let (theirs, own): (Vec<String>, Vec<String>) = branch.uses().into_iter().partition(|u| game(&compiled(u)));
-    let changed: Vec<String> = theirs.into_iter().filter(|u| changed(&compiled(u))).collect();
+    let (changed, kept): (Vec<String>, Vec<String>) = theirs.into_iter().partition(|u| changed_file(&compiled(u)));
+    let below = changed_below(kept.iter().map(|u| compiled(u)).collect(), |p| view.current(p).ok(), changed_file);
     let names = |all: &[String]| all.iter().map(|u| u.rsplit('/').next().unwrap_or(u)).collect::<Vec<_>>().join(", ");
     let mut notes = Vec::new();
     if !draws(path, seen, |_| false) {
@@ -175,7 +177,35 @@ fn notes(path: &str, branch: &Branch, seen: &Seen) -> Vec<String> {
     if !changed.is_empty() {
         notes.push(format!("Your mod changes {}, which it uses. The piece does not hold that change: other mods show the game's own.", names(&changed)));
     }
+    let below: Vec<String> = below.iter().map(|p| p.trim_end_matches("_c").to_owned()).filter(|p| !changed.contains(p)).collect();
+    if !below.is_empty() {
+        let what = "which its materials or models use. The piece does not hold that change: other mods show the game's own.";
+        notes.push(format!("Your mod changes {}, {what}", names(&below)));
+    }
     notes
+}
+
+/// More files than anything an effect draws with names.
+const MOST_BELOW: usize = 2000;
+
+/// The changed files that these name, and those that these name, each once.
+fn changed_below<B: AsRef<[u8]>>(mut all: Vec<String>, read: impl Fn(&str) -> Option<B>, is_changed: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut changed = Vec::new();
+    let mut at = 0;
+    while let Some(path) = all.get(at).filter(|_| at < MOST_BELOW).cloned() {
+        at += 1;
+        // Textures name nothing, and are large.
+        if path.ends_with(".vtex_c") {
+            continue;
+        }
+        for p in read(&path).and_then(|b| resource_refs(b.as_ref()).ok()).unwrap_or_default() {
+            if all.contains(&p) || changed.contains(&p) {
+                continue;
+            }
+            if is_changed(&p) { &mut changed } else { &mut all }.push(p);
+        }
+    }
+    changed
 }
 
 /// Every piece, the newest first. One that cannot be read says why.
@@ -299,6 +329,28 @@ mod tests {
         open(&h, &f, &own);
         edit(&h, "effect_edit_apply", json!({ "path": HAT, "label": "shape", "ops": shape })).ok();
         assert_eq!(notes(&h), json!([blind]));
+    }
+
+    #[test]
+    fn a_changed_texture_of_a_material_is_told() {
+        const MODEL: &str = "m/a.vmdl_c";
+        const MATERIAL: &str = "m/a.vmat_c";
+        const SKIN: &str = "m/skin.vtex_c";
+        const OTHER: &str = "m/other.vtex_c";
+        let names = |all: &[&str]| {
+            let refs: Vec<_> = all.iter().map(|n| s2_resource::rerl::ExtRef::named(n.trim_end_matches("_c"))).collect();
+            let mut buf = s2_resource::ResourceBuf::new(1);
+            buf.push(s2_resource::FourCC::RERL, s2_resource::rerl::write(&refs)).unwrap();
+            buf.encode()
+        };
+        // The material names its model back.
+        let read = |p: &str| match p {
+            MODEL => Some(names(&[MATERIAL])),
+            MATERIAL => Some(names(&[SKIN, OTHER, MODEL])),
+            _ => None,
+        };
+        assert_eq!(super::changed_below(vec![MODEL.into()], read, |p| p == SKIN), [SKIN]);
+        assert!(super::changed_below(vec![MODEL.into()], read, |_| false).is_empty());
     }
 
     #[test]
