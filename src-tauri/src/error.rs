@@ -120,6 +120,18 @@ impl From<AppError> for String {
     }
 }
 
+impl From<dl_addons::AddonsError> for AppError {
+    fn from(e: dl_addons::AddonsError) -> AppError {
+        use dl_addons::AddonsError as E;
+        let kind = match &e {
+            E::NotFound(_) | E::NotAPak(_) | E::NotMounted(_) => ErrorKind::UserMistake,
+            E::Full | E::Refused(_) => ErrorKind::Refused,
+            E::Folder(..) | E::Move { .. } => ErrorKind::Internal,
+        };
+        AppError::new(kind, e.to_string()).because(format_args!("{e:?}"))
+    }
+}
+
 impl From<dl_workspace::PackError> for AppError {
     fn from(e: dl_workspace::PackError) -> AppError {
         use dl_workspace::PackError as E;

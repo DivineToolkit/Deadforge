@@ -1,0 +1,16 @@
+[package]
+name = "dl-addons"
+description = "The mods in Deadlock's addons folder: list them, turn them on and off, keep their files together"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+crc32fast.workspace = true
+dl-game.workspace = true
+s2-vpk.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

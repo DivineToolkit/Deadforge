@@ -633,6 +633,7 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "crc32fast",
+ "dl-addons",
  "dl-audio",
  "dl-data",
  "dl-effect",
@@ -773,6 +774,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "dl-addons"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "dl-game",
+ "s2-vpk",
+ "serde",
 ]
 
 [[package]]

@@ -30,7 +30,6 @@ mod library;
 mod logging;
 mod models;
 mod modzip;
-mod moves;
 mod packing;
 mod particle_edit;
 mod physics;
@@ -47,11 +46,11 @@ mod stock;
 #[cfg(test)]
 mod store_tests;
 mod textures;
-mod torn;
 mod viewer;
 mod voice;
 mod watch;
 
+use dl_addons::DISABLED;
 use dl_images::material::color_texture as material_color_texture;
 use dl_workspace::{Blob, Kind, View};
 use s2_vpk::Layers;
@@ -74,7 +73,6 @@ use install::{addons_dir, deadlock_running, is_pak_name, stamp, Packed, Stamp};
 use install::{keep_backup, write_pack, FAIL_READBACK};
 #[cfg(test)]
 use library::{follow, library_export};
-use library::{move_all, DISABLED};
 #[cfg(test)]
 use models::{clear_for_swap, drop_built_on, resync_dropped, Dropped};
 #[cfg(test)]

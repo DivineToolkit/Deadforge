@@ -4,11 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
+pub use dl_addons::{backups_of as of, content_of, in_one_file, listing};
+use dl_addons::{is_pak_name, list_backups, missing_parts, moves, place, with_parts_of, DISABLED};
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use super::{extra, held, is_pak_name, is_same_file, moves, open_archive, stamp, torn, AppState, EditCounts, Stamp};
+use super::{extra, held, is_same_file, open_archive, stamp, AppState, EditCounts, Stamp};
 
 /// The opened file, once a pack of it with its edits went over it.
 #[derive(Clone)]
@@ -29,26 +31,6 @@ fn file_name(p: &Path) -> String {
 
 fn named(pak: &Path, n: u32) -> PathBuf {
     pak.with_file_name(format!("{}.bak{}", file_name(pak), if n == 1 { String::new() } else { n.to_string() }))
-}
-
-/// The backups of `pak`, oldest first.
-pub fn of(pak: &Path) -> Vec<PathBuf> {
-    list(pak).unwrap_or_default()
-}
-
-fn list(pak: &Path) -> std::io::Result<Vec<PathBuf>> {
-    let start = format!("{}.bak", file_name(pak)).to_ascii_lowercase();
-    let number = |n: &str| match n.to_ascii_lowercase().strip_prefix(&start)? {
-        "" => Some(1),
-        x => x.parse::<u32>().ok().filter(|i| *i > 1),
-    };
-    let mut found: Vec<(u32, PathBuf)> = Vec::new();
-    for e in std::fs::read_dir(pak.parent().unwrap_or(Path::new(".")))? {
-        let e = e?;
-        found.extend(number(&e.file_name().to_string_lossy()).map(|n| (n, e.path())));
-    }
-    found.sort();
-    Ok(found.into_iter().map(|(_, p)| p).collect())
 }
 
 fn same_bytes(a: &Path, b: &Path) -> std::io::Result<bool> {
@@ -129,7 +111,7 @@ fn copy_to_free(pak: &Path, n: u32) -> std::io::Result<PathBuf> {
 pub fn keep(pak: &Path) -> Result<PathBuf, String> {
     let fail = |e: std::io::Error| format!("could not keep a copy of {}: {e}", file_name(pak));
     clean_up(pak.parent().unwrap_or(pak));
-    let there = list(pak).map_err(fail)?;
+    let there = list_backups(pak).map_err(fail)?;
     if let Some(b) = there.iter().rev().find(|b| same_bytes(pak, b).unwrap_or(false)) {
         return Ok(b.clone());
     }
@@ -211,27 +193,9 @@ fn keep_late(pak: &Path, mut seen: Stamp, late: &mut Vec<PathBuf>) -> Result<Sta
     Err(format!("another program is still writing {}. Try again when it is done", file_name(pak)))
 }
 
-/// The paths as they are told, one after another.
-pub fn listing(files: &[PathBuf]) -> Option<String> {
-    (!files.is_empty()).then(|| files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))
-}
-
 /// The error `e`, with where the files are that another program put there meanwhile.
 pub fn with_late(e: String, late: &[PathBuf]) -> String {
     listing(late).map_or(e.clone(), |l| format!("{e}. What was put there meanwhile is kept as {l}"))
-}
-
-/// What is in an archive, whatever its name and the order of its files: every path, size and checksum.
-pub fn content_of(v: &VpkArchive) -> String {
-    let mut sum = 0u64;
-    for e in v.entries() {
-        let mut h = 0xcbf2_9ce4_8422_2325u64;
-        for b in e.path().bytes().map(|b| b.to_ascii_lowercase()).chain(e.size().to_le_bytes()).chain(e.crc().to_le_bytes()) {
-            h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-        }
-        sum = sum.wrapping_add(h);
-    }
-    format!("{}-{sum:016x}", v.entries().len())
 }
 
 fn content_at(p: &Path) -> Option<String> {
@@ -274,17 +238,6 @@ pub struct Packs {
     /// What was at each pak before our first pack there; none where it was free, or where that is not sure.
     #[serde(default)]
     before: BTreeMap<String, Option<String>>,
-}
-
-/// A file by its folder and name, however its path is written.
-fn place(p: &Path) -> String {
-    let dir = p.parent().and_then(|d| d.canonicalize().ok());
-    dir.map_or_else(|| p.to_path_buf(), |d| d.join(file_name(p))).to_string_lossy().to_lowercase()
-}
-
-/// Whether both are the same file by folder and name; it need not be there.
-pub fn same_place(a: &Path, b: &Path) -> bool {
-    place(a) == place(b)
 }
 
 fn packs_file(pak: &Path) -> PathBuf {
@@ -583,7 +536,7 @@ pub enum Fits {
 pub fn near(save_dir: &Path, opened: &Path) -> Vec<PathBuf> {
     let noted = installed(save_dir).into_iter().filter_map(|i| Some(i.backup.split_once(".bak")?.0.to_string()));
     let paks: BTreeSet<String> = noted.chain([file_name(opened)]).collect();
-    let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(super::DISABLED)) { 2 } else { 1 });
+    let folders = opened.ancestors().skip(1).take(if opened.parent().is_some_and(|d| d.ends_with(DISABLED)) { 2 } else { 1 });
     let others = folders.flat_map(|d| paks.iter().map(|p| d.join(p))).filter(|p| p != opened).flat_map(|p| of(&p));
     of(opened).into_iter().chain(others).collect()
 }
@@ -613,17 +566,12 @@ pub fn fits(save_dir: &Path, saved: &str, top: &VpkArchive, opened: &Path) -> Fi
     if let Some(p) = found.iter().find(whole) {
         return Fits::Under(p.clone());
     }
-    let there = found.iter().filter_map(|p| holds(p, &original)).any(|v| torn::missing_parts(&v, opened, false).is_empty());
+    let there = found.iter().filter_map(|p| holds(p, &original)).any(|v| missing_parts(&v, opened, false).is_empty());
     if there {
         Fits::InParts
     } else {
         Fits::Bare
     }
-}
-
-/// The numbered parts of an archive go by its name, which a backup has not.
-pub fn in_one_file(v: &VpkArchive) -> bool {
-    v.entries().iter().all(|e| e.archive_index() == s2_vpk::EMBEDDED_ARCHIVE)
 }
 
 /// The opened file is a pack this app installed: it has changes in it already.
@@ -731,9 +679,9 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
     let from = of(&out).into_iter().find(|p| file_name(p) == backup).filter(|_| is_pak_name(&pak));
     let from = from.ok_or_else(|| format!("{backup}: there is no such backup of {pak}"))?;
     let v = VpkArchive::open(&from).map_err(|e| format!("{backup}: {e}"))?;
-    let missing = torn::missing_parts(&v, &out, true);
+    let missing = missing_parts(&v, &out, true);
     if !missing.is_empty() {
-        if let Some(other) = torn::with_parts_of(&v, &out) {
+        if let Some(other) = with_parts_of(&v, &out) {
             let to = file_name(&(1..).map(|n| named(&other, n)).find(|p| !p.exists()).unwrap_or_default());
             return Err(format!(
                 "{backup} was not put back: its mod comes in several files, and they belong to {} now, because the mod got another number when it was turned on. Rename {backup} to {to} in {}, then put it back from there.",
@@ -745,7 +693,7 @@ pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Re
         return Err(format!(
             "{backup} was not put back: its mod comes in several files, and these are missing in {}, damaged or from another mod: {missing}. If you turned the mod off, they are in {}.",
             dir.display(),
-            super::DISABLED
+            DISABLED
         ));
     }
     let content = content_of(&v);
