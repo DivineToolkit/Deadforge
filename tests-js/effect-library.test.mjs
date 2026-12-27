@@ -75,7 +75,9 @@ test("the sheet says what becomes of each control point", () => {
   const [guess, here] = [{ fix: "fixed", value: [100, 0, 0] }, { fix: "fixed", value: [0, 0, 0] }];
   assert.deepEqual([fixText(need(), guess, "hat").ok, fixText(need({ filed: false }), guess, "hat").ok, fixText(need({ filed: false }), here, "hat").ok], [true, false, true]);
   assert.equal(fixText(need({ filed: false, is_color: true }), guess, "hat").ok, true);
-  const place = need({ is_value: false, far_end: true });
+  const place = need({ is_value: false, far_end: true, short: 20 });
+  assert.match(fixText(place, { fix: "fixed", value: [-1, -1, -1] }, "hat").text, /only 1\.7 inches .* almost no length/);
+  assert.equal(fixText({ ...place, short: 50 }, { fix: "fixed", value: [-500, 0, 0] }, "hat").ok, true);
   assert.match(fixText(place, here, "hat").text, /no length/);
   assert.deepEqual([fixText(place, here, "hat").ok, fixText(place, guess, "hat").ok, fixText({ ...place, far_end: false }, here, "hat").ok], [false, true, true]);
   assert.match(fixText(need({ clash: true }), same, "hat").text, /“hat” has something else than numbers at this point/);

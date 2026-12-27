@@ -179,6 +179,16 @@ fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
     change(&mut m, FROM, |f| starts_at(f, &[(0, [0.0, 0.0, 50.0]), (5, [1000.0, 0.0, 50.0])]));
     let n = first(&m);
     assert_eq!((n.filed, n.best), (true, Fix::Fixed { value: [1000.0, 0.0, 0.0] }), "as seen from the effect");
+    // Both ends in one place, as many files have it, are no length. What starts it tells more.
+    change(&mut m, FROM, |f| {
+        f.definition_mut().unwrap().reset("m_controlPointConfigurations").unwrap();
+        starts_at(f, &[(0, [1.0; 3]), (5, [0.0; 3])]);
+    });
+    let n = first(&m);
+    assert_eq!((n.best, n.short), (Fix::Fixed { value: [-1.0; 3] }, 20.0));
+    change(&mut m, "particles/source.vpcf_c", |f| starts_at(f, &[(0, [500.0, 0.0, 0.0]), (5, [0.0; 3])]));
+    let n = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, Some("particles/source.vpcf_c"), &m, LEAD).unwrap().needs.remove(0);
+    assert_eq!((n.best, n.short), (Fix::Fixed { value: [-500.0, 0.0, 0.0] }, 50.0));
     // One place alone has no length to lose.
     change(&mut m, FROM, |f| f.system().children().len().checked_sub(1).into_iter().for_each(|last| (0..=last).rev().for_each(|i| f.remove_child(i).unwrap())));
     assert!(!first(&m).far_end);

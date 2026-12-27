@@ -166,6 +166,7 @@ export type CopyNeed = {
   fixed: [number, number, number] | null;
   filed: boolean;
   far_end: boolean;
+  short: number;
   best: Fix;
 };
 export type CopyPlan = {

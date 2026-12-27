@@ -707,6 +707,24 @@ fn beams_of_the_game_keep_their_length() {
     }
 }
 
+/// Its own file has both ends within two inches; the effect that starts it has them 500 apart.
+#[test]
+#[ignore = "reads effects of the installed game"]
+fn a_beam_that_its_file_has_no_length_for_takes_that_of_its_effect() {
+    let (game, names) = game();
+    let host = names.iter().find(|n| n.ends_with("/abrams_charge.vpcf_c")).unwrap();
+    let above = "particles/abilities/ghost/ghost_life_drain.vpcf_c";
+    let branch = Branch::read("particles/abilities/ghost/ghost_life_drain_beam.vpcf_c", &game, "").unwrap();
+    let end = |above| {
+        let plan = branch.plan(&Host { path: host, root: host }, above, &game, "").unwrap();
+        let n = plan.needs.into_iter().find(|n| n.point == 1).unwrap();
+        (n.fixed.unwrap(), n.short)
+    };
+    assert_eq!(end(Some(above)), ([-500.0, 0.0, 0.0], 50.0));
+    let (alone, short) = end(None);
+    assert!(alone.iter().map(|x| x * x).sum::<f64>().sqrt() < short, "so the page warns");
+}
+
 /// When an effect ends that is played from its start values; `None` when it still goes on after 25 seconds.
 fn ends(name: &str, files: &dyn Files) -> Option<f32> {
     let e = Effect::load(name.trim_end_matches("_c"), |n| ParticleFile::read(&files.read(&compiled(n))?).ok(), EffectLimits::default()).unwrap();

@@ -30,6 +30,8 @@ export type CopyNeed = {
   filed: boolean;
   /** It draws between this place and another one. */
   far_end: boolean;
+  /** Nearer than this, in inches, such a thing has no length to speak of. */
+  short: number;
   best: Fix;
 };
 /** `fade`: what lives plays out; `clear` and `cut`: it goes at once. Shape of `crates/dl-effect-edit/src/ending.rs`. */
@@ -52,7 +54,11 @@ export function fixText(n: CopyNeed, fix: Fix, into: string): { text: string; ok
       if (still && !n.is_color) return { ok: false, text: "These numbers are a guess, as its files say none. If the copy shows nothing, try others." };
       return { ok: true, text: "The copy always uses these numbers." };
     }
-    if (n.far_end && fix.value.every((v) => v === 0)) return { ok: false, text: "This is the place of the effect itself, so a beam or chain to it has no length and may not show. Set how far away it is." };
+    const far = Math.hypot(...fix.value);
+    if (n.far_end && far < n.short) {
+      const where = far === 0 ? "This is the place of the effect itself, so a beam or chain to it has no length" : `This is only ${Number(far.toFixed(1))} inches from the effect, so a beam or chain to it has almost no length`;
+      return { ok: false, text: `${where} and may not show. Set how far away it is.` };
+    }
     return { ok: true, text: "Forward, left and up from the effect, in inches. It moves and turns with the effect." };
   }
   if (fix.fix === "renumber") return { ok: true, text: fix.to === 0 ? `It follows the place of “${into}”.` : `It follows control point ${fix.to} of “${into}”.` };
