@@ -320,6 +320,7 @@ pub fn effect_edit_borrow_plan(
 /// Copies the emitter `from` with all below it into the mod and lets `path` start the copy, as `above` starts it; `at_end`
 /// says otherwise whether that is only at the end. `end` is the first change of the copy.
 #[tauri::command(async)]
+#[expect(clippy::too_many_arguments, reason = "each is a field the page sends")]
 pub fn effect_edit_borrow(
     path: String,
     from: String,
