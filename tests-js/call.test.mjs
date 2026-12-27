@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { call, CallError, showError, through } from "../src/lib/call.ts";
 
 const sent = [];
@@ -54,4 +55,13 @@ test("no argument is added that the caller did not give", async () => {
   await run("b", {});
   await run("c", {}, { headers: {} });
   assert.deepEqual(given, [1, 2, 3]);
+});
+
+test("only the call module reaches the backend by itself", () => {
+  const src = new URL("../src/", import.meta.url);
+  const raw = readdirSync(src, { recursive: true })
+    .map((f) => f.replaceAll("\\", "/"))
+    .filter((f) => /\.tsx?$/.test(f) && f !== "lib/call.ts")
+    .filter((f) => /import \{[^}]*\binvoke\b[^}]*\} from "@tauri-apps\/api\/core"/.test(readFileSync(new URL(f, src), "utf8")));
+  assert.deepEqual(raw, []);
 });

@@ -3,7 +3,8 @@
 // Pages reach this `invoke` through `editCall` (lib/editCall.ts). Commands that change the mod's
 // edits first ask the backend to remember the edits as they are (one undo step), and tell the
 // rest of the app that something changed. Packing is checked here too.
-import { invoke as coreInvoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
+import type { InvokeArgs, InvokeOptions } from "@tauri-apps/api/core";
+import { call as coreInvoke } from "./call.ts";
 import { useEffect, useRef, useState } from "react";
 import { ask } from "./ask";
 import { toast } from "./toast";

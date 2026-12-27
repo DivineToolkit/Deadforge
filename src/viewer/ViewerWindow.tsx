@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Pause, Play, SkipBack, SkipForward } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import { listen } from "@tauri-apps/api/event";
 import ModelViewer, { type PlayState, type ViewerHandle } from "../components/ModelViewer";
 import { clearTextureCache, fetchClip, loadTexture } from "../lib/backend";
@@ -28,7 +28,7 @@ export default function ViewerWindow() {
   // Which model to show: ask once at start, then follow "viewer-open" events.
   useEffect(() => {
     let live = true;
-    invoke<string | null>("viewer_target").then((p) => live && p && setPath(p));
+    call<string | null>("viewer_target").then((p) => live && p && setPath(p));
     const un = listen<string>("viewer-open", (e) => {
       setPath(e.payload);
       setReload((n) => n + 1);
@@ -51,10 +51,10 @@ export default function ViewerWindow() {
     clearTextureCache();
     (async () => {
       try {
-        const s = await invoke<SessionSummary>("model_open", { path });
+        const s = await call<SessionSummary>("model_open", { path });
         if (!live) return;
         setSummary(s);
-        const buf = await invoke<ArrayBuffer>("model_glb");
+        const buf = await call<ArrayBuffer>("model_glb");
         if (live) setGlb(buf);
       } catch (e) {
         if (live) setError(String(e));
@@ -141,7 +141,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
   useEffect(() => {
     let first = true;
     const take = async () => {
-      const name = await invoke<string | null>("viewer_take_clip");
+      const name = await call<string | null>("viewer_take_clip");
       const o = summary.opening;
       if (!name && first && o?.index != null) playRef.current(o.index, o);
       first = false;

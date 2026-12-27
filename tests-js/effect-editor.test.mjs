@@ -60,9 +60,9 @@ test("a step sends all its changes under its own name", async () => {
   const sent = (globalThis.sentEdits = []);
   const fakes = {
     "../lib/ask": "export const ask = async (q) => (sentEdits.push(q), globalThis.answer);",
-    "@tauri-apps/api/core": "export const invoke = async () => {};",
-    "../lib/edits": `export const invoke = async (cmd, args) => void sentEdits.push([cmd, args]);
-      export const invokeGroup = (label, run) => run(async (cmd, args) => {
+    "../lib/call": "export const call = async () => {};",
+    "../lib/editCall": "export const editCall = async (cmd, args) => void sentEdits.push([cmd, args]);",
+    "../lib/edits": `export const invokeGroup = (label, run) => run(async (cmd, args) => {
         sentEdits.push([label, cmd, args]);
         if (globalThis.answer && !args.drop) throw { said: "No.", drops: [{ path: "particles/deadforge/x/y/mid.vpcf_c", changes: 3, look: true }] };
         return { changed: true };

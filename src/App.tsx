@@ -24,7 +24,8 @@ import ContextMenu from "./components/ContextMenu";
 import SideTools from "./components/SideTools";
 import { CacheAsk, CacheStatus } from "./components/GameCache";
 import { beginCache, useCache } from "./lib/gameCache";
-import { askNow, invoke, leaveMod } from "./lib/edits";
+import { askNow, leaveMod } from "./lib/edits";
+import { editCall } from "./lib/editCall";
 import { toast } from "./lib/toast";
 import { fileCount } from "./components/fileTypes";
 import { isGamePak, movedTo } from "./lib/recent";
@@ -169,7 +170,7 @@ function MainApp() {
       if (asking) return askNow();
       asking = true;
       try {
-        if ((await leaveMod("close")) !== "stay") await invoke("quit");
+        if ((await leaveMod("close")) !== "stay") await editCall("quit");
       } catch (e) {
         toast(String(e));
       } finally {

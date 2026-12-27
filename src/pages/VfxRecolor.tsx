@@ -1,6 +1,7 @@
 import { filesToVpk } from "../lib/extract";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { invoke, useExternalEdits } from "../lib/edits";
+import { useExternalEdits } from "../lib/edits";
+import { editCall } from "../lib/editCall";
 import { useUndoable } from "../lib/undo";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import ColorPicker from "../components/ColorPicker";
@@ -83,7 +84,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     setRaw(null);
     setSaveNote(null);
     try {
-      setSlots(await invoke<ColorSlot[]>("vfx_scan", { path }));
+      setSlots(await editCall<ColorSlot[]>("vfx_scan", { path }));
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -97,7 +98,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     if (!active) return;
     let stale = false;
     setLoading(true);
-    invoke<List>("vfx_list", { includeGame: withGame, heroes: heroPick })
+    editCall<List>("vfx_list", { includeGame: withGame, heroes: heroPick })
       .then((l) => {
         if (stale) return;
         const last = heroPick || (!withGame && !l.whole_game) ? null : firstHero(l, rememberedHero(l.all_heroes, l.detected, heroNames));
@@ -130,7 +131,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
 
   const heroNames = useHeroNames();
   const loadSaved = () =>
-    invoke<Saved[]>("vfx_edits")
+    editCall<Saved[]>("vfx_edits")
       .then((l) => setSaved(new Map(l.map((x) => [x.path, x]))))
       .catch(() => {});
   useEffect(() => {
@@ -146,7 +147,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     setSaving(true);
     setSaveNote(null);
     try {
-      const r = await invoke<Saved[]>("vfx_apply", { paths, recolor });
+      const r = await editCall<Saved[]>("vfx_apply", { paths, recolor });
       const ok = r.filter((x) => !x.error && x.changed > 0);
       const colors = ok.reduce((n, x) => n + x.changed, 0);
       const skipped = r.reduce((n, x) => n + x.skipped, 0);
@@ -172,7 +173,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     setSaving(true);
     setSaveNote(null);
     try {
-      const r = await invoke<Saved[]>("vfx_hide", { paths });
+      const r = await editCall<Saved[]>("vfx_hide", { paths });
       const ok = r.filter((x) => x.hidden);
       const bad = r.filter((x) => x.error);
       setSaveNote({
@@ -193,7 +194,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   }
 
   async function revert(paths: string[] | null) {
-    await invoke("vfx_revert", { paths });
+    await editCall("vfx_revert", { paths });
     setSaveNote(null);
     void loadSaved();
   }
@@ -207,7 +208,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     let stale = false;
     Promise.all(
       found.paths.map((p) =>
-        invoke<ColorSlot[]>("vfx_scan", { path: p })
+        editCall<ColorSlot[]>("vfx_scan", { path: p })
           .then((ss) => ss.map((x) => ({ ...x, file: p })))
           .catch(() => [] as FileSlot[]),
       ),
@@ -507,7 +508,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                   <p className="muted small">
                     The preview plays the effect and what it starts by the game's own rules, like the Effects page, which also says what is not as in the game yet. An effect that only others start plays inside one of them. Its place and size are those of the first ability that uses it.
                   </p>
-                  <button onClick={() => (raw == null ? invoke<string>("vfx_raw", { path: file }).then(setRaw).catch((e) => setRaw(String(e))) : setRaw(null))}>
+                  <button onClick={() => (raw == null ? editCall<string>("vfx_raw", { path: file }).then(setRaw).catch((e) => setRaw(String(e))) : setRaw(null))}>
                     {raw == null ? "Show raw data" : "Hide raw data"}
                   </button>
                   {raw != null && <pre className="vfx-raw">{raw}</pre>}
