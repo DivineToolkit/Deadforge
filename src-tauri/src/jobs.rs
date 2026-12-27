@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use super::error::{AppError, ErrorKind};
 use super::{held, AppState};
 
-/// Between two progress events of a job, but for its last step.
+/// Between two progress events of a job, but for its last step and a new total.
 const PACE: Duration = Duration::from_millis(50);
 
 /// How a job went.
@@ -129,7 +129,8 @@ impl Progress for Job {
         }
         let due = {
             let mut last = held(&self.last);
-            let due = (total > 0 && done >= total) || last.0.is_none_or(|t| t.elapsed() >= PACE);
+            let news = total != last.2 || (total > 0 && done >= total && done != last.1);
+            let due = news || last.0.is_none_or(|t| t.elapsed() >= PACE);
             (last.1, last.2) = (done, total);
             if due {
                 last.0 = Some(Instant::now());
@@ -298,6 +299,19 @@ mod tests {
         job.end(&Ok(()));
         assert_eq!(*held(&found), [(Some(Outcome::Done), true)]);
         assert!(!jobs.cancel(id));
+    }
+
+    #[test]
+    fn a_new_total_is_told_at_once_and_a_full_one_once() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let job = Jobs::default().start("test", heard(&events));
+        for (done, total) in [(0, 0), (0, 0), (0, 4), (1, 4), (4, 4), (4, 4)] {
+            let _ = job.step(done, total, "");
+        }
+        // The other steps are told only when the machine is slow.
+        let told: Vec<_> = held(&events).iter().map(|e| (e.done, e.total)).collect();
+        assert_eq!(told[0], (0, 0));
+        assert!(told.contains(&(0, 4)) && told.contains(&(4, 4)), "{told:?}");
     }
 
     #[test]

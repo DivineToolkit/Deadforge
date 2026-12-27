@@ -540,6 +540,7 @@ mod tests {
 
         let (r, events) = job_of(&h, "extractor_vpk", args(&both), false);
         assert_eq!((&r.ok()["files"], ended(&events)), (&json!(4), (4, 4, "done")));
+        assert!(events.iter().any(|e| e["done"] == 0 && e["total"] == 4), "told once it is known: {events:?}");
         assert_eq!(names(&out), ["x_dir.vpk"]);
     }
 
