@@ -54,16 +54,11 @@ struct AppState {
     /// `Arc` so slow commands can clone the handle and release the lock while they work.
     /// The opened (mod) VPK with the game VPK underneath it, if one was found.
     vpk: Mutex<Option<Arc<Layers>>>,
-    /// The model currently open in the viewer window.
-    session: Mutex<Option<Arc<Prepared>>>,
+    viewer: Mutex<Viewer>,
     /// Models built ahead of time (or shown before), so the viewer opens them at once.
     previews: previews::Previews<Prepared>,
-    /// Model the viewer window should show when it starts.
-    viewer_target: Mutex<Option<String>>,
-    /// Voiceline index of the open VPK (built on first use).
-    voice: Mutex<Option<Arc<VoiceIndex>>>,
-    /// Every hero's events (before narrowing to the mod's heroes).
-    voice_full: Mutex<Option<Arc<VoiceIndex>>>,
+    /// The voicelines of the open VPK (read on first use).
+    voice: Mutex<Option<Voices>>,
     /// Which events files name each clip (built on the first voice edit).
     voice_events_map: Mutex<Option<(Arc<Layers>, Arc<EventsMap>)>>,
     /// The clip files of each skeleton (built when the animation page first asks).
@@ -72,16 +67,12 @@ struct AppState {
     anim_models: Mutex<Option<(Arc<Layers>, Arc<anim_models::AnimModels>)>>,
     /// The animation graphs of every hero (built when the Animations page first asks).
     anim_graphs: Mutex<Option<(Arc<Layers>, Arc<anim_graphs::AnimGraphs>)>>,
-    /// Heroes the user chose for the voice list (`None` = use the detected ones).
-    voice_scope: Mutex<Option<Vec<String>>>,
     /// Every edit of the opened mod, kept in memory until packed. One lock, so a snapshot of the
     /// edits is never torn between two kinds.
     store: Mutex<Edits>,
     /// Which mod is open, counted up under the store's lock when one is opened.
     mod_no: std::sync::atomic::AtomicU64,
     select: select::Cached,
-    /// A clip the viewer window should play once its model is loaded.
-    viewer_clip: Mutex<Option<String>>,
     /// Undo history, unsaved-changes flag and the extractor's game VPK.
     history: extra::History,
     /// Pictures and models of the game kept on disk, when the user wants that.
@@ -103,6 +94,27 @@ struct AppState {
     /// Run once where a command is about to write, or a save has written.
     #[cfg(test)]
     meanwhile: Mutex<Option<Meanwhile>>,
+}
+
+/// What the viewer window shows.
+#[derive(Default)]
+struct Viewer {
+    /// The model that is open in it.
+    model: Option<Arc<Prepared>>,
+    /// The model it should show when it starts.
+    target: Option<String>,
+    /// A clip it should play once its model is loaded.
+    clip: Option<String>,
+}
+
+#[derive(Clone)]
+struct Voices {
+    /// Every hero's lines.
+    full: Arc<VoiceIndex>,
+    /// Those of the mod's heroes, or of the chosen ones; not there before the page asks.
+    shown: Option<Arc<VoiceIndex>>,
+    /// The heroes the user chose (`None` = the detected ones).
+    scope: Option<Vec<String>>,
 }
 
 #[cfg(test)]
@@ -319,11 +331,29 @@ fn view_of(layers: Arc<Layers>, e: &Edits) -> View {
 }
 
 fn open_session(state: &State<AppState>) -> Result<Arc<Prepared>, String> {
-    state.session.lock().unwrap().clone().ok_or_else(|| "no model open".to_string())
+    held(&state.viewer).model.clone().ok_or_else(|| "no model open".to_string())
 }
 
 fn open_archive(state: &State<AppState>) -> Result<Arc<Layers>, String> {
-    state.vpk.lock().unwrap().clone().ok_or_else(|| "no VPK open".to_string())
+    held(&state.vpk).clone().ok_or_else(|| "no VPK open".to_string())
+}
+
+const NO_VOICE: &str = "voicelines not loaded";
+
+/// The voicelines the page lists.
+fn shown_voices(state: &AppState) -> Result<Arc<VoiceIndex>, String> {
+    held(&state.voice).as_ref().and_then(|v| v.shown.clone()).ok_or_else(|| NO_VOICE.into())
+}
+
+/// Keeps `voices` while the files they were read from are still the open ones.
+fn keep_voices(state: &AppState, of: &Arc<Layers>, voices: Voices) -> bool {
+    let mut kept = held(&state.voice);
+    let same = held(&state.vpk).as_ref().is_some_and(|now| Arc::ptr_eq(now, of));
+    // A list the page has is not lost to one without.
+    if same && (kept.is_none() || voices.shown.is_some()) {
+        *kept = Some(voices);
+    }
+    same
 }
 
 #[derive(Serialize)]
@@ -421,8 +451,7 @@ struct DirResult {
 /// One folder level, for the tree / file list.
 #[tauri::command]
 fn list_dir(dir: String, game: Option<bool>, state: State<AppState>) -> Result<DirResult, String> {
-    let guard = state.vpk.lock().unwrap();
-    let vpk = guard.as_ref().ok_or("no VPK open")?;
+    let vpk = open_archive(&state)?;
     if game == Some(true) && vpk.has_base() {
         let l = vpk.read_dir(&dir);
         return Ok(DirResult {
@@ -1106,14 +1135,14 @@ fn model_prepare<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String, stat
 #[tauri::command(async)]
 fn model_open(path: String, state: State<AppState>) -> Result<dl_preview::SessionSummary, String> {
     let p = prepare(&state, &path)?;
-    *state.session.lock().unwrap() = Some(p.clone());
+    held(&state.viewer).model = Some(p.clone());
     Ok(p.summary.clone())
 }
 
 /// The open model's textured mesh in bind pose, as raw `.glb` bytes.
 #[tauri::command(async)]
 fn model_glb(state: State<AppState>) -> Result<tauri::ipc::Response, String> {
-    let target = state.viewer_target.lock().unwrap().clone().ok_or("no model open")?;
+    let target = held(&state.viewer).target.clone().ok_or("no model open")?;
     let p = prepare(&state, &target)?;
     Ok(tauri::ipc::Response::new(p.glb.clone()))
 }
@@ -1164,10 +1193,12 @@ fn clip_reply(clip: dl_preview::ClipGlb) -> Result<tauri::ipc::Response, String>
 /// `async` because creating a window from a sync command can deadlock on Windows.
 #[tauri::command(async)]
 fn open_viewer_window<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String, clip: Option<String>, state: State<AppState>) -> Result<(), String> {
-    let same = state.viewer_target.lock().unwrap().as_deref() == Some(path.as_str());
-    *state.viewer_target.lock().unwrap() = Some(path.clone());
     let has_clip = clip.is_some();
-    *state.viewer_clip.lock().unwrap() = clip;
+    let same = {
+        let mut v = held(&state.viewer);
+        v.clip = clip;
+        v.target.replace(path.clone()).as_ref() == Some(&path)
+    };
     if let Some(w) = app.get_webview_window("viewer") {
         if same {
             // Same model already loaded: just show it (and play the clip, if one was asked).
@@ -1203,20 +1234,18 @@ fn ensure_viewer_window<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visible: b
 /// The clip the viewer should play now (asked from the Animations page), taken once.
 #[tauri::command]
 fn viewer_take_clip(state: State<AppState>) -> Option<String> {
-    state.viewer_clip.lock().unwrap().take()
+    held(&state.viewer).clip.take()
 }
 
 /// The model the viewer window should show right now, if any.
 #[tauri::command]
 fn viewer_target(state: State<AppState>) -> Option<String> {
-    state.viewer_target.lock().unwrap().clone()
+    held(&state.viewer).target.clone()
 }
 
 fn clear_voice(state: &AppState) {
-    *state.voice.lock().unwrap() = None;
-    *state.voice_full.lock().unwrap() = None;
+    *held(&state.voice) = None;
     *held(&state.voice_events_map) = None;
-    *state.voice_scope.lock().unwrap() = None;
 }
 
 /// A game VPK that is the opened file itself would only duplicate it.
@@ -1259,7 +1288,7 @@ fn open_mod(state: &AppState, path: String, game_path: Option<String>, discard: 
         return Err(NOT_SAVED.into());
     }
     state.mod_no.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    *state.vpk.lock().unwrap() = Some(Arc::new(layers));
+    *held(&state.vpk) = Some(Arc::new(layers));
     clear_voice(state); // index belongs to the old archive
     *edits = Edits::default(); // edits belong to the old VPK
     state.previews.clear();
@@ -1290,7 +1319,7 @@ fn set_game_vpk(path: Option<String>, state: State<AppState>) -> Result<SearchRe
     result.layers.mod_path = opened.display().to_string();
     {
         let _edits = state.edits_of(of)?;
-        *state.vpk.lock().unwrap() = Some(Arc::new(layers));
+        *held(&state.vpk) = Some(Arc::new(layers));
     }
     clear_voice(&state);
     archive_changed(&state);
@@ -1299,18 +1328,16 @@ fn set_game_vpk(path: Option<String>, state: State<AppState>) -> Result<SearchRe
 
 #[tauri::command]
 fn search_vpk(query: String, exts: Option<Vec<String>>, game: Option<bool>, state: State<AppState>) -> Result<SearchResult, String> {
-    let guard = state.vpk.lock().unwrap();
-    let vpk = guard.as_ref().ok_or("no VPK open")?;
-    let mut r = to_result_with(vpk, &query, exts.as_deref(), game == Some(true));
-    r.layers.mod_path = backups::opened_path(&state, vpk).display().to_string();
+    let vpk = open_archive(&state)?;
+    let mut r = to_result_with(&vpk, &query, exts.as_deref(), game == Some(true));
+    r.layers.mod_path = backups::opened_path(&state, &vpk).display().to_string();
     Ok(r)
 }
 
 /// Extract the given entry paths into `out_dir`. Returns how many were written.
 #[tauri::command]
 fn extract_entries(paths: Vec<String>, out_dir: String, state: State<AppState>) -> Result<usize, String> {
-    let guard = state.vpk.lock().unwrap();
-    let vpk = guard.as_ref().ok_or("no VPK open")?;
+    let vpk = open_archive(&state)?;
     let mut n = 0;
     for p in &paths {
         vpk.extract(p, &out_dir).map_err(|e| format!("{p}: {e}"))?;
@@ -1334,12 +1361,11 @@ struct VoiceInfo {
 }
 
 fn voice_info(state: &State<AppState>) -> Result<VoiceInfo, String> {
-    let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
-    let full = state.voice_full.lock().unwrap().clone().ok_or("voicelines not loaded")?;
+    let Voices { full, shown: Some(idx), scope } = held(&state.voice).clone().ok_or(NO_VOICE)? else { return Err(NO_VOICE.into()) };
     let vpk = open_archive(state)?;
     let playable = playable(state, full.heroes());
     let detected = if vpk.has_base() { speakers_in(&vpk, &full, &playable) } else { Vec::new() };
-    let scope = if vpk.has_base() { Some(state.voice_scope.lock().unwrap().clone().unwrap_or(detected.clone())) } else { None };
+    let scope = if vpk.has_base() { Some(scope.unwrap_or(detected.clone())) } else { None };
     let (all_heroes, others) = full.facets().heroes.into_iter().partition(|h| playable.contains(&h.id));
     Ok(VoiceInfo { facets: idx.facets(), all_heroes, others, scope, detected })
 }
@@ -1362,18 +1388,18 @@ fn speakers_in(vpk: &Layers, full: &VoiceIndex, playable: &[String]) -> Vec<Stri
 /// heroes it is for (found from its files; changeable with `voice_set_scope`).
 #[tauri::command(async)]
 fn voice_open(state: State<AppState>) -> Result<VoiceInfo, String> {
-    if state.voice.lock().unwrap().is_none() {
+    if shown_voices(&state).is_err() {
         let vpk = open_archive(&state)?;
         let full = Arc::new(VoiceIndex::build(&vpk).map_err(|e| e.to_string())?);
-        let scoped = if vpk.has_base() {
+        let shown = if vpk.has_base() {
             let det = speakers_in(&vpk, &full, &playable(&state, full.heroes()));
-            *state.voice_scope.lock().unwrap() = None;
             Arc::new(full.only_heroes(&det))
         } else {
             full.clone()
         };
-        *state.voice_full.lock().unwrap() = Some(full);
-        *state.voice.lock().unwrap() = Some(scoped);
+        if !keep_voices(&state, &vpk, Voices { full, shown: Some(shown), scope: None }) {
+            return Err("The opened files changed while the voicelines were read. Open the page again.".into());
+        }
     }
     voice_info(&state)
 }
@@ -1381,9 +1407,12 @@ fn voice_open(state: State<AppState>) -> Result<VoiceInfo, String> {
 /// Choose which heroes' voicelines are shown (mod VPKs only).
 #[tauri::command]
 fn voice_set_scope(heroes: Vec<String>, state: State<AppState>) -> Result<VoiceInfo, String> {
-    let full = state.voice_full.lock().unwrap().clone().ok_or("voicelines not loaded")?;
-    *state.voice.lock().unwrap() = Some(Arc::new(full.only_heroes(&heroes)));
-    *state.voice_scope.lock().unwrap() = Some(heroes);
+    {
+        let mut voice = held(&state.voice);
+        let v = voice.as_mut().ok_or(NO_VOICE)?;
+        v.shown = Some(Arc::new(v.full.only_heroes(&heroes)));
+        v.scope = Some(heroes);
+    }
     voice_info(&state)
 }
 
@@ -1396,7 +1425,7 @@ struct VoicePage {
 /// One page of voice events that pass the filter.
 #[tauri::command]
 fn voice_search(filter: VoiceFilter, offset: usize, limit: usize, state: State<AppState>) -> Result<VoicePage, String> {
-    let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
+    let idx = shown_voices(&state)?;
     let filter = with_edit_sets(filter, &state);
     let mut matches = 0usize;
     let mut rows = Vec::new();
@@ -1640,7 +1669,7 @@ fn voice_mute_clips(clips: Vec<String>, mute: bool, state: State<AppState>) -> R
 #[tauri::command(async)]
 fn voice_mute_matching(filter: VoiceFilter, mute: bool, state: State<AppState>) -> Result<usize, String> {
     let of = state.mod_no();
-    let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
+    let idx = shown_voices(&state)?;
     set_muted(of, idx.clips_matching(&with_edit_sets(filter, &state)), mute, &state)
 }
 
@@ -1684,7 +1713,7 @@ fn voice_stage_file(request: tauri::ipc::Request<'_>) -> Result<String, String> 
 #[tauri::command(async)]
 fn voice_revert_matching(filter: VoiceFilter, state: State<AppState>) -> Result<usize, String> {
     let of = state.mod_no();
-    let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
+    let idx = shown_voices(&state)?;
     let clips = idx.clips_matching(&with_edit_sets(filter, &state));
     let changed = clips.iter().cloned().collect();
     write_voice(&state, of, &changed, true, |e| {
@@ -1731,7 +1760,7 @@ fn voice_replace_spread(
     let lines: Vec<Vec<String>> = match (clips, filter) {
         (Some(c), _) => vec![c],
         (None, Some(f)) => {
-            let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
+            let idx = shown_voices(&state)?;
             let f = with_edit_sets(f, &state);
             idx.lines_matching(&f).into_iter().map(|l| l.clips.clone()).collect()
         }
@@ -1834,7 +1863,7 @@ fn spread_seed() -> u64 {
 /// The lines that pass the filter, as groups (power1, power2, ..., kill, ...) and topics.
 #[tauri::command]
 fn voice_tree(filter: VoiceFilter, state: State<AppState>) -> Result<Vec<dl_voice::TreeGroup>, String> {
-    let idx = state.voice.lock().unwrap().clone().ok_or("voicelines not loaded")?;
+    let idx = shown_voices(&state)?;
     Ok(idx.tree(&with_edit_sets(filter, &state)))
 }
 
@@ -2079,14 +2108,13 @@ const EVERY_EFFECT: &str = "*";
 
 /// Hero names, taken from the game's voice events. Built once and kept.
 fn known_heroes(state: &State<AppState>, layers: &Arc<Layers>) -> Vec<String> {
-    if let Some(full) = state.voice_full.lock().unwrap().clone() {
-        return full.heroes();
+    if let Some(v) = held(&state.voice).as_ref() {
+        return v.full.heroes();
     }
     match VoiceIndex::build(layers) {
         Ok(full) => {
-            let full = Arc::new(full);
             let heroes = full.heroes();
-            *state.voice_full.lock().unwrap() = Some(full);
+            keep_voices(state, layers, Voices { full: Arc::new(full), shown: None, scope: None });
             heroes
         }
         Err(_) => Vec::new(),
@@ -4116,8 +4144,8 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
                     // Closing the viewer frees the open model.
                     "viewer" => {
                         let state = window.state::<AppState>();
-                        *state.session.lock().unwrap() = None;
-                        *state.viewer_target.lock().unwrap() = None;
+                        let mut v = held(&state.viewer);
+                        (v.model, v.target) = (None, None);
                     }
                     // Closing the main window quits, even if the viewer is still open.
                     "main" => window.app_handle().exit(0),
