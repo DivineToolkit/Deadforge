@@ -146,6 +146,8 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   gameRef.current = gameFiles;
   const reqId = useRef(0);
   const listAsked = useRef(latest()).current;
+  // Counts the folders shown: a folder that fails to open leaves the shown one loading.
+  const listShown = useRef(latest()).current;
   // The folder last asked for, which may not be shown yet.
   const wanted = useRef(dir);
   // Bumped when an undo or a restore changed edits: the details card starts over.
@@ -205,8 +207,9 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       setMost(400);
       gridRef.current?.scrollTo(0, 0);
       setSamples({});
+      const stillShown = listShown();
       editCall("dir_samples", { dir: d, game: gameRef.current })
-        .then((x) => current() && setSamples(x))
+        .then((x) => stillShown() && setSamples(x))
         .catch(() => {});
     } catch (e) {
       if (!current()) return;
