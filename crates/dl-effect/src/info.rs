@@ -248,6 +248,9 @@ pub struct Renderer {
     /// The game draws it after what cannot wait.
     #[serde(skip)]
     pub late: bool,
+    /// The first system of the same file, and the place in that file's list.
+    #[serde(skip)]
+    pub(crate) entry: Option<(usize, usize)>,
     /// What it turns on in the shader of the sprites.
     #[serde(skip)]
     pub(crate) features: Option<Features>,

@@ -301,6 +301,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     system: 0,
     turn: 0,
     late: false,
+    entry: None,
     features: None,
     flags: Flags { crops: false, feathers: false, lit: false },
     in_turn: false,
@@ -449,6 +450,8 @@ impl Joint {
             // A renderer's number is its place in the file, so a list with holes needs more room.
             let first = renderers.iter().map(|r| r.index + 1).max().unwrap_or(0);
             let mut o = open(file, &s.program, &mut stock, i, first);
+            let same = members.iter().position(|m| m.path == s.path).unwrap_or(i);
+            o.renderers.iter_mut().for_each(|r| r.entry = Some((same, r.index - first)));
             add_settings(file, &mut o.lists);
             // The game places points as the first file says and looks into no other.
             let own = points::of(file, &s.program).begin(&s.program.starts(role.configuration(), role.on), Origin::Child);
@@ -594,6 +597,11 @@ fn differ(a: &Renderer, b: &Renderer, shaders: Option<u64>) -> bool {
     matches!((key(a, shaders), key(b, shaders)), (Some(a), Some(b)) if a != b)
 }
 
+/// The game keeps one entry for the same renderer of the same file, and draws what is in it as it was added.
+fn share_entry(a: &Renderer, b: &Renderer) -> bool {
+    a.entry.is_some() && a.entry == b.entry
+}
+
 /// The game sets sprites and trails aside where that looks safe to it, and draws them last: parents before children,
 /// those of one depth by a number of their material. One with a shader of its own has none that is known.
 pub(crate) fn take_turns(renderers: &mut [Renderer], depth: impl Fn(usize) -> usize, shaders: Option<u64>) {
@@ -648,7 +656,7 @@ pub(crate) fn order_of_systems(renderers: &[Renderer], depth: impl Fn(usize) -> 
     let among = |of: &dyn Fn(&Renderer, &Renderer) -> bool| {
         late.iter().any(|(d, r)| late.iter().any(|(e, o)| d == e && matter(r, o) && under(r) == under(o) && of(r, o)))
     };
-    let guessed = among(&|r, o| !differ(r, o, shaders))
+    let guessed = among(&|r, o| !differ(r, o, shaders) && !share_entry(r, o))
         // The rule is that of the sprites' own shader.
         || flat().any(|r| under(r) && r.features.is_none() && flat().any(|o| matter(r, o)));
     let reason = "Several of its systems draw, and which one lies over the others is worked out from the game's code, not proven.";
@@ -1120,6 +1128,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         system: 0,
         turn: 0,
         late: false,
+        entry: None,
         features: None,
         flags: Flags::default(),
         in_turn: false,

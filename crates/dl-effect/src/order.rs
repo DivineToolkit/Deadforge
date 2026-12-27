@@ -334,6 +334,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_plays_twice_is_drawn_as_it_was_added() {
+        let of = |system, entry| Renderer { system, entry: Some(entry), features: Some(SMOKE), late: true, draws: Draws::Sprites, ..PLAIN };
+        let guessed = |a, b| order_of_systems(&[a, b], |_| 1, SHADERS_BEFORE)[0].contains("a guess");
+        assert!(!guessed(of(0, (0, 1)), of(1, (0, 1))));
+        assert!(guessed(of(0, (0, 0)), of(1, (0, 1))), "another renderer of the file");
+        assert!(guessed(of(0, (0, 0)), of(1, (1, 0))), "another file");
+        let mut two = [of(0, (0, 0)), of(1, (0, 0))];
+        take_turns(&mut two, |_| 1, SHADERS_BEFORE);
+        assert_eq!(two.map(|r| r.turn), [0, 1]);
+    }
+
+    #[test]
     fn one_that_multiplies_is_under_all_others() {
         let times = |system, features, bends: bool| Renderer {
             system,
