@@ -249,14 +249,17 @@ impl Session {
 /// Every setting of an object but those `left_out` names.
 pub(crate) fn views(o: ObjectRef<'_>, left_out: impl Fn(&str) -> bool) -> Vec<FieldView> {
     let mut out: Vec<FieldView> = Vec::new();
-    for (_, f) in schema().fields(o.class().name) {
+    for (owner, f) in schema().fields(o.class().name) {
         if left_out(f.name) || out.iter().any(|x| x.field == f.name) {
             continue;
         }
         let (state, value) = match o.effective(f.name) {
             Ok(Effective::Stored(v)) => (ValueState::Stored, Field::of(&v)),
             Ok(Effective::Default(v, _)) => (ValueState::Default, Field::of(&v)),
-            Ok(Effective::Unknown) => (ValueState::Unknown, None),
+            Ok(Effective::Unknown) => match crate::defaults::own(owner.name, f.name, f.ty) {
+                Some(value) => (ValueState::Default, Some(value)),
+                None => (ValueState::Unknown, None),
+            },
             Err(_) => (ValueState::Unreadable, None),
         };
         // Stored as something this version has no form for.

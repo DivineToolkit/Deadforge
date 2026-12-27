@@ -11,7 +11,7 @@ import { shapeText } from "../src/effect-edit/shapes.ts";
 import { emitterName, neededAs, neededFrom, othersOf, newSnapshotText, partNames, sharedText, snapshotText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { arranged, firstPlaces, MOST_PLACES, oneMore } from "../src/effect-edit/places.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
-import { blank, brief, choiceNames, howOf, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
+import { blank, brief, choiceNames, howOf, idleText, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const part = (index, cls = "C_OP_Decay", list = "m_Operators") => ({ on: "part", list, index, class: cls });
@@ -417,6 +417,12 @@ test("a part that works by a snapshot says where it comes from", () => {
   assert.doesNotMatch(neededFrom(need({ is_snapshot: true })), /snapshot/, "a part makes it, only the place is open");
   assert.match(neededFrom(both), /^The game's code usually sets it to the place of the effect\. Nothing in the effect/);
   assert.match(neededFrom(need()), /^It stays at 0/);
+});
+
+test("a setting of a drawing part that does nothing says so", () => {
+  assert.match(idleText("C_OP_RenderSprites", "m_nOrientationControlPoint"), /changes nothing/);
+  assert.match(idleText("C_OP_RenderRopes", "m_nFogType"), /Only “disabled”/);
+  assert.deepEqual([idleText("C_OP_RenderSprites", "m_flRadiusScale"), idleText("C_OP_PositionLock", "m_nOrientationControlPoint")], [null, null]);
 });
 
 test("every way to work something out has words", () => {

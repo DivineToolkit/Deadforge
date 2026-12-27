@@ -34,6 +34,26 @@ const ATTRIBUTES: Record<number, string> = {
   39: "extra shader value 1",
   40: "extra shader value 2",
 };
+/** What settings of drawing parts do not do, by the engine's code. */
+const IDLE: Record<string, string> = {
+  m_nOrientationControlPoint: "It changes nothing in the picture.",
+  m_bTintByFOW: "It changes nothing in this version of the game.",
+  m_bTintByGlobalLight: "It changes nothing in this version of the game.",
+  m_bMaxLuminanceBlendingSequence0: "It changes nothing in this version of the game.",
+  m_bSaturateColorPreAlphaBlend: "It changes nothing in this version of the game.",
+  m_flDiffuseClamp: "It changes nothing in this version of the game.",
+  m_bDrawAsOpaque: "It changes nothing in this version of the game.",
+  m_bProjectCharacter: "It does nothing: the material decides what the picture falls on.",
+  m_bProjectWorld: "It does nothing: the material decides what the picture falls on.",
+  m_bProjectWater: "It does nothing: the material decides what the picture falls on.",
+  m_nFogType: "Only “disabled” does something: the fog of the map then leaves it alone.",
+  m_bStencilTestExclude: "It does something only when a stencil test ID is set.",
+  m_bWriteStencilOnDepthPass: "It does something only when a stencil write ID is set.",
+  m_bWriteStencilOnDepthFail: "It does something only when a stencil write ID is set.",
+  m_bReverseZBuffering: "When on, it shows only where something solid stands in front of it.",
+};
+/** What to know about a setting of a drawing part before it is changed; null when it does what it says. */
+export const idleText = (cls: string, field: string) => (/^C_OP_Render/.test(cls) && IDLE[field]) || null;
 export const attributeName = (n: number) => ATTRIBUTES[n] ?? `value ${n}`;
 /** The particle values to choose from, with `now` even when it has no name. */
 export function attributes(now: number): [number, string][] {

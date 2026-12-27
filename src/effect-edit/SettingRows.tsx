@@ -10,7 +10,7 @@ import { backTo, plainPicked, withItem } from "./ops";
 import { formulaOf } from "./formula";
 import { snapshotText } from "./parts";
 import type { Edit } from "./useEdit";
-import { blank } from "./words";
+import { blank, idleText } from "./words";
 
 /** What a setting is measured in, by its field; only for those of the part itself. */
 export type Units = (field: string) => string | undefined;
@@ -95,6 +95,7 @@ export function SettingRow({ edit, on, marks, path, setting: s, name = fieldName
   // The value there is already is no change.
   const put = async (to: Value) => (JSON.stringify(to) === JSON.stringify(value) ? undefined : send([{ op: "set", at: here, value: to }], to));
   const quiet = (ops: Op[]) => void send(ops, null).catch(() => {});
+  const idle = on.on === "part" && path.length === 1 ? idleText(on.class, s.field) : null;
   const back = mark?.was && mark.path.length === path.length ? mark.was : null;
   const wide = s.takes === "object" || s.takes === "list";
   return (
@@ -125,6 +126,7 @@ export function SettingRow({ edit, on, marks, path, setting: s, name = fieldName
           <Missing setting={s} put={put} />
         )}
         {s.state === "default" && !draft && <span className="muted fxe-own">the game's own value</span>}
+        {idle && <span className="muted fxe-own">{idle}</span>}
         {said && (
           <span className="fxe-bad" role="alert">
             {said}
