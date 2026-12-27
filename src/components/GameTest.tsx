@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { setStartsGame, startsGame, watchStartsGame } from "../lib/startChoice";
 import { bringBack, saveEdits, useEditState } from "../lib/edits";
 import { editCall } from "../lib/editCall";
+import { wasCancelled } from "../lib/jobs";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
@@ -35,7 +36,6 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   // A model swap that leaves voice and UI to the game or to other mods. Off every time: it drops files.
   const [omitMedia, setOmitMedia] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const [zipping, setZipping] = useState(false);
   // What a pack did can land below the fold of a side column.
   const said = useRef<HTMLParagraphElement>(null);
   useEffect(() => said.current?.scrollIntoView({ block: "nearest" }), [note]);
@@ -65,7 +65,6 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     const out = await saveDialog({ title: "Export for Deadlock Mod Manager", defaultPath: `${base}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
     if (!out) return;
     setBusy(true);
-    setZipping(true);
     setNote(null);
     try {
       const r = await editCall("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
@@ -75,10 +74,9 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
         text: `Exported ${r.path} (${fileCount(r.files)}, ${r.edited} edited, ${mb(r.bytes)}).${packNotes(r)} In Deadlock Mod Manager: Add Local Mod, drop this zip in, give it a name.`,
       });
     } catch (e) {
-      setNote({ ok: false, text: String(e) });
+      setNote(wasCancelled(e) ? { ok: true, text: "Export cancelled." } : { ok: false, text: String(e) });
     } finally {
       setBusy(false);
-      setZipping(false);
     }
   }
 
@@ -91,7 +89,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       setNote({ ok: true, text: installedText(r, name) + (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : "") });
       void load();
     } catch (e) {
-      setNote({ ok: false, text: String(e) });
+      setNote(wasCancelled(e) ? { ok: true, text: "Test in game cancelled." } : { ok: false, text: String(e) });
     } finally {
       setBusy(false);
     }
@@ -221,14 +219,14 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           )}
           <div className="gt-row">
             <button className="primary" disabled={busy || unsaved || nothing || strips || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
-            {busy && !zipping ? "Packing…" : launch ? "Pack and start Deadlock" : "Pack into addons"}
+            {launch ? "Pack and start Deadlock" : "Pack into addons"}
           </button>
   <label className="small">
             <input type="checkbox" checked={launch} onChange={(e) => setStartsGame(e.target.checked)} /> start Deadlock after
           </label>
           </div>
           <button className="ghost" disabled={busy || unsaved || nothing} onClick={exportDmm} title={unsaved ? "Save your changes first (Ctrl+S)" : "A .zip with your mod's VPK inside, for Deadlock Mod Manager's Add Local Mod (or to share)"}>
-            {zipping ? "Exporting…" : "Export for Mod Manager (.zip)…"}
+            Export for Mod Manager (.zip)…
           </button>
         </>
       )}

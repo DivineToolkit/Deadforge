@@ -1,10 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countText, isShown, jobName, nextChange, percent, prune, reduce, settle, SHOW_AFTER, stateText } from "../src/lib/jobs.ts";
+import { countLabel, countText, isShown, jobName, nextChange, percent, prune, reduce, SHOW_AFTER, stateText, tooLate, wasCancelled } from "../src/lib/jobs.ts";
 
 const ev = (id, done, total, over = false, item = `f${done}`, kind = "pack") => ({ id, kind, done, total, item: over ? "" : item, over });
 const run = (events, at = 0) => events.reduce((jobs, e) => reduce(jobs, e, at), []);
-const none = new Set();
 
 test("counts and percent", () => {
   assert.equal(countText(4200, 18022), "4,200 of 18,022");
@@ -66,30 +65,36 @@ test("after cancel was pressed, the last event means cancelled", () => {
   assert.equal(prune(jobs, 5010).length, 0);
 });
 
-test("a job without a last event ends when its command answers", () => {
-  let jobs = settle(run([ev(1, 3, 10)]), "pack", "failed", none, 700);
-  assert.deepEqual([jobs[0].state, stateText(jobs[0])], ["failed", "Pack failed."]);
-  // The last event, late.
-  assert.equal(reduce(jobs, ev(1, 3, 10, true), 800), jobs);
-  jobs = settle(run([ev(2, 3, 10)]), "pack", "done", none, 700);
-  assert.deepEqual([jobs[0].state, jobs[0].done], ["done", 10]);
-});
-
-test("the reply corrects what the last event left open", () => {
-  const jobs = settle(run([ev(1, 3, 10), ev(1, 3, 10, true)]), "pack", "failed", none, 5);
-  assert.equal(jobs[0].state, "failed");
-});
-
 test("two jobs at once keep apart", () => {
-  let jobs = run([ev(2, 1, 4, false, "b", "export"), ev(1, 5, 10, false, "a")]);
-  assert.deepEqual(jobs.map((j) => [j.id, j.kind, j.done]), [[1, "pack", 5], [2, "export", 1]]);
-  jobs = settle(jobs, "export", "cancelled", none, 50);
-  assert.deepEqual(jobs.map((j) => j.state), ["running", "cancelled"]);
+  const jobs = run([ev(2, 1, 4, false, "b", "export"), ev(1, 5, 10, false, "a"), { ...ev(2, 1, 4, true, "", "export"), outcome: "cancelled" }]);
+  assert.deepEqual(jobs.map((j) => [j.id, j.kind, j.done, j.state]), [[1, "pack", 5, "running"], [2, "export", 1, "cancelled"]]);
 });
 
-test("a reply takes its own job, not an older or running one of the kind", () => {
-  const jobs = run([ev(1, 1, 9), ev(2, 1, 9), ev(3, 9, 9, true)]);
-  const after = settle(jobs, "pack", "failed", new Set([1]), 5);
-  assert.deepEqual(after.map((j) => j.state), ["running", "running", "failed"]);
-  assert.equal(settle(jobs, "export", "failed", none, 5), jobs);
+test("cancel that comes too late does not hide how the job went", () => {
+  const [pressed] = run([ev(1, 9, 10)]).map((j) => ({ ...j, stopping: true }));
+  const late = tooLate(pressed);
+  assert.deepEqual([late.state, late.stopping], ["running", false]);
+  const [j] = reduce([late], { ...ev(1, 9, 10, true), outcome: "failed" }, 5);
+  assert.equal(stateText(j), "Pack failed.");
+  // Already ended when the answer comes: left as it was said.
+  assert.equal(tooLate({ ...j, stopping: true }).state, "failed");
+});
+
+test("each kind has its name, and the Preload is not in the strip", () => {
+  assert.deepEqual(["extract", "pack", "export", "test"].map(jobName), ["Extract", "Pack", "Export", "Test in game"]);
+  assert.deepEqual(run([ev(1, 1, 5, false, "a", "cache"), ev(1, 5, 5, true, "", "cache")]), []);
+});
+
+test("a total of 0 reads as gathering", () => {
+  const [j] = run([ev(1, 0, 0, false, "models/x.vmdl_c", "extract")]);
+  assert.equal(countLabel(j), "gathering");
+  assert.equal(percent(j.done, j.total), null);
+  assert.equal(countLabel({ ...j, done: 2, total: 8 }), "2 of 8");
+  assert.equal(countLabel({ ...j, kind: "pack" }), "");
+});
+
+test("the answer of a cancelled command is told apart from an error", () => {
+  assert.equal(wasCancelled("Cancelled."), true);
+  assert.equal(wasCancelled(new Error("Cancelled.")), false);
+  assert.equal(wasCancelled("Nothing was packed."), false);
 });

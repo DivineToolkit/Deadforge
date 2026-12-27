@@ -35,14 +35,17 @@ export type Job = {
 export const SHOW_AFTER = 400;
 const LINGER: Record<Outcome, number> = { done: 1500, ended: 1500, failed: 5000, cancelled: 5000 };
 
-/** What the backend says when a job stopped because it was asked to. */
-const CANCELLED = "Cancelled.";
+/** The command of a job answers this when it was cancelled. */
+export const wasCancelled = (e: unknown) => String(e) === "Cancelled.";
 
-const NAMES: Record<string, string> = { pack: "Pack", export: "Export", test: "Test in game", cache: "Preload", extract: "Extract" };
+const NAMES: Record<string, string> = { extract: "Extract", pack: "Pack", export: "Export", test: "Test in game" };
 export const jobName = (kind: string) => NAMES[kind] ?? (kind.charAt(0).toUpperCase() + kind.slice(1)).replace(/[_-]+/g, " ");
 
 export const countText = (done: number, total: number) =>
   total > 0 ? `${Math.min(done, total).toLocaleString("en-US")} of ${total.toLocaleString("en-US")}` : "";
+
+/** A total of 0: the files are still being found. */
+export const countLabel = (j: Job) => countText(j.done, j.total) || (j.kind === "extract" ? "gathering" : "");
 
 /** `null` while the total is not known. */
 export const percent = (done: number, total: number) => (total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : null);
@@ -54,6 +57,8 @@ const end = (j: Job, state: Outcome, now: number): Job => ({ ...j, state, item: 
 
 /** `jobs` after one event. */
 export function reduce(jobs: Job[], e: JobEvent, now: number): Job[] {
+  // The sidebar shows the Preload.
+  if (e.kind === "cache") return jobs;
   const old = jobs.find((j) => j.id === e.id);
   // Nothing comes after the end.
   if (old && old.state !== "running") return jobs;
@@ -66,17 +71,6 @@ export function reduce(jobs: Job[], e: JobEvent, now: number): Job[] {
     job = end(job, e.outcome ?? (all ? "done" : job.stopping ? "cancelled" : "ended"), now);
   }
   return old ? jobs.map((j) => (j === old ? job : j)) : [...jobs, job].sort((a, b) => a.id - b.id);
-}
-
-/**
- * The command behind a job of `kind` answered: says how it went, whether or not the last event came.
- * `before` are the jobs that were there when the command was called.
- */
-export function settle(jobs: Job[], kind: string, state: Outcome, before: ReadonlySet<number>, now: number): Job[] {
-  const mine = jobs.filter((j) => j.kind === kind && !before.has(j.id));
-  // The last event goes before the reply, so an ended job is the likelier one.
-  const job = mine.find((j) => j.state !== "running") ?? mine[0];
-  return job ? jobs.map((j) => (j === job ? { ...end(j, state, now), done: state === "done" ? j.total : j.done } : j)) : jobs;
 }
 
 const over = (j: Job, now: number) => j.state !== "running" && now - j.endedAt! >= LINGER[j.state];
@@ -133,27 +127,15 @@ export const useJobs = () => useSyncExternalStore(subscribe, () => shown);
 
 const patch = (id: number, change: (j: Job) => Job) => set(all.map((j) => (j.id === id ? change(j) : j)));
 
+/** Cancel did nothing: the job's last event, here or on the way, says how it went. */
+export const tooLate = (j: Job): Job => ({ ...j, stopping: false });
+
 export async function cancelJob(id: number) {
   patch(id, (j) => ({ ...j, stopping: true }));
   try {
-    if (await call<boolean>("cancel_job", { id })) return;
-    // It was over before the request reached it.
-    patch(id, (j) => ({ ...end(j, j.state === "running" || j.state === "cancelled" ? "ended" : j.state, Date.now()), stopping: false }));
+    if (!(await call<boolean>("cancel_job", { id }))) patch(id, tooLate);
   } catch (e) {
-    patch(id, (j) => ({ ...j, stopping: false }));
+    patch(id, tooLate);
     showError(e);
-  }
-}
-
-/** Wraps the call of a command that is a job, so the bar can say how it went. */
-export async function asJob<T>(kind: string, run: () => Promise<T>): Promise<T> {
-  const before = new Set(all.map((j) => j.id));
-  try {
-    const out = await run();
-    set(settle(all, kind, "done", before, Date.now()));
-    return out;
-  } catch (e) {
-    set(settle(all, kind, String(e) === CANCELLED ? "cancelled" : "failed", before, Date.now()));
-    throw e;
   }
 }

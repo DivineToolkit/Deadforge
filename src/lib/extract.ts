@@ -2,6 +2,7 @@
 import { call, showError } from "./call";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fmtSize } from "../components/fileTypes";
+import { wasCancelled } from "./jobs";
 import { packNotes } from "./pack";
 import { toast } from "./toast";
 
@@ -16,13 +17,13 @@ const said = (r: VpkOut) => {
 export async function toVpk(name: string, run: (output: string) => Promise<VpkOut>): Promise<string | null> {
   const output = await save({ title: "Extract to VPK", defaultPath: `${safeName(name)}_dir.vpk`, filters: [{ name: "VPK", extensions: ["vpk"] }] });
   if (!output) return null;
-  toast("Writing the VPK…");
   try {
     const text = "Extracted " + said(await run(output));
     toast(text);
     return text;
   } catch (e) {
-    showError(e, "Could not extract");
+    // The job strip says it was cancelled.
+    if (!wasCancelled(e)) showError(e, "Could not extract");
     return null;
   }
 }
@@ -36,13 +37,12 @@ export const modelsToVpk = (name: string, paths: string[]) => toVpk(name, (outpu
 export async function toFolder(run: (dir: string) => Promise<string>): Promise<string | null> {
   const dir = await open({ directory: true, multiple: false, title: "Where to extract to" });
   if (typeof dir !== "string") return null;
-  toast("Extracting…");
   try {
     const text = await run(dir);
     toast(text);
     return text;
   } catch (e) {
-    showError(e, "Could not extract");
+    if (!wasCancelled(e)) showError(e, "Could not extract");
     return null;
   }
 }

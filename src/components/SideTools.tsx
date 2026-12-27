@@ -71,7 +71,7 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
         </button>
       </div>
       <button disabled={!opened || packing} onClick={(e) => openMenu(e, outs())} title={opened ? "Save the mod, or only your changes, as a VPK" : "Open a VPK first"}>
-        <PackagePlus size={14} /> <span>{packing ? "Writing…" : "Extract to VPK…"}</span>
+        <PackagePlus size={14} /> <span>Extract to VPK…</span>
       </button>
       <div className="side-undo">
         <button disabled={!next.undo && !st?.undo} onClick={() => ask("undo")} title="Undo (Ctrl+Z)">
