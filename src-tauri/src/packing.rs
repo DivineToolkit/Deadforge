@@ -199,15 +199,24 @@ fn unpack_mod(job: &dyn Progress, dir: &str, id: &str, out_dir: &Path, name: &st
 }
 
 /// A mod of the library (its `_000` parts too) as one VPK file.
-#[tauri::command(async)]
-pub fn library_vpk(dir: String, id: String, output: String) -> Result<VpkOut, String> {
-    let src = library_pak(&dir, &id)?;
-    if is_same_file(&src, Path::new(&output)) {
-        return Err("pick another file than the mod itself".into());
+#[tauri::command]
+pub async fn library_vpk<R: Runtime>(app: AppHandle<R>, dir: String, id: String, output: String) -> Result<VpkOut, AppError> {
+    jobs::run(app, EXTRACT, move |_, job| mod_to_vpk(job, &dir, &id, &output)).await
+}
+
+fn mod_to_vpk(job: &dyn Progress, dir: &str, id: &str, output: &str) -> Result<VpkOut, AppError> {
+    let src = library_pak(dir, id)?;
+    if is_same_file(&src, Path::new(output)) {
+        return Err(AppError::user("pick another file than the mod itself"));
     }
-    let v = VpkArchive::open(&src).map_err(|e| e.to_string())?;
-    let files = v.entries().iter().map(|e| v.read(e).map(|b| (e.path().to_owned(), b)).map_err(|x| format!("{}: {x}", e.path()).into()));
-    Ok(write_checked(&(), v.entries().len(), &output, files)?)
+    let v = VpkArchive::open(&src)?;
+    dl_workspace::fits(v.entries().iter().map(|e| (e.path(), e.size())))?;
+    let count = v.entries().len();
+    let files = v.entries().iter().enumerate().map(|(i, e)| {
+        job.go_on(i, count, e.path())?;
+        Ok((e.path().to_owned(), v.read(e).map_err(|x| format!("{}: {x}", e.path()))?))
+    });
+    write_checked(job, count, output, files)
 }
 
 #[tauri::command]
@@ -454,6 +463,36 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_of_the_library_goes_into_one_vpk_as_a_job() {
+        let f = Files::new();
+        let (addons, out) = (f.addons(), f.0.join("out"));
+        std::fs::create_dir_all(&out).unwrap();
+        mod_of(&addons.join("pak07_dir.vpk"), 5);
+        let to = out.join("x.vpk");
+        std::fs::write(&to, "old").unwrap();
+        let h = Harness::new();
+        let args = json!({ "dir": addons, "id": "pak07_dir.vpk", "output": to });
+
+        let (r, events) = job_of(&h, "library_vpk", args.clone(), true);
+        assert_eq!((error(r).as_str(), ended(&events)), ("Cancelled.", (0, 5, "cancelled")));
+        for n in 1..=5 {
+            let e = mod_to_vpk(&StopAt(n), addons.to_str().unwrap(), "pak07_dir.vpk", to.to_str().unwrap()).err().unwrap();
+            assert_eq!(e, AppError::cancelled(), "after {n}");
+        }
+        assert_eq!((std::fs::read(&to).unwrap(), names(&out)), (b"old".to_vec(), vec!["x.vpk".to_string()]));
+
+        let (r, events) = job_of(&h, "library_vpk", args.clone(), false);
+        assert_eq!((&r.ok()["files"], ended(&events)), (&json!(5), (5, 5, "done")));
+
+        let made = std::fs::read(&to).unwrap();
+        claim_most(&addons.join("pak07_dir.vpk"));
+        let (r, events) = job_of(&h, "library_vpk", args, false);
+        assert_eq!(error(r), format!("the VPK data is {} bytes, the game reads at most {}", 5 * i64::from(i32::MAX), u32::MAX));
+        assert_eq!(ended(&events), (0, 0, "failed"), "no file was read");
+        assert_eq!((std::fs::read(&to).unwrap(), names(&out)), (made, vec!["x.vpk".to_string()]));
+    }
+
+    #[test]
     fn too_much_for_a_vpk_is_refused_before_a_file_is_read() {
         let f = Files::new();
         let big = f.0.join("mods").join("big_dir.vpk");
@@ -475,14 +514,14 @@ mod tests {
         let o = write_checked(&(), 2, &format!("{dir}/pak07_dir.vpk"), files.into_iter().map(Ok)).unwrap();
         assert_eq!(o.files, 2);
         // A mod of the library: as one VPK, and as files.
-        let c = library_vpk(dir.clone(), "pak07_dir.vpk".into(), format!("{dir}/copy.vpk")).unwrap();
+        let c = mod_to_vpk(&(), &dir, "pak07_dir.vpk", &format!("{dir}/copy.vpk")).unwrap();
         assert_eq!(c.files, 2);
         let out = unpack_mod(&(), &dir, "pak07_dir.vpk", &d, "My: mod?").unwrap();
         assert_eq!(std::fs::read(Path::new(&out.path).join("models/a/b.vmdl_c")).unwrap(), vec![1u8; 5000]);
         let again = unpack_mod(&(), &dir, "pak07_dir.vpk", &d, "My: mod?").unwrap();
         assert_ne!(out.path, again.path, "never into a folder that exists");
         assert!(unpack_mod(&(), &dir, "../pak07_dir.vpk", &d, "x").is_err());
-        assert!(library_vpk(dir.clone(), "pak07_dir.vpk".into(), format!("{dir}/pak07_dir.vpk")).is_err());
+        assert!(mod_to_vpk(&(), &dir, "pak07_dir.vpk", &format!("{dir}/pak07_dir.vpk")).is_err());
         assert!(open_link("https://example.com".into()).is_err());
         assert!(write_checked(&(), 0, &format!("{dir}/none.vpk"), std::iter::empty::<Result<(String, Blob), AppError>>()).is_err());
         std::fs::remove_dir_all(&d).unwrap();
