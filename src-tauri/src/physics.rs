@@ -650,12 +650,12 @@ pub fn phys_apply(path: String, settings: PhysSettings, state: State<AppState>) 
         Some((bytes, applied)) => {
             let skipped = applied.skipped;
             super::put(&state, of, |e| e.phys_edits.insert(path, PhysEdit { bytes: bytes.into(), settings, skipped }))?;
-            super::held(&state.preview_cache).clear();
+            state.previews.clear();
             Ok(applied)
         }
         None => {
             super::put(&state, of, |e| e.phys_edits.remove(&path))?;
-            super::held(&state.preview_cache).clear();
+            state.previews.clear();
             Ok(PhysApplied { changed: 0, skipped: 0 })
         }
     }
@@ -670,7 +670,7 @@ pub(crate) fn group_ids(bytes: &[u8]) -> Result<Vec<String>, String> {
 #[tauri::command]
 pub fn phys_revert(path: String, state: State<AppState>) -> Result<(), String> {
     super::put(&state, state.mod_no(), |e| e.phys_edits.remove(&path))?;
-    super::held(&state.preview_cache).clear();
+    state.previews.clear();
     Ok(())
 }
 

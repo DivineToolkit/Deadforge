@@ -1,7 +1,7 @@
 //! Getting things out: any files as a VPK of their own, mods of the library as files or one
 //! VPK, models with everything they use; and the cheap data behind thumbnails.
 
-use super::{cached, effect, is_same_file, open_archive, view, view_of, AppState, VpkResolver};
+use super::{effect, is_same_file, open_archive, view, view_of, AppState, VpkResolver};
 use dl_preview::ModelSession;
 pub(crate) use dl_workspace::game_path;
 use dl_workspace::{Blob, Kind};
@@ -193,7 +193,7 @@ pub fn extractor_vpk(paths: Vec<String>, output: String, state: State<AppState>)
 /// A model with small textures, for its thumbnail. Does not push models out of the viewer's cache.
 #[tauri::command(async)]
 pub fn model_thumb_glb(path: String, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
-    if let Some(p) = cached(&state, &path) {
+    if let Some(p) = state.previews.get(&path) {
         return Ok(tauri::ipc::Response::new(p.glb.clone()));
     }
     // Without a mod it is the game's.

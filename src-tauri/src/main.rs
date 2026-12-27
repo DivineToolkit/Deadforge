@@ -29,6 +29,7 @@ mod panorama;
 mod particle_edit;
 mod phys_add;
 mod physics;
+mod previews;
 mod saves;
 mod select;
 mod stock;
@@ -56,9 +57,7 @@ struct AppState {
     /// The model currently open in the viewer window.
     session: Mutex<Option<Arc<Prepared>>>,
     /// Models built ahead of time (or shown before), so the viewer opens them at once.
-    preview_cache: Mutex<Vec<(String, Arc<Prepared>)>>,
-    /// Models being built right now (so two asks don't build one twice).
-    preview_building: Mutex<std::collections::BTreeSet<String>>,
+    previews: previews::Previews<Prepared>,
     /// Model the viewer window should show when it starts.
     viewer_target: Mutex<Option<String>>,
     /// Voiceline index of the open VPK (built on first use).
@@ -666,7 +665,7 @@ fn texture_alpha<R: tauri::Runtime>(
         let p = dl_preview::patch_alpha(&orig, &png, picture.as_deref(), None).map_err(|e| e.to_string())?;
         let edit = TexEdit { picture, given, alpha: true, ..TexEdit::new(p.vtex_c.into(), p.transparent) };
         put(&state, of, |e| e.tex_edits.insert(path.clone(), edit))?;
-        held(&state.preview_cache).clear();
+        state.previews.clear();
         let _ = app.emit_to("viewer", "textures-changed", ()); // the viewer may not be open
         let written = vec![path.clone()];
         return Ok(TexAlpha {
@@ -690,7 +689,7 @@ fn texture_alpha<R: tauri::Runtime>(
     let copies = v.below(Kind::Texture, &path).map(|m| material_picture_textures(&m)).unwrap_or_default().into_iter().skip(1);
     let copies = copies.filter(|t| own.contains(t)).filter_map(|t| e.tex_edits.get(&t).map(|x| (t.clone(), x.clone()))).collect();
     let written = put(&state, of, |e| store_patch(e, &path, mp, picture, copies))?;
-    state.preview_cache.lock().unwrap().clear();
+    state.previews.clear();
     let _ = app.emit_to("viewer", "textures-changed", ()); // the viewer may not be open
     Ok(TexAlpha { texture, outline, width, height, png_width, png_height, transparent, written })
 }
@@ -756,7 +755,7 @@ fn texture_image<R: tauri::Runtime>(
             let also = copies.iter().map(|(p, _)| p.clone()).collect();
             let written = put(&state, of, |e| store_patch(e, &path, mp, Some(png.into()), copies))?;
             let material = written.contains(&path).then_some(path);
-            held(&state.preview_cache).clear();
+            state.previews.clear();
             let _ = app.emit_to("viewer", "textures-changed", ());
             return Ok(TexImage { texture, also, skipped, width, height, png_width, png_height, png_alpha: true, transparent, material, written });
         }
@@ -792,7 +791,7 @@ fn texture_image<R: tauri::Runtime>(
             give(e, &path, &texture, p, x);
         }
     })?;
-    state.preview_cache.lock().unwrap().clear();
+    state.previews.clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(TexImage {
         texture,
@@ -978,7 +977,7 @@ fn texture_revert<R: tauri::Runtime>(
         }
         Ok(())
     })?;
-    held(&state.preview_cache).clear();
+    state.previews.clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(())
 }
@@ -1014,68 +1013,36 @@ fn edited(v: &View, path: &str) -> bool {
     }
 }
 
-const PREVIEW_CACHE: usize = 4;
-
-fn cached(state: &AppState, path: &str) -> Option<Arc<Prepared>> {
-    let mut c = state.preview_cache.lock().unwrap();
-    let i = c.iter().position(|(p, _)| p == path)?;
-    let hit = c.remove(i);
-    let out = hit.1.clone();
-    c.push(hit); // most recent last
-    Some(out)
-}
-
 /// Decode a model and build its textured mesh, keeping the result for the viewer.
 fn prepare(state: &State<AppState>, path: &str) -> Result<Arc<Prepared>, String> {
-    if let Some(p) = cached(state, path) {
-        return Ok(p);
-    }
-    let v = view(state)?;
-    let kept = state.cache.model(path, v.layers(), &|p| edited(&v, p));
-    let clips = clips_of_model(state, v.layers(), path);
-    let p = Arc::new(if let Some((mut summary, glb)) = kept {
-        summary.add_clips(path, &clips);
-        Prepared { path: path.to_string(), session: Default::default(), summary, glb }
-    } else {
+    state.previews.once(path, || {
+        let v = view(state)?;
+        let kept = state.cache.model(path, v.layers(), &|p| edited(&v, p));
+        let clips = clips_of_model(state, v.layers(), path);
+        if let Some((mut summary, glb)) = kept {
+            summary.add_clips(path, &clips);
+            return Ok(Arc::new(Prepared { path: path.to_string(), session: Default::default(), summary, glb }));
+        }
         let bytes = v.current(path).map_err(|e| e.to_string())?;
         let src = VpkResolver(v);
         let mut session = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
         session.add_clips(&clips);
         let summary = session.summary(&src);
         let glb = session.glb(&src, 1024).map_err(|e| e.to_string())?;
-        Prepared { path: path.to_string(), session: Arc::new(session).into(), summary, glb }
-    });
-    let mut c = state.preview_cache.lock().unwrap();
-    c.retain(|(k, _)| k != path);
-    c.push((path.to_string(), p.clone()));
-    while c.len() > PREVIEW_CACHE {
-        c.remove(0);
-    }
-    Ok(p)
+        Ok(Arc::new(Prepared { path: path.to_string(), session: Arc::new(session).into(), summary, glb }))
+    })
 }
 
 /// A model's details for an inline preview (built once, shared with the viewer window).
 #[tauri::command(async)]
 fn model_preview(path: String, state: State<AppState>) -> Result<dl_preview::SessionSummary, String> {
-    wait_built(&state, &path);
     Ok(prepare(&state, &path)?.summary.clone())
 }
 
 /// The textured mesh of `path` (bind pose) for an inline preview.
 #[tauri::command(async)]
 fn model_preview_glb(path: String, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
-    wait_built(&state, &path);
     Ok(tauri::ipc::Response::new(prepare(&state, &path)?.glb.clone()))
-}
-
-/// When the model is being built ahead of time, wait for that instead of building it twice.
-fn wait_built(state: &State<AppState>, path: &str) {
-    for _ in 0..600 {
-        if !held(&state.preview_building).contains(path) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
 }
 
 #[derive(Serialize)]
@@ -1132,31 +1099,12 @@ fn vpk_overview(state: State<AppState>) -> Result<VpkOverview, String> {
 #[tauri::command(async)]
 fn model_prepare<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String, state: State<AppState>) {
     ensure_viewer_window(&app, false);
-    if cached(&state, &path).is_some() {
-        return;
-    }
-    let Some(_building) = Building::start(&state.preview_building, &path) else { return };
     let _ = prepare(&state, &path);
-}
-
-/// A model being built; no longer so when dropped, after a panic too.
-struct Building<'a>(&'a Mutex<std::collections::BTreeSet<String>>, &'a str);
-impl<'a> Building<'a> {
-    fn start(all: &'a Mutex<std::collections::BTreeSet<String>>, path: &'a str) -> Option<Self> {
-        let new = held(all).insert(path.to_string());
-        new.then(|| Self(all, path))
-    }
-}
-impl Drop for Building<'_> {
-    fn drop(&mut self) {
-        held(self.0).remove(self.1);
-    }
 }
 
 /// Open a model for the viewer window: decode it and list its clips and materials.
 #[tauri::command(async)]
 fn model_open(path: String, state: State<AppState>) -> Result<dl_preview::SessionSummary, String> {
-    wait_built(&state, &path);
     let p = prepare(&state, &path)?;
     *state.session.lock().unwrap() = Some(p.clone());
     Ok(p.summary.clone())
@@ -1189,7 +1137,6 @@ fn model_opening_glb(path: String, game: bool, state: State<AppState>) -> Result
         s.add_clips(&s.opening().map(|o| o.file).into_iter().collect::<Vec<_>>());
         (v, Arc::new(s))
     } else {
-        wait_built(&state, &path);
         let p = prepare(&state, &path)?;
         if p.summary.opening.as_ref().is_none_or(|o| o.index.is_none()) {
             return Ok(tauri::ipc::Response::new(Vec::new()));
@@ -1315,7 +1262,7 @@ fn open_mod(state: &AppState, path: String, game_path: Option<String>, discard: 
     *state.vpk.lock().unwrap() = Some(Arc::new(layers));
     clear_voice(state); // index belongs to the old archive
     *edits = Edits::default(); // edits belong to the old VPK
-    state.preview_cache.lock().unwrap().clear();
+    state.previews.clear();
     extra::clear_history(state);
     *held(&state.replaced) = None;
     Ok(result)
@@ -2378,7 +2325,7 @@ fn repair_menu_cameras(layers: &Layers, state: &AppState, of: u64, model: &str) 
             }
         }
         dropped = retune_physics(state, of, &[model.to_string()]);
-        held(&state.preview_cache).clear();
+        state.previews.clear();
     }
     let report = CameraReport { changed: r.repaired, skipped: r.skipped, unread: r.unread, error: None };
     ((report != CameraReport::default()).then_some(report), dropped)
@@ -2969,7 +2916,7 @@ fn anim_revert(graph: Option<String>, state: State<AppState>) -> Result<Vec<Stri
         })?;
         // Physics built on a repaired model follows it back.
         let notes = retune_physics(&state, of, &repaired);
-        held(&state.preview_cache).clear();
+        state.previews.clear();
         return Ok(notes);
     };
     put(&state, of, |e| {
@@ -3824,7 +3771,7 @@ fn model_replace<R: tauri::Runtime>(
         e.model_edits.insert(target, edit);
         Ok(dropped)
     })?;
-    state.preview_cache.lock().unwrap().clear();
+    state.previews.clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(ModelReplaced { info, dropped })
 }
@@ -3854,7 +3801,7 @@ fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec
         }
         Ok(dropped)
     })?;
-    state.preview_cache.lock().unwrap().clear();
+    state.previews.clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(dropped)
 }
@@ -3892,7 +3839,7 @@ fn read_opened_again(state: &AppState, cur: &Arc<Layers>, path: &std::path::Path
         *held(&state.replaced) = None;
     }
     archive_changed(state);
-    held(&state.preview_cache).clear();
+    state.previews.clear();
     Ok(true)
 }
 
@@ -4442,17 +4389,6 @@ mod store_tests {
         assert_eq!(super::some_of(&["a"]), "a");
         assert_eq!(super::some_of(&["a", "b", "c"]), "a, b, c");
         assert_eq!(super::some_of(&["a", "b", "c", "d", "e"]), "a, b, c and 2 more");
-    }
-
-    #[test]
-    fn a_model_whose_building_panics_is_not_waited_for() {
-        let all = std::sync::Mutex::new(std::collections::BTreeSet::new());
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _b = super::Building::start(&all, "m/a.vmdl_c").unwrap();
-            assert!(super::Building::start(&all, "m/a.vmdl_c").is_none(), "one at a time");
-            panic!("a broken model");
-        }));
-        assert!(r.is_err() && super::held(&all).is_empty());
     }
 
     #[test]

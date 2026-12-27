@@ -53,7 +53,7 @@ fn restored(s: &AppState, mut v: Edits) -> Edits {
             rebuild_all_events(&mut v, &l, || events_map(s, &l));
         }
     }
-    held(&s.preview_cache).clear();
+    s.previews.clear();
     v
 }
 
