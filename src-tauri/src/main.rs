@@ -3206,6 +3206,10 @@ fn library_toggle<R: tauri::Runtime>(app: tauri::AppHandle<R>, dir: String, id: 
         }
         format!("{name} was not turned {what}: it could not be read after the move ({e}). {}.", told_back(&stay))
     })?;
+    // Before the save is there, so no other window takes it in between.
+    if open {
+        extra::hold_moved(&state, &now);
+    }
     let along = extra::save_goes_along(&was, &now);
     if open {
         extra::save_moved(&state, save, &now);

@@ -3020,3 +3020,29 @@ fn random_switches_tear_no_mod_and_lose_no_byte() {
     }
     assert!(moved > 200 && refused > 20 && joined > 20, "{moved} {refused} {joined}");
 }
+
+/// Another window is refused the saves where the mod is now: this one took them along.
+#[test]
+fn a_window_that_has_a_mods_saves_has_them_where_the_mod_moves_to() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    mute(&h, LINE);
+    h.call("edits_save", json!({})).ok();
+    // As another Deadforge would ask for them.
+    let free = |mod_at: &Path| {
+        let dir = crate::extra::save_dir_for(mod_at);
+        let name = format!("{}.lock", dir.file_name().unwrap().to_str().unwrap());
+        let lock = dir.parent().unwrap().parent().unwrap().join("locks").join(name);
+        std::fs::File::options().read(true).create(true).append(true).open(lock).unwrap().try_lock().is_ok()
+    };
+    assert!(!free(&pak));
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    assert!(!free(&off), "another window could save over them unseen");
+    assert!(free(&pak));
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    assert!(!free(&pak) && free(&off));
+}

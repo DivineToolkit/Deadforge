@@ -263,6 +263,18 @@ fn hold_saves(s: &AppState, dir: &Path, opened: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The open mod moves to `now`: a window that has its saves takes them there too, so no other one writes them unseen.
+pub fn hold_moved(s: &AppState, now: &Path) {
+    if held(&s.history.hold).is_none() {
+        return;
+    }
+    if hold_saves(s, &save_dir_for(now), now).is_err() {
+        // Another has them there: what it saves is asked about.
+        *held(&s.history.hold) = None;
+        s.history.save_known.store(false, Ordering::Relaxed);
+    }
+}
+
 /// The folder of the save for the mod at `vpk`, whether that file is there now or not.
 pub fn save_dir_for(vpk: &Path) -> PathBuf {
     let vpk = &super::modzip::stable(vpk);
