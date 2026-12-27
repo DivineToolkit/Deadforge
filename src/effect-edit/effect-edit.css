@@ -79,6 +79,9 @@
 .fxe-spots li > .fxe-three { display: inline-grid; width: calc(100% - 52px); vertical-align: middle; }
 .fxe-spots .fxe-acts { width: 48px; margin-left: 2px; justify-content: flex-end; vertical-align: middle; }
 .fxe-spots .efx-mini { width: 20px; height: 20px; }
+.fxe-formula { margin: 0 0 6px; font-size: 12.5px; overflow-wrap: anywhere; }
+.fxe-group-head { margin: 8px 0 2px; font-size: 12px; font-weight: 600; }
+.fxe-shape { flex: none; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 4px; fill: currentColor; }
 .fxe-plain { width: 100%; }
 .fxe-plain .efx-open.on b { color: var(--accent); }
 .fxe-plain-look { flex: none; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 4px; }

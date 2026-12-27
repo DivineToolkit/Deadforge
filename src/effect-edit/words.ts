@@ -41,12 +41,48 @@ export function attributes(now: number): [number, string][] {
   return [...new Set([...all, now])].sort((a, b) => a - b).map((n) => [n, attributeName(n)]);
 }
 
+/** Choices whose names say too little. */
+const CHOICES: Record<string, string> = {
+  PARTICLE_SET_REPLACE_VALUE: "put in its place",
+  PARTICLE_SET_SCALE_INITIAL_VALUE: "multiply the value at birth",
+  PARTICLE_SET_ADD_TO_INITIAL_VALUE: "add to the value at birth",
+  PARTICLE_SET_RAMP_CURRENT_VALUE: "add this much each second",
+  PARTICLE_SET_SCALE_CURRENT_VALUE: "multiply the value now",
+  PARTICLE_SET_ADD_TO_CURRENT_VALUE: "add to the value now",
+  SCALAR_EXPRESSION_ADD: "first + second",
+  SCALAR_EXPRESSION_SUBTRACT: "first − second",
+  SCALAR_EXPRESSION_MUL: "first × second",
+  SCALAR_EXPRESSION_DIVIDE: "first ÷ second",
+  SCALAR_EXPRESSION_INPUT_1: "only the first",
+  SCALAR_EXPRESSION_MIN: "the smaller one",
+  SCALAR_EXPRESSION_MAX: "the larger one",
+  SCALAR_EXPRESSION_MOD: "the rest of first ÷ second",
+  SCALAR_EXPRESSION_EQUAL: "1 when they are equal",
+  SCALAR_EXPRESSION_GT: "1 when the first is more",
+  SCALAR_EXPRESSION_LT: "1 when the first is less",
+  VECTOR_EXPRESSION_ADD: "first + second",
+  VECTOR_EXPRESSION_SUBTRACT: "first − second",
+  VECTOR_EXPRESSION_MUL: "first × second",
+  VECTOR_EXPRESSION_DIVIDE: "first ÷ second",
+  VECTOR_EXPRESSION_INPUT_1: "only the first",
+  VECTOR_EXPRESSION_MIN: "the smaller numbers",
+  VECTOR_EXPRESSION_MAX: "the larger numbers",
+  VECTOR_EXPRESSION_CROSSPRODUCT: "square to both (cross product)",
+  VECTOR_EXPRESSION_LERP: "a blend of both",
+  VECTOR_FLOAT_EXPRESSION_DOTPRODUCT: "how alike they point (dot product)",
+  VECTOR_FLOAT_EXPRESSION_DISTANCE: "the distance between them",
+  VECTOR_FLOAT_EXPRESSION_DISTANCESQR: "the distance, squared",
+  VECTOR_FLOAT_EXPRESSION_INPUT1_LENGTH: "the length of the first",
+  VECTOR_FLOAT_EXPRESSION_INPUT1_LENGTHSQR: "the length of the first, squared",
+  VECTOR_FLOAT_EXPRESSION_INPUT1_NOISE: "smooth noise at the first",
+};
+
 /** Choices without the start they share: "ALPHA", "BLEND_ADD" as "alpha", "blend add". Ones the engine only counts with are left out. */
 export function choiceNames(choices: string[], now?: Choice): [string, string][] {
   const words = choices.map((c) => c.split("_"));
   let shared = 0;
   if (words.length > 1) while (words.every((w) => w.length > shared + 1 && w[shared] === words[0][shared])) shared++;
-  const all = choices.map((c, i): [string, string] => [c, words[i].slice(shared).join(" ").toLowerCase()]);
+  const all = choices.map((c, i): [string, string] => [c, CHOICES[c] ?? words[i].slice(shared).join(" ").toLowerCase()]);
   return all.filter(([c, name]) => c === now || !["invalid", "count", "uninitialized"].includes(name));
 }
 
@@ -212,7 +248,7 @@ export function brief(v: Value): string {
     case "float":
       return digits(v.value);
     case "choice":
-      return String(v.choice).toLowerCase().replace(/_/g, " ");
+      return CHOICES[v.choice] ?? String(v.choice).toLowerCase().replace(/_/g, " ");
     case "vector":
       return v.value.map(digits).join(", ");
     case "color":
