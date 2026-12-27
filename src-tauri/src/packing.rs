@@ -11,7 +11,7 @@ pub(crate) use dl_workspace::game_path;
 use dl_workspace::{Blob, Scratch};
 use s2_vpk::{VpkArchive, VpkError};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Runtime, State};
 
@@ -246,20 +246,33 @@ pub fn open_link(which: String) -> Result<(), String> {
 }
 
 /// Game models and everything they use, as one VPK (from the Extractor's game files).
-#[tauri::command(async)]
-pub fn extractor_vpk(paths: Vec<String>, output: String, state: State<AppState>) -> Result<VpkOut, String> {
-    not_opened(&output, &state)?;
-    let l = super::extra::extractor(&state)?;
-    if is_same_file(Path::new(&output), l.top().dir_path()) {
-        return Err("pick another file: that is the game's own".into());
+#[tauri::command]
+pub async fn extractor_vpk<R: Runtime>(app: AppHandle<R>, paths: Vec<String>, output: String) -> Result<VpkOut, AppError> {
+    jobs::run(app, EXTRACT, move |state, job| models_to_vpk(state, job, &paths, &output)).await
+}
+
+fn models_to_vpk(state: &State<AppState>, job: &dyn Progress, paths: &[String], output: &str) -> Result<VpkOut, AppError> {
+    not_opened(output, state)?;
+    let l = super::extra::extractor(state)?;
+    if is_same_file(Path::new(output), l.top().dir_path()) {
+        return Err(AppError::user("pick another file: that is the game's own"));
     }
-    // One model at a time; what several use goes in once.
-    let mut seen = std::collections::HashSet::new();
-    let files = paths.iter().flat_map(|p| match dl_model::model_swap::gather(p, p, |x| l.read(x).ok()) {
-        Ok(g) => g.files.into_iter().filter(|(f, _)| seen.insert(f.clone())).map(Ok).collect(),
-        Err(e) => vec![Err(format!("{p}: {e}").into())],
+    // First only which files, one model at a time; what several use goes in once.
+    let mut seen = HashSet::new();
+    let mut list: Vec<(String, u64)> = Vec::new();
+    for p in paths {
+        let gathered = dl_model::model_swap::gather(p, p, |x| job.go_on(0, 0, x).ok().and_then(|()| l.read(x).ok()));
+        // Stopped: what it gathered is not all.
+        job.go_on(0, 0, p)?;
+        let files = gathered.map_err(|e| format!("{p}: {e}"))?.files.into_iter();
+        list.extend(files.map(|(f, b)| (f, b.len() as u64)).filter(|(f, _)| seen.insert(f.clone())));
+    }
+    dl_workspace::fits(list.iter().map(|(p, size)| (p.as_str(), *size)))?;
+    let files = list.iter().enumerate().map(|(i, (p, _))| {
+        job.go_on(i, list.len(), p)?;
+        Ok((p.clone(), l.read(p).map_err(|e| format!("{p}: {e}"))?))
     });
-    Ok(write_checked(&(), 0, &output, files)?)
+    write_checked(job, list.len(), output, files)
 }
 
 // ---- Thumbnails -----------------------------------------------------------------------------
@@ -490,6 +503,44 @@ mod tests {
         assert_eq!(error(r), format!("the VPK data is {} bytes, the game reads at most {}", 5 * i64::from(i32::MAX), u32::MAX));
         assert_eq!(ended(&events), (0, 0, "failed"), "no file was read");
         assert_eq!((std::fs::read(&to).unwrap(), names(&out)), (made, vec!["x.vpk".to_string()]));
+    }
+
+    /// A compiled file that names `uses`.
+    fn compiled(uses: &[&str]) -> Vec<u8> {
+        use s2_resource::{rerl, FourCC, ResourceBuf};
+        let mut buf = ResourceBuf::new(0);
+        buf.push(FourCC::RERL, rerl::write(&uses.iter().map(|n| rerl::ExtRef::named(n)).collect::<Vec<_>>())).unwrap();
+        buf.push(FourCC::DATA, vec![0u8; 8]).unwrap();
+        buf.encode()
+    }
+
+    #[test]
+    fn game_models_go_into_a_vpk_with_what_they_use() {
+        let f = Files::new();
+        let out = f.0.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let model = |n: &str| (format!("models/{n}.vmdl_c"), compiled(&["materials/x.vmat"]));
+        f.game(vec![model("a"), model("b"), ("materials/x.vmat_c".into(), compiled(&["materials/x.vtex"])), ("materials/x.vtex_c".into(), compiled(&[]))]);
+        let h = Harness::new();
+        h.call("extractor_open", json!({ "path": f.game_vpk() })).ok();
+        let (to, both) = (out.join("x_dir.vpk"), ["models/a.vmdl_c", "models/b.vmdl_c"].map(String::from));
+        let args = |paths: &[String]| json!({ "paths": paths, "output": to });
+
+        // The first event comes while the files are gathered.
+        let (r, events) = job_of(&h, "extractor_vpk", args(&both), true);
+        assert_eq!((error(r).as_str(), ended(&events)), ("Cancelled.", (0, 0, "cancelled")));
+        for n in 0..=4 {
+            let e = models_to_vpk(&h.state(), &StopAt(n), &both, to.to_str().unwrap()).err().unwrap();
+            assert_eq!(e, AppError::cancelled(), "after {n}");
+        }
+        let missing = [both[0].clone(), "models/none.vmdl_c".into()];
+        let (r, _) = job_of(&h, "extractor_vpk", args(&missing), false);
+        assert_eq!(error(r), "models/none.vmdl_c: models/none.vmdl_c: not found in the source");
+        assert!(names(&out).is_empty());
+
+        let (r, events) = job_of(&h, "extractor_vpk", args(&both), false);
+        assert_eq!((&r.ok()["files"], ended(&events)), (&json!(4), (4, 4, "done")));
+        assert_eq!(names(&out), ["x_dir.vpk"]);
     }
 
     #[test]
