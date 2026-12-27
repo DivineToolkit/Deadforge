@@ -155,7 +155,10 @@ impl Pool {
         let task: Task = Box::new(move || {
             let made = match catch_unwind(AssertUnwindSafe(f)) {
                 Ok(r) => r.map_err(Into::into),
-                Err(panic) => Err(broke(panic.downcast_ref::<&str>().copied().or(panic.downcast_ref::<String>().map(String::as_str)).unwrap_or("panic"))),
+                // The panic hook wrote it to the log, with its place.
+                Err(panic) => {
+                    Err(broke(panic.downcast_ref::<&str>().copied().or(panic.downcast_ref::<String>().map(String::as_str)).unwrap_or("panic")).already_logged())
+                }
             };
             // Nobody waits any more when the command was dropped.
             let _ = out.try_send(made);
@@ -166,7 +169,7 @@ impl Pool {
 }
 
 fn broke(cause: impl std::fmt::Display) -> AppError {
-    AppError::internal(format!("Deadforge could not finish this: {cause}"))
+    AppError::internal("Deadforge could not finish this.").because(cause)
 }
 
 /// The pool every thumbnail is drawn on: one core stays for the rest of the app.
@@ -298,10 +301,20 @@ mod tests {
     }
 
     #[test]
+    fn a_panic_is_not_written_to_the_log_again_on_its_way_to_the_page() {
+        let e = tauri::async_runtime::block_on(Pool::new(1).run(|| -> Result<(), String> { panic!("boom") })).unwrap_err();
+        let text = crate::logging::heard(|| {
+            serde_json::to_string(&e).unwrap();
+            serde_json::to_string(&AppError::refused("another fault")).unwrap();
+        });
+        assert!(!text.contains("could not finish") && text.contains("another fault"), "{text}");
+    }
+
+    #[test]
     fn a_panic_in_a_worker_is_an_error_and_the_thread_lives_on() {
         let pool = Pool::new(1);
         let e = tauri::async_runtime::block_on(pool.run(|| -> Result<(), String> { panic!("boom") })).unwrap_err();
-        assert_eq!((e.kind(), e.to_string().as_str()), (ErrorKind::Internal, "Deadforge could not finish this: boom"));
+        assert_eq!((e.kind(), e.to_string().as_str(), e.cause()), (ErrorKind::Internal, "Deadforge could not finish this.", Some("boom")));
         assert_eq!(tauri::async_runtime::block_on(pool.run(|| Ok::<_, String>(1))), Ok(1));
         let e = tauri::async_runtime::block_on(run_blocking(|| Err::<(), _>("no VPK open"))).unwrap_err();
         assert_eq!(e.to_string(), "no VPK open");

@@ -22,12 +22,13 @@ pub struct AppError {
     text: String,
     kind: ErrorKind,
     cause: Option<String>,
+    logged: bool,
 }
 
 #[cfg_attr(not(test), expect(dead_code, reason = "used as commands are converted"))]
 impl AppError {
     pub fn new(kind: ErrorKind, text: impl Into<String>) -> AppError {
-        AppError { text: text.into(), kind, cause: None }
+        AppError { text: text.into(), kind, cause: None, logged: false }
     }
 
     pub fn user(text: impl Into<String>) -> AppError {
@@ -51,6 +52,12 @@ impl AppError {
         self
     }
 
+    /// The log has it already: it is not written a second time.
+    pub fn already_logged(mut self) -> AppError {
+        self.logged = true;
+        self
+    }
+
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
@@ -62,7 +69,10 @@ impl AppError {
 
 impl AppError {
     /// Writes it to the log under a reference of its own.
-    fn log(&self) {
+    pub fn log(&self) {
+        if self.logged {
+            return;
+        }
         static NEXT: AtomicU32 = AtomicU32::new(1);
         let (kind, cause) = (self.kind, self.cause.as_deref().unwrap_or(""));
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
