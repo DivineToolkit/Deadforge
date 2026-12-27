@@ -13,7 +13,7 @@ import { drawnAlike, textureKey, type Colors, type Plan } from "./plan";
 const MOST = 1024;
 const frame = () => new Promise(requestAnimationFrame);
 
-type Shown = { plan: Plan; info: JointInfo; textures: (TexturePacket | null)[]; models: (PiecePacket[] | null)[] };
+type Shown = { plan: Plan; info: JointInfo; textures: (TexturePacket | null)[]; models: (PiecePacket[] | null)[]; /** Nothing was drawn since the plan was opened. */ empty: boolean };
 
 export class Side {
   readonly scene: EffectScene;
@@ -44,7 +44,7 @@ export class Side {
     try {
       const { textures, models } = await this.load(session, info, old);
       if (!live()) return this.drop(session);
-      const next = { plan, info, textures, models };
+      const next = { plan, info, textures, models, empty: (old?.empty ?? true) && !info.probe?.most_drawn };
       const p = new Player((from, count) => fetchFrames(session, from, count, this.scene.view()));
       const stage = {
         load: () => void ((old && drawnAlike(old, next)) || this.scene.load(info, textures, models)),
@@ -52,7 +52,7 @@ export class Side {
         aim: this.scene.aim.bind(this.scene),
       };
       const from = old && (lead() ?? this.player);
-      await enter(stage, p, info.probe, from && old && momentOf(from, old.info.probe), (was) => changeEffect(session, { seeded: false, shown: was.shown }), frame, live);
+      await enter(stage, p, info.probe, from && old && momentOf(from, old.info.probe, old), (was) => changeEffect(session, { seeded: false, shown: was.shown }), frame, live);
       if (!live()) return this.drop(session);
       this.close();
       [this.shown, this.player] = [next, p];

@@ -4,9 +4,10 @@ import type { Probe } from "./info";
 import type { Frame } from "./packet";
 import type { Player } from "./player";
 
-/** What was showing: seconds into the effect, frames a second, and whether it ran. `empty`: it draws nothing at any time. */
+/** What was showing: seconds into the effect, frames a second, and whether it ran. `empty`: nothing was drawn since it was opened. */
 export type Moment = { shown: number; rate: number; playing: boolean; empty: boolean };
-export const momentOf = (p: Player, probe: Probe | null): Moment => ({ shown: p.shown, rate: p.rate, playing: p.playing, empty: !probe?.most_drawn });
+/** `was`: the moment before the last edit. An effect that drew before has a view somebody may have chosen. */
+export const momentOf = (p: Player, probe: Probe | null, was?: Pick<Moment, "empty"> | null): Moment => ({ shown: p.shown, rate: p.rate, playing: p.playing, empty: (was?.empty ?? true) && !probe?.most_drawn });
 
 /** Goes on with the changed effect where it was; false when that is too far on, so that it starts over. */
 export async function follow(p: Player, rate: number | undefined, send: (shown: number) => Promise<Changed>, live: () => boolean): Promise<boolean> {

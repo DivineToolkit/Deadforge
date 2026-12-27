@@ -262,7 +262,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
     });
     return () => {
       live = false;
-      if (player.current) moment.current = momentOf(player.current, info.probe);
+      if (player.current) moment.current = momentOf(player.current, info.probe, was);
       player.current = wish.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

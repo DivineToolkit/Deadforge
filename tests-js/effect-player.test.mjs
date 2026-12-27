@@ -167,6 +167,12 @@ test("only opening an effect moves the view; an edited one shows its first frame
     await enter(s, new Player(b.fetch), after, momentOf(old, before), (w) => answers(b, 10)(w.shown), settle, always);
     assert.deepEqual(s.did, did);
   }
+  // The only part that draws goes off and comes back: the view was chosen by then.
+  const off = momentOf(old, none, momentOf(old, ring));
+  assert.deepEqual([off.empty, momentOf(old, none, momentOf(old, none)).empty], [false, true]);
+  s = stage();
+  await enter(s, new Player(b.fetch), ring, off, (w) => answers(b, 10)(w.shown), settle, always);
+  assert.deepEqual(s.did, ["load", 0]);
   // Another one was opened meanwhile.
   s = stage();
   await enter(s, new Player(b.fetch), null, was, (w) => answers(b, 4000)(w.shown), settle, () => false);
