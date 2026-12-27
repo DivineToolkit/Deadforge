@@ -1,5 +1,5 @@
 /** Bumped when the app gets a new look that everybody should see once. */
-export const LOOK = 2;
+export const LOOK = 3;
 
 /**
  * Stored settings from before the current look: they get its theme and corners once. What is

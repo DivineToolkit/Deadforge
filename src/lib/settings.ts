@@ -3,6 +3,7 @@ import { LOOK, withNewLook } from "./look";
 
 /** App themes: id, name, a few words, and the swatch colors shown in Settings. */
 export const THEMES: { id: string; name: string; blurb: string; swatch: [string, string, string] }[] = [
+  { id: "purple", name: "Dark purple", blurb: "Purple on black", swatch: ["#08060c", "#6a2bc2", "#b98cff"] },
   { id: "sandbox", name: "Sandbox", blurb: "Light panels and menu blue", swatch: ["#eceff1", "#0c74c4", "#ffffff"] },
   { id: "celestial", name: "Celestial", blurb: "The divine skin theme", swatch: ["#0b0a0f", "#783cb5", "#c084fc"] },
   { id: "deadlock", name: "Deadlock", blurb: "Brass, copper and old paper", swatch: ["#100d09", "#b8692e", "#e8c27a"] },
@@ -59,7 +60,7 @@ export type Settings = {
 };
 
 const DEFAULTS: Settings = {
-  theme: "sandbox",
+  theme: "purple",
   backdrop: "cycle",
   look: LOOK,
   density: "comfortable",
@@ -93,7 +94,7 @@ const listeners = new Set<() => void>();
 /** Put the theme, size and motion settings on the page. */
 export function applySettings(s: Settings = current) {
   const el = document.documentElement;
-  el.dataset.theme = THEMES.some((t) => t.id === s.theme) ? s.theme : "sandbox";
+  el.dataset.theme = THEMES.some((t) => t.id === s.theme) ? s.theme : "purple";
   el.dataset.density = s.density === "compact" ? "compact" : "comfortable";
   el.dataset.corners = s.corners === "sharp" ? "sharp" : "round";
   el.style.setProperty("zoom", String(Math.min(1.25, Math.max(0.85, s.scale))));

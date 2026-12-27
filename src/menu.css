@@ -2,7 +2,8 @@
    picture with plain white lines over it, and pages as flat panels in front of the blurred picture.
    Loaded last. */
 
-:root { --bar: 52px; --ink: rgba(0,0,0,.62); }
+:root { --bar: 52px; --ink: rgba(0,0,0,.62); --glow: var(--lilac); }
+html[data-theme="sandbox"] { --glow: #ffe17a; }
 
 /* ---------- backdrop ---------- */
 .backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: #10161b; }
@@ -12,6 +13,15 @@
 .backdrop:not(.menu) .backdrop-pic { filter: blur(12px) brightness(.72); transition: none; }
 .backdrop.menu::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.6), rgba(0,0,0,.3) 34%, transparent 62%); }
 @keyframes bd-drift { from { transform: scale(1.01); } to { transform: scale(1.1) translate(-1.4%, 1%); } }
+
+/* Dark purple: the same scenes, in purple and black. */
+html[data-theme="purple"] .backdrop.menu .backdrop-pic { filter: brightness(.62) contrast(1.12); }
+html[data-theme="purple"] .backdrop.menu .backdrop-pic:first-child { filter: brightness(.3) contrast(1.25); }
+html[data-theme="purple"] .backdrop:not(.menu) .backdrop-pic { filter: blur(12px) brightness(.2); }
+html[data-theme="purple"] .backdrop::before { content: ""; position: absolute; inset: 0; z-index: 1; background: #57309a; mix-blend-mode: color; }
+html[data-theme="purple"] .backdrop.menu::after { z-index: 2; background: linear-gradient(90deg, rgba(5,3,9,.8), rgba(5,3,9,.4) 38%, transparent 70%), linear-gradient(0deg, rgba(5,3,9,.7), transparent 45%); }
+html[data-theme="purple"] .bar { background: rgba(7,5,11,.92); }
+html[data-theme="purple"] .mm-box { background: rgba(9,6,15,.82); }
 
 /* ---------- the window ---------- */
 .shell { position: relative; flex-direction: column; }
@@ -32,9 +42,9 @@ html .shell .mm-item {
   font: inherit; font-size: 20px; line-height: 27px; font-weight: 700; letter-spacing: -.3px; text-align: left; text-transform: none;
   text-shadow: 0 1px 2px rgba(0,0,0,.75), 0 0 12px var(--ink); max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-html .shell .mm-item:hover { background: none; color: #ffe17a; box-shadow: none; }
+html .shell .mm-item:hover { background: none; color: var(--glow); box-shadow: none; }
 html .shell .mm-item:active { transform: none; }
-html .shell .mm-item:focus-visible { outline: 2px solid #ffe17a; outline-offset: 0; }
+html .shell .mm-item:focus-visible { outline: 2px solid var(--glow); outline-offset: 0; }
 .mm-file { font-weight: 500; opacity: .85; }
 .mm-side { width: 300px; flex: none; align-self: flex-end; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .mm-box { background: rgba(8,14,19,.76); border-radius: 4px; padding: 12px; color: #fff; }
@@ -55,10 +65,10 @@ html .shell .mm-row:hover { background: rgba(255,255,255,.14); box-shadow: none;
 .bar { position: relative; z-index: 2; flex: none; height: var(--bar); display: flex; align-items: center; gap: 12px; padding: 0 12px; background: rgba(10,15,19,.86); color: #fff; white-space: nowrap; }
 html .shell .bar button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; min-width: 34px; padding: 0 8px; border: 0; border-radius: 3px; background: none; box-shadow: none; color: #e6ebee; font-size: 13px; text-transform: none; letter-spacing: 0; transform: none; }
 html .shell .bar button:hover:not(:disabled) { background: rgba(255,255,255,.16); color: #fff; }
-html .shell .bar button:focus-visible { outline: 2px solid #ffe17a; }
+html .shell .bar button:focus-visible { outline: 2px solid var(--glow); }
 html .shell .bar .bar-back { flex: none; padding: 0 14px 0 8px; font-size: 14px; font-weight: 700; background: rgba(255,255,255,.12); color: #fff; }
 .bar-pages { display: flex; flex: none; gap: 1px; }
-html .shell .bar .bar-pages button.on { background: #0c74c4; color: #fff; }
+html .shell .bar .bar-pages button.on { background: var(--accent); color: var(--on-accent); }
 .bar-title { flex: none; font-size: 14px; }
 .bar-mod { display: flex; align-items: center; gap: 8px; min-width: 0; margin-left: auto; padding: 4px; }
 .bar-mod:first-child { margin: 0 auto 0 28px; }
@@ -70,8 +80,8 @@ html .shell .bar .bar-pages button.on { background: #0c74c4; color: #fff; }
 .bar-tools { display: flex; align-items: center; gap: 2px; flex: none; }
 html .shell .bar .bar-kofi { color: #ff8f8c; }
 .bar-open { display: inline-flex; margin-left: 6px; }
-html .shell .bar .bar-open button { background: #0c74c4; color: #fff; }
-html .shell .bar .bar-open button:hover { background: #0a83e0; }
+html .shell .bar .bar-open button { background: var(--accent); color: var(--on-accent); }
+html .shell .bar .bar-open button:hover { background: var(--accent-2); color: var(--on-accent); }
 html .shell .bar .bar-open button:first-child { border-radius: 3px 0 0 3px; }
 html .shell .bar .bar-open button:last-child { border-radius: 0 3px 3px 0; min-width: 26px; padding: 0 5px; border-left: 1px solid rgba(255,255,255,.3); }
 html .shell .bar .gc-status { width: 164px; flex: none; margin: 0; flex-direction: column; align-items: stretch; gap: 3px; }
