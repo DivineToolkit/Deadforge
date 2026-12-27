@@ -42,9 +42,12 @@ struct Line {
     d: Deps,
 }
 
+/// Each item's place, length and what it was made from.
+type Items = HashMap<String, (u64, u32, Deps)>;
+
 #[derive(Default)]
 struct Store {
-    items: HashMap<String, (u64, u32, Deps)>,
+    items: Items,
     read: Option<File>,
 }
 
@@ -243,6 +246,25 @@ fn cut_head<T: serde::de::DeserializeOwned>(b: &[u8]) -> Option<(T, &[u8])> {
     Some((serde_json::from_slice(b.get(4..4 + n)?).ok()?, &b[4 + n..]))
 }
 
+/// Writes `items`, which are in `old`, to a new data file and its index, and says where they are there.
+fn copy_used(old: &File, items: &Items, data: &Path, index: &Path) -> std::io::Result<Items> {
+    let mut data = std::io::BufWriter::new(File::create(data)?);
+    let mut index = std::io::BufWriter::new(File::create(index)?);
+    let (mut end, mut out) = (0, HashMap::new());
+    for (k, (o, l, d)) in items {
+        let Some(b) = read_at(old, *o, *l as usize) else { continue };
+        data.write_all(&b)?;
+        let line = Line { k: k.clone(), o: end, l: *l, d: d.clone() };
+        serde_json::to_writer(&mut index, &line)?;
+        index.write_all(b"\n")?;
+        end += u64::from(*l);
+        out.insert(line.k, (line.o, line.l, line.d));
+    }
+    data.flush()?;
+    index.flush()?;
+    Ok(out)
+}
+
 impl Cache {
     fn config(&self) -> Config {
         let mut c = held(&self.config);
@@ -370,29 +392,24 @@ impl Cache {
             return Ok(());
         }
         let err = |e: std::io::Error| format!("could not tidy the cache: {e}");
-        let Some(old) = s.read.take() else { return Ok(()) };
+        let Some(old) = s.read.as_ref() else { return Ok(()) };
         let (nd, ni) = (dir.join("data.new"), dir.join("index.new"));
-        let mut data = std::io::BufWriter::new(File::create(&nd).map_err(err)?);
-        let mut index = std::io::BufWriter::new(File::create(&ni).map_err(err)?);
-        let (mut end, mut items) = (0, HashMap::new());
-        for (k, (o, l, d)) in std::mem::take(&mut s.items) {
-            let Some(b) = read_at(&old, o, l as usize) else { continue };
-            data.write_all(&b).map_err(err)?;
-            let line = Line { k, o: end, l, d };
-            serde_json::to_writer(&mut index, &line).map_err(|e| e.to_string())?;
-            index.write_all(b"\n").map_err(err)?;
-            end += u64::from(l);
-            items.insert(line.k, (line.o, line.l, line.d));
-        }
-        data.flush().map_err(err)?;
-        index.flush().map_err(err)?;
-        drop((old, data, index));
+        let left = |e: std::io::Error| {
+            let _ = std::fs::remove_file(&nd);
+            let _ = std::fs::remove_file(&ni);
+            err(e)
+        };
+        let items = copy_used(old, &s.items, &nd, &ni).map_err(&left)?;
+        // Windows replaces no file that is open.
+        s.read = None;
         // The index goes first: without one the data is simply made again.
-        std::fs::remove_file(dir.join("index.txt")).map_err(err)?;
-        std::fs::rename(&nd, dir.join("data.bin")).map_err(err)?;
-        std::fs::rename(&ni, dir.join("index.txt")).map_err(err)?;
+        let placed = std::fs::remove_file(dir.join("index.txt")).and_then(|()| std::fs::rename(&nd, dir.join("data.bin")));
+        if let Err(e) = placed {
+            s.read = File::open(dir.join("data.bin")).ok();
+            return Err(left(e));
+        }
         *s = Store { items, read: File::open(dir.join("data.bin")).ok() };
-        Ok(())
+        std::fs::rename(&ni, dir.join("index.txt")).map_err(err)
     }
 
     fn make_picture(&self, l: &Arc<Layers>, path: &str) -> Result<(), String> {
@@ -876,6 +893,38 @@ mod tests {
             assert!(stopping.join().unwrap() < Duration::from_secs(30));
         });
         assert!(c.begin() && !c.stop.load(Relaxed), "it can start again");
+        drop((c, l));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_tidy_that_fails_leaves_the_cache_as_it_was() {
+        let d = scratch("df_cache_tidy");
+        let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a", b"one")]), None));
+        let get = |c: &Cache| c.get("k", &l, &|_| false);
+        let c = cache_in(&d);
+        c.open_writer().unwrap();
+        c.put("k".into(), b"hello", vec![]).unwrap();
+        *held(&c.writer) = None;
+        // Mostly old data, so it is to be tidied.
+        let folder = d.join("game cache");
+        File::options().write(true).open(folder.join("data.bin")).unwrap().set_len(60 << 20).unwrap();
+        for blocked in ["data.new", "index.new"] {
+            std::fs::create_dir(folder.join(blocked)).unwrap();
+            let c = cache_in(&d);
+            let e = c.open_writer().unwrap_err();
+            assert!(e.starts_with("could not tidy the cache"), "{e}");
+            assert_eq!(get(&c).unwrap(), b"hello");
+            std::fs::remove_dir(folder.join(blocked)).unwrap();
+            assert!(!folder.join("data.new").exists() && !folder.join("index.new").exists());
+        }
+        // The next time it goes through.
+        let c = cache_in(&d);
+        c.open_writer().unwrap();
+        assert_eq!((get(&c).unwrap(), std::fs::metadata(folder.join("data.bin")).unwrap().len()), (b"hello".to_vec(), 5));
+        drop(c);
+        let c = cache_in(&d);
+        assert_eq!(get(&c).unwrap(), b"hello");
         drop((c, l));
         std::fs::remove_dir_all(&d).unwrap();
     }
