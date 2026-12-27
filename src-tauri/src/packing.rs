@@ -2,6 +2,7 @@
 //! VPK, models with everything they use; and the cheap data behind thumbnails.
 
 use super::{effect, is_same_file, open_archive, view, view_of, AppState, VpkResolver};
+use dl_images::{picture, samples::Samples};
 use dl_preview::ModelSession;
 pub(crate) use dl_workspace::game_path;
 use dl_workspace::{Blob, Kind};
@@ -67,7 +68,7 @@ pub fn extract_vpk(paths: Vec<String>, folders: Vec<String>, game: Option<bool>,
     let files = want.into_keys().map(|p| {
         let b = v.current(&p).map_err(|e| format!("{p}: {e}"))?;
         // As in a pack: a larger Panorama image gets its drawn size.
-        let b = crate::panorama::filled(&l, &game_path(&p), &b)?.map_or(b, Blob::from);
+        let b = dl_images::panorama::filled(&l, &game_path(&p), &b)?.map_or(b, Blob::from);
         total += b.len();
         if total > 3_500_000_000 {
             return Err("that is more than 3.5 GB: pick less".to_string());
@@ -205,136 +206,42 @@ pub fn model_thumb_glb(path: String, state: State<AppState>) -> Result<tauri::ip
     Ok(tauri::ipc::Response::new(s.glb(&src, 256).map_err(|e| e.to_string())?))
 }
 
-/// Not worth showing: maps of a material that aren't its colors.
-fn dull(p: &str) -> bool {
-    [
-        "normal",
-        "_rough",
-        "_ao_",
-        "_mask",
-        "metal",
-        "_orm",
-        "_height",
-        "_trans",
-        "_selfillum",
-        "_vmorf",
-        "cubemap",
-        "lightmap",
-        "_noise",
-        "_tint",
-        "/default/",
-        "/dev/",
-        "vtex_test",
-    ]
-    .iter()
-    .any(|x| p.contains(x))
-}
-
-/// Files with what ranks them, best first.
-type Ranked = Vec<((u8, u64), String)>;
-
 /// For each folder in `dir`, a few files to picture it with: its main model, else pictures.
 #[tauri::command(async)]
 pub fn dir_samples(dir: String, game: Option<bool>, state: State<AppState>) -> Result<HashMap<String, Vec<String>>, String> {
     let l = open_archive(&state)?;
-    let pre = if dir.is_empty() { String::new() } else { format!("{}/", dir.trim_matches('/')) };
-    let mut out: HashMap<String, Ranked> = HashMap::new();
-    let mut models: HashMap<String, ((usize, u64), String)> = HashMap::new();
-    let mut see = |p: &str, size: u64| {
-        let Some((name, rest)) = p.strip_prefix(&pre).and_then(|r| r.split_once('/')) else { return };
-        let depth = rest.matches('/').count();
-        let what = if p.ends_with(".vmdl_c") {
-            // The biggest model near the top pictures the folder best; not for a folder of folders.
-            let key = (depth, u64::MAX - size);
-            let better = models.get(name).is_none_or(|(k, _)| key < *k);
-            if depth <= 1 && better && !p.contains("gib") && !p.contains("ragdoll") {
-                models.insert(name.to_string(), (key, p.to_string()));
-            }
-            1
-        } else if p.ends_with(".vtex_c") && !dull(p) {
-            u8::from(!p.contains("_color") && !p.contains("/images/")) * 2
-        } else if p.ends_with(".vpcf_c") {
-            3
-        } else if p.ends_with(".vmat_c") && !dull(p) {
-            4
-        } else {
-            return;
-        };
-        let key = (what + 5 * depth.min(8) as u8, u64::MAX - size);
-        let v = out.entry(name.to_string()).or_default();
-        if v.iter().any(|x| x.1 == p) {
-            return;
-        }
-        if v.len() < 4 || v[3].0 > key {
-            v.truncate(3);
-            v.push((key, p.to_string()));
-            v.sort();
-        }
-    };
+    let mut samples = Samples::of(&dir);
     for e in l.top().entries() {
-        see(e.path(), e.size());
+        samples.see(e.path(), e.size());
     }
     if game == Some(true) {
         for (_, e) in l.entries() {
-            see(e.path(), e.size());
+            samples.see(e.path(), e.size());
         }
     }
-    let mut out: HashMap<String, Vec<String>> = out.into_iter().map(|(k, v)| (k, v.into_iter().map(|x| x.1).collect())).collect();
-    for (name, (_, p)) in models {
-        out.insert(name, vec![p]);
-    }
-    Ok(out)
+    Ok(samples.into_map())
 }
 
 /// An image of the opened mod as a PNG (base64 data URL) at `max` size. `original` = without your changes.
 #[tauri::command(async)]
 pub fn image_png(path: String, original: bool, max: Option<u32>, state: State<AppState>) -> Result<String, String> {
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
     let v = view(&state)?;
     let bytes = if original { v.below(Kind::Texture, &path) } else { v.current(&path) }.map_err(|e| e.to_string())?;
-    let p = dl_preview::texture_to_png(&bytes, max.unwrap_or(4096)).map_err(|e| format!("{path}: {e}"))?;
-    Ok(format!("data:image/png;base64,{}", STANDARD.encode(&p.png)))
+    Ok(picture::url(&path, &bytes, max.unwrap_or(4096))?)
 }
 
 /// Save one image as a PNG file.
 #[tauri::command(async)]
 pub fn image_save(path: String, out: String, state: State<AppState>) -> Result<(), String> {
     let bytes = view(&state)?.current(&path).map_err(|e| e.to_string())?;
-    let p = dl_preview::texture_to_png(&bytes, 8192).map_err(|e| format!("{path}: {e}"))?;
-    std::fs::write(&out, p.png).map_err(|e| format!("{out}: {e}"))
+    Ok(picture::save(&path, &bytes, &out)?)
 }
 
 /// Save images as PNG files in a folder. Returns how many were saved.
 #[tauri::command(async)]
 pub fn images_save(paths: Vec<String>, dir: String, state: State<AppState>) -> Result<usize, String> {
     let v = view(&state)?;
-    let mut used = std::collections::HashSet::new();
-    let mut n = 0;
-    let mut last = None;
-    for path in &paths {
-        let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".vtex_c");
-        let stem = ["_psd", "_png", "_tga"].iter().find_map(|x| stem.strip_suffix(x)).unwrap_or(stem);
-        let mut name = stem.to_string();
-        let mut k = 2;
-        // Never over a file that is already there.
-        while !used.insert(name.clone()) || Path::new(&dir).join(format!("{name}.png")).exists() {
-            name = format!("{stem}_{k}");
-            k += 1;
-        }
-        let done = v
-            .current(path)
-            .map_err(|e| e.to_string())
-            .and_then(|b| dl_preview::texture_to_png(&b, 8192).map_err(|e| e.to_string()))
-            .and_then(|p| std::fs::write(Path::new(&dir).join(format!("{name}.png")), p.png).map_err(|e| e.to_string()));
-        match done {
-            Ok(()) => n += 1,
-            Err(e) => last = Some(format!("{path}: {e}")),
-        }
-    }
-    match last {
-        Some(e) if n == 0 => Err(e),
-        _ => Ok(n),
-    }
+    Ok(picture::save_all(&paths, &dir, |path| v.current(path).map_err(|e| e.to_string()))?)
 }
 
 #[cfg(test)]

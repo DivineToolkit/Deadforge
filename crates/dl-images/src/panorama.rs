@@ -1,13 +1,14 @@
 //! Panorama draws an image at the size the game's styles and layouts record for it, unless the texture carries a fill
 //! size of its own.
 
+use crate::ImageError;
 use s2_texture::Texture;
 use s2_vpk::Layers;
 
 /// `bytes` with a fill size of its own size when it is a Panorama texture larger than the game's copy on a side: without
 /// it Panorama keeps the size the game's styles record and shows only the top-left part. `None` when it needs none; an image whose game copy cannot be checked gets its own size.
 // Inline pictures are left alone: a PNG_DXT5 one carries its own size, the others are not checked in game.
-pub(crate) fn filled(layers: &Layers, path: &str, bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
+pub fn filled(layers: &Layers, path: &str, bytes: &[u8]) -> Result<Option<Vec<u8>>, ImageError> {
     if !(path.starts_with("panorama/") && path.ends_with(".vtex_c")) {
         return Ok(None);
     }
@@ -19,7 +20,7 @@ pub(crate) fn filled(layers: &Layers, path: &str, bytes: &[u8]) -> Result<Option
     }
     let game = if layers.opened_game() { Some(layers.top()) } else { layers.base() };
     // The game's copy cannot be checked (no game, unreadable, unparsable): the image's own size fills it whole.
-    let own = || tex.with_fill_size(h.width, h.height).map(Some).map_err(|e| format!("{path}: the image cannot be given its size: {e}"));
+    let own = || tex.with_fill_size(h.width, h.height).map(Some).map_err(|e| ImageError::Size { path: path.into(), why: e.to_string() });
     let Some(game) = game else { return own() };
     let Some(entry) = game.get(path) else { return Ok(None) };
     let Ok(stock) = game.read(entry) else { return own() };
@@ -38,7 +39,7 @@ mod tests {
     use super::*;
     use s2_vpk::VpkArchive;
 
-    fn fill_resized(layers: &Layers, files: &mut [(String, Vec<u8>)]) -> Result<(), String> {
+    fn fill_resized(layers: &Layers, files: &mut [(String, Vec<u8>)]) -> Result<(), ImageError> {
         for (path, bytes) in files.iter_mut() {
             if let Some(f) = filled(layers, path, bytes)? {
                 *bytes = f;
@@ -99,6 +100,19 @@ mod tests {
         let got: Vec<_> = files.iter().map(|(_, b)| fill(b)).collect();
         assert_eq!(got, [Some((8, 6)), None, None, None]);
         assert_eq!(s2_texture::Texture::parse(&files[0].1).unwrap().pixels(), &[255; 8 * 6 * 4][..]);
+        drop(layers);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_sized_texture_keeps_its_bytes() {
+        let d = std::env::temp_dir().join(format!("df-panorama-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let mod_vpk = d.join("pak02_dir.vpk");
+        s2_vpk::write_vpk(&mod_vpk, &[("readme.txt".to_string(), b"x".to_vec())]).unwrap();
+        let layers = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), None);
+        let got = filled(&layers, "panorama/images/a_psd.vtex_c", &bgra(8, 6)).unwrap().unwrap();
+        assert_eq!((got.len(), crc32fast::hash(&got)), (404, 47_058_424));
         drop(layers);
         let _ = std::fs::remove_dir_all(&d);
     }

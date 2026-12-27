@@ -28,7 +28,6 @@ mod install_tests;
 mod modzip;
 mod moves;
 mod packing;
-mod panorama;
 mod particle_edit;
 mod phys_add;
 mod physics;
@@ -39,6 +38,7 @@ mod stock;
 mod torn;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use dl_images::panorama;
 use dl_preview::ModelSession;
 use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
