@@ -8,7 +8,7 @@ use serde::Serialize;
 use tauri::State;
 
 use super::effect_names::Omit;
-use super::error::AppError;
+use super::error::{AppError, ErrorKind};
 use super::game::{mark, Mark};
 use super::jobs::Progress;
 use super::{backups, effect_copy, effect_names, extra, held, is_same_file, is_zero, jobs, modzip, open_archive, saves, stock, AppState, EditCounts};
@@ -540,6 +540,7 @@ fn pack_into_addons(
     let save_dir = extra::save_dir_for(&opened);
     let save = saves::sum(&save_dir);
     let seen = stamp(&out);
+    let (kept, known) = (backups::of(&out), held(&state.packed).get(&out).cloned());
     let backup = keep_backup(state, &out, base)?;
     let mut late = Vec::new();
     let original = if base { backup.clone().map(Into::into) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
@@ -557,6 +558,18 @@ fn pack_into_addons(
     };
     let place = |tmp: &std::path::Path| backups::put_over(tmp, &out, seen, &mut late).map_err(|e| format!("{}: {e}", out.display()));
     let wrote = write_pack_noted(job, &out, &layers, edits, only_edits, omit, note, place);
+    let new = backup.as_ref().map(std::path::PathBuf::from).filter(|b| !kept.contains(b));
+    // Stopped: the file is still there, so the copy just made of it is one too many.
+    let stopped = wrote.as_ref().is_err_and(|e| e.kind() == ErrorKind::Cancelled);
+    if let Some(copy) = new.filter(|_| stopped && seen.is_some() && stamp(&out) == seen) {
+        if std::fs::remove_file(copy).is_ok() {
+            let mut packed = held(&state.packed);
+            match known {
+                Some(w) => packed.insert(out.clone(), w),
+                None => packed.remove(&out),
+            };
+        }
+    }
     let (files, edited, bytes) = wrote.map_err(|e| if late.is_empty() { e } else { backups::with_late(e.into(), &late).into() })?;
     held(&state.packed).insert(out.clone(), Packed { stamp: stamp(&out), mine: true, backup: backup.clone() });
     if replacing_opened {

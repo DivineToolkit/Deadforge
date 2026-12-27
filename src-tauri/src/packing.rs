@@ -648,11 +648,20 @@ mod tests {
             assert_eq!(events[0]["kind"], kind);
             assert_eq!(std::fs::read(to).unwrap(), old, "{cmd}");
             assert!(leftovers(to.parent().unwrap()).is_empty(), "{cmd}");
+            assert_eq!(crate::backups::of(to), Vec::<PathBuf>::new(), "{cmd}");
             let (r, events) = job_of(&h, cmd, args, false);
             assert_eq!((&r.ok()["files"], ended(&events)), (&json!(5), (5, 5, "done")), "{cmd}");
             assert_ne!(std::fs::read(to).unwrap(), old, "{cmd}");
             assert!(leftovers(to.parent().unwrap()).is_empty(), "{cmd}");
         }
+        // A copy that was there before the stopped one stays.
+        let pak = f.addons().join("pak06_dir.vpk");
+        mod_of(&pak, 3);
+        let copy = pak.with_file_name("pak06_dir.vpk.bak");
+        std::fs::copy(&pak, &copy).unwrap();
+        let (r, _) = job_of(&h, "test_in_game", json!({ "name": "pak06_dir.vpk", "launch": false }), true);
+        assert_eq!((error(r).as_str(), crate::backups::of(&pak)), ("Cancelled.", vec![copy]));
+
         let old = std::fs::read(&zip).unwrap();
         let e = crate::install::export_zip(&h.state(), &StopZip, zip.display().to_string(), None, None, None).err().unwrap();
         assert_eq!((e, std::fs::read(&zip).unwrap() == old), (AppError::cancelled(), true));
