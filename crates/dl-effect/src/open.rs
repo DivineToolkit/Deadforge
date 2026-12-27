@@ -124,7 +124,8 @@ fn uncompared<'a, S: Iterator<Item = &'a Surface>>(surfaces: impl Fn() -> S, in_
 
 /// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
 fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: usize, first: usize) -> Opened {
-    let mut lists = program.lists(file);
+    let clothless: Vec<usize> = program.models().into_iter().filter(|(_, s)| s.cloth && !stock.may_have_cloth(s)).map(|(i, _)| i).collect();
+    let mut lists = program.lists(file, &clothless);
     let now = up_to_date(file);
     let mut renderers = Vec::new();
     let mut props = Props::default();
@@ -1020,6 +1021,12 @@ impl<'a> Stock<'a> {
             paints.push(surface.map_err(|e| faults.push((PartState::About, e))).ok());
         }
         Some(Dressed { number, figure, paints, clips: None })
+    }
+
+    /// Whether a model that it may draw has cloth, or cannot be read.
+    fn may_have_cloth(&self, s: &ModelSettings) -> bool {
+        let has = |m: &String| self.files.read(&compiled(m)).map_or(true, |b| figure::has_cloth(&b));
+        s.point.is_some() || s.models.iter().flatten().any(has)
     }
 
     /// What a model renderer draws with; `skin` is what its file has for that.

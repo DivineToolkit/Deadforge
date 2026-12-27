@@ -57,6 +57,11 @@ fn pieces(model: &Model<'_>) -> s2_model::Result<Vec<(Piece, Vec<Draw>)>> {
     Ok(out)
 }
 
+/// A model that cannot be read counts as one with cloth.
+pub(crate) fn has_cloth(vmdl: &[u8]) -> bool {
+    Model::parse(vmdl).and_then(|m| m.fe_model_unchecked()).map_or(true, |cloth| cloth.is_some())
+}
+
 fn middle(low: [f32; 3], high: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|k| (low[k] + high[k]) / 2.0)
 }

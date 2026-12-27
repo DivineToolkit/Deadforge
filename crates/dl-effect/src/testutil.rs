@@ -133,6 +133,18 @@ fn material_with(shader: &str, ints: &[(&str, i64)], textures: &[(&str, &str)], 
     buf.encode()
 }
 
+/// A model without meshes; `cloth` is what its physics hold for that.
+pub fn model(cloth: Node) -> Vec<u8> {
+    let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    let physics = obj(vec![("m_pFeModel", cloth)]);
+    let control = obj(vec![("embedded_meshes", arr(Vec::new())), ("embedded_physics", obj(vec![("phys_data_block", int(0))]))]);
+    let mut buf = ResourceBuf::new(1);
+    for (kind, root) in [(FourCC::PHYS, physics), (FourCC::CTRL, control), (FourCC::DATA, obj(vec![("m_name", s("m.vmdl"))]))] {
+        buf.push(kind, Document::new(header, root).encode().unwrap()).unwrap();
+    }
+    buf.encode()
+}
+
 /// The effect at [`PATH`] beside the texture [`GLOW`].
 pub fn files(members: Vec<(&str, Node)>) -> Arc<Memory> {
     Arc::new(Memory(BTreeMap::from([(PATH.to_owned(), effect(members)), (format!("{GLOW}_c"), texture())])))

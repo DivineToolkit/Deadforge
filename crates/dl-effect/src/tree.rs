@@ -49,7 +49,7 @@ struct Glance {
 fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
     let file = ParticleFile::read(&files.read(path)?).map_err(|e| format!("{path} cannot be read: {e}"))?;
     let program = Program::build(&file).map_err(|e| format!("{path} cannot be run: {e}"))?;
-    let mut lists = program.lists(&file);
+    let mut lists = program.lists(&file, &[]);
     let drawers = program.drawers();
     let solids: Vec<usize> = program.solids().collect();
     if let Some(l) = lists.last_mut() {

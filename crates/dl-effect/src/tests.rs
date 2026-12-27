@@ -1015,6 +1015,30 @@ fn what_follows_a_model_that_moves_is_only_about_right() {
 }
 
 #[test]
+fn cloth_is_left_out_only_where_a_model_has_some() {
+    let said = |models: &[&str], more: Vec<(&'static str, Node)>| {
+        let list = models.iter().map(|m| obj(vec![("m_model", res(m))])).collect();
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Renderers");
+        let own = [("m_bAnimated", yes()), ("m_bEnableClothSimulation", yes()), ("m_ModelList", arr(list))];
+        m.push(("m_Renderers", arr(vec![class("C_OP_RenderModels", own.into_iter().chain(more).collect())])));
+        let mut all = Arc::try_unwrap(files(m)).ok().unwrap();
+        let null = Node::new(WireType::Null, Val::None);
+        // Cloth that cannot be read is still cloth.
+        for (name, cloth) in [("bare", null), ("cape", obj(vec![]))] {
+            all.0.insert(format!("models/{name}.vmdl_c"), model(cloth));
+        }
+        let p = open(Arc::new(all)).info.lists.swap_remove(6).parts.swap_remove(0);
+        p.reasons.iter().any(|r| r.contains("m_bEnableClothSimulation"))
+    };
+    let [bare, cape] = ["models/bare.vmdl", "models/cape.vmdl"];
+    assert!(!said(&[bare], vec![]));
+    assert!(said(&[cape], vec![]) && said(&[bare, cape], vec![]) && said(&["models/gone.vmdl"], vec![]));
+    let own = ("m_modelInput", obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(0))]));
+    assert!(said(&[bare], vec![own]), "a control point can name any model");
+}
+
+#[test]
 fn a_model_has_a_turn_among_sprites_when_it_moves_and_is_seen_through() {
     let settings = |own: Vec<(&'static str, Node)>| {
         let mut m = burst(1, GLOW);

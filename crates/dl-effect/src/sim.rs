@@ -304,16 +304,24 @@ impl Program {
         Start::all(self.0.start(Some(configuration.unwrap_or(CONFIGURATION))), on)
     }
 
-    /// The seven lists of `file`, which it was built from, with how each function runs.
-    pub fn lists(&self, file: &ParticleFile) -> Vec<PartList> {
+    /// The seven lists of `file`, which it was built from, with how each function runs. `clothless`: the renderers whose models
+    /// have no cloth.
+    pub fn lists(&self, file: &ParticleFile, clothless: &[usize]) -> Vec<PartList> {
         let functions = &self.0.report().functions;
         let part = |f: &engine::FunctionReport| {
             let index = f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None }).unwrap_or(0);
-            let left = |r: &[engine::Reason]| r.iter().map(reason).collect();
             let (state, reasons) = match &f.state {
                 engine::State::Implemented => (PartState::Exact, Vec::new()),
-                engine::State::Approximate(r) if r.iter().all(is_open) => (PartState::Unsure, left(r)),
-                engine::State::Approximate(r) => (PartState::About, left(r)),
+                engine::State::Approximate(r) => {
+                    let left: Vec<_> =
+                        r.iter().filter(|r| !(is_cloth(r) && clothless.contains(&index) && f.path.to_string().starts_with(List::Renderers.key()))).collect();
+                    let state = match () {
+                        () if left.is_empty() => PartState::Exact,
+                        () if left.iter().all(|r| is_open(r)) => PartState::Unsure,
+                        () => PartState::About,
+                    };
+                    (state, left.into_iter().map(reason).collect())
+                }
                 engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
                 engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
                 _ => (PartState::About, vec!["how well it runs is not known to the preview yet".into()]),
@@ -421,6 +429,11 @@ fn runs(f: &Function<'_>) -> Runs {
         Some(Value::Enum(e)) if e.value == 1 => Runs::After,
         _ => Runs::Always,
     }
+}
+
+/// It matters only for models with cloth.
+fn is_cloth(r: &engine::Reason) -> bool {
+    matches!(r, engine::Reason::Field { field } if field == "m_bEnableClothSimulation")
 }
 
 /// It runs by a rule that nobody proved, rather than differently.
