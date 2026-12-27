@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { setStartsGame, startsGame, watchStartsGame } from "../lib/startChoice";
 import { bringBack, saveEdits, useEditState } from "../lib/edits";
 import { editCall } from "../lib/editCall";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -18,8 +19,8 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   const [err, setErr] = useState<string | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   const name = choice?.name ?? "";
-  // The choice stays: unticked once, the game is not started by surprise later.
-  const [launch, setLaunch] = useState(() => localStorage.getItem("df.launch") !== "0");
+  // Unticked once, the game is not started by surprise later, from this card or another.
+  const launch = useSyncExternalStore(watchStartsGame, startsGame);
   // What the mod is called in the Mod Library: asked every time you pack.
   const [modName, setModName] = useState("");
   const vpk = choice?.vpk;
@@ -222,10 +223,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
             {busy && !zipping ? "Packing…" : launch ? "Pack and start Deadlock" : "Pack into addons"}
           </button>
   <label className="small">
-            <input type="checkbox" checked={launch} onChange={(e) => {
-              setLaunch(e.target.checked);
-              localStorage.setItem("df.launch", e.target.checked ? "1" : "0");
-            }} /> start Deadlock after
+            <input type="checkbox" checked={launch} onChange={(e) => setStartsGame(e.target.checked)} /> start Deadlock after
           </label>
           </div>
           <button className="ghost" disabled={busy || unsaved || nothing} onClick={exportDmm} title={unsaved ? "Save your changes first (Ctrl+S)" : "A .zip with your mod's VPK inside, for Deadlock Mod Manager's Add Local Mod (or to share)"}>
