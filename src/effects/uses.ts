@@ -1,4 +1,5 @@
 // How the game's code plays an effect, from `crates/dl-effect/src/driving.rs`.
+import type { DrivingSet } from "../lib/commands.gen";
 import type { Ability } from "./tree";
 
 export type UseKind =
@@ -6,8 +7,8 @@ export type UseKind =
   | "bullet_impact" | "hit" | "impact" | "explosion" | "ground" | "beam" | "tether" | "preview" | "other";
 /** How the game ends it: nobody does, with its ending, or gone at once. */
 export type Ends = "alone" | "full" | "gone" | "unknown";
-/** A control point that code writes; null keeps the number of the file. `on`: an attachment of the hero that it follows. */
-export type PointSet = { point: number; at: (number | null)[]; on: string | null; what: string; sure: boolean; over: boolean; written: boolean; chosen: boolean };
+/** A control point that code writes, always with three numbers; null: that number is not known, and the file's stays. `on`: an attachment of the hero that it follows. */
+export type PointSet = DrivingSet;
 /** `whole`: its code sets no other point. */
 export type Use = { by: string; field: string; kind: UseKind; ends: Ends; configuration: string | null; sets: PointSet[]; whole: boolean };
 
