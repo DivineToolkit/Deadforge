@@ -92,7 +92,8 @@ impl Ask {
     /// Changes when the bytes at `path` do.
     fn stamp(&self, v: &View, path: &str) -> Result<u64, AppError> {
         match v.layers().get(path) {
-            Some((_, e)) if !v.is_edited(path) => Ok(u64::from(e.crc()) << 32 | (e.size() & 0xffff_ffff)),
+            // Some packers leave the checksum at 0: then the bytes tell pictures apart.
+            Some((_, e)) if !v.is_edited(path) && e.crc() != 0 => Ok(u64::from(e.crc()) << 32 | (e.size() & 0xffff_ffff)),
             _ => Ok(cache::fnv(&self.file(v, path)?)),
         }
     }
