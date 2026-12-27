@@ -1,0 +1,95 @@
+//! What the Voicelines page shows: whose lines, and one page of them.
+
+use std::sync::Arc;
+
+use s2_vpk::{Layers, VpkArchive};
+use serde::Serialize;
+
+use crate::{detect_heroes, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
+
+/// Most lines of one page.
+const MOST_ROWS: usize = 1000;
+
+#[derive(Debug, Serialize)]
+pub struct VoiceInfo {
+    /// Filter choices for the lines currently in scope.
+    pub facets: Facets,
+    /// Every playable hero that has voice events, to pick more from.
+    pub all_heroes: Vec<Facet>,
+    /// The other speakers: shopkeeper, announcers, lines without a hero.
+    pub others: Vec<Facet>,
+    /// Heroes in scope; `None` = all (the opened VPK is the game itself).
+    pub scope: Option<Vec<String>>,
+    /// Heroes found from the opened VPK's own files.
+    pub detected: Vec<String>,
+}
+
+impl VoiceInfo {
+    /// `shown` holds the lines of `full` in scope; `chosen` are the heroes the user picked, if any were.
+    pub fn new(full: &VoiceIndex, shown: &VoiceIndex, chosen: Option<Vec<String>>, playable: &[String], layers: &Layers) -> VoiceInfo {
+        let detected = if layers.has_base() { full.speakers_of(layers.top(), playable) } else { Vec::new() };
+        let scope = layers.has_base().then(|| chosen.unwrap_or_else(|| detected.clone()));
+        let (all_heroes, others) = full.facets().heroes.into_iter().partition(|h| playable.contains(&h.id));
+        VoiceInfo { facets: shown.facets(), all_heroes, others, scope, detected }
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct VoicePage {
+    pub matches: usize,
+    pub rows: Vec<VoiceLine>,
+}
+
+impl VoiceIndex {
+    /// Whose lines a mod has: heroes named in its paths, and other speakers it has clips of.
+    pub fn speakers_of(&self, of: &VpkArchive, playable: &[String]) -> Vec<String> {
+        let mut found = detect_heroes(of.entries().iter().map(|e| e.path()), &self.heroes());
+        let more = self.other_speakers(playable, |c| of.get(c).is_some());
+        found.extend(more.into_iter().filter(|s| !found.contains(s)).collect::<Vec<_>>());
+        found
+    }
+
+    /// The lines shown before anyone chooses: those of the mod's speakers, or all when the game itself is opened.
+    pub fn shown_for(self: &Arc<Self>, layers: &Layers, playable: &[String]) -> Arc<VoiceIndex> {
+        if layers.has_base() {
+            Arc::new(self.only_heroes(&self.speakers_of(layers.top(), playable)))
+        } else {
+            self.clone()
+        }
+    }
+
+    /// The lines that pass `f`, from number `offset` on, and how many there are in all.
+    pub fn page(&self, f: &VoiceFilter, offset: usize, limit: usize) -> VoicePage {
+        let mut page = VoicePage { matches: 0, rows: Vec::new() };
+        for l in self.search(f) {
+            if page.matches >= offset && page.rows.len() < limit.min(MOST_ROWS) {
+                page.rows.push(l.clone());
+            }
+            page.matches += 1;
+        }
+        page
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lines_from_soundevents;
+    use crate::testdata::events;
+    use s2_kv3::Value;
+
+    fn index(lines: usize) -> VoiceIndex {
+        let names: Vec<String> = (0..lines).map(|i| format!("a_line_{i:04}")).collect();
+        let file = events(names.iter().map(|n| (n.as_str(), Value::Object(vec![]))).collect());
+        VoiceIndex::from_lines(lines_from_soundevents(&file, "soundevents/vo/x.vsndevts_c"))
+    }
+
+    #[test]
+    fn a_page_counts_every_line_and_holds_a_thousand_at_most() {
+        let all = index(1005);
+        let page = |offset, limit| all.page(&VoiceFilter::default(), offset, limit);
+        assert_eq!((page(0, 5000).matches, page(0, 5000).rows.len()), (1005, 1000));
+        assert_eq!(page(1000, 200).rows, all.lines()[1000..]);
+        assert_eq!((page(0, 0).matches, page(2000, 10).rows.len()), (1005, 0));
+    }
+}

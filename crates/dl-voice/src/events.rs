@@ -83,6 +83,32 @@ impl EventsMap {
         self.unreadable.iter().filter(move |u| !clips.is_empty() && u.clips.as_ref().is_none_or(|named| clips.iter().any(|c| named.contains(&clip_key(c)))))
     }
 
+    /// Rebuilds the events files that name any of `clips` for the clips in `edited`; refuses when one of them cannot be
+    /// read or rebuilt.
+    pub fn follow<B: AsRef<[u8]>>(&self, layers: &Layers, clips: &BTreeSet<String>, edited: &BTreeMap<String, B>) -> Result<Rebuilt, VoiceError> {
+        if let Some(u) = self.unreadable_naming(clips).next() {
+            let (of, how) =
+                if layers.top().get(&u.file).is_some() { ("the open mod", " Repair that file in the mod, then try again.") } else { ("the game's files", "") };
+            return Err(VoiceError(format!("{} in {of} is broken, so this voice change cannot be made. Nothing was changed.{how} ({})", u.file, u.why)));
+        }
+        self.files_naming(clips).into_iter().map(|f| rebuild(layers, f, edited).map(|now| (f.to_owned(), now))).collect()
+    }
+
+    /// The same for taking edits back, which nothing may stop: a file that cannot be rebuilt goes back to the original.
+    /// Also gives those files.
+    pub fn follow_back<B: AsRef<[u8]>>(&self, layers: &Layers, clips: &BTreeSet<String>, edited: &BTreeMap<String, B>) -> (Rebuilt, Vec<String>) {
+        let mut left: Vec<String> = self.unreadable_naming(clips).map(|u| u.file.clone()).collect();
+        let mut out: Rebuilt = left.iter().map(|f| (f.clone(), None)).collect();
+        for f in self.files_naming(clips) {
+            let now = rebuild(layers, f, edited).unwrap_or_else(|_| {
+                left.push(f.to_owned());
+                None
+            });
+            out.push((f.to_owned(), now));
+        }
+        (out, left)
+    }
+
     pub fn files(&self) -> &[String] {
         &self.files
     }
@@ -90,6 +116,16 @@ impl EventsMap {
     pub fn clips(&self) -> usize {
         self.by_clip.len()
     }
+}
+
+/// Events files by path, each rebuilt; `None` when the original will do.
+pub type Rebuilt = Vec<(String, Option<Vec<u8>>)>;
+
+/// The events file `file` built from its original bytes for the clips in `edited`.
+fn rebuild<B: AsRef<[u8]>>(layers: &Layers, file: &str, edited: &BTreeMap<String, B>) -> Result<Option<Vec<u8>>, VoiceError> {
+    let original = layers.read(file).map_err(|e| VoiceError(format!("{file}: {e}")))?;
+    let read = |p: &str| if layers.contains(p) { layers.read(p).map(Some).map_err(|e| e.to_string()) } else { Ok(None) };
+    update_durations(&original, edited, &read).map_err(|e| VoiceError(format!("{file}: {e}")))
 }
 
 /// Reads a clip that is not edited; `None` when the game does not have it.
@@ -219,6 +255,36 @@ mod tests {
         assert!(naming("sounds/a.vsnd_c").is_empty());
         assert_eq!((naming("sounds/b.vsnd_c"), naming("sounds/c.vsnd_c")), (vec!["s/two.vsndevts_c".to_string()], vec!["s/one.vsndevts_c".to_string()]));
         drop(m);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn files_follow_an_edit_and_a_damaged_one_stops_only_a_new_edit() {
+        let d = std::env::temp_dir().join(format!("df-events-follow-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let line = |c: &str| vec![("x", event(one(c), 1.5))];
+        let files = [
+            ("s/one.vsndevts_c", events(line("sounds/a.vsnd"))),
+            ("s/torn.vsndevts_c", torn_events(line("sounds/b.vsnd"))),
+            ("sounds/a.vsnd_c", clip(1, 44100, -1)),
+        ];
+        s2_vpk::write_vpk(d.join("mod_dir.vpk"), &files.map(|(p, b)| (p.to_string(), b))).unwrap();
+        let layers = Layers::new(s2_vpk::VpkArchive::open(d.join("mod_dir.vpk")).unwrap(), None);
+        let m = EventsMap::build(&layers);
+        let edited = BTreeMap::from([("sounds/a.vsnd_c".to_string(), clip(1, 22050, -1))]);
+        let made = m.follow(&layers, &set(&["sounds/a.vsnd_c"]), &edited).unwrap();
+        assert_eq!((made.len(), made[0].0.as_str(), duration(made[0].1.as_ref().unwrap(), "x")), (1, "s/one.vsndevts_c", Some(0.5)));
+        let both = set(&["sounds/a.vsnd_c", "sounds/b.vsnd_c"]);
+        let why = m.follow(&layers, &both, &edited).unwrap_err().0;
+        assert!(why.starts_with("s/torn.vsndevts_c in the open mod is broken") && why.contains("Repair that file"), "{why}");
+        let torn = ("s/torn.vsndevts_c".to_string(), None);
+        assert_eq!(m.follow_back(&layers, &both, &edited), (vec![torn, made[0].clone()], vec!["s/torn.vsndevts_c".to_string()]));
+        // An edited clip that is no clip: the file goes back to the original.
+        let broken = BTreeMap::from([("sounds/a.vsnd_c".to_string(), vec![1u8])]);
+        assert!(m.follow(&layers, &set(&["sounds/a.vsnd_c"]), &broken).unwrap_err().0.starts_with("s/one.vsndevts_c: sounds/a.vsnd_c: "));
+        let back = m.follow_back(&layers, &set(&["sounds/a.vsnd_c"]), &broken);
+        assert_eq!(back, (vec![("s/one.vsndevts_c".to_string(), None)], vec!["s/one.vsndevts_c".to_string()]));
+        drop(layers);
         let _ = std::fs::remove_dir_all(&d);
     }
 
