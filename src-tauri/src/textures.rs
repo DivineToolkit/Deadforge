@@ -465,3 +465,93 @@ pub(crate) fn texture_revert<R: tauri::Runtime>(
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command_golden::harness::Harness;
+    use crate::creator_tests::{edit, error, open, Files};
+    use serde_json::{json, Value};
+
+    const SKIN: &str = "m/skin.vtex_c";
+    const BARE: &str = "m/bare.vmat_c";
+
+    fn png(alpha: impl Fn(u32) -> u8) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_fn(16, 16, |x, _| image::Rgba([200, 60, 40, alpha(x)])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+
+    fn picture(f: &Files, name: &str, bytes: &[u8]) -> String {
+        let p = f.0.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p.display().to_string()
+    }
+
+    /// The app with a mod of one texture and one material that names none.
+    fn opened(f: &Files) -> Harness {
+        use s2_kv3::{Compression, Document, Guid, Header, Node, Version};
+        let v = s2_kv3::Value::Object(vec![("m_textureParams".into(), s2_kv3::Value::Array(vec![]))]);
+        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+        let mut bare = s2_resource::ResourceBuf::new(1);
+        bare.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap()).unwrap();
+        let skin = s2_texture::png_texture_from(&png(|_| 255), s2_texture::Flags(0)).unwrap();
+        let vpk = f.0.join("mods").join("textures_dir.vpk");
+        s2_vpk::write_vpk(&vpk, &[(SKIN.into(), skin), (BARE.into(), bare.encode())]).unwrap();
+        let h = Harness::new();
+        open(&h, f, &vpk);
+        h
+    }
+
+    #[test]
+    fn the_page_gets_the_reason_as_text() {
+        let f = Files::new();
+        let (whole, junk) = (picture(&f, "whole.png", &png(|_| 255)), picture(&f, "junk.png", b"no"));
+        let h = Harness::new();
+        let give = |h: &Harness, cmd: &str, path: &str, png: &str| error(h.call(cmd, json!({ "path": path, "pngPath": png })));
+        for cmd in ["texture_alpha", "texture_image"] {
+            assert_eq!(give(&h, cmd, SKIN, "gone.png"), "no VPK open", "{cmd}");
+        }
+        for cmd in ["preview_texture", "texture_cards"] {
+            assert_eq!(error(h.call(cmd, json!({ "path": BARE }))), "no VPK open", "{cmd}");
+        }
+        let none = json!({ "picture": false, "picture_files": [], "alpha": false, "transparent": 0.0, "alpha_files": [], "outline": false });
+        assert_eq!(h.call("texture_cards", json!({ "path": SKIN })).ok(), &none);
+
+        let h = opened(&f);
+        let unread = |path: &str| crate::view(&h.state()).unwrap().current(path).unwrap_err().to_string();
+        let (no_texture, no_material) = ("m/none.vtex_c", "m/none.vmat_c");
+        for cmd in ["texture_alpha", "texture_image"] {
+            assert!(give(&h, cmd, SKIN, "gone.png").starts_with("gone.png: "), "{cmd}");
+            assert!(give(&h, cmd, SKIN, &junk).starts_with("Could not read this picture: "), "{cmd}");
+            assert_eq!(give(&h, cmd, no_texture, &whole), format!("{no_texture}: {}", unread(no_texture)), "{cmd}");
+            assert_eq!(give(&h, cmd, no_material, &whole), unread(no_material), "{cmd}");
+        }
+        assert_eq!(error(h.call("texture_cards", json!({ "path": no_material }))), unread(no_material));
+        assert_eq!(give(&h, "texture_image", BARE, &whole), format!("{BARE}: no color texture in this material"));
+        assert!(h.state().edits().is_empty());
+    }
+
+    #[test]
+    fn a_texture_takes_a_picture_and_a_transparency() {
+        let f = Files::new();
+        let (whole, cut) = (picture(&f, "whole.png", &png(|_| 255)), picture(&f, "cut.png", &png(|x| if x < 8 { 0 } else { 255 })));
+        let h = opened(&f);
+        let image = |keep: Option<bool>| edit(&h, "texture_image", json!({ "path": SKIN, "pngPath": whole, "keepShape": keep })).ok().clone();
+        let cards = || h.call("texture_cards", json!({ "path": SKIN })).ok().clone();
+        let picture_reply = |transparent: f32| json!({ "texture": SKIN, "also": [], "width": 16, "height": 16, "png_width": 16, "png_height": 16, "png_alpha": false, "transparent": transparent });
+        assert_eq!(image(None), picture_reply(0.0));
+        let shown = json!({ "picture": true, "picture_files": [SKIN], "alpha": false, "transparent": 0.0, "alpha_files": [], "outline": false });
+        assert_eq!(cards(), shown);
+        let r = edit(&h, "texture_alpha", json!({ "path": SKIN, "pngPath": cut })).ok().clone();
+        let sizes =
+            json!({ "texture": SKIN, "outline": null, "width": 16, "height": 16, "png_width": 16, "png_height": 16, "transparent": 0.5, "written": [SKIN] });
+        assert_eq!(r, sizes);
+        assert_eq!(h.call("texture_edits", json!({})).ok(), &json!([{ "path": SKIN, "transparent": 0.5 }]));
+        // An opaque picture keeps the cut-out unless told not to.
+        assert_eq!((image(None), cards()["alpha"].clone()), (picture_reply(0.5), json!(true)));
+        assert_eq!((image(Some(false)), cards()), (picture_reply(0.0), shown));
+        assert_eq!(edit(&h, "texture_revert", json!({ "paths": [SKIN] })).ok(), &Value::Null);
+        assert_eq!(h.call("texture_edits", json!({})).ok(), &json!([]));
+    }
+}
