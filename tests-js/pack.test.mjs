@@ -110,10 +110,10 @@ test("a pack whose changes were set aside says where they are", () => {
   assert.deepEqual(savedQuestion({ own_pack: { ...own, base: false } }).choices.map((c) => c.id), ["later", "start"]);
 });
 
-test("a pack that another program changed is not called the one that was installed", () => {
+test("a pack that another program changed is not called the one Deadforge made", () => {
   for (const own of [{ has_saved: true, base: true, newer: false }, { has_saved: false, emptied: true, base: true, newer: false }]) {
-    assert.match(savedQuestion({ own_pack: { ...own, at: AT } }).text, /It is the pack Deadforge installed on 22 December/);
-    assert.match(savedQuestion({ own_pack: own }).text, /no note of installing exactly this file: another program may have changed it/);
+    assert.match(savedQuestion({ own_pack: { ...own, at: AT } }).text, /It is the pack Deadforge made on 22 December/);
+    assert.match(savedQuestion({ own_pack: own }).text, /no note of making exactly this file: another program may have changed it/);
   }
 });
 

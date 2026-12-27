@@ -144,7 +144,7 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
   const own = s.own_pack;
   const on = own?.at ? ` on ${when(own.at)}` : "";
   // Without the time there is no note of this very file.
-  const itIs = on ? `It is the pack Deadforge installed${on}.` : "It is a pack with your changes in it, but Deadforge has no note of installing exactly this file: another program may have changed it.";
+  const itIs = on ? `It is the pack Deadforge made${on}.` : "It is a pack with your changes in it, but Deadforge has no note of making exactly this file: another program may have changed it.";
   const start = { id: "start", label: "Start from this file as it is" };
   const notNow = { id: "later", label: "Not now" };
   if (own?.has_saved) {
@@ -171,11 +171,11 @@ function questionOf(s: { unloaded_save?: boolean; other_mod?: boolean; own_pack?
     notNow,
   ];
   if (own && s.unloaded_save) {
-    const text = `You saved changes for the file that was here before. This one is the pack Deadforge installed${on}${from}, and they were not made on it. ${own.base ? "That file is still in your backups: restored, they lie on it, and what this pack has besides is left out. Restore them?" : "Restore them anyway?"}`;
+    const text = `You saved changes for the file that was here before. This one is the pack Deadforge made${on}${from}, and they were not made on it. ${own.base ? "That file is still in your backups: restored, they lie on it, and what this pack has besides is left out. Restore them?" : "Restore them anyway?"}`;
     return { title: "Restore your saved changes?", text, choices: later };
   }
   if (own) {
-    const text = [`It is the pack Deadforge installed${on}${from}.`, ADDS];
+    const text = [`It is the pack Deadforge made${on}${from}.`, ADDS];
     if (own.from) text.push(`To go on with the changes you made, open ${own.from} instead.`);
     return { title: "This file already contains your changes", text: text.join("\n\n"), choices: [{ ...start, primary: true }, notNow] };
   }
