@@ -8,13 +8,22 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
-use super::error::AppError;
-use super::held;
+use super::error::{AppError, ErrorKind};
+use super::{held, AppState};
 
 /// Between two progress events of a job, but for its last step.
 const PACE: Duration = Duration::from_millis(50);
+
+/// How a job went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    Done,
+    Failed,
+    Cancelled,
+}
 
 /// What a job's listener is told.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -26,12 +35,31 @@ pub struct JobEvent {
     pub item: String,
     /// The last event of the job.
     pub over: bool,
+    /// Said with the last event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
 }
 
 /// What a worker reports to between two units of work, and stops on `Break`.
-#[cfg_attr(not(test), expect(dead_code, reason = "no command is a job yet"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "used as commands are converted"))]
 pub trait Progress: Sync {
+    /// `total` is 0 while it is not known.
     fn step(&self, done: usize, total: usize, item: &str) -> ControlFlow<()>;
+
+    /// `step`, for work that ends with an error.
+    fn go_on(&self, done: usize, total: usize, item: &str) -> Result<(), AppError> {
+        if self.step(done, total, item).is_break() {
+            return Err(AppError::cancelled());
+        }
+        Ok(())
+    }
+}
+
+/// Nobody watches, and nobody stops it.
+impl Progress for () {
+    fn step(&self, _: usize, _: usize, _: &str) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
 }
 
 type Running = Arc<Mutex<BTreeMap<u64, Arc<AtomicBool>>>>;
@@ -43,7 +71,6 @@ pub struct Jobs {
     running: Running,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "no command is a job yet"))]
 impl Jobs {
     /// A new job, telling `sink` how far it is. It is over when dropped.
     pub fn start(&self, kind: &'static str, sink: impl Fn(&JobEvent) + Send + Sync + 'static) -> Job {
@@ -51,11 +78,9 @@ impl Jobs {
         let cancel = Arc::new(AtomicBool::new(false));
         held(&self.running).insert(id, cancel.clone());
         tracing::info!(job = id, kind, "job started");
-        Job { id, kind, cancel, running: self.running.clone(), sink: Box::new(sink), last: Mutex::new((None, 0, 0)) }
+        Job { id, kind, cancel, running: self.running.clone(), sink: Box::new(sink), last: Mutex::new((None, 0, 0)), outcome: None }
     }
-}
 
-impl Jobs {
     /// Asks job `id` to stop. `false` when there is no such job any more.
     pub fn cancel(&self, id: u64) -> bool {
         held(&self.running).get(&id).map(|c| c.store(true, Ordering::SeqCst)).is_some()
@@ -70,10 +95,12 @@ pub struct Job {
     sink: Box<dyn Fn(&JobEvent) + Send + Sync>,
     /// When the last event went, and how far the job was at its last step.
     last: Mutex<(Option<Instant>, usize, usize)>,
+    /// Not known when the work broke off.
+    outcome: Option<Outcome>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "no command is a job yet"))]
 impl Job {
+    #[cfg(test)]
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -82,16 +109,28 @@ impl Job {
         self.cancel.load(Ordering::SeqCst)
     }
 
-    fn tell(&self, done: usize, total: usize, item: &str, over: bool) {
-        (self.sink)(&JobEvent { id: self.id, kind: self.kind, done, total, item: item.to_string(), over });
+    /// Ends the job with what its work came to.
+    pub fn end<T>(mut self, made: &Result<T, AppError>) {
+        self.outcome = Some(match made {
+            Ok(_) => Outcome::Done,
+            Err(e) if e.kind() == ErrorKind::Cancelled => Outcome::Cancelled,
+            Err(_) => Outcome::Failed,
+        });
+    }
+
+    fn tell(&self, done: usize, total: usize, item: &str, outcome: Option<Outcome>) {
+        (self.sink)(&JobEvent { id: self.id, kind: self.kind, done, total, item: item.to_string(), over: outcome.is_some(), outcome });
     }
 }
 
 impl Progress for Job {
     fn step(&self, done: usize, total: usize, item: &str) -> ControlFlow<()> {
+        if self.cancelled() {
+            return ControlFlow::Break(());
+        }
         let due = {
             let mut last = held(&self.last);
-            let due = done >= total || last.0.is_none_or(|t| t.elapsed() >= PACE);
+            let due = (total > 0 && done >= total) || last.0.is_none_or(|t| t.elapsed() >= PACE);
             (last.1, last.2) = (done, total);
             if due {
                 last.0 = Some(Instant::now());
@@ -99,7 +138,7 @@ impl Progress for Job {
             due
         };
         if due {
-            self.tell(done, total, item, false);
+            self.tell(done, total, item, None);
         }
         if self.cancelled() {
             ControlFlow::Break(())
@@ -113,8 +152,9 @@ impl Drop for Job {
     fn drop(&mut self) {
         held(&self.running).remove(&self.id);
         let (_, done, total) = *held(&self.last);
-        tracing::info!(job = self.id, done, total, cancelled = self.cancel.load(Ordering::SeqCst), "job over");
-        self.tell(done, total, "", true);
+        let outcome = self.outcome.unwrap_or(Outcome::Failed);
+        tracing::info!(job = self.id, done, total, ?outcome, "job over");
+        self.tell(done, total, "", Some(outcome));
     }
 }
 
@@ -180,13 +220,29 @@ pub fn thumbnails() -> &'static Pool {
 
 /// Runs file or decode work off the threads that answer the page.
 pub async fn run_blocking<T: Send + 'static, E: Into<AppError> + Send + 'static>(f: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, AppError> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(broke)?.map_err(Into::into)
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| broke(e).already_logged())?.map_err(Into::into)
+}
+
+/// Runs `work` as a job the page hears of as `job` events, off the threads that answer it.
+#[cfg_attr(not(test), expect(dead_code, reason = "used as commands are converted"))]
+pub async fn run<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    kind: &'static str,
+    work: impl FnOnce(&State<AppState>, &Job) -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    let page = app.clone();
+    let job = app.state::<Jobs>().start(kind, move |e| drop(page.emit("job", e)));
+    run_blocking(move || {
+        let made = work(&app.state::<AppState>(), &job);
+        job.end(&made);
+        made
+    })
+    .await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::ErrorKind;
     use dl_workspace::Blob;
     use std::sync::atomic::AtomicUsize;
 
@@ -210,6 +266,37 @@ mod tests {
         assert_eq!(told, [(id, 0, 2, "a".into(), false), (id, 2, 2, "b".into(), false), (id, 2, 2, String::new(), true)]);
         assert!(!jobs.cancel(id), "a job that is over is gone");
         assert!(jobs.cancel(other.id()) && other.cancelled());
+    }
+
+    #[test]
+    fn the_last_event_says_how_it_went() {
+        let ended = |made: Option<Result<(), AppError>>| {
+            let events = Arc::new(Mutex::new(Vec::new()));
+            let job = Jobs::default().start("test", heard(&events));
+            let _ = job.step(0, 3, "a");
+            match made {
+                Some(made) => job.end(&made),
+                None => drop(job),
+            }
+            let told = serde_json::to_value(&*held(&events)).unwrap();
+            assert_eq!(told[0], serde_json::json!({ "id": 1, "kind": "test", "done": 0, "total": 3, "item": "a", "over": false }));
+            assert_eq!(told[1]["over"], true);
+            told[1]["outcome"].as_str().unwrap().to_string()
+        };
+        assert_eq!(ended(Some(Ok(()))), "done");
+        assert_eq!(ended(Some(Err(AppError::refused("no")))), "failed");
+        assert_eq!(ended(Some(Err(AppError::cancelled()))), "cancelled");
+        assert_eq!(ended(None), "failed", "a panic drops it");
+    }
+
+    #[test]
+    fn a_stopped_job_tells_no_further_step() {
+        let jobs = Jobs::default();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let job = jobs.start("test", heard(&events));
+        jobs.cancel(job.id());
+        assert_eq!(job.go_on(2, 2, "").unwrap_err().kind(), ErrorKind::Cancelled);
+        assert!(held(&events).is_empty());
     }
 
     /// The pack stops between two files, and leaves the old file and nothing else.
