@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dl_effect_edit::{
-    compiled, plain_textures, stand_in, At, Branch, Choice, Field, FieldView, Files, Fix, FloatIn, Host, Map, On, Op, PartData, Places, PointFix, Saved,
+    compiled, plain_textures, stand_in, At, Branch, Choice, Field, FieldView, Files, Fix, FloatIn, Host, Lasts, Map, On, Op, PartData, Places, PointFix, Saved,
     Session, Source, Starts, Step, Takes, ValueState, VecIn, WholeFile, LEVELS,
 };
 use s2_kv3::same_values;
@@ -762,6 +762,25 @@ fn with_copy(game: &Game, host: &str, from: &str) -> (dl_effect_edit::CopyPlan, 
         ended = ends(host, &With(game, all));
     }
     (plan, [ends(host, game), without, ended])
+}
+
+#[test]
+#[ignore = "plays effects of the installed game"]
+fn an_effect_that_goes_on_is_offered_an_end_in_the_place_of_one_that_ends() {
+    let (game, names) = game();
+    let find = |name: &str| names.iter().find(|n| n.ends_with(&format!("/{name}.vpcf_c"))).unwrap_or_else(|| panic!("{name}"));
+    let mut bad = Vec::new();
+    for new in ["inferno_incendiary_ground", "inferno_incendiary_ground_edge", "ice_beam_solid_tgt"].map(find) {
+        let format = ParticleFile::read(&game.read(new).unwrap()).unwrap().format();
+        for old in ["kelvin_ice_grenade_explode_v2", "inferno_fire_bomb_explode", "shiv_dash_impact"].map(find) {
+            let s = stand_in(new, old, &[], &game).unwrap();
+            println!("{new} ({format}) for {old}: {:?}, {:?}", s.lasts, s.end);
+            if s.lasts != Lasts::Longer || s.end.is_none() {
+                bad.push((new, old));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 #[test]

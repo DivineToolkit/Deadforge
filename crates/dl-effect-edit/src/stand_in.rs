@@ -9,6 +9,7 @@ use serde::Serialize;
 use crate::copy::{load, Branch};
 use crate::ending::{ends_by, host_ends, way, End, SHORTEST};
 use crate::refusal::Refusal;
+use crate::session::read;
 use crate::{compiled, Files};
 
 /// What the game puts at a point, as far as the old effect and the game's data say.
@@ -88,7 +89,8 @@ pub fn stand_in(new: &str, old: &str, sets: &[i64], files: &dyn Files) -> Result
 }
 
 fn end_of(path: &str, seconds: f64, files: &dyn Files) -> Option<End> {
-    let first = ParticleFile::read(&files.read(path)?).ok()?;
+    // Read in the current format, or no part goes in.
+    let first = read(&files.read(path)?).ok()?;
     let whole = |first: &ParticleFile| {
         let one = |n: &str| if compiled(n) == path { Some(first.clone()) } else { ParticleFile::read(&files.read(&compiled(n))?).ok() };
         Effect::load(path.trim_end_matches("_c"), one, EffectLimits::default()).ok()

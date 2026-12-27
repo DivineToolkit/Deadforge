@@ -135,6 +135,11 @@ fn it_is_told_which_points_are_given_and_how_long_it_lasts() {
     let s = stand_in(NEW, PATH, &[3], &m).unwrap();
     assert_eq!((s.lasts, s.end.map(|e| e.way)), (Lasts::Longer, Some(Way::Fade)));
     assert_eq!(stand_in(PATH, NEW, &[], &m).unwrap().lasts, Lasts::Shorter);
+    // The same of a file in an older format, as some of the game's are.
+    let now = m.0[NEW].clone();
+    m.0.insert(NEW.into(), of_format(&ParticleFile::read(&now).unwrap(), Format::Vpcf(65).guid().unwrap().0));
+    assert_eq!(stand_in(NEW, PATH, &[3], &m).unwrap(), s);
+    m.0.insert(NEW.into(), now);
     // One that shows nothing here does not tell when it ends.
     m.0.insert(PATH.into(), file(&[], &[]).write().unwrap());
     let s = stand_in(NEW, PATH, &[], &m).unwrap();
