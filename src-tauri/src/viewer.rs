@@ -149,7 +149,8 @@ fn opening_clip(state: &State<AppState>, path: &str, game: bool) -> Result<Optio
     Ok(Some(clip))
 }
 
-fn clip_reply(clip: &ClipGlb) -> Result<Response, AppError> {
+/// A clip as the pages get it, laid out as `model_clip_glb` says.
+pub(crate) fn clip_reply(clip: &ClipGlb) -> Result<Response, AppError> {
     let json = serde_json::to_vec(&clip.info).map_err(|e| AppError::internal(e.to_string()))?;
     let mut out = Vec::with_capacity(4 + json.len() + clip.glb.len());
     out.extend_from_slice(&(json.len() as u32).to_le_bytes());

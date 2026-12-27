@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 
 use super::error::AppError;
 use super::jobs::run_blocking;
+use super::viewer::clip_reply;
 use super::{open_archive, view, AppState};
 use dl_workspace::{Kind, View};
 
@@ -163,12 +164,7 @@ pub async fn phys_clip_glb<R: Runtime>(app: AppHandle<R>, path: String, index: u
 fn clip_glb(state: &State<AppState>, path: &str, index: usize) -> Result<Response, AppError> {
     let p = super::prepare(state, path)?;
     let clip = p.session(state)?.clip_glb(index, &super::VpkResolver(view(state)?))?;
-    let json = serde_json::to_vec(&clip.info).map_err(|e| AppError::internal(e.to_string()))?;
-    let mut out = Vec::with_capacity(4 + json.len() + clip.glb.len());
-    out.extend_from_slice(&(json.len() as u32).to_le_bytes());
-    out.extend_from_slice(&json);
-    out.extend_from_slice(&clip.glb);
-    Ok(Response::new(out))
+    clip_reply(&clip)
 }
 
 #[cfg(test)]
@@ -225,6 +221,24 @@ mod tests {
             let e = error(h.call(cmd, args.clone()));
             assert!(e.starts_with(&format!("{HAT}: ")), "{cmd}: {e}");
         }
+    }
+
+    #[test]
+    fn a_clip_is_the_same_bytes_here_and_in_the_viewer() {
+        let f = Files::new();
+        f.game(vec![(HAT.into(), dl_model::anim::testdata::model("models/hat.vnmskel", &[], &["root", "head"], "wave"))]);
+        let h = Harness::new();
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        let src = crate::VpkResolver(view(&h.state()).unwrap());
+        let session = dl_preview::ModelSession::open(&src.0.current(HAT).unwrap(), HAT, &src).unwrap();
+        let clip = session.clip_glb(0, &src).unwrap();
+        let built = crate::Prepared { path: HAT.into(), session: Default::default(), summary: session.summary(&src), glb: vec![] };
+        h.state().previews.once(HAT, || Ok(built.into())).unwrap();
+        let info = serde_json::to_vec(&clip.info).unwrap();
+        let expected = [&(info.len() as u32).to_le_bytes()[..], &info, &clip.glb].concat();
+        assert_eq!(h.call("phys_clip_glb", json!({ "path": HAT, "index": 0 })).raw(), expected);
+        h.call("model_open", json!({ "path": HAT })).ok();
+        assert_eq!(h.call("model_clip_glb", json!({ "index": 0 })).raw(), expected);
     }
 
     /// Set DF_PHYS_DUMP to an output folder: writes Geist's physics JSON and preview glb.

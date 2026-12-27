@@ -176,6 +176,7 @@ pub fn model(skeleton: &str, graphs: &[&str], bones: &[&str], animation: &str) -
     let data = obj(vec![
         ("m_name", text("t")),
         ("m_modelSkeleton", skel),
+        ("m_nDefaultMeshGroupMask", Value::UInt(u64::MAX)),
         ("m_vecNmSkeletonRefs", Value::Array(vec![text(skeleton)])),
         ("m_animGraph2Refs", arr(graphs, |g| obj(vec![("m_sIdentifier", text("")), ("m_hGraph", text(g))]))),
     ]);
