@@ -2,10 +2,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use s2_particle::typed::{Value, ValueError, VecInput};
+use s2_particle::typed::{EnumValue, TransformInput, Value, ValueError, VecInput};
 use s2_particle::validate::validate_effect;
 use s2_particle::{List, ParticleFile};
-use s2_particle_sim::{Anchor, Effect, EffectLimits, Need, PointKind, Program, Traits};
+use s2_particle_sim::{Anchor, Configuration, Effect, EffectLimits, Given, Need, PointKind, Program, Traits};
 use serde::{Deserialize, Serialize};
 
 use crate::refusal::{file_name, Refusal, Why};
@@ -16,6 +16,8 @@ use crate::{compiled, Files};
 const GROUP: &str = "m_nGroupID";
 const SETS_NUMBERS: &str = "C_OP_SetSingleControlPointPosition";
 const SETS_PLACE: &str = "C_OP_SetControlPointPositions";
+/// In the world, these write numbers that may be a place or not.
+const EITHER: [&str; 2] = [SETS_NUMBERS, SETS_PLACE];
 /// More than any effect of the game has.
 const MOST_FILES: usize = 200;
 
@@ -65,12 +67,18 @@ pub struct CopyNeed {
     pub by: Vec<(String, String)>,
     /// `None`: nothing in the new effect speaks of it.
     pub host: Option<Has>,
+    /// The new effect has the point, for something of another kind.
+    pub clash: bool,
     /// The emitter above it sets the point where it comes from.
     pub was_set: bool,
     /// Points of the new effect it can take.
     pub others: Vec<i64>,
     /// Fixed numbers can stand for it, and these are a start.
     pub fixed: Option<[f64; 3]>,
+    /// `fixed` is what its files say, not a guess.
+    pub filed: bool,
+    /// It draws between this place and another one.
+    pub far_end: bool,
     pub best: Fix,
 }
 
@@ -84,6 +92,8 @@ pub struct CopyPlan {
     pub gone: Vec<String>,
     pub delay: f64,
     pub end_cap: bool,
+    /// It gives particles without an end, and the effect it goes into does not.
+    pub outlasts: bool,
     pub needs: Vec<CopyNeed>,
     /// It does something with the particles of the emitter that starts it.
     pub reads_parent: bool,
@@ -108,17 +118,38 @@ pub(crate) fn load(path: &str, files: &dyn Files) -> Option<Effect> {
     Effect::load(path.trim_end_matches("_c"), |n| ParticleFile::read(&files.read(&compiled(n))?).ok(), EffectLimits::default()).ok()
 }
 
-/// A control point of the new effect.
-#[derive(Debug, Clone, Copy)]
-struct There {
-    has: Has,
-    /// It takes numbers from the point, or a place; `None` when either may be there.
-    is_value: Option<bool>,
+/// What a control point holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Numbers,
+    Place,
+    Snapshot,
+    Model,
 }
 
+impl Holds {
+    fn of(kind: PointKind) -> Holds {
+        match kind {
+            PointKind::Snapshot => Holds::Snapshot,
+            PointKind::Model => Holds::Model,
+            k if k.is_place() => Holds::Place,
+            _ => Holds::Numbers,
+        }
+    }
+}
+
+/// A control point of the new effect: all it is known to hold.
+#[derive(Debug, Clone, Default)]
+struct There(Vec<(Has, Holds)>);
+
 impl There {
-    fn fits(&self, need: &Need) -> bool {
-        self.is_value.is_none_or(|v| v == need.is_value())
+    /// Where the new effect has it from, when it holds all that is needed.
+    fn fits(&self, need: &Need) -> Option<Has> {
+        // A place read for one of its numbers too is still a place.
+        let wanted = need.uses.iter().map(|u| Holds::of(u.kind)).filter(|h| *h != Holds::Numbers || need.is_value());
+        let from = |h: Holds| self.0.iter().filter(|(_, x)| *x == h).map(|(has, _)| *has).min_by_key(|has| *has != Has::Set);
+        let all: Vec<Has> = wanted.map(from).collect::<Option<_>>()?;
+        all.into_iter().min_by_key(|has| *has != Has::Set)
     }
 }
 
@@ -176,16 +207,27 @@ impl Branch {
         let points = |f: &ParticleFile| f.system().points().unwrap_or_default().into_iter().map(|u| u.point);
         let used: BTreeSet<i64> = self.files.iter().flat_map(|(_, f)| points(f)).collect();
         let follows = |to: i64| self.files.iter().all(|(_, f)| f.clone().renumber_points(&[(point, to)]).is_ok());
-        host.iter().filter(|(to, t)| t.fits(need) && !used.contains(*to) && follows(**to)).map(|(to, _)| *to).collect()
+        host.iter().filter(|(to, t)| t.fits(need).is_some() && !used.contains(*to) && follows(**to)).map(|(to, _)| *to).collect()
     }
 
-    /// The numbers a point had where the emitter was made, or usual ones.
-    fn usual(&self, need: &Need) -> [f64; 3] {
-        let drivers = self.files.iter().filter_map(|(_, f)| Program::build(f).ok()).flat_map(|p| p.configurations().to_vec()).flat_map(|c| c.drivers);
-        let filed = drivers.into_iter().find(|d| d.point == need.point && d.anchor == Anchor::Scene && d.offset != [0.0; 3]);
-        if let Some(d) = filed.filter(|_| need.is_value()) {
-            return d.offset.map(f64::from);
-        }
+    /// What a point had where the emitter was made; a place as seen from the effect.
+    fn filed(&self, need: &Need) -> Option<[f64; 3]> {
+        let all = self.files.iter().filter_map(|(_, f)| Program::build(f).ok()).flat_map(|p| p.configurations().to_vec());
+        let one = |c: Configuration| {
+            let of = |point| c.drivers.iter().find(|d| d.point == point);
+            let d = of(need.point)?;
+            let at = match of(0).filter(|_| !need.is_value()) {
+                Some(o) if o.anchor == d.anchor => [0, 1, 2].map(|i| d.offset[i] - o.offset[i]),
+                _ if d.anchor == Anchor::Scene => d.offset,
+                _ => return None,
+            };
+            (at != [0.0; 3]).then(|| at.map(f64::from))
+        };
+        all.into_iter().find_map(one)
+    }
+
+    /// Usual numbers for a point no file speaks of.
+    fn usual(need: &Need) -> [f64; 3] {
         let u = need.uses.first();
         match u.map(|u| u.kind) {
             Some(PointKind::Value) => [if u.is_some_and(|u| u.field.contains("Radius")) { 100.0 } else { 1.0 }; 3],
@@ -210,8 +252,10 @@ impl Branch {
         let own_group = first.system().get(GROUP).and_then(|n| n.as_i64()).unwrap_or(0);
         let there = self.supply(host, self.group(host.path, files).unwrap_or(own_group), files);
         let was = above.and_then(|a| load(a, files)).map_or(BTreeSet::new(), |a| points_of(&a.given(0, own_group as i32)));
+        let all = effect.needs();
+        let is_at = |n: &Need| n.uses.iter().any(|u| matches!(u.kind, PointKind::Position | PointKind::Placement));
         let mut needs = Vec::new();
-        for n in effect.needs().iter().filter(|n| n.is_open() && n.point != 0) {
+        for n in all.iter().filter(|n| n.is_open() && n.point != 0) {
             let point = n.point as i64;
             let carried = n.uses.iter().any(|u| matches!(u.kind, PointKind::Snapshot | PointKind::Model));
             let mut by: Vec<(String, String)> = n
@@ -225,8 +269,9 @@ impl Branch {
                 .collect();
             by.sort_unstable();
             by.dedup();
-            let has = there.get(&point).filter(|t| t.fits(n)).map(|t| t.has);
-            let fixed = (!carried).then(|| self.usual(n));
+            let has = there.get(&point).and_then(|t| t.fits(n));
+            let filed = self.filed(n).filter(|_| !carried);
+            let fixed = (!carried).then(|| filed.unwrap_or_else(|| Self::usual(n)));
             let best = match fixed {
                 Some(value) if has.is_none() => Fix::Fixed { value },
                 _ => Fix::Same,
@@ -239,9 +284,12 @@ impl Branch {
                 code: code_point(point),
                 by,
                 host: has,
+                clash: has.is_none() && there.contains_key(&point),
                 was_set: was.contains(&point),
                 others: self.others(n, &there),
                 fixed,
+                filed: filed.is_some(),
+                far_end: is_at(n) && all.iter().any(|o| o.point != n.point && is_at(o)),
                 best,
             });
         }
@@ -254,6 +302,7 @@ impl Branch {
             uses,
             delay: entry.map_or(0.0, |e| e.0),
             end_cap: entry.is_some_and(|e| e.1),
+            outlasts: self.is_endless() && Branch::read(host.root, files, lead).is_ok_and(|h| !h.is_endless()),
             needs,
             reads_parent: traits.first().is_some_and(|t| !t.parent.is_empty()),
             on_model: traits.iter().any(|t| t.models.iter().any(|m| m.bones || !m.hitbox_set.is_empty())),
@@ -263,19 +312,22 @@ impl Branch {
 
     /// The control points a new child of the host would find.
     fn supply(&self, host: &Host<'_>, group: i64, files: &dyn Files) -> BTreeMap<i64, There> {
-        let mut all = BTreeMap::new();
+        let mut all: BTreeMap<i64, There> = BTreeMap::new();
         let Some(root) = load(host.root, files) else { return all };
         for n in root.needs() {
-            all.insert(n.point as i64, There { has: Has::Given, is_value: Some(n.is_value()) });
+            let holds = n.uses.iter().map(|u| (Has::Given, Holds::of(u.kind)));
+            all.entry(n.point as i64).or_default().0.extend(holds);
         }
         // Without its place in the root, the file alone says what it sets.
         let at = root.systems().iter().position(|s| compiled(&s.name) == host.path);
         let given = match at {
-            Some(i) => points_of(&root.given(i, group as i32)),
-            None => load(host.path, files).map_or(BTreeSet::new(), |e| points_of(&e.given(0, group as i32))),
+            Some(i) => sets_of(&root, i, group),
+            None => load(host.path, files).map_or(Vec::new(), |e| sets_of(&e, 0, group)),
         };
-        all.extend(given.into_iter().map(|p| (p, There { has: Has::Set, is_value: None })));
-        all.insert(0, There { has: Has::Given, is_value: Some(false) });
+        for (point, holds) in given {
+            all.entry(point).or_default().0.push((Has::Set, holds));
+        }
+        all.insert(0, There(vec![(Has::Given, Holds::Place), (Has::Given, Holds::Model)]));
         all
     }
 
@@ -320,8 +372,40 @@ impl Branch {
     }
 }
 
-fn points_of(given: &[s2_particle_sim::Given]) -> BTreeSet<i64> {
+/// The control points a new child of system `at` finds set, and what they then hold.
+fn sets_of(effect: &Effect, at: usize, group: i64) -> Vec<(i64, Holds)> {
+    let is_either = |g: &Given| {
+        let report = effect.systems().get(g.system).map(|s| s.program.report());
+        let f = report.and_then(|r| r.functions.iter().find(|f| Some(&f.path) == g.function.as_ref()));
+        // One that reads a point puts the numbers on its axes.
+        g.kind == PointKind::Position && f.is_some_and(|f| EITHER.contains(&f.class.as_str()) && !f.points.iter().any(|u| u.reads))
+    };
+    let mut all = Vec::new();
+    for g in effect.given(at, group as i32) {
+        let point = g.point as i64;
+        if !is_either(&g) {
+            all.push((point, Holds::of(g.kind)));
+            continue;
+        }
+        // What the effect itself takes the numbers for says what they are.
+        let reports = effect.systems().iter().map(|s| s.program.report());
+        let uses = reports.flat_map(|r| r.points.iter().chain(r.functions.iter().flat_map(|f| &f.points)));
+        let read: Vec<Holds> = uses.filter(|u| u.point == g.point && u.reads && !u.sets).map(|u| Holds::of(u.kind)).collect();
+        let known = [Holds::Numbers, Holds::Place].into_iter().filter(|h| read.contains(h)).collect::<Vec<_>>();
+        all.extend(if known.is_empty() { vec![Holds::Numbers, Holds::Place] } else { known }.into_iter().map(|h| (point, h)));
+    }
+    all
+}
+
+fn points_of(given: &[Given]) -> BTreeSet<i64> {
     given.iter().map(|g| g.point as i64).collect()
+}
+
+/// No transform: numbers are taken as they are.
+pub(crate) fn from_nothing() -> Result<TransformInput, ValueError> {
+    let mut t = TransformInput::control_point(0)?;
+    t.kind = EnumValue::named("ParticleTransformType_t", "PT_TYPE_INVALID")?;
+    Ok(t)
 }
 
 /// Sets a point for the emitter and all below it, before anything there reads it. A place stays where it is seen from
@@ -330,6 +414,8 @@ fn fix_point(file: &mut ParticleFile, point: i64, value: [f64; 3], is_place: boo
     if !is_place {
         let mut o = file.insert_function(List::PreEmission, 0, SETS_NUMBERS)?;
         o.set("m_nCP1", &Value::Int(point))?;
+        // Without this the engine takes them as a place seen from point 0, and moves and turns them with it.
+        o.set("m_transformInput", &Value::Transform(from_nothing()?))?;
         return o.set("m_vecCP1Pos", &Value::VecInput(VecInput::Literal(value)));
     }
     let mut o = file.insert_function(List::PreEmission, 0, SETS_PLACE)?;

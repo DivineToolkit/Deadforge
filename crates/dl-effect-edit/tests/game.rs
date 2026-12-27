@@ -616,3 +616,17 @@ fn effects_of_the_game_take_the_place_of_others() {
     println!("{done} put, {with_starts} kept start values, {told} told, {:?}; refused: {refused:#?}", start.elapsed());
     assert!(done > 2800 && told > 2800);
 }
+
+#[test]
+#[ignore = "reads effects of the installed game"]
+fn beams_of_the_game_keep_their_length() {
+    let (game, names) = game();
+    let host = names.iter().find(|n| n.ends_with("/bebop_hook_impact.vpcf_c")).or(names.first()).unwrap();
+    for name in ["hornet_assassinate_beam_thin", "wrecker_ultimate_beam", "gigawatt_lightning_ball_zap_beam", "neutral_laser_beam_a_core", "savior_cast_beam", "wraith_ambient_gun_levitate_beam", "kelvin_ice_beam_rings"] {
+        let from = names.iter().find(|n| n.ends_with(&format!("/{name}.vpcf_c"))).unwrap_or_else(|| panic!("{name}"));
+        let plan = Branch::read(from, &game, "").unwrap().plan(&Host { path: host, root: host }, None, &game, "").unwrap();
+        let far: Vec<_> = plan.needs.iter().filter(|n| !n.is_value).map(|n| (n.point, n.best, n.filed, n.far_end)).collect();
+        println!("{name}: {far:?}");
+        assert!(far.iter().any(|n| n.2), "{name}");
+    }
+}

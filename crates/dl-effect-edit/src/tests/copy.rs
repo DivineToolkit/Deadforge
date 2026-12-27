@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use s2_particle::typed::{FloatInput, FloatMap, FloatSource, TransformInput};
+use s2_particle::typed::{EnumValue, FloatInput, FloatMap, FloatSource, TransformInput};
 
 use super::*;
 
@@ -13,6 +13,17 @@ fn point(f: &mut ParticleFile, list: List, index: usize, point: i64) {
     f.function_mut(list, index).unwrap().set("m_TransformInput", &Value::Transform(TransformInput::control_point(point).unwrap())).unwrap();
 }
 
+fn at(point: i64) -> TransformInput {
+    TransformInput::control_point(point).unwrap()
+}
+
+/// Writes numbers to a point.
+fn writes(f: &mut ParticleFile, point: i64, seen_from: TransformInput) {
+    let mut o = f.insert_function(List::PreEmission, 0, "C_OP_SetSingleControlPointPosition").unwrap();
+    o.set("m_nCP1", &Value::Int(point)).unwrap();
+    o.set("m_transformInput", &Value::Transform(seen_from)).unwrap();
+}
+
 /// Holds particles at point 5; `below` it at point 7. The host sets 3 and reads 9.
 fn theirs() -> Memory {
     let lock = |p: i64, children: &[&str]| {
@@ -22,7 +33,7 @@ fn theirs() -> Memory {
     };
     let mut m = files();
     let mut host = lock(9, &[]);
-    host.insert_function(List::PreEmission, 0, "C_OP_SetSingleControlPointPosition").unwrap().set("m_nCP1", &Value::Int(3)).unwrap();
+    writes(&mut host, 3, crate::copy::from_nothing().unwrap());
     let mut source = file(&[], &["particles/theirs.vpcf"]);
     source.child_mut(0).unwrap().set("m_flDelay", &Value::Float(0.5)).unwrap();
     source.child_mut(0).unwrap().set("m_bEndCap", &Value::Bool(true)).unwrap();
@@ -98,6 +109,22 @@ fn copies_name_each_other_and_take_the_new_points() {
 }
 
 #[test]
+fn a_fixed_number_is_the_same_wherever_the_effect_is() {
+    use s2_particle_sim::{ControlPoint, Options, Sim};
+    let mut m = theirs();
+    change(&mut m, FROM, |f| {
+        let from = FloatInput { source: FloatSource::ControlPoint { control_point: 9, component: 0 }, map: FloatMap::Direct };
+        *f = file(&[(List::Emitters, "C_OP_ContinuousEmitter")], &[]);
+        f.function_mut(List::Emitters, 0).unwrap().set("m_flEmissionDuration", &Value::FloatInput(from)).unwrap();
+    });
+    let f = made(&m, &[PointFix { point: 9, fix: Fix::Fixed { value: [200.0, 5.0, 0.0] } }]).remove(0).1;
+    let mut sim = Sim::new(s2_particle_sim::Program::build(&f).unwrap().into(), s2_particle_sim::Tables::substitute().into(), Options::seeded(1)).unwrap();
+    sim.set_point(0, ControlPoint { position: [900.0, 80.0, 7.0], forward: [0.0, 1.0, 0.0], left: [-1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0] });
+    sim.step(0.1);
+    assert_eq!(sim.points().get(9).position, [200.0, 5.0, 0.0]);
+}
+
+#[test]
 fn a_new_child_stays_out_of_what_the_host_steers() {
     let mut m = theirs();
     let steer = |m: &mut Memory| {
@@ -119,4 +146,80 @@ fn a_renumbering_that_cannot_be_is_refused() {
     let to = |point, to| b.copies(&names(&b), &[PointFix { point, fix: Fix::Renumber { to } }], HOST, &m, LEAD);
     assert!(to(5, 64).unwrap_err().said.starts_with("Not added. The game has control points 0 to 63"));
     assert!(Branch::read("particles/gone.vpcf_c", &m, LEAD).is_err());
+}
+
+/// The file holds these places for points when it plays alone.
+fn starts_at(f: &mut ParticleFile, all: &[(i64, [f64; 3])]) {
+    let mut d = f.definition_mut().unwrap();
+    let mut c = d.add_item("m_controlPointConfigurations", 99).unwrap();
+    for (point, at) in all {
+        let mut one = c.add_item("m_drivers", 99).unwrap();
+        one.set("m_iControlPoint", &Value::Int(*point)).unwrap();
+        one.set("m_iAttachType", &Value::Enum(EnumValue::named("ParticleAttachment_t", "PATTACH_WORLDORIGIN").unwrap())).unwrap();
+        one.set("m_vecOffset", &Value::Vector(*at)).unwrap();
+    }
+}
+
+fn plan(m: &Memory) -> CopyPlan {
+    Branch::read(FROM, m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, None, m, LEAD).unwrap()
+}
+
+fn change(m: &mut Memory, path: &str, by: impl Fn(&mut ParticleFile)) {
+    let mut f = ParticleFile::read(&m.0[path]).unwrap();
+    by(&mut f);
+    m.0.insert(path.into(), f.write().unwrap());
+}
+
+#[test]
+fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
+    let mut m = theirs();
+    let first = |m: &Memory| plan(m).needs.remove(0);
+    let n = first(&m);
+    assert_eq!((n.fixed, n.filed, n.far_end), (Some([0.0; 3]), false, true));
+    change(&mut m, FROM, |f| starts_at(f, &[(0, [0.0, 0.0, 50.0]), (5, [1000.0, 0.0, 50.0])]));
+    let n = first(&m);
+    assert_eq!((n.filed, n.best), (true, Fix::Fixed { value: [1000.0, 0.0, 0.0] }), "as seen from the effect");
+    // One place alone has no length to lose.
+    change(&mut m, FROM, |f| f.system().children().len().checked_sub(1).into_iter().for_each(|last| (0..=last).rev().for_each(|i| f.remove_child(i).unwrap())));
+    assert!(!first(&m).far_end);
+}
+
+#[test]
+fn a_copy_without_an_end_is_told_from_the_effect_it_goes_into() {
+    let mut m = theirs();
+    assert!(!plan(&m).outlasts);
+    let endless = |f: &mut ParticleFile| drop(f.insert_function(List::Emitters, 0, "C_OP_ContinuousEmitter").unwrap());
+    change(&mut m, BELOW, endless);
+    assert!(plan(&m).outlasts);
+    change(&mut m, HOST, endless);
+    assert!(!plan(&m).outlasts, "the effect has no end either");
+}
+
+#[test]
+fn a_point_the_host_sets_counts_only_for_what_it_holds() {
+    let mut m = theirs();
+    let of = |m: &Memory| {
+        let n = plan(m).needs.remove(0);
+        (n.point, n.host, n.clash, n.others)
+    };
+    // The place wanted is a number in the new effect.
+    change(&mut m, HOST, |f| f.insert_function(List::PreEmission, 0, "C_OP_SetControlPointToVectorExpression").unwrap().set("m_nOutputCP", &Value::Int(5)).unwrap());
+    assert_eq!(of(&m), (5, None, true, vec![0, 3, 9]));
+    // What the effect reads as a place is one, though it is written as numbers.
+    change(&mut m, FROM, |f| {
+        let from = FloatInput { source: FloatSource::ControlPoint { control_point: 3, component: 0 }, map: FloatMap::Direct };
+        *f = file(&[(List::Emitters, "C_OP_ContinuousEmitter")], &[]);
+        f.function_mut(List::Emitters, 0).unwrap().set("m_flEmissionDuration", &Value::FloatInput(from)).unwrap();
+    });
+    assert_eq!(of(&m), (3, Some(Has::Set), false, vec![5]));
+    let host = m.0[HOST].clone();
+    change(&mut m, HOST, |f| writes(f, 3, at(0)));
+    change(&mut m, HOST, |f| f.remove_function(List::PreEmission, 2).unwrap());
+    assert_eq!(of(&m), (3, None, true, vec![5]), "seen from the effect it is a place");
+    m.0.insert(HOST.into(), host);
+    change(&mut m, HOST, |f| {
+        f.insert_function(List::Operators, 0, "C_OP_PositionLock").unwrap();
+        point(f, List::Operators, 0, 3);
+    });
+    assert_eq!(of(&m), (3, None, true, vec![5]));
 }
