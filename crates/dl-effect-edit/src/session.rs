@@ -378,7 +378,8 @@ impl Saved {
     pub fn by_hand(&self) -> usize {
         let all = listed(&self.changes);
         let put = usize::from(all.first().is_some_and(|c| matches!(c.op, Op::Replace { .. })));
-        let ends = all.get(put).is_some_and(|c| c.part_class.as_deref() == Some(crate::ending::ENDS));
+        // One added by hand has its place in the list.
+        let ends = all.get(put).is_some_and(|c| c.part_class.as_deref() == Some(crate::ending::ENDS) && matches!(c.op, Op::Insert { index: usize::MAX, .. }));
         all.len() - put - usize::from(ends)
     }
 

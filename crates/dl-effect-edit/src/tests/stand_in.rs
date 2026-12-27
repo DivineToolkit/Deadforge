@@ -69,6 +69,11 @@ fn only_what_was_changed_by_hand_counts_as_that() {
     assert_eq!((s.saved().by_hand(), s.saved().listed()), (0, 2));
     s.apply("more", vec![Op::AddChild { index: 1, name: SMOKE.into() }], &files()).unwrap();
     assert_eq!(s.saved().by_hand(), 1);
+    // The same part, but picked in the editor.
+    let mut s = session();
+    let Op::Insert { list, part, .. } = End { seconds: 1.0, way: Way::Fade }.op().unwrap() else { unreachable!() };
+    s.apply("stop", vec![Op::Insert { list, index: s.file().system().functions(list).len(), part }], &files()).unwrap();
+    assert_eq!((s.saved().by_hand(), s.saved().listed()), (1, 1));
 }
 
 #[test]
@@ -105,7 +110,7 @@ fn a_circle_is_refused() {
 #[test]
 fn it_is_told_which_points_are_given_and_how_long_it_lasts() {
     let lock = |points: &[i64], emitter: &str| {
-        let mut parts = vec![(List::Emitters, emitter)];
+        let mut parts = vec![(List::Emitters, emitter), (List::Renderers, "C_OP_RenderSprites")];
         parts.extend(points.iter().map(|_| (List::Operators, "C_OP_PositionLock")));
         let mut f = file(&parts, &[]);
         for (i, p) in points.iter().enumerate() {
@@ -125,7 +130,6 @@ fn it_is_told_which_points_are_given_and_how_long_it_lasts() {
     for p in [NEW, PATH] {
         let mut f = ParticleFile::read(&m.0[p]).unwrap();
         f.insert_function(List::Operators, 9, "C_OP_Decay").unwrap();
-        f.insert_function(List::Renderers, 0, "C_OP_RenderSprites").unwrap();
         m.0.insert(p.into(), f.write().unwrap());
     }
     let s = stand_in(NEW, PATH, &[3], &m).unwrap();
@@ -134,6 +138,7 @@ fn it_is_told_which_points_are_given_and_how_long_it_lasts() {
     // One that shows nothing here does not tell when it ends.
     m.0.insert(PATH.into(), file(&[], &[]).write().unwrap());
     let s = stand_in(NEW, PATH, &[], &m).unwrap();
-    assert_eq!((s.lasts, s.end), (Lasts::Alike, None));
+    assert_eq!((s.lasts, s.end), (Lasts::Unknown, None));
+    assert_eq!(stand_in(PATH, PATH, &[], &m).unwrap().lasts, Lasts::Alike);
     assert!(stand_in("particles/gone.vpcf_c", PATH, &[], &m).is_err());
 }

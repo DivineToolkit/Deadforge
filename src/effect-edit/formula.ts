@@ -92,9 +92,13 @@ export function formulaOf(cls: string, settings: Setting[]): Formula | null {
   const normal = value("m_bNormalizedOutput");
   if (normal?.kind === "bool" && normal.on) what += ", made 1 long";
   const remap = value("m_flOutputRemap");
-  if (remap?.kind === "float_input" && remap.map.map !== "direct") what += ", then remapped";
+  const method = value("m_nSetMethod");
+  const remapped = remap?.kind === "float_input" && remap.map.map !== "direct";
+  // These two remap what the set method gives, not what goes into it.
+  const late = remapped && cls.includes("FloatAttributeToVector") && method?.kind === "choice" && method.choice !== "PARTICLE_SET_REPLACE_VALUE";
+  if (remapped && !late) what += ", then remapped";
   const idle = [ALONE.test(name) && second && "the second input", !name.endsWith("_LERP") && by && settings.some((s) => s.field === "m_flLerp" && s.state === "stored") && "the blend"].filter((x) => !!x) as string[];
-  return { text: sentence(cls, whole, value("m_nSetMethod"), what), idle };
+  return { text: sentence(cls, whole, method, what) + (late ? ` The new ${attributeName(whole("m_nOutputField"))} is then remapped${cls.startsWith("C_OP_") ? ", each time anew" : ""}.` : ""), idle };
 }
 
 function sentence(cls: string, whole: (field: string) => number, method: Value | null | undefined, what: string): string {

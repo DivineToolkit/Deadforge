@@ -6,7 +6,7 @@ use s2_kv3::Seg;
 use s2_particle::typed::PointPlace;
 use s2_particle::validate::{validate, validate_effect, EffectProblem, EffectReport, EffectRule, Report, Rule, Severity};
 use s2_particle::{List, ParticleFile};
-use s2_particle_sim::{Effect, EffectLimits};
+use s2_particle_sim::{Effect, EffectLimits, PointKind};
 
 use crate::refusal::{file_name, missing, quoted, Why};
 use crate::view::code_point;
@@ -113,6 +113,9 @@ pub struct NeedView {
     pub is_open: bool,
     /// Read for numbers, such as a radius or a color, not as a place.
     pub is_value: bool,
+    pub is_place: bool,
+    /// Read for the points of a snapshot, which no code of the game gives.
+    pub is_snapshot: bool,
     /// What the game's code sets it to, as a rule.
     pub code: Option<&'static str>,
     /// The classes that read it, each once.
@@ -160,7 +163,16 @@ impl Session {
                 let mut classes: Vec<String> = n.uses.iter().filter_map(class).collect();
                 classes.sort_unstable();
                 classes.dedup();
-                NeedView { point: n.point, is_open: n.is_open(), is_value: n.is_value(), code: code_point(n.point as i64), classes }
+                let is_snapshot = |u: &s2_particle_sim::NeedUse| u.kind == PointKind::Snapshot;
+                NeedView {
+                    point: n.point,
+                    is_open: n.is_open(),
+                    is_value: n.is_value(),
+                    is_place: n.uses.iter().any(|u| u.kind.is_place()),
+                    is_snapshot: n.uses.iter().any(is_snapshot),
+                    code: code_point(n.point as i64).filter(|_| !n.uses.iter().all(is_snapshot)),
+                    classes,
+                }
             };
             e.needs().iter().map(view).collect()
         });

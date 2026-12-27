@@ -12,7 +12,7 @@ import { toast } from "../lib/toast";
 import { AddEmitter, AddPart, FirstEmitter, type Others } from "./Adding";
 import { duplicateEmitter, makeOwn, openEdit, replayEdit, revertEdit } from "./api";
 import { basicParts, basicsOf, type Basic } from "./basics";
-import { emitterName, othersOf, partNames, sharedText, timesIn } from "./parts";
+import { emitterName, neededAs, neededFrom, othersOf, partNames, sharedText, timesIn } from "./parts";
 import { changeText, newerFile } from "./changes";
 import { Small } from "./Controls";
 import { marksOf, marksOn, type Mark } from "./marks";
@@ -529,8 +529,8 @@ function PointNeed({ need: n }: { need: Need }) {
     <li className="efx-point">
       <b>Control point {n.point}</b> {n.is_open && <span className="tag warn">not set in the effect</span>}
       <p className="muted small">
-        {n.is_value ? "Numbers or a colour" : "A place"}
-        {by.length > 0 && `, read by ${list(by)}`}. {n.code ? `The game's code usually sets it to ${n.code}.` : n.is_open ? "It stays at 0 unless the game's code or an effect above sets it." : ""}
+        {neededAs(n)}
+        {by.length > 0 && `, read by ${list(by)}`}. {neededFrom(n)}
       </p>
     </li>
   );

@@ -748,6 +748,14 @@ fn open_points_come_first_and_missing_files_are_told() {
         (true, false, None, &["C_INIT_CreateWithinSphereTransform".to_owned()][..])
     );
     assert!(needs.windows(2).all(|n| n[0].is_open >= n[1].is_open), "{needs:?}");
+    let mut s = Session::open("particles/new.vpcf_c", ParticleFile::new().unwrap().write().unwrap().into(), Starts::ByGame).unwrap();
+    for list in [List::Emitters, List::Initializers] {
+        let part = s.common(list).into_iter().find(|p| p.name.contains("of a snapshot")).unwrap().part;
+        s.apply("add", vec![Op::Insert { list, index: 0, part }], &m).unwrap();
+    }
+    let (_, needs) = s.judge(&m);
+    assert_eq!(needs.iter().map(|n| (n.point, n.is_open, n.is_snapshot)).collect::<Vec<_>>(), [(0, true, true)]);
+    let s = session();
     m.0.remove(&compiled(SMOKE));
     let (problems, _) = s.judge(&m);
     assert!(

@@ -2,7 +2,7 @@
 import { plainName } from "../effects/classes.ts";
 import { effectName } from "../effects/list.ts";
 import { rowsOf, wayTo, type Known, type Node } from "../effects/tree.ts";
-import type { Part } from "./model.ts";
+import type { Need, Part, Setting } from "./model.ts";
 import { attributeName } from "./words.ts";
 
 const POSITION = 0;
@@ -48,3 +48,24 @@ export function othersOf(root: Node, place: number[], known: Map<string, Known> 
 
 /** An emitter in a list: a copy of the mod's own is told from the one it was made from. */
 export const emitterName = (path: string) => `${effectName(path)}${path.startsWith("particles/deadforge/") ? " (your copy)" : ""}`;
+
+/** What a part that works by a snapshot says of itself; null for others. `name`: what the list of new parts calls it. */
+export function snapshotText(cls: string, name: string, settings: Pick<Setting, "field" | "value">[] = []): string | null {
+  const point = settings.find((s) => s.field === "m_nSnapshotControlPoint")?.value;
+  const emits = /snapshot/i.test(name) || (point?.kind === "int" && point.value >= 0);
+  if (cls.endsWith("Emitter") && emits) return "Gives nothing until a snapshot is chosen in the emitter's own settings.";
+  return cls === "C_INIT_InitFromCPSnapshot" ? "Does nothing until a snapshot is chosen in the emitter's own settings." : null;
+}
+
+/** What a control point is read as. */
+export function neededAs(n: Pick<Need, "is_value" | "is_place" | "is_snapshot">): string {
+  if (n.is_snapshot) return n.is_place ? "A place and the points of a snapshot" : "The points of a snapshot";
+  return n.is_value ? "Numbers or a colour" : "A place";
+}
+
+/** Where a control point has it from. */
+export function neededFrom(n: Pick<Need, "is_open" | "is_snapshot" | "code">): string {
+  const snapshot = n.is_snapshot ? "No code of the game gives a snapshot: choose one in the emitter's own settings." : "";
+  const code = n.code ? `The game's code usually sets it to ${n.code}.` : "";
+  return [code, snapshot].filter(Boolean).join(" ") || (n.is_open ? "It stays at 0 unless the game's code or an effect above sets it." : "");
+}

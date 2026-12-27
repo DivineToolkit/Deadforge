@@ -8,6 +8,7 @@ import { markAt, type Mark } from "./marks";
 import { at, refusalOf, type At, type On, type Op, type Setting, type Value } from "./model";
 import { backTo, plainPicked, withItem } from "./ops";
 import { formulaOf } from "./formula";
+import { snapshotText } from "./parts";
 import type { Edit } from "./useEdit";
 import { blank } from "./words";
 
@@ -43,6 +44,7 @@ export default function SettingRows({ edit, on, marks, units, path = [] }: Of & 
   const set = mine.filter((s) => s.state === "stored" || s.state === "unreadable" || markAt(marks, [...path, s.field]));
   const shown = all ? mine : set;
   const formula = on.on === "part" && !path.length ? formulaOf(on.class, settings) : null;
+  const snapshot = on.on === "part" && !path.length ? snapshotText(on.class, "", settings) : null;
   return (
     <div className="fxe-settings">
       {formula && (
@@ -51,6 +53,7 @@ export default function SettingRows({ edit, on, marks, units, path = [] }: Of & 
           {formula.idle.length > 0 && <span className="muted"> It does not use {formula.idle.join(" and ")}.</span>}
         </p>
       )}
+      {snapshot && <p className="fxe-formula">{snapshot}</p>}
       {!shown.length && <p className="muted small">The file sets nothing here: the game uses its own values.</p>}
       {shown.map((s) => (
         <SettingRow key={s.field} edit={edit} on={on} marks={marks} path={[...path, s.field]} setting={s} unit={path.length ? undefined : units?.(s.field)} />

@@ -38,6 +38,8 @@ pub enum Lasts {
     Longer,
     /// It ends by itself, and the old one goes on until it is told to.
     Shorter,
+    /// It goes on until it is told to end, and the old one shows nothing here that would tell when it ends.
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -78,6 +80,7 @@ pub fn stand_in(new: &str, old: &str, sets: &[i64], files: &dyn Files) -> Result
     let lasts = match (goes_on, over) {
         (Some(true), Some(Some(_))) => Lasts::Longer,
         (Some(false), Some(None)) => Lasts::Shorter,
+        (Some(true), None) => Lasts::Unknown,
         _ => Lasts::Alike,
     };
     let end = over.flatten().filter(|_| lasts == Lasts::Longer).and_then(|s| end_of(new, s.max(SHORTEST), files));

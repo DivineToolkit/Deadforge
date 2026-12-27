@@ -280,7 +280,7 @@ fn an_effect_that_shows_nothing_gives_a_copy_no_end() {
     for host in [file(&[], &[]), file(&[(List::Renderers, "C_OP_RenderSprites")], &[]), file(&[(List::Emitters, "C_OP_InstantaneousEmitter"), decay], &[])] {
         m.0.insert(HOST.into(), host.write().unwrap());
         let p = plan(&m);
-        assert_eq!((p.host_ends, p.lasts), (None, true));
+        assert_eq!((p.host_known, p.host_ends, p.lasts), (false, None, true));
     }
 }
 

@@ -5,7 +5,7 @@ import { ANY, emitters, findEmitters, shownTiles } from "../src/effects/library.
 import { lookText, pointsText, useName, usesText } from "../src/effects/look.ts";
 import { changedFiles, overLimit, touched } from "../src/effects/stale.ts";
 import { readText } from "../src/effects/tree.ts";
-import { alsoIn, choicesOf, comesText, endText, fixText, idOf, needText, placeOf, remarksOf, staysOn } from "../src/effect-edit/copying.ts";
+import { alsoIn, choicesOf, comesText, endText, fixText, goesOnText, idOf, needText, placeOf, remarksOf, staysOn } from "../src/effect-edit/copying.ts";
 
 const look = (more = {}) => ({ kinds: ["sprites"], glows: false, burst: true, stream: false, endless: false, moves: false, life: null, uses: [], points: [], ...more });
 const known = (path, more = {}) => [path, { classes: [], plays: "fully", parents: [], look: look(), alike: path, ...more }];
@@ -110,6 +110,10 @@ test("the sheet says what comes along", () => {
   const end = { seconds: 1.5, way: "fade" };
   assert.deepEqual([staysOn(plan, false), staysOn({ ...plan, host_ends: null }, false), staysOn({ ...plan, host_ends: null }, true), staysOn({ ...plan, lasts: false }, true)], [true, false, true, false]);
   assert.match(endText(plan, null, "hat").text, /nothing safe ends it/);
+  const on = (more, atEnd = false) => goesOnText({ lasts: true, host_ends: null, host_known: false, ...more }, atEnd, "hat");
+  assert.match(on({}), /never ends by itself\. “hat” shows nothing here yet/);
+  assert.match(on({ host_known: true }), /neither does “hat”/);
+  assert.deepEqual([on({ lasts: false }), on({ host_ends: 1.5 }), on({}, true)], [null, null, null]);
   assert.deepEqual([endText({ end }, end, "hat").ok, endText({ end }, null, "hat").ok], [true, false]);
   assert.match(endText({ end }, { ...end, way: "cut" }, "hat").text, /all go at once/);
   // The end stops every emitter of the copy, not only the endless one.

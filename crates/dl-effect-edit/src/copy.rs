@@ -97,6 +97,8 @@ pub struct CopyPlan {
     pub end_cap: bool,
     /// When the effect it goes into is over by itself, in seconds; `None` when it goes on until it is told to end.
     pub host_ends: Option<f64>,
+    /// It shows something here, which tells whether it ends.
+    pub host_known: bool,
     /// It goes on long after that, or without an end.
     pub lasts: bool,
     /// The end it can be given: with the effect, or a second after the end of that began. `None` when nothing ends it.
@@ -361,7 +363,8 @@ impl Branch {
                 best,
             });
         }
-        let over = load(host.root, files).as_ref().and_then(host_ends).flatten();
+        let known = load(host.root, files).as_ref().and_then(host_ends);
+        let over = known.flatten();
         let entry = above.and_then(|a| entry(&files.read(a)?, name));
         let (delay, at_end) = entry.unwrap_or_default();
         let seconds = match over {
@@ -378,6 +381,7 @@ impl Branch {
             delay,
             end_cap: at_end,
             host_ends: over,
+            host_known: known.is_some(),
             lasts,
             end,
             needs,

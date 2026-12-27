@@ -165,7 +165,7 @@ export type PlainTexture = { file: string; name: string; what: string; look: str
 /** `part`: its list and position. `is_error`: the game leaves something out because of it. */
 export type Problem = { said: string; detail: string; part: [string, number] | null; is_error: boolean };
 /** `is_open`: nothing in the effect sets it. `is_value`: read for numbers, not as a place. `code`: what the game's code sets it to. */
-export type Need = { point: number; is_open: boolean; is_value: boolean; code: string | null; classes: string[] };
+export type Need = { point: number; is_open: boolean; is_value: boolean; is_place: boolean; /** Read for the points of a snapshot. */ is_snapshot: boolean; code: string | null; classes: string[] };
 
 /** The kinds of value, and "attribute": a whole number that names a particle attribute. */
 export type Takes = Exclude<Value["kind"], "null"> | "attribute" | "unknown";

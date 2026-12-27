@@ -182,6 +182,7 @@ export type CopyPlan = {
   delay: number;
   end_cap: boolean;
   host_ends: number | null;
+  host_known: boolean;
   lasts: boolean;
   end: End | null;
   needs: CopyNeed[];
@@ -476,7 +477,7 @@ export type Kind =
   | "preview"
   | "other";
 export type KindStat = { ext: string; count: number; bytes: number };
-export type Lasts = "alike" | "longer" | "shorter";
+export type Lasts = "alike" | "longer" | "shorter" | "unknown";
 export type LayerInfo = { mod_path: string; mod_files: number; game_path: string | null; game_files: number };
 export type LibraryInfo = { dir: string | null; paks: LibraryPak[] };
 export type LibraryPak = { id: string; enabled: boolean; name: string; bytes: number; modified: number; torn?: Torn };
@@ -521,7 +522,15 @@ export type ModelEntry = { path: string; size: number };
 export type ModelOutline = { solid: boolean; width: number; tint: [number, number, number]; painted: number };
 export type ModelReplaced = { dropped: Dropped[] } & ModelEditInfo;
 export type ModelStats = { vertices: number; triangles: number; bones: number; materials: number; clips: number };
-export type NeedView = { point: number; is_open: boolean; is_value: boolean; code: string | null; classes: string[] };
+export type NeedView = {
+  point: number;
+  is_open: boolean;
+  is_value: boolean;
+  is_place: boolean;
+  is_snapshot: boolean;
+  code: string | null;
+  classes: string[];
+};
 export type NewPart = { class: string; name: string; is_common: boolean; part: string };
 export type Node = { counts: Counts; draws: string[]; look: Look; plays: Plays; children: Node[] } & Child;
 export type Noise = {

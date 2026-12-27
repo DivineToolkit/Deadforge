@@ -8,7 +8,7 @@ import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
 import { appended, backTo, plainPicked, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
 import { formulaOf } from "../src/effect-edit/formula.ts";
 import { shapeText } from "../src/effect-edit/shapes.ts";
-import { emitterName, othersOf, partNames, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
+import { emitterName, neededAs, neededFrom, othersOf, partNames, sharedText, snapshotText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { arranged, firstPlaces, MOST_PLACES, oneMore } from "../src/effect-edit/places.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
 import { blank, brief, choiceNames, howOf, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
@@ -388,8 +388,29 @@ test("a part that works something out says what it does", () => {
   const from = "C_OP_SetControlPointFieldFromVectorExpression";
   assert.equal(say(from, [pick("VECTOR_FLOAT_EXPRESSION_DISTANCE"), here, there, ...to]), "y of control point 10 becomes the distance from control point 0 to control point 1.");
   assert.deepEqual(formulaOf(from, [pick("VECTOR_FLOAT_EXPRESSION_INPUT1_NOISE"), here, there, ...to]).idle, ["the second input"]);
+  // The set method comes before the remap here.
+  const length = (cls, method) => say(cls, [pick("VECTOR_FLOAT_EXPRESSION_INPUT1_LENGTH"), vec("m_vInput1", { from: "point", point: 3, scale: [1, 1, 1] }), out(3), by(method), num("m_flOutputRemap", point, { map: "times", factor: 2 })]);
+  const add = "PARTICLE_SET_ADD_TO_CURRENT_VALUE";
+  assert.equal(length("C_OP_SetFloatAttributeToVectorExpression", add), "Size grows at every step by this: the length of control point 3. The new size is then remapped, each time anew.");
+  assert.equal(length("C_INIT_SetFloatAttributeToVectorExpression", add), "Size grows by this: the length of control point 3. The new size is then remapped.");
+  assert.equal(length("C_OP_SetFloatAttributeToVectorExpression", "PARTICLE_SET_REPLACE_VALUE"), "Size becomes the length of control point 3, then remapped.");
   assert.equal(formulaOf("C_OP_Decay", []), null);
   assert.equal(formulaOf(op, [pick("SCALAR_EXPRESSION_UNINITIALIZED"), ...two]), null);
+});
+
+test("what works by a snapshot says that one must be chosen", () => {
+  const burst = "C_OP_InstantaneousEmitter";
+  const at = (value) => [{ field: "m_nSnapshotControlPoint", value: { kind: "int", value } }];
+  assert.match(snapshotText(burst, "One particle for each point of a snapshot"), /until a snapshot is chosen/);
+  assert.match(snapshotText(burst, "", at(0)), /until a snapshot is chosen/);
+  assert.match(snapshotText("C_INIT_InitFromCPSnapshot", ""), /until a snapshot is chosen/);
+  assert.deepEqual([snapshotText(burst, "A burst of particles"), snapshotText(burst, "", at(-1)), snapshotText("C_OP_Decay", "")], [null, null, null]);
+  const need = (more) => ({ is_open: true, is_value: false, is_place: false, is_snapshot: false, code: null, ...more });
+  const [points, both] = [need({ is_snapshot: true }), need({ is_snapshot: true, is_place: true, code: "the place of the effect" })];
+  assert.deepEqual([neededAs(points), neededAs(both), neededAs(need({ is_place: true })), neededAs(need({ is_value: true }))], ["The points of a snapshot", "A place and the points of a snapshot", "A place", "Numbers or a colour"]);
+  assert.equal(neededFrom(points), "No code of the game gives a snapshot: choose one in the emitter's own settings.");
+  assert.match(neededFrom(both), /^The game's code usually sets it to the place of the effect\. No code/);
+  assert.match(neededFrom(need()), /^It stays at 0/);
 });
 
 test("every way to work something out has words", () => {

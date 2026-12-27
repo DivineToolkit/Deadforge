@@ -9,7 +9,7 @@ import { firstOps, newParts, openEdit, partFields, partOf } from "./api";
 import { onPart, refusalOf, type Doc, type NewPart, type PartList, type Setting } from "./model";
 import { partNames } from "./parts";
 import { appended } from "./ops";
-import { usesOf } from "./parts";
+import { snapshotText, usesOf } from "./parts";
 import { takenName, useTaken, type Taken } from "./taken";
 import type { Edit } from "./useEdit";
 import { brief } from "./words";
@@ -136,6 +136,7 @@ function NewRow({ part: p, path, list, uses, put }: { part: NewPart; path: strin
   }, [open, settings, path, list, p.part]);
   const name = p.is_common ? p.name : plainName(p.class);
   const what = p.is_common ? plainName(p.class) : plainWhat(p.class);
+  const snapshot = snapshotText(p.class, p.name);
   return (
     <li>
       <div className="efx-part-head">
@@ -150,6 +151,7 @@ function NewRow({ part: p, path, list, uses, put }: { part: NewPart; path: strin
           Add
         </button>
       </div>
+      {snapshot && <p className="muted small">{snapshot}</p>}
       {open && (
         <div className="efx-inside">
           <Fault why={why} />

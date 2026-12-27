@@ -44,6 +44,8 @@ test("what an effect gets in the place of another is told, good and bad", () => 
   assert.deepEqual(all.map((t) => t.ok), [true, true, false, false]);
   assert.match(all[0].text, /the game sets it to the radius of the ability/);
   assert.deepEqual(standInText({ points: [], lasts: "alike" }, null), [{ ok: true, text: "Yours needs nothing but the place of the effect." }]);
+  assert.match(standInText({ points: [], lasts: "unknown" }, use({ ends: "alone" }))[1].text, /never ends by itself.*cannot be told/);
+  assert.equal(standInText({ points: [], lasts: "unknown" }, use({ ends: "full" }))[1].ok, true);
   const longer = (ends) => standInText({ points: [], lasts: "longer" }, use({ ends }))[1];
   assert.equal(longer("full").ok, true);
   assert.match(longer("alone").text, /never go away\. Nothing safe ends it/);
