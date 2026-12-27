@@ -597,6 +597,9 @@ fn load<R: Runtime>(app: &AppHandle<R>) -> Result<Loaded, AppError> {
 // ---- Hero names -----------------------------------------------------------------------------
 
 pub fn game_pak() -> Option<PathBuf> {
+    // A test has the installed game only in a sandbox.
+    #[cfg(test)]
+    held(&super::seams::HOME).as_ref()?;
     dl_game::GameInstall::discover().ok().map(|g| g.game_vpk())
 }
 

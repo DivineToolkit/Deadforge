@@ -29,3 +29,8 @@ fn test_in_game_uses_the_recording_folder_only_when_one_is_set() {
     drop(layers);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn a_test_outside_a_sandbox_finds_no_installed_game() {
+    assert_eq!(super::extra::game_pak(), None);
+}
