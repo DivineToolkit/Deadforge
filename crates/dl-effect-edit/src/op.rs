@@ -510,7 +510,8 @@ fn keep_starts(old: &mut ParticleFile, new: &mut ParticleFile) -> Result<(), Val
     let (old, mut new) = (old.definition_mut()?, new.definition_mut()?);
     let named = |o: &ObjectRef<'_>| o.get("m_name").ok().flatten();
     let point = |o: &ObjectRef<'_>| o.get("m_iControlPoint").ok().flatten().unwrap_or(Value::Int(0));
-    let own: Vec<(Option<Value>, Vec<(Value, Part)>)> = new
+    type Set = (Option<Value>, Vec<(Value, Part)>);
+    let own: Vec<Set> = new
         .as_ref()
         .objects(STARTS)?
         .iter()

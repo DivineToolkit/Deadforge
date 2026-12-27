@@ -27,7 +27,11 @@ pub fn effect_new(name: String, state: State<AppState>) -> Result<Made, No> {
     let folder = folder(&state, &view);
     let path = free_path(&super::effect_edit::Now::new(view, edits), &[], &folder, MADE, &name);
     let made = Own::none(empty.into()).alone();
-    change(&state, of, |e| Ok(drop(e.vfx_edits.insert(path.clone(), made)))).map_err(not)?;
+    let put = change(&state, of, |e| {
+        e.vfx_edits.insert(path.clone(), made);
+        Ok(())
+    });
+    put.map_err(not)?;
     Ok(Made { path, notes: Vec::new() })
 }
 

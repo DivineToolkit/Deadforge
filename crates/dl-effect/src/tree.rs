@@ -188,7 +188,7 @@ pub fn read_entries(paths: &[String], files: &dyn Files, told: &(dyn Fn(usize) +
             let read = glance(path, files).ok();
             mine.push((i, Entry(read.map(Read::new))));
             let n = count.fetch_add(1, Ordering::Relaxed) + 1;
-            if n % TOLD == 0 {
+            if n.is_multiple_of(TOLD) {
                 told(n);
             }
         }

@@ -188,7 +188,7 @@ fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
 fn a_copy_without_an_end_is_told_from_the_effect_it_goes_into() {
     let mut m = theirs();
     assert!(!plan(&m).outlasts);
-    let endless = |f: &mut ParticleFile| drop(f.insert_function(List::Emitters, 0, "C_OP_ContinuousEmitter").unwrap());
+    let endless = |f: &mut ParticleFile| assert!(f.insert_function(List::Emitters, 0, "C_OP_ContinuousEmitter").is_ok());
     change(&mut m, BELOW, endless);
     assert!(plan(&m).outlasts);
     change(&mut m, HOST, endless);
