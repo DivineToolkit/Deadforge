@@ -10,10 +10,12 @@ use dl_preview::ModelSession;
 use dl_workspace::{Kind, View};
 use s2_vpk::{Layers, VpkArchive};
 use serde::Serialize;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
+use super::error::AppError;
 use super::{
-    backups, clear_voice, events_map, held, is_pak_name, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver, DISABLED,
+    backups, clear_voice, events_map, held, is_pak_name, jobs, load_saved, open_archive, rebuild_all_events, saves, view_of, AppState, Edits, VpkResolver,
+    DISABLED,
 };
 
 // ---- Undo -----------------------------------------------------------------------------------
@@ -931,10 +933,14 @@ pub fn extractor_glb(path: String, state: State<AppState>) -> Result<tauri::ipc:
 
 /// A texture (or a material's color texture) from the game files, as a PNG data URL.
 /// Empty when the file is not there (hero portraits that don't exist, for example).
-#[tauri::command(async)]
-pub fn extractor_image(path: String, max: Option<u32>, state: State<AppState>) -> Result<String, String> {
+#[tauri::command]
+pub async fn extractor_image<R: tauri::Runtime>(app: tauri::AppHandle<R>, path: String, max: Option<u32>) -> Result<String, AppError> {
+    jobs::thumbnails().run(move || image_url(&app.state::<AppState>(), path, max)).await
+}
+
+fn image_url(state: &State<AppState>, path: String, max: Option<u32>) -> Result<String, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
-    let l = extractor(&state)?;
+    let l = extractor(state)?;
     let max = max.unwrap_or(256);
     if max <= 256 {
         if let Some((_, url)) = state.cache.picture(&path, &l, &|_| false) {

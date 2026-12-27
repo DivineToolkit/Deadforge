@@ -18,6 +18,7 @@ mod effect_copy;
 mod effect_edit;
 mod effect_names;
 mod effect_pieces;
+mod error;
 mod extra;
 mod game;
 #[cfg(test)]
@@ -25,6 +26,8 @@ mod golden;
 #[cfg(test)]
 mod install_tests;
 
+mod jobs;
+mod logging;
 mod modzip;
 mod moves;
 mod packing;
@@ -3899,6 +3902,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
+        .manage(jobs::Jobs::default())
         .setup(|app| {
             let h = app.handle().clone();
             std::thread::spawn(move || watch_opened_vpk(h));
@@ -3993,6 +3997,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             test_in_game,
             backups::backup_restore,
             backups::backups_free,
+            jobs::cancel_job,
             model_opening_glb,
             model_sources,
             model_replace,
@@ -4116,6 +4121,7 @@ fn main() {
     let context = tauri::generate_context!();
     // Before the window makes its folder.
     backups::begin(std::path::Path::new(""), extra::never_ran(&context.config().identifier));
+    logging::start(&app_folder("APPDATA").join("logs"));
     modzip::clean_up();
     app(tauri::Builder::default()).run(context).expect("error while running Deadforge");
 }
