@@ -13,9 +13,11 @@ mod command_golden;
 #[cfg(test)]
 mod creator_tests;
 mod effect;
+mod effect_build;
 mod effect_copy;
 mod effect_edit;
 mod effect_names;
+mod effect_pieces;
 mod extra;
 mod game;
 #[cfg(test)]
@@ -4130,6 +4132,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect::effect_open_still,
             effect::effect_tree,
             effect::effect_index,
+            effect::effect_edited_files,
             effect::effect_abilities,
             effect::effect_stop,
             effect::effect_frames,
@@ -4147,6 +4150,15 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect_edit::effect_edit_part,
             effect_edit::effect_edit_place_ops,
             effect_edit::effect_edit_plain_textures,
+            effect_build::effect_new,
+            effect_build::effect_delete,
+            effect_build::effect_slots,
+            effect_build::effect_put_check,
+            effect_build::effect_put,
+            effect_build::effect_put_alone,
+            effect_pieces::piece_save,
+            effect_pieces::piece_list,
+            effect_pieces::piece_delete,
             effect_copy::effect_edit_own,
             effect_copy::effect_edit_duplicate,
             effect_copy::effect_edit_borrow,

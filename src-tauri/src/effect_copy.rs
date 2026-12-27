@@ -13,10 +13,12 @@ use tauri::State;
 use super::effect_edit::{moment, put_all, refuse, starts, Moment, No, Now, Put, OWN};
 use super::particle_edit::MEANWHILE;
 use super::particle_edit::{without_look, Look, Own, Under, VfxEdit};
-use super::{ability_data, backups, change, held, view_of, AppState, Edits, Layers, View};
+use super::{ability_data, backups, change, effect_pieces, held, view_of, AppState, Edits, Layers, View};
 
 /// In the folder of the mod: the copies that an ability starts, each below the ability's name.
-const BY_ABILITY: &str = "by_ability";
+pub(super) const BY_ABILITY: &str = "by_ability";
+/// In the folder of the mod: the effects a creator began from nothing. Nothing starts them until they are put somewhere.
+pub(super) const MADE: &str = "made";
 const NOT_COPIED: &str = "The emitter was not copied.";
 const NOT_ADDED: &str = "The emitter was not added.";
 const NOT_TWICE: &str = "The emitter was not duplicated.";
@@ -40,15 +42,22 @@ pub(super) fn of_the_mod(view: &View, edits: &Edits) -> Vec<(String, BTreeSet<St
     all.into_iter().map(|p| (p.clone(), started(&p))).collect()
 }
 
-/// The copies among the edits that no effect of the mod and no ability starts any more.
+/// The copies among the edits that no effect of the mod and no ability starts any more. What a creator began from nothing
+/// stays, with what that starts.
 pub fn left_over(layers: &Arc<Layers>, edits: &Edits) -> BTreeSet<String> {
+    let made: Vec<String> = edits.vfx_edits.keys().filter(|p| is_made(p)).cloned().collect();
+    unstarted(layers, edits, made)
+}
+
+/// The mod's own effects among the edits that none of its effects, no ability and none of `kept` starts.
+fn unstarted(layers: &Arc<Layers>, edits: &Edits, kept: Vec<String>) -> BTreeSet<String> {
     let mut left: BTreeSet<String> = edits.vfx_edits.keys().filter(|p| p.starts_with(OWN) && !layers.contains(p)).cloned().collect();
     if left.is_empty() {
         return left;
     }
     let all = of_the_mod(&view_of(layers.clone(), edits), edits);
     let named: Vec<String> = edits.data_edits.values().flat_map(|d| d.names.values()).flat_map(|f| f.values()).map(|n| compiled(&n.name)).collect();
-    let mut next: Vec<&String> = all.iter().filter(|(p, _)| !left.contains(p)).flat_map(|(_, s)| s).chain(&named).collect();
+    let mut next: Vec<&String> = all.iter().filter(|(p, _)| !left.contains(p)).flat_map(|(_, s)| s).chain(&named).chain(&kept).collect();
     while let Some(p) = next.pop() {
         if left.remove(p) {
             next.extend(all.iter().filter(|(x, _)| x == p).flat_map(|(_, s)| s));
@@ -57,14 +66,14 @@ pub fn left_over(layers: &Arc<Layers>, edits: &Edits) -> BTreeSet<String> {
     left
 }
 
-/// The edits without copies nothing starts, and how many those were.
+/// The edits without effects of the mod that nothing starts, and how many those were.
 pub fn without_left_over(layers: &Arc<Layers>, edits: &Edits) -> (dl_workspace::Files, usize) {
-    let (mut files, left) = (view_of(layers.clone(), edits).edits(), left_over(layers, edits));
+    let (mut files, left) = (view_of(layers.clone(), edits).edits(), unstarted(layers, edits, Vec::new()));
     files.retain(|p, _| !left.contains(p));
     (files, left.len())
 }
 
-fn plain(name: &str) -> String {
+pub(super) fn plain(name: &str) -> String {
     let stem = name.rsplit('/').next().unwrap_or(name).split('.').next().unwrap_or_default();
     let words: String = stem.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).take(60).collect();
     if words.trim_matches('_').is_empty() {
@@ -74,8 +83,18 @@ fn plain(name: &str) -> String {
     }
 }
 
+/// The folder of the mod's own effects that `path` is in, below that of the mod.
+fn part_of(path: &str) -> Option<&str> {
+    path.strip_prefix(OWN)?.split('/').nth(1)
+}
+
+/// Whether a creator began the effect at `path` from nothing.
+pub(super) fn is_made(path: &str) -> bool {
+    part_of(path) == Some(MADE)
+}
+
 /// The mod's own folder. Its number keeps two mods of the same name apart.
-fn folder(state: &AppState, view: &View) -> String {
+pub(super) fn folder(state: &AppState, view: &View) -> String {
     let layers = view.layers();
     let opened = backups::opened_path(state, layers);
     let file = opened.file_name().unwrap_or_default().to_string_lossy();
@@ -91,7 +110,7 @@ fn folder(state: &AppState, view: &View) -> String {
 }
 
 /// A path nobody has yet for a copy of `from` that `effect` starts.
-fn free_path(files: &Now, taken: &[Copied], folder: &str, effect: &str, from: &str) -> String {
+pub(super) fn free_path(files: &Now, taken: &[Copied], folder: &str, effect: &str, from: &str) -> String {
     let base = format!("{OWN}{folder}/{}/{}", plain(effect), plain(from));
     let free = |p: &String| !files.has(p) && taken.iter().all(|t| t.path != *p);
     let first = Some(format!("{base}.vpcf_c")).into_iter();
@@ -99,9 +118,9 @@ fn free_path(files: &Now, taken: &[Copied], folder: &str, effect: &str, from: &s
 }
 
 /// A copy that is not in the mod yet, without its recolor.
-struct Copied {
-    path: String,
-    bytes: Blob,
+pub(super) struct Copied {
+    pub path: String,
+    pub bytes: Blob,
 }
 
 impl Copied {
@@ -111,7 +130,7 @@ impl Copied {
 }
 
 /// The files with copies that are not in the mod yet.
-struct With<'a>(&'a Now, &'a [Copied]);
+pub(super) struct With<'a>(pub &'a Now, pub &'a [Copied]);
 
 impl Files for With<'_> {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
@@ -129,7 +148,7 @@ fn reason(r: &Refusal) -> &str {
 }
 
 /// `own` of the effect `path` with one step more, and what the creator should know about it.
-fn step(path: &str, own: Own, label: &str, ops: Vec<Op>, files: &dyn Files, lead: &str) -> Result<(Own, Vec<String>), Refusal> {
+pub(super) fn step(path: &str, own: Own, label: &str, ops: Vec<Op>, files: &dyn Files, lead: &str) -> Result<(Own, Vec<String>), Refusal> {
     let why = |r: Refusal| Refusal { said: format!("{lead} {}", reason(&r)), ..r };
     let session = Session::resume(path, own.start.clone(), own.bytes, starts(path), &own.changes).map_err(why)?;
     let plan = session.plan(label, ops, files).map_err(why)?;
@@ -142,7 +161,7 @@ fn copy_of(now: &Moment, own: Own, lead: &str) -> Result<VfxEdit, Refusal> {
     made_of(own, now.look(), lead)
 }
 
-fn made_of(own: Own, look: Look, lead: &str) -> Result<VfxEdit, Refusal> {
+pub(super) fn made_of(own: Own, look: Look, lead: &str) -> Result<VfxEdit, Refusal> {
     let under = Under { bytes: own.start.clone(), is_made: true };
     let made = VfxEdit::make(&under, Some(own), look).map_err(|e| refuse(lead, "Its recolor cannot be put on the copy. Undo the recolor first.", Some(e)))?;
     made.ok_or_else(|| refuse(lead, "It is empty.", None))
@@ -151,9 +170,9 @@ fn made_of(own: Own, look: Look, lead: &str) -> Result<VfxEdit, Refusal> {
 #[derive(Serialize)]
 pub struct Made {
     /// The copy.
-    path: String,
+    pub path: String,
     /// What the creator should know about it.
-    notes: Vec<String>,
+    pub notes: Vec<String>,
 }
 
 /// Lets `root` start a copy of the emitter at `place`, its positions from `root` down. Shared emitters between are copied too.
@@ -215,10 +234,10 @@ pub fn effect_edit_own(root: String, place: Vec<usize>, state: State<AppState>) 
 
 /// Whether the copy at `path` was made for an ability, whose code knows its control points.
 pub(super) fn is_of_ability(path: &str) -> bool {
-    path.strip_prefix(OWN).and_then(|p| p.split('/').nth(1)) == Some(BY_ABILITY)
+    part_of(path) == Some(BY_ABILITY)
 }
 
-const DATA_GOES_TOO: &str = "Only this ability plays the copy. Your mod now holds the game's whole ability data as it is today, because the new name stands there. After a game update, open your saved changes and pack the mod again, or it keeps the old ability data.";
+pub(super) const DATA_GOES_TOO: &str = "Only this ability plays the copy. Your mod now holds the game's whole ability data as it is today, because the new name stands there. After a game update, open your saved changes and pack the mod again, or it keeps the old ability data.";
 
 /// Copies the effect that `ability` names in `field` into the mod and puts the copy's name there.
 #[tauri::command(async)]
@@ -246,10 +265,11 @@ pub fn ability_effect_own(ability: String, field: String, state: State<AppState>
     Ok(Made { path: new, notes: vec![DATA_GOES_TOO.into()] })
 }
 
-/// The emitter `from` with all below it, to put below `path`.
-fn branch(state: &AppState, path: &str, from: &str) -> Result<(Moment, Branch), Refusal> {
+/// The emitter `from` with all below it, to put below `path`. With `piece` it is one of that saved piece, whose files come too.
+fn branch(state: &AppState, path: &str, from: &str, piece: Option<&str>) -> Result<(Moment, Branch, Vec<Copied>), Refusal> {
     let now = moment(state, path)?;
-    let branch = Branch::read(from, &now.files, NOT_ADDED)?;
+    let saved = piece.map_or(Ok(Vec::new()), |id| effect_pieces::files(state, id).map_err(|e| refuse(NOT_ADDED, &e, None)))?;
+    let branch = Branch::read(from, &With(&now.files, &saved), NOT_ADDED)?;
     if branch.paths().any(|p| p == path) {
         let why = if from == path {
             "It is this emitter itself. Duplicate it instead."
@@ -258,23 +278,59 @@ fn branch(state: &AppState, path: &str, from: &str) -> Result<(Moment, Branch), 
         };
         return Err(refuse(NOT_ADDED, why, None));
     }
-    Ok((now, branch))
+    Ok((now, branch, saved))
+}
+
+/// What the sheet shows before a copy.
+#[derive(Serialize)]
+pub struct Before {
+    #[serde(flatten)]
+    plan: CopyPlan,
+    /// Some of it is from a mod's file, not the game's nor made here.
+    of_mod: bool,
+}
+
+/// Whether the opened mod brought any of these files itself.
+pub(super) fn from_a_mod<'a>(view: &View, mut paths: impl Iterator<Item = &'a str>) -> bool {
+    let layers = view.layers();
+    !layers.opened_game() && paths.any(|p| !p.starts_with(OWN) && layers.top().get(p).is_some())
 }
 
 /// What copying the emitter `from` below `path` would bring and need. `root`: the effect `path` plays in; `above`: what
 /// starts `from` where it comes from.
 #[tauri::command(async)]
-pub fn effect_edit_borrow_plan(path: String, from: String, root: Option<String>, above: Option<String>, state: State<AppState>) -> Result<CopyPlan, Refusal> {
-    let (now, branch) = branch(&state, &path, &from)?;
+pub fn effect_edit_borrow_plan(
+    path: String,
+    from: String,
+    root: Option<String>,
+    above: Option<String>,
+    piece: Option<String>,
+    state: State<AppState>,
+) -> Result<Before, Refusal> {
+    let (now, branch, saved) = branch(&state, &path, &from, piece.as_deref())?;
     let host = Host { path: &path, root: root.as_deref().unwrap_or(&path) };
-    branch.plan(&host, above.as_deref(), &now.files, NOT_ADDED)
+    let plan = branch.plan(&host, above.as_deref(), &With(&now.files, &saved), NOT_ADDED)?;
+    let of_mod = match &piece {
+        Some(id) => effect_pieces::is_of_a_mod(&state, id),
+        None => from_a_mod(now.files.view(), branch.paths()),
+    };
+    Ok(Before { plan, of_mod })
 }
 
-/// Copies the emitter `from` with all below it into the mod and lets `path` start the copy, as `above` starts it.
+/// Copies the emitter `from` with all below it into the mod and lets `path` start the copy, as `above` starts it; `at_end`
+/// says otherwise whether that is only at the end.
 #[tauri::command(async)]
-pub fn effect_edit_borrow(path: String, from: String, above: Option<String>, points: Option<Vec<PointFix>>, state: State<AppState>) -> Result<Made, No> {
+pub fn effect_edit_borrow(
+    path: String,
+    from: String,
+    above: Option<String>,
+    points: Option<Vec<PointFix>>,
+    at_end: Option<bool>,
+    piece: Option<String>,
+    state: State<AppState>,
+) -> Result<Made, No> {
     let _open = held(&state.effect_edit.0);
-    let (now, branch) = branch(&state, &path, &from)?;
+    let (now, branch, saved) = branch(&state, &path, &from, piece.as_deref())?;
     let folder = folder(&state, now.files.view());
     let mut copies: Vec<Copied> = Vec::new();
     for p in branch.paths() {
@@ -282,7 +338,7 @@ pub fn effect_edit_borrow(path: String, from: String, above: Option<String>, poi
         copies.push(Copied { path: new, bytes: Blob::default() });
     }
     let names: BTreeMap<String, String> = branch.paths().map(str::to_owned).zip(copies.iter().map(|c| c.path.clone())).collect();
-    let files = branch.copies(&names, &points.unwrap_or_default(), &path, &now.files, NOT_ADDED)?;
+    let files = branch.copies(&names, &points.unwrap_or_default(), &path, &With(&now.files, &saved), NOT_ADDED)?;
     let mut puts = Vec::new();
     for ((copy, from), (_, bytes)) in copies.iter_mut().zip(branch.paths()).zip(files) {
         copy.bytes = bytes.clone();
@@ -299,7 +355,7 @@ pub fn effect_edit_borrow(path: String, from: String, above: Option<String>, poi
     if delay != 0.0 {
         ops.push(set("m_flDelay", Field::Float { value: delay }));
     }
-    if end_cap {
+    if at_end.unwrap_or(end_cap) {
         ops.push(set("m_bEndCap", Field::Bool { on: true }));
     }
     let (own, notes) = step(&path, own, "add an emitter", ops, &With(&now.files, &copies), NOT_ADDED)?;
@@ -492,7 +548,7 @@ mod tests {
         let before = h.state().edits();
         let args = json!({ "path": HAT, "from": "particles/other.vpcf_c", "root": HAT });
         let plan = h.call("effect_edit_borrow_plan", args).ok().clone();
-        assert_eq!(plan["files"], json!(["particles/other.vpcf_c", MID, SPARK]));
+        assert_eq!((&plan["files"], &plan["of_mod"]), (&json!(["particles/other.vpcf_c", MID, SPARK]), &json!(false)));
         let made =
             edit(&h, "effect_edit_borrow", json!({ "path": HAT, "from": "particles/other.vpcf_c", "points": [] })).ok()["path"].as_str().unwrap().to_owned();
         let (mid, spark) = (starts(&h, &made)[0].clone(), starts(&h, &made)[1].clone());
@@ -531,12 +587,24 @@ mod tests {
         edit(&h, "vfx_apply", json!({ "paths": [SPARK], "recolor": recolor })).ok();
         let fixed = json!([{ "point": 4, "fix": "fixed", "value": [250.0, 0.0, 0.0] }]);
         let args = json!({ "path": HAT, "from": SPARK, "above": "particles/other.vpcf_c", "points": fixed });
+        let mut soon = args.clone();
+        soon["atEnd"] = false.into();
+        edit(&h, "effect_edit_borrow", soon).ok();
+        assert_eq!(doc(&h, HAT)["children"][0]["end_cap"], false);
+        h.call("undo", json!({})).ok();
         let made = edit(&h, "effect_edit_borrow", args).ok()["path"].as_str().unwrap().to_owned();
         let child = doc(&h, HAT)["children"][0].clone();
         assert_eq!((&child["delay"], &child["end_cap"]), (&json!(0.25), &json!(true)));
         let made = doc(&h, &made);
         assert_eq!((&made["recolored"], &made["changes"]), (&json!(true), &json!([])));
         assert_eq!(made["lists"][0]["parts"][0]["class"], "C_OP_SetSingleControlPointPosition");
+        // Its colour is still at the emitter it was made from, so nothing is lost with the copy.
+        edit(&h, "effect_edit_revert", json!({ "path": HAT })).ok();
+        assert_eq!(edited(&h), [SPARK]);
+        h.call("undo", json!({})).ok();
+        edit(&h, "vfx_revert", json!({ "paths": [SPARK] })).ok();
+        let Reply::Err(no) = edit(&h, "effect_edit_revert", json!({ "path": HAT })) else { panic!("the last of a colour went") };
+        assert_eq!((&no["drops"][0]["changes"], &no["drops"][0]["look"]), (&json!(0), &json!(true)));
     }
 
     #[test]

@@ -271,6 +271,11 @@ impl Put {
         Ok(Put { path: path.to_owned(), was: now.edit.as_ref().map(|e| e.bytes.clone()), made })
     }
 
+    /// The effect as `made`, whatever was changed in it before.
+    pub fn instead(path: &str, now: &Moment, made: Option<VfxEdit>) -> Put {
+        Put { path: path.to_owned(), was: now.edit.as_ref().map(|e| e.bytes.clone()), made }
+    }
+
     /// A file that is nowhere yet.
     pub fn new(path: String, made: VfxEdit) -> Put {
         Put { path, was: None, made: Some(made) }
@@ -292,9 +297,11 @@ pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>,
                 None => e.vfx_edits.remove(&p.path),
             };
         }
-        for path in effect_copy::left_over(&layers, e).difference(&left) {
-            let Some(gone) = e.vfx_edits.remove(path) else { continue };
-            let (changes, look) = (gone.own.as_ref().filter(|o| !same_effect(&o.start, &o.bytes)).map_or(0, |o| o.changes.listed()), !gone.look.is_none());
+        let gone: Vec<_> = effect_copy::left_over(&layers, e).difference(&left).filter_map(|p| Some((p.clone(), e.vfx_edits.remove(p)?))).collect();
+        for (path, gone) in &gone {
+            let changes = gone.own.as_ref().filter(|o| !same_effect(&o.start, &o.bytes)).map_or(0, |o| o.changes.listed());
+            // A copy brings the look of what it was made from; while that has it nothing is lost.
+            let look = !gone.look.is_none() && !e.vfx_edits.values().any(|x| x.look == gone.look);
             if changes > 0 || look {
                 drops.push(Dropped { path: path.clone(), changes, look });
             }

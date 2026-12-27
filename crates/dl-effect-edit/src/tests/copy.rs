@@ -203,7 +203,9 @@ fn a_point_the_host_sets_counts_only_for_what_it_holds() {
         (n.point, n.host, n.clash, n.others)
     };
     // The place wanted is a number in the new effect.
-    change(&mut m, HOST, |f| f.insert_function(List::PreEmission, 0, "C_OP_SetControlPointToVectorExpression").unwrap().set("m_nOutputCP", &Value::Int(5)).unwrap());
+    change(&mut m, HOST, |f| {
+        f.insert_function(List::PreEmission, 0, "C_OP_SetControlPointToVectorExpression").unwrap().set("m_nOutputCP", &Value::Int(5)).unwrap()
+    });
     assert_eq!(of(&m), (5, None, true, vec![0, 3, 9]));
     // What the effect reads as a place is one, though it is written as numbers.
     change(&mut m, FROM, |f| {

@@ -311,6 +311,13 @@ pub fn effect_index<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<Ap
     Ok(Index::new(all))
 }
 
+/// Each file the edits hold, with a number of what is in it: to see which ones an edit changed.
+#[tauri::command(async)]
+pub fn effect_edited_files(state: State<AppState>) -> Result<BTreeMap<String, u32>, String> {
+    let (layers, edits) = layers(&state)?;
+    Ok(super::view_of(layers, &edits).edits().into_iter().map(|(p, b)| (p, crc32fast::hash(&b))).collect())
+}
+
 /// The game's pack as it is on the disk now.
 fn game_stamp(state: &AppState) -> Option<Stamp> {
     let (layers, _) = layers(state).ok()?;
@@ -325,7 +332,8 @@ fn stamp(pack: &VpkArchive) -> Option<Stamp> {
 /// Every script that names effects, beside the one of the abilities. One that a game version lacks is left out.
 const SCRIPTS: [&str; 6] = ["heroes", "npc_units", "misc", "modifiers", "generic_data", "explosion_types"];
 
-fn scripts(state: &AppState) -> Result<Arc<Vec<Value>>, String> {
+/// The scripts, that of the abilities first.
+pub(super) fn scripts(state: &AppState) -> Result<Arc<Vec<Value>>, String> {
     let (layers, edits) = layers(state)?;
     let changed = edits.data_edits.get(ability_data::path()).map(|d| d.bytes.clone());
     let from: Read = ([Some(layers.top()), layers.base()].into_iter().flatten().filter_map(stamp).collect(), changed);
@@ -404,7 +412,7 @@ fn english_names(citadel: &Path) -> HashMap<String, String> {
 }
 
 /// Every effect named anywhere in `v`.
-fn effects_in(v: &Value, out: &mut BTreeSet<String>) {
+pub(super) fn effects_in(v: &Value, out: &mut BTreeSet<String>) {
     if let Some(s) = v.as_str().filter(|s| s.ends_with(".vpcf")) {
         let name = s.rsplit(':').next().unwrap_or(s).trim_matches('"');
         out.insert(format!("{}_c", name.to_ascii_lowercase()));

@@ -486,21 +486,27 @@ pub fn ability_effect_set(ability: String, field: String, effect: Option<String>
             return Err(format!("Neither the game nor your mod has the effect {p}."));
         }
     }
-    let mut notes = Vec::new();
-    let path = change(&state, of, |e| {
-        let left = left_over(&layers, e);
-        put(e, &layers, &ability, &field, effect.as_deref().map(|p| p.trim_end_matches("_c")))?;
-        for p in left_over(&layers, e).difference(&left) {
-            let mine = e.vfx_edits.get(p).is_some_and(|x| !x.look.is_none() || x.own.as_ref().is_some_and(|o| o.start != o.bytes));
-            if mine {
-                notes.push(format!("Nothing starts your copy {p} any more. It stays here with your changes, but no pack holds it."));
-            } else {
-                e.vfx_edits.remove(p);
-            }
-        }
-        current(&view_of(layers.clone(), e), &ability, &field)
+    let (path, notes) = change(&state, of, |e| {
+        let notes = put_and_tidy(e, &layers, &ability, &field, effect.as_deref())?;
+        Ok((current(&view_of(layers.clone(), e), &ability, &field)?, notes))
     })?;
     Ok(Set { path, notes })
+}
+
+/// [`put`], and drops the copies nothing starts any more; one with changes stays, and a sentence says so.
+pub(super) fn put_and_tidy(e: &mut Edits, layers: &Arc<Layers>, ability: &str, field: &str, effect: Option<&str>) -> Result<Vec<String>, String> {
+    let left = left_over(layers, e);
+    put(e, layers, ability, field, effect.map(|p| p.trim_end_matches("_c")))?;
+    let mut notes = Vec::new();
+    for p in left_over(layers, e).difference(&left) {
+        let mine = e.vfx_edits.get(p).is_some_and(|x| !x.look.is_none() || x.own.as_ref().is_some_and(|o| o.start != o.bytes));
+        if mine {
+            notes.push(format!("Nothing starts your copy {p} any more. It stays here with your changes, but no pack holds it."));
+        } else {
+            e.vfx_edits.remove(p);
+        }
+    }
+    Ok(notes)
 }
 
 #[cfg(test)]
