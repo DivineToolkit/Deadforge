@@ -178,7 +178,12 @@ code { background: #251f31; padding: 1px 5px; border-radius: 4px; }
 .vw-mat.missing { opacity: .7; }
 .vw-mathead { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: none; border-radius: 0; background: transparent; padding: 6px 12px; }
 .vw-matbody { padding: 4px 12px 10px; display: flex; flex-direction: column; gap: 6px; }
-.vw-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.vw-lines { display: flex; flex-direction: column; gap: 6px; }
+.vw-line { line-height: 1.4; }
+.vw-line.bad { color: #e0704a; }
+.vw-line code, .vw-raw { font-size: 10px; color: var(--muted); opacity: .8; }
+.vw-line code { overflow-wrap: anywhere; }
+.vw-raw { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vw-texgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 8px; }
 .vw-tex { min-width: 0; }
 .vw-thumb { width: 100%; aspect-ratio: 1; padding: 0; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }

@@ -292,7 +292,7 @@ pub fn patch_material_alpha(
     use s2_material::alpha::{self, AlphaMeaning, AlphaMode, PlanNote, PlanOptions};
     use s2_material::{Material, TextureOrigin};
     // The texture alone can still take it.
-    const BY_PATH: &str = "you can open its colour texture and add the transparency there";
+    const BY_PATH: &str = "you can open its color texture and add the transparency there";
     let mut m = Material::parse(vmat_c).map_err(|e| refused(format!("this material could not be read ({e}); {BY_PATH}")))?;
     let c = alpha::color_alpha(&m).ok_or_else(|| refused(format!("{} is not a shader the alpha rules cover; {BY_PATH}", m.shader())))?;
     let mode = match c.meaning {
@@ -308,7 +308,7 @@ pub fn patch_material_alpha(
     let texture = plan.color.texture.clone().ok_or_else(|| refused(format!("this material names no {}", plan.color.slot)))?;
     let mask = outline_slot(&m).filter(|_| outline);
     if mask.as_ref().is_some_and(|t| t.eq_ignore_ascii_case(&texture)) {
-        return Err(refused(format!("this material names {texture} as its colour texture and its outline mask")));
+        return Err(refused(format!("this material names {texture} as its color texture and its outline mask")));
     }
     let orig_path = format!("{texture}_c");
     let orig = read(&orig_path).map_err(|e| refused(format!("{orig_path}: {e}")))?;
@@ -1230,7 +1230,7 @@ mod filter_tests {
             patch_material_alpha(&vmat_c, "m/a.vmat_c", &read, ColorInput::Alpha { png: &png, picture: None }, outline, &|_| TextureUse::default(), &|_| true)
         };
         match patch(true) {
-            Err(PreviewError::Refused(t)) => assert!(t.contains("as its colour texture and its outline mask"), "{t}"),
+            Err(PreviewError::Refused(t)) => assert!(t.contains("as its color texture and its outline mask"), "{t}"),
             Err(e) => panic!("not refused: {e}"),
             Ok(p) => panic!("not refused: wrote {:?}", p.outline.map(|o| o.0)),
         }

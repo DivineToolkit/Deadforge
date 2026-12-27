@@ -864,8 +864,8 @@ fn look_by(p: &Params) -> Look {
             .iter()
             .filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into())))
             .chain(p.on("F_OVERRIDE_NPR_OUTLINE").then(|| (THICKNESS.to_string(), json!([p.float(THICKNESS).unwrap_or(0.2)]))))
-            .chain((character && p.on("F_GLASS")).then(|| (SEEN.to_string(), json!(seen_through(p)))))
-            .chain((character && p.on("F_GLASS")).then(|| (REFLECTS.to_string(), json!([p.float(REFLECTS).unwrap_or(0.04)]))))
+            .chain(p.on("F_GLASS").then(|| (SEEN.to_string(), json!(seen_through(p)))))
+            .chain(p.on("F_GLASS").then(|| (REFLECTS.to_string(), json!([p.float(REFLECTS).unwrap_or(0.04)]))))
             .chain(p.on(SOLID).then(|| (SOLID_TINT.to_string(), json!(p.settled(SOLID_TINT).unwrap_or([0.1; 3])))))
             .chain(p.on(SOLID).then(|| (SOLID_PAINT.to_string(), json!([p.float(SOLID_PAINT).filter(|_| paint != Paint::None).unwrap_or(0.0)]))))
             .chain(share.map(|s| (SHARE.to_string(), json!([s]))))
@@ -2069,6 +2069,8 @@ mod tests {
             made(material("pbr.vfx", &[("F_USE_NPR_LIGHTING", 1), ("F_GLASS", 1)], set, &[], &[]), &[]).at("extras/source2/vectors").clone()
         };
         assert_eq!(seen(&[])[SEEN], json!([0.075_f32, 0.005_f32, 0.005_f32, 0.5]));
+        let plain = made(material("pbr.vfx", &[("F_GLASS", 1)], &[], &[], &[]), &[]).at("extras/source2/vectors").clone();
+        assert_eq!((plain[SEEN].as_array().map(Vec::len), &plain[REFLECTS]), (Some(4), &json!([0.04_f32])));
         let set = [("g_flCloakFactor1", 0.5), ("g_flCloakRefractAmount1", 0.25), ("g_flCloakBlurAmount1", 0.5), ("g_flCloakBlurFactorMaxRoughness1", 0.25)];
         assert_eq!(seen(&set)[SEEN], json!([0.125, 0.5, 0.125, 0.5]));
         let reflects = |set: &[(&str, f32)]| seen(set)[REFLECTS].clone();

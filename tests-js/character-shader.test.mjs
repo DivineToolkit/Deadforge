@@ -169,13 +169,37 @@ test("glass colours what lies behind it and gets its own way back", async () => 
   const { shader, mat, effect } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
   assert.doesNotMatch(shader.fragmentShader, /#include <transmission_fragment>/);
   // What is brighter than white lets no more through than white.
-  assert.match(shader.fragmentShader, /dfBehind \* \(1\.0 - metalnessFactor\) \* min\(pow\(max\(dfBase, vec3\(0\.01\)\), .*\), vec3\(1\.0\)\)/);
+  assert.match(shader.fragmentShader, /dfThrough = \(1\.0 - metalnessFactor\) \* min\(pow\(max\(dfBase, vec3\(0\.01\)\), .*\), vec3\(1\.0\)\);/);
+  assert.match(shader.fragmentShader, /mix\(totalDiffuse, dfBehind \* dfThrough, dfGlass\)/);
   assert.equal(mat.transmission, 0.9);
   assert.equal(mat.transmission, 0.9);
   await effect.set(false);
   const plain = { ...ShaderLib.standard, uniforms: {} };
   mat.onBeforeCompile(plain);
-  assert.match(plain.fragmentShader, /#include <transmission_fragment>/);
+  assert.match(plain.fragmentShader, /transmissionAlpha = 1\.0 - dfOpenTo/);
+  assert.doesNotMatch(shader.fragmentShader, /dfOpenTo/);
+});
+
+test("glass that is no character's lets the page through where it is empty", async () => {
+  const mask = new Texture();
+  const { mat, effect, scene } = fixture(async () => mask, {}, { "seen through": [0, 0.001, 0.001, 0.5] }, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
+  mat.userData.source2.textures.g_tGlass = 3;
+  const text = () => {
+    const shader = { ...ShaderLib.standard, uniforms: {} };
+    mat.onBeforeCompile(shader);
+    return shader;
+  };
+  const off = text(), key = mat.customProgramCacheKey();
+  assert.match(off.fragmentShader, /transmissionAlpha = 1\.0 - dfOpenTo/);
+  assert.doesNotMatch(off.fragmentShader, /#include <transmission_fragment>|dfAll|texture2D\(dfGlassMap/);
+  assert.deepEqual(off.uniforms.dfSeen.value.toArray(), [0, 0.001, 0.001, 0.5]);
+  await effect.set(true);
+  assert.match(text().fragmentShader, /float dfGlass = texture2D\(dfGlassMap, dfUv\)\.r/);
+  assert.equal(text().uniforms.dfGlassMap.value, mask);
+  assert.notEqual(mat.customProgramCacheKey(), key);
+  assert.ok(scene.children.some(o => o.layers.isEnabled(GLASS_LAYER)));
+  await effect.set(false);
+  assert.equal(mat.customProgramCacheKey(), key);
 });
 
 test("reflections are as bright as the light around a character", async () => {

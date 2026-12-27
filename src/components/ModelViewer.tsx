@@ -115,9 +115,11 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   scene.add(shadow);
 
   const grid = new THREE.GridHelper(2, 20, 0x4a2f6e, 0x221c2e);
-  (grid.material as THREE.Material).transparent = true;
-  (grid.material as THREE.Material).opacity = 0.7;
-  (grid.material as THREE.Material).depthWrite = false;
+  // Blended, and yet among the solid things: only those show through glass.
+  Object.assign(grid.material, {
+    opacity: 0.7, depthWrite: false, blending: THREE.CustomBlending,
+    blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  });
   scene.add(grid);
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -349,12 +351,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
           if (o !== model) rest.set(o, { position: o.position.clone(), quaternion: o.quaternion.clone(), scale: o.scale.clone() });
         });
         scene.add(model);
-        shader = characterShader(gltf, requestRender);
-        void shader.set(useShader);
-        bindConstraints();
-        applyWireframe();
-        frame(model);
-
+        // Before the page adds copies of its own.
         const stats: Stats = { meshes: 0, vertices: 0, triangles: 0 };
         model.traverse((o) => {
           const mesh = o as THREE.Mesh;
@@ -364,6 +361,11 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
           stats.vertices += pos?.count ?? 0;
           stats.triangles += (mesh.geometry.index?.count ?? pos?.count ?? 0) / 3;
         });
+        shader = characterShader(gltf, requestRender);
+        void shader.set(useShader);
+        bindConstraints();
+        applyWireframe();
+        frame(model);
         report(true);
         requestRender();
         return stats;

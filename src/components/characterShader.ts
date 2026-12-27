@@ -76,10 +76,12 @@ ShaderChunk.tonemapping_fragment = `#ifdef DF_ADDS
 ${ShaderChunk.tonemapping_fragment}`;
 
 // What a glTF material has no place for, whatever the shader switch says.
-function complete(mat: Shaded, { additive, gain, hides }: SourceMaterial) {
+function complete(mat: Shaded, params: SourceMaterial) {
+  const { additive, gain, hides } = params;
   // The game draws both sides at once, in the order of the file.
   if (hides) Object.assign(mat, { depthWrite: true, forceSinglePass: true });
   if (gain != null) mat.color.multiplyScalar(gain);
+  if (isGlass(mat)) clear(mat, params);
   if (!additive) return;
   // The page behind the canvas stays as it is: only the light goes on top, thinned out before the curve and not after.
   Object.assign(mat, {
@@ -400,7 +402,7 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
 // Glass takes no light of its own: it shows the picture behind it, bent and blurred, through its colour, deeper towards its
 // edges. A back wall is in that picture already: in play two walls tint twice. Only what glass covers counts, and where
 // nothing is behind there is only light, as in an empty room.
-const GLASS = (map: boolean) => `
+const GLASS = (map: boolean, lit = true) => `
   #ifdef USE_TRANSMISSION
     material.transmissionAlpha = 1.0;
     float dfNear = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
@@ -422,11 +424,43 @@ const GLASS = (map: boolean) => `
     dfSum = dfHits > 0.0 ? dfSum / dfHits : textureLod(transmissionSamplerMap, gl_FragCoord.xy / dfScreen, 0.0);
     // What is empty is half white here.
     float dfEmpty = 2.0 * (1.0 - dfSum.a);
-    vec3 dfBehind = dfSum.rgb - 0.5 * dfEmpty + dfEmpty * dfAll;
-    totalDiffuse = mix(totalDiffuse, dfBehind * (1.0 - metalnessFactor) * min(pow(max(dfBase, vec3(0.01)), vec3(1.0 / max(dfNear, 0.01))), vec3(1.0)),
-      ${map ? "texture2D(dfGlassMap, dfUv).r" : "1.0"});
+    vec3 dfBehind = dfSum.rgb - 0.5 * dfEmpty${lit ? " + dfEmpty * dfAll" : ""};
+    vec3 dfThrough = (1.0 - metalnessFactor) * min(pow(max(dfBase, vec3(0.01)), vec3(1.0 / max(dfNear, 0.01))), vec3(1.0));
+    float dfGlass = ${map ? "texture2D(dfGlassMap, dfUv).r" : "1.0"};
+    totalDiffuse = mix(totalDiffuse, dfBehind * dfThrough, dfGlass);
+    ${lit ? "" : `float dfOpenTo = dfEmpty * dfGlass * dot(dfThrough, vec3(1.0 / 3.0));
+    #ifdef FLIP_SIDED
+      // A back wall goes into the picture that the front shows, where what is empty is half white.
+      totalDiffuse += 0.5 * dfOpenTo;
+      dfOpenTo *= 0.5;
+    #endif
+    material.transmissionAlpha = 1.0 - dfOpenTo;`}
   #endif
 `;
+
+// Glass that is not lit as a character is, or not yet: where nothing is behind, the page shows through.
+function clear(mat: Shaded, { vectors = {} }: SourceMaterial, map?: Texture) {
+  mat.customProgramCacheKey = () => "deadlock-glass-" + Number(!!map);
+  mat.onBeforeCompile = shader => {
+    Object.assign(shader.uniforms, cover, screen, {
+      dfGlassMap: { value: map }, dfReflects: { value: vectors.g_flGlassReflectance1?.[0] ?? 0.04 },
+      dfSeen: { value: new Vector4(...(vectors["seen through"] ?? [0, 0, 0, 0])) },
+    });
+    shader.vertexShader = "varying vec2 dfUv;\n" + shader.vertexShader.replace("#include <uv_vertex>", "#include <uv_vertex>\n dfUv = uv;");
+    shader.fragmentShader = `
+      varying vec2 dfUv;
+      uniform float dfReflects;
+      uniform sampler2D dfGlassMap;
+      uniform highp sampler2D dfCover;
+      uniform vec4 dfSeen;
+      uniform vec2 dfScreen;
+    ` + shader.fragmentShader.replace("#include <lights_physical_fragment>", `
+      vec3 dfBase = diffuseColor.rgb;
+      #include <lights_physical_fragment>
+      material.specularColor = mix(vec3(dfReflects), dfBase, metalnessFactor);
+    `).replace("#include <transmission_fragment>", GLASS(!!map, false));
+  };
+}
 
 const outlined = (mat: Shaded, { ints, vectors }: SourceMaterial) =>
   !!ints?.F_USE_NPR_LIGHTING && !ints.F_DISABLE_NPR_OUTLINE && !ints.F_CLOAK && !mat.transparent && !isGlass(mat) && thickness(vectors) > 0;
@@ -590,6 +624,7 @@ function enter(mat: Shaded, { params, maps }: Entry) {
     placed.push({ flow, tex });
   }
   if (params.ints?.F_USE_NPR_LIGHTING && mat instanceof MeshStandardMaterial) shade(mat, params, maps);
+  else if (isGlass(mat)) clear(mat, params, maps.g_tGlass);
   const parts: Part[] = [];
   if (params.veil) parts.push(veils(mat, params, params.veil, maps.veil));
   if (params.over && maps.over && mat.map) parts.push(exceeds(maps.over, params.over.scale));
@@ -643,7 +678,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       const params: SourceMaterial = mat.userData.source2 ?? {};
       complete(mat, params);
       for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
-      if (!(params.ints?.F_USE_NPR_LIGHTING || params.over || params.glow || params.detail || params.veil || params.flow || params.thin || params.opacity || params.cutoff || params.second)) continue;
+      if (!(params.ints?.F_USE_NPR_LIGHTING || isGlass(mat) || params.over || params.glow || params.detail || params.veil || params.flow || params.thin || params.opacity || params.cutoff || params.second)) continue;
       materials.set(mat, { params, maps: {}, restore() {}, tick() {} });
     }
   });
@@ -662,7 +697,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       inks.set(mat, ink);
     }
     meshes.forEach(m => { if (all(m, x => materials.has(x) && !x.transparent)) m.layers.enable(DEPTH_LAYER); });
-    meshes.forEach(m => { if ([m.material].flat().some(x => materials.get(x as Shaded)?.params.ints?.F_USE_NPR_LIGHTING && isGlass(x))) m.layers.enable(GLASS_LAYER); });
+    meshes.forEach(m => { if ([m.material].flat().some(isGlass)) m.layers.enable(GLASS_LAYER); });
     shells = meshes.filter(m => !all(m, x => !inks.has(x))).map(m => shell(m, inks));
   }
   function wipe() {
