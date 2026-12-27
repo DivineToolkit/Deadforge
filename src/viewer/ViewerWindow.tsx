@@ -307,6 +307,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
 function Material({ m }: { m: MaterialInfo }) {
   const [open, setOpen] = useState(false);
   const [big, setBig] = useState<{ title: string; file: string } | null>(null);
+  const on = m.features.filter((f) => !m.off?.[f]);
   return (
     <div className={"vw-mat" + (m.found ? "" : " missing")}>
       <button className="vw-mathead" onClick={() => setOpen(!open)}>
@@ -324,7 +325,7 @@ function Material({ m }: { m: MaterialInfo }) {
             <div className="vw-chips">
               {m.features.map((f) => {
                 const off = m.off?.[f];
-                const why = off ? `off, ${off}` : notFollowed(m.shader, f);
+                const why = off ? `off, ${off}` : notFollowed(m.shader, f, on);
                 return <span key={f} className={"tag" + (off ? " bad" : "")} title={why}>{why ? `${f}: ${why}` : f}</span>;
               })}
             </div>

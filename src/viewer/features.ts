@@ -24,15 +24,17 @@ const NOT_FOLLOWED: Record<string, string> = {
   F_UV_OVERLAY: "its overlay is missing",
 };
 
-/** Drawn as the game's code says, not yet compared with the game. */
-const UNSETTLED: Record<string, string> = {
-  F_SOLID_COLOR_OUTLINE: "its outline darkens what is behind it by its own tint, which is unsettled until seen in the game",
-};
+/** Any of these leaves a material without an outline. */
+const NO_OUTLINE = ["F_DISABLE_NPR_OUTLINE", "F_TRANSLUCENT", "F_UNLIT", "F_CLOAK", "F_GLASS"];
 
-/** Why a feature that is on does not show in the viewer, or may show otherwise than in the game. */
-export function notFollowed(shader: string, feature: string): string | undefined {
+/** Why a feature that is on does not show in the viewer, or may show otherwise than in the game. `on`: all that the game leaves on. */
+export function notFollowed(shader: string, feature: string, on: string[]): string | undefined {
   if (UNKNOWN[shader.toLowerCase()]?.includes(feature)) return "does nothing, the game's shader does not know it";
-  if (UNSETTLED[feature]) return UNSETTLED[feature];
+  if (feature === "F_SOLID_COLOR_OUTLINE") {
+    // Drawn as the game's code says.
+    if (!on.includes("F_USE_NPR_LIGHTING") || NO_OUTLINE.some((f) => on.includes(f))) return "it has no outline";
+    return "its outline darkens what is behind it by its own tint, which is unsettled until seen in the game";
+  }
   const instead = NOT_FOLLOWED[feature];
   return instead && `not followed here: ${instead}`;
 }
