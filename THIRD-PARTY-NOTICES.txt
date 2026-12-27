@@ -11,7 +11,7 @@ Source code
 Deadforge: https://github.com/DivineToolkit/Deadforge
 The deadlock-toolkit libraries it is built with: https://github.com/DivineToolkit/deadlock-toolkit
 Each release is tagged in both repositories with its version number.
-This copy is Deadforge v0.2.0, built with deadlock-toolkit commit 01c3e740b889707ed70ee6b7187f646c707c3774.
+This copy is Deadforge v0.2.0, built with deadlock-toolkit commit 2821297bbde3c9d4b5c3d441388327ad2b6eec8d.
 
 To build Deadforge with a changed MP3 encoder (on Windows, with Rust, Node.js, pnpm and the Visual Studio C++ Build Tools):
 1. Clone both repositories at the release's tag, the toolkit as DTK/deadlock-toolkit beside the Deadforge folder.
