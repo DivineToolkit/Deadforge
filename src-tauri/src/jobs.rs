@@ -41,7 +41,6 @@ pub struct JobEvent {
 }
 
 /// What a worker reports to between two units of work, and stops on `Break`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used as commands are converted"))]
 pub trait Progress: Sync {
     /// `total` is 0 while it is not known.
     fn step(&self, done: usize, total: usize, item: &str) -> ControlFlow<()>;
@@ -224,7 +223,6 @@ pub async fn run_blocking<T: Send + 'static, E: Into<AppError> + Send + 'static>
 }
 
 /// Runs `work` as a job the page hears of as `job` events, off the threads that answer it.
-#[cfg_attr(not(test), expect(dead_code, reason = "used as commands are converted"))]
 pub async fn run<R: Runtime, T: Send + 'static>(
     app: AppHandle<R>,
     kind: &'static str,
