@@ -61,9 +61,17 @@ fn file_of(state: &AppState, id: &str) -> Result<PathBuf, String> {
 
 fn read(file: &Path) -> Result<Saved, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("The saved piece cannot be read: {e}."))?;
-    let saved: Saved = serde_json::from_slice(&bytes).map_err(|e| format!("The file of the piece is damaged: {e}."))?;
+    let newer = "A newer version of Deadforge saved this piece.";
+    let saved: Saved = serde_json::from_slice(&bytes).map_err(|e| match serde_json::from_slice::<serde_json::Value>(&bytes) {
+        // A whole file of another shape is not a damaged one.
+        Ok(v) if v["format"].as_u64().is_some_and(|f| f > u64::from(FORMAT)) => newer.into(),
+        Ok(v) if v.is_object() => {
+            "An older version of Deadforge saved this piece, and this one cannot read it. Delete it and save the piece again from its effect.".into()
+        }
+        _ => format!("The file of the piece is damaged: {e}."),
+    })?;
     if saved.format > FORMAT {
-        return Err("A newer version of Deadforge saved this piece.".into());
+        return Err(newer.into());
     }
     if saved.files.is_empty() {
         return Err("The file of the piece is damaged: it holds no effect.".into());
@@ -298,14 +306,16 @@ mod tests {
         std::fs::create_dir_all(&pieces).unwrap();
         std::fs::write(pieces.join("bad.json"), b"{").unwrap();
         std::fs::write(pieces.join("new.json"), br#"{"format":9,"name":"n","at":1,"picture":null,"files":[]}"#).unwrap();
+        std::fs::write(pieces.join("old.json"), br#"{"format":1,"name":"n"}"#).unwrap();
         std::fs::write(pieces.join("my_empty.json"), br#"{"format":1,"name":"n","at":1,"picture":null,"files":[]}"#).unwrap();
         let mut list = all(&h);
         list.sort_by_key(|p| p["id"].to_string());
         let fault = |i: usize| list[i]["fault"].as_str().unwrap();
-        assert_eq!((list.len(), &list[1]["name"]), (3, &json!("my empty")));
+        assert_eq!((list.len(), &list[1]["name"]), (4, &json!("my empty")));
         assert!(fault(0).contains("damaged") && fault(1).contains("no effect") && fault(2).contains("newer version"));
+        assert!(fault(3).contains("older version"), "{}", fault(3));
         h.call("piece_delete", json!({ "id": "bad" })).ok();
-        assert_eq!(all(&h).len(), 2);
+        assert_eq!(all(&h).len(), 3);
         let Reply::Err(e) = edit(&h, "effect_edit_borrow", json!({ "path": HAT, "from": "x", "piece": "new" })) else { panic!() };
         assert_eq!(e["said"], "The emitter was not added. A newer version of Deadforge saved this piece.");
     }
