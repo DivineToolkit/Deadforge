@@ -47,6 +47,17 @@ test("a new point does not change the shape", () => {
   }
 });
 
+test("a new point does not show what the game cuts off", () => {
+  const c = { ...pointMoved(curve([[0, -1], [0.159, -1], [0.2, 0]], "SPLINE"), 0, {}), min: [0, -1], max: [0.2, 0] };
+  const cut = (of, x) => Math.min(of.max[1], Math.max(of.min[1], at(of, x)));
+  const more = pointAdded(c);
+  assert.deepEqual([more.min, more.max], [[0, -1], [0.2, 0]]);
+  assert.ok(more.keys[1].y < -1);
+  for (let x = 0; x <= 0.2; x += 0.01) near(cut(more, x), cut(c, x));
+  // A value the creator writes is not cut off.
+  assert.equal(pointMoved(more, 1, { y: -2 }).min[1], -2);
+});
+
 test("a point can be bent another way and taken out", () => {
   const c = pointBent(curve(HILL, "FREE"), 1, "CURVE_TANGENT_FLAT");
   assert.deepEqual([bendOf(c, 0), bendOf(c, 1), slopes(c)[1]], ["", "CURVE_TANGENT_FLAT", [0, 0]]);

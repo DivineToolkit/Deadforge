@@ -52,23 +52,22 @@ function sloped(all: Point[]): Point[] {
 
 const pointsOf = (c: Curve): Point[] => c.keys.map((k, i) => ({ ...k, sides: c.tangents[i] ?? [LINEAR, LINEAR] }));
 
-/** The curve `was` through other points. What bounds it grows where a point lies outside. */
-function through(was: Curve, points: Point[]): Curve {
+/** The curve `was` through other points. The game cuts it at its bounds, so they grow only to hold `reach`. */
+function through(was: Curve, points: Point[], ...reach: number[]): Curve {
   const p = sloped([...points].sort((a, b) => a.x - b.x));
   const [first, last] = [was.keys[0], was.keys[was.keys.length - 1]];
-  const ys = p.map((k) => k.y);
   // Its length goes with the ends when it was as long as the points reach.
   const from = first && first.x === was.min[0] ? p[0].x : Math.min(was.min[0], p[0].x);
   const to = last && last.x === was.max[0] ? p[p.length - 1].x : Math.max(was.max[0], p[p.length - 1].x);
   return {
     keys: p.map(({ sides: _, ...k }) => k),
     tangents: p.map((k) => k.sides),
-    min: [from, Math.min(was.min[1], ...ys)],
-    max: [to, Math.max(was.max[1], ...ys)],
+    min: [from, Math.min(was.min[1], ...reach)],
+    max: [to, Math.max(was.max[1], ...reach)],
   };
 }
 
-export const pointMoved = (c: Curve, i: number, to: Partial<Pick<CurveKey, "x" | "y">>) => through(c, pointsOf(c).map((k, n) => (n === i ? { ...k, ...to } : k)));
+export const pointMoved = (c: Curve, i: number, to: Partial<Pick<CurveKey, "x" | "y">>) => through(c, pointsOf(c).map((k, n) => (n === i ? { ...k, ...to } : k)), ...(to.y === undefined ? [] : [to.y]));
 export const pointRemoved = (c: Curve, i: number) => through(c, pointsOf(c).filter((_, n) => n !== i));
 export const pointBent = (c: Curve, i: number, bend: string) => through(c, pointsOf(c).map((k, n) => (n === i ? { ...k, sides: [bend, bend] as Sides } : k)));
 
