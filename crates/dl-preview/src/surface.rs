@@ -1,5 +1,6 @@
 //! A game material as a glTF one: which picture goes where, and what the numbers become.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -368,8 +369,25 @@ const SECOND: [(&str, &str); 6] = [
 /// How much of a glow takes the colour under it.
 const SHARE: &str = "g_flSelfIllumAlbedoFactor1";
 
-/// The functions the page's `valueAt` knows.
-const PAGE_FUNCTIONS: [&str; 10] = ["sin", "cos", "abs", "frac", "floor", "saturate", "clamp", "lerp", "min", "max"];
+/// The functions the page's `valueAt` does not know: chance, textures and matrices.
+const NOT_ON_PAGE: [&str; 16] = [
+    "random",
+    "TextureSize",
+    "TextureAverageColor",
+    "MatrixIdentity",
+    "MatrixScale",
+    "MatrixTranslate",
+    "MatrixAxisAngle",
+    "MatrixAxisToAxis",
+    "MatrixMultiply",
+    "MatrixColorCorrect",
+    "MatrixColorCorrect2",
+    "MatrixColorTint",
+    "MatrixColorTint2",
+    "MatrixColorTint3",
+    "MakeOrthonormalRight",
+    "MakeOrthonormalForward",
+];
 /// The engine clamps a glow's scale; the shader has none of its own.
 const GLOW_SCALE: [f32; 2] = [0.0, 10.0];
 /// The shader's own limits, which the engine holds a formula to as well.
@@ -379,9 +397,20 @@ const GROWN: [f32; 2] = [0.0, 8.0];
 const TURN: [f32; 2] = [0.0, 360.0];
 const THIN: [f32; 2] = [-8.0, 8.0];
 
-struct Params<'a>(&'a Material<'a>);
+/// What became of a formula of time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Use {
+    Followed,
+    Averaged,
+}
 
-impl Params<'_> {
+/// A material's values, and which of its formulas were put to use.
+struct Params<'a>(&'a Material<'a>, RefCell<BTreeMap<String, Use>>);
+
+impl<'a> Params<'a> {
+    fn new(m: &'a Material<'a>) -> Self {
+        Params(m, RefCell::default())
+    }
     fn on(&self, name: &str) -> bool {
         self.int(name).is_some_and(|v| v > 0)
     }
@@ -416,7 +445,9 @@ impl Params<'_> {
             Slot::Value([v, ..]) if v.is_finite() => Some(v.clamp(range[0], range[1])),
             _ => None,
         });
-        Some(values.sum::<Option<f32>>()? / TIMES as f32)
+        let mean = values.sum::<Option<f32>>()? / TIMES as f32;
+        self.1.borrow_mut().entry(name.to_string()).or_insert(Use::Averaged);
+        Some(mean)
     }
     /// The clock, as the function and as the attribute the engine sets for every view.
     fn at(&self, time: f32) -> Inputs<'_> {
@@ -440,41 +471,16 @@ impl Params<'_> {
         self.played(name, range)?;
         let Some(Value::Expression(code)) = self.0.get(Kind::Dynamic, name) else { return None };
         let expr = Expr::decode(code).ok()?;
-        let (mut out, mut timed, mut paired) = (Vec::<Json>::new(), false, false);
-        for (_, op) in expr.ops() {
-            out.push(match *op {
-                Op::End => break,
-                Op::Nop => continue,
-                Op::Float(v) => v.into(),
-                Op::Store(r) => format!("store{r}").into(),
-                Op::Load(r) => format!("load{r}").into(),
-                Op::Add => "+".into(),
-                Op::Sub => "-".into(),
-                Op::Mul => "*".into(),
-                Op::Div => "/".into(),
-                Op::Neg => "neg".into(),
-                Op::Attribute(h) if h == attribute_hash("time") => {
-                    timed = true;
-                    "time".into()
-                }
-                Op::Func(n) => match FUNCTIONS.get(usize::from(n))?.name {
-                    "time" => {
-                        timed = true;
-                        "time".into()
-                    }
-                    // All before the one pair has the same number in every lane.
-                    "float2" if !paired => {
-                        paired = true;
-                        ["first", "second"][lane].into()
-                    }
-                    f if f == "RemapVal" || PAGE_FUNCTIONS.contains(&f) => f.into(),
-                    _ => return None,
-                },
-                _ => return None,
-            });
+        if !expr.ops().iter().any(|(_, op)| is_clock(op)) {
+            return None;
+        }
+        let mut out = page_code(&expr)?;
+        if lane > 0 {
+            out.push(format!("swizzle {}", lane * 0b0101_0101).into());
         }
         out.extend([range[0].into(), range[1].into(), "clamp".into()]);
-        timed.then_some(Json::Array(out))
+        self.1.borrow_mut().insert(name.to_string(), Use::Followed);
+        Some(Json::Array(out))
     }
     /// Its formula, else its number.
     fn curve_or(&self, name: &str, range: [f32; 2], number: f32) -> Json {
@@ -514,28 +520,150 @@ impl Params<'_> {
     }
 }
 
-/// The values that need an attribute only the running game sets, with the names of those attributes.
-pub(crate) fn by_game(m: &Material) -> BTreeMap<String, Vec<String>> {
-    let p = &Params(m);
+fn is_clock(op: &Op) -> bool {
+    match *op {
+        Op::Attribute(h) => h == attribute_hash("time"),
+        Op::Func(n) => FUNCTIONS.get(usize::from(n)).is_some_and(|f| f.name == "time"),
+        _ => false,
+    }
+}
+
+fn is_chance(op: &Op) -> bool {
+    matches!(*op, Op::Func(n) if FUNCTIONS.get(usize::from(n)).is_some_and(|f| f.name == "random"))
+}
+
+/// A formula for the page's `valueAt`. `None` when it asks for more than numbers and the clock.
+fn page_code(expr: &Expr) -> Option<Vec<Json>> {
+    let ops = expr.ops();
+    let last = ops.len().saturating_sub(1);
+    // Where each op starts there.
+    let mut starts = BTreeMap::new();
+    let mut end = 0;
+    for (i, (at, op)) in ops.iter().enumerate() {
+        starts.insert(*at, end);
+        end += match op {
+            Op::Nop => 0,
+            Op::End if i == last => 0,
+            Op::Float4(_) => 5,
+            _ => 1,
+        };
+    }
+    let to = |t: u16| if usize::from(t) >= expr.byte_len() { Some(end) } else { starts.get(&usize::from(t)).copied() };
+    let mut out = Vec::<Json>::new();
+    for (i, (_, op)) in ops.iter().enumerate() {
+        let word = match *op {
+            Op::Nop => continue,
+            Op::End if i == last => continue,
+            Op::End => format!("go {end}"),
+            Op::Float(v) => {
+                out.push(v.is_finite().then(|| v.into())?);
+                continue;
+            }
+            Op::Float4(v) => {
+                for v in v {
+                    out.push(v.is_finite().then(|| v.into())?);
+                }
+                "float4".into()
+            }
+            Op::Jump(t) => format!("go {}", to(t)?),
+            Op::Call(t) => format!("call {}", to(t)?),
+            Op::Branch { then, other } => format!("if {} {}", to(then)?, to(other)?),
+            Op::Return => "return".into(),
+            Op::Store(r) => format!("store{r}"),
+            Op::Load(r) => format!("load{r}"),
+            Op::Swizzle(m) => format!("swizzle {m}"),
+            Op::Func(n) => FUNCTIONS.get(usize::from(n)).map(|f| f.name).filter(|f| !NOT_ON_PAGE.contains(f))?.into(),
+            _ if is_clock(op) => "time".into(),
+            Op::Or => "|".into(),
+            Op::And => "&".into(),
+            Op::Not => "!".into(),
+            Op::Eq => "==".into(),
+            Op::Ne => "!=".into(),
+            Op::Gt => ">".into(),
+            Op::Ge => ">=".into(),
+            Op::Lt => "<".into(),
+            Op::Le => "<=".into(),
+            Op::Add => "+".into(),
+            Op::Sub => "-".into(),
+            Op::Mul => "*".into(),
+            Op::Div => "/".into(),
+            Op::Mod => "%".into(),
+            Op::Neg => "neg".into(),
+            _ => return None,
+        };
+        out.push(word.into());
+    }
+    Some(out)
+}
+
+/// What the preview cannot show of a material's formulas.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Unplayed {
+    /// Values that need an attribute only the running game sets, with the names of those attributes.
+    pub by_game: BTreeMap<String, Vec<String>>,
+    /// Values that change over time; true where their average counts here, else what is stored.
+    pub over_time: BTreeMap<String, bool>,
+}
+
+/// The features without which the values with such names do nothing.
+const NEEDS: [(&str, &str); 8] = [
+    ("SelfIllum", "F_SELF_ILLUM"),
+    ("Detail", "F_DETAIL"),
+    ("Translucent", "F_ADVANCED_TRANSLUCENCY"),
+    ("AlphaTestReference", "F_ALPHA_TEST"),
+    ("TexcoordOffset", "F_ENABLE_TEXTURE_TRANSFORMS"),
+    ("TexcoordRotation", "F_ENABLE_TEXTURE_TRANSFORMS"),
+    ("TexCoordOffset", "F_ENABLE_TEXTURE_TRANSFORMS"),
+    ("TexCoordRotation", "F_ENABLE_TEXTURE_TRANSFORMS"),
+];
+
+/// Names that formulas of the game's materials still set and `pbr.vfx` no longer declares.
+const GONE: [&str; 5] = ["g_flHighlightTintBrightness1", "g_flJitterSpeed1", "g_flSelfIllumBrightness1", "g_vHighlightPositionWs1", "g_vHighlightTint1"];
+
+pub(crate) fn unplayed(m: &Material) -> Unplayed {
+    let p = &Params::new(m);
+    look_by(p);
+    let used = p.1.borrow();
+    let pbr = m.shader().eq_ignore_ascii_case("pbr.vfx");
     let listed = m.render_attributes();
     let named = |h: u32| listed.iter().find(|n| attribute_hash(n) == h).map_or_else(|| format!("#{h:08x}"), |n| n.to_string());
-    let of = |kind, want: Want| {
-        m.params(kind).filter_map(move |v| match v.value {
-            Value::Expression(code) => {
-                // Which way it goes can hang on the time.
-                let lacks = |i: u8| matches!(evaluate(code, &p.at(f32::from(i) * 0.971), want), Err(EvalError::MissingAttribute { .. }));
-                (0..50).any(lacks).then(|| (v.name.to_string(), Expr::decode(code).map(|e| e.attributes()).unwrap_or_default()))
+    let mut out = Unplayed::default();
+    for (kind, want) in [(Kind::Dynamic, Want::Value), (Kind::DynamicTexture, Want::Texture)] {
+        for v in m.params(kind) {
+            let Value::Expression(code) = v.value else { continue };
+            if pbr && (GONE.contains(&v.name) || NEEDS.iter().any(|(part, feature)| v.name.contains(part) && !p.on(feature))) {
+                continue;
             }
-            _ => None,
-        })
-    };
-    let all: Vec<(String, Vec<u32>)> = of(Kind::Dynamic, Want::Value).chain(of(Kind::DynamicTexture, Want::Texture)).collect();
-    let clock = attribute_hash("time");
-    all.into_iter().map(|(name, by)| (name, by.into_iter().filter(|h| *h != clock).map(named).collect())).collect()
+            let Ok(expr) = Expr::decode(code) else { continue };
+            // Which way it goes can hang on the time.
+            let seen: Vec<_> = (0..50u8).map(|i| evaluate(code, &p.at(f32::from(i) * 0.971), want)).collect();
+            let asks = expr.ops().iter().any(|(_, op)| matches!(*op, Op::Exists(h) if h != attribute_hash("time")));
+            if asks || seen.iter().any(|r| matches!(r, Err(EvalError::MissingAttribute { .. }))) {
+                let clock = attribute_hash("time");
+                let by = expr.attributes().into_iter().filter(|h| *h != clock).map(named).collect();
+                out.by_game.insert(v.name.to_string(), by);
+                continue;
+            }
+            let values: Vec<_> = seen.iter().filter_map(|r| r.as_ref().ok().map(|e| &e.value)).collect();
+            let moves = expr.ops().iter().any(|(_, op)| is_chance(op)) || values.windows(2).any(|w| w[0] != w[1]);
+            match used.get(v.name) {
+                Some(Use::Followed) => {}
+                how if moves => {
+                    out.over_time.insert(v.name.to_string(), how == Some(&Use::Averaged));
+                }
+                _ => {}
+            }
+        }
+    }
+    out
 }
 
 fn look(m: &Material) -> Look {
-    let p = Params(m);
+    look_by(&Params::new(m))
+}
+
+fn look_by(p: &Params) -> Look {
+    let m = p.0;
     let shader = m.shader().to_ascii_lowercase();
     let (pbr, layered) = (shader == "pbr.vfx", shader.starts_with("environment_"));
     let known = color_alpha(m);
@@ -645,7 +773,7 @@ fn look(m: &Material) -> Look {
     put(GLASS, p.texture(&[GLASS]).filter(|_| p.on("F_GLASS")).map(Picture::Plain));
     let (unlit, additive) = (p.on("F_UNLIT"), pbr && p.on("F_ADDITIVE_BLEND"));
     let character = p.on("F_USE_NPR_LIGHTING");
-    let detail = (pbr && p.on("F_DETAIL")).then(|| detail(&p)).flatten();
+    let detail = (pbr && p.on("F_DETAIL")).then(|| detail(p)).flatten();
     let veiled = pbr && alpha != Alpha::Opaque && p.on("F_ADVANCED_TRANSLUCENCY");
     let used = |of: &str| match of {
         "glow" => lit.is_some(),
@@ -683,7 +811,7 @@ fn look(m: &Material) -> Look {
             .collect();
         let apart =
             detail.is_some() || second.contains(&"glow") || flows.contains_key("color") || matches!(paint, Paint::Tint { strength, .. } if strength != 0.0);
-        live = lit.as_ref().and_then(|g| live_glow(&p, g, apart));
+        live = lit.as_ref().and_then(|g| live_glow(p, g, apart));
         if let Some(g) = lit.as_ref().filter(|_| live.is_some()) {
             put("glow mask", Some(Picture::Plain(g.mask.clone())));
         }
@@ -736,7 +864,7 @@ fn look(m: &Material) -> Look {
             .iter()
             .filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into())))
             .chain(p.on("F_OVERRIDE_NPR_OUTLINE").then(|| (THICKNESS.to_string(), json!([p.float(THICKNESS).unwrap_or(0.2)]))))
-            .chain((character && p.on("F_GLASS")).then(|| (SEEN.to_string(), json!(seen_through(&p)))))
+            .chain((character && p.on("F_GLASS")).then(|| (SEEN.to_string(), json!(seen_through(p)))))
             .chain((character && p.on("F_GLASS")).then(|| (REFLECTS.to_string(), json!([p.float(REFLECTS).unwrap_or(0.04)]))))
             .chain(p.on(SOLID).then(|| (SOLID_TINT.to_string(), json!(p.settled(SOLID_TINT).unwrap_or([0.1; 3])))))
             .chain(p.on(SOLID).then(|| (SOLID_PAINT.to_string(), json!([p.float(SOLID_PAINT).filter(|_| paint != Paint::None).unwrap_or(0.0)]))))
@@ -1692,11 +1820,13 @@ mod tests {
             let vmat = moving("pbr.vfx", &[("F_ENABLE_TEXTURE_TRANSFORMS", 1)], &[], &stored, &[], &[("g_vAlbedoTexcoordOffset1", &code)]);
             made(vmat, &[]).at("extras/source2/flow/color/shift").clone()
         };
-        let lane = |pick: &str| json!([0.5, -0.25, pick, "time", "*", "frac", -1.0, 1.0, "clamp"]);
-        assert_eq!(of(&[Op::Float(0.5), Op::Float(-0.25), call("float2"), clock, Op::Mul, call("frac"), Op::End]), json!([lane("first"), lane("second")]));
+        let first = json!([0.5, -0.25, "float2", "time", "*", "frac", -1.0, 1.0, "clamp"]);
+        let second = json!([0.5, -0.25, "float2", "time", "*", "frac", "swizzle 85", -1.0, 1.0, "clamp"]);
+        assert_eq!(of(&[Op::Float(0.5), Op::Float(-0.25), call("float2"), clock, Op::Mul, call("frac"), Op::End]), json!([first, second]));
         // One number stands for both.
         let both = json!(["time", -1.0, 1.0, "clamp"]);
-        assert_eq!(of(&[clock, Op::End]), json!([both, both]));
+        let other = json!(["time", "swizzle 85", -1.0, 1.0, "clamp"]);
+        assert_eq!(of(&[clock, Op::End]), json!([both, other]));
         // What only the game knows leaves what is stored.
         assert_eq!(of(&[Op::Float(0.0), Op::Attribute(attribute_hash("$OFFSET")), call("float2"), Op::End]), json!([0.0, 0.25]));
     }
@@ -1710,10 +1840,46 @@ mod tests {
             made(moving("pbr.vfx", &ints, &[], &[], &slots, &[(name, &code)]), &[("t", 8, RED)]).at("extras/source2").clone()
         };
         let grows = json!(["time", 0.0, 8.0, "clamp"]);
-        assert_eq!(of("g_vAlbedoTexcoordScale1", 1)["flow"]["color"], json!({ "scale": [grows, grows] }));
+        let second = json!(["time", "swizzle 85", 0.0, 8.0, "clamp"]);
+        assert_eq!(of("g_vAlbedoTexcoordScale1", 1)["flow"]["color"], json!({ "scale": [grows, second] }));
         // Without transforms a detail stays at its corner.
         let from = json!(["time", 0.0, 8.0, "clamp", 1, "-", 2, "/"]);
-        assert_eq!(of("g_vDetailTexCoordScale1", 0)["detail"]["flow"], json!({ "scale": [grows, grows], "shift": [from, from] }));
+        let below = json!(["time", "swizzle 85", 0.0, 8.0, "clamp", 1, "-", 2, "/"]);
+        assert_eq!(of("g_vDetailTexCoordScale1", 0)["detail"]["flow"], json!({ "scale": [grows, second], "shift": [from, below] }));
+    }
+
+    #[test]
+    fn a_branch_goes_by_the_place_of_the_op() {
+        use s2_material::expr::Function;
+        let clock = Op::Func(Function::by_name("time").unwrap());
+        // time < 3 ? 1 : 2, with an end in the middle. Bytes: 3 + 5 + 1 + 5, then 5 + 1, then 5.
+        let ops = [clock, Op::Float(3.0), Op::Lt, Op::Branch { then: 14, other: 20 }, Op::Float(1.0), Op::End, Op::Float(2.0), Op::End];
+        let expr = Expr::from_ops(ops);
+        assert_eq!(json!(page_code(&expr).unwrap()), json!(["time", 3.0, "<", "if 4 6", 1.0, "go 7", 2.0]));
+        // Into the middle of an op is nowhere.
+        assert!(page_code(&Expr::from_ops([Op::Jump(4), Op::Float(1.0), Op::End])).is_none());
+        let random = Op::Func(Function::by_name("random").unwrap());
+        assert!(page_code(&Expr::from_ops([Op::Float(1.0), Op::Float(2.0), random, Op::End])).is_none());
+    }
+
+    #[test]
+    fn values_the_page_cannot_play_are_named() {
+        use s2_material::expr::Function;
+        let call = |name| Op::Func(Function::by_name(name).unwrap());
+        let of = |ints: &[(&str, i64)], name: &str, ops: &[Op]| {
+            let code = Expr::from_ops(ops.iter().copied()).encode();
+            let vmat = moving("pbr.vfx", ints, &[], &[], &[("g_tSelfIllumMask", "m.vtex")], &[(name, &code)]);
+            unplayed(&dl_material::read(&vmat).unwrap()).over_time
+        };
+        let (scale, tint, glows) = ("g_flSelfIllumScale1", "g_vSelfIllumTint1", [("F_SELF_ILLUM", 1)]);
+        let wave = [call("time"), call("sin"), Op::End];
+        let chance = [call("time"), Op::Float(1.0), call("random"), Op::End];
+        let named = |name: &str, averaged| BTreeMap::from([(name.to_string(), averaged)]);
+        assert_eq!(of(&glows, tint, &wave), named(tint, false));
+        assert_eq!(of(&glows, scale, &chance), named(scale, true));
+        // What is followed, what never changes, and what does nothing.
+        assert!(of(&glows, scale, &wave).is_empty() && of(&glows, tint, &[Op::Float(1.0), Op::End]).is_empty() && of(&[], tint, &wave).is_empty());
+        assert!(of(&glows, "g_flSelfIllumBrightness1", &wave).is_empty() && of(&glows, "g_vSelfIllumTexcoordOffset1", &wave).is_empty());
     }
 
     #[test]
@@ -1757,7 +1923,7 @@ mod tests {
         for e in vpk.entries().iter().filter(|e| e.path().ends_with(".vmat_c")) {
             let bytes = vpk.read(e).unwrap();
             let Ok(m) = dl_material::read(&bytes) else { continue };
-            let (p, Some(lit)) = (Params(&m), look(&m).lit) else { continue };
+            let (p, Some(lit)) = (Params::new(&m), look(&m).lit) else { continue };
             let scale = f32::from_bits(lit.scale);
             if p.played("g_flSelfIllumScale1", [0.0, 10.0]).is_some() {
                 played += 1;

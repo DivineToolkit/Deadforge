@@ -37,6 +37,10 @@ const PLACED: Record<string, RegExp> = { F_DETAIL: /Detail/, F_ADVANCED_TRANSLUC
 export const byGame = (values: Record<string, string[]> = {}) =>
   Object.entries(values).map(([name, by]) => `${name}: set by the running game (${by.join(", ")}), here the stored value counts`);
 
+/** What changes over time in the game and not here, a line for each value. */
+export const overTime = (values: Record<string, boolean> = {}) =>
+  Object.entries(values).map(([name, averaged]) => `${name}: changes over time in the game, here ${averaged ? "its average" : "the stored value"} counts`);
+
 /** Why a feature that is on does not show in the viewer, or may show otherwise than in the game. `on`: all that the game leaves on. `slots`: the textures it names. `values`: what it leaves to the running game. */
 export function notFollowed(shader: string, feature: string, on: string[], slots: string[] = [], values: Record<string, string[]> = {}): string | undefined {
   if (UNKNOWN[shader.toLowerCase()]?.includes(feature)) return "does nothing, the game's shader does not know it";

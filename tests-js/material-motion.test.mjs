@@ -17,11 +17,36 @@ test("a number stays, a formula follows the clock", () => {
   near(valueAt([1, 3, 0.25, "lerp"], 0), 1.5);
   near(valueAt([-2.25, "frac"], 0), 0.75);
   // Of a pair the page gets a formula for each number.
-  near(valueAt([0.4, -0.2, "first", "time", "*", "frac"], 3), 0.2);
-  near(valueAt([0.4, -0.2, "second", "time", "*", "frac"], 3), 0.4);
+  near(valueAt([0.4, -0.2, "float2", "time", "*", "frac"], 3), 0.2);
+  near(valueAt([0.4, -0.2, "float2", "time", "*", "frac", "swizzle 85"], 3), 0.4);
   // A range without width is a step.
   const step = v => valueAt([v, 1, 1, 7, 10, "RemapVal"], 0);
   assert.deepEqual([step(0.5), step(1), step(2)], [7, 10, 10]);
+});
+
+test("a formula branches, calls and ends", () => {
+  const code = ["time", 3, "<", "if 4 6", 1, "go 7", 2, 10, "*"];
+  assert.deepEqual([0, 5].map(t => valueAt(code, t)), [10, 20]);
+  assert.equal(valueAt(["call 3", 1, "go 6", "time", 2, "return", "+", "+"], 5), 8);
+  // One that never ends is left.
+  assert.equal(valueAt([1, "go 1"], 0), 0);
+});
+
+test("every function of the game's formulas gives what the game's code says", () => {
+  const is = (want, ...code) => near(valueAt(code, 0), want, 1e-5);
+  is(1, 5, 3, "%", 2, "-", 1, "+");
+  is(3, -1, 4, "%");
+  is(1, 0, 2, "|"); is(0, 0, 2, "&"); is(1, 0, "!"); is(1, 2, 2, "=="); is(0, 2, 2, "!=");
+  is(0, 2, 2, ">"); is(1, 2, 2, ">="); is(0, 2, 2, "<"); is(1, 2, 2, "<=");
+  is(1.557408, 1, "tan"); is(2, 1.2, "ceil"); is(1, Math.E, "log"); is(3, 8, "log2"); is(2, 100, "log10"); is(Math.E, 1, "exp"); is(8, 3, "exp2");
+  is(3, 9, "sqrt"); is(0.5, 4, "rsqrt"); is(-1, -3, "sign"); is(8, 2, 3, "pow"); is(1, 2, 2, "step"); is(0, 1, 2, "step"); is(0.5, 0, 4, 2, "smoothstep"); is(9, 3, "sqr");
+  const v = [1, 2, 3, 4, "float4"];
+  is(30, ...v, ...v, "dot4"); is(14, ...v, ...v, "dot3"); is(5, ...v, ...v, "dot2"); is(Math.sqrt(14), ...v, "length"); is(1 / Math.sqrt(14), ...v, "normalize");
+  is(4, ...v, "swizzle 255"); is(3, 1, 2, 3, "float3", "swizzle 170"); is(0, 1, 2, 3, "float3", "swizzle 255");
+  is(1, 0, "normalize_safe", "swizzle 170"); is(0, 0, "normalize", "swizzle 170");
+  is(0.735357, 0.5, "SrgbLinearToGamma"); is(0.214041, 0.5, "SrgbGammaToLinear");
+  is(-1, Math.PI / 2, "rotation2d", "swizzle 85"); is(-2, 1, 2, "float2", Math.PI / 2, "rotate2d"); is(0, 0, "sincos"); is(0.5, 1, 3, "float2", "Remap01ScaleOffset");
+  is(Math.PI, 180, "radians"); is(180, Math.PI, "degrees"); is(10, 5, 0, 1, 0, 10, "RemapValClamped"); is(50, 5, 0, 1, 0, 10, "RemapVal");
 });
 
 test("a texture scrolls by the clock, in steps when the material says so", () => {

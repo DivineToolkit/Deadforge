@@ -529,6 +529,7 @@ export type MaterialInfo = {
   features: string[];
   off?: Record<string, string>;
   by_game?: Record<string, string[]>;
+  over_time?: Record<string, boolean>;
   textures: TextureRef[];
 };
 export type Member = { path: string; place: number[]; delay: number; at_end: boolean; lists: PartList[] };

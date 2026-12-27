@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byGame, notFollowed } from "../src/viewer/features.ts";
+import { byGame, notFollowed, overTime } from "../src/viewer/features.ts";
 
 test("the viewer says which features of a material it does not follow", () => {
   assert.match(notFollowed("pbr.vfx", "F_DISABLE_Z_PREPASS", []), /^not followed here/);
@@ -21,6 +21,10 @@ test("the values that only the running game sets are named", () => {
   assert.deepEqual(byGame({ g_vTranslucentTexcoordOffset0_1: ["$OFFSETX", "$OFFSETY"] }),
     ["g_vTranslucentTexcoordOffset0_1: set by the running game ($OFFSETX, $OFFSETY), here the stored value counts"]);
   assert.deepEqual(byGame(undefined), []);
+  assert.deepEqual(overTime({ g_vSelfIllumTint1: false, g_flSelfIllumScale1: true }), [
+    "g_vSelfIllumTint1: changes over time in the game, here the stored value counts",
+    "g_flSelfIllumScale1: changes over time in the game, here its average counts",
+  ]);
 });
 
 test("details and opacity are said to be half followed where the game places them", () => {

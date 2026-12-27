@@ -4,7 +4,7 @@ import { call } from "../lib/call";
 import { listen } from "@tauri-apps/api/event";
 import ModelViewer, { type PlayState, type ViewerHandle } from "../components/ModelViewer";
 import { clearTextureCache, fetchClip, loadTexture } from "../lib/backend";
-import { byGame, notFollowed } from "./features";
+import { byGame, notFollowed, overTime } from "./features";
 import type { ClipInfo, MaterialInfo, SessionSummary, TexturePreview } from "../types";
 
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
@@ -308,14 +308,14 @@ function Material({ m }: { m: MaterialInfo }) {
   const [open, setOpen] = useState(false);
   const [big, setBig] = useState<{ title: string; file: string } | null>(null);
   const on = m.features.filter((f) => !m.off?.[f]);
-  const left = byGame(m.by_game);
+  const left = [...byGame(m.by_game), ...overTime(m.over_time)];
   return (
     <div className={"vw-mat" + (m.found ? "" : " missing")}>
       <button className="vw-mathead" onClick={() => setOpen(!open)}>
         <ChevronRight size={13} className={"chev" + (open ? " open" : "")} />
         <span className="vw-clipname" title={m.path}>{fileName(m.path)}</span>
         {!m.found && <span className="tag warn">missing</span>}
-        {left.length > 0 && <span className="tag" title={left.join("\n")}>{left.length} set in game</span>}
+        {left.length > 0 && <span className="tag" title={left.join("\n")}>{left.length} vary in game</span>}
         <span className="muted small">{m.textures.length} tex</span>
       </button>
       {open && (
