@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { drawModel } from "../components/modelThumb";
 import { toast } from "./toast";
+import type { Doing } from "./cacheText";
 
 export type { CacheInfo, CacheMode };
 
@@ -30,14 +31,26 @@ const set = (i: CacheInfo) => {
   subs.forEach((f) => f());
 };
 
-export const useCache = () =>
-  useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => info,
-  );
+const subscribe = (f: () => void) => {
+  subs.add(f);
+  return () => subs.delete(f);
+};
+export const useCache = () => useSyncExternalStore(subscribe, () => info);
+
+let doing: Doing = null;
+export const useDoing = () => useSyncExternalStore(subscribe, () => doing);
+const during = async (what: Doing, answer: Promise<void>) => {
+  const say = (d: Doing) => {
+    doing = d;
+    subs.forEach((f) => f());
+  };
+  say(what);
+  try {
+    await answer;
+  } finally {
+    say(null);
+  }
+};
 
 let drawing = false;
 /** Draw the models the backend hands out, until there are none left. */
@@ -84,6 +97,6 @@ const run = async (answer: Promise<CacheInfo>) => {
   }
 };
 export const startCache = (mode?: CacheMode) => run(call("cache_start", { mode: mode ?? null }));
-export const stopCache = () => run(call("cache_stop"));
-export const deleteCache = () => run(call("cache_delete"));
+export const stopCache = () => during("pausing", run(call("cache_stop")));
+export const deleteCache = () => during("deleting", run(call("cache_delete")));
 export const moveCache = (folder: string | null) => run(call("cache_folder", { folder }));

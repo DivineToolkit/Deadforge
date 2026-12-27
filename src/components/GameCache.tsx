@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Images, Rocket, X, Zap } from "lucide-react";
-import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, useCache, type CacheInfo } from "../lib/gameCache";
+import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
+import { cardTitle, isLeft, isOn, percent, sidebarLine } from "../lib/cacheText";
 
-const percent = (i: CacheInfo) => (i.total ? Math.min(100, Math.floor((i.done / i.total) * 100)) : 0);
 /** Some room has to stay on the drive. */
 const fits = (i: CacheInfo, k: "pictures" | "all") => i.free == null || i.free + i.bytes > NEEDS[k].bytes + 1e9;
 
@@ -61,19 +61,20 @@ export function CacheAsk() {
   );
 }
 
-/** In the sidebar while it works. */
+/** In the sidebar while it works, and while some of it is left. */
 export function CacheStatus({ onClick }: { onClick: () => void }) {
-  const info = useCache();
-  if (!info?.running || info.done >= info.total) return null;
-  const p = percent(info);
+  const line = sidebarLine(useCache(), useDoing());
+  if (!line) return null;
   return (
-    <button className="gc-status" onClick={onClick} title={`Preloading the game: ${info.done.toLocaleString()} of ${info.total.toLocaleString()}. Click for settings.`}>
+    <button className="gc-status" onClick={onClick} title={line.title}>
       <span className="gc-label">
-        <span>Preloading game</span> <b>{p}%</b>
+        <span>{line.label}</span> {line.percent !== undefined && <b>{line.percent}%</b>}
       </span>
-      <span className="gc-bar">
-        <i style={{ width: `${p}%` }} />
-      </span>
+      {line.percent !== undefined && (
+        <span className="gc-bar">
+          <i style={{ width: `${line.percent}%` }} />
+        </span>
+      )}
     </button>
   );
 }
@@ -81,6 +82,7 @@ export function CacheStatus({ onClick }: { onClick: () => void }) {
 /** The card in Settings. */
 export function CacheSettings() {
   const info = useCache();
+  const doing = useDoing();
   const [sure, setSure] = useState(false);
   const [busy, setBusy] = useState(false);
   if (!info) return null;
@@ -89,8 +91,9 @@ export function CacheSettings() {
     setSure(false);
     void f().finally(() => setBusy(false));
   };
-  const on = info.mode === "all" || info.mode === "pictures";
-  const left = info.total > 0 && info.done < info.total;
+  const on = isOn(info);
+  const left = isLeft(info);
+  const deleting = doing === "deleting";
   return (
     <section className="set-card" id="game-cache">
       <h2>Instant loading</h2>
@@ -106,13 +109,13 @@ export function CacheSettings() {
         <>
           <div className="set-row">
             <div className="set-text">
-              <b>{info.running ? `Preloading the game: ${percent(info)}%` : info.error ? "Stopped" : left ? "Paused" : info.mode === "all" ? "Everything is preloaded" : "Pictures are preloaded"}</b>
+              <b>{cardTitle(info, doing)}</b>
               <span>
                 {info.error ?? (info.running || left ? `${info.done.toLocaleString()} of ${info.total.toLocaleString()} done · ` : "Takes ") + size(info.bytes)}
               </span>
             </div>
-            {info.running ? (
-              <button disabled={busy} onClick={() => wait(stopCache)}>
+            {deleting ? null : info.running ? (
+              <button disabled={busy || doing !== null} onClick={() => wait(stopCache)}>
                 Pause
               </button>
             ) : (
@@ -123,7 +126,7 @@ export function CacheSettings() {
               )
             )}
           </div>
-          {info.running && (
+          {info.running && !deleting && (
             <span className="gc-bar">
               <i style={{ width: `${percent(info)}%` }} />
             </span>
@@ -154,8 +157,8 @@ export function CacheSettings() {
                 </button>
               </span>
             ) : (
-              <button disabled={busy} onClick={() => setSure(true)}>
-                Delete…
+              <button disabled={busy || deleting} onClick={() => setSure(true)}>
+                {deleting ? "Deleting…" : "Delete…"}
               </button>
             )}
           </div>
