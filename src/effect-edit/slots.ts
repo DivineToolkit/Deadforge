@@ -68,7 +68,7 @@ export function standInText(c: StandIn, use: Use | null, end: End | null = null)
   });
   if (!out.length) out.push({ ok: true, text: "Yours needs nothing but the place of the effect." });
   if (c.lasts === "longer") {
-    if (end) out.push({ ok: true, text: "The old effect ends by itself, and yours then ends too." });
+    if (end) out.push({ ok: true, text: "The old effect ends by itself, and all of yours then ends too, also what would have gone on a little longer." });
     else if (isEnded(use)) out.push({ ok: true, text: "Yours has no end of its own. By the game's code, the ability tells the effect here to end." });
     else out.push({ ok: false, text: `The old effect ends by itself and yours goes on. In the game it may never go away.${c.end ? "" : " Nothing safe ends it, so better use another one."}` });
   }

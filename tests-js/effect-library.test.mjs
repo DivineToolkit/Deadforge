@@ -97,6 +97,8 @@ test("the sheet says what comes along", () => {
   assert.match(endText(plan, null, "hat").text, /nothing safe ends it/);
   assert.deepEqual([endText({ end }, end, "hat").ok, endText({ end }, null, "hat").ok], [true, false]);
   assert.match(endText({ end }, { ...end, way: "cut" }, "hat").text, /all go at once/);
+  // The end stops every emitter of the copy, not only the endless one.
+  for (const way of ["fade", "clear", "cut"]) assert.match(endText({ end }, { ...end, way }, "hat").text, /also what would have (stopped|ended) by itself later/);
   assert.match(remarksOf({ ...plan, of_mod: true }, "hat")[2], /ask them before you share/);
   assert.equal(alsoIn([], "hat"), null);
   assert.equal(alsoIn(["particles/a.vpcf_c", "particles/b.vpcf_c"], "hat"), "“hat” also plays in a, b. The copy shows there as well.");

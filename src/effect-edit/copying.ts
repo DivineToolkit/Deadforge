@@ -106,5 +106,5 @@ export const staysOn = (p: Pick<CopyPlan, "lasts" | "host_ends">, atEnd: boolean
 export function endText(p: Pick<CopyPlan, "end">, end: End | null, into: string): { text: string; ok: boolean } {
   if (!p.end) return { ok: false, text: `This emitter never ends, and nothing safe ends it. In the game it stays after “${into}” is over. Better take another one.` };
   if (!end) return { ok: false, text: `Without an end the copy stays in the game after “${into}” is over.` };
-  return { ok: true, text: end.way === "fade" ? "Then no more particles come, and those there play out." : "Its particles have no end of their own, so then they all go at once." };
+  return { ok: true, text: end.way === "fade" ? "Then all of the copy stops giving particles, also what would have stopped by itself later. Those there play out." : "Its particles have no end of their own, so then they all go at once, also what would have ended by itself later." };
 }
