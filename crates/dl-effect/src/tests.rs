@@ -215,6 +215,17 @@ fn sprites_move_to_the_camera_and_a_point_is_only_watched_when_named() {
 }
 
 #[test]
+fn what_an_older_file_watches_is_read_too() {
+    let mut all = burst(1, GLOW);
+    all.retain(|(k, _)| *k != "m_Renderers");
+    all.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("VisibilityInputs", obj(vec![("m_flCameraBias", num(24.0))]))])])));
+    let held = [(PATH.to_owned(), effect_of(65, all)), (format!("{GLOW}_c"), texture())];
+    let info = open(Arc::new(Memory(held.into()))).info;
+    assert_eq!(info.renderers[0].pull, 24.0);
+    assert!(info.lists[6].parts[0].reasons.iter().all(|r| !r.contains("VisibilityInputs")));
+}
+
+#[test]
 fn a_frame_says_where_the_effect_counts_as_being() {
     let sort = |more: Vec<(&'static str, Node)>| {
         let s = open(files([burst(3, GLOW), more].concat())).play().unwrap().unwrap();

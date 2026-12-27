@@ -66,9 +66,14 @@ pub fn burst(count: i64, texture: &str) -> Vec<(&'static str, Node)> {
 }
 
 pub fn effect(members: Vec<(&str, Node)>) -> Vec<u8> {
+    effect_of(LATEST, members)
+}
+
+/// In the format of a version.
+pub fn effect_of(version: u8, members: Vec<(&str, Node)>) -> Vec<u8> {
     let mut all = vec![("m_nBehaviorVersion", int(12))];
     all.extend(members);
-    let format = Format::Vpcf(LATEST).guid().unwrap_or(Guid::GENERIC);
+    let format = Format::Vpcf(version).guid().unwrap_or(Guid::GENERIC);
     let header = Header { version: Version::V5, format, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
     let mut buf = ResourceBuf::new(1);
     buf.push(FourCC::DATA, Document::new(header, class("CParticleSystemDefinition", all)).encode().unwrap()).unwrap();

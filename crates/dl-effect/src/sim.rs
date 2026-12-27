@@ -269,9 +269,10 @@ impl Program {
     /// The seven lists of `file`, which it was built from, with how each function runs.
     pub fn lists(&self, file: &ParticleFile) -> Vec<PartList> {
         let functions = &self.0.report().functions;
+        let now = crate::open::up_to_date(file);
         let part = |f: &engine::FunctionReport| {
             let index = f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None }).unwrap_or(0);
-            let quiet = UNWATCHED.contains(&f.class.as_str()) && unwatched(file, index).is_some_and(|pull| pull == 0.0 || f.class != MODELS);
+            let quiet = UNWATCHED.contains(&f.class.as_str()) && unwatched(&now, index).is_some_and(|pull| pull == 0.0 || f.class != MODELS);
             let is_done = |r: &engine::Reason| is_done(&f.class, r) || quiet && matches!(r, engine::Reason::Field { field } if field == INPUTS);
             let left = |r: &[engine::Reason]| r.iter().filter(|r| !is_done(r)).map(reason).collect();
             let (state, reasons) = match &f.state {
@@ -357,7 +358,7 @@ const MODELS: &str = "C_OP_RenderModels";
 const UNWATCHED: [&str; 4] = ["C_OP_RenderSprites", "C_OP_RenderTrails", "C_OP_RenderRopes", MODELS];
 
 /// Without a point to watch and a field of view to go by, a renderer reads of its inputs only how far it moves its particles
-/// towards the camera, and trails and ropes not even that.
+/// towards the camera, and trails and ropes not even that. `file` is up to date.
 pub(crate) fn unwatched(file: &ParticleFile, index: usize) -> Option<f32> {
     let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index)?;
     let inputs = renderer.typed().ok()?.object(INPUTS).ok()?;
