@@ -21,8 +21,8 @@ const [SETTLE, SAID] = [0.25, 3];
 /** Seconds after the end at which the page stops waiting: some effects never finish. */
 const PATIENCE = 10;
 
-type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number; over: number };
-const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0, over: Infinity };
+type Hud = { tick: number; seconds: number; alive: number; drawn: number; slow: boolean; broken: boolean; fault: string | null; playing: boolean; reached: number; over: number; stale: boolean };
+const EMPTY: Hud = { tick: 0, seconds: 0, alive: 0, drawn: 0, slow: false, broken: false, fault: null, playing: true, reached: 0, over: Infinity, stale: false };
 
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
@@ -233,7 +233,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
       if (!live || !s) return;
       const p = new Player((from, count) => {
         const camera = s.view();
-        asked.current = String(Object.values(camera));
+        // Frames ahead of a paused one do not count: the one shown was not asked for with this camera.
+        if (p.playing || from <= p.tick) asked.current = String(Object.values(camera));
         return fetchFrames(session, from, count, camera);
       });
       const stage = { load: () => s.load(info, textures, models), show: s.show.bind(s), aim: s.aim.bind(s) };
@@ -331,6 +332,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         playing: p.playing,
         reached: p.reached,
         over: p.over,
+        stale: p.stale,
       };
       setHud((old) => ((Object.keys(next) as (keyof Hud)[]).every((k) => old[k] === next[k]) ? old : next));
     };
@@ -435,6 +437,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             {again > 0 && !fault && <div className="efx-note">Your change is in. It plays from the start, as going on from here would take too long.</div>}
             {loading && <div className="efx-note">Loading its textures and models…</div>}
             {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
+            {hud.stale && !hud.fault && <div className="efx-note">The view was turned, but this effect is too heavy to play again up to this moment. Its particles still go by the earlier view: play it from the start to see it from here.</div>}
             {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen}.</div>}
             {stuck && (
               <div className="efx-note">

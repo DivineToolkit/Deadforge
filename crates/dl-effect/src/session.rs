@@ -27,6 +27,8 @@ const MAX_SAVED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_JUMP: u32 = 40_000;
 /// What it may cost to catch up with the moment shown after a change: steps, and time.
 const CATCH_UP: (u32, Duration) = (4_000, Duration::from_millis(150));
+/// The same for playing a moment again after the camera has moved. Tests may be slow.
+const LOOK_BACK: (u32, Duration) = (2 * CATCH_UP.0, Duration::from_millis(if cfg!(test) { 3_600_000 } else { 500 }));
 const FIRST_RATE: f32 = 60.0;
 const FIRST_CAST: Cast = Cast::Game(1);
 
@@ -145,7 +147,8 @@ impl Session {
         self.scene.look(from);
     }
 
-    /// Up to `count` frames from `from` on, fewer when they are large: see [`crate::packet`].
+    /// Up to `count` frames from `from` on, fewer when they are large: see [`crate::packet`]. None when the camera has moved and
+    /// playing up to `from` again costs too much: asked once more, they go by what was played before.
     pub fn frames(&self, from: u32, count: u32) -> Result<Vec<u8>, String> {
         self.ask(|reply| Ask::Frames { from, count, reply })
     }
@@ -254,6 +257,8 @@ struct Runner {
     /// What the particles do goes by the camera; the saved states were played before this one.
     steered: bool,
     from: Camera,
+    /// States were kept that an earlier camera made.
+    stale: bool,
     drawn: Vec<Drawn>,
 }
 
@@ -282,6 +287,7 @@ impl Runner {
             saved,
             steered,
             from,
+            stale: false,
             drawn,
         })
     }
@@ -310,7 +316,7 @@ impl Runner {
         let hand = change.points.unwrap_or_else(|| self.hand.clone());
         let state = begin(&playing, (&self.tables, &self.scene), cast, &self.starts, &self.stand, &hand)?;
         self.saved = Saved::new(state.clone(), playing.max_particles());
-        (self.steered, self.from) = (playing.is_steered(), self.scene.camera());
+        (self.steered, self.from, self.stale) = (playing.is_steered(), self.scene.camera(), false);
         // The same frame is another moment at another rate.
         self.stop = self.stop.filter(|_| rate == self.rate);
         (self.rate, self.cast, self.tick, self.state, self.playing, self.hand) = (rate, cast, 0, state, playing, hand);
@@ -346,8 +352,11 @@ impl Runner {
     }
 
     fn frames(&mut self, from: u32, count: u32) -> Result<Vec<u8>, String> {
-        self.go_to(from)?;
         let mut out = Frames::new(self.generation);
+        if !self.look(from, LOOK_BACK) {
+            return Ok(out.finish());
+        }
+        self.go_to(from)?;
         for i in 0..count.clamp(1, MAX_FRAMES) {
             if i > 0 {
                 if out.len() >= MAX_REPLY {
@@ -370,20 +379,41 @@ impl Runner {
         self.state.draw(&mut self.drawn);
     }
 
-    /// Plays a moment anew that was seen from elsewhere: from the start, or as far back as it can catch up.
-    fn look(&mut self, tick: u32) {
+    /// Plays what led to `tick` again when the camera has moved. False when that costs more than `most`: all stays as it was.
+    fn look(&mut self, tick: u32, most: (u32, Duration)) -> bool {
         let from = self.scene.camera();
-        if self.steered && from != self.from && tick <= self.tick {
-            let back = self.saved.before(tick.saturating_sub(CATCH_UP.0)).cloned().filter(|(t, _)| *t > 0);
-            self.saved.states.truncate(1);
-            self.saved.states.extend(back);
-            (self.tick, self.state) = self.saved.states[self.saved.states.len() - 1].clone();
-            self.from = from;
+        if !self.steered || from == self.from || tick > self.tick {
+            return true;
         }
+        self.from = from;
+        let first = self.saved.states[0].clone();
+        let back = self.saved.before(tick.saturating_sub(CATCH_UP.0)).cloned().filter(|(t, _)| *t > 0);
+        let (at, state) = back.clone().unwrap_or_else(|| first.clone());
+        if tick - at > most.0 {
+            self.stale = true;
+            return false;
+        }
+        let saved = Saved { states: std::iter::once(first).chain(back).collect(), ..self.saved };
+        let old = (self.tick, std::mem::replace(&mut self.state, state), std::mem::replace(&mut self.saved, saved));
+        self.tick = at;
+        let started = Instant::now();
+        while self.tick < tick {
+            if started.elapsed() >= most.1 {
+                (self.tick, self.state, self.saved) = old;
+                self.stale = true;
+                return false;
+            }
+            self.step();
+        }
+        self.stale = false;
+        true
     }
 
     fn go_to(&mut self, tick: u32) -> Result<(), String> {
-        self.look(tick);
+        if tick == 0 && self.stale {
+            self.saved.states.truncate(1);
+            self.stale = false;
+        }
         let saved = self.saved.before(tick).filter(|(t, _)| self.tick > tick || *t > self.tick).cloned();
         let from = saved.as_ref().map_or(self.tick, |(t, _)| *t);
         if tick.saturating_sub(from) > MAX_JUMP {
@@ -499,14 +529,40 @@ mod tests {
 
     #[test]
     fn what_takes_too_long_to_catch_up_with_starts_over() {
-        let file = s2_particle::ParticleFile::read(&effect(burst(5, GLOW))).unwrap();
-        let program = Program::build(&file).unwrap();
-        let source = Source::One { file: Box::new(file), program, sizes: Sizes::default() };
-        let scene = Scene::new(files(burst(5, GLOW)));
-        let mut r = Runner::new(source, Vec::new(), Tables::stand_in(), Vec::new(), Stand::default(), scene).unwrap();
+        let mut r = runner();
         let long = Duration::from_secs(3600);
         assert!(!r.catch_up(10, (100, Duration::ZERO)) && r.tick == 0);
         assert!(!r.catch_up(101, (100, long)) && r.tick == 0);
         assert!(r.catch_up(100, (100, long)) && r.tick == 100);
+    }
+
+    #[test]
+    fn a_camera_that_moves_late_does_not_play_too_much_again() {
+        let mut r = runner();
+        (r.steered, r.saved.most) = (true, 2);
+        r.go_to(9000).unwrap();
+        let long = Duration::from_secs(3600);
+        let states = |r: &Runner| r.saved.states.iter().map(|(t, _)| *t).collect::<Vec<_>>();
+        let kept = states(&r);
+        let turn = |r: &mut Runner, x| r.scene.look(Camera { eye: [x, 0.0, 0.0], forward: [-1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0], wide: [1.0; 2] });
+        for (n, most) in [(100, long), (100_000, Duration::ZERO)].into_iter().enumerate() {
+            turn(&mut r, 100.0 + n as f32);
+            assert!(!r.look(9000, most) && r.tick == 9000 && r.stale && states(&r) == kept, "all stays as it was");
+            assert!(r.look(9000, most), "the same camera is not asked about twice");
+        }
+        turn(&mut r, 300.0);
+        assert!(r.look(9000, (100_000, long)) && r.tick == 9000 && !r.stale);
+        turn(&mut r, 400.0);
+        assert!(!r.look(9000, (100, long)));
+        r.go_to(0).unwrap();
+        assert!(!r.stale && states(&r) == [0], "from the start all goes by the camera of now");
+    }
+
+    fn runner() -> Runner {
+        let file = s2_particle::ParticleFile::read(&effect(burst(5, GLOW))).unwrap();
+        let program = Program::build(&file).unwrap();
+        let source = Source::One { file: Box::new(file), program, sizes: Sizes::default() };
+        let scene = Scene::new(files(burst(5, GLOW)));
+        Runner::new(source, Vec::new(), Tables::stand_in(), Vec::new(), Stand::default(), scene).unwrap()
     }
 }

@@ -195,11 +195,38 @@ test("a paused frame can be asked for once more", async () => {
   await run(p, 0.05);
   const [tick, old, asked] = [p.tick, p.frame, b.asked.length];
   p.refresh();
-  assert.deepEqual([p.waits, b.asked[asked][0]], [true, tick]);
+  assert.deepEqual([p.frame, b.asked[asked][0]], [old, tick], "the old one stays meanwhile");
   p.refresh();
   assert.equal(b.asked.filter(([from]) => from === tick).length, 1, "not again while it waits");
   await run(p, 0.05);
-  assert.ok(p.tick === tick && p.frame !== old && p.frame.tick === tick);
+  assert.ok(p.tick === tick && p.frame !== old && p.frame.tick === tick && !p.stale);
+});
+
+test("what costs too much to play again for another camera stays, and is said", async () => {
+  const b = backend();
+  let heavy = 0;
+  const p = new Player((from, count) => (heavy-- > 0 ? (b.asked.push([from, count]), Promise.resolve({ generation: 0, frames: [] })) : b.fetch(from, count)));
+  await run(p, 0.5);
+  p.playing = false;
+  await run(p, 0.05);
+  const [tick, old] = [p.tick, p.frame];
+  heavy = 1;
+  p.refresh();
+  await run(p, 0.05);
+  assert.deepEqual([p.frame, p.stale, p.waits, p.fault], [old, true, false, null]);
+  p.playing = true;
+  b.asked = [];
+  assert.deepEqual((await run(p, 0.05)).slice(0, 2), [tick + 1, tick + 2]);
+  assert.ok(b.asked.every(([from]) => from > tick), "nothing is played again");
+  heavy = 1;
+  p.seek(5);
+  await run(p, 0.05);
+  assert.deepEqual([p.frame.tick >= 5, p.stale, p.fault], [true, true, null], "a jump asks once more");
+  p.seek(0);
+  assert.ok(!p.stale, "from the start all goes by the camera of now");
+  heavy = Infinity;
+  await run(p, 1);
+  assert.ok(p.fault, "a backend that never gives one is at fault");
 });
 
 test("an end that is found while it plays ends the time slider", async () => {
