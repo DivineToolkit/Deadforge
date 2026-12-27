@@ -11,7 +11,7 @@ import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
 import { afterPending, hasPending, onPending, setPending } from "./pending";
 import { LEFT, asOneStep, askNow, editsRunning, forgetSteps, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, undoStep } from "./undo";
-import { savedQuestion, saveOverQuestion, unplayedQuestion, type EditCounts, type OwnPack, type Unplayed } from "./pack";
+import { savedQuestion, saveOverQuestion, unplayedQuestion, type EditCounts, type OwnPack } from "./pack";
 
 export { askNow };
 
@@ -72,7 +72,7 @@ export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: Invoke
   }
   if (pack || cmd === "export_dmm") {
     const more = args as { onlyEdits?: boolean };
-    const never = await coreInvoke<Unplayed>("pack_unplayed", { onlyEdits: !!more.onlyEdits });
+    const never = await coreInvoke("pack_unplayed", { onlyEdits: !!more.onlyEdits });
     if (never) {
       if ((await ask(unplayedQuestion(never))) !== "leave") throw "Nothing was packed.";
       args = { ...more, leaveUnplayed: true };
@@ -95,7 +95,7 @@ export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: Invoke
 }
 
 async function allSaved() {
-  const s = await coreInvoke<EditState>("edit_state").catch(() => null);
+  const s = await coreInvoke("edit_state").catch(() => null);
   if (s?.dirty || hasPending()) throw "Save your changes first (the Save button at the top, or Ctrl+S).";
 }
 
@@ -163,7 +163,7 @@ async function finished(then: string, lost = "It stays unsaved until you save ag
 }
 
 const backend = (cmd: "undo" | "redo") => async () => {
-  const r = await coreInvoke<string | null>(cmd);
+  const r = await coreInvoke(cmd);
   if (r) notifyEdits(true);
   return r;
 };
@@ -200,7 +200,7 @@ export async function saveEdits(lost?: string): Promise<EditState> {
 }
 
 async function saveNow(): Promise<EditState> {
-  const now = await coreInvoke<EditState>("edit_state");
+  const now = await coreInvoke("edit_state");
   let replace = false;
   if (now.unloaded_save && !now.start_here) {
     const answer = await ask(saveOverQuestion(now.own_pack));
@@ -208,7 +208,7 @@ async function saveNow(): Promise<EditState> {
     else if (answer !== "replace") throw "Not saved. The changes you saved before are still there.";
     replace = answer === "replace";
   }
-  const r = await coreInvoke<EditState>("edits_save", { replace });
+  const r = await coreInvoke("edits_save", { replace });
   notifyEdits();
   if (r.set_aside) toast("Saved. The changes you saved before are set aside: bring them back under Backups, where you pack.");
   return r;
@@ -217,7 +217,7 @@ async function saveNow(): Promise<EditState> {
 /** Before the opened mod is closed: asks what to do with changes that are not saved. */
 export function leaveMod(why: "open" | "close"): Promise<Leave> {
   return decideLeave({
-    unsaved: async () => hasPending() || editsRunning() || (await coreInvoke<EditState>("edit_state")).dirty,
+    unsaved: async () => hasPending() || editsRunning() || (await coreInvoke("edit_state")).dirty,
     ask: () =>
       ask({
         title: "Save your changes first?",
@@ -234,7 +234,7 @@ export function leaveMod(why: "open" | "close"): Promise<Leave> {
 
 /** After a mod was opened: offers the changes saved for it before, and says when the file has them already. Without an answer nothing happens. */
 export async function offerSaved(): Promise<void> {
-  const now = await coreInvoke<EditState>("edit_state");
+  const now = await coreInvoke("edit_state");
   const q = savedQuestion(now);
   if (!q) return;
   const answer = await ask(q);
@@ -249,7 +249,7 @@ export async function offerSaved(): Promise<void> {
 
 /** The Restore button: asks first when the file has the saved changes in it already, or there are newer ones that are not saved. */
 export async function restoreSaved(): Promise<void> {
-  const now = await coreInvoke<EditState>("edit_state");
+  const now = await coreInvoke("edit_state");
   if (now.own_pack || now.dirty) return offerSaved();
   await restoreEdits();
   toast("Saved changes restored");
@@ -263,7 +263,7 @@ export async function bringBack(name: string): Promise<void> {
 }
 
 export async function restoreEdits(): Promise<EditState> {
-  const r = await asOneStep(() => coreInvoke<EditState & { notes?: string[] }>("edits_load"), "restore saved changes");
+  const r = await asOneStep(() => coreInvoke("edits_load"), "restore saved changes");
   noteEdit();
   notifyEdits(true);
   if (r.notes?.length) {
@@ -310,7 +310,7 @@ export function useEditAnswer(epoch = 0): { state: EditState | null; failed: str
   useEffect(() => {
     let live = true;
     const load = () =>
-      coreInvoke<EditState>("edit_state")
+      coreInvoke("edit_state")
         .then((x) => live && (setS(x), setFailed(null)))
         .catch((e) => live && (setS(null), setFailed(String(e))));
     void load();

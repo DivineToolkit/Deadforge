@@ -1,14 +1,16 @@
 // Opens effects for the Recolor page (`src-tauri/src/effect/recolor.rs`).
 import { call } from "../lib/call";
+import type { UseArg } from "../lib/commands.gen";
 import { indexEffects, listAbilities } from "../effects/api";
 import type { JointInfo } from "../effects/info";
 import { homesOf, readIndex, type Known } from "../effects/tree";
 import { planOf, type Colors, type Plan, type Root } from "./plan";
 
-const readTree = (path: string) => call<Root>("effect_recolor_tree", { path });
+const readTree = async (path: string) => (await call("effect_recolor_tree", { path })) as Root;
 
 /** Beside the effect of the Effects page; a few can be open. */
-export const openColored = ({ path, part, by, files }: Plan, colors: Colors) => call<JointInfo>("effect_recolor_open", { path, part, by, colors, paths: files });
+export const openColored = async ({ path, part, by, files }: Plan, colors: Colors) =>
+  (await call("effect_recolor_open", { path, part, by: by as UseArg | null, colors, paths: files })) as JointInfo;
 
 export const planAlone = async (path: string): Promise<Plan> => planOf(await readTree(path), path)!;
 

@@ -13,10 +13,15 @@ type Given<K extends keyof Commands> = Args<K> extends RawBody
     ? [args?: Args<K>, options?: InvokeOptions]
     : [args: Args<K>, options?: InvokeOptions];
 
+/** Every name with what goes with it. */
+type Any = { [K in keyof Commands]: [name: K, ...given: Given<K>] }[keyof Commands];
+
 export interface Call {
   <K extends keyof Commands>(name: K, ...given: Given<K>): Promise<Reply<K>>;
-  /** With a reply type written by hand; without one, only what `Commands` holds is taken. */
-  <T = never>(name: [T] extends [never] ? never : string, args?: InvokeArgs, options?: InvokeOptions): Promise<NoInfer<T>>;
+  /** With a reply type written by hand. */
+  <T>(...given: Any): Promise<NoInfer<T>>;
+  // The page has the places of a control point as a list, not as three.
+  <T>(name: "effect_open" | "effect_open_together", args: InvokeArgs): Promise<NoInfer<T>>;
   /** For a wrapper, which hands on whatever it was given. */
   <T>(name: string, args: InvokeArgs | undefined, options: InvokeOptions | undefined): Promise<NoInfer<T>>;
 }
