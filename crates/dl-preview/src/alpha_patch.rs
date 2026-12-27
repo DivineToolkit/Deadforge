@@ -77,6 +77,21 @@ fn written(tex: &Texture<'_>, image: &Image, filters: Option<MipFilters>) -> Res
     .map_err(failed("texture"))
 }
 
+/// A texture of a few pixels made big enough for a picture of `pw` x `ph`, all in `colour`.
+fn enlarged(colour: [u8; 4], pw: u32, ph: u32) -> (Vec<u8>, u32, u32) {
+    let side = |n: u32| n.next_power_of_two().clamp(FLAT, 2048);
+    let (w, h) = (side(pw), side(ph));
+    (colour.repeat((w * h) as usize), w, h)
+}
+
+/// [`written`] for an `image` that is not of the texture's size.
+fn resized(tex: &Texture<'_>, image: &Image, filters: Option<MipFilters>) -> Result<Vec<u8>, PreviewError> {
+    if tex.header().format.is_inline() {
+        return written(tex, image, filters);
+    }
+    tex.resize_filtered(image, filters.unwrap_or_else(|| tex.mip_filters())).map_err(failed("texture"))
+}
+
 /// The mip filters the compiler gives `texture` as the colour texture of `vmat_c`, from what its alpha means there;
 /// `None` when the material is not read, its shader not covered, or `texture` is not its colour texture.
 pub fn color_mip_filters(vmat_c: &[u8], texture: &str) -> Option<MipFilters> {
@@ -248,7 +263,7 @@ const DEFAULT_METAL_INPUT: &str = "materials/default/default_metal.tga";
 
 /// The most that compression leaves of the default metalness, which is 0.
 const DEFAULT_METAL_NOISE: u8 = 4;
-/// A colour texture at most this wide and high is one flat colour, with no room for a pattern.
+/// A colour texture at most this wide and high is one flat colour, with no room for a pattern or a picture.
 const FLAT: u32 = 4;
 
 /// Whether the edit info of a colour texture names the default metalness image among its inputs; `None` without inputs.
@@ -416,10 +431,8 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8], picture: Option<&[u8]>, filters: O
         if !flat && picture.is_none() {
             return Err(PreviewError::Refused(format!("this texture is only {aw}x{ah} pixels, too small to hold the pattern of this PNG")));
         }
-        let side = |n: u32| n.next_power_of_two().clamp(FLAT, 2048);
-        (w, h) = (side(pw), side(ph));
+        (rgba, w, h) = enlarged(colour, pw, ph);
         (aw, ah) = (w, h);
-        rgba = colour.repeat((w * h) as usize);
     }
     let mask = if (pw, ph) == (aw, ah) { mask } else { image::imageops::resize(&mask, aw, ah, FilterType::Triangle) };
     if mask.pixels().all(|p| p.0[0] >= 250) {
@@ -451,11 +464,7 @@ pub fn patch_alpha(vtex_c: &[u8], png: &[u8], picture: Option<&[u8]>, filters: O
 
     // Every mip is written raw; a compressed mip table then lists the raw sizes.
     let image = Image::rgba8(w, h, rgba).map_err(failed("texture"))?;
-    let out = if grown && !tex.header().format.is_inline() {
-        tex.resize_filtered(&image, filters.unwrap_or_else(|| tex.mip_filters())).map_err(failed("texture"))?
-    } else {
-        written(&tex, &image, filters)?
-    };
+    let out = if grown { resized(&tex, &image, filters)? } else { written(&tex, &image, filters)? };
     Ok(AlphaPatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, transparent: clear as f32 / (aw * ah) as f32, alpha })
 }
 
@@ -502,9 +511,14 @@ fn replaced(vtex_c: &[u8], png: &[u8], keep_shape: bool, filters: Option<MipFilt
     if let Some((_, refusal)) = opaque_only(&tex).filter(|_| png_alpha) {
         return Err(PreviewError::Refused(refusal));
     }
-    let (mut rgba, w, h) = stored(&tex, hdr)?;
+    let (mut rgba, mut w, mut h) = stored(&tex, hdr)?;
     let (dw, dh) = crate::shown_size(&tex);
-    let (aw, ah) = (dw.clamp(1, w), dh.clamp(1, h));
+    let (mut aw, mut ah) = (dw.clamp(1, w), dh.clamp(1, h));
+    let grown = aw.max(ah) <= FLAT && (pw > aw || ph > ah);
+    if grown {
+        (rgba, w, h) = enlarged([rgba[0], rgba[1], rgba[2], rgba[3]], pw, ph);
+        (aw, ah) = (w, h);
+    }
     let src = if (pw, ph) == (aw, ah) { src } else { image::imageops::resize(&src, aw, ah, FilterType::Lanczos3) };
     // A format that keeps no alpha has no outline to keep.
     let flat = opaque_only(&tex).is_some();
@@ -530,7 +544,8 @@ fn replaced(vtex_c: &[u8], png: &[u8], keep_shape: bool, filters: Option<MipFilt
     }
     let alpha = GrayImage::from_fn(w, h, |x, y| image::Luma([rgba[((y * w + x) * 4 + 3) as usize]]));
     // A few pictures (Vindicta's small portrait) are a PNG inside: they get a new inline PNG.
-    let out = written(&tex, &Image::rgba8(w, h, rgba).map_err(failed("texture"))?, filters)?;
+    let image = Image::rgba8(w, h, rgba).map_err(failed("texture"))?;
+    let out = if grown { resized(&tex, &image, filters)? } else { written(&tex, &image, filters)? };
     let p = ImagePatch { vtex_c: out, width: aw, height: ah, png_width: pw, png_height: ph, png_alpha, transparent: clear as f32 / (aw * ah) as f32 };
     Ok((p, alpha))
 }
@@ -696,6 +711,17 @@ mod shape_tests {
         assert_eq!((tex.header().width, tex.header().height, tex.header().mip_count), (16, 16, 5));
         let px = pixels(&p.vtex_c);
         assert!(px.chunks(4).enumerate().all(|(i, c)| c[..3] == [10, 20, 30] && c[3] == if i % 16 < 8 { 0 } else { 255 }), "{:?}", &px[..64]);
+    }
+
+    #[test]
+    fn a_picture_given_to_a_texture_of_one_pixel_keeps_its_own_size() {
+        let p = replace_image(&flat(1, 1), &png(0)).unwrap();
+        assert_eq!((p.width, p.height, p.png_alpha, p.transparent), (16, 16, true, 0.5));
+        let px = pixels(&p.vtex_c);
+        assert!(px[8 * 4..12 * 4].chunks(4).all(|c| c == [200, 30, 30, 255]), "{:?}", &px[..64]);
+        // An opaque one keeps the texture's own transparency, which is that of its one pixel.
+        let opaque = replace_image(&flat(1, 1), &png(255)).unwrap();
+        assert_eq!((opaque.width, opaque.png_alpha, pixels(&opaque.vtex_c)[3]), (16, false, 255));
     }
 
     #[test]
