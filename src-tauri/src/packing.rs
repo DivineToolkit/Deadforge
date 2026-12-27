@@ -21,6 +21,13 @@ pub struct VpkOut {
     bytes: u64,
 }
 
+/// At start: deletes what a crash left half written in the folders the app itself writes to.
+pub fn clean_up() {
+    let addons = super::extra::game_pak().and_then(|p| Some(p.parent()?.join("addons")));
+    addons.iter().for_each(|d| dl_workspace::sweep(d));
+    dl_workspace::sweep(&std::env::temp_dir());
+}
+
 /// Write `files` as the VPK `output`, one at a time.
 fn write_checked<B: Into<Blob>>(output: &str, files: impl IntoIterator<Item = Result<(String, B), String>>) -> Result<VpkOut, String> {
     let mut files = files.into_iter().peekable();
@@ -337,7 +344,7 @@ mod tests {
 
     fn leftovers(d: &Path) -> Vec<String> {
         let names = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned());
-        names.filter(|n| n.ends_with(".writing_dir.vpk")).collect()
+        names.filter(|n| n.contains("writing") || n.contains("tmp")).collect()
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use s2_vpk::{Layers, VpkArchive, VpkEntry, VpkError, VpkWriter};
 
-use crate::{Blob, Files};
+use crate::{Blob, Files, Scratch};
 
 /// The game looks files up by lowercase path, so every pack is written with these.
 pub fn game_path(path: &str) -> String {
@@ -85,7 +85,30 @@ pub fn mod_files<'a>(
     })
 }
 
-/// Writes `files` beside `out`, reads them all back, and lets `place` move the checked pack to `out`.
+/// The engine reads the size of a file as signed 32-bit, and where one starts as unsigned.
+const MOST_IN_FILE: u64 = i32::MAX as u64;
+const MOST_IN_PACK: u64 = u32::MAX as u64;
+
+/// The name of a pack that is not at its place yet.
+const UNFINISHED: &str = "pack_dir.vpk";
+
+/// Refuses files (path, size) that one pack cannot hold, as writing them would.
+pub fn fits<'a>(files: impl IntoIterator<Item = (&'a str, u64)>) -> Result<(), PackError> {
+    let too_large = |what: &str, size, max| Err(PackError::Write(VpkError::TooLarge { what: what.to_owned(), size, max }));
+    let mut all = 0u64;
+    for (path, size) in files {
+        if size > MOST_IN_FILE {
+            return too_large(path, size, MOST_IN_FILE);
+        }
+        all += size;
+    }
+    if all > MOST_IN_PACK {
+        return too_large("the VPK data", all, MOST_IN_PACK);
+    }
+    Ok(())
+}
+
+/// Writes `files` in a folder of its own beside `out`, reads them all back, and lets `place` move the checked pack to `out`.
 /// Of two files with one path the later wins. An error, also one from `files`, leaves `out` as it was
 /// and nothing beside it. Says how many files the pack holds.
 pub fn write_pack<E: From<PackError>>(
@@ -93,8 +116,9 @@ pub fn write_pack<E: From<PackError>>(
     files: impl IntoIterator<Item = Result<(String, Blob), E>>,
     place: impl FnOnce(VpkArchive, &Path) -> Result<(), E>,
 ) -> Result<usize, E> {
-    let name = out.file_name().and_then(|n| n.to_str()).ok_or(PackError::Name)?;
-    let tmp = out.with_file_name(format!("{}.writing_dir.vpk", name.trim_end_matches("_dir.vpk")));
+    out.file_name().and_then(|n| n.to_str()).ok_or(PackError::Name)?;
+    // The pack closes its files before the folder goes.
+    let mut scratch: Option<Scratch> = None;
     let mut pack: Option<VpkWriter> = None;
     let mut paths = HashSet::new();
     for file in files {
@@ -102,27 +126,26 @@ pub fn write_pack<E: From<PackError>>(
         let path = game_path(&path);
         let w = match &mut pack {
             Some(w) => w,
-            None => pack.insert(VpkWriter::create(&tmp).map_err(PackError::Write)?),
+            None => {
+                let s = scratch.insert(Scratch::new(out.parent().unwrap_or(Path::new(""))).map_err(|e| PackError::Write(e.into()))?);
+                pack.insert(VpkWriter::create(s.path().join(UNFINISHED)).map_err(PackError::Write)?)
+            }
         };
         w.add(&path, &bytes).map_err(PackError::Write)?;
         paths.insert(path);
     }
-    let pack = pack.ok_or(PackError::Empty)?;
-    let made = (|| {
-        pack.finish().map_err(PackError::Write)?;
-        let back = VpkArchive::open(&tmp).map_err(PackError::Open)?;
-        if back.entries().len() != paths.len() {
-            return Err(PackError::Missing { held: back.entries().len(), of: paths.len() }.into());
-        }
-        for e in back.entries() {
-            back.read_verified(e).map_err(PackError::Check)?;
-        }
-        place(back, &tmp)
-    })();
-    if made.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    let (Some(scratch), Some(pack)) = (scratch, pack) else { return Err(PackError::Empty.into()) };
+    let tmp = scratch.path().join(UNFINISHED);
+    pack.finish().map_err(PackError::Write)?;
+    let back = VpkArchive::open(&tmp).map_err(PackError::Open)?;
+    if back.entries().len() != paths.len() {
+        return Err(PackError::Missing { held: back.entries().len(), of: paths.len() }.into());
     }
-    made.map(|()| paths.len())
+    for e in back.entries() {
+        back.read_verified(e).map_err(PackError::Check)?;
+    }
+    place(back, &tmp)?;
+    Ok(paths.len())
 }
 
 #[cfg(test)]
@@ -215,6 +238,27 @@ mod tests {
         assert_eq!(write_pack(&out, [file("Models/X.txt", b"1"), file("models/x.txt", b"2")], move_to(&out)), Ok(1));
         let v = VpkArchive::open(&out).unwrap();
         assert_eq!(v.read(v.get("models/x.txt").unwrap()).unwrap(), b"2");
+        assert_eq!(d.names(), ["pak01_dir.vpk"]);
+    }
+
+    #[test]
+    fn a_pack_that_would_be_too_large_is_told_by_its_sizes() {
+        let said = |files: &[(&str, u64)]| fits(files.iter().copied()).map_err(|e| e.to_string());
+        let g = 1 << 30;
+        assert_eq!(said(&[("a", 2 * g - 1), ("b", 2 * g - 1), ("c", 1)]), Ok(()));
+        assert_eq!(said(&[("a", 2 * g)]).unwrap_err(), "a is 2147483648 bytes, the game reads at most 2147483647");
+        assert_eq!(said(&[("a", g), ("b", g), ("c", g), ("d", g)]).unwrap_err(), "the VPK data is 4294967296 bytes, the game reads at most 4294967295");
+    }
+
+    #[test]
+    fn what_a_kill_left_goes_with_the_next_pack() {
+        let d = Dir::new("killed");
+        let out = d.0.join("pak01_dir.vpk");
+        let left = d.0.join("deadforge-7-0.writing");
+        std::fs::create_dir(&left).unwrap();
+        std::fs::write(left.join("lock"), "").unwrap();
+        std::fs::write(left.join(".tmpAbC123"), "half a pack").unwrap();
+        assert_eq!(write_pack(&out, [file("a.txt", b"1")], move_to(&out)), Ok(1));
         assert_eq!(d.names(), ["pak01_dir.vpk"]);
     }
 

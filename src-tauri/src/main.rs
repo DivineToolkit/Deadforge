@@ -4102,6 +4102,7 @@ fn main() {
     backups::begin(std::path::Path::new(""), extra::never_ran(&context.config().identifier));
     logging::start(&app_folder("APPDATA").join("logs"));
     modzip::clean_up();
+    std::thread::spawn(packing::clean_up);
     app(tauri::Builder::default()).run(context).expect("error while running Deadforge");
 }
 
