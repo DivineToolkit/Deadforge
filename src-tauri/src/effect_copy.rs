@@ -1,9 +1,9 @@
 //! Effect files of the mod's own: copies of an emitter that only one effect starts, so changing it changes no other.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use dl_effect_edit::{compiled, Files, On, Op, Refusal, Session};
+use dl_effect_edit::{compiled, entry, At, Branch, CopyPlan, Field, Files, Host, On, Op, PointFix, Refusal, Session, Step};
 use dl_workspace::Blob;
 use s2_particle::ParticleFile;
 use s2_vpk::Origin;
@@ -12,7 +12,7 @@ use tauri::State;
 
 use super::effect_edit::{moment, put_all, refuse, starts, Moment, No, Now, Put, OWN};
 use super::particle_edit::MEANWHILE;
-use super::particle_edit::{without_look, Own, Under, VfxEdit};
+use super::particle_edit::{without_look, Look, Own, Under, VfxEdit};
 use super::{ability_data, backups, change, held, view_of, AppState, Edits, Layers, View};
 
 /// In the folder of the mod: the copies that an ability starts, each below the ability's name.
@@ -139,9 +139,12 @@ fn step(path: &str, own: Own, label: &str, ops: Vec<Op>, files: &dyn Files, lead
 
 /// The effect of `now` with `own`, as a file of its own: its colours and what was changed stay with it.
 fn copy_of(now: &Moment, own: Own, lead: &str) -> Result<VfxEdit, Refusal> {
+    made_of(own, now.look(), lead)
+}
+
+fn made_of(own: Own, look: Look, lead: &str) -> Result<VfxEdit, Refusal> {
     let under = Under { bytes: own.start.clone(), is_made: true };
-    let made =
-        VfxEdit::make(&under, Some(own), now.look()).map_err(|e| refuse(lead, "Its recolor cannot be put on the copy. Undo the recolor first.", Some(e)))?;
+    let made = VfxEdit::make(&under, Some(own), look).map_err(|e| refuse(lead, "Its recolor cannot be put on the copy. Undo the recolor first.", Some(e)))?;
     made.ok_or_else(|| refuse(lead, "It is empty.", None))
 }
 
@@ -243,20 +246,65 @@ pub fn ability_effect_own(ability: String, field: String, state: State<AppState>
     Ok(Made { path: new, notes: vec![DATA_GOES_TOO.into()] })
 }
 
-/// Copies the effect `from` into the mod and lets the emitter `path` start the copy.
+/// The emitter `from` with all below it, to put below `path`.
+fn branch(state: &AppState, path: &str, from: &str) -> Result<(Moment, Branch), Refusal> {
+    let now = moment(state, path)?;
+    let branch = Branch::read(from, &now.files, NOT_ADDED)?;
+    if branch.paths().any(|p| p == path) {
+        let why = if from == path {
+            "It is this emitter itself. Duplicate it instead."
+        } else {
+            "It starts this emitter itself. Pick one of the emitters it starts."
+        };
+        return Err(refuse(NOT_ADDED, why, None));
+    }
+    Ok((now, branch))
+}
+
+/// What copying the emitter `from` below `path` would bring and need. `root`: the effect `path` plays in; `above`: what
+/// starts `from` where it comes from.
 #[tauri::command(async)]
-pub fn effect_edit_borrow(path: String, from: String, state: State<AppState>) -> Result<Made, No> {
+pub fn effect_edit_borrow_plan(path: String, from: String, root: Option<String>, above: Option<String>, state: State<AppState>) -> Result<CopyPlan, Refusal> {
+    let (now, branch) = branch(&state, &path, &from)?;
+    let host = Host { path: &path, root: root.as_deref().unwrap_or(&path) };
+    branch.plan(&host, above.as_deref(), &now.files, NOT_ADDED)
+}
+
+/// Copies the emitter `from` with all below it into the mod and lets `path` start the copy, as `above` starts it.
+#[tauri::command(async)]
+pub fn effect_edit_borrow(path: String, from: String, above: Option<String>, points: Option<Vec<PointFix>>, state: State<AppState>) -> Result<Made, No> {
     let _open = held(&state.effect_edit.0);
-    let now = moment(&state, &path)?;
-    let other = moment(&state, &from).map_err(|e| Refusal { said: format!("{NOT_ADDED} {}", e.said), ..e })?;
-    let made = copy_of(&other, other.own(), NOT_ADDED)?;
-    let new = free_path(&now.files, &[], &folder(&state, now.files.view()), &path, &from);
-    let copies = [Copied::new(&new, &made)];
+    let (now, branch) = branch(&state, &path, &from)?;
+    let folder = folder(&state, now.files.view());
+    let mut copies: Vec<Copied> = Vec::new();
+    for p in branch.paths() {
+        let new = free_path(&now.files, &copies, &folder, &path, p);
+        copies.push(Copied { path: new, bytes: Blob::default() });
+    }
+    let names: BTreeMap<String, String> = branch.paths().map(str::to_owned).zip(copies.iter().map(|c| c.path.clone())).collect();
+    let files = branch.copies(&names, &points.unwrap_or_default(), &path, &now.files, NOT_ADDED)?;
+    let mut puts = Vec::new();
+    for ((copy, from), (_, bytes)) in copies.iter_mut().zip(branch.paths()).zip(files) {
+        copy.bytes = bytes.clone();
+        let look = now.files.edits().vfx_edits.get(from).map(|e| e.look.clone()).unwrap_or_default();
+        puts.push(Put::new(copy.path.clone(), made_of(Own::none(bytes), look, NOT_ADDED)?));
+    }
+    let new = copies.first().map(|c| c.path.clone()).unwrap_or_default();
     let own = now.own();
-    let count = ParticleFile::read(&own.bytes).map_or(0, |f| f.system().children().len());
-    let ops = vec![Op::AddChild { index: count, name: new.trim_end_matches("_c").to_owned() }];
+    let index = ParticleFile::read(&own.bytes).map_or(0, |f| f.system().children().len());
+    let name = new.trim_end_matches("_c").to_owned();
+    let set = |field: &str, value| Op::Set { at: At { on: On::Child { index, name: name.clone() }, path: vec![Step::Field(field.into())] }, value };
+    let mut ops = vec![Op::AddChild { index, name: name.clone() }];
+    let (delay, end_cap) = above.and_then(|a| entry(&now.files.read(&a)?, &from)).unwrap_or_default();
+    if delay != 0.0 {
+        ops.push(set("m_flDelay", Field::Float { value: delay }));
+    }
+    if end_cap {
+        ops.push(set("m_bEndCap", Field::Bool { on: true }));
+    }
     let (own, notes) = step(&path, own, "add an emitter", ops, &With(&now.files, &copies), NOT_ADDED)?;
-    put_all(&state, &now, NOT_ADDED, vec![Put::new(new.clone(), made), Put::of(&path, &now, Some(own))?], None)?;
+    puts.push(Put::of(&path, &now, Some(own))?);
+    put_all(&state, &now, NOT_ADDED, puts, None)?;
     Ok(Made { path: new, notes })
 }
 
@@ -417,14 +465,9 @@ mod tests {
         assert_eq!(said(own(&h, &[])), "The emitter was not copied. The game starts this effect by its name, so a copy with another name would never play.");
         assert!(said(own(&h, &[4])).starts_with("The emitter was not copied. The effect is no longer as this page shows it."));
         let borrow = |path: &str, from: &str| edit(&h, "effect_edit_borrow", json!({ "path": path, "from": from }));
-        assert_eq!(
-            said(borrow(SPARK, HAT)),
-            "The emitter was not added. The effect would start itself: “spark” starts “hat” starts “mid” starts “spark”. The game crashes on that."
-        );
-        assert_eq!(
-            said(borrow(SPARK, "particles/gone.vpcf_c")),
-            "The emitter was not added. This effect cannot be edited. Neither the game nor your mod has it."
-        );
+        assert_eq!(said(borrow(SPARK, HAT)), "The emitter was not added. It starts this emitter itself. Pick one of the emitters it starts.");
+        assert_eq!(said(borrow(SPARK, SPARK)), "The emitter was not added. It is this emitter itself. Duplicate it instead.");
+        assert_eq!(said(borrow(SPARK, "particles/gone.vpcf_c")), "The emitter was not added. Neither the game nor your mod has it.");
         assert_eq!(edited(&h).len(), 0);
     }
 
@@ -440,6 +483,60 @@ mod tests {
         let ops = json!([{ "op": "remove", "target": { "on": "child", "index": 1, "name": made.trim_end_matches("_c") } }]);
         edit(&h, "effect_edit_apply", json!({ "path": HAT, "label": "remove", "ops": ops })).ok();
         assert_eq!(edited(&h), [second, HAT.to_owned()], "a copy nothing starts goes too");
+    }
+
+    #[test]
+    fn an_emitter_is_taken_with_all_below_it_in_one_step() {
+        let (f, h, file) = start();
+        most(&h, SPARK, 9).ok();
+        let before = h.state().edits();
+        let args = json!({ "path": HAT, "from": "particles/other.vpcf_c", "root": HAT });
+        let plan = h.call("effect_edit_borrow_plan", args).ok().clone();
+        assert_eq!(plan["files"], json!(["particles/other.vpcf_c", MID, SPARK]));
+        let made =
+            edit(&h, "effect_edit_borrow", json!({ "path": HAT, "from": "particles/other.vpcf_c", "points": [] })).ok()["path"].as_str().unwrap().to_owned();
+        let (mid, spark) = (starts(&h, &made)[0].clone(), starts(&h, &made)[1].clone());
+        assert!(mid.starts_with("particles/deadforge/") && spark.starts_with("particles/deadforge/"));
+        assert_eq!((starts(&h, HAT), starts(&h, &mid)), (vec![MID.to_owned(), made.clone()], vec![spark.clone(), spark.clone()]));
+        // What was changed in it is part of the copy.
+        let most =
+            |p: &str| s2_particle::ParticleFile::read(&h.state().edits().vfx_edits[p].bytes).unwrap().system().get("m_nMaxParticles").and_then(|n| n.as_i64());
+        assert_eq!((most(&spark), doc(&h, &spark)["changes"].clone()), (Some(9), json!([])));
+        h.call("undo", json!({})).ok();
+        assert!(h.state().edits().same_as(&before));
+        h.call("redo", json!({})).ok();
+        let all = edited(&h);
+        assert_eq!(all.len(), 5);
+        h.call("edits_save", json!({ "replace": true })).ok();
+        let out = f.0.join("out_dir.vpk");
+        h.call("pack_vpk", json!({ "output": out, "onlyEdits": true })).ok();
+        assert_eq!(paths(&out).into_iter().collect::<std::collections::BTreeSet<_>>(), all.iter().cloned().collect());
+        let h = Harness::new();
+        open(&h, &f, &file);
+        h.call("edits_load", json!({})).ok();
+        assert_eq!((edited(&h), starts(&h, &mid)), (all, vec![spark.clone(), spark]));
+    }
+
+    #[test]
+    fn a_taken_emitter_starts_when_it_did_and_keeps_its_look() {
+        let f = Files::new();
+        let mut other = s2_particle::ParticleFile::read(&starting(4, &[SPARK])).unwrap();
+        let mut c = other.child_mut(0).unwrap();
+        c.set("m_flDelay", &s2_particle::typed::Value::Float(0.25)).unwrap();
+        c.set("m_bEndCap", &s2_particle::typed::Value::Bool(true)).unwrap();
+        f.game(vec![(HAT.into(), starting(1, &[])), (SPARK.into(), starting(3, &[])), ("particles/other.vpcf_c".into(), other.write().unwrap())]);
+        let (h, own) = (Harness::new(), f.a_mod("one-hat_dir.vpk"));
+        open(&h, &f, &own);
+        let recolor = json!({ "mode": "pick", "color": [0, 0, 200], "keepBrightness": false });
+        edit(&h, "vfx_apply", json!({ "paths": [SPARK], "recolor": recolor })).ok();
+        let fixed = json!([{ "point": 4, "fix": "fixed", "value": [250.0, 0.0, 0.0] }]);
+        let args = json!({ "path": HAT, "from": SPARK, "above": "particles/other.vpcf_c", "points": fixed });
+        let made = edit(&h, "effect_edit_borrow", args).ok()["path"].as_str().unwrap().to_owned();
+        let child = doc(&h, HAT)["children"][0].clone();
+        assert_eq!((&child["delay"], &child["end_cap"]), (&json!(0.25), &json!(true)));
+        let made = doc(&h, &made);
+        assert_eq!((&made["recolored"], &made["changes"]), (&json!(true), &json!([])));
+        assert_eq!(made["lists"][0]["parts"][0]["class"], "C_OP_SetSingleControlPointPosition");
     }
 
     #[test]
@@ -569,7 +666,7 @@ mod tests {
         let (_f, h, _) = start();
         hide(&h, MID);
         let r = said(edit(&h, "effect_edit_borrow", json!({ "path": SPARK, "from": HAT })));
-        assert!(r.starts_with("The emitter was not added. The effect would start itself"), "{r}");
+        assert!(r.starts_with("The emitter was not added. It starts this emitter itself."), "{r}");
     }
 
     type HeldEdit = (String, crate::Blob, crate::particle_edit::Look, Option<crate::Blob>, usize);

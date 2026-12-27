@@ -4145,6 +4145,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect_copy::effect_edit_own,
             effect_copy::effect_edit_duplicate,
             effect_copy::effect_edit_borrow,
+            effect_copy::effect_edit_borrow_plan,
             page_pending,
             quit
         ])
