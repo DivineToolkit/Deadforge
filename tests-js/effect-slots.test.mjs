@@ -1,18 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isMade, othersText, slotNames, standInText, unnamedOf } from "../src/effect-edit/slots.ts";
-import { changeText } from "../src/effect-edit/changes.ts";
+import { isMade, isShared, othersText, slotNames, standInText, startersOf, unnamedOf } from "../src/effect-edit/slots.ts";
+import { changeText, dropText, dropTitle } from "../src/effect-edit/changes.ts";
 import { readIndex } from "../src/effects/tree.ts";
 
 const use = (more = {}) => ({ by: "ice", field: "m_strHitParticle", kind: "hit", ends: "alone", configuration: null, sets: [], whole: false, ...more });
-const slot = (more = {}) => ({ path: "particles/a.vpcf_c", use: use(more), others: [], alone: [], now: null, missing: false });
+const slot = (more = {}) => ({ path: "particles/a.vpcf_c", use: use(more), others: [], elsewhere: [], alone: [], now: null, missing: false });
 
 test("a place is called by when it plays, and by its field where that says too little", () => {
   const all = [slot(), slot({ kind: "carried", field: "m_BuffParticle" }), slot({ kind: "carried", field: "m_DebuffParticle" }), slot({ kind: "other", field: "m_strChargeUp" })];
   assert.deepEqual(slotNames(all), ["on who is hit", "on somebody (buff particle)", "on somebody (debuff particle)", "in a way not known (charge up)"]);
-  assert.equal(othersText([], String), null);
-  assert.equal(othersText(["a", "b", "c", "d"], (c) => c.toUpperCase()), "A, B, C and 1 more play the same file.");
-  assert.equal(othersText(["a"], String), "a plays the same file.");
+});
+
+test("all that plays the same file is named, or it is said that not all is known", () => {
+  const all = (more, starters = []) => othersText({ ...slot(), ...more }, starters, (c) => c.toUpperCase());
+  assert.deepEqual(all({}), []);
+  assert.deepEqual(all({ others: ["a", "b", "c", "d"] }), ["A, B, C and 1 more play the same file."]);
+  assert.deepEqual(all({ others: ["a"], elsewhere: ["modifier_sprint"] }), ["A plays the same file.", "Something else in the game also plays it: modifier sprint."]);
+  assert.deepEqual(all({}, ["particles/big_hit.vpcf_c"]), ["Another effect starts it: big hit."]);
+  assert.match(all({}, null)[0], /may be missing here/);
+  const known = new Map([["a.vpcf_c", { parents: ["b.vpcf_c", "particles/deadforge/x/y/b.vpcf_c"] }]]);
+  assert.deepEqual([startersOf("a.vpcf_c", known), startersOf("z.vpcf_c", known), startersOf("a.vpcf_c", null)], [["b.vpcf_c"], [], null]);
+  assert.deepEqual([isShared(slot(), []), isShared({ ...slot(), elsewhere: ["x"] }, null), isShared(slot(), ["b"])], [false, true, true]);
+});
+
+test("changes made in the place itself are named apart from copies", () => {
+  const here = { path: "particles/hat.vpcf_c", changes: 2, look: true, here: true };
+  const copy = { path: "particles/deadforge/x/y/mid.vpcf_c", changes: 1, look: false, here: false };
+  assert.equal(dropText([here]), "What you did here is lost: “hat” with 2 changes and what the Recolor page did. Undo brings everything back.");
+  assert.match(dropText([here, copy]), /^What you did here is lost: “hat” [^.]+\. Your mod has a copy only for this effect: “mid” with 1 change\. It is deleted too\./);
+  assert.deepEqual([dropTitle([here, copy]), dropTitle([copy]), dropTitle([copy, copy])], ["Lose your changes?", "Delete the copy too?", "Delete the copies too?"]);
 });
 
 test("what an effect gets in the place of another is told, good and bad", () => {
@@ -29,7 +46,10 @@ test("what an effect gets in the place of another is told, good and bad", () => 
   assert.deepEqual(standInText({ points: [], lasts: "alike" }, null), [{ ok: true, text: "Yours needs nothing but the place of the effect." }]);
   const longer = (ends) => standInText({ points: [], lasts: "longer" }, use({ ends }))[1];
   assert.equal(longer("full").ok, true);
-  assert.match(longer("alone").text, /never go away/);
+  assert.match(longer("alone").text, /never go away\. Nothing safe ends it/);
+  const end = { seconds: 1, way: "fade" };
+  const ended = (e) => standInText({ points: [], lasts: "longer", end }, use(), e)[1];
+  assert.deepEqual([ended(end).ok, ended(null).ok, /Nothing safe/.test(ended(null).text)], [true, false, false]);
 });
 
 test("effects of a hero that nothing names are found, but not the mod's own", () => {

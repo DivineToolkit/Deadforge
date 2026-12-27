@@ -1,7 +1,9 @@
 //! Building an effect: one that begins empty, and putting any effect in the place of one that an ability plays.
 
+use std::collections::BTreeSet;
+
 use dl_effect::driving;
-use dl_effect_edit::{same_effect, stand_in, Op, StandIn, WholeFile};
+use dl_effect_edit::{draws, stand_in, End, Op, StandIn, WholeFile};
 use s2_kv3::Value;
 use s2_particle::ParticleFile;
 use serde::Serialize;
@@ -61,6 +63,8 @@ pub struct Slot {
     by: driving::Use,
     /// Code names of other abilities that play the same file.
     others: Vec<String>,
+    /// What else in the game's scripts names it: modifiers, creatures and such, by code name.
+    elsewhere: Vec<String>,
     /// Where the ability data can name another file for this ability alone.
     alone: Vec<Place>,
     /// What was put there in this mod, by name.
@@ -81,8 +85,19 @@ pub fn effect_slots(ability: String, state: State<AppState>) -> Result<Vec<Slot>
     let view = view_of(layers, &edits);
     let mut paths = Default::default();
     effect::effects_in(data, &mut paths);
+    let rest: Vec<(&String, BTreeSet<String>)> = scripts
+        .iter()
+        .skip(1)
+        .flat_map(|s| s.as_object().unwrap_or_default())
+        .map(|(k, v)| {
+            let mut all = BTreeSet::new();
+            effect::effects_in(v, &mut all);
+            (k, all)
+        })
+        .collect();
     let mut out = Vec::new();
     for path in paths {
+        let elsewhere: Vec<String> = rest.iter().filter(|(_, all)| all.contains(&path)).map(|(k, _)| (*k).clone()).collect();
         let others: Vec<String> = abilities
             .iter()
             .filter(|(k, v)| {
@@ -99,6 +114,7 @@ pub fn effect_slots(ability: String, state: State<AppState>) -> Result<Vec<Slot>
             let here = starts.iter().filter(|s| s.file == path && s.idle.is_none() && s.field.rsplit('/').next() == Some(by.field.as_str()));
             out.push(Slot {
                 others: others.clone(),
+                elsewhere: elsewhere.clone(),
                 alone: here.map(|s| Place { field: s.field.clone(), class: s.class.clone() }).collect(),
                 now: own.and_then(|o| o.changes.replaced_by()).map(str::to_owned),
                 missing: !view.contains(&path),
@@ -118,6 +134,7 @@ fn before(now: &Moment, path: &str) -> [Copied; 1] {
 /// How the effect `from` does in the place of `to`. `sets`: control points that the ability's code writes there.
 #[tauri::command(async)]
 pub fn effect_put_check(from: String, to: String, sets: Vec<i64>, state: State<AppState>) -> Result<StandIn, No> {
+    source(&state, &from)?;
     let now = moment(&state, &to)?;
     Ok(stand_in(&from, &to, &sets, &With(&now.files, &before(&now, &to)))?)
 }
@@ -127,18 +144,29 @@ fn look_of(from: &Moment) -> Look {
     Look { hidden: false, ..from.look() }
 }
 
-fn source(state: &AppState, from: &str) -> Result<Moment, No> {
-    let from = moment(state, from)?;
-    let empty = ParticleFile::new().and_then(|f| f.write()).is_ok_and(|e| same_effect(&e, &from.own().bytes));
-    if empty {
-        return Err(refuse(NOT_PUT, "It is empty, so the ability would show nothing. Add an emitter first.", None).into());
+/// The effect to put somewhere, which has to show something there.
+fn source(state: &AppState, path: &str) -> Result<Moment, No> {
+    let from = moment(state, path)?;
+    let hidden = |p: &str| p != path && from.files.edits().vfx_edits.get(p).is_some_and(|e| e.look.hidden);
+    if !draws(path, &from.files, hidden) {
+        return Err(refuse(NOT_PUT, "Nothing in it draws, so the ability would show nothing. Add an emitter or switch one on first.", None).into());
     }
     Ok(from)
 }
 
-/// Puts the effect `from` in the place of the file `to`, for everything that plays that one.
+/// Puts the effect `from` over all there is, and then the end it gets.
+fn ops_of(from: &str, ours: &Moment, end: Option<End>) -> Result<Vec<Op>, No> {
+    let mut ops = vec![Op::Replace { name: plain(from), file: WholeFile(ours.own().bytes) }];
+    if let Some(end) = end {
+        ops.push(end.op().map_err(|e| refuse(NOT_PUT, "It cannot be given an end.", Some(e)))?);
+    }
+    Ok(ops)
+}
+
+/// Puts the effect `from` in the place of the file `to`, for everything that plays that one. `drop`: also when changes made
+/// there are lost.
 #[tauri::command(async)]
-pub fn effect_put(from: String, to: String, drop: Option<bool>, state: State<AppState>) -> Result<Made, No> {
+pub fn effect_put(from: String, to: String, end: Option<End>, drop: Option<bool>, state: State<AppState>) -> Result<Made, No> {
     let _open = held(&state.effect_edit.0);
     if from == to {
         return Err(refuse(NOT_PUT, "It is this effect itself.", None).into());
@@ -147,7 +175,7 @@ pub fn effect_put(from: String, to: String, drop: Option<bool>, state: State<App
         return Err(refuse(NOT_PUT, "That place already has a file of your mod's own.", None).into());
     }
     let (ours, now) = (source(&state, &from)?, moment(&state, &to)?);
-    let ops = vec![Op::Replace { name: plain(&from), file: WholeFile(ours.own().bytes) }];
+    let ops = ops_of(&from, &ours, end)?;
     let (own, _) = step(&to, Own::none(now.under.bytes.clone()), "put another effect here", ops, &now.files, NOT_PUT)?;
     let made = made_of(own, look_of(&ours), NOT_PUT)?;
     put_all(&state, &now, NOT_PUT, vec![Put::instead(&to, &now, Some(made))], drop)?;
@@ -156,7 +184,7 @@ pub fn effect_put(from: String, to: String, drop: Option<bool>, state: State<App
 
 /// Lets only `ability` play the effect `from`, where its data names one in `fields`: the same one in all of them.
 #[tauri::command(async)]
-pub fn effect_put_alone(from: String, ability: String, fields: Vec<String>, state: State<AppState>) -> Result<Made, No> {
+pub fn effect_put_alone(from: String, ability: String, fields: Vec<String>, end: Option<End>, state: State<AppState>) -> Result<Made, No> {
     let _open = held(&state.effect_edit.0);
     let not = |why: String| refuse(NOT_PUT, &why, None);
     let ours = source(&state, &from)?;
@@ -167,7 +195,7 @@ pub fn effect_put_alone(from: String, ability: String, fields: Vec<String>, stat
         return Err(refuse(NOT_PUT, "The ability plays it there already.", None).into());
     }
     let now = moment(&state, &old)?;
-    let ops = vec![Op::Replace { name: plain(&from), file: WholeFile(ours.own().bytes) }];
+    let ops = ops_of(&from, &ours, end)?;
     let (own, _) = step(&old, Own::none(now.under.bytes.clone()), "put another effect here", ops, &now.files, NOT_PUT)?;
     let made = made_of(Own::none(own.bytes), look_of(&ours), NOT_PUT)?;
     let folder = format!("{}/{BY_ABILITY}", folder(&state, now.files.view()));
@@ -202,12 +230,25 @@ mod tests {
     const SPARK: &str = "particles/spark.vpcf_c";
     const FIELD: &str = "m_previewParticle";
 
+    fn drawn(color: [i64; 3]) -> Vec<u8> {
+        let mut f = s2_particle::ParticleFile::read(&effect(color)).unwrap();
+        f.upgrade().unwrap();
+        f.insert_function(s2_particle::List::Renderers, 0, "C_OP_RenderSprites").unwrap();
+        f.write().unwrap()
+    }
+
     /// `ice` and `fire` both play the hat, `ice` a spark too.
     fn start() -> (Files, Harness, std::path::PathBuf) {
         let f = Files::new();
         let (hat, spark) = (HAT.trim_end_matches("_c"), SPARK.trim_end_matches("_c"));
         let abilities = data(&[("ice", &[(FIELD, hat), ("m_strHitParticle", spark)]), ("fire", &[(FIELD, hat)])]);
-        let game = [(HAT, effect([1, 0, 0])), (SPARK, effect([2, 0, 0])), (crate::ability_data::path(), abilities)];
+        let modifiers = crate::ability_data::path().replace("abilities", "modifiers");
+        let game = [
+            (HAT, drawn([90, 0, 0])),
+            (SPARK, drawn([2, 0, 0])),
+            (crate::ability_data::path(), abilities),
+            (modifiers.as_str(), data(&[("modifier_sprint", &[("m_effect", spark)])])),
+        ];
         f.game(game.into_iter().map(|(p, b)| (p.to_owned(), b)).collect());
         let (h, own) = (Harness::new(), f.a_mod("one-hat_dir.vpk"));
         open(&h, &f, &own);
@@ -273,6 +314,7 @@ mod tests {
     fn an_ability_says_what_it_plays() {
         let (_f, h, _) = start();
         let all = slots(&h, "ice");
+        assert_eq!((&all[0]["elsewhere"], &all[1]["elsewhere"]), (&json!([]), &json!(["modifier_sprint"])));
         let of = |s: &Value| (s["path"].clone(), s["use"]["field"].clone(), s["others"].clone(), s["alone"].as_array().unwrap().len(), s["now"].clone());
         let hat = (json!(HAT), json!(FIELD), json!(["fire"]), 1, Value::Null);
         assert_eq!(all.iter().map(of).collect::<Vec<_>>(), [hat, (json!(SPARK), json!("m_strHitParticle"), json!([]), 0, Value::Null)]);
@@ -283,10 +325,10 @@ mod tests {
     fn an_effect_takes_the_place_of_another_and_gives_it_back() {
         let (f, h, _) = start();
         let empty = made(&edit(&h, "effect_new", json!({ "name": "empty" })));
-        assert!(said(edit(&h, "effect_put", json!({ "from": empty, "to": HAT }))).starts_with("The effect was not put there. It is empty"));
+        assert!(said(edit(&h, "effect_put", json!({ "from": empty, "to": HAT }))).starts_with("The effect was not put there. Nothing in it draws"));
         let (glow, spark) = glow(&h);
         let check = h.call("effect_put_check", json!({ "from": glow, "to": HAT, "sets": [] })).ok().clone();
-        assert_eq!(check, json!({ "points": [], "lasts": "alike" }));
+        assert_eq!(check, json!({ "points": [], "lasts": "alike", "end": null }));
         assert_eq!(made(&edit(&h, "effect_put", json!({ "from": glow, "to": HAT }))), HAT);
         let now = doc(&h, HAT);
         assert_eq!((&now["children"][0]["name"], &now["changes"][0]["name"]), (&json!(spark.trim_end_matches("_c")), &json!("my_glow_")));
@@ -302,6 +344,71 @@ mod tests {
         assert_eq!((slots(&h, "ice")[0]["now"].clone(), edited(&h).contains(&spark)), (Value::Null, true));
         assert!(said(edit(&h, "effect_put", json!({ "from": HAT, "to": HAT }))).contains("this effect itself"));
         assert!(said(edit(&h, "effect_put", json!({ "from": HAT, "to": glow }))).contains("file of your mod's own"));
+    }
+
+    #[test]
+    fn what_a_creator_changed_there_goes_only_when_they_say_so() {
+        let (_f, h, _) = start();
+        let (glow, _) = glow(&h);
+        let put = |from: &str, drop: Value| edit(&h, "effect_put", json!({ "from": from, "to": HAT, "drop": drop }));
+        let most = json!([{ "op": "set", "at": { "on": "system", "path": ["m_nMaxParticles"] }, "value": { "kind": "int", "value": 24 } }]);
+        let change = || edit(&h, "effect_edit_apply", json!({ "path": HAT, "label": "most", "ops": most })).ok().clone();
+        let drops = |r: Reply| {
+            let Reply::Err(e) = r else { panic!("it was taken") };
+            e["drops"].clone()
+        };
+        change();
+        let before = edited(&h);
+        let one = json!([{ "path": HAT, "changes": 1, "look": false, "here": true }]);
+        assert_eq!(drops(put(&glow, Value::Null)), one);
+        assert_eq!((edited(&h), doc(&h, HAT)["changes"].as_array().unwrap().len()), (before, 1));
+        put(&glow, json!(true)).ok();
+        // What was put there is no change of theirs, but what they did to it since is.
+        put(SPARK, Value::Null).ok();
+        change();
+        assert_eq!(drops(put(&glow, Value::Null)), one);
+        edit(&h, "effect_edit_revert", json!({ "path": HAT })).ok();
+        let recolor = json!({ "mode": "pick", "color": [0, 0, 200], "keepBrightness": false });
+        edit(&h, "vfx_apply", json!({ "paths": [HAT], "recolor": recolor })).ok();
+        assert_eq!(drops(put(&glow, Value::Null)), json!([{ "path": HAT, "changes": 0, "look": true, "here": true }]));
+    }
+
+    #[test]
+    fn an_effect_that_shows_nothing_is_not_put() {
+        let (_f, h, _) = start();
+        let (glow, spark) = glow(&h);
+        let name = doc(&h, &glow)["children"][0]["name"].clone();
+        let child = json!({ "on": "child", "index": 0, "name": name });
+        let refused = || {
+            let calls = [
+                edit(&h, "effect_put", json!({ "from": glow, "to": HAT })),
+                edit(&h, "effect_put_alone", json!({ "from": glow, "ability": "ice", "fields": [FIELD] })),
+                h.call("effect_put_check", json!({ "from": glow, "to": HAT, "sets": [] })),
+            ];
+            calls.into_iter().all(|r| said(r).contains("Nothing in it draws"))
+        };
+        for op in [json!({ "op": "turn", "target": child, "enabled": false }), json!({ "op": "remove", "target": child })] {
+            edit(&h, "effect_edit_apply", json!({ "path": glow, "label": "x", "ops": [op], "drop": true })).ok();
+            assert!(refused(), "{op}");
+            h.call("undo", json!({})).ok();
+        }
+        edit(&h, "vfx_hide", json!({ "paths": [spark] })).ok();
+        assert!(refused(), "hidden");
+        h.call("undo", json!({})).ok();
+        edit(&h, "effect_put", json!({ "from": glow, "to": HAT })).ok();
+    }
+
+    #[test]
+    fn an_effect_gets_an_end_where_it_is_put() {
+        let (_f, h, _) = start();
+        let end = json!({ "seconds": 0.8, "way": "fade" });
+        edit(&h, "effect_put", json!({ "from": SPARK, "to": HAT, "end": end })).ok();
+        let now = doc(&h, HAT);
+        assert_eq!((now["changes"].as_array().unwrap().len(), &now["changes"][1]["part_class"]), (2, &json!("C_OP_StopAfterCPDuration")));
+        // It came with the effect, so nothing is asked.
+        edit(&h, "effect_put", json!({ "from": SPARK, "to": HAT })).ok();
+        let path = made(&edit(&h, "effect_put_alone", json!({ "from": SPARK, "ability": "ice", "fields": [FIELD], "end": end })));
+        assert!(doc(&h, &path)["lists"].to_string().contains("C_OP_StopAfterCPDuration"));
     }
 
     #[test]

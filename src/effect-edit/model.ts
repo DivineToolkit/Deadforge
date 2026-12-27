@@ -184,9 +184,9 @@ export type Setting = {
 };
 
 /** `said` is for the creator. `reopen`: the page shows another state than there is. */
-export type Refusal = { said: string; detail: string | null; reopen: boolean; /** Copies with something in them that would go too. */ drops?: Dropped[] };
+export type Refusal = { said: string; detail: string | null; reopen: boolean; /** What a creator made that would go too. */ drops?: Dropped[] };
 /** `look`: recolored or hidden. */
-export type Dropped = { path: string; changes: number; look: boolean };
+export type Dropped = { path: string; changes: number; look: boolean; /** The effect the command is about, not a copy that goes with it. */ here?: boolean };
 
 export const SYSTEM: On = { on: "system" };
 export const onPart = (l: PartList, p: Part): On => ({ on: "part", list: l.list, index: p.index, class: p.class });

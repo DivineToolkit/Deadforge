@@ -5,7 +5,7 @@ import { ANY, emitters, findEmitters, shownTiles } from "../src/effects/library.
 import { lookText, pointsText, useName, usesText } from "../src/effects/look.ts";
 import { changedFiles, overLimit, touched } from "../src/effects/stale.ts";
 import { readText } from "../src/effects/tree.ts";
-import { alsoIn, choicesOf, comesText, fixText, idOf, needText, remarksOf } from "../src/effect-edit/copying.ts";
+import { alsoIn, choicesOf, comesText, endText, fixText, idOf, needText, remarksOf, staysOn } from "../src/effect-edit/copying.ts";
 
 const look = (more = {}) => ({ kinds: ["sprites"], glows: false, burst: true, stream: false, endless: false, moves: false, life: null, uses: [], points: [], ...more });
 const known = (path, more = {}) => [path, { classes: [], plays: "fully", parents: [], look: look(), alike: path, ...more }];
@@ -90,9 +90,13 @@ test("the sheet says what becomes of each control point", () => {
 test("the sheet says what comes along", () => {
   assert.equal(comesText({ files: ["a"], uses: [] }), "This emitter, with a file of its own.");
   assert.equal(comesText({ files: ["a", "b", "c"], uses: ["m/x.vtex"] }), "This emitter and 2 it starts, each with a file of its own. It keeps its textures and models: x.");
-  const plan = { files: [], uses: [], gone: [], needs: [], delay: 0.5, end_cap: true, outlasts: false, reads_parent: true, on_model: false, draws_nothing: false, of_mod: false };
+  const plan = { files: [], uses: [], gone: [], needs: [], delay: 0.5, end_cap: true, host_ends: 1.5, lasts: true, end: null, reads_parent: true, on_model: false, draws_nothing: false, of_mod: false };
   assert.equal(remarksOf(plan, "hat").length, 2);
-  assert.match(remarksOf({ ...plan, outlasts: true }, "hat")[1], /^It goes on until it is told to end, but “hat” ends by itself/);
+  const end = { seconds: 1.5, way: "fade" };
+  assert.deepEqual([staysOn(plan, false), staysOn({ ...plan, host_ends: null }, false), staysOn({ ...plan, host_ends: null }, true), staysOn({ ...plan, lasts: false }, true)], [true, false, true, false]);
+  assert.match(endText(plan, null, "hat").text, /nothing safe ends it/);
+  assert.deepEqual([endText({ end }, end, "hat").ok, endText({ end }, null, "hat").ok], [true, false]);
+  assert.match(endText({ end }, { ...end, way: "cut" }, "hat").text, /all go at once/);
   assert.match(remarksOf({ ...plan, of_mod: true }, "hat")[2], /ask them before you share/);
   assert.equal(alsoIn([], "hat"), null);
   assert.equal(alsoIn(["particles/a.vpcf_c", "particles/b.vpcf_c"], "hat"), "“hat” also plays in a, b. The copy shows there as well.");

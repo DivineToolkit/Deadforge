@@ -374,6 +374,14 @@ impl Saved {
         listed(&self.changes).len()
     }
 
+    /// How many of them a creator made by hand: not the effect put here nor the end it came with.
+    pub fn by_hand(&self) -> usize {
+        let all = listed(&self.changes);
+        let put = usize::from(all.first().is_some_and(|c| matches!(c.op, Op::Replace { .. })));
+        let ends = all.get(put).is_some_and(|c| c.part_class.as_deref() == Some(crate::ending::ENDS));
+        all.len() - put - usize::from(ends)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }

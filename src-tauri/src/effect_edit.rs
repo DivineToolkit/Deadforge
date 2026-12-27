@@ -122,7 +122,7 @@ impl Moment {
 pub struct No {
     #[serde(flatten)]
     why: Refusal,
-    /// Copies with something in them that would go too. Called again with `drop`, the command does it.
+    /// What a creator made that would go too. Called again with `drop`, the command does it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     drops: Vec<Dropped>,
 }
@@ -134,6 +134,21 @@ pub struct Dropped {
     changes: usize,
     /// Recolored or hidden.
     look: bool,
+    /// The effect the command is about, not a copy that goes with it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    here: bool,
+}
+
+impl Dropped {
+    /// What is lost with `gone`; `left` are the edits that stay.
+    fn of(path: &str, gone: &VfxEdit, left: &Edits, here: bool) -> Option<Dropped> {
+        // An older version of the app kept no list.
+        let unlisted = usize::from(gone.own.is_none() && gone.look.is_none());
+        let changes = gone.own.as_ref().map_or(unlisted, |o| if same_effect(&o.start, &o.bytes) { 0 } else { o.changes.by_hand() });
+        // A copy brings the look of what it was made from; while that has it nothing is lost.
+        let look = !gone.look.is_none() && !left.vfx_edits.values().any(|x| x.look == gone.look);
+        (changes > 0 || look).then(|| Dropped { path: path.to_owned(), changes, look, here })
+    }
 }
 
 impl From<Refusal> for No {
@@ -261,6 +276,8 @@ pub(super) struct Put {
     path: String,
     was: Option<Blob>,
     made: Option<VfxEdit>,
+    /// What was changed in it before is lost.
+    instead: bool,
 }
 
 impl Put {
@@ -268,21 +285,21 @@ impl Put {
     pub fn of(path: &str, now: &Moment, own: Option<Own>) -> Result<Put, Refusal> {
         let made = VfxEdit::make(&now.under, own, now.look());
         let made = made.map_err(|e| refuse(NOT_CHANGED, "Its recolor cannot be put on the change. Undo the recolor first.", Some(e)))?;
-        Ok(Put { path: path.to_owned(), was: now.edit.as_ref().map(|e| e.bytes.clone()), made })
+        Ok(Put { instead: false, ..Put::instead(path, now, made) })
     }
 
     /// The effect as `made`, whatever was changed in it before.
     pub fn instead(path: &str, now: &Moment, made: Option<VfxEdit>) -> Put {
-        Put { path: path.to_owned(), was: now.edit.as_ref().map(|e| e.bytes.clone()), made }
+        Put { path: path.to_owned(), was: now.edit.as_ref().map(|e| e.bytes.clone()), made, instead: true }
     }
 
     /// A file that is nowhere yet.
     pub fn new(path: String, made: VfxEdit) -> Put {
-        Put { path, was: None, made: Some(made) }
+        Put { path, was: None, made: Some(made), instead: false }
     }
 }
 
-/// Writes all of them or none. Copies that nothing starts any more go too, changed ones only when `drop` says so.
+/// Writes all of them or none. Copies that nothing starts any more go too. What a creator changed goes only when `drop` says so.
 pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>, drop: Option<bool>) -> Result<(), No> {
     let mut drops = Vec::new();
     let layers = now.files.view.layers().clone();
@@ -291,25 +308,22 @@ pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>,
             return Err(MEANWHILE.into());
         }
         let left = effect_copy::left_over(&layers, e);
+        let mut lost = Vec::new();
         for p in all {
-            match p.made {
-                Some(m) => e.vfx_edits.insert(p.path, m),
+            let old = match p.made {
+                Some(m) => e.vfx_edits.insert(p.path.clone(), m),
                 None => e.vfx_edits.remove(&p.path),
             };
+            lost.extend(old.filter(|_| p.instead).map(|o| (p.path, o)));
         }
         let gone: Vec<_> = effect_copy::left_over(&layers, e).difference(&left).filter_map(|p| Some((p.clone(), e.vfx_edits.remove(p)?))).collect();
-        for (path, gone) in &gone {
-            let changes = gone.own.as_ref().filter(|o| !same_effect(&o.start, &o.bytes)).map_or(0, |o| o.changes.listed());
-            // A copy brings the look of what it was made from; while that has it nothing is lost.
-            let look = !gone.look.is_none() && !e.vfx_edits.values().any(|x| x.look == gone.look);
-            if changes > 0 || look {
-                drops.push(Dropped { path: path.clone(), changes, look });
-            }
-        }
+        drops.extend(lost.iter().filter_map(|(p, old)| Dropped::of(p, old, e, true)));
+        drops.extend(gone.iter().filter_map(|(p, old)| Dropped::of(p, old, e, false)));
         if drops.is_empty() || drop == Some(true) {
             Ok(())
         } else {
-            Err("Copies you changed would be deleted with it.".into())
+            let here = drops.iter().any(|d| d.here);
+            Err(if here { "What you changed there would be lost." } else { "Copies you changed would be deleted with it." }.into())
         }
     });
     put.map_err(|why| No { why: refuse(lead, &why, None), drops })

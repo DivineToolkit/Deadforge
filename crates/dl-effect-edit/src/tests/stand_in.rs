@@ -62,6 +62,40 @@ fn start_values_of_both_come_together_by_name() {
 }
 
 #[test]
+fn only_what_was_changed_by_hand_counts_as_that() {
+    let mut s = session();
+    let end = End { seconds: 1.0, way: Way::Fade }.op().unwrap();
+    s.apply("put", vec![replace(&file(&[], &[SMOKE])), end], &files()).unwrap();
+    assert_eq!((s.saved().by_hand(), s.saved().listed()), (0, 2));
+    s.apply("more", vec![Op::AddChild { index: 1, name: SMOKE.into() }], &files()).unwrap();
+    assert_eq!(s.saved().by_hand(), 1);
+}
+
+#[test]
+fn an_effect_draws_when_something_switched_on_does() {
+    let mut m = files();
+    m.0.insert(PATH.into(), hat().write().unwrap());
+    let mut put = |f: &ParticleFile| {
+        m.0.insert(NEW.into(), f.write().unwrap());
+        draws(NEW, &m, |_| false)
+    };
+    let mut f = ParticleFile::new().unwrap();
+    assert!(!put(&f), "a new one");
+    f = file(&[(List::Renderers, "C_OP_RenderSprites")], &[]);
+    assert!(put(&f));
+    f.function_mut(List::Renderers, 0).unwrap().set("m_bDisableOperator", &Value::Bool(true)).unwrap();
+    assert!(!put(&f), "its part is off");
+    f = file(&[], &[PATH.trim_end_matches("_c")]);
+    assert!(put(&f), "by what it starts");
+    assert!(draws(NEW, &m, |p| p == NEW) && !draws(NEW, &m, |p| p != NEW));
+    let mut s = Session::open(NEW, m.0[NEW].clone().into(), Starts::ByGame).unwrap();
+    let name = PATH.trim_end_matches("_c").to_owned();
+    s.apply("off", vec![Op::Turn { target: On::Child { index: 0, name }, enabled: false }], &m).unwrap();
+    m.0.insert(NEW.into(), s.bytes().to_vec());
+    assert!(!draws(NEW, &m, |_| false), "its only emitter is off");
+}
+
+#[test]
 fn a_circle_is_refused() {
     let mut s = session();
     let e = s.apply("put", vec![replace(&file(&[], &["particles/hat.vpcf"]))], &files()).unwrap_err();
@@ -86,7 +120,15 @@ fn it_is_told_which_points_are_given_and_how_long_it_lasts() {
     let s = stand_in(NEW, PATH, &[3], &m).unwrap();
     use GivenAs::{Fits, Nothing};
     assert_eq!(s.points.iter().map(|p| (p.point, p.given)).collect::<Vec<_>>(), [(1, Fits), (2, Fits), (3, Fits), (6, Nothing)]);
-    assert_eq!(s.lasts, Lasts::Longer);
+    // Nothing kills what either gives, so both go on.
+    assert_eq!((s.lasts, s.end), (Lasts::Alike, None));
+    for p in [NEW, PATH] {
+        let mut f = ParticleFile::read(&m.0[p]).unwrap();
+        f.insert_function(List::Operators, 9, "C_OP_Decay").unwrap();
+        m.0.insert(p.into(), f.write().unwrap());
+    }
+    let s = stand_in(NEW, PATH, &[3], &m).unwrap();
+    assert_eq!((s.lasts, s.end.map(|e| e.way)), (Lasts::Longer, Some(Way::Fade)));
     assert_eq!(stand_in(PATH, NEW, &[], &m).unwrap().lasts, Lasts::Shorter);
     assert!(stand_in("particles/gone.vpcf_c", PATH, &[], &m).is_err());
 }

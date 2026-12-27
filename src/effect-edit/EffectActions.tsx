@@ -40,7 +40,7 @@ export default function EffectActions({ root, node, use, gone }: Props) {
           </button>
         )}
       </div>
-      {isMade(root.path) && <p className="muted small">You began this effect. The game plays it once you use it for an ability; until then no pack holds it.</p>}
+      {isMade(root.path) && <p className="muted small">You began this effect. No pack holds it until you use it for an ability.</p>}
       {why && (
         <p className="fxe-bad" role="alert">
           {why}

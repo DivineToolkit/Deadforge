@@ -187,12 +187,46 @@ fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
 #[test]
 fn a_copy_without_an_end_is_told_from_the_effect_it_goes_into() {
     let mut m = theirs();
-    assert!(!plan(&m).outlasts);
+    let dies = |f: &mut ParticleFile| assert!(f.insert_function(List::Operators, 9, "C_OP_Decay").is_ok());
     let endless = |f: &mut ParticleFile| assert!(f.insert_function(List::Emitters, 0, "C_OP_ContinuousEmitter").is_ok());
+    let end = |m: &Memory| {
+        let p = plan(m);
+        (p.host_ends.is_some(), p.lasts, p.end.map(|e| e.way))
+    };
+    // Nothing kills what either gives.
+    assert_eq!(end(&m), (false, true, Some(Way::Clear)));
+    [HOST, FROM, BELOW].iter().for_each(|p| change(&mut m, p, dies));
+    assert_eq!(end(&m), (true, false, None));
     change(&mut m, BELOW, endless);
-    assert!(plan(&m).outlasts);
+    assert_eq!(end(&m), (true, true, Some(Way::Fade)));
+    let p = plan(&m);
+    assert_eq!(p.end.map(|e| e.seconds), p.host_ends);
     change(&mut m, HOST, endless);
-    assert!(!plan(&m).outlasts, "the effect has no end either");
+    assert_eq!(end(&m), (false, true, Some(Way::Fade)));
+}
+
+#[test]
+fn an_emitter_that_nothing_ends_is_told() {
+    let mut m = theirs();
+    // It gives a last particle when it is stopped, which nothing kills.
+    change(&mut m, FROM, |f| {
+        *f = file(&[(List::Emitters, "C_OP_ContinuousEmitter")], &[]);
+        f.function_mut(List::Emitters, 0).unwrap().set("m_bForceEmitOnLastUpdate", &Value::Bool(true)).unwrap();
+    });
+    let p = plan(&m);
+    assert_eq!((p.lasts, p.end), (true, None));
+}
+
+#[test]
+fn an_end_is_a_change_like_any_other() {
+    let mut s = session();
+    let before = s.bytes().clone();
+    s.apply("end", vec![End { seconds: 1.5, way: Way::Fade }.op().unwrap()], &files()).unwrap();
+    assert!((s.saved().by_hand(), s.saved().listed()) == (0, 1));
+    let f = ParticleFile::read(s.bytes()).unwrap();
+    assert_eq!(f.system().functions(List::PreEmission).len(), 1);
+    s.undo().unwrap();
+    assert!(same_effect(s.bytes(), &before));
 }
 
 #[test]

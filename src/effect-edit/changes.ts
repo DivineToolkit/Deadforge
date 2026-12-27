@@ -66,5 +66,13 @@ export function dropText(drops: Dropped[]): string {
     const what = [d.changes > 0 && `${d.changes} change${d.changes === 1 ? "" : "s"}`, d.look && "what the Recolor page did"].filter(Boolean);
     return `“${fileName(d.path)}” with ${what.join(" and ")}`;
   };
-  return `Your mod has ${drops.length === 1 ? "a copy" : "copies"} only for this effect: ${drops.map(one).join(", ")}. ${drops.length === 1 ? "It is" : "They are"} deleted too. Undo brings everything back.`;
+  const [here, copies] = [drops.filter((d) => d.here), drops.filter((d) => !d.here)];
+  return [
+    here.length > 0 && `What you did here is lost: ${here.map(one).join(", ")}.`,
+    copies.length > 0 && `Your mod has ${copies.length === 1 ? "a copy" : "copies"} only for this effect: ${copies.map(one).join(", ")}. ${copies.length === 1 ? "It is" : "They are"} deleted too.`,
+    "Undo brings everything back.",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
+export const dropTitle = (drops: Dropped[]): string => (drops.some((d) => d.here) ? "Lose your changes?" : drops.length === 1 ? "Delete the copy too?" : "Delete the copies too?");

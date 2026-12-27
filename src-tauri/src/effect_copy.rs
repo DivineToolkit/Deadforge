@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use dl_effect_edit::{compiled, entry, At, Branch, CopyPlan, Field, Files, Host, On, Op, PointFix, Refusal, Session, Step};
+use dl_effect_edit::{compiled, entry, At, Branch, CopyPlan, End, Field, Files, Host, On, Op, PointFix, Refusal, Session, Step};
 use dl_workspace::Blob;
 use s2_particle::ParticleFile;
 use s2_vpk::Origin;
@@ -318,7 +318,7 @@ pub fn effect_edit_borrow_plan(
 }
 
 /// Copies the emitter `from` with all below it into the mod and lets `path` start the copy, as `above` starts it; `at_end`
-/// says otherwise whether that is only at the end.
+/// says otherwise whether that is only at the end. `end` is the first change of the copy.
 #[tauri::command(async)]
 pub fn effect_edit_borrow(
     path: String,
@@ -326,6 +326,7 @@ pub fn effect_edit_borrow(
     above: Option<String>,
     points: Option<Vec<PointFix>>,
     at_end: Option<bool>,
+    end: Option<End>,
     piece: Option<String>,
     state: State<AppState>,
 ) -> Result<Made, No> {
@@ -339,13 +340,22 @@ pub fn effect_edit_borrow(
     }
     let names: BTreeMap<String, String> = branch.paths().map(str::to_owned).zip(copies.iter().map(|c| c.path.clone())).collect();
     let files = branch.copies(&names, &points.unwrap_or_default(), &path, &With(&now.files, &saved), NOT_ADDED)?;
-    let mut puts = Vec::new();
+    let mut own_files = Vec::new();
     for ((copy, from), (_, bytes)) in copies.iter_mut().zip(branch.paths()).zip(files) {
         copy.bytes = bytes.clone();
         let look = now.files.edits().vfx_edits.get(from).map(|e| e.look.clone()).unwrap_or_default();
-        puts.push(Put::new(copy.path.clone(), made_of(Own::none(bytes), look, NOT_ADDED)?));
+        own_files.push((Own::none(bytes), look));
     }
     let new = copies.first().map(|c| c.path.clone()).unwrap_or_default();
+    if let (Some(end), Some((own, _))) = (end, own_files.first_mut()) {
+        let op = end.op().map_err(|e| refuse(NOT_ADDED, "It cannot be given an end.", Some(e)))?;
+        *own = step(&new, own.clone(), "end it", vec![op], &With(&now.files, &copies), NOT_ADDED)?.0;
+    }
+    let mut puts = Vec::new();
+    for (copy, (own, look)) in copies.iter_mut().zip(own_files) {
+        copy.bytes = own.bytes.clone();
+        puts.push(Put::new(copy.path.clone(), made_of(own, look, NOT_ADDED)?));
+    }
     let own = now.own();
     let index = ParticleFile::read(&own.bytes).map_or(0, |f| f.system().children().len());
     let name = new.trim_end_matches("_c").to_owned();
@@ -587,6 +597,21 @@ mod tests {
         edit(&h, "vfx_apply", json!({ "paths": [SPARK], "recolor": recolor })).ok();
         let fixed = json!([{ "point": 4, "fix": "fixed", "value": [250.0, 0.0, 0.0] }]);
         let args = json!({ "path": HAT, "from": SPARK, "above": "particles/other.vpcf_c", "points": fixed });
+        // An end is a change of the copy: listed, undone alone, and no reason to ask before the copy goes.
+        let mut ended = args.clone();
+        ended["end"] = json!({ "seconds": 0.8, "way": "fade" });
+        let copy = edit(&h, "effect_edit_borrow", ended).ok()["path"].as_str().unwrap().to_owned();
+        let made = doc(&h, &copy);
+        assert_eq!((made["changes"].as_array().unwrap().len(), &made["changes"][0]["part_class"]), (1, &json!("C_OP_StopAfterCPDuration")));
+        assert_eq!(made["lists"][0]["parts"].as_array().unwrap().len(), 2);
+        edit(&h, "effect_edit_revert", json!({ "path": copy })).ok();
+        assert_eq!(doc(&h, &copy)["lists"][0]["parts"].as_array().unwrap().len(), 1);
+        h.call("undo", json!({})).ok();
+        edit(&h, "effect_edit_revert", json!({ "path": HAT })).ok();
+        assert_eq!(edited(&h), [SPARK]);
+        h.call("undo", json!({})).ok();
+        h.call("undo", json!({})).ok();
+        assert_eq!(edited(&h), [SPARK]);
         let mut soon = args.clone();
         soon["atEnd"] = false.into();
         edit(&h, "effect_edit_borrow", soon).ok();

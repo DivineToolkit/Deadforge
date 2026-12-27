@@ -8,6 +8,7 @@ use s2_particle::{List, ParticleFile};
 use s2_particle_sim::{Anchor, Configuration, Effect, EffectLimits, Given, Need, PointKind, Program, Traits};
 use serde::{Deserialize, Serialize};
 
+use crate::ending::{host_ends, lasts, way, End, SHORTEST};
 use crate::refusal::{file_name, Refusal, Why};
 use crate::session::{read, write, Bytes};
 use crate::view::code_point;
@@ -18,6 +19,8 @@ const SETS_NUMBERS: &str = "C_OP_SetSingleControlPointPosition";
 const SETS_PLACE: &str = "C_OP_SetControlPointPositions";
 /// In the world, these write numbers that may be a place or not.
 const EITHER: [&str; 2] = [SETS_NUMBERS, SETS_PLACE];
+/// Where a copy is while it is tried out; nothing is written there.
+const TRIAL: &str = "particles/deadforge/trial/";
 /// More than any effect of the game has.
 const MOST_FILES: usize = 200;
 
@@ -92,8 +95,12 @@ pub struct CopyPlan {
     pub gone: Vec<String>,
     pub delay: f64,
     pub end_cap: bool,
-    /// It gives particles without an end, and the effect it goes into does not.
-    pub outlasts: bool,
+    /// When the effect it goes into is over by itself, in seconds; `None` when it goes on until it is told to end.
+    pub host_ends: Option<f64>,
+    /// It goes on long after that, or without an end.
+    pub lasts: bool,
+    /// The end it can be given: with the effect, or a second after the end of that began. `None` when nothing ends it.
+    pub end: Option<End>,
     pub needs: Vec<CopyNeed>,
     /// It does something with the particles of the emitter that starts it.
     pub reads_parent: bool,
@@ -116,6 +123,15 @@ pub struct Host<'a> {
 
 pub(crate) fn load(path: &str, files: &dyn Files) -> Option<Effect> {
     Effect::load(path.trim_end_matches("_c"), |n| ParticleFile::read(&files.read(&compiled(n))?).ok(), EffectLimits::default()).ok()
+}
+
+/// Whether anything of the effect at `path` that is switched on draws. `hidden` tells the files whose own drawing is off.
+pub fn draws(path: &str, files: &dyn Files, hidden: impl Fn(&str) -> bool) -> bool {
+    let one = |name: &str| {
+        let file = files.read(&compiled(name)).and_then(|b| ParticleFile::read(&b).ok());
+        !hidden(&compiled(name)) && file.and_then(|f| Traits::read(&f).ok()).is_some_and(|t| !t.is_helper())
+    };
+    load(path, files).is_some_and(|e| e.systems().iter().any(|s| one(&s.name)))
 }
 
 /// What a control point holds.
@@ -190,11 +206,6 @@ impl Branch {
             }
         }
         uses
-    }
-
-    /// Whether any of it gives particles without an end.
-    pub(crate) fn is_endless(&self) -> bool {
-        self.files.iter().filter_map(|(_, f)| Traits::read(f).ok()).any(|t| t.is_endless())
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &str> {
@@ -293,21 +304,58 @@ impl Branch {
                 best,
             });
         }
+        let over = load(host.root, files).as_ref().and_then(host_ends);
+        let entry = above.and_then(|a| entry(&files.read(a)?, name));
+        let (delay, at_end) = entry.unwrap_or_default();
+        let seconds = match over {
+            Some(s) if !at_end => (s - delay).max(SHORTEST),
+            _ => 1.0,
+        };
+        let (lasts, end) = self.ending(&needs, host, over.unwrap_or(0.0), seconds, files, lead)?;
         let uses = self.uses();
         let traits: Vec<Traits> = self.files.iter().filter_map(|(_, f)| Traits::read(f).ok()).collect();
-        let entry = above.and_then(|a| entry(&files.read(a)?, name));
         Ok(CopyPlan {
             files: self.paths().map(str::to_owned).collect(),
             gone: uses.iter().filter(|u| !files.has(&compiled(u))).cloned().collect(),
             uses,
-            delay: entry.map_or(0.0, |e| e.0),
-            end_cap: entry.is_some_and(|e| e.1),
-            outlasts: self.is_endless() && Branch::read(host.root, files, lead).is_ok_and(|h| !h.is_endless()),
+            delay,
+            end_cap: at_end,
+            host_ends: over,
+            lasts,
+            end,
             needs,
             reads_parent: traits.first().is_some_and(|t| !t.parent.is_empty()),
             on_model: traits.iter().any(|t| t.models.iter().any(|m| m.bones || !m.hitbox_set.is_empty())),
             draws_nothing: traits.iter().all(Traits::is_helper),
         })
+    }
+
+    /// Whether a copy with all points as proposed goes on after `over` seconds, and then the end it can be given.
+    fn ending(&self, needs: &[CopyNeed], host: &Host<'_>, over: f64, seconds: f64, files: &dyn Files, lead: &str) -> Result<(bool, Option<End>), Refusal> {
+        let names: BTreeMap<String, String> = self.paths().enumerate().map(|(i, p)| (p.to_owned(), format!("{TRIAL}{i}.vpcf_c"))).collect();
+        let fixes: Vec<PointFix> = needs.iter().map(|n| PointFix { point: n.point, fix: n.best }).collect();
+        let made = self.copies(&names, &fixes, host.path, files, lead)?;
+        let mut all: BTreeMap<String, ParticleFile> = BTreeMap::new();
+        for (path, bytes) in &made {
+            all.insert(path.clone(), read(bytes).map_err(|w| w.refuse(lead))?);
+        }
+        let Some((top, _)) = made.first() else { return Ok((false, None)) };
+        let whole = |first: &ParticleFile| {
+            let one = |n: &str| {
+                let path = compiled(n);
+                if path == *top {
+                    Some(first.clone())
+                } else {
+                    all.get(&path).cloned().or_else(|| ParticleFile::read(&files.read(&path)?).ok())
+                }
+            };
+            Effect::load(top.trim_end_matches("_c"), one, EffectLimits::default()).ok()
+        };
+        let Some(first) = all.get(top) else { return Ok((false, None)) };
+        if !whole(first).is_some_and(|e| lasts(&e, over)) {
+            return Ok((false, None));
+        }
+        Ok((true, way(first, seconds, whole).map(|way| End { seconds, way })))
     }
 
     /// The control points a new child of the host would find.

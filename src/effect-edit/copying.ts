@@ -32,7 +32,9 @@ export type CopyNeed = {
   far_end: boolean;
   best: Fix;
 };
-export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** It has no end, and the effect it goes into has one. */ outlasts: boolean; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
+/** `fade`: what lives plays out; `clear` and `cut`: it goes at once. Shape of `crates/dl-effect-edit/src/ending.rs`. */
+export type End = { seconds: number; way: "fade" | "clear" | "cut" };
+export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** When the effect it goes into is over by itself; null when it goes on until it is told to end. */ host_ends: number | null; /** It goes on long after that. */ lasts: boolean; /** The end it can be given. */ end: End | null; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
 
 /** What a point is to the emitter. */
 export function needText(n: CopyNeed): string {
@@ -84,7 +86,6 @@ export function remarksOf(p: CopyPlan, into: string): string[] {
   return [
     p.gone.length > 0 && `Neither the game nor your mod has ${[...new Set(p.gone.map(useName))].join(", ")}. What draws with ${p.gone.length === 1 ? "it" : "them"} will not look right until your mod has ${p.gone.length === 1 ? "that file" : "those files"}.`,
     p.delay > 0 && `It starts ${Number(p.delay.toFixed(2))} s after “${into}”, as it did.`,
-    p.outlasts && `It goes on until it is told to end, but “${into}” ends by itself. Where the game never stops “${into}”, the copy stays.`,
     p.reads_parent && `It works with the particles of the emitter that starts it. Under “${into}” it takes those, so it can look different or not show at all.`,
     p.on_model && "It asks for bones or hitboxes of a hero's model. On another hero they may have other names.",
     p.of_mod && "It comes from a mod, not from the game. If someone else made that mod, ask them before you share the copy.",
@@ -97,4 +98,13 @@ export function alsoIn(others: string[], into: string): string | null {
   if (!others.length) return null;
   const names = others.map(effectName);
   return `“${into}” also plays in ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}. The copy shows there as well.`;
+}
+
+/** Whether the copy would stay when the effect is over. Nothing tells one that starts with the end to stop. */
+export const staysOn = (p: Pick<CopyPlan, "lasts" | "host_ends">, atEnd: boolean) => p.lasts && (p.host_ends !== null || atEnd);
+/** What becomes of a copy that would stay; `end` is the one it gets. */
+export function endText(p: Pick<CopyPlan, "end">, end: End | null, into: string): { text: string; ok: boolean } {
+  if (!p.end) return { ok: false, text: `This emitter never ends, and nothing safe ends it. In the game it stays after “${into}” is over. Better take another one.` };
+  if (!end) return { ok: false, text: `Without an end the copy stays in the game after “${into}” is over.` };
+  return { ok: true, text: end.way === "fade" ? "Then no more particles come, and those there play out." : "Its particles have no end of their own, so then they all go at once." };
 }

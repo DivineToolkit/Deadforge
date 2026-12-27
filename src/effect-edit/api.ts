@@ -2,13 +2,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { ask } from "../lib/ask";
 import { invoke as edit, invokeGroup } from "../lib/edits";
-import { dropText } from "./changes.ts";
-import type { CopyPlan, PointFix } from "./copying.ts";
+import { dropText, dropTitle } from "./changes.ts";
+import type { CopyPlan, End, PointFix } from "./copying.ts";
 import type { Slot, StandIn } from "./slots.ts";
 import type { Piece, Taken } from "./taken.ts";
 import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Places, type PlainTexture, type Setting } from "./model.ts";
 
-/** Asks before copies with changes in them are deleted too. */
+/** Asks before anything a creator changed is lost. */
 async function asking<T>(run: (drop: boolean) => Promise<T>): Promise<T> {
   try {
     return await run(false);
@@ -16,10 +16,10 @@ async function asking<T>(run: (drop: boolean) => Promise<T>): Promise<T> {
     const { drops } = refusalOf(e);
     if (!drops?.length) throw e;
     const answer = await ask({
-      title: drops.length === 1 ? "Delete the copy too?" : "Delete the copies too?",
+      title: dropTitle(drops),
       text: dropText(drops),
       choices: [
-        { id: "drop", label: "Delete", primary: true },
+        { id: "drop", label: drops.some((d) => d.here) ? "Go on" : "Delete", primary: true },
         { id: "keep", label: "Cancel" },
       ],
     });
@@ -66,7 +66,7 @@ export const duplicateEmitter = (path: string, target: On) => edit<Made>("effect
 /** What copying `from` below `path` brings and needs. `root`: the effect `path` plays in; `above`: what starts `from` now. */
 export const planBorrow = (path: string, from: Taken, root: string) => invoke<CopyPlan>("effect_edit_borrow_plan", { path, from: from.path, root, above: from.above, piece: from.piece?.id });
 /** Copies the emitter `from` with all below it into the mod, started by the emitter `path`. */
-export const borrow = (path: string, from: Taken, points: PointFix[], atEnd: boolean) => edit<Made>("effect_edit_borrow", { path, from: from.path, above: from.above, points, atEnd, piece: from.piece?.id });
+export const borrow = (path: string, from: Taken, points: PointFix[], atEnd: boolean, end: End | null) => edit<Made>("effect_edit_borrow", { path, from: from.path, above: from.above, points, atEnd, end, piece: from.piece?.id });
 
 /** Makes an effect of the mod that draws nothing yet. */
 export const newEffect = (name: string) => edit<Made>("effect_new", { name });
@@ -76,9 +76,9 @@ export const readSlots = (ability: string) => invoke<Slot[]>("effect_slots", { a
 /** How `from` does in the place of `to`, where code writes the points `sets`. */
 export const checkPut = (from: string, to: string, sets: number[]) => invoke<StandIn>("effect_put_check", { from, to, sets });
 /** Puts `from` in the place of the file `to`, for everything that plays that. */
-export const putEffect = (from: string, to: string) => asking((drop) => edit<Made>("effect_put", { from, to, drop }));
+export const putEffect = (from: string, to: string, end: End | null) => asking((drop) => edit<Made>("effect_put", { from, to, end, drop }));
 /** Lets only `ability` play `from` in these places of its data. */
-export const putAlone = (from: string, ability: string, fields: string[]) => edit<Made>("effect_put_alone", { from, ability, fields });
+export const putAlone = (from: string, ability: string, fields: string[], end: End | null) => edit<Made>("effect_put_alone", { from, ability, fields, end });
 /** Gives an ability the game's own effect back where its data names one. */
 export const giveBack = (ability: string, field: string) => edit<Made>("ability_effect_set", { ability, field });
 

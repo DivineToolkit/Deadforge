@@ -4,6 +4,7 @@
 
 mod checks;
 mod copy;
+mod ending;
 mod field;
 mod op;
 mod parts;
@@ -16,7 +17,8 @@ mod stand_in;
 mod view;
 
 pub use checks::{NeedView, ProblemView};
-pub use copy::{entry, Branch, CopyNeed, CopyPlan, Fix, Has, Host, PointFix};
+pub use copy::{draws, entry, Branch, CopyNeed, CopyPlan, Fix, Has, Host, PointFix};
+pub use ending::{End, Way};
 pub use field::{Bias, Choice, Curve, Field, FloatIn, Key, Map, Noise, Source, Stop, VecIn};
 pub use op::{At, Change, On, Op, Original, PartData, Step, WholeFile};
 pub use parts::NewPart;

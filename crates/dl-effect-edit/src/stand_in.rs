@@ -2,11 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use s2_particle::ParticleFile;
+use s2_particle_sim::{Effect, EffectLimits};
 use serde::Serialize;
 
 use crate::copy::{load, Branch};
+use crate::ending::{host_ends, lasts, way, End, SHORTEST};
 use crate::refusal::Refusal;
-use crate::Files;
+use crate::{compiled, Files};
 
 /// What the game puts at a point, as far as the old effect and the game's data say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -37,25 +40,29 @@ pub enum Lasts {
     Shorter,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StandIn {
     pub points: Vec<StandInPoint>,
     pub lasts: Lasts,
+    /// The end it can be given where it lasts longer: when the old one is over. `None` when nothing ends it.
+    pub end: Option<End>,
 }
 
 /// How the effect at `new` does in the place of the one at `old`. `sets`: points that the game's code writes there.
 pub fn stand_in(new: &str, old: &str, sets: &[i64], files: &dyn Files) -> Result<StandIn, Refusal> {
     const LEAD: &str = "What the ability gives it cannot be told.";
-    let (ours, theirs) = (Branch::read(new, files, LEAD)?, Branch::read(old, files, LEAD)?);
+    Branch::read(new, files, LEAD)?;
+    Branch::read(old, files, LEAD)?;
+    let (ours, theirs) = (load(new, files), load(old, files));
     // What the old one reads tells most. A point its file starts, or one the code writes, may be either.
     let mut there: BTreeMap<usize, Option<bool>> = sets.iter().filter_map(|p| Some((usize::try_from(*p).ok()?, None))).collect();
-    if let Some(e) = load(old, files) {
+    if let Some(e) = &theirs {
         let starts = e.systems().first().into_iter().flat_map(|s| s.program.configurations().to_vec());
         there.extend(starts.flat_map(|c| c.drivers).map(|d| (d.point, None)));
         there.extend(e.needs().iter().filter(|n| n.is_open()).map(|n| (n.point, Some(n.is_value()))));
     }
     there.insert(0, Some(false));
-    let needs = load(new, files).map_or(Vec::new(), |e| e.needs());
+    let needs = ours.as_ref().map_or(Vec::new(), |e| e.needs());
     let point = |n: &s2_particle_sim::Need| {
         let given = match there.get(&n.point) {
             None => GivenAs::Nothing,
@@ -66,10 +73,22 @@ pub fn stand_in(new: &str, old: &str, sets: &[i64], files: &dyn Files) -> Result
     };
     let mut points: Vec<StandInPoint> = needs.iter().filter(|n| n.is_open() && (n.point != 0 || n.is_value())).map(point).collect();
     points.sort_by_key(|p| p.point);
-    let lasts = match (ours.is_endless(), theirs.is_endless()) {
-        (true, false) => Lasts::Longer,
-        (false, true) => Lasts::Shorter,
+    let over = theirs.as_ref().map(host_ends);
+    let goes_on = ours.as_ref().map(|e| lasts(e, over.flatten().unwrap_or_default()));
+    let lasts = match (goes_on, over) {
+        (Some(true), Some(Some(_))) => Lasts::Longer,
+        (Some(false), Some(None)) => Lasts::Shorter,
         _ => Lasts::Alike,
     };
-    Ok(StandIn { points, lasts })
+    let end = over.flatten().filter(|_| lasts == Lasts::Longer).and_then(|s| end_of(new, s.max(SHORTEST), files));
+    Ok(StandIn { points, lasts, end })
+}
+
+fn end_of(path: &str, seconds: f64, files: &dyn Files) -> Option<End> {
+    let first = ParticleFile::read(&files.read(path)?).ok()?;
+    let whole = |first: &ParticleFile| {
+        let one = |n: &str| if compiled(n) == path { Some(first.clone()) } else { ParticleFile::read(&files.read(&compiled(n))?).ok() };
+        Effect::load(path.trim_end_matches("_c"), one, EffectLimits::default()).ok()
+    };
+    way(&first, seconds, whole).map(|way| End { seconds, way })
 }

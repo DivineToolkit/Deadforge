@@ -11,7 +11,7 @@ use dl_effect_edit::{
 };
 use s2_kv3::same_values;
 use s2_particle::{List, ParticleFile};
-use s2_particle_sim::{Options, Program, Sim, Tables};
+use s2_particle_sim::{ControlPoint, Effect, EffectLimits, Options, Origin, Program, Sim, Tables};
 use s2_testkit::Corpus;
 use s2_vpk::VpkArchive;
 
@@ -637,4 +637,96 @@ fn beams_of_the_game_keep_their_length() {
         println!("{name}: {far:?}");
         assert!(far.iter().any(|n| n.2), "{name}");
     }
+}
+
+/// When an effect ends that is played from its start values; `None` when it still goes on after 25 seconds.
+fn ends(name: &str, files: &dyn Files) -> Option<f32> {
+    let e = Effect::load(name.trim_end_matches("_c"), |n| ParticleFile::read(&files.read(&compiled(n))?).ok(), EffectLimits::default()).unwrap();
+    let mut sim = e.play(Tables::substitute().into(), Options::seeded(3)).unwrap();
+    for p in e.start(None).points.iter().filter(|p| p.origin != Origin::Unknown) {
+        sim.set_point(p.point, p.at(&ControlPoint::at([0.0; 3])));
+    }
+    (1..=1500)
+        .find(|_| {
+            sim.step(1.0 / 60.0);
+            sim.is_finished()
+        })
+        .map(|n| n as f32 / 60.0)
+}
+
+/// The host with a copy of `from`, by the proposed points: when it ends as it was, with the copy, and with the copy given the
+/// proposed end.
+fn with_copy(game: &Game, host: &str, from: &str) -> (dl_effect_edit::CopyPlan, [Option<f32>; 3]) {
+    let at = Host { path: host, root: host };
+    let branch = Branch::read(from, game, "").unwrap();
+    let plan = branch.plan(&at, None, game, "").unwrap();
+    let fixes: Vec<_> = plan.needs.iter().map(|n| PointFix { point: n.point, fix: n.best }).collect();
+    let to: BTreeMap<String, String> = branch.paths().enumerate().map(|(i, p)| (p.to_owned(), format!("particles/deadforge/t/{i}.vpcf_c"))).collect();
+    let mut all: BTreeMap<String, Vec<u8>> = branch.copies(&to, &fixes, host, game, "").unwrap().into_iter().map(|(p, b)| (p, b.to_vec())).collect();
+    let top = to[from].clone();
+    let mut s = Session::open(host, game.read(host).unwrap().into(), Starts::ByGame).unwrap();
+    let index = s.doc().children.len();
+    s.apply("take", vec![Op::AddChild { index, name: top.trim_end_matches("_c").into() }], &With(game, all.clone())).unwrap();
+    all.insert(host.to_owned(), s.bytes().to_vec());
+    let without = ends(host, &With(game, all.clone()));
+    let mut ended = without;
+    if let Some(end) = plan.end {
+        let mut s = Session::open(&top, all[&top].clone().into(), Starts::ByGame).unwrap();
+        s.apply("end", vec![end.op().unwrap()], &With(game, all.clone())).unwrap();
+        all.insert(top, s.bytes().to_vec());
+        ended = ends(host, &With(game, all));
+    }
+    (plan, [ends(host, game), without, ended])
+}
+
+#[test]
+#[ignore = "plays effects of the installed game"]
+fn a_copy_without_an_end_ends_with_its_effect() {
+    let (game, names) = game();
+    let find = |part: &str| names.iter().filter(|n| n.contains(part)).cloned().collect::<Vec<_>>();
+    let beam = find("/ice_beam_solid_tgt.vpcf_c").remove(0);
+    let hosts: Vec<String> = [find("muzzle_flash"), find("ice_grenade"), find("frost_grenade")].concat();
+    let one_shot: Vec<&String> = hosts.iter().filter(|h| ends(h, &game).is_some()).collect();
+    println!("{} hosts, {} end", hosts.len(), one_shot.len());
+    assert!(one_shot.iter().any(|h| h.ends_with("/kelvin_ice_grenade_explode.vpcf_c")) && one_shot.iter().any(|h| h.contains("muzzle_flash")));
+    for host in one_shot.iter().filter(|h| h.contains("grenade")).chain(one_shot.iter().filter(|h| h.contains("muzzle")).step_by(9)) {
+        let (plan, [alone, without, ended]) = with_copy(&game, host, &beam);
+        println!("{host}: alone {alone:?}, with a copy {without:?}, with its end {ended:?}, {:?}", plan.end);
+        assert!(plan.lasts && without.is_none(), "{host}");
+        assert!(ended.is_some_and(|e| e < alone.unwrap() + 10.0), "{host}");
+    }
+    // Any emitter of the game in any effect that ends: what the plan says of it, and what then happens.
+    let mut d = Dice(23);
+    let (mut told, mut untold, mut wrongly, mut bad): (usize, Vec<String>, Vec<String>, Vec<String>) = Default::default();
+    let (mut pairs, mut slowest) = (0, Duration::ZERO);
+    while pairs < 400 {
+        let (host, from) = (d.one(&names).unwrap(), d.one(&names).unwrap());
+        let Ok(b) = Branch::read(from, &game, "") else { continue };
+        if b.paths().any(|p| p == host) {
+            continue;
+        }
+        let start = Instant::now();
+        let Ok(plan) = b.plan(&Host { path: host, root: host }, None, &game, "") else { continue };
+        slowest = slowest.max(start.elapsed());
+        if plan.host_ends.is_none() {
+            continue;
+        }
+        pairs += 1;
+        let (_, [alone, without, ended]) = with_copy(&game, host, from);
+        if alone.is_none() {
+            continue;
+        }
+        let name = || format!("{from} in {host}: {:?}", plan.end);
+        match (without.is_none(), plan.lasts) {
+            (true, true) => told += 1,
+            (true, false) => untold.push(name()),
+            (false, true) => wrongly.push(name()),
+            _ => {}
+        }
+        if plan.end.is_some() && ended.is_none() {
+            bad.push(name());
+        }
+    }
+    println!("{told} go on and are told, slowest plan {slowest:?}, untold {untold:#?}, wrongly told {wrongly:#?}, still going {bad:#?}");
+    assert!(told > 60 && untold.len() <= 4 && wrongly.len() <= 4 && bad.len() <= 4);
 }

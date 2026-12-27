@@ -5,8 +5,10 @@ import Still from "../effects/Still";
 import type { Ability, Known } from "../effects/tree";
 import { toast } from "../lib/toast";
 import { checkPut, giveBack, putAlone, putEffect, readSlots, revertEdit } from "./api";
+import { Num } from "./Controls";
+import type { End } from "./copying";
 import { refusalOf } from "./model";
-import { othersText, slotNames, standInText, unnamedOf, type Slot, type StandIn } from "./slots";
+import { isEnded, isShared, othersText, slotNames, standInText, startersOf, unnamedOf, type Slot, type StandIn } from "./slots";
 
 type Props = {
   /** The effect that is put somewhere. */
@@ -31,6 +33,7 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
   const [slots, setSlots] = useState<Slot[] | null>(null);
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [check, setCheck] = useState<StandIn | null>(null);
+  const [end, setEnd] = useState<End | null>(null);
   const [why, setWhy] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [round, setRound] = useState(0);
@@ -59,7 +62,11 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
     if (!chosen) return;
     setWhy(null);
     checkPut(from, chosen.path, chosen.slot?.use.sets.map((s) => s.point) ?? []).then(
-      (c) => live && setCheck(c),
+      (c) => {
+        if (!live) return;
+        setCheck(c);
+        setEnd(isEnded(chosen.slot?.use ?? null) ? null : c.end);
+      },
       (e) => live && setWhy(refusalOf(e).said),
     );
     return () => void (live = false);
@@ -84,10 +91,9 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
   const put = (alone: boolean) =>
     act(async () => {
       const { path, slot } = chosen!;
-      const made = alone ? await putAlone(from, ability, slot!.alone.map((a) => a.field)) : await putEffect(from, path);
-      const where = slot ? `${nameOf.get(ability)} plays “${name}” now.` : `“${name}” is in the place of “${effectName(path)}” now.`;
-      toast(where);
-      done(made.path, ["From here on change it in this place. The one you made stays as it is.", ...made.notes]);
+      const made = alone ? await putAlone(from, ability, slot!.alone.map((a) => a.field), end) : await putEffect(from, path, end);
+      toast(`“${name}” is in the place of “${effectName(path)}” now${slot ? `, for ${nameOf.get(ability)}` : ""}.`);
+      done(made.path, ["From here on change it in this place. Both start the same emitters, so what you change in one of those shows in the one you made too.", ...made.notes]);
     });
   const back = (s: Slot) =>
     act(async () => {
@@ -98,7 +104,8 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
   const labels = slots ? slotNames(slots) : [];
   const slot = chosen?.slot;
   const own = !!slot && isOwnFile(slot);
-  const shared = slot && othersText(slot.others, (c) => nameOf.get(c) ?? c);
+  const starters = slot ? startersOf(slot.path, known) : null;
+  const shared = slot && !own ? othersText(slot, starters, (c) => nameOf.get(c) ?? c) : [];
   return (
     <div className="ask-dim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <div className="ask-card fxe-sheet" role="dialog" aria-label={`Use ${name} for an ability`}>
@@ -172,12 +179,26 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
           {chosen && check && (
             <>
               <h4>What it gets there</h4>
-              {standInText(check, slot?.use ?? null).map(({ text, ok }) => (
+              {check.end && (
+                <div className="fxe-line small">
+                  <label>
+                    <input type="checkbox" checked={!!end} disabled={busy} onChange={(e) => setEnd(e.target.checked ? check.end : null)} /> End it when the old one would be over
+                  </label>
+                  {end && <Num label="Seconds until it ends" tag="after" unit="s" most={600} value={end.seconds} set={(seconds) => setEnd({ ...end, seconds: Math.max(0.05, seconds) })} />}
+                </div>
+              )}
+              {standInText(check, slot?.use ?? null, end).map(({ text, ok }) => (
                 <p key={text} className={"small " + (ok ? "muted" : "fxe-warn")}>
                   {text}
                 </p>
               ))}
-              {shared && !own && <p className="small">{shared} It changes there as well{slot!.alone.length > 0 ? ", unless you put it here only" : ""}.</p>}
+              {shared.map((t) => (
+                <p className="small" key={t}>
+                  {t}
+                </p>
+              ))}
+              {slot && !own && isShared(slot, starters) && <p className="small">It changes there as well{slot.alone.length > 0 ? ", unless you put it here only" : ""}.</p>}
+              {slot && slot.alone.length > 1 && <p className="small">The ability names this file in {slot.alone.length} places. “Put it here only” changes all of them.</p>}
               {slot?.now && <p className="small">What is there in your mod now is replaced.</p>}
             </>
           )}
@@ -191,7 +212,7 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
           <button className="ghost" disabled={busy} onClick={close}>
             Cancel
           </button>
-          {slot && slot.alone.length > 0 && (own || slot.others.length > 0) && (
+          {slot && slot.alone.length > 0 && (own || isShared(slot, starters)) && (
             <button className={own ? "primary" : ""} disabled={!check || busy} title="The ability data in your mod then names a file of its own. Pack again after each game update" onClick={() => void put(true)}>
               Put it here only
             </button>

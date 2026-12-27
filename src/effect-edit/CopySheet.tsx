@@ -7,7 +7,7 @@ import { rowsOf, wayTo, type Known, type Node } from "../effects/tree";
 import { toast } from "../lib/toast";
 import { borrow, planBorrow } from "./api";
 import { ColorField, Num } from "./Controls";
-import { alsoIn, choicesOf, comesText, fixText, idOf, needText, remarksOf, type CopyNeed, type CopyPlan, type Fix } from "./copying";
+import { alsoIn, choicesOf, comesText, endText, fixText, idOf, needText, remarksOf, staysOn, type CopyNeed, type CopyPlan, type End, type Fix } from "./copying";
 import { refusalOf } from "./model";
 import { emitterName, othersOf } from "./parts";
 import { takenName, type Taken } from "./taken";
@@ -28,6 +28,7 @@ export default function CopySheet({ from, root, place, known, close, done }: Pro
   const [under, setUnder] = useState(place);
   const [plan, setPlan] = useState<CopyPlan | null>(null);
   const [fixes, setFixes] = useState<Record<number, Fix>>({});
+  const [end, setEnd] = useState<End | null>(null);
   const [atEnd, setAtEnd] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,6 +45,7 @@ export default function CopySheet({ from, root, place, known, close, done }: Pro
         if (!live) return;
         setPlan(p);
         setAtEnd(p.end_cap);
+        setEnd(p.end);
         setFixes(Object.fromEntries(p.needs.map((n) => [n.point, n.best])));
       },
       (e) => live && setWhy(refusalOf(e).said),
@@ -56,12 +58,14 @@ export default function CopySheet({ from, root, place, known, close, done }: Pro
     return () => window.removeEventListener("keydown", key, true);
   }, [close]);
 
+  const stays = !!plan && staysOn(plan, atEnd);
+  const ends = stays ? endText(plan, end, into) : null;
   const copy = async () => {
     setBusy(true);
     setWhy(null);
     try {
       const points = Object.entries(fixes).filter(([, f]) => f.fix !== "same").map(([point, f]) => ({ ...f, point: Number(point) }));
-      const made = await borrow(host, from, points, atEnd);
+      const made = await borrow(host, from, points, atEnd, stays ? end : null);
       toast(`“${takenName(from)}” is in “${into}” now, as your mod's own copy.`);
       done(made.notes);
     } catch (e) {
@@ -101,6 +105,15 @@ export default function CopySheet({ from, root, place, known, close, done }: Pro
         </div>
         <div className="fxe fxe-sheet-body">
           {!plan && !why && <p className="muted small">Reading what it needs…</p>}
+          {stays && plan.end && (
+            <div className="fxe-line small">
+              <label>
+                <input type="checkbox" checked={!!end} disabled={busy} onChange={(e) => setEnd(e.target.checked ? plan.end : null)} /> {atEnd ? "Give it an end" : `End it with “${into}”`}
+              </label>
+              {end && <Num label="Seconds until it ends" tag="after" unit="s" most={600} value={end.seconds} set={(seconds) => setEnd({ ...end, seconds: Math.max(0.05, seconds) })} />}
+            </div>
+          )}
+          {ends && <p className={"small " + (ends.ok ? "muted" : "fxe-warn")}>{ends.text}</p>}
           {also && <p className="small">{also}</p>}
           {plan && remarksOf(plan, into).map((t) => <p className="small" key={t}>{t}</p>)}
           {plan && plan.needs.length === 0 && <p className="small">It needs nothing but the place of the effect.</p>}
