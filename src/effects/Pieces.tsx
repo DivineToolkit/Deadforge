@@ -37,7 +37,7 @@ export default function Pieces({ into, take }: { into: string | null; take: (t: 
           <button key={p.id} role="option" aria-selected={p.id === id} className={"efx-tile" + (p.id === id ? " on" : "")} onClick={() => setId(p.id)}>
             <Picture url={p.picture} className="of-tile" />
             <b>{p.name}</b>
-            <span className="muted">{p.files.length === 1 ? "1 emitter" : `${p.files.length} emitters`}</span>
+            <span className="muted">{p.fault ? "Cannot be read" : p.files.length === 1 ? "1 emitter" : `${p.files.length} emitters`}</span>
           </button>
         ))}
       </div>
@@ -46,13 +46,17 @@ export default function Pieces({ into, take }: { into: string | null; take: (t: 
           <Picture url={now.picture} className="of-one" />
           <h2>{now.name}</h2>
           <p className="muted">Saved {day(now.at)}.</p>
-          <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: now.files[0], piece: now })}>
-            Copy into {into ? `“${into}”` : "my effect"}
-          </button>
+          {now.fault ? (
+            <p className="vfx-err">{now.fault}</p>
+          ) : (
+            <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: now.files[0], piece: now })}>
+              Copy into {into ? `“${into}”` : "my effect"}
+            </button>
+          )}
           <button className="ghost" onClick={() => void remove(now)}>
             Delete it
           </button>
-          <h3>Made of</h3>
+          {now.files.length > 0 && <h3>Made of</h3>}
           <ul>
             {now.files.map((f) => (
               <li key={f}>{effectName(f)}</li>

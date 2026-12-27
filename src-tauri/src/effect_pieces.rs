@@ -42,6 +42,8 @@ pub struct Piece {
     picture: Option<String>,
     /// The effects it is made of, the one that starts the others first.
     files: Vec<String>,
+    /// Why it cannot be read; the rest is then empty.
+    fault: Option<String>,
 }
 
 fn dir(state: &AppState) -> PathBuf {
@@ -62,6 +64,9 @@ fn read(file: &Path) -> Result<Saved, String> {
     let saved: Saved = serde_json::from_slice(&bytes).map_err(|e| format!("The file of the piece is damaged: {e}."))?;
     if saved.format > FORMAT {
         return Err("A newer version of Deadforge saved this piece.".into());
+    }
+    if saved.files.is_empty() {
+        return Err("The file of the piece is damaged: it holds no effect.".into());
     }
     Ok(saved)
 }
@@ -141,14 +146,19 @@ pub fn piece_save(path: String, name: String, picture: Option<String>, state: St
     Ok(Made { path: id, notes: if own.is_empty() { Vec::new() } else { vec![note] } })
 }
 
-/// Every piece that can be read, the newest first.
+/// Every piece, the newest first. One that cannot be read says why.
 #[tauri::command(async)]
 pub fn piece_list(state: State<AppState>) -> Vec<Piece> {
     let files = std::fs::read_dir(dir(&state)).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json"));
     let one = |p: PathBuf| {
         let id = p.file_stem()?.to_str()?.to_owned();
-        let s = read(&p).ok()?;
-        Some(Piece { id, name: s.name, at: s.at, picture: s.picture, files: s.files.into_iter().map(|(p, _)| p).collect() })
+        Some(match read(&p) {
+            Ok(s) => Piece { id, name: s.name, at: s.at, picture: s.picture, files: s.files.into_iter().map(|(p, _)| p).collect(), fault: None },
+            Err(why) => {
+                let at = p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+                Piece { name: id.replace('_', " "), id, at: at.map_or(0, |d| d.as_secs()), picture: None, files: Vec::new(), fault: Some(why) }
+            }
+        })
     };
     let mut all: Vec<Piece> = files.filter_map(one).collect();
     all.sort_by(|a, b| (b.at, &a.name).cmp(&(a.at, &b.name)));
@@ -230,13 +240,20 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_or_newer_piece_is_left_out() {
+    fn a_damaged_or_newer_piece_says_so_and_can_be_deleted() {
         let (f, h) = start();
         let pieces = f.0.join("mods").join("test-saves").join("pieces");
         std::fs::create_dir_all(&pieces).unwrap();
         std::fs::write(pieces.join("bad.json"), b"{").unwrap();
         std::fs::write(pieces.join("new.json"), br#"{"format":9,"name":"n","at":1,"picture":null,"files":[]}"#).unwrap();
-        assert!(all(&h).is_empty());
+        std::fs::write(pieces.join("my_empty.json"), br#"{"format":1,"name":"n","at":1,"picture":null,"files":[]}"#).unwrap();
+        let mut list = all(&h);
+        list.sort_by_key(|p| p["id"].to_string());
+        let fault = |i: usize| list[i]["fault"].as_str().unwrap();
+        assert_eq!((list.len(), &list[1]["name"]), (3, &json!("my empty")));
+        assert!(fault(0).contains("damaged") && fault(1).contains("no effect") && fault(2).contains("newer version"));
+        h.call("piece_delete", json!({ "id": "bad" })).ok();
+        assert_eq!(all(&h).len(), 2);
         let Reply::Err(e) = edit(&h, "effect_edit_borrow", json!({ "path": HAT, "from": "x", "piece": "new" })) else { panic!() };
         assert_eq!(e["said"], "The emitter was not added. A newer version of Deadforge saved this piece.");
     }
