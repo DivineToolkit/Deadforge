@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isGamePak, movedTo, shortFolder, withMoved, withOpened } from "../src/lib/recent.ts";
+import { isGamePak, movedTo, reloadedText, shortFolder, withMoved, withOpened } from "../src/lib/recent.ts";
 
 const ON = "C:\\addons\\pak05_dir.vpk";
 const OFF = "C:\\addons\\_disabled\\pak05_dir.vpk";
@@ -18,6 +18,14 @@ test("a mod turned off while it is open keeps its place in the recent list, unde
 test("the window shows the open mod where it is now", () => {
   assert.deepEqual(movedTo({ path: ON, files: 7, game: "C:\\pak01_dir.vpk" }, OFF), { path: OFF, files: 7, game: "C:\\pak01_dir.vpk" });
   assert.equal(movedTo(null, OFF), null);
+});
+
+test("an update of the game is not told as a change of the mod", () => {
+  const game = "C:\\Deadlock\\game\\citadel\\pak01_dir.vpk";
+  assert.equal(reloadedText(game, game), "The game was updated: the view was reloaded.");
+  assert.equal(reloadedText(ON, game), "The VPK changed on disk: reloaded.");
+  // The game itself is open: nothing lies under it.
+  for (const none of [null, undefined]) assert.equal(reloadedText(game, none), "The VPK changed on disk: reloaded.");
 });
 
 test("an opened mod comes first, once, and eight are kept", () => {

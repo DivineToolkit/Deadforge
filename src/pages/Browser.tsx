@@ -17,7 +17,7 @@ import { Boxes, Check, ImageUp, ChevronRight, Copy, Download, Droplet, Undo2, Fo
 import FileThumb from "../components/FileThumb";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { filesToVpk, toFolder } from "../lib/extract";
-import { withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
+import { reloadedText, withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
 import VpkOverview from "../components/VpkOverview";
 import type { LayerInfo } from "../types";
@@ -148,7 +148,9 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     setUndoVer((v) => v + 1);
   });
 
-  // The opened VPK was rewritten on disk (a Blender build, a pack): show the new files.
+  const gamePath = useRef<string | null | undefined>(null);
+  gamePath.current = layers?.game_path;
+  // The opened VPK was rewritten on disk (a Blender build, a pack) or the game was updated: show the new files.
   useEffect(() => {
     const un = listen<string>("vpk-changed", (e) => {
       void loadDir(dirRef.current);
@@ -157,8 +159,9 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       setUndoVer((v) => v + 1);
       // No path: the app itself went back to the file under your changes.
       if (!e.payload) return;
-      setStatus("The VPK changed on disk: reloaded.");
-      window.setTimeout(() => setStatus((s) => (s === "The VPK changed on disk: reloaded." ? "" : s)), 3000);
+      const text = reloadedText(e.payload, gamePath.current);
+      setStatus(text);
+      window.setTimeout(() => setStatus((s) => (s === text ? "" : s)), 3000);
     });
     return () => {
       void un.then((f) => f());
