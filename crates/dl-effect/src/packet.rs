@@ -1,6 +1,6 @@
 //! The binary replies to the page, little-endian and 4-byte aligned; `src/effects/packet.ts` reads them.
 //!
-//! Frames: magic, generation, number of frames; per frame: tick, seconds (f32), particles alive, 1 when ended, sprites and
+//! Frames: magic, generation, number of frames, plus [`STALE`] while they go by an earlier view; per frame: tick, seconds (f32), particles alive, 1 when ended, sprites and
 //! strips left out for a value that is no number, where the whole effect counts as being when the game draws far to near and what
 //! it adds to how far that is (four floats), number of systems, particles alive in each, number of batches; per batch:
 //! its kind, renderer, number of textures, number of records. Sprites (0) and strips (1): [`PARAMS`] floats, for strips the
@@ -44,6 +44,8 @@ pub const LAMP: usize = 19;
 pub const DECAL_VALUES: usize = crate::decal::VALUES;
 
 const COUNT_AT: usize = 8;
+/// Added to the number of frames.
+pub const STALE: u32 = 1 << 31;
 
 pub(crate) fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend(v.to_le_bytes());
@@ -97,8 +99,8 @@ impl Frames {
         self.count += 1;
     }
 
-    pub fn finish(mut self) -> Vec<u8> {
-        self.patch(COUNT_AT, self.count);
+    pub fn finish(mut self, stale: bool) -> Vec<u8> {
+        self.patch(COUNT_AT, self.count | if stale { STALE } else { 0 });
         self.out
     }
 

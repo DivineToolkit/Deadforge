@@ -185,7 +185,7 @@ pub fn read(b: &[u8]) -> (u32, Vec<Frame>) {
         u32::from_le_bytes(b[at - 4..at].try_into().unwrap())
     };
     assert_eq!(next(), crate::packet::FRAMES);
-    let (generation, count) = (next(), next());
+    let (generation, count) = (next(), next() & !crate::packet::STALE);
     let mut frames = Vec::new();
     for _ in 0..count {
         let (tick, seconds, all, ended, broken) = (next(), f32::from_bits(next()), next(), next() == 1, next());

@@ -86,7 +86,8 @@ export type Frame = {
   lights: LampBatch[];
   decals: MarkBatch[];
 };
-export type FramePacket = { generation: number; frames: Frame[] };
+/** `stale`: the frames go by an earlier view, as playing up to here again costs too much. */
+export type FramePacket = { generation: number; stale: boolean; frames: Frame[] };
 
 function reader(buf: ArrayBuffer, magic: number) {
   const view = new DataView(buf);
@@ -113,7 +114,9 @@ function reader(buf: ArrayBuffer, magic: number) {
 export function readFrames(buf: ArrayBuffer): FramePacket {
   const r = reader(buf, FRAMES);
   const generation = r.u32();
-  const count = r.u32();
+  const word = r.u32();
+  // The highest bit.
+  const [stale, count] = [word >>> 31 === 1, word & 0x7fffffff];
   const frames: Frame[] = [];
   for (let i = 0; i < count; i++) {
     const tick = r.u32();
@@ -167,7 +170,7 @@ export function readFrames(buf: ArrayBuffer): FramePacket {
     frames.push({ tick, time, alive, finished, broken, sort, systems, batches, models, cables, lights, decals });
   }
   r.end();
-  return { generation, frames };
+  return { generation, stale, frames };
 }
 
 export const SHEET_SLOTS = 256;

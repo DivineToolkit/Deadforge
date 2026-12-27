@@ -7,12 +7,12 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 /** A backend whose effect ends at `end`; `most` frames fit in a reply. */
 function backend(end = Infinity, most = 64) {
-  const b = { asked: [], generation: 0 };
+  const b = { asked: [], generation: 0, stale: false };
   b.fetch = async (from, count) => {
     b.asked.push([from, count]);
     const generation = b.generation;
     const frames = Array.from({ length: Math.min(count, most) }, (_, i) => ({ tick: from + i, time: (from + i) / 60, alive: 1, finished: from + i >= end, batches: [] }));
-    return { generation, frames };
+    return { generation, stale: b.stale, frames };
   };
   return b;
 }
@@ -218,7 +218,8 @@ test("a paused frame can be asked for once more", async () => {
 test("what costs too much to play again for another camera stays, and is said", async () => {
   const b = backend();
   let heavy = 0;
-  const p = new Player((from, count) => (heavy-- > 0 ? (b.asked.push([from, count]), Promise.resolve({ generation: 0, frames: [] })) : b.fetch(from, count)));
+  const refuse = () => ((b.stale = true), Promise.resolve({ generation: 0, stale: true, frames: [] }));
+  const p = new Player((from, count) => (heavy-- > 0 ? (b.asked.push([from, count]), refuse()) : b.fetch(from, count)));
   await run(p, 0.5);
   p.playing = false;
   await run(p, 0.05);
@@ -235,6 +236,11 @@ test("what costs too much to play again for another camera stays, and is said", 
   p.seek(5);
   await run(p, 0.05);
   assert.deepEqual([p.frame.tick >= 5, p.stale, p.fault], [true, true, null], "a jump asks once more");
+  b.stale = false;
+  p.seek(3);
+  await run(p, 0.05);
+  assert.deepEqual([p.frame.tick >= 3, p.stale], [true, false], "that moment was played again for the camera of now");
+  p.stale = true;
   p.seek(0);
   assert.ok(!p.stale, "from the start all goes by the camera of now");
   heavy = Infinity;
@@ -250,7 +256,8 @@ test("a view that keeps turning after a jump is no fault", async () => {
     if (sent === seen || from > 100) return b.fetch(from, count);
     seen = sent;
     refused++;
-    return Promise.resolve({ generation: 0, frames: [] });
+    b.stale = true;
+    return Promise.resolve({ generation: 0, stale: true, frames: [] });
   });
   p.playing = false;
   for (let n = 1; n < 60; n++) {

@@ -11,9 +11,11 @@ const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v13.bin",
 const fixture = () => file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
 
 test("the page reads the frames the backend packs", () => {
-  const { generation, frames } = readFrames(fixture());
+  const { generation, stale, frames } = readFrames(fixture());
   assert.equal(generation, 7);
-  assert.equal(frames.length, 2);
+  const old = fixture();
+  new DataView(old).setUint32(8, 0x80000002, true);
+  assert.deepEqual([stale, frames.length, readFrames(old).stale, readFrames(old).frames.length], [false, 2, true, 2]);
   assert.deepEqual([frames[0].tick, frames[0].batches.length], [0, 0]);
   const f = frames[1];
   assert.deepEqual([f.tick, f.time, f.alive, f.finished, f.broken, f.systems], [1, 0.5, 3, true, 5, [1, 2]]);

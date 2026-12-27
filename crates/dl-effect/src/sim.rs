@@ -1398,7 +1398,7 @@ mod tests {
         let mut f = Frames::new(7);
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0, sort: [0.0; 4] }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5, sort: [1.0, 2.0, 3.0, -4.0] }, |o| drawn.write(4, o));
-        let bytes = f.finish();
+        let bytes = f.finish(false);
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v13.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();

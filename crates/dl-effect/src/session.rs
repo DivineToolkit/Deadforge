@@ -354,7 +354,7 @@ impl Runner {
     fn frames(&mut self, from: u32, count: u32) -> Result<Vec<u8>, String> {
         let mut out = Frames::new(self.generation);
         if !self.look(from, LOOK_BACK) {
-            return Ok(out.finish());
+            return Ok(out.finish(self.stale));
         }
         self.go_to(from)?;
         for i in 0..count.clamp(1, MAX_FRAMES) {
@@ -372,7 +372,7 @@ impl Runner {
             let (ended, sort) = (self.state.is_finished(), self.state.sort());
             out.add(&Head { tick: self.tick, seconds: self.state.seconds(), alive: &alive, ended, broken, sort }, write);
         }
-        Ok(out.finish())
+        Ok(out.finish(self.stale))
     }
 
     fn draw(&mut self) {
@@ -549,6 +549,7 @@ mod tests {
             turn(&mut r, 100.0 + n as f32);
             assert!(!r.look(9000, most) && r.tick == 9000 && r.stale && states(&r) == kept, "all stays as it was");
             assert!(r.look(9000, most), "the same camera is not asked about twice");
+            assert_eq!(r.frames(9000, 1).unwrap()[8..12], (1 | crate::packet::STALE).to_le_bytes(), "the page is told");
         }
         turn(&mut r, 300.0);
         assert!(r.look(9000, (100_000, long)) && r.tick == 9000 && !r.stale);

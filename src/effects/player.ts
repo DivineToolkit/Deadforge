@@ -128,9 +128,10 @@ export class Player {
     this.fetch(from, count, false).then(
       (p) => {
         if (turn !== this.turn) return;
-        this.stale = !p.frames.length;
-        if (this.stale) this.open--;
-        else {
+        if (!p.frames.length) {
+          this.open--;
+          this.stale = p.stale;
+        } else {
           this.ready.clear();
           this.end = Infinity;
           this.next = from + count;
@@ -218,10 +219,10 @@ export class Player {
     if (turn !== this.turn) return;
     this.open--;
     if (p.generation !== this.generation) return;
+    this.stale = p.stale;
     if (!p.frames.length) {
       // Asked again, it goes by what was played before.
       if (this.empty++ >= TRIES) this.fault = "The simulation gave no frames.";
-      this.stale = true;
       this.next = Math.min(this.next, from);
       return;
     }
