@@ -54,15 +54,36 @@ impl From<PackError> for String {
     }
 }
 
+/// The mod's own files that may go into a pack with `edits`, by [`game_path`].
+fn own<'a>(layers: &'a Layers, edits: &Files, only_edits: bool) -> Vec<(String, VpkEntry<'a>)> {
+    if only_edits || layers.opened_game() {
+        return Vec::new();
+    }
+    // An edit set back to the game's file still takes out the mod's.
+    layers.top().entries().iter().map(|e| (game_path(e.path()), e)).filter(|(p, _)| !edits.contains_key(p)).collect()
+}
+
+/// Whether [`mod_files`] fit in one pack even if none is left out. Reads no file.
+pub fn mod_fits(layers: &Layers, edits: &Files, only_edits: bool) -> bool {
+    let own = own(layers, edits, only_edits);
+    fits(own.iter().map(|(p, e)| (p.as_str(), e.size())).chain(edits.iter().map(|(p, b)| (p.as_str(), b.len() as u64)))).is_ok()
+}
+
+enum Source<'a> {
+    Mod(VpkEntry<'a>),
+    Edit(&'a Blob),
+}
+
 /// The mod's files, unless `only_edits` or the game itself is open, then `edits`, whose keys are [`game_path`]s.
 /// Files equal to the game's are left out, and those `skip` (game, its entry, bytes, edited) calls equal.
-/// Each file is read when it is asked for.
-pub fn mod_files<'a>(
+/// Each file is read when it is asked for, after `next` was told its number, how many there are and its path.
+pub fn mod_files<'a, E: From<VpkError> + 'a>(
     layers: &'a Layers,
     edits: &'a Files,
     only_edits: bool,
     skip: impl Fn(&VpkArchive, VpkEntry<'_>, &[u8], bool) -> bool + 'a,
-) -> impl Iterator<Item = Result<PackFile, VpkError>> + 'a {
+    next: impl Fn(usize, usize, &str) -> Result<(), E> + 'a,
+) -> impl Iterator<Item = Result<PackFile, E>> + 'a {
     let (top, direct) = (layers.top(), layers.opened_game());
     let game = if direct { Some(top) } else { layers.base() };
     let stock = move |f: &PackFile| -> Result<bool, VpkError> {
@@ -70,19 +91,18 @@ pub fn mod_files<'a>(
         let same = entry.size() == f.bytes.len() as u64 && entry.crc() == s2_vpk::crc32(&f.bytes) && game.read(entry)? == f.bytes;
         Ok(same || skip(game, entry, &f.bytes, f.edited))
     };
-    let own = (!only_edits && !direct).then(|| top.entries().iter()).into_iter().flatten();
-    // An edit set back to the game's file still takes out the mod's.
-    let own = own.map(|e| (game_path(e.path()), e)).filter(|(p, _)| !edits.contains_key(p));
-    let own = own.map(move |(path, e)| Ok(PackFile { path, bytes: top.read(e)?.into(), edited: false }));
-    let changed = edits.iter().map(|(p, b)| Ok(PackFile { path: p.clone(), bytes: b.clone(), edited: true }));
-    own.chain(changed).filter_map(move |f| match f {
-        Ok(f) => match stock(&f) {
-            Ok(true) => None,
-            Ok(false) => Some(Ok(f)),
-            Err(e) => Some(Err(e)),
-        },
-        e => Some(e),
-    })
+    let own = own(layers, edits, only_edits);
+    let count = own.len() + edits.len();
+    let all = own.into_iter().map(|(p, e)| (p, Source::Mod(e))).chain(edits.iter().map(|(p, b)| (p.clone(), Source::Edit(b))));
+    let read = move |(i, (path, from)): (usize, (String, Source<'a>))| -> Result<Option<PackFile>, E> {
+        next(i, count, &path)?;
+        let f = match from {
+            Source::Mod(e) => PackFile { path, bytes: top.read(e)?.into(), edited: false },
+            Source::Edit(b) => PackFile { path, bytes: b.clone(), edited: true },
+        };
+        Ok((!stock(&f)?).then_some(f))
+    };
+    all.enumerate().filter_map(move |f| read(f).transpose())
 }
 
 /// The engine reads the size of a file as signed 32-bit, and where one starts as unsigned.
@@ -195,7 +215,8 @@ mod tests {
     }
 
     fn listed(l: &Layers, edits: &Files, only: bool) -> Vec<(String, Vec<u8>, bool)> {
-        mod_files(l, edits, only, |_, _, b, _| b == b"as good as stock").map(|f| f.map(|f| (f.path, f.bytes.to_vec(), f.edited)).unwrap()).collect()
+        let files = mod_files(l, edits, only, |_, _, b, _| b == b"as good as stock", |_, _, _| Ok::<_, VpkError>(()));
+        files.map(|f| f.map(|f| (f.path, f.bytes.to_vec(), f.edited)).unwrap()).collect()
     }
 
     fn layers(d: &Dir) -> Layers {
@@ -215,6 +236,30 @@ mod tests {
         // The edit of `a` is the game's file again: neither it nor the mod's goes in.
         assert_eq!(listed(&l, &edits, false), [own("e.txt", b"as good as stock"), edit("d.txt", b"new d")]);
         assert_eq!(listed(&l, &edits, true), [edit("d.txt", b"new d")]);
+    }
+
+    #[test]
+    fn every_file_is_told_before_it_is_read_and_can_be_the_last() {
+        let d = Dir::new("told");
+        let l = layers(&d);
+        let edits: Files = [("d.txt".to_string(), Blob::from_static(b"new d"))].into();
+        let told = std::cell::RefCell::new(Vec::new());
+        let next = |i: usize, of: usize, p: &str| {
+            told.borrow_mut().push((i, of, p.to_string()));
+            if i == 3 {
+                Err(VpkError::Truncated)
+            } else {
+                Ok(())
+            }
+        };
+        let files: Vec<_> = mod_files(&l, &edits, false, |_, _, _, _| false, next).collect();
+        // `b` is the game's: told, but not packed.
+        assert!(matches!(&files[..], [Ok(a), Ok(c), Err(VpkError::Truncated), Ok(_)] if a.path == "a.txt" && c.path == "c.txt"));
+        assert_eq!(
+            told.into_inner(),
+            [(0, 5, "a.txt"), (1, 5, "b.txt"), (2, 5, "c.txt"), (3, 5, "e.txt"), (4, 5, "d.txt")].map(|(i, n, p)| (i, n, p.to_string()))
+        );
+        assert!(mod_fits(&l, &edits, false));
     }
 
     #[test]

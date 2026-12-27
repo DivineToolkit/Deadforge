@@ -367,7 +367,7 @@ mod tests {
         let reply = h.call(cmd, args);
         h.window().unlisten(id);
         let events = std::mem::take(&mut *held(&events));
-        assert!(events.iter().all(|e| e["kind"] == EXTRACT && e["id"] == events[0]["id"]), "{events:?}");
+        assert!(events.iter().all(|e| e["kind"] == events[0]["kind"] && e["id"] == events[0]["id"]), "{events:?}");
         assert_eq!(events.iter().filter(|e| e["over"] == true).count(), 1);
         (reply, events)
     }
@@ -544,6 +544,44 @@ mod tests {
     }
 
     #[test]
+    fn a_pack_of_the_mod_that_is_stopped_leaves_the_older_one() {
+        let _alone = held(&crate::seams::ALONE);
+        let f = Files::new();
+        let five = f.0.join("mods").join("five_dir.vpk");
+        mod_of(&five, 5);
+        let h = Harness::new();
+        open(&h, &f, &five);
+        let out = f.0.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let (vpk, zip, pak) = (out.join("x_dir.vpk"), out.join("x.zip"), f.addons().join("pak05_dir.vpk"));
+        let all = [
+            ("pack", "pack_vpk", json!({ "output": vpk, "onlyEdits": false }), &vpk),
+            ("export", "export_dmm", json!({ "output": zip }), &zip),
+            ("test", "test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false }), &pak),
+        ];
+        for (kind, cmd, args, to) in all {
+            mod_of(to, 2);
+            let old = std::fs::read(to).unwrap();
+            let (r, events) = job_of(&h, cmd, args.clone(), true);
+            assert_eq!((error(r).as_str(), ended(&events)), ("Cancelled.", (0, 5, "cancelled")), "{cmd}");
+            assert_eq!(events[0]["kind"], kind);
+            assert_eq!(std::fs::read(to).unwrap(), old, "{cmd}");
+            assert!(leftovers(to.parent().unwrap()).is_empty(), "{cmd}");
+            let (r, events) = job_of(&h, cmd, args, false);
+            assert_eq!((&r.ok()["files"], ended(&events)), (&json!(5), (5, 5, "done")), "{cmd}");
+            assert_ne!(std::fs::read(to).unwrap(), old, "{cmd}");
+            assert!(leftovers(to.parent().unwrap()).is_empty(), "{cmd}");
+        }
+        let layers = open_archive(&h.state()).unwrap();
+        std::fs::write(&vpk, "old").unwrap();
+        for n in 0..=5 {
+            let e = crate::write_pack(&StopAt(n), &vpk, &layers, dl_workspace::Files::new(), false, false).unwrap_err();
+            assert_eq!(e, AppError::cancelled(), "after {n}");
+            assert_eq!((std::fs::read(&vpk).unwrap(), leftovers(&out)), (b"old".to_vec(), vec![]));
+        }
+    }
+
+    #[test]
     fn too_much_for_a_vpk_is_refused_before_a_file_is_read() {
         let f = Files::new();
         let big = f.0.join("mods").join("big_dir.vpk");
@@ -603,7 +641,7 @@ mod tests {
         let layers = s2_vpk::Layers::new(VpkArchive::open(&seed).unwrap(), None);
         let edits = BTreeMap::from([("Models/A/B.vmdl_c".to_string(), vec![7u8, 8, 9])]);
         let out = d.join("pak02_dir.vpk");
-        let (count, _, _) = crate::write_pack(&out, &layers, edits, true, false).unwrap();
+        let (count, _, _) = crate::write_pack(&(), &out, &layers, edits, true, false).unwrap();
         assert_eq!(count, 1);
         let v = VpkArchive::open(&out).unwrap();
         assert_eq!(v.entries().len(), 1);
@@ -633,7 +671,7 @@ mod tests {
         let layers = s2_vpk::Layers::new(VpkArchive::open(&seed).unwrap(), None);
         let edits = BTreeMap::from([("Models/X.vmdl_c".to_string(), vec![1u8]), ("models/x.vmdl_c".to_string(), vec![2u8])]);
         let out = d.join("pak04_dir.vpk");
-        let (count, _, _) = crate::write_pack(&out, &layers, edits, true, false).unwrap();
+        let (count, _, _) = crate::write_pack(&(), &out, &layers, edits, true, false).unwrap();
         let v = VpkArchive::open(&out).unwrap();
         assert_eq!(count, v.entries().len());
         assert_eq!(count, 1);
@@ -657,7 +695,7 @@ mod tests {
         let out = d.join("pak05_dir.vpk");
         std::fs::write(&out, b"old pack").unwrap();
         crate::FAIL_READBACK.with(|f| f.set(true));
-        let r = crate::write_pack(&out, &layers, BTreeMap::from([("a/b.txt".to_string(), vec![1u8])]), true, false);
+        let r = crate::write_pack(&(), &out, &layers, BTreeMap::from([("a/b.txt".to_string(), vec![1u8])]), true, false);
         crate::FAIL_READBACK.with(|f| f.set(false));
         assert!(r.is_err());
         assert!(leftovers(&d).is_empty(), "{:?}", leftovers(&d));
@@ -682,7 +720,7 @@ mod tests {
             ("models/z.vmdl_c".to_string(), vec![7u8]),
         ]);
         let out = d.join("pak06_dir.vpk");
-        let (count, edited, _) = crate::write_pack(&out, &layers, edits, true, false).unwrap();
+        let (count, edited, _) = crate::write_pack(&(), &out, &layers, edits, true, false).unwrap();
         let v = VpkArchive::open(&out).unwrap();
         let mut got: Vec<_> = v.entries().iter().map(|e| (e.path().to_owned(), v.read(e).unwrap())).collect();
         got.sort();

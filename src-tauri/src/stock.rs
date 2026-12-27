@@ -197,7 +197,7 @@ mod tests {
         );
         let edits: BTreeMap<String, Vec<u8>> = edits.iter().map(|(p, d)| (p.to_string(), d.clone())).collect();
         let out = root.join("out_dir.vpk");
-        super::super::write_pack(&out, &Layers::new(top, Some(game)), edits, false, omit).unwrap();
+        super::super::write_pack(&(), &out, &Layers::new(top, Some(game)), edits, false, omit).unwrap();
         let back = VpkArchive::open(&out).unwrap();
         let mut files: Vec<_> = back.entries().iter().map(|e| (e.path().to_owned(), back.read_verified(e).unwrap())).collect();
         files.sort();
