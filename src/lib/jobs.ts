@@ -50,7 +50,7 @@ const PAGE_NOTES_CANCEL = new Set([...PAGE_SAYS, "animations"]);
 export const jobName = (kind: string) => NAMES[kind] ?? (kind.charAt(0).toUpperCase() + kind.slice(1)).replace(/[_-]+/g, " ");
 
 export const countText = (done: number, total: number) =>
-  total > 0 ? `${Math.min(done, total).toLocaleString("en-US")} of ${total.toLocaleString("en-US")}` : "";
+  total > 0 ? `${Math.min(done, total).toLocaleString()} of ${total.toLocaleString()}` : "";
 
 /** A total of 0: the files are still being found. */
 export const countLabel = (j: Job) => countText(j.done, j.total) || (j.kind === "extract" ? "gathering" : "");
