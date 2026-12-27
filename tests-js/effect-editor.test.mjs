@@ -256,12 +256,12 @@ test("the basics come from the parts that write them, and from the emitter only 
   const burst = [setting("m_nParticlesToEmit", null)];
   const labels = (all) => all.map((b) => [b.label, b.of]);
   assert.deepEqual(labels(basicsOf(system, [{ ...parts[0], settings: size }, { ...parts[1], settings: burst }])), [
-    ["Colour", null],
+    ["Color", null],
     ["Size", "C_INIT_InitFloat"],
     ["Amount", "C_OP_InstantaneousEmitter"],
     ["Lifetime", null],
   ]);
-  assert.deepEqual(labels(basicsOf(system, [])).map((l) => l[0]), ["Colour", "Size", "Lifetime"]);
+  assert.deepEqual(labels(basicsOf(system, [])).map((l) => l[0]), ["Color", "Size", "Lifetime"]);
 });
 
 test("changes read as sentences", () => {
@@ -421,7 +421,7 @@ test("a part that works by a snapshot says where it comes from", () => {
   assert.match(snapshotText("C_OP_MaintainEmitter", at()), /^Goes by its own number while control point 5 has no snapshot\./);
   const need = (more) => ({ is_open: true, is_value: false, is_place: false, is_snapshot: false, no_snapshot: false, code: null, ...more });
   const [points, both] = [need({ is_snapshot: true, no_snapshot: true }), need({ is_snapshot: true, no_snapshot: true, is_place: true, code: "the place of the effect" })];
-  assert.deepEqual([neededAs(points), neededAs(both), neededAs(need({ is_place: true })), neededAs(need({ is_value: true }))], ["The points of a snapshot", "A place and the points of a snapshot", "A place", "Numbers or a colour"]);
+  assert.deepEqual([neededAs(points), neededAs(both), neededAs(need({ is_place: true })), neededAs(need({ is_value: true }))], ["The points of a snapshot", "A place and the points of a snapshot", "A place", "Numbers or a color"]);
   assert.equal(neededFrom(points), "Nothing in the effect puts a snapshot there. One comes from the emitter's own settings or from the effect above.");
   assert.doesNotMatch(neededFrom(need({ is_snapshot: true })), /snapshot/, "a part makes it, only the place is open");
   assert.match(neededFrom(both), /^The game's code usually sets it to the place of the effect\. Nothing in the effect/);

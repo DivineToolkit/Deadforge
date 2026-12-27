@@ -116,7 +116,7 @@ const LEFT_OUT: [(&str, &str); 4] = [
     ("F_GLASS", "it does not bend what is behind it"),
     ("F_CLOAK", "the game can cloak it, and then it bends what is behind it"),
     ("F_SHEEN", "its sheen is not drawn"),
-    ("F_USE_STATUS_EFFECTS_PROXY", "the game can give it another colour while something works on the hero"),
+    ("F_USE_STATUS_EFFECTS_PROXY", "the game can give it another color while something works on the hero"),
 ];
 
 /// A parameter as the engine holds it.

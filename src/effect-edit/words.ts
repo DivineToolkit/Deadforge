@@ -9,7 +9,7 @@ const ATTRIBUTES: Record<number, string> = {
   3: "size",
   4: "roll",
   5: "roll speed",
-  6: "colour",
+  6: "color",
   7: "opacity",
   8: "time of birth",
   9: "sequence",
@@ -24,7 +24,7 @@ const ATTRIBUTES: Record<number, string> = {
   18: "spare number",
   20: "pitch",
   21: "normal",
-  22: "glow colour",
+  22: "glow color",
   23: "glow opacity",
   26: "spare number 1",
   27: "spare number 2",
@@ -186,7 +186,7 @@ export const sourceName = (s: Source) => SOURCES[s.from];
 /** How three numbers are decided. */
 export type VecHow = "color" | "fixed" | "random" | "gradient" | "point" | "components" | "other";
 export const VEC_HOW: Record<Exclude<VecHow, "other">, string> = {
-  color: "one colour",
+  color: "one color",
   fixed: "the same for all",
   random: "random between two",
   gradient: "a gradient",

@@ -38,7 +38,7 @@ function PointFields({ row, hero, unstarted, set }: { row: PointRow; hero: boole
     <li className="efx-point">
       <div className="efx-point-head">
         <b>Control point {row.point}</b>
-        {row.point === 0 ? <span className="muted">where the effect stands</span> : <span className="muted">{row.is_place && row.is_value ? "a place and numbers" : row.is_value ? "numbers or a colour" : "a place"}</span>}
+        {row.point === 0 ? <span className="muted">where the effect stands</span> : <span className="muted">{row.is_place && row.is_value ? "a place and numbers" : row.is_value ? "numbers or a color" : "a place"}</span>}
         {row.byHand && (
           <button className="efx-mini" aria-label={`Reset control point ${row.point}`} title="Back to where it was" onClick={() => set(null)}>
             <RotateCcw size={13} />

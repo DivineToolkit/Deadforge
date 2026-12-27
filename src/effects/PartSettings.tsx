@@ -42,7 +42,7 @@ function Value({ value, unit, textures }: { value: Shown; unit?: Unit; textures:
     case "gradient":
       return (
         <>
-          <span className="efx-gradient" role="img" aria-label={`Colours: ${value.stops.map(([, c]) => c.slice(0, 3).join(" ")).join(", then ")}`}>
+          <span className="efx-gradient" role="img" aria-label={`Colors: ${value.stops.map(([, c]) => c.slice(0, 3).join(" ")).join(", then ")}`}>
             <i style={{ background: cssGradient(value.stops) }} />
           </span>
           {value.from && <span className="muted">by {value.from}</span>}

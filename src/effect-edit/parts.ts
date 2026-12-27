@@ -69,7 +69,7 @@ export function snapshotText(cls: string, { point, made_by, chosen_at }: Snapsho
 /** What a control point is read as. */
 export function neededAs(n: Pick<Need, "is_value" | "is_place" | "is_snapshot">): string {
   if (n.is_snapshot) return n.is_place ? "A place and the points of a snapshot" : "The points of a snapshot";
-  return n.is_value ? "Numbers or a colour" : "A place";
+  return n.is_value ? "Numbers or a color" : "A place";
 }
 
 /** Where a control point has it from. */

@@ -211,8 +211,8 @@ pub fn hide(state: &State<AppState>, paths: Vec<String>, job: &dyn Progress) -> 
     Ok(out)
 }
 
-const GONE: &str = "Neither the game nor your mod has this effect any more, so its colours cannot be made anew. Nothing was changed.";
-const OLD: &str = "This effect was recolored with an older version of Deadforge. Choose its colour once more, then repeat this. Nothing was changed.";
+const GONE: &str = "Neither the game nor your mod has this effect any more, so its colors cannot be made anew. Nothing was changed.";
+const OLD: &str = "This effect was recolored with an older version of Deadforge. Choose its color once more, then repeat this. Nothing was changed.";
 pub const MEANWHILE: &str = "Something else changed it at the same moment. Try again.";
 
 /// Changes the look of these effects, each by itself: one that fails says why and stays as it was. They are kept all at

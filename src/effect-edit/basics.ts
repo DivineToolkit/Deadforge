@@ -10,25 +10,25 @@ const FIELDS: Record<string, [field: string, label: string][]> = {
   C_OP_InstantaneousEmitter: [["m_nParticlesToEmit", "Amount"]],
   C_OP_ContinuousEmitter: [["m_flEmitRate", "Amount a second"], ["m_flEmissionDuration", "Keeps coming for"]],
   C_OP_MaintainEmitter: [["m_nParticlesToMaintain", "Amount"]],
-  C_INIT_RandomColor: [["m_ColorMin", "Colour from"], ["m_ColorMax", "Colour to"]],
+  C_INIT_RandomColor: [["m_ColorMin", "Color from"], ["m_ColorMax", "Color to"]],
   C_INIT_CreateWithinSphereTransform: [["m_fRadiusMax", "Starts within"], ["m_fSpeedMin", "Speed from"], ["m_fSpeedMax", "Speed to"]],
   C_INIT_RingWave: [["m_flInitialRadius", "Ring size"], ["m_flInitialSpeedMin", "Speed from"], ["m_flInitialSpeedMax", "Speed to"]],
-  C_OP_ColorInterpolate: [["m_ColorFade", "Colour later"]],
+  C_OP_ColorInterpolate: [["m_ColorFade", "Color later"]],
   C_OP_InterpolateRadius: [["m_flStartScale", "Size at the start, times"], ["m_flEndScale", "Size at the end, times"]],
-  C_OP_RenderSprites: [["m_flOverbrightFactor", "Brightness"], ["m_flRadiusScale", "Drawn size, times"], ["m_vecColorScale", "Colour tint"]],
-  C_OP_RenderRopes: [["m_flOverbrightFactor", "Brightness"], ["m_flRadiusScale", "Drawn size, times"], ["m_vecColorScale", "Colour tint"]],
-  C_OP_RenderTrails: [["m_flOverbrightFactor", "Brightness"], ["m_flRadiusScale", "Drawn size, times"], ["m_vecColorScale", "Colour tint"]],
+  C_OP_RenderSprites: [["m_flOverbrightFactor", "Brightness"], ["m_flRadiusScale", "Drawn size, times"], ["m_vecColorScale", "Color tint"]],
+  C_OP_RenderRopes: [["m_flOverbrightFactor", "Brightness"], ["m_flRadiusScale", "Drawn size, times"], ["m_vecColorScale", "Color tint"]],
+  C_OP_RenderTrails: [["m_flOverbrightFactor", "Brightness"], ["m_flRadiusScale", "Drawn size, times"], ["m_vecColorScale", "Color tint"]],
 };
 /** Parts that write one value of the particle: what each value is to a creator. */
 const WRITES: Record<string, string> = { C_INIT_InitFloat: "m_InputValue", C_INIT_InitVec: "m_InputValue" };
-const VALUES: Record<number, string> = { 1: "Lifetime", 3: "Size", 5: "Turning speed", 6: "Colour", 7: "Opacity" };
+const VALUES: Record<number, string> = { 1: "Lifetime", 3: "Size", 5: "Turning speed", 6: "Color", 7: "Opacity" };
 /** What the emitter gives every particle when no part does. */
 const CONSTANTS: [field: string, attribute: number][] = [
   ["m_ConstantColor", 6],
   ["m_flConstantRadius", 3],
   ["m_flConstantLifespan", 1],
 ];
-const ORDER = ["Colour", "Size", "Amount", "Keeps", "Lifetime", "Speed", "Brightness"];
+const ORDER = ["Color", "Size", "Amount", "Keeps", "Lifetime", "Speed", "Brightness"];
 
 /** Parts whose settings `basicsOf` needs. */
 export const basicParts = (doc: Doc): { on: On; class: string }[] =>

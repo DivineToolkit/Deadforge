@@ -242,7 +242,7 @@ function Body({ doc, edit, info, others, say, tell, choose, placed, add }: { doc
         </p>
       ))}
       {doc.hidden && <p className="fxe-note">This emitter is hidden on the Recolor page, so nothing of it is drawn. Your changes are kept.</p>}
-      {doc.recolored && <p className="fxe-note">The Recolor page changed its colours. That lies on top of what you change here: the stage shows both.</p>}
+      {doc.recolored && <p className="fxe-note">The Recolor page changed its colors. That lies on top of what you change here: the stage shows both.</p>}
       <Newer doc={doc} />
       <Problems problems={doc.problems} doc={doc} />
       <Changes doc={doc} />

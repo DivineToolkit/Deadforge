@@ -40,7 +40,7 @@ export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that
 
 /** What a point is to the emitter. */
 export function needText(n: CopyNeed): string {
-  const what = n.is_color ? "a colour" : n.is_value ? "a number" : "a place";
+  const what = n.is_color ? "a color" : n.is_value ? "a number" : "a place";
   // A number says little without the setting it is for.
   const by = [...new Set(n.by.map(([c, f]) => (n.is_value && !n.is_color ? `${fieldName(f.split(".").pop()!)}” of “${plainName(c)}` : plainName(c))))];
   return `${what}${by.length ? `, for ${by.slice(0, 2).map((b) => `“${b}”`).join(" and ")}${by.length > 2 ? ` and ${by.length - 2} more` : ""}` : ""}`;
@@ -99,7 +99,7 @@ export function fixText(n: CopyNeed, fix: Fix, into: string, fixes: Record<numbe
 export function choicesOf(n: CopyNeed): { id: string; label: string; fix: Fix }[] {
   return [
     { id: "same", label: `Control point ${n.point}, as it is`, fix: { fix: "same" } },
-    ...(n.fixed ? [{ id: "fixed", label: n.is_color ? "Always this colour" : n.is_value ? "Always these numbers" : "A fixed place", fix: { fix: "fixed", value: n.fixed } as Fix }] : []),
+    ...(n.fixed ? [{ id: "fixed", label: n.is_color ? "Always this color" : n.is_value ? "Always these numbers" : "A fixed place", fix: { fix: "fixed", value: n.fixed } as Fix }] : []),
     ...n.others.map((to) => ({ id: `to ${to}`, label: to === 0 ? "The place of the effect" : `Control point ${to} instead`, fix: { fix: "renumber", to } as Fix })),
   ];
 }

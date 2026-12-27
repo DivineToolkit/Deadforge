@@ -60,7 +60,7 @@ export const isEnded = (use: Use | null) => use?.ends === "full" || use?.ends ==
 /** What the effect gets there. `use`: how the ability plays the old one, null when nobody knows; `end`: the end it is given. */
 export function standInText(c: StandIn, use: Use | null, end: End | null = null): { text: string; ok: boolean }[] {
   const out = c.points.map((p) => {
-    const what = p.is_value ? "a number or colour" : "a place";
+    const what = p.is_value ? "a number or color" : "a place";
     const set = use?.sets.find((s) => s.point === p.point);
     if (p.given === "fits") return { ok: true, text: `Control point ${p.point}: ${set ? `the game sets it to ${set.what}` : "the old effect gets it too"}.` };
     if (p.given === "other") return { ok: false, text: `Control point ${p.point}: yours reads ${what} there, and the old effect ${p.is_value ? "a place" : "numbers"}. That part may look wrong.` };

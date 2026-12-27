@@ -33,7 +33,7 @@ export const RULES: Rule[] = [
   [/last part of the number they are sorted by/, "same", "Which layer lies on top follows the game's own rules, but part of that was not checked in the game."],
   [/lies over the others is worked out|does not sort its sprites|changes only what is under|takes its turn among the others|lie before or behind it as sprites do|very same place/, "same", "Which layer lies on top follows the game's own rules, but was not compared with the game for this effect."],
   [/outline is left out while/, "maybe", "Its outline is left out here. The game may draw one."],
-  [/its solid outline is read/, "maybe", "Its outline was not compared with the game, and its colour can be wrong."],
+  [/its solid outline is read/, "maybe", "Its outline was not compared with the game, and its color can be wrong."],
   [/it goes by the camera/, "maybe", "It changes with where you look from. In the game a player looks from somewhere else."],
   [/here nothing hides that point/, "maybe", "In the game part of it gets weaker when something hides the point it watches. Here that point is always seen."],
   [/the wind of a map is not here/, "maybe", "Wind on a map can push its particles. There is none here."],
@@ -57,7 +57,7 @@ export const RULES: Rule[] = [
   [/animation does not play|as it was built, not as it moves|moves only its bones|surface does not shake/, "differs", "Its model does not move or change as it does in the game.", IN_GAME],
   [/stays behind: it is the hero|drawn as the hero, and none/, "differs", "Part of it needs a hero, and nobody stands here.", "Pick a hero on the right."],
   [/ is not drawn: |names no material|cannot be read|that model/, "differs", "A texture, material or model it needs could not be read, so part of it is invisible.", "Check that the file is in the game or in your mod."],
-  [/can cloak it|give it another colour/, "maybe", "The game can cloak or recolour its model while something works on the hero. Here it keeps its own look."],
+  [/can cloak it|give it another color/, "maybe", "The game can cloak or recolor its model while something works on the hero. Here it keeps its own look."],
   [/keeps its own material always wears/, "maybe", "Part of its model may change its look in the game. Here it keeps the first one.", IN_GAME],
   [/outline is not drawn|texture of details is not drawn|does not bend what|first skin|all of it is drawn at once|only the first \d+ of its/, "differs", "Part of its surface is drawn more simply than in the game.", IN_GAME],
   [/the path its bolt takes/, "differs", "In the game its lightning follows a bend or ends elsewhere. Here it goes straight from end to end.", IN_GAME],
@@ -127,7 +127,7 @@ function ofPoints(points: PointUse[], unstarted: boolean): Remark[] {
 
 /** Why sprites are left out. */
 export const brokenText = (hasPoints: boolean) =>
-  `Some particles are left out: their colour or direction cannot be worked out here.${hasPoints ? " That happens when a control point stands at zero: give it another place on the right." : ""}`;
+  `Some particles are left out: their color or direction cannot be worked out here.${hasPoints ? " That happens when a control point stands at zero: give it another place on the right." : ""}`;
 
 const SPECK: Remark = { look: "maybe", text: "It is only a speck from where the game shows it, so its look cannot be judged here.", todo: IN_GAME, detail: ["The game fades it or cuts it off close up."] };
 

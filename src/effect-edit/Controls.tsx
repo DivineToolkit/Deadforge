@@ -148,7 +148,7 @@ export function ColorField({ label, value, set }: { label: string; value: Color;
   };
   return (
     <span className="fxe-color">
-      <button className="fxe-swatch" aria-expanded={open} aria-label={`${label}: ${shown.slice(0, 3).join(", ")}. Choose another colour`} onClick={() => setOpen(!open)}>
+      <button className="fxe-swatch" aria-expanded={open} aria-label={`${label}: ${shown.slice(0, 3).join(", ")}. Choose another color`} onClick={() => setOpen(!open)}>
         <i style={{ background: cssColor(rgba(shown)) }} />
         {shown.slice(0, 3).join(", ")}
       </button>
@@ -163,17 +163,17 @@ function Gradient({ label, stops, set }: { label: string; stops: Stop[]; set: Pu
   const last = stops[stops.length - 1];
   return (
     <span className="fxe-stack">
-      <span className="efx-gradient" role="img" aria-label={`${label}: ${stops.length} colours`}>
+      <span className="efx-gradient" role="img" aria-label={`${label}: ${stops.length} colors`}>
         <i style={{ background: cssGradient(stops.map((s) => [s.position, rgba(s.color)])) }} />
       </span>
       {stops.map((s, i) => (
         <span className="fxe-line" key={i}>
-          <Num label={`${label}, place of colour ${i + 1}`} tag="at" value={s.position} set={(v) => change(i, { position: v })} />
-          <ColorField label={`${label}, colour ${i + 1}`} value={s.color} set={(color) => change(i, { color })} />
-          {stops.length > 1 && <Small label={`Remove colour ${i + 1}`} icon={<X size={12} />} act={() => set(stops.filter((_, k) => k !== i))} />}
+          <Num label={`${label}, place of color ${i + 1}`} tag="at" value={s.position} set={(v) => change(i, { position: v })} />
+          <ColorField label={`${label}, color ${i + 1}`} value={s.color} set={(color) => change(i, { color })} />
+          {stops.length > 1 && <Small label={`Remove color ${i + 1}`} icon={<X size={12} />} act={() => set(stops.filter((_, k) => k !== i))} />}
         </span>
       ))}
-      <Add text="Add a colour" act={() => set([...stops, { position: 1, color: last?.color ?? [255, 255, 255, 255] }])} />
+      <Add text="Add a color" act={() => set([...stops, { position: 1, color: last?.color ?? [255, 255, 255, 255] }])} />
     </span>
   );
 }
@@ -385,7 +385,7 @@ function VecFields({ label, v, set, particle }: { label: string; v: VecInput; se
       return (
         <>
           <Gradient label={label} stops={v.stops} set={(stops) => set({ ...v, stops })} />
-          <span className="muted">{sourceName(v.input.source)} chooses the colour, going</span>
+          <span className="muted">{sourceName(v.input.source)} chooses the color, going</span>
           <Range label={`${label}, going`} value={v.range} set={(range) => set({ ...v, range })} />
         </>
       );
