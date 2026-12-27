@@ -17,7 +17,7 @@ import { Boxes, Check, ImageUp, ChevronRight, Copy, Download, Droplet, Undo2, Fo
 import FileThumb from "../components/FileThumb";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { filesToVpk, toFolder } from "../lib/extract";
-import { noted, wasCancelled } from "../lib/jobs";
+import { blame, noted, wasCancelled } from "../lib/jobs";
 import { latest, listReplies } from "../lib/latest";
 import { reloadedText, withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
@@ -350,7 +350,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       const n = await editCall("extract_entries", { paths, outDir: out });
       setStatus(`Extracted ${n} file(s) to ${out}`);
     } catch (e) {
-      if (!wasCancelled(e)) return setStatus(`Error: ${e}`);
+      if (!wasCancelled(e)) return blame("extract", e), setStatus(`Error: ${e}`);
       noted("extract");
       setStatus(EXTRACT_CANCELLED);
     }

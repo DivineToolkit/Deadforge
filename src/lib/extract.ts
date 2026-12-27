@@ -2,7 +2,7 @@
 import { call, showError } from "./call";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fmtSize } from "../components/fileTypes";
-import { noted, wasCancelled } from "./jobs";
+import { blame, noted, wasCancelled } from "./jobs";
 import { packNotes } from "./pack";
 import { toast } from "./toast";
 
@@ -30,7 +30,10 @@ export async function toVpk(name: string, run: (output: string) => Promise<VpkOu
       toast("Nothing to extract: the mod has no changes");
     }
     // The job strip says it was cancelled.
-    else if (!wasCancelled(e)) showError(e, "Could not extract");
+    else if (!wasCancelled(e)) {
+      blame(kind, e);
+      showError(e, "Could not extract");
+    }
     return null;
   }
 }
@@ -49,7 +52,10 @@ export async function toFolder(run: (dir: string) => Promise<string>): Promise<s
     toast(text);
     return text;
   } catch (e) {
-    if (!wasCancelled(e)) showError(e, "Could not extract");
+    if (!wasCancelled(e)) {
+      blame("extract", e);
+      showError(e, "Could not extract");
+    }
     return null;
   }
 }

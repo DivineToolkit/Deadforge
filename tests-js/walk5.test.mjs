@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { reduce, unsaid } from "../src/lib/jobs.ts";
+import { blamed, isShown, reduce, stateText, unsaid } from "../src/lib/jobs.ts";
 
 const source = (p) => readFileSync(new URL("../src/" + p, import.meta.url), "utf8");
 const ev = (id, kind, outcome) => ({ id, kind, done: 0, total: 1, item: "", over: !!outcome, outcome });
@@ -13,4 +13,20 @@ test("an extract of a mod with nothing of its own is said once, and is no failur
   const lib = source("lib/extract.ts");
   assert.match(lib, /kind === "pack" && empty\(e\)\) \{\s+noted\(kind, "failed"\);\s+toast\("Nothing to extract: the mod has no changes"\);/);
   assert.match(source("components/SideTools.tsx"), /editCall\("pack_vpk"[^\n]*\), "pack"\)/);
+});
+
+test("a failed row carries its reason, whether the event or the answer comes first", () => {
+  const why = "the VPK would pass 3.5 GB";
+  const [after] = blamed(run([ev(1, "extract", "failed")]), "extract", why);
+  assert.equal(stateText(after), "Extract failed: the VPK would pass 3.5 GB");
+  assert.equal(isShown(after, 9000), true);
+  // The answer first: the running job keeps the reason for its end.
+  const early = blamed(run([ev(2, "extract")]), "extract", why);
+  assert.equal(stateText(early[0]), "Extract running.");
+  assert.equal(stateText(reduce(early, ev(2, "extract", "failed"), 0)[0]), "Extract failed: " + why);
+  // A reason goes to one job, and never to one that did well.
+  const two = blamed(run([ev(3, "extract", "done"), ev(4, "extract", "failed"), ev(5, "extract")]), "extract", why);
+  assert.deepEqual(two.map((j) => j.reason), [undefined, why, undefined]);
+  for (const file of ["lib/extract.ts", "components/GameTest.tsx", "pages/Browser.tsx", "pages/Voicelines.tsx", "pages/Library.tsx", "pages/Animations.tsx"])
+    assert.match(source(file), /blame\(/, file);
 });

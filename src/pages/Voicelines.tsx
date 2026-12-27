@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invokeGroup, useExternalEdits } from "../lib/edits";
 import { editCall } from "../lib/editCall";
 import { packNotes } from "../lib/pack";
-import { wasCancelled } from "../lib/jobs";
+import { blame, wasCancelled } from "../lib/jobs";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -251,7 +251,10 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       });
     } catch (e) {
       if (wasCancelled(e)) setNote({ ok: true, text: "Pack cancelled." });
-      else fail(e);
+      else {
+        blame("pack", e);
+        fail(e);
+      }
     } finally {
       setBusy(false);
     }

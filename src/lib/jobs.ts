@@ -27,13 +27,15 @@ export type Job = {
   state: "running" | Outcome;
   /** Cancel was pressed. */
   stopping: boolean;
+  /** Why it failed, as the command answered. */
+  reason?: string;
   since: number;
   endedAt: number | null;
 };
 
 /** A shorter job never shows a bar. */
 export const SHOW_AFTER = 400;
-const LINGER: Record<Outcome, number> = { done: 1500, ended: 1500, failed: 5000, cancelled: 5000 };
+const LINGER: Record<Outcome, number> = { done: 1500, ended: 1500, failed: 10000, cancelled: 5000 };
 
 /** The command of a job answers this when it was cancelled. */
 export const wasCancelled = (e: unknown) => String(e) === "Cancelled.";
@@ -57,7 +59,9 @@ export const countLabel = (j: Job) => countText(j.done, j.total) || (j.kind === 
 export const percent = (done: number, total: number) => (total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : null);
 
 export const stateText = (j: Job) =>
-  `${jobName(j.kind)} ${{ running: "running", done: "done", ended: "finished", failed: "failed", cancelled: "cancelled" }[j.state]}.`;
+  j.state === "failed" && j.reason
+    ? `${jobName(j.kind)} failed: ${j.reason}`
+    : `${jobName(j.kind)} ${{ running: "running", done: "done", ended: "finished", failed: "failed", cancelled: "cancelled" }[j.state]}.`;
 
 const end = (j: Job, state: Outcome, now: number): Job => ({ ...j, state, item: "", endedAt: j.endedAt ?? now });
 
@@ -101,6 +105,16 @@ export function nextChange(jobs: Job[], now: number): number | null {
 /** `jobs` without those of `kind` that ended as `state`. */
 export const unsaid = (jobs: Job[], kind: string, state: "cancelled" | "failed" = "cancelled") => jobs.filter((j) => !(j.kind === kind && j.state === state));
 
+/**
+ * The last event says only that a job failed: gives the reason to the failed job of `kind`, or to the
+ * running one when that event is still to come.
+ */
+export function blamed(jobs: Job[], kind: string, reason: string): Job[] {
+  const mine = jobs.filter((j) => j.kind === kind && !j.reason);
+  const job = mine.find((j) => j.state === "failed") ?? mine.filter((j) => j.state === "running").pop();
+  return job ? jobs.map((j) => (j === job ? { ...j, reason } : j)) : jobs;
+}
+
 let all: Job[] = [];
 let shown: Job[] = [];
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -136,6 +150,9 @@ export const useJobs = () => useSyncExternalStore(subscribe, () => shown);
 
 /** A page said itself how the job ended: the strip does not say it again. */
 export const noted = (kind: string, state?: "cancelled" | "failed") => set(unsaid(all, kind, state));
+
+/** A command that is a job answered with an error. */
+export const blame = (kind: string, e: unknown) => set(blamed(all, kind, String(e)));
 
 const patch = (id: number, change: (j: Job) => Job) => set(all.map((j) => (j.id === id ? change(j) : j)));
 

@@ -128,7 +128,7 @@ test("the voice page tells a cancel from an error", () => {
 test("a cancelled reading of the animations is no error and can be tried again", () => {
   assert.equal(jobName("animations"), "Read animations");
   const page = readFileSync(new URL("../src/pages/Animations.tsx", import.meta.url), "utf8");
-  assert.match(page, /setErr\(wasCancelled\(e\) \? READ_CANCELLED : String\(e\)\)/);
+  assert.match(page, /setErr\(wasCancelled\(e\) \? READ_CANCELLED : String\(e\)\);/);
   // Every path that reads the heroes goes through it.
   assert.doesNotMatch(page, /(reload|loadHeroes)\(\)[^;]*setErr\(String/);
   assert.match(page, /stopped \? <p className="muted">\{err\} \{tryAgain\}<\/p>/);
@@ -151,7 +151,7 @@ test("a cancel the page noted leaves the strip", () => {
   assert.deepEqual(unsaid(jobs, "extract").map((j) => j.id), [2, 3]);
   const page = readFileSync(new URL("../src/pages/Browser.tsx", import.meta.url), "utf8");
   const extract = page.slice(page.indexOf("async function extractPaths"), page.indexOf("const searching ="));
-  assert.match(extract, /if \(!wasCancelled\(e\)\) return setStatus\(`Error: \$\{e\}`\);\s+noted\("extract"\);\s+setStatus\(EXTRACT_CANCELLED\);/);
+  assert.match(extract, /if \(!wasCancelled\(e\)\) return blame\("extract", e\), setStatus\(`Error: \$\{e\}`\);\s+noted\("extract"\);\s+setStatus\(EXTRACT_CANCELLED\);/);
   assert.doesNotMatch(extract, /Extracting…/);
 });
 

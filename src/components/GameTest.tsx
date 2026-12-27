@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { setStartsGame, startsGame, watchStartsGame } from "../lib/startChoice";
 import { bringBack, saveEdits, useEditState } from "../lib/edits";
 import { editCall } from "../lib/editCall";
-import { wasCancelled } from "../lib/jobs";
+import { blame, wasCancelled } from "../lib/jobs";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
@@ -74,6 +74,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
         text: `Exported ${r.path} (${fileCount(r.files)}, ${r.edited} edited, ${mb(r.bytes)}).${packNotes(r)} In Deadlock Mod Manager: Add Local Mod, drop this zip in, give it a name.`,
       });
     } catch (e) {
+      if (!wasCancelled(e)) blame("export", e);
       setNote(wasCancelled(e) ? { ok: true, text: "Export cancelled." } : { ok: false, text: String(e) });
     } finally {
       setBusy(false);
@@ -89,6 +90,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       setNote({ ok: true, text: installedText(r, name) + (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : "") });
       void load();
     } catch (e) {
+      if (!wasCancelled(e)) blame("test", e);
       setNote(wasCancelled(e) ? { ok: true, text: "Test in game cancelled." } : { ok: false, text: String(e) });
     } finally {
       setBusy(false);

@@ -1804,7 +1804,7 @@ div.hs-bg { display: grid; place-items: center; }
 /* Running jobs, below the page: it takes room of its own and covers nothing. */
 .jobbar { flex: none; max-height: 96px; overflow-y: auto; border-top: 1px solid var(--line); background: var(--panel); padding: 3px 12px; font-size: 12.5px; }
 .jobbar-row { display: flex; align-items: center; gap: 10px; min-height: 28px; white-space: nowrap; }
-.jobbar-row.failed { color: var(--bad); }
+.jobbar-row.failed { color: var(--bad); white-space: normal; }
 .jobbar-row.done { color: var(--ok); }
 .jobbar-bar { flex: 0 1 180px; min-width: 60px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .jobbar-bar i { display: block; height: 100%; background: var(--accent); transition: width .15s linear; }
