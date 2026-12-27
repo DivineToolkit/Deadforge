@@ -15,6 +15,7 @@ import EffectList from "../effects/EffectList";
 import EffectParts from "../effects/EffectParts";
 import EffectPoints from "../effects/EffectPoints";
 import EffectReport, { EffectBadge, Facts } from "../effects/EffectReport";
+import { tagNote } from "../effects/remarks";
 import EffectStage from "../effects/EffectStage";
 import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
@@ -488,6 +489,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           )}
           <EffectTree
             root={tree}
+            note={play && !fault ? tagNote(play, word, "system") : null}
             hero={hero}
             place={place}
             busy={busy}
@@ -508,7 +510,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               {play.session != null && <EffectPoints info={play} hand={hand} setHand={setHand} />}
               {info && (
                 <div className="efx-parts">
-                  <EffectParts info={info} edit={{ off, setOff, shown, setShown }} find={setSearch} />
+                  <EffectParts info={info} note={fault ? null : tagNote(info, word, "part")} edit={{ off, setOff, shown, setShown }} find={setSearch} />
                 </div>
               )}
               {info && <Facts info={info} />}

@@ -116,6 +116,12 @@ fn looks_at_point(file: &ParticleFile, index: usize) -> bool {
 /// Classes that ask where the camera is.
 const WATCHING: [&str; 3] = ["C_OP_ControlPointToRadialScreenSpace", "C_OP_DecayOffscreen", "C_OP_RenderScreenVelocityRotate"];
 
+/// What runs as in the game, but goes by something that is not the same here.
+const LEFT_OPEN: [(&[&str], &str); 2] = [
+    (&WATCHING, "it goes by the camera, and here that is the one of this picture, not a player's"),
+    (&["C_OP_ExternalWindForce"], "the wind of a map is not here"),
+];
+
 /// A renderer that draws, with what the page needs of its settings.
 pub(crate) struct Drawer {
     pub index: usize,
@@ -311,6 +317,12 @@ impl Program {
                 engine::State::Missing(r @ engine::Reason::Dropped) => (PartState::Off, vec![reason(r)]),
                 engine::State::Missing(r) => (PartState::Missing, vec![reason(r)]),
                 _ => (PartState::About, vec!["how well it runs is not known to the preview yet".into()]),
+            };
+            let (state, reasons) = match LEFT_OPEN.iter().find(|(classes, _)| classes.contains(&f.class.as_str())) {
+                Some((_, why)) if matches!(state, PartState::Exact | PartState::Unsure | PartState::About) => {
+                    (if state == PartState::Exact { PartState::Unsure } else { state }, reasons.into_iter().chain([(*why).to_owned()]).collect())
+                }
+                _ => (state, reasons),
             };
             let (state, reasons) = if f.disabled { (PartState::Off, vec!["it is turned off in the file".into()]) } else { (state, reasons) };
             Part { index, class: f.class.clone(), state, reasons, runs: Runs::Always, settings: Vec::new() }

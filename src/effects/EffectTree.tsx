@@ -17,7 +17,7 @@ const PLAYS = {
 
 /** "5 exact, 1 missing" */
 function parts({ counts: n }: Node): string {
-  const all = [n.exact && `${n.exact} exact`, n.about && `${n.about} about right`, n.unsure && `${n.unsure} cannot say`, n.missing && `${n.missing} missing`].filter(Boolean);
+  const all = [n.exact && `${n.exact} exact`, n.about && `${n.about} about right`, n.unsure && `${n.unsure} not compared`, n.missing && `${n.missing} missing`].filter(Boolean);
   return all.join(", ") || "no parts that run";
 }
 
@@ -32,6 +32,8 @@ function Alive({ live, system }: { live: Live<number[]>; system: number }) {
 
 type Props = {
   root: Node;
+  /** How the tags go with the verdict. */
+  note: string | null;
   /** Who the effect belongs to. */
   hero?: string;
   /** The system that is open on its own. */
@@ -46,7 +48,7 @@ type Props = {
   take: (t: Taken) => void;
 };
 
-export default function EffectTree({ root, hero, place, busy, open, together, parents, openPath, take }: Props) {
+export default function EffectTree({ root, note, hero, place, busy, open, together, parents, openPath, take }: Props) {
   const rows = rowsOf(root);
   const here = placeKey(place);
   return (
@@ -56,6 +58,7 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
         {hero && <span className="efx-hero">{hero}</span>}
       </h3>
       {rows.length > 1 && <p className="muted small">{together?.only.length ? "All play, and only this part is seen. Click another to see that alone." : together ? "All play together. The eye hides a system, the headphones leave only it." : "The game starts these with the effect. Click one to see it alone."}</p>}
+      {note && <p className="muted small">{note}</p>}
       <ul className="efx-tree" aria-label="Systems of this effect">
         {rows.map(({ node, place: at }) => {
           const key = placeKey(at);

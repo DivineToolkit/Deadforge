@@ -799,6 +799,15 @@ mod tests {
             let at: Vec<f32> = at.map(|v| (v * 100.0).round() / 100.0).to_vec();
             assert_eq!(put(class, field, steps(), wide(), point), (at, told), "{class} {field} {point}");
         }
+        let guard = of(
+            &script(
+                "x",
+                vec![],
+                vec![("m_One", object(vec![("_class", text("modifier_unicorn_prismatic_guard")), ("m_ShieldParticle", text("particles/a.vpcf"))]))],
+            ),
+            "particles/a.vpcf_c",
+        );
+        assert!(guard.sets.iter().any(|s| s.point == 3 && s.what.is_empty() && !s.sure), "worked out, not read");
         assert_eq!(put("modifier_citadel_bullet_flurry", "m_strParticleEffect", radius(), vec![], 1), (vec![2.0; 3], "read"));
         for (class, field, point) in [
             ("ability_guided_arrow", "m_GuidedArrowChannelParticle", 3),
@@ -859,8 +868,8 @@ mod tests {
         let radii = || vec![("m_flParticleRadius", Value::Double(1.5)), ("m_flTriggerRadius", Value::Int(10)), ("m_flPhysicsRadius", Value::Int(0))];
         assert_eq!(at(&flies("citadel_projectile", radii()), 2), [Some(1.5), Some(10.0), Some(0.0)]);
         assert_eq!(at(&flies("projectile_necro_zombiewall_projectile", vec![]), 5), [Some(5.0), Some(6.0), Some(90.0)]);
-        let knight = flies("citadel_tracked_projectile", radii());
-        assert!(knight.whole && at(&knight, 5)[0] == Some(1.0) && at(&knight, 3) == [Some(0.0); 3]);
+        let tracked = flies("citadel_tracked_projectile", radii());
+        assert!([3, 5].iter().all(|p| at(&tracked, *p) == [None; 3]), "only the client was read, and not of every class that flies as one");
         assert_eq!(at(&flies("baba_bubblingbrew_projectile", vec![]), 5), [Some(0.0); 3]);
         let gun = object(vec![
             ("m_flBulletRadius", Value::Int(8)),

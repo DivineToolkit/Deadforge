@@ -27,6 +27,7 @@ use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 /// What the engine draws for an entry that names no texture.
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
 const OUTLINE: &str = "its outline is read from the game's code and was not compared with the game";
+const SOLID_OUTLINE: &str = "its solid outline is read from the game's code and was not compared with the game, where it can be darker";
 const OUTLINE_IN_TURN: &str = "its outline is left out while it is put in order with sprites, and whether the game keeps it is not proven";
 const DETAILS: &str = "its texture of details is read from the game's shader and was not compared with the game";
 const SHAKES: &str = "how its surface shakes is read from the game's shader and was not compared with the game";
@@ -102,7 +103,8 @@ fn snapshot(path: &str, files: &dyn Files) -> Option<Snapshot> {
 /// What of these surfaces was never seen beside the game.
 fn uncompared<'a, S: Iterator<Item = &'a Surface>>(surfaces: impl Fn() -> S, in_turn: bool) -> impl Iterator<Item = &'static str> {
     let there = [
-        (surfaces().any(|s| s.outline.is_some()), if in_turn { OUTLINE_IN_TURN } else { OUTLINE }),
+        (surfaces().any(|s| s.outline.as_ref().is_some_and(|o| in_turn || !o.solid)), if in_turn { OUTLINE_IN_TURN } else { OUTLINE }),
+        (!in_turn && surfaces().any(|s| s.outline.as_ref().is_some_and(|o| o.solid)), SOLID_OUTLINE),
         (surfaces().any(|s| s.details.is_some()), DETAILS),
         (surfaces().any(|s| s.jitter.is_some()), SHAKES),
     ];
@@ -1208,6 +1210,8 @@ mod tests {
         let npr = ("F_USE_NPR_LIGHTING", 1);
         assert_eq!(of(&[], false), Vec::<&str>::new());
         assert_eq!([of(&[npr], false), of(&[npr], true)], [vec![OUTLINE], vec![OUTLINE_IN_TURN]]);
+        let solid = ("F_SOLID_COLOR_OUTLINE", 1);
+        assert_eq!([of(&[npr, solid], false), of(&[npr, solid], true)], [vec![SOLID_OUTLINE], vec![OUTLINE_IN_TURN]]);
         assert_eq!(of(&[("F_DETAIL", 1), ("F_JITTER_VERTICES", 1)], false), [DETAILS, SHAKES]);
     }
 

@@ -347,6 +347,8 @@ fn what_goes_by_the_camera_knows_where_it_is() {
     all.push(("m_Operators", arr(vec![class("C_OP_DecayOffscreen", vec![("m_flOffscreenTime", num(0.0))])])));
     let mut e = open(files(all));
     assert!(e.info.watches && !open(files(burst(3, GLOW))).info.watches);
+    let part = e.info.lists.iter().flat_map(|l| &l.parts).find(|p| p.class == "C_OP_DecayOffscreen").unwrap();
+    assert!(part.state == PartState::Unsure && part.reasons.iter().any(|r| r.contains("goes by the camera")) && !e.info.exact, "{part:?}");
     let s = e.play().unwrap().unwrap();
     let alive = |forward| {
         s.look(Camera { eye: [200.0, 0.0, 0.0], forward, up: [0.0, 0.0, 1.0], wide: [1.0; 2] });

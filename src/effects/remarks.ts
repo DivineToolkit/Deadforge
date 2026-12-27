@@ -21,7 +21,7 @@ export const LOOK: Record<Look, string> = { differs: "You will see a difference"
 const IN_GAME = "Try it in the game before you rely on this part.";
 const PLACE = "Set them under Control points on the right.";
 
-const OUTLINE = /its outline is read|outline is left out while/;
+const OUTLINE = /its outline is read|its solid outline is read|outline is left out while/;
 
 type Rule = [RegExp, Look, string, string?];
 /** The first that fits a reason of the backend counts. */
@@ -33,6 +33,9 @@ export const RULES: Rule[] = [
   [/last part of the number they are sorted by/, "same", "Which layer lies on top follows the game's own rules, but part of that was not checked in the game."],
   [/lies over the others is worked out|does not sort its sprites|changes only what is under|takes its turn among the others|lie before or behind it as sprites do|very same place/, "same", "Which layer lies on top follows the game's own rules, but was not compared with the game for this effect."],
   [/outline is left out while/, "maybe", "Its outline is left out here. The game may draw one."],
+  [/its solid outline is read/, "maybe", "Its outline was not compared with the game, and its colour can be wrong."],
+  [/it goes by the camera/, "maybe", "It changes with where you look from. In the game a player looks from somewhere else."],
+  [/the wind of a map is not here/, "maybe", "Wind on a map can push its particles. There is none here."],
   [OUTLINE, "maybe", "Its outline was not compared with the game."],
   [/texture of details is read|surface shakes is read/, "maybe", "Its fine surface pattern or its shaking was not compared with the game."],
   [/put in order by the box/, "maybe", "Where its model is seen through, another layer may lie on top once the model moves."],
@@ -92,11 +95,19 @@ function ofPoints(points: PointUse[]): Remark[] {
     part.length && `The game sets ${pointNames(part)}, and not all of what it puts there is known here.`,
   ].filter((d) => typeof d === "string") });
   const chosen = coded.filter((p) => p.code?.chosen);
-  const [unset, set] = [coded.filter((p) => p.code && !p.code.what), coded.filter((p) => !p.code || (p.code.what && !p.code.chosen))];
-  if (coded.length) out.push({ look: "same", text: "Its places and sizes are those that the ability gives it.", detail: [
-    set.length && `The ability's code sets ${pointNames(set)}${set.every((p) => p.code?.sure) ? "" : ", as far as that is known"}.`,
-    chosen.length && `In play ${pointNames(chosen)} change${chosen.length > 1 ? "" : "s"}. Here you see one case; move ${chosen.length > 1 ? "them" : "it"} on the right to see others.`,
-    unset.length && `${unset.every((p) => p.code?.sure) ? "Nothing in the game's code" : "No code that was found"} sets ${pointNames(unset)}, so ${unset.length > 1 ? "they stay" : "it stays"} at 0.`,
+  const [read, likely] = [coded.filter((p) => p.code?.sure && !p.code.chosen), coded.filter((p) => !p.code?.sure && !p.code?.chosen)];
+  const unset = (all: PointUse[]) => all.filter((p) => p.code && !p.code.what), set = (all: PointUse[]) => all.filter((p) => !p.code || p.code.what);
+  const stay = (all: PointUse[]) => `sets ${pointNames(all)}, so ${all.length > 1 ? "they stay" : "it stays"} at 0.`;
+  if (chosen.length) out.push({ look: "maybe", text: "Some of its places or sizes change in play. The preview picked one case, and that is what you see.", todo: PLACE, detail: [
+    `In play ${pointNames(chosen)} change${chosen.length > 1 ? "" : "s"}. Here you see one case; move ${chosen.length > 1 ? "them" : "it"} on the right to see others.`,
+  ] });
+  if (likely.length) out.push({ look: "maybe", text: "Some of its places or sizes are worked out, not read from the game, and can be wrong.", todo: PLACE, detail: [
+    set(likely).length && `What the ability's code puts in ${pointNames(set(likely))} is worked out from what the game does for this kind of use.`,
+    unset(likely).length && `No code that was found ${stay(unset(likely))}`,
+  ].filter((d) => typeof d === "string") });
+  if (read.length) out.push({ look: "same", text: "Its places and sizes are those that the ability gives it.", detail: [
+    set(read).length && `The ability's code sets ${pointNames(set(read))}.`,
+    unset(read).length && `Nothing in the game's code ${stay(unset(read))}`,
   ].filter((d) => typeof d === "string") });
   if (filed.length) out.push({ look: "maybe", text: "It plays as its file says. The game can move it or change its size.", detail: [`Its file sets ${pointNames(filed)}.`] });
   return out;
@@ -159,9 +170,26 @@ export function remarks(info: EffectInfo | JointInfo): Remark[] {
   }
   const kids = info.children.filter((c) => !c.disabled).length;
   const alone: Remark[] = kids ? [{ look: "differs", text: `You see one layer. The game plays ${kids === 1 ? "another" : `${kids} others`} with it.`, todo: "Pick “Together” above the picture.", detail: [`${kids} child effect${kids > 1 ? "s are" : " is"} not played with it.`] }] : [];
+  return joined([...ofTable(info), ...alone, ...ofHero(info.system), ...shared(info), ...ofParts(lowered(info)), ...ofSystem(info.system)]);
+}
+
+function lowered(info: EffectInfo | JointInfo): Lowered[] {
+  if ("members" in info) return info.lowered;
   const parts = info.lists.flatMap((l) => l.parts).filter((p) => p.state !== "exact" && p.state !== "off");
-  const lowered = parts.flatMap((p) => (p.reasons.length ? p.reasons : ["the preview does not run it as the game does"]).map((reason) => ({ class: p.class, state: p.state, reason, parts: 1 })));
-  return joined([...ofTable(info), ...alone, ...ofHero(info.system), ...shared(info), ...ofParts(lowered), ...ofSystem(info.system)]);
+  return parts.flatMap((p) => (p.reasons.length ? p.reasons : ["the preview does not run it as the game does"]).map((reason) => ({ class: p.class, state: p.state, reason, parts: 1 })));
+}
+
+const FEW = 3;
+/** How the tags of the systems or parts go with the verdict on the whole effect. */
+export function tagNote(info: EffectInfo | JointInfo, of: Verdict, each: "system" | "part"): string | null {
+  if (of === "exact" || of === "seeded") return null;
+  if (of === "edited") return `Each tag is for one ${each} alone, before your changes.`;
+  const lead = `Each tag is for one ${each} alone. The words at the top are for the whole effect.`;
+  if (of === "close" || (each === "part") === "members" in info) return lead;
+  const names = [...new Set(lowered(info).filter((l) => said(l.reason, l.state).look === "differs").map((l) => plainName(l.class)))];
+  if (!names.length) return `${lead} No ${each} is what differs here: the list at the top says what does.`;
+  const shown = names.length > FEW ? [...names.slice(0, FEW), `${names.length - FEW} more`] : names;
+  return `${lead} The parts that differ: ${words(shown)}. The list at the top says how, and what else does.`;
 }
 
 /** One word for what is seen: one system, or all together. Nothing changed by hand is ever called exact. `ended`: it is told to
