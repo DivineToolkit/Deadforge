@@ -46,3 +46,12 @@ test("showing an error", () => {
   showError(new CallError("No such file."), "Could not save");
   assert.deepEqual(toasts, ["No such file.", "Could not save: No such file."]);
 });
+
+test("no argument is added that the caller did not give", async () => {
+  const given = [];
+  const run = through(async (...all) => void given.push(all.length));
+  await run("a");
+  await run("b", {});
+  await run("c", {}, { headers: {} });
+  assert.deepEqual(given, [1, 2, 3]);
+});
