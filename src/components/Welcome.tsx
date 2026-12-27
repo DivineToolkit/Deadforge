@@ -4,7 +4,7 @@ import logoUrl from "../assets/logo.png";
 import { memory, setSettings, useSettings } from "../lib/settings";
 
 const PAGE_NAMES: Record<string, string> = {
-  home: "Home",
+  home: "Main menu",
   browser: "VPK Browser",
   voicelines: "Voicelines",
   vfx: "Recolor",
@@ -87,7 +87,7 @@ export default function Welcome({ onContinue, onNew }: { onContinue: () => void;
               <button className="welcome-choice" onClick={onNew}>
                 <Sparkles size={20} />
                 <b>New session</b>
-                <span>Start on Home with nothing open</span>
+                <span>Start on the main menu with nothing open</span>
               </button>
             </div>
           </>

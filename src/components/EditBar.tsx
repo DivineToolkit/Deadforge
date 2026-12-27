@@ -62,7 +62,7 @@ export default function EditBar({ epoch, opened }: { epoch: number; opened: bool
     window.addEventListener("df-toast", h);
     return () => window.removeEventListener("df-toast", h);
   }, []);
-  // The Undo and Redo buttons in the sidebar.
+  // The Undo and Redo buttons in the bottom bar.
   useEffect(() => {
     const h = (e: Event) => void undo((e as CustomEvent).detail === "redo");
     window.addEventListener("df-do", h);

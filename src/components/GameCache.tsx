@@ -61,7 +61,7 @@ export function CacheAsk() {
   );
 }
 
-/** In the sidebar while it works. */
+/** In the bottom bar while it works. */
 export function CacheStatus({ onClick }: { onClick: () => void }) {
   const info = useCache();
   if (!info?.running || info.done >= info.total) return null;

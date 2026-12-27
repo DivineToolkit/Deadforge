@@ -4,7 +4,7 @@ import { exportMod, extractMod, NO_ADDONS, putModTogether, turnMod } from "../li
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Download, ExternalLink, FileArchive, FolderOpen, FolderOutput, FolderSearch, ImagePlus, MoreHorizontal, Package, PackagePlus, Pencil, Play, Power, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
-import { MOD_SITES, openSite } from "../components/SideTools";
+import { MOD_SITES, openSite } from "../components/BottomBar";
 import { safeName, toFolder, toVpk } from "../lib/extract";
 import { pushStep } from "../lib/undo";
 

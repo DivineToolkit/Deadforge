@@ -1,10 +1,7 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AudioLines, Clapperboard, FolderOpen, House, IdCard, Image as ImageIcon, LayoutGrid, PackageOpen, Palette, Settings as SettingsIcon, Sparkles, Wind, type LucideIcon } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import Browser, { type Opened, type OpenRequest } from "./pages/Browser";
 import Home from "./pages/Home";
-import logoUrl from "./assets/logo.png";
 import Voicelines from "./pages/Voicelines";
-import Placeholder from "./pages/Placeholder";
 import VfxRecolor from "./pages/VfxRecolor";
 import Animations from "./pages/Animations";
 import Images from "./pages/Images";
@@ -21,14 +18,15 @@ import EditBar from "./components/EditBar";
 import JobBar from "./components/JobBar";
 import AskBox from "./components/AskBox";
 import ContextMenu from "./components/ContextMenu";
-import SideTools from "./components/SideTools";
-import { CacheAsk, CacheStatus } from "./components/GameCache";
+import Backdrop from "./components/Backdrop";
+import BottomBar from "./components/BottomBar";
+import { CacheAsk } from "./components/GameCache";
 import { beginCache, useCache } from "./lib/gameCache";
 import { askNow, leaveMod } from "./lib/edits";
 import { editCall } from "./lib/editCall";
 import { toast } from "./lib/toast";
-import { fileCount } from "./components/fileTypes";
-import { isGamePak, movedTo } from "./lib/recent";
+import { movedTo } from "./lib/recent";
+import { PAGES, pageInfo, type PageId } from "./lib/pages";
 import { getSettings, memory, remember, setSettings, useSettings } from "./lib/settings";
 // three.js is big; only the viewer window and the Effects page need it.
 const ViewerWindow = lazy(() => import("./viewer/ViewerWindow"));
@@ -46,43 +44,6 @@ function isViewerWindow() {
   }
 }
 const VIEWER = isViewerWindow();
-
-type PageId = "home" | "browser" | "voicelines" | "vfx" | "effects" | "anims" | "images" | "select" | "physics" | "extract" | "mods" | "settings";
-
-const PAGES: { id: PageId; label: string; hint: string; needsVpk: boolean; ready: boolean; blurb?: string }[] = [
-  { id: "home", label: "Home", hint: "Start here", needsVpk: false, ready: true },
-  { id: "browser", label: "VPK Browser", hint: "Open a mod, look at its files", needsVpk: false, ready: true },
-  { id: "voicelines", label: "Voicelines", hint: "Listen, replace or mute lines", needsVpk: true, ready: true },
-  { id: "vfx", label: "Recolor", hint: "Change ability effect colors", needsVpk: true, ready: true },
-  { id: "effects", label: "Effects", hint: "Watch a game effect and see its parts", needsVpk: false, ready: true },
-  { id: "anims", label: "Animations", hint: "See and swap what plays when", needsVpk: true, ready: true },
-  { id: "images", label: "Icons & HUD", hint: "Change hero icons, HUD and item images", needsVpk: true, ready: true },
-  { id: "select", label: "Hero select", hint: "Change a hero's title, name and art on the select screen", needsVpk: true, ready: true },
-  { id: "physics", label: "Physics", hint: "Tune hair and cloth physics with a live preview", needsVpk: true, ready: true },
-  { id: "extract", label: "Extractor", hint: "Get game models out for Blender", needsVpk: false, ready: true },
-  { id: "mods", label: "Mod Library", hint: "Name, thumbnail and credit your mods", needsVpk: false, ready: true },
-  { id: "settings", label: "Settings", hint: "Themes, size, memory", needsVpk: false, ready: true },
-];
-
-/** Sidebar icons (lucide). */
-const ICONS: Record<PageId, LucideIcon> = {
-  home: House,
-  browser: FolderOpen,
-  voicelines: AudioLines,
-  vfx: Palette,
-  effects: Sparkles,
-  anims: Clapperboard,
-  images: ImageIcon,
-  select: IdCard,
-  physics: Wind,
-  extract: PackageOpen,
-  mods: LayoutGrid,
-  settings: SettingsIcon,
-};
-const Icon = ({ id }: { id: PageId }) => {
-  const C = ICONS[id];
-  return <C className="nav-icon" size={16} strokeWidth={2} />;
-};
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
@@ -117,7 +78,7 @@ function MainApp() {
   const [epoch, setEpoch] = useState(0);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [visited, setVisited] = useState<Set<PageId>>(new Set(["home", "browser"]));
-  const current = PAGES.find((p) => p.id === page)!;
+  const current = pageInfo(page);
   const go = (id: PageId) => {
     setPage(id);
     remember({ page: id });
@@ -132,14 +93,19 @@ function MainApp() {
   useEffect(() => {
     if (welcoming) return;
     resume(settings.reopenLast, settings.rememberPage);
-    if (!settings.tutorialDone) setTouring(true);
+    if (!settings.tutorialDone) tour();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const closeWelcome = (cont: boolean) => {
     setWelcoming(false);
     if (cont) resume(true, true);
     else go("home");
-    if (!getSettings().tutorialDone) setTouring(true);
+    if (!getSettings().tutorialDone) tour();
+  };
+  /** The tour points at the lines of the main menu. */
+  const tour = () => {
+    go("home");
+    setTouring(true);
   };
   const endTour = () => {
     setTouring(false);
@@ -162,95 +128,33 @@ function MainApp() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  // The window was asked to close while there are unsaved changes.
+  // Quit, from the menu or by closing the window: unsaved changes are asked about first.
+  const leaving = useRef(false);
+  const quit = async () => {
+    // Still waiting for a change: ask about it now.
+    if (leaving.current) return askNow();
+    leaving.current = true;
+    try {
+      if ((await leaveMod("close")) !== "stay") await editCall("quit");
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      leaving.current = false;
+    }
+  };
+  const quitRef = useRef(quit);
+  quitRef.current = quit;
   useEffect(() => {
-    let asking = false;
-    const un = listen("close-asked", async () => {
-      // Still waiting for a change: ask about it now.
-      if (asking) return askNow();
-      asking = true;
-      try {
-        if ((await leaveMod("close")) !== "stay") await editCall("quit");
-      } catch (e) {
-        toast(String(e));
-      } finally {
-        asking = false;
-      }
-    });
+    const un = listen("close-asked", () => void quitRef.current());
     return () => void un.then((f) => f());
   }, []);
   // Pages that edit a mod are only built once a VPK is open (they cost nothing until then).
   const show = (id: PageId) => visited.has(id) && opened != null;
 
-  // The highlight behind the active page glides between sidebar items.
-  const navRef = useRef<HTMLElement>(null);
-  const [pill, setPill] = useState<{ top: number; height: number } | null>(null);
-  useLayoutEffect(() => {
-    const place = () => {
-      const el = navRef.current?.querySelector<HTMLElement>(".nav.active");
-      if (el) setPill({ top: el.offsetTop, height: el.offsetHeight });
-    };
-    place();
-    window.addEventListener("resize", place);
-    const ro = navRef.current ? new ResizeObserver(place) : null;
-    if (navRef.current) ro?.observe(navRef.current);
-    return () => {
-      window.removeEventListener("resize", place);
-      ro?.disconnect();
-    };
-  }, [page]);
-
   return (
     <div className="shell">
-      <nav className="sidebar" ref={navRef}>
-        {pill && <div className="nav-pill" style={{ top: pill.top, height: pill.height }} />}
-        <div className="brand">
-          <img className="logo" src={logoUrl} alt="" />
-          <span>
-            Deadforge
-          </span>
-        </div>
-        {PAGES.map((p) => (
-          <button
-            key={p.id}
-            data-tour={p.id}
-            className={"nav" + (p.id === page ? " active" : "") + (!p.ready ? " later" : "")}
-            onClick={() => go(p.id)}
-            title={p.needsVpk && !opened ? "Open a VPK first" : p.hint}
-          >
-            <Icon id={p.id} />
-            <span className="nav-label">{p.label}</span>
-            <span className="nav-hint">{p.hint}</span>
-          </button>
-        ))}
-        <SideTools opened={opened} epoch={epoch} openVpk={openHere} />
-        <CacheStatus
-          onClick={() => {
-            go("settings");
-            setTimeout(() => document.getElementById("game-cache")?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
-          }}
-        />
-        <div className="side-foot" data-tour="opened">
-          <div className="side-foot-title">
-            <span className={"dot" + (opened ? " on" : "")} />
-            Opened mod
-          </div>
-          {opened ? (
-            <>
-              <div className="side-foot-name" title={opened.path}>
-                {fileName(opened.path)}
-              </div>
-              <div className="muted small">
-                {fileCount(opened.files)}
-                {opened.game ? " · game linked" : isGamePak(opened.path) ? " · the game's own" : " · no game VPK"}
-              </div>
-            </>
-          ) : (
-            <div className="muted small">None yet.</div>
-          )}
-        </div>
-      </nav>
-      <main className="content">
+      <Backdrop menu={page === "home"} />
+      <main className={"content" + (page === "home" ? "" : " paged")}>
         <EditBar epoch={epoch} opened={opened != null} />
         {/* Pages stay mounted so switching tabs keeps their state. */}
         <div className="page" hidden={page !== "home"}>
@@ -259,7 +163,8 @@ function MainApp() {
             opened={opened}
             epoch={epoch}
             go={go}
-            startTour={() => setTouring(true)}
+            startTour={tour}
+            quit={() => void quit()}
             openVpk={(path) => {
               go("browser");
               setOpenReq((r) => ({ n: r.n + 1, path }));
@@ -346,12 +251,22 @@ function MainApp() {
         )}
         {page === "settings" && (
           <div className="page scrolls">
-            <Settings startTour={() => setTouring(true)} />
+            <Settings startTour={tour} />
           </div>
         )}
-        {!current.ready && <Placeholder title={current.label} blurb={current.blurb ?? ""} />}
         <JobBar />
       </main>
+      <BottomBar
+        page={page}
+        go={go}
+        opened={opened}
+        epoch={epoch}
+        openVpk={openHere}
+        toCache={() => {
+          go("settings");
+          setTimeout(() => document.getElementById("game-cache")?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
+        }}
+      />
       {asking && <CacheAsk />}
       {touring && !asking && <Tour onDone={endTour} />}
       {welcoming && <Welcome onContinue={() => closeWelcome(true)} onNew={() => closeWelcome(false)} />}

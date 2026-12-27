@@ -1,7 +1,9 @@
 import { useSyncExternalStore } from "react";
+import { LOOK, withNewLook } from "./look";
 
 /** App themes: id, name, a few words, and the swatch colors shown in Settings. */
 export const THEMES: { id: string; name: string; blurb: string; swatch: [string, string, string] }[] = [
+  { id: "sandbox", name: "Sandbox", blurb: "Light panels and menu blue", swatch: ["#eceff1", "#0c74c4", "#ffffff"] },
   { id: "celestial", name: "Celestial", blurb: "The divine skin theme", swatch: ["#0b0a0f", "#783cb5", "#c084fc"] },
   { id: "deadlock", name: "Deadlock", blurb: "Brass, copper and old paper", swatch: ["#100d09", "#b8692e", "#e8c27a"] },
   { id: "christmas", name: "Christmas", blurb: "Red, pine green, gold and snow", swatch: ["#08110d", "#c8303c", "#f3c969"] },
@@ -18,18 +20,20 @@ export const THEMES: { id: string; name: string; blurb: string; swatch: [string,
   { id: "mono", name: "Mono", blurb: "Plain grey, no color", swatch: ["#0b0b0c", "#52525b", "#e4e4e7"] },
 ];
 
-/** Ways to lay out the app around the pages. */
-export const LAYOUTS: { id: string; name: string; blurb: string }[] = [
-  { id: "classic", name: "Classic", blurb: "Sidebar with names" },
-  { id: "rail", name: "Rail", blurb: "Slim icon bar, more room" },
-  { id: "topbar", name: "Top bar", blurb: "Pages across the top" },
-  { id: "floating", name: "Floating", blurb: "Glass panels with space around" },
+/** What is behind the menu: every scene in turn, or one of them. */
+export const BACKDROPS: { id: string; name: string }[] = [
+  { id: "cycle", name: "All in turn" },
+  { id: "construct", name: "Construct" },
+  { id: "dusk", name: "City" },
+  { id: "night", name: "Ritual" },
 ];
 
 export type Settings = {
   theme: string;
-  /** How the navigation sits: classic, rail, topbar or floating. */
-  layout: string;
+  /** The picture behind the menu: an id of BACKDROPS. */
+  backdrop: string;
+  /** The look these settings were made for (see look.ts). */
+  look: number;
   /** Spacing: comfortable or compact. */
   density: string;
   /** Corners: round or sharp. */
@@ -55,10 +59,11 @@ export type Settings = {
 };
 
 const DEFAULTS: Settings = {
-  theme: "celestial",
-  layout: "classic",
+  theme: "sandbox",
+  backdrop: "cycle",
+  look: LOOK,
   density: "comfortable",
-  corners: "round",
+  corners: "sharp",
   scale: 1,
   reduceMotion: false,
   effects: true,
@@ -74,7 +79,7 @@ const KEY = "dl.settings";
 function load(): Settings {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    const s = { ...DEFAULTS, ...(v && typeof v === "object" ? v : {}) };
+    const s = withNewLook<Settings>(v && typeof v === "object" ? v : {}, DEFAULTS);
     if (s.theme === "deadforge") s.theme = "celestial"; // its name before
     return s;
   } catch {
@@ -88,8 +93,7 @@ const listeners = new Set<() => void>();
 /** Put the theme, size and motion settings on the page. */
 export function applySettings(s: Settings = current) {
   const el = document.documentElement;
-  el.dataset.theme = THEMES.some((t) => t.id === s.theme) ? s.theme : "celestial";
-  el.dataset.layout = LAYOUTS.some((l) => l.id === s.layout) ? s.layout : "classic";
+  el.dataset.theme = THEMES.some((t) => t.id === s.theme) ? s.theme : "sandbox";
   el.dataset.density = s.density === "compact" ? "compact" : "comfortable";
   el.dataset.corners = s.corners === "sharp" ? "sharp" : "round";
   el.style.setProperty("zoom", String(Math.min(1.25, Math.max(0.85, s.scale))));

@@ -90,7 +90,8 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 ### Look and feel
 - Several themes, compact or comfortable spacing, and smooth animations.
 - A **Reduce motion** setting, which Windows' own motion setting also triggers.
-- Adapts to small windows: the sidebar folds to icons.
+- A full-screen main menu with moving backgrounds, and a bar at the bottom of every page to switch tools.
+- Adapts to small windows: the bar folds to icons.
 
 ## Safety
 

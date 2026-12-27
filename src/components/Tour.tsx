@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 export type TourStep = { title: string; text: string; target?: string };
 
 export const TOUR: TourStep[] = [
-  { title: "Welcome to Deadforge", text: "A quick look at what everything does. It takes about a minute, and you can skip it any time." },
+  { title: "Welcome to Deadforge", text: "This is the main menu. A quick look at what everything does takes about a minute, and you can skip it any time." },
   { target: "browser", title: "Start by opening a mod", text: "The VPK Browser opens a mod's .vpk file. You can look through every file, preview textures, models and sounds, and extract them." },
   { target: "voicelines", title: "Voicelines", text: "Listen to any hero's lines, replace them with your own audio or mute them." },
   { target: "vfx", title: "Recolor", text: "Change the colors of ability effects, with a before and after preview." },
@@ -15,7 +15,7 @@ export const TOUR: TourStep[] = [
   { target: "extract", title: "Extractor", text: "Get the game's models out, ready to open in Blender. No mod needed." },
   { title: "Save your changes", text: "Once a mod is open, a bar at the top right counts your changes. Press Save there (or Ctrl+S) to keep them. Changes have to be saved before they go into the game." },
   { target: "mods", title: "Mod Library", text: "Every mod in your game's addons folder, newest first. Name them, add a thumbnail, and note the author and license." },
-  { target: "opened", title: "Your opened mod", text: "The mod you're working on shows here. Each page has Test in game, which puts your changes into the game so you can check them." },
+  { target: "opened", title: "Your opened mod", text: "The mod you're working on shows in this bar, on every page. On a page, the bar also has the way back to this menu and to the other pages. Each page has Test in game, which puts your changes into the game so you can check them." },
   { target: "settings", title: "Settings and themes", text: "Pick a theme, change the interface size, and choose what Deadforge remembers between runs. You can replay this tour from here too." },
 ];
 
@@ -45,7 +45,7 @@ export default function Tour({ onDone }: { onDone: () => void }) {
     return () => window.removeEventListener("keydown", key);
   }, [last, onDone]);
 
-  // Card next to the highlighted element (right of the sidebar), or in the middle.
+  // Card next to the highlighted element (right of the menu line), or in the middle.
   const zoom = Number(getComputedStyle(document.documentElement).zoom) || 1;
   const card: React.CSSProperties = box
     ? { left: box.right / zoom + 16, top: Math.max(16, Math.min(box.top / zoom - 8, window.innerHeight / zoom - 220)) }

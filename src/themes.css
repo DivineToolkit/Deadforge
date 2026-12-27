@@ -1,6 +1,34 @@
 /* Themes: each one sets the colors the rest of the stylesheet reads. Generated: keep the
    values in step with THEMES in src/lib/settings.ts. */
-:root { --on-accent: #fff; }
+:root { --on-accent: #fff; --tint: 255,255,255; }
+html[data-theme="sandbox"] {
+  --bg: #eceff1;
+  --panel: #f7f8f9;
+  --panel-2: #ffffff;
+  --surface: #ffffff;
+  --field: #e3e7ea;
+  --raised: #ffffff;
+  --line: #d3d9dd;
+  --line-2: #c5ccd2;
+  --line-strong: #a3adb5;
+  --row-line: #e4e8eb;
+  --text: #23292e;
+  --text-2: #3f484f;
+  --text-3: #6b767e;
+  --muted: #5a656d;
+  --accent: #0c74c4;
+  --accent-2: #0a83e0;
+  --lilac: #0a5fa3;
+  --icon: #0c74c4;
+  --on-accent: #fff;
+  --ok: #1c8a45;
+  --bad: #c62f2f;
+  --tint: 20,40,56;
+  --shadow: 0 2px 8px rgba(20,40,56,.18);
+  --accent-rgb: 12,116,196; --accent2-rgb: 10,131,224; --lilac-rgb: 10,95,163; --icon-rgb: 12,116,196;
+  --bg-rgb: 236,239,241; --deep-rgb: 211,221,228;
+  color-scheme: light;
+}
 html[data-theme] { --sel: rgba(var(--accent-rgb), .22); --accent-soft: rgba(var(--accent-rgb), .18); }
 html[data-theme="deadlock"] {
   --bg: #100d09;
@@ -303,22 +331,11 @@ html[data-theme="mono"] {
 }
 
 /* Buttons and badges on the accent color use the theme's text color for it. */
-button.primary, .step-n, .steps li::before { color: var(--on-accent); }
+button.primary, .step-n { color: var(--on-accent); }
 .vo-play:hover:not(:disabled), .vo-bar > button:hover:not(:disabled) { color: var(--on-accent); }
 
 /* Theme touches. */
-html[data-theme="league"] .hero, html[data-theme="league"] .tile, html[data-theme="league"] .stat { border-color: rgba(200,170,110,.28); }
 html[data-theme="league"] button.primary { border-radius: 4px; background: linear-gradient(180deg, #d9bd83, #a8874c); }
-html[data-theme="league"] .hero h1 span { background: linear-gradient(90deg, #f0e6d2, #c8aa6e); -webkit-background-clip: text; background-clip: text; }
-html[data-theme="deadlock"] .hero, html[data-theme="deadlock"] .tile, html[data-theme="deadlock"] .stat { border-color: rgba(232,194,122,.2); }
-html[data-theme="deadlock"] .hero {
-  background:
-    repeating-linear-gradient(135deg, rgba(232,194,122,.035) 0 2px, transparent 2px 14px),
-    radial-gradient(520px 260px at 100% 0%, rgba(184,105,46,.28), transparent 70%), var(--panel-2);
-}
-html[data-theme="deadlock"] .hero h1 { font-family: Georgia, "Times New Roman", serif; letter-spacing: .5px; }
-html[data-theme="christmas"] .hero h1 span { background: linear-gradient(90deg, #f3c969, #de4450); -webkit-background-clip: text; background-clip: text; }
-html[data-theme="christmas"] .hero { border-color: rgba(243,201,105,.25); }
 
 /* Reduce motion: no transitions or animations anywhere. */
 html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after { transition: none !important; animation: none !important; }
@@ -334,7 +351,7 @@ html.reduce-motion *, html.reduce-motion *::before, html.reduce-motion *::after 
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
 .theme-card { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 10px; border-radius: 12px !important; background: var(--surface) !important; border: 1px solid var(--line) !important; text-align: left; }
 .theme-card.on { border-color: var(--lilac) !important; box-shadow: 0 0 0 2px rgba(var(--lilac-rgb), .25); }
-.theme-sw { height: 46px; border-radius: 8px; display: flex; overflow: hidden; border: 1px solid rgba(255,255,255,.08); }
+.theme-sw { height: 46px; border-radius: 8px; display: flex; overflow: hidden; border: 1px solid rgba(var(--tint),.08); }
 .theme-sw span { flex: 1; }
 .theme-sw span:first-child { flex: 2; }
 .theme-name { font-weight: 700; color: var(--text); }
