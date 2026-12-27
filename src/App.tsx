@@ -18,6 +18,7 @@ import Snow, { THEME_PARTICLES } from "./components/Snow";
 import Ritoshark from "./components/Ritoshark";
 import Welcome from "./components/Welcome";
 import EditBar from "./components/EditBar";
+import JobBar from "./components/JobBar";
 import AskBox from "./components/AskBox";
 import ContextMenu from "./components/ContextMenu";
 import SideTools from "./components/SideTools";
@@ -348,6 +349,7 @@ function MainApp() {
           </div>
         )}
         {!current.ready && <Placeholder title={current.label} blurb={current.blurb ?? ""} />}
+        <JobBar />
       </main>
       {asking && <CacheAsk />}
       {touring && !asking && <Tour onDone={endTour} />}

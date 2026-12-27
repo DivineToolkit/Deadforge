@@ -1,0 +1,150 @@
+// Long backend work: what runs, how far it is, and how to stop it (see jobs.rs).
+import { listen } from "@tauri-apps/api/event";
+import { useSyncExternalStore } from "react";
+import { call, showError } from "./call.ts";
+
+/** The `job` event, as the backend sends it. */
+export type JobEvent = { id: number; kind: string; done: number; total: number; item: string; over: boolean };
+
+/** `ended`: the last event came, and it does not say how it went. */
+export type Outcome = "done" | "ended" | "failed" | "cancelled";
+
+export type Job = {
+  id: number;
+  kind: string;
+  done: number;
+  total: number;
+  item: string;
+  state: "running" | Outcome;
+  /** Cancel was pressed. */
+  stopping: boolean;
+  since: number;
+  endedAt: number | null;
+};
+
+/** A shorter job never shows a bar. */
+export const SHOW_AFTER = 400;
+const LINGER: Record<Outcome, number> = { done: 1500, ended: 1500, failed: 5000, cancelled: 5000 };
+
+/** What the backend says when a job stopped because it was asked to. */
+const CANCELLED = "Cancelled.";
+
+const NAMES: Record<string, string> = { pack: "Pack", export: "Export", test: "Test in game", cache: "Preload", extract: "Extract" };
+export const jobName = (kind: string) => NAMES[kind] ?? (kind.charAt(0).toUpperCase() + kind.slice(1)).replace(/[_-]+/g, " ");
+
+export const countText = (done: number, total: number) =>
+  total > 0 ? `${Math.min(done, total).toLocaleString("en-US")} of ${total.toLocaleString("en-US")}` : "";
+
+/** `null` while the total is not known. */
+export const percent = (done: number, total: number) => (total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : null);
+
+export const stateText = (j: Job) =>
+  `${jobName(j.kind)} ${{ running: "running", done: "done", ended: "finished", failed: "failed", cancelled: "cancelled" }[j.state]}.`;
+
+const end = (j: Job, state: Outcome, now: number): Job => ({ ...j, state, item: "", endedAt: j.endedAt ?? now });
+
+/** `jobs` after one event. */
+export function reduce(jobs: Job[], e: JobEvent, now: number): Job[] {
+  const old = jobs.find((j) => j.id === e.id);
+  // Nothing comes after the end.
+  if (old && old.state !== "running") return jobs;
+  // A step that was overtaken.
+  if (old && !e.over && e.total === old.total && e.done < old.done) return jobs;
+  let job: Job = old ?? { id: e.id, kind: e.kind, done: 0, total: 0, item: "", state: "running", stopping: false, since: now, endedAt: null };
+  job = { ...job, done: Math.max(e.done, e.total === job.total ? job.done : 0), total: e.total, item: e.item };
+  if (e.over) {
+    const all = job.total > 0 && job.done >= job.total;
+    job = end(job, all ? "done" : job.stopping ? "cancelled" : "ended", now);
+  }
+  return old ? jobs.map((j) => (j === old ? job : j)) : [...jobs, job].sort((a, b) => a.id - b.id);
+}
+
+/**
+ * The command behind a job of `kind` answered: says how it went, whether or not the last event came.
+ * `before` are the jobs that were there when the command was called.
+ */
+export function settle(jobs: Job[], kind: string, state: Outcome, before: ReadonlySet<number>, now: number): Job[] {
+  const mine = jobs.filter((j) => j.kind === kind && !before.has(j.id));
+  // The last event goes before the reply, so an ended job is the likelier one.
+  const job = mine.find((j) => j.state !== "running") ?? mine[0];
+  return job ? jobs.map((j) => (j === job ? { ...end(j, state, now), done: state === "done" ? j.total : j.done } : j)) : jobs;
+}
+
+const over = (j: Job, now: number) => j.state !== "running" && now - j.endedAt! >= LINGER[j.state];
+
+export const prune = (jobs: Job[], now: number) => (jobs.some((j) => over(j, now)) ? jobs.filter((j) => !over(j, now)) : jobs);
+
+export function isShown(j: Job, now: number): boolean {
+  if (over(j, now)) return false;
+  if (j.state === "running") return now - j.since >= SHOW_AFTER;
+  // A quick success was never on screen; a failure is said all the same.
+  return j.state === "failed" || j.state === "cancelled" || j.endedAt! - j.since >= SHOW_AFTER;
+}
+
+/** When what is shown changes without an event. */
+export function nextChange(jobs: Job[], now: number): number | null {
+  const at = jobs
+    .map((j) => (j.state === "running" ? j.since + SHOW_AFTER : j.endedAt! + LINGER[j.state]))
+    .filter((t) => t > now);
+  return at.length ? Math.min(...at) : null;
+}
+
+let all: Job[] = [];
+let shown: Job[] = [];
+let timer: ReturnType<typeof setTimeout> | undefined;
+let listening = false;
+const subs = new Set<() => void>();
+
+function set(jobs: Job[]) {
+  const now = Date.now();
+  all = prune(jobs, now);
+  const next = all.filter((j) => isShown(j, now));
+  clearTimeout(timer);
+  const at = nextChange(all, now);
+  if (at !== null) timer = setTimeout(() => set(all), at - now);
+  if (next.length === shown.length && next.every((j, i) => j === shown[i])) return;
+  shown = next;
+  subs.forEach((f) => f());
+}
+
+function subscribe(f: () => void) {
+  subs.add(f);
+  if (!listening) {
+    listening = true;
+    listen<JobEvent>("job", (e) => set(reduce(all, e.payload, Date.now()))).catch((e) => {
+      listening = false;
+      console.error(e);
+    });
+  }
+  return () => void subs.delete(f);
+}
+
+/** The jobs to put on screen. */
+export const useJobs = () => useSyncExternalStore(subscribe, () => shown);
+
+const patch = (id: number, change: (j: Job) => Job) => set(all.map((j) => (j.id === id ? change(j) : j)));
+
+export async function cancelJob(id: number) {
+  patch(id, (j) => ({ ...j, stopping: true }));
+  try {
+    if (await call<boolean>("cancel_job", { id })) return;
+    // It was over before the request reached it.
+    patch(id, (j) => ({ ...end(j, j.state === "running" || j.state === "cancelled" ? "ended" : j.state, Date.now()), stopping: false }));
+  } catch (e) {
+    patch(id, (j) => ({ ...j, stopping: false }));
+    showError(e);
+  }
+}
+
+/** Wraps the call of a command that is a job, so the bar can say how it went. */
+export async function asJob<T>(kind: string, run: () => Promise<T>): Promise<T> {
+  const before = new Set(all.map((j) => j.id));
+  try {
+    const out = await run();
+    set(settle(all, kind, "done", before, Date.now()));
+    return out;
+  } catch (e) {
+    set(settle(all, kind, String(e) === CANCELLED ? "cancelled" : "failed", before, Date.now()));
+    throw e;
+  }
+}
