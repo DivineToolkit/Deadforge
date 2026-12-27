@@ -6,6 +6,7 @@ use s2_particle::{List, ParticleFile};
 
 use crate::*;
 
+mod copy;
 mod places;
 
 const PATH: &str = "particles/hat.vpcf_c";

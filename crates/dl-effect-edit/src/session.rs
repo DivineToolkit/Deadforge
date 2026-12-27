@@ -122,7 +122,7 @@ fn hash(bytes: &[u8]) -> String {
 }
 
 /// The bytes of a tree, once they read back as the same values.
-fn write(file: &ParticleFile) -> Result<(Bytes, ParticleFile), Why> {
+pub(crate) fn write(file: &ParticleFile) -> Result<(Bytes, ParticleFile), Why> {
     let bytes = file.write().map_err(|e| Why::detailed("The changed effect cannot be written.", e))?;
     let back = read(&bytes)?;
     match s2_kv3::first_difference(&file.document().root, &back.document().root) {

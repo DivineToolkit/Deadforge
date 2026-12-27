@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dl_effect_edit::{
-    plain_textures, At, Choice, Field, FieldView, Files, FloatIn, Map, On, Op, PartData, Places, Saved, Session, Source, Starts, Step, ValueState, VecIn,
-    LEVELS,
+    compiled, plain_textures, At, Branch, Choice, Field, FieldView, Files, Fix, FloatIn, Host, Map, On, Op, PartData, Places, PointFix, Saved, Session, Source,
+    Starts, Step, ValueState, VecIn, LEVELS,
 };
 use s2_kv3::same_values;
 use s2_particle::{List, ParticleFile};
@@ -482,4 +482,91 @@ fn plain_textures_look_as_they_say() {
         assert!(corner[3] == 0 && (mid[3] > 240) == middle && brightest > 240, "{name}: {corner:?} {mid:?} {brightest}");
     }
     assert_eq!(all.len(), 7);
+}
+
+/// The game with copies that are in no pack.
+struct With<'a>(&'a Game, BTreeMap<String, Vec<u8>>);
+
+impl Files for With<'_> {
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        self.1.get(path).cloned().or_else(|| self.0.read(path))
+    }
+    fn has(&self, path: &str) -> bool {
+        self.1.contains_key(path) || self.0.has(path)
+    }
+}
+
+/// Emitters taken from anywhere go into any effect with all below them, and need nothing more than the plan says.
+#[test]
+#[ignore = "reads many effects of the installed game"]
+fn emitters_of_game_files_go_into_others() {
+    let (game, names) = game();
+    let mut d = Dice(20_261_227);
+    let (mut done, mut files, mut most, mut moved, mut fixed) = (0, 0, 0, 0, 0);
+    let mut refused: BTreeMap<String, usize> = BTreeMap::new();
+    let start = Instant::now();
+    for _ in 0..1000 {
+        let (host, from) = (d.one(&names).unwrap().clone(), d.one(&names).unwrap().clone());
+        let mut say = |r: dl_effect_edit::Refusal| *refused.entry(r.said).or_default() += 1;
+        let at = Host { path: &host, root: &host };
+        let branch = match Branch::read(&from, &game, "") {
+            Ok(b) => b,
+            Err(r) => {
+                say(r);
+                continue;
+            }
+        };
+        if branch.paths().any(|p| p == host) {
+            continue;
+        }
+        let plan = match branch.plan(&at, None, &game, "") {
+            Ok(p) => p,
+            Err(r) => {
+                say(r);
+                continue;
+            }
+        };
+        // Every point goes its best way, or to another one.
+        let mut taken = Vec::new();
+        let mut fixes = Vec::new();
+        for n in &plan.needs {
+            let to = d.one(&n.others).copied().filter(|to| !taken.contains(to) && d.below(2) == 0);
+            let fix = to.map_or(n.best, |to| Fix::Renumber { to });
+            taken.extend(to);
+            moved += usize::from(to.is_some());
+            fixed += usize::from(matches!(fix, Fix::Fixed { .. }));
+            fixes.push(PointFix { point: n.point, fix });
+        }
+        let to: BTreeMap<String, String> = branch.paths().enumerate().map(|(i, p)| (p.to_owned(), format!("particles/deadforge/t/{i}.vpcf_c"))).collect();
+        let copies = match branch.copies(&to, &fixes, &host, &game, "") {
+            Ok(c) => c,
+            Err(r) => {
+                say(r);
+                continue;
+            }
+        };
+        (files, most) = (files + copies.len(), most.max(copies.len()));
+        let top = copies[0].0.clone();
+        let with = With(&game, copies.into_iter().map(|(p, b)| (p, b.to_vec())).collect());
+        // No copy names an uncopied file that is there.
+        for b in with.1.values() {
+            let f = ParticleFile::read(b).unwrap();
+            for r in f.system().references().iter().filter(|r| r.extension() == Some("vpcf")) {
+                assert!(r.name.starts_with("particles/deadforge/") || !game.has(&compiled(r.name)), "{from}: {}", r.name);
+            }
+        }
+        // What was fixed is not asked for any more.
+        let again = Branch::read(&top, &with, "").unwrap().plan(&at, None, &with, "").unwrap();
+        for f in fixes.iter().filter(|f| matches!(f.fix, Fix::Fixed { .. })) {
+            assert!(!again.needs.iter().any(|n| n.point == f.point), "{from}: {f:?}");
+        }
+        let Ok(mut s) = Session::open(&host, game.read(&host).unwrap().into(), Starts::ByGame) else { continue };
+        let index = s.doc().children.len();
+        match s.apply("take", vec![Op::AddChild { index, name: top.trim_end_matches("_c").into() }], &with) {
+            Ok(_) => done += 1,
+            Err(r) => say(r),
+        }
+    }
+    println!("{done} taken, {files} files, at most {most}, {moved} points renumbered, {fixed} fixed, {:?}; refused: {refused:#?}", start.elapsed());
+    assert!(done > 900);
 }

@@ -3,6 +3,7 @@
 //! is written and read back, so what the session holds is what a save holds.
 
 mod checks;
+mod copy;
 mod field;
 mod op;
 mod parts;
@@ -14,6 +15,7 @@ mod session;
 mod view;
 
 pub use checks::{NeedView, ProblemView};
+pub use copy::{entry, Branch, CopyNeed, CopyPlan, Fix, Has, Host, PointFix};
 pub use field::{Bias, Choice, Curve, Field, FloatIn, Key, Map, Noise, Source, Stop, VecIn};
 pub use op::{At, Change, On, Op, Original, PartData, Step};
 pub use parts::NewPart;
