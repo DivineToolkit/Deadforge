@@ -3141,6 +3141,33 @@ fn saves_another_window_has_where_a_mod_moves_to_are_left_alone() {
     let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
     assert!(e.contains("but not its saved changes") && e.contains("another Deadforge"), "{e}");
     assert_eq!((crate::saves::count(&old), new.join("manifest.json").exists()), (Some(1), false));
+    // One that was set aside is told of too.
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    crate::saves::set_aside(&old).unwrap();
+    let e = error(h.call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert!(e.contains("but not its saved changes"), "{e}");
+}
+
+#[test]
+fn a_mod_without_saved_changes_moves_without_a_word_about_them() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled").join("pak05_dir.vpk");
+    std::fs::create_dir_all(off.parent().unwrap()).unwrap();
+    let (old, new) = (crate::extra::save_dir_for(&pak), crate::extra::save_dir_for(&off));
+    let locks = new.parent().unwrap().parent().unwrap().join("locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let other = std::fs::File::create(locks.join(format!("{}.lock", new.file_name().unwrap().to_str().unwrap()))).unwrap();
+    other.lock().unwrap();
+    let h = Harness::new();
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    toggle(&h, &f, "_disabled/pak05_dir.vpk", true);
+    // Nor does a folder with only notes of our packs count as a save.
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("installed.json"), b"{}").unwrap();
+    toggle(&h, &f, "pak05_dir.vpk", false);
+    assert!(off.exists() && old.join("installed.json").exists() && !new.exists());
 }
 
 #[test]

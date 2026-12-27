@@ -344,6 +344,10 @@ pub fn save_goes_along(from: &Path, to: &Path) -> Result<(), String> {
         return Ok(());
     }
     if held_elsewhere(&new) {
+        let has = |d: &Path| saves::count(d) != Some(0);
+        if !has(&old) && !saves::asides(&old).iter().any(|a| has(a)) {
+            return Ok(());
+        }
         return Err("another Deadforge that is running has changes saved where the mod is now, so both were left as they are".into());
     }
     let content = VpkArchive::open(to).ok().map(|v| backups::content_of(&v));
