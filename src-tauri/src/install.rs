@@ -1,5 +1,8 @@
 //! Packing the mod, and putting it into the game to try it.
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
 use dl_images::panorama;
 use dl_model::phys_add;
 use dl_workspace::Blob;
@@ -13,7 +16,7 @@ use super::game::{mark, Mark};
 use super::jobs::Progress;
 #[cfg(test)]
 use super::seams;
-use super::{backups, effect_copy, effect_names, extra, held, is_same_file, is_zero, jobs, modzip, open_archive, saves, stock, AppState, EditCounts};
+use super::{backups, effect_copy, effect_names, extra, held, is_same_file, is_zero, jobs, modzip, open_archive, saves, stock, AppState, EditCounts, Edits};
 
 #[derive(Serialize)]
 pub(crate) struct PackResult {
@@ -43,7 +46,7 @@ thread_local! {
 /// `omit` leaves out effects, or with `true` the mod's own UI images and voice (not the edits).
 pub(crate) fn write_pack(
     job: &dyn Progress,
-    out: &std::path::Path,
+    out: &Path,
     layers: &Layers,
     edits: impl IntoIterator<Item = (String, impl Into<Blob>)>,
     only_edits: bool,
@@ -56,13 +59,13 @@ pub(crate) fn write_pack(
 #[expect(clippy::too_many_arguments, reason = "each is one choice of a pack")]
 fn write_pack_noted(
     job: &dyn Progress,
-    out: &std::path::Path,
+    out: &Path,
     layers: &Layers,
     edits: impl IntoIterator<Item = (String, impl Into<Blob>)>,
     only_edits: bool,
     omit: impl Into<Omit>,
     note: impl FnOnce(&VpkArchive),
-    place: impl FnOnce(&std::path::Path) -> Result<(), String>,
+    place: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(usize, usize, u64), AppError> {
     let omit = omit.into();
     // Edits are compared with the game's lowercase paths; spellings that differ by case merge here.
@@ -124,13 +127,47 @@ fn finished(layers: &Layers, path: String, bytes: Blob) -> Result<(String, Blob)
     Ok((path, better.map_or(bytes, Blob::from)))
 }
 
-/// Whether a pack holds just the edits: when asked for, and always over the game's own archive.
-fn packs_only_edits(layers: &Layers, edits: &dl_workspace::Files, asked: bool) -> Result<bool, String> {
-    let only = asked || layers.opened_game();
-    if only && edits.is_empty() {
-        return Err("No edits to pack yet.".into());
+/// What the creator wants left out of a pack.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct LeaveOut {
+    /// The mod's own UI images and voice.
+    media: bool,
+    /// Effects the game never plays.
+    unplayed: bool,
+}
+
+impl LeaveOut {
+    fn of(media: Option<bool>, unplayed: Option<bool>) -> LeaveOut {
+        LeaveOut { media: media.unwrap_or(false), unplayed: unplayed.unwrap_or(false) }
     }
-    Ok(only)
+}
+
+/// What a pack of the opened mod will hold.
+struct Plan {
+    layers: Arc<Layers>,
+    edits: dl_workspace::Files,
+    only_edits: bool,
+    omit: Omit,
+    /// Copies of effects in the mod that nothing starts any more.
+    left_out: usize,
+}
+
+impl Plan {
+    /// `only_edits`: just the edits, as it always is over the game's own archive.
+    fn new(layers: Arc<Layers>, store: &Edits, only_edits: bool, leave: LeaveOut) -> Result<Plan, AppError> {
+        let (edits, left_out) = effect_copy::without_left_over(&layers, store);
+        let only_edits = only_edits || layers.opened_game();
+        if only_edits && edits.is_empty() {
+            return Err("No edits to pack yet.".into());
+        }
+        let omit = effect_names::omitted(&layers, store, only_edits, leave.media, leave.unplayed)?;
+        Ok(Plan { layers, edits, only_edits, omit, left_out })
+    }
+
+    /// Writes it to `out`: how many files it has, how many of them are edited, and its size.
+    fn write(self, job: &dyn Progress, out: &Path) -> Result<(usize, usize, u64), AppError> {
+        write_pack(job, out, &self.layers, self.edits, self.only_edits, self.omit)
+    }
 }
 
 /// Write a VPK with the opened VPK's files plus the edits (voice and recolors; edits win), or
@@ -143,31 +180,21 @@ pub(crate) async fn pack_vpk<R: tauri::Runtime>(
     omit_bundled_media: Option<bool>,
     leave_unplayed: Option<bool>,
 ) -> Result<PackResult, AppError> {
-    jobs::run(app, "pack", move |state, job| pack_to_vpk(state, job, output, only_edits, omit_bundled_media, leave_unplayed)).await
+    jobs::run(app, "pack", move |state, job| pack_to_vpk(state, job, output, only_edits, LeaveOut::of(omit_bundled_media, leave_unplayed))).await
 }
 
-fn pack_to_vpk(
-    state: &State<AppState>,
-    job: &dyn Progress,
-    output: String,
-    only_edits: bool,
-    omit_bundled_media: Option<bool>,
-    leave_unplayed: Option<bool>,
-) -> Result<PackResult, AppError> {
+fn pack_to_vpk(state: &State<AppState>, job: &dyn Progress, output: String, only_edits: bool, leave: LeaveOut) -> Result<PackResult, AppError> {
     let layers = open_archive(state)?;
-    let store = state.edits();
-    let (edits, left_out) = effect_copy::without_left_over(&layers, &store);
-    let only_edits = packs_only_edits(&layers, &edits, only_edits)?;
-    let out = std::path::Path::new(&output);
+    let out = Path::new(&output);
     if !output.to_lowercase().ends_with("_dir.vpk") {
         return Err(AppError::user("the file name must end with _dir.vpk (for example pak99_dir.vpk)"));
     }
     if is_same_file(out, &backups::opened_path(state, &layers)) || layers.base().is_some_and(|b| is_same_file(out, b.dir_path())) {
         return Err(AppError::user("Choose a different output file to avoid overwriting the mod or game archive."));
     }
-    let omit = effect_names::omitted(&layers, &store, only_edits, omit_bundled_media.unwrap_or(false), leave_unplayed.unwrap_or(false))?;
-    let (unplayed, other_data) = (omit.effects.len(), omit.other_data);
-    let (files, edited, bytes) = write_pack(job, out, &layers, edits, only_edits, omit)?;
+    let plan = Plan::new(layers, &state.edits(), only_edits, leave)?;
+    let (left_out, unplayed, other_data) = (plan.left_out, plan.omit.effects.len(), plan.omit.other_data);
+    let (files, edited, bytes) = plan.write(job, out)?;
     Ok(PackResult { path: output, files, edited, bytes, left_out, unplayed, other_data })
 }
 
@@ -206,7 +233,7 @@ pub(crate) async fn export_dmm<R: tauri::Runtime>(
     omit_bundled_media: Option<bool>,
     leave_unplayed: Option<bool>,
 ) -> Result<DmmExport, AppError> {
-    jobs::run(app, "export", move |state, job| export_zip(state, job, output, pak_name, omit_bundled_media, leave_unplayed)).await
+    jobs::run(app, "export", move |state, job| export_zip(state, job, output, pak_name, LeaveOut::of(omit_bundled_media, leave_unplayed))).await
 }
 
 pub(crate) fn export_zip(
@@ -214,25 +241,21 @@ pub(crate) fn export_zip(
     job: &dyn Progress,
     output: String,
     pak_name: Option<String>,
-    omit_bundled_media: Option<bool>,
-    leave_unplayed: Option<bool>,
+    leave: LeaveOut,
 ) -> Result<DmmExport, AppError> {
     let layers = open_archive(state)?;
     if extra::is_dirty(state) {
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
-    let store = state.edits();
-    let (edits, left_out) = effect_copy::without_left_over(&layers, &store);
-    let only_edits = packs_only_edits(&layers, &edits, false)?;
     let pak = dmm_pak_name(pak_name)?;
-    let omit = effect_names::omitted(&layers, &store, only_edits, omit_bundled_media.unwrap_or(false), leave_unplayed.unwrap_or(false))?;
-    let (unplayed, other_data) = (omit.effects.len(), omit.other_data);
+    let plan = Plan::new(layers, &state.edits(), false, leave)?;
+    let (left_out, unplayed, other_data) = (plan.left_out, plan.omit.effects.len(), plan.omit.other_data);
     let scratch = dl_workspace::Scratch::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
     let tmp = scratch.path().join(&pak);
-    let (files, edited, _) = write_pack(job, &tmp, &layers, edits, only_edits, omit)?;
+    let (files, edited, _) = plan.write(job, &tmp)?;
     let file = std::fs::File::open(&tmp).map_err(|e| e.to_string())?;
     let go_on = || if job.stopped() { Err(AppError::cancelled()) } else { Ok(()) };
-    let bytes = modzip::write_watched(std::path::Path::new(&output), [Ok((pak, file))], go_on)?;
+    let bytes = modzip::write_watched(Path::new(&output), [Ok((pak, file))], go_on)?;
     Ok(DmmExport { path: output, files, edited, bytes, left_out, unplayed, other_data })
 }
 
@@ -283,13 +306,13 @@ pub(crate) struct AddonsInfo {
 }
 
 /// Whether the install around `dir` (its `game/citadel/addons`) mounts it as a `GAME` search path.
-fn reads_addons(dir: &std::path::Path) -> bool {
-    let root = dir.parent().and_then(std::path::Path::parent).and_then(std::path::Path::parent);
+fn reads_addons(dir: &Path) -> bool {
+    let root = dir.parent().and_then(Path::parent).and_then(Path::parent);
     let install = root.and_then(|r| dl_game::GameInstall::at(r).ok());
     install.is_some_and(|g| g.reads_addons(&dl_game::gameinfo::Settings::default()).unwrap_or(false))
 }
 
-pub(crate) fn addons_dir(layers: &Layers) -> Option<std::path::PathBuf> {
+pub(crate) fn addons_dir(layers: &Layers) -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(d) = seams::ADDONS.lock().ok().and_then(|g| g.clone()) {
         return Some(d);
@@ -318,6 +341,16 @@ pub(crate) fn open_kofi() -> Result<(), String> {
     Ok(())
 }
 
+/// Opens a web page or a `steam://` link as Windows does by itself.
+pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
+    std::process::Command::new("explorer").arg(url).spawn().map(drop)
+}
+
+/// Asks Steam to start Deadlock.
+fn play() -> std::io::Result<()> {
+    open_url(&format!("steam://rungameid/{}", dl_game::APP_ID))
+}
+
 /// Start Deadlock through Steam. `Ok(false)` when it is already running.
 #[tauri::command]
 pub(crate) async fn start_game() -> Result<bool, AppError> {
@@ -325,8 +358,7 @@ pub(crate) async fn start_game() -> Result<bool, AppError> {
         if deadlock_running() {
             return Ok(false);
         }
-        let url = format!("steam://rungameid/{}", dl_game::APP_ID);
-        std::process::Command::new("explorer").arg(&url).spawn().map_err(|e| format!("could not start Steam: {e}"))?;
+        play().map_err(|e| format!("could not start Steam: {e}"))?;
         Ok::<_, String>(true)
     })
     .await
@@ -432,7 +464,7 @@ pub(crate) fn game_addons(state: State<AppState>) -> Result<AddonsInfo, String> 
 /// Tells whether a file is still the one that was written.
 pub(crate) type Stamp = Option<Mark>;
 
-pub(crate) fn stamp(p: &std::path::Path) -> Stamp {
+pub(crate) fn stamp(p: &Path) -> Stamp {
     mark(p)
 }
 
@@ -446,13 +478,13 @@ pub(crate) struct Packed {
 }
 
 /// Keeps a copy of the file at `out` before it is replaced. This session's own pack needs none, unless edits lie on it: these (`base`) or saved ones.
-pub(crate) fn keep_backup(state: &AppState, out: &std::path::Path, base: bool) -> Result<Option<String>, String> {
+pub(crate) fn keep_backup(state: &AppState, out: &Path, base: bool) -> Result<Option<String>, String> {
     if !out.exists() {
         return Ok(None);
     }
     let known = held(&state.packed).get(out).filter(|w| w.stamp == stamp(out)).cloned();
     if let Some(w) = known.filter(|w| !(w.mine && (base || backups::has_saves_on(out)))) {
-        let there = w.backup.filter(|b| std::path::Path::new(b).is_file());
+        let there = w.backup.filter(|b| Path::new(b).is_file());
         if w.mine || there.is_some() {
             return Ok(there);
         }
@@ -503,105 +535,145 @@ pub(crate) async fn test_in_game<R: tauri::Runtime>(
     omit_bundled_media: Option<bool>,
     leave_unplayed: Option<bool>,
 ) -> Result<TestResult, AppError> {
-    jobs::run(app, "test", move |state, job| pack_into_addons(state, job, name, launch, omit_bundled_media, leave_unplayed)).await
+    jobs::run(app, "test", move |state, job| pack_into_addons(state, job, &name, launch, LeaveOut::of(omit_bundled_media, leave_unplayed))).await
 }
 
-fn pack_into_addons(
-    state: &State<AppState>,
-    job: &dyn Progress,
-    name: String,
-    launch: bool,
-    omit_bundled_media: Option<bool>,
-    leave_unplayed: Option<bool>,
-) -> Result<TestResult, AppError> {
-    let _one = held(&state.files);
-    let (of, layers, store) = state.now()?;
-    if !is_pak_name(&name) {
-        return Err(AppError::user("the name must look like pak05_dir.vpk (the game only loads pak01..pak99 from addons)"));
-    }
-    let dir = addons_dir(&layers).ok_or("the game's addons folder was not found: open the game VPK too (Browser page)")?;
-    #[cfg(test)]
-    seams::not_the_games(&dir);
-    let out = dir.join(&name);
-    let opened = backups::opened_path(state, &layers);
-    let replacing_opened = is_same_file(&out, &opened);
-    let omit = omit_bundled_media.unwrap_or(false);
-    if omit && replacing_opened {
-        // The opened mod would lose those files, and packing twice would lose its backup too.
-        return Err("Leaving out voice and UI files would remove them from the mod you have open. Choose another pak name.".into());
-    }
-    let (edits, left_out) = effect_copy::without_left_over(&layers, &store);
-    let only_edits = packs_only_edits(&layers, &edits, false)?;
-    let omit = effect_names::omitted(&layers, &store, only_edits, omit, leave_unplayed.unwrap_or(false))?;
-    let (unplayed, other_data) = (omit.effects.len(), omit.other_data);
-    let base = replacing_opened && held(&state.replaced).is_none();
-    // A save that was not restored keeps its own note.
-    let noted = replacing_opened && !extra::has_unloaded_save(state, &opened);
-    let save_dir = extra::save_dir_for(&opened);
-    let save = saves::sum(&save_dir);
-    let seen = stamp(&out);
-    let (kept, known) = (backups::of(&out), held(&state.packed).get(&out).cloned());
-    let backup = keep_backup(state, &out, base)?;
-    let mut late = Vec::new();
-    let original = if base { backup.clone().map(Into::into) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
-    let mut unrecorded = None;
-    let mut put_back = Vec::new();
-    // Before the pack is there: a pack nobody noted could get its changes twice.
-    let note = |pack: &VpkArchive| {
-        let content = backups::content_of(pack);
-        if replacing_opened && !base {
-            put_back = backups::taken_out(&out, pack, layers.top());
+/// Where a test pack goes, as it was found before anything is written.
+struct Place {
+    out: PathBuf,
+    /// The file that is at `out`.
+    seen: Stamp,
+    /// The mod that is open.
+    opened: PathBuf,
+    /// It is the file at `out`.
+    over_opened: bool,
+    /// The edits lie on the file at `out` itself: its backup becomes what they lie on.
+    base: bool,
+    save_dir: PathBuf,
+    save: Option<u32>,
+    /// The pack is noted beside the save: a save that was not restored keeps its own note.
+    noted: bool,
+}
+
+impl Place {
+    fn find(state: &State<AppState>, layers: &Layers, name: &str, leave: LeaveOut) -> Result<Place, AppError> {
+        if !is_pak_name(name) {
+            return Err(AppError::user("the name must look like pak05_dir.vpk (the game only loads pak01..pak99 from addons)"));
         }
-        let on = original.as_ref().filter(|_| noted);
-        let noted = on.map_or(Ok(()), |b| backups::note_installed(&save_dir, content.clone(), &out, layers.top(), b, save));
-        unrecorded = noted.and(backups::remember(content, &out, layers.top(), &opened)).err();
-    };
-    let place = |tmp: &std::path::Path| backups::put_over(tmp, &out, seen, &mut late).map_err(|e| format!("{}: {e}", out.display()));
-    let wrote = write_pack_noted(job, &out, &layers, edits, only_edits, omit, note, place);
-    let new = backup.as_ref().map(std::path::PathBuf::from).filter(|b| !kept.contains(b));
-    // Stopped: the file is still there, so the copy just made of it is one too many.
-    let stopped = wrote.as_ref().is_err_and(|e| e.kind() == ErrorKind::Cancelled);
-    if let Some(copy) = new.filter(|_| stopped && seen.is_some() && stamp(&out) == seen) {
+        let dir = addons_dir(layers).ok_or("the game's addons folder was not found: open the game VPK too (Browser page)")?;
+        #[cfg(test)]
+        seams::not_the_games(&dir);
+        let out = dir.join(name);
+        let opened = backups::opened_path(state, layers);
+        let over_opened = is_same_file(&out, &opened);
+        if leave.media && over_opened {
+            // The opened mod would lose those files, and packing twice would lose its backup too.
+            return Err("Leaving out voice and UI files would remove them from the mod you have open. Choose another pak name.".into());
+        }
+        let save_dir = extra::save_dir_for(&opened);
+        Ok(Place {
+            seen: stamp(&out),
+            over_opened,
+            base: over_opened && held(&state.replaced).is_none(),
+            save: saves::sum(&save_dir),
+            save_dir,
+            noted: over_opened && !extra::has_unloaded_save(state, &opened),
+            out,
+            opened,
+        })
+    }
+
+    /// Notes `pack`, about to be put there, as ours. Before it is there: a pack nobody noted could get its changes twice.
+    fn note(&self, pack: &VpkArchive, top: &VpkArchive, original: Option<&PathBuf>) -> Result<(), String> {
+        let content = backups::content_of(pack);
+        let on = original.filter(|_| self.noted);
+        let noted = on.map_or(Ok(()), |b| backups::note_installed(&self.save_dir, content.clone(), &self.out, top, b, self.save));
+        noted.and(backups::remember(content, &self.out, top, &self.opened))
+    }
+}
+
+/// The copy of what was at a place, made before a pack goes there.
+struct Kept {
+    backup: Option<String>,
+    /// It was made just now.
+    new: bool,
+    /// What was known of the place before.
+    known: Option<Packed>,
+}
+
+impl Kept {
+    fn make(state: &AppState, at: &Place) -> Result<Kept, String> {
+        let (there, known) = (backups::of(&at.out), held(&state.packed).get(&at.out).cloned());
+        let backup = keep_backup(state, &at.out, at.base)?;
+        let new = backup.as_ref().is_some_and(|b| !there.iter().any(|t| t == Path::new(b)));
+        Ok(Kept { backup, new, known })
+    }
+
+    /// The pack was stopped: while the file is still there, the copy just made of it is one too many.
+    fn take_back(&self, state: &AppState, at: &Place) {
+        let Some(copy) = self.backup.as_ref().filter(|_| self.new && at.seen.is_some() && stamp(&at.out) == at.seen) else { return };
         if std::fs::remove_file(copy).is_ok() {
             let mut packed = held(&state.packed);
-            match known {
-                Some(w) => packed.insert(out.clone(), w),
-                None => packed.remove(&out),
+            match &self.known {
+                Some(w) => packed.insert(at.out.clone(), w.clone()),
+                None => packed.remove(&at.out),
             };
         }
     }
-    let (files, edited, bytes) = wrote.map_err(|e| if late.is_empty() { e } else { backups::with_late(e.into(), &late).into() })?;
-    held(&state.packed).insert(out.clone(), Packed { stamp: stamp(&out), mine: true, backup: backup.clone() });
-    if replacing_opened {
-        let _edits = held(&state.store);
-        let mut r = held(&state.replaced);
-        if state.mod_no() == of {
-            if let Some(b) = backup.as_ref().filter(|_| base) {
-                *r = Some(backups::Replaced { opened, original: b.into() });
-            }
+}
+
+fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, launch: bool, leave: LeaveOut) -> Result<TestResult, AppError> {
+    let _one = held(&state.files);
+    let (of, layers, store) = state.now()?;
+    let at = Place::find(state, &layers, name, leave)?;
+    let plan = Plan::new(layers.clone(), &store, false, leave)?;
+    let (left_out, unplayed, other_data) = (plan.left_out, plan.omit.effects.len(), plan.omit.other_data);
+    let kept = Kept::make(state, &at)?;
+    let original = if at.base { kept.backup.clone().map(PathBuf::from) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
+
+    let (mut put_back, mut unrecorded, mut late) = (Vec::new(), None, Vec::new());
+    let note = |pack: &VpkArchive| {
+        if at.over_opened && !at.base {
+            put_back = backups::taken_out(&at.out, pack, layers.top());
         }
+        unrecorded = at.note(pack, layers.top(), original.as_ref()).err();
+    };
+    let place = |tmp: &Path| backups::put_over(tmp, &at.out, at.seen, &mut late).map_err(|e| format!("{}: {e}", at.out.display()));
+    let wrote = write_pack_noted(job, &at.out, &layers, plan.edits, plan.only_edits, plan.omit, note, place);
+    if wrote.as_ref().is_err_and(|e| e.kind() == ErrorKind::Cancelled) {
+        kept.take_back(state, &at);
     }
-    let dropped = backups::drop_old(state, &out);
-    let mut launched = false;
-    if launch {
-        let url = format!("steam://rungameid/{}", dl_game::APP_ID);
-        launched = std::process::Command::new("explorer").arg(&url).spawn().is_ok();
-    }
+    let (files, edited, bytes) = wrote.map_err(|e| if late.is_empty() { e } else { backups::with_late(e.into(), &late).into() })?;
+
+    pack_is_there(state, of, &at, kept.backup.as_ref());
+    let dropped = backups::drop_old(state, &at.out);
+    let launched = launch && play().is_ok();
     Ok(TestResult {
-        path: out.display().to_string(),
+        path: at.out.display().to_string(),
         files,
         edited,
         bytes,
         left_out,
         unplayed,
         other_data,
-        backup,
+        backup: kept.backup,
         late: backups::listing(&late),
         put_back,
         dropped,
         unrecorded,
         launched,
     })
+}
+
+/// Remembers the pack at its place as ours; from now on the edits of mod number `of` lie on the `backup`, when they lay on the file there.
+fn pack_is_there(state: &AppState, of: u64, at: &Place, backup: Option<&String>) {
+    held(&state.packed).insert(at.out.clone(), Packed { stamp: stamp(&at.out), mine: true, backup: backup.cloned() });
+    let Some(backup) = backup.filter(|_| at.base) else { return };
+    let _edits = held(&state.store);
+    let mut replaced = held(&state.replaced);
+    if state.mod_no() == of {
+        *replaced = Some(backups::Replaced { opened: at.opened.clone(), original: backup.into() });
+    }
 }
 
 #[cfg(test)]

@@ -663,7 +663,7 @@ pub(crate) mod tests {
         assert_eq!((error(r).as_str(), crate::backups::of(&pak)), ("Cancelled.", vec![copy]));
 
         let old = std::fs::read(&zip).unwrap();
-        let e = crate::install::export_zip(&h.state(), &StopZip, zip.display().to_string(), None, None, None).err().unwrap();
+        let e = crate::install::export_zip(&h.state(), &StopZip, zip.display().to_string(), None, Default::default()).err().unwrap();
         assert_eq!((e, std::fs::read(&zip).unwrap() == old), (AppError::cancelled(), true));
 
         let layers = open_archive(&h.state()).unwrap();
