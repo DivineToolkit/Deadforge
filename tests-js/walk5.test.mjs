@@ -12,6 +12,8 @@ test("an extract of a mod with nothing of its own is said once, and is no failur
   const jobs = run([ev(1, "pack", "failed"), ev(2, "pack", "cancelled"), ev(3, "export", "failed")]);
   assert.deepEqual(unsaid(jobs, "pack", "failed").map((j) => j.id), [2, 3]);
   const lib = source("lib/extract.ts");
+  // By its kind: the words may change.
+  assert.match(lib, /const empty = \(e: unknown\) => e instanceof CallError && e\.kind === "empty";/);
   assert.match(lib, /kind === "pack" && empty\(e\)\) \{\s+noted\(kind, "failed"\);\s+toast\("Nothing to extract: the mod has no changes"\);/);
   assert.match(source("components/SideTools.tsx"), /editCall\("pack_vpk"[^\n]*\), "pack"\)/);
 });

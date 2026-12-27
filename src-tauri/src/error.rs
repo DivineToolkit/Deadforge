@@ -3,6 +3,7 @@
 use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use serde::ser::SerializeStruct as _;
 use serde::{Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,12 +12,14 @@ pub enum ErrorKind {
     UserMistake,
     /// The app will not do it, and says why.
     Refused,
+    /// There is nothing to do it with. The page may call that no failure.
+    Empty,
     /// Something broke that the user could not help.
     Internal,
     Cancelled,
 }
 
-/// Reaches the page as its text alone.
+/// Reaches the page as its text alone; `Empty` with its kind, which the page asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppError {
     text: String,
@@ -79,7 +82,7 @@ impl AppError {
         match kind {
             ErrorKind::Internal => tracing::error!(?kind, reference, cause, "{}", self.text),
             ErrorKind::Cancelled => tracing::info!(?kind, reference, cause, "{}", self.text),
-            ErrorKind::UserMistake | ErrorKind::Refused => tracing::warn!(?kind, reference, cause, "{}", self.text),
+            ErrorKind::UserMistake | ErrorKind::Refused | ErrorKind::Empty => tracing::warn!(?kind, reference, cause, "{}", self.text),
         }
     }
 }
@@ -96,7 +99,13 @@ impl Serialize for AppError {
     // A command's error is serialized once, on its way to the page: the one place that sees them all.
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         self.log();
-        s.serialize_str(&self.text)
+        if self.kind != ErrorKind::Empty {
+            return s.serialize_str(&self.text);
+        }
+        let mut e = s.serialize_struct("AppError", 2)?;
+        e.serialize_field("message", &self.text)?;
+        e.serialize_field("kind", "empty")?;
+        e.end()
     }
 }
 
@@ -136,7 +145,7 @@ impl From<dl_workspace::PackError> for AppError {
     fn from(e: dl_workspace::PackError) -> AppError {
         use dl_workspace::PackError as E;
         let kind = match &e {
-            E::Empty => ErrorKind::Refused,
+            E::Empty => ErrorKind::Empty,
             E::Name => ErrorKind::UserMistake,
             E::Write(_) | E::Open(_) | E::Check(_) | E::Missing { .. } => ErrorKind::Internal,
         };
@@ -207,7 +216,9 @@ mod tests {
         use dl_preview::PreviewError;
         use dl_workspace::PackError;
         let of = |e: AppError| (e.to_string(), e.kind());
-        assert_eq!(of(PackError::Empty.into()), (PackError::Empty.to_string(), ErrorKind::Refused));
+        assert_eq!(of(PackError::Empty.into()), (PackError::Empty.to_string(), ErrorKind::Empty));
+        let sent = serde_json::to_value(AppError::from(PackError::Empty)).unwrap();
+        assert_eq!(sent, serde_json::json!({ "message": PackError::Empty.to_string(), "kind": "empty" }));
         assert_eq!(of(PackError::Name.into()), ("bad file name".into(), ErrorKind::UserMistake));
         assert_eq!(of(PackError::Missing { held: 1, of: 2 }.into()), ("packed file holds 1 of 2 files".into(), ErrorKind::Internal));
         assert_eq!(of(PreviewError::Decode("x".into()).into()), ("decode failed: x".into(), ErrorKind::Internal));

@@ -1,5 +1,5 @@
 // "Extract to VPK": put files of the opened mod (your changes included) in a VPK of their own.
-import { call, showError } from "./call";
+import { call, CallError, showError } from "./call";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fmtSize } from "../components/fileTypes";
 import { blame, noted, wasCancelled } from "./jobs";
@@ -14,7 +14,7 @@ const said = (r: VpkOut) => {
 };
 
 /** The backend's answer to a pack that would hold nothing: here that is no failure. */
-const empty = (e: unknown) => String(e).startsWith("Nothing to pack");
+const empty = (e: unknown) => e instanceof CallError && e.kind === "empty";
 
 /** Ask for a name and write a VPK with `run`, a job of `kind`. */
 export async function toVpk(name: string, run: (output: string) => Promise<VpkOut>, kind: "extract" | "pack" = "extract"): Promise<string | null> {

@@ -85,7 +85,7 @@ pub(super) fn mute(h: &Harness, clip: &str) {
 
 pub(super) fn error(r: Reply) -> String {
     match r {
-        Reply::Err(e) => e.as_str().unwrap().to_string(),
+        Reply::Err(e) => e.as_str().or(e["message"].as_str()).unwrap().to_string(),
         other => panic!("no error: {other:?}"),
     }
 }
