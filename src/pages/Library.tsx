@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { call } from "../lib/call";
+import { exportMod, extractMod, NO_ADDONS, putModTogether, turnMod } from "../lib/library";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Download, ExternalLink, FileArchive, FolderOpen, FolderOutput, FolderSearch, ImagePlus, MoreHorizontal, Package, PackagePlus, Pencil, Play, Power, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
@@ -96,7 +97,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     } catch {
       /* none */
     }
-    call<Info>("library_scan", { gameVpk: game })
+    call("library_scan", { gameVpk: game })
       .then((i) => {
         setInfo(i);
         // New VPKs join the library on their own.
@@ -127,11 +128,11 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
   async function exportZip(p: Pak, title: string) {
     const base = (title || p.name.replace(/_dir\.vpk$/i, "")).replace(/[\\/:*?"<>|]+/g, "_");
     const out = await saveDialog({ title: "Export for Deadlock Mod Manager", defaultPath: `${base}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
-    if (!out || !info?.dir) return;
+    if (!out) return;
     setBusy(p.id);
     setErr(null);
     try {
-      const bytes = await call<number>("library_export", { dir: info.dir, id: p.id, output: out });
+      const bytes = await exportMod(info, p.id, out);
       setNote(`Exported ${out} (${fmtSize(bytes)}). In Deadlock Mod Manager: Add Local Mod and drop it in.`);
     } catch (e) {
       setErr(String(e));
@@ -142,9 +143,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
   /** Unpack a mod, files and all, into a folder named after it. */
   const extract = (p: Pak, title: string) =>
     toFolder((outDir) =>
-      call<{ path: string; files: number }>("library_extract", { dir: info!.dir, id: p.id, outDir, name: safeName(title || p.name.replace(/_dir\.vpk$/i, "")) }).then(
-        (r) => `Extracted ${fileCount(r.files)} to ${r.path}`,
-      ),
+      extractMod(info, p.id, outDir, safeName(title || p.name.replace(/_dir\.vpk$/i, ""))).then((r) => `Extracted ${fileCount(r.files)} to ${r.path}`),
     );
   const menuFor = (e: React.MouseEvent, p: Pak, title: string) => {
     const dir = info?.dir;
@@ -176,7 +175,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     setErr(null);
     setNote(null);
     try {
-      const { id, moved } = await call<{ id: string; moved: string }>("library_toggle", { dir: info?.dir, id: was, enable });
+      const { id, moved } = await turnMod(info, was, enable);
       setNote(moved);
       // The file moved: its name and thumbnail move with it.
       setMeta((m) => {
@@ -204,7 +203,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     setErr(null);
     setNote(null);
     try {
-      setNote(await call<string>("library_put_together", { dir: info?.dir, id: p.id }));
+      setNote(await putModTogether(info, p.id));
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -260,7 +259,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
               setStarting(true);
               setErr(null);
               try {
-                const started = await call<boolean>("start_game");
+                const started = await call("start_game");
                 setNote(started ? "Starting Deadlock through Steam…" : "Deadlock is already running. Mods that changed load the next time it starts.");
               } catch (e) {
                 setErr(String(e));
@@ -279,9 +278,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
           {note && <div className="banner">{note}</div>}
         </div>
       )}
-      {info && !info.dir && (
-        <div className="banner">Deadforge couldn't find the game's addons folder. Open a mod in the VPK Browser once and link the game VPK there.</div>
-      )}
+      {info && !info.dir && err !== NO_ADDONS && <div className="banner">{NO_ADDONS}</div>}
       {info?.dir && (
         <div className="muted small">
           <span className="mono">{info.dir}</span> · {on} on, {all.length - on} off. Turned-off mods wait in the <span className="mono">_disabled</span> folder
