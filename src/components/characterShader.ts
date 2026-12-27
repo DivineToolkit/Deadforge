@@ -340,8 +340,7 @@ const outlined = (mat: Shaded, { ints, vectors }: SourceMaterial) =>
   !!ints?.F_USE_NPR_LIGHTING && !ints.F_DISABLE_NPR_OUTLINE && !mat.transparent && !isGlass(mat) && thickness(vectors) > 0;
 const thickness = (vectors: SourceMaterial["vectors"]) => vectors?.g_flOverrideNprOutlineThickness1?.[0] ?? 0.1;
 
-// The colour, its share and the thickness are what the game sets for every outline. A material's tint for a solid one is
-// not drawn in play.
+// What the game sets for every outline. Whether a solid one shows its own tint is unsettled until seen in the game.
 const INK = new Color().setRGB(10 / 255, 1 / 255, 1 / 255, SRGBColorSpace);
 
 // The game's outline: the model once more, blown up along its normals by a mask, of which only the inside is seen.
