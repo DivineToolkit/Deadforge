@@ -6,13 +6,13 @@ export type Code = number | (number | string)[];
 /** How a texture lies on the model and scrolls over it. */
 export type Flow = {
   /** Texture lengths a second. */
-  speed?: [number, number];
+  speed?: [Code, Code];
   /** Moves in steps of so many seconds. */
   every?: number;
   scale?: [number, number];
   /** In degrees. */
   angle?: Code;
-  shift?: [number, number];
+  shift?: [Code, Code];
 };
 
 const min = (a: number, b: number) => (a < b ? a : b);
@@ -33,6 +33,8 @@ const functions: Record<string, (...x: number[]) => number> = {
   lerp: (a, b, t) => a + (b - a) * t,
   min: (a, b) => min(a, b),
   max: (a, b) => max(a, b),
+  first: (a, _) => a,
+  second: (_, b) => b,
   RemapVal: (v, a, b, c, d) => (a === b ? (v >= b ? d : c) : c + (d - c) * (v - a) / (b - a)),
 };
 
@@ -54,17 +56,18 @@ export function valueAt(code: Code, time: number): number {
 }
 
 export const changes = (code?: Code) => Array.isArray(code);
-export const moves = (flow?: Flow) => !!flow && (!!flow.speed || changes(flow.angle));
+export const moves = (flow?: Flow) => !!flow && (!!flow.speed || changes(flow.angle) || !!flow.shift?.some(changes));
 
 /** The matrix that takes a vertex's texture coordinates to where the game reads the texture. */
 export function place(flow: Flow, time: number, out: Matrix3): Matrix3 {
   const { speed = [0, 0], every, scale: [sx, sy] = [1, 1], shift = [0, 0] } = flow;
+  const [dx, dy] = shift.map(s => valueAt(s, time));
   const t = every ? even(time / every) * every : time;
-  const [u, v] = speed.map(s => s * t - Math.floor(s * t));
+  const [u, v] = speed.map(s => valueAt(s, time) * t).map(s => s - Math.floor(s));
   const a = valueAt(flow.angle ?? 0, time) * Math.PI / 180;
   const [c, s] = [Math.cos(a), Math.sin(a)];
-  const x = shift[0] + 0.5 - 0.5 * sx * (c - s);
-  const y = shift[1] + 0.5 - 0.5 * sy * (s + c);
+  const x = dx + 0.5 - 0.5 * sx * (c - s);
+  const y = dy + 0.5 - 0.5 * sy * (s + c);
   return out.set(sx * c, -sx * s, sx * (c * u - s * v) + x, sy * s, sy * c, sy * (s * u + c * v) + y, 0, 0, 1);
 }
 

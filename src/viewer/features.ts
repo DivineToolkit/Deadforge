@@ -11,7 +11,7 @@ const UNKNOWN: Record<string, string[]> = {
 const NOT_FOLLOWED: Record<string, string> = {
   F_USE_STATUS_EFFECTS_PROXY: "the game can recolour it while something works on the hero",
   F_CLOAK: "it is not see-through and bends nothing",
-  F_SECONDARY_UV: "only the glow, the occlusion, the outline and the first opacity can lie by the second set of coordinates",
+  F_SECONDARY_UV: "all of it lies by the first set of coordinates",
   F_DETAIL: "its texture of details is missing",
   F_JITTER_VERTICES: "it does not shake",
   F_ADVANCED_TRANSLUCENCY: "its second texture of opacity is missing",
@@ -24,6 +24,9 @@ const NOT_FOLLOWED: Record<string, string> = {
   F_UV_OVERLAY: "its overlay is missing",
 };
 
+/** Followed for this shader, not for others. */
+const FOLLOWED: Record<string, string[]> = { "pbr.vfx": ["F_SECONDARY_UV", "F_DETAIL", "F_ADVANCED_TRANSLUCENCY"] };
+
 /** Any of these leaves a material without an outline. */
 const NO_OUTLINE = ["F_DISABLE_NPR_OUTLINE", "F_TRANSLUCENT", "F_UNLIT", "F_CLOAK", "F_GLASS"];
 
@@ -35,6 +38,7 @@ export function notFollowed(shader: string, feature: string, on: string[]): stri
     if (!on.includes("F_USE_NPR_LIGHTING") || NO_OUTLINE.some((f) => on.includes(f))) return "it has no outline";
     return "its outline darkens what is behind it by its own tint, which is unsettled until seen in the game";
   }
+  if (FOLLOWED[shader.toLowerCase()]?.includes(feature)) return undefined;
   const instead = NOT_FOLLOWED[feature];
   return instead && `not followed here: ${instead}`;
 }

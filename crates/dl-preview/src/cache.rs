@@ -31,8 +31,8 @@ pub type PicMeta = (u32, u32, u32, u32, Option<Vec<SheetSequence>>);
 /// What a picture's name starts with. `t:` was used while the frames had no times.
 const PICTURE: &str = "t2:";
 /// A model, the drawing of one, and a picture on one.
-const MODEL: &str = "m12:";
-const DRAWING: &str = "d11:";
+const MODEL: &str = "m13:";
+const DRAWING: &str = "d12:";
 const IMAGE: &str = "i3:";
 
 #[derive(Debug)]

@@ -16,6 +16,27 @@ type Glow = {
   fresnel?: { tint: [number, number, number]; range: [number, number]; power: number };
 };
 
+type Detail = {
+  map: number;
+  /** The texture whose red says how much of it shows, lying as the colour does. */
+  mask?: number;
+  /** 0 adds to the colour, 1 to the glow's, 2 darkens and brightens. */
+  mode: number;
+  much: Code;
+  /** Linear. */
+  tint: [number, number, number];
+  flow?: Flow;
+};
+
+/** The colour's alpha and a second texture, each lying in its own way. */
+type Veil = {
+  map?: number;
+  /** 0 multiplies, 1 adds, 2 takes away. */
+  mode: number;
+  first?: Flow;
+  second?: Flow;
+};
+
 type SourceMaterial = {
   ints?: Record<string, number>;
   vectors?: Record<string, number[]>;
@@ -29,6 +50,8 @@ type SourceMaterial = {
   /** What the colour has above 1, which its own picture leaves out. */
   over?: { map: number; scale: number };
   glow?: Glow;
+  detail?: Detail;
+  veil?: Veil;
   /** The colour texture's, and that of the normals and the roughness. */
   flow?: { color?: Flow; normal?: Flow };
   /** The power of the angle of view that thins it out. */
@@ -44,7 +67,8 @@ const UV1 = "#if !defined(USE_UV1) && !defined(DF_UV1)\n#define DF_UV1\nattribut
 const uvOf = ({ second }: SourceMaterial, use: string) => second?.includes(use) ? { head: UV1, uv: "uv1" } : { head: "", uv: "uv" };
 
 const slots = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor", "g_tGlass"] as const;
-type Maps = Partial<Record<typeof slots[number] | "mask" | "color" | "over", Texture>>;
+const COLORS: (keyof Maps)[] = ["color", "over", "detail"], NUMBERS: (keyof Maps)[] = ["mask", "detailMask", "veil"];
+type Maps = Partial<Record<typeof slots[number] | "mask" | "color" | "over" | "detail" | "detailMask" | "veil", Texture>>;
 
 ShaderChunk.tonemapping_fragment = `#ifdef DF_ADDS
   gl_FragColor.rgb *= gl_FragColor.a;
@@ -73,8 +97,37 @@ type Part = { uniforms: Record<string, { value: unknown }>; vertex?: [string, st
 const facing = (mat: Shaded) =>
   mat instanceof MeshStandardMaterial ? { normal: "normal", view: "normalize(vViewPosition)" } : { normal: "dfNormal", view: "normalize(dfView)" };
 
+// A second texture over the colour. The glow takes the colour without it, and is what the second way adds to.
+function details(mat: Shaded, params: SourceMaterial, detail: Detail, { detail: map, detailMask: mask }: Maps): Part {
+  const { head, uv } = uvOf(params, "detail");
+  const at = { value: new Matrix3() };
+  const much = { value: 0 };
+  const own = mask && !mat.map ? "varying vec2 dfPlainUv;\n" : "";
+  const by = mask ? ` * texture2D(dfDetailMask, ${own ? "dfPlainUv" : "vMapUv"}).r` : "";
+  return {
+    uniforms: { dfDetailAt: at, dfDetailMuch: much, dfDetail: { value: map }, dfDetailMask: { value: mask }, dfDetailTint: { value: new Vector3(...detail.tint) } },
+    vertex: [`${head}${own}uniform mat3 dfDetailAt;\nvarying vec2 dfDetailUv;\n`, `dfDetailUv = (dfDetailAt * vec3(${uv}, 1.0)).xy;${own && "\ndfPlainUv = uv;"}`],
+    head: `
+      ${own}varying vec2 dfDetailUv;
+      uniform sampler2D dfDetail, dfDetailMask;
+      uniform vec3 dfDetailTint;
+      uniform float dfDetailMuch;
+    `,
+    body: `
+      vec3 dfPlain = diffuseColor.rgb, dfHot = vec3(0.0);
+      vec3 dfFine = texture2D(dfDetail, dfDetailUv).rgb * dfDetailTint;
+      float dfFineBy = dfDetailMuch${by};
+      ${["diffuseColor.rgb += dfFine * dfFineBy;", "dfHot = dfFine * dfFineBy;", "diffuseColor.rgb *= 1.0 + dfFineBy * (2.0 * dfFine - 1.0);"][detail.mode] ?? ""}
+    `,
+    tick(time) {
+      place(detail.flow ?? {}, time, at.value);
+      much.value = valueAt(detail.much, time);
+    },
+  };
+}
+
 // The game's glow: its own tint over the colour, by a mask that may scroll, and a tint towards the edges.
-function glows(mat: Shaded, params: SourceMaterial, glow: Glow, mask: Texture): Part {
+function glows(mat: Shaded, params: SourceMaterial, glow: Glow, mask: Texture, detailed = false): Part {
   const { head, uv } = uvOf(params, "glow");
   const at = { value: new Matrix3() };
   const scale = { value: 0 };
@@ -96,7 +149,7 @@ function glows(mat: Shaded, params: SourceMaterial, glow: Glow, mask: Texture): 
     `,
     body: `
       float dfMask = texture2D(dfGlowMask, dfGlowUv).r;
-      vec3 dfHeat = dfGlowTint * mix(vec3(1.0), diffuseColor.rgb, dfGlowShare);
+      vec3 dfHeat = dfGlowTint * mix(vec3(1.0), ${detailed ? "dfPlain" : "diffuseColor.rgb"}, dfGlowShare)${detailed ? " + dfHot" : ""};
       ${turn ? `
       float dfFront = pow(max(dot(${normal}, ${view}), 1e-6), dfTurnCurve.x);
       vec3 dfTurn = mix(dfTurnTint, vec3(1.0), clamp((dfFront - dfTurnCurve.y) * dfTurnCurve.z, 0.0, 1.0));
@@ -120,14 +173,28 @@ const exceeds = (over: Texture, scale: number): Part => ({
   body: "",
 });
 
-// The alpha of the colour by the second set of coordinates.
-const ALPHA: Part = {
-  uniforms: {},
-  vertex: [UV1 + "varying vec2 dfAlphaUv;\n", "dfAlphaUv = uv1;"],
-  head: "varying vec2 dfAlphaUv;\n",
-  color: "diffuseColor.a = opacity * texture2D(map, dfAlphaUv).a;",
-  body: "",
-};
+// The colour's alpha lies and scrolls apart from the colour, and mixes with a second texture.
+function veils(mat: Shaded, params: SourceMaterial, veil: Veil, second?: Texture): Part {
+  const [one, two] = [uvOf(params, "opacity"), uvOf(params, "veil")];
+  const at = { value: new Matrix3() }, at2 = { value: new Matrix3() };
+  const a = mat.map ? "texture2D(map, dfAlphaUv).a" : "1.0";
+  const b = "texture2D(dfVeil, dfVeilUv).r";
+  const both = [`${a} * ${b}`, `clamp(${a} + ${b}, 0.0, 1.0)`, `clamp(${a} - ${b}, 0.0, 1.0)`][veil.mode] ?? a;
+  return {
+    uniforms: { dfAlphaAt: at, dfVeilAt: at2, dfVeil: { value: second } },
+    vertex: [
+      (one.head || two.head) + "uniform mat3 dfAlphaAt, dfVeilAt;\nvarying vec2 dfAlphaUv, dfVeilUv;\n",
+      `dfAlphaUv = (dfAlphaAt * vec3(${one.uv}, 1.0)).xy;\ndfVeilUv = (dfVeilAt * vec3(${two.uv}, 1.0)).xy;`,
+    ],
+    head: "varying vec2 dfAlphaUv, dfVeilUv;\nuniform sampler2D dfVeil;\n",
+    color: `diffuseColor.a = opacity * (${second ? both : a});`,
+    body: "",
+    tick(time) {
+      place(veil.first ?? {}, time, at.value);
+      place(veil.second ?? {}, time, at2.value);
+    },
+  };
+}
 
 // Opacity by the angle between the surface and the camera's direction: a power below 0 thins out what faces it.
 function thins(mat: Shaded, power: Code): Part {
@@ -369,8 +436,8 @@ const thickness = (vectors: SourceMaterial["vectors"]) => vectors?.g_flOverrideN
 const INK = new Color().setRGB(10 / 255, 1 / 255, 1 / 255, SRGBColorSpace);
 
 // The game's outline: the model once more, blown up along its normals by a mask, of which only the inside is seen.
-function outline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask, mask: lit }: Maps) {
-  const { ints, vectors, glow } = params;
+function outline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask, mask: lit, veil: second }: Maps) {
+  const { ints, vectors, glow, veil } = params;
   const { head, uv } = uvOf(params, "outline");
   const matte = !!ints?.F_NO_SPECULAR_AT_FULL_ROUGHNESS;
   const ink = new MeshStandardMaterial({
@@ -396,7 +463,7 @@ function outline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask,
       .replace("#include <lights_physical_fragment>", "vec3 dfBase = diffuseColor.rgb;\n#include <lights_physical_fragment>\n const float dfShine = 0.0;")
       .replace("#include <aomap_fragment>", "#include <aomap_fragment>\n" + lights(matte, "vec3(0.0)"));
   };
-  const parts = glow && lit ? [glows(ink, params, glow, lit)] : [];
+  const parts = [...(veil ? [veils(ink, params, veil, second)] : []), ...(glow && lit ? [glows(ink, params, glow, lit)] : [])];
   join(ink, parts);
   // A picture put in its place, a cut that moves and the wires are shared.
   ink.onBeforeRender = () => { ink.map = mat.map; ink.alphaTest = mat.alphaTest; ink.wireframe = mat.wireframe; };
@@ -404,8 +471,8 @@ function outline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask,
 }
 
 // A solid outline darkens the picture by its tint, each point once. Unsettled until seen in the game.
-function solidOutline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask }: Maps) {
-  const { vectors } = params;
+function solidOutline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask, veil: second }: Maps) {
+  const { vectors, veil } = params;
   const { head: more, uv } = uvOf(params, "outline");
   const [r, g, b] = vectors?.g_vSolidOutlineTint1 ?? [0.1, 0.1, 0.1];
   const flat = vectors?.TextureNprOutlineMask1?.[0] ?? 0.85;
@@ -443,7 +510,9 @@ function solidOutline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: 
       .replace("#include <colorspace_fragment>", "#include <colorspace_fragment>\n gl_FragColor.a = 1.0 - dot(gl_FragColor.rgb, vec3(0.2125, 0.7154, 0.0721));");
   };
   ink.onBeforeRender = () => { ink.map = mat.map; ink.alphaTest = mat.alphaTest; ink.wireframe = mat.wireframe; };
-  return { ink, tick() {} };
+  const parts = veil ? [veils(ink, params, veil, second)] : [];
+  join(ink, parts);
+  return { ink, tick: (time: number) => parts.forEach(p => p.tick?.(time)) };
 }
 
 const all = (mesh: Mesh, is: (m: Shaded) => boolean) => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).every(m => is(m as Shaded));
@@ -509,9 +578,11 @@ function enter(mat: Shaded, { params, maps }: Entry) {
   }
   if (params.ints?.F_USE_NPR_LIGHTING && mat instanceof MeshStandardMaterial) shade(mat, params, maps);
   const parts: Part[] = [];
-  if (params.second?.includes("opacity") && mat.map) parts.push(ALPHA);
+  if (params.veil) parts.push(veils(mat, params, params.veil, maps.veil));
   if (params.over && maps.over && mat.map) parts.push(exceeds(maps.over, params.over.scale));
-  if (params.glow && maps.mask) parts.push(glows(mat, params, params.glow, maps.mask));
+  const detailed = !!(params.detail && maps.detail);
+  if (detailed) parts.push(details(mat, params, params.detail!, maps));
+  if (params.glow && maps.mask) parts.push(glows(mat, params, params.glow, maps.mask, detailed));
   if (params.thin) parts.push(thins(mat, params.thin));
   join(mat, parts);
   return {
@@ -531,7 +602,8 @@ function enter(mat: Shaded, { params, maps }: Entry) {
 }
 
 const lively = (p: SourceMaterial) =>
-  moves(p.flow?.color) || moves(p.flow?.normal) || moves(p.glow?.flow) || [p.glow?.scale, p.thin, p.opacity, p.cutoff].some(changes);
+  moves(p.flow?.color) || moves(p.flow?.normal) || moves(p.glow?.flow) || moves(p.detail?.flow) || moves(p.veil?.first) || moves(p.veil?.second)
+  || [p.detail?.much, p.glow?.scale, p.thin, p.opacity, p.cutoff].some(changes);
 
 // A controller belongs to one parsed scene. Resolve non-PBR maps only on demand.
 // Reuse materials so toggling never replaces skeleton bindings or restarts playback.
@@ -553,7 +625,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       const params: SourceMaterial = mat.userData.source2 ?? {};
       complete(mat, params);
       for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
-      if (!(params.ints?.F_USE_NPR_LIGHTING || params.over || params.glow || params.flow || params.thin || params.opacity || params.cutoff || params.second)) continue;
+      if (!(params.ints?.F_USE_NPR_LIGHTING || params.over || params.glow || params.detail || params.veil || params.flow || params.thin || params.opacity || params.cutoff || params.second)) continue;
       materials.set(mat, { params, maps: {}, restore() {}, tick() {} });
     }
   });
@@ -595,7 +667,8 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
     const pending = new Map<number, Array<{ maps: Maps; slot: keyof Maps }>>();
     for (const { params, maps } of materials.values()) {
       const want: [keyof Maps, number | undefined][] = slots.map(slot => [slot, params.textures?.[slot]]);
-      want.push(["mask", params.glow?.mask], ["color", params.glow?.color], ["over", params.over?.map]);
+      want.push(["mask", params.glow?.mask], ["color", params.glow?.color], ["over", params.over?.map],
+        ["detail", params.detail?.map], ["detailMask", params.detail?.mask], ["veil", params.veil?.map]);
       for (const [slot, index] of want) {
         if (index == null || !gltf.parser.json.textures?.[index]) continue;
         if (!pending.has(index)) pending.set(index, []);
@@ -610,7 +683,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
         if (disposed) tex.dispose();
       }
       if (disposed) return;
-      for (const { maps, slot } of targets) maps[slot] = slot === "color" || slot === "over" ? as(tex, SRGBColorSpace) : slot === "mask" ? as(tex, NoColorSpace) : tex;
+      for (const { maps, slot } of targets) maps[slot] = COLORS.includes(slot) ? as(tex, SRGBColorSpace) : NUMBERS.includes(slot) ? as(tex, NoColorSpace) : tex;
     }));
   }
   return {

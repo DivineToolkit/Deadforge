@@ -277,6 +277,10 @@ struct Look {
     lit: Option<Glow>,
     /// The same glow in numbers, when no picture can hold it: it moves, or the page has to mix it.
     live: Option<Json>,
+    /// A second texture over the colour, that the page lays on.
+    detail: Option<Json>,
+    /// How the opacity's two textures lie and mix.
+    veil: Option<Json>,
     sheen: Option<Sheen>,
     paint: Paint,
     ints: Map<String, Json>,
@@ -314,6 +318,8 @@ impl Default for Look {
             glow_scale: 1.0,
             lit: None,
             live: None,
+            detail: None,
+            veil: None,
             sheen: None,
             paint: Paint::Tint { strength: 1.0, opacity: false },
             ints: Map::new(),
@@ -351,7 +357,14 @@ const GLASS: &str = "g_tGlass";
 /// How far it bends what lies behind, how wide it blurs that when smooth and when rough, and the grain of the blur.
 const SEEN: &str = "seen through";
 /// The uses that can take the second set of coordinates here, by the game's names for them.
-const SECOND: [(&str, &str); 4] = [("occlusion", "AmbientOcclusion"), ("glow", "SelfIllum"), ("outline", "NprOutlineMask"), ("opacity", "Translucency")];
+const SECOND: [(&str, &str); 6] = [
+    ("occlusion", "AmbientOcclusion"),
+    ("glow", "SelfIllum"),
+    ("outline", "NprOutlineMask"),
+    ("opacity", "Translucency"),
+    ("veil", "AltTranslucency"),
+    ("detail", "Detail"),
+];
 /// How much of a glow takes the colour under it.
 const SHARE: &str = "g_flSelfIllumAlbedoFactor1";
 
@@ -359,8 +372,11 @@ const SHARE: &str = "g_flSelfIllumAlbedoFactor1";
 const PAGE_FUNCTIONS: [&str; 10] = ["sin", "cos", "abs", "frac", "floor", "saturate", "clamp", "lerp", "min", "max"];
 /// The engine clamps a glow's scale; the shader has none of its own.
 const GLOW_SCALE: [f32; 2] = [0.0, 10.0];
-/// No limits of its own.
-const FREE: [f32; 2] = [-1e6, 1e6];
+/// The shader's own limits, which the engine holds a formula to as well.
+const SPEED: [f32; 2] = [-10.0, 10.0];
+const SHIFT: [f32; 2] = [-1.0, 1.0];
+const TURN: [f32; 2] = [0.0, 360.0];
+const THIN: [f32; 2] = [-8.0, 8.0];
 
 struct Params<'a>(&'a Material<'a>);
 
@@ -416,10 +432,14 @@ impl Params<'_> {
     }
     /// An expression of time alone, for the page to follow.
     fn curve(&self, name: &str, range: [f32; 2]) -> Option<Json> {
+        self.lane(name, range, 0)
+    }
+    /// The same for one number of a vector.
+    fn lane(&self, name: &str, range: [f32; 2], lane: usize) -> Option<Json> {
         self.played(name, range)?;
         let Some(Value::Expression(code)) = self.0.get(Kind::Dynamic, name) else { return None };
         let expr = Expr::decode(code).ok()?;
-        let (mut out, mut timed) = (Vec::<Json>::new(), false);
+        let (mut out, mut timed, mut paired) = (Vec::<Json>::new(), false, false);
         for (_, op) in expr.ops() {
             out.push(match *op {
                 Op::End => break,
@@ -441,6 +461,11 @@ impl Params<'_> {
                         timed = true;
                         "time".into()
                     }
+                    // All before the one pair has the same number in every lane.
+                    "float2" if !paired => {
+                        paired = true;
+                        ["first", "second"][lane].into()
+                    }
                     f if f == "RemapVal" || PAGE_FUNCTIONS.contains(&f) => f.into(),
                     _ => return None,
                 },
@@ -454,20 +479,28 @@ impl Params<'_> {
     fn curve_or(&self, name: &str, range: [f32; 2], number: f32) -> Json {
         self.curve(name, range).unwrap_or_else(|| number.into())
     }
-    /// How a texture lies on the mesh and scrolls over it; `None` when it does neither.
-    fn flow(&self, texture: &str, scroll: &str) -> Option<Json> {
+    /// Two numbers, each its formula or what is stored; `None` when both are `none`.
+    fn pair(&self, name: &str, range: [f32; 2], none: f32) -> Option<Json> {
+        if let (Some(x), Some(y)) = (self.lane(name, range, 0), self.lane(name, range, 1)) {
+            return Some(json!([x, y]));
+        }
+        let [x, y, ..] = self.vector(name)?;
+        let v = [x, y].map(|v| v.clamp(range[0], range[1]));
+        (v != [none; 2]).then(|| json!(v))
+    }
+    /// How a texture lies on the mesh and scrolls over it; `None` when it does neither. `end` is what its names end in.
+    fn flow(&self, texture: &str, scroll: &str, end: &str) -> Option<Json> {
         let mut out = Map::new();
-        let two = |name: String, none: f32| self.vector(&name).map(|[x, y, ..]| [x, y]).filter(|v| *v != [none; 2]).map(|v| json!(v));
         let mut put = |key: &str, v: Option<Json>| out.extend(v.map(|v| (key.to_string(), v)));
-        if let Some(speed) = two(format!("g_v{scroll}ScrollSpeed1"), 0.0) {
+        if let Some(speed) = self.pair(&format!("g_v{scroll}ScrollSpeed{end}"), SPEED, 0.0) {
             put("speed", Some(speed));
-            put("every", self.float(&format!("g_fl{scroll}ScrollQuantize1")).filter(|v| *v != 0.0).map(Json::from));
+            put("every", self.float(&format!("g_fl{scroll}ScrollQuantize{end}")).filter(|v| *v != 0.0).map(Json::from));
         }
         if self.on("F_ENABLE_TEXTURE_TRANSFORMS") {
-            let angle = format!("g_fl{texture}TexcoordRotation1");
-            put("scale", two(format!("g_v{texture}TexcoordScale1"), 1.0));
-            put("shift", two(format!("g_v{texture}TexcoordOffset1"), 0.0));
-            put("angle", self.curve(&angle, FREE).or_else(|| self.float(&angle).filter(|v| *v != 0.0).map(Json::from)));
+            let angle = format!("g_fl{texture}Rotation{end}");
+            put("scale", self.pair(&format!("g_v{texture}Scale{end}"), [0.0, 8.0], 1.0));
+            put("shift", self.pair(&format!("g_v{texture}Offset{end}"), SHIFT, 0.0));
+            put("angle", self.curve(&angle, TURN).or_else(|| self.float(&angle).filter(|v| *v != 0.0).map(Json::from)));
         }
         (!out.is_empty()).then_some(Json::Object(out))
     }
@@ -591,10 +624,13 @@ fn look(m: &Material) -> Look {
     put(GLASS, p.texture(&[GLASS]).filter(|_| p.on("F_GLASS")).map(Picture::Plain));
     let (unlit, additive) = (p.on("F_UNLIT"), pbr && p.on("F_ADDITIVE_BLEND"));
     let character = p.on("F_USE_NPR_LIGHTING");
+    let detail = (pbr && p.on("F_DETAIL")).then(|| detail(&p)).flatten();
+    let veiled = pbr && alpha != Alpha::Opaque && p.on("F_ADVANCED_TRANSLUCENCY");
     let used = |of: &str| match of {
         "glow" => lit.is_some(),
         "outline" => character,
-        "opacity" => alpha != Alpha::Opaque && p.on("F_ADVANCED_TRANSLUCENCY"),
+        "opacity" | "veil" => veiled,
+        "detail" => detail.is_some(),
         _ => true,
     };
     let second: Vec<&str> = SECOND
@@ -602,14 +638,30 @@ fn look(m: &Material) -> Look {
         .filter(|(of, name)| pbr && p.on("F_SECONDARY_UV") && used(of) && p.on(&format!("g_bUseSecondaryUvFor{name}1")))
         .map(|(of, _)| of)
         .collect();
+    if detail.is_some() {
+        put("detail", p.texture(&["g_tDetail"]).map(Picture::Opaque));
+        put("detail mask", p.texture(&["g_tMasks1"]).map(Picture::Opaque));
+    }
+    let veil = veiled.then(|| {
+        put("veil", p.texture(&["g_tAltTranslucency"]).map(Picture::Opaque));
+        let mut veil = json!({ "mode": p.int("g_nTranslucencyBlendMode1").unwrap_or(0) });
+        for (key, end) in [("first", "0_1"), ("second", "1_1")] {
+            if let Some(flow) = p.flow("TranslucentTexcoord", "Translucent", end) {
+                veil[key] = flow;
+            }
+        }
+        veil
+    });
     let mut moving = Map::new();
     let mut live = None;
     if pbr {
-        // With two translucency textures the alpha of the colour goes its own way, which is not followed.
-        let color = (!p.on("F_ADVANCED_TRANSLUCENCY")).then(|| p.flow("Albedo", "Albedo")).flatten();
-        let flows: Map<String, Json> =
-            [("color", color), ("normal", p.flow("Normal", "NormalAndRoughness"))].into_iter().filter_map(|(k, v)| Some((k.to_string(), v?))).collect();
-        let apart = second.contains(&"glow") || flows.contains_key("color") || matches!(paint, Paint::Tint { strength, .. } if strength != 0.0);
+        let color = p.flow("AlbedoTexcoord", "Albedo", "1");
+        let flows: Map<String, Json> = [("color", color), ("normal", p.flow("NormalTexcoord", "NormalAndRoughness", "1"))]
+            .into_iter()
+            .filter_map(|(k, v)| Some((k.to_string(), v?)))
+            .collect();
+        let apart =
+            detail.is_some() || second.contains(&"glow") || flows.contains_key("color") || matches!(paint, Paint::Tint { strength, .. } if strength != 0.0);
         live = lit.as_ref().and_then(|g| live_glow(&p, g, apart));
         if let Some(g) = lit.as_ref().filter(|_| live.is_some()) {
             put("glow mask", Some(Picture::Plain(g.mask.clone())));
@@ -618,7 +670,7 @@ fn look(m: &Material) -> Look {
             moving.insert("flow".into(), flows.into());
         }
         let angle = "g_flAlphaAnglePower1";
-        let thin = p.curve_or(angle, FREE, p.played(angle, FREE).or_else(|| p.float(angle)).unwrap_or(0.0));
+        let thin = p.curve_or(angle, THIN, p.played(angle, THIN).or_else(|| p.float(angle)).unwrap_or(0.0));
         if alpha != Alpha::Opaque && thin.as_f64() != Some(0.0) {
             moving.insert("thin".into(), thin);
         }
@@ -651,6 +703,8 @@ fn look(m: &Material) -> Look {
         glow_scale: lit.as_ref().map_or_else(|| p.float("g_flSelfIllumScale1").or(p.float("g_flSelfIllumScale")).unwrap_or(1.0), Glow::strength),
         lit,
         live,
+        detail,
+        veil,
         sheen,
         paint,
         ints: EXTRA_INTS.iter().filter_map(|n| Some((n.to_string(), p.int(n)?.into()))).collect(),
@@ -682,10 +736,33 @@ fn seen_through(p: &Params) -> [f32; 4] {
     ]
 }
 
+/// How details lie on the colour; `None` when they do not show.
+fn detail(p: &Params) -> Option<Json> {
+    p.texture(&["g_tDetail"])?;
+    let (name, range) = ("g_flDetailBlendFactor1", [0.0, 1.0]);
+    let much = p.curve_or(name, range, p.played(name, range).or_else(|| p.float(name)).unwrap_or(1.0).clamp(0.0, 1.0));
+    if much.as_f64() == Some(0.0) {
+        return None;
+    }
+    let tint = p.settled("g_vDetailColorTint1").unwrap_or([1.0; 3]).map(linear);
+    let mut out = json!({ "mode": p.int("g_nDetailBlendMode1").unwrap_or(0), "much": much, "tint": tint });
+    let flow = if p.on("F_ENABLE_TEXTURE_TRANSFORMS") {
+        p.flow("DetailTexCoord", "Detail", "1")
+    } else {
+        // Without transforms it grows from the corner, not the middle.
+        let [x, y, ..] = p.vector("g_vDetailTexCoordScale1").unwrap_or([1.0; 4]).map(|v| v.clamp(0.0, 8.0));
+        ([x, y] != [1.0; 2]).then(|| json!({ "scale": [x, y], "shift": [(x - 1.0) / 2.0, (y - 1.0) / 2.0] }))
+    };
+    if let Some(flow) = flow {
+        out["flow"] = flow;
+    }
+    Some(out)
+}
+
 /// The numbers of a glow whose picture alone would be wrong. `apart`: it lies otherwise than the colour, which moves or is painted.
 fn live_glow(p: &Params, glow: &Glow, apart: bool) -> Option<Json> {
     let scale = p.curve_or("g_flSelfIllumScale1", GLOW_SCALE, f32::from_bits(glow.scale));
-    let flow = p.flow("SelfIllum", "SelfIllum");
+    let flow = p.flow("SelfIllumTexcoord", "SelfIllum", "1");
     let edge = p.rgb("g_vSelfIllumFresnelMaskTint1").filter(|v| *v != [1.0; 3]);
     if scale.as_f64() == Some(0.0) || !(apart || scale.is_array() || flow.is_some() || edge.is_some()) {
         return None;
@@ -831,6 +908,19 @@ impl Look {
                 }
                 self.moving.insert("glow".into(), glow);
             }
+        }
+        if let (Some(mut detail), Some(map)) = (self.detail.take(), texture("detail")) {
+            detail["map"] = map.into();
+            if let Some(mask) = texture("detail mask") {
+                detail["mask"] = mask.into();
+            }
+            self.moving.insert("detail".into(), detail);
+        }
+        if let Some(mut veil) = self.veil.take() {
+            if let Some(map) = texture("veil") {
+                veil["map"] = map.into();
+            }
+            self.moving.insert("veil".into(), veil);
         }
         if !(self.ints.is_empty() && self.vectors.is_empty() && self.moving.is_empty() && textures.is_empty())
             || self.additive
@@ -1521,6 +1611,73 @@ mod tests {
     }
 
     #[test]
+    fn details_go_to_the_page() {
+        let slots = [("g_tColor", "t.vtex"), ("g_tDetail", "d.vtex"), ("g_tMasks1", "m.vtex"), ("g_tSelfIllumMask", "m.vtex")];
+        let files = [("t", 8, RED), ("d", 4, [10, 20, 30, 40]), ("m", 2, [99, 0, 0, 255])];
+        let of = |ints: &[(&str, i64)], floats: &[(&str, f32)], vectors: &[(&str, [f32; 4])]| {
+            made(material("pbr.vfx", &[ints, &[("F_DETAIL", 1)]].concat(), floats, vectors, &slots), &files)
+        };
+        let at = "extras/source2/detail";
+        let m = of(&[("g_nDetailBlendMode1", 2)], &[("g_flDetailBlendFactor1", 0.5)], &[("g_vDetailTexCoordScale1", [3.0, 2.0, 0.0, 0.0])]);
+        let x = m.at(at);
+        // From the corner: `place` works about the middle.
+        assert_eq!(x["flow"], json!({ "scale": [3.0, 2.0], "shift": [1.0, 0.5] }));
+        assert_eq!((&x["mode"], &x["much"], &x["tint"]), (&json!(2), &json!(0.5), &json!([1.0, 1.0, 1.0])));
+        assert_eq!(m.picture(&format!("{at}/map")), Some((4, [10, 20, 30, 255])));
+        assert_eq!(m.picture(&format!("{at}/mask")), Some((2, [99, 0, 0, 255])));
+        let m = of(&[("F_ENABLE_TEXTURE_TRANSFORMS", 1)], &[], &[("g_vDetailTexCoordOffset1", [0.0, 3.0, 0.0, 0.0])]);
+        assert_eq!((&m.at(at)["flow"], &m.at(at)["much"]), (&json!({ "shift": [0.0, 1.0] }), &json!(1.0)));
+        // A glow's picture cannot hold them.
+        assert!(of(&[("F_SELF_ILLUM", 1)], &[("g_flSelfIllumScale1", 1.0)], &[]).at("extras/source2/glow").is_object());
+        assert!(of(&[], &[("g_flDetailBlendFactor1", 0.0)], &[]).at(at).is_null());
+        let second = [("F_SECONDARY_UV", 1), ("g_bUseSecondaryUvForDetail1", 1)];
+        assert_eq!(of(&second, &[], &[]).at("extras/source2/second"), &json!(["detail"]));
+        assert!(made(material("pbr.vfx", &[], &[], &[], &slots), &files).at("extras").is_null());
+    }
+
+    #[test]
+    fn the_two_opacities_go_to_the_page() {
+        let slots = [("g_tColor", "t.vtex"), ("g_tAltTranslucency", "a.vtex")];
+        let vectors = [
+            ("g_vTranslucentScrollSpeed0_1", [0.0, 0.2, 0.0, 0.0]),
+            ("g_vTranslucentTexcoordScale1_1", [2.0, 1.0, 0.0, 0.0]),
+            ("g_vAlbedoScrollSpeed1", [1.0, 0.0, 0.0, 0.0]),
+        ];
+        let of = |ints: &[(&str, i64)]| {
+            let ints = [ints, &[("F_ADVANCED_TRANSLUCENCY", 1), ("g_nTranslucencyBlendMode1", 2)]].concat();
+            made(material("pbr.vfx", &ints, &[("g_flTranslucentScrollQuantize0_1", 0.5)], &vectors, &slots), &[("t", 8, RED), ("a", 4, [7, 0, 0, 255])])
+        };
+        let m = of(&[("F_TRANSLUCENT", 1), ("F_ENABLE_TEXTURE_TRANSFORMS", 1)]);
+        let x = m.at("extras/source2/veil");
+        assert_eq!((&x["mode"], &x["second"]), (&json!(2), &json!({ "scale": [2.0, 1.0] })));
+        assert_eq!(x["first"], json!({ "speed": [0.0, 0.2_f32], "every": 0.5 }));
+        assert_eq!(m.picture("extras/source2/veil/map"), Some((4, [7, 0, 0, 255])));
+        // The colour scrolls its own way.
+        assert_eq!(m.at("extras/source2/flow/color/speed"), &json!([1.0, 0.0]));
+        assert!(of(&[("F_ALPHA_TEST", 1)]).at("extras/source2/veil").is_object());
+    }
+
+    #[test]
+    fn a_pair_that_moves_is_two_formulas() {
+        use s2_material::expr::Function;
+        let call = |name| Op::Func(Function::by_name(name).unwrap());
+        let clock = Op::Attribute(attribute_hash("time"));
+        let of = |ops: &[Op]| {
+            let code = Expr::from_ops(ops.iter().copied()).encode();
+            let stored = [("g_vAlbedoTexcoordOffset1", [0.0, 0.25, 0.0, 0.0])];
+            let vmat = moving("pbr.vfx", &[("F_ENABLE_TEXTURE_TRANSFORMS", 1)], &[], &stored, &[], &[("g_vAlbedoTexcoordOffset1", &code)]);
+            made(vmat, &[]).at("extras/source2/flow/color/shift").clone()
+        };
+        let lane = |pick: &str| json!([0.5, -0.25, pick, "time", "*", "frac", -1.0, 1.0, "clamp"]);
+        assert_eq!(of(&[Op::Float(0.5), Op::Float(-0.25), call("float2"), clock, Op::Mul, call("frac"), Op::End]), json!([lane("first"), lane("second")]));
+        // One number stands for both.
+        let both = json!(["time", -1.0, 1.0, "clamp"]);
+        assert_eq!(of(&[clock, Op::End]), json!([both, both]));
+        // What only the game knows leaves what is stored.
+        assert_eq!(of(&[Op::Float(0.0), Op::Attribute(attribute_hash("$OFFSET")), call("float2"), Op::End]), json!([0.0, 0.25]));
+    }
+
+    #[test]
     fn levels_come_from_an_expression_that_never_changes() {
         use s2_material::expr::Function;
         let of = |ops: &[Op]| {
@@ -1673,6 +1830,8 @@ mod tests {
         let on = [("F_SELF_ILLUM", 1), ("F_USE_NPR_LIGHTING", 1), ("F_TRANSLUCENT", 1), ("F_ADVANCED_TRANSLUCENCY", 1)];
         let m = of(1, &all, &on);
         assert_eq!((m.at("extras/source2/second"), m.at("occlusionTexture/texCoord")), (&json!(["glow", "outline", "opacity"]), &json!(1)));
+        let veil = of(1, &["AltTranslucency"], &on);
+        assert_eq!(veil.at("extras/source2/second"), &json!(["veil"]));
         // Such a glow cannot go into the colour's picture, which lies by the first.
         assert!(m.at("extras/source2/glow/mask").is_number());
         // The switches count with the feature only, and each where its texture is used.

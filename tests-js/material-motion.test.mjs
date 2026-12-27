@@ -16,6 +16,9 @@ test("a number stays, a formula follows the clock", () => {
   near(valueAt([50, 0, 10, "clamp"], 0), 10);
   near(valueAt([1, 3, 0.25, "lerp"], 0), 1.5);
   near(valueAt([-2.25, "frac"], 0), 0.75);
+  // Of a pair the page gets a formula for each number.
+  near(valueAt([0.4, -0.2, "first", "time", "*", "frac"], 3), 0.2);
+  near(valueAt([0.4, -0.2, "second", "time", "*", "frac"], 3), 0.4);
   // A range without width is a step.
   const step = v => valueAt([v, 1, 1, 7, 10, "RemapVal"], 0);
   assert.deepEqual([step(0.5), step(1), step(2)], [7, 10, 10]);
@@ -48,9 +51,18 @@ test("a texture turns and grows around its middle, after the scroll", () => {
   near(at({ scale: [1.5, 1], speed: [1.25, 0] }, 1, 0.5, 0.5).x, 0.5 + 1.5 * 0.25);
 });
 
+test("an offset that follows the clock stops where the engine holds it", () => {
+  const at = time => new Vector3(0, 0, 1).applyMatrix3(place({ shift: [["time", -0.03, "*", -1, 1, "clamp"], 0.25] }, time, new Matrix3()));
+  near(at(10).x, -0.3);
+  near(at(10).y, 0.25);
+  near(at(100).x, -1);
+});
+
 test("only a scroll or a formula needs frames", () => {
   assert.equal(moves({ scale: [2, 2] }), false);
   assert.equal(moves({ speed: [1, 0] }), true);
   assert.equal(moves({ angle: ["time", 50, "*"] }), true);
+  assert.equal(moves({ shift: [0.5, 0] }), false);
+  assert.equal(moves({ shift: [["time", -1, 1, "clamp"], 0] }), true);
   assert.equal(moves(undefined), false);
 });
