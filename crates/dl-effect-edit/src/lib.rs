@@ -12,17 +12,19 @@ mod plain;
 mod refusal;
 mod replay;
 mod session;
+mod stand_in;
 mod view;
 
 pub use checks::{NeedView, ProblemView};
 pub use copy::{entry, Branch, CopyNeed, CopyPlan, Fix, Has, Host, PointFix};
 pub use field::{Bias, Choice, Curve, Field, FloatIn, Key, Map, Noise, Source, Stop, VecIn};
-pub use op::{At, Change, On, Op, Original, PartData, Step};
+pub use op::{At, Change, On, Op, Original, PartData, Step, WholeFile};
 pub use parts::NewPart;
 pub use places::{Places, PlacesView, MOST_PLACES};
 pub use plain::{plain_textures, PlainTexture};
 pub use refusal::{field_name, part_name, Refusal};
 pub use session::{same_effect, Bytes, Lost, Planned, Saved, Session, Starts, LEVELS};
+pub use stand_in::{stand_in, GivenAs, Lasts, StandIn, StandInPoint};
 pub use view::{code_point, ChildView, Doc, FieldView, ListView, PartView, PlaceView, PointView, ValueState};
 
 /// The files beside the edited one, by compiled path: the open mod over the game.

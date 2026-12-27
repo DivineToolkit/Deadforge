@@ -377,4 +377,9 @@ impl Saved {
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }
+
+    /// The name of the effect that was put in the place of this one.
+    pub fn replaced_by(&self) -> Option<&str> {
+        self.changes.iter().rev().find_map(|c| if let Op::Replace { name, .. } = &c.op { Some(name.as_str()) } else { None })
+    }
 }

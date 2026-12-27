@@ -80,6 +80,8 @@ pub struct CopyPlan {
     pub files: Vec<String>,
     /// Textures, materials and models it goes on using where they are.
     pub uses: Vec<String>,
+    /// Those of them that are nowhere.
+    pub gone: Vec<String>,
     pub delay: f64,
     pub end_cap: bool,
     pub needs: Vec<CopyNeed>,
@@ -102,7 +104,7 @@ pub struct Host<'a> {
     pub root: &'a str,
 }
 
-fn load(path: &str, files: &dyn Files) -> Option<Effect> {
+pub(crate) fn load(path: &str, files: &dyn Files) -> Option<Effect> {
     Effect::load(path.trim_end_matches("_c"), |n| ParticleFile::read(&files.read(&compiled(n))?).ok(), EffectLimits::default()).ok()
 }
 
@@ -146,6 +148,22 @@ impl Branch {
             }
         }
         Ok(Branch { files: all })
+    }
+
+    /// Textures, materials, models and all else it names beside effects, each once.
+    pub fn uses(&self) -> Vec<String> {
+        let mut uses: Vec<String> = Vec::new();
+        for r in self.files.iter().flat_map(|(_, f)| f.system().references()).filter(|r| !r.name.is_empty() && r.extension() != Some("vpcf")) {
+            if !uses.iter().any(|u| u == r.name) {
+                uses.push(r.name.to_owned());
+            }
+        }
+        uses
+    }
+
+    /// Whether any of it gives particles without an end.
+    pub(crate) fn is_endless(&self) -> bool {
+        self.files.iter().filter_map(|(_, f)| Traits::read(f).ok()).any(|t| t.is_endless())
     }
 
     pub fn paths(&self) -> impl Iterator<Item = &str> {
@@ -227,16 +245,12 @@ impl Branch {
                 best,
             });
         }
-        let mut uses: Vec<String> = Vec::new();
-        for r in self.files.iter().flat_map(|(_, f)| f.system().references()).filter(|r| !r.name.is_empty() && r.extension() != Some("vpcf")) {
-            if !uses.iter().any(|u| u == r.name) {
-                uses.push(r.name.to_owned());
-            }
-        }
+        let uses = self.uses();
         let traits: Vec<Traits> = self.files.iter().filter_map(|(_, f)| Traits::read(f).ok()).collect();
         let entry = above.and_then(|a| entry(&files.read(a)?, name));
         Ok(CopyPlan {
             files: self.paths().map(str::to_owned).collect(),
+            gone: uses.iter().filter(|u| !files.has(&compiled(u))).cloned().collect(),
             uses,
             delay: entry.map_or(0.0, |e| e.0),
             end_cap: entry.is_some_and(|e| e.1),

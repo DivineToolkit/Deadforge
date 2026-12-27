@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dl_effect_edit::{
-    compiled, plain_textures, At, Branch, Choice, Field, FieldView, Files, Fix, FloatIn, Host, Map, On, Op, PartData, Places, PointFix, Saved, Session, Source,
-    Starts, Step, ValueState, VecIn, LEVELS,
+    compiled, plain_textures, stand_in, At, Branch, Choice, Field, FieldView, Files, Fix, FloatIn, Host, Map, On, Op, PartData, Places, PointFix, Saved,
+    Session, Source, Starts, Step, ValueState, VecIn, WholeFile, LEVELS,
 };
 use s2_kv3::same_values;
 use s2_particle::{List, ParticleFile};
@@ -569,4 +569,50 @@ fn emitters_of_game_files_go_into_others() {
     }
     println!("{done} taken, {files} files, at most {most}, {moved} points renumbered, {fixed} fixed, {:?}; refused: {refused:#?}", start.elapsed());
     assert!(done > 900);
+}
+
+/// The names of the sets of start values, each with its points.
+fn starts(f: &ParticleFile) -> BTreeMap<String, Vec<i64>> {
+    let mut f = f.clone();
+    f.upgrade().unwrap();
+    let d = f.system().typed().unwrap();
+    let sets = d.objects("m_controlPointConfigurations").unwrap();
+    let text =
+        |o: &s2_particle::typed::ObjectRef<'_>| o.stored().find(|(k, _)| *k == "m_name").and_then(|(_, n)| n.as_str().map(str::to_owned)).unwrap_or_default();
+    let point = |o: &s2_particle::typed::ObjectRef<'_>| o.stored().find(|(k, _)| *k == "m_iControlPoint").and_then(|(_, n)| n.as_i64()).unwrap_or(0);
+    sets.iter().map(|c| (text(c), c.objects("m_drivers").unwrap().iter().map(point).collect())).collect()
+}
+
+#[test]
+#[ignore = "reads many effects of the installed game"]
+fn effects_of_the_game_take_the_place_of_others() {
+    let (game, names) = game();
+    let mut d = Dice(23);
+    let mut refused: BTreeMap<String, usize> = BTreeMap::new();
+    let (mut done, mut with_starts, mut told, start) = (0, 0, 0, Instant::now());
+    for _ in 0..3000 {
+        let (from, to) = (d.one(&names).unwrap(), d.one(&names).unwrap());
+        let (new, old) = (game.read(from).unwrap(), game.read(to).unwrap());
+        let Ok(mut s) = Session::open(to, old.clone().into(), Starts::ByGame) else { continue };
+        if ParticleFile::read(&new).and_then(|mut f| f.upgrade()).is_err() {
+            continue;
+        }
+        if let Err(r) = s.apply("put", vec![Op::Replace { name: "new".into(), file: WholeFile(new.into()) }], &game) {
+            *refused.entry(r.said).or_default() += 1;
+            continue;
+        }
+        done += 1;
+        let (was, now) = (starts(&ParticleFile::read(&old).unwrap()), starts(s.file()));
+        for (name, points) in &was {
+            assert!(points.iter().all(|p| now[name].contains(p)), "{from} at {to}: {name}");
+        }
+        with_starts += usize::from(!was.is_empty());
+        told += usize::from(stand_in(from, to, &[], &game).is_ok());
+        let saved: Saved = serde_json::from_str(&serde_json::to_string(&s.saved()).unwrap()).unwrap();
+        assert_eq!(saved, s.saved());
+        s.undo().unwrap();
+        assert_eq!(**s.bytes(), *old);
+    }
+    println!("{done} put, {with_starts} kept start values, {told} told, {:?}; refused: {refused:#?}", start.elapsed());
+    assert!(done > 2800 && told > 2800);
 }

@@ -3,19 +3,22 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use s2_kv3::{NodeRef, Val};
 use s2_particle::schema::{schema, Type};
-use s2_particle::typed::{FloatMap, FloatSource, ObjectMut, Part, Value, ValueError};
+use s2_particle::typed::{FloatMap, FloatSource, ObjectMut, ObjectRef, Part, Value, ValueError};
 use s2_particle::{List, ParticleFile};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::field::Field;
 use crate::refusal::{field_name, file_name, part_name, quoted, Refusal, Why};
-use crate::session::Starts;
+use crate::session::{read, Bytes, Starts};
 
 const OFF: &str = "m_bDisableOperator";
 /// The version of the rules an effect is read by.
 pub(crate) const VERSION: &str = "m_nBehaviorVersion";
 const CHILD_OFF: &str = "m_bDisableChild";
 const CHILDREN: &str = "m_Children";
+/// Where points start, by the names of whole sets.
+const STARTS: &str = "m_controlPointConfigurations";
+const DRIVERS: &str = "m_drivers";
 const NO_SETTING: &str = "parts and children are changed one by one, not as a setting";
 
 /// What a change is made to. Class and name say which part or child the page means: at another place now, it is not touched.
@@ -121,7 +124,16 @@ pub enum Op {
     Renumber {
         points: Vec<(i64, i64)>,
     },
+    /// Puts another effect in the place of the whole file; `name` is what it was called.
+    Replace {
+        name: String,
+        file: WholeFile,
+    },
 }
+
+/// The file of an effect; goes as text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WholeFile(pub Bytes);
 
 /// What was stored before a value was changed.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -183,6 +195,18 @@ impl<'de> Deserialize<'de> for PartData {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let bytes = STANDARD.decode(String::deserialize(d)?).map_err(de::Error::custom)?;
         Part::from_bytes(&bytes).map(PartData).map_err(|e| de::Error::custom(format_args!("What was to be put in is no part of an effect: {e}")))
+    }
+}
+
+impl Serialize for WholeFile {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&STANDARD.encode(&self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for WholeFile {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        STANDARD.decode(String::deserialize(d)?).map(|b| WholeFile(b.into())).map_err(de::Error::custom)
     }
 }
 
@@ -345,6 +369,7 @@ impl Op {
             Op::RemoveItem { at, .. } => format!("Nothing was removed from the {}.", at.name()),
             Op::MoveItem { at, .. } => format!("Nothing was moved in the {}.", at.name()),
             Op::Renumber { .. } => "The control points kept their numbers.".into(),
+            Op::Replace { name, .. } => format!("“{}” was not put here.", file_name(name)),
         }
     }
 
@@ -469,9 +494,43 @@ impl Op {
                 }
                 file.renumber_points(points).map(drop).map_err(|e| value(file, e))?;
             }
+            Op::Replace { file: new, .. } => {
+                let mut next = read(&new.0)?;
+                keep_starts(file, &mut next).map_err(|e| value(file, e))?;
+                *file = next;
+            }
         }
         Ok(None)
     }
+}
+
+/// Gives `new` the start values of points that `old` has, by name: the game's data asks for them, and some effects get
+/// every point from there. What only `new` starts with stays.
+fn keep_starts(old: &mut ParticleFile, new: &mut ParticleFile) -> Result<(), ValueError> {
+    let (old, mut new) = (old.definition_mut()?, new.definition_mut()?);
+    let named = |o: &ObjectRef<'_>| o.get("m_name").ok().flatten();
+    let point = |o: &ObjectRef<'_>| o.get("m_iControlPoint").ok().flatten().unwrap_or(Value::Int(0));
+    let own: Vec<(Option<Value>, Vec<(Value, Part)>)> = new
+        .as_ref()
+        .objects(STARTS)?
+        .iter()
+        .map(|c| Ok((named(c), c.objects(DRIVERS)?.iter().map(|d| (point(d), d.part())).collect())))
+        .collect::<Result<_, ValueError>>()?;
+    for (at, was) in old.as_ref().objects(STARTS)?.iter().enumerate() {
+        let name = named(was);
+        let same = own.iter().position(|(n, _)| *n == name);
+        if same.is_some() {
+            let now = new.as_ref().objects(STARTS)?.iter().position(|c| named(c) == name);
+            now.map_or(Ok(()), |i| new.remove_item(STARTS, i))?;
+        }
+        let at = new.insert_item(STARTS, at, &was.part())?;
+        let taken: Vec<_> = was.objects(DRIVERS)?.iter().map(point).collect();
+        let more = same.or(Some(0)).and_then(|i| own.get(i)).into_iter().flat_map(|(_, d)| d).filter(|(p, _)| !taken.contains(p));
+        for (_, driver) in more {
+            new.item(STARTS, at)?.insert_item(DRIVERS, usize::MAX, driver)?;
+        }
+    }
+    Ok(())
 }
 
 fn capital(s: &str) -> String {

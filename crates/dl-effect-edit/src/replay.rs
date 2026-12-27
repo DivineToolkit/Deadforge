@@ -193,7 +193,7 @@ fn aligned(op: &Op, old: &ParticleFile, new: &ParticleFile) -> Result<Op, Why> {
         }
         Op::Insert { list, index, .. } => *index = spot(&parts(old, *list), &parts(new, *list), *index),
         Op::InsertChild { index, .. } | Op::AddChild { index, .. } => *index = spot(&children(old), &children(new), *index),
-        Op::Renumber { .. } => {}
+        Op::Renumber { .. } | Op::Replace { .. } => {}
     }
     Ok(op)
 }
