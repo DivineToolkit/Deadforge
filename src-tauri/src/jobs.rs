@@ -45,6 +45,11 @@ pub trait Progress: Sync {
     /// `total` is 0 while it is not known.
     fn step(&self, done: usize, total: usize, item: &str) -> ControlFlow<()>;
 
+    /// Whether to stop, where there is nothing new to tell.
+    fn stopped(&self) -> bool {
+        false
+    }
+
     /// `step`, for work that ends with an error.
     fn go_on(&self, done: usize, total: usize, item: &str) -> Result<(), AppError> {
         if self.step(done, total, item).is_break() {
@@ -123,6 +128,10 @@ impl Job {
 }
 
 impl Progress for Job {
+    fn stopped(&self) -> bool {
+        self.cancelled()
+    }
+
     fn step(&self, done: usize, total: usize, item: &str) -> ControlFlow<()> {
         if self.cancelled() {
             return ControlFlow::Break(());

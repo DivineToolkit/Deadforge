@@ -396,6 +396,19 @@ mod tests {
         }
     }
 
+    /// Stops where there is nothing new to tell: at the zip.
+    struct StopZip;
+
+    impl Progress for StopZip {
+        fn step(&self, _: usize, _: usize, _: &str) -> ControlFlow<()> {
+            ControlFlow::Continue(())
+        }
+
+        fn stopped(&self) -> bool {
+            true
+        }
+    }
+
     /// Calls `cmd` and gives its reply and the `job` events of it; with `cancel` the page cancels at the first.
     fn job_of(h: &Harness, cmd: &str, args: Value, cancel: bool) -> (Reply, Vec<Value>) {
         let events: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -640,8 +653,16 @@ mod tests {
             assert_ne!(std::fs::read(to).unwrap(), old, "{cmd}");
             assert!(leftovers(to.parent().unwrap()).is_empty(), "{cmd}");
         }
+        let old = std::fs::read(&zip).unwrap();
+        let e = crate::install::export_zip(&h.state(), &StopZip, zip.display().to_string(), None, None, None).err().unwrap();
+        assert_eq!((e, std::fs::read(&zip).unwrap() == old), (AppError::cancelled(), true));
+
         let layers = open_archive(&h.state()).unwrap();
         std::fs::write(&vpk, "old").unwrap();
+        for n in 0..=5 {
+            let e = crate::write_pack(&StopBack(n.into()), &vpk, &layers, dl_workspace::Files::new(), false, false).unwrap_err();
+            assert_eq!((e, std::fs::read(&vpk).unwrap()), (AppError::cancelled(), b"old".to_vec()), "read back {n}");
+        }
         for n in 0..=5 {
             let e = crate::write_pack(&StopAt(n), &vpk, &layers, dl_workspace::Files::new(), false, false).unwrap_err();
             assert_eq!(e, AppError::cancelled(), "after {n}");

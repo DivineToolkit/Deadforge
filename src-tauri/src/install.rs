@@ -95,13 +95,14 @@ fn write_pack_noted(
         let sizes = list(true).map(|f| f.map(|(p, b)| (p, b.len() as u64))).collect::<Result<Vec<_>, _>>()?;
         dl_workspace::fits(sizes.iter().map(|(p, size)| (p.as_str(), *size)))?;
     }
-    let count = dl_workspace::write_pack(out, list(false), |pack, tmp| {
+    let go_on = || job.go_on(total.get(), total.get(), "");
+    let count = dl_workspace::write_pack_watched(out, list(false), go_on, |pack, tmp| {
         #[cfg(test)]
         if FAIL_READBACK.with(std::cell::Cell::get) {
             return Err(AppError::from("forced read-back failure"));
         }
         // The last moment to stop: from here on the pack is noted and placed.
-        job.go_on(total.get(), total.get(), "")?;
+        go_on()?;
         note(&pack);
         drop(pack);
         #[cfg(test)]
@@ -208,7 +209,7 @@ pub(crate) async fn export_dmm<R: tauri::Runtime>(
     jobs::run(app, "export", move |state, job| export_zip(state, job, output, pak_name, omit_bundled_media, leave_unplayed)).await
 }
 
-fn export_zip(
+pub(crate) fn export_zip(
     state: &State<AppState>,
     job: &dyn Progress,
     output: String,
@@ -230,7 +231,8 @@ fn export_zip(
     let tmp = scratch.path().join(&pak);
     let (files, edited, _) = write_pack(job, &tmp, &layers, edits, only_edits, omit)?;
     let file = std::fs::File::open(&tmp).map_err(|e| e.to_string())?;
-    let bytes = modzip::write(std::path::Path::new(&output), [Ok((pak, file))])?;
+    let go_on = || if job.stopped() { Err(AppError::cancelled()) } else { Ok(()) };
+    let bytes = modzip::write_watched(std::path::Path::new(&output), [Ok((pak, file))], go_on)?;
     Ok(DmmExport { path: output, files, edited, bytes, left_out, unplayed, other_data })
 }
 
