@@ -191,7 +191,7 @@ function CurveField({ label, curve, set }: { label: string; curve: Curve; set: P
   const over = points.length > 1 ? [points[0][0], points[points.length - 1][0]] : [0, 1];
   // A shape keeps the height and the length there are.
   const shape = (s: [number, number][]) => set(straight(s.map(([x, y]) => [over[0] + x * (over[1] - over[0]), high > low ? low + y * (high - low) : y * (high || 1)])));
-  const { path } = curvePath(keys.map((k) => [k.x, k.y, k.slope_in, k.slope_out]), W, H);
+  const { path } = curvePath(keys.map((k) => [k.x, k.y, k.slope_in, k.slope_out]), W, H, [curve.min[1], curve.max[1]]);
   // Between its points it can go higher and lower than they are.
   const ys = [0, H, ...Array.from(path.matchAll(/-?[\d.]+ (-?[\d.]+)/g), (m) => Number(m[1]))];
   const [upper, lower] = [Math.min(...ys), Math.max(...ys)];

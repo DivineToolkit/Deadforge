@@ -850,7 +850,7 @@ export type Shown =
   | { kind: "vector"; value: number[] }
   | { kind: "color"; color: [number, number, number, number] }
   | { kind: "random"; min: number[]; max: number[] }
-  | { kind: "input"; from: string; map: string | null; curve: [number, number, number, number][] | null }
+  | { kind: "input"; from: string; map: string | null; curve: [number, number, number, number][] | null; cut?: [number, number] }
   | { kind: "gradient"; from: string | null; stops: [number, [number, number, number, number]][] }
   | { kind: "point"; point: number; what: string }
   | { kind: "file"; name: string }

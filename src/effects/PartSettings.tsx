@@ -51,7 +51,7 @@ function Value({ value, unit, textures }: { value: Shown; unit?: Unit; textures:
     case "input":
       return (
         <>
-          {value.curve && <Curve keys={value.curve} unit={unit} />}
+          {value.curve && <Curve keys={value.curve} cut={value.cut} unit={unit} />}
           <span className="muted">by {[value.from, value.map].filter(Boolean).join(", ")}</span>
         </>
       );
@@ -92,8 +92,8 @@ export function textureFacts(t: TextureInfo): string {
 }
 
 const [W, H] = [120, 32];
-function Curve({ keys, unit }: { keys: CurveKey[]; unit?: Unit }) {
-  const { path, x, y } = curvePath(keys, W, H);
+function Curve({ keys, cut, unit }: { keys: CurveKey[]; cut?: [number, number]; unit?: Unit }) {
+  const { path, x, y } = curvePath(keys, W, H, cut);
   return (
     <span className="efx-curve">
       <svg viewBox={`-2 -2 ${W + 4} ${H + 4}`} width={W} height={H} role="img" aria-label={`Curve from ${digits(keys[0]?.[1] ?? 0)} to ${digits(keys[keys.length - 1]?.[1] ?? 0)}`}>

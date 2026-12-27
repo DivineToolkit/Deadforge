@@ -928,7 +928,7 @@ fn settings_read_as_a_creator_would_say_them() {
     let of = |part: usize, field: &str| e.info.lists[3].parts[part].settings.iter().find(|s| s.field == field).unwrap().value.clone();
     assert_eq!(of(0, "m_nOutputField"), Shown::Text { text: "radius".into() });
     assert_eq!(of(0, "m_InputValue"), Shown::Random { min: vec![0.1], max: vec![0.2] });
-    assert_eq!(of(1, "m_InputValue"), Shown::Input { from: "control point 4, z".into(), map: None, curve: None });
+    assert_eq!(of(1, "m_InputValue"), Shown::Input { from: "control point 4, z".into(), map: None, curve: None, cut: None });
     let Shown::List { items } = &e.info.lists[6].parts[0].settings[1].value else { panic!("{:?}", e.info.lists[6].parts[0].settings) };
     let Shown::Group { fields } = &items[0] else { panic!("{items:?}") };
     assert_eq!(fields[0].value, Shown::File { name: GLOW.into() });

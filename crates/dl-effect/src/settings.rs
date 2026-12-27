@@ -45,6 +45,9 @@ pub enum Shown {
         map: Option<String>,
         /// Keys: x, y, slope in, slope out.
         curve: Option<Vec<[f64; 4]>>,
+        /// The lowest and the highest number it gives, when the curve itself goes past them.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cut: Option<[f64; 2]>,
     },
     Gradient {
         from: Option<String>,
@@ -118,7 +121,7 @@ fn value(v: Value, ty: Type) -> Option<Shown> {
         Value::VecInput(v) => vector(v)?,
         Value::Transform(t) => transform(&t)?,
         Value::Model(m) => Shown::Point { point: m.control_point, what: "the model at".into() },
-        Value::Curve(c) => Shown::Input { from: "a curve".into(), map: None, curve: Some(keys(&c)) },
+        Value::Curve(c) => Shown::Input { from: "a curve".into(), map: None, curve: Some(keys(&c)), cut: cut(&c) },
         Value::Gradient(g) => Shown::Gradient { from: None, stops: stops(&g) },
         _ => return None,
     })
@@ -145,6 +148,18 @@ fn rgba(c: &Color) -> [u8; 4] {
 
 fn keys(c: &Curve) -> Vec<[f64; 4]> {
     c.keys.iter().map(|k| [k.x, k.y, k.slope_in, k.slope_out]).collect()
+}
+
+/// The heights the engine keeps a curve between, when some of it may lie beyond them.
+fn cut(c: &Curve) -> Option<[f64; 2]> {
+    let [low, high] = [c.domain_min[1], c.domain_max[1]];
+    let beyond = |y: f64| y < low || y > high;
+    let ends = c.keys.iter().any(|k| beyond(k.y));
+    let between = c.keys.windows(2).any(|w| {
+        let third = (w[1].x - w[0].x) / 3.0;
+        beyond(w[0].y + w[0].slope_out * third) || beyond(w[1].y - w[1].slope_in * third)
+    });
+    (ends || between).then_some([low, high])
 }
 
 fn stops(g: &Gradient) -> Vec<(f64, [u8; 4])> {
@@ -196,15 +211,15 @@ fn source(s: &FloatSource) -> Option<String> {
 }
 
 fn float(f: &FloatInput) -> Option<Shown> {
-    let (map, curve) = match &f.map {
-        FloatMap::Curve { curve, .. } => (None, Some(keys(curve))),
-        m => (mapping(m)?, None),
+    let (map, curve, cut) = match &f.map {
+        FloatMap::Curve { curve, .. } => (None, Some(keys(curve)), cut(curve)),
+        m => (mapping(m)?, None, None),
     };
     Some(match &f.source {
         // The engine maps neither of these.
         FloatSource::Literal(v) => Shown::Number { value: *v },
         FloatSource::Random { min, max, .. } | FloatSource::RandomBiased { min, max, .. } => Shown::Random { min: vec![*min], max: vec![*max] },
-        s => Shown::Input { from: source(s)?, map, curve },
+        s => Shown::Input { from: source(s)?, map, curve, cut },
     })
 }
 
@@ -222,10 +237,11 @@ fn mapping(m: &FloatMap) -> Option<Option<String>> {
 }
 
 fn vector(v: VecInput) -> Option<Shown> {
-    let scaled = |from: String, scale: [f64; 3]| Shown::Input { from, map: (scale != [1.0; 3]).then(|| format!("times {}", numbers(&scale))), curve: None };
+    let scaled =
+        |from: String, scale: [f64; 3]| Shown::Input { from, map: (scale != [1.0; 3]).then(|| format!("times {}", numbers(&scale))), curve: None, cut: None };
     let between = |input: &FloatInput, range: [f64; 2], output: [[f64; 3]; 2]| {
         let map = format!("{} to {} becomes {} to {}", number(range[0]), number(range[1]), numbers(&output[0]), numbers(&output[1]));
-        Some(Shown::Input { from: said(input)?, map: Some(map), curve: None })
+        Some(Shown::Input { from: said(input)?, map: Some(map), curve: None, cut: None })
     };
     Some(match v {
         VecInput::Literal(v) => Shown::Vector { value: v.to_vec() },
@@ -345,6 +361,15 @@ mod tests {
         let blend = |name| choice(&EnumValue::named("ParticleOutputBlendMode_t", name).unwrap(), Type::Enum("ParticleOutputBlendMode_t"));
         assert_eq!(blend("PARTICLE_OUTPUT_BLEND_MODE_ADD"), "add");
         assert_eq!(blend("PARTICLE_OUTPUT_BLEND_MODE_HALF_BLEND_ADD"), "half blend add");
+    }
+
+    #[test]
+    fn a_curve_is_cut_where_it_leaves_its_bounds() {
+        let key = |x, y, slope| s2_particle::typed::CurveKey { x, y, slope_in: slope, slope_out: slope };
+        let of = |keys: Vec<_>, high| cut(&Curve { keys, domain_min: [0.0, 0.0], domain_max: [1.0, high], ..Curve::default() });
+        assert_eq!(of(vec![key(0.0, 0.0, 1.0), key(1.0, 1.0, 1.0)], 1.0), None);
+        assert_eq!(of(vec![key(0.0, 0.0, 0.0), key(1.0, 3.0, 0.0)], 2.0), Some([0.0, 2.0]));
+        assert_eq!(of(vec![key(0.0, 1.0, 9.0), key(1.0, 1.0, -9.0)], 1.0), Some([0.0, 1.0]), "between its points");
     }
 
     #[test]

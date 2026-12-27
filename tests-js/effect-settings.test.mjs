@@ -36,6 +36,12 @@ test("a curve follows the slopes of its keys", () => {
   assert.equal(curvePath([[0, 1, 0, 0], [1, 1, 0, 0]], 30, 30).path, "M0 15C10 15 20 15 30 15", "flat");
   assert.equal(curvePath([[0.5, 1, 0, 0]], 30, 30).path, "M0 15L30 15");
   assert.equal(curvePath([], 30, 30).path, "");
+  // The engine cuts it at its bounds, at its points and between them.
+  const high = curvePath([[0, 0, 0, 0], [1, 4, 0, 0]], 16, 32, [0, 2]);
+  assert.deepEqual([high.y, high.path.endsWith("L16 0"), high.path.includes("L8 0")], [[0, 2], true, true]);
+  const hump = curvePath([[0, 1, 0, 9], [1, 1, -9, 0]], 16, 32, [0, 1]);
+  assert.ok(hump.path.startsWith("M0 16L1 16L2 16"), hump.path);
+  assert.equal(curvePath([[0, 2, 0, 1], [3, 5, 1, 0]], 30, 30, [0, 9]).path, straight.path, "within them it stays as it is");
 });
 
 test("gradients and textures", () => {

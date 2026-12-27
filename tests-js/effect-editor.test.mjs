@@ -388,6 +388,15 @@ test("a part that works something out says what it does", () => {
   const from = "C_OP_SetControlPointFieldFromVectorExpression";
   assert.equal(say(from, [pick("VECTOR_FLOAT_EXPRESSION_DISTANCE"), here, there, ...to]), "y of control point 10 becomes the distance from control point 0 to control point 1.");
   assert.deepEqual(formulaOf(from, [pick("VECTOR_FLOAT_EXPRESSION_INPUT1_NOISE"), here, there, ...to]).idle, ["the second input"]);
+  // The new number may come a little at each step.
+  const field = "C_OP_SetControlPointFieldToScalarExpression";
+  const step = (...more) => say(field, [pick("SCALAR_EXPRESSION_ADD"), ...two, ...to, ...more]);
+  const share = (value) => num("m_flInterpolation", { from: "literal", value });
+  const sum = "y of control point 10 becomes opacity + (z of control point 1 × 0.5).";
+  assert.deepEqual([step(), step(share(1))], [sum, sum]);
+  assert.equal(step(share(0.1)), `${sum} At each step it goes only 10% of the way there.`);
+  assert.equal(step(share(0)), `${sum} Its interpolation is 0, so it never gets there.`);
+  assert.equal(step(num("m_flInterpolation", point)), `${sum} At each step it goes only part of the way there: z of control point 1, where 1 is all of it.`);
   // The set method comes before the remap here.
   const length = (cls, method) => say(cls, [pick("VECTOR_FLOAT_EXPRESSION_INPUT1_LENGTH"), vec("m_vInput1", { from: "point", point: 3, scale: [1, 1, 1] }), out(3), by(method), num("m_flOutputRemap", point, { map: "times", factor: 2 })]);
   const add = "PARTICLE_SET_ADD_TO_CURRENT_VALUE";
