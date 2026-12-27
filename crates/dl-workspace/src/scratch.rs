@@ -50,7 +50,12 @@ impl Scratch {
                 continue;
             }
             let file = File::create(made.dir.join(LOCK))?;
-            match lock(&file) {
+            let locked = match lock(&file) {
+                // It goes on without: no other Deadforge can lock it there, so `sweep` leaves it alone.
+                Err(TryLockError::Error(e)) if has_no_locks(&e) => Ok(()),
+                r => r,
+            };
+            match locked {
                 Ok(()) => {
                     made.lock = Some(file);
                     std::fs::create_dir(&made.files)?;
@@ -167,6 +172,13 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
     }
 }
 
+/// Whether a drive that knows no locks said this, as some network shares do.
+fn has_no_locks(e: &Error) -> bool {
+    const INVALID_FUNCTION: i32 = 1;
+    const NOT_SUPPORTED: i32 = 50;
+    matches!(e.raw_os_error(), Some(INVALID_FUNCTION | NOT_SUPPORTED))
+}
+
 fn number(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
@@ -192,12 +204,16 @@ pub fn left_behind(dir: &Path) -> Vec<PathBuf> {
 
 /// Deletes the folders in `dir` that a crash left.
 pub fn sweep(dir: &Path) {
+    sweep_by(dir, File::try_lock);
+}
+
+fn sweep_by(dir: &Path, try_lock: impl Fn(&File) -> std::result::Result<(), TryLockError>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if !e.file_type().is_ok_and(|t| t.is_dir()) || !e.file_name().to_str().is_some_and(is_ours) {
             continue;
         }
         let unused = match File::open(e.path().join(LOCK)) {
-            Ok(lock) => lock.try_lock().is_ok(),
+            Ok(lock) => try_lock(&lock).is_ok(),
             // Just being made, or of an earlier version.
             Err(_) => e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d > HOUR)),
         };
@@ -258,10 +274,26 @@ mod tests {
     }
 
     #[test]
-    fn a_drive_that_cannot_lock_is_refused_and_a_busy_one_given_up() {
+    fn a_drive_without_locks_is_written_to_all_the_same() {
+        for code in [1, 50] {
+            let d = Dir::new(&format!("no_locks_{code}"));
+            let none = |_: &File| Err(TryLockError::Error(Error::from_raw_os_error(code)));
+            let s = Scratch::numbered(&d.0, 0.., none).unwrap();
+            std::fs::write(s.path().join("a.txt"), "new").unwrap();
+            sweep_by(&d.0, none);
+            s.place(&["a.txt".into()], &d.0).unwrap();
+            drop(s);
+            assert_eq!(std::fs::read(d.0.join("a.txt")).unwrap(), b"new");
+            assert_eq!(d.names(), ["a.txt"]);
+        }
+    }
+
+    #[test]
+    fn a_lock_that_fails_is_refused_and_a_busy_one_given_up() {
         let d = Dir::new("lock");
-        let e = Scratch::numbered(&d.0, 0.., |_| Err(TryLockError::Error(Error::other("no locks here")))).err().unwrap();
-        assert!(e.to_string().starts_with("Deadforge cannot write here safely") && e.to_string().contains("no locks here"), "{e}");
+        // Access denied.
+        let e = Scratch::numbered(&d.0, 0.., |_| Err(TryLockError::Error(Error::from_raw_os_error(5)))).err().unwrap();
+        assert!(e.to_string().starts_with("Deadforge cannot write here safely"), "{e}");
         let e = Scratch::numbered(&d.0, 0..3, |_| Err(TryLockError::WouldBlock)).err().unwrap();
         assert_eq!(e.kind(), ErrorKind::ResourceBusy);
         assert!(d.names().is_empty());
