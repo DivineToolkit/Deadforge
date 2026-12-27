@@ -318,25 +318,71 @@ pub(crate) fn open_kofi() -> Result<(), String> {
 
 /// Start Deadlock through Steam. `Ok(false)` when it is already running.
 #[tauri::command]
-pub(crate) fn start_game() -> Result<bool, String> {
-    if deadlock_running() {
-        return Ok(false);
-    }
-    let url = format!("steam://rungameid/{}", dl_game::APP_ID);
-    std::process::Command::new("explorer").arg(&url).spawn().map_err(|e| format!("could not start Steam: {e}"))?;
-    Ok(true)
+pub(crate) async fn start_game() -> Result<bool, AppError> {
+    jobs::run_blocking(|| {
+        if deadlock_running() {
+            return Ok(false);
+        }
+        let url = format!("steam://rungameid/{}", dl_game::APP_ID);
+        std::process::Command::new("explorer").arg(&url).spawn().map_err(|e| format!("could not start Steam: {e}"))?;
+        Ok::<_, String>(true)
+    })
+    .await
 }
 
 pub(crate) fn deadlock_running() -> bool {
-    let exe = dl_data::newest().paths.install.exe.as_str();
-    let mut cmd = std::process::Command::new("tasklist");
-    cmd.args(["/FI", &format!("IMAGENAME eq {exe}"), "/NH"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // no console window
+    runs(&dl_data::newest().paths.install.exe)
+}
+
+/// Whether a program of this file name runs, in any case of letters.
+#[cfg(windows)]
+fn runs(exe: &str) -> bool {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    #[repr(C)]
+    struct Entry {
+        size: u32,
+        usage: u32,
+        id: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        exe: [u16; 260],
     }
-    cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains(exe)).unwrap_or(false)
+    extern "system" {
+        fn CreateToolhelp32Snapshot(what: u32, id: u32) -> RawHandle;
+        fn Process32FirstW(list: RawHandle, entry: *mut Entry) -> i32;
+        fn Process32NextW(list: RawHandle, entry: *mut Entry) -> i32;
+    }
+    const PROCESSES: u32 = 2;
+    let list = unsafe { CreateToolhelp32Snapshot(PROCESSES, 0) };
+    if list as isize == -1 {
+        return false;
+    }
+    let list = unsafe { OwnedHandle::from_raw_handle(list) };
+    let size = std::mem::size_of::<Entry>() as u32;
+    let mut e = Entry { size, usage: 0, id: 0, heap: 0, module: 0, threads: 0, parent: 0, priority: 0, flags: 0, exe: [0; 260] };
+    let mut more = unsafe { Process32FirstW(list.as_raw_handle(), &mut e) };
+    while more != 0 {
+        let name = e.exe.split(|c| *c == 0).next().unwrap_or_default();
+        if String::from_utf16_lossy(name).eq_ignore_ascii_case(exe) {
+            return true;
+        }
+        more = unsafe { Process32NextW(list.as_raw_handle(), &mut e) };
+    }
+    false
+}
+
+#[cfg(test)]
+mod running_tests {
+    #[test]
+    fn a_running_program_is_found_by_its_whole_name() {
+        let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(super::runs(&me) && super::runs(&me.to_ascii_uppercase()));
+        assert!(!super::runs(me.trim_end_matches(".exe")) && !super::runs(&me[1..]) && !super::runs(""));
+    }
 }
 
 #[tauri::command(async)]
