@@ -122,6 +122,23 @@ enum Saved {
     },
 }
 
+impl Saved {
+    /// What the edit is of: a save holds one edit of each.
+    fn of(&self) -> (&'static str, &str) {
+        match self {
+            Saved::Voice { path, .. } => ("voice", path),
+            Saved::Particle { path, .. } => ("particle", path),
+            Saved::ModelSwap { target, .. } => ("model swap", target),
+            Saved::Texture { path, .. } => ("texture", path),
+            Saved::Material { path, .. } => ("material", path),
+            Saved::Graph { path, .. } => ("animation graph", path),
+            Saved::Clip { path, .. } => ("animation clip", path),
+            Saved::Physics { path, .. } => ("physics", path),
+            Saved::Data { path, .. } => ("ability data", path),
+        }
+    }
+}
+
 /// Where a save keeps the image file given to the texture at `path`: no path of the game.
 fn picture_of(path: &str) -> String {
     format!("{path}{PICTURE}")
@@ -306,6 +323,10 @@ pub fn read(dir: &Path) -> Result<Edits, String> {
         return Err(format!("this save is format {f}, and this Deadforge reads format {FORMAT}"));
     }
     let m: Save = serde_json::from_slice(&bytes).map_err(|e| if of_old_names(&bytes) { OLD_NAMES.into() } else { format!("the save is damaged: {e}") })?;
+    let mut seen = BTreeSet::new();
+    if let Some((kind, at)) = m.edits.iter().map(|x| x.edit.of()).find(|x| !seen.insert(*x)) {
+        return Err(format!("the save is damaged: it holds two {kind} edits of {at}. Nothing was changed."));
+    }
     let store = BlobStore::new(dir.join("blobs"));
     edits_of(m.edits, &mut |n| store.get(n).map_err(|e| format!("blobs/{n}.bin: {e}")))
 }
@@ -616,6 +637,23 @@ mod tests {
         assert_eq!(blobs(&dir), want);
         assert_eq!(std::fs::metadata(&graph).unwrap().modified().unwrap(), first, "a blob already there is not written again");
         assert!(!dir.join("manifest.json.writing").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_manifest_with_the_same_edit_twice_is_refused_and_left_alone() {
+        let dir = scratch("twice");
+        write(&dir, MadeOn::default(), &every_kind(), &none, &mut Names::default()).unwrap();
+        let manifest = dir.join("manifest.json");
+        let mut m: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        let edits = m["edits"].as_array_mut().unwrap();
+        let again = edits.iter().find(|x| x["kind"] == "texture").unwrap().clone();
+        edits.push(again);
+        let text = serde_json::to_vec(&m).unwrap();
+        std::fs::write(&manifest, &text).unwrap();
+        let e = read(&dir).err().expect("a damaged save loaded");
+        assert!(e.starts_with("the save is damaged: it holds two texture edits of panorama/"), "{e}");
+        assert_eq!(std::fs::read(&manifest).unwrap(), text);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
