@@ -174,15 +174,23 @@ impl Read {
     }
 }
 
-/// Reads `paths` on several threads, in their order.
-pub fn read_entries(paths: &[String], files: &dyn Files) -> Vec<Entry> {
+/// How many files are read between two words about it.
+const TOLD: usize = 100;
+
+/// Reads `paths` on several threads, in their order. `told` hears how many are read now and then.
+pub fn read_entries(paths: &[String], files: &dyn Files, told: &(dyn Fn(usize) + Sync)) -> Vec<Entry> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(2)).max(1);
     let (next, done) = (AtomicUsize::new(0), Mutex::new(vec![Entry(None); paths.len()]));
+    let count = AtomicUsize::new(0);
     let work = || {
         let mut mine = Vec::new();
         while let Some((i, path)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, paths.get(i)?))) {
             let read = glance(path, files).ok();
             mine.push((i, Entry(read.map(Read::new))));
+            let n = count.fetch_add(1, Ordering::Relaxed) + 1;
+            if n % TOLD == 0 {
+                told(n);
+            }
         }
         let mut done = done.lock().unwrap_or_else(|e| e.into_inner());
         for (i, e) in mine {

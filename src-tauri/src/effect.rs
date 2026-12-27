@@ -14,7 +14,7 @@ use s2_kv3::Value;
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
-use tauri::State;
+use tauri::{Emitter, State};
 
 use super::{ability_data, extra, held, select, view_of, AppState, Blob, Edits, View};
 
@@ -286,12 +286,12 @@ pub fn effect_tree(path: String, state: State<AppState>) -> Result<Tree, String>
 
 /// What every effect of the mod and the game is made of, to search in. Reading the game's takes some seconds once.
 #[tauri::command(async)]
-pub fn effect_index(state: State<AppState>) -> Result<Index, String> {
+pub fn effect_index<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<Index, String> {
     let list = effect_list(state.clone())?;
     let files = ready(&state, false)?.files;
     let (changed, own): (Vec<String>, Vec<String>) = list.game_files.into_iter().partition(|p| files.view.is_edited(p));
     let fresh: Vec<String> = list.mod_files.into_iter().chain(changed).collect();
-    let read = read_entries(&fresh, &*files);
+    let read = read_entries(&fresh, &*files, &|_| {});
     let mut all: Vec<(String, Entry)> = fresh.into_iter().zip(read).collect();
     let mut kept = held(&state.effect.entries);
     let stamp = game_stamp(&state);
@@ -299,12 +299,13 @@ pub fn effect_index(state: State<AppState>) -> Result<Index, String> {
         *kept = stamp.map(|s| (s, HashMap::new()));
     }
     let Some((_, kept)) = kept.as_mut() else {
-        let read = read_entries(&own, &*files);
+        let read = read_entries(&own, &*files, &|_| {});
         all.extend(own.into_iter().zip(read));
         return Ok(Index::new(all));
     };
     let new: Vec<String> = own.iter().filter(|p| !kept.contains_key(*p)).cloned().collect();
-    let read = read_entries(&new, &*files);
+    let told = |n: usize| drop(app.emit("effect-index", (n, new.len())));
+    let read = read_entries(&new, &*files, &told);
     kept.extend(new.into_iter().zip(read));
     all.extend(own.into_iter().filter_map(|p| Some((p.clone(), kept.get(&p)?.clone()))));
     Ok(Index::new(all))

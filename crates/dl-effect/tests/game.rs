@@ -342,7 +342,7 @@ fn the_index_says_how_emitters_look() {
     let (files, _) = game();
     let paths: Vec<String> = files.0[0].entries().iter().map(|e| e.path().to_string()).filter(|p| p.ends_with(".vpcf_c")).collect();
     let start = Instant::now();
-    let read = dl_effect::read_entries(&paths, &*files);
+    let read = dl_effect::read_entries(&paths, &*files, &|_| {});
     let read_for = start.elapsed();
     let i = dl_effect::Index::new(paths.into_iter().zip(read).collect());
     let all = start.elapsed();
