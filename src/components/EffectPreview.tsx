@@ -54,6 +54,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
   /** The one that was turned last; the other looks from the same place. */
   const lead = useRef<"before" | "after">("before");
   const visible = useRef(false);
+  const [stale, setStale] = useState(false);
 
   // Nothing is opened before it is on the screen.
   useEffect(() => {
@@ -91,6 +92,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
         if (s.player.advance(held && s === before ? 0 : passed)) s.scene.show(s.player.frame);
         if (s.player.fault) setFault(s.player.fault);
       }
+      setStale((now.current.compare ? made : [after]).some((s) => s.player?.stale));
       const [e, f] = made.map((s, i) => watches[i].see(s.player?.frame ?? null, passed));
       setEmpty((was) => (was[0] === e && was[1] === f ? was : [e, f]));
       if (a && b) {
@@ -237,7 +239,8 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
       </div>
       {loading && <span className="fx-msg">Reading the effect and its textures…</span>}
       {(fault ?? refused) && <span className="fx-msg fx-bad">Cannot preview: {fault ?? refused}</span>}
-      {state && !state.dealt && <span className="fx-msg fx-low">Plays with other random numbers: the game's were not found.</span>}
+      {stale && !fault && !refused && <span className="fx-msg fx-low">The view was turned, but this effect is too heavy to play again up to here. Its particles still go by the earlier view until it starts over.</span>}
+      {!stale && state && !state.dealt && <span className="fx-msg fx-low">Plays with other random numbers: the game's were not found.</span>}
     </div>
   );
 }
