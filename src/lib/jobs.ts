@@ -4,9 +4,18 @@ import { useSyncExternalStore } from "react";
 import { call, showError } from "./call.ts";
 
 /** The `job` event, as the backend sends it. */
-export type JobEvent = { id: number; kind: string; done: number; total: number; item: string; over: boolean };
+export type JobEvent = {
+  id: number;
+  kind: string;
+  done: number;
+  total: number;
+  item: string;
+  over: boolean;
+  /** With the last event. */
+  outcome?: "done" | "failed" | "cancelled";
+};
 
-/** `ended`: the last event came, and it does not say how it went. */
+/** `ended`: the last event did not say how it went. */
 export type Outcome = "done" | "ended" | "failed" | "cancelled";
 
 export type Job = {
@@ -54,7 +63,7 @@ export function reduce(jobs: Job[], e: JobEvent, now: number): Job[] {
   job = { ...job, done: Math.max(e.done, e.total === job.total ? job.done : 0), total: e.total, item: e.item };
   if (e.over) {
     const all = job.total > 0 && job.done >= job.total;
-    job = end(job, all ? "done" : job.stopping ? "cancelled" : "ended", now);
+    job = end(job, e.outcome ?? (all ? "done" : job.stopping ? "cancelled" : "ended"), now);
   }
   return old ? jobs.map((j) => (j === old ? job : j)) : [...jobs, job].sort((a, b) => a.id - b.id);
 }

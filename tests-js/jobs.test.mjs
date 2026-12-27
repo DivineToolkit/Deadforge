@@ -48,6 +48,13 @@ test("a last event short of the total does not claim success", () => {
   assert.deepEqual([j.state, stateText(j)], ["ended", "Pack finished."]);
 });
 
+test("the last event's outcome is what is said", () => {
+  for (const outcome of ["done", "failed", "cancelled"]) {
+    const [j] = run([ev(1, 3, 10), { ...ev(1, 3, 10, true), outcome }]);
+    assert.equal(j.state, outcome);
+  }
+});
+
 test("after cancel was pressed, the last event means cancelled", () => {
   let jobs = run([ev(1, 3, 10)]);
   jobs = [{ ...jobs[0], stopping: true }];
