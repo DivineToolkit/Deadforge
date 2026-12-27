@@ -104,6 +104,8 @@ input, select, textarea, .search-box { transition: border-color .15s, box-shadow
 /* a short window still shows the opened mod */
 @media (max-height: 790px) { .sidebar .nav { padding-top: 4px; padding-bottom: 4px; } }
 .sidebar { transition: width .3s var(--ease-out), padding .3s var(--ease-out); }
+/* The bar across the top wraps: nothing may sit past the edge. */
+html[data-layout="topbar"] .sidebar { height: auto; min-height: 56px; flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
 @media (max-width: 1000px) {
   html:not([data-layout="topbar"]) .sidebar { width: 60px !important; padding: 12px 8px !important; overflow: hidden auto; }
   .sidebar .brand span, .sidebar .nav-label, .sidebar .nav-hint, .side-foot-name, .side-foot .small { display: none; }
@@ -113,8 +115,7 @@ input, select, textarea, .search-box { transition: border-color .15s, box-shadow
   .nav-pill::before { left: -8px; }
   html:not([data-layout="topbar"]) .side-foot { padding: 8px 0 !important; display: flex; justify-content: center; }
   .side-foot-title { font-size: 0; gap: 0; }
-  /* The bar across the top wraps: nothing may sit past the edge. */
-  html[data-layout="topbar"] .sidebar { height: auto; min-height: 56px; flex-wrap: wrap; padding: 6px 8px; }
+  html[data-layout="topbar"] .sidebar { padding: 6px 8px; }
   html[data-layout="topbar"] .sidebar .nav { padding: 6px 9px; }
   html[data-layout="topbar"] .side-undo { flex-direction: row; }
   .home-cols, .panes { grid-template-columns: 1fr !important; }
