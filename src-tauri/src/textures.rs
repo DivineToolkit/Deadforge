@@ -400,7 +400,6 @@ fn take_back(state: &AppState, paths: Option<&[String]>, material: Option<&str>)
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::command_golden::harness::Harness;
     use crate::creator_tests::{edit, error, open, Files};
     use serde_json::{json, Value};
