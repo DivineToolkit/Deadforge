@@ -21,7 +21,7 @@ use crate::info::{
 use crate::order::{Features, Flags, MEASURED_IN, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
 use crate::session::{Session, Stand, System};
-use crate::sim::{factors, knows_falloff, seeds, unwatched, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole, CONFIGURATION};
+use crate::sim::{factors, knows_falloff, seeds, Cable, Drawer, Program, Props, Row, Size, Sizes, Source, Start, Tables, Whole, CONFIGURATION};
 use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 
 /// What the engine draws for an entry that names no texture.
@@ -168,7 +168,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             }
         }
         let glow = d.settings.only_in_glow;
-        let pull = if d.strip.is_none() { unwatched(&now, d.index).unwrap_or(0.0) } else { 0.0 };
+        let pull = d.settings.camera_bias;
         if pull != 0.0 {
             props.pulls.insert(d.index, pull);
         }
