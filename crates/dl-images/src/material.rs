@@ -74,15 +74,15 @@ pub fn alpha_refusal(users: &[(String, AlphaUse)], by: Option<&str>) -> Option<S
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
 
     // A compiled material naming these textures.
-    fn material(textures: &[(&str, &str)]) -> Vec<u8> {
+    pub(crate) fn material(textures: &[(&str, &str)]) -> Vec<u8> {
         let text = |k: &str, v: &str| (k.to_string(), Value::String(v.to_string()));
         let params = textures.iter().map(|(n, t)| Value::Object(vec![text("m_name", n), text("m_pValue", t)])).collect();
-        let v = Value::Object(vec![("m_textureParams".to_string(), Value::Array(params))]);
+        let v = Value::Object(vec![text("m_materialName", "m/x.vmat"), text("m_shaderName", "pbr.vfx"), ("m_textureParams".to_string(), Value::Array(params))]);
         let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
         let mut buf = s2_resource::ResourceBuf::new(0);
         buf.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V4).unwrap()).encode().unwrap()).unwrap();

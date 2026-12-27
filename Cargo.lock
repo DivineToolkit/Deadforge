@@ -865,6 +865,7 @@ dependencies = [
  "dl-data",
  "dl-preview",
  "dl-vfx",
+ "dl-workspace",
  "s2-kv3",
  "s2-resource",
  "s2-texture",
