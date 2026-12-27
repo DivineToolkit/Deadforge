@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use s2_kv3::same_values;
 use s2_particle::typed::{Value, ValueError};
-use s2_particle::{List, ParticleFile};
+use s2_particle::{Format, List, ParticleFile};
 
 use crate::*;
 
@@ -900,8 +900,29 @@ fn only_the_last_steps_are_kept() {
 #[test]
 fn a_file_the_game_refuses_is_not_opened() {
     let e = Session::open(PATH, Bytes::from_static(b"nothing"), Starts::ByGame).unwrap_err();
-    assert_eq!(e.said, "This effect cannot be edited. Its file is damaged or too old for the game.");
+    assert_eq!(e.said, "This effect cannot be edited. Its file is damaged.");
     assert!(e.detail.is_some() && !e.reopen);
+}
+
+/// The bytes of `f`, said to be of the format `id`.
+fn of_format(f: &ParticleFile, id: [u8; 16]) -> Vec<u8> {
+    let (mut bytes, now) = (f.write().unwrap(), Format::CURRENT.guid().unwrap().0);
+    let at = bytes.windows(16).position(|w| w == now).unwrap();
+    bytes[at..at + 16].copy_from_slice(&id);
+    bytes
+}
+
+#[test]
+fn a_file_of_a_newer_game_is_not_called_damaged() {
+    let not = |id| Session::open(PATH, of_format(&hat(), id).into(), Starts::ByGame).unwrap_err().said;
+    let newer = "It was made for a newer version of the game than this version of Deadforge knows.";
+    assert_eq!(not([0xab; 16]), format!("This effect cannot be edited. {newer}"));
+    assert_eq!(not(Format::Vpcf(40).guid().unwrap().0), "This effect cannot be edited. It is too old for the game.");
+    // The same words for one that is only checked.
+    let file = ParticleFile::read(&of_format(&hat(), [0xab; 16])).unwrap();
+    let report = s2_particle::validate::validate(&file, None);
+    let said: Vec<String> = report.errors().map(|p| refusal::Why::problem(p, &file).refuse("").said).collect();
+    assert_eq!(said, [format!(" {newer}")]);
 }
 
 #[test]

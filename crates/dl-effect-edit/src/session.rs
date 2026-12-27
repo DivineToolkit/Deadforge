@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use s2_kv3::same_values;
 use s2_particle::validate::{validate, Report};
-use s2_particle::ParticleFile;
+use s2_particle::{Format, ParticleFile};
 use serde::{Deserialize, Serialize};
 
 use crate::op::{without_leftovers, Change, On, Op, Original};
-use crate::refusal::{Refusal, Why};
+use crate::refusal::{Refusal, Why, NEWER, TOO_OLD};
 use crate::{checks, Files};
 
 pub type Bytes = bytes::Bytes;
@@ -111,9 +111,16 @@ pub struct Lost {
 const NOT_OPENED: &str = "This effect cannot be edited.";
 
 pub(crate) fn read(bytes: &[u8]) -> Result<ParticleFile, Why> {
-    let damaged = |e: s2_particle::Error| Why::detailed("Its file is damaged or too old for the game.", e);
-    let mut f = ParticleFile::read(bytes).map_err(damaged)?;
-    f.upgrade().map_err(damaged)?;
+    let why = |e: s2_particle::Error| {
+        let said = match e {
+            s2_particle::Error::Unconvertible(Format::Unknown(_)) => NEWER,
+            s2_particle::Error::Unconvertible(_) => TOO_OLD,
+            _ => "Its file is damaged.",
+        };
+        Why::detailed(said, e)
+    };
+    let mut f = ParticleFile::read(bytes).map_err(why)?;
+    f.upgrade().map_err(why)?;
     Ok(f)
 }
 
