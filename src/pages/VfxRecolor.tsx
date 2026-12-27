@@ -8,7 +8,7 @@ import ColorPicker from "../components/ColorPicker";
 import ColorChangeWheel from "../components/ColorChangeWheel";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
-import { EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, withChanged, type Found } from "../vfx/effectList";
+import { endsLine, EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, withChanged, type Found } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
 const EffectPreview = lazy(() => import("../components/EffectPreview"));
@@ -56,6 +56,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const now = found && file && found.key === keyOf(file, version) ? found : null;
   const layerPaths = now?.paths ?? NONE;
   const unread = now?.unread ?? 0;
+  const ending = endsLine(now?.ends ?? 0);
   const layerSlots = now && scanned?.found === now ? scanned.slots : NO_SLOTS;
 
   // How the colors change: shift sliders, or move everything to a picked color.
@@ -468,6 +469,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                         ? `${count(saved.size, "effect file")} changed in your mod.`
                         : "Nothing applied yet. The preview alone does not change your mod."}
                   </p>
+                  {ending && <p className="muted small">{ending}</p>}
                   {saveNote && <p className={"small " + (saveNote.ok ? "ok-text" : "vfx-err")}>{saveNote.text}</p>}
                 </div>
 

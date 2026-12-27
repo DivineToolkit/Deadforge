@@ -19,7 +19,7 @@ type Props = {
   /** Another number starts it over. */
   restart: number;
   /** What was found for `path` and `version`. */
-  onFiles: (found: { path: string; version: string; paths: string[]; drawn: string[]; unread: number }) => void;
+  onFiles: (found: { path: string; version: string; paths: string[]; drawn: string[]; ends: number; unread: number }) => void;
   /** Effects already changed in the mod: shown as they are now until `recolor` changes something. */
   edits: ReadonlyMap<string, { hidden?: boolean }>;
   /** Another text when the files are others: another mod, or a change of the effect editor. */
@@ -125,14 +125,14 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
       const first = await planNow(path, version);
       if (!live) return;
       setPlan(first);
-      onFiles({ path, version, paths: first.files, drawn: first.drawn, unread: first.unread });
+      onFiles({ path, version, paths: first.files, drawn: first.drawn, ends: first.ends, unread: first.unread });
       if (first.path !== path) return;
       const inside = await planInside(path, version).catch(() => null);
       if (live && inside) setPlan(inside);
     })().catch((e) => {
       if (!live) return;
       setFault(text(e));
-      onFiles({ path, version, paths: [], drawn: [], unread: 0 });
+      onFiles({ path, version, paths: [], drawn: [], ends: 0, unread: 0 });
     });
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps

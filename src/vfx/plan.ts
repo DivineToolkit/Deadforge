@@ -8,20 +8,23 @@ import { changesNothing, type Recolor } from "./color.ts";
 
 export type Root = Node & { uses: Use[] };
 /** `path`: the effect that plays; `part`: the only system of it that is seen; `files`: those a recolor changes. */
-export type Plan = { path: string; part: number[]; by: Use | null; files: string[]; /** Those of them that draw something when nothing is hidden. */ drawn: string[]; /** Systems whose file cannot be read. */ unread: number };
+export type Plan = { path: string; part: number[]; by: Use | null; files: string[]; /** Those of them that draw something when nothing is hidden. */ drawn: string[]; /** How many of them play only when the effect ends. */ ends: number; /** Systems whose file cannot be read. */ unread: number };
 
 /** Plays `path` as its own effect, or inside the one at `root`; null when that does not start it. */
 export function planOf(root: Root, path: string): Plan | null {
   const part = root.path === path ? [] : placeIn(root, path);
   if (!part) return null;
   const node = wayTo(root, part)[part.length];
-  // What the page changes is what plays: neither what is turned off nor an ending.
-  const plays = rowsOf(node).filter((r) => !wayTo(node, r.place).slice(1).some((n) => n.disabled || n.end_cap));
+  const above = (r: { place: number[] }) => wayTo(node, r.place).slice(1);
+  // What the page changes is what the game plays, its ending too, but nothing that is turned off.
+  const plays = rowsOf(node).filter((r) => !above(r).some((n) => n.disabled));
   const changed = plays.filter((r) => !leftOut(node, r.place));
   const files = [...new Set(changed.map((r) => r.node.path))];
   const drawn = [...new Set(changed.filter((r) => r.node.draws.length).map((r) => r.node.path))];
+  const before = new Set(changed.filter((r) => !above(r).some((n) => n.end_cap)).map((r) => r.node.path));
+  const ends = files.filter((f) => !before.has(f)).length;
   const unread = new Set(plays.filter((r) => !r.node.found).map((r) => r.node.path)).size;
-  return { path: root.path, part, by: useOf(root.uses, undefined), files, drawn, unread };
+  return { path: root.path, part, by: useOf(root.uses, undefined), files, drawn, ends, unread };
 }
 
 /** `now`: as it is packed; `before`: without what this page did; `with`: as if this were applied. */
