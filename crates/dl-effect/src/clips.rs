@@ -142,6 +142,12 @@ impl Clips {
         Some(Moment { sequence, part: if part.is_finite() { part } else { 0.0 } })
     }
 
+    /// Where a sequence is after `seconds` at the speed of its clip, over and over.
+    pub fn round(&self, sequence: usize, seconds: f32) -> Option<Moment> {
+        let Shows::Clip(clip) = self.sequences.get(sequence)?.shows else { return None };
+        self.moment(Some(sequence), true, seconds, self.stored.as_ref()?.animations().get(clip)?.fps)
+    }
+
     /// Every bone in the space of the model; `None` for what cannot be played.
     pub fn places(&self, at: Moment) -> Option<Vec<Transform>> {
         let Shows::Clip(clip) = self.sequences.get(at.sequence)?.shows else { return None };

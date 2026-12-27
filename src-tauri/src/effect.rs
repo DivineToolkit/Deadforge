@@ -158,11 +158,28 @@ pub struct OnHero {
     model: String,
     /// Why nobody stands there all the same.
     fault: Option<String>,
+    /// Nobody chose that one.
+    stands_in: bool,
+}
+
+/// Who stands where an effect takes a hero when neither the page nor its path says who.
+const ANY_HERO: &str = "atlas";
+const STANDS_IN: &str = "It plays on a hero, and nobody chose one: this one stands in.";
+
+/// A hero for an effect without one: the one its path names, or any.
+fn stand_in(state: &AppState, files: &Now, path: &str) -> Option<(OnHero, Body)> {
+    let of = |code: &str| {
+        let (hero, body) = hero(state, files, Some(code), None)?;
+        Some((OnHero { stands_in: true, ..hero }, body?))
+    };
+    let folders = path.rsplit_once('/').map_or("", |(f, _)| f).split('/').skip(2);
+    folders.chain([ANY_HERO]).find_map(of)
 }
 
 /// The hero `code`, or the one that has the ability `by`. An empty code is nobody.
 fn hero(state: &AppState, files: &Now, code: Option<&str>, by: Option<&driving::Use>) -> Option<(OnHero, Option<Body>)> {
-    let nobody = |why: String| code.filter(|c| !c.is_empty()).map(|c| (OnHero { code: c.to_owned(), model: String::new(), fault: Some(why) }, None));
+    let nobody =
+        |why: String| code.filter(|c| !c.is_empty()).map(|c| (OnHero { code: c.to_owned(), model: String::new(), fault: Some(why), stands_in: false }, None));
     let scripts = match scripts(state) {
         Ok(s) => s,
         Err(e) => return nobody(format!("The game's scripts cannot be read: {e}")),
@@ -182,7 +199,7 @@ fn hero(state: &AppState, files: &Now, code: Option<&str>, by: Option<&driving::
         Ok(b) => (Some(b), None),
         Err(e) => (None, Some(e)),
     };
-    Some((OnHero { code: name.trim_start_matches("hero_").to_owned(), model, fault }, body))
+    Some((OnHero { code: name.trim_start_matches("hero_").to_owned(), model, fault, stands_in: false }, body))
 }
 
 /// Runs `start` and keeps its session, unless another effect was asked for meanwhile: a later click wins, whichever is
@@ -207,10 +224,14 @@ fn play<T>(state: &AppState, start: impl FnOnce() -> Result<(Option<Session>, Op
 pub fn effect_open(path: String, inexact: bool, by: Option<driving::Use>, hero: Option<String>, state: State<AppState>) -> Result<Opened<EffectInfo>, String> {
     play(&state, || {
         let r = ready(&state, inexact)?;
-        let (hero, body) = self::hero(&state, &r.files, hero.as_deref(), by.as_ref()).unzip();
-        let body = body.flatten();
-        let role = Role { by: by.as_ref(), on: body.as_ref() };
-        let mut effect = Effect::open(&path, r.files, r.tables, r.why, role)?;
+        let (free, (mut hero, body)) = (hero.is_none(), self::hero(&state, &r.files, hero.as_deref(), by.as_ref()).unzip());
+        let open = |on: Option<&Body>| Effect::open(&path, r.files.clone(), r.tables.clone(), r.why.clone(), Role { by: by.as_ref(), on });
+        let mut effect = open(body.flatten().as_ref())?;
+        if let Some((other, body)) = (free && hero.is_none() && effect.wants_hero()).then(|| stand_in(&state, &r.files, &path)).flatten() {
+            effect = open(Some(&body))?;
+            effect.info.system.push(STANDS_IN.into());
+            hero = Some(other);
+        }
         Ok((effect.play()?, hero, effect.info))
     })
 }
@@ -228,10 +249,14 @@ pub fn effect_open_together(
 ) -> Result<Opened<JointInfo>, String> {
     play(&state, || {
         let r = ready(&state, inexact)?;
-        let (hero, body) = self::hero(&state, &r.files, hero.as_deref(), by.as_ref()).unzip();
-        let body = body.flatten();
-        let role = Role { by: by.as_ref(), on: body.as_ref() };
-        let mut joint = Joint::open_part(&path, &part, r.files, r.tables, r.why, role)?;
+        let (free, (mut hero, body)) = (hero.is_none(), self::hero(&state, &r.files, hero.as_deref(), by.as_ref()).unzip());
+        let open = |on: Option<&Body>| Joint::open_part(&path, &part, r.files.clone(), r.tables.clone(), r.why.clone(), Role { by: by.as_ref(), on });
+        let mut joint = open(body.flatten().as_ref())?;
+        if let Some((other, body)) = (free && hero.is_none() && joint.wants_hero()).then(|| stand_in(&state, &r.files, &path)).flatten() {
+            joint = open(Some(&body))?;
+            joint.info.system.push(STANDS_IN.into());
+            hero = Some(other);
+        }
         Ok((joint.play()?, hero, joint.info))
     })
 }

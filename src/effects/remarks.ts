@@ -103,6 +103,8 @@ function shared(info: Playable): Remark[] {
 
 const ofSystem = (all: string[]) => all.map((s): Remark => {
   if (/none is chosen/.test(s)) return { look: "differs", text: "It plays on a hero, and nobody stands here.", todo: "Pick a hero on the right.", detail: [s] };
+  if (/this one stands in/.test(s)) return { look: "maybe", text: "It plays on a hero, and this one was picked for you. On another it can sit or look otherwise.", todo: "Pick another hero on the right.", detail: [s] };
+  if (/hero stands idle/.test(s)) return { look: "maybe", text: "The hero stands idle here. In the game the effect also moves with the hero's steps and casts.", detail: [s] };
   if (/hero stands still/.test(s)) return { look: "differs", text: "The hero stands still here. In the game the effect moves with the hero.", todo: IN_GAME, detail: [s] };
   return said(s, "about");
 });

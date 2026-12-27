@@ -499,6 +499,8 @@ const CONFIGURATION: &str = "game";
 pub(crate) struct Start {
     pub point: usize,
     place: engine::ControlPoint,
+    /// What it goes along with, when that is a part of the hero.
+    on: Option<engine::StartPoint>,
     /// The effect's file says it.
     pub filed: bool,
     /// What the game attaches it to; `None` for a fixed place.
@@ -513,19 +515,21 @@ pub(crate) struct Start {
 
 impl Start {
     pub fn new(point: usize, at: [f32; 3]) -> Start {
-        Start { point, place: engine::ControlPoint::at(at), filed: false, attach: None, follows: false, on_hero: false, fixed: false }
+        Start { point, place: engine::ControlPoint::at(at), on: None, filed: false, attach: None, follows: false, on_hero: false, fixed: false }
     }
 
     /// Those that are somewhere, by what the file or the game's habit says.
     fn all(start: engine::Start, on: Option<&Body>) -> Vec<Start> {
         let known = start.points.into_iter().filter(|p| p.origin != engine::Origin::Unknown);
+        let on_hero = |p: &engine::StartPoint| matches!(p.anchor, engine::Anchor::RootBone | engine::Anchor::Attachment(_));
         let one = |p: engine::StartPoint| Start {
             point: p.point,
             place: p.at(&on.map(|b| b.anchor(&p.anchor)).unwrap_or_default()),
+            on: Some(p.clone()).filter(|p| p.follows && on_hero(p)),
             filed: p.origin == engine::Origin::File,
             attach: attached(&p),
             follows: p.follows && p.anchor != engine::Anchor::Scene,
-            on_hero: matches!(p.anchor, engine::Anchor::RootBone | engine::Anchor::Attachment(_)),
+            on_hero: on_hero(&p),
             fixed: matches!(p.anchor, engine::Anchor::Scene | engine::Anchor::Camera),
         };
         known.map(one).collect()
@@ -533,6 +537,12 @@ impl Start {
 
     pub fn at(&self) -> [f32; 3] {
         self.place.position
+    }
+
+    /// Where it is with the hero as it stands now; `None` when it does not go along.
+    pub fn along(&self, hero: &Body) -> Option<Start> {
+        let on = self.on.as_ref()?;
+        Some(Start { place: on.at(&hero.anchor(&on.anchor)), ..self.clone() })
     }
 
     /// Turned as it is, at another place.
@@ -696,6 +706,11 @@ impl Play {
     /// Puts a hero at a control point; the point stays where it is.
     pub fn stand(&mut self, point: usize, hero: &Body) {
         self.0.set_model(point, Some(Arc::clone(&hero.limbs.shape)));
+        self.pose(point, hero);
+    }
+
+    /// Moves the hero that stands there.
+    pub fn pose(&mut self, point: usize, hero: &Body) {
         self.0.set_pose(point, Arc::clone(&hero.pose));
     }
 

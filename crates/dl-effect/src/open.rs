@@ -56,6 +56,7 @@ fn on_hero(stand: &Stand, begins: &[Start], points: &[PointUse], asks: &mut Vec<
     let looks = !stand.points.is_empty();
     let on = looks || begins.iter().any(|s| s.on_hero && read(s));
     match &stand.hero {
+        Some(h) if on && h.idles() => asks.push("It plays on a hero. Here the hero stands idle; in the game the hero also runs, turns and casts.".into()),
         Some(_) if on => asks.push("It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.".into()),
         None if looks => asks.push("It plays on a hero, and none is chosen.".into()),
         _ => {}
@@ -354,6 +355,11 @@ impl Effect {
         Ok(Effect { info, source: Some((source, system)), begins, stand: hero, tables, files, goods })
     }
 
+    /// Whether it looks at a hero, and nobody stands there.
+    pub fn wants_hero(&self) -> bool {
+        self.stand.hero.is_none() && !self.stand.points.is_empty()
+    }
+
     /// Gives the points that nothing places numbers that may show something, for a small picture.
     pub fn take_hints(&mut self) {
         let hinted = self.info.points.iter().filter_map(|p| Some(Start::new(usize::try_from(p.point).ok()?, p.hint?)));
@@ -504,6 +510,11 @@ impl Joint {
             points,
         };
         Ok(Joint { info, source: Some((Source::All(whole, std::mem::take(&mut goods.sizes)), systems)), begins, stand: hero, tables, files, goods })
+    }
+
+    /// Whether it looks at a hero, and nobody stands there.
+    pub fn wants_hero(&self) -> bool {
+        self.stand.hero.is_none() && !self.stand.points.is_empty()
     }
 
     /// Like [`Effect::play`].

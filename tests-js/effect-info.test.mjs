@@ -78,6 +78,7 @@ test("a reason of the engine becomes a plain one, with the engine's own words be
 const GENERAL = [
   "A system of this effect has no file.",
   "It plays on a hero, and none is chosen.",
+  "It plays on a hero. Here the hero stands idle; in the game the hero also runs, turns and casts.",
   "It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.",
   "PF_TYPE_INVALID counts as 0",
   "PVEC_TYPE_INVALID counts as 0",

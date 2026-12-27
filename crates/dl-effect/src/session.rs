@@ -374,7 +374,13 @@ impl Runner {
     }
 
     fn advance(&mut self) {
-        self.state.step(1.0 / self.rate, &self.drawn);
+        let dt = 1.0 / self.rate;
+        if let Some(hero) = self.stand.hero.as_ref().and_then(|h| h.at(self.state.seconds() + dt)) {
+            self.stand.points.iter().for_each(|p| self.state.pose(*p, &hero));
+            let held = |s: &&Start| !self.hand.iter().any(|p| p.point == s.point);
+            self.starts.iter().filter(held).filter_map(|s| s.along(&hero)).for_each(|s| self.state.place(&s));
+        }
+        self.state.step(dt, &self.drawn);
     }
 
     /// Plays the first seconds on a copy.

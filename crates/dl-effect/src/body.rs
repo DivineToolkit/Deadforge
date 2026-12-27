@@ -1,4 +1,4 @@
-//! The hero an effect plays on, unmoved: its bones and hitboxes for the simulation, its attachments for control points.
+//! The hero an effect plays on, standing idle: its bones and hitboxes for the simulation, its attachments for control points.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -7,6 +7,20 @@ use s2_model::{Attachment, BonePose, HitboxShape as Shape, Model};
 use s2_particle_sim::model::{Bone, Hitbox, HitboxSet, HitboxShape};
 use s2_particle_sim::{Anchor, ControlPoint, ModelShape, Pose, Transform};
 
+use crate::clips::Clips;
+
+/// What heroes play while they stand with their weapon, by the names their files have for it; the first that is there counts.
+const IDLES: [&str; 8] = [
+    "primary_stand_idle",
+    "primary_idle",
+    "weapon_stand_idle",
+    "weapon_idle",
+    "out_of_combat_stand_idle",
+    "outofcombat_stand_idle",
+    "weapon_stand_idle1",
+    "aim_idle",
+];
+
 #[derive(Clone)]
 pub struct Body {
     /// The compiled model.
@@ -14,6 +28,15 @@ pub struct Body {
     pub(crate) limbs: Arc<Limbs>,
     pub(crate) pose: Arc<Pose>,
     root: Transform,
+    idle: Option<Arc<Idle>>,
+    /// Where its bones are, unless it stands as it was built.
+    moved: Option<Arc<Vec<Transform>>>,
+}
+
+struct Idle {
+    clips: Clips,
+    sequence: usize,
+    root: Option<usize>,
 }
 
 /// The bones and hitboxes of a model and what is attached to them, as it was built.
@@ -45,14 +68,44 @@ impl Body {
         let first = model.skeleton().map_err(|e| e.to_string())?.iter().position(|b| b.parent < 0);
         let root = first.and_then(|i| limbs.shape.bones.get(i)).map_or(Transform::IDENTITY, |b| b.bind);
         let pose = Pose::rest(&limbs.shape, Transform::IDENTITY);
-        Ok(Body { file: vmdl.into(), limbs: Arc::new(limbs), pose: Arc::new(pose), root })
+        let idle = Clips::read(vmdl).ok().and_then(|clips| {
+            let plays = |n: &&str| clips.named(n, "").filter(|s| clips.moves_bones(Some(*s)));
+            let sequence = IDLES.iter().find_map(plays)?;
+            Some(Arc::new(Idle { clips, sequence, root: first }))
+        });
+        let built = Body { file: vmdl.into(), limbs: Arc::new(limbs), pose: Arc::new(pose), root, idle, moved: None };
+        Ok(built.at(0.0).unwrap_or(built))
+    }
+
+    /// Whether it moves as it does in the game while nobody plays it.
+    pub(crate) fn idles(&self) -> bool {
+        self.moved.is_some()
+    }
+
+    /// The same so many seconds later; `None` when it does not move.
+    pub(crate) fn at(&self, seconds: f32) -> Option<Body> {
+        let idle = self.idle.as_ref()?;
+        let bones = idle.clips.places(idle.clips.round(idle.sequence, seconds)?)?;
+        let whole = |t: &Transform| t.position.iter().chain(&t.rotation).chain([&t.scale]).all(|v| v.is_finite());
+        if !bones.iter().all(whole) {
+            return None;
+        }
+        let root = idle.root.and_then(|i| bones.get(i).copied()).unwrap_or(self.root);
+        let pose = Pose { place: Transform::IDENTITY, bones: bones.clone(), bounds: None };
+        Some(Body { pose: Arc::new(pose), root, moved: Some(Arc::new(bones)), ..self.clone() })
     }
 
     /// Where an anchor of this hero is. The eyes, the middle and the like are not in the model file: they give its origin.
     pub(crate) fn anchor(&self, anchor: &Anchor) -> ControlPoint {
         let at = match anchor {
-            Anchor::RootBone => Some(&self.root),
-            Anchor::Attachment(name) => self.limbs.attachments.get(&name.to_ascii_lowercase()),
+            Anchor::RootBone => Some(self.root),
+            Anchor::Attachment(name) => {
+                let name = name.to_ascii_lowercase();
+                match (&self.idle, &self.moved) {
+                    (Some(idle), Some(bones)) => idle.clips.attachment(&name, bones),
+                    _ => self.limbs.attachments.get(&name).copied(),
+                }
+            }
             _ => None,
         };
         at.map_or_else(ControlPoint::default, |t| ControlPoint::at(t.position).turned(t.rotation))
@@ -102,5 +155,5 @@ pub(crate) fn made(bone: &str, at: [f32; 3], radius: f32) -> Body {
     let shape = ModelShape { bones: vec![Bone { name: bone.into(), bind }], hitbox_sets: vec![HitboxSet { name: "default".into(), boxes }] };
     let pose = Pose::rest(&shape, Transform::IDENTITY);
     let limbs = Limbs { shape: Arc::new(shape), attachments: BTreeMap::from([("hand".into(), bind)]) };
-    Body { file: Arc::new([]), limbs: Arc::new(limbs), pose: Arc::new(pose), root: bind }
+    Body { file: Arc::new([]), limbs: Arc::new(limbs), pose: Arc::new(pose), root: bind, idle: None, moved: None }
 }
