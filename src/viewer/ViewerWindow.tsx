@@ -4,6 +4,7 @@ import { call } from "../lib/call";
 import { listen } from "@tauri-apps/api/event";
 import ModelViewer, { type PlayState, type ViewerHandle } from "../components/ModelViewer";
 import { clearTextureCache, fetchClip, loadTexture } from "../lib/backend";
+import { notFollowed } from "./features";
 import type { ClipInfo, MaterialInfo, SessionSummary, TexturePreview } from "../types";
 
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
@@ -321,9 +322,11 @@ function Material({ m }: { m: MaterialInfo }) {
           </div>
           {m.features.length > 0 && (
             <div className="vw-chips">
-              {m.features.map((f) => (
-                <span key={f} className={"tag" + (m.off?.[f] ? " bad" : "")} title={m.off?.[f]}>{m.off?.[f] ? `${f}: off, ${m.off[f]}` : f}</span>
-              ))}
+              {m.features.map((f) => {
+                const off = m.off?.[f];
+                const why = off ? `off, ${off}` : notFollowed(m.shader, f);
+                return <span key={f} className={"tag" + (off ? " bad" : "")} title={why}>{why ? `${f}: ${why}` : f}</span>;
+              })}
             </div>
           )}
           <div className="vw-texgrid">
