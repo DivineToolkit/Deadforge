@@ -84,8 +84,10 @@ type Props = {
   showColliders: boolean;
   /** Group or collider id to highlight. */
   focus: string | null;
-  /** A part of the model was clicked. */
-  onPick?: (group: string) => void;
+  /** Groups to highlight beside it. */
+  also?: ReadonlySet<string>;
+  /** A part of the model was clicked; `more`: with Ctrl, to add it to the picked ones. */
+  onPick?: (group: string, more: boolean) => void;
   onTime?: (t: number, duration: number) => void;
 };
 
@@ -119,7 +121,7 @@ const PhysicsViewer = forwardRef<PhysicsViewerHandle, Props>(function PhysicsVie
   }, [props.constraints]);
   useEffect(() => {
     api.current?.refresh();
-  }, [props.settings, props.focus, props.showPoints, props.showColliders]);
+  }, [props.settings, props.focus, props.also, props.showPoints, props.showColliders]);
   useImperativeHandle(ref, () => ({ reset: () => api.current?.resetSim(), resetView: () => api.current?.resetView() }), []);
   return <div className="pv-canvas" ref={host} />;
 });
@@ -182,7 +184,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       const far = Math.hypot(((at.x + 1) / 2) * r.width + r.left - e.clientX, ((1 - at.y) / 2) * r.height + r.top - e.clientY);
       if (far <= NEAR && (!best || far < best.far)) best = { group: n.group, far };
     }
-    if (best) props().onPick?.(best.group);
+    if (best) props().onPick?.(best.group, e.ctrlKey || e.metaKey);
   });
 
   // The model and the overlay share one space: the scene's (the model sits at the origin).
@@ -692,7 +694,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
     for (const n of nodes) {
       const gs = n.group ? s.groups[n.group] : undefined;
       if (n.pinned) c.set(0x5a5470);
-      else if (st.focus && n.group === st.focus) c.set(0xffd166);
+      else if (n.group && (n.group === st.focus || st.also?.has(n.group))) c.set(0xffd166);
       else if (gs && !gs.on) c.set(0x777777);
       else c.set(info.nodes[n.i].name.startsWith("$") ? 0x7ad7ff : 0xff7ad9);
       col.setXYZ(n.i, c.r, c.g, c.b);

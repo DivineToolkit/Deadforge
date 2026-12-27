@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { RotateCcw } from "lucide-react";
 
 /** One value of the physics: a slider, the number to type, and a button back to `own` when that is known. */
-export default function PhysSlider({ label, hint, value, min, max, step, unit = "", own, disabled = false, onChange }: { label: string; hint?: string; value: number; min: number; max: number; step: number; unit?: string; own?: number; disabled?: boolean; onChange: (v: number) => void }) {
+export default function PhysSlider({ label, hint, value, min, max, step, unit = "", own, mixed = false, disabled = false, onChange }: { label: string; hint?: string; value: number; min: number; max: number; step: number; unit?: string; own?: number; /** The parts it changes have other values now. */ mixed?: boolean; disabled?: boolean; onChange: (v: number) => void }) {
   const id = useId();
   /** What is being typed: it may not be a number yet. */
   const [text, setText] = useState<string | null>(null);
@@ -14,7 +14,10 @@ export default function PhysSlider({ label, hint, value, min, max, step, unit = 
   };
   return (
     <div className="ps">
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id}>
+        {label}
+        {mixed && <em title="These parts have different values now. Moving the slider gives all of them the same one."> differs</em>}
+      </label>
       <span className="ps-num">
         <input
           type="text"
@@ -33,7 +36,7 @@ export default function PhysSlider({ label, hint, value, min, max, step, unit = 
         {unit}
       </span>
       {own !== undefined && (
-        <button className="ps-own" disabled={disabled || Math.abs(value - own) < 1e-6} aria-label={`Reset ${label}`} title="Back to the model's own" onClick={() => onChange(own)}>
+        <button className="ps-own" disabled={disabled || (!mixed && Math.abs(value - own) < 1e-6)} aria-label={`Reset ${label}`} title="Back to the model's own" onClick={() => onChange(own)}>
           <RotateCcw size={13} />
         </button>
       )}

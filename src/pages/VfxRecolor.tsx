@@ -6,6 +6,12 @@ import { useUndoable } from "../lib/undo";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import ColorPicker from "../components/ColorPicker";
 import ColorChangeWheel from "../components/ColorChangeWheel";
+import { usePane } from "../components/PaneGrip";
+import Swatches from "../components/Swatches";
+import Still from "../effects/Still";
+import "../effects/effects.css";
+import PartPicker from "../vfx/PartPicker";
+import { planAlone } from "../vfx/open";
 import FindBox from "../components/FindBox";
 import GroupList, { type ListItem } from "../components/GroupList";
 import { toggleStar, useMarks } from "../lib/marks";
@@ -26,6 +32,8 @@ type Saved = { path: string; changed: number; skipped: number; error: string | n
 
 const PAGE = 12;
 type Tab = "all" | "stars" | "changed" | "mod";
+/** Effects looked into at the same time. */
+const AT_ONCE = 8;
 const TABS: [Tab, string][] = [["all", "All"], ["stars", "Starred"], ["changed", "Changed"], ["mod", "My mod"]];
 
 export default function VfxEditor({ active, epoch }: { active: boolean; epoch: number }) {
@@ -46,6 +54,13 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [tab, setTab] = useState<Tab>("all");
   const { stars } = useMarks();
   const [file, setFile] = useState<string | null>(null);
+  /** Effects ticked in the list, to change all of them at once. */
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(NO_KEEP);
+  /** The last note is about the ticked effects. */
+  const [batchNote, setBatchNote] = useState(false);
+  /** Parts of the open effect that keep their colors. */
+  const [keep, setKeep] = useState<ReadonlySet<string>>(NO_KEEP);
+  const { pane, grip } = usePane("recolor");
   const [slots, setSlots] = useState<ColorSlot[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -60,7 +75,9 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const now = found && file && found.key === keyOf(file, version) ? found : null;
   const layerPaths = now?.paths ?? NONE;
   const unread = now?.unread ?? 0;
-  const layerSlots = now && scanned?.found === now ? scanned.slots : NO_SLOTS;
+  const allSlots = now && scanned?.found === now ? scanned.slots : NO_SLOTS;
+  // The palette spans, and the wheel shows, only what changes.
+  const layerSlots = useMemo(() => (keep.size ? allSlots.filter((s) => !keep.has(s.file)) : allSlots), [allSlots, keep]);
 
   // How the colors change: shift sliders, or move everything to a picked color.
   const [mode, setMode] = useUndoable<"shift" | "pick" | "palette">("shift", "recolor mode");
@@ -132,6 +149,13 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     };
   }, [active, epoch, withGame, heroPick]);
 
+  useEffect(() => setKeep(NO_KEEP), [file]);
+  // What is not listed any more cannot be ticked.
+  useEffect(() => {
+    const here = new Set(list.files.map((f) => f.path));
+    setTicked((was) => ([...was].every((p) => here.has(p)) ? was : new Set([...was].filter((p) => here.has(p)))));
+  }, [list]);
+
   const heroNames = useHeroNames();
   const loadSaved = () =>
     editCall<Saved[]>("vfx_edits")
@@ -196,6 +220,17 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     }
   }
 
+  /** The ticked effects with all they start: most draw nothing by themselves. */
+  async function withTicked(act: (paths: string[], what: string) => Promise<void>) {
+    const picked = [...ticked];
+    setSaving(true);
+    const all = new Set<string>();
+    for (let i = 0; i < picked.length; i += AT_ONCE)
+      for (const files of await Promise.all(picked.slice(i, i + AT_ONCE).map((p) => planAlone(p).then((x) => x.files, () => [p])))) files.forEach((f) => all.add(f));
+    await act([...all], count(picked.length, "ticked effect"));
+    setBatchNote(true);
+  }
+
   async function revert(paths: string[] | null) {
     await editCall("vfx_revert", { paths });
     setSaveNote(null);
@@ -247,13 +282,14 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
           sub: f.path.split("/").slice(1, -1).join("/"),
           tags: (
             <>
+              <Swatches path={f.path} version={version} />
               {saved.has(f.path) && <span className="tag ok">{saved.get(f.path)!.hidden ? "hidden" : "changed"}</span>}
               {f.error && <span className="tag bad" title={f.error}>!</span>}
             </>
           ),
         }),
       ),
-    [shown, saved, heroNames],
+    [shown, saved, heroNames, version],
   );
 
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
@@ -270,13 +306,15 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
 
   const own = file ? filesHere(file, keyOf(file, version), found) : [];
   const here = own ?? NONE;
+  const chosen = here.filter((p) => !keep.has(p));
+  const some = chosen.length < here.length;
   // A palette spans the colors of the effect: they have to be its own.
   const ready = own != null && (mode !== "palette" || scanned?.found === found);
   const name = file ? `“${prettyName(file)}”` : "";
   const looks = [...saved.values()].filter((x) => x.look).length;
   const savedHere = here.filter((p) => saved.get(p)?.look).length;
   const hidden = hiddenOf(now?.drawn ?? NONE, saved);
-  const tableSlots: FileSlot[] = layerSlots.length > 0 ? layerSlots : slots.map((x) => ({ ...x, file: file ?? "" }));
+  const tableSlots: FileSlot[] = allSlots.length > 0 ? layerSlots : slots.map((x) => ({ ...x, file: file ?? "" }));
 
   // Slider tracks show what the effect's main color becomes at each point of the slider.
   const tracks = (() => {
@@ -349,7 +387,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
 
   return (
     <div className="vfx">
-      <aside className="vfx-list">
+      <aside className={"vfx-list " + pane.className} style={pane.style}>
         <div className="step-head"><span className="step-n">1</span> Pick an effect</div>
         <FindBox shortcut label="Search effects" placeholder="Search effects" value={query} onChange={(q) => (setQuery(q), setPage(0))} />
         <div className="list-tabs" role="group" aria-label="Which effects">
@@ -401,13 +439,36 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
           openAll={!!query.trim() || tab !== "all"}
           first={["My mod"]}
           stars={{ on: stars, toggle: toggleStar }}
+          ticks={{ on: ticked, set: setTicked }}
+          peek={(path) => (
+            <>
+              <Still path={path} moving="always" className="big" />
+              <b>{prettyName(path)}</b>
+              <Swatches path={path} version={version} />
+            </>
+          )}
           empty={!loading && <p className="muted small gl-none">{tab === "stars" ? "Nothing starred here yet. Press the star beside an effect to keep it here." : tab === "changed" ? "Nothing changed yet." : "No effect matches."}</p>}
         />
+        {ticked.size > 0 && (
+          <div className="vfx-batch" role="group" aria-label="The ticked effects">
+            <div className="vfx-batch-head">
+              <b>{ticked.size} ticked</b>
+              <button className="small-btn" onClick={() => setTicked(NO_KEEP)}>Untick all</button>
+            </div>
+            <button className="primary" disabled={saving || !changed || !ready} title={changed ? "Gives them the colors of step 2, with everything they start" : "Choose the new colors first"} onClick={() => void withTicked(applyTo)}>
+              Recolor all {ticked.size}
+            </button>
+            <button className="danger-btn" disabled={saving} title="Make them invisible in game, with everything they start" onClick={() => void withTicked(hideFx)}>Hide in game</button>
+            <button disabled={saving} title="Take back what this page did to them" onClick={() => void withTicked(async (paths) => revert(paths).finally(() => setSaving(false)))}>Undo</button>
+            {batchNote && saveNote && <p className={"small " + (saveNote.ok ? "ok-text" : "vfx-err")}>{saveNote.text}</p>}
+          </div>
+        )}
         <details className="vfx-options">
           <summary>List options</summary>
           <label className="vfx-check"><input type="checkbox" checked={withGame || !!list.whole_game} disabled={list.whole_game} onChange={(e) => setWithGame(e.target.checked)} /> include the hero's effects from the game</label>
           <label className="vfx-check"><input type="checkbox" checked={onlyColored} onChange={(e) => setOnlyColored(e.target.checked)} /> hide my mod's files without colors</label>
         </details>
+        {grip}
       </aside>
 
       <section className="vfx-main">
@@ -450,11 +511,13 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                   <div className="vfx-stage-row" title="Drag to look around, double-click to reset the view">
                     {active && (
                       <Suspense fallback={<div className="fx-wrap" />}>
-                        <EffectPreview path={file} recolor={recolor} compare={compare} zoom={zoom} playing={playing} restart={restart} onFiles={showFiles} edits={saved} version={version} />
+                        <EffectPreview path={file} recolor={recolor} compare={compare} zoom={zoom} playing={playing} restart={restart} onFiles={showFiles} edits={saved} version={version} keep={keep} />
                       </Suspense>
                     )}
                   </div>
                 </div>
+
+                {here.length > 1 && <PartPicker parts={here} keep={keep} setKeep={setKeep} name={prettyName} done={(p) => (saved.has(p) ? (saved.get(p)!.hidden ? "hidden" : "changed") : null)} version={version} />}
 
                 {controls}
 
@@ -462,19 +525,19 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                 <div className="vfx-card">
                   <div className="step-head"><span className="step-n">3</span> Apply the recolor</div>
                   <div className="vfx-save">
-                    <button className="primary" disabled={saving || !changed || !ready || here.length === 0} onClick={() => applyTo(here, name)}>
-                      Apply to this effect
+                    <button className="primary" disabled={saving || !changed || !ready || chosen.length === 0} onClick={() => (setBatchNote(false), void applyTo(chosen, name))}>
+                      {some ? `Apply to ${count(chosen.length, "part")} of this effect` : "Apply to this effect"}
                     </button>
-                    <button disabled={saving || !changed || !ready || shown.length === 0} onClick={() => applyTo([...new Set([...shown.map((f) => f.path), ...here])], "All effects in the list")}>
+                    <button disabled={saving || !changed || !ready || shown.length === 0} onClick={() => (setBatchNote(false), void applyTo([...new Set([...shown.map((f) => f.path), ...chosen])], "All effects in the list"))}>
                       Apply to all {shown.length} in the list
                     </button>
                     <button
                       className="danger-btn"
-                      disabled={saving || here.length === 0}
-                      title="Make this effect (and its child effects) invisible in game"
-                      onClick={() => hideFx(here, name)}
+                      disabled={saving || chosen.length === 0}
+                      title={some ? "Make only the ticked parts invisible in game" : "Make this effect (and its child effects) invisible in game"}
+                      onClick={() => (setBatchNote(false), void hideFx(chosen, name))}
                     >
-                      {hidden === "all" ? "Hidden in game ✓" : "Hide in game"}
+                      {hidden === "all" ? "Hidden in game ✓" : some ? `Hide ${count(chosen.length, "part")} in game` : "Hide in game"}
                     </button>
                     {saved.size > 0 && <button onClick={() => void filesToVpk("recolor", { paths: [...saved.keys()] })} title="Every effect you changed, in a VPK of its own">Extract to VPK…</button>}
                     {savedHere > 0 && <button onClick={() => revert(here)}>Undo for this effect</button>}
@@ -483,6 +546,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                   <p className="muted small">
                     {!ready
                       ? "Reading what this effect is made of…"
+                      : !chosen.length
+                      ? "Tick a part to change above."
                       : !changed
                       ? "Move a slider or pick a color first."
                       : saved.size
@@ -507,7 +572,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                       <thead><tr><th>Now</th><th>After</th><th>Where</th></tr></thead>
                       <tbody>
                         {tableSlots.map((x) => {
-                          const after = applyRecolor(x.rgb, recolor);
+                          const after = keep.has(x.file) ? (x.rgb as Rgb) : applyRecolor(x.rgb, recolor);
                           return (
                             <tr key={x.file + x.path}>
                               <td><span className="swatch" style={{ background: css(x.rgb) }} /> {toHex(x.rgb)}</td>
@@ -564,6 +629,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
 
 const NONE: string[] = [];
 const NO_SLOTS: FileSlot[] = [];
+const NO_KEEP: ReadonlySet<string> = new Set();
 /** An effect as the mod has it now. */
 const keyOf = (path: string, version: string) => `${version} ${path}`;
 

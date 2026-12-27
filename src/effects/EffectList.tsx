@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { LayoutGrid, Loader2, Plus, SlidersHorizontal } from "lucide-react";
 import FindBox from "../components/FindBox";
+import { usePane } from "../components/PaneGrip";
 import GroupList, { type ListItem } from "../components/GroupList";
 import { toggleStar, useMarks } from "../lib/marks";
 import { memory, remember } from "../lib/settings";
@@ -50,6 +51,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const [pictures, setPictures] = useState(() => memory().effectPictures !== false);
   /** The developers' tries and what the game gives no name are listed too. */
   const [internal, setInternal] = useState(false);
+  const { pane, grip } = usePane("effects");
   const hasMod = files.some((f) => f.mod);
   const shown = tab === "mod" && !hasMod ? "all" : tab;
   const mine = shown === "mod";
@@ -104,7 +106,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   ];
 
   return (
-    <div className="efx-list">
+    <div className={"efx-list " + pane.className} style={pane.style}>
       <div className="efx-begin">
         <button className="small-btn" title="Begin an empty effect in your mod and fill it from the library" onClick={make}>
           <Plus size={14} /> New effect
@@ -215,8 +217,20 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         last={shared}
         stars={{ on: stars, toggle: toggleStar }}
         picture={pictures ? (path) => <Still path={path} /> : undefined}
+        peek={
+          pictures
+            ? (path) => (
+                <>
+                  <Still path={path} moving="always" className="big" />
+                  <b>{effectName(path)}</b>
+                  <span className="muted small">{shownFolder(path)}</span>
+                </>
+              )
+            : undefined
+        }
         empty={<p className="muted small efx-none">{(!search.trim() && !isNarrow && NOTHING[shown]) || `No effect matches. Try fewer words${isNarrow ? " or clear the filters" : ", such as a hero's name"}.`}</p>}
       />
+      {grip}
     </div>
   );
 }

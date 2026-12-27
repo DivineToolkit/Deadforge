@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { grouped, isHead, rowsOfGroups, treeKey, withRecent } from "../src/lib/grouped.ts";
+import { between, grouped, isHead, rowsOfGroups, treeKey, withRecent, withTicks } from "../src/lib/grouped.ts";
 import { effectGroup } from "../src/effects/list.ts";
 import { namesMatch, partGroup, partName } from "../src/lib/physParts.ts";
 
@@ -58,4 +58,16 @@ test("physics parts are named and sorted for people", () => {
   assert.ok(namesMatch("left hair", ["Hair front left 0"]));
   assert.ok(namesMatch("", ["x"]));
   assert.ok(!namesMatch("hair right", ["Hair front left 0"]));
+});
+
+test("ticks go on and off together, and Shift ticks everything between two rows", () => {
+  const on = new Set(["a"]);
+  assert.deepEqual([...withTicks(on, ["b", "c"], true)], ["a", "b", "c"]);
+  assert.deepEqual([...withTicks(on, ["a"], false)], []);
+  assert.deepEqual([...on], ["a"], "the old set is not touched");
+  const order = ["a", "b", "c", "d"];
+  assert.deepEqual(between(order, "d", "b"), ["b", "c", "d"]);
+  assert.deepEqual(between(order, "a", "c"), ["a", "b", "c"]);
+  assert.deepEqual(between(order, null, "c"), ["c"]);
+  assert.deepEqual(between(order, "gone", "c"), ["c"]);
 });

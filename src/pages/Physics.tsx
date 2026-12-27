@@ -1,7 +1,7 @@
 import { filesToVpk } from "../lib/extract";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call } from "../lib/call";
-import { ChevronRight, Copy, Loader2, MousePointerClick, Pause, Play, RotateCcw, Save, Undo2, Wind, PackagePlus } from "lucide-react";
+import { ChevronRight, ListChecks, Loader2, MousePointerClick, Pause, Play, RotateCcw, Save, Undo2, Wind, PackagePlus, X } from "lucide-react";
 import type { BoneConstraint, ClipInfo } from "../types";
 import { useExternalEdits, useModelSwaps, usePending } from "../lib/edits";
 import { editCall } from "../lib/editCall";
@@ -13,9 +13,11 @@ import { decideLeave } from "../lib/leave";
 import { useUndoable } from "../lib/undo";
 import { AddedPhysics, AddPhysicsEditor, AddPhysicsList, chainsOf, hasOwnCloth, looseBody, type AddInfo } from "../components/AddPhysics";
 import ShaderToggle from "../components/ShaderToggle";
+import { usePane } from "../components/PaneGrip";
 import FindBox from "../components/FindBox";
 import GroupList, { type ListItem } from "../components/GroupList";
 import PhysSlider from "../components/PhysSlider";
+import { withTicks } from "../lib/grouped";
 import { namesMatch, PART_GROUPS, partGroup, partName } from "../lib/physParts";
 import KindPicker from "../components/KindPicker";
 import { asKind, FEELS, KINDS, kindGuess } from "../components/physPresets";
@@ -51,6 +53,7 @@ const SLIDERS: { key: keyof Omit<GroupSetting, "on">; label: string; hint: strin
   { key: "friction", label: "Friction", hint: "How much it slides when it rubs on the body.", min: 0, max: 3 },
 ];
 
+const NONE: ReadonlySet<string> = new Set();
 const emptySettings = (): PhysSettings => ({ groups: {}, colliders: {}, added: [], added_body: [], loose: 0 });
 /** Settings with every part present (older saves have no added physics). */
 const whole = (s: Partial<PhysSettings>): PhysSettings => ({ groups: s.groups ?? {}, colliders: s.colliders ?? {}, added: s.added ?? [], added_body: s.added_body ?? [], loose: s.loose ?? 0 });
@@ -87,7 +90,14 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const names = useHeroNames();
   const builtFor = useRef(""); // added physics that `info` was built with
   const [saved, setSaved] = useState<string>(""); // settings JSON as last saved
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setOne] = useState<string | null>(null);
+  /** Parts ticked to be changed together; the picked one is among them, or there are none. */
+  const [together, setTogether] = useState<ReadonlySet<string>>(NONE);
+  const setSel = (id: string | null) => {
+    setOne(id);
+    setTogether(NONE);
+  };
+  const { pane, grip } = usePane("physics");
   const [clips, setClips] = useState<ClipInfo[]>([]);
   const [constraints, setConstraints] = useState<BoneConstraint[]>([]);
   const [clipIdx, setClipIdx] = useState<number | null>(null);
@@ -342,14 +352,24 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
   const groupOf = (g: PhysInfo["groups"][number]) => partGroup(g.label, g.nodes.map((i) => info!.nodes[i]?.name ?? ""));
   const partGroups = PART_GROUPS.map((name) => ({ name, parts: groups.filter((g) => groupOf(g) === name && namesMatch(partFind.trim(), [name, g.label, partName(g.label), ...g.nodes.map((i) => info!.nodes[i]?.name ?? "")])) })).filter((g) => g.parts.length);
   const bodyParts = (info?.colliders ?? []).filter((c) => namesMatch(partFind.trim(), ["body collision", colliderName(c), info!.nodes[c.node]?.name ?? ""]));
-  // Parts of the same sort, for "Use these for all".
+  // Parts of the same sort, to change together.
   const alike = selGroup ? groups.filter((g) => groupOf(g) === groupOf(selGroup)) : [];
-  const spread = (id: string) => setSettings((s) => ({ ...s, groups: { ...s.groups, ...Object.fromEntries(alike.map((g) => [g.id, { ...(s.groups[id] ?? DEFAULT_GROUP) }])) } }));
+  /** What the sliders change: every ticked part, or the picked one. */
+  const editing = selGroup ? (together.size ? groups.filter((g) => together.has(g.id)) : [selGroup]) : [];
+  const change = (to: Partial<GroupSetting>) => setSettings((s) => ({ ...s, groups: { ...s.groups, ...Object.fromEntries(editing.map((g) => [g.id, { ...(s.groups[g.id] ?? DEFAULT_GROUP), ...to }])) } }));
+  const differ = (key: keyof GroupSetting) => editing.some((g) => group(g.id)[key] !== group(editing[0].id)[key]);
+  /** Ticks parts or takes the ticks off. The first tick keeps the part that was picked. */
+  const tick = (ids: string[], on: boolean) => {
+    const next = withTicks(together.size || !selGroup ? together : new Set([selGroup.id]), ids, on);
+    setTogether(next);
+    if (!selGroup || !next.has(selGroup.id)) setOne([...next][0] ?? null);
+  };
   /** A part clicked on the model; one made of added bones is edited as such. */
-  const pickOnModel = (id: string) => {
+  const pickOnModel = (id: string, more = false) => {
     const bones = new Set(info?.groups.find((g) => g.id === id)?.nodes.map((i) => info.nodes[i]?.name));
     const mine = groups.some((g) => g.id === id) ? undefined : settings.added.find((c) => c.bones.some((b) => bones.has(b)));
     setPartFind("");
+    if (more && !mine && groups.some((g) => g.id === id)) return tick([id], !(together.size ? together.has(id) : sel === id));
     setSel(mine ? `add:${mine.bones[0]}` : id);
   };
   const modelItems = useMemo(
@@ -372,7 +392,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
 
   return (
     <div className="phys">
-      <aside className="phys-list">
+      <aside className={"phys-list " + pane.className} style={pane.style}>
         {path && !choosing ? (
           <div className="phys-chosen">
             <span>
@@ -460,8 +480,11 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                     {parts.map((g) => {
                       const gs = group(g.id);
                       return (
-                        <div key={g.id} className={`pp${sel === g.id ? " on" : ""}${gs.on ? "" : " off"}`}>
-                          <button className="pp-name" aria-pressed={sel === g.id} title={g.label} onClick={() => setSel(g.id)}>
+                        <div key={g.id} className={`pp${sel === g.id || together.has(g.id) ? " on" : ""}${gs.on ? "" : " off"}`}>
+                          <label className="pp-tick" title="Tick several parts to change them together">
+                            <input type="checkbox" aria-label={`Change ${partName(g.label)} together with others`} checked={together.has(g.id)} onChange={(e) => tick([g.id], e.target.checked)} />
+                          </label>
+                          <button className="pp-name" aria-pressed={sel === g.id} title={g.label} onClick={(e) => (e.ctrlKey || e.metaKey ? tick([g.id], !together.has(g.id)) : setSel(g.id))}>
                             <span>{partName(g.label)}</span>
                             <small>
                               {count(g.nodes.length, g.kind === "cloth" ? "cloth point" : "bone")}
@@ -510,6 +533,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
             </div>
           </>
         )}
+        {grip}
       </aside>
 
       <section className="phys-main">
@@ -537,10 +561,10 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
               {clipGlb?.additive && <span className="muted small">Additive clip over bind pose</span>}
               {info?.edited && !dirty && <span className="tag ok">physics saved</span>}
             </div>
-            <div className="phys-stage" title="Click a part to change it. Drag to turn, scroll to zoom.">
+            <div className="phys-stage" title="Click a part to change it, Ctrl+click to add another. Drag to turn, scroll to zoom.">
               {glb && info && (
                 <Suspense fallback={null}>
-                  <PhysicsViewer ref={viewer} glb={glb} info={info} settings={settings} clip={clipGlb} constraints={constraints} playing={playing} inPlace={inPlace} speed={speed} wind={wind} windAngle={windAngle} showPoints={showPoints} showColliders={showColliders} focus={focus} onPick={pickOnModel} />
+                  <PhysicsViewer ref={viewer} glb={glb} info={info} settings={settings} clip={clipGlb} constraints={constraints} playing={playing} inPlace={inPlace} speed={speed} wind={wind} windAngle={windAngle} showPoints={showPoints} showColliders={showColliders} focus={focus} also={together} onPick={pickOnModel} />
                 </Suspense>
               )}
               {busy && (
@@ -623,14 +647,14 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
               {selGroup && (
                 <>
                   <div className="phys-edit-head">
-                    <h2 title={selGroup.label}>{partName(selGroup.label)}</h2>
+                    <h2 title={editing.map((g) => g.label).join("\n")}>{editing.length > 1 ? `${editing.length} parts together` : partName(selGroup.label)}</h2>
                     <span className="muted small">
-                      {selGroup.kind === "cloth" ? "cloth" : "bones"} · hangs from {selGroup.anchor}
+                      {editing.length > 1 ? editing.map((g) => partName(g.label)).join(", ") : `${selGroup.kind === "cloth" ? "cloth" : "bones"} · hangs from ${selGroup.anchor}`}
                     </span>
                     <label className="vfx-check">
-                      <input type="checkbox" checked={group(selGroup.id).on} onChange={(e) => setGroup(selGroup.id, { ...group(selGroup.id), on: e.target.checked })} /> Physics on
+                      <input type="checkbox" checked={group(selGroup.id).on} onChange={(e) => change({ on: e.target.checked })} /> Physics on
                     </label>
-                    <button className="small-btn" disabled={isDefault(group(selGroup.id))} onClick={() => setGroup(selGroup.id, { ...DEFAULT_GROUP })}>
+                    <button className="small-btn" disabled={editing.every((g) => isDefault(group(g.id)))} onClick={() => change(DEFAULT_GROUP)}>
                       Reset all
                     </button>
                   </div>
@@ -644,16 +668,30 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
                     });
                     return <KindPicker key={selGroup.id} scope="group" disabled={!on} current={current}
                       options={[...feels, ...kinds]} suggested={kindGuess([selGroup.label, ...nodes.map(n => n.name)])?.id}
-                      onPick={set => setGroup(selGroup.id, { on, ...set })} />;
+                      onPick={set => {
+                        // A kind means other multipliers on every part: they count from the part's own physics.
+                        const i = kinds.findIndex(k => k.set === set);
+                        if (i < 0) return change(set);
+                        setSettings(s => ({ ...s, groups: { ...s.groups, ...Object.fromEntries(editing.map(g => {
+                          const { on: _, ...own } = asKind(KINDS[i], g.nodes.map(n => info!.nodes[n]));
+                          return [g.id, { ...(s.groups[g.id] ?? DEFAULT_GROUP), ...own }];
+                        })) } }));
+                      }} />;
                   })()}
-                  {alike.length > 1 && (
-                    <button className="phys-spread" title={alike.map((g) => partName(g.label)).join("\n")} onClick={() => spread(selGroup.id)}>
-                      <Copy size={14} /> Use these for all {alike.length} in {groupOf(selGroup).toLowerCase()}
+                  {editing.length > 1 ? (
+                    <button className="phys-spread" onClick={() => setSel(selGroup.id)}>
+                      <X size={14} /> Change only {partName(selGroup.label)}
                     </button>
+                  ) : (
+                    alike.length > 1 && (
+                      <button className="phys-spread" title={alike.map((g) => partName(g.label)).join("\n")} onClick={() => tick(alike.map((g) => g.id), true)}>
+                        <ListChecks size={14} /> Change all {alike.length} in {groupOf(selGroup).toLowerCase()} together
+                      </button>
+                    )
                   )}
                   {SLIDERS.map((s) => {
                     const g = group(selGroup.id);
-                    return <PhysSlider key={`${selGroup.id} ${s.key}`} label={s.label} hint={s.hint} min={s.min} max={s.max} step={0.05} unit="×" own={1} disabled={!g.on} value={g[s.key]} onChange={(v) => setGroup(selGroup.id, { ...g, [s.key]: v })} />;
+                    return <PhysSlider key={`${selGroup.id} ${s.key}`} label={s.label} hint={s.hint} min={s.min} max={s.max} step={0.05} unit="×" own={1} disabled={!g.on} mixed={differ(s.key)} value={g[s.key]} onChange={(v) => change({ [s.key]: v })} />;
                   })}
                   <p className="muted small">1× is the model's own physics.</p>
                 </>

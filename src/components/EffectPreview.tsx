@@ -24,6 +24,8 @@ type Props = {
   edits: ReadonlyMap<string, { hidden?: boolean }>;
   /** Another text when the files are others: another mod, or a change of the effect editor. */
   version: string;
+  /** Files of the effect that keep their colors. */
+  keep: ReadonlySet<string>;
 };
 
 type State = { path: string; dealt: boolean };
@@ -34,7 +36,7 @@ const NO_NOTES: Two<Note | null> = [null, null];
 const LATE = 400;
 const text = (e: unknown) => String(e instanceof Error ? e.message : e);
 
-export default function EffectPreview({ path, recolor, compare, zoom, playing, restart, onFiles, edits, version }: Props) {
+export default function EffectPreview({ path, recolor, compare, zoom, playing, restart, onFiles, edits, version, keep }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const hosts = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
   const sides = useRef<{ before: Side; after: Side } | null>(null);
@@ -161,22 +163,22 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
   }, [plan]);
 
   // Colours change faster than an effect opens: of those that wait only the newest counts.
-  const want = useRef<{ plan: Plan; colors: Colors } | null>(null);
+  const want = useRef<{ plan: Plan; colors: Colors; keep: ReadonlySet<string> } | null>(null);
   const busy = useRef(false);
   const edited = changesNothing(recolor) && plan?.files.some((p) => edits.has(p)) ? edits : null;
   useEffect(() => {
     if (!plan) return void (want.current = null);
     const colors = colorsOf(recolor);
-    want.current = { plan, colors: colors === "now" && !edited ? "before" : colors };
+    want.current = { plan, colors: colors === "now" && !edited ? "before" : colors, keep };
     const work = async () => {
       if (busy.current) return;
       busy.current = true;
       while (want.current && sides.current) {
-        const { plan, colors } = want.current;
+        const { plan, colors, keep } = want.current;
         want.current = null;
         const { before, after } = sides.current;
         const slow = setTimeout(() => setLate(true), LATE);
-        await after.open(plan, colors, () => before.player).then(
+        await after.open(plan, colors, () => before.player, keep).then(
           (info) => {
             if (!info) return;
             setRefused(null);
@@ -196,7 +198,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
     };
     void work();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, JSON.stringify(recolor), edited]);
+  }, [plan, JSON.stringify(recolor), edited, [...keep].join()]);
 
   useEffect(() => {
     const s = sides.current;

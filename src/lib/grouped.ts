@@ -47,3 +47,16 @@ export function treeKey<T>(rows: readonly GroupRow<T>[], at: number, key: string
 
 /** `list` with `one` first and once, no longer than `most`. */
 export const withRecent = (list: readonly string[], one: string, most = 30) => [one, ...list.filter((x) => x !== one)].slice(0, most);
+
+/** `on` with these ticked, or with none of them. */
+export function withTicks(on: ReadonlySet<string>, ids: Iterable<string>, to: boolean): Set<string> {
+  const next = new Set(on);
+  for (const id of ids) to ? next.add(id) : next.delete(id);
+  return next;
+}
+
+/** Everything from `a` to `b` in `order`, whichever comes first; only `b` when `a` is not there. */
+export function between(order: readonly string[], a: string | null, b: string): string[] {
+  const [i, j] = [a == null ? -1 : order.indexOf(a), order.indexOf(b)];
+  return i < 0 || j < 0 ? [b] : order.slice(Math.min(i, j), Math.max(i, j) + 1);
+}

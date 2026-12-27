@@ -104,3 +104,25 @@ export function applyRecolor(rgb: Rgb, r: Recolor, _age01 = 0): Rgb {
   if (r.mode === "palette") return toPalette(rgb, r.colors, r.by, r.lo, r.hi, r.keepBrightness);
   return r.mode === "shift" ? tweaked(rgb, r.t) : toPicked(rgb, r.color, r.keepBrightness);
 }
+
+/** The few colors that say most about an effect: the most used of each hue, the most used hue first. Black says nothing. */
+export function mainColors(colors: readonly Rgb[], most = 4): Rgb[] {
+  const hues = new Map<string, Map<string, { rgb: Rgb; n: number }>>();
+  for (const rgb of colors) {
+    const [h, s, v] = rgbToHsv(rgb);
+    if (v < 0.08) continue;
+    const hue = s < 0.15 ? "gray" : String(Math.round(h / 30) % 12);
+    const of = hues.get(hue) ?? new Map<string, { rgb: Rgb; n: number }>();
+    hues.set(hue, of);
+    const key = toHex(rgb);
+    const one = of.get(key);
+    if (one) one.n++;
+    else of.set(key, { rgb, n: 1 });
+  }
+  const used = [...hues.values()].map((of) => [...of.values()]);
+  const sum = (all: { n: number }[]) => all.reduce((n, x) => n + x.n, 0);
+  return used
+    .sort((a, b) => sum(b) - sum(a))
+    .slice(0, most)
+    .map((all) => all.reduce((a, b) => (b.n > a.n ? b : a)).rgb);
+}

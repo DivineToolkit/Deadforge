@@ -155,6 +155,8 @@ export type Memory = {
   effectRecent?: string[];
   /** The list of effects shows pictures, unless this is false. */
   effectPictures?: boolean;
+  /** The widths of the lists that were dragged wider, by page. */
+  panes?: Record<string, number>;
 };
 export function memory(): Memory {
   try {

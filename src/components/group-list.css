@@ -103,3 +103,64 @@ html[data-corners="sharp"] .find { border-radius: 3px; }
   .shell .phys-side .phys-actions { flex-flow: row wrap; padding: 8px 10px; }
   .shell .phys-hint { padding: 12px; }
 }
+
+/* A box to tick at the start of a row, and at the end of a group's head. */
+.gl-tick { flex: none; display: grid; place-items: center; width: 28px; height: 36px; margin-left: -8px; }
+.gl-head .gl-tick { margin: 0 -4px 0 0; }
+.gl-tick i { display: grid; place-items: center; width: 17px; height: 17px; border: 1.5px solid var(--line-strong); border-radius: 4px; background: var(--field); color: #fff; }
+.gl-tick:hover i { border-color: var(--accent); }
+.gl-tick.on i { background: var(--accent); border-color: var(--accent); }
+.shell .gl-tick svg { color: #fff; transform: none; }
+
+/* The main colors of an effect. */
+.swatches { flex: none; display: inline-flex; border-radius: 4px; overflow: hidden; box-shadow: 0 0 0 1px var(--line-2); }
+.swatches i { width: 11px; height: 16px; }
+
+/* The big picture beside a list. */
+.gl-peek { position: fixed; z-index: 60; top: min(var(--at), calc(100% - 290px)); width: 300px; display: flex; flex-direction: column; gap: 6px; padding: 9px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel); box-shadow: 0 12px 34px rgba(0, 0, 0, .55); pointer-events: none; }
+.gl-peek .efx-still.big { width: 280px; height: 210px; margin: 0; }
+.gl-peek b { overflow-wrap: anywhere; font-size: 14px; }
+.gl-peek b::first-letter { text-transform: uppercase; }
+.gl-peek .swatches { align-self: flex-start; }
+.gl-peek .swatches i { width: 22px; height: 18px; }
+
+/* A list whose edge can be dragged. */
+.pane { position: relative; }
+.pane-grip { position: absolute; z-index: 5; top: 0; bottom: 0; right: -5px; width: 9px; cursor: col-resize; touch-action: none; }
+.pane-grip::after { content: ""; position: absolute; inset: 0 3px; background: var(--accent); opacity: 0; transition: opacity var(--t-fast); }
+.pane-grip:hover::after, .pane-grip:active::after { opacity: 1; }
+.pane-grip:focus-visible { outline: none; }
+.pane-grip:focus-visible::after { opacity: 1; }
+@media (min-width: 1061px) { .shell .pane.paned { width: min(var(--pane), 45vw); } }
+/* The physics page has no room to give there. */
+@media (max-width: 1060px) { .pane-grip { display: none; } }
+
+/* What is done with the ticked effects. */
+.vfx-batch { flex: none; display: flex; flex-wrap: wrap; gap: 6px; padding: 9px; border: 1px solid var(--accent); border-radius: 9px; background: var(--panel-2); }
+.vfx-batch-head { flex: 1 1 100%; display: flex; align-items: center; justify-content: space-between; }
+.vfx-batch > button { flex: 1; min-height: 32px; white-space: nowrap; }
+.vfx-batch .primary { flex: 1 1 100%; }
+.vfx-batch p { flex: 1 1 100%; margin: 0; }
+
+/* The parts of an effect. */
+.vfx-parts-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.vfx-parts-head .muted { flex: 1; }
+.vfx-parts ul { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; }
+.vfx-parts li { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 6px; border-radius: 7px; }
+.vfx-parts li:hover { background: var(--hover); }
+.vfx-parts li.off label span { color: var(--muted); }
+.vfx-parts label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 36px; cursor: pointer; font-size: 13.5px; }
+.vfx-parts label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vfx-parts label span::first-letter { text-transform: uppercase; }
+
+.pp-tick { flex: none; display: grid; place-items: center; width: 28px; height: 40px; margin: 0 -6px 0 -8px; cursor: pointer; }
+.pp-tick input { width: 17px; height: 17px; }
+.ps em { font-style: normal; font-size: 12px; color: var(--lilac); }
+
+/* The rows hold a tick, colors and a star beside the name. */
+.shell .vfx > .vfx-list { width: 320px; flex: none; }
+.shell .vfx > .vfx-list.paned { width: min(var(--pane), 45vw); }
+@media (max-width: 1060px) {
+  .shell .vfx > .vfx-list { width: 270px; }
+  .vfx-list .gl-row .swatches { display: none; }
+}
