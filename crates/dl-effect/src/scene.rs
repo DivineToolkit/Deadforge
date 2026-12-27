@@ -41,9 +41,14 @@ impl Camera {
         (self.eye.iter().all(|v| v.is_finite()) && axes.iter().all(whole)).then_some(axes)
     }
 
-    /// Whether a part of the box can be on the picture.
+    /// Whether the middle of the box is in front, however far aside, as the game asks first; else whether a part of it can be on
+    /// the picture.
     fn sees(&self, min: [f32; 3], max: [f32; 3]) -> bool {
         let Some(axes) = self.axes() else { return true };
+        let middle = [0, 1, 2].map(|k| (min[k] + max[k]) / 2.0);
+        if dot(axes[0], math::sub(middle, self.eye)) > 0.0 {
+            return true;
+        }
         let corner = |i: usize| math::sub([0, 1, 2].map(|k| if i >> k & 1 == 1 { max[k] } else { min[k] }), self.eye);
         let corners: Vec<[f32; 3]> = (0..8).map(|i| axes.map(|a| dot(a, corner(i)))).collect();
         let [side, high] = self.wide;
@@ -152,7 +157,8 @@ mod tests {
         }
         let at = |x: f32, y: f32, z: f32| scene.is_in_sight([x - 1.0, y - 1.0, z - 1.0], [x + 1.0, y + 1.0, z + 1.0]);
         assert!(at(100.0, 80.0, 50.0) && at(180.0, 80.0, 50.0) && at(100.0, 80.0, 90.0));
-        assert!(!at(100.0, -80.0, 50.0) && !at(190.0, 80.0, 50.0) && !at(100.0, 80.0, 95.0), "behind, beside, above");
+        assert!(at(190.0, 80.0, 50.0) && at(100.0, 80.0, 95.0), "in front, beside the picture and above it");
+        assert!(!at(100.0, -80.0, 50.0) && !at(190.0, -1.0, 50.0), "behind");
         assert!(scene.is_in_sight([-900.0; 3], [900.0; 3]), "it stands inside");
         for bad in [[0.0; 3], [f32::NAN, 0.0, 0.0], [0.0, 0.0, 1.0]] {
             scene.look(Camera { eye: [0.0; 3], forward: bad, up: [0.0, 0.0, 1.0], wide: [1.0; 2] });

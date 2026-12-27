@@ -501,7 +501,6 @@ impl Drawer {
         settings.crops = s.crops;
         settings.refraction = s.refraction;
         settings.only_in_glow = s.only_in_glow;
-        settings.only_in_glow = s.only_in_glow;
         Drawer { index, settings, strip: Some(strip) }
     }
 

@@ -350,12 +350,14 @@ fn what_goes_by_the_camera_knows_where_it_is() {
     let part = e.info.lists.iter().flat_map(|l| &l.parts).find(|p| p.class == "C_OP_DecayOffscreen").unwrap();
     assert!(part.state == PartState::Unsure && part.reasons.iter().any(|r| r.contains("goes by the camera")) && !e.info.exact, "{part:?}");
     let s = e.play().unwrap().unwrap();
-    let alive = |forward| {
+    let alive_at = |tick, forward| {
         s.look(Camera { eye: [200.0, 0.0, 0.0], forward, up: [0.0, 0.0, 1.0], wide: [1.0; 2] });
-        read(&s.frames(60, 1).unwrap()).1[0].alive[0]
+        read(&s.frames(tick, 1).unwrap()).1[0].alive[0]
     };
+    let alive = |forward| alive_at(60, forward);
     let [at, away] = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
     assert_eq!([alive(at), alive(away), alive(away), alive(at)], [3, 0, 0, 3], "a moment looks the same however it is come to");
+    assert_eq!([at, away, at].map(|f| alive_at(5000, f)), [3, 0, 3], "a late one too");
     let sees = |point| only("C_OP_RenderSprites", vec![("VisibilityInputs", obj(vec![("m_nCPin", int(point))]))]).info.watches;
     assert!(sees(0) && !sees(-1));
 }

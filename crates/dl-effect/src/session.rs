@@ -370,12 +370,14 @@ impl Runner {
         self.state.draw(&mut self.drawn);
     }
 
-    /// Begins anew where a moment played before would look different from here.
+    /// Plays a moment anew that was seen from elsewhere: from the start, or as far back as it can catch up.
     fn look(&mut self, tick: u32) {
         let from = self.scene.camera();
-        if self.steered && from != self.from && tick <= self.tick.min(CATCH_UP.0) {
+        if self.steered && from != self.from && tick <= self.tick {
+            let back = self.saved.before(tick.saturating_sub(CATCH_UP.0)).cloned().filter(|(t, _)| *t > 0);
             self.saved.states.truncate(1);
-            (self.tick, self.state) = self.saved.states[0].clone();
+            self.saved.states.extend(back);
+            (self.tick, self.state) = self.saved.states[self.saved.states.len() - 1].clone();
             self.from = from;
         }
     }
