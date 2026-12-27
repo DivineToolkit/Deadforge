@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::SystemTime;
 
 use dl_effect::{
     driving, read_entries, Body, Camera, Cast, Change, Changed, Effect, EffectInfo, Ending, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Role,
@@ -16,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
 use tauri::{Emitter, State};
 
+use super::game::{mark, vpk_signature, Mark, Signature};
 use super::{ability_data, extra, held, select, view_of, AppState, Blob, Edits, View};
 
 pub mod recolor;
@@ -39,10 +39,11 @@ pub struct Playing {
     scripts: Mutex<Option<(Read, Arc<Vec<Value>>)>>,
     /// The random numbers and the file they were read from.
     /// By the library and the `ClientVersion` of the game.
-    tables: Mutex<Option<((Stamp, Option<u32>), Tables)>>,
+    tables: Mutex<Option<((PathBuf, Mark, Option<u32>), Tables)>>,
 }
 
-type Stamp = (PathBuf, u64, Option<SystemTime>);
+/// A pack with its numbered files, and which files they are now.
+type Stamp = (PathBuf, Signature);
 type Read = (Vec<Stamp>, Option<Blob>);
 
 /// The files as they are now, every edit included, over the engine's own.
@@ -82,15 +83,15 @@ fn game_dir(layers: &Layers) -> Option<PathBuf> {
 fn tables(state: &AppState, game: Option<&Path>) -> Result<Tables, String> {
     let path = game.ok_or("Deadlock was not found on this computer.")?.join(LIBRARY);
     let read = |e: std::io::Error| format!("{} cannot be read: {e}", path.display());
-    let meta = std::fs::metadata(&path).map_err(read)?;
     let build = game.and_then(|g| dl_game::GameInstall::at(g.parent()?).ok()?.client_version());
-    let stamp = ((path.clone(), meta.len(), meta.modified().ok()), build);
+    // One that can't be told apart is read each time.
+    let stamp = mark(&path).map(|m| (path.clone(), m, build));
     let mut kept = held(&state.effect.tables);
-    if let Some((_, t)) = kept.as_ref().filter(|(s, _)| *s == stamp) {
+    if let Some((_, t)) = kept.as_ref().filter(|(s, _)| Some(s) == stamp.as_ref()) {
         return Ok(t.clone());
     }
     let t = Tables::from_game(&std::fs::read(&path).map_err(read)?).map_err(|e| format!("{}: {e}", path.display()))?.of_build(build);
-    *kept = Some((stamp, t.clone()));
+    *kept = stamp.map(|s| (s, t.clone()));
     Ok(t)
 }
 
@@ -353,8 +354,7 @@ fn game_stamp(state: &AppState) -> Option<Stamp> {
 }
 
 fn stamp(pack: &VpkArchive) -> Option<Stamp> {
-    let meta = std::fs::metadata(pack.dir_path()).ok()?;
-    Some((pack.dir_path().to_path_buf(), meta.len(), meta.modified().ok()))
+    Some((pack.dir_path().to_path_buf(), vpk_signature(pack.dir_path())?))
 }
 
 /// Every script that names effects, beside the one of the abilities. One that a game version lacks is left out.
@@ -578,5 +578,26 @@ mod tests {
         h.state().game.found_at(pak);
         let Reply::Err(e) = h.call("model_thumb_glb", json!({ "path": "models/a.vmdl_c" })) else { panic!("that is no model") };
         assert_ne!(e, json!("no VPK open"));
+    }
+
+    #[test]
+    fn a_pack_of_the_same_size_and_time_is_told_from_the_one_before() {
+        let dir = std::env::temp_dir().join(format!("df-effect-stamp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pak, next) = (dir.join("pak01_dir.vpk"), dir.join("next_dir.vpk"));
+        let at = |p: &Path| super::stamp(&s2_vpk::VpkArchive::open(p).unwrap()).unwrap();
+        s2_vpk::write_vpk(&pak, &[("a.txt".into(), b"one".to_vec())]).unwrap();
+        let (before, was) = (at(&pak), std::fs::metadata(&pak).unwrap());
+        assert!(at(&pak) == before);
+        s2_vpk::write_vpk(&next, &[("a.txt".into(), b"two".to_vec())]).unwrap();
+        std::fs::File::options().write(true).open(&next).unwrap().set_modified(was.modified().unwrap()).unwrap();
+        std::fs::rename(&next, &pak).unwrap();
+        let now = std::fs::metadata(&pak).unwrap();
+        assert_eq!((now.len(), now.modified().unwrap()), (was.len(), was.modified().unwrap()));
+        let after = at(&pak);
+        assert!(after != before);
+        std::fs::write(dir.join("pak01_000.vpk"), "a part").unwrap();
+        assert!(at(&pak) != after);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
