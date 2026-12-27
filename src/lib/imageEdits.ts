@@ -1,7 +1,8 @@
 // Putting new pictures and colors on the game's images. Used by Icons & HUD and Hero select.
 import { open } from "@tauri-apps/plugin-dialog";
 import { adjusted, type Adj } from "../components/ColorTool";
-import { invoke, invokeGroup } from "./edits";
+import { invokeGroup } from "./edits";
+import { editCall } from "./editCall";
 
 export type Replaced = { width: number; height: number; png_width: number; png_height: number; transparent: number };
 
@@ -13,7 +14,7 @@ export async function pickImage(): Promise<string | null> {
 /** A dropped or drawn file, put where the backend can read it. */
 export async function stage(f: Blob & { name?: string }): Promise<string> {
   const ext = (/\.([a-z0-9]{1,5})$/i.exec(f.name ?? "")?.[1] ?? "png").toLowerCase();
-  return invoke<string>("voice_stage_file", await f.arrayBuffer(), { headers: { "x-ext": ext } });
+  return editCall<string>("voice_stage_file", await f.arrayBuffer(), { headers: { "x-ext": ext } });
 }
 
 /** `keepShape`: a picture without transparency is cut to the old picture's outline. */

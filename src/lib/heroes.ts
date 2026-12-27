@@ -1,5 +1,5 @@
 // Hero code names (astro) and their names in game (Holliday), from the game's own text files.
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "./call";
 import { useEffect, useState } from "react";
 import { startHero } from "./heroChoice";
 import { memory, remember } from "./settings";
@@ -10,7 +10,7 @@ window.addEventListener("df-edits", () => (cache = null));
 
 export function heroNames(): Promise<Record<string, string>> {
   if (!cache)
-    cache = invoke<Record<string, string>>("hero_names")
+    cache = call<Record<string, string>>("hero_names")
       .then((m) => {
         if (!Object.keys(m).length) cache = null; // game not found yet: try again later
         return m;

@@ -1,5 +1,5 @@
 // The game cache: pictures and ready-made models of the whole game on disk (see cache.rs).
-import { invoke } from "@tauri-apps/api/core";
+import { call, showError } from "./call";
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { drawModel } from "../components/modelThumb";
@@ -56,12 +56,12 @@ async function draw() {
   drawing = true;
   const one = async () => {
     for (;;) {
-      const b = await invoke<ArrayBuffer>("cache_model_next");
+      const b = await call<ArrayBuffer>("cache_model_next");
       if (b.byteLength < 4) return;
       const n = new DataView(b).getUint32(0, true);
       const path = new TextDecoder().decode(new Uint8Array(b, 4, n));
       const picture = await drawModel(b.slice(4 + n)).catch(() => "");
-      await invoke("cache_model_put", { path, picture });
+      await call("cache_model_put", { path, picture });
     }
   };
   try {
@@ -80,17 +80,17 @@ export async function beginCache() {
     set(e.payload);
     if (first && e.payload.done < e.payload.total) void draw();
   });
-  set(await invoke<CacheInfo>("cache_info"));
+  set(await call<CacheInfo>("cache_info"));
   // Not while the app is still starting.
   if (info?.mode && info.mode !== "off" && info.game) setTimeout(() => void startCache(), 4000);
 }
 
 const run = async (cmd: string, args?: Record<string, unknown>) => {
   try {
-    set(await invoke<CacheInfo>(cmd, args));
+    set(await call<CacheInfo>(cmd, args));
   } catch (e) {
-    toast(String(e));
-    set(await invoke<CacheInfo>("cache_info"));
+    showError(e);
+    set(await call<CacheInfo>("cache_info"));
   }
 };
 export const startCache = (mode?: CacheMode) => run("cache_start", { mode: mode ?? null });

@@ -1,5 +1,5 @@
 // "Extract to VPK": put files of the opened mod (your changes included) in a VPK of their own.
-import { invoke } from "@tauri-apps/api/core";
+import { call, showError } from "./call";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fmtSize } from "../components/fileTypes";
 import { packNotes } from "./pack";
@@ -22,15 +22,15 @@ export async function toVpk(name: string, run: (output: string) => Promise<VpkOu
     toast(text);
     return text;
   } catch (e) {
-    toast(`Could not extract: ${e}`);
+    showError(e, "Could not extract");
     return null;
   }
 }
 /** Files and whole folders of the opened mod. */
 export const filesToVpk = (name: string, what: { paths?: string[]; folders?: string[]; game?: boolean }) =>
-  toVpk(name, (output) => invoke<VpkOut>("extract_vpk", { paths: what.paths ?? [], folders: what.folders ?? [], game: what.game ?? false, output }));
+  toVpk(name, (output) => call<VpkOut>("extract_vpk", { paths: what.paths ?? [], folders: what.folders ?? [], game: what.game ?? false, output }));
 /** Game models and everything they use. */
-export const modelsToVpk = (name: string, paths: string[]) => toVpk(name, (output) => invoke<VpkOut>("extractor_vpk", { paths, output }));
+export const modelsToVpk = (name: string, paths: string[]) => toVpk(name, (output) => call<VpkOut>("extractor_vpk", { paths, output }));
 
 /** Ask for a folder and put things in it with `run`, which returns what to say. */
 export async function toFolder(run: (dir: string) => Promise<string>): Promise<string | null> {
@@ -42,7 +42,7 @@ export async function toFolder(run: (dir: string) => Promise<string>): Promise<s
     toast(text);
     return text;
   } catch (e) {
-    toast(`Could not extract: ${e}`);
+    showError(e, "Could not extract");
     return null;
   }
 }
