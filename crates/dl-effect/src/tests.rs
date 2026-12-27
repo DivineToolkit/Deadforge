@@ -336,6 +336,10 @@ fn what_the_page_cannot_show_is_said_plainly() {
         assert_eq!(p.state, PartState::Missing, "{name}");
         assert!(matches!(&p.reasons[..], [r] if r.contains(what)), "{name}: {:?}", p.reasons);
     }
+    for (name, what) in [("C_OP_RenderSound", "plays a sound"), ("C_OP_ClientPhysics", "bodies of its physics")] {
+        let p = only(name, vec![]).info.lists[6].parts[0].clone();
+        assert!(p.state == PartState::About && matches!(&p.reasons[..], [r] if r.contains(what)), "{name}: {p:?}");
+    }
     let none = only("C_OP_RenderScreenVelocityRotate", vec![]).info;
     assert_ne!(none.lists[6].parts[0].state, PartState::Missing, "it has nothing to show: {:?}", none.lists[6].parts[0]);
 }

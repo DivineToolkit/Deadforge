@@ -214,6 +214,8 @@ const TABLE: Record<string, [name: string, what: string]> = {
   C_OP_RenderBlobs: ["Liquid", "Melts particles into one body"],
   C_OP_RenderScreenShake: ["Screen shake", "Shakes the camera"],
   C_OP_RenderLightBeam: ["Light beam", "Lights the world along a beam"],
+  C_OP_RenderSound: ["Sound", "Plays a sound for each particle"],
+  C_OP_ClientPhysics: ["Hand to the physics", "Lets the game turn particles into bodies that its physics moves"],
   C_OP_ClampVector: ["Keep a vector in bounds", "Holds three numbers of a particle between a lowest and a highest value"],
   C_OP_InheritFromParentParticles: ["Take over from the parent", "Gives particles a value of the parent effect's particles"],
   C_OP_LerpVector: ["Change a vector over life", "Moves three numbers of a particle to other ones while it lives"],

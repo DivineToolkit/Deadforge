@@ -96,6 +96,7 @@ const GENERAL = [
   "an attribute the engine does not have counts as 0",
   "an input reads {a}, which nothing stores, and the engine reads past its memory",
   "control points go with the models it draws, which have to be given",
+  "draws nothing, but {what}",
   "how it blends with what is behind it",
   "how it picks the parts of its model is not known to the preview yet",
   "how well it runs is not known to the preview yet",
@@ -154,7 +155,7 @@ test("the rules and the sentences of the backend still fit", (t) => {
   const app = texts(read("../crates/dl-effect/src/", ["tests.rs", "testutil.rs", "driving.rs", "written.rs", "settings.rs", "session.rs", "texture.rs", "tree.rs"]), /"((?:[^"\\\n]|\\.)*)"/g).filter((t) => t.trim().split(" ").length > 3);
   const toolkit = read(sim);
   const shown = toolkit.match(/impl fmt::Display for Reason \{[^]*?\n\}/)[0];
-  const engine = [...texts(shown, /(?:write_str\(|write!\(f, )"([^"]+)"/g), ...texts(toolkit, /Unproven\(\s*"([^"]+)"/g), ...texts(toolkit, /unproven\.push\(\s*"([^"]+)"/g)];
+  const engine = [...texts(shown, /(?:write_str\(|write!\(f, )"([^"]+)"/g), ...texts(toolkit, /Unproven\(\s*"([^"]+)"/g), ...texts(toolkit, /Unseen\(\s*"([^"]+)"/g), ...texts(toolkit, /unproven\.push\(\s*"([^"]+)"/g)];
   const all = [...new Set([...app, ...engine])];
   for (const [rule] of RULES) for (const part of rule.source.split("|")) assert.ok(all.some((t) => new RegExp(part).test(t)), `nobody says ${part}`);
   assert.deepEqual(all.filter((t) => !RULES.some(([rule]) => rule.test(t))).sort(), [...GENERAL, ...NO_REASON].sort(), "a new sentence needs a rule, or a line above");
@@ -169,6 +170,12 @@ test("an effect that nobody starts is graded apart", () => {
   assert.deepEqual(remarks(open).map((r) => r.look), ["maybe"], "no point of it is called one that the game sets");
   assert.match(remarks(open)[0].detail[0], /^Nothing was found that sets control point 1/);
   assert.equal(verdict(info({ exact: false, points: [point(1)] }), false), "not");
+});
+
+test("a sound is no difference that is seen", () => {
+  const of = (reason) => remarks(info({ exact: false, lists: [{ name: "Renderers", parts: [{ ...part("C_OP_New", "about"), reasons: [reason] }] }] }));
+  assert.deepEqual(of("draws nothing, but plays a sound at its particles").map((r) => [r.look, /not heard here/.test(r.text)]), [["same", true]]);
+  assert.deepEqual(of("draws nothing, but the game can turn its particles into bodies of its physics").map((r) => r.look), ["maybe"]);
 });
 
 test("the tags and the verdict tell one story", () => {

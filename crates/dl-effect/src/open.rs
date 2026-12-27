@@ -742,6 +742,9 @@ fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
 /// Makes no light in this game: nothing of it is missing.
 pub(crate) const DARK: &str = "C_OP_RenderDeferredLight";
 
+/// These draw nothing in the game either, and say what they do.
+const UNSEEN: [&str; 2] = ["C_OP_RenderSound", "C_OP_ClientPhysics"];
+
 /// Says what of the renderers that do not draw themselves is left out.
 pub(crate) fn mark_unseen(parts: &mut [Part], program: &Program) {
     for (index, why) in program.unseen() {
@@ -754,7 +757,7 @@ pub(crate) fn mark_unseen(parts: &mut [Part], program: &Program) {
 
 /// A renderer that runs is still not seen when the page has no way to draw it.
 pub(crate) fn mark_undrawn(parts: &mut [Part], drawn: impl Fn(usize) -> bool) {
-    for p in parts.iter_mut().filter(|p| p.class != DARK && !drawn(p.index)) {
+    for p in parts.iter_mut().filter(|p| p.class != DARK && !UNSEEN.contains(&p.class.as_str()) && !drawn(p.index)) {
         if matches!(p.state, PartState::Exact | PartState::About | PartState::Unsure) {
             p.state = PartState::Missing;
             p.reasons = vec!["the preview does not draw this yet".into()];
