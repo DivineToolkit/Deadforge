@@ -205,6 +205,7 @@ export type Decal = {
   textures: [number | null, number | null];
   upright: boolean;
   multiplies: boolean;
+  tile: [number, number];
   left_out: string[];
 };
 export type DirResult = { folders: FolderRow[]; files: EntryInfo[] };

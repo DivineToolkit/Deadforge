@@ -199,6 +199,8 @@ pub struct Decal {
     pub upright: bool,
     /// Its colour is multiplied onto the floor's.
     pub multiplies: bool,
+    /// How far the picture goes before it repeats, in the world; 0: as far as its box.
+    pub tile: [f32; 2],
     pub left_out: Vec<String>,
 }
 

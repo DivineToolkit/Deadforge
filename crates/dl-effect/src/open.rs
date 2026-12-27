@@ -27,6 +27,8 @@ use crate::{compiled, figure, motion, points, scene, settings, texture, Files};
 /// What the engine draws for an entry that names no texture.
 const PLAIN_SPRITE: &str = "materials/particle/base_sprite.vtex";
 const OUTLINE: &str = "its outline is read from the game's code and was not compared with the game";
+const FIRST_SKIN: &str = "it always wears its first skin";
+const KEPT_SKIN: &str = "what keeps its own material always wears its first skin; that the game changes that is likely, not proven";
 const SOLID_OUTLINE: &str = "its solid outline is read from the game's code and was not compared with the game, where it can be darker";
 const OUTLINE_IN_TURN: &str = "its outline is left out while it is put in order with sprites, and whether the game keeps it is not proven";
 const DETAILS: &str = "its texture of details is read from the game's shader and was not compared with the game";
@@ -98,6 +100,11 @@ fn read(path: &str, files: &dyn Files) -> Result<ParticleFile, String> {
 
 fn snapshot(path: &str, files: &dyn Files) -> Option<Snapshot> {
     Snapshot::read(&files.read(path).ok()?).ok()
+}
+
+/// What a skin that changes leaves out for a piece: when its renderer names a material, and when that one replaces the piece's own.
+fn skin_left(changes: bool, named: bool, replaced: bool) -> Option<&'static str> {
+    (changes && !replaced).then_some(if named { KEPT_SKIN } else { FIRST_SKIN })
 }
 
 /// What of these surfaces was never seen beside the game.
@@ -964,7 +971,7 @@ impl<'a> Stock<'a> {
         self.files.read(&compiled(material)).is_ok_and(has)
     }
 
-    fn dressed(&mut self, name: &str, s: &ModelSettings, skin: usize, faults: &mut Vec<(PartState, String)>) -> Option<Dressed> {
+    fn dressed(&mut self, name: &str, s: &ModelSettings, (skin, changes): (usize, bool), faults: &mut Vec<(PartState, String)>) -> Option<Dressed> {
         let hero = self.hero.filter(|_| name == HERO);
         let (files, models, statues) = (self.files, &mut self.models, &mut self.statues);
         let number = || {
@@ -992,6 +999,7 @@ impl<'a> Stock<'a> {
                     figure::replaces(surface.and_then(|i| self.surfaces.get(i)), self.refuses(own))
                 }
             });
+            faults.extend(skin_left(changes, s.material.is_some(), other.is_some()).map(|why| (PartState::About, why.into())));
             let surface = self.surface(other.unwrap_or(own));
             paints.push(surface.map_err(|e| faults.push((PartState::About, e))).ok());
         }
@@ -1001,16 +1009,12 @@ impl<'a> Stock<'a> {
     /// What a model renderer draws with; `skin` is what its file has for that.
     fn troupe(&mut self, s: &ModelSettings, skin: &Option<Value>, faults: &mut Vec<(PartState, String)>) -> Troupe {
         let skin = match skin {
-            None => 0,
-            Some(Value::Int(v)) => usize::try_from(*v).unwrap_or(0),
+            Some(Value::Int(v)) => (usize::try_from(*v).unwrap_or(0), false),
             Some(Value::FloatInput(i)) => match i.source {
-                FloatSource::Literal(v) => v as usize,
-                _ => {
-                    faults.push((PartState::About, "it always wears its first skin".into()));
-                    0
-                }
+                FloatSource::Literal(v) => (v as usize, false),
+                _ => (0, true),
             },
-            Some(_) => 0,
+            _ => (0, false),
         };
         let mut models: Vec<Option<Dressed>> = s.models.iter().map(|m| self.dressed(&compiled(m.as_deref()?), s, skin, faults)).collect();
         for (name, d) in s.models.iter().zip(&models).filter_map(|(name, d)| Some((name.as_ref()?, d.as_ref()?))) {
@@ -1198,6 +1202,12 @@ mod tests {
             all.0.insert(format!("particles/{name}.vpcf_c"), effect(sized(point)));
         }
         Arc::new(all)
+    }
+
+    #[test]
+    fn a_skin_counts_only_for_what_keeps_its_own_material() {
+        assert_eq!([skin_left(true, false, false), skin_left(true, true, false)], [Some(FIRST_SKIN), Some(KEPT_SKIN)]);
+        assert_eq!([skin_left(true, true, true), skin_left(false, false, false)], [None; 2]);
     }
 
     #[test]

@@ -27,7 +27,7 @@ type Rule = [RegExp, Look, string, string?];
 /** The first that fits a reason of the backend counts. */
 export const RULES: Rule[] = [
   [/lights the floor|light on it is only|how brightly that is lit|falls on its relief|light gets weaker|light that is a line|light of a line falls|shadows are not/, "light", "Its light and shading are a little brighter or darker here than in the game."],
-  [/sheen is not|glow at its edges|soft edges where it touches/, "light", "A fine shine or soft edge is missing."],
+  [/sheen is not|soft edges where it touches/, "light", "A fine shine or soft edge is missing."],
   [/For some it is a guess/, "differs", "Some of its layers may lie over each other in another order than in the game.", IN_GAME],
   [/in another build of the game/, "differs", "The game was updated, so some layers may lie over each other in another order.", IN_GAME],
   [/last part of the number they are sorted by/, "same", "Which layer lies on top follows the game's own rules, but part of that was not checked in the game."],
@@ -51,6 +51,7 @@ export const RULES: Rule[] = [
   [/stays behind: it is the hero|drawn as the hero, and none/, "differs", "Part of it needs a hero, and nobody stands here.", "Pick a hero on the right."],
   [/ is not drawn: |names no material|cannot be read|that model/, "differs", "A texture, material or model it needs could not be read, so part of it is invisible.", "Check that the file is in the game or in your mod."],
   [/can cloak it|give it another colour/, "maybe", "The game can cloak or recolour its model while something works on the hero. Here it keeps its own look."],
+  [/keeps its own material always wears/, "maybe", "Part of its model may change its look in the game. Here it keeps the first one.", IN_GAME],
   [/outline is not drawn|texture of details is not drawn|does not bend what|first set of texture|first skin|all of it is drawn at once|only the first \d+ of its/, "differs", "Part of its surface is drawn more simply than in the game.", IN_GAME],
   [/how long the pictures of a texture play/, "differs", "Its particles may live longer or shorter than in the game.", IN_GAME],
 ];

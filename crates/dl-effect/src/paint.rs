@@ -108,11 +108,10 @@ const WAVES: [[Number; 5]; 2] = [
 const SHAKES_ALIKE: &str = "its surface does not shake more or less over time";
 
 /// What the page does not do for a feature that is on.
-const LEFT_OUT: [(&str, &str); 6] = [
+const LEFT_OUT: [(&str, &str); 5] = [
     ("F_GLASS", "it does not bend what is behind it"),
     ("F_CLOAK", "the game can cloak it, and then it bends what is behind it"),
     ("F_SHEEN", "its sheen is not drawn"),
-    ("F_FRESNEL_GLOW", "the glow at its edges is not drawn"),
     ("F_SECONDARY_UV", "it lies as its first set of texture coordinates says"),
     ("F_USE_STATUS_EFFECTS_PROXY", "the game can give it another colour while something works on the hero"),
 ];

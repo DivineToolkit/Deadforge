@@ -141,6 +141,8 @@ export type Decal = {
   upright: boolean;
   /** Its colour is multiplied onto the floor's. */
   multiplies: boolean;
+  /** How far the picture goes before it repeats, in the world; 0: as far as its box. */
+  tile: [number, number];
   left_out: string[];
 };
 /** The random numbers: read from the game the rules were checked with, from a changed one, or not found. */

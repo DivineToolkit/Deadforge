@@ -405,12 +405,25 @@ test("a standard light is drawn as one that fades with the square of the distanc
 
 test("only what reaches the floor is laid on it", () => {
   const floor = new Floor(lampUniforms());
-  const decal = { name: "d", textures: [null, null], upright: false, multiplies: false, left_out: [] };
+  const decal = { name: "d", textures: [null, null], upright: false, multiplies: false, tile: [0, 0], left_out: [] };
   floor.load([decal], () => null);
   const mark = (z, reach) => ({ decal: 0, values: Float32Array.from({ length: 28 }, (_, i) => ({ 2: z, 3: reach })[i] ?? 0) });
   floor.show([mark(0, 10), mark(9, 10), mark(11, 10), mark(-11, 10)]);
   floor.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
   assert.equal(floor.group.children.filter((m) => m.visible).length, 2);
+});
+
+test("a picture on the floor repeats by its size in the world", () => {
+  const floor = new Floor(lampUniforms());
+  const of = (tile) => {
+    floor.load([{ name: "d", textures: [null, null], upright: false, multiplies: false, tile, left_out: [] }], () => null);
+    floor.show([{ decal: 0, values: Float32Array.from({ length: 28 }, (_, i) => (i === 3 ? 10 : 0)) }]);
+    floor.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
+    return floor.group.children.find((m) => m.visible && m.material.fragmentShader.includes("rows")).material.fragmentShader;
+  };
+  assert.match(of([400, 0]), /uv\[0\] = \(uv\[0\] - 0\.5\) \/ \(length\(rows\[0\]\.xyz\) \* 400\.0000\) \+ 0\.5;/);
+  assert.doesNotMatch(of([400, 0]), /uv\[1\] =/);
+  assert.doesNotMatch(of([0, 0]), /uv\[/);
 });
 
 /** How often the graphics card gives something back. */

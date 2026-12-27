@@ -105,10 +105,26 @@ pub fn sheet(times: &[f32]) -> Vec<u8> {
 
 /// A material with these switches and textures.
 pub fn material(shader: &str, ints: &[(&str, i64)], textures: &[(&str, &str)]) -> Vec<u8> {
+    material_with(shader, ints, textures, Vec::new())
+}
+
+/// A material for the floor whose picture repeats.
+pub fn sized(ints: &[(&str, i64)], [x, y]: [f64; 2]) -> Vec<u8> {
+    let tile = obj(vec![("m_name", s("g_vTileSize")), ("m_value", arr([x, y, 0.0, 0.0].map(num).into()))]);
+    material_with("projected_decals.vfx", ints, &[], vec![tile])
+}
+
+fn material_with(shader: &str, ints: &[(&str, i64)], textures: &[(&str, &str)], vectors: Vec<Node>) -> Vec<u8> {
     let ints = ints.iter().map(|(n, v)| obj(vec![("m_name", s(n)), ("m_nValue", int(*v))])).collect();
     let textures = textures.iter().map(|(n, t)| obj(vec![("m_name", s(n)), ("m_pValue", res(t))])).collect();
-    let mut all = vec![("m_materialName", s("test.vmat")), ("m_shaderName", s(shader)), ("m_intParams", arr(ints)), ("m_textureParams", arr(textures))];
-    let empty = ["m_floatParams", "m_vectorParams", "m_dynamicParams", "m_dynamicTextureParams", "m_intAttributes", "m_floatAttributes"];
+    let mut all = vec![
+        ("m_materialName", s("test.vmat")),
+        ("m_shaderName", s(shader)),
+        ("m_intParams", arr(ints)),
+        ("m_textureParams", arr(textures)),
+        ("m_vectorParams", arr(vectors)),
+    ];
+    let empty = ["m_floatParams", "m_dynamicParams", "m_dynamicTextureParams", "m_intAttributes", "m_floatAttributes"];
     let rest = ["m_vectorAttributes", "m_textureAttributes", "m_stringAttributes", "m_renderAttributesUsed"];
     all.extend(empty.into_iter().chain(rest).map(|n| (n, arr(Vec::new()))));
     let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };

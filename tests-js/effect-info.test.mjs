@@ -101,7 +101,6 @@ const GENERAL = [
   "how {shader} draws is not known to the preview yet",
   "how {shader} lies on the floor is not known to the preview yet",
   "in groups of four the game reads its inputs past their end, whatever is in memory there",
-  "its picture does not repeat",
   "its ripples are not drawn",
   "not proven: {what}",
   "nothing of it is drawn",
