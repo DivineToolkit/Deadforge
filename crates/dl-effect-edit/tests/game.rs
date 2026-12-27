@@ -701,7 +701,7 @@ fn beams_of_the_game_keep_their_length() {
     ] {
         let from = names.iter().find(|n| n.ends_with(&format!("/{name}.vpcf_c"))).unwrap_or_else(|| panic!("{name}"));
         let plan = Branch::read(from, &game, "").unwrap().plan(&Host { path: host, root: host }, None, &game, "").unwrap();
-        let far: Vec<_> = plan.needs.iter().filter(|n| !n.is_value).map(|n| (n.point, n.best, n.filed, n.far_end)).collect();
+        let far: Vec<_> = plan.needs.iter().filter(|n| !n.is_value).map(|n| (n.point, n.best, n.filed, !n.ends.is_empty())).collect();
         println!("{name}: {far:?}");
         assert!(far.iter().any(|n| n.2), "{name}");
     }
@@ -718,11 +718,10 @@ fn a_beam_that_its_file_has_no_length_for_takes_that_of_its_effect() {
     let end = |above| {
         let plan = branch.plan(&Host { path: host, root: host }, above, &game, "").unwrap();
         let n = plan.needs.into_iter().find(|n| n.point == 1).unwrap();
-        (n.fixed.unwrap(), n.short)
+        (n.fixed.unwrap(), n.ends)
     };
-    assert_eq!(end(Some(above)), ([-500.0, 0.0, 0.0], 50.0));
-    let (alone, short) = end(None);
-    assert!(alone.iter().map(|x| x * x).sum::<f64>().sqrt() < short, "so the page warns");
+    assert_eq!(end(Some(above)), ([-500.0, 0.0, 0.0], vec![0]));
+    assert_eq!(end(None), ([-1.0; 3], vec![0]), "so the page warns");
 }
 
 /// When an effect ends that is played from its start values; `None` when it still goes on after 25 seconds.

@@ -170,28 +170,81 @@ fn change(m: &mut Memory, path: &str, by: impl Fn(&mut ParticleFile)) {
     m.0.insert(path.into(), f.write().unwrap());
 }
 
+/// A beam from one point to another.
+fn beam(from: i64, to: i64) -> ParticleFile {
+    let mut f = file(&[(List::Emitters, "C_OP_InstantaneousEmitter"), (List::Operators, "C_OP_MaintainSequentialPath")], &[]);
+    let mut o = f.function_mut(List::Operators, 0).unwrap();
+    let mut path = o.object("m_PathParams").unwrap();
+    path.set("m_nStartControlPointNumber", &Value::Int(from)).unwrap();
+    path.set("m_nEndControlPointNumber", &Value::Int(to)).unwrap();
+    f
+}
+
+/// The proposed places of a beam from `from` to `to`, by the start values of its own file and of what starts it.
+fn beam_ends(from: i64, to: i64, own: &[(i64, [f64; 3])], above: &[(i64, [f64; 3])]) -> Vec<(i64, [f64; 3], Vec<i64>)> {
+    const ABOVE: &str = "particles/source.vpcf_c";
+    let mut m = theirs();
+    let mut f = beam(from, to);
+    starts_at(&mut f, own);
+    m.0.insert(FROM.into(), f.write().unwrap());
+    let mut f = file(&[], &["particles/theirs.vpcf"]);
+    starts_at(&mut f, above);
+    m.0.insert(ABOVE.into(), f.write().unwrap());
+    let plan = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, Some(ABOVE), &m, LEAD).unwrap();
+    plan.needs.into_iter().map(|n| (n.point, n.fixed.unwrap(), n.ends)).collect()
+}
+
+fn along(x: f64) -> [f64; 3] {
+    [x, 0.0, 0.0]
+}
+
 #[test]
 fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
-    let mut m = theirs();
-    let first = |m: &Memory| plan(m).needs.remove(0);
-    let n = first(&m);
-    assert_eq!((n.fixed, n.filed, n.far_end), (Some([0.0; 3]), false, true));
-    change(&mut m, FROM, |f| starts_at(f, &[(0, [0.0, 0.0, 50.0]), (5, [1000.0, 0.0, 50.0])]));
-    let n = first(&m);
-    assert_eq!((n.filed, n.best), (true, Fix::Fixed { value: [1000.0, 0.0, 0.0] }), "as seen from the effect");
+    let own = [(0, [0.0, 0.0, 50.0]), (5, [1000.0, 0.0, 50.0])];
+    assert_eq!(beam_ends(0, 5, &own, &[(0, along(300.0)), (5, along(0.0))]), [(5, along(1000.0), vec![0])], "as seen from the effect");
     // Both ends in one place, as many files have it, are no length. What starts it tells more.
-    change(&mut m, FROM, |f| {
-        f.definition_mut().unwrap().reset("m_controlPointConfigurations").unwrap();
-        starts_at(f, &[(0, [1.0; 3]), (5, [0.0; 3])]);
-    });
-    let n = first(&m);
-    assert_eq!((n.best, n.short), (Fix::Fixed { value: [-1.0; 3] }, 20.0));
-    change(&mut m, "particles/source.vpcf_c", |f| starts_at(f, &[(0, [500.0, 0.0, 0.0]), (5, [0.0; 3])]));
-    let n = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, Some("particles/source.vpcf_c"), &m, LEAD).unwrap().needs.remove(0);
-    assert_eq!((n.best, n.short), (Fix::Fixed { value: [-500.0, 0.0, 0.0] }, 50.0));
-    // One place alone has no length to lose.
-    change(&mut m, FROM, |f| f.system().children().len().checked_sub(1).into_iter().for_each(|last| (0..=last).rev().for_each(|i| f.remove_child(i).unwrap())));
-    assert!(!first(&m).far_end);
+    let own = [(0, [1.0; 3]), (5, [0.0; 3])];
+    assert_eq!(beam_ends(0, 5, &own, &[]), [(5, [-1.0; 3], vec![0])]);
+    assert_eq!(beam_ends(0, 5, &own, &[(0, along(500.0)), (5, along(0.0))]), [(5, along(-500.0), vec![0])]);
+    // One place alone is no beam.
+    assert!(plan(&theirs()).needs.iter().all(|n| n.ends.is_empty()));
+}
+
+#[test]
+fn a_beam_between_two_other_points_is_measured_between_them() {
+    // A near end is right as it is, whatever starts it says.
+    let own = [(0, along(0.0)), (1, along(5.0)), (2, along(500.0))];
+    let above = [(0, along(0.0)), (1, along(200.0)), (2, along(900.0))];
+    assert_eq!(beam_ends(1, 2, &own, &above), [(1, along(5.0), vec![2]), (2, along(500.0), vec![1])]);
+    // Together, though far from the effect: both ends come from above, or stay.
+    let own = [(0, along(0.0)), (1, along(100.0)), (2, along(100.0))];
+    assert_eq!(beam_ends(1, 2, &own, &above), [(1, along(200.0), vec![2]), (2, along(900.0), vec![1])]);
+    assert_eq!(beam_ends(1, 2, &own, &own), [(1, along(100.0), vec![2]), (2, along(100.0), vec![1])]);
+}
+
+#[test]
+fn a_rope_joins_all_places_its_emitter_reads() {
+    let mut m = theirs();
+    let two = |rope: &str| {
+        let mut f = file(
+            &[
+                (List::Emitters, "C_OP_InstantaneousEmitter"),
+                (List::Operators, "C_OP_PositionLock"),
+                (List::Operators, "C_OP_PositionLock"),
+                (List::Renderers, rope),
+            ],
+            &[],
+        );
+        point(&mut f, List::Operators, 0, 5);
+        point(&mut f, List::Operators, 1, 6);
+        f.write().unwrap()
+    };
+    let mut ends = |rope: &str| {
+        m.0.insert(FROM.into(), two(rope));
+        plan(&m).needs.into_iter().map(|n| n.ends).collect::<Vec<_>>()
+    };
+    assert_eq!(ends("C_OP_RenderRopes"), [[6], [5]]);
+    assert!(ends("C_OP_RenderSprites").iter().all(Vec::is_empty));
 }
 
 #[test]

@@ -122,7 +122,7 @@ export default function CopySheet({ from, root, place, known, close, done }: Pro
               <h4>What it needs</h4>
               <ul>
                 {plan.needs.map((n) => (
-                  <NeedRow key={n.point} need={n} fix={fixes[n.point] ?? n.best} into={into} set={(f) => setFixes((all) => ({ ...all, [n.point]: f }))} />
+                  <NeedRow key={n.point} need={n} fix={fixes[n.point] ?? n.best} fixes={fixes} into={into} set={(f) => setFixes((all) => ({ ...all, [n.point]: f }))} />
                 ))}
               </ul>
             </>
@@ -147,8 +147,8 @@ export default function CopySheet({ from, root, place, known, close, done }: Pro
 }
 
 const AXES = ["forward", "left", "up"];
-function NeedRow({ need: n, fix, into, set }: { need: CopyNeed; fix: Fix; into: string; set: (f: Fix) => void }) {
-  const { text, ok } = fixText(n, fix, into);
+function NeedRow({ need: n, fix, fixes, into, set }: { need: CopyNeed; fix: Fix; fixes: Record<number, Fix>; into: string; set: (f: Fix) => void }) {
+  const { text, ok } = fixText(n, fix, into, fixes);
   return (
     <li>
       <div className="fxe-line">

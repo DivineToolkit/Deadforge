@@ -5,7 +5,7 @@ import { ANY, emitters, findEmitters, shownTiles } from "../src/effects/library.
 import { lookText, pointsText, useName, usesText } from "../src/effects/look.ts";
 import { changedFiles, overLimit, touched } from "../src/effects/stale.ts";
 import { readText } from "../src/effects/tree.ts";
-import { alsoIn, choicesOf, comesText, endText, fixText, idOf, needText, remarksOf, staysOn } from "../src/effect-edit/copying.ts";
+import { alsoIn, choicesOf, comesText, endText, fixText, idOf, needText, placeOf, remarksOf, staysOn } from "../src/effect-edit/copying.ts";
 
 const look = (more = {}) => ({ kinds: ["sprites"], glows: false, burst: true, stream: false, endless: false, moves: false, life: null, uses: [], points: [], ...more });
 const known = (path, more = {}) => [path, { classes: [], plays: "fully", parents: [], look: look(), alike: path, ...more }];
@@ -75,11 +75,11 @@ test("the sheet says what becomes of each control point", () => {
   const [guess, here] = [{ fix: "fixed", value: [100, 0, 0] }, { fix: "fixed", value: [0, 0, 0] }];
   assert.deepEqual([fixText(need(), guess, "hat").ok, fixText(need({ filed: false }), guess, "hat").ok, fixText(need({ filed: false }), here, "hat").ok], [true, false, true]);
   assert.equal(fixText(need({ filed: false, is_color: true }), guess, "hat").ok, true);
-  const place = need({ is_value: false, far_end: true, short: 20 });
-  assert.match(fixText(place, { fix: "fixed", value: [-1, -1, -1] }, "hat").text, /only 1\.7 inches .* almost no length/);
-  assert.equal(fixText({ ...place, short: 50 }, { fix: "fixed", value: [-500, 0, 0] }, "hat").ok, true);
+  const place = need({ is_value: false, ends: [0] });
+  assert.match(fixText(place, { fix: "fixed", value: [-1, -1, -1] }, "hat").text, /only 1\.7 inches from the place of the effect, .* almost no length/);
+  for (const x of [-500, 150, 20]) assert.equal(fixText(place, { fix: "fixed", value: [x, 0, 0] }, "hat").ok, true);
   assert.match(fixText(place, here, "hat").text, /no length/);
-  assert.deepEqual([fixText(place, here, "hat").ok, fixText(place, guess, "hat").ok, fixText({ ...place, far_end: false }, here, "hat").ok], [false, true, true]);
+  assert.deepEqual([fixText(place, here, "hat").ok, fixText(place, guess, "hat").ok, fixText({ ...place, ends: [] }, here, "hat").ok], [false, true, true]);
   assert.match(fixText(need({ clash: true }), same, "hat").text, /“hat” has something else than numbers at this point/);
   assert.match(fixText(need(), { fix: "renumber", to: 3 }, "hat").text, /control point 3 of “hat”/);
   assert.deepEqual(choicesOf(need()).map((c) => c.id), ["same", "fixed", "to 0", "to 3"]);
@@ -87,6 +87,19 @@ test("the sheet says what becomes of each control point", () => {
   for (const c of choicesOf(need())) assert.equal(idOf(c.fix), c.id);
   assert.equal(needText(need()), "a number, for “Emits for” of “Steady stream”");
   assert.equal(needText(need({ is_value: false, by: [["C_OP_PositionLock", "m_TransformInput"]] })), "a place, for “Move along with a point”");
+});
+
+test("the length of a beam is that between its own ends", () => {
+  const [one, two] = [need({ point: 1, is_value: false, ends: [2] }), need({ point: 2, is_value: false, ends: [1] })];
+  const at = (x) => ({ fix: "fixed", value: [x, 0, 0] });
+  const ok = (a, b) => [fixText(one, a, "hat", { 1: a, 2: b }).ok, fixText(two, b, "hat", { 1: a, 2: b }).ok];
+  // A muzzle near the effect with its target far away, and the other way round.
+  assert.deepEqual([ok(at(5), at(500)), ok(at(500), at(5))], [[true, true], [true, true]]);
+  assert.deepEqual([ok(at(100), at(100)), ok(at(100), at(110))], [[false, false], [false, false]]);
+  assert.match(fixText(one, at(100), "hat", { 1: at(100), 2: at(100) }).text, /same place as control point 2/);
+  // Where the game puts the other end nobody knows here.
+  assert.equal(fixText(one, at(100), "hat", { 1: at(100), 2: { fix: "same" } }).ok, true);
+  assert.deepEqual([placeOf(2, { 2: { fix: "renumber", to: 0 } }), placeOf(2, { 2: { fix: "renumber", to: 3 } })], [[0, 0, 0], null]);
 });
 
 test("the sheet says what comes along", () => {

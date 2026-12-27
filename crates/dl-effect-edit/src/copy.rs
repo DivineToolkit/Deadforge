@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use s2_particle::typed::{EnumValue, TransformInput, Value, ValueError, VecInput};
 use s2_particle::validate::validate_effect;
 use s2_particle::{List, ParticleFile};
-use s2_particle_sim::{Anchor, Configuration, Effect, EffectLimits, Given, Need, PointKind, Program, Traits};
+use s2_particle_sim::{Anchor, Configuration, Effect, EffectLimits, Given, Need, NeedUse, PointKind, Program, Traits};
 use serde::{Deserialize, Serialize};
 
 use crate::ending::{host_ends, lasts, way, End, SHORTEST};
@@ -80,10 +80,8 @@ pub struct CopyNeed {
     pub fixed: Option<[f64; 3]>,
     /// `fixed` is what its files say, not a guess.
     pub filed: bool,
-    /// It draws between this place and another one.
-    pub far_end: bool,
-    /// Nearer to the effect than this, in inches, what it draws there has no length to speak of.
-    pub short: f64,
+    /// The other ends of a beam that has one here, 0 for the place of the effect.
+    pub ends: Vec<i64>,
     pub best: Fix,
 }
 
@@ -136,11 +134,44 @@ pub fn draws(path: &str, files: &dyn Files, hidden: impl Fn(&str) -> bool) -> bo
     load(path, files).is_some_and(|e| e.systems().iter().any(|s| one(&s.name)))
 }
 
-/// Inches between the ends of a beam that cannot be seen as one.
+/// Inches between the ends of a beam that cannot be seen as one. The page's `SHORT` is the same.
 const SHORT: f64 = 20.0;
+/// What draws from particle to particle, so that all places its emitter reads can be ends.
+const JOINS: [&str; 2] = ["C_OP_RenderRopes", "C_OP_RenderCables"];
 
-fn length(v: [f64; 3]) -> f64 {
-    v.iter().map(|x| x * x).sum::<f64>().sqrt()
+fn apart(a: [f64; 3], b: [f64; 3]) -> bool {
+    a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt() >= SHORT
+}
+
+/// The other places of what draws or lays a line from `need`: of one part that takes several, else of the same emitter.
+fn ends(effect: &Effect, all: &[Need], need: &Need) -> Vec<i64> {
+    let is_at = |u: &&NeedUse| matches!(u.kind, PointKind::Position | PointKind::Placement);
+    let with = |same: &dyn Fn(&NeedUse, &NeedUse) -> bool| -> Vec<i64> {
+        let meets = |o: &&Need| o.point != need.point && o.uses.iter().filter(is_at).any(|b| need.uses.iter().filter(is_at).any(|a| same(a, b)));
+        all.iter().filter(meets).map(|o| o.point as i64).collect()
+    };
+    let one_part = with(&|a, b| a.system == b.system && a.function.is_some() && a.function == b.function);
+    if !one_part.is_empty() {
+        return one_part;
+    }
+    let joins =
+        |i: usize| effect.systems().get(i).is_some_and(|s| s.program.report().functions.iter().any(|f| !f.disabled && JOINS.contains(&f.class.as_str())));
+    with(&|a, b| a.system == b.system && joins(a.system))
+}
+
+/// Where a configuration has a point, as seen from the effect.
+fn seen(c: &Configuration, point: usize) -> Option<[f64; 3]> {
+    if point == 0 {
+        return Some([0.0; 3]);
+    }
+    let of = |point| c.drivers.iter().find(|d| d.point == point);
+    let d = of(point)?;
+    let at = match of(0) {
+        Some(o) if o.anchor == d.anchor => [0, 1, 2].map(|i| d.offset[i] - o.offset[i]),
+        _ if d.anchor == Anchor::Scene => d.offset,
+        _ => return None,
+    };
+    Some(at.map(f64::from))
 }
 
 /// What a control point holds.
@@ -235,31 +266,31 @@ impl Branch {
         host.iter().filter(|(to, t)| t.fits(need).is_some() && !used.contains(*to) && follows(**to)).map(|(to, _)| *to).collect()
     }
 
-    /// What a point had where the emitter was made; a place as seen from the effect. `above` tells the length of a beam
-    /// whose own files have both ends in one place.
-    fn filed(&self, need: &Need, above: Option<&ParticleFile>) -> Option<[f64; 3]> {
-        let own = Self::filed_in(self.files.iter().map(|(_, f)| f), need);
-        match above {
-            Some(above) if !own.is_some_and(|v| length(v) >= SHORT) => Self::filed_in([above].into_iter(), need).filter(|v| length(*v) >= SHORT).or(own),
-            _ => own,
-        }
+    /// What a point had where the emitter was made; a place as seen from the effect. For a beam whose own files have
+    /// all `ends` together, `above`, which starts it, tells where they are.
+    fn filed(&self, need: &Need, ends: &[i64], above: Option<&ParticleFile>) -> Option<[f64; 3]> {
+        let of = |f: &ParticleFile| Program::build(f).map_or(Vec::new(), |p| p.configurations().to_vec());
+        let own: Vec<Configuration> = self.files.iter().flat_map(|(_, f)| of(f)).collect();
+        let long = |c: &Configuration| {
+            let here = seen(c, need.point)?;
+            let far = |p: &i64| usize::try_from(*p).ok().and_then(|p| seen(c, p)).is_some_and(|there| apart(here, there));
+            ends.iter().any(far).then_some(here)
+        };
+        let beam = own.iter().find_map(long).or_else(|| above.map(of)?.iter().find_map(long));
+        beam.or_else(|| Self::filed_in(own, need)).filter(|at| *at != [0.0; 3])
     }
 
-    fn filed_in<'a>(files: impl Iterator<Item = &'a ParticleFile>, need: &Need) -> Option<[f64; 3]> {
-        let all = files.filter_map(|f| Program::build(f).ok()).flat_map(|p| p.configurations().to_vec());
+    fn filed_in(all: Vec<Configuration>, need: &Need) -> Option<[f64; 3]> {
         let one = |c: Configuration| {
-            let of = |point| c.drivers.iter().find(|d| d.point == point);
-            let d = of(need.point)?;
-            let at = match of(0).filter(|_| !need.is_value()) {
-                Some(o) if o.anchor == d.anchor => [0, 1, 2].map(|i| d.offset[i] - o.offset[i]),
-                _ if d.anchor == Anchor::Scene => d.offset,
-                _ => return None,
+            let at = if need.is_value() {
+                let d = c.drivers.iter().find(|d| d.point == need.point && d.anchor == Anchor::Scene)?;
+                d.offset.map(f64::from)
+            } else {
+                seen(&c, need.point)?
             };
-            (at != [0.0; 3]).then(|| at.map(f64::from))
+            (at != [0.0; 3]).then_some(at)
         };
-        // Any that is long enough before one that is not.
-        let found: Vec<[f64; 3]> = all.filter_map(one).collect();
-        found.iter().find(|v| need.is_value() || length(**v) >= SHORT).or(found.first()).copied()
+        all.into_iter().find_map(one)
     }
 
     /// Usual numbers for a point no file speaks of.
@@ -290,7 +321,6 @@ impl Branch {
         let was = above.and_then(|a| load(a, files)).map_or(BTreeSet::new(), |a| points_of(&a.given(0, own_group as i32)));
         let starter = above.and_then(|a| read(&files.read(a)?).ok());
         let all = effect.needs();
-        let is_at = |n: &Need| n.uses.iter().any(|u| matches!(u.kind, PointKind::Position | PointKind::Placement));
         let mut needs = Vec::new();
         for n in all.iter().filter(|n| n.is_open() && n.point != 0) {
             let point = n.point as i64;
@@ -307,8 +337,8 @@ impl Branch {
             by.sort_unstable();
             by.dedup();
             let has = there.get(&point).and_then(|t| t.fits(n));
-            let far_end = is_at(n) && all.iter().any(|o| o.point != n.point && is_at(o));
-            let filed = self.filed(n, starter.as_ref().filter(|_| far_end)).filter(|_| !carried);
+            let ends = ends(&effect, &all, n);
+            let filed = self.filed(n, &ends, starter.as_ref()).filter(|_| !carried);
             let fixed = (!carried).then(|| filed.unwrap_or_else(|| Self::usual(n)));
             let best = match fixed {
                 Some(value) if has.is_none() => Fix::Fixed { value },
@@ -327,8 +357,7 @@ impl Branch {
                 others: self.others(n, &there),
                 fixed,
                 filed: filed.is_some(),
-                far_end,
-                short: if far_end { filed.map_or(SHORT, |v| (length(v) / 10.0).max(SHORT)) } else { 0.0 },
+                ends,
                 best,
             });
         }

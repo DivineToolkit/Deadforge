@@ -171,8 +171,7 @@ export type CopyNeed = {
   others: number[];
   fixed: [number, number, number] | null;
   filed: boolean;
-  far_end: boolean;
-  short: number;
+  ends: number[];
   best: Fix;
 };
 export type CopyPlan = {

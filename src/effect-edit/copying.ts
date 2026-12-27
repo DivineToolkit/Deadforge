@@ -28,10 +28,8 @@ export type CopyNeed = {
   fixed: [number, number, number] | null;
   /** `fixed` is what its files say, not a guess. */
   filed: boolean;
-  /** It draws between this place and another one. */
-  far_end: boolean;
-  /** Nearer than this, in inches, such a thing has no length to speak of. */
-  short: number;
+  /** The other ends of a beam that has one here, 0 for the place of the effect. */
+  ends: number[];
   best: Fix;
 };
 /** `fade`: what lives plays out; `clear` and `cut`: it goes at once. Shape of `crates/dl-effect-edit/src/ending.rs`. */
@@ -46,18 +44,42 @@ export function needText(n: CopyNeed): string {
   return `${what}${by.length ? `, for ${by.slice(0, 2).map((b) => `“${b}”`).join(" and ")}${by.length > 2 ? ` and ${by.length - 2} more` : ""}` : ""}`;
 }
 
-/** What will happen with it; `into` is the new effect's name. */
-export function fixText(n: CopyNeed, fix: Fix, into: string): { text: string; ok: boolean } {
+type Vec3 = [number, number, number];
+/** Inches between the ends of a beam that cannot be seen as one, as in `copy.rs`. */
+const SHORT = 20;
+
+/** Where a point of the copy will be as seen from the effect, or null when only the game knows. */
+export function placeOf(point: number, fixes: Record<number, Fix>): Vec3 | null {
+  const f = fixes[point];
+  if (point === 0 || (f?.fix === "renumber" && f.to === 0)) return [0, 0, 0];
+  return f?.fix === "fixed" ? f.value : null;
+}
+
+/** The end that is so near that nothing of the beam is seen; null when one is far enough or not known. */
+function tooNear(n: CopyNeed, here: Vec3, fixes: Record<number, Fix>): { point: number; far: number } | null {
+  let nearest: { point: number; far: number } | null = null;
+  for (const point of n.ends) {
+    const there = placeOf(point, fixes);
+    const far = there ? Math.hypot(...there.map((v, i) => v - here[i])) : Infinity;
+    if (far >= SHORT) return null;
+    if (!nearest || far < nearest.far) nearest = { point, far };
+  }
+  return nearest;
+}
+
+/** What will happen with it; `into` is the new effect's name, `fixes` what all points get. */
+export function fixText(n: CopyNeed, fix: Fix, into: string, fixes: Record<number, Fix> = {}): { text: string; ok: boolean } {
   if (fix.fix === "fixed") {
     const still = !n.filed && !!n.fixed && fix.value.every((v, i) => v === n.fixed![i]);
     if (n.is_value) {
       if (still && !n.is_color) return { ok: false, text: "These numbers are a guess, as its files say none. If the copy shows nothing, try others." };
       return { ok: true, text: "The copy always uses these numbers." };
     }
-    const far = Math.hypot(...fix.value);
-    if (n.far_end && far < n.short) {
-      const where = far === 0 ? "This is the place of the effect itself, so a beam or chain to it has no length" : `This is only ${Number(far.toFixed(1))} inches from the effect, so a beam or chain to it has almost no length`;
-      return { ok: false, text: `${where} and may not show. Set how far away it is.` };
+    const near = tooNear(n, fix.value, fixes);
+    if (near) {
+      const other = near.point === 0 ? "the place of the effect" : `control point ${near.point}`;
+      const where = near.far === 0 ? `This is the same place as ${other}, so the beam or chain between them has no length` : `This is only ${Number(near.far.toFixed(1))} inches from ${other}, so the beam or chain between them has almost no length`;
+      return { ok: false, text: `${where} and may not show. Set one of them farther away.` };
     }
     return { ok: true, text: "Forward, left and up from the effect, in inches. It moves and turns with the effect." };
   }
