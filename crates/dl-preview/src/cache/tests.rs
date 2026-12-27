@@ -46,7 +46,7 @@ fn keeps_items_and_notices_changes() {
     src.resolve("a/x.vtex_c");
     src.resolve("a/gone.vtex_c");
     src.list_files("a", ".vtex_c");
-    c.put("k".into(), b"hello", src.deps()).unwrap();
+    c.put("k".into(), b"hello", src.deps().unwrap()).unwrap();
     c.put("p".into(), b"plain", vec![]).unwrap();
     assert_eq!(c.get("k", &l, &none).unwrap(), b"hello");
     assert!(c.get("k", &l, &|p| p == "a/x.vtex_c").is_none(), "an edited file");
@@ -346,5 +346,24 @@ fn the_choice_and_the_folder_are_kept() {
     c.set_config(|_| ()).unwrap();
     assert_eq!(Cache::new(HOST).info(false).mode, Some(CacheMode::Off));
     std::fs::remove_dir_all(settings_in()).unwrap();
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn nothing_is_kept_of_a_game_updated_meanwhile() {
+    let d = scratch("df_cache_update");
+    let files: [(&str, &[u8]); 2] = [("a/x.vtex_c", b"one"), ("a/y.vtex_c", b"two")];
+    drop(vpk(&d, "game_dir.vpk", &files));
+    // The bytes of the first are others now, the list is the old one.
+    let mut b = std::fs::read(d.join("game_dir.vpk")).unwrap();
+    let at = b.windows(3).rposition(|w| w == b"one").unwrap();
+    b[at..at + 3].copy_from_slice(b"new");
+    std::fs::write(d.join("game_dir.vpk"), b).unwrap();
+    let l = Arc::new(Layers::new(VpkArchive::open(d.join("game_dir.vpk")).unwrap(), None));
+    let c = cache_in(&d);
+    let filling = c.start(|| Ok::<_, CacheError>(l.clone())).unwrap().unwrap();
+    assert_eq!(filling.run(&|_, _| ControlFlow::Continue(())), Ended::Done);
+    assert_eq!(c.missing(&l, true).0, ["a/x.vtex_c"]);
+    drop((c, l));
     std::fs::remove_dir_all(&d).unwrap();
 }

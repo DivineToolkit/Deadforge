@@ -14,7 +14,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockRead
 use std::time::Duration;
 
 use dl_workspace::View;
-use s2_vpk::Layers;
+use s2_vpk::{Layers, Origin};
 use serde::{Deserialize, Serialize};
 
 use crate::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
@@ -185,11 +185,13 @@ fn checksum(l: &Arc<Layers>, path: &str) -> u32 {
 struct Recorder {
     files: View,
     seen: Mutex<BTreeMap<String, u32>>,
+    /// A file was not what its archive lists: the game was updated meanwhile.
+    torn: AtomicBool,
 }
 
 impl Recorder {
     fn new(l: &Arc<Layers>) -> Self {
-        Self { files: View::new(l.clone()), seen: Default::default() }
+        Self { files: View::new(l.clone()), seen: Default::default(), torn: Default::default() }
     }
     fn note(&self, path: &str) {
         if !held(&self.seen).contains_key(path) {
@@ -197,15 +199,26 @@ impl Recorder {
             held(&self.seen).insert(path.to_string(), c);
         }
     }
-    fn deps(self) -> Deps {
-        self.seen.into_inner().unwrap_or_else(PoisonError::into_inner).into_iter().collect()
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        let l = self.files.layers();
+        let (from, entry) = l.get(path)?;
+        let pack = match from {
+            Origin::Mod => l.top(),
+            Origin::Game => l.base()?,
+        };
+        pack.read_verified(entry).inspect_err(|_| self.torn.store(true, Relaxed)).ok()
+    }
+    /// `None` when what was made of the files must not be kept.
+    fn deps(self) -> Option<Deps> {
+        let seen = self.seen.into_inner().unwrap_or_else(PoisonError::into_inner);
+        (!self.torn.into_inner()).then(|| seen.into_iter().collect())
     }
 }
 
 impl FileResolver for Recorder {
     fn resolve(&self, path: &str) -> Option<Vec<u8>> {
         self.note(path);
-        self.files.current(path).ok().map(Vec::from)
+        self.read(path)
     }
 }
 
@@ -403,6 +416,11 @@ impl Cache {
         }
     }
 
+    /// Keeps what was made from the files `src` read, empty when that failed.
+    fn put_made(&self, key: String, made: Option<Vec<u8>>, src: Recorder) -> Result<(), CacheError> {
+        src.deps().map_or(Ok(()), |deps| self.put(key, &made.unwrap_or_default(), deps))
+    }
+
     /// Keep a picture of a model, named by what is in it, so models sharing it keep it once.
     fn put_picture(&self, p: &glb_pack::Picture) -> Option<(String, usize, bool)> {
         let name = format!("{IMAGE}{:016x}{:08x}{:x}{}", fnv(p.png), crc32fast::hash(p.png), p.png.len(), u8::from(p.alpha));
@@ -439,7 +457,7 @@ impl Cache {
             let meta: PicMeta = (p.width, p.height, p.source_width, p.source_height, crate::sprite_sheet(&bytes));
             with_head(&meta, &p.png)
         })();
-        self.put(format!("{PICTURE}{path}"), &made.unwrap_or_default(), src.deps())
+        self.put_made(format!("{PICTURE}{path}"), made, src)
     }
 
     fn make_model(&self, l: &Arc<Layers>, path: &str) -> Result<(), CacheError> {
@@ -449,7 +467,7 @@ impl Cache {
             let glb = s.glb(&src, 1024).ok()?;
             with_head(&s.summary(&src), &glb_pack::split(&glb, |p| self.put_picture(p))?)
         })();
-        self.put(format!("{MODEL}{path}"), &made.unwrap_or_default(), src.deps())
+        self.put_made(format!("{MODEL}{path}"), made, src)
     }
 
     fn fail(&self, e: &CacheError) {
@@ -642,7 +660,10 @@ impl Cache {
                 let s = ModelSession::open(&src.resolve(&path)?, &path, &src).ok()?;
                 s.glb(&src, 256).ok()
             }));
-            let deps = src.deps();
+            let Some(deps) = src.deps() else {
+                self.one_done();
+                continue;
+            };
             if let Ok(Some(glb)) = glb {
                 return Some(self.hand_out(path, deps, glb));
             }
