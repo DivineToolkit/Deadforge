@@ -205,9 +205,16 @@ impl<'a> Recorder<'a> {
             held(&self.seen).insert(path.to_string(), c);
         }
     }
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
-        if self.stop.is_some_and(|s| s.load(Relaxed)) {
+    /// Whether to leave off here; what is being made is then not kept.
+    fn stopped(&self) -> bool {
+        let stop = self.stop.is_some_and(|s| s.load(Relaxed));
+        if stop {
             self.torn.store(true, Relaxed);
+        }
+        stop
+    }
+    fn read(&self, path: &str) -> Option<Vec<u8>> {
+        if self.stopped() {
             return None;
         }
         let l = self.files.layers();
@@ -264,6 +271,10 @@ fn with_head(head: &impl Serialize, body: &[u8]) -> Option<Vec<u8>> {
 fn cut_head<T: serde::de::DeserializeOwned>(b: &[u8]) -> Option<(T, &[u8])> {
     let n = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
     Some((serde_json::from_slice(b.get(4..4 + n)?).ok()?, &b[4 + n..]))
+}
+
+fn image_name(p: &glb_pack::Picture) -> String {
+    format!("{IMAGE}{:016x}{:08x}{:x}{}", fnv(p.png), crc32fast::hash(p.png), p.png.len(), u8::from(p.alpha))
 }
 
 /// Whether `key` is there and was made from the files as they are now.
@@ -445,8 +456,12 @@ impl Cache {
     }
 
     /// Keep a picture of a model, named by what is in it, so models sharing it keep it once.
-    fn put_picture(&self, p: &glb_pack::Picture) -> Option<(String, usize, bool)> {
-        let name = format!("{IMAGE}{:016x}{:08x}{:x}{}", fnv(p.png), crc32fast::hash(p.png), p.png.len(), u8::from(p.alpha));
+    fn put_picture(&self, p: &glb_pack::Picture, src: &Recorder) -> Option<(String, usize, bool)> {
+        // A model can have dozens, and each takes a while.
+        if src.stopped() {
+            return None;
+        }
+        let name = image_name(p);
         let kept = reading(&self.store).bytes(&name);
         if let Some(b) = kept {
             return Some(glb_pack::stored(name, &b));
@@ -488,7 +503,7 @@ impl Cache {
         let made = (|| {
             let s = ModelSession::open_with(&src.resolve(path)?, path, &src, Some(dl_vfx::PARALLEL_MAX_HEAP)).ok()?;
             let glb = s.glb(&src, 1024).ok()?;
-            with_head(&s.summary(&src), &glb_pack::split(&glb, |p| self.put_picture(p))?)
+            with_head(&s.summary(&src), &glb_pack::split(&glb, |p| self.put_picture(p, &src))?)
         })();
         self.put_made(format!("{MODEL}{path}"), made, src)
     }

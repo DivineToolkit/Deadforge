@@ -247,6 +247,41 @@ fn what_is_being_made_at_a_stop_ends_there_and_is_made_the_next_time() {
 }
 
 #[test]
+fn a_stop_ends_a_model_between_its_pictures() {
+    let d = scratch("df_cache_between_pictures");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vmdl_c", b"model")]), None));
+    let c = cache_in(&d);
+    c.open_writer().unwrap();
+    let mut glb = crate::glb::Glb::new();
+    for png in [b"one", b"two", b"six"] {
+        glb.picture(&format!("{png:?}"), png);
+    }
+    let glb = glb.finish(vec![]).unwrap();
+    let make = |stop_at: usize| {
+        c.stop.store(false, Relaxed); // as a start does
+        let (src, mut asked) = (Recorder::until(&l, &c.stop), 0);
+        src.resolve("a/x.vmdl_c");
+        let made = glb_pack::split(&glb, |p| {
+            asked += 1;
+            c.stop.store(asked >= stop_at, Relaxed);
+            c.put_picture(p, &src)
+        });
+        (asked, c.put_made(format!("{MODEL}a/x.vmdl_c"), made, src))
+    };
+    let pictures = || [&b"one"[..], b"two", b"six"].map(|png| c.get(&image_name(&glb_pack::Picture { png, alpha: false }), &l, &|_| false).is_some());
+    let (asked, kept) = make(2);
+    assert!(asked == 2 && matches!(kept, Err(CacheError::Stopped)));
+    assert_eq!(pictures(), [true, false, false], "what was done stays");
+    assert_eq!(c.missing(&l, true).2, ["a/x.vmdl_c"], "it is made the next time");
+    let (asked, kept) = make(9);
+    assert!(asked == 3 && kept.is_ok());
+    assert_eq!(pictures(), [true; 3]);
+    assert!(c.missing(&l, true).2.is_empty());
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
 fn a_tidy_that_fails_leaves_the_cache_as_it_was() {
     let d = scratch("df_cache_tidy");
     let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a", b"one")]), None));
