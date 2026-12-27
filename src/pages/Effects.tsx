@@ -29,6 +29,7 @@ import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/s
 import { homesOf, leftOut, onlyStarts, placeIn, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
 import { useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
+import { openedEffect } from "../lib/marks";
 import { memory, remember } from "../lib/settings";
 import { toast } from "../lib/toast";
 import "../effects/effects.css";
@@ -136,6 +137,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setPicked({ ...at, place, inside });
       setOpen({ at: { ...at, place, inside }, tree: root, info, joint, again });
       remember({ effect: at.picked ?? at.path });
+      openedEffect(at.picked ?? at.path);
     } catch (e) {
       if (mine !== turn.current) return;
       // It may still play when only the tree of the new one could not be read.

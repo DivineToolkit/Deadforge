@@ -91,6 +91,7 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 - A **GMod** theme (Settings) with a full-screen main menu like Garry's Mod, over Deadlock's own hero backgrounds, which are read from your installed game.
 - Several themes, compact or comfortable spacing, and smooth animations.
 - A **Reduce motion** setting, which Windows' own motion setting also triggers.
+- Effects, recolor and physics lists are in groups, with search (**Ctrl+F**), arrow keys and stars for the effects you use a lot. In Physics you can click a part right on the model.
 - Adapts to small windows: the sidebar folds to icons.
 
 ## Safety

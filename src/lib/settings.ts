@@ -150,6 +150,11 @@ export type Memory = {
   hero?: string;
   /** The effect opened last on the Effects page. */
   effect?: string;
+  /** Effects with a star, and those opened last, the newest first. */
+  effectStars?: string[];
+  effectRecent?: string[];
+  /** The list of effects shows pictures, unless this is false. */
+  effectPictures?: boolean;
 };
 export function memory(): Memory {
   try {

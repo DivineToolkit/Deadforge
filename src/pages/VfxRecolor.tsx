@@ -6,6 +6,9 @@ import { useUndoable } from "../lib/undo";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import ColorPicker from "../components/ColorPicker";
 import ColorChangeWheel from "../components/ColorChangeWheel";
+import FindBox from "../components/FindBox";
+import GroupList, { type ListItem } from "../components/GroupList";
+import { toggleStar, useMarks } from "../lib/marks";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
 import { EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, withChanged, type Found } from "../vfx/effectList";
@@ -22,8 +25,8 @@ type FileSlot = ColorSlot & { file: string };
 type Saved = { path: string; changed: number; skipped: number; error: string | null; hidden?: boolean; /** Changed on this page, not only in the effect editor. */ look?: boolean; /** Another number with every change of the effect editor. */ own?: number };
 
 const PAGE = 12;
-/** Rows the list shows before "Show more". */
-const ROWS = 200;
+type Tab = "all" | "stars" | "changed" | "mod";
+const TABS: [Tab, string][] = [["all", "All"], ["stars", "Starred"], ["changed", "Changed"], ["mod", "My mod"]];
 
 export default function VfxEditor({ active, epoch }: { active: boolean; epoch: number }) {
   const [query, setQuery] = useState("");
@@ -40,7 +43,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [onlyColored, setOnlyColored] = useState(true);
   const [view, setView] = useState<"edit" | "all">("edit");
   const [page, setPage] = useState(0);
-  const [rows, setRows] = useState(ROWS);
+  const [tab, setTab] = useState<Tab>("all");
+  const { stars } = useMarks();
   const [file, setFile] = useState<string | null>(null);
   const [slots, setSlots] = useState<ColorSlot[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -107,7 +111,6 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
         setList(l);
         setErr(null);
         setPage(0);
-        setRows(ROWS);
         setFile((cur) => {
           if (cur && l.files.some((r) => r.path === cur)) return cur;
           // Your own recolorable effect first; else the hero's first game effect.
@@ -227,9 +230,31 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const hideEmpty = onlyColored && withColors > 0;
 
   const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return files.filter((f) => (!q || f.path.toLowerCase().includes(q)) && (!hideEmpty || f.origin !== "mod" || (f.colors ?? 0) > 0));
-  }, [files, query, hideEmpty]);
+    // Spaces stand for underscores, and the words may come in any order.
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const starred = new Set(stars);
+    const inTab = (f: Row) => tab === "all" || (tab === "stars" ? starred.has(f.path) : tab === "changed" ? saved.has(f.path) : f.origin === "mod");
+    return files.filter((f) => inTab(f) && words.every((w) => f.path.toLowerCase().includes(w)) && (!hideEmpty || f.origin !== "mod" || (f.colors ?? 0) > 0));
+  }, [files, query, hideEmpty, tab, stars, saved]);
+  const items = useMemo(
+    () =>
+      shown.map(
+        (f): ListItem => ({
+          id: f.path,
+          name: prettyName(f.path),
+          title: f.path,
+          group: f.origin === "mod" ? "My mod" : f.hero ? heroLabel(f.hero, heroNames) : "Shared effects",
+          sub: f.path.split("/").slice(1, -1).join("/"),
+          tags: (
+            <>
+              {saved.has(f.path) && <span className="tag ok">{saved.get(f.path)!.hidden ? "hidden" : "changed"}</span>}
+              {f.error && <span className="tag bad" title={f.error}>!</span>}
+            </>
+          ),
+        }),
+      ),
+    [shown, saved, heroNames],
+  );
 
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
   const tiles = shown.slice(page * PAGE, page * PAGE + PAGE);
@@ -326,7 +351,14 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     <div className="vfx">
       <aside className="vfx-list">
         <div className="step-head"><span className="step-n">1</span> Pick an effect</div>
-        <input placeholder="Search effects" value={query} onChange={(e) => (setQuery(e.target.value), setPage(0), setRows(ROWS))} />
+        <FindBox shortcut label="Search effects" placeholder="Search effects" value={query} onChange={(q) => (setQuery(q), setPage(0))} />
+        <div className="list-tabs" role="group" aria-label="Which effects">
+          {TABS.map(([t, label]) => (
+            <button key={t} className={tab === t ? "on" : ""} aria-pressed={tab === t} onClick={() => (setTab(t), setPage(0))}>
+              {label}
+            </button>
+          ))}
+        </div>
         {(withGame || list.whole_game) && (
           <div className="vfx-heroes">
             <span className="muted small">Hero:</span>
@@ -361,27 +393,16 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
               : "Your mod's files were read but no colors were found in them."}
           </p>
         )}
-        <ul>
-          {shown.slice(0, rows).map((f) => (
-            <li key={f.path}>
-              <button
-                className={"vfx-file" + (f.path === file ? " active" : "")}
-                onClick={() => (void open(f.path), setView("edit"))}
-                title={f.path}
-              >
-                <span className="vfx-file-name">{prettyName(f.path)}</span>
-                {saved.has(f.path) && <span className="tag ok">{saved.get(f.path)!.hidden ? "hidden" : "changed"}</span>}
-                {f.origin === "mod" && <span className="tag">mod</span>}
-                {f.error && <span className="tag bad" title={f.error}>!</span>}
-              </button>
-            </li>
-          ))}
-          {shown.length > rows && (
-            <li>
-              <button className="ghost small" onClick={() => setRows(rows + ROWS)}>Show more ({shown.length - rows})</button>
-            </li>
-          )}
-        </ul>
+        <GroupList
+          label="Effects"
+          items={items}
+          picked={file}
+          onPick={(path) => (void open(path), setView("edit"))}
+          openAll={!!query.trim() || tab !== "all"}
+          first={["My mod"]}
+          stars={{ on: stars, toggle: toggleStar }}
+          empty={!loading && <p className="muted small gl-none">{tab === "stars" ? "Nothing starred here yet. Press the star beside an effect to keep it here." : tab === "changed" ? "Nothing changed yet." : "No effect matches."}</p>}
+        />
         <details className="vfx-options">
           <summary>List options</summary>
           <label className="vfx-check"><input type="checkbox" checked={withGame || !!list.whole_game} disabled={list.whole_game} onChange={(e) => setWithGame(e.target.checked)} /> include the hero's effects from the game</label>

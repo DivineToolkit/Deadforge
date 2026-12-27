@@ -3,7 +3,10 @@ import { useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import type { AddChain, PhysSettings } from "./PhysicsViewer";
 import { JIGGLES, jiggleGuess, kindGuess, KINDS, presetOr } from "./physPresets";
+import FindBox from "./FindBox";
 import KindPicker from "./KindPicker";
+import PhysSlider from "./PhysSlider";
+import { partName } from "../lib/physParts";
 import { whyNotListed } from "../lib/boneSearch";
 
 export type AddBone = { name: string; parent: number; pos: [number, number, number]; cloth: "moving" | "fixed" | null; body: boolean; /** Some of the mesh moves with it. */ skinned?: boolean; /** Why it is not listed on its own. */ hidden?: string };
@@ -75,7 +78,7 @@ export function chainsOf(bones: AddBone[]): string[][] {
   return out;
 }
 
-const label = (c: string[]) => (c.length > 1 ? `${c[0]} → ${c[c.length - 1]}` : c[0]);
+const label = (c: string[]) => partName(c[0]);
 
 /** The physics added so far, each with a button to remove it. */
 export function AddedPhysics({ settings, onChange, sel, onSel }: { settings: PhysSettings; onChange: (s: PhysSettings) => void; sel: string | null; onSel: (id: string | null) => void }) {
@@ -87,19 +90,17 @@ export function AddedPhysics({ settings, onChange, sel, onSel }: { settings: Phy
   return (
     <div className="phys-groups">
       {settings.added.map((c, k) => (
-        <div key={c.bones[0]} className={`phys-group${sel === `add:${c.bones[0]}` ? " on" : ""}`} onClick={() => onSel(`add:${c.bones[0]}`)}>
+        <div key={c.bones[0]} className={`pp${sel === `add:${c.bones[0]}` ? " on" : ""}`}>
           <span className="phys-dot add" />
-          <span className="phys-group-name" title={c.bones.join(" → ")}>
-            {label(c.bones)}
-          </span>
-          <span className="muted small">{c.bones.length > 1 ? `${c.bones.length} bones` : "jiggle"}</span>
+          <button className="pp-name" aria-pressed={sel === `add:${c.bones[0]}`} title={c.bones.join(" → ")} onClick={() => onSel(`add:${c.bones[0]}`)}>
+            <span>{label(c.bones)}</span>
+            <small>{c.bones.length > 1 ? `${c.bones.length} bones` : "one bone that jiggles"}</small>
+          </button>
           <button
             className="icon-btn"
             title="Remove this physics"
-            onClick={(e) => {
-              e.stopPropagation();
-              remove(k);
-            }}
+            aria-label={`Remove the physics of ${label(c.bones)}`}
+            onClick={() => remove(k)}
           >
             <X size={13} />
           </button>
@@ -178,14 +179,16 @@ export function AddPhysicsList({
           Use the right settings for all
         </button>
       )}
-      {open.length > 0 && <input className="phys-add-find" placeholder="Search bones (hair, skirt, tail…)" value={find} onChange={(e) => setFind(e.target.value)} />}
+      {open.length > 0 && <FindBox label="Search bones" placeholder="Hair, skirt, tail…" value={find} onChange={setFind} />}
       <div className="phys-groups phys-add-list">
         {match.map((c) => (
-          <div key={c[0]} className="phys-group" onClick={() => add(c)} title={`${c.join(" → ")}\nClick to add physics`}>
-            <Plus size={13} />
-            <span className="phys-group-name">{label(c)}</span>
-            <span className="muted small">{c.length > 1 ? `${c.length} bones` : "1 bone"}</span>
-          </div>
+          <button key={c[0]} className="pp pp-add" onClick={() => add(c)} title={`${c.join(" → ")}\nClick to add physics`}>
+            <Plus size={15} />
+            <span className="pp-name">
+              <span>{label(c)}</span>
+              <small>{c.length > 1 ? `${c.length} bones` : "1 bone"}</small>
+            </span>
+          </button>
         ))}
         {match.length === 0 && <p className="muted small">{q ? (whyNotListed(q, searched) ?? "No bone with that name.") : "No hair, cloth or tail bones without physics."}</p>}
         {hidden > 0 && (
@@ -266,14 +269,7 @@ export function AddPhysicsEditor({ chain, full, onChange, onRemove }: { chain: A
     s.key === "radius_tip" ? (chain.radius_tip ?? chain.radius) : s.key === "spring2" ? (chain.spring2 ?? chain.spring) : s.key === "damping2" ? (chain.damping2 ?? chain.damping) : (chain[s.key] ?? FILL[s.key as JiggleKey] ?? 0);
   const sliders = (list: Slider[]) =>
     list.map((s) => (
-      <div key={s.key} className="phys-slider" title={s.hint}>
-        <span>{s.label}</span>
-        <input type="range" min={s.min} max={s.max} step={s.step} value={valueOf(s)} onChange={(e) => onChange({ ...chain, [s.key]: +e.target.value })} />
-        <span className="phys-val">
-          {valueOf(s).toFixed(s.step >= 1 ? 0 : s.step >= 0.1 ? 1 : 2)}
-          {s.unit ? ` ${s.unit}` : ""}
-        </span>
-      </div>
+      <PhysSlider key={s.key} label={s.label} hint={s.hint} min={s.min} max={s.max} step={s.step} unit={s.unit} value={valueOf(s)} onChange={(v) => onChange({ ...chain, [s.key]: v })} />
     ));
   const { stiff_top, stiff_tip, gravity, bend, radius, radius_tip = radius, friction, collision = true,
     spring, damping, spring2 = null, damping2 = null, angle, sag = 0, bounce = 0, bounce_damping = 5, bounce_max = 1 } = chain;
