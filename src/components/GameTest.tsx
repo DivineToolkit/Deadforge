@@ -18,7 +18,8 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   const [err, setErr] = useState<string | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   const name = choice?.name ?? "";
-  const [launch, setLaunch] = useState(true);
+  // The choice stays: unticked once, the game is not started by surprise later.
+  const [launch, setLaunch] = useState(() => localStorage.getItem("df.launch") !== "0");
   // What the mod is called in the Mod Library: asked every time you pack.
   const [modName, setModName] = useState("");
   const vpk = choice?.vpk;
@@ -33,6 +34,10 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   // A model swap that leaves voice and UI to the game or to other mods. Off every time: it drops files.
   const [omitMedia, setOmitMedia] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [zipping, setZipping] = useState(false);
+  // What a pack did can land below the fold of a side column.
+  const said = useRef<HTMLParagraphElement>(null);
+  useEffect(() => said.current?.scrollIntoView({ block: "nearest" }), [note]);
   // Nothing goes into the game until the changes are saved.
   const es = useEditState(refresh);
   const unsaved = !!es?.dirty;
@@ -58,6 +63,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     const out = await saveDialog({ title: "Export for Deadlock Mod Manager", defaultPath: `${base}.zip`, filters: [{ name: "Zip", extensions: ["zip"] }] });
     if (!out) return;
     setBusy(true);
+    setZipping(true);
     setNote(null);
     try {
       const r = await editCall<{ path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number }>("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
@@ -70,6 +76,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
       setNote({ ok: false, text: String(e) });
     } finally {
       setBusy(false);
+      setZipping(false);
     }
   }
 
@@ -173,7 +180,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           <p className="small muted" title="Packs your mod with every edit into the game's addons folder, then starts Deadlock.">
             {packLine(info)}
           </p>
-          <p className="small muted">Files identical to the linked game are left out.</p>
+          {!info.game && <p className="small muted">Files identical to the linked game are left out.</p>}
           <label className="small gt-save">
             Mod name{" "}
             <input value={modName} placeholder="What is this mod called?" onChange={(e) => setModName(e.target.value)} />
@@ -212,14 +219,17 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           )}
           <div className="gt-row">
             <button className="primary" disabled={busy || unsaved || nothing || strips || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
-            {busy ? "Packing…" : launch ? "Pack and start Deadlock" : "Pack into addons"}
+            {busy && !zipping ? "Packing…" : launch ? "Pack and start Deadlock" : "Pack into addons"}
           </button>
   <label className="small">
-            <input type="checkbox" checked={launch} onChange={(e) => setLaunch(e.target.checked)} /> start Deadlock after
+            <input type="checkbox" checked={launch} onChange={(e) => {
+              setLaunch(e.target.checked);
+              localStorage.setItem("df.launch", e.target.checked ? "1" : "0");
+            }} /> start Deadlock after
           </label>
           </div>
           <button className="ghost" disabled={busy || unsaved || nothing} onClick={exportDmm} title={unsaved ? "Save your changes first (Ctrl+S)" : "A .zip with your mod's VPK inside, for Deadlock Mod Manager's Add Local Mod (or to share)"}>
-            Export for Mod Manager (.zip)…
+            {zipping ? "Exporting…" : "Export for Mod Manager (.zip)…"}
           </button>
         </>
       )}
@@ -259,7 +269,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
           ))}
         </details>
       )}
-      {note && <p className={"small gt-note " + (note.ok ? "" : "vfx-err")}>{note.text}</p>}
+      {note && <p ref={said} className={"small gt-note " + (note.ok ? "" : "vfx-err")}>{note.text}</p>}
     </div>
   );
 }
