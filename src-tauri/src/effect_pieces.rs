@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use dl_effect_edit::{compiled, Branch, Files, Refusal};
+use dl_effect_edit::{compiled, draws, Branch, Files, Refusal};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -113,6 +113,9 @@ pub fn piece_save(path: String, name: String, picture: Option<String>, state: St
     let now = moment(&state, &path)?;
     let seen = Seen(&now.files);
     let branch = Branch::read(&path, &seen, NOT_SAVED)?;
+    if branch.is_empty() {
+        return Err(not("Nothing is in it yet. Add an emitter or a part first.".into()));
+    }
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     for p in branch.paths() {
         let base = format!("{OWN}piece/{}", plain(p));
@@ -138,12 +141,31 @@ pub fn piece_save(path: String, name: String, picture: Option<String>, state: St
     let part = dir.join(format!("{id}.part"));
     std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, dir.join(format!("{id}.json")))).map_err(wrong)?;
 
-    let view = now.files.view();
+    Ok(Made { path: id, notes: notes(&path, &branch, &seen) })
+}
+
+/// What a saved piece does not hold, and what may surprise its user.
+fn notes(path: &str, branch: &Branch, seen: &Seen) -> Vec<String> {
+    let now = seen.0;
+    let view = now.view();
     let layers = view.layers();
-    let game = |p: &str| layers.opened_game() || layers.base().is_some_and(|b| b.get(p).is_some()) || now.files.is_the_engines(p);
-    let own: Vec<String> = branch.uses().into_iter().filter(|u| !game(&compiled(u))).map(|u| u.rsplit('/').next().unwrap_or(&u).to_owned()).collect();
-    let note = format!("It uses {}, which the game does not have. Another mod needs that file too.", own.join(", "));
-    Ok(Made { path: id, notes: if own.is_empty() { Vec::new() } else { vec![note] } })
+    let game = |p: &str| layers.opened_game() || layers.base().is_some_and(|b| b.get(p).is_some()) || now.is_the_engines(p);
+    let brought = |p: &str| view.is_edited(p) || (!layers.opened_game() && layers.top().get(p).is_some());
+    let changed = |p: &str| brought(p) && view.current(p).ok() != view.game(p).ok();
+    let (theirs, own): (Vec<String>, Vec<String>) = branch.uses().into_iter().partition(|u| game(&compiled(u)));
+    let changed: Vec<String> = theirs.into_iter().filter(|u| changed(&compiled(u))).collect();
+    let names = |all: &[String]| all.iter().map(|u| u.rsplit('/').next().unwrap_or(u)).collect::<Vec<_>>().join(", ");
+    let mut notes = Vec::new();
+    if !draws(path, seen, |_| false) {
+        notes.push("Nothing in it draws, so it shows nothing by itself.".to_owned());
+    }
+    if !own.is_empty() {
+        notes.push(format!("It uses {}, which the game does not have. Another mod needs that file too.", names(&own)));
+    }
+    if !changed.is_empty() {
+        notes.push(format!("Your mod changes {}, which it uses. The piece does not hold that change: other mods show the game's own.", names(&changed)));
+    }
+    notes
 }
 
 /// Every piece, the newest first. One that cannot be read says why.
@@ -237,6 +259,36 @@ mod tests {
         for id in ["my_hat", "../x", ""] {
             assert!(matches!(h.call("piece_delete", json!({ "id": id })), Reply::Err(_)), "{id}");
         }
+    }
+
+    #[test]
+    fn a_piece_is_not_empty_and_tells_what_it_lacks() {
+        const SHAPE: &str = "particles/a/shape.vsnap_c";
+        let (f, h) = start();
+        let hat = crate::creator_tests::effect([1, 0, 0]);
+        f.game(vec![(HAT.to_owned(), hat), (SHAPE.to_owned(), vec![1])]);
+        let own = f.0.join("mods").join("shape_dir.vpk");
+        s2_vpk::write_vpk(&own, &[(SHAPE.to_owned(), vec![2])]).unwrap();
+        open(&h, &f, &own);
+        let empty = edit(&h, "effect_new", json!({ "name": "empty" })).ok()["path"].clone();
+        let Reply::Err(e) = h.call("piece_save", json!({ "path": empty, "name": "x", "picture": null })) else { panic!() };
+        assert_eq!(e["said"], "The piece was not saved. Nothing is in it yet. Add an emitter or a part first.");
+        assert!(all(&h).is_empty());
+
+        let notes = |h: &Harness| h.call("piece_save", json!({ "path": HAT, "name": "x", "picture": null })).ok()["notes"].clone();
+        let blind = "Nothing in it draws, so it shows nothing by itself.";
+        assert_eq!(notes(&h), json!([blind]));
+        let shape =
+            json!([{ "op": "set", "at": { "on": "system", "path": ["m_hSnapshot"] }, "value": { "kind": "file", "name": SHAPE.trim_end_matches("_c") } }]);
+        edit(&h, "effect_edit_apply", json!({ "path": HAT, "label": "shape", "ops": shape })).ok();
+        let changed = "Your mod changes shape.vsnap, which it uses. The piece does not hold that change: other mods show the game's own.";
+        assert_eq!(notes(&h), json!([blind, changed]));
+        // The same bytes as the game's are no change.
+        s2_vpk::write_vpk(&own, &[(SHAPE.to_owned(), vec![1])]).unwrap();
+        let h = Harness::new();
+        open(&h, &f, &own);
+        edit(&h, "effect_edit_apply", json!({ "path": HAT, "label": "shape", "ops": shape })).ok();
+        assert_eq!(notes(&h), json!([blind]));
     }
 
     #[test]

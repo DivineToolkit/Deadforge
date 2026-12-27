@@ -208,6 +208,11 @@ impl Branch {
         uses
     }
 
+    /// Whether no part is in any of its effects.
+    pub fn is_empty(&self) -> bool {
+        self.files.iter().all(|(_, f)| f.system().all_functions().is_empty())
+    }
+
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.files.iter().map(|(p, _)| p.as_str())
     }
