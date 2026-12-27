@@ -50,3 +50,7 @@ test("the browser's path is not squeezed by the tools beside it, at any width", 
   assert.ok(css.lastIndexOf(".crumbs { flex-wrap: wrap; row-gap: 4px;") > css.lastIndexOf(".crumbs { flex-wrap: nowrap;"));
   assert.doesNotMatch(css, /@media[^{]*\{ \.crumbs \{ flex-wrap: wrap;/);
 });
+
+test("the hero select title stays inside its selection box", () => {
+  assert.match(source("styles.css"), /\.hs-title \{[^}]*height: 17%; grid-template: 100% \/ 100%; \}/);
+});
