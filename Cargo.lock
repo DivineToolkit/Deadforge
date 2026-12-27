@@ -887,8 +887,11 @@ dependencies = [
 name = "dl-preview"
 version = "0.2.0"
 dependencies = [
+ "crc32fast",
  "dl-material",
  "dl-model",
+ "dl-vfx",
+ "dl-workspace",
  "gltf",
  "half",
  "image",

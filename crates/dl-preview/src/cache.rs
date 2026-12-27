@@ -1,0 +1,721 @@
+//! Pictures and ready-made models of the whole game, kept on disk so they show at once.
+//!
+//! Each item is kept with the game files it was made from and their checksums. It is only used
+//! when those files are still the same, so a game update, a mod that replaces one of them or an
+//! edit never shows an old picture.
+
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::ops::ControlFlow;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::Duration;
+
+use dl_workspace::View;
+use s2_vpk::Layers;
+use serde::{Deserialize, Serialize};
+
+use crate::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
+
+mod store;
+#[cfg(test)]
+mod tests;
+use store::{Deps, Store, Writer};
+
+/// Width, height, the texture's own width and height, and its sprite frames.
+pub type PicMeta = (u32, u32, u32, u32, Option<Vec<SheetSequence>>);
+
+/// What a picture's name starts with. `t:` was used while the frames had no times.
+const PICTURE: &str = "t2:";
+/// A model, the drawing of one, and a picture on one.
+const MODEL: &str = "m9:";
+const DRAWING: &str = "d8:";
+const IMAGE: &str = "i3:";
+
+#[derive(Debug)]
+pub enum CacheError {
+    Write(std::io::Error),
+    Tidy(std::io::Error),
+    /// The file or folder, and what went wrong with it.
+    File(String, std::io::Error),
+    Io(std::io::Error),
+    Json(serde_json::Error),
+    /// Another window has the files.
+    Busy,
+    Stopped,
+    NoFolder,
+}
+
+impl CacheError {
+    fn file(what: impl fmt::Display, e: std::io::Error) -> Self {
+        CacheError::File(what.to_string(), e)
+    }
+}
+
+impl fmt::Display for CacheError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CacheError::Write(e) => write!(f, "could not write the cache: {e}"),
+            CacheError::Tidy(e) => write!(f, "could not tidy the cache: {e}"),
+            CacheError::File(what, e) => write!(f, "{what}: {e}"),
+            CacheError::Io(e) => write!(f, "{e}"),
+            CacheError::Json(e) => write!(f, "{e}"),
+            CacheError::Busy => write!(f, "another Deadforge window is already doing this"),
+            CacheError::Stopped => write!(f, "stopped"),
+            CacheError::NoFolder => write!(f, "that folder is not there"),
+        }
+    }
+}
+
+impl std::error::Error for CacheError {}
+
+impl From<std::io::Error> for CacheError {
+    fn from(e: std::io::Error) -> Self {
+        CacheError::Io(e)
+    }
+}
+
+impl From<serde_json::Error> for CacheError {
+    fn from(e: serde_json::Error) -> Self {
+        CacheError::Json(e)
+    }
+}
+
+/// The texture a compiled material shows.
+type ColorTexture = fn(&[u8]) -> Option<String>;
+
+/// What the cache asks the app for.
+#[derive(Clone, Copy)]
+pub struct Host {
+    /// The folder of its settings.
+    pub settings: fn() -> PathBuf,
+    /// The folder it is in when the user picked none.
+    pub folder: fn() -> PathBuf,
+    pub color_texture: ColorTexture,
+}
+
+/// What the user wants kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CacheMode {
+    Off,
+    Pictures,
+    All,
+}
+
+/// A word this version does not know counts as not asked yet, and the folder stays.
+fn known<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<CacheMode>, D::Error> {
+    let word = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(word).ok())
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct Config {
+    /// Missing: not asked yet.
+    #[serde(default, deserialize_with = "known")]
+    mode: Option<CacheMode>,
+    /// The folder it is in, when the user picked one.
+    folder: Option<PathBuf>,
+}
+
+pub struct Cache {
+    host: Host,
+    config: Mutex<Option<Config>>,
+    store: RwLock<Store>,
+    loaded: Mutex<bool>,
+    writer: Mutex<Option<Writer>>,
+    /// Being filled right now.
+    running: Mutex<bool>,
+    /// Rung with `running` when that ends, when it should stop, and when the last item is done.
+    bell: Condvar,
+    stop: AtomicBool,
+    done: AtomicUsize,
+    total: AtomicUsize,
+    error: Mutex<Option<String>>,
+    /// Models still to be drawn (the window does that, it has the graphics card), and what the
+    /// ones it is drawing were made from.
+    to_draw: Mutex<VecDeque<String>>,
+    drawing: Mutex<HashMap<String, Deps>>,
+    game: Mutex<Option<Arc<Layers>>>,
+}
+
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn reading<T>(l: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    l.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn writing<T>(l: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    l.write().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Pictures of model and material textures leave out the alpha channel: it is mostly a mask.
+pub fn opaque(path: &str) -> bool {
+    path.starts_with("materials/") || path.starts_with("models/")
+}
+
+/// A checksum that stays the same between versions (names pictures by what is in them).
+pub fn fnv(b: &[u8]) -> u64 {
+    b.chunks(8).fold(0xcbf2_9ce4_8422_2325u64, |h, c| {
+        let mut w = [0; 8];
+        w[..c.len()].copy_from_slice(c);
+        let h = (h ^ u64::from_le_bytes(w)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        h ^ (h >> 29)
+    })
+}
+
+fn listed(mut names: Vec<String>) -> u32 {
+    names.sort();
+    fnv(names.join("\n").as_bytes()) as u32
+}
+
+/// The checksum of a file, or of which files a folder has (`L:dir|suffix`). 0 when not there.
+fn checksum(l: &Arc<Layers>, path: &str) -> u32 {
+    match path.strip_prefix("L:").and_then(|p| p.split_once('|')) {
+        Some((dir, suffix)) => listed(View::new(l.clone()).list_files(dir, suffix)),
+        None => l.get(path).map_or(0, |(_, e)| e.crc().max(1)),
+    }
+}
+
+/// Reads game files and writes down which ones were asked for.
+struct Recorder {
+    files: View,
+    seen: Mutex<BTreeMap<String, u32>>,
+}
+
+impl Recorder {
+    fn new(l: &Arc<Layers>) -> Self {
+        Self { files: View::new(l.clone()), seen: Default::default() }
+    }
+    fn note(&self, path: &str) {
+        if !held(&self.seen).contains_key(path) {
+            let c = checksum(self.files.layers(), path);
+            held(&self.seen).insert(path.to_string(), c);
+        }
+    }
+    fn deps(self) -> Deps {
+        self.seen.into_inner().unwrap_or_else(PoisonError::into_inner).into_iter().collect()
+    }
+}
+
+impl FileResolver for Recorder {
+    fn resolve(&self, path: &str) -> Option<Vec<u8>> {
+        self.note(path);
+        self.files.current(path).ok().map(Vec::from)
+    }
+}
+
+impl ResourceSource for Recorder {
+    fn list_files(&self, dir: &str, suffix: &str) -> Vec<String> {
+        self.note(&format!("L:{dir}|{suffix}"));
+        self.files.list_files(dir, suffix)
+    }
+    fn contains(&self, path: &str) -> bool {
+        self.note(path);
+        self.files.contains(path)
+    }
+}
+
+/// Let everything else on the computer go first.
+#[cfg(windows)]
+fn step_back() {
+    extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+    }
+    unsafe { SetThreadPriority(GetCurrentThread(), -2) };
+}
+
+fn with_head(head: &impl Serialize, body: &[u8]) -> Option<Vec<u8>> {
+    let h = serde_json::to_vec(head).ok()?;
+    let mut out = (h.len() as u32).to_le_bytes().to_vec();
+    out.extend_from_slice(&h);
+    out.extend_from_slice(body);
+    Some(out)
+}
+
+fn cut_head<T: serde::de::DeserializeOwned>(b: &[u8]) -> Option<(T, &[u8])> {
+    let n = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
+    Some((serde_json::from_slice(b.get(4..4 + n)?).ok()?, &b[4 + n..]))
+}
+
+/// Whether `key` is there and was made from the files as they are now.
+fn is_fresh(s: &Store, key: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> bool {
+    s.deps(key).is_some_and(|deps| deps.iter().all(|(p, c)| checksum(l, p) == *c && !edited(p)))
+}
+
+/// A kept model's details, its mesh and what it was made from.
+fn model_in(s: &Store, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<(SessionSummary, Vec<u8>, Deps)> {
+    let key = format!("{MODEL}{path}");
+    if !is_fresh(s, &key, l, edited) {
+        return None;
+    }
+    let b = s.bytes(&key)?;
+    let (summary, packed) = cut_head(&b)?;
+    Some((summary, glb_pack::join(packed, |name| s.bytes(name))?, s.deps(&key)?.clone()))
+}
+
+/// How a filling ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ended {
+    Done,
+    Stopped,
+    Failed(String),
+}
+
+#[derive(Serialize, Clone)]
+pub struct CacheInfo {
+    /// `null` when the user was not asked yet.
+    mode: Option<CacheMode>,
+    folder: String,
+    /// Bytes it takes now, and bytes free on that drive.
+    bytes: u64,
+    free: Option<u64>,
+    /// Whether the game was found.
+    game: bool,
+    running: bool,
+    done: usize,
+    total: usize,
+    error: Option<String>,
+}
+
+/// A model for the window to draw.
+pub struct ToDraw {
+    pub path: String,
+    pub glb: Vec<u8>,
+}
+
+impl Cache {
+    pub fn new(host: Host) -> Self {
+        Cache {
+            host,
+            config: Default::default(),
+            store: Default::default(),
+            loaded: Default::default(),
+            writer: Default::default(),
+            running: Default::default(),
+            bell: Default::default(),
+            stop: Default::default(),
+            done: Default::default(),
+            total: Default::default(),
+            error: Default::default(),
+            to_draw: Default::default(),
+            drawing: Default::default(),
+            game: Default::default(),
+        }
+    }
+
+    fn config(&self) -> Config {
+        let read = || std::fs::read((self.host.settings)().join("cache.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        held(&self.config).get_or_insert_with(|| read().unwrap_or_default()).clone()
+    }
+
+    fn set_config(&self, f: impl FnOnce(&mut Config)) -> Result<(), CacheError> {
+        let mut c = self.config();
+        f(&mut c);
+        let dir = (self.host.settings)();
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("cache.json"), serde_json::to_vec_pretty(&c)?)?;
+        *held(&self.config) = Some(c);
+        Ok(())
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.config().folder.unwrap_or_else(self.host.folder).join("game cache")
+    }
+
+    /// `game`: whether the game was found.
+    pub fn info(&self, game: bool) -> CacheInfo {
+        let dir = self.dir();
+        CacheInfo {
+            mode: self.config().mode,
+            bytes: store::size(&dir),
+            free: store::free_space(&dir),
+            folder: dir.display().to_string(),
+            game,
+            running: *held(&self.running),
+            done: self.done.load(Relaxed),
+            total: self.total.load(Relaxed),
+            error: held(&self.error).clone(),
+        }
+    }
+
+    /// Choose what to keep.
+    pub fn choose(&self, mode: CacheMode) -> Result<(), CacheError> {
+        self.set_config(|c| c.mode = Some(mode))
+    }
+
+    /// Read the index, once.
+    fn load(&self) {
+        let mut loaded = held(&self.loaded);
+        if !*loaded {
+            *loaded = true;
+            *writing(&self.store) = Store::read(&self.dir());
+        }
+    }
+
+    /// An item, unless it is old. Empty: making it failed, so there is nothing to show.
+    fn get(&self, key: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<Vec<u8>> {
+        self.load();
+        // One lock for both: a tidy in between would move the bytes.
+        let s = reading(&self.store);
+        is_fresh(&s, key, l, edited).then(|| s.bytes(key))?
+    }
+
+    /// A texture's (or a material's) small picture: a PNG or a JPEG.
+    pub fn picture(&self, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<(PicMeta, Vec<u8>)> {
+        let mut b = self.get(&format!("{PICTURE}{path}"), l, edited)?;
+        let (meta, img) = cut_head(&b)?;
+        let head = b.len() - img.len();
+        b.drain(..head);
+        Some((meta, b))
+    }
+
+    /// A model's details and its textured mesh.
+    pub fn model(&self, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<(SessionSummary, Vec<u8>)> {
+        self.load();
+        model_in(&reading(&self.store), path, l, edited).map(|(summary, glb, _)| (summary, glb))
+    }
+
+    /// The picture the window drew of a model (a data URL, empty when it has nothing to show).
+    pub fn drawing(&self, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> bool) -> Option<String> {
+        String::from_utf8(self.get(&format!("{DRAWING}{path}"), l, edited)?).ok()
+    }
+
+    fn put(&self, key: String, bytes: &[u8], deps: Deps) -> Result<(), CacheError> {
+        let mut writer = held(&self.writer);
+        let w = writer.as_mut().ok_or(CacheError::Stopped)?;
+        match w.write(&key, bytes, &deps) {
+            Ok((at, n)) => {
+                writing(&self.store).add(key, at, n, deps);
+                Ok(())
+            }
+            Err(e) => {
+                // The files may hold part of it, so nothing more is written after it.
+                *writer = None;
+                self.fail(&e);
+                Err(e)
+            }
+        }
+    }
+
+    /// Keep a picture of a model, named by what is in it, so models sharing it keep it once.
+    fn put_picture(&self, p: &glb_pack::Picture) -> Option<(String, usize, bool)> {
+        let name = format!("{IMAGE}{:016x}{:08x}{:x}{}", fnv(p.png), crc32fast::hash(p.png), p.png.len(), u8::from(p.alpha));
+        let kept = reading(&self.store).bytes(&name);
+        if let Some(b) = kept {
+            return Some(glb_pack::stored(name, &b));
+        }
+        let b = glb_pack::shrink(p);
+        self.put(name.clone(), &b, Vec::new()).ok()?;
+        Some(glb_pack::stored(name, &b))
+    }
+
+    /// Open the files for writing.
+    fn open_writer(&self) -> Result<(), CacheError> {
+        let dir = self.dir();
+        std::fs::create_dir_all(&dir).map_err(|e| CacheError::file(dir.display(), e))?;
+        let lock = store::lock(&dir)?;
+        // Another window may have filled it since this one read the index.
+        *held(&self.loaded) = false;
+        self.load();
+        let w = Writer::open(&dir, &mut writing(&self.store), lock)?;
+        *held(&self.writer) = Some(w);
+        Ok(())
+    }
+
+    fn make_picture(&self, l: &Arc<Layers>, path: &str) -> Result<(), CacheError> {
+        let src = Recorder::new(l);
+        let made = (|| {
+            let mut bytes = src.resolve(path)?;
+            if path.ends_with(".vmat_c") {
+                bytes = src.resolve(&(self.host.color_texture)(&bytes)?)?;
+            }
+            let (p, _) = crate::texture_small(&bytes, 256, opaque(path)).ok()?;
+            let meta: PicMeta = (p.width, p.height, p.source_width, p.source_height, crate::sprite_sheet(&bytes));
+            with_head(&meta, &p.png)
+        })();
+        self.put(format!("{PICTURE}{path}"), &made.unwrap_or_default(), src.deps())
+    }
+
+    fn make_model(&self, l: &Arc<Layers>, path: &str) -> Result<(), CacheError> {
+        let src = Recorder::new(l);
+        let made = (|| {
+            let s = ModelSession::open_with(&src.resolve(path)?, path, &src, Some(dl_vfx::PARALLEL_MAX_HEAP)).ok()?;
+            let glb = s.glb(&src, 1024).ok()?;
+            with_head(&s.summary(&src), &glb_pack::split(&glb, |p| self.put_picture(p))?)
+        })();
+        self.put(format!("{MODEL}{path}"), &made.unwrap_or_default(), src.deps())
+    }
+
+    fn fail(&self, e: &CacheError) {
+        if !self.stop.swap(true, Relaxed) {
+            *held(&self.error) = Some(e.to_string());
+        }
+        self.bell.notify_all();
+    }
+
+    fn one_done(&self) {
+        self.done.fetch_add(1, Relaxed);
+        if self.over() {
+            self.bell.notify_all();
+        }
+    }
+
+    fn all_done(&self) -> bool {
+        self.done.load(Relaxed) >= self.total.load(Relaxed)
+    }
+
+    fn over(&self) -> bool {
+        self.stop.load(Relaxed) || self.all_done()
+    }
+
+    /// Says that a filling runs, unless one does already. A stop from here on ends it.
+    fn begin(self: &Arc<Self>) -> Option<Running> {
+        let mut running = held(&self.running);
+        if *running {
+            return None;
+        }
+        *running = true;
+        self.stop.store(false, Relaxed);
+        Some(Running(self.clone()))
+    }
+
+    /// Gets ready to make what is missing, with the game that `open` gives. `None` when the user
+    /// wants no cache, or when it is being filled already.
+    pub fn start<E: From<CacheError>>(self: &Arc<Self>, open: impl FnOnce() -> Result<Arc<Layers>, E>) -> Result<Option<Filling>, E> {
+        let all = match self.config().mode {
+            Some(CacheMode::All) => true,
+            Some(CacheMode::Pictures) => false,
+            Some(CacheMode::Off) | None => return Ok(None),
+        };
+        let Some(running) = self.begin() else { return Ok(None) };
+        let game = open()?;
+        self.done.store(0, Relaxed);
+        self.total.store(0, Relaxed);
+        *held(&self.error) = None;
+        self.open_writer()?;
+        *held(&self.game) = Some(game.clone());
+        Ok(Some(Filling { running, game, all }))
+    }
+
+    /// Stops the filling and waits until it has ended. What is done stays.
+    pub fn halt(&self) {
+        let running = held(&self.running);
+        self.stop.store(true, Relaxed);
+        self.bell.notify_all();
+        drop(self.bell.wait_timeout_while(running, Duration::from_secs(60), |running| *running));
+    }
+
+    fn wipe(&self) -> Result<(), CacheError> {
+        self.halt();
+        let dir = self.dir();
+        let ours = if dir.is_dir() { Some(store::lock(&dir)?) } else { None };
+        *writing(&self.store) = Store::default();
+        *held(&self.loaded) = false;
+        store::delete(&dir)?;
+        drop(ours);
+        let _ = std::fs::remove_file(dir.join("in_use"));
+        let _ = std::fs::remove_dir(&dir); // only when nothing else is in it
+        self.done.store(0, Relaxed);
+        self.total.store(0, Relaxed);
+        Ok(())
+    }
+
+    /// Delete everything kept, and don't make it again until asked.
+    pub fn delete(&self) -> Result<(), CacheError> {
+        self.wipe()?;
+        self.set_config(|c| c.mode = Some(CacheMode::Off))
+    }
+
+    /// Keep it in another folder (nothing = the usual place). What was in the old one is deleted.
+    pub fn move_to(&self, folder: Option<&Path>) -> Result<(), CacheError> {
+        if folder.is_some_and(|f| !f.is_dir()) {
+            return Err(CacheError::NoFolder);
+        }
+        self.wipe()?;
+        self.set_config(|c| c.folder = folder.map(|f| f.join("Deadforge")))
+    }
+
+    /// What is missing or old: pictures, models to draw, and models to keep ready.
+    fn missing(&self, l: &Arc<Layers>, all: bool) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let s = reading(&self.store);
+        let old = |kind: &str, p: &str| !is_fresh(&s, &format!("{kind}{p}"), l, &|_| false);
+        let (mut pics, mut draw, mut models) = (vec![], vec![], vec![]);
+        for e in l.top().entries() {
+            let p = e.path();
+            if p.ends_with(".vtex_c") || p.ends_with(".vmat_c") {
+                if old(PICTURE, p) {
+                    pics.push(p.to_owned());
+                }
+            } else if p.ends_with(".vmdl_c") {
+                if old(DRAWING, p) {
+                    draw.push(p.to_owned());
+                }
+                if all && old(MODEL, p) {
+                    models.push(p.to_owned());
+                }
+            }
+        }
+        // Heroes first: they are looked at most.
+        let hero = |p: &String| !(p.contains("/heroes") || p.contains("/hero"));
+        draw.sort_by_key(hero);
+        models.sort_by_key(hero);
+        pics.sort_by_key(|p| !p.starts_with("panorama/"));
+        (pics, draw, models)
+    }
+
+    /// Make everything that is missing. Returns once it is done or stopped.
+    fn fill(&self, l: &Arc<Layers>, all: bool, progress: Told) {
+        let (pics, draw, models) = self.missing(l, all);
+        let every = l.top().entries().iter().map(|e| items_of(e.path(), all)).sum::<usize>();
+        self.done.store(every - (pics.len() + draw.len() + models.len()), Relaxed);
+        self.total.store(every, Relaxed);
+        // A model that is being made is drawn after that, from what was made: much quicker.
+        let coming: HashSet<&String> = models.iter().collect();
+        let (later, now): (Vec<_>, Vec<_>) = draw.into_iter().partition(|p| coming.contains(p));
+        let later: HashSet<_> = later.into_iter().collect();
+        *held(&self.to_draw) = now.into();
+        self.tell(progress);
+        let next = AtomicUsize::new(0);
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        std::thread::scope(|s| {
+            for _ in 0..(cores * 2 / 3).clamp(1, 12) {
+                s.spawn(|| self.make(l, &pics, &models, &later, &next));
+            }
+            // Report while it works, and wait for the models the window draws.
+            s.spawn(|| loop {
+                drop(self.bell.wait_timeout_while(held(&self.running), Duration::from_millis(400), |_| !self.over()));
+                self.tell(progress);
+                if self.over() {
+                    break;
+                }
+            });
+        });
+    }
+
+    fn tell(&self, progress: Told) {
+        if progress(self.done.load(Relaxed), self.total.load(Relaxed)).is_break() && !self.all_done() {
+            self.stop.store(true, Relaxed);
+        }
+    }
+
+    /// One worker: takes the next picture or model until none is left.
+    fn make(&self, l: &Arc<Layers>, pics: &[String], models: &[String], later: &HashSet<String>, next: &AtomicUsize) {
+        step_back();
+        while !self.stop.load(Relaxed) {
+            let i = next.fetch_add(1, Relaxed);
+            let model = i.checked_sub(pics.len()).map(|m| models.get(m));
+            if model == Some(None) {
+                break;
+            }
+            // One broken file must not end it all.
+            let made = catch_unwind(AssertUnwindSafe(|| match model.flatten() {
+                Some(p) => self.make_model(l, p),
+                None => self.make_picture(l, &pics[i]),
+            }));
+            if let Some(p) = model.flatten().filter(|p| later.contains(*p)) {
+                held(&self.to_draw).push_back(p.clone());
+            }
+            match made {
+                Ok(Err(e)) => self.fail(&e),
+                _ => self.one_done(),
+            }
+        }
+    }
+
+    /// The next model the window should draw, or `None` when there is none waiting.
+    pub fn next_to_draw(&self) -> Option<ToDraw> {
+        let l = held(&self.game).clone()?;
+        while !self.stop.load(Relaxed) {
+            let path = held(&self.to_draw).pop_front()?;
+            let kept = model_in(&reading(&self.store), &path, &l, &|_| false);
+            if let Some((_, glb, deps)) = kept {
+                return Some(self.hand_out(path, deps, glb));
+            }
+            let src = Recorder::new(&l);
+            let glb = catch_unwind(AssertUnwindSafe(|| {
+                let s = ModelSession::open(&src.resolve(&path)?, &path, &src).ok()?;
+                s.glb(&src, 256).ok()
+            }));
+            let deps = src.deps();
+            if let Ok(Some(glb)) = glb {
+                return Some(self.hand_out(path, deps, glb));
+            }
+            self.keep_drawing(&path, "", deps);
+        }
+        None
+    }
+
+    fn hand_out(&self, path: String, deps: Deps, glb: Vec<u8>) -> ToDraw {
+        held(&self.drawing).insert(path.clone(), deps);
+        ToDraw { path, glb }
+    }
+
+    /// Keep the picture the window drew of `path` (a data URL; empty when it has nothing to show).
+    pub fn put_drawing(&self, path: &str, picture: &str) {
+        let deps = held(&self.drawing).remove(path);
+        if let Some(deps) = deps {
+            self.keep_drawing(path, picture, deps);
+        }
+    }
+
+    fn keep_drawing(&self, path: &str, picture: &str, deps: Deps) {
+        if let Err(e) = self.put(format!("{DRAWING}{path}"), picture.as_bytes(), deps) {
+            self.fail(&e);
+        }
+        self.one_done();
+    }
+}
+
+/// Hears how many items are done, and of how many. `Break` stops the filling.
+type Told<'a> = &'a (dyn Fn(usize, usize) -> ControlFlow<()> + Sync);
+
+/// How many items the cache keeps of a file.
+fn items_of(path: &str, all: bool) -> usize {
+    if path.ends_with(".vmdl_c") {
+        1 + usize::from(all)
+    } else {
+        usize::from(path.ends_with(".vtex_c") || path.ends_with(".vmat_c"))
+    }
+}
+
+/// The cache while it is filled; no longer so when dropped, after a panic too.
+struct Running(Arc<Cache>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let c = &self.0;
+        held(&c.to_draw).clear();
+        held(&c.drawing).clear();
+        *held(&c.writer) = None;
+        *held(&c.game) = None;
+        *held(&c.running) = false;
+        c.bell.notify_all();
+    }
+}
+
+/// A filling that is ready to run.
+pub struct Filling {
+    running: Running,
+    game: Arc<Layers>,
+    all: bool,
+}
+
+impl Filling {
+    /// Makes what is missing, until it is done, stopped or `progress` breaks it off.
+    pub fn run(self, progress: Told) -> Ended {
+        let c = self.running.0.clone();
+        c.fill(&self.game, self.all, progress);
+        let error = held(&c.error).clone();
+        match error {
+            Some(e) => Ended::Failed(e),
+            None if c.all_done() => Ended::Done,
+            None => Ended::Stopped,
+        }
+    }
+}

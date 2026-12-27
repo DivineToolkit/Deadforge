@@ -9,6 +9,7 @@ use std::fmt;
 use std::io::Cursor;
 
 mod alpha_patch;
+pub mod cache;
 pub use s2_material::alpha::TextureUsers;
 mod equivalent;
 mod glb;

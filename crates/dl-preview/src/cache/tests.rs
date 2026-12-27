@@ -1,0 +1,350 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "a test")]
+
+use super::*;
+use s2_vpk::VpkArchive;
+use std::fs::File;
+use std::io::Write;
+use std::time::Instant;
+
+const HOST: Host = Host { settings: settings_in, folder: settings_in, color_texture: |_| None };
+
+fn settings_in() -> PathBuf {
+    std::env::temp_dir().join(format!("df_cache_home_{}", std::process::id()))
+}
+
+fn vpk(dir: &Path, name: &str, files: &[(&str, &[u8])]) -> VpkArchive {
+    let p = dir.join(name);
+    let files: Vec<(String, Vec<u8>)> = files.iter().map(|(a, b)| (a.to_string(), b.to_vec())).collect();
+    s2_vpk::write_vpk(&p, &files).unwrap();
+    VpkArchive::open(&p).unwrap()
+}
+fn cache_in(dir: &Path) -> Arc<Cache> {
+    let c = Arc::new(Cache::new(HOST));
+    *c.config.lock().unwrap() = Some(Config { mode: Some(CacheMode::All), folder: Some(dir.to_path_buf()) });
+    c
+}
+/// The installed game; `None` without one.
+fn game() -> Option<VpkArchive> {
+    s2_testkit::Corpus::open().map(|c| VpkArchive::open(c.install().game_vpk()).unwrap())
+}
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+#[test]
+fn keeps_items_and_notices_changes() {
+    let d = scratch("df_cache_test");
+    let none = |_: &str| false;
+    let game = || vpk(&d, "game_dir.vpk", &[("a/x.vtex_c", b"one"), ("a/y.vtex_c", b"two")]);
+    let l = Arc::new(Layers::new(game(), None));
+    let c = cache_in(&d);
+    c.open_writer().unwrap();
+    let src = Recorder::new(&l);
+    src.resolve("a/x.vtex_c");
+    src.resolve("a/gone.vtex_c");
+    src.list_files("a", ".vtex_c");
+    c.put("k".into(), b"hello", src.deps()).unwrap();
+    c.put("p".into(), b"plain", vec![]).unwrap();
+    assert_eq!(c.get("k", &l, &none).unwrap(), b"hello");
+    assert!(c.get("k", &l, &|p| p == "a/x.vtex_c").is_none(), "an edited file");
+    assert!(cache_in(&d).open_writer().is_err(), "a second window");
+    *c.writer.lock().unwrap() = None;
+
+    // A crash in the middle of a line, then more items.
+    File::options().append(true).open(d.join("game cache/index.txt")).unwrap().write_all(b"{\"k\":\"br").unwrap();
+    let c = cache_in(&d);
+    c.open_writer().unwrap();
+    c.put("z".into(), b"more", vec![]).unwrap();
+    *c.writer.lock().unwrap() = None;
+    let c = cache_in(&d);
+    for (k, v) in [("k", "hello"), ("p", "plain"), ("z", "more")] {
+        assert_eq!(c.get(k, &l, &none).unwrap(), v.as_bytes());
+    }
+    // A mod that replaces the file, adds the missing one, or adds one to the folder.
+    for f in ["a/x.vtex_c", "a/gone.vtex_c", "a/new.vtex_c"] {
+        let l = Arc::new(Layers::new(vpk(&d, "mod_dir.vpk", &[(f, b"mod")]), Some(game())));
+        assert!(c.get("k", &l, &none).is_none(), "{f}");
+        assert!(c.get("p", &l, &none).is_some());
+    }
+    // What an older version kept is made again.
+    let old = ["t:a/x.vtex_c", "m:a/x.vmdl_c", "d:a/x.vmdl_c", "i:00", "m2:a/x.vmdl_c", "d2:a/x.vmdl_c", "i2:00", "m3:a/x.vmdl_c", "d3:a/x.vmdl_c"];
+    c.open_writer().unwrap();
+    for k in old {
+        c.put(k.into(), b"old", vec![]).unwrap();
+    }
+    *c.writer.lock().unwrap() = None;
+    let c = cache_in(&d);
+    assert!(old.iter().all(|k| c.get(k, &l, &none).is_none()) && c.get("p", &l, &none).is_some());
+    assert_eq!(c.missing(&l, true).0.len(), 2);
+    c.wipe().unwrap();
+    assert!(!d.join("game cache").exists());
+}
+
+#[test]
+fn a_stop_waits_until_the_filling_has_ended() {
+    let d = scratch("df_cache_stop");
+    // A model only the window can draw, and there is none: without a stop this never ends.
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vmdl_c", b"model")]), None));
+    let c = cache_in(&d);
+    c.open_writer().unwrap();
+    let running = c.begin().unwrap();
+    let (told, tell) = std::sync::mpsc::channel();
+    let told = Mutex::new(told);
+    std::thread::scope(|s| {
+        let filling = Filling { running, game: l.clone(), all: false };
+        let ended = s.spawn(|| {
+            filling.run(&|_, _| {
+                let _ = held(&told).send(());
+                ControlFlow::Continue(())
+            })
+        });
+        tell.recv().unwrap();
+        c.halt();
+        assert_eq!(ended.join().unwrap(), Ended::Stopped);
+        assert!(!*held(&c.running) && held(&c.writer).is_none());
+    });
+    assert_eq!((c.done.load(Relaxed), c.total.load(Relaxed)), (0, 1));
+    drop(l);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_stop_while_the_filling_starts_is_not_lost() {
+    let d = scratch("df_cache_early_stop");
+    // Without a stop this never ends: only the window can draw the model.
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vmdl_c", b"model")]), None));
+    let c = cache_in(&d);
+    let running = c.begin().unwrap();
+    assert!(c.begin().is_none());
+    std::thread::scope(|s| {
+        let stopping = s.spawn(|| {
+            let t = Instant::now();
+            c.halt();
+            t.elapsed()
+        });
+        while !c.stop.load(Relaxed) {
+            std::thread::yield_now();
+        }
+        // The game is open only now.
+        c.open_writer().unwrap();
+        let filling = Filling { running, game: l.clone(), all: false };
+        assert_eq!(filling.run(&|_, _| ControlFlow::Continue(())), Ended::Stopped);
+        assert!(stopping.join().unwrap() < Duration::from_secs(30));
+    });
+    assert!(c.begin().is_some() && !c.stop.load(Relaxed), "it can start again");
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_tidy_that_fails_leaves_the_cache_as_it_was() {
+    let d = scratch("df_cache_tidy");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a", b"one")]), None));
+    let get = |c: &Cache| c.get("k", &l, &|_| false);
+    let c = cache_in(&d);
+    c.open_writer().unwrap();
+    c.put("k".into(), b"hello", vec![]).unwrap();
+    *held(&c.writer) = None;
+    // Mostly old data, so it is to be tidied.
+    let folder = d.join("game cache");
+    File::options().write(true).open(folder.join("data.bin")).unwrap().set_len(60 << 20).unwrap();
+    for blocked in ["data.new", "index.new"] {
+        std::fs::create_dir(folder.join(blocked)).unwrap();
+        let c = cache_in(&d);
+        let e = c.open_writer().unwrap_err().to_string();
+        assert!(e.starts_with("could not tidy the cache"), "{e}");
+        assert_eq!(get(&c).unwrap(), b"hello");
+        std::fs::remove_dir(folder.join(blocked)).unwrap();
+        assert!(!folder.join("data.new").exists() && !folder.join("index.new").exists());
+    }
+    // The next time it goes through.
+    let c = cache_in(&d);
+    c.open_writer().unwrap();
+    assert_eq!((get(&c).unwrap(), std::fs::metadata(folder.join("data.bin")).unwrap().len()), (b"hello".to_vec(), 5));
+    drop(c);
+    let c = cache_in(&d);
+    assert_eq!(get(&c).unwrap(), b"hello");
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn nothing_is_written_after_a_failed_write() {
+    let d = scratch("df_cache_full");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a", b"one")]), None));
+    let get = |c: &Cache, k: &str| c.get(k, &l, &|_| false);
+    let c = cache_in(&d);
+    c.open_writer().unwrap();
+    c.put("before".into(), b"here", vec![]).unwrap();
+    // The bytes go in, the line of the index does not.
+    held(&c.writer).as_mut().unwrap().index = File::open(d.join("game cache/index.txt")).unwrap();
+    let e = c.put("cut".into(), b"half", vec![]).unwrap_err().to_string();
+    assert!(e.starts_with("could not write the cache"), "{e}");
+    assert_eq!(c.put("after".into(), b"lost", vec![]).unwrap_err().to_string(), "stopped");
+    assert_eq!(held(&c.error).as_ref(), Some(&e), "the reason stays");
+    let c = cache_in(&d);
+    c.open_writer().unwrap();
+    c.put("next".into(), b"right", vec![]).unwrap();
+    assert_eq!((get(&c, "before").unwrap(), get(&c, "next").unwrap()), (b"here".to_vec(), b"right".to_vec()));
+    assert!(get(&c, "cut").is_none() && get(&c, "after").is_none());
+    drop(c);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+/// Small pictures made the quick way look like the ones made from the full texture.
+#[test]
+#[ignore = "reads the installed game"]
+fn quick_pictures_look_the_same() {
+    let Some(v) = game() else { return };
+    let l = Arc::new(Layers::new(v, None));
+    let (mut quick, mut slow, mut n, mut off) = (0f64, 0f64, 0, vec![]);
+    for p in l.top().entries().iter().map(|e| e.path()).filter(|p| p.ends_with(".vtex_c")).step_by(61) {
+        let b = l.read(p).unwrap();
+        let t = Instant::now();
+        let a = crate::texture_small(&b, 256, opaque(p));
+        quick += t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        let z = if opaque(p) { crate::texture_to_png_opaque(&b, 256) } else { crate::texture_to_png(&b, 256) };
+        slow += t.elapsed().as_secs_f64();
+        let (Ok((a, _)), Ok(z)) = (a, z) else { continue };
+        assert_eq!((a.source_width, a.source_height), (z.source_width, z.source_height), "{p}");
+        let d = crate::picture_difference(&a.png, &z.png).unwrap();
+        n += 1;
+        if d > 6.0 {
+            if let Some(dir) = std::env::var_os("DF_DUMP").map(PathBuf::from) {
+                std::fs::write(dir.join(format!("{}_quick.png", off.len())), &a.png).unwrap();
+                std::fs::write(dir.join(format!("{}_full.png", off.len())), &z.png).unwrap();
+            }
+            off.push((d, p.to_owned()));
+        }
+    }
+    off.sort_by(|a, b| b.0.total_cmp(&a.0));
+    println!(
+        "{n} pictures, quick {:.1} ms, full {:.1} ms, {} differ: {:?}",
+        quick / n as f64 * 1e3,
+        slow / n as f64 * 1e3,
+        off.len(),
+        &off[..off.len().min(8)]
+    );
+    assert!(off.len() * 50 < n, "too many look different");
+}
+
+/// The whole game, or every `DF_CACHE_STEP`th file of it, into the folder `DF_CACHE_FILL`.
+#[test]
+#[ignore = "reads the installed game"]
+fn fills_from_the_game() {
+    let Some(dir) = std::env::var_os("DF_CACHE_FILL").map(PathBuf::from) else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let Some(v) = game() else { return };
+    let l = Arc::new(Layers::new(v, None));
+    let c = cache_in(&dir);
+    c.open_writer().unwrap();
+    let t = Instant::now();
+    let (pics, _, models) = c.missing(&l, true);
+    println!("{} pictures and {} models missing ({:?} to see)", pics.len(), models.len(), t.elapsed());
+    let step: usize = std::env::var("DF_CACHE_STEP").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    for (what, list) in [("pictures", &pics), ("models", &models)] {
+        let t = Instant::now();
+        let from = c.writer.lock().unwrap().as_ref().unwrap().end;
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    step_back();
+                    while let Some(p) = list.get(next.fetch_add(step, Relaxed)) {
+                        if what == "models" { c.make_model(&l, p) } else { c.make_picture(&l, p) }.unwrap();
+                    }
+                });
+            }
+        });
+        let end = c.writer.lock().unwrap().as_ref().unwrap().end;
+        println!("{what}: {:.2} GB in {:?}", (end - from) as f64 / 1e9, t.elapsed());
+    }
+    let (mut ok, mut empty, mut live, mut kept, mut worst) = (0, 0, 0f64, 0f64, 0f64);
+    for p in l.top().entries().iter().map(|e| e.path()).filter(|p| p.ends_with(".vmdl_c")).step_by(97) {
+        if !is_fresh(&reading(&c.store), &format!("{MODEL}{p}"), &l, &|_| false) {
+            continue;
+        }
+        let t = Instant::now();
+        let Some((sum, glb)) = c.model(p, &l, &|_| false) else {
+            empty += 1;
+            continue;
+        };
+        let k = t.elapsed().as_secs_f64();
+        (kept, worst) = (kept + k, worst.max(k));
+        let t = Instant::now();
+        let src = Recorder::new(&l);
+        let s = ModelSession::open(&l.read(p).unwrap(), p, &src).unwrap();
+        let (sum2, glb2) = (s.summary(&src), s.glb(&src, 1024).unwrap());
+        live += t.elapsed().as_secs_f64();
+        assert_eq!(serde_json::to_string(&sum).unwrap(), serde_json::to_string(&sum2).unwrap(), "{p}");
+        assert_eq!(u32::from_le_bytes(glb[8..12].try_into().unwrap()) as usize, glb.len());
+        assert!(glb.len() <= glb2.len() + 4096, "{p}: {} {}", glb.len(), glb2.len());
+        ok += 1;
+    }
+    println!(
+        "{ok} models checked, {empty} empty; made live {:.0} ms, kept {:.1} ms (slowest {:.0} ms)",
+        live / ok as f64 * 1e3,
+        kept / ok as f64 * 1e3,
+        worst * 1e3
+    );
+}
+
+#[test]
+fn a_filling_ends_as_done_failed_or_stopped() {
+    let d = scratch("df_cache_ends");
+    // Neither reads as a texture, so each is kept as nothing to show.
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vtex_c", b"one"), ("a/y.vtex_c", b"two")]), None));
+    let start = |c: &Arc<Cache>| c.start(|| Ok::<_, CacheError>(l.clone())).unwrap();
+    let go_on = |_, _| ControlFlow::Continue(());
+
+    let c = cache_in(&d);
+    let filling = start(&c).unwrap();
+    assert!(start(&c).is_none(), "it is being filled");
+    assert_eq!(filling.run(&go_on), Ended::Done);
+    assert_eq!((c.done.load(Relaxed), c.total.load(Relaxed)), (2, 2));
+    // Nothing is missing now, and a break then is no stop.
+    assert_eq!(start(&c).unwrap().run(&|_, _| ControlFlow::Break(())), Ended::Done);
+
+    c.wipe().unwrap();
+    let filling = start(&c).unwrap();
+    held(&c.writer).as_mut().unwrap().index = File::open(d.join("game cache/index.txt")).unwrap();
+    assert!(matches!(filling.run(&go_on), Ended::Failed(e) if e.starts_with("could not write the cache")));
+
+    c.wipe().unwrap();
+    assert_eq!(start(&c).unwrap().run(&|_, _| ControlFlow::Break(())), Ended::Stopped);
+    assert!(!*held(&c.running) && held(&c.writer).is_none());
+
+    // A game that does not open leaves it ready for the next start.
+    let e = c.start(|| Err(CacheError::Stopped)).err().unwrap();
+    assert_eq!(e.to_string(), "stopped");
+    assert!(start(&c).is_some());
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_choice_and_the_folder_are_kept() {
+    let c = Arc::new(Cache::new(HOST));
+    assert!(c.start(|| -> Result<_, CacheError> { panic!("not asked for") }).unwrap().is_none());
+    c.choose(CacheMode::Pictures).unwrap();
+    assert_eq!(Cache::new(HOST).info(true).mode, Some(CacheMode::Pictures));
+    assert_eq!(c.move_to(Some(&settings_in().join("gone"))).unwrap_err().to_string(), "that folder is not there");
+    let d = scratch("df_cache_moved");
+    c.move_to(Some(&d)).unwrap();
+    assert_eq!(c.dir(), d.join("Deadforge").join("game cache"));
+    c.delete().unwrap();
+    let kept = std::fs::read_to_string(settings_in().join("cache.json")).unwrap();
+    assert!(kept.contains(r#""mode": "off""#), "{kept}");
+    // A choice of another version.
+    std::fs::write(settings_in().join("cache.json"), r#"{"mode":"some","folder":"C:/x"}"#).unwrap();
+    let other = Cache::new(HOST).config();
+    assert_eq!((other.mode, other.folder), (None, Some("C:/x".into())));
+    c.set_config(|_| ()).unwrap();
+    assert_eq!(Cache::new(HOST).info(false).mode, Some(CacheMode::Off));
+    std::fs::remove_dir_all(settings_in()).unwrap();
+    std::fs::remove_dir_all(&d).unwrap();
+}
