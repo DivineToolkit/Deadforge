@@ -1262,3 +1262,16 @@ fn reverting_every_animation_runs_off_the_window_thread() {
     h.call("anim_revert", json!({ "graph": null })).ok();
     assert_ne!(held(&ran).expect("the revert wrote nothing"), std::thread::current().id());
 }
+
+#[test]
+fn a_broken_events_file_in_the_mod_is_named_and_nothing_changes() {
+    let f = Files::new();
+    let h = Harness::new();
+    let path = f.0.join("mods").join("broken_dir.vpk");
+    s2_vpk::write_vpk(&path, &[("soundevents/broken.vsndevts_c".to_string(), b"junk".to_vec())]).unwrap();
+    open(&h, &f, &path);
+    let e = error(h.call("voice_mute_clips", json!({ "clips": [LINE], "mute": true })));
+    assert!(e.starts_with("soundevents/broken.vsndevts_c in the open mod is broken"), "{e}");
+    assert!(e.contains("Nothing was changed") && e.contains("Repair that file"), "{e}");
+    assert_eq!(h.call("edit_state", json!({})).ok()["edits"], 0);
+}

@@ -1481,7 +1481,9 @@ fn rebuild_events(e: &mut Edits, layers: &Layers, file: &str) -> Result<(), Stri
 /// Rebuilds the events files that name any of `clips`; refuses when one of them cannot be read or rebuilt.
 fn sync_voice_events(e: &mut Edits, layers: &Layers, map: &EventsMap, clips: &Clips) -> Result<(), String> {
     if let Some(u) = map.unreadable_naming(clips).next() {
-        return Err(format!("{}: {}", u.file, u.why));
+        let (of, how) =
+            if layers.top().get(&u.file).is_some() { ("the open mod", " Repair that file in the mod, then try again.") } else { ("the game's files", "") };
+        return Err(format!("{} in {of} is broken, so this voice change cannot be made. Nothing was changed.{how} ({})", u.file, u.why));
     }
     map.files_naming(clips).into_iter().try_for_each(|file| rebuild_events(e, layers, file))
 }
@@ -4837,7 +4839,7 @@ mod store_tests {
         let mut e = Edits::default();
         e.voice_edits.insert(A.into(), Blob::from(clip(1, 22050, -1)));
         let err = sync_voice_events(&mut e, &layers, &index, &[A.to_string()].into()).unwrap_err();
-        assert!(err.starts_with("soundevents/vo/hero_a.vsndevts_c: "), "{err}");
+        assert!(err.starts_with("soundevents/vo/hero_a.vsndevts_c in "), "{err}");
         assert!(e.voice_events.is_empty());
     }
 
