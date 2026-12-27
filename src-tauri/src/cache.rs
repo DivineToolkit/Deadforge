@@ -16,7 +16,8 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::Duration;
 use tauri::{Emitter, State};
 
 type Deps = Vec<(String, u32)>;
@@ -81,7 +82,9 @@ pub struct Cache {
     loaded: Mutex<bool>,
     writer: Mutex<Option<Writer>>,
     /// Being filled right now.
-    running: AtomicBool,
+    running: Mutex<bool>,
+    /// Rung with `running` when that ends, when it should stop, and when the last item is done.
+    bell: Condvar,
     stop: AtomicBool,
     done: AtomicUsize,
     total: AtomicUsize,
@@ -420,6 +423,23 @@ impl Cache {
         if !self.stop.swap(true, Relaxed) {
             *held(&self.error) = Some(e);
         }
+        self.bell.notify_all();
+    }
+
+    fn one_done(&self) {
+        self.done.fetch_add(1, Relaxed);
+        if self.over() {
+            self.bell.notify_all();
+        }
+    }
+
+    fn over(&self) -> bool {
+        self.stop.load(Relaxed) || self.done.load(Relaxed) >= self.total.load(Relaxed)
+    }
+
+    fn ended(&self) {
+        *held(&self.running) = false;
+        self.bell.notify_all();
     }
 
     /// What is missing or old: pictures, models to draw, and models to keep ready.
@@ -491,18 +511,16 @@ impl Cache {
                         match r {
                             Ok(None) => break,
                             Ok(Some(Err(e))) => self.fail(e),
-                            _ => {
-                                self.done.fetch_add(1, Relaxed);
-                            }
+                            _ => self.one_done(),
                         }
                     }
                 });
             }
             // Report while it works, and wait for the models the window draws.
             s.spawn(|| loop {
-                std::thread::sleep(std::time::Duration::from_millis(400));
+                drop(self.bell.wait_timeout_while(held(&self.running), Duration::from_millis(400), |_| !self.over()));
                 progress();
-                if self.stop.load(Relaxed) || self.done.load(Relaxed) >= self.total.load(Relaxed) {
+                if self.over() {
                     break;
                 }
             });
@@ -535,7 +553,7 @@ fn info(c: &Cache) -> CacheInfo {
         free: free_space(&dir),
         folder: dir.display().to_string(),
         game: super::extra::game_pak().is_some(),
-        running: c.running.load(Relaxed),
+        running: *held(&c.running),
         done: c.done.load(Relaxed),
         total: c.total.load(Relaxed),
         error: held(&c.error).clone(),
@@ -563,7 +581,7 @@ pub fn cache_start<R: tauri::Runtime>(app: tauri::AppHandle<R>, mode: Option<Str
         Some("pictures") => false,
         _ => return Ok(info(&c)),
     };
-    if c.running.swap(true, Relaxed) {
+    if std::mem::replace(&mut *held(&c.running), true) {
         return Ok(info(&c));
     }
     let ready = (|| {
@@ -579,34 +597,39 @@ pub fn cache_start<R: tauri::Runtime>(app: tauri::AppHandle<R>, mode: Option<Str
     let l = match ready {
         Ok(l) => l,
         Err(e) => {
-            c.running.store(false, Relaxed);
+            c.ended();
             return Err(e);
         }
     };
     *held(&c.game) = Some(l.clone());
     let now = info(&c);
     std::thread::spawn(move || {
+        let filling = Filling(&c);
         c.fill(&l, all, &|| {
             let _ = app.emit("game-cache", info(&c));
         });
-        held(&c.to_draw).clear();
-        held(&c.drawing).clear();
-        *held(&c.writer) = None;
-        *held(&c.game) = None;
-        c.running.store(false, Relaxed);
+        drop(filling);
         let _ = app.emit("game-cache", info(&c));
     });
     Ok(now)
 }
 
+/// The cache while it is filled; no longer so when dropped, after a panic too.
+struct Filling<'a>(&'a Cache);
+impl Drop for Filling<'_> {
+    fn drop(&mut self) {
+        held(&self.0.to_draw).clear();
+        held(&self.0.drawing).clear();
+        *held(&self.0.writer) = None;
+        *held(&self.0.game) = None;
+        self.0.ended();
+    }
+}
+
 fn halt(c: &Cache) {
     c.stop.store(true, Relaxed);
-    for _ in 0..1200 {
-        if !c.running.load(Relaxed) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
+    c.bell.notify_all();
+    drop(c.bell.wait_timeout_while(held(&c.running), Duration::from_secs(60), |running| *running));
 }
 
 /// Stop for now. What is done stays; it goes on from there next time.
@@ -690,7 +713,7 @@ pub fn cache_model_next(state: State<AppState>) -> tauri::ipc::Response {
         if let Err(e) = c.put(format!("{DRAWING}{path}"), &[], deps) {
             c.fail(e);
         }
-        c.done.fetch_add(1, Relaxed);
+        c.one_done();
     }
     tauri::ipc::Response::new(vec![])
 }
@@ -703,7 +726,7 @@ pub fn cache_model_put(path: String, picture: String, state: State<AppState>) {
     if let Err(e) = c.put(format!("{DRAWING}{path}"), picture.as_bytes(), deps) {
         c.fail(e);
     }
-    c.done.fetch_add(1, Relaxed);
+    c.one_done();
 }
 
 /// The kept picture of a model (a data URL, empty when it has nothing to show), if there is one.
@@ -789,6 +812,30 @@ mod tests {
         assert_eq!(c.missing(&l, true).0.len(), 2);
         wipe(&c).unwrap();
         assert!(!d.join("game cache").exists());
+    }
+
+    #[test]
+    fn a_stop_waits_until_the_filling_has_ended() {
+        let d = scratch("df_cache_stop");
+        // A model only the window can draw, and there is none: without a stop this never ends.
+        let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vmdl_c", b"model")]), None));
+        let c = cache_in(&d);
+        c.open_writer().unwrap();
+        *held(&c.running) = true;
+        let (told, tell) = std::sync::mpsc::channel();
+        let told = Mutex::new(told);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _filling = Filling(&c);
+                c.fill(&l, false, &|| drop(held(&told).send(())));
+            });
+            tell.recv().unwrap();
+            halt(&c);
+            assert!(!*held(&c.running) && held(&c.writer).is_none());
+        });
+        assert_eq!((c.done.load(Relaxed), c.total.load(Relaxed)), (0, 1));
+        drop(l);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
