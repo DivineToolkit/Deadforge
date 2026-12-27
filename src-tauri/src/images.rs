@@ -2,6 +2,7 @@
 
 use std::sync::Mutex;
 
+#[cfg(test)]
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_images::picture::{self, TexturePreview};
 use dl_images::ImageError;
@@ -183,6 +184,7 @@ pub fn is_url(url: &str) -> bool {
     url.starts_with(BASE)
 }
 
+#[cfg(test)]
 pub fn data_url(picture: &[u8]) -> String {
     format!("data:{};base64,{}", kind(picture), STANDARD.encode(picture))
 }
