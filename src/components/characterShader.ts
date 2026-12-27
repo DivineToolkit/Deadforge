@@ -312,12 +312,9 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
 }
 
 // Glass takes no light of its own: it shows the picture behind it, bent and blurred, through its colour, deeper towards its
-// edges. Only its nearest wall is seen, and only what glass covers counts. Where nothing is behind there is only light, as in an empty room.
+// edges. A back wall is in that picture already: in play two walls tint twice. Only what glass covers counts, and where
+// nothing is behind there is only light, as in an empty room.
 const GLASS = (map: boolean) => `
-  #ifdef FLIP_SIDED
-    // Always so, but a program that never writes a colour is an error.
-    if (gl_FragCoord.w > 0.0) discard;
-  #endif
   #ifdef USE_TRANSMISSION
     material.transmissionAlpha = 1.0;
     float dfNear = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);

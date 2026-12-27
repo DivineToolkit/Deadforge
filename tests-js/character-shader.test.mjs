@@ -172,7 +172,7 @@ test("glass has no outline", async () => {
   effect.dispose();
 });
 
-test("glass shows only what glass covers, else the place itself, and never its own back", async () => {
+test("glass shows only what glass covers, else the place itself", async () => {
   const { shader } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {}, { transmission: 0.9 }, MeshPhysicalMaterial);
   const text = shader.fragmentShader;
   assert.equal(shader.uniforms.dfCover, cover.dfCover);
@@ -180,7 +180,8 @@ test("glass shows only what glass covers, else the place itself, and never its o
   assert.equal(text.split("texture2D(dfCover, dfSpot).r < 1.0").length, 10);
   assert.equal(text.split("textureLod(transmissionSamplerMap").length, 11);
   assert.match(text, /dfHits > 0\.0 \? dfSum \/ dfHits : textureLod\(transmissionSamplerMap, gl_FragCoord\.xy \/ dfScreen, 0\.0\)/);
-  assert.match(text, /#ifdef FLIP_SIDED\s[^#]*discard;/);
+  // Two walls tint twice in play.
+  assert.doesNotMatch(text, /#ifdef FLIP_SIDED\s[^#]*discard/);
 });
 
 test("only shown glass is measured as glass", async () => {
