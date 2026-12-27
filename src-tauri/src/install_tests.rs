@@ -3115,3 +3115,72 @@ fn saves_another_window_has_where_a_mod_moves_to_are_left_alone() {
     assert!(e.contains("but not its saved changes") && e.contains("another Deadforge"), "{e}");
     assert_eq!((crate::saves::count(&old), new.join("manifest.json").exists()), (Some(1), false));
 }
+
+#[test]
+fn a_switch_takes_the_first_number_with_no_file_at_all() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (_, bytes) = downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    let there = ["PAK02_dir.vpk", "pak01_000.vpk", "pak05_000.vpk"];
+    for n in there {
+        std::fs::write(off.join(n), n).unwrap();
+    }
+    assert_eq!(toggle(&Harness::new(), &f, "pak05_dir.vpk", false), "_disabled/pak03_dir.vpk");
+    assert!(std::fs::read(off.join("pak03_dir.vpk")).unwrap() == bytes);
+    assert!(there.iter().all(|n| std::fs::read(off.join(n)).unwrap() == n.as_bytes()));
+}
+
+#[test]
+fn a_switch_without_a_free_number_moves_nothing() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    downloaded(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    for n in 1..=99 {
+        std::fs::write(off.join(format!("pak{n:02}_dir.vpk")), b"another mod").unwrap();
+    }
+    let before = all_files(&f);
+    let e = error(Harness::new().call("library_toggle", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "enable": false })));
+    assert_eq!((e.as_str(), all_files(&f)), ("no free pak number left", before));
+}
+
+#[test]
+fn a_zip_that_fails_leaves_the_older_one() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    in_parts(&f, "pak05_dir.vpk");
+    let out = f.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let zip = out.join("mod.zip");
+    std::fs::write(&zip, b"old").unwrap();
+    use std::os::windows::fs::OpenOptionsExt;
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(f.addons().join("pak05_000.vpk")).unwrap();
+    let export = || Harness::new().call("library_export", json!({ "dir": f.addons(), "id": "pak05_dir.vpk", "output": zip }));
+    let e = error(export());
+    assert!(e.starts_with("pak05_000.vpk: "), "{e}");
+    assert_eq!((std::fs::read(&zip).unwrap(), std::fs::read_dir(&out).unwrap().count()), (b"old".to_vec(), 1));
+    drop(lock);
+    let size = export().ok().as_u64().unwrap();
+    assert_eq!((std::fs::metadata(&zip).unwrap().len(), std::fs::read_dir(&out).unwrap().count()), (size, 1));
+}
+
+#[test]
+fn the_library_calls_no_mod_torn_while_files_are_moved() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    in_parts(&f, "pak05_dir.vpk");
+    let off = f.addons().join("_disabled");
+    std::fs::create_dir_all(&off).unwrap();
+    std::fs::rename(f.addons().join("pak05_000.vpk"), off.join("pak05_000.vpk")).unwrap();
+    let h = Harness::new();
+    let scan = || h.call("library_scan", json!({ "gameVpk": f.game_vpk() })).ok()["paks"][0].clone();
+    let state = h.state();
+    let moving = held(&state.files);
+    let seen = scan();
+    assert_eq!((&seen["id"], seen.get("torn")), (&json!("pak05_dir.vpk"), None));
+    drop(moving);
+    assert_eq!(scan()["torn"]["ready"], true);
+}
