@@ -359,7 +359,7 @@ pub async fn images_save<R: Runtime>(app: AppHandle<R>, paths: Vec<String>, dir:
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::command_golden::harness::{Harness, Reply};
     use crate::creator_tests::{error, open, Files};
@@ -371,7 +371,7 @@ mod tests {
     use tauri::Listener;
 
     /// Stops the work when this many files are done.
-    struct StopAt(usize);
+    pub(crate) struct StopAt(pub(crate) usize);
 
     impl Progress for StopAt {
         fn step(&self, done: usize, _: usize, _: &str) -> ControlFlow<()> {
@@ -410,7 +410,7 @@ mod tests {
     }
 
     /// Calls `cmd` and gives its reply and the `job` events of it; with `cancel` the page cancels at the first.
-    fn job_of(h: &Harness, cmd: &str, args: Value, cancel: bool) -> (Reply, Vec<Value>) {
+    pub(crate) fn job_of(h: &Harness, cmd: &str, args: Value, cancel: bool) -> (Reply, Vec<Value>) {
         let events: Arc<Mutex<Vec<Value>>> = Arc::default();
         let (sink, app) = (events.clone(), h.window());
         let id = h.window().listen_any("job", move |e| {
@@ -429,13 +429,13 @@ mod tests {
     }
 
     /// The last event as (done, total, outcome).
-    fn ended(events: &[Value]) -> (u64, u64, &str) {
+    pub(crate) fn ended(events: &[Value]) -> (u64, u64, &str) {
         let e = events.last().unwrap();
         assert_eq!(e["over"], true);
         (e["done"].as_u64().unwrap(), e["total"].as_u64().unwrap(), e["outcome"].as_str().unwrap())
     }
 
-    fn names(d: &Path) -> Vec<String> {
+    pub(crate) fn names(d: &Path) -> Vec<String> {
         let mut n: Vec<_> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         n.sort();
         n

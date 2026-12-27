@@ -340,6 +340,7 @@ fn clean(imports: &Path) {
 
 /// Writes `files` (name, content) into the zip `out` as they are, a piece at a time: VPK data barely compresses.
 /// Gives the size of the zip.
+#[cfg(test)]
 pub fn write<R: Read>(out: &Path, files: impl IntoIterator<Item = Result<(String, R), String>>) -> Result<u64, String> {
     write_watched(out, files, || Ok(()))
 }

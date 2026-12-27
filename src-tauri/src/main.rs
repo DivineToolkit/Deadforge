@@ -72,7 +72,7 @@ use install::{addons_dir, deadlock_running, is_pak_name, stamp, Packed, Stamp};
 #[cfg(test)]
 use install::{keep_backup, write_pack, FAIL_READBACK};
 #[cfg(test)]
-use library::{follow, library_export};
+use library::follow;
 #[cfg(test)]
 use models::{clear_for_swap, drop_built_on, resync_dropped, Dropped};
 #[cfg(test)]

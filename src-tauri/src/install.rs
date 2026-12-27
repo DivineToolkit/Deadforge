@@ -11,9 +11,9 @@ use super::effect_names::Omit;
 use super::error::{AppError, ErrorKind};
 use super::game::{mark, Mark};
 use super::jobs::Progress;
-use super::{backups, effect_copy, effect_names, extra, held, is_same_file, is_zero, jobs, modzip, open_archive, saves, stock, AppState, EditCounts};
 #[cfg(test)]
-use super::{library_export, seams};
+use super::seams;
+use super::{backups, effect_copy, effect_names, extra, held, is_same_file, is_zero, jobs, modzip, open_archive, saves, stock, AppState, EditCounts};
 
 #[derive(Serialize)]
 pub(crate) struct PackResult {
@@ -668,19 +668,6 @@ mod gameinfo_tests {
         for bad in ["pak00_dir.vpk", "pak123_dir.vpk", "pakxx_dir.vpk"] {
             assert!(super::dmm_pak_name(Some(bad.into())).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn a_library_zip_is_only_made_of_a_pak_the_game_mounts() {
-        let dir = std::env::temp_dir().join(format!("deadforge-libzip-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for n in ["mod_dir.vpk", "pak00_dir.vpk"] {
-            std::fs::write(dir.join(n), b"x").unwrap();
-            let out = dir.join("out.zip");
-            let r = super::library_export(dir.display().to_string(), n.into(), out.display().to_string());
-            assert!(r.is_err(), "{n}: {r:?}");
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
