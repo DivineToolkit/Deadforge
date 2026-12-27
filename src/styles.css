@@ -1749,7 +1749,8 @@ html[data-layout="rail"] .side-tools .side-more { display: none; }
 .ui-acts { flex-wrap: wrap; } .ui-acts button { white-space: nowrap; }
 .ex2-hero.all .ex2-portrait { display: grid; place-items: center; }
 /* the folder path stays readable in a small window */
-@media (max-width: 1180px) { .crumbs { flex-wrap: wrap; row-gap: 4px; height: auto; } }
+/* The tools take a line of their own before the path is cut short. */
+.crumbs { flex-wrap: wrap; row-gap: 4px; height: auto; }
 
 /* preloading the game */
 .gc-icon { color: var(--lilac); }

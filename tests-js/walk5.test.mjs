@@ -44,3 +44,9 @@ test("a cancel a page notes is not said again by the strip", () => {
     for (const kind of kinds) assert.match(source(file), new RegExp(`wasCancelled\\(e\\)\\)[^;]*noted\\("${kind}"\\)`), `${file} ${kind}`);
   assert.deepEqual(unsaid(run([ev(1, "export", "cancelled")]), "export"), []);
 });
+
+test("the browser's path is not squeezed by the tools beside it, at any width", () => {
+  const css = source("styles.css");
+  assert.ok(css.lastIndexOf(".crumbs { flex-wrap: wrap; row-gap: 4px;") > css.lastIndexOf(".crumbs { flex-wrap: nowrap;"));
+  assert.doesNotMatch(css, /@media[^{]*\{ \.crumbs \{ flex-wrap: wrap;/);
+});
