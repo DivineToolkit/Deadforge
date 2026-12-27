@@ -179,7 +179,6 @@ pub fn thumbnails() -> &'static Pool {
 }
 
 /// Runs file or decode work off the threads that answer the page.
-#[cfg_attr(not(test), expect(dead_code, reason = "used as commands are converted"))]
 pub async fn run_blocking<T: Send + 'static, E: Into<AppError> + Send + 'static>(f: impl FnOnce() -> Result<T, E> + Send + 'static) -> Result<T, AppError> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(broke)?.map_err(Into::into)
 }

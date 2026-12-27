@@ -637,6 +637,7 @@ dependencies = [
  "dl-effect",
  "dl-effect-edit",
  "dl-game",
+ "dl-heroes",
  "dl-images",
  "dl-model",
  "dl-preview",
@@ -665,8 +666,6 @@ dependencies = [
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
- "ttf-parser",
- "usvg",
 ]
 
 [[package]]
