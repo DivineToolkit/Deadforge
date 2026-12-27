@@ -337,6 +337,74 @@ fn clean(imports: &Path) {
     }
 }
 
+/// Writes `files` (name, content) into the zip `out` as they are, a piece at a time: VPK data barely compresses.
+/// Gives the size of the zip.
+pub fn write<R: Read>(out: &Path, files: impl IntoIterator<Item = Result<(String, R), String>>) -> Result<u64, String> {
+    // An older zip of that name stays whole until the new one is.
+    let tmp = out.with_file_name(format!("{}.writing", out.file_name().unwrap_or_default().to_string_lossy()));
+    let said = |e: std::io::Error| format!("{}: {e}", out.display());
+    let made = (|| {
+        let mut z = std::io::BufWriter::new(File::create(&tmp).map_err(said)?);
+        let size = store(&mut z, files, MOST, said)?;
+        z.flush().map_err(said)?;
+        drop(z);
+        std::fs::rename(&tmp, out).map_err(said)?;
+        Ok(size)
+    })();
+    if made.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    made
+}
+
+fn store<R: Read>(
+    z: &mut (impl Write + Seek),
+    files: impl IntoIterator<Item = Result<(String, R), String>>,
+    most: u64,
+    said: impl Fn(std::io::Error) -> String,
+) -> Result<u64, String> {
+    let (mut list, mut count, mut at) = (Vec::new(), 0u16, 0u64);
+    let mut piece = vec![0; 1 << 20];
+    for file in files {
+        let (name, mut from) = file?;
+        let head = at;
+        // Version 2.0, UTF-8 names, not compressed, 2026-01-01 00:00; checksum and sizes follow once they are known.
+        let mut same = Vec::new();
+        for v in [20u16, 0x0800, 0, 0, (2026 - 1980) << 9 | 1 << 5 | 1] {
+            same.extend(v.to_le_bytes());
+        }
+        let long = u16::try_from(name.len()).map_err(|_| format!("{name}: the name is too long for a zip"))?.to_le_bytes();
+        z.write_all(&[&0x0403_4b50u32.to_le_bytes()[..], &same, &[0; 12], &long, &[0; 2], name.as_bytes()].concat()).map_err(&said)?;
+        at += 30 + name.len() as u64;
+        let (mut size, mut crc) = (0u64, crc32fast::Hasher::new());
+        loop {
+            let n = match from.read(&mut piece) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("{name}: {e}")),
+            };
+            size += n as u64;
+            if at + size >= most {
+                return Err("the mod is too big for a zip (over 4 GB)".into());
+            }
+            crc.update(&piece[..n]);
+            z.write_all(&piece[..n]).map_err(&said)?;
+        }
+        at += size;
+        let size = (size as u32).to_le_bytes();
+        let sums = [crc.finalize().to_le_bytes(), size, size].concat();
+        z.seek(SeekFrom::Start(head + 14)).and_then(|_| z.write_all(&sums)).and_then(|()| z.seek(SeekFrom::Start(at))).map_err(&said)?;
+        let head = (head as u32).to_le_bytes();
+        list.extend([&0x0201_4b50u32.to_le_bytes()[..], &20u16.to_le_bytes(), &same, &sums, &long, &[0; 12], &head, name.as_bytes()].concat());
+        count = count.checked_add(1).ok_or("the mod has too many files for a zip")?;
+    }
+    let (count, size, start) = (count.to_le_bytes(), (list.len() as u32).to_le_bytes(), (at as u32).to_le_bytes());
+    let end = [&0x0605_4b50u32.to_le_bytes()[..], &[0; 4], &count, &count, &size, &start, &[0; 2]].concat();
+    z.write_all(&list).and_then(|()| z.write_all(&end)).map_err(&said)?;
+    Ok(at + (list.len() + end.len()) as u64)
+}
+
 /// At start, before anything is open here.
 pub fn clean_up() {
     clean(&super::extra::data_for(Path::new("")).join(IMPORTS));
@@ -352,8 +420,7 @@ mod tests {
 
     fn zip_of(f: &Files, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let p = f.0.join("mods").join(name);
-        let files: Vec<(String, Vec<u8>)> = files.iter().map(|(n, b)| (n.to_string(), b.to_vec())).collect();
-        crate::write_stored_zip(&p, &files).unwrap();
+        write(&p, files.iter().map(|(n, b)| Ok((n.to_string(), *b)))).unwrap();
         p
     }
 
@@ -370,6 +437,40 @@ mod tests {
     fn opened(h: &Harness) -> (PathBuf, Vec<u8>) {
         let l = crate::open_archive(&h.state()).unwrap();
         (l.top().dir_path().to_path_buf(), l.read("a.txt").unwrap())
+    }
+
+    #[test]
+    fn a_zip_is_written_byte_for_byte_as_before() {
+        let files: [(&str, &[u8]); 2] = [("pak01_dir.vpk", b"hello vpk"), ("p\u{e4}k02_dir.vpk", b"")];
+        let mut z = Cursor::new(Vec::new());
+        let n = store(&mut z, files.map(|(n, b)| Ok((n.to_string(), b))), MOST, |e| e.to_string()).unwrap();
+        let z = z.into_inner();
+        assert_eq!((n, z.len(), crc32fast::hash(&z)), (z.len() as u64, 237, 0x1ee0_ae34));
+    }
+
+    #[test]
+    fn a_zip_over_its_limit_or_with_an_unreadable_file_is_refused() {
+        let put = |files: Vec<Result<(String, &[u8]), String>>| store(&mut Cursor::new(Vec::new()), files, 100, |e| e.to_string());
+        assert!(put(vec![Ok(("a".into(), &[1; 50]))]).is_ok());
+        assert_eq!(put(vec![Ok(("a".into(), &[1; 50])), Ok(("b".into(), &[1; 50]))]).unwrap_err(), "the mod is too big for a zip (over 4 GB)");
+        assert_eq!(put(vec![Ok(("a".into(), &[1; 5])), Err("gone".into())]).unwrap_err(), "gone");
+    }
+
+    #[test]
+    fn a_zip_that_cannot_be_written_leaves_the_old_one() {
+        let d = std::env::temp_dir().join(format!("df-zip-{}", std::process::id()));
+        // The new file cannot be made: a folder holds its name.
+        std::fs::create_dir_all(d.join("mod.zip.writing")).unwrap();
+        let p = d.join("mod.zip");
+        std::fs::write(&p, b"the old zip").unwrap();
+        let put = || write(&p, [Ok(("pak01_dir.vpk".to_string(), &b"hello vpk"[..]))]);
+        assert!(put().is_err());
+        assert_eq!(std::fs::read(&p).unwrap(), b"the old zip");
+        std::fs::remove_dir(d.join("mod.zip.writing")).unwrap();
+        assert_eq!(put().unwrap(), std::fs::metadata(&p).unwrap().len());
+        assert!(write(&p, [Ok(("a".to_string(), &b"x"[..])), Err("gone".to_string())]).is_err());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

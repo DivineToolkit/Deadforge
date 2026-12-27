@@ -2020,66 +2020,6 @@ fn pack_vpk(
     Ok(PackResult { path: output, files, edited, bytes, left_out, unplayed, other_data })
 }
 
-/// A zip holding `files` (name, bytes) without compression (VPK data barely compresses).
-fn write_stored_zip(out: &std::path::Path, files: &[(String, Vec<u8>)]) -> Result<(), String> {
-    let mut z: Vec<u8> = Vec::new();
-    let mut central: Vec<u8> = Vec::new();
-    // DOS date/time: 2026-01-01 00:00.
-    let (time, date) = (0u16, ((2026 - 1980) << 9 | 1 << 5 | 1) as u16);
-    for (name, data) in files {
-        if z.len() as u64 + data.len() as u64 > u32::MAX as u64 {
-            return Err("the mod is too big for a zip (over 4 GB)".into());
-        }
-        let crc = crc32fast::hash(data);
-        let off = z.len() as u32;
-        let n = name.as_bytes();
-        z.extend_from_slice(&0x04034b50u32.to_le_bytes());
-        z.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        z.extend_from_slice(&0x0800u16.to_le_bytes()); // UTF-8 names
-        z.extend_from_slice(&0u16.to_le_bytes()); // stored
-        z.extend_from_slice(&time.to_le_bytes());
-        z.extend_from_slice(&date.to_le_bytes());
-        z.extend_from_slice(&crc.to_le_bytes());
-        z.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        z.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        z.extend_from_slice(&(n.len() as u16).to_le_bytes());
-        z.extend_from_slice(&0u16.to_le_bytes());
-        z.extend_from_slice(n);
-        z.extend_from_slice(data);
-        central.extend_from_slice(&0x02014b50u32.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes()); // made by
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&0x0800u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&time.to_le_bytes());
-        central.extend_from_slice(&date.to_le_bytes());
-        central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        central.extend_from_slice(&(n.len() as u16).to_le_bytes());
-        central.extend_from_slice(&[0u8; 8]); // extra, comment, disk, int attr
-        central.extend_from_slice(&0u32.to_le_bytes()); // ext attr
-        central.extend_from_slice(&off.to_le_bytes());
-        central.extend_from_slice(n);
-    }
-    let cd_off = z.len() as u32;
-    z.extend_from_slice(&central);
-    z.extend_from_slice(&0x06054b50u32.to_le_bytes());
-    z.extend_from_slice(&[0u8; 4]);
-    z.extend_from_slice(&(files.len() as u16).to_le_bytes());
-    z.extend_from_slice(&(files.len() as u16).to_le_bytes());
-    z.extend_from_slice(&(central.len() as u32).to_le_bytes());
-    z.extend_from_slice(&cd_off.to_le_bytes());
-    z.extend_from_slice(&0u16.to_le_bytes());
-    // An older zip of that name stays whole until the new one is.
-    let tmp = out.with_file_name(format!("{}.writing", out.file_name().unwrap_or_default().to_string_lossy()));
-    let r = std::fs::write(&tmp, z).and_then(|()| std::fs::rename(&tmp, out));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r.map_err(|e| format!("{}: {e}", out.display()))
-}
-
 #[derive(Serialize)]
 struct DmmExport {
     path: String,
@@ -2130,10 +2070,8 @@ fn export_dmm(
     let tmp = tmp_dir.join(&pak);
     let res = write_pack(&tmp, &layers, edits, only_edits, omit);
     let out = res.and_then(|(files, edited, _)| {
-        let data = std::fs::read(&tmp).map_err(|e| e.to_string())?;
-        let out = std::path::Path::new(&output);
-        write_stored_zip(out, &[(pak.clone(), data)])?;
-        let bytes = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
+        let file = std::fs::File::open(&tmp).map_err(|e| e.to_string())?;
+        let bytes = modzip::write(std::path::Path::new(&output), [Ok((pak.clone(), file))])?;
         Ok(DmmExport { path: output.clone(), files, edited, bytes, left_out, unplayed, other_data })
     });
     let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -3238,14 +3176,11 @@ fn library_export(dir: String, id: String, output: String) -> Result<u64, String
     let mut names = pak_files(&folder, &format!("{slot:02}"));
     names.retain(|n| !theirs.contains(&folder.join(n)));
     names.sort();
-    let mut files = Vec::new();
-    for n in names {
-        let data = std::fs::read(folder.join(&n)).map_err(|e| format!("{n}: {e}"))?;
-        files.push((n, data));
-    }
-    let out = std::path::Path::new(&output);
-    write_stored_zip(out, &files)?;
-    Ok(std::fs::metadata(out).map(|m| m.len()).unwrap_or(0))
+    let files = names.into_iter().map(|n| match std::fs::File::open(folder.join(&n)) {
+        Ok(f) => Ok((n, f)),
+        Err(e) => Err(format!("{n}: {e}")),
+    });
+    modzip::write(std::path::Path::new(&output), files)
 }
 
 /// Turned-off mods wait here, inside addons (the game only loads `pakNN_dir.vpk` files that
@@ -4266,30 +4201,6 @@ mod zip_tests {
         }
         assert_eq!(super::slot_copy(game, own, "b", false, true), Ok(true));
         assert_eq!(super::slot_copy(game, own, "b", false, false), Ok(false));
-    }
-
-    #[test]
-    fn stored_zip_writes() {
-        let p = std::env::temp_dir().join("df_zip_test.zip");
-        super::write_stored_zip(&p, &[("pak01_dir.vpk".into(), b"hello vpk".to_vec())]).unwrap();
-        assert!(std::fs::metadata(&p).unwrap().len() > 9);
-    }
-
-    #[test]
-    fn a_zip_that_cannot_be_written_leaves_the_old_one() {
-        let d = std::env::temp_dir().join(format!("df-zip-{}", std::process::id()));
-        // The new file cannot be made: a folder holds its name.
-        std::fs::create_dir_all(d.join("mod.zip.writing")).unwrap();
-        let p = d.join("mod.zip");
-        std::fs::write(&p, b"the old zip").unwrap();
-        let files = [("pak01_dir.vpk".into(), b"hello vpk".to_vec())];
-        assert!(super::write_stored_zip(&p, &files).is_err());
-        assert_eq!(std::fs::read(&p).unwrap(), b"the old zip");
-        std::fs::remove_dir(d.join("mod.zip.writing")).unwrap();
-        super::write_stored_zip(&p, &files).unwrap();
-        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
-        assert_ne!(std::fs::read(&p).unwrap(), b"the old zip");
-        std::fs::remove_dir_all(&d).unwrap();
     }
 }
 
