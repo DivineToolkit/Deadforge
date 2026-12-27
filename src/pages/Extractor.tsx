@@ -319,6 +319,13 @@ export default function Extractor({ active }: { active: boolean }) {
                     {stem(r.path)}: {r.error}
                   </p>
                 ))}
+              {results
+                .filter((r) => r.saved_as)
+                .map((r) => (
+                  <p key={r.path} className="muted">
+                    {stem(r.path)} was saved as <span className="mono">{r.saved_as}</span>, so that nothing with its name was replaced.
+                  </p>
+                ))}
             </div>
           )}
         </aside>

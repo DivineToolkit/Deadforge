@@ -171,6 +171,11 @@ test("the extractor says once that it was cancelled, and how far it came", () =>
   assert.match(page, /startsWith\("Cancelled\."\)\) return blame\("extract", e\), setErr\(String\(e\)\);\s+noted\("extract"\);\s+setStopped\(String\(e\)\);/);
 });
 
+test("the extractor says which models got another name", () => {
+  const page = readFileSync(new URL("../src/pages/Extractor.tsx", import.meta.url), "utf8");
+  assert.match(page, /\.filter\(\(r\) => r\.saved_as\)[\s\S]+?was saved as <span className="mono">\{r\.saved_as\}<\/span>, so that nothing with its name was replaced\./);
+});
+
 test("another mod's animations page does not keep the last mod's heroes", () => {
   const page = readFileSync(new URL("../src/pages/Animations.tsx", import.meta.url), "utf8");
   assert.match(page, /setHeroes\(null\);[^}]*readAll\(\);\s+\}, \[epoch\]\);/);
