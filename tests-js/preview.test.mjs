@@ -24,6 +24,7 @@ test("a preview says whom a change reaches", () => {
   // The server shows the game's own one to the others.
   assert.match(previewText(p, "Ice", 1), /only there\. Other players may still see the game's own effect\. Your mod/);
   assert.match(previewText({ ...p, field: "m_deploymentInfo/m_previewParticle", changed: true }, "Ice", 1), /Other players may still see/);
+  assert.match(previewText({ ...p, field: "m_TargetPreviewParticle" }, "Ice", 1), /while you aim.*Other players may still see/);
   assert.ok(!previewText({ ...p, field: "m_PreviewPathParticle" }, "Ice", 1).includes("Other players"));
   // What the player's own setting decides is said.
   assert.match(previewText({ ...p, field: "m_skillshotMissParticle", quick: "on" }, "Ice", 1), /only for a player whose casting mode for this ability is Instant Cast or Quick Cast\./);

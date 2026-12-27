@@ -36,7 +36,7 @@ const DEPLOYED: &str = "m_deploymentInfo/m_previewParticle";
 const OF_MODIFIER: [&str; 3] = ["m_strParticleEffect", "m_strParticleStatusEffect", "m_strScreenParticleEffect"];
 
 /// Those that only these classes start on the client. Another class may use the name for one of the server's.
-const OF_CLASS: [(&str, &[&str]); 52] = [
+const OF_CLASS: [(&str, &[&str]); 53] = [
     // Abilities
     ("m_AnimCastEffect", &["ability_infinity_slash"]),
     ("m_AoEPreviewParticle", &["citadel_ability_bull_leap", "citadel_ability_psychic_lift", "citadel_ability_storm_cloud", "upgrade_rocket_booster"]),
@@ -55,6 +55,7 @@ const OF_CLASS: [(&str, &[&str]); 52] = [
     ("m_TargetPreviewAllyParticle", &["ability_chessmaster_movechesspiece"]),
     ("m_TargetPreviewBishopParticle", &["ability_chessmaster_movechesspiece"]),
     ("m_TargetPreviewKingParticle", &["ability_chessmaster_movechesspiece"]),
+    ("m_TargetPreviewParticle", &["citadel_ability_lash_down_strike"]),
     ("m_TargetPreviewQueenParticle", &["ability_chessmaster_movechesspiece"]),
     ("m_ZipLinePreviewParticle", &["citadel_ability_trooper_zip_line", "citadel_ability_zip_line"]),
     ("m_ZipLineTetherParticle", &["citadel_ability_trooper_zip_line", "citadel_ability_zip_line"]),
@@ -643,6 +644,10 @@ pub mod tests {
         none("m_Intrinsic/[0]/m_BuffParticle", "modifier_guardian_ward");
         none("m_Other/m_previewParticle", "any");
         none("m_strParticleEffect", "any");
+        // Only the server is known to start these.
+        none("m_TargetPreviewParticle", "ability_fencer_ultimate");
+        none("m_TilePreviewParticle", "ability_chessmaster_queen");
+        none("m_DivingPreviewParticle", "citadel_ability_bull_leap");
         for (field, classes) in NOT_IN {
             classes.iter().for_each(|c| none(&if field == MISS { field.to_owned() } else { format!("m_Intrinsic/[0]/{field}") }, c));
         }

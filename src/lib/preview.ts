@@ -39,10 +39,13 @@ const QUICK = {
   not_confirm: " It does not play for a player whose casting mode for this ability is Confirm Cast.",
 };
 
+// The server starts these too, by the game's own name.
+const BOTH = ["m_previewParticle", "m_TargetPreviewParticle"];
+
 /** `all`: how many places in the ability data start this effect. */
 export function previewText(p: Preview, name: string, all: number): string {
   const quick = p.quick ? QUICK[p.quick] : "";
-  const others = quick + (last(p) === "m_previewParticle" ? " Other players may still see the game's own effect." : "");
+  const others = quick + (BOTH.includes(last(p)) ? " Other players may still see the game's own effect." : "");
   if (p.changed) return `${name} plays this file of your mod, not the game's own effect.${others} For that your mod holds the game's whole ability data as it was when you packed it: after a game update, open your saved changes and pack the mod again.`;
   const shared = all > 1 ? "The same file is started in other places too, so a change here shows there as well. " : "";
   const when = WHEN[last(p)] ?? (/preview/i.test(p.field) ? " while you aim" : "");
