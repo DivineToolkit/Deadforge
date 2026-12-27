@@ -506,6 +506,22 @@ fn in_parts(f: &Files, name: &str) -> PathBuf {
 }
 
 #[test]
+fn a_model_built_from_other_game_files_is_not_shown_again() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    let state = h.state();
+    let none = json!({ "vertices": 0, "triangles": 0, "bones": 0, "materials": 0, "clips": 0 });
+    let summary = serde_json::from_value(json!({ "stats": none, "clips": [], "materials": [], "constraints": [] })).unwrap();
+    let built = super::Prepared { path: MODEL.into(), session: Default::default(), summary, glb: vec![] };
+    state.previews.once(MODEL, || Ok(built.into())).unwrap();
+    assert!(state.previews.get(MODEL).is_some());
+    h.call("set_game_vpk", json!({ "path": null })).ok();
+    assert!(state.previews.get(MODEL).is_none());
+}
+
+#[test]
 fn a_mod_in_several_files_is_told_as_it_is() {
     let _alone = held(&seams::ALONE);
     let f = Files::new();

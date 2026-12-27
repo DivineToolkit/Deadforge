@@ -1263,6 +1263,7 @@ fn set_game_vpk(path: Option<String>, state: State<AppState>) -> Result<SearchRe
         let _edits = state.edits_of(of)?;
         *held(&state.vpk) = Some(Arc::new(layers));
     }
+    state.previews.clear();
     clear_voice(&state);
     archive_changed(&state);
     Ok(result)
