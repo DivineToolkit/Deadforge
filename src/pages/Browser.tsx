@@ -18,6 +18,7 @@ import FileThumb from "../components/FileThumb";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { filesToVpk, toFolder } from "../lib/extract";
 import { notedCancel, wasCancelled } from "../lib/jobs";
+import { latest } from "../lib/latest";
 import { reloadedText, withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
 import VpkOverview from "../components/VpkOverview";
@@ -144,6 +145,9 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const gameRef = useRef(gameFiles);
   gameRef.current = gameFiles;
   const reqId = useRef(0);
+  const listAsked = useRef(latest()).current;
+  // The folder last asked for, which may not be shown yet.
+  const wanted = useRef(dir);
   // Bumped when an undo or a restore changed edits: the details card starts over.
   const [undoVer, setUndoVer] = useState(0);
   useExternalEdits(() => {
@@ -157,7 +161,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   // The opened VPK was rewritten on disk (a Blender build, a pack) or the game was updated: show the new files.
   useEffect(() => {
     const un = listen<string>("vpk-changed", (e) => {
-      void loadDir(dirRef.current);
+      void loadDir(wanted.current);
       setReloads((n) => n + 1);
       setPreviewVer((v) => v + 1);
       setUndoVer((v) => v + 1);
@@ -188,8 +192,12 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   }, []);
 
   const loadDir = useCallback(async (d: string) => {
+    const current = listAsked();
+    wanted.current = d;
     try {
-      setListing((await editCall("list_dir", { dir: d, game: gameRef.current })) as DirResult);
+      const list = (await editCall("list_dir", { dir: d, game: gameRef.current })) as DirResult;
+      if (!current()) return;
+      setListing(list);
       if (d !== dirRef.current) setFocused(null);
       setDir(d);
       dirRef.current = d;
@@ -198,9 +206,11 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       gridRef.current?.scrollTo(0, 0);
       setSamples({});
       editCall("dir_samples", { dir: d, game: gameRef.current })
-        .then((x) => d === dirRef.current && setSamples(x))
+        .then((x) => current() && setSamples(x))
         .catch(() => {});
     } catch (e) {
+      if (!current()) return;
+      wanted.current = dirRef.current;
       setStatus(`Error: ${e}`);
     }
   }, []);
