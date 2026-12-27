@@ -100,15 +100,19 @@ test("the answer of a cancelled command is told apart from an error", () => {
   assert.equal(wasCancelled("Nothing was packed."), false);
 });
 
-test("the voice jobs have names, and their page alone says why one failed", () => {
+test("the voice jobs have names, and their page alone says how one ended early", () => {
   const kinds = ["voice_open", "voice_mute", "voice_replace"];
   assert.deepEqual(kinds.map(jobName), ["Read voicelines", "Mute voicelines", "Replace voicelines"]);
   const last = (kind, outcome) => run([ev(1, 1, 5, false, "a", kind), { ...ev(1, 1, 5, true, "", kind), outcome }])[0];
   for (const kind of kinds) {
     assert.equal(isShown(last(kind, "failed"), 0), false);
-    assert.equal(isShown(last(kind, "cancelled"), 0), true);
+    assert.equal(isShown(last(kind, "cancelled"), 0), false);
   }
+  // The animations page notes a cancel; a failure stays in the strip too.
+  assert.equal(isShown(last("animations", "cancelled"), 0), false);
+  assert.equal(isShown(last("animations", "failed"), 0), true);
   assert.equal(isShown(last("pack", "failed"), 0), true);
+  assert.equal(isShown(last("pack", "cancelled"), 0), true);
 });
 
 test("the voice page tells a cancel from an error", () => {
