@@ -225,28 +225,6 @@ fn hide_overwrites_initial_particles_it_cannot_read() {
     assert_eq!(f.system().typed().unwrap().effective("m_nInitialParticles").unwrap().value(), Some(&Value::Int(0)));
 }
 
-fn local_speed(json: &str) -> serde_json::Value {
-    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_else(|e| panic!("{e}"));
-    v["m_Initializers"][0]["m_LocalCoordinateSystemSpeedMin"].clone()
-}
-
-#[test]
-fn the_preview_shows_an_older_file_as_converted_before_and_after_an_edit() {
-    let speed = obj(vec![("m_nType", s("PVEC_TYPE_LITERAL")), ("m_vLiteralValue", dbls(&[0.0, 50.0, 0.0]))]);
-    let f = file(
-        61,
-        vec![
-            ("m_nBehaviorVersion", int(12)),
-            ("m_ConstantColor", ints(&[255, 0, 0])),
-            ("m_Initializers", list(vec![class("C_INIT_CreateWithinSphereTransform", vec![("m_LocalCoordinateSystemSpeedMin", speed)])])),
-        ],
-    );
-    let edited = dl_vfx::recolor_vpcf(&f, |c| [c[1], c[0], c[2]]).unwrap().bytes;
-    let (before, after) = (local_speed(&dl_vfx::preview_json(&f).unwrap()), local_speed(&dl_vfx::preview_json(&edited).unwrap()));
-    assert_eq!(before, after);
-    assert_eq!(after["m_vLiteralValue"][1], -50.0);
-}
-
 #[test]
 fn an_edit_of_a_file_with_many_problems_stays_linear() {
     let op = || class("C_OP_Decay", vec![("m_bDisableOperator", s("maybe")), ("m_flOpStrength", s("x"))]);

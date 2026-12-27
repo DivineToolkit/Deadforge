@@ -18,6 +18,8 @@ use tauri::{Emitter, State};
 
 use super::{ability_data, extra, held, select, view_of, AppState, Blob, Edits, View};
 
+pub mod recolor;
+
 /// Where `particles.dll` is below the folder `game`.
 const LIBRARY: &str = "bin/win64/particles.dll";
 
@@ -27,6 +29,7 @@ pub struct Playing {
     session: Mutex<Option<(u32, Arc<Session>)>>,
     /// The one whose small picture is being made.
     still: Mutex<Option<(u32, Arc<Session>)>>,
+    beside: recolor::Beside,
     count: AtomicU32,
     /// The number of the last one asked for.
     latest: AtomicU32,
@@ -427,7 +430,7 @@ pub(super) fn effects_in(v: &Value, out: &mut BTreeSet<String>) {
 
 fn session(state: &AppState, id: u32) -> Result<Arc<Session>, String> {
     let open = [&state.effect.session, &state.effect.still].into_iter().find_map(|s| held(s).as_ref().filter(|(i, _)| *i == id).map(|(_, s)| s.clone()));
-    open.ok_or_else(|| "This effect is no longer open.".into())
+    open.or_else(|| state.effect.beside.get(id)).ok_or_else(|| "This effect is no longer open.".into())
 }
 
 /// Frames from number `from` on, in the layout of `dl_effect::packet`.
@@ -480,6 +483,7 @@ pub fn effect_model(session: u32, model: usize, state: State<AppState>) -> Resul
 pub fn effect_close(session: u32, state: State<AppState>) {
     held(&state.effect.session).take_if(|(id, _)| *id == session);
     held(&state.effect.still).take_if(|(id, _)| *id == session);
+    state.effect.beside.close(session);
 }
 
 #[cfg(test)]

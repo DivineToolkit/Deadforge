@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { changesNothing } from "../src/vfx/color.ts";
 import { firstHero, madeText, nextStep, withChanged } from "../src/vfx/effectList.ts";
-import { loadLayers } from "../src/vfx/layers.ts";
 
 test("only sliders at their start change nothing", () => {
   const shift = (o) => changesNothing({ mode: "shift", t: { hue: 0, sat: 1, val: 1, ...o } });
@@ -33,18 +32,6 @@ test("changed effects are listed while no hero is chosen", () => {
   assert.deepEqual(withChanged([row, copy], ["haze"], [copy.path]), [row, copy]);
   assert.deepEqual(withChanged([row, copy], [], []), [row]);
   assert.deepEqual(withChanged([row], ["haze"], [copy.path]).map((r) => r.path), ["a", copy.path]);
-});
-
-test("child effects that cannot be read are counted, once each", async () => {
-  const tree = { root: ["a", "bad"], a: ["bad", "gone", "root"], gone: null };
-  const read = async (p) => {
-    if (!tree[p]) throw "no";
-    return { children: tree[p].map((path) => ({ path, delay: 1 })) };
-  };
-  const { layers, unread } = await loadLayers("root", read);
-  assert.deepEqual(layers.map((l) => [l.path, l.delay, l.parent]), [["root", 0, -1], ["a", 1, 0]]);
-  assert.equal(unread, 2);
-  await assert.rejects(loadLayers("bad", read), (e) => e === "no");
 });
 
 test("the game itself starts with one hero, never all of them", () => {

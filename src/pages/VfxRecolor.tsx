@@ -1,15 +1,17 @@
 import { filesToVpk } from "../lib/extract";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { invoke, useExternalEdits } from "../lib/edits";
 import { useUndoable } from "../lib/undo";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import ColorPicker from "../components/ColorPicker";
 import ColorChangeWheel from "../components/ColorChangeWheel";
-import EffectPreview from "../components/EffectPreview";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
 import { EVERY, firstHero, madeText, nextStep, withChanged } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
+
+const EffectPreview = lazy(() => import("../components/EffectPreview"));
+const EffectTile = lazy(() => import("../components/EffectTile"));
 
 type Row = { path: string; size: number; origin: string; hero: string | null; colors: number | null; error: string | null; only_edit?: boolean };
 type List = { heroes: string[]; detected: string[]; all_heroes: string[]; files: Row[]; /** The opened VPK is the game itself. */ whole_game?: boolean };
@@ -33,6 +35,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   // Files playing in the preview (the effect and its child effects) and the colors in all of them.
   const [layerPaths, setLayerPaths] = useState<string[]>([]);
   const [unread, setUnread] = useState(0); // child effects the preview could not read
+  const showFiles = useCallback((paths: string[], n: number) => (setLayerPaths(paths), setUnread(n)), []);
   const [layerSlots, setLayerSlots] = useState<FileSlot[]>([]);
   const [onlyColored, setOnlyColored] = useState(true);
   const [view, setView] = useState<"edit" | "all">("edit");
@@ -43,7 +46,6 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [raw, setRaw] = useState<string | null>(null);
-  const [found, setFound] = useState<string[] | null>(null);
   // Effects changed in the mod, by file.
   const [saved, setSaved] = useState<Map<string, Saved>>(new Map());
   const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -65,7 +67,6 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [playing, setPlaying] = useState(true);
   const [restart, setRestart] = useState(0);
   const [zoom, setZoom] = useState(1);
-  const [fxSize, setFxSize] = useState(200);
   const [compare, setCompare] = useState(true);
 
   async function open(path: string) {
@@ -74,7 +75,6 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     setErr(null);
     setSlots([]);
     setRaw(null);
-    setFound(null);
     try {
       setSlots(await invoke<ColorSlot[]>("vfx_scan", { path }));
     } catch (e) {
@@ -210,6 +210,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   }, [layerPaths]);
 
   const made = useMemo(() => madeText(saved.values()), [saved]);
+  const version = `${epoch} ${made}`;
   const files = useMemo(() => withChanged(list.files, list.heroes, saved.keys()), [list, saved]);
   const mineRows = files.filter((f) => f.origin === "mod");
   const mine = mineRows.length;
@@ -413,27 +414,13 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                       <button className={!compare ? "on" : ""} onClick={() => setCompare(false)}>After only</button>
                     </span>
                     <label className="vfx-check">Zoom <input type="range" min={0.4} max={3} step={0.1} value={zoom} onChange={(e) => setZoom(+e.target.value)} /></label>
-                    <label className="vfx-check" title="Some effects get their size or length from the game when they play (an ability's radius, a beam's length). The preview has to guess it.">
-                      Size <input type="range" min={25} max={800} step={25} value={fxSize} onChange={(e) => setFxSize(+e.target.value)} />
-                    </label>
                   </div>
                   <div className="vfx-stage-row" title="Drag to look around, double-click to reset the view">
-                    <EffectPreview
-                      gl
-                      path={file}
-                      recolor={recolor}
-                      width={960}
-                      height={510}
-                      compare={compare}
-                      zoom={zoom}
-                      size={fxSize}
-                      playing={playing && active}
-                      restart={restart}
-                      onFound={(f) => setFound(f)}
-                      onLayers={(paths, n) => (setLayerPaths(paths), setUnread(n))}
-                      edits={saved}
-                      made={made}
-                    />
+                    {active && (
+                      <Suspense fallback={<div className="fx-wrap" />}>
+                        <EffectPreview path={file} recolor={recolor} compare={compare} zoom={zoom} playing={playing} restart={restart} onFiles={showFiles} edits={saved} version={version} />
+                      </Suspense>
+                    )}
                   </div>
                 </div>
 
@@ -506,8 +493,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                 <details className="vfx-card vfx-more">
                   <summary>About the preview</summary>
                   <p className="muted small">
-                    The preview plays the effect from the game's own settings (textures, color gradients, size and fade curves, trails, beams, lights and ground decals) and draws it close to the game. It is not the game's renderer: models and heat distortion are left out, and sizes the game sets while playing are guessed (the Size slider).
-                    {found && found.length > 0 ? ` In this effect: ${found.join(", ")}.` : ""}
+                    The preview plays the effect and what it starts by the game's own rules, like the Effects page, which also says what is not as in the game yet. An effect that only others start plays inside one of them. Its place and size are those of the first ability that uses it.
                   </p>
                   <button onClick={() => (raw == null ? invoke<string>("vfx_raw", { path: file }).then(setRaw).catch((e) => setRaw(String(e))) : setRaw(null))}>
                     {raw == null ? "Show raw data" : "Hide raw data"}
@@ -528,11 +514,13 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
               <button disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Next ›</button>
               <span className="muted small">Hover a picture to play it, click to edit it.</span>
             </div>
+            <Suspense fallback={null}>
             <div className="vfx-grid">
-              {tiles.map((f) => (
-                <Tile key={f.path} path={f.path} recolor={thumbRecolor} edits={saved} made={made} onOpen={() => (void open(f.path), setView("edit"))} />
+              {active && tiles.map((f) => (
+                <EffectTile key={f.path} path={f.path} name={prettyName(f.path)} recolor={thumbRecolor} edits={saved} version={version} onOpen={() => (void open(f.path), setView("edit"))} />
               ))}
             </div>
+            </Suspense>
           </>
         )}
       </section>
@@ -545,19 +533,6 @@ const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** A file name people can read: no folder, no extension, underscores as spaces. */
 function prettyName(p: string) {
   return (p.split("/").pop() ?? p).replace(/\.vpcf_c$/, "").replace(/_/g, " ");
-}
-
-/** One effect in the gallery: a still picture that plays while the mouse is on it. */
-function Tile({ path, recolor, edits, made, onOpen }: { path: string; recolor: Recolor; edits: ReadonlyMap<string, Saved>; made: string; onOpen: () => void }) {
-  const [hover, setHover] = useState(false);
-  return (
-    <button className="vfx-tile" onClick={onOpen} title={path} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
-      <EffectPreview path={path} recolor={recolor} width={200} height={140} playing={hover} maxFps={hover ? 30 : 10} posterTime={0.6} edits={edits} made={made} />
-      <span>
-        {prettyName(path)} {edits.has(path) && <span className="tag ok">changed</span>}
-      </span>
-    </button>
-  );
 }
 
 /** A palette like a paint tool's: color bars (click to change), how many, and how "hot" is judged. */

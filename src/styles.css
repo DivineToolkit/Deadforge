@@ -269,9 +269,16 @@ code { background: #251f31; padding: 1px 5px; border-radius: 4px; }
 .vfx-bar { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
 .vfx-bar .vfx-check { margin-top: 0; }
 .fx-wrap { position: relative; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #0f0c17; max-width: 100%; }
-.fx-wrap canvas { display: block; }
-.fx-msg { position: absolute; left: 8px; top: 6px; font-size: 12px; color: var(--muted); }
+.fx-side { position: absolute; inset: 0; cursor: grab; }
+.fx-side:active { cursor: grabbing; }
+.fx-side:not(.off) + .fx-side { border-left: 1px solid var(--line); }
+.fx-side:not(.off) + .fx-side { left: 50%; }
+.fx-side:not(.off):has(+ .fx-side) { right: 50%; }
+.fx-side.off { visibility: hidden; }
+.fx-side canvas { position: absolute; inset: 0; display: block; }
+.fx-msg { position: absolute; z-index: 1; left: 8px; right: 8px; pointer-events: none; top: 6px; font-size: 12px; color: var(--muted); }
 .fx-bad { color: #e0704a; }
+.fx-low { top: auto; bottom: 6px; }
 .wheel { display: flex; gap: 16px; align-items: center; }
 .wheel-disc { position: relative; touch-action: none; cursor: crosshair; border-radius: 50%; flex: none; }
 .wheel-disc canvas { display: block; }
@@ -283,6 +290,9 @@ code { background: #251f31; padding: 1px 5px; border-radius: 4px; }
 .vfx-pager { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
 .vfx-grid { display: grid; grid-template-columns: repeat(auto-fill, 210px); gap: 10px; }
 .vfx-tile { display: flex; flex-direction: column; gap: 4px; padding: 4px; text-align: left; font-size: 12px; }
+.vfx-still { position: relative; display: block; width: 200px; aspect-ratio: 4 / 3; border-radius: 6px; overflow: hidden; background: #0b0a10; }
+.vfx-still img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.vfx-still.wait img { opacity: .6; }
 .vfx-tile span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
 
 /* voicelines: tree view, mute, drag-and-drop */
@@ -600,8 +610,7 @@ h1 { font-size: 18px; }
 .vfx-pair > .vfx-card { margin-bottom: 10px; max-width: none; }
 .vfx-pair .vfx-card p { margin: 0; }
 .vfx-card:has(.vfx-stage-row) { width: fit-content; max-width: 100%; }
-.vfx-stage-row .fx-wrap { width: clamp(640px, 50vw, 960px) !important; height: auto !important; aspect-ratio: 960 / 510; }
-.vfx-stage-row .fx-wrap canvas { width: 100%; height: 100%; }
+.vfx-stage-row .fx-wrap { width: clamp(640px, 50vw, 960px); aspect-ratio: 960 / 510; }
 
 /* ================================================================
    v5: prettier. Depth, soft gradients, icons, tinted tags.

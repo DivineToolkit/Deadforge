@@ -616,6 +616,19 @@ export class EffectScene {
     this.stale = true;
   }
 
+  /** Stands where the other one does. */
+  follow(other: EffectScene) {
+    this.controls.target.copy(other.controls.target);
+    this.camera.position.copy(other.camera.position);
+    this.controls.update();
+  }
+
+  /** Goes so many times as near to what it looks at. */
+  nearer(times: number) {
+    this.camera.position.sub(this.controls.target).divideScalar(times).add(this.controls.target);
+    this.controls.update();
+  }
+
   /** The background a frame shows best on, as seen from here. */
   clearest(frame: Frame): Backdrop {
     const [was, shown] = [this.scene.background, this.frame];

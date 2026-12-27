@@ -2,7 +2,7 @@
 // files they show change.
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { closeEffect, editedFiles, fetchFrames, fetchParts, fetchTexture, openStill } from "./api";
-import type { EffectInfo, Probe } from "./info";
+import type { Playable, Probe } from "./info";
 import type { Frame } from "./packet";
 import { clipTicks } from "./clip";
 import { EffectScene } from "./scene";
@@ -87,6 +87,13 @@ window.addEventListener("df-edits", () => {
 });
 const listen = (ask: () => void) => (askers.add(ask), () => void askers.delete(ask));
 
+const openers = new Map<string, () => Promise<Playable>>();
+/** The pictures of `key` are of what `open` opens, until the function it returns is called. */
+export function stillOf(key: string, open: () => Promise<Playable>) {
+  openers.set(key, open);
+  return () => void (openers.delete(key), made.delete(`still ${key}`));
+}
+
 function studio(): EffectScene {
   if (scene) return scene;
   const host = document.createElement("div");
@@ -115,7 +122,7 @@ async function brightness(url: string): Promise<number> {
 type Shot = { scene: EffectScene; session: number; probe: Probe; /** With the light it is seen in. */ picture: string };
 /** Opens the effect, stands the camera where its best moment is seen, and lets `take` use both. */
 async function shoot<T>(path: string, take: (s: Shot) => T | Promise<T>): Promise<T | null> {
-  const info: EffectInfo = await openStill(path);
+  const info: Playable = await (openers.get(path) ?? openStill)(path);
   const { session, probe } = info;
   if (session == null) return null;
   try {

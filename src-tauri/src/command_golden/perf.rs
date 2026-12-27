@@ -268,8 +268,8 @@ fn measure_command_performance() {
             ("preview_texture 256", "preview_texture", json!({ "path": CARD, "maxDim": 256 })),
             ("preview_texture 2048", "preview_texture", json!({ "path": CARD, "maxDim": 2048 })),
             (
-                "vfx_data",
-                "vfx_data",
+                "vfx_raw",
+                "vfx_raw",
                 json!({ "path": inputs::sorted(&game, inputs::PARTICLES, ".vpcf_c").into_iter().max_by_key(|p| game.get(p).map(|e| e.size())).unwrap() }),
             ),
             ("search_vpk \"\" with the game", "search_vpk", json!({ "query": "", "game": true })),

@@ -2136,14 +2136,6 @@ fn vfx_list(include_game: bool, heroes: Option<Vec<String>>, state: State<AppSta
     Ok(VfxList { heroes, detected, all_heroes: playable(&state, known), files, whole_game })
 }
 
-/// The whole decoded particle file as JSON text, for the live preview: without its recolor, or with every edit.
-#[tauri::command(async)]
-fn vfx_data(path: String, edited: Option<bool>, state: State<AppState>) -> Result<String, String> {
-    let bytes =
-        if edited == Some(true) { view(&state)?.current(&path).map(Into::into).map_err(|e| format!("{path}: {e}"))? } else { before_look(&state, &path)? };
-    dl_vfx::preview_json(&bytes).map_err(|e| format!("{path}: {e}"))
-}
-
 #[derive(Serialize)]
 struct VfxApplied {
     path: String,
@@ -3963,7 +3955,6 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             vfx_scan,
             vfx_list,
             vfx_raw,
-            vfx_data,
             vfx_apply,
             vfx_edits,
             vfx_hide,
@@ -4053,6 +4044,8 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect::effect_open,
             effect::effect_open_together,
             effect::effect_open_still,
+            effect::recolor::effect_recolor_open,
+            effect::recolor::effect_recolor_tree,
             effect::effect_tree,
             effect::effect_index,
             effect::effect_edited_files,

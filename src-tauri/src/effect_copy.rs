@@ -762,13 +762,12 @@ mod tests {
         assert_eq!((&doc(&h, &mid)["hidden"], &doc(&h, MID)["hidden"]), (&json!(false), &json!(true)));
         let recolor = json!({ "mode": "pick", "color": [0, 0, 200], "keepBrightness": false });
         edit(&h, "vfx_apply", json!({ "paths": [mid], "recolor": recolor })).ok();
-        let shown =
-            |edited: bool| -> Value { serde_json::from_str(h.call("vfx_data", json!({ "path": mid, "edited": edited })).ok().as_str().unwrap()).unwrap() };
-        assert_eq!((&shown(false)["m_ConstantColor"][2], &shown(true)["m_ConstantColor"][2]), (&json!(0.0), &json!(200.0)));
+        let raw = |path: &str| -> Value { serde_json::from_str(h.call("vfx_raw", json!({ "path": path })).ok().as_str().unwrap()).unwrap() };
+        let made = dl_vfx::scan_vpcf(&h.state().edits().vfx_edits[&mid].bytes).unwrap();
+        assert_eq!((&raw(&mid)["m_ConstantColor"][2], made[0].rgb), (&json!(0.0), [0, 0, 200]));
         assert_eq!(h.call("vfx_scan", json!({ "path": mid })).ok()[0]["rgb"], json!([2, 0, 0]), "before the recolor");
         // The effect that starts it is shown with it, not with the game's.
-        let hat: Value = serde_json::from_str(h.call("vfx_data", json!({ "path": HAT, "edited": false })).ok().as_str().unwrap()).unwrap();
-        assert_eq!(format!("{}_c", hat["m_Children"][0]["m_ChildRef"].as_str().unwrap()), mid);
+        assert_eq!(format!("{}_c", raw(HAT)["m_Children"][0]["m_ChildRef"].as_str().unwrap()), mid);
     }
 
     #[test]

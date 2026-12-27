@@ -874,28 +874,6 @@ pub(super) fn effect(color: [i64; 3]) -> Vec<u8> {
 }
 
 #[test]
-fn the_preview_can_show_an_effect_with_and_without_its_edit() {
-    let f = Files::new();
-    let path = "particles/hat.vpcf_c";
-    f.game(vec![(path.into(), effect([200, 40, 0]))]);
-    let h = Harness::new();
-    open(&h, &f, &f.a_mod("one_dir.vpk"));
-    let data = |args: Value| -> Value {
-        let mut all = json!({ "path": path });
-        all.as_object_mut().unwrap().extend(args.as_object().unwrap().clone());
-        serde_json::from_str(h.call("vfx_data", all).ok().as_str().unwrap()).unwrap()
-    };
-    let color = |args: Value| data(args)["m_ConstantColor"].as_array().unwrap().iter().take(3).map(|c| c.as_f64().unwrap()).collect::<Vec<_>>();
-    let edited = json!({ "edited": true });
-    assert_eq!(color(edited.clone()), [200.0, 40.0, 0.0]);
-    edit(&h, "vfx_apply", json!({ "paths": [path], "recolor": { "mode": "pick", "color": [0, 0, 200], "keepBrightness": false } })).ok();
-    assert_eq!((color(edited.clone()), color(json!({}))), (vec![0.0, 0.0, 200.0], vec![200.0, 40.0, 0.0]));
-    edit(&h, "vfx_hide", json!({ "paths": [path] })).ok();
-    let emitters = |args: Value| data(args)["m_Emitters"].as_array().map_or(0, Vec::len);
-    assert_eq!((emitters(edited), emitters(json!({ "edited": false }))), (0, 1));
-}
-
-#[test]
 fn a_search_counts_and_filters_types_before_it_stops() {
     let f = Files::new();
     let own = f.0.join("mods").join("many_dir.vpk");

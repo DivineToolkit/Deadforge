@@ -75,14 +75,6 @@ fn slot(s: &ColorSite) -> Option<Slot> {
     Some(Slot { path: pointer(&s.path), class: Some(s.class.to_owned()), field: s.field.to_owned(), rgb, scale })
 }
 
-/// The data as JSON text for the preview, converted as the engine holds it when it converts.
-pub fn preview_json(bytes: &[u8]) -> Result<String, String> {
-    let Some(f) = ParticleFile::read(bytes).ok().and_then(|mut f| f.upgrade().ok().map(|_| f)) else {
-        return crate::raw_json(bytes, usize::MAX);
-    };
-    serde_json::to_string_pretty(&crate::to_json(&f.document().to_value())).map_err(|e| e.to_string())
-}
-
 /// Every colour the system draws with, found by the engine's schema.
 pub fn scan_vpcf(bytes: &[u8]) -> Result<Vec<Slot>, String> {
     let f = open(bytes)?;

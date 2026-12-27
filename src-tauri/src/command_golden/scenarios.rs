@@ -98,7 +98,6 @@ pub fn s01_open(c: &Ctx) {
     let p = particle(&mut s);
     s.call("vfx_scan", json!({ "path": p }));
     s.call("vfx_raw", json!({ "path": p }));
-    s.call("vfx_data", json!({ "path": p }));
     s.call("image_list", json!({ "prefix": "panorama/images/hud/" }));
     s.call("image_png", json!({ "path": HUD_IMAGE, "original": true, "max": 512 }));
     c.done(s);

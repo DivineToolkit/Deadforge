@@ -1,0 +1,43 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { catchUp, colorsOf, drawnAlike, planOf, textureKey } from "../src/vfx/plan.ts";
+
+const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, delay: 0, children, ...more });
+const root = (path, children, uses = []) => ({ ...node(path, children), uses });
+
+test("a recolor changes what plays: each file once, read or not, no ending and nothing turned off", () => {
+  const tree = root("a", [node("b", [node("c")]), node("c"), node("off", [node("d")], { disabled: true }), node("end", [], { end_cap: true }), node("gone", [], { found: false }), node("gone", [], { found: false })], [{ by: "x" }]);
+  assert.deepEqual(planOf(tree, "a"), { path: "a", part: [], by: { by: "x" }, files: ["a", "b", "c"], unread: 1 });
+});
+
+test("an effect inside another plays there and is recolored alone", () => {
+  const tree = root("home", [node("x"), node("b", [node("c")])]);
+  assert.deepEqual(planOf(tree, "b"), { path: "home", part: [1], by: null, files: ["b", "c"], unread: 0 });
+  assert.equal(planOf(tree, "other"), null);
+});
+
+test("no change shows the mod as it is", () => {
+  assert.equal(colorsOf({ mode: "shift", t: { hue: 0, sat: 1, val: 1 } }), "now");
+  const r = { mode: "pick", color: [0, 0, 255], keepBrightness: true };
+  assert.deepEqual(colorsOf(r), { with: r });
+});
+
+const player = (tick, more = {}) => ({ tick, waits: false, frame: { finished: false }, ...more });
+test("the two pictures show the same moment", () => {
+  assert.equal(catchUp(player(100), player(99)), null);
+  assert.equal(catchUp(player(100), player(90)), 100);
+  assert.equal(catchUp(player(0), player(100)), 0, "both start over");
+  assert.equal(catchUp(player(100), player(90, { waits: true })), null, "one jump at a time");
+  assert.equal(catchUp(player(100), player(1, { frame: { finished: true } })), null, "what is over stays over");
+});
+
+const packet = (n) => ({ half: false, sheet: null, mips: [{ width: 1, height: 1, data: new Uint8Array([n, 0, 0, 255]) }] });
+test("the picture is built anew only when more than its frames differ", () => {
+  const [glow, info] = [packet(1), { renderers: [{ index: 0 }], surfaces: [], decals: [], models: [] }];
+  const one = { info, textures: [glow, packet(5)] };
+  assert.ok(drawnAlike(one, { info: { ...info }, textures: [glow, packet(5)] }));
+  assert.ok(!drawnAlike(one, { info, textures: [glow, packet(6)] }), "a gradient has other colours");
+  assert.ok(!drawnAlike(one, { info: { ...info, renderers: [{ index: 1 }] }, textures: one.textures }));
+  assert.equal(textureKey({ name: "a gradient of the file" }, 1), null);
+  assert.equal(textureKey({ name: "materials/glow.vtex_c" }, 0), "0 materials/glow.vtex_c");
+});

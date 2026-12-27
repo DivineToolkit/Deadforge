@@ -550,7 +550,7 @@ mod tests {
     /// What a creator sees of the three: the number the editor set, the blue of the recolor, and whether it draws.
     fn seen(h: &Harness) -> (Option<i64>, Option<f64>, bool) {
         let v = crate::view(&h.state()).unwrap().current(PATH).unwrap();
-        let v: Value = serde_json::from_str(&dl_vfx::preview_json(&v).unwrap()).unwrap();
+        let v: Value = serde_json::from_str(&dl_vfx::raw_json(&v, usize::MAX).unwrap()).unwrap();
         (in_file(h), v["m_ConstantColor"][2].as_f64(), v["m_Emitters"].as_array().is_some_and(|e| !e.is_empty()))
     }
 

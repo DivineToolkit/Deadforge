@@ -41,7 +41,6 @@ pub fn s18_palette_and_title(c: &Ctx) {
     let fixed = json!({ "mode": "palette", "colors": TOXIC, "by": "bright", "lo": 0.2, "hi": 0.8, "keepBrightness": false });
     s.edit("vfx_apply", json!({ "paths": [GLOW_PARTICLE], "recolor": fixed }));
     s.call("vfx_edits", json!({}));
-    s.call("vfx_data", json!({ "path": PICKED_PARTICLE }));
     save_then_pack(c, &mut s, "edits_dir.vpk", true, false);
     let heroes = s.call("select_heroes", json!({}));
     let titles = heroes.ok().as_array().unwrap().iter().find(|h| h["code"] == "haze").unwrap()["titles"].clone();
