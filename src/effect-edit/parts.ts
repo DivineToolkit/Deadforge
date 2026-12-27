@@ -2,7 +2,7 @@
 import { plainName } from "../effects/classes.ts";
 import { effectName } from "../effects/list.ts";
 import { rowsOf, wayTo, type Known, type Node } from "../effects/tree.ts";
-import type { Need, Part, Setting } from "./model.ts";
+import type { Need, Part, Snapshot } from "./model.ts";
 import { attributeName } from "./words.ts";
 
 const POSITION = 0;
@@ -49,12 +49,21 @@ export function othersOf(root: Node, place: number[], known: Map<string, Known> 
 /** An emitter in a list: a copy of the mod's own is told from the one it was made from. */
 export const emitterName = (path: string) => `${effectName(path)}${path.startsWith("particles/deadforge/") ? " (your copy)" : ""}`;
 
-/** What a part that works by a snapshot says of itself; null for others. `name`: what the list of new parts calls it. */
-export function snapshotText(cls: string, name: string, settings: Pick<Setting, "field" | "value">[] = []): string | null {
-  const point = settings.find((s) => s.field === "m_nSnapshotControlPoint")?.value;
-  const emits = /snapshot/i.test(name) || (point?.kind === "int" && point.value >= 0);
-  if (cls.endsWith("Emitter") && emits) return "Gives nothing until a snapshot is chosen in the emitter's own settings.";
+/** What a new part that works by a snapshot asks for; null for others. `name`: what the list of new parts calls it. */
+export function newSnapshotText(cls: string, name: string): string | null {
+  if (cls.endsWith("Emitter") && /snapshot/i.test(name)) return "Gives nothing until a snapshot is chosen in the emitter's own settings.";
   return cls === "C_INIT_InitFromCPSnapshot" ? "Does nothing until a snapshot is chosen in the emitter's own settings." : null;
+}
+
+/** These go by a number of their own while there is no snapshot. */
+const WITHOUT = ["C_OP_MaintainEmitter", "C_OP_DecayMaintainCount"];
+/** Where a part of the effect has its snapshot from. */
+export function snapshotText(cls: string, { point, made_by, chosen_at }: Snapshot): string {
+  if (made_by) return `Its snapshot is the one that “${plainName(made_by)}” of this emitter makes, at control point ${point}.`;
+  if (chosen_at === point) return `Its snapshot is the one chosen in the emitter's own settings, at control point ${point}.`;
+  const own = chosen_at == null ? "The emitter's own settings can put one there, or the effect above." : `The emitter's own settings put one on control point ${chosen_at}, not on this one. The effect above can also give it.`;
+  const without = WITHOUT.includes(cls) ? `Goes by its own number while control point ${point} has no snapshot.` : `${cls.endsWith("Emitter") ? "Gives" : "Does"} nothing until control point ${point} has a snapshot.`;
+  return `${without} ${own}`;
 }
 
 /** What a control point is read as. */
@@ -64,8 +73,8 @@ export function neededAs(n: Pick<Need, "is_value" | "is_place" | "is_snapshot">)
 }
 
 /** Where a control point has it from. */
-export function neededFrom(n: Pick<Need, "is_open" | "is_snapshot" | "code">): string {
-  const snapshot = n.is_snapshot ? "No code of the game gives a snapshot: choose one in the emitter's own settings." : "";
+export function neededFrom(n: Pick<Need, "is_open" | "no_snapshot" | "code">): string {
+  const snapshot = n.no_snapshot ? "Nothing in the effect puts a snapshot there. One comes from the emitter's own settings or from the effect above." : "";
   const code = n.code ? `The game's code usually sets it to ${n.code}.` : "";
   return [code, snapshot].filter(Boolean).join(" ") || (n.is_open ? "It stays at 0 unless the game's code or an effect above sets it." : "");
 }

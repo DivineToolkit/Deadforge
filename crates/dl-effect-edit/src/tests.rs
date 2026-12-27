@@ -727,6 +727,27 @@ fn a_session_goes_on_from_its_saved_list() {
 }
 
 #[test]
+fn a_part_that_reads_a_snapshot_knows_what_makes_it() {
+    let mut f = file(&[(List::Initializers, "C_INIT_InitFromCPSnapshot"), (List::Emitters, "C_OP_InstantaneousEmitter")], &[]);
+    f.function_mut(List::Initializers, 0).unwrap().set("m_nControlPointNumber", &Value::Int(5)).unwrap();
+    f.definition_mut().unwrap().set("m_hSnapshot", &Value::Resource("models/a.vsnap".into())).unwrap();
+    let of = |f: &ParticleFile| {
+        let s = session_of(f, Starts::ByGame);
+        let all = s.snapshots();
+        assert_eq!(all.len(), 1, "the emitter reads none by itself");
+        (all[0].index, all[0].point, all[0].made_by.clone(), all[0].chosen_at, s.judge(&files()).1.iter().any(|n| n.no_snapshot))
+    };
+    assert_eq!(of(&f), (0, 5, None, Some(0), true), "chosen for another point");
+    f.definition_mut().unwrap().set("m_nSnapshotControlPoint", &Value::Int(5)).unwrap();
+    assert_eq!(of(&f), (0, 5, None, Some(5), false));
+    const BOLT: &str = "C_OP_LightningSnapshotGenerator";
+    let mut o = f.insert_function(List::PreEmission, 0, BOLT).unwrap();
+    o.set("m_nCPSnapshot", &Value::Int(5)).unwrap();
+    f.definition_mut().unwrap().set("m_hSnapshot", &Value::Resource(String::new())).unwrap();
+    assert_eq!(of(&f), (0, 5, Some(BOLT.into()), None, false));
+}
+
+#[test]
 fn open_points_come_first_and_missing_files_are_told() {
     let smoke = file(&[(List::Initializers, "C_INIT_CreateWithinSphereTransform")], &[]);
     let mut m = files();
@@ -754,7 +775,7 @@ fn open_points_come_first_and_missing_files_are_told() {
         s.apply("add", vec![Op::Insert { list, index: 0, part }], &m).unwrap();
     }
     let (_, needs) = s.judge(&m);
-    assert_eq!(needs.iter().map(|n| (n.point, n.is_open, n.is_snapshot)).collect::<Vec<_>>(), [(0, true, true)]);
+    assert_eq!(needs.iter().map(|n| (n.point, n.is_open, n.is_snapshot, n.no_snapshot)).collect::<Vec<_>>(), [(0, true, true, true)]);
     let s = session();
     m.0.remove(&compiled(SMOKE));
     let (problems, _) = s.judge(&m);

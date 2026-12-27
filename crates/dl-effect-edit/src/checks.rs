@@ -6,7 +6,7 @@ use s2_kv3::Seg;
 use s2_particle::typed::PointPlace;
 use s2_particle::validate::{validate, validate_effect, EffectProblem, EffectReport, EffectRule, Report, Rule, Severity};
 use s2_particle::{List, ParticleFile};
-use s2_particle_sim::{Effect, EffectLimits, PointKind};
+use s2_particle_sim::{Effect, EffectLimits, FunctionReport, PointKind, PointUse, Program};
 
 use crate::refusal::{file_name, missing, quoted, Why};
 use crate::view::code_point;
@@ -114,15 +114,45 @@ pub struct NeedView {
     /// Read for numbers, such as a radius or a color, not as a place.
     pub is_value: bool,
     pub is_place: bool,
-    /// Read for the points of a snapshot, which no code of the game gives.
+    /// Read for the points of a snapshot.
     pub is_snapshot: bool,
+    /// Nothing in the effect ever puts a snapshot there.
+    pub no_snapshot: bool,
     /// What the game's code sets it to, as a rule.
     pub code: Option<&'static str>,
     /// The classes that read it, each once.
     pub classes: Vec<String>,
 }
 
+/// A part that reads the snapshot at a control point, and what of the same file puts one there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SnapshotView {
+    pub list: &'static str,
+    pub index: usize,
+    pub point: usize,
+    /// The class of the part that makes it.
+    pub made_by: Option<String>,
+    /// Where the emitter's own settings put one, when one is chosen there.
+    pub chosen_at: Option<usize>,
+}
+
 impl Session {
+    /// The parts of the file that work by a snapshot; those that are off read none.
+    pub fn snapshots(&self) -> Vec<SnapshotView> {
+        let Ok(program) = Program::build(self.file()) else { return Vec::new() };
+        let report = program.report();
+        let is_set = |u: &&PointUse| u.kind == PointKind::Snapshot && u.sets && !u.of_children;
+        let chosen_at = report.points.iter().find(is_set).map(|u| u.point);
+        let on = || report.functions.iter().filter(|f| !f.disabled);
+        let made_by = |point| on().find(|f| f.points.iter().filter(is_set).any(|u| u.point == point)).map(|f| f.class.clone());
+        let one = |f: &FunctionReport| {
+            let (list, index) = List::at(&f.path)?;
+            let point = f.points.iter().find(|u| u.kind == PointKind::Snapshot && u.reads)?.point;
+            Some(SnapshotView { list: list.key(), index, point, made_by: made_by(point), chosen_at })
+        };
+        on().filter_map(one).collect()
+    }
+
     /// What is wrong with the effect as it is now, and what it needs from outside. The open control points come first.
     pub fn judge(&self, files: &dyn Files) -> (Vec<ProblemView>, Vec<NeedView>) {
         let (path, file) = (self.path(), self.file());
@@ -170,6 +200,7 @@ impl Session {
                     is_value: n.is_value(),
                     is_place: n.uses.iter().any(|u| u.kind.is_place()),
                     is_snapshot: n.uses.iter().any(is_snapshot),
+                    no_snapshot: n.uses.iter().any(|u| is_snapshot(u) && !u.also_set),
                     code: code_point(n.point as i64).filter(|_| !n.uses.iter().all(is_snapshot)),
                     classes,
                 }

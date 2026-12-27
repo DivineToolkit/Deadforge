@@ -284,6 +284,7 @@ export type Edited = {
   hidden: boolean;
   problems: ProblemView[];
   needs: NeedView[];
+  snapshots: SnapshotView[];
 } & Doc;
 export type EffectBuildSlot = {
   path: string;
@@ -539,6 +540,7 @@ export type NeedView = {
   is_value: boolean;
   is_place: boolean;
   is_snapshot: boolean;
+  no_snapshot: boolean;
   code: string | null;
   classes: string[];
 };
@@ -854,6 +856,7 @@ export type Shown =
   | { kind: "file"; name: string }
   | { kind: "group"; fields: Setting[] }
   | { kind: "list"; items: Shown[] };
+export type SnapshotView = { list: string; index: number; point: number; made_by: string | null; chosen_at: number | null };
 export type SoftEdges = { start: number; end: number };
 export type SoundEntry = { path: string; name: string; dir: boolean; size: number };
 export type SoundLibrary = { root: string; entries: SoundEntry[] };

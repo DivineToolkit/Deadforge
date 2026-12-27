@@ -8,7 +8,7 @@ import { markAt, marksOf, marksOn } from "../src/effect-edit/marks.ts";
 import { appended, backTo, plainPicked, stepped, switched, withItem } from "../src/effect-edit/ops.ts";
 import { formulaOf } from "../src/effect-edit/formula.ts";
 import { shapeText } from "../src/effect-edit/shapes.ts";
-import { emitterName, neededAs, neededFrom, othersOf, partNames, sharedText, snapshotText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
+import { emitterName, neededAs, neededFrom, othersOf, newSnapshotText, partNames, sharedText, snapshotText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { arranged, firstPlaces, MOST_PLACES, oneMore } from "../src/effect-edit/places.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
 import { blank, brief, choiceNames, howOf, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
@@ -398,18 +398,24 @@ test("a part that works something out says what it does", () => {
   assert.equal(formulaOf(op, [pick("SCALAR_EXPRESSION_UNINITIALIZED"), ...two]), null);
 });
 
-test("what works by a snapshot says that one must be chosen", () => {
+test("a part that works by a snapshot says where it comes from", () => {
   const burst = "C_OP_InstantaneousEmitter";
-  const at = (value) => [{ field: "m_nSnapshotControlPoint", value: { kind: "int", value } }];
-  assert.match(snapshotText(burst, "One particle for each point of a snapshot"), /until a snapshot is chosen/);
-  assert.match(snapshotText(burst, "", at(0)), /until a snapshot is chosen/);
-  assert.match(snapshotText("C_INIT_InitFromCPSnapshot", ""), /until a snapshot is chosen/);
-  assert.deepEqual([snapshotText(burst, "A burst of particles"), snapshotText(burst, "", at(-1)), snapshotText("C_OP_Decay", "")], [null, null, null]);
-  const need = (more) => ({ is_open: true, is_value: false, is_place: false, is_snapshot: false, code: null, ...more });
-  const [points, both] = [need({ is_snapshot: true }), need({ is_snapshot: true, is_place: true, code: "the place of the effect" })];
+  const take = "C_INIT_InitFromCPSnapshot";
+  assert.match(newSnapshotText(burst, "One particle for each point of a snapshot"), /until a snapshot is chosen/);
+  assert.match(newSnapshotText(take, ""), /until a snapshot is chosen/);
+  assert.deepEqual([newSnapshotText(burst, "A burst of particles"), newSnapshotText("C_OP_Decay", "")], [null, null]);
+  const at = (more) => ({ list: "", index: 0, point: 5, made_by: null, chosen_at: null, ...more });
+  assert.equal(snapshotText(take, at({ made_by: "C_OP_LightningSnapshotGenerator" })), "Its snapshot is the one that “Draw a lightning bolt” of this emitter makes, at control point 5.");
+  assert.equal(snapshotText(take, at({ chosen_at: 5 })), "Its snapshot is the one chosen in the emitter's own settings, at control point 5.");
+  assert.equal(snapshotText(take, at({ chosen_at: 0 })), "Does nothing until control point 5 has a snapshot. The emitter's own settings put one on control point 0, not on this one. The effect above can also give it.");
+  assert.equal(snapshotText(burst, at()), "Gives nothing until control point 5 has a snapshot. The emitter's own settings can put one there, or the effect above.");
+  assert.match(snapshotText("C_OP_MaintainEmitter", at()), /^Goes by its own number while control point 5 has no snapshot\./);
+  const need = (more) => ({ is_open: true, is_value: false, is_place: false, is_snapshot: false, no_snapshot: false, code: null, ...more });
+  const [points, both] = [need({ is_snapshot: true, no_snapshot: true }), need({ is_snapshot: true, no_snapshot: true, is_place: true, code: "the place of the effect" })];
   assert.deepEqual([neededAs(points), neededAs(both), neededAs(need({ is_place: true })), neededAs(need({ is_value: true }))], ["The points of a snapshot", "A place and the points of a snapshot", "A place", "Numbers or a colour"]);
-  assert.equal(neededFrom(points), "No code of the game gives a snapshot: choose one in the emitter's own settings.");
-  assert.match(neededFrom(both), /^The game's code usually sets it to the place of the effect\. No code/);
+  assert.equal(neededFrom(points), "Nothing in the effect puts a snapshot there. One comes from the emitter's own settings or from the effect above.");
+  assert.doesNotMatch(neededFrom(need({ is_snapshot: true })), /snapshot/, "a part makes it, only the place is open");
+  assert.match(neededFrom(both), /^The game's code usually sets it to the place of the effect\. Nothing in the effect/);
   assert.match(neededFrom(need()), /^It stays at 0/);
 });
 

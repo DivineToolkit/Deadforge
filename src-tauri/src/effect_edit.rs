@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use dl_effect_edit::{
     plain_textures, same_effect, shape, At, Doc, FieldView, Files, Lost, NeedView, NewPart, On, Op, PartData, Places, PlainTexture, ProblemView, Refusal,
-    Session, Shape, Starts,
+    Session, Shape, SnapshotView, Starts,
 };
 use s2_particle::List;
 use s2_vpk::VpkArchive;
@@ -211,6 +211,7 @@ pub struct Edited {
     hidden: bool,
     problems: Vec<ProblemView>,
     needs: Vec<NeedView>,
+    snapshots: Vec<SnapshotView>,
 }
 
 impl Edited {
@@ -220,7 +221,7 @@ impl Edited {
         let recolored = look.recolor.is_some() || look.heat.is_some();
         let unlisted = now.edit.as_ref().is_some_and(|e| e.own.is_none() && e.look.is_none());
         let other_start = *o.session.start() != now.under.bytes;
-        Edited { doc: o.session.doc(), other_start, unlisted, recolored, hidden: look.hidden, problems, needs }
+        Edited { doc: o.session.doc(), other_start, unlisted, recolored, hidden: look.hidden, problems, needs, snapshots: o.session.snapshots() }
     }
 }
 

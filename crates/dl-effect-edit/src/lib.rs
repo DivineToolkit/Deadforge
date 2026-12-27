@@ -18,7 +18,7 @@ mod stand_in;
 mod starts;
 mod view;
 
-pub use checks::{NeedView, ProblemView};
+pub use checks::{NeedView, ProblemView, SnapshotView};
 pub use copy::{draws, entry, Branch, CopyNeed, CopyPlan, Fix, Has, Host, PointFix};
 pub use ending::{End, Way};
 pub use field::{Bias, Choice, Curve, Field, FloatIn, Key, Map, Noise, Source, Stop, VecIn};
