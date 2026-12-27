@@ -257,6 +257,8 @@ fn hold_saves(s: &AppState, dir: &Path, opened: &Path) -> Result<(), String> {
             file
         }
     };
+    // Another may have written the save while it was not ours.
+    *held(&s.history.found) = None;
     *hold = Some((dir.to_path_buf(), file));
     Ok(())
 }

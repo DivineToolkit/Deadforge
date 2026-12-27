@@ -1282,6 +1282,35 @@ fn a_second_instance_is_refused_the_saves_another_has() {
 }
 
 #[test]
+fn a_save_made_elsewhere_while_the_mod_was_open_here_is_not_written_over() {
+    let f = Files::new();
+    let (path, other) = (f.a_mod("one_dir.vpk"), f.a_mod("two_dir.vpk"));
+    // Each opens the mod, and opening another one lets its saves go.
+    let first = Harness::new();
+    open(&first, &f, &path);
+    first.call("edits_save", json!({})).ok();
+    open(&first, &f, &other);
+    let here = Harness::new();
+    open(&here, &f, &path);
+    assert_eq!(here.call("edit_state", json!({})).ok()["saved"], json!(false));
+    let there = Harness::new();
+    open(&there, &f, &path);
+    mute(&there, LINE);
+    mute(&there, OTHER_LINE);
+    there.call("edits_save", json!({})).ok();
+    open(&there, &f, &other);
+    mute(&here, LINE);
+    let dir = crate::extra::save_dir_for(&path);
+    let e = error(here.call("edits_save", json!({})));
+    assert!(e.starts_with("You saved changes for this mod before"), "{e}");
+    assert_eq!(crate::saves::count(&dir), Some(2));
+    assert_eq!(here.call("edit_state", json!({})).ok()["unloaded_save"], json!(true));
+    // Asked for, it saves over them.
+    here.call("edits_save", json!({ "replace": true })).ok();
+    assert_eq!(crate::saves::count(&dir), Some(1));
+}
+
+#[test]
 fn reverting_every_animation_runs_off_the_window_thread() {
     let f = Files::new();
     let h = Harness::new();
