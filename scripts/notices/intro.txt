@@ -13,12 +13,12 @@ The deadlock-toolkit libraries it is built with: https://github.com/DivineToolki
 Each release is tagged in both repositories with its version number.
 {built-from}
 
-To build Deadforge with a changed MP3 encoder (on Windows, with Rust, Node.js, pnpm and the Tauri command line tool):
+To build Deadforge with a changed MP3 encoder (on Windows, with Rust, Node.js, pnpm and the Visual Studio C++ Build Tools):
 1. Clone both repositories at the release's tag, the toolkit as DTK/deadlock-toolkit beside the Deadforge folder.
 2. Put the source of the library you change (mp3lame-sys, which contains LAME, or mp3lame-encoder) in a folder, with its name and version number as before.
 3. Add to Deadforge's Cargo.toml, naming that folder:
        [patch.crates-io]
        mp3lame-sys = { path = "../mp3lame-sys" }
-4. In the Deadforge folder run `pnpm install`, then `cargo tauri build`.
+4. In the Deadforge folder run `pnpm install`, then `pnpm tauri build`.
 
 The source of every library here can be downloaded from the address beside its name. The libraries under the Mozilla Public License 2.0 are used unchanged.
