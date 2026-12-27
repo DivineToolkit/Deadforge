@@ -112,7 +112,7 @@ fn copy_over(from: &Path, to: &Path, seen: Stamp, late: &mut Vec<PathBuf>) -> Re
     let tmp = copying_back(to);
     let copied = copy_whole(from, &tmp).map_err(|e| e.to_string()).and_then(|()| {
         #[cfg(test)]
-        super::seams::before_rename();
+        super::seams::before_rename(to);
         put_over(&tmp, to, seen, late)
     });
     copied.inspect_err(|_| drop(std::fs::remove_file(&tmp)))

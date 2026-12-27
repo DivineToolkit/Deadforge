@@ -1,7 +1,8 @@
 //! The edits of an opened mod. [`View`] is one view of a path's bytes, the edits over the opened
 //! mod over the game; edits apply in [`Kind`] order, the order a pack writes them, so on one path
 //! a later kind wins. [`Shared`] lets snapshots of the edits share their maps, [`History`] keeps
-//! undo and redo over them, and [`BlobStore`] keeps saved bytes on disk under their hash.
+//! undo and redo over them, [`BlobStore`] keeps saved bytes on disk under their hash, and
+//! [`write_pack`] writes a pack.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -10,10 +11,12 @@ use s2_vpk::{Layers, VpkError};
 
 mod blobs;
 mod history;
+mod pack;
 mod shared;
 
 pub use blobs::BlobStore;
 pub use history::{History, LEVELS};
+pub use pack::{game_path, mod_files, write_pack, PackError, PackFile};
 pub use shared::Shared;
 
 /// File bytes, shared: a clone copies a pointer, not the bytes.

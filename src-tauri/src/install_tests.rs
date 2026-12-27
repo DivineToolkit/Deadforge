@@ -1403,7 +1403,7 @@ fn a_build_that_lands_while_packing_is_kept() {
         s2_vpk::write_vpk(&built, &[(EFFECT.into(), effect([color, 9, 9])), ("built.txt".into(), b"v2".to_vec())]).unwrap();
         let v2 = std::fs::read(&built).unwrap();
         let (from, to) = (built.clone(), pak.clone());
-        *held(&seams::BEFORE_RENAME) = Some(Box::new(move || std::fs::rename(from, to).unwrap()));
+        *held(&seams::BEFORE_RENAME) = Some((pak.clone(), Box::new(move || std::fs::rename(from, to).unwrap())));
         v2
     };
     let v2 = lands(9);
@@ -1921,17 +1921,18 @@ fn a_file_that_lands_on_a_free_number_is_named_also_when_the_pack_fails() {
     save(&h);
     let pak = f.addons().join("pak05_dir.vpk");
     let p = pak.clone();
-    *held(&seams::BEFORE_RENAME) = Some(Box::new(move || std::fs::write(p, b"theirs").unwrap()));
+    *held(&seams::BEFORE_RENAME) = Some((pak.clone(), Box::new(move || std::fs::write(p, b"theirs").unwrap())));
     let r = pack_now(&h);
     assert!(std::fs::read(r["late"].as_str().unwrap()).unwrap() == b"theirs");
     std::fs::remove_file(f.addons().join("pak05_dir.vpk.bak")).unwrap();
     let lock = std::sync::Arc::new(std::sync::Mutex::new(None));
     let lands = || {
         let (p, l) = (pak.clone(), lock.clone());
-        *held(&seams::BEFORE_RENAME) = Some(Box::new(move || {
+        let then = move || {
             std::fs::write(&p, b"theirs again").unwrap();
             *l.lock().unwrap() = Some(hold(&p));
-        }));
+        };
+        *held(&seams::BEFORE_RENAME) = Some((pak.clone(), Box::new(then)));
     };
     lands();
     let e = error(h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })));

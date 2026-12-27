@@ -40,7 +40,7 @@ use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
 use effect_names::Omit;
 use particle_edit::{Recolor, VfxEdit};
-use s2_vpk::{write_vpk, Layers, Origin, VpkArchive, VpkEntry};
+use s2_vpk::{Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -1834,12 +1834,13 @@ mod seams {
     /// The time an install is recorded with, in ms since 1970.
     pub static NOW: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
 
-    /// Run once right before a pack or a backup goes over the file at its place.
-    pub static BEFORE_RENAME: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> = std::sync::Mutex::new(None);
+    type Once = Box<dyn FnOnce() + Send>;
+    /// Run once right before a pack or a backup goes over the file at this path.
+    pub static BEFORE_RENAME: std::sync::Mutex<Option<(std::path::PathBuf, Once)>> = std::sync::Mutex::new(None);
 
-    pub fn before_rename() {
-        let f = super::held(&BEFORE_RENAME).take();
-        if let Some(f) = f {
+    pub fn before_rename(to: &std::path::Path) {
+        let f = super::held(&BEFORE_RENAME).take_if(|(at, _)| at == to);
+        if let Some((_, f)) = f {
             f();
         }
     }
@@ -1915,11 +1916,6 @@ struct PackResult {
     other_data: bool,
 }
 
-/// The edits as the archive writer takes them: the bytes are copied here.
-fn packed(edits: std::collections::BTreeMap<String, Blob>) -> std::collections::BTreeMap<String, Vec<u8>> {
-    edits.into_iter().map(|(p, b)| (p, Vec::from(b))).collect()
-}
-
 #[cfg(test)]
 thread_local! {
     /// Makes the read-back check of `write_pack` fail on this thread.
@@ -1928,12 +1924,11 @@ thread_local! {
 
 /// Write `out` from the opened VPK's files plus the edits (edits win), or just the edits,
 /// then read it back: a pack that does not open or fails its checksums is worse than none.
-/// The file is written next to `out` first and moved into place at the end.
 /// `omit` leaves out effects, or with `true` the mod's own UI images and voice (not the edits).
 fn write_pack(
     out: &std::path::Path,
     layers: &Layers,
-    edits: std::collections::BTreeMap<String, Vec<u8>>,
+    edits: impl IntoIterator<Item = (String, impl Into<Blob>)>,
     only_edits: bool,
     omit: impl Into<Omit>,
 ) -> Result<(usize, usize, u64), String> {
@@ -1944,7 +1939,7 @@ fn write_pack(
 fn write_pack_noted(
     out: &std::path::Path,
     layers: &Layers,
-    edits: std::collections::BTreeMap<String, Vec<u8>>,
+    edits: impl IntoIterator<Item = (String, impl Into<Blob>)>,
     only_edits: bool,
     omit: impl Into<Omit>,
     note: impl FnOnce(&VpkArchive),
@@ -1952,51 +1947,41 @@ fn write_pack_noted(
 ) -> Result<(usize, usize, u64), String> {
     let omit = omit.into();
     // Edits are compared with the game's lowercase paths; spellings that differ by case merge here.
-    let edits: std::collections::BTreeMap<String, Vec<u8>> = edits.into_iter().map(|(p, b)| (packing::game_path(&p), b)).collect();
-    let (mut files, edited) = layers
-        .mod_files_with(edits, only_edits, |game, entry, data, edited| stock::skip(game, entry, data, omit.media && !edited))
-        .map_err(|e| e.to_string())?;
-    files.retain(|(p, _)| omit.effects.is_empty() || !omit.effects.contains(&packing::game_path(p)));
-    if files.is_empty() {
-        return Err("Nothing to pack. No new files or changes from the game defaults.".into());
-    }
-    for (p, _) in files.iter_mut() {
-        *p = packing::game_path(p);
-    }
-    // Physics written by an older version the game can't load: repaired on the way out.
-    for (p, b) in files.iter_mut().filter(|(p, _)| p.ends_with(".vmdl_c")) {
-        if let Some(h) = phys_add::heal(b).map_err(|e| format!("Deadforge could not read the physics of {p}, so nothing was packed: {e}."))? {
-            *b = h;
-        }
-    }
-    panorama::fill_resized(layers, &mut files)?;
-    // Paths that differ only by case are one file; the last copy wins.
-    let count = files.iter().map(|(p, _)| p.as_str()).collect::<std::collections::HashSet<_>>().len();
-    let name = out.file_name().and_then(|n| n.to_str()).ok_or("bad file name")?;
-    let tmp = out.with_file_name(format!("{}.writing_dir.vpk", name.trim_end_matches("_dir.vpk")));
-    write_vpk(&tmp, &files).map_err(|e| e.to_string())?;
-    // Every failure from here on leaves neither the temporary file nor a changed target.
-    let checked = (|| {
-        let check = VpkArchive::open(&tmp).map_err(|e| format!("packed file does not open: {e}"))?;
+    let edits: dl_workspace::Files = edits.into_iter().map(|(p, b)| (dl_workspace::game_path(&p), b.into())).collect();
+    let mut edited = 0;
+    let files = dl_workspace::mod_files(layers, &edits, only_edits, |game, entry, data, edited| stock::skip(game, entry, data, omit.media && !edited));
+    let files = files.filter_map(|f| {
+        let f = match f {
+            Ok(f) => f,
+            Err(e) => return Some(Err(e.to_string())),
+        };
+        edited += usize::from(f.edited);
+        (!omit.effects.contains(&f.path)).then(|| finished(layers, f.path, f.bytes))
+    });
+    let count = dl_workspace::write_pack(out, files, |pack, tmp| {
         #[cfg(test)]
         if FAIL_READBACK.with(std::cell::Cell::get) {
             return Err("forced read-back failure".to_string());
         }
-        for e in check.entries() {
-            check.read_verified(e).map_err(|err| format!("packed file failed its check: {err}"))?;
-        }
-        note(&check);
-        drop(check);
+        note(&pack);
+        drop(pack);
         #[cfg(test)]
-        seams::before_rename();
-        place(&tmp)
-    })();
-    if let Err(e) = checked {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
+        seams::before_rename(out);
+        place(tmp)
+    })?;
     let bytes = std::fs::metadata(out).map(|m| m.len()).unwrap_or(0);
     Ok((count, edited, bytes))
+}
+
+/// A file as a pack holds it: a larger Panorama image gets its drawn size, and physics written by an
+/// older version, which the game can't load, is repaired.
+fn finished(layers: &Layers, path: String, bytes: Blob) -> Result<(String, Blob), String> {
+    let better = if path.ends_with(".vmdl_c") {
+        phys_add::heal(&bytes).map_err(|e| format!("Deadforge could not read the physics of {path}, so nothing was packed: {e}."))?
+    } else {
+        panorama::filled(layers, &path, &bytes)?
+    };
+    Ok((path, better.map_or(bytes, Blob::from)))
 }
 
 /// Whether a pack holds just the edits: when asked for, and always over the game's own archive.
@@ -2031,7 +2016,7 @@ fn pack_vpk(
     }
     let omit = effect_names::omitted(&layers, &store, only_edits, omit_bundled_media.unwrap_or(false), leave_unplayed.unwrap_or(false))?;
     let (unplayed, other_data) = (omit.effects.len(), omit.other_data);
-    let (files, edited, bytes) = write_pack(out, &layers, packed(edits), only_edits, omit)?;
+    let (files, edited, bytes) = write_pack(out, &layers, edits, only_edits, omit)?;
     Ok(PackResult { path: output, files, edited, bytes, left_out, unplayed, other_data })
 }
 
@@ -2143,7 +2128,7 @@ fn export_dmm(
     let tmp_dir = std::env::temp_dir().join(format!("deadforge_dmm_{}", std::process::id()));
     std::fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
     let tmp = tmp_dir.join(&pak);
-    let res = write_pack(&tmp, &layers, packed(edits), only_edits, omit);
+    let res = write_pack(&tmp, &layers, edits, only_edits, omit);
     let out = res.and_then(|(files, edited, _)| {
         let data = std::fs::read(&tmp).map_err(|e| e.to_string())?;
         let out = std::path::Path::new(&output);
@@ -3605,7 +3590,7 @@ fn test_in_game(
         unrecorded = noted.and(backups::remember(content, &out, layers.top(), &opened)).err();
     };
     let place = |tmp: &std::path::Path| backups::put_over(tmp, &out, seen, &mut late).map_err(|e| format!("{}: {e}", out.display()));
-    let wrote = write_pack_noted(&out, &layers, packed(edits), only_edits, omit, note, place);
+    let wrote = write_pack_noted(&out, &layers, edits, only_edits, omit, note, place);
     let (files, edited, bytes) = wrote.map_err(|e| backups::with_late(e, &late))?;
     held(&state.packed).insert(out.clone(), Packed { stamp: stamp(&out), mine: true, backup: backup.clone() });
     if replacing_opened {

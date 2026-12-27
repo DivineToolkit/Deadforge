@@ -4,18 +4,8 @@
 use s2_texture::Texture;
 use s2_vpk::Layers;
 
-/// Gives every Panorama texture in `files` that is larger than the game's copy on a side a fill size of its own size:
-/// without it Panorama keeps the size the game's styles record and shows only the top-left part of the image.
-pub(crate) fn fill_resized(layers: &Layers, files: &mut [(String, Vec<u8>)]) -> Result<(), String> {
-    for (path, bytes) in files.iter_mut() {
-        if let Some(f) = filled(layers, path, bytes)? {
-            *bytes = f;
-        }
-    }
-    Ok(())
-}
-
-/// `bytes` with the fill size it needs, `None` when it needs none; an image whose game copy cannot be checked gets its own size.
+/// `bytes` with a fill size of its own size when it is a Panorama texture larger than the game's copy on a side: without
+/// it Panorama keeps the size the game's styles record and shows only the top-left part. `None` when it needs none; an image whose game copy cannot be checked gets its own size.
 // Inline pictures are left alone: a PNG_DXT5 one carries its own size, the others are not checked in game.
 pub(crate) fn filled(layers: &Layers, path: &str, bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
     if !(path.starts_with("panorama/") && path.ends_with(".vtex_c")) {
@@ -47,6 +37,15 @@ pub(crate) fn filled(layers: &Layers, path: &str, bytes: &[u8]) -> Result<Option
 mod tests {
     use super::*;
     use s2_vpk::VpkArchive;
+
+    fn fill_resized(layers: &Layers, files: &mut [(String, Vec<u8>)]) -> Result<(), String> {
+        for (path, bytes) in files.iter_mut() {
+            if let Some(f) = filled(layers, path, bytes)? {
+                *bytes = f;
+            }
+        }
+        Ok(())
+    }
 
     // A BGRA8888 texture of one mip and no extra data.
     fn bgra(w: u16, h: u16) -> Vec<u8> {

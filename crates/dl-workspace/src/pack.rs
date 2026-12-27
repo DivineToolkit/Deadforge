@@ -1,0 +1,234 @@
+//! Writes a pack one file at a time: memory holds the largest file and the index, never the pack.
+
+use std::collections::HashSet;
+use std::fmt;
+use std::path::Path;
+
+use s2_vpk::{Layers, VpkArchive, VpkEntry, VpkError, VpkWriter};
+
+use crate::{Blob, Files};
+
+/// The game looks files up by lowercase path, so every pack is written with these.
+pub fn game_path(path: &str) -> String {
+    path.to_ascii_lowercase()
+}
+
+/// One file on its way into a pack.
+#[derive(Debug)]
+pub struct PackFile {
+    /// As [`game_path`] gives it.
+    pub path: String,
+    pub bytes: Blob,
+    /// An edit made it; else it is the mod's.
+    pub edited: bool,
+}
+
+#[derive(Debug)]
+pub enum PackError {
+    Empty,
+    Name,
+    Write(VpkError),
+    Open(VpkError),
+    Check(VpkError),
+    Missing { held: usize, of: usize },
+}
+
+impl fmt::Display for PackError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PackError::Empty => f.write_str("Nothing to pack. No new files or changes from the game defaults."),
+            PackError::Name => f.write_str("bad file name"),
+            PackError::Write(e) => e.fmt(f),
+            PackError::Open(e) => write!(f, "packed file does not open: {e}"),
+            PackError::Check(e) => write!(f, "packed file failed its check: {e}"),
+            PackError::Missing { held, of } => write!(f, "packed file holds {held} of {of} files"),
+        }
+    }
+}
+
+impl std::error::Error for PackError {}
+
+impl From<PackError> for String {
+    fn from(e: PackError) -> String {
+        e.to_string()
+    }
+}
+
+/// The mod's files, unless `only_edits` or the game itself is open, then `edits`, whose keys are [`game_path`]s.
+/// Files equal to the game's are left out, and those `skip` (game, its entry, bytes, edited) calls equal.
+/// Each file is read when it is asked for.
+pub fn mod_files<'a>(
+    layers: &'a Layers,
+    edits: &'a Files,
+    only_edits: bool,
+    skip: impl Fn(&VpkArchive, VpkEntry<'_>, &[u8], bool) -> bool + 'a,
+) -> impl Iterator<Item = Result<PackFile, VpkError>> + 'a {
+    let (top, direct) = (layers.top(), layers.opened_game());
+    let game = if direct { Some(top) } else { layers.base() };
+    let stock = move |f: &PackFile| -> Result<bool, VpkError> {
+        let Some((game, entry)) = game.and_then(|g| Some((g, g.get(&f.path)?))) else { return Ok(false) };
+        let same = entry.size() == f.bytes.len() as u64 && entry.crc() == s2_vpk::crc32(&f.bytes) && game.read(entry)? == f.bytes;
+        Ok(same || skip(game, entry, &f.bytes, f.edited))
+    };
+    let own = (!only_edits && !direct).then(|| top.entries().iter()).into_iter().flatten();
+    // An edit set back to the game's file still takes out the mod's.
+    let own = own.map(|e| (game_path(e.path()), e)).filter(|(p, _)| !edits.contains_key(p));
+    let own = own.map(move |(path, e)| Ok(PackFile { path, bytes: top.read(e)?.into(), edited: false }));
+    let changed = edits.iter().map(|(p, b)| Ok(PackFile { path: p.clone(), bytes: b.clone(), edited: true }));
+    own.chain(changed).filter_map(move |f| match f {
+        Ok(f) => match stock(&f) {
+            Ok(true) => None,
+            Ok(false) => Some(Ok(f)),
+            Err(e) => Some(Err(e)),
+        },
+        e => Some(e),
+    })
+}
+
+/// Writes `files` beside `out`, reads them all back, and lets `place` move the checked pack to `out`.
+/// Of two files with one path the later wins. An error, also one from `files`, leaves `out` as it was
+/// and nothing beside it. Says how many files the pack holds.
+pub fn write_pack<E: From<PackError>>(
+    out: &Path,
+    files: impl IntoIterator<Item = Result<(String, Blob), E>>,
+    place: impl FnOnce(VpkArchive, &Path) -> Result<(), E>,
+) -> Result<usize, E> {
+    let name = out.file_name().and_then(|n| n.to_str()).ok_or(PackError::Name)?;
+    let tmp = out.with_file_name(format!("{}.writing_dir.vpk", name.trim_end_matches("_dir.vpk")));
+    let mut pack: Option<VpkWriter> = None;
+    let mut paths = HashSet::new();
+    for file in files {
+        let (path, bytes) = file?;
+        let path = game_path(&path);
+        let w = match &mut pack {
+            Some(w) => w,
+            None => pack.insert(VpkWriter::create(&tmp).map_err(PackError::Write)?),
+        };
+        w.add(&path, &bytes).map_err(PackError::Write)?;
+        paths.insert(path);
+    }
+    let pack = pack.ok_or(PackError::Empty)?;
+    let made = (|| {
+        pack.finish().map_err(PackError::Write)?;
+        let back = VpkArchive::open(&tmp).map_err(PackError::Open)?;
+        if back.entries().len() != paths.len() {
+            return Err(PackError::Missing { held: back.entries().len(), of: paths.len() }.into());
+        }
+        for e in back.entries() {
+            back.read_verified(e).map_err(PackError::Check)?;
+        }
+        place(back, &tmp)
+    })();
+    if made.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    made.map(|()| paths.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::path::PathBuf;
+
+    struct Dir(PathBuf);
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Dir {
+        fn new(tag: &str) -> Dir {
+            let d = std::env::temp_dir().join(format!("dl_workspace_pack_{tag}_{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Dir(d)
+        }
+
+        fn vpk(&self, name: &str, files: &[(&str, &[u8])]) -> VpkArchive {
+            let files: Vec<_> = files.iter().map(|(p, b)| ((*p).to_string(), b.to_vec())).collect();
+            s2_vpk::write_vpk(self.0.join(name), &files).unwrap();
+            VpkArchive::open(self.0.join(name)).unwrap()
+        }
+
+        fn names(&self) -> Vec<String> {
+            let mut n: Vec<_> = std::fs::read_dir(&self.0).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+            n.sort();
+            n
+        }
+    }
+
+    fn file(path: &str, bytes: &'static [u8]) -> Result<(String, Blob), String> {
+        Ok((path.to_string(), Blob::from_static(bytes)))
+    }
+
+    fn move_to(out: &Path) -> impl FnOnce(VpkArchive, &Path) -> Result<(), String> + '_ {
+        move |pack, tmp| {
+            drop(pack);
+            std::fs::rename(tmp, out).map_err(|e| e.to_string())
+        }
+    }
+
+    fn listed(l: &Layers, edits: &Files, only: bool) -> Vec<(String, Vec<u8>, bool)> {
+        mod_files(l, edits, only, |_, _, b, _| b == b"as good as stock").map(|f| f.map(|f| (f.path, f.bytes.to_vec(), f.edited)).unwrap()).collect()
+    }
+
+    fn layers(d: &Dir) -> Layers {
+        let game = d.vpk("game_dir.vpk", &[("a.txt", b"game a"), ("b.txt", b"game b"), ("c.txt", b"game c"), ("d.txt", b"game d")]);
+        let top = d.vpk("mod_dir.vpk", &[("a.txt", b"mod a"), ("b.txt", b"game b"), ("c.txt", b"as good as stock"), ("e.txt", b"as good as stock")]);
+        Layers::new(top, Some(game))
+    }
+
+    #[test]
+    fn the_mod_goes_first_without_what_the_game_has() {
+        let d = Dir::new("list");
+        let l = layers(&d);
+        let own = |p: &str, b: &[u8]| (p.to_string(), b.to_vec(), false);
+        let edit = |p: &str, b: &[u8]| (p.to_string(), b.to_vec(), true);
+        assert_eq!(listed(&l, &Files::new(), false), [own("a.txt", b"mod a"), own("e.txt", b"as good as stock")]);
+        let edits: Files = [("a.txt", &b"game a"[..]), ("d.txt", b"new d")].map(|(p, b)| (p.to_string(), Blob::from_static(b))).into();
+        // The edit of `a` is the game's file again: neither it nor the mod's goes in.
+        assert_eq!(listed(&l, &edits, false), [own("e.txt", b"as good as stock"), edit("d.txt", b"new d")]);
+        assert_eq!(listed(&l, &edits, true), [edit("d.txt", b"new d")]);
+    }
+
+    #[test]
+    fn a_file_is_let_go_before_the_next_is_read() {
+        let d = Dir::new("lazy");
+        let out = d.0.join("pak01_dir.vpk");
+        let last = Cell::new(None::<Blob>);
+        let files = (0..20u8).map(|i| {
+            assert!(last.take().is_none_or(|b| b.is_unique()), "file {i} is asked for while an earlier one is held");
+            let b = Blob::from(vec![i; 100]);
+            last.set(Some(b.clone()));
+            Ok::<_, String>((format!("f{i}.txt"), b))
+        });
+        assert_eq!(write_pack(&out, files, move_to(&out)), Ok(20));
+    }
+
+    #[test]
+    fn the_later_of_two_files_with_one_path_wins() {
+        let d = Dir::new("twice");
+        let out = d.0.join("pak01_dir.vpk");
+        assert_eq!(write_pack(&out, [file("Models/X.txt", b"1"), file("models/x.txt", b"2")], move_to(&out)), Ok(1));
+        let v = VpkArchive::open(&out).unwrap();
+        assert_eq!(v.read(v.get("models/x.txt").unwrap()).unwrap(), b"2");
+        assert_eq!(d.names(), ["pak01_dir.vpk"]);
+    }
+
+    #[test]
+    fn any_failure_leaves_the_old_file_alone() {
+        let d = Dir::new("fail");
+        let out = d.0.join("pak01_dir.vpk");
+        std::fs::write(&out, b"old").unwrap();
+        let fail = |files: Vec<Result<(String, Blob), String>>| write_pack(&out, files, |_, _| Err("no place".to_string())).unwrap_err();
+        assert_eq!(fail(vec![]), PackError::Empty.to_string());
+        assert_eq!(fail(vec![file("a.txt", b"1"), Err("stopped".into())]), "stopped");
+        assert_eq!(fail(vec![file("a.txt", b"1")]), "no place");
+        assert!(fail(vec![file("a.txt", b"1"), file("../b.txt", b"1")]).contains("../b.txt"));
+        assert_eq!(std::fs::read(&out).unwrap(), b"old");
+        assert_eq!(d.names(), ["pak01_dir.vpk"]);
+    }
+}

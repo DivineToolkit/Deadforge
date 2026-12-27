@@ -304,7 +304,7 @@ fn pack_full(game_path: &Path, files: Vec<(String, Vec<u8>)>, run: &mut Run) {
     let layers = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), Some(VpkArchive::open(game_path).unwrap()));
     let file = run.root.join("pack_full").join("pak01_dir.vpk");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let result = write_pack(&file, &layers, BTreeMap::new(), false, true);
+    let result = write_pack(&file, &layers, dl_workspace::Files::new(), false, true);
     drop(layers);
     let _ = std::fs::remove_dir_all(&tmp);
     let (kept, _, _) = result.unwrap();
@@ -327,7 +327,7 @@ fn pack_panorama(game_path: &Path, run: &mut Run) {
     let layers = Layers::new(VpkArchive::open(&mod_vpk).unwrap(), Some(game));
     let file = run.root.join("pack_panorama").join("pak01_dir.vpk");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let result = write_pack(&file, &layers, BTreeMap::new(), false, false);
+    let result = write_pack(&file, &layers, dl_workspace::Files::new(), false, false);
     drop(layers);
     let _ = std::fs::remove_dir_all(&tmp);
     let (files, _, _) = result.unwrap();

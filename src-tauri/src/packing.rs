@@ -3,6 +3,7 @@
 
 use super::{cached, effect, is_same_file, open_archive, view, view_of, AppState, VpkResolver};
 use dl_preview::ModelSession;
+pub(crate) use dl_workspace::game_path;
 use dl_workspace::Kind;
 use s2_vpk::{VpkArchive, VpkWriter};
 use serde::Serialize;
@@ -15,11 +16,6 @@ pub struct VpkOut {
     path: String,
     files: usize,
     bytes: u64,
-}
-
-/// The game looks files up by lowercase path, so every archive is written with these.
-pub(crate) fn game_path(path: &str) -> String {
-    path.to_ascii_lowercase()
 }
 
 /// Write `files` one at a time beside `output`, read it back, then move it into place.
