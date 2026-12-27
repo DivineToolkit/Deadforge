@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 mod adapter;
 pub mod heat;
+pub mod list;
 mod particle;
 pub use adapter::{data_json, raw_json, to_json, PARALLEL_MAX_HEAP};
 pub use particle::{hide_vpcf, recolor_vpcf, scan_vpcf, Patched};
