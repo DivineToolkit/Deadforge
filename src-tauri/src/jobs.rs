@@ -149,11 +149,12 @@ impl Progress for Job {
 
 impl Drop for Job {
     fn drop(&mut self) {
-        held(&self.running).remove(&self.id);
         let (_, done, total) = *held(&self.last);
         let outcome = self.outcome.unwrap_or(Outcome::Failed);
         tracing::info!(job = self.id, done, total, ?outcome, "job over");
         self.tell(done, total, "", Some(outcome));
+        // Only now: a cancel that finds no job means its end was told.
+        held(&self.running).remove(&self.id);
     }
 }
 
@@ -285,6 +286,18 @@ mod tests {
         assert_eq!(ended(Some(Err(AppError::refused("no")))), "failed");
         assert_eq!(ended(Some(Err(AppError::cancelled()))), "cancelled");
         assert_eq!(ended(None), "failed", "a panic drops it");
+    }
+
+    #[test]
+    fn a_job_is_there_to_cancel_until_its_end_is_told() {
+        let jobs = Arc::new(Jobs::default());
+        let (page, found) = (jobs.clone(), Arc::new(Mutex::new(Vec::new())));
+        let sink = found.clone();
+        let job = jobs.start("test", move |e| held(&sink).push((e.outcome, page.cancel(e.id))));
+        let id = job.id();
+        job.end(&Ok(()));
+        assert_eq!(*held(&found), [(Some(Outcome::Done), true)]);
+        assert!(!jobs.cancel(id));
     }
 
     #[test]
