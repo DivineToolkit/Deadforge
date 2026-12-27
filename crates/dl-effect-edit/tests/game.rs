@@ -1,7 +1,7 @@
 //! Effects of the installed game: `cargo test -p dl-effect-edit --release --test game -- --ignored --nocapture`.
 #![allow(clippy::unwrap_used, reason = "a test")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -322,6 +322,38 @@ fn every_game_file_opens_and_shows_its_values() {
     }
     println!("{opened} of {} files open, {fields} settings, {unset} of unknown default, unreadable {unreadable:?}\nnot opened {not:#?}", names.len());
     assert!(opened * 100 >= names.len() * 99);
+}
+
+/// Every curve in `v`, as the page gets it.
+fn curves_in(v: &serde_json::Value, out: &mut BTreeSet<String>) {
+    match v {
+        serde_json::Value::Object(o) if o.contains_key("tangents") => drop(out.insert(v.to_string())),
+        serde_json::Value::Object(o) => o.values().for_each(|v| curves_in(v, out)),
+        serde_json::Value::Array(a) => a.iter().for_each(|v| curves_in(v, out)),
+        _ => {}
+    }
+}
+
+/// Writes the different curves of the game to the file that `GAME_CURVES` names, for the page's test.
+#[test]
+#[ignore = "reads the installed game"]
+fn curves_of_the_game_are_listed() {
+    let (game, names) = game();
+    let mut all = BTreeSet::new();
+    for path in &names {
+        let Ok(s) = Session::open(path, game.read(path).unwrap().into(), Starts::ByGame) else { continue };
+        let doc = s.doc();
+        let parts = doc.lists.iter().flat_map(|l| l.parts.iter().map(|p| (List::from_key(l.list).unwrap(), p)));
+        for (list, p) in parts {
+            let at = At { on: On::Part { list, index: p.index, class: p.class.clone() }, path: vec![] };
+            s.fields(&at).unwrap().iter().for_each(|f| curves_in(&serde_json::to_value(&f.value).unwrap(), &mut all));
+        }
+    }
+    println!("{} different curves", all.len());
+    assert!(all.len() > 5000);
+    if let Ok(to) = std::env::var("GAME_CURVES") {
+        std::fs::write(to, format!("[{}]", all.into_iter().collect::<Vec<_>>().join(","))).unwrap();
+    }
 }
 
 #[test]

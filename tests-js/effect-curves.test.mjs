@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { bendOf, pointAdded, pointBent, pointMoved, pointRemoved } from "../src/effect-edit/curves.ts";
 
 const curve = (points, side, own = [0.5, 3]) => ({
@@ -47,15 +48,46 @@ test("a new point does not change the shape", () => {
   }
 });
 
+/** The same with the bounds. */
+const cut = (c, x) => Math.min(c.max[1], Math.max(c.min[1], at(c, x)));
+
 test("a new point does not show what the game cuts off", () => {
   const c = { ...pointMoved(curve([[0, -1], [0.159, -1], [0.2, 0]], "SPLINE"), 0, {}), min: [0, -1], max: [0.2, 0] };
-  const cut = (of, x) => Math.min(of.max[1], Math.max(of.min[1], at(of, x)));
   const more = pointAdded(c);
   assert.deepEqual([more.min, more.max], [[0, -1], [0.2, 0]]);
   assert.ok(more.keys[1].y < -1);
   for (let x = 0; x <= 0.2; x += 0.01) near(cut(more, x), cut(c, x));
   // A value the creator writes is not cut off.
   assert.equal(pointMoved(more, 1, { y: -2 }).min[1], -2);
+});
+
+test("a new point between straight ends keeps the bends beside it", () => {
+  const c = curve([[0, 0], [0.1, 3], [0.8, 1], [1, 4]], "SPLINE");
+  c.tangents[1][1] = c.tangents[2][0] = "CURVE_TANGENT_LINEAR";
+  const before = pointMoved(c, 0, {});
+  const after = pointMoved(pointAdded(before), 0, {});
+  assert.deepEqual(after.tangents[2], ["CURVE_TANGENT_LINEAR", "CURVE_TANGENT_LINEAR"]);
+  for (let x = 0; x <= 1; x += 0.05) near(at(after, x), at(before, x));
+});
+
+// The list comes from the game test `curves_of_the_game_are_listed`.
+const listed = process.env.GAME_CURVES;
+test("a new point changes no curve of the game", { skip: !listed && "needs GAME_CURVES" }, () => {
+  const curves = JSON.parse(readFileSync(listed, "utf8")).filter((c) => c.keys.length > 1);
+  // The game keeps points 0.0001 apart, so some have no room for one more.
+  const room = (c) => c.keys.some((k, i) => i > 0 && k.x - c.keys[i - 1].x > 0.0002);
+  const changed = curves.filter(room).filter((stored) => {
+    const c = pointMoved(stored, 0, {});
+    const more = pointMoved(pointAdded(c), 0, {});
+    const [from, to] = [c.keys[0].x, c.keys[c.keys.length - 1].x];
+    const xs = Array.from({ length: 201 }, (_, i) => from + ((to - from) * i) / 200);
+    const ys = xs.map((x) => cut(c, x));
+    const high = Math.max(...ys.map(Math.abs), 1e-6);
+    return xs.some((x, i) => Math.abs(cut(more, x) - ys[i]) > high * 1e-6);
+  });
+  assert.ok(curves.length > 5000);
+  assert.ok(curves.filter((c) => !room(c)).length < 5);
+  assert.equal(changed.length, 0, JSON.stringify(changed[0]));
 });
 
 test("a point can be bent another way and taken out", () => {

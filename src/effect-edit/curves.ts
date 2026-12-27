@@ -83,11 +83,12 @@ export function pointAdded(c: Curve): Curve {
   const [a, b] = [p[i - 1], p[i]];
   const [dx, dy, m0, m1] = [b.x - a.x, b.y - a.y, a.slope_out, b.slope_in];
   const middle = { x: a.x + dx / 2, y: (a.y + b.y) / 2 + ((m0 - m1) * dx) / 8 };
-  if (a.sides[1] === LINEAR && b.sides[0] === LINEAR) return through(c, [...p, { ...middle, slope_in: 0, slope_out: 0, sides: [LINEAR, LINEAR] }]);
+  const straight = a.sides[1] === LINEAR && b.sides[0] === LINEAR;
   const slope = (1.5 * dy) / dx - (m0 + m1) / 4;
+  const side = straight ? LINEAR : FREE;
   // The neighbours would get other slopes beside a new point; these keep theirs.
   const kept = (side: string) => (/_(MIRROR|SPLINE)$/.test(side) ? FREE : side);
-  p[i - 1] = { ...a, sides: [kept(a.sides[0]), FREE] };
-  p[i] = { ...b, sides: [FREE, kept(b.sides[1])] };
-  return through(c, [...p, { ...middle, slope_in: slope, slope_out: slope, sides: [FREE, FREE] }]);
+  p[i - 1] = { ...a, sides: [kept(a.sides[0]), side] };
+  p[i] = { ...b, sides: [side, kept(b.sides[1])] };
+  return through(c, [...p, { ...middle, slope_in: slope, slope_out: slope, sides: [side, side] }]);
 }
