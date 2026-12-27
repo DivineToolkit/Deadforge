@@ -1,9 +1,12 @@
 //! The model extractor: models of the game, shown and saved to disk.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use dl_addons::moves;
 use dl_preview::ModelSession;
 use dl_workspace::{Scratch, UnpackError, View};
 use s2_vpk::Layers;
@@ -149,42 +152,85 @@ fn save(l: &Arc<Layers>, job: &dyn Progress, path: &str, out: &Path, name: &str,
 /// Puts what was made of one model into `out`, all of it or nothing: `<name>.glb` and the folder `<name>_files`.
 /// Where one of them is there already, both get a number.
 fn put(job: &dyn Progress, out: &Path, name: &Path, glb: Option<Vec<u8>>, raw: Option<BTreeMap<String, Vec<u8>>>) -> Result<(PathBuf, Vec<String>), AppError> {
-    let ending = |name: &Path, end: &str| {
-        let mut n = name.as_os_str().to_owned();
-        n.push(end);
-        PathBuf::from(n)
-    };
-    let taken = |p: PathBuf| out.join(p).symlink_metadata().is_ok();
-    let plain: PathBuf = name.components().collect();
-    let (mut name, mut n) = (plain.clone(), 1);
-    while glb.is_some() && taken(ending(&name, ".glb")) || raw.is_some() && taken(ending(&name, "_files")) {
-        n += 1;
-        name = ending(&plain, &format!(" ({n})"));
-    }
     let new = Scratch::new(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let (mut made, mut said) = (Vec::new(), Vec::new());
-    let mut write = |f: PathBuf, bytes: &[u8]| -> Result<(), AppError> {
+    let write = |f: PathBuf, bytes: &[u8]| -> Result<(), AppError> {
         job.still()?;
-        let at = new.path().join(&f);
+        let at = new.path().join(f);
         std::fs::create_dir_all(at.parent().unwrap_or(out)).and_then(|()| std::fs::write(&at, bytes)).map_err(|e| e.to_string())?;
-        made.push(f);
         Ok(())
     };
-    if let Some(glb) = glb {
-        let f = ending(&name, ".glb");
-        said.push(out.join(&f).display().to_string());
-        write(f, &glb)?;
-    }
-    if let Some(files) = raw {
-        let base = ending(&name, "_files");
-        said.push(out.join(&base).display().to_string());
+    let mut endings = Vec::new();
+    if let Some(files) = &raw {
         for (p, b) in files.iter().filter(|f| stays_inside(f.0)) {
-            write(base.join(p), b)?;
+            write(Path::new(FILES).join(p), b)?;
         }
+        endings.push(FILES);
+    }
+    if let Some(glb) = &glb {
+        write(GLB.into(), glb)?;
+        endings.push(GLB);
     }
     job.still()?;
-    new.place(&made, out)?;
+    let name = move_in(new.path(), &endings, out, name, moves::move_new)?;
+    let said = endings.iter().rev().map(|end| out.join(ending(&name, end)).display().to_string()).collect();
     Ok((name, said))
+}
+
+const GLB: &str = ".glb";
+const FILES: &str = "_files";
+
+fn ending(name: &Path, end: &str) -> PathBuf {
+    let mut n = name.as_os_str().to_owned();
+    n.push(end);
+    PathBuf::from(n)
+}
+
+/// Moves each of `endings` in `new`, a file or a whole folder, into `out` as `<name><ending>`, all under the first
+/// number that is free for them. Gives the name.
+fn move_in(new: &Path, endings: &[&str], out: &Path, name: &Path, move_new: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<PathBuf, AppError> {
+    let plain: PathBuf = name.components().collect();
+    let said = |e: io::Error| format!("{}: {e}", out.join(&plain).display());
+    std::fs::create_dir_all(out.join(&plain).parent().unwrap_or(out)).map_err(said)?;
+    for n in 1..10_000 {
+        let name = if n == 1 { plain.clone() } else { ending(&plain, &format!(" ({n})")) };
+        let parts: Vec<_> = endings.iter().map(|end| (new.join(end), out.join(ending(&name, end)))).collect();
+        match move_all(&parts, &move_new) {
+            Ok(()) => return Ok(name),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(said(e).into()),
+        }
+    }
+    Err(said(io::ErrorKind::AlreadyExists.into()).into())
+}
+
+/// Moves every part to its place, or none when one of the places is taken.
+fn move_all(parts: &[(PathBuf, PathBuf)], move_new: &impl Fn(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
+    if parts.iter().any(|(_, to)| to.symlink_metadata().is_ok()) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    for (i, (from, to)) in parts.iter().enumerate() {
+        let Err(e) = patiently(|| move_new(from, to)) else { continue };
+        for (from, to) in &parts[..i] {
+            patiently(|| move_new(to, from)).map_err(|back| io::Error::other(format!("{e}. {} is there without the rest: {back}", to.display())))?;
+        }
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// A folder cannot be moved while a virus scanner has a new file in it open.
+fn patiently(mut go: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    const SHARING_VIOLATION: i32 = 32;
+    let mut tries = 0;
+    loop {
+        match go() {
+            Err(e) if tries < 60 && (e.kind() == io::ErrorKind::PermissionDenied || e.raw_os_error() == Some(SHARING_VIOLATION)) => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            r => return r,
+        }
+    }
 }
 
 fn ex_prepared(state: &AppState, path: &str) -> Result<Preview, String> {
@@ -315,6 +361,58 @@ mod tests {
         assert_eq!(put_one(&()).unwrap().0, PathBuf::from("a (3)"));
         assert_eq!(names(&out), ["a (2).glb", "a (3).glb", "a (3)_files", "a.glb"]);
         assert_eq!(std::fs::read(out.join("a.glb")).unwrap(), b"edited");
+    }
+
+    #[test]
+    fn a_name_taken_at_the_last_moment_is_left_to_the_other() {
+        let f = Files::new();
+        let (new, out) = (f.0.join("new"), f.0.join("out"));
+        for taken in [FILES, GLB] {
+            let _ = std::fs::remove_dir_all(&out);
+            std::fs::create_dir_all(new.join(FILES).join("models")).unwrap();
+            std::fs::write(new.join(FILES).join("models/a.vmdl_c"), "raw").unwrap();
+            std::fs::write(new.join(GLB), "mesh").unwrap();
+            let theirs = out.join(format!("a{taken}"));
+            // Another program is there first, right before the move.
+            let late = |from: &Path, to: &Path| {
+                if to == theirs {
+                    std::fs::write(to, "theirs")?;
+                }
+                moves::move_new(from, to)
+            };
+            assert_eq!(move_in(&new, &[FILES, GLB], &out, Path::new("a"), late).unwrap(), PathBuf::from("a (2)"));
+            assert_eq!(names(&out), ["a (2).glb".to_string(), "a (2)_files".into(), format!("a{taken}")]);
+            assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+            assert_eq!(std::fs::read(out.join("a (2)_files/models/a.vmdl_c")).unwrap(), b"raw");
+            assert!(names(&new).is_empty());
+        }
+    }
+
+    #[test]
+    fn raw_files_are_there_as_one_folder_and_what_a_crash_left_goes() {
+        let f = Files::new();
+        let out = f.0.join("out");
+        // Cut off while the files were written: they are not under the model's name.
+        let left = out.join("deadforge-7-0.writing");
+        std::fs::create_dir_all(left.join("files").join(FILES)).unwrap();
+        std::fs::write(left.join("files").join(FILES).join("half.vmat_c"), "ha").unwrap();
+        std::fs::write(left.join("lock"), "").unwrap();
+        let raw = ["models/a.vmdl_c", "materials/x.vmat_c"].map(|p| (p.to_string(), vec![1]));
+        assert_eq!(put(&(), &out, Path::new("a"), None, Some(raw.into())).unwrap().0, PathBuf::from("a"));
+        assert_eq!(names(&out), ["a_files"]);
+
+        let new = f.0.join("new");
+        std::fs::create_dir_all(new.join(FILES)).unwrap();
+        for n in ["1", "2"] {
+            std::fs::write(new.join(FILES).join(n), n).unwrap();
+        }
+        let moved = std::cell::RefCell::new(Vec::new());
+        let one = |from: &Path, to: &Path| {
+            moved.borrow_mut().push(names(from));
+            moves::move_new(from, to)
+        };
+        move_in(&new, &[FILES], &out, Path::new("b"), one).unwrap();
+        assert_eq!(moved.into_inner(), [["1", "2"]], "one move for all of it");
     }
 
     #[test]
