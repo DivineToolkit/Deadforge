@@ -220,6 +220,28 @@ impl Edits {
             && Shared::ptr_eq(&self.phys_edits, &other.phys_edits)
             && Shared::ptr_eq(&self.data_edits, &other.data_edits)
     }
+
+    fn is_empty(&self) -> bool {
+        self.voice_edits.is_empty()
+            && self.voice_muted.is_empty()
+            && self.voice_events.is_empty()
+            && self.vfx_edits.is_empty()
+            && self.tex_edits.is_empty()
+            && self.mat_edits.is_empty()
+            && self.anim_edits.is_empty()
+            && self.clip_edits.is_empty()
+            && self.soft_clips.is_empty()
+            && self.converted.is_empty()
+            && self.placed_clips.is_empty()
+            && self.model_edits.is_empty()
+            && self.phys_edits.is_empty()
+            && self.data_edits.is_empty()
+    }
+
+    /// The same edits, or none in both.
+    fn is_like(&self, other: &Edits) -> bool {
+        self.same_as(other) || (self.is_empty() && other.is_empty())
+    }
 }
 
 #[derive(Clone)]
@@ -1284,7 +1306,7 @@ fn open_mod(state: &AppState, path: String, game_path: Option<String>, discard: 
     extra::save_catches_up(state, opened, layers.top());
     // One step under the store's lock, so an edit lands before it or not at all.
     let mut edits = held(&state.store);
-    if extra::is_dirty(state) && !discard {
+    if extra::is_unsaved(state, &edits) && !discard {
         return Err(NOT_SAVED.into());
     }
     state.mod_no.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -3942,7 +3964,7 @@ fn page_pending(on: bool, state: State<AppState>) {
     state.page_pending.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Closing the main window now would lose work.
+/// Closing the main window now may lose work, also that of a change still running: the page then looks closer.
 fn has_unsaved(state: &AppState) -> bool {
     held(&state.history.steps).dirty() || state.page_pending.load(std::sync::atomic::Ordering::Relaxed)
 }

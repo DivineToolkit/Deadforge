@@ -1040,6 +1040,36 @@ fn an_edit_that_ends_after_a_save_is_not_called_saved() {
     assert_eq!(h.call("edits_load", json!({})).ok()["edits"], 2);
 }
 
+#[test]
+fn changes_that_were_all_undone_are_none() {
+    let f = Files::new();
+    let h = Harness::new();
+    let (one, two) = (f.a_mod("one_dir.vpk"), f.a_mod("two_dir.vpk"));
+    open(&h, &f, &one);
+    let dirty = || h.call("edit_state", json!({})).ok()["dirty"].clone();
+    edit(&h, "voice_mute_clips", json!({ "clips": [LINE], "mute": true })).ok();
+    assert_eq!(dirty(), true);
+    // Taken back by hand, as another step.
+    edit(&h, "voice_revert", json!({ "clip": LINE })).ok();
+    assert_eq!(dirty(), false);
+    h.call("undo", json!({})).ok();
+    assert_eq!(dirty(), true);
+    h.call("undo", json!({})).ok();
+    assert_eq!(dirty(), false);
+    // Another mod opens without a question.
+    open_with(&h, &f, &two, json!({})).ok();
+    open_with(&h, &f, &one, json!({})).ok();
+    // Beside a save: back at what was saved is clean, back before it is not.
+    edit(&h, "voice_mute_clips", json!({ "clips": [LINE], "mute": true })).ok();
+    h.call("edits_save", json!({})).ok();
+    edit(&h, "voice_mute_clips", json!({ "clips": [OTHER_LINE], "mute": true })).ok();
+    assert_eq!(dirty(), true);
+    h.call("undo", json!({})).ok();
+    assert_eq!(dirty(), false);
+    h.call("undo", json!({})).ok();
+    assert_eq!(dirty(), true);
+}
+
 /// Every kind of edit that can run for a while: the mod it is made on and the command.
 fn slow_edits(f: &Files) -> Vec<(&'static str, Value)> {
     let cut_out = f.image("cut.png", cut(true, NEW));

@@ -26,6 +26,8 @@ type Preview = Arc<(dl_preview::SessionSummary, Vec<u8>)>;
 pub struct History {
     /// Undo and redo steps (30 kept) and the unsaved mark.
     pub steps: Mutex<dl_workspace::History<Edits>>,
+    /// The edits as they were last saved or loaded; none at first.
+    clean: Mutex<Edits>,
     /// The blob names of the last save, so a blob saved before is not hashed again.
     pub names: Mutex<saves::Names>,
     /// The save on disk was loaded or written since the mod was opened, so writing over it loses nothing.
@@ -129,11 +131,13 @@ pub fn edit_state_of(s: &AppState) -> EditState {
     let own_pack = f.and_then(|f| f.own_pack);
     let saved = saved && !empty;
     let start_here = unloaded_save && s.history.start_here.load(Ordering::Relaxed);
-    let (dirty, undo, redo) = {
+    let now = s.edits();
+    let dirty = is_unsaved(s, &now);
+    let (undo, redo) = {
         let h = held(&s.history.steps);
-        (h.dirty(), h.next_undo().map(str::to_string), h.next_redo().map(str::to_string))
+        (h.next_undo().map(str::to_string), h.next_redo().map(str::to_string))
     };
-    let counts = crate::EditCounts::of(&s.edits());
+    let counts = crate::EditCounts::of(&now);
     let edits = counts.total();
     let counts = (edits > 0).then_some(counts);
     EditState { edits, counts, dirty, undo, redo, saved, unloaded_save, other_mod, own_pack, start_here }
@@ -198,6 +202,7 @@ pub fn clear_history(s: &AppState) {
     s.history.start_here.store(false, Ordering::Relaxed);
     s.history.archive_changed.store(false, Ordering::Relaxed);
     held(&s.history.steps).clear();
+    *held(&s.history.clean) = Edits::default();
 }
 
 // ---- Save / load ----------------------------------------------------------------------------
@@ -389,6 +394,7 @@ pub fn edits_save(replace: Option<bool>, state: State<AppState>) -> Result<Saved
         state.history.saved_line.store(snap.line, Ordering::Relaxed);
         if g.same_as(&snap) {
             held(&state.history.steps).saved();
+            *held(&state.history.clean) = snap;
         }
     }
     drop(g);
@@ -505,6 +511,7 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     s.line = state.history.lines.fetch_add(1, Ordering::Relaxed) + 1;
     state.history.saved_line.store(s.line, Ordering::Relaxed);
     *g = restored(&state, s);
+    *held(&state.history.clean) = g.clone();
     drop(g);
     state.history.save_known.store(true, Ordering::Relaxed);
     if swapped {
@@ -946,7 +953,12 @@ pub fn extractor_image(path: String, max: Option<u32>, state: State<AppState>) -
 
 /// Changes not saved yet.
 pub fn is_dirty(state: &AppState) -> bool {
-    held(&state.history.steps).dirty()
+    is_unsaved(state, &state.edits())
+}
+
+/// Whether `now` differs from what was saved last. Changes that were all undone are none.
+pub fn is_unsaved(state: &AppState, now: &Edits) -> bool {
+    held(&state.history.steps).dirty() && !now.is_like(&held(&state.history.clean))
 }
 
 #[cfg(test)]
