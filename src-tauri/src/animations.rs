@@ -724,3 +724,238 @@ mod loop_tests {
         assert_eq!(loops, [(4, false)].into());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command_golden::harness::{Harness, Reply};
+    use crate::creator_tests::{edit, error, open, Files};
+    use dl_model::anim::testdata as made;
+    use serde_json::{json, Value};
+
+    const SKELETON: &str = "models/heroes_x/ice/ice.vnmskel";
+    const MODEL: &str = "models/heroes_x/ice/ice.vmdl_c";
+    const BONES: [&str; 5] = ["root", "pelvis", "spine_3", "neck_0", "head"];
+    const IDLE: &str = "models/heroes_x/ice/clips/idle.vnmclip";
+    const LEAN: &str = "models/heroes_x/ice/clips/lean.vnmclip";
+    const WAVE: &str = "models/heroes_x/ice/clips/wave.vnmclip";
+    /// Another clip for the same skeleton, in another folder.
+    const AWAY: &str = "models/heroes_x/far/clips/idle.vnmclip";
+    /// A clip for another skeleton.
+    const FAR: &str = "models/heroes_x/far/clips/jump.vnmclip";
+    /// Named by a slot, but not in the game.
+    const GONE: &str = "models/heroes_x/ice/clips/gone.vnmclip";
+    /// The animation in the model, as a clip.
+    const OLD: &str = "models/heroes_x/ice/clips/wave_legacy.vnmclip";
+
+    fn main_graph() -> String {
+        format!("{}ice.vnmgraph_c", dl_data::newest().paths.animation.hero_graph)
+    }
+
+    fn menu() -> String {
+        let a = &dl_data::newest().paths.animation;
+        format!("{}/{}.vnmgraph+ice.vnmgraph_c", a.hero_graph.rsplit_once('/').unwrap().0, a.menu_graph)
+    }
+
+    fn compiled(clip: &str) -> String {
+        format!("{clip}_c")
+    }
+
+    /// A game with one hero, and a mod opened over it.
+    fn hero() -> (Files, Harness) {
+        let f = Files::new();
+        let still = [[0.0, 0.0, 0.0, 1.0]; 5];
+        let mut turned = still;
+        turned[4] = [0.0, 0.0, 0.6, 0.8];
+        let names = [main_graph(), menu()].map(|g| g.trim_end_matches("_c").to_string());
+        f.game(vec![
+            (main_graph(), made::graph(SKELETON, "ice", &[IDLE, WAVE])),
+            (menu(), made::graph(SKELETON, "ice", &[IDLE, LEAN, GONE])),
+            (compiled(SKELETON), made::skeleton(SKELETON, &BONES)),
+            (MODEL.into(), made::model(SKELETON, &[&names[0], &names[1]], &BONES, "wave")),
+            (compiled(IDLE), made::clip(SKELETON, &still, false)),
+            (compiled(LEAN), made::clip(SKELETON, &still, true)),
+            (compiled(WAVE), made::clip(SKELETON, &turned, false)),
+            (compiled(AWAY), made::clip(SKELETON, &still, false)),
+            (compiled(FAR), made::clip("models/heroes_x/far/far.vnmskel", &still, false)),
+        ]);
+        let h = Harness::new();
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        (f, h)
+    }
+
+    fn changed(h: &Harness) -> Value {
+        h.call("edited_paths", json!({})).ok().clone()
+    }
+
+    fn swap(graph: &str, slot: &str, new: Option<&str>, embedded: Option<&str>) -> Value {
+        json!({ "graph": graph, "original": slot, "new": new, "embedded": embedded, "skeleton": SKELETON })
+    }
+
+    fn soften(clip: &str, on: bool, embedded: Option<&str>) -> Value {
+        json!({ "skeleton": SKELETON, "clip": clip, "on": on, "embedded": embedded })
+    }
+
+    /// The clip a slot of an edited graph names.
+    fn plays(h: &Harness, graph: &str, slot: usize) -> String {
+        dl_model::anim::graph_info(&h.state().edits().anim_edits[graph].bytes).unwrap().slots[slot].clip.clone()
+    }
+
+    fn clips(h: &Harness) -> Vec<Value> {
+        h.call("anim_clips", json!({ "skeleton": SKELETON })).ok().as_array().unwrap().clone()
+    }
+
+    fn turn_of(h: &Harness, clip: &str) -> (f64, bool) {
+        let c = clips(h).into_iter().find(|c| c["clip"] == clip).unwrap();
+        (c["head_turn"].as_f64().unwrap(), c["softened"].as_bool().unwrap())
+    }
+
+    #[test]
+    fn a_hero_its_graphs_and_its_clips_are_listed() {
+        let (_f, h) = hero();
+        assert_eq!(h.call("anim_heroes", json!({})).ok(), &json!([{ "variation": "ice", "skeleton": SKELETON, "model": MODEL, "in_mod": false }]));
+        let row = |path: String, name: &str, roles: &[&str]| json!({ "path": path, "name": name, "edited": 0, "roles": roles, "helper": false, "shared": [] });
+        assert_eq!(h.call("anim_graphs", json!({ "variation": "Ice" })).ok(), &json!([row(main_graph(), "hero", &[]), row(menu(), "hero_ui", &["Menu"])]));
+        assert_eq!(h.call("anim_graphs", json!({ "variation": "nobody" })).ok(), &json!([]));
+        let slot = |i: usize, clip: &str| json!({ "index": i, "clip": clip, "used_by": [format!("Pose/{i}")], "looping": i == 0, "linked": [] });
+        let info = json!({ "variation": "ice", "skeleton": SKELETON, "slots": [slot(0, IDLE), slot(1, LEAN), slot(2, GONE)] });
+        let view = json!({ "info": info, "swaps": {}, "loops": {}, "own_pose": [0, 2], "model": MODEL });
+        assert_eq!(h.call("anim_graph", json!({ "path": menu() })).ok(), &view);
+        // Only a menu slot asks for a pose.
+        assert_eq!(h.call("anim_graph", json!({ "path": main_graph() })).ok()["own_pose"], json!([]));
+        let list = clips(&h);
+        let short = |c: &Value| json!([c["name"], c["clip"], c["frames"], c["additive"], c["softened"], c["embedded"], c["viewable"]]);
+        let file = |name: &str, clip: &str, additive: bool| json!([name, clip, 1, additive, false, null, true]);
+        let expected = [
+            file("idle", IDLE, false),
+            file("idle (clips)", AWAY, false),
+            file("lean", LEAN, true),
+            file("wave", WAVE, false),
+            json!(["wave_legacy", OLD, 0, false, false, "wave", true]),
+        ];
+        assert_eq!(list.iter().map(short).collect::<Vec<_>>(), expected);
+        assert_eq!((&list[2]["head_turn"], &list[4]["head_turn"]), (&Value::Null, &Value::Null));
+        assert!((turn_of(&h, WAVE).0 - 73.74).abs() < 0.1 && turn_of(&h, IDLE).0 < 0.1);
+        assert!((list[4]["duration"].as_f64().unwrap() - 2.0 / 30.0).abs() < 1e-6);
+        assert_eq!(h.call("anim_clips", json!({ "skeleton": "models/none.vnmskel" })).ok(), &json!([]));
+        assert!(h.state().edits().is_empty(), "looking changes nothing");
+    }
+
+    #[test]
+    fn a_swap_places_a_copy_that_follows_its_clip() {
+        let (_f, h) = hero();
+        let copy = placed_copy_name(IDLE, WAVE);
+        assert_eq!(copy, "models/heroes_x/ice/clips/wave__at_idle.vnmclip");
+        assert_eq!(edit(&h, "anim_swap", swap(&menu(), IDLE, Some(WAVE), None)).ok(), 1);
+        assert_eq!((changed(&h), plays(&h, &menu(), 0)), (json!([menu(), compiled(&copy)]), copy.clone()));
+        assert_eq!(h.call("anim_graph", json!({ "path": menu() })).ok()["swaps"], json!({ (IDLE): WAVE }));
+        assert_eq!(h.call("anim_graphs", json!({ "variation": "ice" })).ok()[1]["edited"], 1);
+        let bytes = || h.state().edits().clip_edits[&compiled(&copy)].to_vec();
+        let was = bytes();
+        let turn = edit(&h, "anim_soften", soften(WAVE, true, None)).ok().as_f64().unwrap();
+        assert!((20.0..32.0).contains(&turn), "{turn}");
+        assert!(turn_of(&h, WAVE).1);
+        assert_ne!(bytes(), was);
+        assert_eq!(changed(&h), json!([menu(), compiled(WAVE), compiled(&copy)]));
+        assert!(edit(&h, "anim_soften", soften(WAVE, false, None)).ok().as_f64().unwrap() > 70.0);
+        assert_eq!(bytes(), was);
+        // In the slot's own place again: nothing is left.
+        assert_eq!(edit(&h, "anim_swap", swap(&menu(), IDLE, None, None)).ok(), 0);
+        assert!(h.state().edits().is_empty());
+        // Where no menu frames the hero the clip plays as it is.
+        assert_eq!(edit(&h, "anim_swap", swap(&main_graph(), IDLE, Some(WAVE), None)).ok(), 1);
+        assert_eq!((changed(&h), plays(&h, &main_graph(), 0)), (json!([main_graph()]), WAVE.to_string()));
+        assert_eq!(edit(&h, "anim_revert", json!({ "graph": main_graph() })).ok(), &json!([]));
+        assert!(h.state().edits().is_empty());
+    }
+
+    #[test]
+    fn an_animation_of_the_model_becomes_a_clip() {
+        let (_f, h) = hero();
+        edit(&h, "anim_swap", swap(&menu(), IDLE, Some(OLD), Some("wave"))).ok();
+        let copy = compiled(&placed_copy_name(IDLE, OLD));
+        assert_eq!(changed(&h), json!([menu(), copy]));
+        assert_eq!(h.state().edits().converted.get(&compiled(OLD)).map(String::as_str), Some("wave"));
+        // No clip stands in this slot: the clip itself plays.
+        edit(&h, "anim_swap", swap(&menu(), GONE, Some(OLD), Some("wave"))).ok();
+        assert_eq!((changed(&h), plays(&h, &menu(), 2)), (json!([menu(), compiled(OLD), copy]), OLD.to_string()));
+        edit(&h, "anim_revert", json!({ "graph": menu() })).ok();
+        assert!(h.state().edits().is_empty());
+        edit(&h, "anim_soften", soften(OLD, true, Some("wave"))).ok();
+        assert_eq!((changed(&h), turn_of(&h, OLD).1), (json!([compiled(OLD)]), true));
+        edit(&h, "anim_soften", soften(OLD, false, Some("wave"))).ok();
+        assert!(h.state().edits().is_empty());
+        let e = error(edit(&h, "anim_soften", soften(OLD, true, Some("none"))));
+        assert_eq!(e, "the model has no animation named none");
+    }
+
+    #[test]
+    fn a_clip_that_cannot_play_in_a_slot_is_refused() {
+        let (_f, h) = hero();
+        let refused = |args: Value| error(edit(&h, "anim_swap", args));
+        let foreign = |clip: &str| format!("\"{clip}\" is made for another character, so it can't play here. Pick one from the list.");
+        assert_eq!(refused(swap(&menu(), IDLE, Some(FAR), None)), foreign("jump"));
+        let mut other = swap(&menu(), IDLE, Some(WAVE), None);
+        other["skeleton"] = json!("models/heroes_x/far/far.vnmskel");
+        assert_eq!(refused(other), foreign("wave"));
+        assert_eq!(
+            refused(swap(&menu(), IDLE, Some(LEAN), None)),
+            "\"lean\" only adds motion on top of another animation, so it can't play here by itself. Pick one without the \"additive\" tag."
+        );
+        assert!(refused(swap("no.vnmgraph_c", IDLE, Some(WAVE), None)).starts_with("no.vnmgraph_c: "));
+        assert!(refused(swap(&menu(), IDLE, Some(GONE), None)).starts_with(&format!("{}: ", compiled(GONE))));
+        assert_eq!(error(edit(&h, "anim_soften", soften(LEAN, true, None))), "additive clips are left alone");
+        let e = error(edit(&h, "anim_soften", json!({ "skeleton": "models/none.vnmskel", "clip": WAVE, "on": true, "embedded": null })));
+        assert_eq!(e, "could not read this hero's skeleton or model");
+        assert!(error(h.call("anim_graph", json!({ "path": "no.vnmgraph_c" }))).starts_with("no.vnmgraph_c: "));
+        assert!(h.state().edits().is_empty());
+    }
+
+    #[test]
+    fn a_slot_loops_or_plays_once_until_put_back() {
+        let (_f, h) = hero();
+        let set = |slot: usize, on: Option<bool>| edit(&h, "anim_loop", json!({ "graph": menu(), "slot": slot, "on": on }));
+        assert_eq!(set(0, Some(false)).ok(), &Value::Null);
+        assert_eq!(h.call("anim_graph", json!({ "path": menu() })).ok()["loops"], json!({ "0": false }));
+        assert!(!dl_model::anim::graph_info(&h.state().edits().anim_edits[&menu()].bytes).unwrap().slots[0].looping);
+        // A swap keeps it.
+        edit(&h, "anim_swap", swap(&menu(), GONE, Some(WAVE), None)).ok();
+        assert_eq!(h.call("anim_graph", json!({ "path": menu() })).ok()["loops"], json!({ "0": false }));
+        edit(&h, "anim_swap", swap(&menu(), GONE, None, None)).ok();
+        assert_eq!(changed(&h), json!([menu()]));
+        set(0, None).ok();
+        assert!(h.state().edits().is_empty());
+        assert_eq!(error(set(9, Some(true))), "no such slot");
+    }
+
+    #[test]
+    fn without_a_mod_the_page_is_told_so() {
+        let h = Harness::new();
+        for (cmd, args) in [
+            ("anim_heroes", json!({})),
+            ("anim_graphs", json!({ "variation": "ice" })),
+            ("anim_graph", json!({ "path": menu() })),
+            ("anim_clips", json!({ "skeleton": SKELETON })),
+            ("anim_soften", soften(WAVE, true, None)),
+            ("anim_swap", swap(&menu(), IDLE, Some(WAVE), None)),
+            ("anim_loop", json!({ "graph": menu(), "slot": 0, "on": true })),
+        ] {
+            assert_eq!(error(h.call(cmd, args)), "no VPK open", "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_change_that_ends_after_the_mod_was_left_is_dropped() {
+        for (cmd, args) in [
+            ("anim_soften", soften(WAVE, true, None)),
+            ("anim_swap", swap(&menu(), IDLE, Some(WAVE), None)),
+            ("anim_loop", json!({ "graph": menu(), "slot": 0, "on": false })),
+        ] {
+            let (f, h) = hero();
+            let (two, game) = (f.a_mod("two_dir.vpk").display().to_string(), f.game_vpk().display().to_string());
+            *held(&h.state().meanwhile) = Some(Box::new(move |s| drop(crate::open_mod(s, two, Some(game), true).unwrap())));
+            assert_eq!(h.call(cmd, args), Reply::Err(json!(crate::LEFT)), "{cmd}");
+            assert!(h.state().edits().is_empty(), "{cmd}");
+        }
+    }
+}
