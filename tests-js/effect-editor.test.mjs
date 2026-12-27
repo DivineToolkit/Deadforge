@@ -9,7 +9,7 @@ import { appended, backTo, plainPicked, stepped, switched, withItem } from "../s
 import { emitterName, othersOf, partNames, sharedText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { arranged, firstPlaces, MOST_PLACES, oneMore } from "../src/effect-edit/places.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
-import { blank, brief, choiceNames, howOf, isStraight, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
+import { blank, brief, choiceNames, howOf, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const part = (index, cls = "C_OP_Decay", list = "m_Operators") => ({ on: "part", list, index, class: cls });
@@ -222,14 +222,6 @@ test("fixed keeps what the number comes to, and brief still tells its parts", ()
   assert.deepEqual(withHow(f, "fixed"), fixed(5));
   assert.equal(brief({ kind: "float_input", ...f }), "10 times 0.5");
   assert.deepEqual(withHow({ source: { from: "random", min: 2, max: 4 }, map: f.map }, "life").map.output, [1, 2]);
-});
-
-test("a bent curve is told from a straight one", () => {
-  const c = straight([[0, 4], [0.5, 6], [1, 0]]);
-  assert.ok(isStraight(c));
-  assert.ok(!isStraight({ ...c, keys: c.keys.map((k) => ({ ...k, slope_out: 0 })) }));
-  // Before the first point and after the last nothing is drawn.
-  assert.ok(isStraight({ ...c, keys: c.keys.map((k, i) => ({ ...k, slope_in: i ? k.slope_in : 99 })) }));
 });
 
 test("a curve goes straight between its points, whatever order they come in", () => {

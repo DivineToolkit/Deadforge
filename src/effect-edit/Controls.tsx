@@ -6,9 +6,10 @@ import { cssColor, cssGradient, curvePath, digits, type Rgba } from "../effects/
 import { usePending } from "../lib/edits";
 import type { Rgb } from "../vfx/color";
 import PlainTextures from "./PlainTextures";
+import { BENDS, bendOf, pointAdded, pointBent, pointMoved, pointRemoved } from "./curves";
 import type { Choice, Color, Curve, FloatInput, Pair, PlainTexture, Setting, Stop, Value, Vec3, VecInput } from "./model";
 import { commit as commitTyped, exact, type Typed } from "./typed";
-import { attributes, choiceNames, HOW, howOf, isStraight, sourceName, straight, VEC_HOW, vecHowOf, vecSourceName, withHow, withVecHow } from "./words";
+import { attributes, choiceNames, HOW, howOf, sourceName, straight, VEC_HOW, vecHowOf, vecSourceName, withHow, withVecHow } from "./words";
 
 /** Puts a value into the effect; it fails when the backend refuses it. */
 export type Put<T> = (v: T) => Promise<unknown> | void;
@@ -185,8 +186,6 @@ const [W, H] = [180, 40];
 function CurveField({ label, curve, set }: { label: string; curve: Curve; set: Put<Curve> }) {
   const { keys } = curve;
   const points = keys.map((k): [number, number] => [k.x, k.y]);
-  // A changed curve goes straight between its points: the slopes of the file fit only the old ones.
-  const change = (i: number, p: [number, number]) => set(straight(points.map((o, k) => (k === i ? p : o))));
   const [low, high] = [Math.min(...points.map((p) => p[1])), Math.max(...points.map((p) => p[1]))];
   const over = points.length > 1 ? [points[0][0], points[points.length - 1][0]] : [0, 1];
   // A shape keeps the height and the length there are.
@@ -209,13 +208,20 @@ function CurveField({ label, curve, set }: { label: string; curve: Curve; set: P
       </span>
       {points.map((p, i) => (
         <span className="fxe-line" key={i}>
-          <Num label={`${label}, point ${i + 1} at`} tag="at" value={p[0]} set={(v) => change(i, [v, p[1]])} />
-          <Num label={`${label}, point ${i + 1} value`} tag="is" value={p[1]} set={(v) => change(i, [p[0], v])} />
-          {points.length > 2 && <Small label={`Remove point ${i + 1}`} icon={<X size={12} />} act={() => set(straight(points.filter((_, k) => k !== i)))} />}
+          <Num label={`${label}, point ${i + 1} at`} tag="at" value={p[0]} set={(x) => set(pointMoved(curve, i, { x }))} />
+          <Num label={`${label}, point ${i + 1} value`} tag="is" value={p[1]} set={(y) => set(pointMoved(curve, i, { y }))} />
+          <select aria-label={`${label}, how point ${i + 1} bends`} value={bendOf(curve, i)} onChange={(e) => void set(pointBent(curve, i, e.target.value))}>
+            {!bendOf(curve, i) && <option value="">Its own way</option>}
+            {BENDS.map(([bend, name]) => (
+              <option key={bend} value={bend}>
+                {name}
+              </option>
+            ))}
+          </select>
+          {points.length > 2 && <Small label={`Remove point ${i + 1}`} icon={<X size={12} />} act={() => set(pointRemoved(curve, i))} />}
         </span>
       ))}
-      {!isStraight(curve) && <span className="muted">Changing a point makes this curve straight between its points.</span>}
-      <Add text="Add a point" act={() => set(straight([...points, points.length ? [points[points.length - 1][0] + 0.1, points[points.length - 1][1]] : [0, 0]]))} />
+      <Add text="Add a point" act={() => set(pointAdded(curve))} />
     </span>
   );
 }

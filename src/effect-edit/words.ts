@@ -189,13 +189,6 @@ export function withVecHow(v: VecInput, how: Exclude<VecHow, "other">): VecInput
   return { from: "point", point: 1, scale: [1, 1, 1] };
 }
 
-/** Whether every slope is that of a straight line to the next point. */
-export function isStraight(c: Curve): boolean {
-  const s = straight(c.keys.map((k) => [k.x, k.y])).keys;
-  const near = (a: number, b: number) => Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(b));
-  return c.keys.every((k, i) => (i === 0 || near(k.slope_in, s[i].slope_in)) && (i === s.length - 1 || near(k.slope_out, s[i].slope_out)));
-}
-
 /** A curve through these points: straight between them. */
 export function straight(points: [number, number][]): Curve {
   const p = [...points].sort((a, b) => a[0] - b[0]);
