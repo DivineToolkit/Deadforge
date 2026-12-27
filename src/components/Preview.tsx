@@ -12,7 +12,7 @@ function ModelInline({ path }: { path: string }) {
   const [sum, setSum] = useState<Summary | null>(null);
   useEffect(() => {
     let live = true;
-    call<Summary>("model_preview", { path }).then((s) => live && setSum(s), () => {});
+    call("model_preview", { path }).then((s) => live && setSum(s as Summary), () => {});
     return () => {
       live = false;
     };
@@ -21,7 +21,7 @@ function ModelInline({ path }: { path: string }) {
     <>
       <ModelPreview
         id={path}
-        load={() => call<ArrayBuffer>("model_preview_glb", { path })}
+        load={() => call("model_preview_glb", { path })}
         opening={() => fetchOpening(path)}
         constraints={sum?.constraints}
         height={280}
@@ -53,7 +53,7 @@ function SoundInline({ path }: { path: string }) {
   useEffect(() => {
     let u: string | null = null;
     let live = true;
-    call<ArrayBuffer>("voice_audio", { clip: path })
+    call("voice_audio", { clip: path })
       .then((b) => {
         if (!live) return;
         u = URL.createObjectURL(new Blob([b], { type: "audio/mpeg" }));
@@ -96,7 +96,7 @@ export default function Preview({ path, ext, wide, onToggleWide }: Props) {
     }
     let cancelled = false; // ignore results of a file the user already left
     setState({ kind: "loading" });
-    call<TexturePreview>("preview_texture", { path })
+    call("preview_texture", { path })
       .then((data) => !cancelled && setState({ kind: "texture", data }))
       .catch((e) => !cancelled && setState({ kind: "error", msg: String(e) }));
     return () => {

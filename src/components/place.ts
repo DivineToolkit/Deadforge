@@ -7,7 +7,7 @@ const SIDE = 256;
 let sides: Promise<Uint16Array<ArrayBuffer>[] | null> | undefined;
 
 function load() {
-  return (sides ??= call<ArrayBuffer>("preview_place").then((all) => {
+  return (sides ??= call("preview_place").then((all) => {
     const each = SIDE * SIDE * 4;
     return all.byteLength === each * 12 ? Array.from({ length: 6 }, (_, i) => new Uint16Array(all, i * each * 2, each)) : null;
   }, () => null));

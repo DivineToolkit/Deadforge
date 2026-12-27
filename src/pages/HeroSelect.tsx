@@ -82,11 +82,11 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     editCall("select_text", { code: hero.code })
       .then((t) => live && setText(t))
       .catch((e) => live && showError(e));
-    editCall<{ path: string }[]>("texture_edits")
+    editCall("texture_edits")
       .then((l) => live && setEdited(new Set(l.map((x) => x.path))))
       .catch(() => {});
     for (const { path, role } of hero.pictures)
-      editCall<Preview>("preview_texture", { path, maxDim: role === "background" ? 1280 : 320 })
+      editCall("preview_texture", { path, maxDim: role === "background" ? 1280 : 320 })
         .then((p) => live && setPics((m) => ({ ...m, [path]: p })))
         .catch(() => {});
     return () => {
@@ -108,7 +108,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
   }, [shown, adj]);
 
   /** Do a change, say how it went, and show the result. */
-  async function run(what: string, f: () => Promise<string | void>) {
+  async function run(what: string, f: () => Promise<string | void | null>) {
     setBusy(what);
     try {
       const said = await f();
@@ -120,7 +120,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
       fresh();
     }
   }
-  const setTitle = (svg: string) => run("Changing…", () => editCall<void>("hero_title_set", { code, svg }).then(() => "Title changed."));
+  const setTitle = (svg: string) => run("Changing…", () => editCall("hero_title_set", { code, svg }).then(() => "Title changed."));
   const replace = (path: string, file: string, role = hero?.pictures.find((p) => p.path === path)?.role) =>
     run("Rebuilding…", async () => {
       const x = (await replaceImages([path], file, oldShape))[0];
@@ -217,9 +217,9 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
         </div>
         <aside className="img-side">
           {part === "title" ? (
-            <TitleTool key={code} name={text?.name ?? ""} busy={busy} edited={!!text?.title_edited} onUse={setTitle} onReset={() => void run("", () => editCall<void>("texture_revert", { paths: hero.titles }))} />
+            <TitleTool key={code} name={text?.name ?? ""} busy={busy} edited={!!text?.title_edited} onUse={setTitle} onReset={() => void run("", () => editCall("texture_revert", { paths: hero.titles }))} />
           ) : part === "name" ? (
-            <NameTool key={code + (text?.name ?? "")} name={text?.name ?? ""} busy={!!busy} edited={!!text?.name_edited} onSet={(name) => void run("Renaming…", () => editCall<void>("hero_name_set", { code, name }).then(() => (name ? `Called ${name} in every language.` : "Back to the old name.")))} />
+            <NameTool key={code + (text?.name ?? "")} name={text?.name ?? ""} busy={!!busy} edited={!!text?.name_edited} onSet={(name) => void run("Renaming…", () => editCall("hero_name_set", { code, name }).then(() => (name ? `Called ${name} in every language.` : "Back to the old name.")))} />
           ) : current ? (
             <>
               <div className="fd-name">{ROLE[current.role]}</div>
@@ -230,7 +230,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
                   <ImageUp size={14} /> {busy || "Replace…"}
                 </button>
                 {edited.has(current.path) && (
-                  <button disabled={!!busy} onClick={() => void run("", () => editCall<void>("texture_revert", { paths: [current.path] }))}>
+                  <button disabled={!!busy} onClick={() => void run("", () => editCall("texture_revert", { paths: [current.path] }))}>
                     <Undo2 size={14} /> Original
                   </button>
                 )}

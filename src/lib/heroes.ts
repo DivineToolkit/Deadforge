@@ -11,7 +11,7 @@ window.addEventListener("df-edits", () => (cache = null));
 
 export function heroNames(): Promise<Record<string, string>> {
   if (!cache)
-    cache = call<Record<string, string>>("hero_names")
+    cache = call("hero_names")
       .then((m) => {
         if (!Object.keys(m).length) cache = null; // game not found yet: try again later
         return m;

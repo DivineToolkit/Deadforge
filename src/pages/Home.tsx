@@ -90,11 +90,11 @@ export default function Home({
     if (!active) return;
     setRecent(recentVpks());
     setAsking(true);
-    call<AddonsInfo>("game_addons")
-      .then(setGame)
+    call("game_addons")
+      .then((i) => setGame(i as AddonsInfo))
       .catch(() => {
         setGame(null);
-        return call<{ dir: string | null; paks: { enabled: boolean }[] }>("library_scan", { gameVpk: gameVpk() }).then((l) => setFound({ dir: l.dir, mods: l.paks.filter((p) => p.enabled).length }));
+        return call("library_scan", { gameVpk: gameVpk() }).then((l) => setFound({ dir: l.dir, mods: l.paks.filter((p) => p.enabled).length }));
       })
       .catch(() => setFound(null))
       .finally(() => setAsking(false));

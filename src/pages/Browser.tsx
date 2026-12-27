@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { leaveMod, notifyEdits, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
 import { showError } from "../lib/call";
 import { editCall } from "../lib/editCall";
+import type { ModelEditInfo, TexCards } from "../lib/commands.gen";
 import { afterPending } from "../lib/pending";
 import { cardUndo, droppedHead, droppedText, type Dropped } from "../lib/dropped";
 import { listen } from "@tauri-apps/api/event";
@@ -73,7 +74,7 @@ function playSound(path: string) {
   const same = player && !player.paused && player.dataset.path === path;
   player?.pause();
   if (same) return;
-  editCall<ArrayBuffer>("voice_audio", { clip: path })
+  editCall("voice_audio", { clip: path })
     .then((b) => {
       const url = URL.createObjectURL(new Blob([b], { type: "audio/mpeg" }));
       player = new Audio(url);
@@ -113,7 +114,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   // Every file changed in the mod, in lowercase.
   const [changed, setChanged] = useState<Set<string>>(new Set());
   const loadChanged = () =>
-    void editCall<string[]>("edited_paths")
+    void editCall("edited_paths")
       .then((l) => setChanged(new Set(l.map((p) => p.toLowerCase()))))
       .catch(() => {});
   useEffect(() => {
@@ -125,7 +126,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const [reloads, setReloads] = useState(0);
   const loadTexEdits = useCallback(async () => {
     try {
-      const l = await editCall<{ path: string; transparent: number }[]>("texture_edits");
+      const l = await editCall("texture_edits");
       setTexEdits(new Map(l.map((e) => [e.path, e.transparent])));
     } catch {
       /* nothing open yet */
@@ -181,7 +182,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
 
   const loadDir = useCallback(async (d: string) => {
     try {
-      setListing(await editCall<DirResult>("list_dir", { dir: d, game: gameRef.current }));
+      setListing((await editCall("list_dir", { dir: d, game: gameRef.current })) as DirResult);
       if (d !== dirRef.current) setFocused(null);
       setDir(d);
       dirRef.current = d;
@@ -189,7 +190,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       setMost(400);
       gridRef.current?.scrollTo(0, 0);
       setSamples({});
-      editCall<Record<string, string[]>>("dir_samples", { dir: d, game: gameRef.current })
+      editCall("dir_samples", { dir: d, game: gameRef.current })
         .then((x) => d === dirRef.current && setSamples(x))
         .catch(() => {});
     } catch (e) {
@@ -214,10 +215,10 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
       const prev = saved();
       let r: SearchResult;
       try {
-        r = await editCall<SearchResult>("open_vpk", { path: picked, gamePath: prev, discard });
+        r = (await editCall("open_vpk", { path: picked, gamePath: prev, discard })) as SearchResult;
       } catch (e) {
         if (!prev) throw e;
-        r = await editCall<SearchResult>("open_vpk", { path: picked, discard });
+        r = (await editCall("open_vpk", { path: picked, discard })) as SearchResult;
       }
       if (r.layers.game_path) remember(r.layers.game_path);
       setLayers(r.layers);
@@ -255,7 +256,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     }
     try {
       setStatus("Updating…");
-      const r = await afterPending(() => editCall<SearchResult>("set_game_vpk", { path: picked }));
+      const r = (await afterPending(() => editCall("set_game_vpk", { path: picked }))) as SearchResult;
       if (picked) remember(picked);
       setLayers(r.layers);
       setReloads((n) => n + 1);
@@ -285,9 +286,9 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
 
   /** Files with every word of `q`; `only` = of one type. */
   const find = async (q: string, only: string | null) => {
-    const all = await editCall<SearchResult>("search_vpk", { query: q, game: gameRef.current });
+    const all = (await editCall("search_vpk", { query: q, game: gameRef.current })) as SearchResult;
     const exts = only ? Object.keys(all.exts).filter((x) => fileKind(x).id === only) : [];
-    return exts.length ? await editCall<SearchResult>("search_vpk", { query: q, exts, game: gameRef.current }) : all;
+    return exts.length ? ((await editCall("search_vpk", { query: q, exts, game: gameRef.current })) as SearchResult) : all;
   };
 
   // Debounced global search. Empty query = back to folder view.
@@ -323,7 +324,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     if (typeof out !== "string") return;
     try {
       setStatus("Extracting…");
-      const n = await editCall<number>("extract_entries", { paths, outDir: out });
+      const n = await editCall("extract_entries", { paths, outDir: out });
       setStatus(`Extracted ${n} file(s) to ${out}`);
     } catch (e) {
       setStatus(`Error: ${e}`);
@@ -367,7 +368,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     openMenu(e, [
       { title: full },
       { label: "Open", icon: FolderOpen, run: () => void loadDir(full) },
-      { label: "Extract folder…", icon: Download, run: () => void toFolder((out) => editCall<number>("extract_folder", { dir: full, outDir: out, game: gameFiles }).then((n) => `Extracted ${fileCount(n)} to ${out}`)) },
+      { label: "Extract folder…", icon: Download, run: () => void toFolder((out) => editCall("extract_folder", { dir: full, outDir: out, game: gameFiles }).then((n) => `Extracted ${fileCount(n)} to ${out}`)) },
       { label: "Extract folder to VPK…", icon: PackagePlus, run: () => void filesToVpk(name, { folders: [full], game: gameFiles }) },
       "line",
       { label: "Copy path", icon: Copy, run: () => void navigator.clipboard?.writeText(full).then(() => toast("Copied")) },
@@ -853,13 +854,12 @@ function FileDetails({
 }
 
 /** What was put into a texture or material, and the files Undo takes back for each card. */
-type TexCards = { picture: boolean; picture_files: string[]; alpha: boolean; transparent: number; alpha_files: string[]; outline: boolean };
 
 function TextureCards({ file, ver, onPatched }: { file: EntryInfo; ver: number; onPatched: () => void }) {
   const [cards, setCards] = useState<TexCards | null>(null);
   useEffect(() => {
     let live = true;
-    editCall<TexCards>("texture_cards", { path: file.path })
+    editCall("texture_cards", { path: file.path })
       .then((c) => live && setCards(c))
       .catch(() => live && setCards(null));
     return () => {
@@ -900,7 +900,7 @@ function ImageCard({ file, cards, both, onPatched }: CardProps) {
     setBusy(true);
     setErr("");
     try {
-      setLast(await editCall<NonNullable<typeof last>>("texture_image", { path: file.path, pngPath: img }));
+      setLast(await editCall("texture_image", { path: file.path, pngPath: img }));
       onPatched();
     } catch (e) {
       setErr(String(e));
@@ -1005,9 +1005,6 @@ function AlphaCard({ file, cards, both, onPatched }: CardProps) {
   );
 }
 
-type ModelEditInfo = { target: string; source: string; model: string; files: number; bytes: number; missing: string[] };
-type ModelReplaced = ModelEditInfo & { dropped: Dropped[] };
-
 /** Put another model (from a VPK, or a compiled .vmdl_c on disk) in place of this one. */
 function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => void }) {
   const [edit, setEdit] = useState<ModelEditInfo | null>(null);
@@ -1018,7 +1015,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
   const [note, setNote] = useState<{ head: string; list: Dropped[] } | null>(null);
   const [showMissing, setShowMissing] = useState(false);
   const load = () =>
-    editCall<ModelEditInfo[]>("model_edits")
+    editCall("model_edits")
       .then((l) => setEdit(l.find((e) => e.target === file.path) ?? null))
       .catch(() => {});
   useEffect(() => {
@@ -1044,7 +1041,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
     setBusy(true);
     setErr("");
     try {
-      const r = await editCall<ModelReplaced>("model_replace", { target: file.path, source, model: model ?? null });
+      const r = await editCall("model_replace", { target: file.path, source, model: model ?? null });
       tell(r.dropped, "replace");
       setEdit(r);
       setChoices(null);
@@ -1064,7 +1061,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
     if (typeof src !== "string") return;
     setErr("");
     try {
-      const models = await editCall<string[]>("model_sources", { source: src });
+      const models = await editCall("model_sources", { source: src });
       const name = baseName(file.path);
       const auto = models.find((m) => m === file.path) ?? models.find((m) => baseName(m) === name) ?? (models.length === 1 ? models[0] : null);
       if (auto) await replace(src, auto);
@@ -1081,7 +1078,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
         onChanged();
         return;
       }
-      const gone = await editCall<Dropped[]>("model_revert", { targets: [file.path] });
+      const gone = await editCall("model_revert", { targets: [file.path] });
       tell(gone, "revert");
     } catch (e) {
       setErr(String(e));
@@ -1164,6 +1161,6 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
 }
 
 async function listDirFolders(dir: string, game = false): Promise<{ name: string; file_count: number }[]> {
-  const r = await editCall<DirResult>("list_dir", { dir, game });
+  const r = await editCall("list_dir", { dir, game });
   return r.folders;
 }

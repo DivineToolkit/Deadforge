@@ -14,7 +14,7 @@ export default function AbilityEffect({ path, edits, names, busy, open }: Props)
   const [working, setWorking] = useState<string | null>(null);
   useEffect(() => {
     let here = true;
-    editCall<Preview[]>("ability_previews", { effect: path }).then(
+    editCall("ability_previews", { effect: path }).then(
       (p) => here && setPreviews(p),
       () => here && setPreviews([]),
     );
@@ -26,7 +26,7 @@ export default function AbilityEffect({ path, edits, names, busy, open }: Props)
     setFault(null);
     const { ability, field } = p;
     try {
-      const r = await editCall<{ path: string; notes: string[] }>(p.changed ? "ability_effect_set" : "ability_effect_own", { ability, field });
+      const r = await editCall(p.changed ? "ability_effect_set" : "ability_effect_own", { ability, field });
       // This control is built anew for the file that opens, so what is said must outlive it.
       if (r.notes.length) toast(r.notes.join(" "));
       open(r.path);

@@ -5,6 +5,7 @@ import { Copy, Download, Image as ImageIcon, ImageUp, PackagePlus, Search, Squar
 import { useExternalEdits } from "../lib/edits";
 import { showError } from "../lib/call";
 import { editCall } from "../lib/editCall";
+import type { ImageEntry, TexturePreview } from "../lib/commands.gen";
 import { filesToVpk, safeName } from "../lib/extract";
 import { toast } from "../lib/toast";
 import { heroCode, heroLabel, useHeroNames } from "../lib/heroes";
@@ -16,8 +17,6 @@ import { pictureUrl } from "../lib/picture";
 import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
 import Thumb, { clearThumbs } from "../components/Thumb";
 
-type ImageEntry = { path: string; size: number; origin: string; edited: boolean };
-type TexturePreview = { width: number; height: number; source_width: number; source_height: number; data_url: string };
 
 const ROOT = "panorama/images/";
 // Which images each tab shows: folders under panorama/images/ ("-" leaves one out).
@@ -152,7 +151,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     setModels([]);
     setChosenHero("");
     setView("included");
-    editCall<{ rows: { path: string }[] }>("search_vpk", { query: ".vmdl_c", game: false })
+    editCall("search_vpk", { query: ".vmdl_c", game: false })
       .then(({ rows }) => { if (live) setModels(rows.filter((r) => r.path.endsWith(".vmdl_c")).map((r) => r.path)); })
       .catch(() => {}); // Image paths and manual hero selection still work.
     return () => { live = false; };
@@ -171,7 +170,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
   const request = useRef(0);
   const load = () => {
     const id = ++request.current;
-    return editCall<ImageEntry[]>("image_list", { prefix: ROOT })
+    return editCall("image_list", { prefix: ROOT })
       .then((l) => {
         if (id !== request.current) return;
         setList(l);
@@ -224,10 +223,10 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     setBefore(false);
     if (!main) return;
     let live = true;
-    editCall<TexturePreview>("preview_texture", { path: main, maxDim: 512 })
+    editCall("preview_texture", { path: main, maxDim: 512 })
       .then((p) => live && setBig(p))
       .catch((e) => live && showError(e, "Can't show it"));
-    editCall<string>("image_png", { path: main, original: true, max: 512 })
+    editCall("image_png", { path: main, original: true, max: 512 })
       .then((u) => live && setOrig(u))
       .catch(() => {});
     return () => {
@@ -367,7 +366,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
       } else {
         const dir = await open({ directory: true, title: `Where to save ${paths.length} images` });
         if (typeof dir !== "string") return;
-        toast(`Saved ${await editCall<number>("images_save", { paths, dir })} images in ${dir}`);
+        toast(`Saved ${await editCall("images_save", { paths, dir })} images in ${dir}`);
       }
     } catch (e) {
       showError(e, "Could not save");

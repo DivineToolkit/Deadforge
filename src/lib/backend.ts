@@ -6,12 +6,12 @@ import type { ClipInfo, TexturePreview } from "../types";
  * `u32 LE json_len`, the clip's info as JSON, then a skeleton-only .glb.
  */
 export async function fetchClip(index: number): Promise<{ info: ClipInfo; glb: ArrayBuffer }> {
-  return clipOf(await call<ArrayBuffer>("model_clip_glb", { index }));
+  return clipOf(await call("model_clip_glb", { index }));
 }
 
 /** The clip the hero select shows a model in, or null. `game`: of the files the extractor opened. */
 export async function fetchOpening(path: string, game = false) {
-  const buf = await call<ArrayBuffer>("model_opening_glb", { path, game });
+  const buf = await call("model_opening_glb", { path, game });
   return buf.byteLength ? clipOf(buf) : null;
 }
 
@@ -28,7 +28,7 @@ export function loadTexture(file: string, maxDim: number): Promise<TexturePrevie
   const key = `${maxDim}:${file}`;
   let p = textureCache.get(key);
   if (!p) {
-    p = call<TexturePreview>("preview_texture", { path: file, maxDim });
+    p = call("preview_texture", { path: file, maxDim });
     p.catch(() => textureCache.delete(key)); // let a failed one be retried
     textureCache.set(key, p);
   }

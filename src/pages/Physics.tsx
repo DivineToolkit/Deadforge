@@ -207,7 +207,7 @@ export default function Physics({ active, epoch }: { active: boolean; epoch: num
       resetSettings(s);
       setSaved(JSON.stringify(s));
       setBusy("Building the model…");
-      const model = await call<ArrayBuffer>("model_preview_glb", { path: p });
+      const model = await call("model_preview_glb", { path: p });
       if (request !== modelRequest.current) return;
       setGlb(model);
       setBusy("Finding the animations…");

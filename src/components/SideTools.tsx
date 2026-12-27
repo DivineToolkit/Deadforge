@@ -5,7 +5,7 @@ import { confirm } from "@tauri-apps/plugin-dialog";
 import { ChevronDown, ExternalLink, FolderOpen, Heart, PackagePlus, Redo2, ShoppingBag, Undo2 } from "lucide-react";
 import { recentVpks, type Opened } from "../pages/Browser";
 import { openMenu, type MenuItem } from "./ContextMenu";
-import { toVpk, type VpkOut } from "../lib/extract";
+import { toVpk } from "../lib/extract";
 import { useEditState } from "../lib/edits";
 import { useUndoPeek } from "../lib/undo";
 
@@ -35,7 +35,7 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
     setPacking(true);
     return toVpk(onlyEdits ? `${base}_changes` : omitBundledMedia ? `${base}_swap` : base,
       // As on the pages: the save check and the question about effects that never play.
-      (output) => editCall<VpkOut>("pack_vpk", { output, onlyEdits, omitBundledMedia })).finally(() => setPacking(false));
+      (output) => editCall("pack_vpk", { output, onlyEdits, omitBundledMedia })).finally(() => setPacking(false));
   };
   const packSwap = async () => {
     const ok = await confirm(

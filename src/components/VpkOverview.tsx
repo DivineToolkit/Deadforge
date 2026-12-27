@@ -1,21 +1,13 @@
 import { useEffect, useState } from "react";
-import { call } from "../lib/call";
+import { call, type Reply } from "../lib/call";
 import { Folder, MousePointerClick, Package } from "lucide-react";
 import { fileCount, fileKind, fmtSize } from "./fileTypes";
 
-type Overview = {
-  files: number;
-  bytes: number;
-  kinds: { ext: string; count: number; bytes: number }[];
-  biggest: [string, number][];
-  folders: [string, number, number][];
-};
-
 /** What the opened mod holds, shown until a file is picked. */
 export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) => void }) {
-  const [o, setO] = useState<Overview | null>(null);
+  const [o, setO] = useState<Reply<"vpk_overview"> | null>(null);
   useEffect(() => {
-    call<Overview>("vpk_overview").then(setO, () => setO(null));
+    call("vpk_overview").then(setO, () => setO(null));
   }, []);
   if (!o)
     return (

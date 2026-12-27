@@ -28,7 +28,7 @@ export default function ViewerWindow() {
   // Which model to show: ask once at start, then follow "viewer-open" events.
   useEffect(() => {
     let live = true;
-    call<string | null>("viewer_target").then((p) => live && p && setPath(p));
+    call("viewer_target").then((p) => live && p && setPath(p));
     const un = listen<string>("viewer-open", (e) => {
       setPath(e.payload);
       setReload((n) => n + 1);
@@ -51,10 +51,10 @@ export default function ViewerWindow() {
     clearTextureCache();
     (async () => {
       try {
-        const s = await call<SessionSummary>("model_open", { path });
+        const s = (await call("model_open", { path })) as SessionSummary;
         if (!live) return;
         setSummary(s);
-        const buf = await call<ArrayBuffer>("model_glb");
+        const buf = await call("model_glb");
         if (live) setGlb(buf);
       } catch (e) {
         if (live) setError(String(e));
@@ -141,7 +141,7 @@ function Loaded({ summary, glb }: { summary: SessionSummary; glb: ArrayBuffer })
   useEffect(() => {
     let first = true;
     const take = async () => {
-      const name = await call<string | null>("viewer_take_clip");
+      const name = await call("viewer_take_clip");
       const o = summary.opening;
       if (!name && first && o?.index != null) playRef.current(o.index, o);
       first = false;

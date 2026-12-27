@@ -14,14 +14,14 @@ export async function pickImage(): Promise<string | null> {
 /** A dropped or drawn file, put where the backend can read it. */
 export async function stage(f: Blob & { name?: string }): Promise<string> {
   const ext = (/\.([a-z0-9]{1,5})$/i.exec(f.name ?? "")?.[1] ?? "png").toLowerCase();
-  return editCall<string>("voice_stage_file", await f.arrayBuffer(), { headers: { "x-ext": ext } });
+  return editCall("voice_stage_file", await f.arrayBuffer(), { headers: { "x-ext": ext } });
 }
 
 /** `keepShape`: a picture without transparency is cut to the old picture's outline. */
 export async function replaceImages(paths: string[], file: string, keepShape = true): Promise<Replaced[]> {
   const out: Replaced[] = [];
   await invokeGroup("replace image", async (call) => {
-    for (const path of paths) out.push(await call<Replaced>("texture_image", { path, pngPath: file, keepShape }));
+    for (const path of paths) out.push(await call("texture_image", { path, pngPath: file, keepShape }));
   });
   return out;
 }
@@ -31,7 +31,7 @@ export async function recolorImages(paths: string[], adj: Adj, step: (done: numb
   await invokeGroup("recolor images", async (call) => {
     for (const [i, path] of paths.entries()) {
       step(i);
-      const c = await adjusted(await call<string>("image_png", { path, original: false }), adj);
+      const c = await adjusted(await call("image_png", { path, original: false }), adj);
       const blob = await new Promise<Blob | null>((res) => c.toBlob(res, "image/png"));
       await call("texture_image", { path, pngPath: await stage(blob!) });
       step(i + 1);

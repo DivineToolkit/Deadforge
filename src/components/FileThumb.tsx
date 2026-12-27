@@ -3,7 +3,6 @@
 import { call } from "../lib/call";
 import { pictureUrl } from "../lib/picture";
 import type { ReactNode } from "react";
-import type { ColorSlot } from "../types";
 import { fileKind } from "./fileTypes";
 import { modelThumb } from "./modelThumb";
 import { useDeadlockShader } from "./ShaderToggle";
@@ -18,7 +17,7 @@ const canvas = (w: number, h: number) => {
 
 /** An effect: a glow made of its own colors. */
 async function effectThumb(path: string): Promise<string> {
-  const slots = await call<ColorSlot[]>("vfx_scan", { path });
+  const slots = await call("vfx_scan", { path });
   const seen = new Map<string, number>();
   for (const s of slots) seen.set(s.rgb.join(), (seen.get(s.rgb.join()) ?? 0) + 1);
   // Plain white and black say nothing about an effect, unless that is all there is.
@@ -50,7 +49,7 @@ async function effectThumb(path: string): Promise<string> {
 let audio: OfflineAudioContext | null = null;
 /** A sound: its waveform. */
 async function soundThumb(path: string): Promise<string> {
-  const bytes = await call<ArrayBuffer>("voice_audio", { clip: path });
+  const bytes = await call("voice_audio", { clip: path });
   const buf = await (audio ??= new OfflineAudioContext(1, 1, 22050)).decodeAudioData(bytes);
   const d = buf.getChannelData(0);
   const [c, g] = canvas(160, 160);

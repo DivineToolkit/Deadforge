@@ -6,7 +6,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
 import { fileCount } from "./fileTypes";
-import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice, type TestResult } from "../lib/pack";
+import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
 
 type Kept = ReturnType<typeof backupChoices>[number];
 
@@ -44,11 +44,12 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   const unsaved = !!es?.dirty;
 
   const load = () =>
-    editCall<AddonsInfo>("game_addons")
+    editCall("game_addons")
       .then((i) => {
-        setInfo(i);
+        const now = i as AddonsInfo;
+        setInfo(now);
         setErr(null);
-        setChoice((cur) => packChoice(cur, i));
+        setChoice((cur) => packChoice(cur, now));
       })
       .catch((e) => setErr(String(e)));
 
@@ -67,7 +68,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setZipping(true);
     setNote(null);
     try {
-      const r = await editCall<{ path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number }>("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
+      const r = await editCall("export_dmm", { output: out, pakName: name || null, omitBundledMedia: omitMedia });
       if (name) setModTitle(name, modName.trim());
       setNote({
         ok: true,
@@ -85,7 +86,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setBusy(true);
     setNote(null);
     try {
-      const r = await editCall<TestResult>("test_in_game", { name, launch, omitBundledMedia: omitMedia });
+      const r = await editCall("test_in_game", { name, launch, omitBundledMedia: omitMedia });
       setModTitle(name, modName.trim());
       setNote({ ok: true, text: installedText(r, name) + (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : "") });
       void load();
