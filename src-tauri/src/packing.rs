@@ -8,8 +8,8 @@ use super::{effect, is_same_file, open_archive, view, view_of, AppState, VpkReso
 use dl_images::{picture, samples::Samples};
 use dl_preview::ModelSession;
 pub(crate) use dl_workspace::game_path;
-use dl_workspace::Blob;
-use s2_vpk::VpkArchive;
+use dl_workspace::{Blob, Scratch};
+use s2_vpk::{VpkArchive, VpkError};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -117,19 +117,37 @@ fn extract_to_vpk(state: &State<AppState>, job: &dyn Progress, paths: Vec<String
 }
 
 /// Every file under some folders, on disk.
-#[tauri::command(async)]
-pub fn extract_folder(dir: String, out_dir: String, game: Option<bool>, state: State<AppState>) -> Result<usize, String> {
-    let l = open_archive(&state)?;
+#[tauri::command]
+pub async fn extract_folder<R: Runtime>(app: AppHandle<R>, dir: String, out_dir: String, game: Option<bool>) -> Result<usize, AppError> {
+    jobs::run(app, EXTRACT, move |state, job| extract_to_folder(state, job, &dir, Path::new(&out_dir), game == Some(true))).await
+}
+
+fn extract_to_folder(state: &State<AppState>, job: &dyn Progress, dir: &str, out_dir: &Path, game: bool) -> Result<usize, AppError> {
+    let l = open_archive(state)?;
     let pre = if dir.is_empty() { String::new() } else { format!("{}/", dir.trim_matches('/')) };
-    let list: Vec<String> = if game == Some(true) {
+    let list: Vec<String> = if game {
         l.entries().filter(|(_, e)| e.path().starts_with(&pre)).map(|(_, e)| e.path().to_owned()).collect()
     } else {
         l.top().entries().iter().filter(|e| e.path().starts_with(&pre)).map(|e| e.path().to_owned()).collect()
     };
-    for p in &list {
-        l.extract(p, &out_dir).map_err(|e| format!("{p}: {e}"))?;
+    if !list.is_empty() {
+        unpack(job, &list, out_dir, out_dir, |i, to| l.extract(&list[i], to))?;
     }
     Ok(list.len())
+}
+
+/// Extracts `files` into `to`, each with `one` (its number, the folder), all of them or none. Until then they are in a
+/// folder in `near`, on the same disk.
+fn unpack(job: &dyn Progress, files: &[String], near: &Path, to: &Path, one: impl Fn(usize, &Path) -> Result<PathBuf, VpkError>) -> Result<(), AppError> {
+    let scratch = Scratch::new(near).map_err(|e| format!("{}: {e}", near.display()))?;
+    let mut made = Vec::with_capacity(files.len());
+    for (i, p) in files.iter().enumerate() {
+        job.go_on(i, files.len(), p)?;
+        let at = one(i, scratch.path()).map_err(|e| format!("{p}: {e}"))?;
+        made.push(at.strip_prefix(scratch.path()).map_err(|e| format!("{p}: {e}"))?.to_path_buf());
+    }
+    job.go_on(files.len(), files.len(), "")?;
+    Ok(scratch.place(&made, to)?)
 }
 
 /// Every changed file, for the list of what would be packed.
@@ -378,6 +396,31 @@ mod tests {
         assert_eq!(events[0]["item"], "d/0.txt");
         assert_eq!(ended(&events), (5, 5, "done"));
         assert_eq!(names(&out), ["x_dir.vpk"]);
+    }
+
+    #[test]
+    fn a_folder_is_extracted_whole_or_not_at_all() {
+        let f = Files::new();
+        let (five, out) = (f.0.join("mods").join("five_dir.vpk"), f.0.join("out"));
+        mod_of(&five, 5);
+        std::fs::create_dir_all(out.join("d")).unwrap();
+        std::fs::write(out.join("d/1.txt"), "there before").unwrap();
+        let h = Harness::new();
+        open(&h, &f, &five);
+        let args = json!({ "dir": "d", "outDir": out, "game": false });
+
+        let (r, events) = job_of(&h, "extract_folder", args.clone(), true);
+        assert_eq!((error(r).as_str(), ended(&events)), ("Cancelled.", (0, 5, "cancelled")));
+        for n in 1..=5 {
+            assert_eq!(extract_to_folder(&h.state(), &StopAt(n), "d", &out, false), Err(AppError::cancelled()), "after {n}");
+        }
+        assert_eq!((names(&out), names(&out.join("d"))), (vec!["d".to_string()], vec!["1.txt".to_string()]));
+        assert_eq!(std::fs::read(out.join("d/1.txt")).unwrap(), b"there before");
+
+        let (r, events) = job_of(&h, "extract_folder", args, false);
+        assert_eq!((r.ok(), ended(&events)), (&json!(5), (5, 5, "done")));
+        assert_eq!((names(&out), names(&out.join("d")).len()), (vec!["d".to_string()], 5));
+        assert_eq!(std::fs::read(out.join("d/1.txt")).unwrap(), [1; 10]);
     }
 
     #[test]
