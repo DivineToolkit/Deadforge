@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main, gate]
+    branches: [main, gate, "try/**"]
   pull_request:
 
 jobs:
