@@ -1103,7 +1103,7 @@ fn points_begin_where_the_file_says() {
     assert_eq!(sizes(vec![(1, 12.0)]), (vec![Origin::File, Origin::Child], vec![12.0, 0.0]));
     // As an ability plays it: over the file, or only where it says nothing.
     let driven = |own, over| {
-        let set = |point, x| Set { point, at: [Some(x), None, None], on: None, what: "the radius".into(), sure: false, over, written: false };
+        let set = |point, x| Set { point, at: [Some(x), None, None], on: None, what: "the radius".into(), sure: false, over, written: false, chosen: false };
         let by = Use {
             by: "x".into(),
             field: "y".into(),
@@ -1298,7 +1298,16 @@ fn a_point_begins_at_the_attachment() {
     };
     assert_eq!(starts(None), (true, vec![[2.0, 0.0, 0.0]; 2]));
     assert_eq!(starts(Some(&hero)), (true, vec![[12.0, 0.0, 70.0], [2.0, 0.0, 0.0]]), "without such an attachment at its origin");
-    let set = Set { point: 1, at: [Some(0.0); 3], on: Some("hand".into()), what: "\"hand\" on the hero".into(), sure: true, over: true, written: true };
+    let set = Set {
+        point: 1,
+        at: [Some(0.0); 3],
+        on: Some("hand".into()),
+        what: "\"hand\" on the hero".into(),
+        sure: true,
+        over: true,
+        written: true,
+        chosen: false,
+    };
     let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false };
     let i = Effect::open(PATH, files(looks(&[1])), None, None, Role { by: Some(&by), on: Some(&hero) }).unwrap().info;
     let p = &i.points[0];

@@ -27,6 +27,9 @@ test("each point says who put it there", () => {
   assert.equal(of(use(1, [276, 3, 1], code(false))), "Code sets this in effects of this kind: the radius. The file has 350, 5, 1.");
   assert.match(of(use(1, [0, 0, 0], { from: "file", code: { what: "the end of the beam", sure: true, known: false } })), /sets this over the file: the end of the beam\. Here it stands where the file has it/);
   assert.match(of(use(1, [90, 0, 0], { from: "code", code: { what: "its radii", sure: true, known: false } })), /its radii\. Not all of its numbers are known here/);
+  assert.match(of(use(1, [0, 0, 0], { from: "code", code: { what: "", sure: false, known: true } })), /^No code was found that sets this, so it stays at 0/);
+  const chosen = of(use(1, [196.85, 0, 0], { from: "code", code: { what: "where the other one stands", sure: false, known: true, chosen: true } }));
+  assert.equal(chosen, "This changes in play, and here you see one case of it: where the other one stands. Move it to see others.");
   assert.equal(of(use(1, [0, 0, 0]), { 1: [1, 1, 1] }), "Your placement.");
   assert.match(pointSource(pointRows({ stand: use(0, [0, 0, 0]), points: [] }, {})[0]), /where the ability happens/);
 });

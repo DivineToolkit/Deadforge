@@ -380,6 +380,8 @@ pub struct Code {
     pub sure: bool,
     /// All of its numbers are known here.
     pub known: bool,
+    /// It changes in play; the page shows one case of it.
+    pub chosen: bool,
 }
 
 /// Who says where a control point begins.

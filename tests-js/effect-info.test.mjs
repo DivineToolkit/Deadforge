@@ -208,6 +208,18 @@ test("a point that no code sets is known", () => {
   assert.match(r.detail[1], /^Nothing in the game's code sets control point 1, so it stays at 0/);
 });
 
+test("a point the page chose is said, and does not make it differ", () => {
+  const at = (n, more) => ({ ...point(n), from: "code", code: { what: "where the other one stands", sure: false, known: true, chosen: true, ...more } });
+  const i = info({ exact: false, points: [at(1), at(2), at(3, { what: "", chosen: false })] });
+  assert.equal(verdict(i, false), "close");
+  const [said] = remarks(i).filter((r) => /places and sizes/.test(r.text));
+  assert.equal(said.look, "same");
+  assert.deepEqual(said.detail, [
+    "In play control points 1 and 2 change. Here you see one case; move them on the right to see others.",
+    "No code that was found sets control point 3, so it stays at 0.",
+  ]);
+});
+
 test("a point with a number that is missing is not known", () => {
   const code = (from, known) => ({ from, code: { what: "its radii", sure: true, known } });
   for (const from of ["code", "file"]) {

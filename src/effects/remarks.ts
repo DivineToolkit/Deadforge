@@ -89,10 +89,12 @@ function ofPoints(points: PointUse[]): Remark[] {
     open.length && `The game sets ${pointNames(open)}. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you change that.`,
     part.length && `The game sets ${pointNames(part)}, and not all of what it puts there is known here.`,
   ].filter((d) => typeof d === "string") });
-  const [unset, set] = [coded.filter((p) => p.code && !p.code.what), coded.filter((p) => !p.code || p.code.what)];
+  const chosen = coded.filter((p) => p.code?.chosen);
+  const [unset, set] = [coded.filter((p) => p.code && !p.code.what), coded.filter((p) => !p.code || (p.code.what && !p.code.chosen))];
   if (coded.length) out.push({ look: "same", text: "Its places and sizes are those that the ability gives it.", detail: [
     set.length && `The ability's code sets ${pointNames(set)}${set.every((p) => p.code?.sure) ? "" : ", as far as that is known"}.`,
-    unset.length && `Nothing in the game's code sets ${pointNames(unset)}, so ${unset.length > 1 ? "they stay" : "it stays"} at 0.`,
+    chosen.length && `In play ${pointNames(chosen)} change${chosen.length > 1 ? "" : "s"}. Here you see one case; move ${chosen.length > 1 ? "them" : "it"} on the right to see others.`,
+    unset.length && `${unset.every((p) => p.code?.sure) ? "Nothing in the game's code" : "No code that was found"} sets ${pointNames(unset)}, so ${unset.length > 1 ? "they stay" : "it stays"} at 0.`,
   ].filter((d) => typeof d === "string") });
   if (filed.length) out.push({ look: "maybe", text: "It plays as its file says. The game can move it or change its size.", detail: [`Its file sets ${pointNames(filed)}.`] });
   return out;

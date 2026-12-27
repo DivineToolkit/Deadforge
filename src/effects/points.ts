@@ -30,8 +30,9 @@ export function pointSource(r: PointRow, hero = false): string {
   if (r.point === 0 && r.from !== "code") return `The game puts this where the ability happens.${follows}`;
   if (r.from === "file") return r.code ? `The game's code sets this over the file: ${r.code.what}. Here it stands where the file has it.` : `From the effect file.${follows}`;
   if (r.from === "code") {
-    if (r.code && !r.code.what) return "Nothing in the game's code sets this, so it stays at 0. You can still move it here.";
-    const file = r.filed ? ` The file has ${r.filed.map(digits).join(", ")}${r.code?.sure ? ", which counts for nothing in the game" : ""}.` : "";
+    if (r.code && !r.code.what) return `${r.code.sure ? "Nothing in the game's code sets this" : "No code was found that sets this"}, so it stays at 0. You can still move it here.`;
+    const file = r.filed ? ` The file has ${r.filed.map(digits).join(", ")}${r.code?.sure || r.code?.chosen ? ", which counts for nothing in the game" : ""}.` : "";
+    if (r.code?.chosen) return `This changes in play, and here you see one case of it: ${r.code.what}. Move it to see others.${r.code.known ? "" : " Not all of its numbers are known here."}${file}${follows}`;
     return `${r.code?.sure ? "The ability's code sets this" : "Code sets this in effects of this kind"}: ${r.code?.what}.${r.code?.known ? "" : " Not all of its numbers are known here."}${file}${follows}`;
   }
   return `The game sets this; value unknown.${r.code ? ` It is ${r.code.what}.` : ""}`;

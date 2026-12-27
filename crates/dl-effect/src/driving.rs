@@ -7,7 +7,7 @@ mod written;
 use s2_kv3::Value;
 use serde::{Deserialize, Serialize};
 
-use written::{Gets, Number};
+use written::{Base, Gets, Number, Place, Told};
 
 /// Units of the game in a metre.
 const METRE: f64 = 39.37;
@@ -70,6 +70,9 @@ pub struct Set {
     /// That the code writes it was read, whatever it puts there.
     #[serde(default)]
     pub written: bool,
+    /// It changes in play; this is one case of it, for the page to show.
+    #[serde(default)]
+    pub chosen: bool,
 }
 
 /// One way the game plays an effect.
@@ -104,8 +107,8 @@ pub fn uses<'a>(scripts: impl IntoIterator<Item = &'a Value>, path: &str) -> Vec
             }
         }
     }
-    // What was read in an ability's own code comes first.
-    out.sort_by_key(|u| !u.sets.iter().any(|s| s.sure));
+    // What was read in an ability's own code comes first; one function starts all previews.
+    out.sort_by_key(|u| u.kind == Kind::Preview || !u.sets.iter().any(|s| (s.sure || s.chosen) && !s.what.is_empty()));
     out
 }
 
@@ -181,16 +184,24 @@ impl Data<'_> {
     }
 
     /// A number that the code writes, and whether it is the one the code takes.
-    fn value(&self, n: Number) -> (Option<f32>, bool) {
+    fn value(&self, n: &Number) -> (Option<f32>, bool) {
+        n.0.iter().fold((Some(0.0), true), |(sum, all), (times, base)| {
+            let (v, sure) = self.base(*base);
+            (sum.zip(v).map(|(sum, v)| sum + v * times), all && sure)
+        })
+    }
+
+    fn base(&self, base: Base) -> (Option<f32>, bool) {
         let known = |v: Option<f32>| (v, v.is_some());
-        match n {
-            Number::Is(v) => known(Some(v)),
-            Number::Property(name) => known(self.stored(name).filter(|v| *v > 0.0 || !name.ends_with("Radius"))),
-            Number::Time => match self.near("m_flDuration") {
+        match base {
+            Base::One => known(Some(1.0)),
+            Base::Data(name) => known(self.way.iter().rev().skip(1).find_map(|(_, v)| number(v.get(name)?))),
+            Base::Property(name) => known(self.stored(name).filter(|v| *v > 0.0 || !name.ends_with("Radius"))),
+            Base::Time => match self.near("m_flDuration") {
                 Some(v) => (Some(v), true),
                 None => (self.duration(&["DebuffDuration", "BuffDuration", "AbilityDuration"]), false),
             },
-            Number::Radius => match self.near("m_flAuraRadius") {
+            Base::Radius => match self.near("m_flAuraRadius") {
                 Some(v) => (Some(v), true),
                 None => (self.radius(&["AuraRadius"]), false),
             },
@@ -281,31 +292,59 @@ fn one(by: &str, way: &Way<'_>, path: &str) -> Use {
     let kind = kind(way);
     let configuration = configured(field).and_then(|k| data.beside(k)?.as_str()).filter(|c| !c.is_empty()).map(str::to_owned);
     let stem = path.rsplit('/').next().unwrap_or(path).split('.').next().unwrap_or_default();
-    let row = written::row(data.class().unwrap_or(by), field).filter(|_| field != "m_particle" || kind == Kind::Projectile);
-    let (sets, ends) = match (exact(stem, by, &data), row) {
+    let placed = field == "m_previewParticle" && way.iter().any(|(k, _)| *k == "m_deploymentInfo");
+    let named = if placed { written::PLACED } else { field };
+    let row = written::row(data.class().unwrap_or(by), named, configuration.is_some()).filter(|_| field != "m_particle" || kind == Kind::Projectile);
+    let (sets, ends) = match (exact(stem, by, &data), &row) {
         (Some(known), _) => known,
         (None, Some(row)) => (of_row(row, kind, &data), ends(kind)),
         // The configuration that is named places everything.
         (None, None) if kind == Kind::Preview && configuration.is_some() => (Vec::new(), Ends::Gone),
         (None, None) => (usual(kind, &data), ends(kind)),
     };
-    let whole = row.is_some_and(|r| r.closed && r.points.iter().all(|(p, _)| *p == 0 || sets.iter().any(|s| s.point == *p)));
+    let whole = row.is_some_and(|r| r.closed && r.points.iter().all(|(p, ..)| *p == 0 || sets.iter().any(|s| s.point == *p)));
     Use { by: by.to_owned(), field: field.to_owned(), kind, ends, configuration, sets, whole }
 }
 
 /// The points that the code for this field writes. What it puts there may be known by the habit of its kind alone.
 fn of_row(row: &written::Row, kind: Kind, data: &Data<'_>) -> Vec<Set> {
     let habit = usual(kind, data);
-    let of = |(point, gets): &(i64, Gets)| {
-        let set = |at, on: Option<&str>, what, sure| Set { point: *point, at, on: on.map(str::to_owned), what, sure, over: true, written: true };
+    let of = |(point, gets, told): &(i64, Gets, Told)| {
+        let read = *told == Told::Read;
+        let set = |at, on: Option<&str>, what: String, sure| Set {
+            point: *point,
+            at,
+            on: on.map(str::to_owned),
+            what,
+            sure: sure && read,
+            over: true,
+            written: true,
+            chosen: *told == Told::Chosen,
+        };
+        let here = [Some(0.0); 3];
         match gets {
-            Gets::Hero(None) => Some(set([Some(0.0); 3], None, "the origin of who has it".into(), true)),
-            Gets::Hero(Some(name)) => Some(set([Some(0.0); 3], Some(name), format!("\"{name}\" on who has it"), true)),
+            Gets::Hero(None) => Some(set(here, None, "the origin of who has it".into(), true)),
+            Gets::Hero(Some(name)) => Some(set(here, Some(name), format!("\"{name}\" on who has it"), true)),
+            Gets::Place(place) => {
+                let (far, what) = match place {
+                    Place::Here => (0.0, "the place where it happens"),
+                    Place::Aimed => (BEAM, "the place that is aimed at"),
+                    Place::Other => (OTHER, "where the other one stands"),
+                };
+                Some(set([Some(far), Some(0.0), Some(0.0)], None, what.into(), true))
+            }
             Gets::Numbers(all) => {
-                let (at, sure): (Vec<_>, Vec<_>) = all.iter().map(|n| data.value(*n)).unzip();
-                let [a, b, c] = all.map(|n| n.to_string());
+                let (at, sure): (Vec<_>, Vec<_>) = all.iter().map(|n| data.value(n)).unzip();
+                let [a, b, c] = all;
                 Some(set([at[0], at[1], at[2]], None, format!("{a}, {b} and {c}"), sure.into_iter().all(|s| s)))
             }
+            Gets::Turned(far, aside) => {
+                let ((r, near), (turn, by)) = (data.value(far), data.value(aside));
+                let (sin, cos) = turn.map_or((None, None), |t| (Some(t.to_radians().sin()), Some(t.to_radians().cos())));
+                let along = |n: Option<f32>| r.zip(n).map(|(r, n)| r * n);
+                Some(set([along(cos), along(sin), Some(0.0)], None, format!("a place ahead: {far} away, turned by {aside}"), near && by))
+            }
+            Gets::Nothing => Some(Set { over: false, written: false, ..set(here, None, String::new(), true) }),
             Gets::Something => habit.iter().find(|s| s.point == *point).map(|s| Set { written: true, ..s.clone() }).or_else(|| {
                 let what = "written by the code, and what it puts there was not read".into();
                 (*point != 0).then(|| set([OPEN; 3], None, what, false))
@@ -313,8 +352,9 @@ fn of_row(row: &written::Row, kind: Kind, data: &Data<'_>) -> Vec<Set> {
         }
     };
     let mut out: Vec<Set> = row.points.iter().filter_map(of).collect();
-    // The data itself asks for that one.
-    out.extend(habit.iter().filter(|s| kind == Kind::Modifier && !row.points.iter().any(|(p, _)| *p == s.point)).cloned());
+    // The data of a modifier itself asks for that one.
+    let more = row.habit || kind == Kind::Modifier;
+    out.extend(habit.iter().filter(|s| more && !row.points.iter().any(|(p, ..)| *p == s.point)).cloned());
     out
 }
 
@@ -347,7 +387,8 @@ fn attachment(what: &str, at: [Option<f32>; 3]) -> Option<String> {
 
 /// What the code for one kind of use writes, by the trace of its call sites.
 fn usual(kind: Kind, data: &Data<'_>) -> Vec<Set> {
-    let set = |point, at, what: &str, over| Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: false, over, written: false };
+    let set =
+        |point, at, what: &str, over| Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: false, over, written: false, chosen: false };
     let zero = [Some(0.0); 3];
     let at_origin = |what| set(0, zero, what, true);
     let apply = |whose: &str| set(1, zero, &format!("\"ability_apply\" on {whose}"), false);
@@ -541,7 +582,7 @@ fn exact(effect: &str, by: &str, data: &Data<'_>) -> Option<(Vec<Set>, Ends)> {
     };
     let set = |(point, at, what): Row| {
         let at = at.map(value);
-        Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: true, over: true, written: true }
+        Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: true, over: true, written: true, chosen: false }
     };
     Some((rows.into_iter().map(set).collect(), ends))
 }
@@ -677,6 +718,158 @@ mod tests {
         assert_eq!(root(vec![]), ([Some(4.0), Some(0.0), Some(0.0)], false), "how long is only likely");
         assert!(!of("other", vec![]).whole);
         assert!(of("modifier_x", vec![("m_flAuraRadius", Value::Int(100))]).sets.iter().any(|s| s.point == 32));
+    }
+
+    /// What one field of a class puts into a point: where, and whether it was read, worked out or chosen.
+    fn put(class: &str, field: &'static str, numbers: Vec<(&str, &str)>, more: Vec<(&'static str, Value)>, point: i64) -> (Vec<f32>, &'static str) {
+        let mut all = vec![("_class", text(class)), (field, text("particles/a.vpcf"))];
+        all.extend(more);
+        let u = of(&script("x", numbers, vec![("m_One", object(all))]), "particles/a.vpcf_c");
+        let s = u.sets.iter().find(|s| s.point == point).unwrap_or_else(|| panic!("{class} {field} {point}: {u:?}"));
+        let told = if s.chosen {
+            "chosen"
+        } else if s.sure {
+            "read"
+        } else {
+            "maybe"
+        };
+        (s.at.iter().map(|v| v.map_or(-1.0, |v| (v * 100.0).round() / 100.0)).collect(), if s.what.is_empty() { "nobody" } else { told })
+    }
+
+    #[test]
+    fn each_rule_puts_what_the_code_does() {
+        const ME: [f32; 3] = [0.0; 3];
+        const ON: [f32; 3] = [1.0, 0.0, 0.0];
+        let radius = || vec![("Radius", "2")];
+        let steps = || vec![("InitialWidth", "60"), ("HeightOffGround", "50"), ("MaxStacks", "20"), ("MaxRats", "5"), ("AllyDistance", "9")];
+        let wide =
+            || vec![("m_flRadius", Value::Int(1)), ("m_flShieldRadius", Value::Int(300)), ("m_flDuration", Value::Int(4)), ("m_flAuraRadius", Value::Int(8))];
+        type Rule = (&'static str, &'static str, i64, [f32; 3], &'static str);
+        let rules: [Rule; 48] = [
+            ("citadel_ability_void_sphere", "m_previewParticle", 2, [9.0, 0.0, 0.0], "read"),
+            ("ability_life_drain", "m_previewParticle", 1, ME, "read"),
+            ("ability_immobilize_trap", "m_PreviewRingParticle", 3, ME, "chosen"),
+            ("ability_immobilize_trap", "m_PreviewRingParticle", 4, ME, "chosen"),
+            ("ability_chessmaster_movechesspiece", "m_TargetPreviewAllyParticle", 5, ME, "nobody"),
+            ("ability_chessmaster_queen", "m_TilePreviewParticle", 1, [100.0, 0.0, 0.0], "read"),
+            ("ability_chessmaster_queen", "m_TilePreviewParticle", 16, ME, "chosen"),
+            ("modifier_cone_wave_projectile", "m_strParticleEffect", 2, [60.0, -60.0, 50.0], "chosen"),
+            ("ability_priest_crossbowweapon", "m_LaserSightParticle", 1, [BEAM, 0.0, 0.0], "chosen"),
+            ("ability_priest_crossbowweapon", "m_LaserSightParticle", 5, ME, "nobody"),
+            ("npc_shielded_sentry", "m_LaserSightParticle", 1, [BEAM, 0.0, 0.0], "chosen"),
+            ("citadel_ability_hornet_snipe", "m_AssassinateShotParticle", 1, [BEAM, 0.0, 0.0], "chosen"),
+            ("citadel_ability_hornet_snipe", "m_LaserSightParticleOwnerOnly", 1, [BEAM, 0.0, 0.0], "chosen"),
+            ("citadel_ability_primary_weapon", "m_PassiveWeaponParticle", 2, ON, "chosen"),
+            ("citadel_ability_unicorn_primaryweapon", "m_BatonFlameParticle", 3, ME, "read"),
+            ("citadel_ability_jump", "m_DashJumpParticle", 2, ME, "read"),
+            ("citadel_ability_dash", "m_DashParticle", 3, [1.0; 3], "chosen"),
+            ("ability_fencer_ultimate", "m_DashLineEffect", 1, [BEAM, 0.0, 0.0], "chosen"),
+            ("ability_fencer_ultimate", "m_DashLineEffect", 5, ME, "chosen"),
+            ("citadel_ability_flying_strike", "m_EnemyGrappleParticle", 1, [OTHER, 0.0, 0.0], "chosen"),
+            ("citadel_ability_lash_down_strike", "m_StompImpactParticle", 4, ON, "chosen"),
+            ("ability_werewolf_maulingleap", "m_LeapHitImpact", 2, ME, "chosen"),
+            ("modifier_citadel_shiv_dash", "m_DashParticle", 1, ME, "read"),
+            ("modifier_movechesspiece", "m_PathParticle", 11, [OTHER, 0.0, 0.0], "chosen"),
+            ("modifier_movechesspiece", "m_PathParticle", 12, [OTHER, 0.0, 0.0], "chosen"),
+            ("modifier_movechesspiece", "m_AdditionalPathParticle", 11, [OTHER, OTHER, 0.0], "chosen"),
+            ("modifier_chessmaster_groundtile", "m_GroundParticle", 1, [8.0, 8.0, 0.0], "read"),
+            ("mirage_teleport", "m_preTeleportParticle", 1, ME, "read"),
+            ("ability_necro_zombiewall", "m_WallWarningEffect", 1, [BEAM, 0.0, 0.0], "chosen"),
+            ("ability_doorman_doorway", "m_CastParticle", 61, ME, "chosen"),
+            ("ability_doorman_luggage_cart", "m_CartCastParticle", 10, ME, "nobody"),
+            ("ability_doorman_luggage_cart", "m_CartCastParticle", 61, ME, "chosen"),
+            ("modifier_priest_stackingdefense", "m_StackBuffParticle", 2, [20.0; 3], "chosen"),
+            ("modifier_priest_stackingdefense", "m_StackBuffParticle", 13, ON, "chosen"),
+            ("modifier_ratking_ratnibble", "m_RatCountParticle", 3, [5.0, 1.0, 0.0], "chosen"),
+            ("modifier_ratking_flag_ally_aura_buff", "m_AuraBuffParticle", 4, ON, "chosen"),
+            ("modifier_unicorn_prismatic_guard", "m_ShieldParticle", 3, ME, "nobody"),
+            ("npc_neutral_sinners_sacrifice", "m_retaliateParticle", 1, [OTHER, 0.0, 0.0], "chosen"),
+            ("citadel_ability_chrono_time_wall", "m_TimeWallParticle", 9, [4.0, 1.0, 1.0], "read"),
+            ("ability_warden_high_alert", "m_TeammateBeamParticle", 7, [OTHER, 0.0, 0.0], "chosen"),
+            ("modifier_idol_return_timer", "m_ChannelParticle", 2, [OTHER, 0.0, 0.0], "chosen"),
+            ("modifier_citadel_backdoor_protection", "m_ShieldActiveParticle", 2, [300.0, 1.0, 1.0], "read"),
+            ("ability_baba_bubbling_brew", "m_nStringParticle", 10, ON, "chosen"),
+            ("modifier_baba_ult2_mark", "m_LockingOnParticleCaster", 4, [1.0, 1.0, 0.0], "read"),
+            ("citadel_hideout_ball", "m_AmbientParticle", 3, [0.0, 1.0, 1.0], "read"),
+            ("citadel_ability_turretclone", "m_strTurretParticle", 1, [OTHER, 0.0, 0.0], "chosen"),
+            ("citadel_ability_tier3boss_drop_bombs", "m_AmberAoeWarningParticle", 1, [4.0, 1.0, 1.0], "read"),
+            ("modifier_mobile_resupply_aura", "m_DispenserAuraParticleFriendly", 1, [8.0, 4.0, 0.0], "read"),
+        ];
+        for (class, field, point, at, told) in rules {
+            let at: Vec<f32> = at.map(|v| (v * 100.0).round() / 100.0).to_vec();
+            assert_eq!(put(class, field, steps(), wide(), point), (at, told), "{class} {field} {point}");
+        }
+        assert_eq!(put("modifier_citadel_bullet_flurry", "m_strParticleEffect", radius(), vec![], 1), (vec![2.0; 3], "read"));
+        for (class, field, point) in [
+            ("ability_guided_arrow", "m_GuidedArrowChannelParticle", 3),
+            ("modifier_neutral_lobbook_aura", "m_RadiusParticle", 5),
+            ("modifier_mobile_resupply_aura", "m_DispenserAuraParticleFriendly", 15),
+        ] {
+            assert_eq!(put(class, field, vec![], vec![], point), (ME.to_vec(), "nobody"), "{class}");
+        }
+        // Not found, or the reading does not hold: these stay open.
+        for (class, field, point) in [("citadel_ability_shiv_dash", "m_DashImpactEffect", 2), ("mirage_sand_phantom", "m_ExplodeParticle", 1)] {
+            let u = of(&script("x", vec![], vec![("m_One", object(vec![("_class", text(class)), (field, text("particles/a.vpcf"))]))]), "particles/a.vpcf_c");
+            assert!(!u.sets.iter().any(|s| s.point == point && s.at.iter().all(Option::is_some)), "{class}");
+        }
+    }
+
+    #[test]
+    fn a_swipe_reaches_as_far_and_as_wide_as_it_hits() {
+        let numbers = || vec![("AbilityCastRange", "100"), ("TargetingConeAngle", "60")];
+        let at = |point| put("citadel_ability_werewolf_clawweapon", "m_strSwipeParticle", numbers(), vec![], point);
+        assert_eq!([at(10), at(12)], [(vec![86.6, -50.0, 0.0], "read"), (vec![86.6, 50.0, 0.0], "read")]);
+        assert_eq!([at(11), at(1)], [(vec![100.0, 0.0, 0.0], "read"), (vec![100.0, 10.0, 1.0], "chosen")]);
+    }
+
+    #[test]
+    fn what_an_ability_places_has_its_own_preview() {
+        let of = |class: &str, numbers| {
+            let info = object(vec![("m_previewParticle", text("particles/a.vpcf"))]);
+            of(&script("x", numbers, vec![("_class", text(class)), ("m_deploymentInfo", info)]), "particles/a.vpcf_c")
+        };
+        let plain = of("citadel_ability_void_sphere", vec![]);
+        assert!(plain.whole && plain.sets.iter().map(|s| s.point).eq([0, 1, 2]) && plain.sets[2].on.as_deref() == Some("ability_cast"));
+        assert_eq!((at(&plain, 1)[0], plain.sets[1].chosen), (Some(BEAM), true));
+        let wall = of("ability_necro_zombiewall", vec![("ZombieWallLength", "500"), ("ZombieWallHeight", "90"), ("AuraRadius", "30")]);
+        assert_eq!(at(&wall, 1), [Some(500.0), Some(90.0), Some(30.0)]);
+        assert_eq!([at(&wall, 2), at(&wall, 5)], [[Some(BEAM), Some(-250.0), Some(0.0)], [Some(BEAM), Some(250.0), Some(90.0)]]);
+    }
+
+    #[test]
+    fn a_preview_with_a_configuration_is_placed_by_it() {
+        let of = |more: Vec<(&'static str, Value)>| {
+            let mut all = vec![("_class", text("ability_doorman_hotel")), ("m_previewParticle", text("particles/a.vpcf"))];
+            all.extend(more);
+            of(&script("x", vec![], all), "particles/a.vpcf_c")
+        };
+        assert!(of(vec![]).whole && of(vec![]).sets.len() == 2);
+        let hangs = of(vec![("m_strPreviewParticleEffectConfig", text("preview"))]);
+        assert!(hangs.whole && hangs.sets.is_empty() && hangs.configuration.as_deref() == Some("preview"));
+    }
+
+    #[test]
+    fn projectiles_and_bullets_have_the_sizes_of_their_data() {
+        let flies = |class: &str, more: Vec<(&'static str, Value)>| {
+            let mut one = vec![("_class", text(class)), ("m_particle", text("particles/p.vpcf"))];
+            one.extend(more);
+            let numbers = vec![("AbilityDuration", "5"), ("GroundAuraPopDelay", "1"), ("ZombieWallHeight", "90")];
+            of(&script("x", numbers, vec![("m_mapProjectileInfos", object(vec![("primary", object(one))]))]), "particles/p.vpcf_c")
+        };
+        let radii = || vec![("m_flParticleRadius", Value::Double(1.5)), ("m_flTriggerRadius", Value::Int(10)), ("m_flPhysicsRadius", Value::Int(0))];
+        assert_eq!(at(&flies("citadel_projectile", radii()), 2), [Some(1.5), Some(10.0), Some(0.0)]);
+        assert_eq!(at(&flies("projectile_necro_zombiewall_projectile", vec![]), 5), [Some(5.0), Some(6.0), Some(90.0)]);
+        let knight = flies("citadel_tracked_projectile", radii());
+        assert!(knight.whole && at(&knight, 5)[0] == Some(1.0) && at(&knight, 3) == [Some(0.0); 3]);
+        assert_eq!(at(&flies("baba_bubblingbrew_projectile", vec![]), 5), [Some(0.0); 3]);
+        let gun = object(vec![
+            ("m_flBulletRadius", Value::Int(8)),
+            ("m_flBulletDamage", Value::Int(9)),
+            ("m_szBulletTravelTracerParticle", text("particles/t.vpcf")),
+        ]);
+        let trail = of(&script("x", vec![], vec![("m_mapWeaponInfos", object(vec![("primary", gun)]))]), "particles/t.vpcf_c");
+        assert_eq!(at(&trail, 3), [Some(8.0), Some(1.0), Some(9.0)]);
+        assert!(!trail.sets.iter().find(|s| s.point == 3).unwrap().sure, "that it is the damage is worked out");
     }
 
     #[test]

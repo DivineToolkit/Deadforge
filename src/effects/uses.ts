@@ -7,7 +7,7 @@ export type UseKind =
 /** How the game ends it: nobody does, with its ending, or gone at once. */
 export type Ends = "alone" | "full" | "gone" | "unknown";
 /** A control point that code writes; null keeps the number of the file. `on`: an attachment of the hero that it follows. */
-export type PointSet = { point: number; at: (number | null)[]; on: string | null; what: string; sure: boolean; over: boolean; written: boolean };
+export type PointSet = { point: number; at: (number | null)[]; on: string | null; what: string; sure: boolean; over: boolean; written: boolean; chosen: boolean };
 /** `whole`: its code sets no other point. */
 export type Use = { by: string; field: string; kind: UseKind; ends: Ends; configuration: string | null; sets: PointSet[]; whole: boolean };
 
@@ -52,7 +52,7 @@ const ENDS: Record<Ends, string> = {
 /** What is said below the choice. */
 export function useText(use: Use | null, named: boolean): string {
   if (!use) return named ? "The file alone: its own control points, none of an ability." : "No ability, unit or modifier in the game's data names this effect, so what the game sets for it is not known here. It plays as its file says.";
-  const read = use.sets.some((s) => s.sure);
-  const how = use.whole && use.sets.some((s) => !s.sure) ? "Which points its code sets was read from the game, but not all that it puts there." : read || use.whole ? "What this ability's code sets was read from the game." : use.sets.length ? "What its code sets goes by what the game does for this kind of use, not by this ability's own code." : "";
+  const read = use.sets.some((s) => s.sure || s.chosen);
+  const how = use.whole && use.sets.some((s) => !s.sure && !s.chosen) ? "Which points its code sets was read from the game, but not all that it puts there." : read || use.whole ? "What this ability's code sets was read from the game." : use.sets.length ? "What its code sets goes by what the game does for this kind of use, not by this ability's own code." : "";
   return [how, use.sets.some((s) => s.at.some((v) => v)) && "Sizes and times are those without upgrades.", ENDS[use.ends]].filter(Boolean).join(" ");
 }

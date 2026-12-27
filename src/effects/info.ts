@@ -179,7 +179,7 @@ export type PointUse = {
   /** What the file has, when the ability's code counts over it. */
   filed: Vec3 | null;
   /** What the code puts there; `sure`: read in that ability's own code; `known`: with all of its numbers. */
-  code: { what: string; sure: boolean; known: boolean } | null;
+  code: { what: string; sure: boolean; known: boolean; chosen: boolean } | null;
   /** Numbers that may show something, for one that nothing places. */
   hint: Vec3 | null;
   /** What the game attaches it to, such as "follows the origin of the hero". */
