@@ -34,7 +34,7 @@ export type CopyNeed = {
 };
 /** `fade`: what lives plays out; `clear` and `cut`: it goes at once. Shape of `crates/dl-effect-edit/src/ending.rs`. */
 export type End = { seconds: number; way: "fade" | "clear" | "cut" };
-export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** When the effect it goes into is over by itself; null when it goes on until it is told to end or shows nothing by itself. */ host_ends: number | null; /** It shows something here, which tells whether it ends. */ host_known: boolean; /** It goes on long after that. */ lasts: boolean; /** The end it can be given. */ end: End | null; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
+export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** When the effect it goes into is over by itself; null when it goes on until it is told to end or shows nothing by itself. */ host_ends: number | null; /** It shows something here, which tells whether it ends. */ host_known: boolean; /** It goes on long after that. */ lasts: boolean; /** When the copy is over by itself, after its own start; null when it `lasts`. */ ends: number | null; /** The end it can be given. */ end: End | null; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
 
 /** What a point is to the emitter. */
 export function needText(n: CopyNeed): string {
@@ -107,6 +107,15 @@ export function comesText({ files, uses }: Pick<CopyPlan, "files" | "uses">): st
   if (!uses.length) return one;
   const names = [...new Set(uses.map(useName))];
   return `${one} It keeps its textures and models: ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}.`;
+}
+
+/** Seconds a copy may go on after its effect before the sheet says so. */
+const LATE = 2;
+/** Of a copy that ends by itself, but well after the effect it goes into. */
+export function lateText(p: Pick<CopyPlan, "ends" | "host_ends" | "delay">, atEnd: boolean, into: string): string | null {
+  if (p.ends === null || (!atEnd && p.host_ends === null)) return null;
+  const late = atEnd ? p.ends : p.delay + p.ends - p.host_ends!;
+  return late > LATE ? `It ends by itself, about ${Math.round(late)} s after “${into}” is over. Until then it still shows or plays in the game.` : null;
 }
 
 /** Of a copy without an end where none is proposed. */

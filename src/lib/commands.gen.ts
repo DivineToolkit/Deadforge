@@ -185,6 +185,7 @@ export type CopyPlan = {
   host_ends: number | null;
   host_known: boolean;
   lasts: boolean;
+  ends: number | null;
   end: End | null;
   needs: CopyNeed[];
   reads_parent: boolean;
@@ -1191,7 +1192,7 @@ export interface Commands {
   effect_delete: { args: { path: string; drop?: boolean | null }; reply: null };
   effect_edit_apply: { args: { path: string; label: string; ops: OpArg[]; drop?: boolean | null }; reply: Applied };
   effect_edit_borrow: { args: { path: string; from: string; above?: string | null; points?: PointFix[] | null; atEnd?: boolean | null; end?: End | null; piece?: string | null }; reply: Made };
-  effect_edit_borrow_plan: { args: { path: string; from: string; root?: string | null; above?: string | null; piece?: string | null }; reply: Before };
+  effect_edit_borrow_plan: { args: { path: string; from: string; root?: string | null; above?: string | null; higher?: string[] | null; piece?: string | null }; reply: Before };
   effect_edit_duplicate: { args: { path: string; target: On }; reply: Made };
   effect_edit_fields: { args: { path: string; at: At }; reply: FieldView[] };
   effect_edit_first_ops: { args: { path: string }; reply: Op[] };

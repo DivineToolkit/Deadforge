@@ -7,7 +7,7 @@ use s2_particle_sim::{Effect, EffectLimits};
 use serde::Serialize;
 
 use crate::copy::{load, Branch};
-use crate::ending::{host_ends, lasts, way, End, SHORTEST};
+use crate::ending::{ends_by, host_ends, way, End, SHORTEST};
 use crate::refusal::Refusal;
 use crate::{compiled, Files};
 
@@ -76,7 +76,7 @@ pub fn stand_in(new: &str, old: &str, sets: &[i64], files: &dyn Files) -> Result
     let mut points: Vec<StandInPoint> = needs.iter().filter(|n| n.is_open() && (n.point != 0 || n.is_value())).map(point).collect();
     points.sort_by_key(|p| p.point);
     let over = theirs.as_ref().and_then(host_ends);
-    let goes_on = ours.as_ref().map(|e| lasts(e, over.flatten().unwrap_or_default()));
+    let goes_on = ours.as_ref().map(|e| ends_by(e, over.flatten().unwrap_or_default()).is_none());
     let lasts = match (goes_on, over) {
         (Some(true), Some(Some(_))) => Lasts::Longer,
         (Some(false), Some(None)) => Lasts::Shorter,

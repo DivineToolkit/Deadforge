@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ALL_SHOWN, allShown, isShown, placeKey, toggled } from "../src/effects/shown.ts";
-import { homesOf, isKind, leftOut, namesClass, placeIn, readIndex, rowsOf, wayTo } from "../src/effects/tree.ts";
+import { homesOf, isKind, leftOut, namesClass, placeIn, readIndex, rowsOf, startersAbove, takenAt, wayTo } from "../src/effects/tree.ts";
 
 const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, delay: 0, counts: {}, draws: [], plays: "fully", children, ...more });
 const root = node("a", [node("b", [node("c"), node("d", [node("g", [], { end_cap: true })], { end_cap: true })]), node("e", [node("f")], { disabled: true })]);
@@ -45,6 +45,13 @@ test("the index says who starts an effect and what it is made of", () => {
 test("a class is found by its full name or its short one", () => {
   const own = ["C_OP_PositionLock"];
   assert.deepEqual(["c_op_positionlock", "c_op_position", "positionlock", "position", "lock"].map((w) => namesClass(w, own)), [true, true, true, false, false]);
+});
+
+test("a taken emitter knows all that starts it", () => {
+  assert.deepEqual(takenAt(root, [0, 0]), { path: "c", above: wayTo(root, [0])[1].path, higher: [root.path] });
+  assert.deepEqual(takenAt(root, []), { path: root.path, above: undefined, higher: [] });
+  const known = new Map(Object.entries({ kid: ["mid"], mid: ["top", "x"], top: ["mid"] }).map(([p, parents]) => [p, { classes: [], plays: "fully", parents }]));
+  assert.deepEqual([startersAbove("kid", known), startersAbove("top", known), startersAbove(undefined, known), startersAbove("kid", null)], [["mid", "top"], ["mid", "x"], [], []]);
 });
 
 test("what only others start plays inside the likeliest of them", () => {

@@ -89,12 +89,16 @@ fn played(effect: &Effect, within: f32) -> (Option<f32>, bool) {
 /// When an effect is over by itself, `Some(None)` for never. `None` when it shows nothing here, which tells nothing.
 pub(crate) fn host_ends(host: &Effect) -> Option<Option<f64>> {
     let (over, shown) = played(host, PATIENCE);
-    shown.then(|| over.map(|s| (f64::from(s) * 100.0).round() / 100.0))
+    shown.then(|| over.map(rounded))
 }
 
-/// Whether a copy still plays so long after `host` seconds that it is not meant to end.
-pub(crate) fn lasts(copy: &Effect, host: f64) -> bool {
-    ends_after(copy, host as f32 + PATIENCE).is_none()
+/// When a copy is over; `None` when it still plays so long after `host` seconds that it is not meant to end.
+pub(crate) fn ends_by(copy: &Effect, host: f64) -> Option<f64> {
+    ends_after(copy, host as f32 + PATIENCE).map(rounded)
+}
+
+fn rounded(seconds: f32) -> f64 {
+    (f64::from(seconds) * 100.0).round() / 100.0
 }
 
 /// The gentlest way that ends a copy; `load` reads it as a whole with its first file changed.

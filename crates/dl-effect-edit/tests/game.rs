@@ -587,7 +587,7 @@ fn emitters_of_game_files_go_into_others() {
         if branch.paths().any(|p| p == host) {
             continue;
         }
-        let plan = match branch.plan(&at, None, &game, "") {
+        let plan = match branch.plan(&at, &[], &game, "") {
             Ok(p) => p,
             Err(r) => {
                 say(r);
@@ -624,7 +624,7 @@ fn emitters_of_game_files_go_into_others() {
             }
         }
         // What was fixed is not asked for any more.
-        let again = Branch::read(&top, &with, "").unwrap().plan(&at, None, &with, "").unwrap();
+        let again = Branch::read(&top, &with, "").unwrap().plan(&at, &[], &with, "").unwrap();
         for f in fixes.iter().filter(|f| matches!(f.fix, Fix::Fixed { .. })) {
             assert!(!again.needs.iter().any(|n| n.point == f.point), "{from}: {f:?}");
         }
@@ -700,7 +700,7 @@ fn beams_of_the_game_keep_their_length() {
         "kelvin_ice_beam_rings",
     ] {
         let from = names.iter().find(|n| n.ends_with(&format!("/{name}.vpcf_c"))).unwrap_or_else(|| panic!("{name}"));
-        let plan = Branch::read(from, &game, "").unwrap().plan(&Host { path: host, root: host }, None, &game, "").unwrap();
+        let plan = Branch::read(from, &game, "").unwrap().plan(&Host { path: host, root: host }, &[], &game, "").unwrap();
         let far: Vec<_> = plan.needs.iter().filter(|n| !n.is_value).map(|n| (n.point, n.best, n.filed, !n.ends.is_empty())).collect();
         println!("{name}: {far:?}");
         assert!(far.iter().any(|n| n.2), "{name}");
@@ -715,13 +715,13 @@ fn a_beam_that_its_file_has_no_length_for_takes_that_of_its_effect() {
     let host = names.iter().find(|n| n.ends_with("/abrams_charge.vpcf_c")).unwrap();
     let above = "particles/abilities/ghost/ghost_life_drain.vpcf_c";
     let branch = Branch::read("particles/abilities/ghost/ghost_life_drain_beam.vpcf_c", &game, "").unwrap();
-    let end = |above| {
+    let end = |above: &[String]| {
         let plan = branch.plan(&Host { path: host, root: host }, above, &game, "").unwrap();
         let n = plan.needs.into_iter().find(|n| n.point == 1).unwrap();
         (n.fixed.unwrap(), n.ends)
     };
-    assert_eq!(end(Some(above)), ([-500.0, 0.0, 0.0], vec![0]));
-    assert_eq!(end(None), ([-1.0; 3], vec![0]), "so the page warns");
+    assert_eq!(end(&[above.into()]), ([-500.0, 0.0, 0.0], vec![0]));
+    assert_eq!(end(&[]), ([-1.0; 3], vec![0]), "so the page warns");
 }
 
 /// When an effect ends that is played from its start values; `None` when it still goes on after 25 seconds.
@@ -744,7 +744,7 @@ fn ends(name: &str, files: &dyn Files) -> Option<f32> {
 fn with_copy(game: &Game, host: &str, from: &str) -> (dl_effect_edit::CopyPlan, [Option<f32>; 3]) {
     let at = Host { path: host, root: host };
     let branch = Branch::read(from, game, "").unwrap();
-    let plan = branch.plan(&at, None, game, "").unwrap();
+    let plan = branch.plan(&at, &[], game, "").unwrap();
     let fixes: Vec<_> = plan.needs.iter().map(|n| PointFix { point: n.point, fix: n.best }).collect();
     let to: BTreeMap<String, String> = branch.paths().enumerate().map(|(i, p)| (p.to_owned(), format!("particles/deadforge/t/{i}.vpcf_c"))).collect();
     let mut all: BTreeMap<String, Vec<u8>> = branch.copies(&to, &fixes, host, game, "").unwrap().into_iter().map(|(p, b)| (p, b.to_vec())).collect();
@@ -791,7 +791,7 @@ fn a_copy_without_an_end_ends_with_its_effect() {
             continue;
         }
         let start = Instant::now();
-        let Ok(plan) = b.plan(&Host { path: host, root: host }, None, &game, "") else { continue };
+        let Ok(plan) = b.plan(&Host { path: host, root: host }, &[], &game, "") else { continue };
         slowest = slowest.max(start.elapsed());
         if plan.host_ends.is_none() {
             continue;

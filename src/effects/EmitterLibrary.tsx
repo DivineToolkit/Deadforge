@@ -6,7 +6,7 @@ import { effectFolder, effectName, type EffectFile } from "./list";
 import { DRAWN_AS, lookText, pointsText, useName, type DrawnAs } from "./look";
 import Pieces from "./Pieces";
 import Still from "./Still";
-import { readText, type Known } from "./tree";
+import { readText, startersAbove, type Known } from "./tree";
 import type { Taken } from "../effect-edit/taken";
 
 const TILE: [number, number] = [172, 176];
@@ -132,13 +132,13 @@ export default function EmitterLibrary({ files, known, fault, read, into, take, 
             ))}
           </div>
         </div>
-        {now && <Chosen key={now.path} emitter={now} into={into} take={take} open={open} />}
+        {now && <Chosen key={now.path} emitter={now} into={into} known={known} take={take} open={open} />}
       </div>
     </div>
   );
 }
 
-function Chosen({ emitter: e, into, take, open }: { emitter: Emitter; into: string | null; take: Props["take"]; open: Props["open"] }) {
+function Chosen({ emitter: e, into, known, take, open }: { emitter: Emitter; known: Props["known"]; into: string | null; take: Props["take"]; open: Props["open"] }) {
   const uses = [...new Map(e.look.uses.map((u) => [useName(u), u])).entries()];
   return (
     <aside className="efx-lib-one" aria-label="The chosen emitter">
@@ -158,7 +158,7 @@ function Chosen({ emitter: e, into, take, open }: { emitter: Emitter; into: stri
           </ul>
         </>
       )}
-      <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: e.path, above: e.starters[0] })}>
+      <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: e.path, above: e.starters[0], higher: startersAbove(e.starters[0], known) })}>
         Copy into {into ? `“${into}”` : "my effect"}
       </button>
       <button className="ghost" onClick={() => open(e.path)}>

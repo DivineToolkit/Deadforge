@@ -56,6 +56,23 @@ export function homesOf(path: string, known: Map<string, Known>, named: Set<stri
   return [...homes.filter((p) => named.has(p)), ...homes.filter((p) => !named.has(p))];
 }
 
+/** An emitter of an open effect, with what starts it there. */
+export function takenAt(root: Node, place: number[]): { path: string; above?: string; higher: string[] } {
+  const [node, above, ...higher] = wayTo(root, place).map((n) => n.path).reverse();
+  return { path: node, above, higher };
+}
+
+/** One way up from `path` in the game, the nearest first: what starts it, what starts that, and so on. */
+export function startersAbove(path: string | undefined, known: Map<string, Known> | null): string[] {
+  const way: string[] = [];
+  for (let at = path; at; ) {
+    const next: string | undefined = known?.get(at)?.parents.find((p) => p !== path && !way.includes(p));
+    if (next) way.push(next);
+    at = next;
+  }
+  return way;
+}
+
 /** Where the effect at `root` plays `path` before it is told to end; null when it does not. */
 export function placeIn(root: Node, path: string): number[] | null {
   const plays = ({ node, place }: Row) => node.path === path && place.length > 0 && !leftOut(root, place) && !wayTo(root, place).some((n) => n.end_cap);

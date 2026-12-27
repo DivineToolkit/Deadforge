@@ -5,7 +5,7 @@ import { effectName } from "./list";
 import { lookText, usesText } from "./look";
 import { isShown, placeKey, toggled, type Shown } from "./shown";
 import Still from "./Still";
-import { leftOut, rowsOf, wayTo, type Node } from "./tree";
+import { leftOut, rowsOf, takenAt, type Node } from "./tree";
 import type { Taken } from "../effect-edit/taken";
 
 const PLAYS = {
@@ -121,7 +121,7 @@ export default function EffectTree({ root, note, hero, place, busy, open, togeth
                   </span>
                 )}
                 {node.found && at.length > 0 && (
-                  <button className="efx-mini" aria-label={`Take ${effectName(node.path)} for another effect`} title="Take it for another effect" onClick={() => take({ path: node.path, above: wayTo(root, at.slice(0, -1)).pop()?.path })}>
+                  <button className="efx-mini" aria-label={`Take ${effectName(node.path)} for another effect`} title="Take it for another effect" onClick={() => take(takenAt(root, at))}>
                     <Copy size={13} />
                   </button>
                 )}

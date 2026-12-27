@@ -8,7 +8,7 @@ use s2_particle::{List, ParticleFile};
 use s2_particle_sim::{Anchor, Configuration, Effect, EffectLimits, Given, Need, NeedUse, PointKind, Program, Traits};
 use serde::{Deserialize, Serialize};
 
-use crate::ending::{host_ends, lasts, way, End, SHORTEST};
+use crate::ending::{ends_by, host_ends, way, End, SHORTEST};
 use crate::refusal::{file_name, Refusal, Why};
 use crate::session::{read, write, Bytes};
 use crate::view::code_point;
@@ -101,6 +101,8 @@ pub struct CopyPlan {
     pub host_known: bool,
     /// It goes on long after that, or without an end.
     pub lasts: bool,
+    /// When the copy is over by itself, in seconds after its own start; `None` when it `lasts`.
+    pub ends: Option<f64>,
     /// The end it can be given: with the effect, or a second after the end of that began. `None` when nothing ends it.
     pub end: Option<End>,
     pub needs: Vec<CopyNeed>,
@@ -270,8 +272,8 @@ impl Branch {
     }
 
     /// What a point had where the emitter was made; a place as seen from the effect. For a beam whose own files have
-    /// all `ends` together, `above`, which starts it, tells where they are.
-    fn filed(&self, need: &Need, ends: &[i64], above: Option<&ParticleFile>) -> Option<[f64; 3]> {
+    /// all `ends` together, those `above` it, the nearest first, tell where they are.
+    fn filed(&self, need: &Need, ends: &[i64], above: &[ParticleFile]) -> Option<[f64; 3]> {
         let of = |f: &ParticleFile| Program::build(f).map_or(Vec::new(), |p| p.configurations().to_vec());
         let own: Vec<Configuration> = self.files.iter().flat_map(|(_, f)| of(f)).collect();
         let long = |c: &Configuration| {
@@ -279,7 +281,7 @@ impl Branch {
             let far = |p: &i64| usize::try_from(*p).ok().and_then(|p| seen(c, p)).is_some_and(|there| apart(here, there));
             ends.iter().any(far).then_some(here)
         };
-        let beam = own.iter().find_map(long).or_else(|| above.map(of)?.iter().find_map(long));
+        let beam = own.iter().find_map(long).or_else(|| above.iter().find_map(|f| of(f).iter().find_map(long)));
         beam.or_else(|| Self::filed_in(own, need)).filter(|at| *at != [0.0; 3])
     }
 
@@ -314,15 +316,16 @@ impl Branch {
         steered.then(|| report.free_group(0))
     }
 
-    /// What copying it below `host` brings and needs; `above` is what starts it where it comes from.
-    pub fn plan(&self, host: &Host<'_>, above: Option<&str>, files: &dyn Files, lead: &str) -> Result<CopyPlan, Refusal> {
+    /// What copying it below `host` brings and needs; `above` is what starts it where it comes from, then what
+    /// starts that, and so on.
+    pub fn plan(&self, host: &Host<'_>, above: &[String], files: &dyn Files, lead: &str) -> Result<CopyPlan, Refusal> {
         let (from, first) = self.files.first().ok_or_else(|| Why::plain("It is empty.").refuse(lead))?;
         let name = from.as_str();
         let effect = load(name, files).ok_or_else(|| Why::plain("The emitter cannot be read as a whole.").refuse(lead))?;
         let own_group = first.system().get(GROUP).and_then(|n| n.as_i64()).unwrap_or(0);
         let there = self.supply(host, self.group(host.path, files).unwrap_or(own_group), files);
-        let was = above.and_then(|a| load(a, files)).map_or(BTreeSet::new(), |a| points_of(&a.given(0, own_group as i32)));
-        let starter = above.and_then(|a| read(&files.read(a)?).ok());
+        let was = given_by(above, own_group as i32, files);
+        let starters: Vec<ParticleFile> = above.iter().filter_map(|a| read(&files.read(a)?).ok()).collect();
         let all = effect.needs();
         let mut needs = Vec::new();
         for n in all.iter().filter(|n| n.is_open() && n.point != 0) {
@@ -341,7 +344,7 @@ impl Branch {
             by.dedup();
             let has = there.get(&point).and_then(|t| t.fits(n));
             let ends = ends(&effect, &all, n);
-            let filed = self.filed(n, &ends, starter.as_ref()).filter(|_| !carried);
+            let filed = self.filed(n, &ends, &starters).filter(|_| !carried);
             let fixed = (!carried).then(|| filed.unwrap_or_else(|| Self::usual(n)));
             let best = match fixed {
                 Some(value) if has.is_none() => Fix::Fixed { value },
@@ -366,13 +369,13 @@ impl Branch {
         }
         let known = load(host.root, files).as_ref().and_then(host_ends);
         let over = known.flatten();
-        let entry = above.and_then(|a| entry(&files.read(a)?, name));
+        let entry = above.first().and_then(|a| entry(&files.read(a)?, name));
         let (delay, at_end) = entry.unwrap_or_default();
         let seconds = match over {
             Some(s) if !at_end => (s - delay).max(SHORTEST),
             _ => 1.0,
         };
-        let (lasts, end) = self.ending(&needs, host, over.unwrap_or(0.0), seconds, files, lead)?;
+        let (ends, end) = self.ending(&needs, host, over.unwrap_or(0.0), seconds, files, lead)?;
         let uses = self.uses();
         let traits: Vec<Traits> = self.files.iter().filter_map(|(_, f)| Traits::read(f).ok()).collect();
         Ok(CopyPlan {
@@ -383,7 +386,8 @@ impl Branch {
             end_cap: at_end,
             host_ends: over,
             host_known: known.is_some(),
-            lasts,
+            lasts: ends.is_none(),
+            ends,
             end,
             needs,
             reads_parent: traits.first().is_some_and(|t| !t.parent.is_empty()),
@@ -392,8 +396,16 @@ impl Branch {
         })
     }
 
-    /// Whether a copy with all points as proposed goes on after `over` seconds, and then the end it can be given.
-    fn ending(&self, needs: &[CopyNeed], host: &Host<'_>, over: f64, seconds: f64, files: &dyn Files, lead: &str) -> Result<(bool, Option<End>), Refusal> {
+    /// When a copy with all points as proposed is over; without one before long after `over` seconds, the end it can be given.
+    fn ending(
+        &self,
+        needs: &[CopyNeed],
+        host: &Host<'_>,
+        over: f64,
+        seconds: f64,
+        files: &dyn Files,
+        lead: &str,
+    ) -> Result<(Option<f64>, Option<End>), Refusal> {
         let names: BTreeMap<String, String> = self.paths().enumerate().map(|(i, p)| (p.to_owned(), format!("{TRIAL}{i}.vpcf_c"))).collect();
         let fixes: Vec<PointFix> = needs.iter().map(|n| PointFix { point: n.point, fix: n.best }).collect();
         let made = self.copies(&names, &fixes, host.path, files, lead)?;
@@ -401,7 +413,7 @@ impl Branch {
         for (path, bytes) in &made {
             all.insert(path.clone(), read(bytes).map_err(|w| w.refuse(lead))?);
         }
-        let Some((top, _)) = made.first() else { return Ok((false, None)) };
+        let Some((top, _)) = made.first() else { return Ok((Some(0.0), None)) };
         let whole = |first: &ParticleFile| {
             let one = |n: &str| {
                 let path = compiled(n);
@@ -413,11 +425,11 @@ impl Branch {
             };
             Effect::load(top.trim_end_matches("_c"), one, EffectLimits::default()).ok()
         };
-        let Some(first) = all.get(top) else { return Ok((false, None)) };
-        if !whole(first).is_some_and(|e| lasts(&e, over)) {
-            return Ok((false, None));
-        }
-        Ok((true, way(first, seconds, whole).map(|way| End { seconds, way })))
+        let Some(first) = all.get(top) else { return Ok((Some(0.0), None)) };
+        Ok(match whole(first).map_or(Some(0.0), |e| ends_by(&e, over)) {
+            Some(s) => (Some(s), None),
+            None => (None, way(first, seconds, whole).map(|way| End { seconds, way })),
+        })
     }
 
     /// The control points a new child of the host would find.
@@ -507,8 +519,16 @@ fn sets_of(effect: &Effect, at: usize, group: i64) -> Vec<(i64, Holds)> {
     all
 }
 
-fn points_of(given: &[Given]) -> BTreeSet<i64> {
-    given.iter().map(|g| g.point as i64).collect()
+/// The control points that those above an emitter set for it, the nearest of them first.
+fn given_by(above: &[String], group: i32, files: &dyn Files) -> BTreeSet<i64> {
+    let points = |given: Vec<Given>| given.iter().map(|g| g.point as i64).collect();
+    let Some(near) = above.first() else { return BTreeSet::new() };
+    let whole = above.last().and_then(|top| load(top, files));
+    let place = whole.as_ref().and_then(|e| e.systems().iter().position(|s| compiled(&s.name) == *near));
+    match (whole, place) {
+        (Some(e), Some(i)) => points(e.given(i, group)),
+        _ => load(near, files).map_or(BTreeSet::new(), |e| points(e.given(0, group))),
+    }
 }
 
 /// No transform: numbers are taken as they are.

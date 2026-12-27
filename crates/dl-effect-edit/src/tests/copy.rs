@@ -63,7 +63,7 @@ fn reads(f: &ParticleFile) -> Vec<i64> {
 fn a_plan_says_what_comes_along_and_what_is_needed() {
     let m = theirs();
     let host = Host { path: HOST, root: HOST };
-    let p = Branch::read(FROM, &m, LEAD).unwrap().plan(&host, Some("particles/source.vpcf_c"), &m, LEAD).unwrap();
+    let p = Branch::read(FROM, &m, LEAD).unwrap().plan(&host, &["particles/source.vpcf_c".to_owned()], &m, LEAD).unwrap();
     assert_eq!(p.files, [FROM, BELOW]);
     assert_eq!((p.delay, p.end_cap, p.draws_nothing), (0.5, true, true));
     let needs: Vec<_> = p.needs.iter().map(|n| (n.point, n.is_value, n.host, n.others.clone())).collect();
@@ -72,7 +72,7 @@ fn a_plan_says_what_comes_along_and_what_is_needed() {
     // What the host has under the same number needs nothing.
     let below_nine = Host { path: SMOKE, root: HOST };
     let b = Branch::read(HOST, &m, LEAD).unwrap();
-    let n = &b.plan(&below_nine, None, &m, LEAD).unwrap().needs;
+    let n = &b.plan(&below_nine, &[], &m, LEAD).unwrap().needs;
     assert_eq!((n[0].point, n[0].host, n[0].best), (9, Some(Has::Given), Fix::Same));
 }
 
@@ -83,7 +83,7 @@ fn numbers_take_no_place() {
     let from = FloatInput { source: FloatSource::ControlPoint { control_point: 9, component: 0 }, map: FloatMap::Direct };
     f.function_mut(List::Emitters, 0).unwrap().set("m_flEmissionDuration", &Value::FloatInput(from)).unwrap();
     m.0.insert(FROM.into(), f.write().unwrap());
-    let n = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, None, &m, LEAD).unwrap().needs.remove(0);
+    let n = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, &[], &m, LEAD).unwrap().needs.remove(0);
     // The host has a place at 9, and may have either at 3.
     assert_eq!((n.point, n.is_value, n.host, n.others), (9, true, None, vec![3]));
     assert_eq!((n.best, n.by), (Fix::Fixed { value: [1.0; 3] }, vec![("C_OP_ContinuousEmitter".into(), "m_flEmissionDuration".into())]));
@@ -104,7 +104,7 @@ fn copies_name_each_other_and_take_the_new_points() {
     let mut m = m;
     m.0.extend(all.iter().map(|(p, f)| (p.clone(), f.write().unwrap())));
     let host = Host { path: HOST, root: HOST };
-    let plan = Branch::read(top, &m, LEAD).unwrap().plan(&host, None, &m, LEAD).unwrap();
+    let plan = Branch::read(top, &m, LEAD).unwrap().plan(&host, &[], &m, LEAD).unwrap();
     assert_eq!(plan.needs.iter().map(|n| (n.point, n.host)).collect::<Vec<_>>(), [(3, Some(Has::Set))]);
 }
 
@@ -161,7 +161,7 @@ fn starts_at(f: &mut ParticleFile, all: &[(i64, [f64; 3])]) {
 }
 
 fn plan(m: &Memory) -> CopyPlan {
-    Branch::read(FROM, m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, None, m, LEAD).unwrap()
+    Branch::read(FROM, m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, &[], m, LEAD).unwrap()
 }
 
 fn change(m: &mut Memory, path: &str, by: impl Fn(&mut ParticleFile)) {
@@ -190,7 +190,7 @@ fn beam_ends(from: i64, to: i64, own: &[(i64, [f64; 3])], above: &[(i64, [f64; 3
     let mut f = file(&[], &["particles/theirs.vpcf"]);
     starts_at(&mut f, above);
     m.0.insert(ABOVE.into(), f.write().unwrap());
-    let plan = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, Some(ABOVE), &m, LEAD).unwrap();
+    let plan = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, &[ABOVE.to_owned()], &m, LEAD).unwrap();
     plan.needs.into_iter().map(|n| (n.point, n.fixed.unwrap(), n.ends)).collect()
 }
 
@@ -208,6 +208,28 @@ fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
     assert_eq!(beam_ends(0, 5, &own, &[(0, along(500.0)), (5, along(0.0))]), [(5, along(-500.0), vec![0])]);
     // One place alone is no beam.
     assert!(plan(&theirs()).needs.iter().all(|n| n.ends.is_empty()));
+}
+
+#[test]
+fn what_starts_the_starter_tells_too() {
+    const MID: &str = "particles/source.vpcf_c";
+    const TOP: &str = "particles/top.vpcf_c";
+    let mut m = theirs();
+    m.0.insert(FROM.into(), beam(0, 5).write().unwrap());
+    let mut mid = file(&[], &["particles/theirs.vpcf"]);
+    starts_at(&mut mid, &[(0, along(0.0)), (5, along(0.0))]);
+    m.0.insert(MID.into(), mid.write().unwrap());
+    let mut top = file(&[], &["particles/source.vpcf"]);
+    starts_at(&mut top, &[(0, along(0.0)), (5, along(700.0))]);
+    writes(&mut top, 5, at(0));
+    m.0.insert(TOP.into(), top.write().unwrap());
+    let need = |above: &[&str]| {
+        let above: Vec<String> = above.iter().map(|a| (*a).to_owned()).collect();
+        let n = Branch::read(FROM, &m, LEAD).unwrap().plan(&Host { path: HOST, root: HOST }, &above, &m, LEAD).unwrap().needs.remove(0);
+        (n.fixed.unwrap(), n.was_set)
+    };
+    assert_eq!(need(&[MID]), ([0.0; 3], false));
+    assert_eq!(need(&[MID, TOP]), (along(700.0), true));
 }
 
 #[test]
@@ -273,10 +295,11 @@ fn a_copy_without_an_end_is_told_from_the_effect_it_goes_into() {
     assert_eq!(end(&m), (false, true, Some(Way::Clear)));
     [HOST, FROM, BELOW].iter().for_each(|p| change(&mut m, p, dies));
     assert_eq!(end(&m), (true, false, None));
+    assert!(plan(&m).ends.is_some_and(|s| s > 0.0));
     change(&mut m, BELOW, endless);
     assert_eq!(end(&m), (true, true, Some(Way::Fade)));
     let p = plan(&m);
-    assert_eq!(p.end.map(|e| e.seconds), p.host_ends);
+    assert_eq!((p.end.map(|e| e.seconds), p.ends), (p.host_ends, None));
     change(&mut m, HOST, endless);
     assert_eq!(end(&m), (false, true, Some(Way::Fade)));
 }
