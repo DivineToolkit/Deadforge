@@ -32,8 +32,23 @@ jobs:
 
   frontend:
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Deadforge
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: Deadforge
+      # The page tests read the toolkit's sources and crates.
+      - uses: actions/checkout@v4
+        with:
+          repository: DivineToolkit/deadlock-toolkit
+          path: DTK/deadlock-toolkit
+      # The notices test runs `cargo metadata` and `cargo tree`; nothing is built.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Deadforge -> target
       - uses: pnpm/action-setup@v4
         with:
           version: 11
@@ -41,5 +56,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+          cache-dependency-path: Deadforge/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
+      - run: node --experimental-strip-types --test tests-js/*.test.mjs
