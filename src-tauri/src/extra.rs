@@ -44,7 +44,7 @@ pub struct History {
     found: Mutex<Option<(std::sync::Weak<Layers>, Found)>>,
     /// The files under the edits changed since the mod was opened, so events files in older steps are out of date.
     pub archive_changed: AtomicBool,
-    /// The game VPK opened by the model extractor (separate from the opened mod).
+    /// The game VPK the model extractor shows, which need not be the one under the opened mod.
     pub extractor: Mutex<Option<Arc<Layers>>>,
     /// Extractor previews built lately (path, details, mesh), newest last.
     pub ex_cache: Mutex<Vec<(String, Preview)>>,
@@ -477,9 +477,9 @@ pub fn edits_load<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppS
     hold_saves(&state, &dir, &opened)?;
     let fits = saves::made_on(&dir).map_or(backups::Fits::Yes, |m| backups::fits(&dir, &m, layers.top(), &opened));
     let under = if let backups::Fits::Under(original) | backups::Fits::Beside(original) = &fits {
-        let base = layers.base().and_then(|b| VpkArchive::open(b.dir_path()).ok());
+        let base = state.game.under(&layers);
         let r = (*original != opened).then(|| backups::Replaced { opened, original: original.clone() });
-        layers = Arc::new(Layers::new(VpkArchive::open(original).map_err(|e| e.to_string())?, base));
+        layers = Arc::new(Layers::shared(state.game.opened(original).map_err(|e| e.to_string())?, base));
         Some((layers.clone(), r))
     } else {
         None
@@ -807,9 +807,9 @@ pub fn extractor_open(path: Option<String>, state: State<AppState>) -> Result<Ex
         Some(p) => PathBuf::from(p),
         None => game_pak().ok_or("Deadlock was not found: pick its game/citadel/pak01_dir.vpk")?,
     };
-    let v = VpkArchive::open(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-    let models = v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")).count();
-    *held(&state.history.extractor) = Some(Arc::new(Layers::new(v, None)));
+    let l = state.game.alone(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    let models = l.top().entries().iter().filter(|e| e.path().ends_with(".vmdl_c")).count();
+    *held(&state.history.extractor) = Some(l);
     Ok(ExtractorInfo { path: p.display().to_string(), models })
 }
 

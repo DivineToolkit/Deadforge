@@ -34,8 +34,6 @@ pub struct Playing {
     entries: Mutex<Option<(Stamp, HashMap<String, Entry>)>>,
     /// The game's scripts, the packs they were read from, and the ability data the mod changed.
     scripts: Mutex<Option<(Read, Arc<Vec<Value>>)>>,
-    /// The game alone, while no VPK is open, and its pack as it was.
-    game: Mutex<Option<(Option<Stamp>, Arc<Layers>)>>,
     /// The random numbers and the file they were read from.
     /// By the library and the `ClientVersion` of the game.
     tables: Mutex<Option<((Stamp, Option<u32>), Tables)>>,
@@ -68,16 +66,7 @@ pub(super) fn layers(state: &AppState) -> Result<(Arc<Layers>, Edits), String> {
     if let Ok((_, l, edits)) = state.now() {
         return Ok((l, edits));
     }
-    let mut game = held(&state.effect.game);
-    // After an update of the game its old places in the pack hold something else.
-    if let Some((_, l)) = game.as_ref().filter(|(s, l)| *s == stamp(l.top())) {
-        return Ok((l.clone(), Edits::default()));
-    }
-    let path = extra::game_pak().ok_or("Deadlock was not found on this computer. Open a mod or the game's pak01_dir.vpk first.")?;
-    let v = VpkArchive::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let l = Arc::new(Layers::new(v, None));
-    *game = Some((stamp(l.top()), l.clone()));
-    Ok((l, Edits::default()))
+    Ok((state.game.installed()?, Edits::default()))
 }
 
 /// The folder `game` of the install these files belong to.
@@ -509,9 +498,8 @@ mod tests {
         let f = Files::new();
         let pak = f.0.join("game_dir.vpk");
         s2_vpk::write_vpk(&pak, &[("models/a.vmdl_c".into(), b"no model".to_vec())]).unwrap();
-        let l = Arc::new(Layers::new(VpkArchive::open(&pak).unwrap(), None));
         let h = Harness::new();
-        *held(&h.state().effect.game) = Some((stamp(l.top()), l));
+        h.state().game.found_at(pak);
         let Reply::Err(e) = h.call("model_thumb_glb", json!({ "path": "models/a.vmdl_c" })) else { panic!("that is no model") };
         assert_ne!(e, json!("no VPK open"));
     }

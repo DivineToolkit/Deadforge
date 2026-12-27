@@ -9,7 +9,7 @@ use super::{held, material_color_texture, AppState, VpkResolver};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use dl_preview::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
 use dl_workspace::View;
-use s2_vpk::{Layers, VpkArchive};
+use s2_vpk::Layers;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fs::File;
@@ -586,13 +586,13 @@ pub fn cache_start<R: tauri::Runtime>(app: tauri::AppHandle<R>, mode: Option<Str
     }
     let ready = (|| {
         let pak = super::extra::game_pak().ok_or("Deadlock was not found on this computer")?;
-        let v = VpkArchive::open(&pak).map_err(|e| format!("{}: {e}", pak.display()))?;
+        let l = state.game.alone(&pak).map_err(|e| format!("{}: {e}", pak.display()))?;
         c.stop.store(false, Relaxed);
         c.done.store(0, Relaxed);
         c.total.store(0, Relaxed);
         *held(&c.error) = None;
         c.open_writer()?;
-        Ok(Arc::new(Layers::new(v, None)))
+        Ok(l)
     })();
     let l = match ready {
         Ok(l) => l,
@@ -740,6 +740,7 @@ pub fn model_thumb_kept(path: String, state: State<AppState>) -> Option<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use s2_vpk::VpkArchive;
     use std::time::Instant;
 
     fn vpk(dir: &Path, name: &str, files: &[(&str, &[u8])]) -> VpkArchive {
@@ -827,7 +828,9 @@ mod tests {
         std::thread::scope(|s| {
             s.spawn(|| {
                 let _filling = Filling(&c);
-                c.fill(&l, false, &|| drop(held(&told).send(())));
+                c.fill(&l, false, &|| {
+                    let _ = held(&told).send(());
+                });
             });
             tell.recv().unwrap();
             halt(&c);

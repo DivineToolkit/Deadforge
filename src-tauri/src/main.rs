@@ -17,6 +17,7 @@ mod effect_copy;
 mod effect_edit;
 mod effect_names;
 mod extra;
+mod game;
 #[cfg(test)]
 mod golden;
 #[cfg(test)]
@@ -54,6 +55,7 @@ struct AppState {
     /// `Arc` so slow commands can clone the handle and release the lock while they work.
     /// The opened (mod) VPK with the game VPK underneath it, if one was found.
     vpk: Mutex<Option<Arc<Layers>>>,
+    game: game::Game,
     viewer: Mutex<Viewer>,
     /// Models built ahead of time (or shown before), so the viewer opens them at once.
     previews: previews::Previews<Prepared>,
@@ -1295,13 +1297,13 @@ fn open_mod(state: &AppState, path: String, game_path: Option<String>, discard: 
         return Err(NOT_SAVED.into());
     }
     let path = modzip::vpk_of(&path)?;
-    let top = VpkArchive::open(&path).map_err(|e| e.to_string())?;
     let opened = std::path::Path::new(&path);
+    let top = state.game.opened(opened).map_err(|e| e.to_string())?;
     let base = match game_path.filter(|g| !is_same_file(std::path::Path::new(g), opened)) {
-        Some(g) => Some(VpkArchive::open(&g).map_err(|e| format!("game VPK {g}: {e}"))?),
-        None => dl_game::guess_game_vpk(opened).and_then(|g| VpkArchive::open(g).ok()),
+        Some(g) => Some(state.game.archive(std::path::Path::new(&g)).map_err(|e| format!("game VPK {g}: {e}"))?),
+        None => dl_game::guess_game_vpk(opened).and_then(|g| state.game.archive(&g).ok()),
     };
-    let layers = Layers::new(top, base);
+    let layers = Layers::shared(top, base);
     let result = to_result(&layers, "");
     extra::save_catches_up(state, opened, layers.top());
     // One step under the store's lock, so an edit lands before it or not at all.
@@ -1331,12 +1333,12 @@ fn set_game_vpk(path: Option<String>, state: State<AppState>) -> Result<SearchRe
     if original.is_some() && !backups::in_one_file(current.top()) {
         return Err("This mod comes in several files and your pack lies over it. Open it again, then change the game files.".into());
     }
-    let top = VpkArchive::open(original.as_deref().unwrap_or(&opened)).map_err(|e| e.to_string())?;
+    let top = state.game.opened(original.as_deref().unwrap_or(&opened)).map_err(|e| e.to_string())?;
     let base = match path.as_ref().filter(|g| !is_same_file(std::path::Path::new(g.as_str()), &opened)) {
-        Some(g) => Some(VpkArchive::open(g).map_err(|e| format!("game VPK {g}: {e}"))?),
+        Some(g) => Some(state.game.archive(std::path::Path::new(g)).map_err(|e| format!("game VPK {g}: {e}"))?),
         None => None,
     };
-    let layers = Layers::new(top, base);
+    let layers = Layers::shared(top, base);
     let mut result = to_result(&layers, "");
     result.layers.mod_path = opened.display().to_string();
     {
@@ -3883,14 +3885,14 @@ fn vpk_signature(dir: &std::path::Path) -> Option<Signature> {
 
 /// Reads the opened mod again from `path`, under its edits. False when another mod was opened meanwhile.
 fn read_opened_again(state: &AppState, cur: &Arc<Layers>, path: &std::path::Path) -> Result<bool, String> {
-    let top = VpkArchive::open(path).map_err(|e| e.to_string())?;
-    let base = cur.base().and_then(|b| VpkArchive::open(b.dir_path()).ok());
+    let top = state.game.opened(path).map_err(|e| e.to_string())?;
+    let base = state.game.under(cur);
     {
         let mut g = held(&state.vpk);
         if !g.as_ref().is_some_and(|x| Arc::ptr_eq(x, cur)) {
             return Ok(false);
         }
-        *g = Some(Arc::new(Layers::new(top, base)));
+        *g = Some(Arc::new(Layers::shared(top, base)));
         *held(&state.replaced) = None;
     }
     archive_changed(state);
