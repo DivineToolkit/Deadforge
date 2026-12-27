@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { useNames, useOf, useText } from "../src/effects/uses.ts";
 
-const use = (by, kind, more = {}) => ({ by, field: "m_BeamParticle", kind, ends: "gone", configuration: null, sets: [], ...more });
+const use = (by, kind, more = {}) => ({ by, field: "m_BeamParticle", kind, ends: "gone", configuration: null, sets: [], whole: false, ...more });
 
 test("each use has a name of its own", () => {
   const uses = [use("a", "beam"), use("b", "beam", { field: "m_One" }), use("b", "beam", { field: "m_Two" })];
@@ -19,6 +19,8 @@ test("it is said how far the use is known and how it ends", () => {
   const set = (sure) => ({ sets: [{ point: 1, at: [276, null, null], what: "", sure, over: true }] });
   assert.match(useText(use("a", "beam", set(true)), true), /was read from the game.*without upgrades.*Destroy at once/);
   assert.match(useText(use("a", "ground", { ...set(false), ends: "full" }), true), /this kind of use.*End it now/);
+  assert.match(useText(use("a", "modifier", { whole: true }), true), /^What this ability's code sets was read/, "that it adds nothing");
+  assert.match(useText(use("a", "ground", { ...set(false), whole: true }), true), /not all that it puts there/);
   assert.match(useText(null, true), /file alone/);
   assert.match(useText(null, false), /No ability/);
 });

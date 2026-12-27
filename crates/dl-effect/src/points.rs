@@ -7,6 +7,7 @@ use s2_kv3::NodeRef;
 use s2_particle::{List, ParticleFile};
 use s2_particle_sim::{FunctionReport, PointKind, Reason, State};
 
+use crate::body::Body;
 use crate::driving::Use;
 use crate::info::{Code, Origin, PointUse};
 use crate::sim::{Program, Start};
@@ -216,9 +217,14 @@ pub(crate) fn stand(starts: &[Start], classes: Vec<String>) -> PointUse {
 }
 
 /// Puts the points where the code of an ability does.
-pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: &mut Vec<Start>, by: &Use) {
+pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: &mut Vec<Start>, by: &Use, on: Option<&Body>) {
     for p in points {
-        let Some(set) = by.sets.iter().find(|s| s.point == p.point) else { continue };
+        let Some(set) = by.sets.iter().find(|s| s.point == p.point) else {
+            if by.whole && p.point > 0 && matches!(p.from, Origin::Open | Origin::Child) {
+                (p.start, p.from, p.code) = ([0.0; 3], Origin::Code, Some(Code { what: String::new(), sure: true }));
+            }
+            continue;
+        };
         let filed = p.from == Origin::File;
         // The habit of a kind does not count over what the file says of a hero.
         if filed && p.point > 0 && (!set.over || !set.sure && p.attach.is_some()) {
@@ -228,12 +234,15 @@ pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: 
         if set.at.iter().all(Option::is_none) {
             continue;
         }
-        let at = [0, 1, 2].map(|i| set.at[i].unwrap_or(p.start[i]));
-        p.filed = filed.then_some(p.start).filter(|f| *f != at);
-        (p.start, p.from, p.hint, p.attach, p.follows) = (at, Origin::Code, None, None, false);
-        let start = usize::try_from(p.point).map(|n| Start::new(n, at));
+        let start = usize::try_from(p.point).map(|n| match &set.on {
+            Some(name) => Start::attached(n, name, on),
+            None => Start::new(n, [0, 1, 2].map(|i| set.at[i].unwrap_or(p.start[i]))),
+        });
+        let Ok(start) = start else { continue };
+        p.filed = filed.then_some(p.start).filter(|f| *f != start.at());
+        (p.start, p.from, p.hint, p.attach, p.follows) = (start.at(), Origin::Code, None, start.attach.clone(), start.follows);
         begins.retain(|s| s.point as i64 != p.point);
-        begins.extend(start);
+        begins.push(start);
     }
 }
 

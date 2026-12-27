@@ -4,7 +4,7 @@ import { isMade, othersText, slotNames, standInText, unnamedOf } from "../src/ef
 import { changeText } from "../src/effect-edit/changes.ts";
 import { readIndex } from "../src/effects/tree.ts";
 
-const use = (more = {}) => ({ by: "ice", field: "m_strHitParticle", kind: "hit", ends: "alone", configuration: null, sets: [], ...more });
+const use = (more = {}) => ({ by: "ice", field: "m_strHitParticle", kind: "hit", ends: "alone", configuration: null, sets: [], whole: false, ...more });
 const slot = (more = {}) => ({ path: "particles/a.vpcf_c", use: use(more), others: [], alone: [], now: null, missing: false });
 
 test("a place is called by when it plays, and by its field where that says too little", () => {

@@ -115,6 +115,7 @@ const NO_REASON = [
   "The effect has no such system.",
   "a gradient of the file",
   "a place only the game knows",
+  'follows \\"{name}\\" on the hero',
   "a point above {whose}",
   "it is turned off in the file",
   "the centre of {whose}",
@@ -136,11 +137,11 @@ test("the rules and the sentences of the backend still fit", (t) => {
     if (process.env.CI) assert.fail(why);
     return t.skip(why);
   }
-  const read = (dir, skip = []) => readdirSync(new URL(dir, import.meta.url), { recursive: true }).filter((f) => f.endsWith(".rs") && !skip.includes(f))
+  const read = (dir, skip = []) => readdirSync(new URL(dir, import.meta.url), { recursive: true }).filter((f) => f.endsWith(".rs") && !skip.includes(f.split(/[\\/]/).pop()))
     .map((f) => readFileSync(new URL(dir + f.replaceAll("\\", "/"), import.meta.url), "utf8").split(/#\[cfg\(test\)\]\r?\nmod \w+ \{/)[0].replace(/^\s*\/\/.*$/gm, "")).join("\n");
   const texts = (code, by) => [...code.matchAll(by)].map((m) => m[1].replace("{MAX_TEXTURES}", "5"));
   // These name settings, places and faults, and no difference.
-  const app = texts(read("../crates/dl-effect/src/", ["tests.rs", "testutil.rs", "driving.rs", "settings.rs", "session.rs", "texture.rs", "tree.rs"]), /"((?:[^"\\\n]|\\.)*)"/g).filter((t) => t.trim().split(" ").length > 3);
+  const app = texts(read("../crates/dl-effect/src/", ["tests.rs", "testutil.rs", "driving.rs", "written.rs", "settings.rs", "session.rs", "texture.rs", "tree.rs"]), /"((?:[^"\\\n]|\\.)*)"/g).filter((t) => t.trim().split(" ").length > 3);
   const toolkit = read(sim);
   const shown = toolkit.match(/impl fmt::Display for Reason \{[^]*?\n\}/)[0];
   const engine = [...texts(shown, /(?:write_str\(|write!\(f, )"([^"]+)"/g), ...texts(toolkit, /Unproven\(\s*"([^"]+)"/g), ...texts(toolkit, /unproven\.push\(\s*"([^"]+)"/g)];
@@ -196,6 +197,15 @@ test("a hero that is not whom or how the game plays it on is a difference", () =
   assert.ok(left[0] === "not" && /drawn out behind the hero/.test(left[1]), left[1]);
   const still = of("It plays on a hero, who moves in the game. Here the hero stands still, as the model was built.");
   assert.equal(still[0], "not");
+});
+
+test("a point that no code sets is known", () => {
+  const code = (what) => ({ from: "code", code: { what, sure: true } });
+  const i = info({ exact: false, points: [{ ...point(1), ...code("") }, { ...point(2), ...code("the radius") }] });
+  assert.equal(verdict(i, false), "close");
+  const [r] = remarks(i);
+  assert.match(r.detail[0], /The ability's code sets control point 2\./);
+  assert.match(r.detail[1], /^Nothing in the game's code sets control point 1, so it stays at 0/);
 });
 
 test("what was never compared is said beside the badge", () => {

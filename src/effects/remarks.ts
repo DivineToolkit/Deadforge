@@ -85,7 +85,11 @@ function ofPoints(points: PointUse[]): Remark[] {
   const [filed, coded, open] = [of("file"), of("code"), of("open", "child")];
   const out: Remark[] = [];
   if (open.length) out.push({ look: "differs", text: "The game gives this effect places or sizes that are not known here, so its position, length or size can be wrong.", todo: PLACE, detail: [`The game sets ${pointNames(open)}. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you change that.`] });
-  if (coded.length) out.push({ look: "same", text: "Its places and sizes are those that the ability gives it.", detail: [`The ability's code sets ${pointNames(coded)}${coded.every((p) => p.code?.sure) ? "" : ", as far as that is known"}.`] });
+  const [unset, set] = [coded.filter((p) => p.code && !p.code.what), coded.filter((p) => !p.code || p.code.what)];
+  if (coded.length) out.push({ look: "same", text: "Its places and sizes are those that the ability gives it.", detail: [
+    set.length && `The ability's code sets ${pointNames(set)}${set.every((p) => p.code?.sure) ? "" : ", as far as that is known"}.`,
+    unset.length && `Nothing in the game's code sets ${pointNames(unset)}, so ${unset.length > 1 ? "they stay" : "it stays"} at 0.`,
+  ].filter((d) => typeof d === "string") });
   if (filed.length) out.push({ look: "maybe", text: "It plays as its file says. The game can move it or change its size.", detail: [`Its file sets ${pointNames(filed)}.`] });
   return out;
 }

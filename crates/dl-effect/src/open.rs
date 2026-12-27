@@ -351,7 +351,7 @@ impl Effect {
         let mut points = uses.begin(&begins, Origin::File).needed();
         let mut stand = points::stand(&begins, points::followers(&program));
         if let Some(by) = role.by {
-            points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by);
+            points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by, role.on);
         }
         let hero = role.stand(points::heroes(&program, &set), &begins);
         let on_hero = on_hero(&hero, &begins, &points, &left, &mut asks);
@@ -488,7 +488,7 @@ impl Joint {
         let mut points: Vec<PointUse> = points.begin(&begins, Origin::File).reads.into_values().collect();
         let mut stand = points::stand(&begins, followers);
         if let Some(by) = role.by {
-            points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by);
+            points::drive(points.iter_mut().chain([&mut stand]), &mut begins, by, role.on);
         }
         let hero = role.stand(heroes.into_iter(), &begins);
         let on_hero = on_hero(&hero, &begins, &points, &left, &mut asks);

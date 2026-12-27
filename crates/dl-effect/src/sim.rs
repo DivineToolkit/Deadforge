@@ -514,13 +514,20 @@ impl Drawer {
 /// The set of control points that the game takes when an ability names none.
 const CONFIGURATION: &str = "game";
 
+#[derive(Debug, Clone, PartialEq)]
+enum On {
+    Filed(engine::StartPoint),
+    /// The ability's code says so.
+    Anchor(engine::Anchor),
+}
+
 /// A control point at the begin. Without a hero, what is attached to one stands as if it were at the origin.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Start {
     pub point: usize,
     place: engine::ControlPoint,
     /// What it goes along with, when that is a part of the hero.
-    on: Option<engine::StartPoint>,
+    on: Option<On>,
     /// The effect's file says it.
     pub filed: bool,
     /// What the game attaches it to; `None` for a fixed place.
@@ -538,6 +545,14 @@ impl Start {
         Start { point, place: engine::ControlPoint::at(at), on: None, filed: false, attach: None, follows: false, on_hero: false, fixed: false }
     }
 
+    /// At an attachment of the hero, as code puts it.
+    pub fn attached(point: usize, name: &str, hero: Option<&Body>) -> Start {
+        let anchor = engine::Anchor::Attachment(name.to_owned());
+        let place = hero.map(|h| h.anchor(&anchor)).unwrap_or_default();
+        let attach = Some(format!("follows \"{name}\" on the hero"));
+        Start { place, on: Some(On::Anchor(anchor)), attach, follows: true, on_hero: true, ..Start::new(point, [0.0; 3]) }
+    }
+
     /// Those that are somewhere, by what the file or the game's habit says.
     fn all(start: engine::Start, on: Option<&Body>) -> Vec<Start> {
         let known = start.points.into_iter().filter(|p| p.origin != engine::Origin::Unknown);
@@ -545,7 +560,7 @@ impl Start {
         let one = |p: engine::StartPoint| Start {
             point: p.point,
             place: p.at(&on.map(|b| b.anchor(&p.anchor)).unwrap_or_default()),
-            on: Some(p.clone()).filter(|p| p.follows && on_hero(p)),
+            on: Some(p.clone()).filter(|p| p.follows && on_hero(p)).map(On::Filed),
             filed: p.origin == engine::Origin::File,
             attach: attached(&p),
             follows: p.follows && p.anchor != engine::Anchor::Scene,
@@ -561,8 +576,11 @@ impl Start {
 
     /// Where it is with the hero as it stands now; `None` when it does not go along.
     pub fn along(&self, hero: &Body) -> Option<Start> {
-        let on = self.on.as_ref()?;
-        Some(Start { place: on.at(&hero.anchor(&on.anchor)), ..self.clone() })
+        let place = match self.on.as_ref()? {
+            On::Filed(p) => p.at(&hero.anchor(&p.anchor)),
+            On::Anchor(a) => hero.anchor(a),
+        };
+        Some(Start { place, ..self.clone() })
     }
 
     /// Turned as it is, at another place.

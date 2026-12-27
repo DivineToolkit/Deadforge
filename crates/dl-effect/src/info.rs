@@ -371,6 +371,7 @@ pub struct PointUse {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Code {
+    /// Empty: no code sets it, so it stays at 0.
     pub what: String,
     /// Read in the code of that ability, not the habit of its kind.
     pub sure: bool,

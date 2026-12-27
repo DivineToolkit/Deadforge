@@ -1,0 +1,830 @@
+# What the client and server code writes into control points, by the class and the field of the data that name the effect.
+# me: who has it, @ at an attachment; P: a number of the ability; time: how long it lasts; radius: of the aura; ?: written, not known what.
+# A point that is not listed is written by nobody.
+abiilty_boho_channeltether m_ExitAoEParticle 0=? 1=?
+abiilty_boho_channeltether m_RadiusParticle 0=? 1=P:TetherLeashRange,1,1 2=?
+abiilty_boho_channeltether m_StartAoEParticle 0=? 1=?
+abiilty_boho_doublehit m_CastLifeLeechParticle 0=? 1=me@ability_apply 2=? 3=? 4=?
+abiilty_boho_doublehit m_CastParticle 0=? 1=? 2=me 10=? 11=? 12=?
+abiilty_boho_doublehit m_ImpactParticle 0=?
+ability_artist_pullbrush m_DragParticle 0=? 1=? 2=? 3=? 4=?
+ability_artist_pullbrush m_StrokeParticle 0=? 1=? 2=? 3=? 4=?
+ability_artist_rollingprojectile m_ConeParticle 0=? 1=? 2=? 3=? 10=? 11=? 12=?
+ability_artist_rollingprojectile m_ImpactParticle 0=? 1=?
+ability_artist_rollingprojectile m_ProjectileHelperParticle 0=? 1=? 2=P:ExplosionRadius,P:ExplosionCone,0 3=? 10=? 11=? 12=?
+ability_artist_tether m_ImpactParticle 0=?
+ability_baba_bench_melee m_GroundPoundImpactParticle 0=? 1=?
+ability_baba_bench_melee m_HoldBeginEffect 0=? 1=?
+ability_baba_bench_run m_CastParticle 1=me@ability_apply
+ability_baba_bench_run m_ChargedJumpParticle 0=? 1=?
+ability_baba_bench_run m_ChargingJumpParticle 0=? 1=me@ability_apply 2=0,0,0
+ability_baba_bubbling_brew m_nStringParticle 0=me 1=me@ability_cast 2=me@palm_L_cast_fx 3=? 10=?
+ability_baba_ultimate_2 m_CastDelayParticle 0=me 1=me@ability_apply 2=me@pigeon_ability_apply
+ability_baba_ultimate_2 m_ChannelParticle 0=me 1=me@ability_apply 2=? 3=me@bench_base_fx 4=?
+ability_baba_ultimate_2 m_LaunchParticle 0=me 1=?
+ability_boho_bouncyprojectile m_ImpactParticle 0=?
+ability_bookworm_dragonfire m_DragonCastParticle 0=me 1=?
+ability_bookworm_dragonfire m_DragonSpawnParticle 0=? 1=?
+ability_bookworm_knightbarrier m_BarrierCastParticle 0=me
+ability_bullet_flurry m_ChannelParticle 0=? 1=P:Radius,P:Radius,P:Radius 5=?
+ability_burrow m_BurrowEndParticle 0=me 1=?
+ability_burrow m_BurrowInGroundParticle 0=? 1=P:Radius,0,0
+ability_burrow m_BurrowStartParticle 0=me 1=?
+ability_burrow m_ExplodeParticle 0=? 1=P:Radius,P:Radius,P:Radius
+ability_charged_shot m_ChannelParticle 0=me@muzzle_fx 1=me 4=?
+ability_charged_shot m_ChannelStartParticle 0=me@muzzle_fx 1=me
+ability_charged_shot m_ShootParticle 0=me@muzzle_fx 1=me
+ability_chessmaster_queen m_AreaWarningEffect 0=? 1=? 2=? 16=?
+ability_chessmaster_queen m_TileExplodeParticle 0=? 1=? 16=?
+ability_chessmaster_queen m_TilePreviewParticle 0=? 1=? 16=?
+ability_chessmaster_throwbishop m_SpawnParticle 0=? 1=?
+ability_crackshot m_ExplosionVictimParticle 0=? 1=P:ExplosionRadius,1,1
+ability_crackshot m_ReadyParticle 0=me 1=me@ability_cast 2=me@muzzle_fx
+ability_deadpack_chargeblast m_RangeIndicatorParticle 0=? 1=?
+ability_deadpack_flamethrower m_BackblastParticle 0=me@muzzle_fx 1=? 2=? 3=?
+ability_deadpack_flamethrower m_BeamParticle 0=me@muzzle_fx 1=? 2=? 3=? 5=?
+ability_deadpack_primary_weapon_charge m_ChargeBeginParticle 0=me@muzzle_fx 1=? 2=me
+ability_deadpack_primary_weapon_charge m_ChargeLevel2AmbientParticle 0=me@muzzle_fx 1=? 2=me
+ability_deadpack_rocketeer m_AmbientParticle 0=? 1=? 2=? 3=?
+ability_deadpack_rocketeer m_LaunchInCooldownParticle 0=? 1=? 2=? 3=?
+ability_deadpack_ultimate m_GroundImpactParticle 0=?
+ability_digger_entertunnel m_EnterParticle 0=?
+ability_digger_entertunnel m_ExitParticle 0=?
+ability_doorman_doorway m_CastParticle 0=? 1=? 60=? 61=?
+ability_doorman_doorway m_DoorDurationParticle 0=? 1=? 2=? 60=? 61=? 62=?
+ability_doorman_doorway m_PlaceDoorParticle 0=? 1=? 2=? 60=? 61=1,0,0
+ability_doorman_hotel m_CastParticle 0=me@ability_apply 1=? 2=? 3=?
+ability_doorman_hotel m_ChannelStartParticle 0=me@keyhole_fx 1=? 2=me 3=? 10=me@gun_ring_fx 11=me@gun_ring_key_a_fx 12=me@gun_ring_key_b_fx 13=me@gun_ring_key_c_fx 14=me@gun_ring_key_d_fx
+ability_familiar_ability01 m_BeamParticle 0=? 1=? 2=? 3=?
+ability_familiar_ability01 m_EyeGlowParticle 0=me 1=? 2=? 3=?
+ability_familiar_ability01 m_GroundParticle 0=? 1=? 2=? 3=?
+ability_familiar_ability02 m_CastParticle 0=me 1=me@pillow_fx
+ability_familiar_alt_weapon m_PendingBulletParticle 0=me
+ability_familiar_helpinghands m_CastRegionIndicatorParticle 0=? 1=?
+ability_familiar_primary_weapon_bubblegun m_PassiveWeaponParticle 0=? 1=me@muzzle_fx 2=?
+ability_fencer_lunge m_DashTrailEffect 0=me 1=? 2=? 5=? 6=?
+ability_fencer_lunge m_GlintParticle 0=me@attach_sword_fx 1=me 2=0,0,0 5=? 6=?
+ability_fencer_lunge m_SlashSwingEffect 0=? 1=me@ability_apply 2=? 5=0,0,0 6=me
+ability_fencer_lunge m_SwordChargeEffect 0=? 1=? 2=? 5=? 6=?
+ability_fencer_riposte m_BulletReflectAttackerHitFx 0=? 1=? 2=?
+ability_fencer_riposte m_BulletReflectImpactParticle 0=? 1=? 2=? 3=?
+ability_fencer_riposte m_RiposteDashParticle 0=me 1=?
+ability_fencer_riposte m_RiposteParriedParticle 0=? 1=? 2=? 3=?
+ability_fencer_throwblade m_ExplodeParticle 0=? 1=P:SigilRadius,0,0 2=?
+ability_fencer_throwblade m_LaunchTrailParticle 0=me
+ability_fencer_throwblade m_MarkLingerParticle 0=? 1=? 2=?
+ability_fencer_throwblade m_MarkParticle 0=? 1=? 2=?
+ability_fencer_ultimate m_DashLineEffect 0=? 1=? 2=? 5=0,0,0
+ability_fencer_ultimate m_DirPreviewEffect 0=? 1=? 2=? 3=P:DashRadius,P:DashRadius,P:DashRadius 5=?
+ability_fencer_ultimate m_UltHoldEffect 0=? 1=? 2=? 3=? 5=?
+ability_fire_bomb m_ExplodeParticle 0=me 1=P:Radius,1,1 2=me@ability_apply
+ability_frank_revive m_ExplodeParticle 0=? 1=P:Radius,P:HalfHeight,1
+ability_frank_revive m_PreExplodeParticle 0=? 1=?
+ability_frank_revive m_nDeathMarkParticle 0=? 1=P:RespawnDelay,P:Radius,0 2=? 3=?
+ability_frank_revive m_nHitParticle 0=me@ability_apply 1=? 2=me 3=?
+ability_frank_shocktarget2 m_CastParticle 0=me@weapon_l_fx 1=me 2=? 3=?
+ability_frank_shocktarget2 m_ShockImpactParticle 0=? 1=me@weapon_l_fx 2=? 3=?
+ability_golden_idol m_OnExpireParticle 0=?
+ability_gravity_lasso m_PreCastParticle 0=me@ability_cast
+ability_guided_arrow m_ExplosionParticle 0=? 1=P:ExplosionRadius,1,1
+ability_gunslinger_spreadingfire m_ImpactParticle 0=?
+ability_health_swap m_SilenceExplodeParticle 0=? 1=P:SilenceRadius,P:SilenceRadius,P:SilenceRadius 2=? 3=?
+ability_ice_grenade m_ExplodeParticle 0=? 1=? 2=P:AuraDuration,0,0
+ability_icebeam m_BeamParticle 0=me@muzzle_fx 1=? 5=? 9=?
+ability_infinity_slash m_AOERangeEffect 0=? 1=? 2=? 3=?
+ability_infinity_slash m_AnimCastEffect 0=me@ability_apply 1=me 2=me@sword_hilt 3=me@sword_tip
+ability_intimidate m_AoEParticle 0=? 1=P:Radius,P:Damage,P:DebuffDuration
+ability_intimidate m_AoEPlayerParticle 0=? 1=P:Radius,P:Damage,P:DebuffDuration
+ability_lash_flog m_FlogLifeLeachParticle 0=me 1=me@ability_apply 2=? 3=? 4=?
+ability_lash_flog m_FlogParticle 0=? 1=? 2=me 3=? 4=? 10=? 11=? 12=?
+ability_magician_animalcurse m_ProjectileExplodeParticle 0=? 1=P:Radius,P:Radius,P:Radius 2=? 3=?
+ability_magician_animalhexarea m_ProjectileExplodeParticle 0=? 1=P:Radius,P:Radius,P:Radius 2=? 3=?
+ability_magician_bigbolt m_ChargeParticle 0=me@muzzle_fx 1=?
+ability_magician_copyult m_CopyTetherParticle 0=? 1=me@ability_apply 2=? 3=me
+ability_magician_escape m_PoofParticle 0=?
+ability_magician_escape m_TetherParticle 0=? 1=?
+ability_magician_magicbolt m_RetargetParticle 0=? 1=? 2=P:Radius,0,0
+ability_medic_trooper_heal m_HealBeamParticle 0=? 1=?
+ability_nano_catform m_PoofInParticle 0=?
+ability_nano_catform m_PoofOutParticle 0=?
+ability_nano_catform_pounce m_AttackParticle 0=? 1=?
+ability_nano_pounce m_AttackParticle 0=? 1=?
+ability_nano_pounce m_CastParticle 0=me 1=me@ability_apply 2=me@reliquary_fx 3=?
+ability_nano_pounce m_ExplodeSlowParticle 0=? 1=P:ExplodeRadius,P:ExplodeRadius,P:ExplodeRadius
+ability_nano_pounce m_FlashParticle 0=me@ability_apply 1=? 2=? 3=?
+ability_nano_pounce m_PrimaryHitParticle 0=? 1=? 2=?
+ability_nano_pounce_instant m_AttackParticle 0=? 1=?
+ability_nano_pounce_instant m_CastParticle 0=me 1=me@ability_apply 2=me@reliquary_fx 3=?
+ability_nano_pounce_instant m_ExplodeSlowParticle 0=? 1=P:ExplodeRadius,P:ExplodeRadius,P:ExplodeRadius
+ability_nano_pounce_instant m_FlashParticle 0=me@ability_apply 1=? 2=? 3=?
+ability_nano_pounce_instant m_PrimaryHitParticle 0=? 1=? 2=?
+ability_nano_proximity_ritual m_CastParticle 0=me@ability_apply 1=me 2=? 3=?
+ability_nano_proximity_ritual m_CatDisappearParticle 0=me@attach_cat_fx
+ability_nano_proximity_ritual m_CatEyesParticle 0=me@attach_cat_fx
+ability_nano_proximity_ritual m_CatReappearParticle 0=me@attach_cat_fx
+ability_necro_hauntingskull m_JarExplodeParticle 0=? 1=P:SpawnRadius,0,0
+ability_necro_hauntingspirits m_BarrierCastParticle 0=me
+ability_necro_hauntingspirits m_BuffCastParticle 0=? 1=?
+ability_necro_killsummon m_KillTrailParticle 0=? 1=?
+ability_nurse_fear m_CastDelayParticle 0=me 1=me@ability_apply 2=? 3=me@attach_arm_fx 4=?
+ability_nurse_fear m_ChannelParticle 0=? 1=me@ability_apply 2=? 3=? 4=?
+ability_nurse_leech_therapy m_ExplodeParticle 0=? 1=? 2=0,0,0
+ability_perched_predator m_ExplodeBaseParticle 0=? 1=? 2=? 3=?
+ability_power_surge m_CastHitParticle 0=me 1=me@ability_apply 2=me@muzzle_fx
+ability_priest_crossbowweapon m_CrossbowMuzzleFlashParticle 0=? 1=? 5=0,0,0
+ability_priest_crossbowweapon m_LaserSightParticle 0=? 1=? 5=?
+ability_priest_knockback m_InitialImpactParticle 0=? 1=me@muzzle_fx
+ability_priest_knockback m_ShootParticle 0=? 1=me 2=? 3=me@shotgun_muzzle_fx
+ability_punkgoat_ult m_BatChargingEffect 0=me 1=me@bat_fx_attach
+ability_punkgoat_ult m_GroundParticle 0=? 1=?
+ability_ratking_ratnibble m_CastParticle 1=me@ability_apply
+ability_ratking_standard_bearer m_AnticipationParticle 0=?
+ability_ratking_standard_bearer m_CastParticle 1=me@ability_apply
+ability_scrap_blast m_ChannelStartParticle 0=me 1=me@ability_apply 2=?
+ability_sleep_dagger m_AOEImpactParticle 0=? 1=P:ExplosionRadius,0,0
+ability_sleep_dagger m_ImpactParticle 0=?
+ability_swan_featherboomerang m_ExplodeParticle 0=? 1=?
+ability_ult_combo m_MeleeImpactParticle 0=? 1=? 2=me 3=me@muzzle_fx
+ability_unicorn_dazzlingorb m_ChargeParticle 0=me 1=me@horn_tip_fx 2=me@weapon_top_fx 3=me@horn_base_fx 4=?
+ability_unicorn_luminousstrike m_EnemyHitParticle 0=? 1=? 2=?
+ability_unicorn_luminousstrike m_ExplodeParticle 0=? 1=P:ExplosionRadius,0,0 2=?
+ability_unicorn_prismaticguard m_CastParticle 0=me@horn_tip_fx 1=? 2=me 3=? 4=me@horn_base_fx
+ability_unicorn_radiantblast m_CastParticle 0=? 1=? 2=? 3=? 10=? 11=? 12=?
+ability_unicorn_radiantblast m_HitParticle 0=?
+ability_vampirebat_batblink m_BlinkEndParticle 0=me 1=me@ability_apply 2=?
+ability_vampirebat_batblink m_BlinkTravelParticle 0=? 1=? 2=?
+ability_vampirebat_batswarm m_BatSwarmChannelParticle 0=me 1=me@umbrella_top_fx 2=?
+ability_vampirebat_steallife m_CastLifeLeechParticle 0=? 1=me@ability_apply 2=? 3=? 4=? 10=? 11=? 12=?
+ability_vampirebat_steallife m_CastParticle 0=? 1=? 2=me 3=? 4=? 10=? 11=? 12=?
+ability_vampirebat_steallife m_DamageTargetParticle 0=? 1=? 2=? 3=? 4=? 10=? 11=? 12=?
+ability_vampirebat_steallife m_ShootParticle 0=me@shotgun_muzzle_fx 1=me
+ability_viper_debuffdagger m_ImpactParticle 0=?
+ability_viper_petrifybola m_ExplodeParticle 0=? 1=P:Radius,P:Radius,0
+ability_viper_venom m_CastVenomParticle 0=? 1=?
+ability_viper_venom m_VenomExplodeParticle 0=? 1=20,20,20
+ability_warden_high_alert m_TeammateBeamParticle 1=me@ability_cast 7=?
+ability_warden_lock_down m_CastParticle 0=me@ability_apply 1=me 2=? 3=?
+ability_warden_riot_protocol m_ChargeUpParticle 0=me 1=me@ability_apply 2=P:Radius,P:Radius,P:Radius 3=me@attach_arm_fx
+ability_werewolf_cripplingslash m_SlashSwingEffect 0=? 1=P:SlashRadius,P:SlashHeight,1 2=me
+ability_werewolf_leap m_CrashParticle 0=? 1=P:Radius,1,1
+ability_werewolf_maulingleap m_UltLeapCastParticle 0=me 1=me@ability_apply 2=?
+ability_werewolf_transformation m_TransformEndParticle 0=?
+ability_werewolf_transformation m_TransformKillParticle 0=?
+ability_werewolf_unload_gun2 m_GunReloadParticle 0=me 1=me@hand_R_fx
+ability_wrecker_teleport m_CastParticle 0=? 1=? 2=?
+ability_wrecker_teleport m_ChannelParticle 0=me 1=? 2=?
+ability_wrecker_teleport m_ExplosionParticle 0=? 1=P:ExplosionRadius,1,1
+ability_wrecker_ultimate m_BeamParticle 0=me@palm_L 1=? 2=P:BeamWidth,1,1
+ability_wrecker_ultimate m_ChargeParticle 0=me@palm_L 1=? 2=?
+ability_wrecking_ball m_SummonParticle 0=? 1=P:AbilityCastDelay,1,1 3=?
+bullet_redirect_volume m_RedirectParticle 0=? 1=?
+bullet_time_warp m_TimeWallHitTimerParticle 0=? 1=? 2=?
+citadel_ability_artist_bamboogrove m_CastParticle 0=me 1=me@ability_apply 2=me@attach_brush_fx
+citadel_ability_artist_bamboogrove m_EnemyCastParticle 0=me 1=me@ability_apply 2=me@attach_brush_fx
+citadel_ability_bebop_laser_beam m_ChargeParticle 0=me@muzzle_fx 1=? 2=? 3=? 7=?
+citadel_ability_boho_ridebroom m_CastParticle 0=?
+citadel_ability_boho_ridebroom m_DustParticle 0=?
+citadel_ability_boho_ridebroom m_TrailParticle 0=me@ability_apply
+citadel_ability_bookworm_knightcharge m_KnightChargeCastParticle 0=me 1=? 2=?
+citadel_ability_bookworm_knightcharge m_KnightChargeChannelParticle 0=me 1=? 2=?
+citadel_ability_bull_leap m_AoEPreviewParticle 0=? 1=? 2=?
+citadel_ability_bull_leap m_DivingPreviewParticle 0=? 1=me@palm_L 2=?
+citadel_ability_bull_leap m_HoverParticle 0=me 1=me@ability_apply 2=me@book_fx
+citadel_ability_bull_leap m_ImpactParticle 0=? 1=P:ImpactRadius,1,1
+citadel_ability_charged_tackle m_ChargePreviewParticle 0=? 1=? 2=?
+citadel_ability_chrono_time_wall m_TimeWallParticle 0=? 1=? 2=? 3=? 9=? 10=? 11=? 12=? 13=?
+citadel_ability_dash m_DashParticle 0=me 1=me@ability_apply 2=? 3=?
+citadel_ability_flying_strike m_EnemyGrappleParticle 0=me@muzzle_fx 1=?
+citadel_ability_flying_strike m_ImpactParticle 0=?
+citadel_ability_flying_strike m_SlashParticle 0=? 1=?
+citadel_ability_healing_slash m_CastParticle 0=? 1=?
+citadel_ability_healing_slash m_HealingSlashParticle 0=? 1=me@WeaponIK_R 2=?
+citadel_ability_healing_slash m_ImpactParticle 0=?
+citadel_ability_hold_melee m_HoldBeginEffect 0=? 1=? 2=? 3=?
+citadel_ability_hook m_PrecastHookParticle 0=me@hook 1=?
+citadel_ability_hornet_chain m_ExplodeParticle 0=? 1=?
+citadel_ability_hornet_leap m_CastParticle 0=?
+citadel_ability_hornet_leap m_DustParticle 0=?
+citadel_ability_hornet_leap m_TrailParticle 0=me@ability_apply
+citadel_ability_hornet_sting m_HitParticle 0=? 1=P:VisualSplashRadius,1,1
+citadel_ability_jump m_AirJumpParticle 0=me 1=me@ability_apply 2=?
+citadel_ability_jump m_DashJumpParticle 0=me 1=me@ability_apply 2=? 3=?
+citadel_ability_jump m_WallJumpParticle 0=? 1=? 2=? 3=?
+citadel_ability_lash m_LashParticle 0=me@palm_L 1=?
+citadel_ability_lash_down_strike m_ChargingParticle 0=me 1=? 2=? 3=? 4=?
+citadel_ability_lash_down_strike m_StompImpactParticle 0=? 1=? 2=? 3=P:Radius,P:Radius,P:Radius 4=?
+citadel_ability_lash_down_strike m_TargetPreviewParticle 0=? 1=P:Radius,1,1 2=? 3=? 4=?
+citadel_ability_lash_ultimate m_LaunchParticle 0=? 1=? 2=?
+citadel_ability_lash_ultimate m_UltimateCastEnemyParticle 0=me 1=me@weapon_l_fx 2=me@weapon_r_fx 3=?
+citadel_ability_lash_ultimate m_UltimateCastParticle 0=me 1=me@weapon_l_fx 2=me@weapon_r_fx 3=?
+citadel_ability_magewalk m_strCastEffect 0=?
+citadel_ability_melee_parry m_ActiveParryParticle 0=? 1=? 2=?
+citadel_ability_nano_clustergrenade m_ExplodeBaseParticle 0=? 1=? 2=? 3=?
+citadel_ability_nano_dash m_DashImpactEffect 0=? 1=? 2=0,0,0
+citadel_ability_nano_dash m_SlashSwingEffect 0=? 1=P:SlashRadius,P:SlashHeight,1
+citadel_ability_necro_gravestone m_CastWarningParticle 0=? 1=P:KnockupRadius,P:KnockupRadius,1
+citadel_ability_necro_primaryweapon m_PassiveWeaponParticle 0=? 1=me@muzzle_fx 2=?
+citadel_ability_passive_beefy m_HealParticle 0=? 1=P:Radius,0,0
+citadel_ability_power_slash m_CastParticle 0=? 1=? 2=? 3=? 4=?
+citadel_ability_priest_silencebomb m_ExplodeParticle 0=? 1=? 2=?
+citadel_ability_primary_weapon m_PassiveWeaponParticle 0=? 1=me@muzzle_fx 2=?
+citadel_ability_psychic_lift m_AoEPreviewParticle 0=? 1=? 2=? 3=?
+citadel_ability_psychic_lift m_DirectionalBeamParticle 0=? 1=?
+citadel_ability_psychic_lift m_TargetParticle 0=me@ability_apply 1=? 2=me 3=?
+citadel_ability_shiv_dagger m_DaggerImpactParticle 0=?
+citadel_ability_shiv_dagger m_DaggerStuckParticle 0=me@ability_apply 1=?
+citadel_ability_shiv_dash m_DashImpactEffect 0=? 1=? 2=?
+citadel_ability_shiv_dash m_DashLineEffect 0=? 1=? 2=?
+citadel_ability_shiv_defer_damage m_ActiveCastParticle 0=me 1=me@ability_apply
+citadel_ability_shiv_killing_blow m_AttackParticle 0=? 1=?
+citadel_ability_shiv_killing_blow m_FlashParticle 0=me@ability_apply 1=? 2=? 3=?
+citadel_ability_shiv_killing_blow m_ImpactParticle 0=? 1=? 2=? 3=me
+citadel_ability_shiv_killing_blow m_KillingBlowCastParticle 0=me 1=me@ability_apply 2=me@reliquary_fx
+citadel_ability_slide m_SlideParticle 0=? 1=? 2=? 3=?
+citadel_ability_sprint m_SprintParticle 0=? 1=? 2=?
+citadel_ability_static_charge m_CastParticle 0=? 1=? 2=?
+citadel_ability_static_charge_v2 m_CastParticle 0=? 1=? 2=?
+citadel_ability_sticky_bomb m_CastBombParticle 0=? 1=? 2=?
+citadel_ability_storm_cloud m_AoEPreviewParticle 0=? 1=P:LightningStrikeRadius,1,1
+citadel_ability_tangotether m_SlashParticle 0=? 1=?
+citadel_ability_tengu_airlift m_HoldBombEffect 0=me@ability_apply 1=me@ability_cast 2=me 3=me@attach_core_fx
+citadel_ability_tengu_airlift m_InitialExplodeParticle 0=? 1=P:OnLandDamageRadius,P:OnLandDamageRadius,P:OnLandDamageRadius 2=P:OnLandDamageRadius,1,1
+citadel_ability_tengu_stone_form m_ImpactParticle 0=? 1=P:Radius,1,1
+citadel_ability_tengu_stone_form m_StoneFormParticle 0=? 1=? 2=? 3=?
+citadel_ability_tengu_urn m_ExplodeParticle 0=? 1=? 2=?
+citadel_ability_tier2boss_aoe_wave m_ChargeParticle 0=me@bell_charge 1=? 2=me
+citadel_ability_tier2boss_aoe_wave m_InitialExplodeParticle 0=? 1=? 2=?
+citadel_ability_trapper_poisonjar m_ExplodeParticle 0=? 1=? 2=?
+citadel_ability_trooper_zip_line m_ZipLinePreviewParticle 0=? 1=? 15=?
+citadel_ability_trooper_zip_line m_ZipLineTetherAttachParticle 0=me@zipline 15=?
+citadel_ability_trooper_zip_line m_ZipLineTetherParticle 0=? 1=? 15=?
+citadel_ability_trooper_zip_line m_ZipLineTetherStartParticle 15=?
+citadel_ability_turretclone m_strSwapParticle 0=? 1=? 2=?
+citadel_ability_unicorn_primaryweapon m_BatonFlameParticle 0=me 3=?
+citadel_ability_void_sphere m_strCastEffect 0=? 1=P:AllyDistance,1,1 2=? 5=?
+citadel_ability_werewolf_clawweapon m_strSwipeHitParticle 0=?
+citadel_ability_werewolf_clawweapon m_strSwipeParticle 0=? 1=? 2=me 10=? 11=? 12=?
+citadel_ability_werewolf_frenzy m_AreaParticle 0=? 1=? 2=me 10=? 11=? 12=?
+citadel_ability_werewolf_frenzy m_ChargeParticle 1=me@head_fx
+citadel_ability_werewolf_frenzy m_TargetDamageParticle 1=? 2=?
+citadel_ability_wrecker_bouldergrenade m_SummonParticle 0=? 1=P:AbilityChannelTime,1,1
+citadel_ability_zip_line m_ZipLinePreviewParticle 0=? 1=? 15=?
+citadel_ability_zip_line m_ZipLineSpeedParticle 0=? 1=? 15=?
+citadel_ability_zip_line m_ZipLineTetherAttachParticle 0=me@zipline 15=?
+citadel_ability_zip_line m_ZipLineTetherParticle 0=? 1=? 15=?
+citadel_ability_zip_line m_ZipLineTetherStartParticle 15=?
+citadel_artist_strokeblocker m_DestroyParticle 0=?
+citadel_breakable_prop m_breakRollFailParticle
+citadel_breakable_prop_parade_float_box m_RopeParticle 0=? 1=? 2=?
+citadel_fissure_wall m_DestroyParticle 0=?
+citadel_herotest_orbspawner m_AmbientParticle 0=? 1=? 2=? 3=?
+citadel_herotest_orbspawner m_SpawnParticle 0=? 1=? 2=? 3=?
+citadel_hideout_ball m_AmbientParticle 0=? 1=? 2=? 3=? 4=?
+citadel_hideout_clock m_HourParticle 0=? 1=?
+citadel_hideout_clock m_MinuteParticle 0=? 1=?
+citadel_item_powerup_spawner m_InactiveParticle 0=? 1=?
+citadel_koth_cashin m_EndParticleFriendly
+citadel_koth_cashin m_ZoneParticle 1=? 4=?
+citadel_koth_cashin m_strOnFullyCapturedParticle
+citadel_modifier_breakable_melee_shield m_strShieldBreakEffect 0=?
+citadel_modifier_neutral_self_aoe m_RadiusParticle 0=me 1=? 2=time,1,1
+citadel_modifier_neutral_self_bomb m_BombAttachedParticle 0=me 1=me@ability_apply 2=? 10=me@fuse
+citadel_modifier_neutral_self_bomb m_ExplodeParticle 0=? 1=?
+citadel_modifier_neutral_self_bomb m_RadiusParticle 0=me 1=? 2=? 10=?
+citadel_modifier_tangotether_target m_GrappleRopeParticle 0=? 1=me@ability_apply
+citadel_modifier_tangotether_tether_receiver m_strAttackBuffParticle 0=me@ability_apply 1=? 2=? 3=?
+citadel_neutral_attack_lob_book m_ImpactParticle 0=? 1=? 2=? 4=?
+citadel_neutral_curved_bomb_attack m_MuzzleFlashParticle 0=?
+citadel_neutral_laser_beam m_BeamChargingEffect 0=me@muzzle_fx 1=? 2=? 5=? 30=?
+citadel_neutral_laser_beam m_BeamParticle 0=me@muzzle_fx 1=? 2=? 5=? 30=?
+citadel_neutral_laser_beam m_BeamPreviewEffect 0=me@muzzle_fx 1=? 2=? 5=? 30=?
+citadel_neutral_light_melee m_MeleeSwingParticle 0=me 1=me@ability_apply
+citadel_neutral_light_melee_base m_MeleeSwingParticle 0=me 1=me@ability_apply
+citadel_neutral_shot_counter m_CoreParticle 0=me@ability_apply 1=? 10=?
+citadel_pickup_assigned_currencies m_vacuumStartParticle 0=? 1=? 2=? 10=? 60=?
+citadel_pickup_health m_vacuumStartParticle 0=? 1=? 2=? 10=? 60=?
+citadel_pickup_modifier m_DamagedParticle 0=? 1=? 60=122,184,29
+citadel_pickup_necro_death m_vacuumStartParticle 0=? 1=? 2=? 10=? 60=?
+drifter_blood_blast m_AreaParticle 0=? 1=? 2=me 10=? 11=? 12=?
+drifter_blood_blast m_ChargeParticle 1=me@muzzle_flash_l 2=me@muzzle_flash_r
+drifter_blood_blast m_TargetDamageParticle 1=? 2=?
+drifter_darkness m_CastDelayParticle 0=me 1=me@muzzle_flash_l 2=me@muzzle_flash_r
+drifter_darkness m_CastParticle 0=? 1=?
+drifter_shadow_mark m_ImpactParticle 0=?
+drifter_shadow_mark m_TeleportTrailParticle 0=? 1=?
+fathom_breach m_ExplosionParticle 0=? 1=P:ExplosionRadius,P:ExplosionRadius,P:ExplosionRadius
+fathom_breach m_LeapParticle 0=? 1=? 2=?
+fathom_lurkers_ambush m_ChargeUpParticle 0=me 1=me@head_fx 2=?
+gunslinger_salvo m_BulletWarningParticle 0=me@ability_apply 1=?
+mirage_tornado m_TornadoCastParticle 0=me 1=me@ability_apply 2=P:Radius,P:Radius,P:Radius
+modifier_acolytes_glove m_HitParticle 0=?
+modifier_afterburn_dot m_sAfterburnParticle 0=me@ability_apply 1=me 2=P:BurnDuration,0,0
+modifier_airlift_grab m_GrabEffect 0=? 1=? 2=? 3=? 4=?
+modifier_arcane_eater_debuff m_DebuffParticle 0=me 1=me@ability_apply 2=?
+modifier_armor_return_fire m_AttackerHitFx 0=? 1=? 2=?
+modifier_armor_return_fire m_ImpactParticle 0=me 1=me@ability_apply 2=? 3=?
+modifier_artist_grove_aura m_EnemyGroundParticle 0=? 1=radius,P:GroundAuraHeight,time
+modifier_artist_grove_aura m_FriendlyGroundParticle 0=? 1=?
+modifier_artist_silence_aura m_AllyGroundParticle 0=? 1=? 5=? 10=?
+modifier_artist_silence_aura m_EnemyGroundParticle 0=? 1=? 5=? 10=?
+modifier_artist_stun m_StunnedParticle 0=me 1=me@ability_apply 2=? 3=?
+modifier_baba_bench_run m_BenchRunEndParticle 0=me 1=me@ability_apply 2=me@bench_base_fx
+modifier_baba_brew_burn m_FireParticle 0=me@ability_apply 1=me 2=time,0,0
+modifier_baba_bubbling_brew_buff m_ThreadSapAmpParticle 0=me 1=me@ability_apply 4=?
+modifier_baba_bubbling_brew_gun_damage m_HandParticle 0=?
+modifier_baba_ult2_mark m_LockingOnParticle 0=me 1=me@ability_apply 2=? 3=? 4=? 10=?
+modifier_baba_ult2_mark m_LockingOnParticleCaster 0=me 1=me@ability_apply 2=? 3=? 4=? 10=?
+modifier_barrier_tracker m_BarrierCreateParticle 1=me@ability_apply 2=?
+modifier_base_dot m_sDOTParticle 0=me@ability_apply 1=me 2=time,0,0
+modifier_boho_channeltether_tether m_TetherParticle 0=? 1=me@ability_apply 2=? 3=?
+modifier_boho_damageshare m_TetherParticle 0=me@ability_apply 1=? 2=?
+modifier_bookworm_aoemagic_areamodifier m_AoECastEffect 0=? 1=? 2=?
+modifier_bookworm_aoemagic_areamodifier m_AreaWarningEffect 0=? 1=? 2=P:Radius,P:DetonationDelay,P:Height
+modifier_bookworm_aoemagic_areamodifier m_ExplodeEffect 0=? 1=P:Radius,P:Radius,P:Radius
+modifier_boxing_glove m_HitParticle 0=?
+modifier_boxing_glove m_SwingParticle 0=me 1=me@ability_apply
+modifier_bull_heal_target m_DrainParticle 0=? 1=me@ability_apply 2=? 3=?
+modifier_burrow m_BurrowPlayerParticle 0=me 1=?
+modifier_cadence_anthem_aoe m_AuraParticle 0=? 1=? 2=radius,1,1
+modifier_cadence_crescendo_aoe m_AuraParticle 0=me 1=radius,1,1 2=?
+modifier_cadence_sleep_aoe m_AuraParticle 0=? 1=radius,1,1
+modifier_cheat_death_immunity m_BuffParticle 0=me 1=me@ability_apply
+modifier_cheat_death_immunity m_BuffPlayerParticle 0=me 1=me@ability_apply
+modifier_chessmaster_groundtile m_GroundExplosionParticle 0=? 1=? 16=?
+modifier_chessmaster_groundtile m_GroundParticle 0=? 1=? 16=?
+modifier_chessmaster_groundtile m_GroundWarningParticle 0=? 1=? 16=?
+modifier_chessmaster_queen_holdinplace m_ImpactParticle 0=? 1=0,0,0
+modifier_chrono_kinetic_carbine m_FullyChargedParticle 0=me 1=me@ability_apply 2=me@muzzle_fx 4=P:MaxChargeDuration,0,0
+modifier_chrono_pulse_grenade_pulse_area m_AreaEffect 0=? 1=?
+modifier_chrono_pulse_grenade_pulse_area m_PreviewRingParticle 0=? 1=?
+modifier_chrono_swap_bubble_move m_BeamParticle 0=? 1=?
+modifier_chrono_swap_bubble_move m_HealParticle 0=? 1=?
+modifier_citadel_active_disarm_spirit_steal m_SpiritStealParticle 0=me 1=me@ability_apply
+modifier_citadel_artist_buildup m_ImmobilizeBuildupParticle 0=me 1=? 2=time,0,0 3=?
+modifier_citadel_backdoor_protection m_ShieldActiveParticle 0=? 1=? 2=?
+modifier_citadel_backdoor_protection m_ShieldImpactParticle 0=me 1=? 2=?
+modifier_citadel_boss_damage_protection m_ShieldActiveParticle 0=? 1=? 2=?
+modifier_citadel_bull_charging m_ChargeParticle 0=me 1=me@ability_apply 2=time,time,time
+modifier_citadel_bull_leap_boosting m_BoostTrailParticle 0=? 1=? 2=?
+modifier_citadel_bull_leap_boosting_crash m_CrashTrailParticle 0=? 1=? 2=?
+modifier_citadel_charged_tackle_active m_TackleParticle 0=me 1=me@ability_apply 2=time,time,time
+modifier_citadel_charged_tackle_prepare m_PrepareParticle 0=me
+modifier_citadel_containment_victim m_AreaParticle 0=? 1=?
+modifier_citadel_containment_victim m_ChainedParticle 0=? 1=?
+modifier_citadel_delayed_stun m_HitParticle 0=me@ability_apply
+modifier_citadel_fealty_target m_CastParticle 0=me@ability_apply 1=?
+modifier_citadel_flying_strike m_GrappleRopeParticle 0=? 1=me@ability_apply
+modifier_citadel_goat_charging m_ChargeParticle 0=me 1=me@ability_apply 2=time,time,time
+modifier_citadel_gravity_lasso_enemy m_LassoEffect 0=? 1=? 2=?
+modifier_citadel_gravity_lasso_enemy m_LinkEffect 0=? 1=? 2=? 8=?
+modifier_citadel_holding_golden_idol m_IdolParticle 0=me@idol 15=?
+modifier_citadel_hooktarget m_LinkEffect 0=? 1=? 8=?
+modifier_citadel_hornet_chain_connection m_LinkEffect 0=? 1=? 8=?
+modifier_citadel_idol_walkback m_IdleParticle
+modifier_citadel_idol_walkback m_RunningParticle
+modifier_citadel_lightningball m_TargetScreenParticleEffect
+modifier_citadel_lightningball m_ZapParticle 0=? 1=me@ability_apply
+modifier_citadel_metal_skin m_BuffEndParticle 1=me@ability_apply
+modifier_citadel_nurse_fear_debuff m_DebuffParticle 0=me 1=me@ability_apply 5=? 11=?
+modifier_citadel_petrify m_BuffEndParticle 1=me@ability_apply
+modifier_citadel_petrify m_BuffStartParticle 1=me@ability_apply
+modifier_citadel_petrify m_StunnedParticle 0=me 1=me@ability_apply 2=? 3=?
+modifier_citadel_powerup_casting m_BuffParticle 0=me 1=me@ability_apply 60=?
+modifier_citadel_powerup_gun m_BuffParticle 0=me 1=me@ability_apply 60=?
+modifier_citadel_powerup_movement m_BuffParticle 0=me 1=me@ability_apply 60=?
+modifier_citadel_powerup_survival m_BuffParticle 0=me 1=me@ability_apply 60=?
+modifier_citadel_projectmind m_TeleportEndParticle 0=? 1=? 2=?
+modifier_citadel_projectmind m_TeleportModelParticle 0=? 1=? 2=?
+modifier_citadel_projectmind m_TeleportStartParticle 0=? 1=? 2=?
+modifier_citadel_projectmind m_TeleportTrailParticle 0=? 1=? 2=?
+modifier_citadel_psychiclift m_CastParticle 0=? 1=? 2=?
+modifier_citadel_psychiclift m_ImpactParticle 0=? 1=?
+modifier_citadel_psychiclift m_LiftParticle 0=? 1=me@ability_apply 2=?
+modifier_citadel_quarantine m_BubbleExplodeParticle 0=? 1=300,300,300 2=100,100,100
+modifier_citadel_quarantine m_BubbleParticle 0=? 1=? 2=? 3=me
+modifier_citadel_rescue_beam m_BeamParticle 0=? 1=me@ability_apply
+modifier_citadel_rescue_beam m_ImpactParticle 0=me 1=me@ability_apply
+modifier_citadel_rocket_barrage_volley m_RocketLaunchAmbientParticle 0=? 1=? 2=?
+modifier_citadel_shakedown_pulse m_ChainParticle 0=me@muzzle_fx 1=?
+modifier_citadel_shakedown_pulse m_ShakeParticle 0=? 1=P:Radius,1,1
+modifier_citadel_shiv_dash m_DashTrailParticle 0=? 1=?
+modifier_citadel_silenced m_EmpParticle 0=me 1=me@ability_apply 2=?
+modifier_citadel_silenced m_EmpPlayerParticle 0=me 1=me@ability_apply 2=?
+modifier_citadel_silenced m_EmpStatusParticle 0=? 1=? 2=?
+modifier_citadel_sleep_dagger_asleep m_DebuffParticle 0=me 1=me@ability_apply
+modifier_citadel_smoke_bomb_invis m_InvisDetectRadiusParticle 0=? 1=?
+modifier_citadel_smoke_bomb_invis m_InvisRevealedParticle 0=? 1=?
+modifier_citadel_staticcharge m_ExplodeParticle 0=? 1=?
+modifier_citadel_sticky_bomb_attached m_BombAttachedParticle 0=me 1=me@ability_apply 2=?
+modifier_citadel_sticky_bomb_attached m_BombAttachedVictimTeamParticle 0=me 1=me@ability_apply 2=?
+modifier_citadel_sticky_bomb_attached m_ExplodeParticle 0=? 1=?
+modifier_citadel_sticky_bomb_on_ground m_BombAttachedParticle 0=me 1=me@ability_apply 2=?
+modifier_citadel_sticky_bomb_on_ground m_BombAttachedVictimTeamParticle 0=me 1=me@ability_apply 2=?
+modifier_citadel_sticky_bomb_on_ground m_ExplodeParticle 0=? 1=?
+modifier_citadel_tech_cleave m_CleavePlayerParticle 0=? 1=me@ability_apply
+modifier_citadel_throw_sand_debuff m_DebuffParticle 0=me 1=me@ability_apply 5=?
+modifier_citadel_vandaloverflow m_LiftParticle 0=me 1=me@ability_apply
+modifier_citadel_vandalsurge m_LiftParticle 0=me 1=me@ability_apply
+modifier_citadel_werewolf_leaping m_ChargeParticle 0=me 1=me@ability_apply 2=time,time,time
+modifier_cloaking_device_active_ambush m_AmbushParticle 0=me
+modifier_cloaking_device_active_ambush m_InvisRevealedParticle
+modifier_cloaking_device_active_invis m_InvisDetectRadiusParticle 0=? 1=?
+modifier_cloaking_device_active_invis m_InvisRevealedParticle 0=? 1=?
+modifier_colossus_active m_ShieldParticle 0=me 1=me@ability_apply 2=P:Radius,0,0 5=?
+modifier_crushing_fists_debuff m_ProcNotificationEffect 0=me 1=me@ability_apply
+modifier_dazzling_orb_watcher m_BounceParticle 0=? 1=?
+modifier_dazzling_orb_watcher m_ExplodeParticle 0=? 1=?
+modifier_dazzling_orb_watcher m_GraceParticle 0=? 1=? 2=?
+modifier_divine_barrier m_BuffParticle 0=me 1=me@ability_apply
+modifier_divine_barrier m_TrailParticle 0=? 1=?
+modifier_diviners_kevlar_buff m_KevlarChannelParticle 0=me 1=me@ability_apply
+modifier_doorman_hotel_imposter_fx m_DebuffParticle 0=me 1=me@ability_apply 2=?
+modifier_dragonfire_ground_aura m_GroundParticle 0=? 1=radius,radius,time
+modifier_drifter_darkness_target m_BlindedStatusParticle 0=me 1=me@head_fx 2=?
+modifier_drifter_darkness_target_boundary_unit m_strBoundaryPuffParticle 0=me
+modifier_drifter_shadow_mark_target m_DebuffParticle 0=me 1=me@ability_apply
+modifier_eldritch_shot m_ExplodeParticle 0=? 1=?
+modifier_electric_slippers m_BuffParticle
+modifier_empower_bullet m_EmpowerWeaponParticle 0=? 1=me
+modifier_empower_bullet m_ExplosionParticle 0=?
+modifier_empower_bullet m_ExplosionVictimParticle 0=?
+modifier_ethereal_bullets_buff m_RapidFireParticle 0=? 1=me
+modifier_familiar_attached m_ItemUsedParticle 0=? 1=?
+modifier_familiar_attachhost m_FakeFamiliarParticle 0=?
+modifier_fathom_scalding_spray_target m_DrainParticle 0=? 1=me@ability_apply 2=? 3=?
+modifier_fencer_ultimate_target m_DashImpactEffect 0=? 1=? 2=? 6=?
+modifier_fervor_bonuses m_BonusesParticle 0=me 1=me@ability_apply 2=me@muzzle_fx
+modifier_firebomb m_ChargeParticle 0=me@ability_apply 1=me 2=P:ExplodeDelay,P:Radius,1
+modifier_flamedash m_FlameAuraParticle 0=me 1=me@ability_apply 2=1,P:FlameAuraRadius,0
+modifier_flamedash_ground_aura m_GroundParticle 0=? 1=radius,radius,0
+modifier_focus_lens_damage m_DamageTakenParticle 0=me
+modifier_focus_lens_damage m_FinalDamageParticle 0=me 1=me@ability_apply 2=?
+modifier_frank_painaura m_AuraParticle 0=me 1=me@ability_apply 2=?
+modifier_frank_shockfullycharged m_FullyChargedParticle
+modifier_garbageaura m_AlliedParticle 0=? 1=P:GarbageRadius,time,1
+modifier_garbageaura m_EnemyParticle 0=? 1=P:GarbageRadius,time,1
+modifier_glitch_debuff m_DebuffParticle 0=me 1=me@ability_apply 2=?
+modifier_gravestone m_DestroyParticle 0=? 1=? 2=?
+modifier_guardian_ward m_BuffParticle 0=me 1=me@ability_apply
+modifier_guardian_ward m_TrailParticle 0=? 1=?
+modifier_gunslinger_demon_carbine m_FullyChargedParticle 0=me 1=me@ability_apply 2=me@muzzle_fx 4=P:MaxChargeDuration,0,0
+modifier_gunslinger_demonmark m_ProcEffect 0=me@ability_apply
+modifier_health_swap_debuff m_BloodExchangeParticle 0=? 1=? 2=me 3=me@ability_apply
+modifier_healthswap_precast m_strTargetEnemyParticleEffect 0=? 1=? 2=? 3=?
+modifier_healthswap_precast m_strTargetParticleEffect 0=? 1=? 2=? 3=?
+modifier_healthswap_precast m_strTargetScreenParticleEffect 0=? 1=? 2=? 3=?
+modifier_hunger_target m_HungerTargetPlayerParticle 0=me 1=me@ability_apply 2=P:TrailDuration,0,0
+modifier_icarus_wings m_BuffParticle
+modifier_ice_dome m_DomeParticle 0=? 1=?
+modifier_icepath m_FloatingParticle 0=? 1=P:IcePathShardRadius,P:IcePathShardRadius,0
+modifier_icepath m_IcePathBuffParticle 0=me@backpack_hose_fx 1=me
+modifier_idol_return_timer m_ChannelParticle 1=me@idol 2=?
+modifier_infernal_resilience_melee m_HitParticle 0=?
+modifier_infernal_resilience_melee m_SwingParticle 0=me 1=me@ability_apply
+modifier_infuser m_BuffParticle 0=me 1=me@ability_apply
+modifier_intimidated m_EffectParticle 0=? 1=me@ability_apply 2=? 3=me
+modifier_invis m_InvisDetectRadiusParticle 0=? 1=?
+modifier_invis m_InvisRevealedParticle 0=? 1=?
+modifier_item_aoe_silence_aura m_empWaveParticle 0=? 1=P:StartRadius,P:EndRadius,P:SpreadDuration 2=?
+modifier_item_punchable_rejuv m_DamagedParticle 0=? 1=? 60=122,184,29
+modifier_item_punchable_rejuv m_IsDroppingParticle 0=? 1=? 60=?
+modifier_item_punchable_rejuv m_IsFrozenParticle 0=? 1=? 60=?
+modifier_lash_flog_debuff m_FlogDebuffParticle 0=me 1=me@ability_apply
+modifier_lash_grapple_enemy_debuff m_RopeParticle 0=? 1=me@ability_apply 2=? 3=?
+modifier_lash_grapple_target m_RopeParticle 0=? 1=? 2=me 3=me@ability_apply 4=?
+modifier_lash_grapple_target m_WarningParticle 0=me@ability_apply 1=me 2=?
+modifier_life_drain m_DrainParticle 0=? 1=? 2=? 3=? 4=?
+modifier_lifestrike_gauntlets m_HitParticle 0=? 1=?
+modifier_low_health_glow m_GlowParticle
+modifier_lurkers_ambush_invis m_InvisRevealedParticle 0=? 1=?
+modifier_magewalk m_TeleportEndParticle 0=? 1=?
+modifier_magewalk m_TeleportTrailParticle 0=? 1=?
+modifier_magiccarpet_summon m_SummonParticle 0=? 1=time,0,0
+modifier_magician_animalcurse_hexarea m_AreaWarningEffect 0=? 1=? 2=P:Radius,P:DetonationDelay,0
+modifier_magician_animalcurse_hexarea m_ExplodeEffect 0=? 1=P:Radius,P:Radius,P:Radius
+modifier_magician_animalcurse_hexarea m_PreviewRingParticle 0=? 1=?
+modifier_medic_bullets m_ExplodeParticle 0=? 1=P:Radius,P:Radius,P:Radius
+modifier_medic_bullets m_ImpactParticle 0=? 1=me@ability_apply
+modifier_melee_charge m_HitParticle 0=?
+modifier_melee_charge m_SwingParticle 0=me 1=me@ability_apply
+modifier_mirage_fire_scarabs_health_loss m_HealthLossParticle 0=me 1=me@ability_apply 2=P:StealDuration,1,1
+modifier_mirage_sand_phantom_passive_victim m_DebuffStatusNPCParticle 0=? 1=me@ability_apply 2=? 3=30,2,30
+modifier_mirage_sand_phantom_passive_victim m_DebuffStatusPlayerParticle 0=? 1=me@ability_apply 2=? 3=?
+modifier_mirage_sand_phantom_passive_victim m_DebuffStatusVictimParticle 0=? 1=me@ability_apply 2=? 3=?
+modifier_mirage_sand_phantom_passive_victim m_ExplodeParticle 0=? 1=?
+modifier_mirage_sand_phantom_passive_victim m_StackDamageParticle 0=? 1=? 2=?
+modifier_mirage_sand_phantom_passive_victim m_StackReadyParticle 0=? 1=me@ability_apply 2=? 3=?
+modifier_mirage_sand_phantom_proc_ready m_ProcReadyParticle 0=me@muzzle_fx
+modifier_mirage_tornado_lift m_LiftParticle 0=me 1=me@ability_apply
+modifier_mobile_resupply m_AuraBuffParticle 0=me
+modifier_movechesspiece m_AdditionalPathParticle 2=? 10=? 11=? 12=? 17=?
+modifier_movechesspiece m_PathParticle 2=? 10=? 11=? 12=? 17=time,0,0
+modifier_movechesspiececooldown m_StatusEffectParticle
+modifier_mystic_reverb_explosion m_DamageParticle 1=? 2=?
+modifier_mystic_shot m_ExplodeParticle 0=? 1=P:Radius,P:Radius,P:Radius
+modifier_nano_predatory_statue m_DrainParticle 0=me@ability_apply 1=? 2=me@attach_eye_fx_left 3=me@attach_eye_fx_right
+modifier_nano_shadow_step m_InvisChangedEffect 0=? 1=?
+modifier_nano_shadow_step m_InvisDetectRadiusParticle 0=? 1=?
+modifier_nano_shadow_step m_InvisRevealedParticle 0=? 1=?
+modifier_nano_shadow_step m_ShadowRevealedEffect 0=? 1=?
+modifier_necro_ghoul_explode m_ExplosionParticle 0=? 1=P:ExplosionRadius,1,1
+modifier_necro_ghoul_explode m_WarningParticle 0=me 1=me@ability_apply 2=P:ExplosionRadius,0,0 5=time,0,0
+modifier_necro_gun_tether m_TetherParticle 0=? 1=? 2=? 3=? 4=?
+modifier_necro_hauntingskull_area m_PreviewRingParticle 0=? 1=P:SpawnRadius,P:TargetSearchRadius,time
+modifier_neutral_attack_explode_on_death m_ExplodeParticle 0=? 1=?
+modifier_neutral_rat_swarm m_RatParticle 0=? 1=me@ability_apply 2=?
+modifier_nikuman m_SelfParticle 0=? 1=? 2=P:ShareWithFriendsRadius,1,1 3=?
+modifier_nurse_adrenaline_rush_buff m_BuffParticle 0=me 1=me@ability_apply 2=? 3=? 5=?
+modifier_nurse_adrenaline_rush_crash m_BuffParticle 0=me 1=me@ability_apply 2=? 5=?
+modifier_operative_revelation_caster m_ShieldParticle 0=me 1=me@ability_apply 2=P:Radius,0,0 5=time,0,0
+modifier_patrons_blessing_enemy_tracker m_HealParticle 0=? 1=P:HealRadius,0,0
+modifier_power_jump m_FloatParticle 0=me@ability_apply 1=me 2=me@glasses_l_fx 3=me@glasses_r_fx
+modifier_power_surge m_WeaponFxParticle 0=me@muzzle_fx 1=?
+modifier_priest_crossbowequipped m_WeaponBuffParticle 0=me 1=me@crossbow_muzzle_fx 2=me@head_fx 5=0,0,0
+modifier_priest_flashbangburnaura m_RadiusParticle 0=me 1=me@ability_apply 2=P:BurnRadius,0,0
+modifier_priest_stackingdefense m_StackBuffParticle 0=me 1=me@ability_apply 2=? 10=? 11=? 12=? 13=?
+modifier_priest_stackingdefense m_StackLvlChangedParticle 0=me 1=me@ability_apply
+modifier_punkgoat_sigil_aura m_WaveParticle 0=? 1=P:WaveStartRadius,P:WaveStartRadius,0 2=P:WaveThickness,0,0
+modifier_punkgoat_tether m_RopeParticle 0=? 1=? 2=me 3=me@ability_apply 4=?
+modifier_quick_silver_buff m_RapidFireParticle 0=? 1=me
+modifier_rapidfire m_RapidFireParticle 0=? 1=me
+modifier_ratking_flag_ally_aura_buff m_AuraBuffParticle 0=me 1=me@ability_apply 4=?
+modifier_ratking_flag_aura m_EndcapParticle 0=?
+modifier_ratking_ratarmor m_AttackerHitFx 0=? 1=? 2=? 3=?
+modifier_ratking_ratarmor m_KnockoffParticle 0=? 1=? 2=? 3=?
+modifier_ratking_ratnibble m_RatCountParticle 1=me@ability_apply 2=me@idol 3=?
+modifier_ratking_sewer_eruption m_ExplodeParticle 0=me 1=P:Radius,0,0
+modifier_restorative_goo m_RestorativeGooEndParticle 0=?
+modifier_rutger_cheat_death_activated m_ActivatedParticle 1=me@ability_apply
+modifier_rutger_pulse_aura m_empWaveParticle 0=? 1=P:StartRadius,P:EndRadius,P:SpreadDuration 2=?
+modifier_salvo_bullet m_SalvoWeaponParticle 0=? 1=me
+modifier_scrap_blast_debuff m_DebuffParticle 0=me 1=me@ability_apply 2=?
+modifier_setting_sun_thinker m_ExplodeParticle 0=? 1=?
+modifier_setting_sun_thinker m_LingerParticle 0=? 1=?
+modifier_setting_sun_thinker m_TargetParticle 0=? 1=?
+modifier_shadow_strike_invis m_InvisDetectRadiusParticle 0=? 1=?
+modifier_shadow_strike_invis m_InvisRevealedParticle 0=? 1=?
+modifier_silencer_proc_active m_SilencerActiveParticle 0=? 1=me
+modifier_siphon_bullets_health_loss m_SiphonParticle 0=? 1=me@ability_apply 2=? 3=?
+modifier_smokegrenade m_SmokeParticle 0=? 1=?
+modifier_spilled_blood_thinker m_SpilledBloodParticle 0=? 1=?
+modifier_spin m_AoEParticle 1=P:Radius,P:Radius,P:Radius
+modifier_spirit_burn_dot m_sBurnParticle 0=me@ability_apply 1=me 2=time,0,0
+modifier_spirit_snatch m_HitParticle 0=?
+modifier_spirit_snatch m_SwingParticle 0=me 1=me@ability_apply
+modifier_spreadingfire_dot m_sSpreadingFireParticle 0=me@ability_apply 1=me 2=P:BurnDuration,0,0
+modifier_spreadingfire_dot m_sSpreadingFireTetherParticle 0=me@ability_apply 1=? 2=?
+modifier_stimpak_regen m_BuffParticle 0=me 1=me@ability_apply
+modifier_superacolytes_glove m_FistReadyEffect 0=? 1=?
+modifier_superacolytes_glove m_HitParticle 0=?
+modifier_superacolytes_glove m_SwingParticle 0=me 1=me@ability_apply
+modifier_synth_affliction_debuff m_DebuffParticle 0=me 1=me@ability_apply 2=? 3=?
+modifier_synth_affliction_debuff m_EffectParticle 0=? 1=me@ability_apply 2=? 3=me
+modifier_synth_pulse_escape m_SatchelParticle 0=? 1=? 2=P:Radius,P:Radius,P:Radius
+modifier_t2boss_staggered m_sAfterburnParticle 0=me@ability_apply 1=me 2=P:BurnDuration,0,0
+modifier_team_relative_particle m_OtherPlayerViewParticle 0=me
+modifier_team_relative_particle m_ParentViewParticle 0=me
+modifier_tech_burst_proc m_ProcParticle 1=?
+modifier_tech_defense_shredders_proc m_ImpactParticle 0=? 1=?
+modifier_tech_overflow_proc_watcher m_BuildupSuccessEffect 0=? 1=?
+modifier_thumper_ability_2_aura m_AoEParticle 0=? 1=radius,radius,P:BarbedWireHeightOffGround
+modifier_thumper_drone m_DroneParticle 0=me@ability_apply
+modifier_tier2boss_electric_beam m_BeamActiveEffect 0=? 1=?
+modifier_tier2boss_laser_charge m_BeamChargingEffect 0=? 1=time,1,1
+modifier_ultimate_burst_proc m_LightningParticle 1=?
+modifier_unicorn_dazzling_orb_next_target m_NextTargetParticle 0=me 1=me@ability_apply
+modifier_unicorn_luminousstrike_buff m_BuffParticle 0=me 1=me@horn_base_fx 2=me@horn_tip_fx 4=?
+modifier_unicorn_luminousstrike_buff m_IncomingParticle 0=me 1=me@horn_base_fx 2=me@horn_tip_fx
+modifier_unicorn_prismatic_guard m_ExplodeParticle 0=? 1=P:ExplodeRadius,0,0
+modifier_unicorn_prismatic_guard m_ShieldParticle 0=me 1=me@ability_apply 2=? 3=?
+modifier_unstable_concoction m_ChargeParticle 0=me@ability_apply 1=me 2=?
+modifier_unstable_concoction m_ExplodeParticle 0=? 1=P:Radius,1,1 2=?
+modifier_unstoppable m_PlayerShieldParticle 0=me 1=me@ability_apply 5=time,0,0
+modifier_unstoppable m_ShieldParticle 0=me 1=me@ability_apply 5=time,0,0
+modifier_vacuumaura m_AlliedParticle 0=? 1=P:GarbageRadius,time,1
+modifier_vacuumaura m_EnemyParticle 0=? 1=P:GarbageRadius,time,1
+modifier_viscous_ball m_DirectionParticle 0=? 1=? 5=?
+modifier_viscous_ball m_TrailParticle 0=? 1=? 5=?
+modifier_vitality_suppressor_debuff m_DebuffParticle 0=me 1=me@ability_apply 2=?
+modifier_void_sphere m_TeleportEndParticle 0=? 1=? 2=P:AllyDistance,0,0
+modifier_void_sphere m_TeleportTrailParticle 0=? 1=? 2=?
+modifier_voidsphere_buff m_RapidFireParticle 0=? 1=me
+modifier_warden_high_alert m_BuffParticle 0=me 1=me@ability_apply
+modifier_warden_lockdown_debuff m_AOEParticleCaster 0=? 1=P:EscapeRange,P:EscapeTime,1 2=?
+modifier_warden_lockdown_debuff m_AOEParticleEnemy 0=? 1=P:EscapeRange,P:EscapeTime,1 2=?
+modifier_warden_lockdown_debuff m_DebuffParticle 0=me 1=? 2=me@ability_apply
+modifier_werewolf m_BuffEndingParticle 0=me 1=me@ability_apply 2=?
+modifier_werewolf_onthehunt m_RapidFireParticle 0=? 1=me
+modifier_werewolf_unloadgun2 m_strStackProcEffect 0=?
+modifier_wrecker_salvage_buff m_WeaponBuffParticle 0=? 1=me
+modifier_wrecker_ultimate_grab_enemy m_EnemyHeroGrabEffect 0=? 1=me@ability_apply
+modifier_wrecker_ultimate_grab_enemy m_EnemyHeroStasisEffect 0=me@ability_apply 1=?
+modifier_zipline_knockdown_immune m_ZipLineEnemyKnockdownProtectionParticle 0=me 1=me@zipline
+modifier_zipline_knockdown_immune m_ZipLineSelfKnockdownProtectionParticle 0=me 1=me@zipline
+modifier_zombiewall_ground_aura m_GroundParticle 0=? 1=? 2=? 3=?
+npc_barrack_boss m_MeleeActivateParticle 0=? 1=? 2=? 3=?
+npc_barrack_boss m_MeleeSwingParticle 0=? 1=? 2=? 3=?
+npc_base_defense_sentry m_SentryExplosionParticle 0=?
+npc_boss_tier2 m_MeleeActivateParticle 0=? 1=? 2=? 3=?
+npc_boss_tier2 m_MeleeSwingParticle 0=? 1=? 2=? 3=?
+npc_boss_tier2 m_RangeRingParticle 0=? 1=? 2=?
+npc_boss_tier2 m_StompWarningEffect 0=? 1=?
+npc_boss_tier3 m_PatronTransformDownEyeParticle 0=? 1=?
+npc_escort m_strSpawnParticle 0=? 1=? 2=?
+npc_neutral_flying_pigeon m_DestroyParticle 0=? 1=?
+npc_neutral_hideout_cat m_AmbientParticle 0=? 1=?
+npc_neutral_hideout_cat m_DestroyParticle 0=? 1=?
+npc_neutral_hideout_cat m_SpawnParticle 0=? 1=?
+npc_neutral_hideout_rabbit m_AmbientParticle 0=? 1=?
+npc_neutral_hideout_rabbit m_DestroyParticle 0=? 1=?
+npc_neutral_hideout_rabbit m_SpawnParticle 0=? 1=?
+npc_neutral_sinners_sacrifice m_retaliateParticle 0=? 1=?
+npc_neutral_sinners_sacrifice_hideout m_retaliateParticle 0=? 1=?
+npc_shielded_sentry m_AutoDestructParticle 0=? 1=?
+npc_shielded_sentry m_KillExplosionParticle 0=?
+npc_shielded_sentry m_LaserSightParticle 0=? 1=?
+npc_trooper m_MeleeSwingParticle 0=? 1=? 2=? 3=?
+operative_blindside m_ExplodeParticle 0=? 1=?
+operative_umbrella_maneuver m_LaunchParticle 0=me 1=me@ability_apply
+operative_umbrella_maneuver m_ShootParticle 0=me@muzzle_fx 1=me
+shadow_pulse m_AoEParticle 0=? 1=P:Radius,P:Radius,P:Radius
+shadow_pulse m_ChannelParticle 0=me 1=? 2=P:Radius,P:Radius,P:Radius 3=?
+shadow_pulse m_HitParticle 0=me@ability_apply 1=? 2=me 3=?
+shadow_pulse m_RadiusParticle 0=? 1=P:Radius,1,1 2=? 3=?
+synth_affliction m_CastParticle 0=me 1=me@ability_apply 2=P:Radius,P:Radius,P:Radius
+synth_barrage m_ChannelParticle 0=me@attach_suitcase_fx 1=me
+synth_barrage m_ImpactParticle 0=? 1=P:Radius,1,1
+synth_plasma_flux m_TeleportTrailParticle 0=? 1=?
+synth_pulse m_AoEParticle 0=? 1=? 2=? 3=?
+synth_pulse m_RadiusParticle 0=? 1=P:Radius,1,1 2=? 3=?
+thumper_ability_3 m_DroneParticle 0=me@ability_apply
+upgrade_capacitor m_DamageParticle 0=? 1=? 2=?
+upgrade_celestial_guidance m_PurgeCastParticle 0=? 1=?
+upgrade_electric_slippers m_ElectricParticle 0=? 1=?
+upgrade_express_shot m_ReadyParticle 0=me@muzzle_fx
+upgrade_fury_trance m_CastTargetEffect 0=me@ability_cast 1=me@ability_apply 2=me
+upgrade_glass_cannon m_DeathParticle 0=?
+upgrade_health_regen_aura m_CastHealParticle 0=me 1=P:HealRadius,P:HealRadius,P:HealRadius
+upgrade_mystic_regeneration m_RegenParticle
+upgrade_non_player_bonus_sacrifice m_CastTargetEffect 0=me 1=me@ability_apply 2=? 3=?
+upgrade_personal_rejuvenator m_DeployParticle 0=? 1=P:RespawnDelay,0,0
+upgrade_personal_rejuvenator m_RespawnParticle 0=?
+upgrade_prism_blast m_BeamHitParticle 0=? 1=? 2=?
+upgrade_reduce_debuff_duration m_DebuffReducedParticle 0=? 1=?
+upgrade_resonant_healing m_RegenParticle 0=? 1=? 2=?
+upgrade_restorative_locket m_CastParticle 0=? 1=? 2=?
+upgrade_restorative_locket m_TrailParticle 0=me@ability_cast 1=?
+upgrade_rocket_booster m_DropDownStartParticle 0=me 1=me@ability_apply
+upgrade_rocket_booster m_LaunchParticle 0=me 1=me@ability_apply
+upgrade_rocket_boots m_LaunchParticle 0=me 1=me@ability_apply
+upgrade_shadow_step m_CastDelayParticle 0=me 1=me@ability_apply 2=?
+upgrade_shadow_step m_TargetParticle 0=? 1=? 2=me@ability_apply
+upgrade_shadow_step m_TeleportTrailParticle 0=? 1=?
+upgrade_stasis_bomb m_CastParticle 0=me@ability_cast 1=? 2=me
+upgrade_surging_power m_CastTargetEffect 0=me@ability_cast 1=me@ability_apply 2=me
+upgrade_tech_damage_pulse m_TargetParticle 0=? 1=? 2=me@ability_apply
+upgrade_warp_stone m_CastDelayParticle 0=me 1=me@ability_apply 2=?
+upgrade_warp_stone m_TeleportTrailParticle 0=? 1=?
+upgrade_weapon_instant_reload m_ReloadParticle 0=me 1=me@ability_apply
+viscous_restorative_goo m_RestorativeGooParticle 0=?
+viscous_restorative_goo m_RestorativeGooSelfParticle 0=?
+viscous_telepunch m_CastParticle 0=? 1=? 2=P:Radius,P:Radius,P:Radius 3=me
+viscous_telepunch m_PortalParticle 0=? 1=? 2=P:Radius,P:Radius,P:Radius
+viscous_telepunch m_PunchParticle 0=? 1=? 2=P:Radius,P:Radius,P:Radius
+yakuza_protection_racket m_CastOtherParticle 0=me@ability_apply 1=? 2=?
+yakuza_setting_sun m_BeamTargetParticle 0=? 1=? 2=P:Radius,0,0
+yakuza_setting_sun m_UnitTargetParticle 0=? 1=? 2=0,0,0
+modifier_arctic_blast_freeze * 0=me 1=time,0,0 3=me@ability_apply
+modifier_armor_return_fire * 0=me 1=me@ability_apply 2=?
+modifier_artist_grove_aura *
+modifier_artist_pond *
+modifier_artist_silence_aura *
+modifier_base_aura *
+modifier_base_aura_cone *
+modifier_base_aura_cylinder *
+modifier_bookworm_immobilize * 0=me 1=time,0,0 3=me@ability_apply
+modifier_bull_heal_aura * 2=me@book_fx
+modifier_cadence_anthem_aoe *
+modifier_cadence_crescendo_aoe *
+modifier_cadence_grandfinale_aoe *
+modifier_cadence_sleep_aoe *
+modifier_chessmaster_buffally_buff * 0=me 1=time,0,0
+modifier_chessmaster_damageaura *
+modifier_chessmaster_rookaura *
+modifier_chrono_kinetic_carbine * 0=me 1=me@ability_apply 2=me@muzzle_fx
+modifier_chrono_kinetic_carbine_slow * 0=me@ability_apply 1=me
+modifier_chrono_swap_bubble_move * 1=me@ability_apply
+modifier_citadel_bolo * 0=me 1=me@ability_apply 2=?
+modifier_citadel_bolo_leech * 0=me 1=me@ability_apply 2=?
+modifier_citadel_bubble * 1=300,time,0
+modifier_citadel_bullet_flurry * 0=me@ability_apply_ground 1=? 2=? 5=me
+modifier_citadel_bullet_flurry_windup * 0=me@ability_apply_ground 1=?
+modifier_citadel_chrono_time_wall_aura *
+modifier_citadel_delayed_stun * 0=me 1=me@ability_apply 2=?
+modifier_citadel_disarm_proc * 5=?
+modifier_citadel_disarmed * 5=?
+modifier_citadel_dust_storm_aura * 0=? 1=?
+modifier_citadel_dust_storm_thrown * 0=? 1=?
+modifier_citadel_hornet_chain_connection * 0=? 1=me@ability_apply 8=me
+modifier_citadel_kelvin_frozen * 0=me 1=me@ability_apply 3=me
+modifier_citadel_nurse_fear_debuff * 11=?
+modifier_citadel_priest_silencebomb_aura * 0=? 1=? 2=time,1,1
+modifier_citadel_root * 0=me 1=time,0,0 3=me@ability_apply
+modifier_citadel_staticcharge * 0=me 1=me@ability_apply 2=?
+modifier_citadel_tengu_urn_aura * 0=? 1=? 2=time,1,1
+modifier_citadel_thermal_detonator_thinker *
+modifier_citadel_throw_sand_debuff * 5=?
+modifier_citadel_trapper_poisonjar_aura * 0=? 1=? 2=time,1,1
+modifier_cone_wave_projectile * 2=?
+modifier_control_point_blocker_aura *
+modifier_control_point_capturer_aura *
+modifier_cp_capturer * 0=me 1=?
+modifier_deadpack_chargeblast_mine_aura *
+modifier_discord_aura *
+modifier_doorman_bell_aura *
+modifier_dragbrush_circle_aura *
+modifier_dragonfire_ground_aura *
+modifier_drifter_darkness_target *
+modifier_druid_invis *
+modifier_druid_invis_aura *
+modifier_familiar_attached * 0=?
+modifier_familiar_spotlight_aura *
+modifier_fathom_scalding_spray_aura * 2=me@ability_apply 3=me@head_fx
+modifier_fencer_ultimate_target * 0=me@ability_apply 1=me
+modifier_flamedash_ground_aura *
+modifier_frank_selfzap * 0=me 1=me@shoulder_bolt_l_fx 2=me@shoulder_bolt_r_fx 4=time,0,0
+modifier_frenzy_aura *
+modifier_garbageaura *
+modifier_gravestone *
+modifier_gunslinger_demon_carbine * 0=me 1=me@ability_apply 2=me@muzzle_fx
+modifier_halloween_candy_buff * 2=?
+modifier_headshot_damage_debuff * 0=me 1=me@ability_apply
+modifier_healthswap_precast *
+modifier_held_item_pickup_aura *
+modifier_hero_testing_damage_aura * 1=radius,radius,50
+modifier_item_aoe_silence_aura *
+modifier_item_arctic_blast_aoe * 1=? 2=? 32=?
+modifier_item_bleeding_bullets_damageovertime * 0=me 1=me@ability_apply
+modifier_item_cold_front_aoe * 1=? 2=? 32=?
+modifier_item_nullification_aura_aoe * 1=? 2=? 32=?
+modifier_item_pickup_aura *
+modifier_item_smokebomb_precast * 1=?
+modifier_magewalk *
+modifier_mirage_tornado_aura * 0=? 1=?
+modifier_mirage_tornado_hold_in_place * 0=me 1=me@ability_apply
+modifier_mirage_traveler_movement_speed * 0=me 1=me@ability_apply 2=?
+modifier_mobile_resupply_aura *
+modifier_mystic_reverb_explosion * 0=me 1=me@ability_apply 2=?
+modifier_mystical_piano_aura * 0=me 1=? 2=?
+modifier_necro_gun_searching *
+modifier_necro_zombiewall_tether * 0=? 1=me@ability_apply 8=me
+modifier_neutral_attack_sludge_aura *
+modifier_neutral_ground_effect_aura * 1=radius,radius,50
+modifier_neutral_lobbook_aura *
+modifier_neutral_spore_aura * 1=radius,radius,50
+modifier_nikuman *
+modifier_nurse_fear_buildup *
+modifier_obscured *
+modifier_operative_revelation_aura *
+modifier_patrons_blessing_aura *
+modifier_priest_flashbang * 9=time,0,0
+modifier_priest_flashbangburnaura *
+modifier_priest_immobilize * 0=me 1=me@ability_apply 2=?
+modifier_priest_tether * 0=? 1=me@ability_apply 8=me
+modifier_punkgoat_sigil_aura *
+modifier_punkgoat_tether_waiting * 0=me@ability_apply
+modifier_ratking_flag_ally_aura *
+modifier_ratking_flag_aura *
+modifier_rutger_force_field_aura *
+modifier_rutger_force_field_push_out * 3=me
+modifier_rutger_pulse_aura *
+modifier_shield_impact *
+modifier_sleep_bomb_aura * 1=? 2=?
+modifier_stasis_bomb_aura * 1=?
+modifier_t2boss_wave_aura * 0=? 1=? 2=?
+modifier_t3boss_wave_aura * 0=? 1=? 2=?
+modifier_thumper_ability_2_aura *
+modifier_thumper_pull_aoe *
+modifier_tier2boss_rocket_damage_aura * 1=?
+modifier_tier3boss_laser_aura * 1=radius,radius,50
+modifier_ult_combo_target * 0=me 1=me@ability_apply 2=? 3=?
+modifier_unicorn_radiant_flare_damage * 0=me 1=me@ability_apply 2=?
+modifier_upgrade_headhunter_headshot_buff * 0=me 1=me@ability_apply 2=time,0,0
+modifier_upgrade_magic_storm * 0=me 1=me@ability_apply 2=time,0,0
+modifier_uppercut_buff * 0=me@muzzle_fx
+modifier_vacuumaura *
+modifier_vampirebat_lovebitesproc * 1=me@ability_apply
+modifier_viscous_goo_aura *
+modifier_viscous_goo_grenade_debuff * 0=me 1=me@ability_apply
+modifier_warden_riot_protocol *
+modifier_werewolf_huntaura_werewolf * 2=me@book_fx
+modifier_werewolf_kickflip_bonusdamage * 0=me 1=me@ability_apply 2=?
+modifier_wraith_project_mind_shield * 1=?
+modifier_wrecker_ultimate_invincible * 1=time,0,0
+modifier_yamato_infinity_slash_buff_timer * 1=me@ability_apply 2=time,0,0
+modifier_zipline_boost *
+modifier_zipline_knockdown_immune *
+modifier_zombiewall_ground_aura *
+* m_szBulletTravelTracerParticle 0=? 2=? 3=?
+* m_szMuzzleFlashEffectName 0=?
+* m_particle 0=? 2=? 3=? 5=?
