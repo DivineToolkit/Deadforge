@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import { PARAMS, SPRITE, STRIP } from "../src/effects/packet.ts";
-import { BEFORE, BEHIND, boneRows, Cable, CABLES, Statues, surfaceFragment, TURNS, UNDER } from "../src/effects/solids.ts";
+import { BEFORE, BEHIND, boneRows, Cable, CABLES, modelVertex, OUTLINES, Statues, surfaceFragment, TURNS, UNDER } from "../src/effects/solids.ts";
 import { lampUniforms } from "../src/effects/shaders.ts";
 import { Floor, setLamps } from "../src/effects/floor.ts";
 import { farthest } from "../src/effects/fit.ts";
@@ -241,12 +241,12 @@ test("a hero is seen faintly and hides nothing, but models hide it", () => {
 
 const surface = (over = {}) => ({
   name: "m", textures: [0, null, null, null], mean: [0.5, 0.5, 0.5], alpha: "none", additive: false, both_sides: false, keeps_depth: false, depth_first: false, lit: true, glows: false,
-  two_alphas: null, masks_tint: true, masks_particle: true, particle_first: false, painted: false, levels: false, left_out: [], ...over,
+  two_alphas: null, masks_tint: true, masks_particle: true, particle_first: false, painted: false, levels: false, details: null, outline: null, jitter: null, left_out: [], ...over,
 });
 const piece = { places: new Float32Array(9), normals: new Float32Array(9), uvs: new Float32Array(6), colors: new Uint8Array(12), held: null, faces: new Uint32Array([0, 1, 2]) };
 const still = new Float32Array(0);
 const item = (surface, x, over = {}) => ({
-  model: 0, piece: 0, surface, bones: 0, matrix: new Float32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]), tint: new Float32Array([1, 1, 1, 1]), around: new Float32Array([x, 0, 0, 1]), values: new Float32Array(55), ...over,
+  model: 0, piece: 0, surface, bones: 0, matrix: new Float32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 0]), tint: new Float32Array([1, 1, 1, 1]), around: new Float32Array([x, 0, 0, 1]), values: new Float32Array(65), ...over,
 });
 
 test("what hides others is drawn first, then what is seen through, far to near", () => {
@@ -319,6 +319,36 @@ test("a surface names only what it needs", () => {
   for (const f of [plain, rich]) assert.equal(f.split("{").length, f.split("}").length);
 });
 
+const jitter = (in_world) => ({ in_world, every: 0, steps: 0, added: [0, 0, 0], waves: [{ often: [1, 1, 1], speed: 1, far: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }] });
+const rim = (solid) => ({ solid, width: 0.1, tint: [0.5, 0.25, 0], painted: 0 });
+
+test("details, shaking and outlines are there only when the surface has them", () => {
+  const all = Array(8).fill(true);
+  const rich = (details) => surfaceFragment(surface({ details, glows: true }), all);
+  assert.match(rich(0), /c \+= detail \* much;/);
+  assert.match(rich(1), /mix\(vec3\(1\.0\), bare, .+\) \+ detail \* much;/);
+  assert.match(rich(2), /c \*= 1\.0 \+ much/);
+  assert.doesNotMatch(surfaceFragment(surface({ details: 0 }), all.with(5, false)), /map5|detail/, "its texture is not there");
+  const at = (s) => modelVertex(s, all).search(/= shaken\(/) < modelVertex(s, all).indexOf("at = vec3(dot(rows");
+  assert.deepEqual([at(surface({ jitter: jitter(true) })), at(surface({ jitter: jitter(false) }))], [false, true], "in the world after it was put there");
+  assert.equal(modelVertex(surface(), all), modelVertex(surface(), []));
+  const wide = modelVertex(surface({ outline: rim(false) }), all, true);
+  assert.match(wide, /at \+= normalize\(faces\) \* float\(0\.1\) \* textureLod\(map4/);
+  for (const f of [rich(0), rich(1), rich(2), wide, modelVertex(surface({ jitter: jitter(true) }), all)]) assert.equal(f.split("{").length, f.split("}").length);
+});
+
+test("the outline of a model comes after all that hides others and hides nothing", () => {
+  const s = new Statues([[piece]], [surface({ outline: rim(false) }), surface({ outline: rim(true) })], () => null, { ...lampUniforms(), part: { value: 0 } });
+  s.show([{ items: [item(1, 1), item(0, 2), item(1, 3, { tint: new Float32Array([1, 1, 1, 0.5]) }), item(1, 4, { in_turn: true })], bones: still, turn: 0 }], 1.5);
+  s.place({ clip: new THREE.Matrix4(), eye: new THREE.Vector3() });
+  const seen = s.group.children.filter((m) => m.visible).map((m) => (m.onBeforeRender(), [m.renderOrder, m.material.uniforms.rows.value[3], m.material.side === THREE.BackSide]));
+  assert.deepEqual(seen, [[0, 1, false], [0, 2, false], [OUTLINES.solid, 1, true], [OUTLINES.lit, 2, true], [TURNS, 4, false], [BEFORE, 3, false]], "none while it fades or takes its turn");
+  const [, , solid, lit] = s.group.children.map((m) => m.material);
+  assert.deepEqual([solid, lit].map((m) => [m.depthWrite, m.stencilWrite, m.blendDst === THREE.SrcColorFactor, "part" in m.uniforms]), [[false, true, true, false], [false, false, false, false]]);
+  assert.equal(lit.uniforms.time.value, 1.5);
+  assert.ok(0 < OUTLINES.lit && OUTLINES.solid < UNDER);
+});
+
 test("of too many lights the strongest count", () => {
   const u = lampUniforms();
   const lamp = (x, red) => Float32Array.from({ length: 16 }, (_, i) => ({ 0: x, 3: 10, 4: red, 9: 1, 13: -2, 14: -2 })[i] ?? 0);
@@ -370,7 +400,7 @@ test("models and cables give their memory back", () => {
   assert.equal(pieces.count, 2);
   const cable = new Cable(renderer({ draws: "cables" }), surface(), () => null, lampUniforms());
   const buffers = freed(cable.mesh.geometry);
-  const b = { ...batch(1, [], {}, STRIP), values: new Float32Array(55), lies: [1, 1, 0, 0] };
+  const b = { ...batch(1, [], {}, STRIP), values: new Float32Array(65), lies: [1, 1, 0, 0] };
   cable.show(b);
   cable.show(b);
   assert.equal(buffers.count, 2, "each frame's before the next");

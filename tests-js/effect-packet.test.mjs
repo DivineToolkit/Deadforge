@@ -7,7 +7,7 @@ const none = { models: [], cables: [], lights: [], decals: [] };
 const [RECORD_FLOATS, RECORD_BYTES, POSITION_AT, COLOR_AT] = [SPRITE.floats, SPRITE.floats * 4, SPRITE.places[0], SPRITE.colors[0] * 4];
 
 // Written by the tests of `crates/dl-effect`.
-const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v11.bin", import.meta.url));
+const file = readFileSync(new URL("../crates/dl-effect/fixtures/packet-v12.bin", import.meta.url));
 const fixture = () => file.buffer.slice(file.byteOffset, file.byteOffset + file.length);
 
 test("the page reads the frames the backend packs", () => {
@@ -100,7 +100,7 @@ test("the page reads models and cables where the backend puts them", () => {
   const [i] = f.models[0].items;
   assert.deepEqual([i.model, i.piece, i.surface, i.in_turn, i.matrix[0], i.matrix[11], [...i.tint], [...i.around]], [1, 2, 3, true, 100, 111, [0.25, 0.5, 0.75, 1], [50, 60, 70, 8]]);
   assert.deepEqual([i.bones, f.models[0].bones.length, f.models[0].bones[0], f.models[0].bones[15]], [2, 16, 0.5, 407]);
-  assert.deepEqual([...i.values], Array.from({ length: 55 }, (_, k) => k));
+  assert.deepEqual([...i.values], Array.from({ length: 65 }, (_, k) => k));
   const [c] = f.cables;
   assert.deepEqual([[...c.lies], c.values[54], c.count, c.floats[STRIP.places[0]]], [[2, 0.5, 0.25, 0.75], 54, 1, 2]);
   assert.deepEqual([f.lights[0].lamps[0][0], f.lights[0].lamps[0][15], f.decals[0].marks[0].decal, f.decals[0].marks[0].values[27]], [200, 215, 4, 327]);

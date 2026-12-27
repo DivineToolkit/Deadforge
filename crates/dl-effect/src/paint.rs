@@ -3,12 +3,13 @@
 use s2_material::expr::{attribute_hash, evaluate, matrix_color_tint3, param_of, Context, ParamValue, Slot, Want};
 use s2_material::{Kind, Material, Value};
 
-use crate::info::{Alpha, Surface};
+use crate::info::{Alpha, Jitter, ModelOutline, Surface, Wave};
 
 /// Floats of one [`Paint::values`]: the tint's three rows, contrast, saturation and brightness, the strength of the
 /// particle's colour, the glow's tint, scale and share of the colour under it, its tint, range and exponent towards the
-/// middle, where the alpha is cut, the opacity, the gain, the power by the angle, and two rows for each [`Flow`].
-pub(crate) const VALUES: usize = 55;
+/// middle, where the alpha is cut, the opacity, the gain, the power by the angle, two rows for each [`Flow`], and of the details how
+/// strong they are, their tint and two rows.
+pub(crate) const VALUES: usize = 65;
 
 /// A number of the shader: its name, what it is when the material has none, and the bounds the engine keeps it in.
 pub(crate) type Number = (&'static str, [f32; 4], [f32; 2]);
@@ -70,18 +71,50 @@ const FLOWS: [Flow; 4] = [
     ],
 ];
 
+const DETAIL: Number = ("g_flDetailBlendFactor1", all(1.0), [0.0, 1.0]);
+const DETAIL_TINT: Number = ("g_vDetailColorTint1", all(1.0), FREE);
+const DETAIL_PLACE: [Number; 3] =
+    [("g_vDetailTexCoordScale1", all(1.0), SCALE), ("g_flDetailTexCoordRotation1", all(0.0), TURN), ("g_vDetailTexCoordOffset1", all(0.0), OFFSET)];
+
+const EDGE: Number = ("g_flOverrideNprOutlineThickness1", all(0.2), [0.0, 2.0]);
+/// How wide an outline is when the material does not say.
+const EDGE_WIDTH: f32 = 0.1;
+const SOLID_TINT: Number = ("g_vSolidOutlineTint1", all(0.1), FREE);
+const SOLID_PAINT: Number = ("g_fSolidOutlineVertexColorTint1", all(0.0), [0.0, 1.0]);
+
+const STRONG: [f32; 2] = [0.0, 64.0];
+const FAST: [f32; 2] = [0.0, 40.0];
+const OFTEN: [f32; 2] = [-0.5, 0.5];
+const JITTER_EVERY: Number = ("g_flJitterQuantizeTime1", all(0.0), FREE);
+const JITTER_STEPS: Number = ("g_flJitterQuantizeDisplacement1", all(0.0), FREE);
+const JITTER_ADDED: Number = ("g_vJitterExpression1", all(0.0), [-1024.0, 1024.0]);
+/// How often, how fast, and how far along x, y and z.
+const WAVES: [[Number; 5]; 2] = [
+    [
+        ("g_vJitterFrequenciesA1", [0.02, 0.04, 0.08, 0.0], OFTEN),
+        ("g_flJitterSpeedA1", all(10.0), FAST),
+        ("g_vJitterAmplitudesXA1", [4.0, 0.0, 0.0, 0.0], STRONG),
+        ("g_vJitterAmplitudesYA1", [0.0, 4.0, 0.0, 0.0], STRONG),
+        ("g_vJitterAmplitudesZA1", [0.0, 0.0, 4.0, 0.0], STRONG),
+    ],
+    [
+        ("g_vJitterFrequenciesB1", [0.05, 0.09, 0.17, 0.0], OFTEN),
+        ("g_flJitterSpeedB1", all(7.0), FAST),
+        ("g_vJitterAmplitudesXB1", all(0.0), STRONG),
+        ("g_vJitterAmplitudesYB1", all(0.0), STRONG),
+        ("g_vJitterAmplitudesZB1", all(0.0), STRONG),
+    ],
+];
+const SHAKES_ALIKE: &str = "its surface does not shake more or less over time";
+
 /// What the page does not do for a feature that is on.
-const LEFT_OUT: [(&str, &str); 10] = [
-    ("F_JITTER_VERTICES", "its surface does not shake"),
+const LEFT_OUT: [(&str, &str); 6] = [
     ("F_GLASS", "it does not bend what is behind it"),
-    ("F_CLOAK", "it does not bend what is behind it"),
-    ("F_DETAIL", "its texture of details is not drawn"),
+    ("F_CLOAK", "the game can cloak it, and then it bends what is behind it"),
     ("F_SHEEN", "its sheen is not drawn"),
     ("F_FRESNEL_GLOW", "the glow at its edges is not drawn"),
-    ("F_SOLID_COLOR_OUTLINE", "its outline is not drawn"),
-    ("F_OVERRIDE_NPR_OUTLINE", "its outline is not drawn"),
     ("F_SECONDARY_UV", "it lies as its first set of texture coordinates says"),
-    ("F_USE_STATUS_EFFECTS_PROXY", "it does not change into its other colour"),
+    ("F_USE_STATUS_EFFECTS_PROXY", "the game can give it another colour while something works on the hero"),
 ];
 
 /// A parameter as the engine holds it.
@@ -178,16 +211,23 @@ impl Paint {
         let glows = on("F_SELF_ILLUM") || cable;
         let two = on("F_ADVANCED_TRANSLUCENCY") && alpha != Alpha::None;
         let mut slot = |used: bool, name: &str| used.then(|| paint.texture(name)).flatten().and_then(|t| texture(&t));
-        let [colour, other, mask, glow] = [
+        let shakes = int("F_JITTER_VERTICES").filter(|v| *v > 0 && !cable);
+        // The rule of the shader's own attributes.
+        let outlined = npr && !["F_DISABLE_NPR_OUTLINE", "F_TRANSLUCENT", "F_UNLIT", "F_CLOAK", "F_GLASS"].iter().any(|f| on(f));
+        let textures = [
             (true, "g_tColor"),
             (two, "g_tAltTranslucency"),
             (!cable, if npr { "g_tTintMaskRimLightMask" } else { "g_tTintMask" }),
             (glows && !cable, "g_tSelfIllumMask"),
+            (outlined, "g_tNprOutlineMask"),
+            (on("F_DETAIL") && !cable, "g_tDetail"),
+            (on("F_DETAIL") && !cable, "g_tMasks1"),
+            (shakes.is_some(), "g_tJitterMask"),
         ]
         .map(|(used, name)| slot(used, name));
         let surface = Surface {
             name: name.to_owned(),
-            textures: [colour, other, mask, glow],
+            textures,
             mean: [0.0; 3],
             alpha,
             additive: on("F_ADDITIVE_BLEND"),
@@ -202,13 +242,36 @@ impl Paint {
             particle_first: int("g_bApplyTintToVertexColors1").is_some_and(|v| v != 0),
             painted: on("F_VERTEX_COLOR") || on("F_PAINT_VERTEX_COLORS"),
             levels: false,
+            details: textures[5].map(|_| int("g_nDetailBlendMode1").unwrap_or(0)),
+            outline: outlined.then(|| paint.outline(on("F_SOLID_COLOR_OUTLINE"), on("F_OVERRIDE_NPR_OUTLINE"))),
+            jitter: shakes.map(|mode| paint.jitter(mode == 1)),
             left_out: LEFT_OUT.iter().filter(|(f, _)| on(f)).map(|(_, why)| (*why).into()).collect(),
         };
+        let mut surface = surface;
+        if shakes.is_some() && jitter().any(|n| paint.param(n.0).is_some_and(|p| p.code.is_some())) {
+            surface.left_out.push(SHAKES_ALIKE.into());
+        }
         let levels = paint.param(LEVELS.0).is_some_and(|p| p.code.is_some() || paint.number(LEVELS, &[], 0.0)[..3] != [1.0; 3]);
         if paint.is_still() {
             paint.fixed = Some(paint.work_out(&[], 0.0));
         }
         Ok((paint, Surface { levels, ..surface }))
+    }
+
+    fn outline(&self, solid: bool, wide: bool) -> ModelOutline {
+        let get = |n| self.number(n, &[], 0.0);
+        let [r, g, b, _] = get(SOLID_TINT);
+        ModelOutline { solid, width: if wide { get(EDGE)[0] } else { EDGE_WIDTH }, tint: [r, g, b].map(linear), painted: get(SOLID_PAINT)[0] }
+    }
+
+    fn jitter(&self, in_world: bool) -> Jitter {
+        let one = |n| self.number(n, &[], 0.0)[0];
+        let three = |n| {
+            let [x, y, z, _] = self.number(n, &[], 0.0);
+            [x, y, z]
+        };
+        let waves = WAVES.map(|[often, speed, x, y, z]| Wave { often: three(often), speed: one(speed), far: [x, y, z].map(three) });
+        Jitter { in_world, every: one(JITTER_EVERY), steps: one(JITTER_STEPS), added: three(JITTER_ADDED), waves }
     }
 
     fn param(&self, name: &str) -> Option<&Param> {
@@ -226,8 +289,25 @@ impl Paint {
 
     /// Whether nothing changes its numbers.
     fn is_still(&self) -> bool {
-        let numbers = [TINT, LEVELS, PARTICLE, GLOW_TINT, GLOW, GLOW_SHARE, EDGE_TINT, EDGE_RANGE, EDGE_POWER, CUT, OPACITY, GAIN, ANGLE, CABLE_GLOW];
-        let all = || numbers.iter().chain(FLOWS.iter().flatten());
+        let numbers = [
+            TINT,
+            LEVELS,
+            PARTICLE,
+            GLOW_TINT,
+            GLOW,
+            GLOW_SHARE,
+            EDGE_TINT,
+            EDGE_RANGE,
+            EDGE_POWER,
+            CUT,
+            OPACITY,
+            GAIN,
+            ANGLE,
+            CABLE_GLOW,
+            DETAIL,
+            DETAIL_TINT,
+        ];
+        let all = || numbers.iter().chain(FLOWS.iter().flatten()).chain(&DETAIL_PLACE);
         let scrolls = |f: &Flow| self.number(f[0], &[], 0.0)[..2] != [0.0; 2];
         all().filter_map(|n| self.param(n.0)).all(|p| p.code.is_none()) && !FLOWS.iter().any(scrolls)
     }
@@ -274,6 +354,11 @@ impl Paint {
         for f in FLOWS {
             out.extend(self.flow(f.map(get), time));
         }
+        let [r, g, b, _] = get(DETAIL_TINT);
+        out.push(one(DETAIL));
+        out.extend([r, g, b].map(linear));
+        let [scale, turn, offset] = DETAIL_PLACE.map(get);
+        out.extend(if self.placed { self.flow([[0.0; 4], [0.0; 4], scale, turn, offset], 0.0) } else { [scale[0], 0.0, 0.0, 0.0, scale[1], 0.0] });
         let mut all = [0.0; VALUES];
         all.iter_mut().zip(out).for_each(|(a, v)| *a = v);
         all
@@ -291,6 +376,11 @@ impl Paint {
         let ([a, b, x], [d, e, y]) = (row(scale[0], c, -s, offset[0]), row(scale[1], s, c, offset[1]));
         [a, b, x, d, e, y]
     }
+}
+
+/// Every number that says how a surface shakes.
+fn jitter() -> impl Iterator<Item = &'static Number> {
+    [&JITTER_EVERY, &JITTER_STEPS, &JITTER_ADDED].into_iter().chain(WAVES.iter().flatten())
 }
 
 /// Of an sRGB value; one past 0 to 1 is taken into it, as the engine's own function does.
@@ -319,6 +409,7 @@ mod tests {
         assert!(p.is_still());
         assert_eq!((v[15], v[19], v[28], v[29]), (1.0, 0.0, 1.0, 1.0));
         assert_eq!(v[31..37], [1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(v[55..], [1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
     }
 
     #[test]
@@ -329,6 +420,34 @@ mod tests {
         assert_eq!(v[19], 10.0);
         // Scaled about the middle: 2 * (0.5 - 0.5) + 0.5 + 2 * scrolled.
         assert_eq!(v[31..37], [2.0, 0.0, 0.5, 0.0, 2.0, 1.0]);
+    }
+
+    #[test]
+    fn details_are_scaled_about_the_corner_unless_the_textures_are_placed() {
+        let numbers = [("g_vDetailTexCoordScale1", [4.0, 2.0, 0.0, 0.0]), ("g_flDetailBlendFactor1", [3.0; 4]), ("g_vDetailColorTint1", [0.0, 0.5, 1.0, 0.0])];
+        let v = paint(false, &numbers).values(&[], 0.0);
+        assert_eq!((v[55], v[56], v[58]), (1.0, 0.0, 1.0));
+        assert!((v[57] - 0.214).abs() < 1e-3, "{}", v[57]);
+        assert_eq!(v[59..], [4.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
+        assert_eq!(paint(true, &numbers).values(&[], 0.0)[59..], [4.0, 0.0, -1.5, 0.0, 2.0, -0.5]);
+    }
+
+    #[test]
+    fn outlines_and_shaking_come_from_the_features() {
+        let read = |on: &[(&str, i64)]| Paint::read("m", &crate::testutil::material("pbr.vfx", on, &[]), |_| None).unwrap().1;
+        let npr = ("F_USE_NPR_LIGHTING", 1);
+        let of = |more: &[(&str, i64)]| read(&[&[npr], more].concat()).outline.map(|o| (o.solid, o.width));
+        assert_eq!(
+            [of(&[]), of(&[("F_SOLID_COLOR_OUTLINE", 1)]), of(&[("F_OVERRIDE_NPR_OUTLINE", 1)])],
+            [Some((false, 0.1)), Some((true, 0.1)), Some((false, 0.2))]
+        );
+        for off in ["F_DISABLE_NPR_OUTLINE", "F_TRANSLUCENT", "F_UNLIT", "F_CLOAK", "F_GLASS"] {
+            assert_eq!(of(&[(off, 1)]), None, "{off}");
+        }
+        assert!(read(&[]).outline.is_none() && read(&[]).jitter.is_none());
+        let j = [1, 2].map(|mode| read(&[("F_JITTER_VERTICES", mode)]).jitter.unwrap());
+        assert_eq!((j[0].in_world, j[1].in_world), (true, false));
+        assert_eq!((j[0].waves[0].often, j[0].waves[0].speed, j[0].waves[1].far), ([0.02, 0.04, 0.08], 10.0, [[0.0; 3]; 3]));
     }
 
     #[test]

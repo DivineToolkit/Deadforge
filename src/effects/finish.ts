@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { BLOOM_BLUR, BLOOM_JOIN, BLOOM_SOURCE, BLOOM_WEIGHTS, OUTPUT_FRAGMENT, OUTPUT_VERTEX } from "./shaders.ts";
 
-const target = (depthBuffer = false) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer, generateMipmaps: false });
+const target = (depthBuffer = false) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer, stencilBuffer: depthBuffer, generateMipmaps: false });
 type Level = { ready: THREE.WebGLRenderTarget; half: THREE.WebGLRenderTarget };
 
 export class Finish {

@@ -149,6 +149,12 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             left.sort_unstable();
             left.dedup();
             left.into_iter().for_each(|why| lower(p, PartState::About, why.clone()));
+            if surfaces().any(|s| s.outline.is_some()) {
+                lower(p, PartState::Unsure, "its outline is read from the game's code and was not compared with the game".into());
+                if own.in_turn {
+                    lower(p, PartState::Unsure, "whether it keeps its outline while it is put in order with sprites is not proven".into());
+                }
+            }
             if lit {
                 lower(p, PartState::About, "the light on it is only about right, without highlights, relief and shadows".into());
             }

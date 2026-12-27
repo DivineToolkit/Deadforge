@@ -1,18 +1,16 @@
 // Models that particles are drawn as, and cables: the game's model shader for what effects use of it.
 import * as THREE from "three";
-import type { RendererInfo, Surface } from "./info";
+import type { Jitter, RendererInfo, Surface, Vec3 } from "./info";
 import { BONE_VALUES, STRIP, SURFACE_VALUES, type CableBatch, type Item, type ModelBatch, type PiecePacket } from "./packet.ts";
 import { APART, LAMPS, type LampUniforms } from "./shaders.ts";
 
 /** Where the values of a surface begin; the order is that of `crates/dl-effect/src/paint.rs`. */
-export const SURFACE = { tint: 0, levels: 12, particle: 15, glowTint: 16, glow: 19, share: 20, edgeTint: 21, range: 24, exponent: 26, cut: 27, opacity: 28, gain: 29, angle: 30, flows: 31 } as const;
+export const SURFACE = { tint: 0, levels: 12, particle: 15, glowTint: 16, glow: 19, share: 20, edgeTint: 21, range: 24, exponent: 26, cut: 27, opacity: 28, gain: 29, angle: 30, flows: 31, detail: 55, detailTint: 56, detailFlow: 59 } as const;
 const v = (i: number) => `s[${i >> 2}].${"xyzw"[i & 3]}`;
 const v3 = (i: number) => `vec3(${v(i)}, ${v(i + 1)}, ${v(i + 2)})`;
 /** The place in the texture that flow `f` moves. */
-const flow = (f: number) => {
-  const at = SURFACE.flows + f * 6;
-  return `vec2(dot(${v3(at)}, vec3(uv, 1.0)), dot(${v3(at + 3)}, vec3(uv, 1.0)))`;
-};
+const flow = (f: number) => placed(SURFACE.flows + f * 6);
+const placed = (at: number) => `vec2(dot(${v3(at)}, vec3(uv, 1.0)), dot(${v3(at + 3)}, vec3(uv, 1.0)))`;
 
 /** Bones in one line of their texture, three texels each: the rows of a matrix. */
 export const BONES_ACROSS = 256;
@@ -36,6 +34,41 @@ export function boneRows(bones: Float32Array, out: Float32Array, at = 0) {
     out[at + 10] = size - two * (x * x + y * y);
     out[at + 11] = pz;
   }
+}
+
+const vec = (v: Vec3) => `vec3(${v.join(", ")})`;
+const num = (v: number) => `float(${v})`;
+
+/** Moves a place as the material shakes; `mask`: a texture says how much. */
+function shaking(j: Jitter, mask: boolean): string {
+  const waves = j.waves.filter((w) => w.far.flat().some(Boolean)).map(({ often, speed, far }) => `
+  x = fract(${vec(often.map(Math.abs) as Vec3)} * at + ${vec(often.map(Math.sign) as Vec3)} * t * ${num(speed)}) * 2.0 - 1.0;
+  w = x * x * (3.0 - 2.0 * abs(x)) - 0.5;
+  far += vec3(${far.map((f) => `dot(${vec(f)}, w)`).join(", ")});`);
+  return `uniform float time;
+${mask ? "uniform sampler2D map7;" : ""}
+vec3 shaken(vec3 at) {
+  float t = ${j.every ? `roundEven(time / ${num(j.every)}) * ${num(j.every)}` : "time"};
+  vec3 far = ${vec(j.added)}, x, w;${waves.join("")}
+${j.steps ? `  far = roundEven(far / ${num(j.steps)}) * ${num(j.steps)};\n` : ""}  return at + far${mask ? " * textureLod(map7, uv0, 0.0).r" : ""};
+}
+`;
+}
+
+/** `has`: which textures arrived. `outline`: the wider model behind it. */
+export function modelVertex(s: Surface, has: readonly boolean[], outline = false): string {
+  let code = MODEL_VERTEX;
+  const put = (before: string, line: string) => (code = code.replace(before, () => line + before));
+  if (s.jitter) {
+    put("void main() {", shaking(s.jitter, has[7]));
+    if (s.jitter.in_world) put("  mat3 m =", "  at = shaken(at);\n");
+    else put("  at = vec3(dot(", "  p.xyz = shaken(p.xyz);\n");
+  }
+  if (outline && s.outline) {
+    if (has[4]) put("void main() {", "uniform sampler2D map4;\n");
+    put("  uv = uv0;", `  at += normalize(faces) * ${num(s.outline.width)}${has[4] ? " * textureLod(map4, uv0, 0.0).r" : ""};\n`);
+  }
+  return code;
 }
 
 export const MODEL_VERTEX = `precision highp float;
@@ -108,11 +141,31 @@ void main() {
 
 const TWO: Record<number, string> = { 0: "a * second", 1: "clamp(a + second, 0.0, 1.0)", 2: "clamp(a - second, 0.0, 1.0)" };
 
-/** `has`: which of the four textures arrived. `veil`: seen through as the particle says, whatever the surface. `among`: drawn in
+/** What a lit outline's colour goes towards, and how far. */
+const [DARK, DARKER] = ["vec3(0.003035, 0.000304, 0.000304)", "0.74902"];
+
+/** What a solid outline multiplies onto what is behind it. */
+function solidOutline(s: Surface, has: readonly boolean[]): string {
+  const { tint, painted } = s.outline!;
+  return `precision highp float;
+uniform sampler2D map0, map4;
+uniform vec4 s[${Math.ceil(SURFACE_VALUES / 4)}];
+in vec2 uv;
+in vec4 painted, tint;
+out vec4 shown;
+void main() {
+${s.alpha === "cut" && has[0] ? `  if (texture(map0, ${flow(0)}).a * tint.a < ${v(SURFACE.cut)}) discard;\n` : ""}  vec3 c = ${vec(tint)} * mix(vec3(1.0), painted.rgb, ${num(painted)});
+  shown = vec4(${has[4] ? "mix(vec3(1.0), c, texture(map4, uv).r)" : "c"}, 1.0);
+}`;
+}
+
+/** `has`: which of the textures arrived. `veil`: seen through as the particle says, whatever the surface. `among`: drawn in
  * turn with the sprites. `apart`: it can lie over what bends the scene, which the game's shader for cables cannot. */
-export function surfaceFragment(s: Surface, has: readonly boolean[], { veil = false, among = false, apart = true } = {}): string {
+export function surfaceFragment(s: Surface, has: readonly boolean[], { veil = false, among = false, apart = true, outline = false } = {}): string {
+  if (outline && s.outline?.solid) return solidOutline(s, has);
   const clear = veil || s.alpha === "blend";
   const tinted = (k: string) => `c = mix(c, c * by.rgb, ${k} * ${v(SURFACE.particle)});`;
+  const details = s.details != null && has[5] && !outline;
   const [tint, particle] = [s.masks_tint ? "mask" : "1.0", s.masks_particle ? "mask" : "1.0"];
   const alpha = s.alpha === "none" ? "" : `  float a = ${has[0] ? `texture(map0, ${flow(s.two_alphas == null ? 0 : 1)}).a` : "1.0"};
 ${s.two_alphas == null || !has[1] ? "" : `  float second = texture(map1, ${flow(2)}).r;\n  a = ${TWO[s.two_alphas] ?? TWO[0]};`}
@@ -120,7 +173,7 @@ ${s.two_alphas == null || !has[1] ? "" : `  float second = texture(map1, ${flow(
   if (power != 0.0) a *= pow(max(power > 0.0 ? turned : 1.0 - turned, 0.001), abs(power));
   a *= by.a;`;
   return `precision highp float;
-uniform sampler2D map0, map1, map2, map3;
+uniform sampler2D map0, map1, map2, map3${s.details != null && has[5] ? ", map5, map6" : ""};
 uniform vec4 s[${Math.ceil(SURFACE_VALUES / 4)}];
 uniform vec3 eye, light, mean;
 in vec3 at, faces;
@@ -132,7 +185,7 @@ ${apart && (clear || among) ? APART : ""}
 void main() {
   vec4 by = tint${s.painted ? " * painted" : ""};
 ${s.alpha === "blend" ? "  // Where it is clear it still hides what is drawn after it.\n" : "  if (by.a <= 0.0) discard;\n"}  vec3 toEye = normalize(eye - at);
-  vec3 n = normalize(faces) * (gl_FrontFacing ? 1.0 : -1.0);
+  vec3 n = ${outline ? "toEye" : "normalize(faces) * (gl_FrontFacing ? 1.0 : -1.0)"};
 ${alpha}
 ${s.alpha === "cut" ? `  if (a < ${v(SURFACE.cut)}) discard;` : ""}
   vec3 c = ${has[0] ? `texture(map0, ${flow(0)}).rgb` : "vec3(1.0)"};
@@ -144,8 +197,13 @@ ${s.levels ? `  c = (c - mean) * ${v(12)} + mean;
   c = max((grey + (c - grey) * ${v(13)}) * ${v(14)}, vec3(0.0));` : ""}
   c = mix(c, vec3(dot(vec4(c, 1.0), vec4(${v3(0)}, ${v(3)})), dot(vec4(c, 1.0), vec4(${v3(4)}, ${v(7)})), dot(vec4(c, 1.0), vec4(${v3(8)}, ${v(11)}))), ${tint});
   ${s.particle_first ? "" : tinted(particle)}
+${details ? `  vec3 detail = texture(map5, ${placed(SURFACE.detailFlow)}).rgb * ${v3(SURFACE.detailTint)};
+  float much = ${v(SURFACE.detail)}${has[6] ? ` * texture(map6, ${flow(0)}).r` : ""};` : ""}
+  vec3 bare = c;
+${details && s.details === 0 ? "  c += detail * much;" : details && s.details === 2 ? "  c *= 1.0 + much * (2.0 * detail - 1.0);" : ""}
+${outline ? `  c = mix(c, ${DARK}, ${DARKER});` : ""}
 ${s.glows ? `  float where = ${has[3] ? `texture(map3, ${flow(3)}).r` : "1.0"}, scale = ${v(SURFACE.glow)};
-  vec3 glow = ${v3(SURFACE.glowTint)} * mix(vec3(1.0), c, ${v(SURFACE.share)});
+  vec3 glow = ${v3(SURFACE.glowTint)} * mix(vec3(1.0), bare, ${v(SURFACE.share)})${details && s.details === 1 ? " + detail * much" : ""};
   float edge = pow(max(dot(toEye, n), 0.0), ${v(SURFACE.exponent)}), wide = ${v(SURFACE.range + 1)} - ${v(SURFACE.range)};
   edge = clamp((edge - ${v(SURFACE.range)}) / (wide == 0.0 ? 1e-6 : wide), 0.0, 1.0);
   vec3 inner = mix(${v3(SURFACE.edgeTint)}, vec3(1.0), edge);
@@ -164,13 +222,15 @@ export type View = { clip: THREE.Matrix4; eye: THREE.Vector3 };
 type Pictures = (texture: number, srgb: boolean) => THREE.Texture | null;
 
 /** The material of a surface; `picture` gives a texture of the effect. */
-export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictures, lamps: LampUniforms, { first = false, veil = false, among = false, apart = true } = {}): THREE.RawShaderMaterial {
-  const maps = [0, 1, 2, 3].map((i) => (s.textures[i] == null ? null : picture(s.textures[i]!, i === 0)));
+export function surfaceMaterial(s: Surface, vertexShader: string | null, picture: Pictures, lamps: LampUniforms, { first = false, veil = false, among = false, apart = true, outline = false } = {}): THREE.RawShaderMaterial {
+  const maps = s.textures.map((t, i) => (t == null ? null : picture(t, i === 0 || i === 5)));
+  const has = maps.map(Boolean);
   const blend = veil || s.alpha === "blend";
-  return new THREE.RawShaderMaterial({
+  const material = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms: {
       ...lamps,
+      time: { value: 0 },
       ...Object.fromEntries(maps.map((value, i) => [`map${i}`, { value }])),
       s: { value: new Float32Array(Math.ceil(SURFACE_VALUES / 4) * 4) },
       rows: { value: new Float32Array(12) },
@@ -183,8 +243,8 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
       light: { value: new THREE.Vector3(1, 1, 1) },
       mean: { value: new THREE.Vector3(...s.mean) },
     },
-    vertexShader,
-    fragmentShader: surfaceFragment(s, maps.map(Boolean), { veil, among, apart }),
+    vertexShader: vertexShader ?? modelVertex(s, has, outline),
+    fragmentShader: surfaceFragment(s, has, { veil, among, apart, outline }),
     side: s.both_sides ? THREE.DoubleSide : THREE.FrontSide,
     // What hides others is otherwise drawn before every sprite.
     transparent: blend || among,
@@ -193,6 +253,19 @@ export function surfaceMaterial(s: Surface, vertexShader: string, picture: Pictu
     ...(!blend && { blending: THREE.NoBlending }),
     ...(blend && { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }),
   });
+  if (outline) line(material, !!s.outline?.solid);
+  return material;
+}
+
+/** Drawn after all that hides others, and part of the scene. */
+function line(m: THREE.RawShaderMaterial, solid: boolean) {
+  delete m.uniforms.part;
+  Object.assign(m, { side: THREE.BackSide, transparent: true, depthWrite: false });
+  // Each point is darkened once.
+  if (solid) Object.assign(m, {
+    blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    stencilWrite: true, stencilRef: 16, stencilFuncMask: 16, stencilWriteMask: 16, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
+  });
 }
 
 const values = (m: THREE.RawShaderMaterial, from: Float32Array) => (m.uniforms.s.value as Float32Array).set(from);
@@ -200,13 +273,15 @@ const values = (m: THREE.RawShaderMaterial, from: Float32Array) => (m.uniforms.s
 /** What a renderer draws, and its turn among the sprites, which not every model takes. */
 export type Turned = Pick<ModelBatch, "items" | "bones"> & { turn: number };
 
+/** The outlines of models. */
+export const OUTLINES = { lit: 0.5, solid: 0.6 } as const;
 /** Drawn after what hides others: sprites that multiply, models that begin farther away than the sprites, cables, the sprites in
  * their turns, nearer models. */
 export const [UNDER, BEHIND, CABLES, TURNS, BEFORE] = [1, 2, 3, 4, 1e6];
 
 type Shown = { item: Item; surface: Surface; turn: number; first: number };
-type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null; veil: THREE.RawShaderMaterial | null; among: THREE.RawShaderMaterial | null };
-const worn = (d: Dress) => [d.color, d.depth, d.veil, d.among].filter((m) => m != null);
+type Dress = { color: THREE.RawShaderMaterial; depth: THREE.RawShaderMaterial | null; veil: THREE.RawShaderMaterial | null; among: THREE.RawShaderMaterial | null; outline: THREE.RawShaderMaterial | null };
+const worn = (d: Dress) => [d.color, d.depth, d.veil, d.among, d.outline].filter((m) => m != null);
 const PLACE = new THREE.Matrix4();
 const fades = (i: Item) => i.tint[3] < 1;
 const isClear = ({ item, surface }: Shown) => fades(item) || surface.alpha === "blend";
@@ -240,7 +315,7 @@ export class Statues {
       return g;
     }));
     this.boxes = models.map((m) => (m ?? []).reduce((b, p) => b.union(new THREE.Box3().setFromArray(p.places)), new THREE.Box3()));
-    this.dress = surfaces.map((s) => ({ color: surfaceMaterial(s, MODEL_VERTEX, picture, lamps), depth: s.depth_first ? surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { first: true }) : null, veil: s.alpha === "blend" ? null : surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { veil: true }), among: s.alpha === "blend" ? null : surfaceMaterial(s, MODEL_VERTEX, picture, lamps, { among: true }) }));
+    this.dress = surfaces.map((s) => ({ color: surfaceMaterial(s, null, picture, lamps), depth: s.depth_first ? surfaceMaterial(s, null, picture, lamps, { first: true }) : null, veil: s.alpha === "blend" ? null : surfaceMaterial(s, null, picture, lamps, { veil: true }), among: s.alpha === "blend" ? null : surfaceMaterial(s, null, picture, lamps, { among: true }), outline: s.outline ? surfaceMaterial(s, null, picture, lamps, { outline: true }) : null }));
     this.group.matrixWorldAutoUpdate = false;
   }
 
@@ -248,7 +323,9 @@ export class Statues {
     for (const m of this.dress.flatMap(worn)) m.uniforms.light.value.set(...by);
   }
 
-  show(all: Turned[]) {
+  /** `time`: seconds into the effect. */
+  show(all: Turned[], time = 0) {
+    for (const m of this.dress.flatMap(worn)) m.uniforms.time.value = time;
     let before = 0;
     const starts = all.map(({ bones }) => (before += bones.length / BONE_VALUES) - bones.length / BONE_VALUES);
     this.items = all.flatMap(({ items, turn }, n) => items.flatMap((item) => {
@@ -286,6 +363,10 @@ export class Statues {
       this.draw(used++, order, item, first, (fades(item) && veil) || (item.in_turn && among) || color);
     };
     solid.forEach((i) => put(0, i));
+    for (const i of solid) {
+      const { outline } = this.dress[i.item.surface];
+      if (outline) this.draw(used++, i.surface.outline!.solid ? OUTLINES.solid : OUTLINES.lit, i.item, i.first, outline);
+    }
     inTurn.forEach((i) => put(TURNS + i.turn, i));
     apart.forEach((i) => put(i.far > sprites ? BEHIND : BEFORE, i));
     this.pool.forEach((m, i) => (m.visible = i < used));

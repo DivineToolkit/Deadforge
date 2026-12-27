@@ -122,8 +122,9 @@ pub enum Alpha {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Surface {
     pub name: String,
-    /// Indices into [`EffectInfo::textures`]: colour, second alpha, where the tint takes hold, where it glows.
-    pub textures: [Option<usize>; 4],
+    /// Indices into [`EffectInfo::textures`]: colour, second alpha, where the tint takes hold, where it glows, how wide its
+    /// outline is, its details, where they show, where it shakes.
+    pub textures: [Option<usize>; 8],
     /// The mean of the colour texture, linear; contrast turns about it.
     pub mean: [f32; 3],
     pub alpha: Alpha,
@@ -147,8 +148,45 @@ pub struct Surface {
     pub painted: bool,
     /// Contrast, saturation or brightness change it.
     pub levels: bool,
+    /// How its details are taken: 0 added, 1 added to the glow, 2 times two.
+    pub details: Option<i32>,
+    pub outline: Option<ModelOutline>,
+    pub jitter: Option<Jitter>,
     /// What the preview does not do, and the textures that are not there.
     pub left_out: Vec<String>,
+}
+
+/// A line round a model: its back, drawn a little larger.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ModelOutline {
+    /// Of one colour, multiplied onto what is behind it; else a darker colour of the model in its light.
+    pub solid: bool,
+    /// In inches.
+    pub width: f32,
+    /// Of a solid one, linear.
+    pub tint: [f32; 3],
+    /// How much the colours of the vertices count for a solid one.
+    pub painted: f32,
+}
+
+/// How a surface shakes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Jitter {
+    /// By its place in the world, else by that in the model.
+    pub in_world: bool,
+    /// Seconds from one move to the next, and the steps of how far it goes; 0 for none.
+    pub every: f32,
+    pub steps: f32,
+    pub added: [f32; 3],
+    pub waves: [Wave; 2],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Wave {
+    pub often: [f32; 3],
+    pub speed: f32,
+    /// How far along x, y and z, by the wave of each axis.
+    pub far: [[f32; 3]; 3],
 }
 
 /// A material that is laid on the floor.

@@ -97,7 +97,8 @@ export type RendererInfo = {
 /** The material of models and cables; what can change comes with each frame. */
 export type Surface = {
   name: string;
-  /** Indices into the textures: colour, second alpha, where the tint takes hold, where it glows. */
+  /** Indices into the textures: colour, second alpha, where the tint takes hold, where it glows, how wide its outline is, its
+   *  details, where they show, where it shakes. */
   textures: (number | null)[];
   /** The mean of its colour texture, linear. */
   mean: [number, number, number];
@@ -119,8 +120,16 @@ export type Surface = {
   painted: boolean;
   /** Contrast, saturation or brightness change it. */
   levels: boolean;
+  /** How its details are taken: 0 added, 1 added to the glow, 2 times two. */
+  details: number | null;
+  outline: SurfaceOutline | null;
+  jitter: Jitter | null;
   left_out: string[];
 };
+/** A model's back, drawn wider by `width` inches. `solid`: of one linear colour, multiplied onto what is behind it. */
+export type SurfaceOutline = { solid: boolean; width: number; tint: Vec3; painted: number };
+/** How a surface shakes, by its place in the world or in the model; `every` and `steps` are 0 for none. */
+export type Jitter = { in_world: boolean; every: number; steps: number; added: Vec3; waves: { often: Vec3; speed: number; far: [Vec3, Vec3, Vec3] }[] };
 /** A material that is laid on the floor. */
 export type Decal = {
   name: string;

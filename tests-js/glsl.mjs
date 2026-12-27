@@ -18,7 +18,7 @@ const BUILT_IN = {
   pow: (a, b) => each(Math.pow, a, b),
   step: (e, x) => each((e, x) => (x < e ? 0 : 1), e, x),
   smoothstep: (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); },
-  fract: (x) => each((x) => x - Math.floor(x), x), floor: (x) => each(Math.floor, x), abs: (x) => each(Math.abs, x),
+  fract: (x) => each((x) => x - Math.floor(x), x), floor: (x) => each(Math.floor, x), roundEven: (x) => each((x) => (Math.abs(x % 1) === 0.5 ? 2 * Math.round(x / 2) : Math.round(x)), x), abs: (x) => each(Math.abs, x),
   mod: (a, b) => a - b * Math.floor(a / b), max: (a, b) => each(Math.max, a, b), min: (a, b) => each(Math.min, a, b),
   clamp: (x, a, b) => each(clamp, x, a, b), sin: Math.sin, cos: Math.cos, radians: (x) => (x * Math.PI) / 180,
   dot, length: (a) => Math.hypot(...a), normalize: (a) => a.map((x) => x / Math.hypot(...a)),

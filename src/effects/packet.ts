@@ -1,6 +1,6 @@
 // The binary replies of `crates/dl-effect`: frames of records, textures and models. Little-endian, 4-byte aligned.
 
-const FRAMES = 0x42584644; // "DFXB"
+const FRAMES = 0x43584644; // "DFXC"
 const TEXTURE = 0x31544644; // "DFT1"
 const MODEL = 0x324d4644; // "DFM2"
 
@@ -34,7 +34,7 @@ export type Batch = {
   bytes: Uint8Array<ArrayBuffer>;
 };
 /** Floats a surface has for one piece or one cable; `SURFACE` in `solids.ts` names them. */
-export const SURFACE_VALUES = 55;
+export const SURFACE_VALUES = 65;
 /** One piece of one particle's model. */
 export type Item = {
   model: number;

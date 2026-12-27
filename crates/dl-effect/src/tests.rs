@@ -554,7 +554,7 @@ fn a_material_says_what_is_missing_of_it() {
     let (exact, whole) = cable(&[unlit], GLOW);
     assert!(exact && whole.state == PartState::Exact, "{whole:?}");
     // A picture that is not there, and what the page does not do.
-    for (ints, texture, says) in [(vec![unlit], "materials/gone.vtex", "materials/gone.vtex_c"), (vec![unlit, ("F_DETAIL", 1)], GLOW, "texture of details")] {
+    for (ints, texture, says) in [(vec![unlit], "materials/gone.vtex", "materials/gone.vtex_c"), (vec![unlit, ("F_SHEEN", 1)], GLOW, "sheen is not drawn")] {
         let (exact, part) = cable(&ints, texture);
         assert_eq!((exact, part.state), (false, PartState::About), "{part:?}");
         assert!(part.reasons.iter().any(|r| r.contains(says)), "{part:?}");

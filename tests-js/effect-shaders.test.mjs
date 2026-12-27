@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BLEND, LAMPS, ropeSteps, spriteFragment, spriteVertex, stripVertex } from "../src/effects/shaders.ts";
-import { MODEL_VERTEX } from "../src/effects/solids.ts";
+import { MODEL_VERTEX, modelVertex } from "../src/effects/solids.ts";
 import { run } from "./glsl.mjs";
 
 const near = (got, want, why) => got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 2e-4, `${why ?? ""} ${got} is not ${want}`));
@@ -465,6 +465,21 @@ test("a strip fades where it points at the camera, and by its size only when tol
 
 test("a rope has a power of two of steps", () => {
   assert.deepEqual([ropeSteps(1, 10, 1, [1, 128]), ropeSteps(9, 1, 1, [1, 128]), ropeSteps(0, 5, 1, [0, 128]), ropeSteps(1, 10, 1, [0, 3]), ropeSteps(0, 5, 1, [5, 999])], [16, 128, 1, 4, 8]);
+});
+
+test("a surface shakes in waves over its places, in steps when told", () => {
+  const wave = (often, speed, far) => ({ often, speed, far });
+  const none = wave([0, 0, 0], 0, [[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+  const jitter = { in_world: true, every: 0, steps: 0, added: [0, 0, 1], waves: [wave([0.125, -0.25, 0], 2, [[4, 0, 0], [0, 8, 0], [0, 0, 0]]), none] };
+  const shaken = (over, time, at) => {
+    const code = modelVertex({ jitter: { ...jitter, ...over }, outline: null }, []);
+    const own = code.slice(code.indexOf("uniform float time;"), code.indexOf("void main() {"));
+    return run(`in vec3 from;\nout vec3 to;\n${own}void main() {\n  to = shaken(from);\n}`, { from: at, time }).to;
+  };
+  const w = (v) => { const x = (v - Math.floor(v)) * 2 - 1; return x * x * (3 - 2 * Math.abs(x)) - 0.5; };
+  near(shaken({}, 0.3, [1, 2, 3]), [1 + 4 * w(0.125 + 0.6), 2 + 8 * w(0.5 - 0.6), 4]);
+  near(shaken({ every: 0.25 }, 0.3, [1, 2, 3]), [1 + 4 * w(0.125 + 0.5), 2 + 8 * w(0.5 - 0.5), 4]);
+  near(shaken({ steps: 2 }, 0.3, [1, 2, 3]).slice(0, 1), [1 + Math.round((4 * w(0.725)) / 2) * 2]);
 });
 
 test("colours painted on a model are taken as a picture's", () => {

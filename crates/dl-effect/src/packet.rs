@@ -23,7 +23,7 @@
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
-pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXB");
+pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXC");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
 pub const MODEL: u32 = u32::from_le_bytes(*b"DFM2");
 /// Floats a batch holds for its renderer.
