@@ -231,8 +231,9 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
     void Promise.all([load, models, full]).then(async ([textures, models, full]) => {
       const s = scene.current;
       if (!live || !s) return;
-      const p = new Player((from, count) => {
-        const camera = s.view();
+      let camera = s.view();
+      const p = new Player((from, count, again) => {
+        if (!again) camera = s.view();
         // Frames ahead of a paused one do not count: the one shown was not asked for with this camera.
         if (p.playing || from <= p.tick) asked.current = String(Object.values(camera));
         return fetchFrames(session, from, count, camera);

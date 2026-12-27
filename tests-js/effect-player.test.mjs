@@ -229,6 +229,28 @@ test("what costs too much to play again for another camera stays, and is said", 
   assert.ok(p.fault, "a backend that never gives one is at fault");
 });
 
+test("a view that keeps turning after a jump is no fault", async () => {
+  const b = backend();
+  let [turns, seen, sent, refused] = [0, 0, 0, 0];
+  const p = new Player((from, count, again) => {
+    if (!again) sent = ++turns;
+    if (sent === seen || from > 100) return b.fetch(from, count);
+    seen = sent;
+    refused++;
+    return Promise.resolve({ generation: 0, frames: [] });
+  });
+  p.playing = false;
+  for (let n = 1; n < 60; n++) {
+    p.seek(n);
+    await run(p, 0.1);
+    assert.deepEqual([p.frame.tick, p.stale, p.waits, p.fault], [n, true, false, null]);
+    p.refresh();
+    await run(p, 0.05);
+    assert.deepEqual([p.frame.tick, p.stale, p.fault], [n, true, null], "the picture and the note stay");
+  }
+  assert.ok(refused > 100);
+});
+
 test("an end that is found while it plays ends the time slider", async () => {
   const p = new Player(backend(7 * 60).fetch);
   await run(p, 0.5);

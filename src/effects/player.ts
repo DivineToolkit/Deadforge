@@ -2,11 +2,12 @@
 import type { Changed } from "./api";
 import type { Frame, FramePacket } from "./packet";
 
-export type Fetch = (from: number, count: number) => Promise<FramePacket>;
+/** `again`: with the same camera as the last time, which the backend then takes. */
+export type Fetch = (from: number, count: number, again: boolean) => Promise<FramePacket>;
 
 /** Seconds an ended effect stays empty before it starts over. */
 const REST = 0.5;
-/** Replies without a frame until that is a fault: the camera may move on meanwhile. */
+/** Replies without a frame until that is a fault. */
 const TRIES = 20;
 /** Requests open at the same time. */
 const OPEN = 2;
@@ -44,7 +45,7 @@ export class Player {
   private ready = new Map<number, Frame>();
   private next = 0;
   private open = 0;
-  /** Replies without a frame, one after the other. */
+  /** Replies without a frame since the last jump. */
   private empty = 0;
   private end = Infinity;
   /** Raised by everything that makes frames on their way useless. */
@@ -74,7 +75,7 @@ export class Player {
     this.turn++;
     this.at = this.next = Math.max(0, Math.round(tick));
     this.ready.clear();
-    this.open = this.rest = 0;
+    this.open = this.rest = this.empty = 0;
     this.end = Infinity;
     this.fresh = true;
     this.fault = null;
@@ -124,7 +125,7 @@ export class Player {
     if (this.waits || this.open) return;
     const [from, turn, count] = [this.tick, this.turn, this.ahead];
     this.open++;
-    this.fetch(from, count).then(
+    this.fetch(from, count, false).then(
       (p) => {
         if (turn !== this.turn) return;
         this.stale = !p.frames.length;
@@ -164,8 +165,10 @@ export class Player {
       if (this.playing && !this.fresh) this.measure(want, 0);
       return;
     }
-    if (this.fresh) this.fresh = false;
-    else if (this.playing) {
+    if (this.fresh) {
+      this.fresh = false;
+      this.empty = 0;
+    } else if (this.playing) {
       if (this.frame?.finished) {
         this.rest += seconds;
         if (this.loop && this.rest >= REST) this.seek(0);
@@ -204,7 +207,7 @@ export class Player {
       const [from, turn, count] = [this.next, this.turn, Math.ceil(ahead / OPEN)];
       this.next += count;
       this.open++;
-      this.fetch(from, count).then(
+      this.fetch(from, count, this.empty > 0).then(
         (p) => this.arrived(p, turn, from, from + count - 1),
         (e) => this.failed(e, turn),
       );
@@ -222,7 +225,6 @@ export class Player {
       this.next = Math.min(this.next, from);
       return;
     }
-    this.empty = 0;
     for (const f of p.frames) {
       this.ready.set(f.tick, f);
       if (!f.finished) continue;
