@@ -40,12 +40,14 @@ mod torn;
 
 use dl_images::material::{color_texture as material_color_texture, picture_textures as material_picture_textures};
 use dl_images::panorama;
-use dl_images::picture::{self, TexturePreview};
+use dl_images::picture::TexturePreview;
 use dl_model::{anim_graphs, anim_models, phys_add};
 use dl_preview::ModelSession;
 use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
 use effect_names::Omit;
+use error::AppError;
+use images::{Ask, Source};
 use particle_edit::{Recolor, VfxEdit};
 use s2_vpk::{Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
@@ -84,6 +86,8 @@ struct AppState {
     history: extra::History,
     /// Pictures and models of the game kept on disk, when the user wants that.
     cache: Arc<cache::Cache>,
+    /// Pictures already drawn that the page has not fetched yet.
+    drawn: images::Drawn,
     /// The page holds changes it has not applied yet (sliders).
     page_pending: std::sync::atomic::AtomicBool,
     /// Files in the addons folder this app backed up or wrote since it started.
@@ -495,24 +499,11 @@ fn list_dir(dir: String, game: Option<bool>, state: State<AppState>) -> Result<D
     })
 }
 
-/// Decode a `.vtex_c` from the open VPK into a PNG data URL for the preview pane.
+/// A `.vtex_c` of the open VPK for the preview pane.
 /// `async` so decoding runs on a worker thread, not the UI thread.
 #[tauri::command(async)]
-fn preview_texture(path: String, max_dim: Option<u32>, opaque: Option<bool>, state: State<AppState>) -> Result<TexturePreview, String> {
-    let v = view(&state)?;
-    if max_dim.is_some_and(|m| m <= 256) && opaque.unwrap_or(false) == cache::opaque(&path) {
-        if let Some((m, b)) = state.cache.picture(&path, v.layers(), &|p| edited(&v, p)) {
-            let data_url = images::data_url(&b);
-            return Ok(TexturePreview { width: m.0, height: m.1, source_width: m.2, source_height: m.3, data_url, sheet: m.4 });
-        }
-    }
-    let mut bytes = v.current(&path).map_err(|e| e.to_string())?;
-    // A material (a ground decal's): show its color texture.
-    if path.ends_with(".vmat_c") {
-        let tex = material_color_texture(&bytes).ok_or_else(|| format!("{path}: no color texture in this material"))?;
-        bytes = v.current(&tex).map_err(|e| format!("{tex}: {e}"))?;
-    }
-    Ok(picture::preview(&path, &bytes, max_dim.unwrap_or(2048), opaque == Some(true))?)
+fn preview_texture(path: String, max_dim: Option<u32>, opaque: Option<bool>, state: State<AppState>) -> Result<TexturePreview, AppError> {
+    Ask { source: Source::Mod, path, max: max_dim.unwrap_or(2048), opaque: opaque == Some(true) }.preview(&state)
 }
 
 #[derive(Serialize)]

@@ -843,7 +843,6 @@ dependencies = [
 name = "dl-images"
 version = "0.2.0"
 dependencies = [
- "base64 0.22.1",
  "crc32fast",
  "dl-data",
  "dl-preview",

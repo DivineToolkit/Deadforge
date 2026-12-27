@@ -1,13 +1,16 @@
 //! Pictures for the page, sent as bytes through the `df` scheme.
 
+use std::sync::Mutex;
+
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use dl_images::{picture, ImageError};
+use dl_images::picture::{self, TexturePreview};
+use dl_images::ImageError;
 use dl_workspace::{Blob, Kind, View};
 use tauri::http::{header, HeaderValue, Response, StatusCode};
 use tauri::{AppHandle, Manager, Runtime, State, UriSchemeResponder, Url};
 
 use super::error::AppError;
-use super::{cache, edited, extra, jobs, material_color_texture, AppState};
+use super::{cache, edited, extra, held, jobs, material_color_texture, AppState};
 
 pub const SCHEME: &str = "df";
 #[cfg(windows)]
@@ -99,19 +102,70 @@ impl Ask {
         Ok(format!("{:016x}", cache::fnv(made_of.as_bytes())))
     }
 
+    /// The small picture kept on disk, if there is one.
+    fn kept(&self, state: &AppState, v: &View) -> Option<(cache::PicMeta, Vec<u8>)> {
+        let small = self.source != Source::Below && self.max <= 256 && self.opaque == cache::opaque(&self.path);
+        small.then(|| state.cache.picture(&self.path, v.layers(), &|p| edited(v, p)))?
+    }
+
     fn draw(&self, state: &AppState, v: &View) -> Result<Vec<u8>, AppError> {
-        if self.source != Source::Below && self.max <= 256 && self.opaque == cache::opaque(&self.path) {
-            if let Some((_, kept)) = state.cache.picture(&self.path, v.layers(), &|p| edited(v, p)) {
-                return Ok(kept);
-            }
+        if let Some((_, b)) = self.kept(state, v) {
+            return Ok(b);
         }
         let bytes = self.file(v, &self.texture(v)?)?;
         picture::png(&self.path, &bytes, self.max, self.opaque).map_err(|e| self.broken(e))
     }
 
+    /// The picture's size, frames and URL. Drawn now, so what cannot be drawn is said here.
+    pub fn preview(&self, state: &AppState) -> Result<TexturePreview, AppError> {
+        let v = self.view(state)?;
+        let url = self.url(&v)?;
+        let (shown, png) = if let Some((m, b)) = self.kept(state, &v) {
+            (TexturePreview { width: m.0, height: m.1, source_width: m.2, source_height: m.3, data_url: url, sheet: m.4 }, b)
+        } else {
+            let bytes = self.file(&v, &self.texture(&v)?)?;
+            picture::preview(&self.path, &bytes, self.max, self.opaque, url).map_err(|e| self.broken(e))?
+        };
+        state.drawn.put(&shown.data_url, png);
+        Ok(shown)
+    }
+
+    /// The picture's URL, once it is drawn.
+    pub fn ready(&self, state: &AppState) -> Result<String, AppError> {
+        let v = self.view(state)?;
+        let url = self.url(&v)?;
+        state.drawn.put(&url, self.draw(state, &v)?);
+        Ok(url)
+    }
+
     /// The file is there but cannot be drawn.
     fn broken(&self, e: ImageError) -> AppError {
         AppError::internal(e.to_string()).because(&self.path)
+    }
+}
+
+/// Pictures a command drew, until the page fetches them; the oldest go first when they are too many.
+#[derive(Default)]
+pub struct Drawn(Mutex<Vec<(Ask, String, Vec<u8>)>>);
+
+impl Drawn {
+    /// How many bytes may wait, but for the newest picture.
+    const MOST: usize = 16 << 20;
+
+    fn put(&self, url: &str, picture: Vec<u8>) {
+        let Some((ask, version)) = Ask::read(url) else { return };
+        let mut all = held(&self.0);
+        all.retain(|(a, _, _)| *a != ask);
+        all.push((ask, version, picture));
+        while all.len() > 1 && all.iter().map(|(_, _, b)| b.len()).sum::<usize>() > Self::MOST {
+            all.remove(0);
+        }
+    }
+
+    fn take(&self, ask: &Ask, version: &str) -> Option<Vec<u8>> {
+        let mut all = held(&self.0);
+        let at = all.iter().position(|(a, v, _)| a == ask && v == version)?;
+        Some(all.remove(at).2)
     }
 }
 
@@ -137,8 +191,9 @@ pub fn data_url(picture: &[u8]) -> String {
 fn find(state: &AppState, url: &str) -> Result<(Vec<u8>, bool), AppError> {
     let (ask, version) = Ask::read(url).ok_or("not a picture")?;
     let v = ask.view(state)?;
-    let same = ask.version(&v)? == version;
-    Ok((ask.draw(state, &v)?, same))
+    let now = ask.version(&v)?;
+    let picture = state.drawn.take(&ask, &now).map_or_else(|| ask.draw(state, &v), Ok)?;
+    Ok((picture, now == version))
 }
 
 fn reply(status: StatusCode, kind: &'static str, keep: bool, body: Vec<u8>) -> Response<Vec<u8>> {
@@ -185,7 +240,7 @@ pub fn picture_url(path: String, max: u32, opaque: Option<bool>, state: State<Ap
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{held, view, TexEdit};
+    use crate::{view, TexEdit};
     use s2_vpk::{Layers, VpkArchive};
     use std::sync::Arc;
 
@@ -275,6 +330,28 @@ mod tests {
         assert_eq!(color(&answer(&state, &game)), [0, 0, 90, 255]);
         drop(other);
         let _ = std::fs::remove_dir_all(there);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_picture_drawn_by_a_command_waits_once_and_is_never_an_old_one() {
+        let (state, dir) = opened("drawn", [5, 6, 7, 255]);
+        let waiting = || held(&state.drawn.0).len();
+        let shown = ask(Source::Mod, TEX).preview(&state).unwrap();
+        assert_eq!((shown.width, shown.source_height, waiting()), (4, 2, 1));
+        assert_eq!(color(&answer(&state, &shown.data_url)), [5, 6, 7, 255]);
+        assert_eq!(waiting(), 0);
+        assert_eq!(color(&answer(&state, &shown.data_url)), [5, 6, 7, 255]);
+
+        let u = ask(Source::Mod, TEX).ready(&state).unwrap();
+        held(&state.store).tex_edits.insert(TEX.into(), TexEdit::new(vtex([200, 0, 0, 255]).into(), 0.0));
+        assert_eq!(color(&answer(&state, &u)), [200, 0, 0, 255]);
+
+        for n in 0..5 {
+            state.drawn.put(&Ask { max: n, ..ask(Source::Mod, TEX) }.url(&view(&state).unwrap()).unwrap(), vec![0; Drawn::MOST / 2]);
+        }
+        assert_eq!(waiting(), 2);
+        assert!(ask(Source::Mod, "a/bad.vtex_c").preview(&state).err().unwrap().to_string().starts_with("a/bad.vtex_c: "));
         let _ = std::fs::remove_dir_all(dir);
     }
 

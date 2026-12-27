@@ -1,11 +1,13 @@
 //! Getting things out: any files as a VPK of their own, mods of the library as files or one
 //! VPK, models with everything they use; and the cheap data behind thumbnails.
 
+use super::error::AppError;
+use super::images::{Ask, Source};
 use super::{effect, is_same_file, open_archive, view, view_of, AppState, VpkResolver};
 use dl_images::{picture, samples::Samples};
 use dl_preview::ModelSession;
 pub(crate) use dl_workspace::game_path;
-use dl_workspace::{Blob, Kind};
+use dl_workspace::Blob;
 use s2_vpk::VpkArchive;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
@@ -222,12 +224,11 @@ pub fn dir_samples(dir: String, game: Option<bool>, state: State<AppState>) -> R
     Ok(samples.into_map())
 }
 
-/// An image of the opened mod as a PNG (base64 data URL) at `max` size. `original` = without your changes.
+/// Where the page finds an image of the opened mod at `max` size. `original` = without your changes.
 #[tauri::command(async)]
-pub fn image_png(path: String, original: bool, max: Option<u32>, state: State<AppState>) -> Result<String, String> {
-    let v = view(&state)?;
-    let bytes = if original { v.below(Kind::Texture, &path) } else { v.current(&path) }.map_err(|e| e.to_string())?;
-    Ok(picture::url(&path, &bytes, max.unwrap_or(4096))?)
+pub fn image_png(path: String, original: bool, max: Option<u32>, state: State<AppState>) -> Result<String, AppError> {
+    let source = if original { Source::Below } else { Source::Mod };
+    Ask { source, path, max: max.unwrap_or(4096), opaque: false }.ready(&state)
 }
 
 /// Save one image as a PNG file.

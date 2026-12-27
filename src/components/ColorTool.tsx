@@ -8,6 +8,8 @@ export const isAdj = (a: Adj) => a.hue !== 0 || a.sat !== 100 || a.light !== 100
 /** The image with its colors changed, transparency kept. */
 export async function adjusted(url: string, a: Adj): Promise<HTMLCanvasElement> {
   const img = new Image();
+  // A canvas with a picture from elsewhere cannot be read without this.
+  img.crossOrigin = "anonymous";
   img.src = url;
   await img.decode();
   const c = document.createElement("canvas");
