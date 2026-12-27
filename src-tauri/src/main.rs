@@ -4098,6 +4098,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             extra::sounds_rename,
             extra::sounds_read,
             extra::hero_names,
+            previews::preview_place,
             select::select_heroes,
             select::select_text,
             select::hero_title_set,

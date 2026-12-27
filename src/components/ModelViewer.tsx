@@ -1,5 +1,6 @@
 import { characterShader } from "./characterShader";
 import { gameLight } from "./gameLight";
+import { reflectPlace } from "./place";
 import ShaderToggle, { useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
@@ -139,6 +140,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
     if (!raf) raf = requestAnimationFrame(render);
   };
   controls.addEventListener("change", requestRender);
+  const leavePlace = reflectPlace(renderer, scene, requestRender);
 
   const ro = new ResizeObserver(() => {
     const w = host.clientWidth;
@@ -486,6 +488,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
       (shadow.material as THREE.Material).dispose();
       shadowTex.dispose();
       envTex.dispose();
+      leavePlace();
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();

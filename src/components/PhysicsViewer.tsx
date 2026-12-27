@@ -5,6 +5,7 @@
 // This replays a single clip. Runtime graph blending and world interactions can still differ.
 import { characterShader } from "./characterShader";
 import { gameLight } from "./gameLight";
+import { reflectPlace } from "./place";
 import { useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import * as THREE from "three";
@@ -151,6 +152,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
   rim.position.set(-3, 2.5, -3.5);
   scene.add(rim);
   gameLight(renderer, scene, 0.95);
+  const leavePlace = reflectPlace(renderer, scene, () => {});
   const grid = new THREE.GridHelper(6, 30, 0x4a2f6e, 0x221c2e);
   (grid.material as THREE.Material).transparent = true;
   (grid.material as THREE.Material).opacity = 0.6;
@@ -1048,6 +1050,7 @@ function createSim(hostEl: HTMLElement, props: () => Props) {
       ro.disconnect();
       clear();
       controls.dispose();
+      leavePlace();
       renderer.dispose();
       renderer.domElement.remove();
     },

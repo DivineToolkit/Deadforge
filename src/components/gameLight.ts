@@ -1,4 +1,4 @@
-import { CustomToneMapping, DepthTexture, DoubleSide, Light, Material, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type Scene, type WebGLRenderer } from "three";
+import { CustomToneMapping, DepthTexture, DoubleSide, Light, Material, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type Scene, type Texture, type WebGLRenderer } from "three";
 import { CURVE } from "../effects/shaders.ts";
 
 /** How strong the preview's lights are under the game's curve, so that a lit grey looks as a film curve showed it. */
@@ -31,6 +31,8 @@ export const DEPTH_LAYER = 5;
 export const depth = { dfDepth: { value: null as DepthTexture | null }, dfLens: { value: new Matrix4() } };
 /** The size of the picture being drawn. */
 export const screen = { dfScreen: { value: new Vector2(1, 1) } };
+/** What stands around, for what shines; `dfPlaced` is 0 while there is only the light. */
+export const around = { dfPlace: { value: null as Texture | null }, dfPlaced: { value: 0 } };
 /** The most pixels of the picture that glass shows: everything opaque is drawn once more for it. */
 const GLASS_PIXELS = 1_400_000;
 
@@ -55,6 +57,8 @@ function measure(scene: Scene) {
   }
   scene.onBeforeRender = (renderer: WebGLRenderer, _: unknown, camera: Camera) => {
     if (busy) return;
+    around.dfPlace.value = scene.userData.place ?? null;
+    around.dfPlaced.value = scene.userData.place ? 1 : 0;
     const size = renderer.getDrawingBufferSize(screen.dfScreen.value);
     // On a camera that is not one of several, three takes only the size of that picture from here.
     const small = Math.min(1, Math.sqrt(GLASS_PIXELS / (size.x * size.y)));

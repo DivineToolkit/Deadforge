@@ -142,7 +142,20 @@ test("glass colours what lies behind it and gets its own way back", async () => 
 
 test("reflections are as bright as the light around a character", async () => {
   const { shader } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {});
-  assert.match(shader.fragmentShader, /indirectSpecular \*= dfAll \/ max\(dot\(iblIrradiance, .*\) \* RECIPROCAL_PI, 1e-4\)/);
+  assert.match(shader.fragmentShader, /vec3 dfBlurred = iblIrradiance \* RECIPROCAL_PI;/);
+  assert.match(shader.fragmentShader, /indirectSpecular \*= dfAll \/ max\(dot\(dfBlurred, .*\), 1e-4\)/);
+});
+
+test("the place around is reflected once it is there", async () => {
+  const { shader } = await compiled({ F_USE_NPR_LIGHTING: 1 }, {}, {});
+  const at = text => shader.fragmentShader.indexOf(text);
+  assert.ok(at("#include <envmap_physical_pars_fragment>") < at("#define getIBLRadiance dfRadiance") && at("#define getIBLRadiance dfRadiance") < at("#include <lights_fragment_maps>"));
+  const { scene, picture } = measuring();
+  const seen = [];
+  picture(() => seen.push(shader.uniforms.dfPlaced.value));
+  scene.userData.place = new Texture();
+  picture(() => seen.push(shader.uniforms.dfPlaced.value, shader.uniforms.dfPlace.value));
+  assert.deepEqual(seen, [0, 1, scene.userData.place]);
 });
 
 test("glass bends and blurs as its material says", async () => {

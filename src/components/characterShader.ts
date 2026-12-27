@@ -2,7 +2,7 @@ import { BackSide, Color, CustomBlending, Material, Matrix3, Mesh, MeshBasicMate
 import type { MeshPhysicalMaterial } from "three";
 import type { GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { changes, moves, place, valueAt, type Code, type Flow } from "./materialMotion.ts";
-import { depth, DEPTH_LAYER, screen } from "./gameLight.ts";
+import { around, depth, DEPTH_LAYER, screen } from "./gameLight.ts";
 
 type Glow = {
   /** The texture of its mask, and of the colour without the glow when the shown one has it mixed in. */
@@ -224,10 +224,28 @@ const lights = (matte: boolean, through: string) => `
   reflectedLight.indirectDiffuse = dfAll * mix(vec3(1.0), dfDim * dfOpen, ${num(PLAIN)}) * material.diffuseColor;
   ${matte ? "reflectedLight.directSpecular *= dfShine;\n  reflectedLight.indirectSpecular *= dfShine;" : ""}
   // What the place reflects is as bright as the light around the character, whatever the place is.
-  reflectedLight.indirectSpecular *= dfAll / max(dot(iblIrradiance, vec3(0.2125, 0.7154, 0.0721)) * RECIPROCAL_PI, 1e-4);
+  vec3 dfBlurred = iblIrradiance * RECIPROCAL_PI;
+  #if defined(USE_ENVMAP) && defined(ENVMAP_TYPE_CUBE_UV)
+    if (dfPlaced != 0.0) dfBlurred = textureCubeUV(dfPlace, inverseTransformDirection(normal, viewMatrix), 1.0).rgb * envMapIntensity;
+  #endif
+  reflectedLight.indirectSpecular *= dfAll / max(dot(dfBlurred, vec3(0.2125, 0.7154, 0.0721)), 1e-4);
 `;
 
-const tone = (fragment: string) => fragment.replace("#include <lights_physical_pars_fragment>",
+// Shiny surfaces show the place itself; the light all around stays the studio's.
+const MIRROR = `
+  #if defined(USE_ENVMAP) && defined(ENVMAP_TYPE_CUBE_UV)
+    uniform sampler2D dfPlace;
+    uniform float dfPlaced;
+    vec3 dfRadiance(const in vec3 view, const in vec3 face, const in float roughness) {
+      if (dfPlaced == 0.0) return getIBLRadiance(view, face, roughness);
+      vec3 way = normalize(mix(reflect(-view, face), face, roughness * roughness));
+      return textureCubeUV(dfPlace, inverseTransformDirection(way, viewMatrix), roughness).rgb * envMapIntensity;
+    }
+    #define getIBLRadiance dfRadiance
+  #endif
+`;
+
+const tone = (fragment: string) => fragment.replace("#include <envmap_physical_pars_fragment>", `#include <envmap_physical_pars_fragment>\n${MIRROR}`).replace("#include <lights_physical_pars_fragment>",
   `#include <lights_physical_pars_fragment>\n${TONES}\n#undef RE_Direct\n#define RE_Direct dfDirect\n`);
 
 // Keep the glTF material's normal maps, skinning, alpha test, AO, metallic response
@@ -241,9 +259,9 @@ function shade(mat: MeshStandardMaterial, params: SourceMaterial, maps: Maps) {
   const throughMap = maps.g_tNprTransmissiveColor;
   const glass = !!(mat as MeshPhysicalMaterial).transmission;
   const glassMap = maps.g_tGlass;
-  mat.customProgramCacheKey = () => 'deadlock-v3-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
+  mat.customProgramCacheKey = () => 'deadlock-v4-' + [rimMap, throughMap, matte, glass, glassMap].map(v => Number(!!v)).join("");
   mat.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, depth, screen, {
+    Object.assign(shader.uniforms, depth, screen, around, {
       dfRim: { value: rim }, dfRimMap: { value: rimMap }, dfThroughMap: { value: throughMap }, dfGlassMap: { value: glassMap },
       dfSeen: { value: new Vector4(...(vectors["seen through"] ?? [0, 0, 0, 0])) },
     });

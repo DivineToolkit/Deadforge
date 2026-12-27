@@ -3,7 +3,39 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
+use s2_texture::{Pixels, Texture};
+use s2_vpk::VpkArchive;
+use tauri::ipc::Response;
+
 use super::held;
+
+/// Where the game tries out its heroes, and what a camera in the middle of it sees.
+const PLACE: &str = "maps/hero_testing.vpk";
+const PLACE_AROUND: &str = "maps/hero_testing/cubemaps/env_cubemap_array.vtex_c";
+const PLACE_SIDE: u32 = 256;
+
+/// The six sides of the place that models reflect, as half floats. Empty where the game has none.
+#[tauri::command(async)]
+pub fn preview_place() -> Response {
+    let around = super::extra::game_pak().and_then(|p| place(&VpkArchive::open(p.parent()?.join(PLACE)).ok()?));
+    Response::new(around.unwrap_or_default())
+}
+
+fn place(map: &VpkArchive) -> Option<Vec<u8>> {
+    let file = map.read(map.get(PLACE_AROUND)?).ok()?;
+    let texture = Texture::parse(&file).ok()?;
+    let mut out = Vec::new();
+    for side in 0..6 {
+        match texture.decode(0, side).ok()? {
+            i if (i.width, i.height) != (PLACE_SIDE, PLACE_SIDE) => return None,
+            i => match i.pixels {
+                Pixels::Rgba16F(p) => out.extend(p.into_iter().flat_map(u16::to_le_bytes)),
+                _ => return None,
+            },
+        }
+    }
+    Some(out)
+}
 
 /// How many are kept.
 const KEPT: usize = 4;
