@@ -110,6 +110,7 @@ const GENERAL = [
   "the box round the model is the one things collide with in the game, and here the one it is seen by",
   "sprites show the angle in the frame after the one it is made in",
   "the class is not implemented",
+  "the light style by which it flickers has to be given",
   "the object's scale is taken as its absolute one",
   "the preview does not draw this yet",
   "the preview does not run this class yet",
@@ -155,7 +156,7 @@ test("the rules and the sentences of the backend still fit", (t) => {
   const app = texts(read("../crates/dl-effect/src/", ["tests.rs", "testutil.rs", "driving.rs", "written.rs", "settings.rs", "session.rs", "texture.rs", "tree.rs"]), /"((?:[^"\\\n]|\\.)*)"/g).filter((t) => t.trim().split(" ").length > 3);
   const toolkit = read(sim);
   const shown = toolkit.match(/impl fmt::Display for Reason \{[^]*?\n\}/)[0];
-  const engine = [...texts(shown, /(?:write_str\(|write!\(f, )"([^"]+)"/g), ...texts(toolkit, /Unproven\(\s*"([^"]+)"/g), ...texts(toolkit, /Unseen\(\s*"([^"]+)"/g), ...texts(toolkit, /unproven\.push\(\s*"([^"]+)"/g)];
+  const engine = [...texts(shown, /(?:write_str\(|write!\(f, )"([^"]+)"/g), ...texts(toolkit, /Unproven\(\s*"([^"]+)"/g), ...texts(toolkit, /Unseen\(\s*"([^"]+)"/g), ...texts(toolkit, /unproven\.push\(\s*"([^"]+)"/g), ...texts(toolkit, /const IN_\w+: &str = "([^"]+)"/g)];
   const all = [...new Set([...app, ...engine])];
   for (const [rule] of RULES) for (const part of rule.source.split("|")) assert.ok(all.some((t) => new RegExp(part).test(t)), `nobody says ${part}`);
   assert.deepEqual(all.filter((t) => !RULES.some(([rule]) => rule.test(t))).sort(), [...GENERAL, ...NO_REASON].sort(), "a new sentence needs a rule, or a line above");

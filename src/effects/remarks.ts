@@ -37,6 +37,7 @@ export const RULES: Rule[] = [
   [/it goes by the camera/, "maybe", "It changes with where you look from. In the game a player looks from somewhere else."],
   [/here nothing hides that point/, "maybe", "In the game part of it gets weaker when something hides the point it watches. Here that point is always seen."],
   [/the wind of a map is not here/, "maybe", "Wind on a map can push its particles. There is none here."],
+  [/the air in the map's fog/, "maybe", "In the fog of a map its light also brightens the air. There is no fog here."],
   [OUTLINE, "maybe", "Its outline was not compared with the game."],
   [/texture of details is read|surface shakes is read/, "maybe", "Its fine surface pattern or its shaking was not compared with the game."],
   [/put in order by the box/, "maybe", "Where its model is seen through, another layer may lie on top once the model moves."],
