@@ -335,3 +335,25 @@ fn effects_that_measure_or_follow_their_models() {
         open(&format!("particles/abilities/{name}.vpcf_c"));
     }
 }
+
+#[test]
+#[ignore = "reads every effect of the installed game"]
+fn the_index_says_how_emitters_look() {
+    let (files, _) = game();
+    let paths: Vec<String> = files.0[0].entries().iter().map(|e| e.path().to_string()).filter(|p| p.ends_with(".vpcf_c")).collect();
+    let start = Instant::now();
+    let read = dl_effect::read_entries(&paths, &*files);
+    let read_for = start.elapsed();
+    let i = dl_effect::Index::new(paths.into_iter().zip(read).collect());
+    let all = start.elapsed();
+    let count = |is: &dyn Fn(&dl_effect::Look) -> bool| i.files.iter().filter(|f| is(&f.look)).count();
+    let distinct = i.files.iter().enumerate().filter(|(n, f)| f.alike as usize == *n).count();
+    let anywhere = count(&|l| l.points.is_empty());
+    println!(
+        "{} files, {distinct} different, {anywhere} need no point, {} draw, {} glow, {read_for:?} read, {all:?} in all",
+        i.files.len(),
+        count(&|l| !l.kinds.is_empty()),
+        count(&|l| l.glows)
+    );
+    assert!(distinct > 1000 && anywhere > 1000);
+}

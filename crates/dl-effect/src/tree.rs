@@ -1,13 +1,15 @@
 //! Effects among others: the systems below one, and what every effect of the game is made of.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use s2_particle::{List, ParticleFile};
+use s2_resource::FourCC;
 use serde::Serialize;
 
 use crate::info::{Child, Counts, PartState, Plays};
+use crate::look::{self, Look};
 use crate::open::{child, judge_drawing, lower, mark_undrawn, DARK};
 use crate::sim::Program;
 use crate::Files;
@@ -23,6 +25,7 @@ pub struct Node {
     pub counts: Counts,
     /// Classes of its renderers.
     pub draws: Vec<String>,
+    pub look: Look,
     /// This system with everything below it.
     pub plays: Plays,
     pub children: Vec<Node>,
@@ -36,6 +39,11 @@ struct Glance {
     /// `None` when nothing is missing and nothing is drawn: it only starts others.
     plays: Option<Plays>,
     children: Vec<Child>,
+    look: Look,
+    /// The control points it sets for itself or for those it starts.
+    sets: BTreeSet<u8>,
+    /// The same for files that hold the same.
+    alike: [u8; 32],
 }
 
 fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
@@ -64,7 +72,9 @@ fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
         (_, false) => Some(Plays::Nothing),
     };
     let classes = lists.iter().flat_map(|l| &l.parts).map(|p| p.class.clone()).collect();
-    Ok(Glance { counts, classes, draws, plays, children: file.system().children().iter().map(|c| child(c, files)).collect() })
+    let (look, sets) = look::of(&file, &program);
+    let alike = blake3::hash(file.block(FourCC::DATA).unwrap_or_default()).into();
+    Ok(Glance { counts, classes, draws, plays, look, sets, alike, children: file.system().children().iter().map(|c| child(c, files)).collect() })
 }
 
 /// What a system and those it starts make together.
@@ -90,7 +100,14 @@ pub fn tree(path: &str, files: &dyn Files) -> Result<Node, String> {
 
 fn node(at: Child, files: &dyn Files, above: &mut Vec<String>, left: &mut usize) -> (Node, Option<Plays>) {
     *left = left.saturating_sub(1);
-    let gone = |at: Child| Node { at: Child { found: false, ..at }, counts: Counts::default(), draws: Vec::new(), plays: Plays::Nothing, children: Vec::new() };
+    let gone = |at: Child| Node {
+        at: Child { found: false, ..at },
+        counts: Counts::default(),
+        draws: Vec::new(),
+        look: Look::default(),
+        plays: Plays::Nothing,
+        children: Vec::new(),
+    };
     if !at.found || above.contains(&at.path) || *left == 0 {
         return (gone(at), Some(Plays::Nothing));
     }
@@ -99,8 +116,17 @@ fn node(at: Child, files: &dyn Files, above: &mut Vec<String>, left: &mut usize)
     let below: Vec<(Node, Option<Plays>)> = g.children.into_iter().map(|c| node(c, files, above, left)).collect();
     above.pop();
     let plays = together(g.plays, below.iter().filter(|(n, _)| !n.at.disabled).map(|(_, p)| *p));
-    let children = below.into_iter().map(|(n, _)| n).collect();
-    (Node { at, counts: g.counts, draws: g.draws, plays: plays.unwrap_or(Plays::Nothing), children }, plays)
+    let children: Vec<Node> = below.into_iter().map(|(n, _)| n).collect();
+    let mut look = g.look;
+    add_points(&mut look.points, &g.sets, children.iter().filter(|n| !n.at.disabled).flat_map(|n| &n.look.points));
+    (Node { at, counts: g.counts, draws: g.draws, look, plays: plays.unwrap_or(Plays::Nothing), children }, plays)
+}
+
+/// Adds what those below need and `sets` does not have.
+fn add_points<'a>(own: &mut Vec<u8>, sets: &BTreeSet<u8>, below: impl Iterator<Item = &'a u8>) {
+    own.extend(below.filter(|p| !sets.contains(p)));
+    own.sort_unstable();
+    own.dedup();
 }
 
 /// One effect of an [`Index`]; numbers stand for places in its lists.
@@ -110,18 +136,43 @@ pub struct Row {
     pub classes: Vec<u16>,
     pub children: Vec<u32>,
     pub plays: Plays,
+    /// `uses` is empty here: see `uses` beside it.
+    pub look: Look,
+    /// Places in [`Index::uses`].
+    pub uses: Vec<u32>,
+    /// The first file that holds the same as this one; itself when there is none before it.
+    pub alike: u32,
 }
 
 /// What effects are made of, to search in.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Index {
     pub classes: Vec<String>,
+    /// Textures, materials and models.
+    pub uses: Vec<String>,
     pub files: Vec<Row>,
 }
 
 /// One file read for an [`Index`]; `None` when it cannot be read.
 #[derive(Debug, Clone)]
-pub struct Entry(Option<(Vec<String>, Option<Plays>, Vec<String>)>);
+pub struct Entry(Option<Read>);
+
+#[derive(Debug, Clone)]
+struct Read {
+    classes: Vec<String>,
+    plays: Option<Plays>,
+    children: Vec<String>,
+    look: Look,
+    sets: BTreeSet<u8>,
+    alike: [u8; 32],
+}
+
+impl Read {
+    fn new(g: Glance) -> Read {
+        let children = g.children.into_iter().filter(|c| !c.disabled).map(|c| c.path).collect();
+        Read { classes: g.classes, plays: g.plays, children, look: g.look, sets: g.sets, alike: g.alike }
+    }
+}
 
 /// Reads `paths` on several threads, in their order.
 pub fn read_entries(paths: &[String], files: &dyn Files) -> Vec<Entry> {
@@ -131,7 +182,7 @@ pub fn read_entries(paths: &[String], files: &dyn Files) -> Vec<Entry> {
         let mut mine = Vec::new();
         while let Some((i, path)) = Some(next.fetch_add(1, Ordering::Relaxed)).and_then(|i| Some((i, paths.get(i)?))) {
             let read = glance(path, files).ok();
-            mine.push((i, Entry(read.map(|g| (g.classes, g.plays, g.children.into_iter().filter(|c| !c.disabled).map(|c| c.path).collect())))));
+            mine.push((i, Entry(read.map(Read::new))));
         }
         let mut done = done.lock().unwrap_or_else(|e| e.into_inner());
         for (i, e) in mine {
@@ -147,24 +198,55 @@ pub fn read_entries(paths: &[String], files: &dyn Files) -> Vec<Entry> {
 impl Index {
     pub fn new(all: Vec<(String, Entry)>) -> Index {
         let numbers: HashMap<&str, u32> = all.iter().enumerate().map(|(i, (p, _))| (p.as_str(), i as u32)).collect();
-        let names: BTreeMap<&str, ()> = all.iter().filter_map(|(_, e)| e.0.as_ref()).flat_map(|(c, ..)| c).map(|c| (c.as_str(), ())).collect();
-        let classes: Vec<&str> = names.into_keys().collect();
-        let mut rows = Vec::with_capacity(all.len());
-        let mut own = Vec::with_capacity(all.len());
-        for (path, Entry(e)) in &all {
-            let (mut used, plays, children) = e.as_ref().map_or((Vec::new(), Some(Plays::Nothing), Vec::new()), |(c, plays, kids)| {
-                let used = c.iter().filter_map(|c| classes.binary_search(&c.as_str()).ok().map(|i| i as u16)).collect();
-                (used, *plays, kids.iter().filter_map(|k| numbers.get(k.as_str()).copied()).collect())
-            });
-            used.sort_unstable();
-            used.dedup();
-            own.push(plays);
-            rows.push(Row { path: path.clone(), classes: used, children, plays: Plays::Nothing });
+        let read = || all.iter().filter_map(|(_, e)| e.0.as_ref());
+        let classes: Vec<&str> = read().flat_map(|r| &r.classes).map(String::as_str).collect::<BTreeSet<_>>().into_iter().collect();
+        let uses: Vec<&str> = read().flat_map(|r| &r.look.uses).map(String::as_str).collect::<BTreeSet<_>>().into_iter().collect();
+        let place = |of: &[&str], name: &String| of.binary_search(&name.as_str()).ok();
+        let (mut rows, mut own) = (Vec::with_capacity(all.len()), Vec::with_capacity(all.len()));
+        let mut first: HashMap<[u8; 32], u32> = HashMap::new();
+        for (i, (path, Entry(e))) in all.iter().enumerate() {
+            let mut row = Row {
+                path: path.clone(),
+                classes: Vec::new(),
+                children: Vec::new(),
+                plays: Plays::Nothing,
+                look: Look::default(),
+                uses: Vec::new(),
+                alike: i as u32,
+            };
+            own.push(e.as_ref().map_or(Some(Plays::Nothing), |r| r.plays));
+            if let Some(r) = e {
+                row.classes = r.classes.iter().filter_map(|c| place(&classes, c).map(|i| i as u16)).collect();
+                row.classes.sort_unstable();
+                row.classes.dedup();
+                row.children = r.children.iter().filter_map(|k| numbers.get(k.as_str()).copied()).collect();
+                row.uses = r.look.uses.iter().filter_map(|u| place(&uses, u).map(|i| i as u32)).collect();
+                row.look = Look { uses: Vec::new(), ..r.look.clone() };
+                row.alike = *first.entry(r.alike).or_insert(i as u32);
+            }
+            rows.push(row);
         }
         let whole: Vec<Option<Plays>> = (0..rows.len()).map(|i| below(i, &rows, &own, 0)).collect();
-        rows.iter_mut().zip(whole).for_each(|(r, p)| r.plays = p.unwrap_or(Plays::Nothing));
-        Index { classes: classes.into_iter().map(str::to_owned).collect(), files: rows }
+        let sets: Vec<Option<&BTreeSet<u8>>> = all.iter().map(|(_, e)| e.0.as_ref().map(|r| &r.sets)).collect();
+        let points: Vec<Vec<u8>> = (0..rows.len()).map(|i| needed(i, &rows, &sets, 0)).collect();
+        for ((r, p), n) in rows.iter_mut().zip(whole).zip(points) {
+            r.plays = p.unwrap_or(Plays::Nothing);
+            r.look.points = n;
+        }
+        let owned = |all: Vec<&str>| all.into_iter().map(str::to_owned).collect();
+        Index { classes: owned(classes), uses: owned(uses), files: rows }
     }
+}
+
+/// The control points a file and those it starts need from outside.
+fn needed(i: usize, rows: &[Row], sets: &[Option<&BTreeSet<u8>>], depth: usize) -> Vec<u8> {
+    let Some((row, Some(set))) = rows.get(i).zip(sets.get(i).copied()) else { return Vec::new() };
+    let mut own = row.look.points.clone();
+    // Deeper only when files name each other in a circle.
+    let children: BTreeSet<u32> = row.children.iter().copied().filter(|_| depth < 8).collect();
+    let below: Vec<u8> = children.into_iter().flat_map(|c| needed(c as usize, rows, sets, depth + 1)).collect();
+    add_points(&mut own, set, below.iter());
+    own
 }
 
 fn below(i: usize, rows: &[Row], own: &[Option<Plays>], depth: usize) -> Option<Plays> {

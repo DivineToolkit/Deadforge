@@ -7,6 +7,7 @@ mod decal;
 pub mod driving;
 mod figure;
 pub mod info;
+mod look;
 mod motion;
 mod near;
 mod open;
@@ -24,6 +25,7 @@ mod units;
 
 pub use body::Body;
 pub use info::{EffectInfo, JointInfo};
+pub use look::Look;
 pub use open::{Effect, Joint, Role};
 pub use session::{Change, Changed, Off, Placed, Session, Stop};
 pub use sim::{Cast, Ending, Tables};

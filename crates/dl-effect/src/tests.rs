@@ -848,6 +848,33 @@ fn an_index_says_what_uses_what_and_what_plays() {
     assert_eq!((i.files[kid].plays, i.files[parent].plays, i.files[gone].plays), (Plays::Alike, Plays::Alike, Plays::Nothing));
     let names: Vec<&str> = i.files[kid].classes.iter().map(|c| i.classes[*c as usize].as_str()).collect();
     assert!(names.contains(&"C_OP_Decay") && names.contains(&"C_OP_RenderSprites"), "{names:?}");
+    let look = &i.files[kid].look;
+    assert_eq!((look.kinds.as_slice(), look.burst, look.stream), (&["sprites"][..], true, false));
+    assert!(!i.files[kid].uses.is_empty() && i.files[kid].uses.iter().all(|u| i.uses[*u as usize].starts_with("materials/")), "{:?}", i.uses);
+}
+
+#[test]
+fn equal_files_are_known_and_points_come_from_what_is_started() {
+    let lock = |point: i64| {
+        class("C_OP_PositionLock", vec![("m_TransformInput", obj(vec![("m_nType", s("PT_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(point))]))])
+    };
+    let with = |ops: Vec<Node>, kids: &[&str]| {
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Operators");
+        m.push(("m_Operators", arr(ops)));
+        m.push(("m_Children", arr(kids.iter().map(|k| obj(vec![("m_ChildRef", res(k))])).collect())));
+        effect(m)
+    };
+    let mut all = Arc::try_unwrap(files(burst(1, GLOW))).ok().unwrap();
+    let mut put = |path: &str, bytes: Vec<u8>| all.0.insert(path.into(), bytes);
+    put("particles/a.vpcf_c", with(vec![lock(7)], &[]));
+    put("particles/b.vpcf_c", with(vec![lock(7)], &[]));
+    put("particles/up.vpcf_c", with(vec![lock(3)], &["particles/a.vpcf"]));
+    let paths = ["a", "b", "up"].map(|n| format!("particles/{n}.vpcf_c"));
+    let i = Index::new(paths.iter().cloned().zip(read_entries(&paths, &all)).collect());
+    assert_eq!(i.files.iter().map(|f| f.alike).collect::<Vec<_>>(), [0, 0, 2]);
+    assert_eq!(i.files.iter().map(|f| f.look.points.clone()).collect::<Vec<_>>(), [vec![7], vec![7], vec![3, 7]]);
+    assert_eq!(tree(&paths[2], &all).unwrap().look.points, [3, 7]);
 }
 
 #[test]

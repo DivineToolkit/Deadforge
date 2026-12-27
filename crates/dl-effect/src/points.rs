@@ -152,7 +152,7 @@ pub(crate) fn heroes<'a>(program: &'a Program, set: &'a Parts) -> impl Iterator<
     uses.filter(move |u| u.reads && !u.of_children && u.kind == PointKind::Model && !drawn(u.point)).map(|u| u.point)
 }
 
-fn runs(f: &&FunctionReport) -> bool {
+pub(crate) fn runs(f: &&FunctionReport) -> bool {
     !f.disabled && f.state != State::Missing(Reason::Dropped)
 }
 
