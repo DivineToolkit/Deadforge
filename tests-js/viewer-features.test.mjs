@@ -4,6 +4,7 @@ import { notFollowed } from "../src/viewer/features.ts";
 
 test("the viewer says which features of a material it does not follow", () => {
   assert.match(notFollowed("pbr.vfx", "F_DISABLE_Z_PREPASS", []), /^not followed here/);
+  assert.match(notFollowed("pbr.vfx", "F_SECONDARY_UV", []), /can lie by the second set/);
   assert.match(notFollowed("pbr.vfx", "F_DO_NOT_CAST_SHADOWS", []), /no shadows/);
   assert.match(notFollowed("environment_blend.vfx", "F_UV_OVERLAY", []), /^not followed here/);
   for (const f of ["F_SELF_ILLUM", "F_USE_NPR_LIGHTING", "F_GLASS"]) assert.equal(notFollowed("pbr.vfx", f, []), undefined);

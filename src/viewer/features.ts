@@ -11,7 +11,7 @@ const UNKNOWN: Record<string, string[]> = {
 const NOT_FOLLOWED: Record<string, string> = {
   F_USE_STATUS_EFFECTS_PROXY: "the game can recolour it while something works on the hero",
   F_CLOAK: "it is not see-through and bends nothing",
-  F_SECONDARY_UV: "models are read with their first set of coordinates only, so every texture lies by that",
+  F_SECONDARY_UV: "only the glow, the occlusion, the outline and the first opacity can lie by the second set of coordinates",
   F_DETAIL: "its texture of details is missing",
   F_JITTER_VERTICES: "it does not shake",
   F_ADVANCED_TRANSLUCENCY: "its second texture of opacity is missing",

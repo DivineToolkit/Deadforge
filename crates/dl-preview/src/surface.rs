@@ -38,6 +38,8 @@ pub(crate) struct Surface {
     pub paint: Paint,
     /// Its solid outline takes the painted colour as it is, which `paint` changes.
     pub painted_line: bool,
+    /// Some of its textures lie by the second set of coordinates.
+    pub second_uv: bool,
 }
 
 /// How a texture holds a normal.
@@ -283,6 +285,8 @@ struct Look {
     moving: Map<String, Json>,
     /// How far above 1 the colour can go.
     over: f32,
+    /// The uses that lie by the second set of coordinates.
+    second: Vec<&'static str>,
     /// Use and picture.
     pictures: BTreeMap<&'static str, Picture>,
 }
@@ -316,6 +320,7 @@ impl Default for Look {
             vectors: Map::new(),
             moving: Map::new(),
             over: 0.0,
+            second: Vec::new(),
             pictures: BTreeMap::new(),
         }
     }
@@ -345,6 +350,8 @@ const EXTRA_TEXTURES: [&str; 3] = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask
 const GLASS: &str = "g_tGlass";
 /// How far it bends what lies behind, how wide it blurs that when smooth and when rough, and the grain of the blur.
 const SEEN: &str = "seen through";
+/// The uses that can take the second set of coordinates here, by the game's names for them.
+const SECOND: [(&str, &str); 4] = [("occlusion", "AmbientOcclusion"), ("glow", "SelfIllum"), ("outline", "NprOutlineMask"), ("opacity", "Translucency")];
 /// How much of a glow takes the colour under it.
 const SHARE: &str = "g_flSelfIllumAlbedoFactor1";
 
@@ -583,6 +590,18 @@ fn look(m: &Material) -> Look {
     }
     put(GLASS, p.texture(&[GLASS]).filter(|_| p.on("F_GLASS")).map(Picture::Plain));
     let (unlit, additive) = (p.on("F_UNLIT"), pbr && p.on("F_ADDITIVE_BLEND"));
+    let character = p.on("F_USE_NPR_LIGHTING");
+    let used = |of: &str| match of {
+        "glow" => lit.is_some(),
+        "outline" => character,
+        "opacity" => alpha != Alpha::Opaque && p.on("F_ADVANCED_TRANSLUCENCY"),
+        _ => true,
+    };
+    let second: Vec<&str> = SECOND
+        .into_iter()
+        .filter(|(of, name)| pbr && p.on("F_SECONDARY_UV") && used(of) && p.on(&format!("g_bUseSecondaryUvFor{name}1")))
+        .map(|(of, _)| of)
+        .collect();
     let mut moving = Map::new();
     let mut live = None;
     if pbr {
@@ -590,7 +609,8 @@ fn look(m: &Material) -> Look {
         let color = (!p.on("F_ADVANCED_TRANSLUCENCY")).then(|| p.flow("Albedo", "Albedo")).flatten();
         let flows: Map<String, Json> =
             [("color", color), ("normal", p.flow("Normal", "NormalAndRoughness"))].into_iter().filter_map(|(k, v)| Some((k.to_string(), v?))).collect();
-        live = lit.as_ref().and_then(|g| live_glow(&p, g, flows.contains_key("color") || matches!(paint, Paint::Tint { strength, .. } if strength != 0.0)));
+        let apart = second.contains(&"glow") || flows.contains_key("color") || matches!(paint, Paint::Tint { strength, .. } if strength != 0.0);
+        live = lit.as_ref().and_then(|g| live_glow(&p, g, apart));
         if let Some(g) = lit.as_ref().filter(|_| live.is_some()) {
             put("glow mask", Some(Picture::Plain(g.mask.clone())));
         }
@@ -606,7 +626,6 @@ fn look(m: &Material) -> Look {
         moving.extend(of(thinned).map(|c| ("opacity".to_string(), c)));
         moving.extend(of(cut.filter(|_| alpha == Alpha::Mask)).map(|c| ("cutoff".to_string(), c)));
     }
-    let character = p.on("F_USE_NPR_LIGHTING");
     let share = lit.as_ref().filter(|_| character).map(|g| f32::from_bits(g.albedo));
     Look {
         tint,
@@ -637,6 +656,7 @@ fn look(m: &Material) -> Look {
         ints: EXTRA_INTS.iter().filter_map(|n| Some((n.to_string(), p.int(n)?.into()))).collect(),
         moving,
         over: 0.0,
+        second,
         vectors: EXTRA_VECTORS
             .iter()
             .filter_map(|n| Some((n.to_string(), p.vector(n)?.to_vec().into())))
@@ -662,12 +682,12 @@ fn seen_through(p: &Params) -> [f32; 4] {
     ]
 }
 
-/// The numbers of a glow whose picture alone would be wrong. `under`: what lies under it moves or is painted.
-fn live_glow(p: &Params, glow: &Glow, under: bool) -> Option<Json> {
+/// The numbers of a glow whose picture alone would be wrong. `apart`: it lies otherwise than the colour, which moves or is painted.
+fn live_glow(p: &Params, glow: &Glow, apart: bool) -> Option<Json> {
     let scale = p.curve_or("g_flSelfIllumScale1", GLOW_SCALE, f32::from_bits(glow.scale));
     let flow = p.flow("SelfIllum", "SelfIllum");
     let edge = p.rgb("g_vSelfIllumFresnelMaskTint1").filter(|v| *v != [1.0; 3]);
-    if scale.as_f64() == Some(0.0) || !(under || scale.is_array() || flow.is_some() || edge.is_some()) {
+    if scale.as_f64() == Some(0.0) || !(apart || scale.is_array() || flow.is_some() || edge.is_some()) {
         return None;
     }
     let mut out = json!({ "tint": glow.tint.map(f32::from_bits), "albedo": f32::from_bits(glow.albedo), "scale": scale });
@@ -751,6 +771,9 @@ impl Look {
                 m[key] = index(t);
             }
         }
+        if self.second.contains(&"occlusion") && !m["occlusionTexture"].is_null() {
+            m["occlusionTexture"]["texCoord"] = 1.into();
+        }
         let mut extensions = Map::new();
         if let Some(t) = texture("glow") {
             m["emissiveTexture"] = index(t);
@@ -793,6 +816,12 @@ impl Look {
         if self.both_sides {
             m["doubleSided"] = true.into();
         }
+        // The rest is the page's.
+        let second_uv = !self.second.is_empty();
+        self.second.retain(|of| *of != "occlusion");
+        if !self.second.is_empty() {
+            self.moving.insert("second".into(), json!(self.second));
+        }
         let textures: Map<String, Json> = EXTRA_TEXTURES.iter().chain([&GLASS]).filter_map(|n| Some((n.to_string(), texture(n)?.into()))).collect();
         if let Some(mut glow) = self.live.take() {
             if let Some(mask) = texture("glow mask") {
@@ -833,7 +862,7 @@ impl Look {
             m["extensions"] = extensions.into();
         }
         let painted_line = self.vectors.get(SOLID_PAINT).is_some_and(|v| v[0].as_f64() != Some(0.0));
-        Surface { gltf: m, paint: self.paint, painted_line }
+        Surface { gltf: m, paint: self.paint, painted_line, second_uv }
     }
 }
 
@@ -1630,6 +1659,28 @@ mod tests {
             assert_eq!((m.at("name"), m.1), (&json!("m.vmat"), Paint::Tint { strength: 1.0, opacity: false }));
             m.near("pbrMetallicRoughness/baseColorFactor", &[1.0; 4]);
         }
+    }
+
+    #[test]
+    fn textures_say_which_lie_by_the_second_set() {
+        let of = |flag, uses: &[&str], ints: &[(&str, i64)]| {
+            let names: Vec<String> = uses.iter().map(|u| format!("g_bUseSecondaryUvFor{u}1")).collect();
+            let ints: Vec<(&str, i64)> = names.iter().map(|n| (n.as_str(), 1)).chain([("F_SECONDARY_UV", flag)]).chain(ints.iter().copied()).collect();
+            let slots = [("g_tAmbientOcclusion", "t.vtex"), ("g_tSelfIllumMask", "t.vtex"), ("g_tColor", "t.vtex")];
+            made(material("pbr.vfx", &ints, &[("g_flSelfIllumScale1", 1.0)], &[], &slots), &[("t", 8, RED)])
+        };
+        let all = ["AmbientOcclusion", "SelfIllum", "NprOutlineMask", "Translucency", "Detail"];
+        let on = [("F_SELF_ILLUM", 1), ("F_USE_NPR_LIGHTING", 1), ("F_TRANSLUCENT", 1), ("F_ADVANCED_TRANSLUCENCY", 1)];
+        let m = of(1, &all, &on);
+        assert_eq!((m.at("extras/source2/second"), m.at("occlusionTexture/texCoord")), (&json!(["glow", "outline", "opacity"]), &json!(1)));
+        // Such a glow cannot go into the colour's picture, which lies by the first.
+        assert!(m.at("extras/source2/glow/mask").is_number());
+        // The switches count with the feature only, and each where its texture is used.
+        let m = of(0, &all, &on);
+        assert!(m.at("extras/source2/second").is_null() && m.at("occlusionTexture/texCoord").is_null() && m.at("extras/source2/glow").is_null());
+        let m = of(1, &all, &[]);
+        assert_eq!((m.at("extras"), m.at("occlusionTexture/texCoord")), (&Json::Null, &json!(1)));
+        assert_eq!(of(1, &["SelfIllum"], &on).at("extras/source2/second"), &json!(["glow"]));
     }
 
     #[test]

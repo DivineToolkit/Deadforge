@@ -35,7 +35,13 @@ type SourceMaterial = {
   thin?: Code;
   opacity?: Code;
   cutoff?: Code;
+  /** The uses that lie by the model's second set of coordinates. */
+  second?: string[];
 };
+
+// Three hands on the second set only where one of its own textures lies by it.
+const UV1 = "#if !defined(USE_UV1) && !defined(DF_UV1)\n#define DF_UV1\nattribute vec2 uv1;\n#endif\n";
+const uvOf = ({ second }: SourceMaterial, use: string) => second?.includes(use) ? { head: UV1, uv: "uv1" } : { head: "", uv: "uv" };
 
 const slots = ["g_tNprOutlineMask", "g_tTintMaskRimLightMask", "g_tNprTransmissiveColor", "g_tGlass"] as const;
 type Maps = Partial<Record<typeof slots[number] | "mask" | "color" | "over", Texture>>;
@@ -68,7 +74,8 @@ const facing = (mat: Shaded) =>
   mat instanceof MeshStandardMaterial ? { normal: "normal", view: "normalize(vViewPosition)" } : { normal: "dfNormal", view: "normalize(dfView)" };
 
 // The game's glow: its own tint over the colour, by a mask that may scroll, and a tint towards the edges.
-function glows(mat: Shaded, glow: Glow, mask: Texture): Part {
+function glows(mat: Shaded, params: SourceMaterial, glow: Glow, mask: Texture): Part {
+  const { head, uv } = uvOf(params, "glow");
   const at = { value: new Matrix3() };
   const scale = { value: 0 };
   const { normal, view } = facing(mat);
@@ -80,7 +87,7 @@ function glows(mat: Shaded, glow: Glow, mask: Texture): Part {
       dfGlowTint: { value: new Vector3(...glow.tint) }, dfGlowShare: { value: glow.albedo },
       ...(turn && { dfTurnTint: { value: new Vector3(...turn.tint) }, dfTurnCurve: { value: new Vector3(turn.power, lo, 1 / (hi - lo || 1e-6)) } }),
     },
-    vertex: ["uniform mat3 dfGlowAt;\nvarying vec2 dfGlowUv;\n", "dfGlowUv = (dfGlowAt * vec3(uv, 1.0)).xy;"],
+    vertex: [head + "uniform mat3 dfGlowAt;\nvarying vec2 dfGlowUv;\n", `dfGlowUv = (dfGlowAt * vec3(${uv}, 1.0)).xy;`],
     head: `
       varying vec2 dfGlowUv;
       uniform sampler2D dfGlowMask;
@@ -112,6 +119,15 @@ const exceeds = (over: Texture, scale: number): Part => ({
   color: "diffuseColor.rgb += diffuse * texture2D(dfOver, vMapUv).rgb * dfOverScale;",
   body: "",
 });
+
+// The alpha of the colour by the second set of coordinates.
+const ALPHA: Part = {
+  uniforms: {},
+  vertex: [UV1 + "varying vec2 dfAlphaUv;\n", "dfAlphaUv = uv1;"],
+  head: "varying vec2 dfAlphaUv;\n",
+  color: "diffuseColor.a = opacity * texture2D(map, dfAlphaUv).a;",
+  body: "",
+};
 
 // Opacity by the angle between the surface and the camera's direction: a power below 0 thins out what faces it.
 function thins(mat: Shaded, power: Code): Part {
@@ -158,10 +174,11 @@ function join(mat: Shaded, parts: Part[]) {
   const { onBeforeCompile, customProgramCacheKey } = mat;
   const key = customProgramCacheKey.call(mat);
   const all = (pick: (p: Part) => string | undefined) => parts.map(p => pick(p) ?? "").join("\n");
+  const own = all(p => p.vertex?.join("\n"));
   const head = (basic ? FACE.head : "") + all(p => p.head);
   const body = (basic ? FACE.body : "") + all(p => p.body);
   const color = all(p => p.color);
-  mat.customProgramCacheKey = () => key + "|" + head + color + body;
+  mat.customProgramCacheKey = () => key + "|" + own + head + color + body;
   mat.onBeforeCompile = (shader, renderer) => {
     onBeforeCompile.call(mat, shader, renderer);
     Object.assign(shader.uniforms, ...parts.map(p => p.uniforms));
@@ -352,22 +369,24 @@ const thickness = (vectors: SourceMaterial["vectors"]) => vectors?.g_flOverrideN
 const INK = new Color().setRGB(10 / 255, 1 / 255, 1 / 255, SRGBColorSpace);
 
 // The game's outline: the model once more, blown up along its normals by a mask, of which only the inside is seen.
-function outline(mat: Shaded, { ints, vectors, glow }: SourceMaterial, { g_tNprOutlineMask: mask, mask: lit }: Maps) {
+function outline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask, mask: lit }: Maps) {
+  const { ints, vectors, glow } = params;
+  const { head, uv } = uvOf(params, "outline");
   const matte = !!ints?.F_NO_SPECULAR_AT_FULL_ROUGHNESS;
   const ink = new MeshStandardMaterial({
     side: BackSide, roughness: 1, map: mat.map, color: mat.color, alphaTest: mat.alphaTest, vertexColors: mat.vertexColors,
     ...(mat instanceof MeshStandardMaterial && { aoMap: mat.aoMap, emissive: mat.emissive, emissiveMap: mat.emissiveMap, emissiveIntensity: mat.emissiveIntensity }),
   });
   const share = vectors?.g_flSelfIllumAlbedoFactor1?.[0] ?? 1;
-  ink.customProgramCacheKey = () => "deadlock-ink-v2-" + [mask, matte].map(v => Number(!!v)).join("");
+  ink.customProgramCacheKey = () => "deadlock-ink-v3-" + uv + [mask, matte].map(v => Number(!!v)).join("");
   ink.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
       dfInk: { value: INK }, dfMask: { value: mask }, dfShare: { value: share },
       dfThick: { value: thickness(vectors) * (mask ? 1 : vectors?.TextureNprOutlineMask1?.[0] ?? 0.85) },
     });
-    shader.vertexShader = "uniform float dfThick;\nuniform sampler2D dfMask;\n" + shader.vertexShader
+    shader.vertexShader = head + "uniform float dfThick;\nuniform sampler2D dfMask;\n" + shader.vertexShader
       .replace("#include <project_vertex>", `
-        transformed += normalize(objectNormal) * dfThick${mask ? " * texture2D(dfMask, uv).r" : ""};
+        transformed += normalize(objectNormal) * dfThick${mask ? ` * texture2D(dfMask, ${uv}).r` : ""};
         #include <project_vertex>`);
     // Light falls on it as on what faces the camera, and it glows as what it goes round, in its own colour.
     shader.fragmentShader = "uniform vec3 dfInk;\nuniform float dfShare;\n" + tone(shader.fragmentShader)
@@ -377,7 +396,7 @@ function outline(mat: Shaded, { ints, vectors, glow }: SourceMaterial, { g_tNprO
       .replace("#include <lights_physical_fragment>", "vec3 dfBase = diffuseColor.rgb;\n#include <lights_physical_fragment>\n const float dfShine = 0.0;")
       .replace("#include <aomap_fragment>", "#include <aomap_fragment>\n" + lights(matte, "vec3(0.0)"));
   };
-  const parts = glow && lit ? [glows(ink, glow, lit)] : [];
+  const parts = glow && lit ? [glows(ink, params, glow, lit)] : [];
   join(ink, parts);
   // A picture put in its place, a cut that moves and the wires are shared.
   ink.onBeforeRender = () => { ink.map = mat.map; ink.alphaTest = mat.alphaTest; ink.wireframe = mat.wireframe; };
@@ -385,7 +404,9 @@ function outline(mat: Shaded, { ints, vectors, glow }: SourceMaterial, { g_tNprO
 }
 
 // A solid outline darkens the picture by its tint, each point once. Unsettled until seen in the game.
-function solidOutline(mat: Shaded, { vectors }: SourceMaterial, { g_tNprOutlineMask: mask }: Maps) {
+function solidOutline(mat: Shaded, params: SourceMaterial, { g_tNprOutlineMask: mask }: Maps) {
+  const { vectors } = params;
+  const { head: more, uv } = uvOf(params, "outline");
   const [r, g, b] = vectors?.g_vSolidOutlineTint1 ?? [0.1, 0.1, 0.1];
   const flat = vectors?.TextureNprOutlineMask1?.[0] ?? 0.85;
   const paint = vectors?.g_fSolidOutlineVertexColorTint1?.[0] ?? 0;
@@ -396,7 +417,7 @@ function solidOutline(mat: Shaded, { vectors }: SourceMaterial, { g_tNprOutlineM
     stencilWrite: true, stencilRef: 16, stencilFuncMask: 16, stencilWriteMask: 16, stencilFunc: NotEqualStencilFunc, stencilZPass: ReplaceStencilOp,
   });
   ink.userData.solid = true;
-  ink.customProgramCacheKey = () => "deadlock-solid-v2-" + [mask, paint].map(v => Number(!!v)).join("");
+  ink.customProgramCacheKey = () => "deadlock-solid-v3-" + uv + [mask, paint].map(v => Number(!!v)).join("");
   ink.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
       dfTint: { value: new Color().setRGB(r, g, b, SRGBColorSpace) }, dfPaint: { value: paint },
@@ -404,8 +425,8 @@ function solidOutline(mat: Shaded, { vectors }: SourceMaterial, { g_tNprOutlineM
     });
     const masked = mask ? "texture2D(dfMask, dfUv).r" : "dfFlat";
     const head = "uniform sampler2D dfMask;\nuniform float dfFlat;\nvarying vec2 dfUv;\n" + (paint ? "varying vec4 dfPainted;\n" : "");
-    shader.vertexShader = head + (paint ? "attribute vec4 color_1;\n" : "") + "uniform float dfThick;\n" + shader.vertexShader.replace("#include <project_vertex>", `
-      dfUv = uv;
+    shader.vertexShader = more + head + (paint ? "attribute vec4 color_1;\n" : "") + "uniform float dfThick;\n" + shader.vertexShader.replace("#include <project_vertex>", `
+      dfUv = ${uv};
       ${paint ? "dfPainted = color_1;" : ""}
       #ifdef USE_SKINNING
         vec3 dfWay = objectNormal;
@@ -488,8 +509,9 @@ function enter(mat: Shaded, { params, maps }: Entry) {
   }
   if (params.ints?.F_USE_NPR_LIGHTING && mat instanceof MeshStandardMaterial) shade(mat, params, maps);
   const parts: Part[] = [];
+  if (params.second?.includes("opacity") && mat.map) parts.push(ALPHA);
   if (params.over && maps.over && mat.map) parts.push(exceeds(maps.over, params.over.scale));
-  if (params.glow && maps.mask) parts.push(glows(mat, params.glow, maps.mask));
+  if (params.glow && maps.mask) parts.push(glows(mat, params, params.glow, maps.mask));
   if (params.thin) parts.push(thins(mat, params.thin));
   join(mat, parts);
   return {
@@ -531,7 +553,7 @@ export function characterShader(gltf: GLTF, invalidate: () => void) {
       const params: SourceMaterial = mat.userData.source2 ?? {};
       complete(mat, params);
       for (const value of Object.values(mat)) if (value instanceof Texture) standard.add(value);
-      if (!(params.ints?.F_USE_NPR_LIGHTING || params.over || params.glow || params.flow || params.thin || params.opacity || params.cutoff)) continue;
+      if (!(params.ints?.F_USE_NPR_LIGHTING || params.over || params.glow || params.flow || params.thin || params.opacity || params.cutoff || params.second)) continue;
       materials.set(mat, { params, maps: {}, restore() {}, tick() {} });
     }
   });

@@ -424,6 +424,26 @@ test("textures move on copies, and the shown colour comes back", async () => {
   assert.ok(mat.map === map && mat.normalMap === normalMap && mat.roughnessMap === rough && mat.metalnessMap === rough);
 });
 
+test("a glow, an outline and an opacity lie by the second set of coordinates where the material says so", async () => {
+  const of = async second => (await compiled({}, {}, { second, glow })).shader;
+  const both = await of(["glow", "opacity"]);
+  assert.match(both.vertexShader, /#if !defined\(USE_UV1\) && !defined\(DF_UV1\)\n#define DF_UV1\nattribute vec2 uv1;/);
+  assert.match(both.vertexShader, /dfGlowUv = \(dfGlowAt \* vec3\(uv1, 1\.0\)\)\.xy;[^]*dfAlphaUv = uv1;|dfAlphaUv = uv1;[^]*dfGlowUv = \(dfGlowAt \* vec3\(uv1, 1\.0\)\)\.xy;/);
+  assert.match(both.fragmentShader, /#include <map_fragment>\s+diffuseColor\.a = opacity \* texture2D\(map, dfAlphaUv\)\.a;/);
+  const none = await of(undefined);
+  assert.match(none.vertexShader, /dfGlowUv = \(dfGlowAt \* vec3\(uv, 1\.0\)\)\.xy;/);
+  assert.doesNotMatch(none.vertexShader + none.fragmentShader, /uv1|dfAlphaUv/);
+  for (const [ints, base, want] of [[{}, ShaderLib.standard, /texture2D\(dfMask, uv1\)\.r/], [{ F_SOLID_COLOR_OUTLINE: 1 }, ShaderLib.basic, /dfUv = uv1;/]]) {
+    const { effect, scene } = fixture(async () => new Texture(), { F_USE_NPR_LIGHTING: 1, ...ints }, {}, { second: ["outline"] });
+    await effect.set(true);
+    const shader = { ...base, uniforms: {} };
+    inks(scene)[0].onBeforeCompile(shader);
+    assert.match(shader.vertexShader, want);
+    assert.match(shader.vertexShader, /attribute vec2 uv1;/);
+    effect.dispose();
+  }
+});
+
 test("opacity follows the angle of view, with or without character lighting", async () => {
   for (const [power, want] of [[-2, [-1, 1, 2]], [0.5, [1, 0, 0.5]]]) {
     for (const ints of [{}, { F_USE_NPR_LIGHTING: 1 }]) {

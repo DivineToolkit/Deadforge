@@ -118,12 +118,12 @@ impl Scene {
         let used: Vec<&str> = used.into_iter().collect();
         let mut looks = Vec::new();
         for s in surfaces(&mut g, &used, files, edge) {
-            looks.push((g.push(List::Materials, s.gltf), s.paint, s.painted_line));
+            looks.push((g.push(List::Materials, s.gltf), s.paint, s.painted_line, s.second_uv));
         }
         for group in &self.groups {
             let mut skin = None;
             for p in group.parts.iter().filter(|p| !p.triangles.is_empty()) {
-                let (material, paint, painted_line) = looks[used.binary_search(&p.material.as_str()).unwrap_or_default()];
+                let (material, paint, painted_line, second_uv) = looks[used.binary_search(&p.material.as_str()).unwrap_or_default()];
                 let mut attributes = json!({ "POSITION": g.floats(&p.positions, Use::Vertex, true)? });
                 if !p.normals.is_empty() {
                     attributes["NORMAL"] = g.floats(&p.normals, Use::Vertex, false)?.into();
@@ -135,6 +135,11 @@ impl Scene {
                 }
                 if !p.uv0.is_empty() {
                     attributes["TEXCOORD_0"] = g.floats(&p.uv0, Use::Vertex, false)?.into();
+                }
+                // The page's shader reads the second set whether a part has one or not.
+                let second = if p.uv1.is_empty() { &p.uv0 } else { &p.uv1 };
+                if second_uv && !second.is_empty() {
+                    attributes["TEXCOORD_1"] = g.floats(second, Use::Vertex, false)?.into();
                 }
                 if paint != Paint::None && !p.colors.is_empty() {
                     let colors: Vec<[f32; 4]> = p.colors.iter().map(|c| painted(*c, paint)).collect();
@@ -327,6 +332,23 @@ mod tests {
         let p = g.document.meshes().next().unwrap().primitives().next().unwrap();
         let shown: Vec<[f32; 4]> = p.reader(|_| g.blob.as_deref()).read_tangents().unwrap().take(2).collect();
         assert_eq!(shown, [[1.0, 0.0, 0.0, -1.0], [1.0, 0.0, 0.0, 1.0]]);
+    }
+
+    #[test]
+    fn a_second_uv_set_is_written_where_a_material_lies_by_it() {
+        let mut s = crate::testing::ball(2, 3);
+        let shown = |s: &Scene, flag| {
+            let vmat = material("pbr.vfx", &[("F_SECONDARY_UV", flag), ("g_bUseSecondaryUvForAmbientOcclusion1", 1)], &[], &[], &[]);
+            let g = gltf::Gltf::from_slice(&s.glb(&One(vmat), 64).unwrap()).unwrap();
+            let p = g.document.meshes().next().unwrap().primitives().next().unwrap();
+            let uv: Option<Vec<[f32; 2]>> = p.reader(|_| g.blob.as_deref()).read_tex_coords(1).map(|t| t.into_f32().collect());
+            uv
+        };
+        let first = s.groups[0].parts[0].uv0.clone();
+        assert_eq!(shown(&s, 1), Some(first.clone()));
+        let second: Vec<[f32; 2]> = first.iter().map(|[u, v]| [v + 2.0, *u]).collect();
+        s.groups[0].parts[0].uv1 = second.clone();
+        assert_eq!((shown(&s, 1), shown(&s, 0)), (Some(second), None));
     }
 
     #[test]
