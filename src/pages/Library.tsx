@@ -4,7 +4,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Download, ExternalLink, FileArchive, FolderOpen, FolderOutput, FolderSearch, ImagePlus, MoreHorizontal, Package, PackagePlus, Pencil, Play, Power, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { MOD_SITES, openSite } from "../components/SideTools";
-import { safeName, toFolder, toVpk, type VpkOut } from "../lib/extract";
+import { safeName, toFolder, toVpk } from "../lib/extract";
 import { pushStep } from "../lib/undo";
 
 import { fileCount, fmtSize } from "../components/fileTypes";
@@ -147,17 +147,18 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
       ),
     );
   const menuFor = (e: React.MouseEvent, p: Pak, title: string) => {
-    if (!info?.dir) return;
+    const dir = info?.dir;
+    if (!dir) return;
     const items: MenuItem[] = [
       { title: title || p.name },
       { label: "Open in Deadforge", icon: FolderOpen, run: () => openVpk(pathOf(p)) },
       { label: "Extract…", icon: FolderOutput, run: () => void extract(p, title) },
-      { label: "Extract to VPK…", icon: PackagePlus, run: () => void toVpk(title || p.name, (output) => call<VpkOut>("library_vpk", { dir: info.dir, id: p.id, output })) },
+      { label: "Extract to VPK…", icon: PackagePlus, run: () => void toVpk(title || p.name, (output) => call("library_vpk", { dir, id: p.id, output })) },
       { label: "Export for Mod Manager (.zip)…", icon: FileArchive, run: () => void exportZip(p, title) },
       "line",
       { label: p.enabled ? "Turn off" : "Turn on", icon: Power, run: () => void toggle(p) },
       { label: "Edit name and details", icon: Pencil, run: () => setEditing(p.id) },
-      { label: "Show in Explorer", icon: FolderSearch, run: () => void call("library_reveal", { dir: info.dir, id: p.id }).catch((er) => setErr(String(er))) },
+      { label: "Show in Explorer", icon: FolderSearch, run: () => void call("library_reveal", { dir, id: p.id }).catch((er) => setErr(String(er))) },
     ];
     openMenu(e, items);
   };

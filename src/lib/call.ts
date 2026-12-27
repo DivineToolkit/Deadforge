@@ -1,6 +1,25 @@
 // How pages call the backend. Commands that change the mod's edits go through `editCall` instead.
 import { invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
+import type { Commands, RawBody } from "./commands.gen.ts";
 import { toast } from "./toast.ts";
+
+type Args<K extends keyof Commands> = Commands[K]["args"];
+export type Reply<K extends keyof Commands> = Commands[K]["reply"];
+
+/** What a command takes: bytes come with headers, and arguments may be left out when none is needed. */
+type Given<K extends keyof Commands> = Args<K> extends RawBody
+  ? [body: Args<K>, options: InvokeOptions]
+  : {} extends Args<K>
+    ? [args?: Args<K>, options?: InvokeOptions]
+    : [args: Args<K>, options?: InvokeOptions];
+
+export interface Call {
+  <K extends keyof Commands>(name: K, ...given: Given<K>): Promise<Reply<K>>;
+  /** With a reply type written by hand; without one, only what `Commands` holds is taken. */
+  <T = never>(name: [T] extends [never] ? never : string, args?: InvokeArgs, options?: InvokeOptions): Promise<NoInfer<T>>;
+  /** For a wrapper, which hands on whatever it was given. */
+  <T>(name: string, args: InvokeArgs | undefined, options: InvokeOptions | undefined): Promise<NoInfer<T>>;
+}
 
 /** A failed backend call. As text it is exactly what the backend said. */
 export class CallError extends Error {
@@ -23,7 +42,7 @@ function failure(e: unknown): unknown {
 }
 
 /** `run`, failing with a `CallError`. */
-export function through(run: typeof invoke) {
+export function through(run: typeof invoke): Call {
   return async <T>(name: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> => {
     try {
       // No trailing arguments that the caller did not give.
