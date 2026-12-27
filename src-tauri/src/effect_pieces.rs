@@ -62,13 +62,13 @@ fn file_of(state: &AppState, id: &str) -> Result<PathBuf, String> {
 fn read(file: &Path) -> Result<Saved, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("The saved piece cannot be read: {e}."))?;
     let newer = "A newer version of Deadforge saved this piece.";
-    let saved: Saved = serde_json::from_slice(&bytes).map_err(|e| match serde_json::from_slice::<serde_json::Value>(&bytes) {
+    let saved: Saved = serde_json::from_slice(&bytes).map_err(|_| match serde_json::from_slice::<serde_json::Value>(&bytes) {
         // A whole file of another shape is not a damaged one.
         Ok(v) if v["format"].as_u64().is_some_and(|f| f > u64::from(FORMAT)) => newer.into(),
         Ok(v) if v.is_object() => {
             "An older version of Deadforge saved this piece, and this one cannot read it. Delete it and save the piece again from its effect.".into()
         }
-        _ => format!("The file of the piece is damaged: {e}."),
+        _ => "The file of the piece is damaged, so it cannot be used. Delete it and save the piece again.".to_owned(),
     })?;
     if saved.format > FORMAT {
         return Err(newer.into());
