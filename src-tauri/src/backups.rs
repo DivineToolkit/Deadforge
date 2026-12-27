@@ -5,11 +5,13 @@ use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub use dl_addons::{backups_of as of, content_of, in_one_file, listing};
-use dl_addons::{is_pak_name, list_backups, missing_parts, moves, place, with_parts_of, DISABLED};
+use dl_addons::{every_pak_name, is_pak_name, list_backups, missing_parts, moves, place, with_parts_of, DISABLED};
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, Manager, Runtime, State};
 
+use super::error::AppError;
+use super::jobs::run_blocking;
 use super::{extra, held, is_same_file, open_archive, stamp, AppState, EditCounts, Stamp};
 
 /// The opened file, once a pack of it with its edits went over it.
@@ -423,7 +425,7 @@ pub struct ForSaves {
 fn only_for_saves(state: &AppState, dir: &Path) -> Vec<PathBuf> {
     let any = dir.join("pak01_dir.vpk");
     let (all, made_on) = (Packs::read(&any), made_on(&extra::save_dir_for(&any)));
-    let paks = (1..=99).map(|n| dir.join(format!("pak{n:02}_dir.vpk")));
+    let paks = every_pak_name().map(|n| dir.join(n));
     paks.flat_map(|p| old_packs(state, &all, made_on.as_ref(), &p)).filter(|(_, needed)| *needed).map(|(p, _)| p).collect()
 }
 
@@ -442,14 +444,18 @@ pub struct Freed {
 }
 
 /// Deletes the packs that `for_saves` tells. The saves stay.
-#[tauri::command(async)]
-pub fn backups_free(state: State<AppState>) -> Result<Freed, String> {
+#[tauri::command]
+pub async fn backups_free<R: Runtime>(app: AppHandle<R>) -> Result<Freed, AppError> {
+    run_blocking(move || free(&app.state::<AppState>())).await
+}
+
+fn free(state: &State<AppState>) -> Result<Freed, AppError> {
     let _one = held(&state.files);
-    let dir = super::addons_dir(&*open_archive(&state)?).ok_or("the game's addons folder was not found")?;
+    let dir = super::addons_dir(&*open_archive(state)?).ok_or("the game's addons folder was not found")?;
     #[cfg(test)]
     super::seams::not_the_games(&dir);
     let mut freed = Freed { deleted: Vec::new(), left: Vec::new() };
-    for p in only_for_saves(&state, &dir) {
+    for p in only_for_saves(state, &dir) {
         match std::fs::remove_file(&p) {
             Ok(()) => freed.deleted.push(file_name(&p)),
             Err(e) => freed.left.push(format!("{} ({e})", file_name(&p))),
@@ -675,50 +681,58 @@ pub struct Restored {
 }
 
 /// Puts a backup back in place of its pak. The pak that stood there is kept too, unless this app packed it.
-#[tauri::command(async)]
-pub fn backup_restore(pak: String, backup: String, state: State<AppState>) -> Result<Restored, String> {
+#[tauri::command]
+pub async fn backup_restore<R: Runtime>(app: AppHandle<R>, pak: String, backup: String) -> Result<Restored, AppError> {
+    run_blocking(move || restore(&app.state::<AppState>(), &pak, &backup)).await
+}
+
+fn restore(state: &State<AppState>, pak: &str, backup: &str) -> Result<Restored, AppError> {
     let _one = held(&state.files);
-    let layers = open_archive(&state)?;
+    let layers = open_archive(state)?;
     let dir = super::addons_dir(&layers).ok_or("the game's addons folder was not found")?;
-    let out = dir.join(&pak);
-    let from = of(&out).into_iter().find(|p| file_name(p) == backup).filter(|_| is_pak_name(&pak));
+    let out = dir.join(pak);
+    let from = of(&out).into_iter().find(|p| file_name(p) == backup).filter(|_| is_pak_name(pak));
     let from = from.ok_or_else(|| format!("{backup}: there is no such backup of {pak}"))?;
     let v = VpkArchive::open(&from).map_err(|e| format!("{backup}: {e}"))?;
-    let missing = missing_parts(&v, &out, true);
-    if !missing.is_empty() {
-        if let Some(other) = with_parts_of(&v, &out) {
-            let to = file_name(&(1..).map(|n| named(&other, n)).find(|p| !p.exists()).unwrap_or_default());
-            return Err(format!(
-                "{backup} was not put back: its mod comes in several files, and they belong to {} now, because the mod got another number when it was turned on. Rename {backup} to {to} in {}, then put it back from there.",
-                file_name(&other),
-                dir.display()
-            ));
-        }
-        let missing = missing.join(", ");
-        return Err(format!(
-            "{backup} was not put back: its mod comes in several files, and these are missing in {}, damaged or from another mod: {missing}. If you turned the mod off, they are in {}.",
-            dir.display(),
-            DISABLED
-        ));
-    }
+    has_its_parts(&v, backup, &out)?;
     let content = content_of(&v);
     #[cfg(test)]
     super::seams::not_the_games(&dir);
     let seen = stamp(&out);
     let has_edits = EditCounts::of(&state.edits()).total() > 0;
-    let lie_on_it = has_edits && held(&state.replaced).is_none() && is_same_file(&out, &opened_path(&state, &layers));
+    let lie_on_it = has_edits && held(&state.replaced).is_none() && is_same_file(&out, &opened_path(state, &layers));
     let ours = held(&state.packed).get(&out).is_some_and(|w| w.mine && w.stamp == seen) && !lie_on_it && !has_saves_on(&out);
     let kept = if out.exists() && !ours { vec![keep(&out)?] } else { Vec::new() };
     let mut late = Vec::new();
     let put = copy_over(&from, &out, seen, &mut late).map_err(|e| with_late(e, &late));
     put.map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
     held(&state.packed).remove(&out);
-    let opened = is_same_file(&out, &opened_path(&state, &layers));
+    let opened = is_same_file(&out, &opened_path(state, &layers));
     if opened {
-        super::read_opened_again(&state, &layers, &out)?;
+        super::read_opened_again(state, &layers, &out)?;
     }
     let moved = opened && has_edits && content != content_of(layers.top());
     Ok(Restored { kept: listing(if late.is_empty() { &kept } else { &late }), moved, ours: moved && Packs::read(&out).packs.contains_key(&content) })
+}
+
+/// Fails when the mod `v` in this `backup` would miss a numbered part at `out`.
+fn has_its_parts(v: &VpkArchive, backup: &str, out: &Path) -> Result<(), String> {
+    let missing = missing_parts(v, out, true);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let dir = out.parent().unwrap_or(out).display();
+    if let Some(other) = with_parts_of(v, out) {
+        let to = file_name(&(1..).map(|n| named(&other, n)).find(|p| !p.exists()).unwrap_or_default());
+        return Err(format!(
+            "{backup} was not put back: its mod comes in several files, and they belong to {} now, because the mod got another number when it was turned on. Rename {backup} to {to} in {dir}, then put it back from there.",
+            file_name(&other)
+        ));
+    }
+    Err(format!(
+        "{backup} was not put back: its mod comes in several files, and these are missing in {dir}, damaged or from another mod: {}. If you turned the mod off, they are in {DISABLED}.",
+        missing.join(", ")
+    ))
 }
 
 #[cfg(test)]
