@@ -840,6 +840,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "dl-heroes"
+version = "0.2.0"
+dependencies = [
+ "crc32fast",
+ "dl-data",
+ "dl-workspace",
+ "s2-kv3",
+ "s2-loc",
+ "s2-panorama",
+ "s2-resource",
+ "s2-testkit",
+ "s2-vpk",
+ "serde",
+ "ttf-parser",
+ "usvg",
+]
+
+[[package]]
 name = "dl-images"
 version = "0.2.0"
 dependencies = [

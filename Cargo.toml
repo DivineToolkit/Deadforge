@@ -16,6 +16,7 @@ dl-data = { path = "../DTK/deadlock-toolkit/crates/dl-data" }
 dl-effect = { path = "crates/dl-effect" }
 dl-effect-edit = { path = "crates/dl-effect-edit" }
 dl-game = { path = "../DTK/deadlock-toolkit/crates/dl-game" }
+dl-heroes = { path = "crates/dl-heroes" }
 dl-images = { path = "crates/dl-images" }
 dl-material = { path = "crates/dl-material" }
 dl-model = { path = "crates/dl-model" }

@@ -1,0 +1,26 @@
+[package]
+name = "dl-heroes"
+description = "The hero select screen: a hero's pictures, their title and their name in every language"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dl-data.workspace = true
+dl-workspace.workspace = true
+s2-kv3.workspace = true
+s2-loc.workspace = true
+s2-panorama.workspace = true
+s2-resource.workspace = true
+s2-vpk.workspace = true
+serde.workspace = true
+ttf-parser.workspace = true
+usvg.workspace = true
+
+[dev-dependencies]
+crc32fast.workspace = true
+s2-testkit.workspace = true
+
+[lints]
+workspace = true
