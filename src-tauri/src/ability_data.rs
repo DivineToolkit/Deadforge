@@ -122,7 +122,7 @@ enum Place {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Quick {
-    /// Instant Cast, or Quick Cast with a very short press.
+    /// Instant Cast or Quick Cast.
     On,
     /// Confirm Cast or Quick Cast.
     Off,

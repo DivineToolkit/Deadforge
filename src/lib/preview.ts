@@ -33,7 +33,7 @@ const WHEN: Record<string, string> = {
 
 // The names are those of the game's settings.
 const QUICK = {
-  on: " It plays only for a player whose casting mode for this ability is Instant Cast, or with Quick Cast after a very short press.",
+  on: " It plays only for a player whose casting mode for this ability is Instant Cast or Quick Cast.",
   off: " It shows only for a player whose casting mode for this ability is Confirm Cast or Quick Cast.",
   not_instant: " It does not show for a player whose casting mode for this ability is Instant Cast.",
   not_confirm: " It does not play for a player whose casting mode for this ability is Confirm Cast.",
