@@ -7,6 +7,7 @@ import type { Fit } from "../effects/fit";
 import { effectName, type EffectFile } from "../effects/list";
 import { measured, type Unit } from "../effects/settings";
 import { placeKey } from "../effects/shown";
+import { placeWithout } from "../effects/opening";
 import { rowsOf, wayTo, type Known, type Node } from "../effects/tree";
 import { toast } from "../lib/toast";
 import { AddEmitter, AddPart, FirstEmitter, type Others } from "./Adding";
@@ -38,8 +39,8 @@ type Props = {
   version: string;
   /** Plays another system; missing when all of them play already. */
   show?: (place: number[]) => void;
-  /** The emitter at `from` was removed, maybe long after that was asked for. */
-  left: (from: number[], to: number[]) => void;
+  /** The emitter at `gone` was removed, maybe long after that was asked for. */
+  left: (gone: number[]) => void;
   /** Particles get fixed places with the next change; null when it is not made. */
   placed: (at: Fit | null) => void;
   /** Opens the library, to take an emitter that the one at `place` is to start. */
@@ -83,8 +84,8 @@ function Editor({ root, place, infos, files, known, version, show, left, placed,
   const [chosen, setChosen] = useState(place);
   // What is edited is what plays.
   const choose = (to: number[]) => (setChosen(to), show?.(to));
-  const latest = useRef(chosen);
-  latest.current = chosen;
+  const latest = useRef(root.path);
+  latest.current = root.path;
   const here = placeKey(place);
   useEffect(() => setChosen(place), [here]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = rowsOf(root).filter((r) => r.node.found);
@@ -100,9 +101,10 @@ function Editor({ root, place, infos, files, known, version, show, left, placed,
   useEffect(() => setStopped(null), [node.path, version]);
 
   const removed = () => {
-    if (placeKey(latest.current) !== placeKey(at)) return;
-    setChosen(at.slice(0, -1));
-    left(at, at.slice(0, -1));
+    // Another effect, or another emitter of this one, may have been picked meanwhile.
+    if (latest.current !== root.path) return;
+    setChosen((now) => placeWithout(now, at));
+    left(at);
   };
   // The emitter itself is a line in the file of the one that starts it.
   const above = way.length > 1 ? way[way.length - 2] : null;

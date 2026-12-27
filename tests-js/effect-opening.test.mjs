@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { homesFor, Opening, wayIn } from "../src/effects/opening.ts";
+import { homesFor, Opening, placeWithout, wayIn, without } from "../src/effects/opening.ts";
 
 const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, draws: ["C_OP_RenderSprites"], children, ...more });
 const TREES = { kid: node("kid"), home: node("home", [node("kid")]), other: node("other"), starts: node("starts", [node("kid")], { draws: [] }) };
@@ -27,9 +27,9 @@ function page(index = null) {
     const again = o.edited(p.picked);
     if (again) await ("find" in again ? p.open(again.find) : p.play(again.play));
   };
-  p.learn = async (isTouched = false) => {
+  p.learn = async (isTouched = false, isTyping = false) => {
     p.index = known;
-    const again = o.known(isTouched, (path) => !!p.picked?.inside !== homesFor(path, known, new Set()).length > 0);
+    const again = o.known(isTouched, (path) => !!p.picked?.inside !== homesFor(path, known, new Set()).length > 0, isTyping);
     if (again) await p.open(again);
   };
   return p;
@@ -95,9 +95,32 @@ test("a slow delete or removal leaves a newer click alone", async () => {
   const p = page(known);
   await p.open("kid");
   const { o } = p;
-  assert.deepEqual([o.isAt(p.picked, "home"), o.isAt(p.picked, "home", [0]), o.isAt(p.picked, "home", [1])], [true, true, false]);
+  assert.deepEqual([o.isAt(p.picked, "home"), o.isAt(p.picked, "other")], [true, false]);
   const click = p.open("other");
   assert.equal(o.isAt(p.picked, "home"), false, "another is being opened");
   await click;
   assert.deepEqual([o.isAt(p.picked, "home"), o.isAt(null, "home")], [false, false]);
+});
+
+test("a value that is typed and not sent keeps the effect as it is until it is", async () => {
+  for (const [then, left] of [[() => {}, [["kid", true]]], [(p) => p.edit(), [["kid", false]]]]) {
+    const p = page();
+    await p.open("kid");
+    await p.learn(false, true);
+    assert.deepEqual(p.played, [["kid", false]], "still typed");
+    // Taken back, or sent as an edit.
+    await then(p);
+    await p.learn();
+    assert.deepEqual(p.played.slice(1), left);
+  }
+});
+
+test("a sibling picked during a slow removal stays the one that is open", () => {
+  assert.deepEqual([[2], [1], [0], [], [2, 1], [1, 3]].map((p) => placeWithout(p, [1])), [[1], [], [0], [], [1, 1], []]);
+  assert.deepEqual([[0, 2], [1, 2], [0]].map((p) => placeWithout(p, [0, 1])), [[0, 1], [1, 2], [0]], "only of the same starter");
+  const inside = { path: "home", place: [2], together: false, inside: true, picked: "kid" };
+  assert.deepEqual(without(inside, [1]), { ...inside, place: [1] });
+  assert.equal(without(inside, [3]), null);
+  assert.deepEqual(without(inside, [2]), { path: "home", place: [], together: true, inside: true, picked: undefined }, "the rest of the effect is seen");
+  assert.equal(without(plain("home"), [1]), null, "all of it plays already");
 });

@@ -46,16 +46,35 @@ export class Opening {
   edited(picked: At | null): { find: string } | { play: At } | null {
     return this.path ? { find: this.path } : picked && { play: picked };
   }
-  /** What to open again now that it is known what starts each effect. `differs`: whether it plays another way then. */
-  known(isTouched: boolean, differs: (path: string) => boolean): string | null {
+  /** What to open again now that it is known what starts each effect. `differs`: whether it plays another way then.
+   *  `isTyping`: a value is not sent yet, so this is to be asked again once it is. */
+  known(isTouched: boolean, differs: (path: string) => boolean, isTyping = false): string | null {
+    if (isTyping) return null;
     const path = this.blind;
     this.blind = null;
     return path && (this.path === path || (!isTouched && differs(path))) ? path : null;
   }
   /** Whether what a slow action was asked for is still what is open. */
-  isAt(now: At | null, path: string, place?: number[]): now is At {
-    return !this.path && now?.path === path && (!place || placeKey(now.place) === placeKey(place));
+  isAt(now: At | null, path: string): now is At {
+    return !this.path && now?.path === path;
   }
+}
+
+/** Where the system at `place` is once the one at `gone` is removed: what went with it leaves its starter, and those
+ *  after it move up. */
+export function placeWithout(place: number[], gone: number[]): number[] {
+  const at = gone.length - 1;
+  const isBeside = at >= 0 && place.length > at && gone.slice(0, at).every((n, i) => n === place[i]);
+  if (!isBeside || place[at] < gone[at]) return place;
+  return place[at] === gone[at] ? gone.slice(0, at) : [...place.slice(0, at), place[at] - 1, ...place.slice(at + 1)];
+}
+
+/** What to open once the system at `gone` is removed; null when what is open stays where it is. */
+export function without(now: At, gone: number[]): At | null {
+  const place = placeWithout(now.place, gone);
+  if (placeKey(place) === placeKey(now.place)) return null;
+  // Of one that played inside its effect, the effect is left.
+  return place.length === now.place.length ? { ...now, place } : { ...now, place, together: now.together || !!now.inside, picked: undefined };
 }
 
 /** The effects that `path` can play inside: what only others start has its control points from them. */
