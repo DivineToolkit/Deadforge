@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { countLabel, countText, isShown, jobName, nextChange, percent, prune, reduce, SHOW_AFTER, stateText, tooLate, wasCancelled } from "../src/lib/jobs.ts";
+import { countLabel, countText, isShown, jobName, nextChange, percent, prune, reduce, SHOW_AFTER, stateText, tooLate, unsaid, wasCancelled } from "../src/lib/jobs.ts";
 
 const ev = (id, done, total, over = false, item = `f${done}`, kind = "pack") => ({ id, kind, done, total, item: over ? "" : item, over });
 const run = (events, at = 0) => events.reduce((jobs, e) => reduce(jobs, e, at), []);
@@ -144,4 +144,13 @@ test("a recolor that failed or was cancelled is said once, on its page", () => {
   const page = readFileSync(new URL("../src/pages/VfxRecolor.tsx", import.meta.url), "utf8");
   for (const said of ["Recolor cancelled.", "Hiding cancelled."]) assert.ok(page.includes(`wasCancelled(e) ? { ok: false, muted: true, text: "${said}" }`), said);
   assert.match(page, /saveNote\.muted \? "muted"/);
+});
+
+test("a cancel the page noted leaves the strip", () => {
+  const jobs = run([ev(1, 1, 5, false, "a", "extract"), { ...ev(1, 1, 5, true, "", "extract"), outcome: "cancelled" }, ev(2, 1, 5, false, "b", "extract"), ev(3, 1, 5)]);
+  assert.deepEqual(unsaid(jobs, "extract").map((j) => j.id), [2, 3]);
+  const page = readFileSync(new URL("../src/pages/Browser.tsx", import.meta.url), "utf8");
+  const extract = page.slice(page.indexOf("async function extractPaths"), page.indexOf("const searching ="));
+  assert.match(extract, /if \(!wasCancelled\(e\)\) return setStatus\(`Error: \$\{e\}`\);\s+notedCancel\("extract"\);\s+setStatus\(EXTRACT_CANCELLED\);/);
+  assert.doesNotMatch(extract, /Extracting…/);
 });

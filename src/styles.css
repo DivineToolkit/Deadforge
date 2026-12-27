@@ -968,6 +968,7 @@ code { background: rgba(255,255,255,.05); border: none; border-radius: 6px; padd
 .status, .banner { color: var(--lilac); }
 .banner { background: rgba(var(--accent-rgb),.12); }
 .banner.bad { color: #f87171; background: rgba(239,68,68,.1); }
+.banner.muted { color: var(--muted); }
 
 /* sidebar: flat, like a docs nav */
 .sidebar { background: var(--panel); border-right: 1px solid var(--line); width: 196px; padding: 12px 10px; gap: 2px; }

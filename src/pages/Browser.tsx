@@ -17,6 +17,7 @@ import { Boxes, Check, ImageUp, ChevronRight, Copy, Download, Droplet, Undo2, Fo
 import FileThumb from "../components/FileThumb";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { filesToVpk, toFolder } from "../lib/extract";
+import { notedCancel, wasCancelled } from "../lib/jobs";
 import { reloadedText, withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
 import VpkOverview from "../components/VpkOverview";
@@ -84,6 +85,9 @@ function playSound(path: string) {
     })
     .catch((e) => showError(e, "Can't play it"));
 }
+
+/** An extract writes all or nothing. */
+const EXTRACT_CANCELLED = "Extract cancelled. Nothing was written.";
 
 export default function Browser({ onChanged, onMoved, request }: { onChanged: (o: Opened) => void; onMoved: (path: string) => void; request?: OpenRequest }) {
   const [vpkPath, setVpkPath] = useState<string | null>(null);
@@ -326,11 +330,13 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
     const out = await open({ directory: true, multiple: false });
     if (typeof out !== "string") return;
     try {
-      setStatus("Extracting…");
+      setStatus("");
       const n = await editCall("extract_entries", { paths, outDir: out });
       setStatus(`Extracted ${n} file(s) to ${out}`);
     } catch (e) {
-      setStatus(`Error: ${e}`);
+      if (!wasCancelled(e)) return setStatus(`Error: ${e}`);
+      notedCancel("extract");
+      setStatus(EXTRACT_CANCELLED);
     }
   }
 
@@ -439,7 +445,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
         </div>
       )}
 
-      {status && <div className={"banner" + (status.startsWith("Error") ? " bad" : "")}>{status}</div>}
+      {status && <div className={"banner" + (status.startsWith("Error") ? " bad" : status === EXTRACT_CANCELLED ? " muted" : "")}>{status}</div>}
 
       {!vpkPath && (
         <div className="empty-page">
