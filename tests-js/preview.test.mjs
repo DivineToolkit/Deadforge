@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { packNotes, unplayedQuestion, unplayedText } from "../src/lib/pack.ts";
-import { placeLabels, previewText } from "../src/lib/preview.ts";
+import { placeLabels, previewText, refusedText } from "../src/lib/preview.ts";
 
 test("a pack without what never plays is a choice, never the first one", () => {
   const q = unplayedQuestion({ paths: ["particles/new.vpcf_c"], said: "Why." });
@@ -34,6 +34,15 @@ test("a preview says whom a change reaches", () => {
   assert.ok(!previewText(p, "Ice", 1).includes("casting mode"));
   // The warning about the ability data stays on the page of the copy.
   assert.match(previewText({ ...p, changed: true }, "Ice", 1), /^Ice plays this file of your mod.*after a game update.*pack the mod again\.$/);
+});
+
+test("an effect without a copy says why", () => {
+  const p = { ability: "a", field: "m_CastParticle", class: "", changed: false };
+  assert.equal(refusedText([]), null);
+  assert.equal(refusedText([p]), null);
+  assert.equal(refusedText([p, { ...p, refused: "Why." }]), null);
+  assert.equal(refusedText([{ ...p, refused: "Why." }]), "Why.");
+  assert.match(refusedText([{ ...p, refused: "Why." }, { ...p, field: "b", refused: "Else." }]), /^Why\. None of the 2 places/);
 });
 
 test("each place of an ability can be told apart", () => {

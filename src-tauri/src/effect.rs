@@ -346,7 +346,11 @@ pub(super) fn scripts(state: &AppState) -> Result<Arc<Vec<Value>>, String> {
         Some(b) => ability_data::read(b)?,
         None => select::vdata(&layers, abilities)?,
     }];
-    all.extend(SCRIPTS.iter().filter_map(|n| select::vdata(&layers, &abilities.replace("abilities", n)).ok()));
+    // An edit changes only the abilities.
+    match kept.as_ref().filter(|((at, _), _)| *at == from.0) {
+        Some((_, old)) => all.extend(old.iter().skip(1).cloned()),
+        None => all.extend(SCRIPTS.iter().filter_map(|n| select::vdata(&layers, &abilities.replace("abilities", n)).ok())),
+    }
     let all = Arc::new(all);
     *kept = Some((from, all.clone()));
     Ok(all)

@@ -1,5 +1,5 @@
-/** A place in an ability whose data names the open effect. `class`: of the part of the ability it stands in. `changed`: the game names another one there. `quick`: the casting mode it asks of the player, if any. */
-export type Preview = { ability: string; field: string; class: string; changed: boolean; quick?: "on" | "off" | "not_instant" | "not_confirm" };
+/** A place in an ability whose data names the open effect. `class`: of the part of the ability it stands in. `changed`: the game names another one there. `quick`: the casting mode it asks of the player, if any. `refused`: why it can get no copy there. */
+export type Preview = { ability: string; field: string; class: string; changed: boolean; quick?: "on" | "off" | "not_instant" | "not_confirm"; refused?: string };
 
 const id = (p: Preview) => `${p.ability} ${p.field}`;
 const last = (p: Preview) => p.field.split("/").pop() ?? "";
@@ -41,6 +41,13 @@ const QUICK = {
 
 // The server starts these too, by the game's own name.
 const BOTH = ["m_previewParticle", "m_TargetPreviewParticle"];
+
+/** Why an effect gets no copy, if no place that names it takes one. */
+export function refusedText(all: Preview[]): string | null {
+  const why = all.every((p) => p.refused) && all[0]?.refused;
+  if (!why) return null;
+  return all.length > 1 ? `${why} None of the ${all.length} places in the ability data that name it can take a copy.` : why;
+}
 
 /** `all`: how many places in the ability data start this effect. */
 export function previewText(p: Preview, name: string, all: number): string {

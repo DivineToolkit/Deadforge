@@ -219,7 +219,7 @@ pub fn unplayed(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> Result
     let mut server: BTreeMap<String, String> = BTreeMap::new();
     let (mut client, mut idle_at) = (Vec::new(), BTreeMap::new());
     let mut script = |path: &str, file: &[u8]| {
-        let Some(v) = read(file) else { return };
+        let Some(v) = (if path == ability_data::path() { ability_data::read(file).ok() } else { read(file) }) else { return };
         let mut starts = BTreeSet::new();
         if path == ability_data::path() {
             for s in ability_data::started(&v) {
@@ -313,7 +313,7 @@ fn other_data(layers: &Arc<Layers>, edits: &Edits, only_edits: bool) -> bool {
     }
     let view = view_of(layers.clone(), edits);
     let (Ok(now), Ok(game)) = (view.current(path), view.game(path)) else { return false };
-    now[..] != game[..] && !matches!((read(&now), read(&game)), (Some(a), Some(b)) if same_but_effects(&a, &b))
+    now[..] != game[..] && !matches!((ability_data::read(&now), ability_data::read(&game)), (Ok(a), Ok(b)) if same_but_effects(&a, &b))
 }
 
 /// What a pack goes without. Refuses one with effects the game never plays, unless they are to be left out.

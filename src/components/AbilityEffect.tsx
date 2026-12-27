@@ -1,7 +1,8 @@
 // Where an effect of the mod may have a name of its own: one that the game itself starts from the ability data.
+import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { invoke } from "../lib/edits";
-import { placeLabels, previewText, type Preview } from "../lib/preview";
+import { placeLabels, previewText, refusedText, type Preview } from "../lib/preview";
 import { toast } from "../lib/toast";
 
 type Props = { path: string; edits: number; names: Map<string, string | null>; busy: boolean; open: (path: string) => void };
@@ -10,7 +11,7 @@ export default function AbilityEffect({ path, edits, names, busy, open }: Props)
   const [previews, setPreviews] = useState<Preview[]>([]);
   const [chosen, setChosen] = useState("");
   const [fault, setFault] = useState<string | null>(null);
-  const [working, setWorking] = useState(false);
+  const [working, setWorking] = useState<string | null>(null);
   useEffect(() => {
     let here = true;
     invoke<Preview[]>("ability_previews", { effect: path }).then(
@@ -21,7 +22,7 @@ export default function AbilityEffect({ path, edits, names, busy, open }: Props)
   }, [path, edits]);
 
   async function put(p: Preview) {
-    setWorking(true);
+    setWorking(p.changed ? "Giving the ability the game's effect again…" : "Copying the effect and putting its name into the ability data…");
     setFault(null);
     const { ability, field } = p;
     try {
@@ -32,17 +33,18 @@ export default function AbilityEffect({ path, edits, names, busy, open }: Props)
     } catch (e) {
       setFault(typeof e === "object" && e && "said" in e ? String(e.said) : String(e));
     }
-    setWorking(false);
+    setWorking(null);
   }
 
   if (!previews.length && !fault) return null;
   const places = placeLabels(previews, (a) => names.get(a) || a);
-  const one = places.find((x) => x.id === chosen) ?? places[0];
+  const refused = refusedText(previews);
+  const one = refused ? undefined : (places.find((x) => x.id === chosen) ?? places[0]);
   return (
     <section>
       <h3>In the ability data</h3>
-      {places.length > 1 && (
-        <select aria-label="Which ability" value={one.id} disabled={working} onChange={(e) => setChosen(e.target.value)}>
+      {one && places.length > 1 && (
+        <select aria-label="Which ability" value={one.id} disabled={!!working} onChange={(e) => setChosen(e.target.value)}>
           {places.map((x) => (
             <option key={x.id} value={x.id}>
               {x.label}
@@ -53,10 +55,16 @@ export default function AbilityEffect({ path, edits, names, busy, open }: Props)
       {one && (
         <>
           <p className="muted small">{previewText(one.place, one.label, places.length)}</p>
-          <button disabled={busy || working} onClick={() => void put(one.place)}>
+          <button disabled={busy || !!working} onClick={() => void put(one.place)}>
             {one.place.changed ? "Use the game's effect again" : "Give it a copy of its own"}
           </button>
         </>
+      )}
+      {refused && <p className="muted small">{refused}</p>}
+      {working && (
+        <p className="small" role="status">
+          <Loader2 size={14} className="spin" /> {working}
+        </p>
       )}
       {fault && <p className="small">{fault}</p>}
     </section>
