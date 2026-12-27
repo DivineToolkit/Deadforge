@@ -73,7 +73,7 @@ pub fn stand_in(new: &str, old: &str, sets: &[i64], files: &dyn Files) -> Result
     };
     let mut points: Vec<StandInPoint> = needs.iter().filter(|n| n.is_open() && (n.point != 0 || n.is_value())).map(point).collect();
     points.sort_by_key(|p| p.point);
-    let over = theirs.as_ref().map(host_ends);
+    let over = theirs.as_ref().and_then(host_ends);
     let goes_on = ours.as_ref().map(|e| lasts(e, over.flatten().unwrap_or_default()));
     let lasts = match (goes_on, over) {
         (Some(true), Some(Some(_))) => Lasts::Longer,

@@ -61,27 +61,35 @@ impl End {
 
 /// When an effect played from the start values of its file is over; `None` when it is not after `within` seconds.
 pub(crate) fn ends_after(effect: &Effect, within: f32) -> Option<f32> {
+    played(effect, within).0
+}
+
+/// The same, and whether it showed anything until then.
+fn played(effect: &Effect, within: f32) -> (Option<f32>, bool) {
     static TABLES: LazyLock<Arc<Tables>> = LazyLock::new(|| Arc::new(Tables::substitute()));
-    let mut sim = effect.play(TABLES.clone(), Options::default()).ok()?;
+    let Ok(mut sim) = effect.play(TABLES.clone(), Options::default()) else { return (None, false) };
     let here = ControlPoint::at([0.0; 3]);
     for p in effect.start(None).points.iter().filter(|p| p.origin != Origin::Unknown) {
         sim.set_point(p.point, p.at(&here));
     }
-    let (mut time, mut work) = (0.0, 0);
+    let (mut time, mut work, mut shown) = (0.0, 0, false);
     while time < within && work < MOST_WORK {
         sim.step(FRAME);
         time += FRAME;
+        let systems = sim.systems();
+        shown = shown || systems.iter().any(|s| s.count() > 0 && s.program().renderers().next().is_some());
         if sim.is_finished() {
-            return Some(time);
+            return (Some(time), shown);
         }
-        work += sim.systems().iter().map(|s| s.count()).sum::<usize>();
+        work += systems.iter().map(|s| s.count()).sum::<usize>();
     }
-    None
+    (None, shown)
 }
 
-/// When the effect a copy goes into is over by itself.
-pub(crate) fn host_ends(host: &Effect) -> Option<f64> {
-    ends_after(host, PATIENCE).map(|s| (f64::from(s) * 100.0).round() / 100.0)
+/// When an effect is over by itself, `Some(None)` for never. `None` when it shows nothing here, which tells nothing.
+pub(crate) fn host_ends(host: &Effect) -> Option<Option<f64>> {
+    let (over, shown) = played(host, PATIENCE);
+    shown.then(|| over.map(|s| (f64::from(s) * 100.0).round() / 100.0))
 }
 
 /// Whether a copy still plays so long after `host` seconds that it is not meant to end.

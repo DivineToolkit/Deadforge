@@ -187,7 +187,10 @@ fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
 #[test]
 fn a_copy_without_an_end_is_told_from_the_effect_it_goes_into() {
     let mut m = theirs();
-    let dies = |f: &mut ParticleFile| assert!(f.insert_function(List::Operators, 9, "C_OP_Decay").is_ok());
+    let dies = |f: &mut ParticleFile| {
+        f.insert_function(List::Operators, 9, "C_OP_Decay").unwrap();
+        f.insert_function(List::Renderers, 0, "C_OP_RenderSprites").unwrap();
+    };
     let endless = |f: &mut ParticleFile| assert!(f.insert_function(List::Emitters, 0, "C_OP_ContinuousEmitter").is_ok());
     let end = |m: &Memory| {
         let p = plan(m);
@@ -203,6 +206,19 @@ fn a_copy_without_an_end_is_told_from_the_effect_it_goes_into() {
     assert_eq!(p.end.map(|e| e.seconds), p.host_ends);
     change(&mut m, HOST, endless);
     assert_eq!(end(&m), (false, true, Some(Way::Fade)));
+}
+
+#[test]
+fn an_effect_that_shows_nothing_gives_a_copy_no_end() {
+    let mut m = theirs();
+    change(&mut m, FROM, |f| assert!(f.insert_function(List::Emitters, 0, "C_OP_ContinuousEmitter").is_ok()));
+    // Without parts, waiting for something the game gives, and with particles that nothing draws.
+    let decay = (List::Operators, "C_OP_Decay");
+    for host in [file(&[], &[]), file(&[(List::Renderers, "C_OP_RenderSprites")], &[]), file(&[(List::Emitters, "C_OP_InstantaneousEmitter"), decay], &[])] {
+        m.0.insert(HOST.into(), host.write().unwrap());
+        let p = plan(&m);
+        assert_eq!((p.host_ends, p.lasts), (None, true));
+    }
 }
 
 #[test]

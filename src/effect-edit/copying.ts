@@ -34,7 +34,7 @@ export type CopyNeed = {
 };
 /** `fade`: what lives plays out; `clear` and `cut`: it goes at once. Shape of `crates/dl-effect-edit/src/ending.rs`. */
 export type End = { seconds: number; way: "fade" | "clear" | "cut" };
-export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** When the effect it goes into is over by itself; null when it goes on until it is told to end. */ host_ends: number | null; /** It goes on long after that. */ lasts: boolean; /** The end it can be given. */ end: End | null; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
+export type CopyPlan = { files: string[]; uses: string[]; /** Those of them that are nowhere. */ gone: string[]; delay: number; end_cap: boolean; /** When the effect it goes into is over by itself; null when it goes on until it is told to end or shows nothing by itself. */ host_ends: number | null; /** It goes on long after that. */ lasts: boolean; /** The end it can be given. */ end: End | null; needs: CopyNeed[]; reads_parent: boolean; on_model: boolean; draws_nothing: boolean; /** Some of it is from a mod's file, not the game's. */ of_mod: boolean };
 
 /** What a point is to the emitter. */
 export function needText(n: CopyNeed): string {

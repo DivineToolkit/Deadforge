@@ -309,7 +309,7 @@ impl Branch {
                 best,
             });
         }
-        let over = load(host.root, files).as_ref().and_then(host_ends);
+        let over = load(host.root, files).as_ref().and_then(host_ends).flatten();
         let entry = above.and_then(|a| entry(&files.read(a)?, name));
         let (delay, at_end) = entry.unwrap_or_default();
         let seconds = match over {

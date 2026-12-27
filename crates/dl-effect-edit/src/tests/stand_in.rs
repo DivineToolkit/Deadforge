@@ -125,10 +125,15 @@ fn it_is_told_which_points_are_given_and_how_long_it_lasts() {
     for p in [NEW, PATH] {
         let mut f = ParticleFile::read(&m.0[p]).unwrap();
         f.insert_function(List::Operators, 9, "C_OP_Decay").unwrap();
+        f.insert_function(List::Renderers, 0, "C_OP_RenderSprites").unwrap();
         m.0.insert(p.into(), f.write().unwrap());
     }
     let s = stand_in(NEW, PATH, &[3], &m).unwrap();
     assert_eq!((s.lasts, s.end.map(|e| e.way)), (Lasts::Longer, Some(Way::Fade)));
     assert_eq!(stand_in(PATH, NEW, &[], &m).unwrap().lasts, Lasts::Shorter);
+    // One that shows nothing here does not tell when it ends.
+    m.0.insert(PATH.into(), file(&[], &[]).write().unwrap());
+    let s = stand_in(NEW, PATH, &[], &m).unwrap();
+    assert_eq!((s.lasts, s.end), (Lasts::Alike, None));
     assert!(stand_in("particles/gone.vpcf_c", PATH, &[], &m).is_err());
 }
