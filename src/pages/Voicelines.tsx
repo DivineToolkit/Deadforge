@@ -6,7 +6,8 @@ import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { toast } from "../lib/toast";
 import { AudioLines, ChevronDown, ChevronRight, Copy, Download, FolderInput, MoreHorizontal, Pause, Play, Repeat, RotateCcw, Search, SkipBack, SkipForward, Upload, Volume2, VolumeX, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, invokeGroup, useExternalEdits } from "../lib/edits";
+import { invokeGroup, useExternalEdits } from "../lib/edits";
+import { editCall } from "../lib/editCall";
 import { packNotes } from "../lib/pack";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -106,10 +107,10 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const applyInfo = useCallback((i: VoiceInfo) => {
     setInfo(i);
     setFacets(i.facets);
-    invoke<VoiceEdit[]>("voice_edits").then((l) => setEdited(new Map(l.map((e) => [e.clip, e.muted])))).catch(() => {});
+    editCall<VoiceEdit[]>("voice_edits").then((l) => setEdited(new Map(l.map((e) => [e.clip, e.muted])))).catch(() => {});
   }, []);
   const refreshEdits = () =>
-    invoke<VoiceEdit[]>("voice_edits").then((l) => setEdited(new Map(l.map((e) => [e.clip, e.muted]))));
+    editCall<VoiceEdit[]>("voice_edits").then((l) => setEdited(new Map(l.map((e) => [e.clip, e.muted]))));
   useExternalEdits(() => {
     setNote(null);
     setPlayError("");
@@ -144,7 +145,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<{ duration: number; rate: number; channels: number }>("voice_replace", {
+      const r = await editCall<{ duration: number; rate: number; channels: number }>("voice_replace", {
         clips,
         audioPath: picked,
       });
@@ -186,7 +187,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     setBusy(true);
     setNote(null);
     try {
-      const n = await invoke<number>("voice_mute_clips", { clips, mute });
+      const n = await editCall<number>("voice_mute_clips", { clips, mute });
       await refreshEdits();
       setNote({ ok: true, text: mute ? `Muted ${n} clip(s).` : `Unmuted ${n} clip(s).` });
     } catch (e) {
@@ -201,7 +202,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     setBusy(true);
     setNote({ ok: true, text: mute ? `Muting ${name}…` : `Unmuting ${name}…` });
     try {
-      const n = await invoke<number>("voice_mute_matching", { filter: { ...filter, ...patch }, mute });
+      const n = await editCall<number>("voice_mute_matching", { filter: { ...filter, ...patch }, mute });
       await refreshEdits();
       setNote({ ok: true, text: mute ? `Muted ${n} clip(s) in ${name}.` : `Unmuted ${n} clip(s) in ${name}.` });
     } catch (e) {
@@ -218,7 +219,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     });
     if (!out) return;
     try {
-      await invoke("voice_save_clip", { clip, outPath: out });
+      await editCall("voice_save_clip", { clip, outPath: out });
       setNote({ ok: true, text: `Saved ${out}` });
     } catch (e) {
       fail(e);
@@ -235,7 +236,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     setBusy(true);
     setNote(null);
     try {
-      const r = await invoke<{ path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number; other_data?: boolean }>("pack_vpk", {
+      const r = await editCall<{ path: string; files: number; edited: number; bytes: number; left_out?: number; unplayed?: number; other_data?: boolean }>("pack_vpk", {
         output: out,
         onlyEdits,
       });
@@ -252,7 +253,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
 
   /** Change which heroes are listed (mod VPKs). */
   const setScope = (heroes: string[]) =>
-    invoke<VoiceInfo>("voice_set_scope", { heroes })
+    editCall<VoiceInfo>("voice_set_scope", { heroes })
       .then((i) => {
         applyInfo(i);
         setFilter((f) => ({ ...f, hero: null, topic: null }));
@@ -262,10 +263,10 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const load = useCallback(() => {
     setLoading(true);
     setLoadError("");
-    invoke<VoiceInfo>("voice_open")
+    editCall<VoiceInfo>("voice_open")
       .then((i) => {
         const last = i.scope?.length === 0 ? rememberedHero(i.all_heroes.map((h) => h.id), i.detected, heroNames) : null;
-        return last ? invoke<VoiceInfo>("voice_set_scope", { heroes: [last] }) : i;
+        return last ? editCall<VoiceInfo>("voice_set_scope", { heroes: [last] }) : i;
       })
       .then(applyInfo)
       .catch((e) => setLoadError(String(e)))
@@ -301,7 +302,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     if (!facets) return;
     let live = true;
     const h = setTimeout(() => {
-      invoke<VoicePage>("voice_search", { filter, offset: 0, limit: PAGE })
+      editCall<VoicePage>("voice_search", { filter, offset: 0, limit: PAGE })
         .then((p) => {
           if (!live) return;
           setRows(p.rows);
@@ -322,7 +323,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     if (!facets || view !== "tree") return;
     let live = true;
     const h = setTimeout(() => {
-      invoke<VoiceTreeGroup[]>("voice_tree", { filter })
+      editCall<VoiceTreeGroup[]>("voice_tree", { filter })
         .then((t) => live && setTree(t))
         .catch((e) => live && setLoadError(String(e)));
     }, filter.text ? 180 : 0);
@@ -341,7 +342,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       return n;
     });
     if (load && !topicRows.has(key)) {
-      invoke<VoicePage>("voice_search", { filter: { ...filter, ...load }, offset: 0, limit: 1000 })
+      editCall<VoicePage>("voice_search", { filter: { ...filter, ...load }, offset: 0, limit: 1000 })
         .then((p) => setTopicRows((m) => new Map(m).set(key, p)))
         .catch((e) => setLoadError(String(e)));
     }
@@ -376,7 +377,7 @@ You can undo it with Reset on the branch.`,
     setBusy(true);
     setNote({ ok: true, text: `Replacing ${name}…` });
     try {
-      const r = await invoke<{ clips: number; files: number; max_uses: number }>("voice_replace_spread", {
+      const r = await editCall<{ clips: number; files: number; max_uses: number }>("voice_replace_spread", {
         clips: where.clips ?? null,
         filter: where.filter ?? null,
         audioPaths: paths,
@@ -399,7 +400,7 @@ You can undo it with Reset on the branch.`,
   /** Put every edit in a branch back to the original. */
   async function resetBranch(patch: Partial<VoiceFilter>, name: string) {
     try {
-      const n = await invoke<number>("voice_revert_matching", { filter: { ...filter, ...patch } });
+      const n = await editCall<number>("voice_revert_matching", { filter: { ...filter, ...patch } });
       await refreshEdits();
       setNote({ ok: true, text: `${name}: ${n} clip(s) back to the original.` });
     } catch (e) {
@@ -474,7 +475,7 @@ You can undo it with Reset on the branch.`,
         const paths: string[] = [];
         for (const f of files) {
           const ext = (/\.([a-z0-9]{1,5})$/i.exec(f.name)?.[1] ?? "bin").toLowerCase();
-          paths.push(await invoke<string>("voice_stage_file", await f.arrayBuffer(), { headers: { "x-ext": ext } }));
+          paths.push(await editCall<string>("voice_stage_file", await f.arrayBuffer(), { headers: { "x-ext": ext } }));
         }
         await dropRef.current(t, paths);
       } catch (err) {
@@ -494,7 +495,7 @@ You can undo it with Reset on the branch.`,
   }, []);
 
   const more = () =>
-    invoke<VoicePage>("voice_search", { filter, offset: rows.length, limit: PAGE })
+    editCall<VoicePage>("voice_search", { filter, offset: rows.length, limit: PAGE })
       .then((p) => setRows((r) => [...r, ...p.rows]))
       .catch((e) => setLoadError(String(e)));
 
@@ -522,7 +523,7 @@ You can undo it with Reset on the branch.`,
     setPlayError("");
     setNow({ line, clip });
     try {
-      const buf = await invoke<ArrayBuffer>("voice_audio", { clip });
+      const buf = await editCall<ArrayBuffer>("voice_audio", { clip });
       if (token !== playToken.current) return; // user clicked something else
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
       urlRef.current = URL.createObjectURL(new Blob([buf], { type: "audio/mpeg" }));
