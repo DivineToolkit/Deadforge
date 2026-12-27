@@ -974,6 +974,7 @@ dependencies = [
  "bytes",
  "crc32fast",
  "s2-vpk",
+ "serde",
 ]
 
 [[package]]
