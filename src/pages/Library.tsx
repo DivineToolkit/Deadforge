@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { Download, ExternalLink, FileArchive, FolderOpen, FolderOutput, FolderSearch, ImagePlus, MoreHorizontal, Package, PackagePlus, Pencil, Play, Power, RefreshCw, Search, Sparkles, X } from "lucide-react";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
@@ -96,7 +96,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     } catch {
       /* none */
     }
-    invoke<Info>("library_scan", { gameVpk: game })
+    call<Info>("library_scan", { gameVpk: game })
       .then((i) => {
         setInfo(i);
         // New VPKs join the library on their own.
@@ -131,7 +131,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     setBusy(p.id);
     setErr(null);
     try {
-      const bytes = await invoke<number>("library_export", { dir: info.dir, id: p.id, output: out });
+      const bytes = await call<number>("library_export", { dir: info.dir, id: p.id, output: out });
       setNote(`Exported ${out} (${fmtSize(bytes)}). In Deadlock Mod Manager: Add Local Mod and drop it in.`);
     } catch (e) {
       setErr(String(e));
@@ -142,7 +142,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
   /** Unpack a mod, files and all, into a folder named after it. */
   const extract = (p: Pak, title: string) =>
     toFolder((outDir) =>
-      invoke<{ path: string; files: number }>("library_extract", { dir: info!.dir, id: p.id, outDir, name: safeName(title || p.name.replace(/_dir\.vpk$/i, "")) }).then(
+      call<{ path: string; files: number }>("library_extract", { dir: info!.dir, id: p.id, outDir, name: safeName(title || p.name.replace(/_dir\.vpk$/i, "")) }).then(
         (r) => `Extracted ${fileCount(r.files)} to ${r.path}`,
       ),
     );
@@ -152,12 +152,12 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
       { title: title || p.name },
       { label: "Open in Deadforge", icon: FolderOpen, run: () => openVpk(pathOf(p)) },
       { label: "Extract…", icon: FolderOutput, run: () => void extract(p, title) },
-      { label: "Extract to VPK…", icon: PackagePlus, run: () => void toVpk(title || p.name, (output) => invoke<VpkOut>("library_vpk", { dir: info.dir, id: p.id, output })) },
+      { label: "Extract to VPK…", icon: PackagePlus, run: () => void toVpk(title || p.name, (output) => call<VpkOut>("library_vpk", { dir: info.dir, id: p.id, output })) },
       { label: "Export for Mod Manager (.zip)…", icon: FileArchive, run: () => void exportZip(p, title) },
       "line",
       { label: p.enabled ? "Turn off" : "Turn on", icon: Power, run: () => void toggle(p) },
       { label: "Edit name and details", icon: Pencil, run: () => setEditing(p.id) },
-      { label: "Show in Explorer", icon: FolderSearch, run: () => void invoke("library_reveal", { dir: info.dir, id: p.id }).catch((er) => setErr(String(er))) },
+      { label: "Show in Explorer", icon: FolderSearch, run: () => void call("library_reveal", { dir: info.dir, id: p.id }).catch((er) => setErr(String(er))) },
     ];
     openMenu(e, items);
   };
@@ -175,7 +175,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     setErr(null);
     setNote(null);
     try {
-      const { id, moved } = await invoke<{ id: string; moved: string }>("library_toggle", { dir: info?.dir, id: was, enable });
+      const { id, moved } = await call<{ id: string; moved: string }>("library_toggle", { dir: info?.dir, id: was, enable });
       setNote(moved);
       // The file moved: its name and thumbnail move with it.
       setMeta((m) => {
@@ -203,7 +203,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
     setErr(null);
     setNote(null);
     try {
-      setNote(await invoke<string>("library_put_together", { dir: info?.dir, id: p.id }));
+      setNote(await call<string>("library_put_together", { dir: info?.dir, id: p.id }));
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -259,7 +259,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
               setStarting(true);
               setErr(null);
               try {
-                const started = await invoke<boolean>("start_game");
+                const started = await call<boolean>("start_game");
                 setNote(started ? "Starting Deadlock through Steam…" : "Deadlock is already running. Mods that changed load the next time it starts.");
               } catch (e) {
                 setErr(String(e));

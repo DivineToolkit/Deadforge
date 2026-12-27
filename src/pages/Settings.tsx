@@ -1,10 +1,9 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { call, showError } from "../lib/call";
 import { Heart } from "lucide-react";
 import { CacheSettings } from "../components/GameCache";
 import logoUrl from "../assets/logo.png";
 import { Check } from "lucide-react";
-import { toast } from "../lib/toast";
 import { forget, LAYOUTS, resetSettings, setSettings, THEMES, useSettings, type Settings as S } from "../lib/settings";
 
 function Toggle({ k, title, text }: { k: keyof S; title: string; text: string }) {
@@ -26,7 +25,7 @@ export default function Settings({ startTour }: { startTour: () => void }) {
   const [notices, setNotices] = useState<string | null>(null);
   const showNotices = () => {
     if (notices != null) return setNotices(null);
-    import("../../THIRD-PARTY-NOTICES.txt?raw").then((m) => setNotices(m.default)).catch((e) => toast(String(e)));
+    import("../../THIRD-PARTY-NOTICES.txt?raw").then((m) => setNotices(m.default)).catch((e) => showError(e));
   };
   return (
     <div className="settings">
@@ -154,7 +153,7 @@ export default function Settings({ startTour }: { startTour: () => void }) {
         <button aria-expanded={notices != null} onClick={showNotices}>
           Licences
         </button>
-        <button className="primary" onClick={() => invoke("open_kofi").catch(() => {})}>
+        <button className="primary" onClick={() => call("open_kofi").catch(() => {})}>
           <Heart size={14} /> Support on Ko-fi
         </button>
       </section>

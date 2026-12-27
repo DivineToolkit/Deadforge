@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AudioLines, FolderOpen, LayoutGrid, Palette, ArrowRight, Clock, Sparkles, type LucideIcon } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import { recentVpks, type Opened, type Recent } from "./Browser";
 import { HeroArt } from "../components/ThemeArt";
 import { useSettings } from "../lib/settings";
@@ -87,11 +87,11 @@ export default function Home({
   useEffect(() => {
     if (!active) return;
     setRecent(recentVpks());
-    invoke<AddonsInfo>("game_addons")
+    call<AddonsInfo>("game_addons")
       .then(setGame)
       .catch(() => {
         setGame(null);
-        return invoke<{ dir: string | null; paks: { enabled: boolean }[] }>("library_scan", { gameVpk: gameVpk() }).then((l) => setFound({ dir: l.dir, mods: l.paks.filter((p) => p.enabled).length }));
+        return call<{ dir: string | null; paks: { enabled: boolean }[] }>("library_scan", { gameVpk: gameVpk() }).then((l) => setFound({ dir: l.dir, mods: l.paks.filter((p) => p.enabled).length }));
       })
       .catch(() => setFound(null));
   }, [active, opened]);

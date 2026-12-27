@@ -1,6 +1,6 @@
 import { modelsToVpk } from "../lib/extract";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { call } from "../lib/call";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
@@ -48,7 +48,7 @@ const heroOf = (p: string) => /^models\/heroes[^/]*\/([^/_][^/]*)\//.exec(p)?.[1
 const portrait = (hero: string) => `panorama/images/heroes/${hero.replace(/_v\d+$/, "")}_sm_psd.vtex_c`;
 const fmt = (b: number) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
 const stem = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.vmdl_c$/, "");
-const img = (path: string, max = 128) => invoke<string>("extractor_image", { path, max });
+const img = (path: string, max = 128) => call<string>("extractor_image", { path, max });
 
 /** Get game models out as .glb (opens in Blender) or as their raw compiled files, with a live preview. */
 export default function Extractor({ active }: { active: boolean }) {
@@ -71,10 +71,10 @@ export default function Extractor({ active }: { active: boolean }) {
   const openPak = async (path?: string | null) => {
     setErr("");
     try {
-      const r = await invoke<{ path: string; models: number }>("extractor_open", { path: path ?? null });
+      const r = await call<{ path: string; models: number }>("extractor_open", { path: path ?? null });
       setPak(r.path);
       save({ pak: r.path });
-      const found = await invoke<ModelEntry[]>("extractor_models");
+      const found = await call<ModelEntry[]>("extractor_models");
       setModels(found);
       const known = await heroNames();
       setHero((cur) => cur ?? rememberedHero(found.flatMap((m) => heroOf(m.path) ?? []), [], known));
@@ -161,7 +161,7 @@ export default function Extractor({ active }: { active: boolean }) {
     setResults(null);
     setProgress({ i: 0, n: paths.length, path: "" });
     try {
-      setResults(await invoke<Result[]>("extractor_export", { paths, outDir: dir, glb, raw }));
+      setResults(await call<Result[]>("extractor_export", { paths, outDir: dir, glb, raw }));
     } catch (e) {
       setErr(String(e));
     } finally {
@@ -348,7 +348,7 @@ function FocusCard({
   const [err, setErr] = useState("");
   useEffect(() => {
     let live = true;
-    invoke<Summary>("extractor_preview", { path })
+    call<Summary>("extractor_preview", { path })
       .then((s) => live && setSum(s))
       .catch((e) => live && setErr(String(e)));
     return () => {
@@ -369,7 +369,7 @@ function FocusCard({
       </div>
       <ModelPreview
         id={path}
-        load={() => invoke<ArrayBuffer>("extractor_glb", { path })}
+        load={() => call<ArrayBuffer>("extractor_glb", { path })}
         opening={() => fetchOpening(path, true)}
         constraints={sum?.constraints}
         height={360}
