@@ -154,7 +154,8 @@ const HEADROOM: f32 = 8.0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Encoded {
     pub mp3: Vec<u8>,
-    /// What was encoded: channels interleaved, at the stream's rate.
+    /// What was encoded: channels interleaved, at the stream's rate. Of a resampled source, a plain
+    /// interpolation that is good for measuring loudness and not for hearing.
     pub samples: Vec<f32>,
     pub channels: u32,
 }
@@ -170,6 +171,16 @@ fn encode_rate(rate: u32) -> u32 {
     }
 }
 
+/// The tag names the rate the encoder was fed; the compiler's lines name the rate they are encoded at.
+fn name_source_rate(frame: &mut [u8], rate: u32) {
+    let Some(tag) = frame.windows(4).position(|w| w == b"Xing").map(|at| at + 120) else { return };
+    let Some(lame) = frame.get_mut(tag..tag + 36) else { return };
+    lame[24] = lame[24] & 0x3f | u8::from(rate > 32_000) << 6;
+    // CRC-16 of everything before it in the frame.
+    let crc = frame[..tag + 34].iter().fold(0u16, |crc, b| (0..8).fold(crc ^ u16::from(*b), |c, _| (c >> 1) ^ (0xa001 * (c & 1))));
+    frame[tag + 34..tag + 36].copy_from_slice(&crc.to_be_bytes());
+}
+
 /// Encode as the sound compiler encodes a voice line: VBR MP3 at quality 5 with a 128 kbps minimum and a 320 kbps
 /// maximum, mono or joint stereo (more than two channels keep the first two), at the source's rate up to 44.1 kHz,
 /// with a LAME tag frame that gives the gapless length.
@@ -182,19 +193,14 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
     check_rate(pcm.rate)?;
     check_length(pcm.len(), pcm.rate)?;
     let rate = encode_rate(pcm.rate);
-    let owned;
-    let pcm = if pcm.rate == rate {
-        pcm
-    } else {
-        owned = resample(pcm, rate)?;
-        &owned
-    };
-    let chans: Vec<Vec<f32>> = pcm.data.iter().take(2).map(|c| c.iter().map(|s| finite(*s).clamp(-HEADROOM, HEADROOM)).collect()).collect();
+    let clean = |p: &Pcm| -> Vec<Vec<f32>> { p.data.iter().take(2).map(|c| c.iter().map(|s| finite(*s).clamp(-HEADROOM, HEADROOM)).collect()).collect() };
+    let chans = clean(pcm);
     let stereo = chans.len() == 2;
 
     let mut b = Builder::new().ok_or_else(|| AudioError::Encode("the encoder did not start".into()))?;
     b.set_num_channels(if stereo { 2 } else { 1 }).map_err(enc_err)?;
-    b.set_sample_rate(rate).map_err(enc_err)?;
+    // The encoder resamples what it is fed, with its own band-limiting filter.
+    b.set_sample_rate(pcm.rate).map_err(enc_err)?;
     b.set_output_sample_rate(std::num::NonZeroU32::new(rate)).map_err(enc_err)?;
     b.set_mode(if stereo { Mode::JointStereo } else { Mode::Mono }).map_err(enc_err)?;
     b.set_vbr_mode(VbrMode::Mtrh).map_err(enc_err)?;
@@ -220,7 +226,8 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
     // The compiler feeds full scale as 32768, this input as 32767.
     let fed: Vec<Vec<f32>> = chans.iter().map(|c| c.iter().map(|s| s * (32768.0 / 32767.0)).collect()).collect();
 
-    let n = pcm.len();
+    // Room for the samples that go in or those that come out, whichever are more.
+    let n = pcm.len().max((pcm.len() as u64 * u64::from(rate) / u64::from(pcm.rate)) as usize + 1);
     // The encoder writes into spare capacity, so reserve what it says it may need.
     let mut out: Vec<u8> = Vec::with_capacity(mp3lame_encoder::max_required_buffer_size(n));
     let written = if stereo {
@@ -239,9 +246,14 @@ pub fn encode_mp3(pcm: &Pcm) -> Result<Encoded, AudioError> {
     // The first frame was written empty; the tag that fills it is known only after the flush.
     let mut tag = Vec::with_capacity(enc.lame_tag_size());
     let len = enc.lame_tag_encode_to_vec(&mut tag).ok_or_else(|| AudioError::Encode("the encoder wrote no tag frame".into()))?.get();
-    out.get_mut(..len).ok_or_else(|| AudioError::Encode("the tag frame is longer than the stream".into()))?.copy_from_slice(&tag);
-    let samples = if stereo { chans[0].iter().zip(&chans[1]).flat_map(|(l, r)| [*l, *r]).collect() } else { chans[0].clone() };
-    Ok(Encoded { mp3: out, samples, channels: chans.len() as u32 })
+    let first = out.get_mut(..len).ok_or_else(|| AudioError::Encode("the tag frame is longer than the stream".into()))?;
+    first.copy_from_slice(&tag);
+    if pcm.rate != rate {
+        name_source_rate(first, rate);
+    }
+    let kept = if pcm.rate == rate { chans } else { clean(&resample(pcm, rate)?) };
+    let samples = if stereo { kept[0].iter().zip(&kept[1]).flat_map(|(l, r)| [*l, *r]).collect() } else { kept[0].clone() };
+    Ok(Encoded { mp3: out, samples, channels: if stereo { 2 } else { 1 } })
 }
 
 #[cfg(test)]
@@ -475,6 +487,21 @@ mod tests {
         let back = decode(&mp3).unwrap();
         assert_eq!(back.rate, 44100);
         assert!((back.duration() - 0.5).abs() < 0.15);
+    }
+
+    /// 30 kHz cannot be carried at 44.1 kHz; interpolating between samples turns it into a tone at 14.1 kHz.
+    #[test]
+    fn a_high_rate_source_does_not_fold_back_into_what_is_heard() {
+        let heard = |hz: f32| {
+            let data = (0..96_000).map(|i| 0.5 * (std::f32::consts::TAU * hz * i as f32 / 96_000.0).sin()).collect();
+            let out = decode(&encode_mp3(&Pcm { rate: 96_000, data: vec![data] }).unwrap().mp3).unwrap();
+            assert_eq!(out.rate, 44_100);
+            assert!(out.len().abs_diff(44_100) < 2400, "{hz}: {} frames", out.len());
+            let middle = &out.data[0][4410..39_690];
+            (middle.iter().map(|x| x * x).sum::<f32>() / middle.len() as f32).sqrt()
+        };
+        let (low, high) = (heard(1_000.0), heard(30_000.0));
+        assert!(low > 0.3 && high < 0.01, "1 kHz {low}, 30 kHz {high}");
     }
 
     #[test]
