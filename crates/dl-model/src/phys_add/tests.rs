@@ -1,19 +1,7 @@
+use super::testdata::*;
 use super::*;
 use s2_kv3::WireType;
 use s2_resource::{FourCC, Resource};
-
-/// The model file with these blocks replaced, or added at the end.
-fn rebuild(res: &Resource, put: Vec<(FourCC, Vec<u8>)>) -> R<Vec<u8>> {
-    let mut buf = res.to_buf();
-    for (kind, data) in put {
-        match buf.find(kind) {
-            Some(i) => buf.replace(i, data),
-            None => buf.push(kind, data).map(|_| ()),
-        }
-        .map_err(|e| e.to_string())?;
-    }
-    Ok(buf.encode())
-}
 
 const GAME: &str = "C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk";
 
@@ -950,14 +938,6 @@ fn heal_turns_empty_typed_lists_into_plain_ones() {
     assert_eq!(d.get(&Path::root().key("m_pFeModel").key("m_Rods")).map(|n| (n.ty, n.len())), Some((WireType::Array, 0)));
 }
 
-/// `small_model` whose physics block is cut short.
-pub(crate) fn cut_model() -> Vec<u8> {
-    let small = small_model(1);
-    let res = Resource::parse(&small).unwrap();
-    let phys = res.find(FourCC::PHYS).unwrap().1;
-    rebuild(&res, vec![(FourCC::PHYS, phys[..phys.len() - 8].to_vec())]).unwrap()
-}
-
 #[test]
 fn physics_that_cannot_be_healed_is_an_error() {
     let named = cut_model();
@@ -965,73 +945,9 @@ fn physics_that_cannot_be_healed_is_an_error() {
     bare.push(FourCC::PHYS, Resource::parse(&named).unwrap().find(FourCC::PHYS).unwrap().1.to_vec()).unwrap();
     for m in [named, bare.encode()] {
         let e = heal(&m);
-        assert!(e.as_ref().is_err_and(|e| e.starts_with("its physics can't be repaired")), "{e:?}");
+        assert!(e.as_ref().is_err_and(|e| e.to_string().starts_with("its physics can't be repaired")), "{e:?}");
     }
     assert_eq!((heal(&bare_model()), heal(b"not a model")), (Ok(None), Ok(None)));
-}
-
-/// A model with a skirt node whose physics holds a typed list with `items` entries; none is how older builds of this app wrote it.
-fn small_model_with(items: usize, with_ctrl: bool) -> Vec<u8> {
-    let text = |s: &str| Value::String(s.into());
-    let pose = |z: f64| fs(&[0.0, 0.0, z, 1.0, 0.0, 0.0, 0.0, 1.0]);
-    let integrator =
-        |g: f64| obj(vec![("flPointDamping", f(0.0)), ("flAnimationForceAttraction", f(0.5)), ("flAnimationVertexAttraction", f(0.5)), ("flGravity", f(g))]);
-    let fe = obj(vec![
-        ("m_nNodeCount", u(2)),
-        ("m_nStaticNodes", u(1)),
-        ("m_nRotLockStaticNodes", u(0)),
-        ("m_nFirstPositionDrivenNode", u(2)),
-        ("m_CtrlName", Value::Array(vec![text("pelvis"), text("skirt_1")])),
-        ("m_CtrlHash", Value::Array(vec![u(0), u(1)])),
-        ("m_InitPose", Value::Array(vec![pose(0.0), pose(-10.0)])),
-        ("m_SkelParents", Value::Array(vec![Value::Int(-1), Value::Int(0)])),
-        ("m_NodeInvMasses", fs(&[0.0, 1.0])),
-        ("m_NodeIntegrator", Value::Array(vec![integrator(0.0), integrator(360.0)])),
-        ("m_NodeCollisionRadii", fs(&[1.0])),
-        ("m_DynNodeFriction", fs(&[0.5])),
-        ("m_DynNodeWindBases", Value::Array(vec![obj(vec![("nNodeX0", u(0)), ("nNodeX1", u(0)), ("nNodeY0", u(0)), ("nNodeY1", u(0))])])),
-        ("m_AnimStrayRadii", Value::Array(vec![obj(vec![("nNode", us(&[1, 1])), ("flMaxDist", f(5.0)), ("flRelaxationFactor", f(1.0))])])),
-        // The settings and the one-leaf collision tree every game file has.
-        ("m_nStaticNodeFlags", u(0)),
-        ("m_nDynamicNodeFlags", u(0)),
-        ("m_nExtraIterations", u(0)),
-        ("m_nExtraGoalIterations", u(0)),
-        ("m_flDefaultGravityScale", f(1.0)),
-        ("m_flAddWorldCollisionRadius", f(0.0)),
-        ("m_TreeParents", us(&[0])),
-        ("m_TreeCollisionMasks", us(&[15])),
-        ("m_TreeChildren", Value::Array(vec![])),
-    ]);
-    let mut phys = Node::from_value(&obj(vec![("m_pFeModel", fe)]), s2_kv3::Version::V5).unwrap();
-    let free = Node::new(WireType::ArrayTypedAux, Val::Typed(s2_kv3::Typed { elem: WireType::Int64One, flag: None, items: vec![Val::None; items] }));
-    match &mut node_mut(&mut phys, "m_pFeModel").unwrap().value {
-        Val::Object(m) => m.push(("m_FreeNodes".into(), free)),
-        _ => unreachable!(),
-    }
-    let header = s2_kv3::Header { version: s2_kv3::Version::V5, format: s2_kv3::Guid::GENERIC, compression: Compression::None, dict_id: 0 };
-    let phys = Document::new(header, phys).encode().unwrap();
-    let skeleton = obj(vec![
-        ("m_boneName", Value::Array(vec![text("pelvis"), text("skirt_1")])),
-        ("m_nParent", Value::Array(vec![Value::Int(-1), Value::Int(0)])),
-        ("m_nFlag", Value::Array(vec![u(0), u(0)])),
-        ("m_bonePosParent", Value::Array(vec![fs(&[0.0, 0.0, 0.0]), fs(&[0.0, 0.0, -10.0])])),
-        ("m_boneRotParent", Value::Array(vec![fs(&[0.0, 0.0, 0.0, 1.0]), fs(&[0.0, 0.0, 0.0, 1.0])])),
-        ("m_boneScaleParent", fs(&[1.0, 1.0])),
-        ("m_boneSphere", fs(&[0.0, 0.0])),
-    ]);
-    let data = Document::new(header, Node::from_value(&obj(vec![("m_modelSkeleton", skeleton)]), s2_kv3::Version::V5).unwrap()).encode().unwrap();
-    let mut buf = s2_resource::ResourceBuf::new(0);
-    buf.push(FourCC::DATA, data).unwrap();
-    buf.push(FourCC::PHYS, phys).unwrap();
-    if with_ctrl {
-        let ctrl = obj(vec![("embedded_physics", obj(vec![("phys_data_block", u(1))]))]);
-        buf.push(FourCC::CTRL, Document::new(header, Node::from_value(&ctrl, s2_kv3::Version::V5).unwrap()).encode().unwrap()).unwrap();
-    }
-    buf.encode()
-}
-
-pub(crate) fn small_model(items: usize) -> Vec<u8> {
-    small_model_with(items, true)
 }
 
 /// `small_model` without physics: DATA and a block map that names none.
@@ -1070,7 +986,7 @@ fn hidden_bones_say_why() {
     assert_eq!(why_hidden(false, false, None, true), None);
     // Twist and fit bones follow another bone, and so do the targets of hands and feet.
     let twist = |slave: &str| {
-        let hash = dl_preview::constraints::bone_hash;
+        let hash = crate::constraints::bone_hash;
         format!(
             r#"{{ BoneConstraintList = [ {{ _class = "COrientConstraint" m_slaves = [ {{ m_nBoneHash = {} }} ]
             m_targets = [ {{ m_qOffset = [ 0.0, 0.0, 0.0, 1.0 ] m_vOffset = [ 0.0, 0.0, 0.0 ] m_nBoneHash = {} }} ] }} ] }}"#,
@@ -1222,7 +1138,7 @@ fn loosen_refuses_a_model_with_missing_rest_poses() {
     };
     for poses in [vec![], vec![fs(&[0.0; 8])], vec![fs(&[]), fs(&[])]] {
         let e = short(poses);
-        assert!(e.as_ref().is_err_and(|e| e.contains("damaged")), "{e:?}");
+        assert!(e.as_ref().is_err_and(|e| e.to_string().contains("damaged")), "{e:?}");
     }
 }
 
@@ -1269,44 +1185,14 @@ fn a_model_with_two_physics_blocks_is_refused() {
         loosen(&model, 0.5, &HashSet::new(), &[small_model(1)], Output::Kept).map(|_| ()),
     ];
     for e in errors {
-        assert!(e.as_ref().is_err_and(|e| e.contains("2 physics blocks")), "{e:?}");
+        assert!(e.as_ref().is_err_and(|e| e.to_string().contains("2 physics blocks")), "{e:?}");
     }
 }
 
 #[test]
 fn a_bone_flag_that_cannot_be_written_says_which_bone_and_why() {
     let e = flag_error("skirt_1", s2_model::Error::NoBone("skirt_1".into()));
-    assert!(e.contains("skirt_1") && e.contains("no bone"), "{e}");
-}
-
-/// Haze with a few bytes of its `kind` block changed: the `want`-th of the review's fixed sequence.
-pub(crate) fn damaged(game: &[u8], kind: FourCC, want: usize) -> Vec<u8> {
-    let res = Resource::parse(game).unwrap();
-    let (at, block) = res.find(kind).unwrap();
-    let d = s2_kv3::decode(block).unwrap();
-    let mut header = d.header;
-    header.compression = Compression::None;
-    let plain = Document::new(header, d.root.clone()).encode().unwrap();
-    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
-    let mut rnd = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed
-    };
-    for it in 0.. {
-        let mut b = plain.clone();
-        for _ in 0..(1 + rnd() % 4) {
-            let i = (rnd() as usize) % b.len();
-            b[i] = rnd() as u8;
-        }
-        if it == want {
-            let mut buf = res.to_buf();
-            buf.replace(at, b).unwrap();
-            return buf.encode();
-        }
-    }
-    unreachable!()
+    assert!(e.to_string().contains("skirt_1") && e.to_string().contains("no bone"), "{e}");
 }
 
 /// DF_GAME=1: a few broken bytes made the older reader ask for over 100 GB and end the app; every physics path now says why it stops.
@@ -1332,7 +1218,7 @@ fn damaged_models_give_an_error_on_every_physics_path() {
         ];
         for (what, r) in paths {
             let e = r.err().unwrap_or_else(|| panic!("{what} read a damaged model"));
-            assert!(e.contains("does not read"), "{what}: {e}");
+            assert!(e.to_string().contains("does not read"), "{what}: {e}");
         }
     }
 }
@@ -1426,7 +1312,7 @@ fn the_add_physics_page_reads_every_game_model_as_recorded() {
         whole += usize::from(shown == offer.bones.len());
         hidden += offer.bones.iter().filter(|x| x.hidden.is_some()).count();
         for x in &offer.bones {
-            sum = crate::cache::fnv(format!("{sum:x} {} {} {:?} {} {} {:?}", x.name, x.parent, x.cloth, x.body, x.skinned, x.hidden).as_bytes());
+            sum = crate::fnv(format!("{sum:x} {} {} {:?} {} {} {:?}", x.name, x.parent, x.cloth, x.body, x.skinned, x.hidden).as_bytes());
         }
         if let Some(fe) = fe_value(&b) {
             let mut f = fe.clone();

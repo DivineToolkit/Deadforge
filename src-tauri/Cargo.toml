@@ -46,6 +46,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 dl-voice = { workspace = true, features = ["testdata"] }
+dl-model = { workspace = true, features = ["testdata"] }
 image = { workspace = true, features = ["png"] }
 s2-anim.workspace = true
 s2-testkit.workspace = true

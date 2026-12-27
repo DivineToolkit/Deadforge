@@ -827,7 +827,7 @@ fn a_pack_refuses_a_model_whose_physics_cannot_be_repaired() {
     let (name, h) = ("models/hat/hat.vmdl_c", Harness::new());
     let own = f.0.join("mods").join("hat_dir.vpk");
     let out = f.0.join("out_dir.vpk");
-    for (model, good) in [(crate::phys_add::tests::cut_model(), false), (crate::phys_add::tests::small_model(1), true)] {
+    for (model, good) in [(dl_model::phys_add::testdata::cut_model(), false), (dl_model::phys_add::testdata::small_model(1), true)] {
         s2_vpk::write_vpk(&own, &[(name.to_string(), model)]).unwrap();
         open(&h, &f, &own);
         let r = h.call("pack_vpk", json!({ "output": out, "onlyEdits": false }));
@@ -845,7 +845,7 @@ fn a_pack_refuses_a_model_whose_physics_cannot_be_repaired() {
 fn a_game_model_with_tuned_physics_is_listed_with_the_mod() {
     let f = Files::new();
     let path = "models/heroes_staging/hat/hat.vmdl_c";
-    f.game(vec![(path.into(), crate::phys_add::tests::small_model(1))]);
+    f.game(vec![(path.into(), dl_model::phys_add::testdata::small_model(1))]);
     let h = Harness::new();
     open(&h, &f, &f.a_mod("one_dir.vpk"));
     let listed = |game: bool| {
@@ -1091,7 +1091,7 @@ fn an_edit_that_ends_after_another_mod_was_opened_is_dropped() {
     std::fs::create_dir_all(&names).unwrap();
     std::fs::write(names.join(&paths.hero_names_english), "\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"hero_astro:n\" \"Holliday\"\r\n\t}\r\n}\r\n").unwrap();
     let game = |p: &str, b: Vec<u8>| (p.to_string(), b);
-    f.game(vec![game(LINE, clip(1, 44100, -1)), game("particles/hat.vpcf_c", effect([200, 40, 0])), game(HAT, crate::phys_add::tests::small_model(1))]);
+    f.game(vec![game(LINE, clip(1, 44100, -1)), game("particles/hat.vpcf_c", effect([200, 40, 0])), game(HAT, dl_model::phys_add::testdata::small_model(1))]);
     let two = f.a_mod("two_dir.vpk");
     let mut wrong = Vec::new();
     for (cmd, args) in slow_edits(&f) {

@@ -82,8 +82,8 @@ fn damaged_models_give_an_error_in_the_preview() {
         let damaged = [
             poked(&haze, 8, &[(23347, 158), (18711, 255), (16277, 117)]),
             poked(&haze, 5, &[(22715, 185), (18178, 187), (4838, 13)]),
-            crate::phys_add::tests::damaged(&haze, FourCC::DATA, 17),
-            crate::phys_add::tests::damaged(&haze, FourCC::PHYS, 21),
+            dl_model::phys_add::testdata::damaged(&haze, FourCC::DATA, 17),
+            dl_model::phys_add::testdata::damaged(&haze, FourCC::PHYS, 21),
         ];
         bad.iter().map(|p| p.to_string()).zip(damaged).chain([(good.to_string(), haze)]).collect()
     };

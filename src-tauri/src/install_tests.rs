@@ -15,7 +15,7 @@ const OWN: [i64; 3] = [200, 40, 0];
 /// `pakNN_dir.vpk` in addons with a coloured effect and a model with cloth, and its bytes.
 fn downloaded(f: &Files, name: &str) -> (PathBuf, Vec<u8>) {
     let p = f.addons().join(name);
-    s2_vpk::write_vpk(&p, &[(EFFECT.into(), effect(OWN)), (MODEL.into(), crate::phys_add::tests::small_model(1))]).unwrap();
+    s2_vpk::write_vpk(&p, &[(EFFECT.into(), effect(OWN)), (MODEL.into(), dl_model::phys_add::testdata::small_model(1))]).unwrap();
     let bytes = std::fs::read(&p).unwrap();
     (p, bytes)
 }

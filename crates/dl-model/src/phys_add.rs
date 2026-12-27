@@ -11,6 +11,8 @@ use s2_kv3::{Compression, Document, Node, Path, Val, Value};
 use s2_model::{BonePose, BufferAt, BufferList, Limits, Model, Vertices};
 use serde::{Deserialize, Serialize};
 
+use crate::Error;
+
 /// Bones to make move. Two or more: a chain, its first bone is held by the body and turns with
 /// the swing. One: a jiggle bone.
 #[derive(Clone, Serialize, Deserialize)]
@@ -1114,18 +1116,18 @@ fn flag_error(bone: &str, e: s2_model::Error) -> String {
 }
 
 /// Refuses a model with more than one physics block: no game model has two, and values read from one could be written to the other.
-pub(crate) fn one_physics(bytes: &[u8]) -> R<()> {
+pub fn one_physics(bytes: &[u8]) -> Result<(), Error> {
     // A file that is no resource has no physics to mix up.
     let Ok(res) = s2_resource::Resource::parse(bytes) else { return Ok(()) };
     match res.blocks().iter().filter(|b| b.kind == s2_resource::FourCC::PHYS).count() {
-        n @ 2.. => Err(format!("this model has {n} physics blocks; game models have one, so it is left as it is")),
+        n @ 2.. => Err(format!("this model has {n} physics blocks; game models have one, so it is left as it is").into()),
         _ => Ok(()),
     }
 }
 
 /// A model as s2-model reads it; map and mesh blocks older builds left with empty typed lists are mended.
-pub(crate) fn parse(bytes: &[u8]) -> R<Model<'_>> {
-    Model::parse_with(bytes, Limits::default().with_lenient(true)).map_err(|e| format!("this model file does not read: {e}"))
+pub fn parse(bytes: &[u8]) -> Result<Model<'_>, Error> {
+    Model::parse_with(bytes, Limits::default().with_lenient(true)).map_err(|e| format!("this model file does not read: {e}").into())
 }
 
 /// The physics block the block map names, as a document; an error when it does not decode.
@@ -1148,9 +1150,9 @@ fn encode(v: &Value, like: &Document, out: Output) -> R<Vec<u8>> {
 
 /// The model with its physics block rewritten, if it has the empty typed lists older versions of
 /// this app wrote (the game shows ERROR instead of such a model). `None` when nothing needs it.
-pub fn heal(bytes: &[u8]) -> R<Option<Vec<u8>>> {
-    let e = |e: &dyn std::fmt::Display| format!("its physics can't be repaired: {e}");
-    let Ok(mut model) = parse(bytes) else { return heal_block(bytes) };
+pub fn heal(bytes: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+    let e = |e: &dyn std::fmt::Display| Error::from(format!("its physics can't be repaired: {e}"));
+    let Ok(mut model) = parse(bytes) else { return Ok(heal_block(bytes)?) };
     let Some(block) = model.physics() else { return Ok(None) };
     let Some(fixed) = s2_kv3::mended(block).map_err(|x| e(&x))? else { return Ok(None) };
     model.set_physics(fixed).map_err(|x| e(&x))?;
@@ -1186,7 +1188,7 @@ pub(crate) fn repaired(block: &[u8]) -> Result<Document, String> {
 
 /// Add physics to a model. `donors` are game models with physics of their own, for the number
 /// formats (and the field list when this model has no physics at all).
-pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>], out: Output) -> R<Vec<u8>> {
+pub fn add(bytes: &[u8], chains: &[AddChain], body: &[String], donors: &[Vec<u8>], out: Output) -> Result<Vec<u8>, Error> {
     fn e(e: impl std::fmt::Display) -> String {
         e.to_string()
     }
@@ -1327,7 +1329,7 @@ fn ik_helper(b: &str) -> bool {
 }
 
 /// The bones and body shapes that "Add physics" offers.
-pub fn offer(bytes: &[u8]) -> R<AddInfo> {
+pub fn offer(bytes: &[u8]) -> Result<AddInfo, Error> {
     one_physics(bytes)?;
     let model = parse(bytes)?;
     let sk = Skel::read(&model)?;
@@ -1335,8 +1337,7 @@ pub fn offer(bytes: &[u8]) -> R<AddInfo> {
     let mut parts: HashSet<String> = list(&phys, "m_boneNames").iter().map(|n| text(n).to_string()).collect();
     // Hero swaps can skin the torso to constrained copies absent from PHYS.
     // Keep these as animation anchors when suggesting new chains.
-    let driven: HashSet<String> =
-        dl_preview::constraints::model_constraints(bytes, &sk.names).into_iter().map(|c| c.slave).filter(|b| !parts.contains(b)).collect();
+    let driven: HashSet<String> = crate::constraints::model_constraints(bytes, &sk.names).into_iter().map(|c| c.slave).filter(|b| !parts.contains(b)).collect();
     parts.extend(driven.iter().cloned());
     let locked = locked_bones(&sk, &parts);
     let null = Value::Null;
@@ -1585,7 +1586,7 @@ fn unfreeze(fe: &mut Value, sk: &Skel, i: usize, parent: usize) -> R<()> {
 /// Let the hair and skirts the model already has swing freely (`amount` 0 to 1): weaker pull to
 /// the animation, no leash on how far they may stray from it, and thick enough to stay off the
 /// body. `skip`: bones with added physics, which have settings of their own.
-pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>], out: Output) -> R<Vec<u8>> {
+pub fn loosen(bytes: &[u8], amount: f64, skip: &HashSet<&str>, donors: &[Vec<u8>], out: Output) -> Result<Vec<u8>, Error> {
     let e = |e: &dyn std::fmt::Display| e.to_string();
     one_physics(bytes)?;
     let mut model = parse(bytes)?;
@@ -1756,5 +1757,8 @@ pub fn leashes(bytes: &[u8]) -> Vec<(Path, usize, f64)> {
     out
 }
 
+#[cfg(any(test, feature = "testdata"))]
+#[expect(clippy::unwrap_used, reason = "hand-made test files")]
+pub mod testdata;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

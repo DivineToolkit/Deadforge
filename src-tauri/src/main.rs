@@ -30,7 +30,6 @@ mod modzip;
 mod moves;
 mod packing;
 mod particle_edit;
-mod phys_add;
 mod physics;
 mod previews;
 mod saves;
@@ -41,7 +40,7 @@ mod torn;
 use dl_images::material::{color_texture as material_color_texture, picture_textures as material_picture_textures};
 use dl_images::panorama;
 use dl_images::picture::{self, TexturePreview};
-use dl_model::{anim_graphs, anim_models};
+use dl_model::{anim_graphs, anim_models, phys_add};
 use dl_preview::ModelSession;
 use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
@@ -4350,7 +4349,7 @@ mod store_tests {
 
     #[test]
     fn physics_whose_settings_change_nothing_any_more_is_dropped_with_a_note() {
-        let (_dir, layers) = game_with("retune-none", vec![("models/x.vmdl_c".into(), crate::phys_add::tests::small_model(1))]);
+        let (_dir, layers) = game_with("retune-none", vec![("models/x.vmdl_c".into(), dl_model::phys_add::testdata::small_model(1))]);
         let state = super::AppState::default();
         *super::held(&state.vpk) = Some(layers);
         let settings = serde_json::from_value(serde_json::json!({ "groups": { "b:gone": { "stiffness": 0.5 } } })).unwrap();
