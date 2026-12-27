@@ -81,10 +81,14 @@ const ofParts = (all: Lowered[]) => all.map((l) => said(l.reason, l.state, `${pl
 export const pointNames = (p: PointUse[]) => `control point${p.length > 1 ? "s" : ""} ${words(p.map((u) => String(u.point)))}`;
 
 function ofPoints(points: PointUse[]): Remark[] {
-  const of = (...from: PointUse["from"][]) => points.filter((p) => from.includes(p.from));
+  const part = points.filter((p) => p.code && !p.code.known && p.from !== "open" && p.from !== "child");
+  const of = (...from: PointUse["from"][]) => points.filter((p) => from.includes(p.from) && !part.includes(p));
   const [filed, coded, open] = [of("file"), of("code"), of("open", "child")];
   const out: Remark[] = [];
-  if (open.length) out.push({ look: "differs", text: "The game gives this effect places or sizes that are not known here, so its position, length or size can be wrong.", todo: PLACE, detail: [`The game sets ${pointNames(open)}. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you change that.`] });
+  if (open.length + part.length) out.push({ look: "differs", text: "The game gives this effect places or sizes that are not known here, so its position, length or size can be wrong.", todo: PLACE, detail: [
+    open.length && `The game sets ${pointNames(open)}. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you change that.`,
+    part.length && `The game sets ${pointNames(part)}, and not all of what it puts there is known here.`,
+  ].filter((d) => typeof d === "string") });
   const [unset, set] = [coded.filter((p) => p.code && !p.code.what), coded.filter((p) => !p.code || p.code.what)];
   if (coded.length) out.push({ look: "same", text: "Its places and sizes are those that the ability gives it.", detail: [
     set.length && `The ability's code sets ${pointNames(set)}${set.every((p) => p.code?.sure) ? "" : ", as far as that is known"}.`,

@@ -67,6 +67,9 @@ pub struct Set {
     pub sure: bool,
     /// It counts over what the file says; else only where the file says nothing.
     pub over: bool,
+    /// That the code writes it was read, whatever it puts there.
+    #[serde(default)]
+    pub written: bool,
 }
 
 /// One way the game plays an effect.
@@ -104,6 +107,19 @@ pub fn uses<'a>(scripts: impl IntoIterator<Item = &'a Value>, path: &str) -> Vec
     // What was read in an ability's own code comes first.
     out.sort_by_key(|u| !u.sets.iter().any(|s| s.sure));
     out
+}
+
+/// Folders of effects that play on no hero, and what is in the names of others.
+const FOLDERS: [&str; 5] = ["npc", "trooper", "environment", "creatures", "ui"];
+const NAMES: [&str; 8] = ["titan", "bridge", "minimap", "trooper", "neutral", "npc", "sentry", "turret"];
+
+/// Whether the effect plays on a creature, a thing or a part of the map, so that no hero is right for it.
+pub fn on_no_hero(path: &str, by: Option<&Use>) -> bool {
+    let (folders, name) = path.rsplit_once('/').unwrap_or_default();
+    let mut words = name.split('.').next().unwrap_or_default().split('_');
+    folders.split('/').nth(1).is_some_and(|f| FOLDERS.contains(&f))
+        || words.any(|w| w.ends_with("boss") || NAMES.contains(&w))
+        || by.is_some_and(|b| b.by.starts_with("npc_") || b.by.contains("pickup"))
 }
 
 /// Every effect that `scripts` name.
@@ -273,7 +289,7 @@ fn one(by: &str, way: &Way<'_>, path: &str) -> Use {
         (None, None) if kind == Kind::Preview && configuration.is_some() => (Vec::new(), Ends::Gone),
         (None, None) => (usual(kind, &data), ends(kind)),
     };
-    let whole = row.is_some_and(|r| r.iter().all(|(p, _)| *p == 0 || sets.iter().any(|s| s.point == *p)));
+    let whole = row.is_some_and(|r| r.closed && r.points.iter().all(|(p, _)| *p == 0 || sets.iter().any(|s| s.point == *p)));
     Use { by: by.to_owned(), field: field.to_owned(), kind, ends, configuration, sets, whole }
 }
 
@@ -281,7 +297,7 @@ fn one(by: &str, way: &Way<'_>, path: &str) -> Use {
 fn of_row(row: &written::Row, kind: Kind, data: &Data<'_>) -> Vec<Set> {
     let habit = usual(kind, data);
     let of = |(point, gets): &(i64, Gets)| {
-        let set = |at, on: Option<&str>, what, sure| Set { point: *point, at, on: on.map(str::to_owned), what, sure, over: true };
+        let set = |at, on: Option<&str>, what, sure| Set { point: *point, at, on: on.map(str::to_owned), what, sure, over: true, written: true };
         match gets {
             Gets::Hero(None) => Some(set([Some(0.0); 3], None, "the origin of who has it".into(), true)),
             Gets::Hero(Some(name)) => Some(set([Some(0.0); 3], Some(name), format!("\"{name}\" on who has it"), true)),
@@ -290,15 +306,15 @@ fn of_row(row: &written::Row, kind: Kind, data: &Data<'_>) -> Vec<Set> {
                 let [a, b, c] = all.map(|n| n.to_string());
                 Some(set([at[0], at[1], at[2]], None, format!("{a}, {b} and {c}"), sure.into_iter().all(|s| s)))
             }
-            Gets::Something => habit.iter().find(|s| s.point == *point).cloned().or_else(|| {
+            Gets::Something => habit.iter().find(|s| s.point == *point).map(|s| Set { written: true, ..s.clone() }).or_else(|| {
                 let what = "written by the code, and what it puts there was not read".into();
-                (*point != 0).then(|| Set { over: false, ..set([OPEN; 3], None, what, false) })
+                (*point != 0).then(|| set([OPEN; 3], None, what, false))
             }),
         }
     };
-    let mut out: Vec<Set> = row.iter().filter_map(of).collect();
+    let mut out: Vec<Set> = row.points.iter().filter_map(of).collect();
     // The data itself asks for that one.
-    out.extend(habit.iter().filter(|s| kind == Kind::Modifier && !row.iter().any(|(p, _)| *p == s.point)).cloned());
+    out.extend(habit.iter().filter(|s| kind == Kind::Modifier && !row.points.iter().any(|(p, _)| *p == s.point)).cloned());
     out
 }
 
@@ -331,7 +347,7 @@ fn attachment(what: &str, at: [Option<f32>; 3]) -> Option<String> {
 
 /// What the code for one kind of use writes, by the trace of its call sites.
 fn usual(kind: Kind, data: &Data<'_>) -> Vec<Set> {
-    let set = |point, at, what: &str, over| Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: false, over };
+    let set = |point, at, what: &str, over| Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: false, over, written: false };
     let zero = [Some(0.0); 3];
     let at_origin = |what| set(0, zero, what, true);
     let apply = |whose: &str| set(1, zero, &format!("\"ability_apply\" on {whose}"), false);
@@ -525,7 +541,7 @@ fn exact(effect: &str, by: &str, data: &Data<'_>) -> Option<(Vec<Set>, Ends)> {
     };
     let set = |(point, at, what): Row| {
         let at = at.map(value);
-        Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: true, over: true }
+        Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: true, over: true, written: true }
     };
     Some((rows.into_iter().map(set).collect(), ends))
 }
@@ -550,6 +566,9 @@ mod tests {
         let mut all = uses([script], path);
         assert_eq!(all.len(), 1, "{all:?}");
         all.remove(0)
+    }
+    fn of_field(field: &'static str, by: &str) -> Use {
+        of(&script(by, vec![], vec![(field, text("particles/a.vpcf"))]), "particles/a.vpcf_c")
     }
     fn at(u: &Use, point: i64) -> [Option<f32>; 3] {
         u.sets.iter().find(|s| s.point == point).unwrap().at
@@ -623,16 +642,19 @@ mod tests {
     #[test]
     fn code_that_was_read_says_which_points_it_writes() {
         let named = |field: &'static str, path: &str| vec![("_class", text("ability_crackshot")), (field, text(path))];
-        let v = script("x", vec![("ExplosionRadius", "2m")], named("m_ExplosionVictimParticle", "particles/a.vpcf"));
+        let bomb = || vec![("_class", text("ability_fire_bomb")), ("m_ExplodeParticle", text("particles/a.vpcf"))];
+        let v = script("x", vec![("Radius", "2m")], bomb());
         let u = of(&v, "particles/a.vpcf_c");
         assert_eq!((u.whole, at(&u, 1)), (true, [Some(78.74), Some(1.0), Some(1.0)]));
         let one = u.sets.iter().find(|s| s.point == 1).unwrap();
-        assert!(one.sure && one.what == "ExplosionRadius of the ability, 1 and 1");
-        let v = script("x", vec![], named("m_ExplosionVictimParticle", "particles/a.vpcf"));
+        assert!(one.sure && one.what == "Radius of the ability, 1 and 1");
+        let v = script("x", vec![], bomb());
         let u = of(&v, "particles/a.vpcf_c");
         assert!(u.whole && !u.sets.iter().find(|s| s.point == 1).unwrap().sure, "the data has no such number");
         let u = of(&script("x", vec![], named("m_ReadyParticle", "particles/a.vpcf")), "particles/a.vpcf_c");
         assert_eq!(u.sets.iter().map(|s| (s.point, s.on.as_deref())).collect::<Vec<_>>(), [(0, None), (1, Some("ability_cast")), (2, Some("muzzle_fx"))]);
+        let u = of(&script("x", vec![], named("m_ExplosionVictimParticle", "particles/a.vpcf")), "particles/a.vpcf_c");
+        assert!(!u.whole && at(&u, 1) == [None, Some(1.0), Some(1.0)], "not all that write it were followed");
         let u = of(&script("x", vec![], named("m_NobodyReadThis", "particles/a.vpcf")), "particles/a.vpcf_c");
         assert!(!u.whole);
     }
@@ -666,6 +688,32 @@ mod tests {
         assert_eq!(u.sets.iter().map(|s| (s.point, s.what.starts_with("written"))).collect::<Vec<_>>(), [(0, false), (2, false), (3, true), (5, true)]);
         let u = of(&v, "particles/m.vpcf_c");
         assert!(u.whole && u.sets.is_empty(), "its file or its configuration places it");
+    }
+
+    #[test]
+    fn no_hero_is_right_for_a_creature_or_the_map() {
+        let of = |p: &str| on_no_hero(&format!("particles/{p}.vpcf_c"), None);
+        let things =
+            ["npc/mother/mother_dot_body_glow", "environment/winter/snow", "creatures/creeps/core", "ui/ui_range", "generic/titan_invunerable_start_ring"];
+        assert!(things.into_iter().chain(["generic/bridge_buff_destruction_mist", "abilities/tier2boss_laser"]).all(of));
+        assert!(!["abilities/sumo/sumo_charge_glow", "generic/air_dash_dust", "upgrades/guardian_ward_buff"].into_iter().any(of));
+        let by = of_field("m_AmbientParticle", "npc_x");
+        assert!(on_no_hero("particles/generic/a.vpcf_c", Some(&by)));
+    }
+
+    #[test]
+    fn a_point_written_later_is_never_one_of_the_file() {
+        let of = |class: &str| {
+            let m = object(vec![("_class", text(class)), ("m_strParticleEffect", text("particles/a.vpcf"))]);
+            of(&script("x", vec![], vec![("m_Mod", m)]), "particles/a.vpcf_c")
+        };
+        let written = |u: Use| u.sets.iter().filter(|s| s.written && s.over && s.at[0].is_none()).map(|s| s.point).collect::<Vec<_>>();
+        assert_eq!(written(of("modifier_necro_gun_searching")), [1, 3]);
+        assert_eq!(written(of("modifier_warden_riot_protocol")), [2, 3, 4]);
+        assert_eq!(written(of("modifier_nurse_fear_buildup")), [11]);
+        assert_eq!(written(of("modifier_shield_impact")), [1]);
+        assert_eq!(written(of("modifier_bull_heal_aura")), [1, 3]);
+        assert_eq!(written(of("modifier_werewolf_huntaura_werewolf")), [1, 3]);
     }
 
     #[test]

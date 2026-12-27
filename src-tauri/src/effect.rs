@@ -168,11 +168,14 @@ fn renamed(folder: &str) -> &str {
     OLD.get(folder).map_or(folder, String::as_str)
 }
 
-/// What a hero whom the page picked leaves open.
-fn stands_in(path: &str, by: Option<&driving::Use>) -> &'static str {
-    let place = ["npc", "trooper", "environment"].contains(&path.split('/').nth(1).unwrap_or_default());
-    let thing = by.is_some_and(|b| b.by.starts_with("npc_") || b.by.contains("pickup"));
-    if place || thing { NO_HERO } else { STANDS_IN }
+/// What the hero who stands there leaves open, whoever chose it.
+fn wrong_hero(path: &str, by: Option<&driving::Use>, hero: Option<&OnHero>, on_hero: bool) -> Option<&'static str> {
+    let hero = hero.filter(|h| on_hero && h.fault.is_none())?;
+    if driving::on_no_hero(path, by) {
+        Some(NO_HERO)
+    } else {
+        hero.stands_in.then_some(STANDS_IN)
+    }
 }
 
 /// A hero for an effect without one: the one its path names, or any.
@@ -187,8 +190,9 @@ fn stand_in(state: &AppState, files: &Now, path: &str) -> Option<(OnHero, Body)>
 
 /// The hero `code`, or the one that has the ability `by`. An empty code is nobody.
 fn hero(state: &AppState, files: &Now, code: Option<&str>, by: Option<&driving::Use>) -> Option<(OnHero, Option<Body>)> {
-    let nobody =
-        |why: String| code.filter(|c| !c.is_empty()).map(|c| (OnHero { code: c.to_owned(), model: String::new(), fault: Some(why), stands_in: false, idles: false }, None));
+    let nobody = |why: String| {
+        code.filter(|c| !c.is_empty()).map(|c| (OnHero { code: c.to_owned(), model: String::new(), fault: Some(why), stands_in: false, idles: false }, None))
+    };
     let scripts = match scripts(state) {
         Ok(s) => s,
         Err(e) => return nobody(format!("The game's scripts cannot be read: {e}")),
@@ -239,9 +243,9 @@ pub fn effect_open(path: String, inexact: bool, by: Option<driving::Use>, hero: 
         let mut effect = open(body.flatten().as_ref())?;
         if let Some((other, body)) = (free && hero.is_none() && effect.wants_hero()).then(|| stand_in(&state, &r.files, &path)).flatten() {
             effect = open(Some(&body))?;
-            effect.info.system.push(stands_in(&path, by.as_ref()).into());
             hero = Some(other);
         }
+        effect.info.system.extend(wrong_hero(&path, by.as_ref(), hero.as_ref(), effect.info.on_hero).map(str::to_owned));
         Ok((effect.play()?, hero, effect.info))
     })
 }
@@ -264,9 +268,9 @@ pub fn effect_open_together(
         let mut joint = open(body.flatten().as_ref())?;
         if let Some((other, body)) = (free && hero.is_none() && joint.wants_hero()).then(|| stand_in(&state, &r.files, &path)).flatten() {
             joint = open(Some(&body))?;
-            joint.info.system.push(stands_in(&path, by.as_ref()).into());
             hero = Some(other);
         }
+        joint.info.system.extend(wrong_hero(&path, by.as_ref(), hero.as_ref(), joint.info.on_hero).map(str::to_owned));
         Ok((joint.play()?, hero, joint.info))
     })
 }
@@ -541,10 +545,21 @@ mod tests {
 
     #[test]
     fn a_hero_does_not_stand_in_for_a_creature() {
-        let of = |path: &str| stands_in(path, None);
-        assert_eq!(of("particles/npc/mother/mother_dot_body_glow.vpcf_c"), NO_HERO);
-        assert_eq!(of("particles/environment/winter/snow.vpcf_c"), NO_HERO);
-        assert_eq!(of("particles/abilities/sumo/sumo_charge_glow.vpcf_c"), STANDS_IN);
+        let who = |stands_in: bool, fault: Option<&str>| OnHero {
+            code: "haze".into(),
+            model: String::new(),
+            fault: fault.map(str::to_owned),
+            stands_in,
+            idles: true,
+        };
+        let of = |path: &str, hero: &OnHero| wrong_hero(path, None, Some(hero), true);
+        let (picked, any) = (who(false, None), who(true, None));
+        for creature in ["particles/npc/mother/mother_dot_body_glow.vpcf_c", "particles/generic/titan_invunerable_start.vpcf_c"] {
+            assert_eq!([&picked, &any].map(|h| of(creature, h)), [Some(NO_HERO); 2]);
+            assert_eq!(wrong_hero(creature, None, Some(&picked), false), None, "it takes no hero");
+        }
+        let own = "particles/abilities/sumo/sumo_charge_glow.vpcf_c";
+        assert_eq!([&picked, &any, &who(false, Some("no model"))].map(|h| of(own, h)), [None, Some(STANDS_IN), None]);
     }
 
     #[test]

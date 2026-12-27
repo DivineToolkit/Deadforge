@@ -36,8 +36,12 @@ impl std::fmt::Display for Number {
     }
 }
 
-/// Points that a line does not have are written by nobody.
-pub(super) type Row = Vec<(i64, Gets)>;
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Row {
+    pub points: Vec<(i64, Gets)>,
+    /// Every writer was followed: a point that is not here is written by nobody.
+    pub closed: bool,
+}
 
 static ALL: LazyLock<HashMap<&str, Row>> = LazyLock::new(|| include_str!("written.txt").lines().filter_map(line).collect());
 
@@ -45,8 +49,10 @@ static ALL: LazyLock<HashMap<&str, Row>> = LazyLock::new(|| include_str!("writte
 fn line(l: &'static str) -> Option<(&'static str, Row)> {
     let of = l.match_indices(' ').nth(1).map_or(l, |(end, _)| &l[..end]);
     let point = |w: &'static str| w.split_once('=').and_then(|(p, gets)| Some((p.parse().ok()?, gets_of(gets)?)));
-    let row = l[of.len()..].split_whitespace().map(point).collect::<Option<Row>>()?;
-    (!l.starts_with('#')).then_some((of, row))
+    let rest = l[of.len()..].trim_end();
+    let known = rest.strip_suffix(" ...");
+    let points = known.unwrap_or(rest).split_whitespace().map(point).collect::<Option<_>>()?;
+    (!l.starts_with('#')).then_some((of, Row { points, closed: known.is_none() }))
 }
 
 fn gets_of(s: &'static str) -> Option<Gets> {
@@ -67,7 +73,7 @@ fn gets_of(s: &'static str) -> Option<Gets> {
 
 /// For the effect that `field` of data of this class names; `None` when that code was not read.
 pub(super) fn row(class: &str, field: &str) -> Option<&'static Row> {
-    static NONE: Row = Vec::new();
+    static NONE: Row = Row { points: Vec::new(), closed: true };
     let of = |class: &str, field: &str| ALL.get(format!("{class} {field}").as_str());
     match field {
         // One function starts them, and most modifiers add nothing to it.
@@ -92,8 +98,11 @@ mod tests {
 
     #[test]
     fn a_modifier_adds_only_what_its_own_code_does() {
-        assert_eq!(row("modifier_without_code", "m_strParticleEffect"), Some(&Vec::new()));
-        assert_eq!(row("modifier_citadel_root", "m_strParticleEffect").unwrap()[1], (1, Gets::Numbers([Number::Time, Number::Is(0.0), Number::Is(0.0)])));
+        assert!(row("modifier_without_code", "m_strParticleEffect").is_some_and(|r| r.closed && r.points.is_empty()));
+        assert_eq!(
+            row("modifier_citadel_root", "m_strParticleEffect").unwrap().points[1],
+            (1, Gets::Numbers([Number::Time, Number::Is(0.0), Number::Is(0.0)]))
+        );
         assert_eq!(row("something", "m_Other"), None);
     }
 }

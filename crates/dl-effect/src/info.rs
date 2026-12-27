@@ -375,6 +375,8 @@ pub struct Code {
     pub what: String,
     /// Read in the code of that ability, not the habit of its kind.
     pub sure: bool,
+    /// All of its numbers are known here.
+    pub known: bool,
 }
 
 /// Who says where a control point begins.

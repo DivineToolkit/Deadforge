@@ -200,12 +200,22 @@ test("a hero that is not whom or how the game plays it on is a difference", () =
 });
 
 test("a point that no code sets is known", () => {
-  const code = (what) => ({ from: "code", code: { what, sure: true } });
+  const code = (what) => ({ from: "code", code: { what, sure: true, known: true } });
   const i = info({ exact: false, points: [{ ...point(1), ...code("") }, { ...point(2), ...code("the radius") }] });
   assert.equal(verdict(i, false), "close");
   const [r] = remarks(i);
   assert.match(r.detail[0], /The ability's code sets control point 2\./);
   assert.match(r.detail[1], /^Nothing in the game's code sets control point 1, so it stays at 0/);
+});
+
+test("a point with a number that is missing is not known", () => {
+  const code = (from, known) => ({ from, code: { what: "its radii", sure: true, known } });
+  for (const from of ["code", "file"]) {
+    const i = info({ exact: false, points: [{ ...point(1), ...code(from, false) }] });
+    assert.equal(verdict(i, false), "not");
+    assert.match(remarks(i)[0].detail[0], /^The game sets control point 1, and not all of what it puts there is known here/);
+  }
+  assert.equal(verdict(info({ exact: false, points: [{ ...point(1), ...code("code", true) }] }), false), "close");
 });
 
 test("what was never compared is said beside the badge", () => {

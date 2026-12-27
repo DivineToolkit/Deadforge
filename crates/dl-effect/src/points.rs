@@ -221,16 +221,16 @@ pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: 
     for p in points {
         let Some(set) = by.sets.iter().find(|s| s.point == p.point) else {
             if by.whole && p.point > 0 && matches!(p.from, Origin::Open | Origin::Child) {
-                (p.start, p.from, p.code) = ([0.0; 3], Origin::Code, Some(Code { what: String::new(), sure: true }));
+                (p.start, p.from, p.code) = ([0.0; 3], Origin::Code, Some(Code { what: String::new(), sure: true, known: true }));
             }
             continue;
         };
         let filed = p.from == Origin::File;
         // The habit of a kind does not count over what the file says of a hero.
-        if filed && p.point > 0 && (!set.over || !set.sure && p.attach.is_some()) {
+        if filed && p.point > 0 && !set.written && (!set.over || p.attach.is_some()) {
             continue;
         }
-        p.code = Some(Code { what: set.what.clone(), sure: set.sure });
+        p.code = Some(Code { what: set.what.clone(), sure: set.sure, known: set.at.iter().all(Option::is_some) });
         if set.at.iter().all(Option::is_none) {
             continue;
         }

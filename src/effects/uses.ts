@@ -7,7 +7,7 @@ export type UseKind =
 /** How the game ends it: nobody does, with its ending, or gone at once. */
 export type Ends = "alone" | "full" | "gone" | "unknown";
 /** A control point that code writes; null keeps the number of the file. `on`: an attachment of the hero that it follows. */
-export type PointSet = { point: number; at: (number | null)[]; on: string | null; what: string; sure: boolean; over: boolean };
+export type PointSet = { point: number; at: (number | null)[]; on: string | null; what: string; sure: boolean; over: boolean; written: boolean };
 /** `whole`: its code sets no other point. */
 export type Use = { by: string; field: string; kind: UseKind; ends: Ends; configuration: string | null; sets: PointSet[]; whole: boolean };
 
