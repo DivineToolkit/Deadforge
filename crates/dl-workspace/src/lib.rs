@@ -18,7 +18,7 @@ mod shared;
 pub use blobs::BlobStore;
 pub use history::{History, LEVELS};
 pub use pack::{fits, game_path, mod_files, mod_fits, write_pack, write_pack_watched, PackError, PackFile};
-pub use scratch::{sweep, Scratch};
+pub use scratch::{left_behind, sweep, Scratch};
 pub use shared::Shared;
 
 /// File bytes, shared: a clone copies a pointer, not the bytes.

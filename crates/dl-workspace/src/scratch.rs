@@ -167,11 +167,27 @@ fn rename(from: &Path, to: &Path) -> Result<()> {
     }
 }
 
+fn number(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Whether it is the name of a [`Scratch`] with this ending.
+fn numbered(name: &str, ending: &str) -> bool {
+    let n = name.strip_prefix("deadforge-").and_then(|n| n.strip_suffix(ending)).and_then(|n| n.split_once('-'));
+    n.is_some_and(|(a, b)| number(a) && number(b))
+}
+
 fn is_ours(name: &str) -> bool {
-    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let new = name.strip_prefix("deadforge-").and_then(|n| n.strip_suffix(".writing")).and_then(|n| n.split_once('-'));
     // The second is what earlier versions made for a zip.
-    new.is_some_and(|(a, b)| number(a) && number(b)) || name.strip_prefix("deadforge_dmm_").is_some_and(number)
+    numbered(name, ".writing") || name.strip_prefix("deadforge_dmm_").is_some_and(number)
+}
+
+/// The folders in `dir` with files that were taken out by a [`Scratch::place`] that never ended.
+pub fn left_behind(dir: &Path) -> Vec<PathBuf> {
+    let in_use = |p: &Path| File::open(p.with_extension("writing").join(LOCK)).is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)));
+    let all = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
+    let ours = all.filter(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| numbered(n, ".replaced")));
+    ours.filter(|p| !in_use(p)).collect()
 }
 
 /// Deletes the folders in `dir` that a crash left.
@@ -262,6 +278,17 @@ mod tests {
         drop(s);
         assert_eq!(std::fs::read(left.join("a.txt")).unwrap(), b"the only copy");
         assert_eq!(d.names().len(), 1);
+    }
+
+    #[test]
+    fn what_a_cut_off_move_took_out_is_found() {
+        let d = Dir::new("left");
+        let live = Scratch::new(&d.0).unwrap();
+        let left = d.0.join("deadforge-7-0.replaced");
+        for p in [&left, &live.replaced(), &d.0.join("mine.replaced")] {
+            std::fs::create_dir(p).unwrap();
+        }
+        assert_eq!(left_behind(&d.0), [left]);
     }
 
     #[test]

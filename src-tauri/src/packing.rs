@@ -129,6 +129,14 @@ pub async fn extract_folder<R: Runtime>(app: AppHandle<R>, dir: String, out_dir:
 
 fn extract_to_folder(state: &State<AppState>, job: &dyn Progress, dir: &str, out_dir: &Path, game: bool) -> Result<usize, AppError> {
     let l = open_archive(state)?;
+    let left: Vec<_> = dl_workspace::left_behind(out_dir).iter().map(|p| p.display().to_string()).collect();
+    if !left.is_empty() {
+        return Err(AppError::refused(format!(
+            "An earlier extract into {} was cut off, so some files there may be new and others old or missing. The files it had taken out are in {}. Copy back those you want, move or delete that folder, then extract again.",
+            out_dir.display(),
+            left.join(", ")
+        )));
+    }
     let pre = if dir.is_empty() { String::new() } else { format!("{}/", dir.trim_matches('/')) };
     let list: Vec<String> = if game {
         l.entries().filter(|(_, e)| e.path().starts_with(&pre)).map(|(_, e)| e.path().to_owned()).collect()
@@ -491,6 +499,25 @@ mod tests {
         assert_eq!((r.ok(), ended(&events)), (&json!(5), (5, 5, "done")));
         assert_eq!((names(&out), names(&out.join("d")).len()), (vec!["d".to_string()], 5));
         assert_eq!(std::fs::read(out.join("d/1.txt")).unwrap(), [1; 10]);
+    }
+
+    #[test]
+    fn an_extract_that_was_cut_off_is_told_at_the_next_one() {
+        let f = Files::new();
+        let (five, out) = (f.0.join("mods").join("five_dir.vpk"), f.0.join("out"));
+        mod_of(&five, 5);
+        let left = out.join("deadforge-7-0.replaced");
+        std::fs::create_dir_all(left.join("d")).unwrap();
+        std::fs::write(left.join("d/1.txt"), "the only copy").unwrap();
+        let h = Harness::new();
+        open(&h, &f, &five);
+        let args = json!({ "dir": "d", "outDir": out, "game": false });
+        let e = error(h.call("extract_folder", args.clone()));
+        assert!(e.contains("was cut off") && e.contains(&left.display().to_string()), "{e}");
+        assert_eq!(std::fs::read(left.join("d/1.txt")).unwrap(), b"the only copy");
+        assert_eq!(names(&out), ["deadforge-7-0.replaced"]);
+        std::fs::rename(&left, out.join("mine")).unwrap();
+        assert_eq!(h.call("extract_folder", args).ok(), &json!(5));
     }
 
     #[test]
