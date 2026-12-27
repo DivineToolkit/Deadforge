@@ -154,7 +154,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
                 lower(p, PartState::Unsure, "that all of its map of normals lies on each sprite is likely, not proven".into());
             }
         }
-        let glow = is_glow(&now, d.index);
+        let glow = d.settings.only_in_glow;
         let pull = if d.strip.is_none() { unwatched(&now, d.index).unwrap_or(0.0) } else { 0.0 };
         if pull != 0.0 {
             props.pulls.insert(d.index, pull);
@@ -165,10 +165,10 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
     let mut solid = |index: usize, own: Renderer, surfaces: Vec<usize>, faults: Vec<(PartState, String)>, stock: &Stock<'_>| {
         let surfaces = || surfaces.iter().filter_map(|s| stock.surfaces.get(*s));
-        let (lit, glow) = (surfaces().any(|s| s.lit), is_glow(&now, index));
+        let (lit, glow) = (surfaces().any(|s| s.lit), own.glow);
         if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
             faults.into_iter().for_each(|(to, why)| lower(p, to, why));
-            judge_glow(p);
+            judge_glow(p, glow);
             let mut left: Vec<&String> = surfaces().flat_map(|s| &s.left_out).collect();
             left.sort_unstable();
             left.dedup();
@@ -179,7 +179,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             }
         }
         if surfaces().next().is_some() {
-            renderers.push(Renderer { index: first + index, system: number, lit, glow, ..own });
+            renderers.push(Renderer { index: first + index, system: number, lit, ..own });
         }
     };
     let (mut animated, mut lost) = (false, None);
@@ -212,7 +212,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             }
             animated |= !all;
         }
-        solid(index, Renderer { in_turn, ..PLAIN }, surfaces, faults, stock);
+        solid(index, Renderer { in_turn, glow: s.only_in_glow, ..PLAIN }, surfaces, faults, stock);
         props.troupes.insert(index, troupe);
     }
     for (index, s) in program.cables() {
@@ -288,11 +288,6 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
 /// one is seen through, and one moves.
 pub(crate) fn has_turn(s: &ModelSettings, moves: bool, clear: bool) -> bool {
     !s.apart && (s.always_in_turn || moves && (s.interleaved || clear))
-}
-
-/// Seen as a glow alone.
-fn is_glow(file: &ParticleFile, index: usize) -> bool {
-    matches!(stored(file, index, GLOW_ONLY), Some(Value::Bool(true)))
 }
 
 /// A renderer without textures of its own.
@@ -759,15 +754,8 @@ fn judge_following(lists: &mut [PartList], animated: bool, lost: Option<Lost>) {
 const ANY_ORDER: [&str; 2] = ["add", "lighten"];
 
 /// Drawn into the glow round bright things and nowhere else.
-const GLOW_ONLY: &str = "m_bOnlyRenderInEffectsBloomPass";
-
-fn judge_glow(p: &mut Part) {
-    let all = p.reasons.len();
-    p.reasons.retain(|r| !r.contains(GLOW_ONLY));
-    if p.reasons.len() < all {
-        if p.reasons.is_empty() && p.state == PartState::About {
-            p.state = PartState::Exact;
-        }
+fn judge_glow(p: &mut Part, glow: bool) {
+    if glow {
         lower(p, PartState::Unsure, "it is seen only as a glow: how the game brings it there is likely, not proven".into());
     }
 }
@@ -784,7 +772,7 @@ fn judge_refract(p: &mut Part, adds: bool) {
 
 /// Names what the page's own drawing does otherwise than the game, or by a rule that is not proven.
 pub(crate) fn judge_drawing(p: &mut Part, d: &Drawer, program: &Program) {
-    judge_glow(p);
+    judge_glow(p, d.settings.only_in_glow);
     for what in d.unknown() {
         lower(p, PartState::About, format!("{what} is not known to the preview yet"));
     }

@@ -41,7 +41,6 @@ export const RULES: Rule[] = [
   [/bends nothing where|only adds shows nothing|how much it then hides|all of its map of normals|seen only as a glow|which frame of its animation/, "same", "Fine details of how it is drawn were not compared with the game for this effect."],
   [/random numbers of the game's own/, "same", "The game rolls some of it anew each time, so no two casts look alike."],
   [/hitboxes/, "maybe", "Its particles move along with the model here. On a model without hitboxes the game can leave some of them behind."],
-  [/own code paused/, "maybe", "It starts all its layers here. The game can hold one of them back.", IN_GAME],
   [/animation does not play|as it was built, not as it moves|moves only its bones|surface does not shake/, "differs", "Its model does not move or change as it does in the game.", IN_GAME],
   [/stays behind: it is the hero|drawn as the hero, and none/, "differs", "Part of it needs a hero, and nobody stands here.", "Pick a hero on the right."],
   [/ is not drawn: |names no material|cannot be read|that model/, "differs", "A texture, material or model it needs could not be read, so part of it is invisible.", "Check that the file is in the game or in your mod."],

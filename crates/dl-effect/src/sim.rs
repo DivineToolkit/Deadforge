@@ -273,7 +273,7 @@ impl Program {
         let part = |f: &engine::FunctionReport| {
             let index = f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None }).unwrap_or(0);
             let quiet = UNWATCHED.contains(&f.class.as_str()) && unwatched(&now, index).is_some_and(|pull| pull == 0.0 || f.class != MODELS);
-            let is_done = |r: &engine::Reason| is_done(&f.class, r) || quiet && matches!(r, engine::Reason::Field { field } if field == INPUTS);
+            let is_done = |r: &engine::Reason| quiet && matches!(r, engine::Reason::Field { field } if field == INPUTS);
             let left = |r: &[engine::Reason]| r.iter().filter(|r| !is_done(r)).map(reason).collect();
             let (state, reasons) = match &f.state {
                 engine::State::Implemented => (PartState::Exact, Vec::new()),
@@ -370,11 +370,6 @@ pub(crate) fn unwatched(file: &ParticleFile, index: usize) -> Option<f32> {
     (number("m_nCPin")? < 0.0 && number("m_flRadiusScaleFOVBase").unwrap_or(0.0) <= 0.0).then(|| number("m_flCameraBias").unwrap_or(0.0))
 }
 
-/// The simulation leaves it to [`draw`]. A rope's sheet runs by the system's time.
-fn is_done(class: &str, r: &engine::Reason) -> bool {
-    matches!(r, engine::Reason::Field { field } if field == "m_nAnimationType") && class != "C_OP_RenderRopes"
-}
-
 /// It runs by a rule that nobody proved, rather than differently.
 fn is_open(r: &engine::Reason) -> bool {
     matches!(r, engine::Reason::Unproven(_) | engine::Reason::UnprovenInput { .. } | engine::Reason::Unstored(_))
@@ -435,6 +430,7 @@ impl Drawer {
         settings.alpha_reference = s.alpha_reference;
         settings.crops = s.crops;
         settings.refraction = s.refraction;
+        settings.only_in_glow = s.only_in_glow;
         Drawer { index, settings, strip: Some(strip) }
     }
 

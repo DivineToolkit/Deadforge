@@ -63,8 +63,6 @@ test("a reason of the engine becomes a plain one, with the engine's own words be
   assert.deepEqual([looks(...bent), bent[0].detail.length], [["same"], 2], "one text for both");
   const dark = of("about", "some of the game's programs for it only darken: when it uses them is not known, so that is left out");
   assert.ok(looks(...dark)[0] === "light" && /left out/.test(dark[0].text));
-  const paused = of("unsure", "not proven: a child whose emission the game's own code paused is started like the others");
-  assert.ok(looks(...paused)[0] === "maybe" && /hold one of them back/.test(paused[0].text));
   const bound = remarks(info({ system: ["without a model that has hitboxes at control point 1, the game can leave behind particles that follow it here"] }));
   assert.ok(looks(...bound)[0] === "maybe" && /leave some of them behind/.test(bound[0].text), "no chance");
   assert.match(bent[0].detail[0], /^.+: that it bends nothing/);
@@ -99,7 +97,9 @@ const GENERAL = [
   "nothing of it is drawn",
   "rope segments are not numbered",
   "the box round the model is the one things collide with in the game, and here the one it is seen by",
+  "sprites show the angle in the frame after the one it is made in",
   "the class is not implemented",
+  "the object's scale is taken as its absolute one",
   "the preview does not draw this yet",
   "the preview does not run this class yet",
   "the size of the models it draws has to be given",
