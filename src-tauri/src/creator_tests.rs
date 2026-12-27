@@ -1250,3 +1250,15 @@ fn a_second_instance_is_refused_the_saves_another_has() {
     open(&again, &f, &path);
     again.call("edits_load", json!({})).ok();
 }
+
+#[test]
+fn reverting_every_animation_runs_off_the_window_thread() {
+    let f = Files::new();
+    let h = Harness::new();
+    open(&h, &f, &f.a_mod("one_dir.vpk"));
+    let ran = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let seen = ran.clone();
+    *held(&h.state().meanwhile) = Some(Box::new(move |_| *held(&seen) = Some(std::thread::current().id())));
+    h.call("anim_revert", json!({ "graph": null })).ok();
+    assert_ne!(held(&ran).expect("the revert wrote nothing"), std::thread::current().id());
+}

@@ -2932,7 +2932,7 @@ fn anim_loop(graph: String, slot: usize, on: Option<bool>, state: State<AppState
 }
 
 /// Drop animation swaps (`None` = all graphs). Says which physics edits built on them had to go, and why.
-#[tauri::command]
+#[tauri::command(async)]
 fn anim_revert(graph: Option<String>, state: State<AppState>) -> Result<Vec<String>, String> {
     let of = state.mod_no();
     let Some(x) = graph else {
