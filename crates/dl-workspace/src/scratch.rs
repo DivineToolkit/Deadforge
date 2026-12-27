@@ -2,7 +2,7 @@
 //! crash left can be deleted, and a lock in it tells that it is in use.
 
 use std::collections::HashSet;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -33,22 +33,44 @@ impl Scratch {
         let at = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
         std::fs::create_dir_all(at)?;
         sweep(at);
-        loop {
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        Scratch::numbered(at, std::iter::repeat_with(|| NEXT.fetch_add(1, Ordering::Relaxed)).take(100), File::try_lock)
+    }
+
+    /// One in `at` with the first of `numbers` that is free.
+    fn numbered(at: &Path, numbers: impl IntoIterator<Item = u32>, lock: impl Fn(&File) -> std::result::Result<(), TryLockError>) -> Result<Scratch> {
+        for n in numbers {
             let dir = at.join(format!("deadforge-{}-{n}.writing", std::process::id()));
             match std::fs::create_dir(&dir) {
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 r => r?,
             }
             let mut made = Scratch { files: dir.join("files"), dir, lock: None };
-            let lock = File::create(made.dir.join(LOCK))?;
-            // Another Deadforge may be looking whether it is in use.
-            if lock.try_lock().is_ok() {
-                made.lock = Some(lock);
-                std::fs::create_dir(&made.files)?;
-                return Ok(made);
+            // A killed run with the same process number may have left files under this one.
+            if made.replaced().exists() {
+                continue;
+            }
+            let file = File::create(made.dir.join(LOCK))?;
+            match lock(&file) {
+                Ok(()) => {
+                    made.lock = Some(file);
+                    std::fs::create_dir(&made.files)?;
+                    return Ok(made);
+                }
+                // Another Deadforge may be looking whether it is in use.
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(e)) => {
+                    let said =
+                        format!("Deadforge cannot write here safely, because this drive does not let it lock a file ({e}). Choose a folder on another drive");
+                    return Err(Error::new(e.kind(), said));
+                }
             }
         }
+        Err(Error::new(ErrorKind::ResourceBusy, "other programs keep the new files here in use. Try again"))
+    }
+
+    /// Where the files go that [`Scratch::place`] takes out.
+    fn replaced(&self) -> PathBuf {
+        self.dir.with_extension("replaced")
     }
 
     /// Where the files go.
@@ -60,7 +82,7 @@ impl Scratch {
     /// everything there is as before.
     pub fn place(&self, files: &[PathBuf], to: &Path) -> std::result::Result<(), String> {
         // No sweep takes this name: a crash must not cost the files that were there.
-        let mut placing = Placing { new: &self.files, old: self.dir.with_extension("replaced"), to, moved: Vec::new(), folders: Vec::new() };
+        let mut placing = Placing { new: &self.files, old: self.replaced(), to, moved: Vec::new(), folders: Vec::new() };
         let mut seen = HashSet::new();
         for f in files.iter().filter(|f| seen.insert(f.to_string_lossy().to_lowercase())) {
             if let Err(e) = placing.one(f) {
@@ -217,6 +239,29 @@ mod tests {
         assert!(is_ours("deadforge_dmm_42"));
         drop(live);
         assert_eq!(d.names().len(), others.len());
+    }
+
+    #[test]
+    fn a_drive_that_cannot_lock_is_refused_and_a_busy_one_given_up() {
+        let d = Dir::new("lock");
+        let e = Scratch::numbered(&d.0, 0.., |_| Err(TryLockError::Error(Error::other("no locks here")))).err().unwrap();
+        assert!(e.to_string().starts_with("Deadforge cannot write here safely") && e.to_string().contains("no locks here"), "{e}");
+        let e = Scratch::numbered(&d.0, 0..3, |_| Err(TryLockError::WouldBlock)).err().unwrap();
+        assert_eq!(e.kind(), ErrorKind::ResourceBusy);
+        assert!(d.names().is_empty());
+    }
+
+    #[test]
+    fn a_number_with_files_left_under_it_is_not_used_again() {
+        let d = Dir::new("number");
+        let left = d.0.join(format!("deadforge-{}-5.replaced", std::process::id()));
+        std::fs::create_dir(&left).unwrap();
+        std::fs::write(left.join("a.txt"), "the only copy").unwrap();
+        let s = Scratch::numbered(&d.0, 5.., File::try_lock).unwrap();
+        assert!(s.dir.ends_with(format!("deadforge-{}-6.writing", std::process::id())));
+        drop(s);
+        assert_eq!(std::fs::read(left.join("a.txt")).unwrap(), b"the only copy");
+        assert_eq!(d.names().len(), 1);
     }
 
     #[test]
