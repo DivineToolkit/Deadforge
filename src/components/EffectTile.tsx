@@ -11,7 +11,7 @@ type Props = {
   path: string;
   name: string;
   recolor: Recolor;
-  edits: ReadonlyMap<string, { changed: number }>;
+  edits: ReadonlyMap<string, { changed: number; hidden?: boolean }>;
   /** Another text when the files are others. */
   version: string;
   onOpen: () => void;
@@ -38,7 +38,7 @@ export default function EffectTile({ path, name, recolor, edits, version, onOpen
   const last = useRef<string | null>(null);
   if (still !== undefined) last.current = still;
   return (
-    <button className="vfx-tile" onClick={onOpen} title={path} onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
+    <button className="vfx-tile" onClick={onOpen} title={why ? `${path}\n${why}` : path} onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
       <span className={"vfx-still" + (still === undefined ? " wait" : "")}>
         {clip ? (
           <i className="efx-clip" style={{ backgroundImage: `url("${clip.url}")`, backgroundSize: `${clip.count * 100}% 100%`, animationDuration: `${clip.seconds}s`, animationTimingFunction: `steps(${clip.count}, jump-none)` }} />
@@ -49,7 +49,7 @@ export default function EffectTile({ path, name, recolor, edits, version, onOpen
         {still === null && <span className="efx-nothing">{why ?? "Its picture could not be drawn."}</span>}
       </span>
       <span>
-        {name} {edits.has(path) && <span className="tag ok">changed</span>}
+        {name} {edits.has(path) && <span className="tag ok">{edits.get(path)!.hidden ? "hidden" : "changed"}</span>}
       </span>
     </button>
   );

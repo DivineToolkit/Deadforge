@@ -1,12 +1,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { changesNothing } from "../src/vfx/color.ts";
-import { firstHero, madeText, nextStep, withChanged } from "../src/vfx/effectList.ts";
+import { filesHere, firstHero, hiddenOf, madeText, nextStep, withChanged } from "../src/vfx/effectList.ts";
 
 test("only sliders at their start change nothing", () => {
   const shift = (o) => changesNothing({ mode: "shift", t: { hue: 0, sat: 1, val: 1, ...o } });
   assert.deepEqual([shift({}), shift({ hue: 1 }), shift({ sat: 0.9 }), shift({ val: 1.1 })], [true, false, false, false]);
   assert.equal(changesNothing({ mode: "pick", color: [0, 0, 0], keepBrightness: true }), false);
+});
+
+test("nothing is changed until the files of the effect that is open are known", () => {
+  const of = (key, paths) => ({ key, paths, drawn: paths, unread: 0 });
+  const old = of("1 old", ["old", "old_child"]);
+  assert.deepEqual(filesHere("old", "1 old", old), ["old", "old_child"]);
+  assert.equal(filesHere("new", "1 new", old), null, "right after the switch the files are still those of the old one");
+  assert.equal(filesHere("old", "2 old", old), null, "the same effect of another mod may start others");
+  assert.equal(filesHere("new", "1 new", null), null);
+  assert.deepEqual(filesHere("new", "1 new", of("1 new", [])), ["new"], "one that cannot be previewed is still its own file");
+  assert.deepEqual(filesHere(null, "", old), []);
+});
+
+test("an effect is called hidden only when nothing of it is drawn in the game", () => {
+  const edits = new Map([["parent", { hidden: true }], ["child", { hidden: false }]]);
+  assert.equal(hiddenOf(["parent"], edits), "all");
+  assert.equal(hiddenOf(["parent", "child"], edits), "some", "the child was shown again on its own page");
+  assert.equal(hiddenOf(["parent", "never_changed"], edits), "some");
+  assert.equal(hiddenOf(["child"], edits), null);
+  assert.equal(hiddenOf([], edits), null);
+});
+
+test("the page takes the files of an effect only through that check", async () => {
+  const page = await readFile(new URL("../src/pages/VfxRecolor.tsx", import.meta.url), "utf8");
+  assert.match(page, /const own = file \? filesHere\(file, keyOf\(file, version\), found\)/);
+  assert.equal(page.match(/found[!?]?\.paths/g).length, 1, "only the scan of colours reads them otherwise, and keeps whose they are");
 });
 
 test("the empty page says the step that is missing", () => {

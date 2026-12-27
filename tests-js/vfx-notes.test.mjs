@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { here, lineOf, noteOf, PAUSED, Watch } from "../src/vfx/notes.ts";
+import { afterLine, here, HIDDEN, lineOf, noteOf, PAUSED, Watch } from "../src/vfx/notes.ts";
 
 const list = (name, cls) => ({ key: name, name, parts: [{ index: 0, class: cls, state: "exact", reasons: [], runs: "always", settings: [] }] });
 const member = (more = {}) => ({ path: "a", place: [], delay: 0, at_end: false, lists: [list("Emitters", "C_OP_InstantaneousEmitter"), list("Renderers", "C_OP_RenderSprites")], ...more });
@@ -18,6 +18,15 @@ test("an effect that shows nothing always says why, and names no control the pag
   assert.match(none({ probe: { ...probe, broken: true }, points: [point] }), /Some particles are left out/);
   assert.match(none({}), /Nothing is drawn in the first seconds/);
   for (const more of [{ points: [point] }, { on_hero: true }, { members: [member({ at_end: true })] }, { members: [member({ delay: 8 })] }]) assert.doesNotMatch(none(more), /on the right|Press|slider/);
+});
+
+test("the picture after the change says what the pack hides, also in new colours", () => {
+  assert.equal(afterLine("all", false, "why"), "Hidden in game");
+  assert.equal(afterLine("all", true, null), HIDDEN.all);
+  assert.equal(afterLine("some", true, "why"), HIDDEN.some);
+  assert.equal(afterLine("some", false, "why"), "why");
+  assert.equal(afterLine("some", false, null), HIDDEN.some);
+  assert.equal(afterLine(null, true, "why"), "why");
 });
 
 test("one that is seen only from far away or is tiny says so", () => {

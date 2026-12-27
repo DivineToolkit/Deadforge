@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import type { EffectScene } from "../effects/scene";
 import { changesNothing, type Recolor } from "../vfx/color";
 import { planInside, planNow } from "../vfx/open";
-import { lineOf, noteOf, Watch, type Note } from "../vfx/notes";
+import { hiddenOf } from "../vfx/effectList";
+import { afterLine, lineOf, noteOf, Watch, type Note } from "../vfx/notes";
 import { catchUp, colorsOf, type Colors, type Plan } from "../vfx/plan";
 import { Side } from "../vfx/side";
 
@@ -17,8 +18,8 @@ type Props = {
   playing: boolean;
   /** Another number starts it over. */
   restart: number;
-  /** Every particle file that plays: the effect and what it starts. */
-  onFiles: (paths: string[], unread: number) => void;
+  /** What was found for `path` and `version`. */
+  onFiles: (found: { path: string; version: string; paths: string[]; drawn: string[]; unread: number }) => void;
   /** Effects already changed in the mod: shown as they are now until `recolor` changes something. */
   edits: ReadonlyMap<string, { hidden?: boolean }>;
   /** Another text when the files are others: another mod, or a change of the effect editor. */
@@ -119,14 +120,14 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
       const first = await planNow(path, version);
       if (!live) return;
       setPlan(first);
-      onFiles(first.files, first.unread);
+      onFiles({ path, version, paths: first.files, drawn: first.drawn, unread: first.unread });
       if (first.path !== path) return;
       const inside = await planInside(path, version).catch(() => null);
       if (live && inside) setPlan(inside);
     })().catch((e) => {
       if (!live) return;
       setFault(text(e));
-      onFiles([], 0);
+      onFiles({ path, version, paths: [], drawn: [], unread: 0 });
     });
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -211,7 +212,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
   };
   const loading = near && !state && !fault;
   const lines = notes.map((n, i) => n && lineOf(n, empty[i] || !sides.current?.[i ? "after" : "before"].player));
-  const hidden = !!edits.get(path)?.hidden && changesNothing(recolor);
+  const after = plan && afterLine(hiddenOf(plan.drawn, edits), !changesNothing(recolor), lines[1]);
   return (
     <div
       className="fx-wrap"
@@ -224,7 +225,7 @@ export default function EffectPreview({ path, recolor, compare, zoom, playing, r
         {!fault && !refused && lines[0] && <span className="fx-msg">{lines[0]}</span>}
       </div>
       <div className="fx-side" ref={hosts[1]} onPointerDownCapture={() => (lead.current = "after")}>
-        {!fault && !refused && (hidden ? <span className="fx-msg">Hidden in game</span> : lines[1] && !(compare && lines[0] === lines[1]) && <span className="fx-msg">{lines[1]}</span>)}
+        {state && !fault && !refused && after && !(compare && lines[0] === after) && <span className="fx-msg">{after}</span>}
       </div>
       {loading && <span className="fx-msg">Loading…</span>}
       {(fault ?? refused) && <span className="fx-msg fx-bad">Cannot preview: {fault ?? refused}</span>}

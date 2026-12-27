@@ -33,4 +33,9 @@ export class Watch {
     return this.empty >= QUIET;
   }
 }
+/** What the pack does with a hidden effect that the picture shows in new colours. */
+export const HIDDEN = { all: "Hidden in game: the pack draws nothing of it, whatever its colors.", some: "Part of it is hidden in game, whatever its colors." };
+/** The line for the picture after the change; `recolored`: it is shown as if nothing were hidden. */
+export const afterLine = (hidden: "all" | "some" | null, recolored: boolean, line: string | null) =>
+  hidden === "all" ? (recolored ? HIDDEN.all : "Hidden in game") : hidden && (recolored || !line) ? HIDDEN.some : line;
 export const PAUSED = "Nothing is drawn at this moment of the effect. Restart plays it again.";

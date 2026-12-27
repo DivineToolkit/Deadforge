@@ -2,17 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { catchUp, colorsOf, drawnAlike, planOf, textureKey } from "../src/vfx/plan.ts";
 
-const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, delay: 0, children, ...more });
+const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, delay: 0, draws: ["C_OP_RenderSprites"], children, ...more });
 const root = (path, children, uses = []) => ({ ...node(path, children), uses });
 
 test("a recolor changes what plays: each file once, read or not, no ending and nothing turned off", () => {
-  const tree = root("a", [node("b", [node("c")]), node("c"), node("off", [node("d")], { disabled: true }), node("end", [], { end_cap: true }), node("gone", [], { found: false }), node("gone", [], { found: false })], [{ by: "x" }]);
-  assert.deepEqual(planOf(tree, "a"), { path: "a", part: [], by: { by: "x" }, files: ["a", "b", "c"], unread: 1 });
+  const tree = root("a", [node("b", [node("c")], { draws: [] }), node("c"), node("off", [node("d")], { disabled: true }), node("end", [], { end_cap: true }), node("gone", [], { found: false }), node("gone", [], { found: false })], [{ by: "x" }]);
+  assert.deepEqual(planOf(tree, "a"), { path: "a", part: [], by: { by: "x" }, files: ["a", "b", "c"], drawn: ["a", "c"], unread: 1 });
 });
 
 test("an effect inside another plays there and is recolored alone", () => {
   const tree = root("home", [node("x"), node("b", [node("c")])]);
-  assert.deepEqual(planOf(tree, "b"), { path: "home", part: [1], by: null, files: ["b", "c"], unread: 0 });
+  assert.deepEqual(planOf(tree, "b"), { path: "home", part: [1], by: null, files: ["b", "c"], drawn: ["b", "c"], unread: 0 });
   assert.equal(planOf(tree, "other"), null);
 });
 

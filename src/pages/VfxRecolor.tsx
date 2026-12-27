@@ -7,7 +7,7 @@ import ColorPicker from "../components/ColorPicker";
 import ColorChangeWheel from "../components/ColorChangeWheel";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
-import { EVERY, firstHero, madeText, nextStep, withChanged } from "../vfx/effectList";
+import { EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, withChanged, type Found } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
 const EffectPreview = lazy(() => import("../components/EffectPreview"));
@@ -33,10 +33,9 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   // Heroes picked by hand; null = the heroes found in the opened VPK.
   const [heroPick, setHeroPick] = useState<string[] | null>(null);
   // Files playing in the preview (the effect and its child effects) and the colors in all of them.
-  const [layerPaths, setLayerPaths] = useState<string[]>([]);
-  const [unread, setUnread] = useState(0); // child effects the preview could not read
-  const showFiles = useCallback((paths: string[], n: number) => (setLayerPaths(paths), setUnread(n)), []);
-  const [layerSlots, setLayerSlots] = useState<FileSlot[]>([]);
+  const [found, setFound] = useState<Found | null>(null);
+  const showFiles = useCallback(({ path, version, ...f }: { path: string; version: string } & Omit<Found, "key">) => setFound({ key: keyOf(path, version), ...f }), []);
+  const [scanned, setScanned] = useState<{ found: Found; slots: FileSlot[] } | null>(null);
   const [onlyColored, setOnlyColored] = useState(true);
   const [view, setView] = useState<"edit" | "all">("edit");
   const [page, setPage] = useState(0);
@@ -50,6 +49,13 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [saved, setSaved] = useState<Map<string, Saved>>(new Map());
   const [saveNote, setSaveNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const made = useMemo(() => madeText(saved.values()), [saved]);
+  const version = `${epoch} ${made}`;
+  // Only what belongs to the effect that is open, never what the one before it left.
+  const now = found && file && found.key === keyOf(file, version) ? found : null;
+  const layerPaths = now?.paths ?? NONE;
+  const unread = now?.unread ?? 0;
+  const layerSlots = now && scanned?.found === now ? scanned.slots : NO_SLOTS;
 
   // How the colors change: shift sliders, or move everything to a picked color.
   const [mode, setMode] = useUndoable<"shift" | "pick" | "palette">("shift", "recolor mode");
@@ -75,6 +81,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     setErr(null);
     setSlots([]);
     setRaw(null);
+    setSaveNote(null);
     try {
       setSlots(await invoke<ColorSlot[]>("vfx_scan", { path }));
     } catch (e) {
@@ -196,21 +203,20 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
 
   // Colors of every file in the preview (child effects too), for the wheel and the table.
   useEffect(() => {
+    if (!found) return;
     let stale = false;
     Promise.all(
-      layerPaths.map((p) =>
+      found.paths.map((p) =>
         invoke<ColorSlot[]>("vfx_scan", { path: p })
           .then((ss) => ss.map((x) => ({ ...x, file: p })))
           .catch(() => [] as FileSlot[]),
       ),
-    ).then((all) => !stale && setLayerSlots(all.flat()));
+    ).then((all) => !stale && setScanned({ found, slots: all.flat() }));
     return () => {
       stale = true;
     };
-  }, [layerPaths]);
+  }, [found]);
 
-  const made = useMemo(() => madeText(saved.values()), [saved]);
-  const version = `${epoch} ${made}`;
   const files = useMemo(() => withChanged(list.files, list.heroes, saved.keys()), [list, saved]);
   const mineRows = files.filter((f) => f.origin === "mod");
   const mine = mineRows.length;
@@ -236,10 +242,14 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
 
   const changed = !changesNothing(recolor);
 
-  const here = layerPaths.length ? layerPaths : file ? [file] : [];
+  const own = file ? filesHere(file, keyOf(file, version), found) : [];
+  const here = own ?? NONE;
+  // A palette spans the colors of the effect: they have to be its own.
+  const ready = own != null && (mode !== "palette" || scanned?.found === found);
+  const name = file ? `“${prettyName(file)}”` : "";
   const looks = [...saved.values()].filter((x) => x.look).length;
   const savedHere = here.filter((p) => saved.get(p)?.look).length;
-  const hiddenHere = here.length > 0 && here.every((p) => saved.get(p)?.hidden || !saved.has(p)) && here.some((p) => saved.get(p)?.hidden);
+  const hidden = hiddenOf(now?.drawn ?? NONE, saved);
   const tableSlots: FileSlot[] = layerSlots.length > 0 ? layerSlots : slots.map((x) => ({ ...x, file: file ?? "" }));
 
   // Slider tracks show what the effect's main color becomes at each point of the slider.
@@ -400,8 +410,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                 <div className="vfx-head">
                   <h2>{prettyName(file)}</h2>
                   <span className="muted small" title={file}>{file.split("/").slice(0, -1).join("/")}</span>
-                  {layerPaths.length > 1 && <span className="tag">{layerPaths.length - 1} child effects</span>}
-                  {savedHere > 0 && <span className="tag ok">{hiddenHere ? "hidden in game" : "recolor applied"}</span>}
+                  {layerPaths.length > 1 && <span className="tag">{count(layerPaths.length - 1, "child effect")}</span>}
+                  {savedHere > 0 && <span className="tag ok">{hidden === "all" ? "hidden in game" : hidden ? "partly hidden in game" : "recolor applied"}</span>}
                   {unread > 0 && <span className="tag bad">{count(unread, "part")} of this effect could not be read</span>}
                 </div>
 
@@ -430,26 +440,28 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
                 <div className="vfx-card">
                   <div className="step-head"><span className="step-n">3</span> Apply the recolor</div>
                   <div className="vfx-save">
-                    <button className="primary" disabled={saving || !changed || here.length === 0} onClick={() => applyTo(here, "This effect")}>
+                    <button className="primary" disabled={saving || !changed || !ready || here.length === 0} onClick={() => applyTo(here, name)}>
                       Apply to this effect
                     </button>
-                    <button disabled={saving || !changed || shown.length === 0} onClick={() => applyTo([...new Set([...shown.map((f) => f.path), ...here])], "All effects in the list")}>
+                    <button disabled={saving || !changed || !ready || shown.length === 0} onClick={() => applyTo([...new Set([...shown.map((f) => f.path), ...here])], "All effects in the list")}>
                       Apply to all {shown.length} in the list
                     </button>
                     <button
                       className="danger-btn"
                       disabled={saving || here.length === 0}
                       title="Make this effect (and its child effects) invisible in game"
-                      onClick={() => hideFx(here, "This effect")}
+                      onClick={() => hideFx(here, name)}
                     >
-                      {hiddenHere ? "Hidden in game ✓" : "Hide in game"}
+                      {hidden === "all" ? "Hidden in game ✓" : "Hide in game"}
                     </button>
                     {saved.size > 0 && <button onClick={() => void filesToVpk("recolor", { paths: [...saved.keys()] })} title="Every effect you changed, in a VPK of its own">Extract to VPK…</button>}
                     {savedHere > 0 && <button onClick={() => revert(here)}>Undo for this effect</button>}
                     {looks > 0 && <button onClick={() => revert(null)}>Undo all ({looks})</button>}
                   </div>
                   <p className="muted small">
-                    {!changed
+                    {!ready
+                      ? "Reading what this effect is made of…"
+                      : !changed
                       ? "Move a slider or pick a color first."
                       : saved.size
                         ? `${count(saved.size, "effect file")} changed in your mod.`
@@ -527,6 +539,11 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     </div>
   );
 }
+
+const NONE: string[] = [];
+const NO_SLOTS: FileSlot[] = [];
+/** An effect as the mod has it now. */
+const keyOf = (path: string, version: string) => `${version} ${path}`;
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 

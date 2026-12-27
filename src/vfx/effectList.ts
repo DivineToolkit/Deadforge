@@ -19,6 +19,18 @@ export const firstHero = (s: { whole_game?: boolean; heroes: string[]; all_heroe
 /** Another text with every change of the effect editor, and the same one after a recolor. */
 export const madeText = (changed: Iterable<{ path: string; own?: number }>) => [...changed].flatMap((x) => (x.own == null ? [] : `${x.path} ${x.own}`)).join();
 
+/** What the preview of an effect found; `key`: the effect and the state of the mod it was asked for. */
+export type Found = { key: string; paths: string[]; drawn: string[]; unread: number };
+/** The files that "this effect" means. Null until they are known for the effect that is open: those of another must not be changed. */
+export const filesHere = (file: string | null, key: string, found: Found | null): string[] | null =>
+  !file ? [] : found?.key !== key ? null : found.paths.length ? found.paths : [file];
+
+/** How much of what these files draw is hidden in the game. */
+export function hiddenOf(drawn: string[], edits: ReadonlyMap<string, { hidden?: boolean }>): "all" | "some" | null {
+  const n = drawn.filter((p) => edits.get(p)?.hidden).length;
+  return !n ? null : n === drawn.length ? "all" : "some";
+}
+
 /** What to do next while no effect is open. */
 export function nextStep(s: { files: number; heroes: number; withGame: boolean }): string {
   if (s.files) return "Pick an effect on the left.";
