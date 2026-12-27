@@ -86,7 +86,7 @@ export default function EmitterLibrary({ files, known, fault, into, take, open, 
         {chip("anywhere", "Works anywhere", "Only emitters that need nothing but the place of the effect")}
         {chip("glows", "Glows", "Only emitters that add light to what is behind them")}
         {chip("helpers", "Helpers too", "Also emitters that draw nothing themselves and only start or steer others")}
-        <span className="muted small efx-lib-count">{known ? `${found.length.toLocaleString("en")} emitters` : ""}</span>
+        <span className="muted small efx-lib-count">{known ? `${found.length.toLocaleString("en")} emitter${found.length === 1 ? "" : "s"}` : ""}</span>
       </div>
       <div className="efx-lib-body">
         <div className="efx-lib-tiles" ref={box} role="listbox" aria-label="Emitters" tabIndex={0} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>

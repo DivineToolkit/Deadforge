@@ -174,6 +174,7 @@
 .efx-point-at label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; }
 .efx-point-at input { flex: 1; width: 100%; min-width: 0; padding: 3px 4px; font-size: 12px; }
 .efx-add { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; }
+.efx-node-side { display: flex; flex-direction: column; align-items: flex-end; flex: none; }
 .efx-node .efx-still.of-row { width: 72px; height: 54px; }
 .efx-still { position: relative; }
 .efx-still.of-tile, .efx-still.of-one { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; margin: 0; }

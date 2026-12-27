@@ -110,17 +110,19 @@ export default function EffectTree({ root, hero, place, busy, open, together, pa
                   {node.found && <span>{parts(node)}</span>}
                 </span>
               </div>
-              {node.found && at.length > 0 && (
-                <button className="efx-mini" aria-label={`Take ${effectName(node.path)} for another effect`} title="Take it for another effect" onClick={() => take({ path: node.path, above: wayTo(root, at.slice(0, -1)).pop()?.path })}>
-                  <Copy size={13} />
-                </button>
-              )}
-              {together && part && system != null && (
-                <span className="efx-node-acts">
-                  <Alive live={together.live} system={system} />
-                  <SeenButtons shown={together.shown} set={together.setShown} at={own!} name={effectName(node.path)} />
-                </span>
-              )}
+              <span className="efx-node-side">
+                {together && part && system != null && (
+                  <span className="efx-node-acts">
+                    <Alive live={together.live} system={system} />
+                    <SeenButtons shown={together.shown} set={together.setShown} at={own!} name={effectName(node.path)} />
+                  </span>
+                )}
+                {node.found && at.length > 0 && (
+                  <button className="efx-mini" aria-label={`Take ${effectName(node.path)} for another effect`} title="Take it for another effect" onClick={() => take({ path: node.path, above: wayTo(root, at.slice(0, -1)).pop()?.path })}>
+                    <Copy size={13} />
+                  </button>
+                )}
+              </span>
               {together && own != null && system == null && (
                 <span className="tag" title={why ?? undefined}>
                   not played
