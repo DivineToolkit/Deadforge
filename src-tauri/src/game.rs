@@ -1,17 +1,79 @@
 //! The game's archive, opened once: the opened mod, the extractor, the cache on disk and the Effects page share it.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use s2_vpk::{Layers, VpkArchive, VpkError};
 
-use super::{held, vpk_signature, Signature};
+use super::held;
+
+/// Which file it is, its size and when it was changed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Mark {
+    id: (u32, u64),
+    size: u64,
+    changed: SystemTime,
+}
+
+pub type Signature = Vec<Mark>;
 
 type Stamp = (PathBuf, Signature);
 
+/// Two changes closer than this may carry the same time: a clock tick, or two seconds on some drives.
+const TICK: Duration = Duration::from_secs(2);
+
+/// The volume of an open file and its number there: a file put in the place of another has its own.
+#[cfg(windows)]
+fn id_of(f: &File) -> Option<(u32, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    #[repr(C)]
+    #[derive(Default)]
+    struct Info {
+        attributes: u32,
+        times: [u32; 6],
+        volume: u32,
+        size: [u32; 2],
+        links: u32,
+        id: [u32; 2],
+    }
+    extern "system" {
+        fn GetFileInformationByHandle(file: *mut std::ffi::c_void, info: *mut Info) -> i32;
+    }
+    let mut i = Info::default();
+    let read = unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut i) } != 0;
+    read.then(|| (i.volume, u64::from(i.id[0]) << 32 | u64::from(i.id[1])))
+}
+
+#[cfg(windows)]
+fn mark(p: &Path) -> Option<Mark> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Asks for no access, so it is in nobody's way.
+    let f = File::options().access_mode(0).open(p).ok()?;
+    let m = f.metadata().ok()?;
+    Some(Mark { id: id_of(&f)?, size: m.len(), changed: m.modified().ok()? })
+}
+
+/// The files of a VPK set (the dir file and its numbered archives) as they are now.
+pub fn vpk_signature(dir: &Path) -> Option<Signature> {
+    let mut out = vec![mark(dir)?];
+    if let Some(stem) = dir.file_name()?.to_string_lossy().strip_suffix("_dir.vpk") {
+        out.extend((0..1000).map_while(|i| mark(&dir.with_file_name(format!("{stem}_{i:03}.vpk")))));
+    }
+    Some(out)
+}
+
 /// The archive and its numbered files as they are now: after an update of the game old places hold something else.
+/// `None` when one was changed so lately that a further change could look the same.
 fn stamp(path: &Path) -> Option<Stamp> {
-    Some((path.to_path_buf(), vpk_signature(path)?))
+    let files = vpk_signature(path)?;
+    settled(&files, SystemTime::now()).then(|| (path.to_path_buf(), files))
+}
+
+fn settled(files: &Signature, now: SystemTime) -> bool {
+    // A time ahead of the clock is as good as any other once it is far enough.
+    files.iter().all(|f| now.duration_since(f.changed).unwrap_or_else(|ahead| ahead.duration()) > TICK)
 }
 
 #[derive(Default)]
@@ -77,13 +139,25 @@ impl Game {
 mod tests {
     use super::*;
 
+    /// As if it was written long ago.
+    fn age(p: &Path) {
+        File::options().write(true).open(p).unwrap().set_modified(long_ago()).unwrap();
+    }
+
+    fn long_ago() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)
+    }
+
     #[test]
     fn the_game_is_opened_once_until_it_changes() {
         let d = std::env::temp_dir().join(format!("df-game-{}", std::process::id()));
         let dir = d.join("game").join("citadel");
         std::fs::create_dir_all(dir.join("addons")).unwrap();
         let (pak, addon) = (dir.join("pak01_dir.vpk"), dir.join("addons").join("pak01_dir.vpk"));
-        let write = |p: &Path, text: &[u8]| s2_vpk::write_vpk(p, &[("a.txt".to_string(), text.to_vec())]).unwrap();
+        let write = |p: &Path, text: &[u8]| {
+            s2_vpk::write_vpk(p, &[("a.txt".to_string(), text.to_vec())]).unwrap();
+            age(p);
+        };
         write(&pak, b"game");
         write(&addon, b"mod");
         let g = Game::default();
@@ -119,16 +193,52 @@ mod tests {
         dir.extend(tree);
         std::fs::write(&pak, dir).unwrap();
         std::fs::write(&part, b"old").unwrap();
+        age(&pak);
+        age(&part);
         let g = Game::default();
         let early = g.alone(&pak).unwrap();
         assert_eq!(early.read("a.txt").unwrap(), b"old");
         assert!(Arc::ptr_eq(&early, &g.alone(&pak).unwrap()));
 
+        // Of the same size and time as the old one.
         std::fs::write(d.join("fresh"), b"new").unwrap();
+        age(&d.join("fresh"));
         std::fs::rename(d.join("fresh"), &part).unwrap();
         assert_eq!(g.alone(&pak).unwrap().read("a.txt").unwrap(), b"new");
         assert_eq!(g.opened(&pak).unwrap().read(g.opened(&pak).unwrap().get("a.txt").unwrap()).unwrap(), b"new");
         drop((early, g));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_file_changed_just_now_is_not_trusted_to_stay() {
+        let at = long_ago();
+        let files = |changed| vec![Mark { id: (1, 1), size: 3, changed: at - TICK * 9 }, Mark { id: (1, 2), size: 3, changed }];
+        assert!(settled(&files(at - TICK * 2), at) && settled(&files(at + TICK * 2), at));
+        assert!(!settled(&files(at), at) && !settled(&files(at - TICK), at) && !settled(&files(at + TICK / 2), at));
+    }
+
+    /// Its bytes written over with as many others within one tick.
+    #[test]
+    fn a_file_still_being_written_is_read_again() {
+        let d = std::env::temp_dir().join(format!("df-game-tick-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let pak = d.join("pak01_dir.vpk");
+        // Ahead of the clock, so a slow computer is still within the tick.
+        let tick = SystemTime::now() + TICK / 2;
+        let write = |text: &[u8]| {
+            s2_vpk::write_vpk(d.join("next"), &[("a.txt".to_string(), text.to_vec())]).unwrap();
+            let f = File::options().create(true).truncate(true).write(true).open(&pak).unwrap();
+            std::io::copy(&mut File::open(d.join("next")).unwrap(), &mut &f).unwrap();
+            f.set_modified(tick).unwrap();
+        };
+        write(b"old");
+        let before = vpk_signature(&pak);
+        let g = Game::default();
+        assert_eq!(g.alone(&pak).unwrap().read("a.txt").unwrap(), b"old");
+        write(b"new");
+        assert!(before == vpk_signature(&pak), "nothing tells them apart");
+        assert_eq!(g.alone(&pak).unwrap().read("a.txt").unwrap(), b"new");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

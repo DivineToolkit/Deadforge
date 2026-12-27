@@ -47,6 +47,7 @@ use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
 use effect_names::Omit;
 use error::AppError;
+use game::{vpk_signature, Signature};
 use images::{Ask, Source};
 use particle_edit::{Recolor, VfxEdit};
 use s2_vpk::{Layers, Origin, VpkArchive, VpkEntry};
@@ -3773,26 +3774,6 @@ fn model_revert<R: tauri::Runtime>(app: tauri::AppHandle<R>, targets: Option<Vec
     state.previews.clear();
     let _ = app.emit_to("viewer", "textures-changed", ());
     Ok(dropped)
-}
-
-type Signature = Vec<(u64, std::time::SystemTime)>;
-
-/// Size and change time of a VPK set (the dir file and its numbered archives).
-fn vpk_signature(dir: &std::path::Path) -> Option<Signature> {
-    let mut out = Vec::new();
-    let m = std::fs::metadata(dir).ok()?;
-    out.push((m.len(), m.modified().ok()?));
-    let name = dir.file_name()?.to_string_lossy().to_string();
-    if let Some(stem) = name.strip_suffix("_dir.vpk") {
-        for i in 0..1000 {
-            let p = dir.with_file_name(format!("{stem}_{i:03}.vpk"));
-            match std::fs::metadata(&p) {
-                Ok(m) => out.push((m.len(), m.modified().ok()?)),
-                Err(_) => break,
-            }
-        }
-    }
-    Some(out)
 }
 
 /// Reads the opened mod again from `path`, under its edits. False when another mod was opened meanwhile.
