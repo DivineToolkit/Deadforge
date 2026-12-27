@@ -738,6 +738,22 @@ fn an_effect_of_a_newer_game_says_so() {
 }
 
 #[test]
+fn a_bolt_that_bends_is_told() {
+    let said = |more: Vec<(&'static str, Node)>| {
+        let mut members = burst(1, GLOW);
+        members.push(("m_PreEmissionOperators", arr(vec![class("C_OP_LightningSnapshotGenerator", more)])));
+        let part = open(files(members)).info.lists[0].parts[0].clone();
+        (part.state, part.reasons)
+    };
+    let path = |more| vec![("m_PathParams", obj(more))];
+    let bent = (PartState::About, vec!["the path its bolt takes is bent or moved, and here it runs straight from end to end".to_owned()]);
+    assert_eq!(said(vec![]), (PartState::Exact, vec![]));
+    assert_eq!(said(path(vec![("m_flBulge", num(2.0))])), bent);
+    assert_eq!(said(vec![("m_bSaveOffset", yes())]), bent);
+    assert!(!crate::sim::bends_bolt("m_PathParams.m_nStartControlPointNumber = -1"), "a point that cannot be");
+}
+
+#[test]
 fn a_renderer_the_page_cannot_draw_is_missing() {
     let part = |index, state| Part { index, class: "C_OP_RenderNew".into(), state, reasons: Vec::new(), runs: Runs::Always, settings: Vec::new() };
     let mut parts = [part(0, PartState::Exact), part(1, PartState::Exact), part(2, PartState::Off)];
