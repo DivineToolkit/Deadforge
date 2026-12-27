@@ -101,6 +101,7 @@ const OWN: [(&str, &[(&str, Own)]); 3] = [
             ("m_flStartFadeSize", Number(1000.0)),
             ("m_flEndFadeSize", Number(2000.0)),
             ("m_bClampV", On(false)),
+            ("m_flSubPixelAAScale", Number(1.0)),
         ],
     ),
 ];
