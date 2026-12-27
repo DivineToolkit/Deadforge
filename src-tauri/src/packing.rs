@@ -3,7 +3,7 @@
 
 use super::error::AppError;
 use super::images::{Ask, Source};
-use super::jobs::{self, Progress};
+use super::jobs::{self, run_blocking, Progress};
 use super::{effect, is_same_file, open_archive, view, view_of, AppState, VpkResolver};
 use dl_images::{picture, samples::Samples};
 use dl_preview::ModelSession;
@@ -13,7 +13,7 @@ use s2_vpk::{VpkArchive, VpkError};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 
 /// The kind of the jobs here.
 const EXTRACT: &str = "extract";
@@ -157,8 +157,9 @@ fn unpack(job: &dyn Progress, files: &[String], near: &Path, to: &Path, one: imp
 
 /// Every changed file, for the list of what would be packed.
 #[tauri::command]
-pub fn edited_paths(state: State<AppState>) -> Vec<String> {
-    view(&state).map(|v| v.edits().into_keys().collect()).unwrap_or_default()
+pub async fn edited_paths<R: Runtime>(app: AppHandle<R>) -> Result<Vec<String>, AppError> {
+    // Without a mod nothing is changed.
+    run_blocking(move || Ok::<_, AppError>(view(&app.state::<AppState>()).map(|v| v.edits().into_keys().collect()).unwrap_or_default())).await
 }
 
 pub(crate) fn library_pak(dir: &str, id: &str) -> Result<PathBuf, String> {
@@ -283,29 +284,37 @@ fn models_to_vpk(state: &State<AppState>, job: &dyn Progress, paths: &[String], 
 // ---- Thumbnails -----------------------------------------------------------------------------
 
 /// A model with small textures, for its thumbnail. Does not push models out of the viewer's cache.
-#[tauri::command(async)]
-pub fn model_thumb_glb(path: String, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
-    if let Some(p) = state.previews.get(&path) {
+#[tauri::command]
+pub async fn model_thumb_glb<R: Runtime>(app: AppHandle<R>, path: String) -> Result<tauri::ipc::Response, AppError> {
+    jobs::thumbnails().run(move || small_model(&app.state(), &path)).await
+}
+
+fn small_model(state: &State<AppState>, path: &str) -> Result<tauri::ipc::Response, AppError> {
+    if let Some(p) = state.previews.get(path) {
         return Ok(tauri::ipc::Response::new(p.glb.clone()));
     }
     // Without a mod it is the game's.
-    let (layers, edits) = effect::layers(&state)?;
+    let (layers, edits) = effect::layers(state)?;
     let v = view_of(layers, &edits);
-    let bytes = v.current(&path).map_err(|e| e.to_string())?;
+    let bytes = v.current(path)?;
     let src = VpkResolver(v);
-    let s = ModelSession::open(&bytes, &path, &src).map_err(|e| e.to_string())?;
+    let s = ModelSession::open(&bytes, path, &src).map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(s.glb(&src, 256).map_err(|e| e.to_string())?))
 }
 
 /// For each folder in `dir`, a few files to picture it with: its main model, else pictures.
-#[tauri::command(async)]
-pub fn dir_samples(dir: String, game: Option<bool>, state: State<AppState>) -> Result<HashMap<String, Vec<String>>, String> {
-    let l = open_archive(&state)?;
-    let mut samples = Samples::of(&dir);
+#[tauri::command]
+pub async fn dir_samples<R: Runtime>(app: AppHandle<R>, dir: String, game: Option<bool>) -> Result<HashMap<String, Vec<String>>, AppError> {
+    run_blocking(move || samples_in(&app.state(), &dir, game == Some(true))).await
+}
+
+fn samples_in(state: &State<AppState>, dir: &str, game: bool) -> Result<HashMap<String, Vec<String>>, AppError> {
+    let l = open_archive(state)?;
+    let mut samples = Samples::of(dir);
     for e in l.top().entries() {
         samples.see(e.path(), e.size());
     }
-    if game == Some(true) {
+    if game {
         for (_, e) in l.entries() {
             samples.see(e.path(), e.size());
         }
@@ -314,24 +323,31 @@ pub fn dir_samples(dir: String, game: Option<bool>, state: State<AppState>) -> R
 }
 
 /// Where the page finds an image of the opened mod at `max` size. `original` = without your changes.
-#[tauri::command(async)]
-pub fn image_png(path: String, original: bool, max: Option<u32>, state: State<AppState>) -> Result<String, AppError> {
+#[tauri::command]
+pub async fn image_png<R: Runtime>(app: AppHandle<R>, path: String, original: bool, max: Option<u32>) -> Result<String, AppError> {
     let source = if original { Source::Below } else { Source::Mod };
-    Ask { source, path, max: max.unwrap_or(4096), opaque: false }.ready(&state)
+    let ask = Ask { source, path, max: max.unwrap_or(4096), opaque: false };
+    jobs::thumbnails().run(move || ask.ready(&app.state::<AppState>())).await
 }
 
 /// Save one image as a PNG file.
-#[tauri::command(async)]
-pub fn image_save(path: String, out: String, state: State<AppState>) -> Result<(), String> {
-    let bytes = view(&state)?.current(&path).map_err(|e| e.to_string())?;
-    Ok(picture::save(&path, &bytes, &out)?)
+#[tauri::command]
+pub async fn image_save<R: Runtime>(app: AppHandle<R>, path: String, out: String) -> Result<(), AppError> {
+    run_blocking(move || {
+        let bytes = view(&app.state::<AppState>())?.current(&path)?;
+        picture::save(&path, &bytes, &out).map_err(|e| AppError::from(e.to_string()))
+    })
+    .await
 }
 
 /// Save images as PNG files in a folder. Returns how many were saved.
-#[tauri::command(async)]
-pub fn images_save(paths: Vec<String>, dir: String, state: State<AppState>) -> Result<usize, String> {
-    let v = view(&state)?;
-    Ok(picture::save_all(&paths, &dir, |path| v.current(path).map_err(|e| e.to_string()))?)
+#[tauri::command]
+pub async fn images_save<R: Runtime>(app: AppHandle<R>, paths: Vec<String>, dir: String) -> Result<usize, AppError> {
+    run_blocking(move || {
+        let v = view(&app.state::<AppState>())?;
+        picture::save_all(&paths, &dir, |path| v.current(path).map_err(|e| e.to_string())).map_err(|e| AppError::from(e.to_string()))
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -344,7 +360,7 @@ mod tests {
     use std::ops::ControlFlow;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use tauri::{Listener, Manager};
+    use tauri::Listener;
 
     /// Stops the work when this many files are done.
     struct StopAt(usize);
@@ -604,6 +620,44 @@ mod tests {
             assert_eq!(e, AppError::cancelled(), "after {n}");
             assert_eq!((std::fs::read(&vpk).unwrap(), leftovers(&out)), (b"old".to_vec(), vec![]));
         }
+    }
+
+    /// A plain texture, 4 by 2.
+    fn texture() -> Vec<u8> {
+        let mut data = vec![1, 0, 0, 0];
+        data.extend([0; 16]);
+        data.extend([4u16, 2, 1].iter().flat_map(|n| n.to_le_bytes()));
+        data.extend([4, 1, 0, 0, 0, 0]);
+        data.extend([0; 8]);
+        let mut b = s2_resource::ResourceBuf::new(1);
+        b.push(s2_resource::FourCC::DATA, data).unwrap();
+        b.set_tail([9, 9, 9, 255].repeat(8));
+        b.encode()
+    }
+
+    #[test]
+    fn small_commands_answer_as_before() {
+        let f = Files::new();
+        let (own, out) = (f.0.join("mods").join("x_dir.vpk"), f.0.join("out"));
+        std::fs::create_dir_all(&out).unwrap();
+        let (tex, none) = ("panorama/images/a_psd.vtex_c", "panorama/images/none.vtex_c");
+        s2_vpk::write_vpk(&own, &[(tex.to_string(), texture())]).unwrap();
+        let h = Harness::new();
+        assert_eq!(h.call("edited_paths", json!({})).ok(), &json!([]), "no mod is open");
+        open(&h, &f, &own);
+        assert_eq!(h.call("edited_paths", json!({})).ok(), &json!([]));
+        assert_eq!(h.call("dir_samples", json!({ "dir": "panorama", "game": false })).ok(), &json!({ "images": [tex] }));
+        // Over 256, so no kept picture is looked for.
+        assert!(h.call("image_png", json!({ "path": tex, "original": false, "max": 300 })).ok().as_str().unwrap().contains("a_psd"));
+        assert_eq!(h.call("image_save", json!({ "path": tex, "out": out.join("one.png") })).ok(), &Value::Null);
+        assert_eq!(h.call("images_save", json!({ "paths": [tex, none], "dir": out })).ok(), &json!(1));
+        assert_eq!(names(&out), ["a.png", "one.png"]);
+
+        let said = format!("io error: not in archive: {none}");
+        assert_eq!(error(h.call("image_png", json!({ "path": none, "original": false }))), said);
+        assert_eq!(error(h.call("image_save", json!({ "path": none, "out": out.join("two.png") }))), said);
+        assert_eq!(error(h.call("images_save", json!({ "paths": [none], "dir": out }))), format!("{none}: {said}"));
+        assert_eq!(error(h.call("model_thumb_glb", json!({ "path": none }))), said);
     }
 
     #[test]
