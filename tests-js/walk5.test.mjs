@@ -30,7 +30,7 @@ test("a failed row carries its reason, whether the event or the answer comes fir
   // A reason goes to one job, and never to one that did well.
   const two = blamed(run([ev(3, "extract", "done"), ev(4, "extract", "failed"), ev(5, "extract")]), "extract", why);
   assert.deepEqual(two.map((j) => j.reason), [undefined, why, undefined]);
-  for (const file of ["lib/extract.ts", "components/GameTest.tsx", "pages/Browser.tsx", "pages/Voicelines.tsx", "pages/Library.tsx", "pages/Animations.tsx"])
+  for (const file of ["lib/extract.ts", "components/GameTest.tsx", "pages/Browser.tsx", "pages/Voicelines.tsx", "pages/Library.tsx"])
     assert.match(source(file), /blame\(/, file);
 });
 

@@ -6,7 +6,7 @@ import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, us
 import { clipFolder, clipName, graphGroups, homeFolder, screenOf, words, softenLabel, SOFTEN_HELP } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
-import { blame, wasCancelled } from "../lib/jobs";
+import { noted, wasCancelled } from "../lib/jobs";
 
 
 /** Head turns past this twist a bare neck visibly (most gameplay clips stay under 25°). */
@@ -47,6 +47,8 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const id = ++request.current;
     // A read that was overtaken has nothing to say, not even that it failed.
     const hs = await editCall("anim_heroes").catch((e) => {
+      // The page says it, so the strip does not.
+      noted("animations", wasCancelled(e) ? "cancelled" : "failed");
       if (id === request.current) throw e;
       return null;
     });
@@ -63,10 +65,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     const first = rememberedHero(hs.map((x) => x.variation), own, names) ?? hs[0]?.variation ?? "";
     setHero((cur) => (hs.some((x) => x.variation === cur) ? cur : first));
   };
-  const fail = (e: unknown) => {
-    if (!wasCancelled(e)) blame("animations", e);
-    setErr(wasCancelled(e) ? READ_CANCELLED : String(e));
-  };
+  const fail = (e: unknown) => setErr(wasCancelled(e) ? READ_CANCELLED : String(e));
   const readAll = () => {
     setErr("");
     loadHeroes().then(refreshEdits).catch(fail);
