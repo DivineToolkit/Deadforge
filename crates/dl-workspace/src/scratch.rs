@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 const LOCK: &str = "lock";
+/// Ending of the file that tells that what was taken out is not needed any more.
+const PLACED: &str = "placed";
 /// How long one without a lock is left alone.
 const HOUR: Duration = Duration::from_secs(3600);
 
@@ -46,7 +48,7 @@ impl Scratch {
             }
             let mut made = Scratch { files: dir.join("files"), dir, lock: None };
             // A killed run with the same process number may have left files under this one.
-            if made.replaced().exists() {
+            if made.replaced().exists() || made.replaced().with_extension(PLACED).exists() {
                 continue;
             }
             let file = File::create(made.dir.join(LOCK))?;
@@ -86,6 +88,10 @@ impl Scratch {
     /// Moves `files`, paths in [`Scratch::path`], to the same paths in `to`, over the files there: all of them, or
     /// everything there is as before.
     pub fn place(&self, files: &[PathBuf], to: &Path) -> std::result::Result<(), String> {
+        self.place_by(files, to, pause)
+    }
+
+    fn place_by(&self, files: &[PathBuf], to: &Path, before: impl FnMut(u32)) -> std::result::Result<(), String> {
         // No sweep takes this name: a crash must not cost the files that were there.
         let mut placing = Placing { new: &self.files, old: self.replaced(), to, moved: Vec::new(), folders: Vec::new() };
         let mut seen = HashSet::new();
@@ -95,7 +101,7 @@ impl Scratch {
                 return Err(if placing.undo() { said } else { format!("{said}. Files that were there are kept in {}", placing.old.display()) });
             }
         }
-        let _ = std::fs::remove_dir_all(&placing.old);
+        clear(&placing.old, before);
         Ok(())
     }
 }
@@ -151,10 +157,39 @@ impl<'a> Placing<'a> {
             let _ = std::fs::remove_dir(d);
         }
         if whole {
-            let _ = std::fs::remove_dir_all(&self.old);
+            clear(&self.old, pause);
         }
         whole
     }
+}
+
+/// Deletes what was taken out, also when a virus scanner has it open for some seconds. `before` is called before each try
+/// with its number.
+fn clear(old: &Path, mut before: impl FnMut(u32)) {
+    if !old.exists() {
+        return;
+    }
+    // Beside the folder, so it is there as long as anything in it.
+    let placed = old.with_extension(PLACED);
+    let _ = File::create(&placed);
+    let gone = (0..=50).any(|n| {
+        before(n);
+        is_gone(old)
+    });
+    if gone {
+        let _ = std::fs::remove_file(placed);
+    }
+}
+
+fn pause(n: u32) {
+    if n > 0 {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Deletes the folder; false when some of it is still there.
+fn is_gone(dir: &Path) -> bool {
+    !std::fs::remove_dir_all(dir).is_err_and(|e| e.kind() != ErrorKind::NotFound)
 }
 
 /// A virus scanner may hold a new file for a moment.
@@ -199,16 +234,22 @@ pub fn left_behind(dir: &Path) -> Vec<PathBuf> {
     let in_use = |p: &Path| File::open(p.with_extension("writing").join(LOCK)).is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)));
     let all = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
     let ours = all.filter(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| numbered(n, ".replaced")));
-    ours.filter(|p| !in_use(p)).collect()
+    ours.filter(|p| !p.with_extension(PLACED).exists() && !in_use(p)).collect()
 }
 
-/// Deletes the folders in `dir` that a crash left.
+/// Deletes the folders in `dir` that a crash left, and those a finished [`Scratch::place`] could not delete.
 pub fn sweep(dir: &Path) {
     sweep_by(dir, File::try_lock);
 }
 
 fn sweep_by(dir: &Path, try_lock: impl Fn(&File) -> std::result::Result<(), TryLockError>) {
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_name().to_str().is_some_and(|n| numbered(n, ".placed")) {
+            if is_gone(&e.path().with_extension("replaced")) {
+                let _ = std::fs::remove_file(e.path());
+            }
+            continue;
+        }
         if !e.file_type().is_ok_and(|t| t.is_dir()) || !e.file_name().to_str().is_some_and(is_ours) {
             continue;
         }
@@ -354,5 +395,66 @@ mod tests {
         }
         assert_eq!(std::fs::read(to.join("mine.txt")).unwrap(), b"mine");
         assert_eq!(d.names(), ["to"]);
+    }
+
+    /// Places a new `a.txt` over the one in `d`, whose old one a scanner opens; it lets go before try number `free`.
+    #[cfg(windows)]
+    fn place_scanned(d: &Dir, free: u32) -> (u32, Option<File>) {
+        use std::os::windows::fs::OpenOptionsExt;
+        let s = Scratch::new(&d.0).unwrap();
+        std::fs::write(d.0.join("a.txt"), "old").unwrap();
+        std::fs::write(s.path().join("a.txt"), "new").unwrap();
+        let (mut open, mut tries) = (None, 0);
+        let scan = |n| {
+            tries += 1;
+            if n == 0 {
+                open = Some(File::options().read(true).share_mode(1).open(s.replaced().join("a.txt")).unwrap());
+            } else if n == free {
+                open = None;
+            }
+        };
+        s.place_by(&["a.txt".into()], &d.0, scan).unwrap();
+        assert_eq!(std::fs::read(d.0.join("a.txt")).unwrap(), b"new");
+        (tries, open)
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn what_a_scanner_has_open_is_deleted_when_it_is_free() {
+        let d = Dir::new("scanned");
+        let (tries, _) = place_scanned(&d, 20);
+        assert_eq!((tries, d.names()), (21, vec!["a.txt".to_string()]));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn what_a_finished_move_could_not_delete_is_no_cut_off_one() {
+        let d = Dir::new("held");
+        let (_, open) = place_scanned(&d, u32::MAX);
+        assert!(open.is_some() && d.names().iter().any(|n| n.ends_with(".replaced")), "{:?}", d.names());
+        let again = || {
+            let files = ["a.txt".to_string()];
+            let one = |_: usize, to: &Path| {
+                std::fs::write(to.join("a.txt"), "newer")?;
+                Ok::<_, s2_vpk::VpkError>(to.join("a.txt"))
+            };
+            crate::unpack::<crate::UnpackError>(&files, &d.0, &d.0, |_, _, _| Ok(()), one)
+        };
+        // Also while it is still open.
+        assert_eq!(again().map_err(|e| e.to_string()), Ok(()));
+        drop(open);
+        assert_eq!(again().map_err(|e| e.to_string()), Ok(()));
+        assert_eq!((std::fs::read(d.0.join("a.txt")).unwrap(), d.names()), (b"newer".to_vec(), vec!["a.txt".to_string()]));
+    }
+
+    #[test]
+    fn a_number_whose_mark_is_left_is_not_used_again() {
+        let d = Dir::new("mark");
+        std::fs::write(d.0.join(format!("deadforge-{}-5.placed", std::process::id())), "").unwrap();
+        let s = Scratch::numbered(&d.0, 5.., File::try_lock).unwrap();
+        assert!(s.dir.ends_with(format!("deadforge-{}-6.writing", std::process::id())));
+        drop(s);
+        sweep(&d.0);
+        assert!(d.names().is_empty());
     }
 }
