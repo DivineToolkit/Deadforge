@@ -511,3 +511,228 @@ pub(crate) fn voice_save_clip(clip: String, out_path: String, state: State<AppSt
     let mp3 = dl_voice::clip_mp3(&bytes).map_err(|e| format!("{clip}: {e}"))?;
     std::fs::write(&out_path, mp3).map_err(|e| format!("{out_path}: {e}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command_golden::harness::{Harness, Reply};
+    use crate::creator_tests::{edit, error, open, Files};
+    use dl_voice::testdata::{clip, events, wav};
+    use s2_kv3::Value as V;
+    use serde_json::{json, Value};
+
+    const A1: &str = "sounds/vo/a/power_01.vsnd_c";
+    const A2: &str = "sounds/vo/a/power_02.vsnd_c";
+    const A3: &str = "sounds/vo/a/kill_01.vsnd_c";
+    const B1: &str = "sounds/vo/b/power_01.vsnd_c";
+    const N1: &str = "sounds/vo/npc/welcome_01.vsnd_c";
+    const EVENTS_A: &str = "soundevents/vo/generated_vo_hero_a.vsndevts_c";
+
+    fn line(clips: &[&str]) -> V {
+        let files = clips.iter().map(|c| V::String(c.trim_end_matches("_c").into())).collect();
+        V::Object(vec![("vsnd_files".into(), V::Array(files)), ("vsnd_duration".into(), V::Double(1.0))])
+    }
+
+    /// Two heroes and one line no hero says, under a mod for hero `a`.
+    fn opened() -> (Files, Harness) {
+        let f = Files::new();
+        let mut game: Vec<(String, Vec<u8>)> = [A1, A2, A3, B1, N1].iter().map(|c| (c.to_string(), clip(1, 4410, -1))).collect();
+        game.push((EVENTS_A.into(), events(vec![("a_self_power1_use_01", line(&[A1, A2])), ("a_ally_kill_01", line(&[A3]))])));
+        game.push(("soundevents/vo/generated_vo_hero_b.vsndevts_c".into(), events(vec![("b_self_power1_use_01", line(&[B1]))])));
+        game.push(("soundevents/vo/shop.vsndevts_c".into(), events(vec![("welcome_01", line(&[N1]))])));
+        f.game(game);
+        let path = f.0.join("mods").join("one_dir.vpk");
+        s2_vpk::write_vpk(&path, &[("models/heroes_staging/a/a.txt".to_string(), b"mod".to_vec())]).unwrap();
+        let h = Harness::new();
+        open(&h, &f, &path);
+        (f, h)
+    }
+
+    /// A sound file of `frames` at 44.1 kHz.
+    fn sound(f: &Files, name: &str, frames: u32) -> String {
+        let p = f.0.join(name);
+        std::fs::write(&p, wav(44100, 1, frames)).unwrap();
+        p.to_str().unwrap().to_owned()
+    }
+
+    fn ids(v: &Value) -> Vec<&str> {
+        v.as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap()).collect()
+    }
+
+    /// The edited clips, and which of them are muted.
+    fn edited(h: &Harness) -> Vec<(String, bool)> {
+        let all = h.call("voice_edits", json!({})).ok().clone();
+        all.as_array().unwrap().iter().map(|e| (e["clip"].as_str().unwrap().to_owned(), e["muted"] == true)).collect()
+    }
+
+    fn clips(all: &[(&str, bool)]) -> Vec<(String, bool)> {
+        all.iter().map(|(c, m)| (c.to_string(), *m)).collect()
+    }
+
+    #[test]
+    fn a_mod_shows_the_lines_of_its_heroes_until_others_are_chosen() {
+        let (f, h) = opened();
+        let info = h.call("voice_open", json!({})).ok().clone();
+        assert_eq!((ids(&info["all_heroes"]), ids(&info["others"])), (vec!["a", "b"], vec![dl_voice::NO_HERO]));
+        assert_eq!((&info["scope"], &info["detected"], &info["facets"]["total"]), (&json!(["a"]), &json!(["a"]), &json!(2)));
+        let other = h.call("voice_set_scope", json!({ "heroes": ["b", dl_voice::NO_HERO] })).ok().clone();
+        assert_eq!((&other["scope"], &other["detected"], &other["facets"]["total"]), (&json!(["b", dl_voice::NO_HERO]), &json!(["a"]), &json!(2)));
+        assert_eq!(h.call("voice_open", json!({})).ok(), &other, "the choice is kept");
+
+        // The game itself has no choice to make.
+        let state = h.state();
+        *held(&state.vpk) = Some(Arc::new(Layers::new(s2_vpk::VpkArchive::open(f.game_vpk()).unwrap(), None)));
+        clear_voice(&state);
+        let all = h.call("voice_open", json!({})).ok().clone();
+        assert_eq!((&all["scope"], &all["detected"], &all["facets"]["total"]), (&Value::Null, &json!([]), &json!(4)));
+    }
+
+    #[test]
+    fn lines_come_page_by_page_and_as_a_tree() {
+        let (_f, h) = opened();
+        h.call("voice_open", json!({})).ok();
+        let page = |filter: Value, offset: usize, limit: usize| {
+            let p = h.call("voice_search", json!({ "filter": filter, "offset": offset, "limit": limit })).ok().clone();
+            let rows = p["rows"].as_array().unwrap().iter().map(|r| r["event"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+            (p["matches"].as_u64().unwrap(), rows)
+        };
+        let (kill, power) = ("a_ally_kill_01".to_string(), "a_self_power1_use_01".to_string());
+        assert_eq!(page(json!({}), 0, 200), (2, vec![kill.clone(), power.clone()]));
+        assert_eq!(page(json!({}), 1, 1), (2, vec![power.clone()]));
+        assert_eq!(page(json!({}), 0, 0), (2, vec![]));
+        assert_eq!(page(json!({}), 5, 10), (2, vec![]));
+        let tree = h.call("voice_tree", json!({ "filter": {} })).ok().clone();
+        assert_eq!(ids(&tree), ["power1", "kill"]);
+        edit(&h, "voice_mute_clips", json!({ "clips": [A3], "mute": true })).ok();
+        assert_eq!(page(json!({ "edited": "muted" }), 0, 200), (1, vec![kill]));
+        assert_eq!(page(json!({ "edited": "replaced" }), 0, 200), (0, vec![]));
+        assert_eq!(ids(h.call("voice_tree", json!({ "filter": { "edited": "any" } })).ok()), ["kill"]);
+    }
+
+    #[test]
+    fn a_line_is_replaced_heard_saved_and_put_back() {
+        let (f, h) = opened();
+        h.call("voice_open", json!({})).ok();
+        assert_eq!(error(h.call("voice_audio", json!({ "clip": A1 }))), format!("{A1}: the clip holds PCM16 audio, not MP3"));
+        let r = edit(&h, "voice_replace", json!({ "clips": [A1, A2], "audioPath": sound(&f, "tone.wav", 4410) })).ok().clone();
+        assert!((r["duration"].as_f64().unwrap() - 0.1).abs() < 1e-6, "{r}");
+        assert_eq!((&r["rate"], &r["channels"], r.get("reencoded")), (&json!(44100), &json!(1), None));
+        assert_eq!(edited(&h), clips(&[(A1, false), (A2, false)]));
+        assert!(h.state().edits().voice_events.contains_key(EVENTS_A));
+        let mp3 = h.call("voice_audio", json!({ "clip": A1 })).raw().to_vec();
+        let out = f.0.join("a.mp3");
+        h.call("voice_save_clip", json!({ "clip": A1, "outPath": out })).ok();
+        assert!(!mp3.is_empty() && std::fs::read(&out).unwrap() == mp3);
+        let nowhere = f.0.join("none").join("a.mp3");
+        assert!(error(h.call("voice_save_clip", json!({ "clip": A1, "outPath": nowhere }))).starts_with(&format!("{}: ", nowhere.display())));
+        edit(&h, "voice_revert", json!({ "clip": A1 })).ok();
+        assert_eq!(edited(&h), clips(&[(A2, false)]));
+        assert_eq!(edit(&h, "voice_revert_matching", json!({ "filter": { "group": "power1" } })).ok(), &json!(1));
+        assert!(edited(&h).is_empty() && h.state().edits().voice_events.is_empty());
+    }
+
+    #[test]
+    fn a_branch_is_muted_and_only_its_silence_is_taken_off() {
+        let (f, h) = opened();
+        h.call("voice_open", json!({})).ok();
+        edit(&h, "voice_replace", json!({ "clips": [A1], "audioPath": sound(&f, "tone.wav", 4410) })).ok();
+        let set = |mute: bool, group: Option<&str>| edit(&h, "voice_mute_matching", json!({ "filter": { "group": group }, "mute": mute })).ok().clone();
+        assert_eq!(set(false, None), json!(0), "a sound of the user's own stays");
+        assert_eq!(edited(&h), clips(&[(A1, false)]));
+        assert_eq!(set(true, None), json!(3));
+        assert_eq!(set(true, None), json!(0), "they are silent already");
+        assert_eq!(edited(&h), clips(&[(A3, true), (A1, true), (A2, true)]));
+        assert_eq!(set(false, Some("power1")), json!(2));
+        assert_eq!(edited(&h), clips(&[(A3, true)]));
+        assert_eq!(edit(&h, "voice_mute_clips", json!({ "clips": [A3, A1], "mute": false })).ok(), &json!(1));
+        assert!(edited(&h).is_empty());
+    }
+
+    #[test]
+    fn several_sounds_are_dealt_out_over_a_branch() {
+        let (f, h) = opened();
+        h.call("voice_open", json!({})).ok();
+        let (one, two) = (sound(&f, "one.wav", 4410), sound(&f, "two.wav", 8820));
+        let r = edit(&h, "voice_replace_spread", json!({ "clips": null, "filter": {}, "audioPaths": [one, two] })).ok().clone();
+        assert_eq!(r, json!({ "clips": 3, "files": 2, "max_uses": 2 }));
+        assert_eq!(edited(&h), clips(&[(A3, false), (A1, false), (A2, false)]));
+        let e = h.state().edits();
+        assert_ne!(e.voice_edits[A1], e.voice_edits[A2], "two takes of a line get two sounds");
+        // The takes of one line win over a filter.
+        let r = edit(&h, "voice_replace_spread", json!({ "clips": [B1], "filter": {}, "audioPaths": [one] })).ok().clone();
+        assert_eq!(r, json!({ "clips": 1, "files": 1, "max_uses": 1 }));
+    }
+
+    #[test]
+    fn an_edit_that_fails_halfway_changes_nothing() {
+        let (f, h) = opened();
+        h.call("voice_open", json!({})).ok();
+        let tone = sound(&f, "tone.wav", 4410);
+        let gone = "sounds/vo/a/gone.vsnd_c";
+        let before = h.state().edits();
+        let calls = [
+            ("voice_replace", json!({ "clips": [A1, gone], "audioPath": tone })),
+            ("voice_replace_spread", json!({ "clips": [A1, gone], "audioPaths": [tone] })),
+            ("voice_mute_clips", json!({ "clips": [A1, gone], "mute": true })),
+        ];
+        for (cmd, args) in calls {
+            let e = error(edit(&h, cmd, args));
+            assert!(e.starts_with(&format!("{gone}: ")), "{cmd}: {e}");
+            assert!(h.state().edits().same_as(&before), "{cmd}");
+        }
+        let missing = f.0.join("none.wav");
+        for (cmd, args) in [
+            ("voice_replace", json!({ "clips": [A1], "audioPath": missing })),
+            ("voice_replace_spread", json!({ "clips": [A1], "audioPaths": [tone, missing] })),
+        ] {
+            let e = error(edit(&h, cmd, args));
+            assert!(e.starts_with(&format!("{}: ", missing.display())), "{cmd}: {e}");
+        }
+    }
+
+    #[test]
+    fn the_page_gets_the_reason_as_text() {
+        let f = Files::new();
+        let h = Harness::new();
+        let tone = sound(&f, "tone.wav", 4410);
+        let calls = [
+            ("voice_open", json!({}), "no VPK open"),
+            ("voice_set_scope", json!({ "heroes": [] }), NO_VOICE),
+            ("voice_search", json!({ "filter": {}, "offset": 0, "limit": 1 }), NO_VOICE),
+            ("voice_tree", json!({ "filter": {} }), NO_VOICE),
+            ("voice_audio", json!({ "clip": A1 }), "no VPK open"),
+            ("voice_save_clip", json!({ "clip": A1, "outPath": "x.mp3" }), "no VPK open"),
+            ("voice_replace", json!({ "clips": [], "audioPath": "" }), "no clip to replace"),
+            ("voice_replace", json!({ "clips": [A1], "audioPath": tone }), "no VPK open"),
+            ("voice_revert", json!({ "clip": A1 }), "no VPK open"),
+            ("voice_mute_clips", json!({ "clips": [A1], "mute": true }), "no VPK open"),
+            ("voice_mute_matching", json!({ "filter": {}, "mute": true }), NO_VOICE),
+            ("voice_revert_matching", json!({ "filter": {} }), NO_VOICE),
+            ("voice_replace_spread", json!({ "audioPaths": [] }), "no sound files"),
+            ("voice_replace_spread", json!({ "audioPaths": [tone] }), "nothing to replace"),
+            ("voice_replace_spread", json!({ "filter": {}, "audioPaths": [tone] }), NO_VOICE),
+            ("voice_replace_spread", json!({ "clips": [], "audioPaths": [tone] }), "those lines have no clips"),
+            ("voice_replace_spread", json!({ "clips": [A1], "audioPaths": [tone] }), "no VPK open"),
+        ];
+        for (cmd, args, why) in calls {
+            assert_eq!(error(h.call(cmd, args)), why, "{cmd}");
+        }
+        open(&h, &f, &f.a_mod("one_dir.vpk"));
+        assert!(error(h.call("voice_open", json!({}))).starts_with("no voice files (soundevents/vo/*.vsndevts_c)"));
+    }
+
+    #[test]
+    fn a_dropped_file_is_kept_with_its_ending() {
+        let h = Harness::new();
+        let ends = |headers: &[(&str, &str)]| {
+            let path = h.call_bytes("voice_stage_file", b"sound".to_vec(), headers).ok().as_str().unwrap().to_owned();
+            assert_eq!(std::fs::read(&path).unwrap(), b"sound");
+            std::fs::remove_file(&path).unwrap();
+            path.rsplit_once('.').unwrap().1.to_owned()
+        };
+        assert_eq!(ends(&[("x-ext", "wav")]), "wav");
+        assert_eq!(ends(&[("x-ext", "../M4a.exe")]), "M4aex", "only letters and digits, five at most");
+        assert_eq!((ends(&[("x-ext", "..")]), ends(&[])), ("bin".into(), "bin".into()));
+        assert!(matches!(h.call("voice_stage_file", json!({})), Reply::Err(e) if e == "expected the file's bytes"));
+    }
+}
