@@ -457,6 +457,8 @@ pub enum Plays {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct EffectInfo {
+    /// It changes with the place it is looked at from.
+    pub watches: bool,
     pub path: String,
     pub table: Table,
     /// Every part, picture and child runs as in the game, with the game's checked numbers.
@@ -508,6 +510,8 @@ pub struct Lowered {
 /// An effect that plays with everything it starts.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct JointInfo {
+    /// As in [`EffectInfo::watches`], for one of its systems.
+    pub watches: bool,
     pub table: Table,
     /// The [`Member::place`] of the system that is shown with what it starts; all when empty.
     pub part: Vec<usize>,

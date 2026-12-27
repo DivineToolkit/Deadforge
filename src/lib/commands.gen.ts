@@ -124,6 +124,12 @@ export type CacheInfo = {
   total: number;
   error: string | null;
 };
+export type Camera = {
+  eye: [number, number, number];
+  forward: [number, number, number];
+  up: [number, number, number];
+  wide: [number, number];
+};
 export type CameraReport = { changed: string[]; skipped: string[]; unread?: string[]; error: string | null };
 export type Change = { was?: Original; part_class?: string } & Op;
 export type ChangeArg = {
@@ -285,6 +291,7 @@ export type EffectBuildSlot = {
   missing: boolean;
 };
 export type EffectInfo = {
+  watches: boolean;
   path: string;
   table: Table;
   exact: boolean;
@@ -426,6 +433,7 @@ export type Jitter = {
   waves: [Wave, Wave];
 };
 export type JointInfo = {
+  watches: boolean;
   table: Table;
   part: number[];
   exact: boolean;
@@ -1153,7 +1161,7 @@ export interface Commands {
   effect_edit_revert: { args: { path: string; drop?: boolean | null }; reply: null };
   effect_edit_shapes: { args: Record<string, never>; reply: Shape[] };
   effect_edited_files: { args: Record<string, never>; reply: Record<string, number> };
-  effect_frames: { args: { session: number; from: number; count: number }; reply: ArrayBuffer };
+  effect_frames: { args: { session: number; from: number; count: number; camera?: Camera | null }; reply: ArrayBuffer };
   effect_hero: { args: { session: number }; reply: ArrayBuffer };
   effect_index: { args: Record<string, never>; reply: Index };
   effect_list: { args: Record<string, never>; reply: EffectList };

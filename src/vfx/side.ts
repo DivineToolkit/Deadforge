@@ -45,7 +45,7 @@ export class Side {
       const { textures, models } = await this.load(session, info, old);
       if (!live()) return this.drop(session);
       const next = { plan, info, textures, models };
-      const p = new Player((from, count) => fetchFrames(session, from, count));
+      const p = new Player((from, count) => fetchFrames(session, from, count, this.scene.view()));
       const stage = {
         load: () => void ((old && drawnAlike(old, next)) || this.scene.load(info, textures, models)),
         show: this.scene.show.bind(this.scene),

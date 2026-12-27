@@ -1,6 +1,7 @@
 // The viewport: draws frames of sprites, strips, models and cables in the game's space, in linear light, into a 16-bit float picture.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import type { Camera } from "./api";
 import type { Playable, Probe, RendererInfo, Vec3 } from "./info";
 import { bounds, drawOrder, framing, SHEET_SLOTS, SPRITE, STRIP, type Batch, type Frame, type Motion, type PiecePacket, type TexturePacket } from "./packet.ts";
 import { Finish } from "./finish.ts";
@@ -792,6 +793,18 @@ export class EffectScene {
     this.stale = true;
     this.draw();
     return this.renderer.domElement.toDataURL("image/webp", 0.85);
+  }
+
+  /** Where it is looked at from. */
+  view(): Camera {
+    this.camera.updateMatrixWorld();
+    const up = Math.tan((this.camera.fov * Math.PI) / 360);
+    return {
+      eye: toGame(this.camera.position, 1 / INCH).toArray(),
+      forward: toGame(this.camera.getWorldDirection(new THREE.Vector3())).toArray(),
+      up: toGame(new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion)).toArray(),
+      wide: [up * this.camera.aspect, up],
+    };
   }
 
   draw() {

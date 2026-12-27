@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
 
 use dl_effect::{
-    driving, read_entries, Body, Cast, Change, Changed, Effect, EffectInfo, Ending, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Role, Session,
+    driving, read_entries, Body, Camera, Cast, Change, Changed, Effect, EffectInfo, Ending, Entry, Files, Index, Joint, JointInfo, Node, Off, Placed, Role, Session,
     Stop, Tables, MOST_PIXELS,
 };
 use s2_kv3::Value;
@@ -455,10 +455,14 @@ fn session(state: &AppState, id: u32) -> Result<Arc<Session>, String> {
     open.or_else(|| state.effect.beside.get(id)).ok_or_else(|| "This effect is no longer open.".into())
 }
 
-/// Frames from number `from` on, in the layout of `dl_effect::packet`.
+/// Frames from number `from` on, in the layout of `dl_effect::packet`. `camera`: where the page looks from now.
 #[tauri::command(async)]
-pub fn effect_frames(session: u32, from: u32, count: u32, state: State<AppState>) -> Result<Response, String> {
-    self::session(&state, session)?.frames(from, count).map(Response::new)
+pub fn effect_frames(session: u32, from: u32, count: u32, camera: Option<Camera>, state: State<AppState>) -> Result<Response, String> {
+    let session = self::session(&state, session)?;
+    if let Some(from) = camera {
+        session.look(from);
+    }
+    session.frames(from, count).map(Response::new)
 }
 
 /// What the page changes; the rest stays as it is.

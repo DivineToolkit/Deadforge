@@ -10,7 +10,7 @@ use serde::Serialize;
 
 use crate::info::{Child, Counts, PartState, Plays};
 use crate::look::{self, Look};
-use crate::open::{child, judge_drawing, lower, mark_undrawn, DARK};
+use crate::open::{child, judge_drawing, lower, mark_undrawn, mark_unseen, DARK};
 use crate::sim::Program;
 use crate::Files;
 
@@ -59,7 +59,8 @@ fn glance(path: &str, files: &dyn Files) -> Result<Glance, String> {
         for p in l.parts.iter_mut().filter(|p| p.class != DARK && solids.contains(&p.index)) {
             lower(p, PartState::About, "how it looks is told once the effect is open".into());
         }
-        mark_undrawn(&mut l.parts, |i| solids.contains(&i) || drawers.iter().any(|d| d.index == i));
+        mark_unseen(&mut l.parts, &program);
+        mark_undrawn(&mut l.parts, |i| program.unseen().any(|(u, _)| u == i) || solids.contains(&i) || drawers.iter().any(|d| d.index == i));
     }
     let counts = Counts::of(&lists);
     let runs = |l: List| lists.iter().filter(move |x| x.key == l.key()).flat_map(|x| &x.parts).any(|p| !matches!(p.state, PartState::Missing | PartState::Off));

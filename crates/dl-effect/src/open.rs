@@ -276,10 +276,21 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             props.marks.insert(index, Marks { decals, names: s.variables.iter().map(|n| named(n)).collect(), flip: s.flip });
         }
     }
+    for (index, s) in program.beams() {
+        if let Some(p) = lists.last_mut().and_then(|l| l.parts.iter_mut().find(|p| p.index == index)) {
+            lower(p, PartState::About, "it lights the floor, the hero and models; how bright those are is only about right, without highlights".into());
+            lower(p, PartState::Unsure, "how the light of a line falls on what is near it is likely, not proven".into());
+            if s.shadows {
+                lower(p, PartState::About, "its shadows are not drawn".into());
+            }
+        }
+        renderers.push(Renderer { index: first + index, system: number, draws: Draws::Lights, ..PLAIN });
+    }
     judge_following(&mut lists, animated, lost);
     renderers.sort_by_key(|r| r.index);
     if let Some(l) = lists.last_mut() {
-        mark_undrawn(&mut l.parts, |i| renderers.iter().any(|r| r.index == first + i));
+        mark_unseen(&mut l.parts, program);
+        mark_undrawn(&mut l.parts, |i| program.unseen().any(|(u, _)| u == i) || renderers.iter().any(|r| r.index == first + i));
     }
     Opened { system: System { props, first, seen: true }, lists, renderers }
 }
@@ -359,6 +370,7 @@ impl Effect {
         goods.lend(&mut system.props);
         let info = EffectInfo {
             path: path.to_owned(),
+            watches: program.watches(&file),
             table: Table { state, why },
             exact,
             lists,
@@ -439,6 +451,7 @@ impl Joint {
         // What each system or one above it sets of points.
         let mut placed = Vec::<points::Parts>::new();
         let mut begins = whole.starts(role.configuration(), role.on);
+        let mut watches = false;
         let (mut followers, mut heroes, mut left) = (Vec::new(), Vec::new(), Vec::new());
         for (i, s) in whole.systems().into_iter().enumerate() {
             let file = whole.file(&s.path).ok_or("A system of this effect has no file.")?;
@@ -450,6 +463,7 @@ impl Joint {
             add_settings(file, &mut o.lists);
             // The game places points as the first file says and looks into no other.
             let own = points::of(file, &s.program).begin(&s.program.starts(role.configuration(), role.on), Origin::Child);
+            watches |= s.program.watches(file);
             followers.extend(points::followers(&s.program));
             let above = s.parent.and_then(|p| Some((placed.get(p)?, members.get(p)?)));
             let mut known = above.map(|(p, _)| p.clone()).unwrap_or_default();
@@ -514,6 +528,7 @@ impl Joint {
         systems.iter_mut().for_each(|s| goods.lend(&mut s.props));
         let missing = whole.missing();
         let info = JointInfo {
+            watches,
             table: Table { state, why },
             part: part.to_vec(),
             exact: (whole.is_exact() || !part.is_empty() && missing.is_empty())
@@ -704,6 +719,16 @@ fn add_settings(file: &ParticleFile, lists: &mut [PartList]) {
 
 /// Makes no light in this game: nothing of it is missing.
 pub(crate) const DARK: &str = "C_OP_RenderDeferredLight";
+
+/// Says what of the renderers that do not draw themselves is left out.
+pub(crate) fn mark_unseen(parts: &mut [Part], program: &Program) {
+    for (index, why) in program.unseen() {
+        if let (Some(p), Some(why)) = (parts.iter_mut().find(|p| p.index == index && p.state != PartState::Off), why) {
+            p.state = PartState::Missing;
+            p.reasons = vec![why.into()];
+        }
+    }
+}
 
 /// A renderer that runs is still not seen when the page has no way to draw it.
 pub(crate) fn mark_undrawn(parts: &mut [Part], drawn: impl Fn(usize) -> bool) {

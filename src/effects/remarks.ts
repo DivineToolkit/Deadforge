@@ -26,7 +26,7 @@ const OUTLINE = /its outline is read|outline is left out while/;
 type Rule = [RegExp, Look, string, string?];
 /** The first that fits a reason of the backend counts. */
 export const RULES: Rule[] = [
-  [/lights the floor|light on it is only|how brightly that is lit|falls on its relief|light gets weaker|light that is a line|shadows are not/, "light", "Its light and shading are a little brighter or darker here than in the game."],
+  [/lights the floor|light on it is only|how brightly that is lit|falls on its relief|light gets weaker|light that is a line|light of a line falls|shadows are not/, "light", "Its light and shading are a little brighter or darker here than in the game."],
   [/sheen is not|glow at its edges|soft edges where it touches/, "light", "A fine shine or soft edge is missing."],
   [/For some it is a guess/, "differs", "Some of its layers may lie over each other in another order than in the game.", IN_GAME],
   [/in another build of the game/, "differs", "The game was updated, so some layers may lie over each other in another order.", IN_GAME],
@@ -41,6 +41,9 @@ export const RULES: Rule[] = [
   [/bends nothing where|only adds shows nothing|how much it then hides|all of its map of normals|seen only as a glow|which frame of its animation/, "same", "Fine details of how it is drawn were not compared with the game for this effect."],
   [/random numbers of the game's own/, "same", "The game rolls some of it anew each time, so no two casts look alike."],
   [/hitboxes/, "maybe", "Its particles move along with the model here. On a model without hitboxes the game can leave some of them behind."],
+  [/look of the hero under it/, "differs", "In the game it changes how the hero under it looks. That is left out here.", IN_GAME],
+  [/the game shakes the camera/, "differs", "It shakes the screen in the game. Here the picture stands still.", IN_GAME],
+  [/liquid its particles melt/, "differs", "Its liquid is left out here, so the game shows more than you see.", IN_GAME],
   [/animation does not play|as it was built, not as it moves|moves only its bones|surface does not shake/, "differs", "Its model does not move or change as it does in the game.", IN_GAME],
   [/stays behind: it is the hero|drawn as the hero, and none/, "differs", "Part of it needs a hero, and nobody stands here.", "Pick a hero on the right."],
   [/ is not drawn: |names no material|cannot be read|that model/, "differs", "A texture, material or model it needs could not be read, so part of it is invisible.", "Check that the file is in the game or in your mod."],

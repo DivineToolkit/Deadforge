@@ -27,6 +27,7 @@ pub use body::Body;
 pub use info::{EffectInfo, JointInfo};
 pub use look::Look;
 pub use open::{Effect, Joint, Role};
+pub use scene::Camera;
 pub use session::{Change, Changed, Off, Placed, Session, Stop};
 pub use sim::{Cast, Ending, Tables};
 pub use texture::MOST_PIXELS;

@@ -122,9 +122,9 @@ export class Floor {
       };
     });
     this.pool.forEach((m, i) => (m.visible = i < this.marks.length));
-    const { lampAt, lampCount } = this.lamps;
+    const { lampAt, lampLine, lampCount } = this.lamps;
     // As far as the lights reach.
-    const reach = Array.from({ length: lampCount.value }, (_, i) => Math.hypot(lampAt.value[i * 4], lampAt.value[i * 4 + 1]) + lampAt.value[i * 4 + 3]);
+    const reach = Array.from({ length: lampCount.value }, (_, i) => Math.hypot(lampAt.value[i * 4], lampAt.value[i * 4 + 1]) + lampAt.value[i * 4 + 3] + Math.hypot(...lampLine.value.subarray(i * 4, i * 4 + 3)));
     this.lit.visible = reach.length > 0;
     this.lit.material.uniforms.box.value.set(0, 0, 0, Math.max(0, ...reach));
     for (const m of [this.lit.material, ...this.paints]) m.uniforms.clip.value.copy(clip);
@@ -189,7 +189,7 @@ function asDrawn(l: Float32Array): { l: Float32Array; tangent: [number, number] 
   return { l: out, tangent: l[14] < -1.5 ? [0, 0] : [1 / Math.max(tan(l[14]), 1e-3), tan(l[13]) / Math.max(tan(l[14]), 1e-3)] };
 }
 
-/** The lights of a frame, the strongest first when there are too many. Each is 16 numbers. */
+/** The lights of a frame, the strongest first when there are too many. Each is `LAMP_VALUES` numbers. */
 export function setLamps(u: LampUniforms, lamps: Float32Array[]) {
   const drawn = lamps.map(asDrawn);
   const strength = ({ l }: { l: Float32Array }) => Math.max(l[4], l[5], l[6]) * l[3];
@@ -200,5 +200,6 @@ export function setLamps(u: LampUniforms, lamps: Float32Array[]) {
     u.lampColor.value.set([l[4], l[5], l[6], l[13]], i * 4);
     u.lampFades.value.set([l[14], ...tangent, 0], i * 4);
     u.lampWay.value.set([l[10], l[11], l[12], l[15]], i * 4);
+    u.lampLine.value.set(l.subarray(16, 19), i * 4);
   });
 }

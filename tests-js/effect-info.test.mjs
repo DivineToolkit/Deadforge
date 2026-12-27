@@ -63,6 +63,8 @@ test("a reason of the engine becomes a plain one, with the engine's own words be
   assert.deepEqual([looks(...bent), bent[0].detail.length], [["same"], 2], "one text for both");
   const dark = of("about", "some of the game's programs for it only darken: when it uses them is not known, so that is left out");
   assert.ok(looks(...dark)[0] === "light" && /left out/.test(dark[0].text));
+  const shaken = of("missing", "the game shakes the camera; the preview's camera stands still");
+  assert.ok(looks(...shaken)[0] === "differs" && /shakes the screen/.test(shaken[0].text));
   const bound = remarks(info({ system: ["without a model that has hitboxes at control point 1, the game can leave behind particles that follow it here"] }));
   assert.ok(looks(...bound)[0] === "maybe" && /leave some of them behind/.test(bound[0].text), "no chance");
   assert.match(bent[0].detail[0], /^.+: that it bends nothing/);

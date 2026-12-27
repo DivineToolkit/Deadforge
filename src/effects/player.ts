@@ -110,6 +110,11 @@ export class Player {
     } else this.seek(to);
   }
 
+  /** Asks for the frame shown once more. */
+  refresh() {
+    if (!this.waits) this.seek(this.tick);
+  }
+
   /** Moves the clock on; true when `frame` is another one than at the last call. */
   advance(seconds: number): boolean {
     if (!this.fault) this.move(seconds);

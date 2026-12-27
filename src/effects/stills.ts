@@ -129,11 +129,12 @@ async function shoot<T>(path: string, take: (s: Shot) => T | Promise<T>): Promis
     if (!probe?.most_drawn) return null;
     const textures = await Promise.all(info.textures.map((t, i) => (t.error ? null : fetchTexture(session, i, MOST).catch(() => null))));
     const models = await Promise.all(info.models.map((_, i) => fetchParts(session, i).catch(() => null)));
-    const { frames } = await fetchFrames(session, probe.best, 1);
+    let { frames } = await fetchFrames(session, probe.best, 1);
     const s = studio();
     s.load(info, textures, models);
     s.aim(probe);
     if (frames[0]) s.aimAt(frames[0]);
+    if (info.watches) ({ frames } = await fetchFrames(session, probe.best, 1, s.view()));
     s.show(frames[0] ?? null);
     s.exposure(1);
     let picture = s.picture();
@@ -158,7 +159,7 @@ const film = (path: string) =>
     [c.width, c.height] = [WIDTH * ticks.length, HEIGHT];
     const g = c.getContext("2d")!;
     for (const [i, tick] of ticks.entries()) {
-      const { frames } = await fetchFrames(session, tick, 1);
+      const { frames } = await fetchFrames(session, tick, 1, scene.view());
       scene.show((frames[0] as Frame) ?? null);
       scene.paint(g, i * WIDTH, 0, WIDTH, HEIGHT);
     }

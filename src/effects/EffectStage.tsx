@@ -81,6 +81,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
   places.current = rows;
   const pins = useRef(new Map<number, HTMLElement>());
   const session = info.session;
+  const watches = useRef(false);
+  watches.current = info.watches;
   /** Why it still runs long after its end. */
   const [stuck, setStuck] = useState<string | null>(null);
   const [how, setHow] = useState<Ending>("full");
@@ -154,6 +156,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
   // Changes go one at a time, each seen before the next; of those that wait only the newest counts.
   const now = useRef({ session, cast, seeded, without, hand, ends, how, speed });
   now.current = { session, cast, seeded, without, hand, ends, how, speed };
+  /** The camera the last frames were asked for with. */
+  const asked = useRef("");
   const next = useRef<Partial<Change> | null>(null);
   /** A change made it start over. */
   const [again, setAgain] = useState(0);
@@ -227,7 +231,11 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
     void Promise.all([load, models, full]).then(async ([textures, models, full]) => {
       const s = scene.current;
       if (!live || !s) return;
-      const p = new Player((from, count) => fetchFrames(session, from, count));
+      const p = new Player((from, count) => {
+        const camera = s.view();
+        asked.current = String(Object.values(camera));
+        return fetchFrames(session, from, count, camera);
+      });
       const stage = { load: () => s.load(info, textures, models), show: s.show.bind(s), aim: s.aim.bind(s) };
       try {
         const near = await enter(stage, p, info.probe, was, send, () => new Promise(requestAnimationFrame), () => live);
@@ -292,6 +300,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         wish.current = null;
       }
       if (!closing.current && p?.advance(passed)) s.show(p.frame);
+      if (watches.current && p && !p.playing && !p.waits && !closing.current && asked.current !== String(Object.values(s.view()))) p.refresh();
       s.draw();
       for (const r of places.current) {
         const pin = pins.current.get(r.point);

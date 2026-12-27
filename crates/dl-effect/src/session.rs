@@ -15,7 +15,7 @@ use crate::info::Probe;
 use crate::near::Seen;
 use crate::open::{Picture, Statue};
 use crate::packet::{Frames, Head};
-use crate::scene::Scene;
+use crate::scene::{Camera, Scene};
 use crate::sim::{self, Cast, Drawn, Ending, Play, Props, Source, Start, Tables};
 use crate::{texture, Files};
 
@@ -105,6 +105,7 @@ enum Ask {
 /// Dropping it ends the thread.
 pub struct Session {
     asks: SyncSender<Ask>,
+    scene: Arc<Scene>,
     files: Arc<dyn Files>,
     pictures: Vec<Picture>,
     statues: Vec<Statue>,
@@ -124,6 +125,7 @@ impl Session {
         let (asks, waiting) = sync_channel(8);
         let (ready, probed) = sync_channel(1);
         let scene = Scene::new(Arc::clone(&files));
+        let seen = Arc::clone(&scene);
         let hero = stand.hero.clone();
         let run = move || match Runner::new(source, systems, tables, starts, stand, scene) {
             Ok(mut r) => {
@@ -135,7 +137,12 @@ impl Session {
         };
         std::thread::Builder::new().name("effect".into()).spawn(run).map_err(|e| format!("The simulation could not start: {e}"))?;
         let probe = probed.recv().map_err(|_| GONE.to_string())??;
-        Ok((Session { asks, files, pictures, statues, hero }, probe))
+        Ok((Session { asks, scene: seen, files, pictures, statues, hero }, probe))
+    }
+
+    /// Where it is looked at from, for the frames asked for from now on.
+    pub fn look(&self, from: Camera) {
+        self.scene.look(from);
     }
 
     /// Up to `count` frames from `from` on, fewer when they are large: see [`crate::packet`].
@@ -244,6 +251,9 @@ struct Runner {
     stop: Option<Stop>,
     state: Play,
     saved: Saved,
+    /// What the particles do goes by the camera; the saved states were played before this one.
+    steered: bool,
+    from: Camera,
     drawn: Vec<Drawn>,
 }
 
@@ -253,6 +263,7 @@ impl Runner {
         let saved = Saved::new(state.clone(), source.max_particles());
         let drawn = systems.iter().map(|s| Drawn::new(s.props.clone())).collect();
         let playing = source.clone();
+        let (steered, from) = (source.is_steered(), scene.camera());
         Ok(Runner {
             source,
             systems,
@@ -269,6 +280,8 @@ impl Runner {
             stop: None,
             state,
             saved,
+            steered,
+            from,
             drawn,
         })
     }
@@ -297,6 +310,7 @@ impl Runner {
         let hand = change.points.unwrap_or_else(|| self.hand.clone());
         let state = begin(&playing, (&self.tables, &self.scene), cast, &self.starts, &self.stand, &hand)?;
         self.saved = Saved::new(state.clone(), playing.max_particles());
+        (self.steered, self.from) = (playing.is_steered(), self.scene.camera());
         // The same frame is another moment at another rate.
         self.stop = self.stop.filter(|_| rate == self.rate);
         (self.rate, self.cast, self.tick, self.state, self.playing, self.hand) = (rate, cast, 0, state, playing, hand);
@@ -356,7 +370,18 @@ impl Runner {
         self.state.draw(&mut self.drawn);
     }
 
+    /// Begins anew where a moment played before would look different from here.
+    fn look(&mut self, tick: u32) {
+        let from = self.scene.camera();
+        if self.steered && from != self.from && tick <= self.tick.min(CATCH_UP.0) {
+            self.saved.states.truncate(1);
+            (self.tick, self.state) = self.saved.states[0].clone();
+            self.from = from;
+        }
+    }
+
     fn go_to(&mut self, tick: u32) -> Result<(), String> {
+        self.look(tick);
         let saved = self.saved.before(tick).filter(|(t, _)| self.tick > tick || *t > self.tick).cloned();
         let from = saved.as_ref().map_or(self.tick, |(t, _)| *t);
         if tick.saturating_sub(from) > MAX_JUMP {

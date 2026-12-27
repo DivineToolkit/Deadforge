@@ -26,7 +26,9 @@ export const fetchModel = (path: string) => call<ArrayBuffer>("model_thumb_glb",
 /** Beside the effect that plays, for a small picture; it lasts until the next one. */
 export const openStill = (path: string) => call<EffectInfo>("effect_open_still", { path });
 export const closeEffect = (session: number) => call<void>("effect_close", { session });
-export const fetchFrames = async (session: number, from: number, count: number) => readFrames(await call<ArrayBuffer>("effect_frames", { session, from, count }));
+/** Where an effect is looked at from, in the game's space; `wide`: how far it sees to a side and up, one unit ahead. */
+export type Camera = { eye: Vec3; forward: Vec3; up: Vec3; wide: [number, number] };
+export const fetchFrames = async (session: number, from: number, count: number, camera?: Camera) => readFrames(await call<ArrayBuffer>("effect_frames", { session, from, count, camera }));
 /** `most`: no side longer than this. */
 export const fetchTexture = async (session: number, index: number, most?: number) => readTexture(await call<ArrayBuffer>("effect_texture", { session, index, most }));
 /** A model that particles are drawn as. */

@@ -13,7 +13,7 @@
 //! round and along, `SURFACE_VALUES`, then records as for strips. Lights (4), [`LAMP`] floats a record: place, range,
 //! linear colour, c, l and q of the falloff 1 / (c + l d + q d²), direction, cosines of the inner and outer half angle of
 //! a spot (-2 for what shines all round), and the distance from which it goes down smoothly to nothing at its range (that
-//! range when it does not). Decals (5): the material as a number, then [`DECAL_VALUES`] floats: middle and reach, three
+//! range when it does not), and half of the line it shines from (0 for a point). Decals (5): the material as a number, then [`DECAL_VALUES`] floats: middle and reach, three
 //! rows from the world into the box of side 1, linear colour and alpha, glow, width of the edge, whether and how softly the
 //! alpha cuts, strength of colour and glow, whether only what faces the middle has it, greyness.
 //!
@@ -26,7 +26,7 @@
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
-pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXC");
+pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXD");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
 pub const MODEL: u32 = u32::from_le_bytes(*b"DFM2");
 pub const MOTION: u32 = u32::from_le_bytes(*b"DFH1");
@@ -38,7 +38,7 @@ pub const TEXTURE_PARAMS: usize = 8;
 pub const SURFACE_VALUES: usize = crate::paint::VALUES;
 
 /// Floats of one light.
-pub const LAMP: usize = 16;
+pub const LAMP: usize = 19;
 
 /// Floats of one decal.
 pub const DECAL_VALUES: usize = crate::decal::VALUES;

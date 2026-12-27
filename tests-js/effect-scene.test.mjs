@@ -375,11 +375,16 @@ test("the outline of a model comes after all that hides others and hides nothing
 
 test("of too many lights the strongest count", () => {
   const u = lampUniforms();
-  const lamp = (x, red) => Float32Array.from({ length: 16 }, (_, i) => ({ 0: x, 3: 10, 4: red, 9: 1, 13: -2, 14: -2 })[i] ?? 0);
+  const lamp = (x, red) => Float32Array.from({ length: 19 }, (_, i) => ({ 0: x, 3: 10, 4: red, 9: 1, 13: -2, 14: -2 })[i] ?? 0);
   setLamps(u, Array.from({ length: 12 }, (_, i) => lamp(i, i)));
   assert.deepEqual([u.lampCount.value, u.lampAt.value[0], u.lampColor.value[0], u.lampFades.value[0]], [8, 11, 11, -2]);
-  setLamps(u, [Float32Array.from({ length: 16 }, (_, i) => ({ 7: 0, 8: 0, 9: 1 })[i] ?? i)]);
+  setLamps(u, [Float32Array.from({ length: 19 }, (_, i) => ({ 7: 0, 8: 0, 9: 1 })[i] ?? i)]);
   assert.deepEqual([[...u.lampColor.value.subarray(0, 4)], u.lampFades.value[0], [...u.lampWay.value.subarray(0, 4)]], [[4, 5, 6, 13], 14, [10, 11, 12, 15]], "the inner angle, the outer one, then where it fades");
+  setLamps(u, [Float32Array.from({ length: 19 }, (_, i) => ({ 0: 0, 1: 0, 3: 10, 7: 0, 8: 0, 9: 1, 16: 0, 17: 30, 18: 40 })[i] ?? 1)]);
+  assert.deepEqual([...u.lampLine.value.subarray(0, 4)], [0, 30, 40, 0], "a beam shines from a line");
+  const floor = new Floor(u);
+  floor.place({ clip: new THREE.Matrix4() });
+  assert.equal(floor.lit.material.uniforms.box.value.w, 60, "as far as it reaches past the ends of the line");
   setLamps(u, []);
   assert.equal(u.lampCount.value, 0);
 });

@@ -11,10 +11,11 @@ use s2_particle::typed::Value;
 use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim as engine;
 use s2_particle_sim::draw::{
-    falloff_curve, AlphaReference, Animation, BlendMode, CableBatch, CableSettings, DrawList, Falloff, Feathering, LightKind, LightParams, LightRecord,
-    LightSettings, ModelSettings, OmniRecord, OmniSettings, Orientation, ProjectedSettings, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings,
-    SpriteTexture, StripBatch, StripRecord, StripSettings, StripTexture, TextureParams, FACTOR_SEEDS, SHEET_RATE_SEEDS,
+    falloff_curve, AlphaReference, Animation, BeamRecord, BeamSettings, BlendMode, CableBatch, CableSettings, DrawList, Falloff, Feathering, LightKind,
+    LightParams, LightRecord, LightSettings, ModelSettings, OmniRecord, OmniSettings, Orientation, ProjectedSettings, RendererSettings, Sort, SpriteBatch,
+    SpriteParams, SpriteSettings, SpriteTexture, StripBatch, StripRecord, StripSettings, StripTexture, TextureParams, FACTOR_SEEDS, SHEET_RATE_SEEDS,
 };
+use s2_particle_sim::math;
 use s2_particle_sim::model::ModelSequence;
 
 use crate::body::Body;
@@ -96,6 +97,24 @@ pub(crate) struct Size {
 
 /// Classes that ask for the box round all that is drawn.
 const MEASURING: [&str; 4] = ["C_OP_SetControlPointToCenter", "C_OP_DistanceCull", "C_OP_PinParticleToCP", "C_OP_IntraParticleForce"];
+
+fn runs_at_all(f: &engine::FunctionReport) -> bool {
+    !f.disabled && !matches!(f.state, engine::State::Missing(_))
+}
+
+/// Whether how much of its sprites is seen goes by the camera and a point.
+fn looks_at_point(file: &ParticleFile, index: usize) -> bool {
+    let renderer = file.system().functions(List::Renderers).into_iter().filter_map(Entry::function).find(|f| f.index == index);
+    let looks = |f: Function<'_>| {
+        let inputs = f.typed().ok()?.object("VisibilityInputs").ok()?;
+        let point = inputs.effective("m_nCPin").ok()?;
+        Some(matches!(point.value(), Some(Value::Int(p)) if *p >= 0))
+    };
+    renderer.and_then(looks).unwrap_or(false)
+}
+
+/// Classes that ask where the camera is.
+const WATCHING: [&str; 3] = ["C_OP_ControlPointToRadialScreenSpace", "C_OP_DecayOffscreen", "C_OP_RenderScreenVelocityRotate"];
 
 /// A renderer that draws, with what the page needs of its settings.
 pub(crate) struct Drawer {
@@ -229,6 +248,15 @@ impl Source {
             Source::All(whole, _) => whole.effect.systems().iter().map(|s| s.program.definition().max_particles).sum(),
         }
     }
+
+    /// Whether what its particles do goes by the camera, not only how they are drawn.
+    pub fn is_steered(&self) -> bool {
+        let steers = |p: &engine::Program| p.report().functions.iter().filter(|f| runs_at_all(f)).any(|f| WATCHING.contains(&f.class.as_str()));
+        match self {
+            Source::One { program, .. } => steers(&program.0),
+            Source::All(whole, _) => whole.effect.systems().iter().any(|s| steers(&s.program)),
+        }
+    }
 }
 
 impl Program {
@@ -314,8 +342,38 @@ impl Program {
 
     /// The renderers that the page draws without sprites and strips.
     pub fn solids(&self) -> impl Iterator<Item = usize> + '_ {
-        use RendererSettings::{Cable, Light, Model, Omni, Projected};
-        self.0.renderers().filter(|(_, s)| matches!(s, Model(_) | Cable(_) | Light(_) | Omni(_) | Projected(_))).map(|(i, _)| i)
+        use RendererSettings::{Beam, Cable, Light, Model, Omni, Projected};
+        self.0.renderers().filter(|(_, s)| matches!(s, Model(_) | Cable(_) | Light(_) | Omni(_) | Beam(_) | Projected(_))).map(|(i, _)| i)
+    }
+
+    /// Renderers that the page shows nothing of, and why; `None` for one that has nothing to show.
+    pub fn unseen(&self) -> impl Iterator<Item = (usize, Option<&'static str>)> + '_ {
+        self.0.renderers().filter_map(|(i, s)| {
+            let why = match s {
+                RendererSettings::Status(_) => Some("how it changes the look of the hero under it is not drawn yet"),
+                RendererSettings::Shake(_) => Some("the game shakes the camera; the preview's camera stands still"),
+                RendererSettings::Blob(_) => Some("the liquid its particles melt into is not drawn yet"),
+                RendererSettings::Nothing => None,
+                _ => return None,
+            };
+            Some((i, why))
+        })
+    }
+
+    pub fn beams(&self) -> Vec<(usize, BeamSettings)> {
+        self.0.renderers().filter_map(|(i, s)| if let RendererSettings::Beam(s) = s { Some((i, s)) } else { None }).collect()
+    }
+
+    /// Whether it looks different from another place, beyond how it is drawn.
+    pub fn watches(&self, file: &ParticleFile) -> bool {
+        let index = |f: &engine::FunctionReport| f.path.segs().iter().find_map(|s| if let Seg::Index(i) = s { Some(*i) } else { None });
+        let now = crate::open::up_to_date(file);
+        self.0
+            .report()
+            .functions
+            .iter()
+            .filter(|f| runs_at_all(f))
+            .any(|f| WATCHING.contains(&f.class.as_str()) || f.class == "C_OP_RenderSprites" && index(f).is_some_and(|i| looks_at_point(&now, i)))
     }
 
     pub fn models(&self) -> Vec<(usize, ModelSettings)> {
@@ -430,6 +488,7 @@ impl Drawer {
         settings.alpha_reference = s.alpha_reference;
         settings.crops = s.crops;
         settings.refraction = s.refraction;
+        settings.only_in_glow = s.only_in_glow;
         settings.only_in_glow = s.only_in_glow;
         Drawer { index, settings, strip: Some(strip) }
     }
@@ -789,6 +848,12 @@ fn draw(sim: &engine::Sim, out: &mut Drawn) {
         *broken += b.records.len() - all.len();
         lamps.push((b.renderer, all));
     }
+    for b in &list.beams {
+        let mut all: Vec<_> = b.records.iter().map(long_lamp).collect();
+        all.retain(|l| l.iter().all(|v| v.is_finite()));
+        *broken += b.records.len() - all.len();
+        lamps.push((b.renderer, all));
+    }
     pieces.clear();
     for b in &list.models {
         if let Some(t) = props.troupes.get(&b.renderer) {
@@ -859,14 +924,25 @@ fn lamp(s: &LightSettings, p: &LightParams, r: &LightRecord) -> [f32; LAMP] {
     };
     let [inner, outer] = if s.kind == LightKind::Spot { p.cone.map(|a| a.to_radians().cos()) } else { [-2.0; 2] };
     let ([x, y, z], [red, green, blue], [a, b, e]) = (r.position, r.color, if s.kind == LightKind::Spot { r.to } else { [0.0; 3] });
-    [x, y, z, r.range, red, green, blue, c, l, q, a, b, e, inner, outer, r.range]
+    [x, y, z, r.range, red, green, blue, c, l, q, a, b, e, inner, outer, r.range, 0.0, 0.0, 0.0]
 }
 
 /// One that fades with the square of the distance.
 fn round_lamp(r: &OmniRecord) -> [f32; LAMP] {
     let [inner, outer] = if r.cone[1] < 180.0 { r.cone.map(|a| a.to_radians().cos()) } else { [-2.0; 2] };
     let ([x, y, z], [red, green, blue], [a, b, e]) = (r.position, r.color, r.direction);
-    [x, y, z, r.range, red, green, blue, 0.0, 0.0, 1.0, a, b, e, inner, outer, r.fade]
+    [x, y, z, r.range, red, green, blue, 0.0, 0.0, 1.0, a, b, e, inner, outer, r.fade, 0.0, 0.0, 0.0]
+}
+
+/// One along a line, as bright as a round one with the same colour when seen from afar.
+fn long_lamp(r: &BeamRecord) -> [f32; LAMP] {
+    let [ahead, along, _] = math::to_axes(r.rotation);
+    let mut round = OmniRecord::default();
+    (round.position, round.range, round.color) = (r.center, r.range, r.color);
+    (round.direction, round.fade, round.cone) = (ahead, r.fade, r.cone);
+    let mut out = round_lamp(&round);
+    out[16..].copy_from_slice(&along.map(|v| v * r.half_length));
+    out
 }
 
 /// The numbers and vectors of a cable by the names its material reads them by.
@@ -1170,7 +1246,7 @@ mod tests {
             let s = LightSettings::default();
             let mut p = LightParams::default();
             p.linearity = linearity;
-            let [.., c, l, q, _, _, _, inner, _, _] = lamp(&s, &p, &r);
+            let [c, l, q, _, _, _, inner] = lamp(&s, &p, &r)[7..14] else { panic!() };
             assert!((1.0 / (c + 100.0 * l + 10_000.0 * q) - 1.0).abs() < 1e-5 && inner < -1.0);
         }
     }
@@ -1258,12 +1334,25 @@ mod tests {
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0, sort: [0.0; 4] }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5, sort: [1.0, 2.0, 3.0, -4.0] }, |o| drawn.write(4, o));
         let bytes = f.finish();
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v12.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v13.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();
         }
         assert_eq!(std::fs::read(path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_beam_shines_from_a_line_across_the_way_it_faces() {
+        let mut r = BeamRecord::default();
+        (r.center, r.half_length, r.range, r.fade, r.cone) = ([1.0, 2.0, 3.0], 20.0, 50.0, 45.0, [180.0; 2]);
+        let l = long_lamp(&r);
+        assert_eq!((&l[..4], &l[7..13], &l[14..]), (&[1.0, 2.0, 3.0, 50.0][..], &[0.0, 0.0, 1.0, 1.0, 0.0, 0.0][..], &[-2.0, 45.0, 0.0, 20.0, 0.0][..]));
+        // A quarter turn about the vertical.
+        r.rotation = math::from_angles([0.0, 90.0, 0.0]);
+        let l = long_lamp(&r);
+        assert!((l[11] - 1.0).abs() < 1e-5 && (l[16] + 20.0).abs() < 1e-4 && l[17].abs() < 1e-4, "{l:?}");
+        assert_eq!(round_lamp(&OmniRecord::default())[16..], [0.0; 3]);
     }
 
     #[test]

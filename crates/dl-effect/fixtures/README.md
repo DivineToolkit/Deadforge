@@ -1,2 +1,2 @@
 - `order-a_dir.vpk`, `order-b_dir.vpk`, `order-c_dir.vpk`: test effects of our own, made of flat coloured squares. They were shot in game build 6916 to see which sprite lies over which. B lists the children of A the other way round; C has one more, which multiplies.
-- `packet-v11.bin`: frames as the page gets them.
+- `packet-v13.bin`: frames as the page gets them.

@@ -194,6 +194,8 @@ export type OnHero = { code: string; model: string; fault: string | null; stands
 export type Playable = {
   /** Null when it cannot play: the random numbers were not found. */
   session: number | null;
+  /** It changes with the place it is looked at from. */
+  watches: boolean;
   table: Table;
   points: PointUse[];
   /** Point 0: where the effect stands. */

@@ -8,22 +8,30 @@ type Look = Pick<RendererInfo, "textures" | "cut" | "lit" | "crops" | "relief">;
 
 /** Lights of the effect that are drawn at once. */
 export const LAMP_LIMIT = 8;
-/** Place and range; colour and inner cosine; outer cosine, 1 / outer tangent, inner tangent over it; direction and where it starts to fade. */
-export type LampUniforms = Record<"lampAt" | "lampColor" | "lampFades" | "lampWay", { value: Float32Array }> & { lampCount: { value: number } };
+/** Place and range; colour and inner cosine; outer cosine, 1 / outer tangent, inner tangent over it; direction and where it starts to fade; half of the line it shines from. */
+export type LampUniforms = Record<"lampAt" | "lampColor" | "lampFades" | "lampWay" | "lampLine", { value: Float32Array }> & { lampCount: { value: number } };
 export const lampUniforms = (): LampUniforms => ({
   lampAt: { value: new Float32Array(LAMP_LIMIT * 4) },
   lampColor: { value: new Float32Array(LAMP_LIMIT * 4) },
   lampFades: { value: new Float32Array(LAMP_LIMIT * 4) },
   lampWay: { value: new Float32Array(LAMP_LIMIT * 4) },
+  lampLine: { value: new Float32Array(LAMP_LIMIT * 4) },
   lampCount: { value: 0 },
 });
 /** Light at a place of a surface that faces `n`, as `setLamps` lays the lights out. */
-export const LAMPS = `uniform vec4 lampAt[${LAMP_LIMIT}], lampColor[${LAMP_LIMIT}], lampFades[${LAMP_LIMIT}], lampWay[${LAMP_LIMIT}];
+export const LAMPS = `uniform vec4 lampAt[${LAMP_LIMIT}], lampColor[${LAMP_LIMIT}], lampFades[${LAMP_LIMIT}], lampWay[${LAMP_LIMIT}], lampLine[${LAMP_LIMIT}];
 uniform int lampCount;
 vec3 lamps(vec3 at, vec3 n) {
   vec3 sum = vec3(0.0);
   for (int i = 0; i < lampCount; i++) {
     vec3 to = lampAt[i].xyz - at;
+    float line = length(lampLine[i].xyz), mean = 0.0;
+    if (line > 0.0) {
+      vec3 along = lampLine[i].xyz / line;
+      float place = -dot(to, along), off = max(length(to + place * along), 1.0);
+      mean = (atan((line - place) / off) + atan((line + place) / off)) / (2.0 * line * off);
+      to += clamp(place, -line, line) * along;
+    }
     float d = length(to), fades = lampAt[i].w - lampWay[i].w;
     if (d >= lampAt[i].w) continue;
     vec3 way = to / max(d, 1e-6);
@@ -34,7 +42,7 @@ vec3 lamps(vec3 at, vec3 n) {
       falls *= smoothstep(0.0, 1.0, (1.0 - off) / max(1.0 - lampFades[i].z, 1e-5));
     } else if (outer > -1.5) falls *= clamp((ahead - outer) / max(inner - outer, 1e-5), 0.0, 1.0);
     if (fades > 0.0) falls *= smoothstep(0.0, 1.0, (lampAt[i].w - d) / fades);
-    sum += lampColor[i].rgb * falls / max(d * d, 1.0);
+    sum += lampColor[i].rgb * falls * (line > 0.0 ? mean : 1.0 / max(d * d, 1.0));
   }
   return sum;
 }`;

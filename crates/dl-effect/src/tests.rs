@@ -3,10 +3,10 @@ use std::sync::Arc;
 use s2_kv3::{Node, Val, WireType};
 
 use crate::driving::{Ends, Kind, Set, Use};
-use crate::info::{Cut, EffectInfo, Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
+use crate::info::{Cut, Draws, EffectInfo, Origin, Part, PartState, Plays, Probe, Runs, Shown, TableState};
 use crate::order::MEASURED_IN;
 use crate::testutil::*;
-use crate::{read_entries, tree, Cast, Change, Changed, Effect, Ending, Files, Index, Joint, Off, Placed, Role, Stop, Tables};
+use crate::{read_entries, tree, Camera, Cast, Change, Changed, Effect, Ending, Files, Index, Joint, Off, Placed, Role, Stop, Tables};
 
 fn open(files: Arc<Memory>) -> Effect {
     Effect::open(PATH, files, Some(Tables::stand_in()), None, Role::default()).unwrap()
@@ -303,6 +303,59 @@ fn a_renderer_for_the_glow_alone_is_known() {
     assert!(matches!(&reasons[..], [r] if r.contains("glow")), "{reasons:?}");
     let (_, state, reasons) = opened(vec![("m_bOnlyRenderInEffectsBloomPass", yes()), ("m_bRefract", yes())]);
     assert!(state == PartState::About && reasons[0].contains("glow") && reasons.len() > 1, "{reasons:?}");
+}
+
+/// The renderer alone, with three particles.
+fn only(name: &str, more: Vec<(&'static str, Node)>) -> Effect {
+    let mut all = burst(3, GLOW);
+    all.retain(|(k, _)| *k != "m_Renderers");
+    all.push(("m_Renderers", arr(vec![class(name, more)])));
+    open(files(all))
+}
+
+#[test]
+fn a_light_beam_is_drawn_as_a_line_of_light() {
+    let mut e = only("C_OP_RenderLightBeam", vec![]);
+    let p = &e.info.lists[6].parts[0];
+    assert_eq!((e.info.renderers[0].draws, p.state), (Draws::Lights, PartState::About));
+    assert!(p.reasons.iter().any(|r| r.contains("light of a line")) && !p.reasons.iter().any(|r| r.contains("shadows")), "{:?}", p.reasons);
+    let frame = e.play().unwrap().unwrap().frames(3, 1).unwrap();
+    let last: Vec<f32> = frame[frame.len() - 12..].chunks(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+    let half = last.iter().map(|v| v * v).sum::<f32>().sqrt();
+    assert!(half > 0.5 && half < 40.0, "{last:?}");
+    let shaded = only("C_OP_RenderLightBeam", vec![("m_bCastShadows", yes())]).info;
+    assert!(shaded.lists[6].parts[0].reasons.iter().any(|r| r.contains("shadows")));
+}
+
+#[test]
+fn what_the_page_cannot_show_is_said_plainly() {
+    for (name, what) in
+        [("C_OP_RenderScreenShake", "shakes the camera"), ("C_OP_RenderStatusEffectCitadel", "look of the hero"), ("C_OP_RenderBlobs", "liquid")]
+    {
+        let p = only(name, vec![]).info.lists[6].parts[0].clone();
+        assert_eq!(p.state, PartState::Missing, "{name}");
+        assert!(matches!(&p.reasons[..], [r] if r.contains(what)), "{name}: {:?}", p.reasons);
+    }
+    let none = only("C_OP_RenderScreenVelocityRotate", vec![]).info;
+    assert_ne!(none.lists[6].parts[0].state, PartState::Missing, "it has nothing to show: {:?}", none.lists[6].parts[0]);
+}
+
+#[test]
+fn what_goes_by_the_camera_knows_where_it_is() {
+    let mut all = burst(3, GLOW);
+    all.retain(|(k, _)| *k != "m_Operators");
+    all.push(("m_Operators", arr(vec![class("C_OP_DecayOffscreen", vec![("m_flOffscreenTime", num(0.0))])])));
+    let mut e = open(files(all));
+    assert!(e.info.watches && !open(files(burst(3, GLOW))).info.watches);
+    let s = e.play().unwrap().unwrap();
+    let alive = |forward| {
+        s.look(Camera { eye: [200.0, 0.0, 0.0], forward, up: [0.0, 0.0, 1.0], wide: [1.0; 2] });
+        read(&s.frames(60, 1).unwrap()).1[0].alive[0]
+    };
+    let [at, away] = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+    assert_eq!([alive(at), alive(away), alive(away), alive(at)], [3, 0, 0, 3], "a moment looks the same however it is come to");
+    let sees = |point| only("C_OP_RenderSprites", vec![("VisibilityInputs", obj(vec![("m_nCPin", int(point))]))]).info.watches;
+    assert!(sees(0) && !sees(-1));
 }
 
 #[test]

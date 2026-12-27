@@ -187,6 +187,21 @@ test("a fault of the backend stops the player and is kept for the page", async (
   assert.equal(p.fault, "The simulation stopped.");
 });
 
+test("a paused frame can be asked for once more", async () => {
+  const b = backend();
+  const p = new Player(b.fetch);
+  await run(p, 0.5);
+  p.playing = false;
+  await run(p, 0.05);
+  const [tick, old, asked] = [p.tick, p.frame, b.asked.length];
+  p.refresh();
+  assert.deepEqual([p.waits, b.asked[asked][0]], [true, tick]);
+  p.refresh();
+  assert.equal(b.asked.filter(([from]) => from === tick).length, 1, "not again while it waits");
+  await run(p, 0.05);
+  assert.ok(p.tick === tick && p.frame !== old && p.frame.tick === tick);
+});
+
 test("an end that is found while it plays ends the time slider", async () => {
   const p = new Player(backend(7 * 60).fetch);
   await run(p, 0.5);

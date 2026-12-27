@@ -1,18 +1,67 @@
-//! What is around an effect: flat ground, and what the game's models know of themselves.
+//! What is around an effect: flat ground, who looks at it, and what the game's models know of themselves.
 
 use std::collections::BTreeMap;
 use std::fmt::{self, Debug, Formatter};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use s2_particle_sim::world::{FlatGround, Hit, Ray, World};
+use s2_particle_sim::math;
+use s2_particle_sim::world::{FlatGround, Hit, Ray, View, World};
 use s2_resource::{FourCC, Resource};
+use serde::Deserialize;
 
 use crate::{compiled, texture, Files};
 
 /// What was read of files, by their paths; `None` for a file that says nothing.
 type Known<T> = Mutex<BTreeMap<String, Option<Vec<T>>>>;
 
+/// Where an effect is looked at from, in the game's space.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Camera {
+    pub eye: [f32; 3],
+    pub forward: [f32; 3],
+    pub up: [f32; 3],
+    /// How far it sees to a side and up, one unit ahead.
+    pub wide: [f32; 2],
+}
+
+impl Default for Camera {
+    /// From where the page first looks, when nobody said how far off.
+    fn default() -> Camera {
+        Camera { eye: [264.0, 105.0, 90.0], forward: [-0.88, -0.35, -0.3], up: [0.0, 0.0, 1.0], wide: [f32::INFINITY; 2] }
+    }
+}
+
+impl Camera {
+    /// Ahead, to the left and up; `None` when it looks nowhere.
+    fn axes(&self) -> Option<[[f32; 3]; 3]> {
+        let ahead = math::unit(self.forward);
+        let left = math::unit(math::cross(self.up, ahead));
+        let axes = [ahead, left, math::cross(ahead, left)];
+        let whole = |a: &[f32; 3]| a.iter().all(|v| v.is_finite()) && a.iter().map(|v| v * v).sum::<f32>() > 0.5;
+        (self.eye.iter().all(|v| v.is_finite()) && axes.iter().all(whole)).then_some(axes)
+    }
+
+    /// Whether a part of the box can be on the picture.
+    fn sees(&self, min: [f32; 3], max: [f32; 3]) -> bool {
+        let Some(axes) = self.axes() else { return true };
+        let corner = |i: usize| math::sub([0, 1, 2].map(|k| if i >> k & 1 == 1 { max[k] } else { min[k] }), self.eye);
+        let corners: Vec<[f32; 3]> = (0..8).map(|i| axes.map(|a| dot(a, corner(i)))).collect();
+        let [side, high] = self.wide;
+        let out = |f: &dyn Fn(&[f32; 3]) -> bool| corners.iter().all(f);
+        !(out(&|c| c[0] <= 0.0)
+            || out(&|c| c[1] > side * c[0].max(0.0))
+            || out(&|c| -c[1] > side * c[0].max(0.0))
+            || out(&|c| c[2] > high * c[0].max(0.0))
+            || out(&|c| -c[2] > high * c[0].max(0.0)))
+    }
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
 pub(crate) struct Scene {
+    camera: Mutex<Camera>,
     files: Arc<dyn Files>,
     /// The sequences of models.
     names: Known<String>,
@@ -22,7 +71,18 @@ pub(crate) struct Scene {
 
 impl Scene {
     pub fn new(files: Arc<dyn Files>) -> Arc<Scene> {
-        Arc::new(Scene { files, names: Mutex::default(), times: Mutex::default() })
+        Arc::new(Scene { camera: Mutex::default(), files, names: Mutex::default(), times: Mutex::default() })
+    }
+
+    /// One that looks nowhere changes nothing.
+    pub fn look(&self, from: Camera) {
+        if from.axes().is_some() {
+            *self.camera.lock().unwrap_or_else(PoisonError::into_inner) = from;
+        }
+    }
+
+    pub fn camera(&self) -> Camera {
+        *self.camera.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Reads each file once.
@@ -50,6 +110,15 @@ impl World for Scene {
     fn sequence_times(&self, texture: &str) -> Option<Vec<f32>> {
         self.ask(&self.times, texture, texture::times)
     }
+
+    fn view(&self) -> View {
+        let c = self.camera();
+        c.axes().map_or_else(View::default, |axes| View { eye: c.eye, rotation: math::from_axes(axes) })
+    }
+
+    fn is_in_sight(&self, min: [f32; 3], max: [f32; 3]) -> bool {
+        self.camera().sees(min, max)
+    }
 }
 
 /// The sequences of a compiled model, in its order; none when it has no such block.
@@ -69,6 +138,28 @@ mod tests {
 
     use super::*;
     use crate::testutil::{arr, obj, s, sheet, Memory};
+
+    #[test]
+    fn it_is_seen_from_where_the_page_looks() {
+        let scene = Scene::new(Arc::new(Memory([].into())));
+        let first = scene.view();
+        scene.look(Camera { eye: [100.0, 0.0, 50.0], forward: [0.0, 2.0, 0.0], up: [0.0, 0.0, 1.0], wide: [1.0, 0.5] });
+        let v = scene.view();
+        let axes = math::to_axes(v.rotation);
+        assert_eq!(v.eye, [100.0, 0.0, 50.0]);
+        for (got, want) in axes.iter().flatten().zip([0.0, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0]) {
+            assert!((got - want).abs() < 1e-5, "{axes:?}");
+        }
+        let at = |x: f32, y: f32, z: f32| scene.is_in_sight([x - 1.0, y - 1.0, z - 1.0], [x + 1.0, y + 1.0, z + 1.0]);
+        assert!(at(100.0, 80.0, 50.0) && at(180.0, 80.0, 50.0) && at(100.0, 80.0, 90.0));
+        assert!(!at(100.0, -80.0, 50.0) && !at(190.0, 80.0, 50.0) && !at(100.0, 80.0, 95.0), "behind, beside, above");
+        assert!(scene.is_in_sight([-900.0; 3], [900.0; 3]), "it stands inside");
+        for bad in [[0.0; 3], [f32::NAN, 0.0, 0.0], [0.0, 0.0, 1.0]] {
+            scene.look(Camera { eye: [0.0; 3], forward: bad, up: [0.0, 0.0, 1.0], wide: [1.0; 2] });
+            assert_eq!(scene.view(), v);
+        }
+        assert_ne!(first, v);
+    }
 
     #[test]
     fn a_model_says_its_sequences_in_order() {
