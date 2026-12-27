@@ -10,7 +10,7 @@ import { ask } from "./ask";
 import { toast } from "./toast";
 import { decideLeave, type Leave } from "./leave";
 import { afterPending, hasPending, onPending, setPending } from "./pending";
-import { LEFT, asOneStep, askNow, editsRunning, forgetSteps, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, undoStep } from "./undo";
+import { LEFT, asOneStep, askNow, editsRunning, forgetSteps, leftBehind, noteEdit, onMod, openingMod, redoStep, settled, stepsOver, undoStep } from "./undo";
 import { savedQuestion, saveOverQuestion, unplayedQuestion, type EditCounts, type OwnPack } from "./pack";
 
 export { askNow };
@@ -95,6 +95,7 @@ export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: Invoke
 }
 
 async function allSaved() {
+  await stepsOver();
   const s = await coreInvoke("edit_state").catch(() => null);
   if (s?.dirty || hasPending()) throw "Save your changes first (the Save button at the top, or Ctrl+S).";
 }
@@ -105,6 +106,7 @@ function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>): P
   return asOneStep(async () => {
     let done = false;
     try {
+      await stepsOver();
       await still();
       await coreInvoke("undo_checkpoint", { label }).catch(() => {});
       return await run((async (cmd: string, args?: InvokeArgs, options?: InvokeOptions) => {
@@ -135,6 +137,7 @@ function edit<T>(label: string, run: (call: typeof coreInvoke) => Promise<T>): P
 /** Waits for the changes being made; one that takes very long can be left out. `then` names what comes next. */
 async function finished(then: string, lost = "It stays unsaved until you save again."): Promise<boolean> {
   let said = false;
+  await stepsOver();
   const over = await settled({
     say: (what) => {
       said = true;
@@ -217,7 +220,7 @@ async function saveNow(): Promise<EditState> {
 /** Before the opened mod is closed: asks what to do with changes that are not saved. */
 export function leaveMod(why: "open" | "close"): Promise<Leave> {
   return decideLeave({
-    unsaved: async () => hasPending() || editsRunning() || (await coreInvoke("edit_state")).dirty,
+    unsaved: async () => hasPending() || editsRunning() || (await stepsOver(), (await coreInvoke("edit_state")).dirty),
     ask: () =>
       ask({
         title: "Save your changes first?",
@@ -263,7 +266,7 @@ export async function bringBack(name: string): Promise<void> {
 }
 
 export async function restoreEdits(): Promise<EditState> {
-  const r = await asOneStep(() => coreInvoke("edits_load"), "restore saved changes");
+  const r = await asOneStep(() => stepsOver().then(() => coreInvoke("edits_load")), "restore saved changes");
   noteEdit();
   notifyEdits(true);
   if (r.notes?.length) {
@@ -309,10 +312,15 @@ export function useEditAnswer(epoch = 0): { state: EditState | null; failed: str
   const [failed, setFailed] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    const load = () =>
-      coreInvoke("edit_state")
-        .then((x) => live && (setS(x), setFailed(null)))
-        .catch((e) => live && (setS(null), setFailed(String(e))));
+    let asked = 0;
+    const load = () => {
+      // An answer overtaken by a newer question is old.
+      const n = ++asked;
+      const now = () => live && n === asked;
+      return coreInvoke("edit_state")
+        .then((x) => now() && (setS(x), setFailed(null)))
+        .catch((e) => now() && (setS(null), setFailed(String(e))));
+    };
     void load();
     window.addEventListener("df-edits", load);
     return () => {
