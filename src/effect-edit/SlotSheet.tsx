@@ -1,5 +1,5 @@
 // "Use for an ability": which effect of which ability the open one takes the place of.
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { abilityLabels, effectName, type EffectFile } from "../effects/list";
 import Still from "../effects/Still";
 import type { Ability, Known } from "../effects/tree";
@@ -8,7 +8,7 @@ import { checkPut, giveBack, putAlone, putEffect, readSlots, revertEdit } from "
 import { Num } from "./Controls";
 import type { End } from "./copying";
 import { refusalOf } from "./model";
-import { isEnded, isShared, othersText, slotNames, standInText, startersOf, unnamedOf, type Slot, type StandIn } from "./slots";
+import { isEnded, isShared, othersText, slotNames, standInText, startAt, startersOf, unnamedOf, type Slot, type StandIn } from "./slots";
 
 type Props = {
   /** The effect that is put somewhere. */
@@ -24,12 +24,15 @@ type Props = {
 };
 type Chosen = { path: string; slot: Slot | null };
 
-// The same when it is opened again.
-let last = { hero: "", ability: "" };
+let last = { from: "", hero: "", ability: "" };
+
+const intoView = (e: HTMLElement | null) => e?.scrollIntoView({ block: "nearest" });
 
 export default function SlotSheet({ from, files, known, abilities, heroes, close, done }: Props) {
-  const [hero, setHero] = useState(last.hero);
-  const [ability, setAbility] = useState(last.ability);
+  const names = useMemo(() => [...new Set(abilities.flatMap((a) => a.heroes.map((h) => heroes[h])).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [abilities, heroes]);
+  const [start] = useState(() => startAt(from, files.find((f) => f.path === from)?.hero, names, last));
+  const [hero, setHero] = useState(start.hero);
+  const [ability, setAbility] = useState(start.ability);
   const [slots, setSlots] = useState<Slot[] | null>(null);
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [check, setCheck] = useState<StandIn | null>(null);
@@ -37,8 +40,7 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
   const [why, setWhy] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [round, setRound] = useState(0);
-  last = { hero, ability };
-  const names = useMemo(() => [...new Set(abilities.flatMap((a) => a.heroes.map((h) => heroes[h])).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [abilities, heroes]);
+  last = { from, hero, ability };
   const offered = useMemo(() => abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length)), [abilities, heroes, hero]);
   const { named, unnamed } = useMemo(() => abilityLabels(offered), [offered]);
   const nameOf = useMemo(() => new Map(abilities.map((a) => [a.code, a.name || a.code.replace(/_/g, " ")])), [abilities]);
@@ -106,6 +108,37 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
   const own = !!slot && isOwnFile(slot);
   const starters = slot ? startersOf(slot.path, known) : null;
   const shared = slot && !own ? othersText(slot, starters, (c) => nameOf.get(c) ?? c) : [];
+  const gets = chosen && (check || !why) && (
+    <div className="fxe-gets" key={check ? "told" : "read"} ref={intoView}>
+      <h4>What it gets there</h4>
+      {!check && <p className="muted small">Reading both effects…</p>}
+      {check && (
+        <>
+          {check.end && (
+            <div className="fxe-line small">
+              <label>
+                <input type="checkbox" checked={!!end} disabled={busy} onChange={(e) => setEnd(e.target.checked ? check.end : null)} /> End it when the old one would be over
+              </label>
+              {end && <Num label="Seconds until it ends" tag="after" unit="s" most={600} value={end.seconds} set={(seconds) => setEnd({ ...end, seconds: Math.max(0.05, seconds) })} />}
+            </div>
+          )}
+          {standInText(check, slot?.use ?? null, end).map(({ text, ok }) => (
+            <p key={text} className={"small " + (ok ? "muted" : "fxe-warn")}>
+              {text}
+            </p>
+          ))}
+          {shared.map((t) => (
+            <p className="small" key={t}>
+              {t}
+            </p>
+          ))}
+          {slot && !own && isShared(slot, starters) && <p className="small">It changes there as well{slot.alone.length > 0 ? ", unless you put it here only" : ""}.</p>}
+          {slot && slot.alone.length > 1 && <p className="small">The ability names this file in {slot.alone.length} places. “Put it here only” changes all of them.</p>}
+          {slot?.now && <p className="small">What is there in your mod now is replaced.</p>}
+        </>
+      )}
+    </div>
+  );
   return (
     <div className="ask-dim" onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <div className="ask-card fxe-sheet" role="dialog" aria-label={`Use ${name} for an ability`}>
@@ -141,25 +174,28 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
           {slots && (
             <ul role="radiogroup" aria-label="Effects of the ability">
               {slots.map((s, i) => (
-                <li key={`${s.path} ${s.use.field} ${i}`} className="fxe-slot">
-                  <label>
-                    <input type="radio" name="slot" disabled={busy || s.missing || s.path === from} checked={chosen?.slot === s} onChange={() => setChosen({ path: s.path, slot: s })} />
-                    <Still path={known?.get(s.path)?.shows ?? s.path} className="of-row" />
-                    <span className="fxe-grow">
-                      <b>{labels[i]}</b>
-                      <span className="muted small" title={s.path}>
-                        {effectName(s.path)}
+                <Fragment key={`${s.path} ${s.use.field} ${i}`}>
+                  <li className="fxe-slot">
+                    <label>
+                      <input type="radio" name="slot" disabled={busy || s.missing || s.path === from} checked={chosen?.slot === s} onChange={() => setChosen({ path: s.path, slot: s })} />
+                      <Still path={known?.get(s.path)?.shows ?? s.path} className="of-row" />
+                      <span className="fxe-grow">
+                        <b>{labels[i]}</b>
+                        <span className="muted small" title={s.path}>
+                          {effectName(s.path)}
+                        </span>
+                        {s.missing && <span className="small fxe-warn">The game does not have this file.</span>}
+                        {s.now && <span className="small">“{effectName(s.now)}” is here in your mod.</span>}
                       </span>
-                      {s.missing && <span className="small fxe-warn">The game does not have this file.</span>}
-                      {s.now && <span className="small">“{effectName(s.now)}” is here in your mod.</span>}
-                    </span>
-                  </label>
-                  {(s.now || (isOwnFile(s) && s.alone.length > 0)) && (
-                    <button className="small-btn ghost" disabled={busy} onClick={() => void back(s)}>
-                      Give the game's back
-                    </button>
-                  )}
-                </li>
+                    </label>
+                    {(s.now || (isOwnFile(s) && s.alone.length > 0)) && (
+                      <button className="small-btn ghost" disabled={busy} onClick={() => void back(s)}>
+                        Give the game's back
+                      </button>
+                    )}
+                  </li>
+                  {gets && chosen?.slot === s && <li>{gets}</li>}
+                </Fragment>
               ))}
             </ul>
           )}
@@ -176,32 +212,7 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
               </select>
             </label>
           )}
-          {chosen && check && (
-            <>
-              <h4>What it gets there</h4>
-              {check.end && (
-                <div className="fxe-line small">
-                  <label>
-                    <input type="checkbox" checked={!!end} disabled={busy} onChange={(e) => setEnd(e.target.checked ? check.end : null)} /> End it when the old one would be over
-                  </label>
-                  {end && <Num label="Seconds until it ends" tag="after" unit="s" most={600} value={end.seconds} set={(seconds) => setEnd({ ...end, seconds: Math.max(0.05, seconds) })} />}
-                </div>
-              )}
-              {standInText(check, slot?.use ?? null, end).map(({ text, ok }) => (
-                <p key={text} className={"small " + (ok ? "muted" : "fxe-warn")}>
-                  {text}
-                </p>
-              ))}
-              {shared.map((t) => (
-                <p className="small" key={t}>
-                  {t}
-                </p>
-              ))}
-              {slot && !own && isShared(slot, starters) && <p className="small">It changes there as well{slot.alone.length > 0 ? ", unless you put it here only" : ""}.</p>}
-              {slot && slot.alone.length > 1 && <p className="small">The ability names this file in {slot.alone.length} places. “Put it here only” changes all of them.</p>}
-              {slot?.now && <p className="small">What is there in your mod now is replaced.</p>}
-            </>
-          )}
+          {chosen && !chosen.slot && gets}
           {why && (
             <p className="fxe-bad" role="alert">
               {why}

@@ -85,7 +85,7 @@
 .fxe-plain { width: 100%; }
 .fxe-plain .efx-open.on b { color: var(--accent); }
 .fxe-plain-look { flex: none; width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 4px; }
-.efx .fxe-warn { color: var(--accent); }
+.efx .fxe-warn { color: #f5a524; }
 .fxe-sheet { display: flex; flex-direction: column; width: min(620px, 92vw); max-height: 88vh; }
 .fxe-sheet-head { display: flex; gap: 16px; }
 .fxe-sheet-head > div { flex: 1; min-width: 0; }
@@ -97,6 +97,8 @@
 .fxe-sheet-body li { padding: 8px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); }
 .fxe-sheet-body li .fxe-line + .fxe-line { margin-top: 6px; }
 .fxe-sheet > .fxe-line select { flex: 1; min-width: 0; }
+.fxe-gets { display: flex; flex-direction: column; gap: 4px; }
+.fxe-gets h4 { margin-top: 0; }
 .fxe-slot { display: flex; align-items: center; gap: 10px; }
 .fxe-slot > label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; cursor: pointer; }
 .fxe-slot .efx-still.of-row { flex: none; width: 72px; height: 54px; margin: 0; }

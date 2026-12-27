@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isMade, isShared, othersText, slotNames, standInText, startersOf, unnamedOf } from "../src/effect-edit/slots.ts";
+import { isMade, isShared, othersText, slotNames, standInText, startAt, startersOf, unnamedOf } from "../src/effect-edit/slots.ts";
 import { changeText, dropText, dropTitle } from "../src/effect-edit/changes.ts";
 import { readIndex } from "../src/effects/tree.ts";
 
@@ -52,6 +52,14 @@ test("what an effect gets in the place of another is told, good and bad", () => 
   const end = { seconds: 1, way: "fade" };
   const ended = (e) => standInText({ points: [], lasts: "longer", end }, use(), e)[1];
   assert.deepEqual([ended(end).ok, ended(null).ok, /Nothing safe/.test(ended(null).text)], [true, false, false]);
+});
+
+test("the choice begins with the hero of the effect", () => {
+  const left = { from: "a", hero: "Kelvin", ability: "ice" };
+  const at = (from, own, last = left) => { const s = startAt(from, own, ["Abrams", "Kelvin"], last); return [s.hero, s.ability]; };
+  assert.deepEqual(at("b", "Abrams"), ["Abrams", ""]);
+  assert.deepEqual([at("b", "Kelvin"), at("b", undefined), at("b", "Nobody")], [["Kelvin", "ice"], ["Kelvin", "ice"], ["Kelvin", "ice"]]);
+  assert.deepEqual(at("a", "Abrams"), ["Kelvin", "ice"], "the same effect again goes on where it was left");
 });
 
 test("effects of a hero that nothing names are found, but not the mod's own", () => {
