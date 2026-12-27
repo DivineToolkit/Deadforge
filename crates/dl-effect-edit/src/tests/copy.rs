@@ -211,6 +211,16 @@ fn the_far_end_of_a_beam_stays_where_its_file_has_it() {
 }
 
 #[test]
+fn particles_that_fly_to_a_point_need_a_way_to_go() {
+    let mut m = theirs();
+    let mut f = file(&[(List::Initializers, "C_INIT_CreateWithinSphereTransform"), (List::Initializers, "C_INIT_MoveBetweenPoints")], &[]);
+    f.function_mut(List::Initializers, 1).unwrap().set("m_nEndControlPointNumber", &Value::Int(5)).unwrap();
+    m.0.insert(FROM.into(), f.write().unwrap());
+    let n = plan(&m).needs.remove(0);
+    assert_eq!((n.point, n.ends), (5, vec![0]), "they begin at the effect");
+}
+
+#[test]
 fn a_beam_between_two_other_points_is_measured_between_them() {
     // A near end is right as it is, whatever starts it says.
     let own = [(0, along(0.0)), (1, along(5.0)), (2, along(500.0))];

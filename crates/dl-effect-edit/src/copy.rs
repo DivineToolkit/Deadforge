@@ -138,8 +138,9 @@ pub fn draws(path: &str, files: &dyn Files, hidden: impl Fn(&str) -> bool) -> bo
 
 /// Inches between the ends of a beam that cannot be seen as one. The page's `SHORT` is the same.
 const SHORT: f64 = 20.0;
-/// What draws from particle to particle, so that all places its emitter reads can be ends.
-const JOINS: [&str; 2] = ["C_OP_RenderRopes", "C_OP_RenderCables"];
+/// What draws from particle to particle, or sends them from where they are to a point: all places its emitter reads can
+/// be ends.
+const JOINS: [&str; 3] = ["C_OP_RenderRopes", "C_OP_RenderCables", "C_INIT_MoveBetweenPoints"];
 
 fn apart(a: [f64; 3], b: [f64; 3]) -> bool {
     a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt() >= SHORT
