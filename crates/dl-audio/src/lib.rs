@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 mod codec;
+pub mod library;
 pub use codec::{decode, encode_mp3, is_mp3, Encoded, GAME_RATE};
 
 /// Sample rates read or resampled: the lowest MP3 rate to the highest common studio rate.

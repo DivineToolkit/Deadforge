@@ -1,6 +1,6 @@
 //! A hero's name in every language's name file, and a hero's texts as they will be packed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use dl_workspace::{Kind, View};
@@ -200,6 +200,20 @@ fn name_check(n: &str) -> Result<(), HeroError> {
     Ok(())
 }
 
+/// Hero code names -> names: the tokens the game stores as `hero_<code>`, case ignored, the last value winning.
+pub fn names_in(file: &[u8]) -> BTreeMap<String, String> {
+    let Ok(f) = LocFile::parse(file, &s2_loc::Options::default()) else { return BTreeMap::new() };
+    let mut out = BTreeMap::new();
+    for t in f.tokens() {
+        let name = t.name.to_ascii_lowercase();
+        let Some(code) = name.strip_prefix("hero_") else { continue };
+        if !code.contains(':') && !code.ends_with("_search") && !code.ends_with("_sort") && !t.value.is_empty() {
+            out.insert(code.to_string(), t.value.into_owned());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +389,20 @@ mod tests {
         let ru = String::from_utf8(file(&["\"hero_bull:n\" \"#|m|#Бык\" [$RUSSIAN]"])).unwrap();
         assert_eq!(token_value(&loc_file(RU, ru.as_bytes()).unwrap(), "hero_bull").as_deref(), Some("#|m|#Бык"));
         assert_eq!(value(&ru, "hero_bull"), None);
+    }
+
+    #[test]
+    fn hero_names_are_the_tokens_of_the_name_file() {
+        let file = "\u{feff}\"lang\"\r\n{\r\n\t\"Language\"\t\"english\"\r\n\t\"Tokens\"\r\n\t{\r\n\t\t// \"hero_fake:n\" \"Nobody\"\r\n\t\t\"hero_Astro:n\" \"Holliday\"\r\n\t\t\"hero_astro_search:n\" \"Holliday\"\r\n\t\t\"hero_bull:n\"\r\n\t\t\t\"Ab\\\"rams\"\r\n\t\t\"hero_empty:n\" \"\"\r\n\t}\r\n}\r\n";
+        let want = BTreeMap::from([("astro".to_string(), "Holliday".to_string()), ("bull".to_string(), "Ab\"rams".to_string())]);
+        assert_eq!(names_in(file.as_bytes()), want);
+        assert!(names_in(b"\"lang\" {").is_empty());
+    }
+
+    #[test]
+    fn hero_names_are_the_stored_tokens_last_one_winning() {
+        let file = "\u{feff}\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"hero_astro:n\" \"Old\"\r\n\t\t\"HERO_ASTRO:n\" \"Holliday\"\r\n\t\t\"hero_bull\" \"A\\tb\"\r\n\t\t\"hero_bull:f\" \"Not a name\"\r\n\t\t\"Steam_RP_hero_bull\" \"Playing\"\r\n\t}\r\n}\r\n";
+        let want = BTreeMap::from([("astro".to_string(), "Holliday".to_string()), ("bull".to_string(), "A\\tb".to_string())]);
+        assert_eq!(names_in(file.as_bytes()), want);
     }
 }
