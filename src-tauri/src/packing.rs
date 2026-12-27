@@ -8,8 +8,8 @@ use super::{effect, is_same_file, open_archive, open_url, view, view_of, AppStat
 use dl_images::{picture, samples::Samples};
 use dl_preview::ModelSession;
 pub(crate) use dl_workspace::game_path;
-use dl_workspace::{Blob, Scratch};
-use s2_vpk::{VpkArchive, VpkError};
+use dl_workspace::Blob;
+use s2_vpk::VpkArchive;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -129,38 +129,14 @@ pub async fn extract_folder<R: Runtime>(app: AppHandle<R>, dir: String, out_dir:
 
 fn extract_to_folder(state: &State<AppState>, job: &dyn Progress, dir: &str, out_dir: &Path, game: bool) -> Result<usize, AppError> {
     let l = open_archive(state)?;
-    let left: Vec<_> = dl_workspace::left_behind(out_dir).iter().map(|p| p.display().to_string()).collect();
-    if !left.is_empty() {
-        return Err(AppError::refused(format!(
-            "An earlier extract into {} was cut off, so some files there may be new and others old or missing. The files it had taken out are in {}. Copy back those you want, move or delete that folder, then extract again.",
-            out_dir.display(),
-            left.join(", ")
-        )));
-    }
     let pre = if dir.is_empty() { String::new() } else { format!("{}/", dir.trim_matches('/')) };
     let list: Vec<String> = if game {
         l.entries().filter(|(_, e)| e.path().starts_with(&pre)).map(|(_, e)| e.path().to_owned()).collect()
     } else {
         l.top().entries().iter().filter(|e| e.path().starts_with(&pre)).map(|e| e.path().to_owned()).collect()
     };
-    if !list.is_empty() {
-        unpack(job, &list, out_dir, out_dir, |i, to| l.extract(&list[i], to))?;
-    }
+    dl_workspace::unpack(&list, out_dir, out_dir, |done, total, p| job.go_on(done, total, p), |i, to| l.extract(&list[i], to))?;
     Ok(list.len())
-}
-
-/// Extracts `files` into `to`, each with `one` (its number, the folder), all of them or none. Until then they are in a
-/// folder in `near`, on the same disk.
-fn unpack(job: &dyn Progress, files: &[String], near: &Path, to: &Path, one: impl Fn(usize, &Path) -> Result<PathBuf, VpkError>) -> Result<(), AppError> {
-    let scratch = Scratch::new(near).map_err(|e| format!("{}: {e}", near.display()))?;
-    let mut made = Vec::with_capacity(files.len());
-    for (i, p) in files.iter().enumerate() {
-        job.go_on(i, files.len(), p)?;
-        let at = one(i, scratch.path()).map_err(|e| format!("{p}: {e}"))?;
-        made.push(at.strip_prefix(scratch.path()).map_err(|e| format!("{p}: {e}"))?.to_path_buf());
-    }
-    job.go_on(files.len(), files.len(), "")?;
-    Ok(scratch.place(&made, to)?)
 }
 
 /// Every changed file, for the list of what would be packed.
@@ -208,7 +184,8 @@ fn unpack_mod(job: &dyn Progress, dir: &str, id: &str, out_dir: &Path, name: &st
     let entries: Vec<_> = v.entries().iter().collect();
     let list: Vec<String> = entries.iter().map(|e| e.path().to_owned()).collect();
     // The new folder is empty until all of it is there.
-    unpack(job, &list, out_dir, &out, |i, to| v.extract(entries[i], to)).inspect_err(|_| drop(std::fs::remove_dir(&out)))?;
+    dl_workspace::unpack(&list, out_dir, &out, |done, total, p| job.go_on(done, total, p), |i, to| v.extract(entries[i], to))
+        .inspect_err(|_: &AppError| drop(std::fs::remove_dir(&out)))?;
     Ok(FilesOut { path: out.display().to_string(), files: list.len() })
 }
 
