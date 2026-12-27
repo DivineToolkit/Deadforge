@@ -806,7 +806,7 @@ export type Renderer = {
 };
 export type ReplaceInfo = { duration: number; rate: number; channels: number; reencoded?: boolean };
 export type Replayed = { effect: Edited; lost: Lost[] };
-export type Restored = { kept: string | null; moved?: boolean; ours?: boolean };
+export type Restored = { kept: string | null; left?: string; moved?: boolean; ours?: boolean };
 export type Row = {
   path: string;
   classes: number[];
@@ -946,6 +946,7 @@ export type TestResult = {
   other_data?: boolean;
   backup: string | null;
   late?: string;
+  left?: string;
   put_back?: string[];
   dropped?: string[];
   unrecorded?: string;

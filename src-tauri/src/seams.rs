@@ -29,6 +29,15 @@ pub fn step() {
     }
 }
 
+type Each = Box<dyn FnMut(&std::path::Path) + Send>;
+/// Run before each try to delete a file that was replaced, in place of the wait between two.
+pub static BEFORE_DELETE: std::sync::Mutex<Option<Each>> = std::sync::Mutex::new(None);
+
+/// Whether something was run.
+pub fn before_delete(p: &std::path::Path) -> bool {
+    super::held(&BEFORE_DELETE).as_mut().map(|f| f(p)).is_some()
+}
+
 /// No test reads or writes the creator's own files.
 pub fn in_a_sandbox(dir: &std::path::Path) {
     let ok = super::held(&HOME).as_ref().is_some_and(|h| dir.starts_with(h));

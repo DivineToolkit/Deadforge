@@ -7,7 +7,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
 import { fileCount } from "./fileTypes";
-import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
+import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, leftText, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
 
 type Kept = ReturnType<typeof backupChoices>[number];
 
@@ -110,7 +110,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
     setNote(null);
     try {
       const r = await editCall("backup_restore", { pak, backup });
-      setNote({ ok: true, text: `${pak} is ${backup} again.` + (r.kept ? ` The file that was there is kept as ${r.kept}.` : "") + (r.moved ? movedText(r.ours) : "") });
+      setNote({ ok: true, text: `${pak} is ${backup} again.` + (r.kept ? ` The file that was there is kept as ${r.kept}.` : "") + leftText(r) + (r.moved ? movedText(r.ours) : "") });
       void load();
     } catch (e) {
       setNote({ ok: false, text: String(e) });

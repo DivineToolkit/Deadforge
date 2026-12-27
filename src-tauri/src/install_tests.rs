@@ -3388,3 +3388,44 @@ fn a_mod_whose_backup_is_lost_meanwhile_is_kept_and_told() {
         }
     }
 }
+
+/// A virus scanner opens the replaced file and does not let go of it.
+#[test]
+#[cfg(windows)]
+fn a_replaced_file_that_can_not_be_deleted_is_told() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let _alone = held(&seams::ALONE);
+    let scan = || {
+        let mut open = Vec::new();
+        *held(&seams::BEFORE_DELETE) = Some(Box::new(move |p| {
+            if open.is_empty() {
+                open.push(std::fs::OpenOptions::new().read(true).share_mode(1).open(p).unwrap());
+            }
+        }));
+    };
+    let is_told = |r: &Value, pak: &Path, copy: &str, theirs: &[u8]| {
+        *held(&seams::BEFORE_DELETE) = None;
+        let left = r["left"].as_str().map(PathBuf::from).unwrap_or_else(|| panic!("not told: {r}, {:?}", files_in(pak.parent().unwrap())));
+        let copy = Path::new(r[copy].as_str().unwrap());
+        assert!(left != copy && left != pak, "{r}");
+        assert!([&left, copy].iter().all(|p| std::fs::read(p).unwrap() == theirs), "{r}");
+    };
+    for over in [false, true] {
+        let f = Files::new();
+        let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+        let h = Harness::new();
+        open(&h, &f, &if over { pak.clone() } else { with_effect(&f, "one_dir.vpk") });
+        shift(&h);
+        scan();
+        is_told(&pack_now(&h), &pak, "backup", &theirs);
+        assert_eq!(packed_color(&pak), color(&h));
+        // The same while a backup is put back.
+        let (pak, theirs) = downloaded(&f, "pak06_dir.vpk");
+        s2_vpk::write_vpk(f.addons().join("pak06_dir.vpk.bak"), &[(EFFECT.into(), effect([1, 2, 3]))]).unwrap();
+        scan();
+        let r = h.call("backup_restore", json!({ "pak": "pak06_dir.vpk", "backup": "pak06_dir.vpk.bak" })).ok().clone();
+        is_told(&r, &pak, "kept", &theirs);
+        assert_eq!(packed_color(&pak), [1.0, 2.0, 3.0]);
+        assert_eq!(pack_now(&h).get("left"), None);
+    }
+}

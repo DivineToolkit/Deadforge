@@ -496,6 +496,9 @@ pub(crate) struct TestResult {
     /// Where the files are kept that another program put there while this was packed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) late: Option<String>,
+    /// Where the replaced file still is, when it could not be deleted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    left: Option<String>,
     /// Files that were not in our pack any more, because something had changed it, and that are in it again.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     put_back: Vec<String>,
@@ -585,7 +588,7 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
     let copy = backup.as_ref().map(PathBuf::from).filter(|_| held(&state.packed).get(&at.out).is_none_or(|w| !w.mine));
     let original = if at.base { backup.clone().map(PathBuf::from) } else { held(&state.replaced).as_ref().map(|r| r.original.clone()) };
 
-    let (mut put_back, mut unrecorded, mut late, mut instead) = (Vec::new(), None, Vec::new(), None);
+    let (mut put_back, mut unrecorded, mut late, mut old) = (Vec::new(), None, Vec::new(), backups::Old::Gone);
     let note = |pack: &VpkArchive| {
         if at.over_opened && !at.base {
             put_back = backups::taken_out(&at.out, pack, layers.top());
@@ -593,14 +596,17 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
         unrecorded = at.note(pack, layers.top(), original.as_ref()).err();
     };
     let place = |tmp: &Path| {
-        instead = backups::put_over(tmp, &at.out, at.seen, copy.as_deref(), &mut late).map_err(|e| format!("{}: {e}", at.out.display()))?;
+        old = backups::put_over(tmp, &at.out, at.seen, copy.as_deref(), &mut late).map_err(|e| format!("{}: {e}", at.out.display()))?;
         Ok(())
     };
     let wrote = write_pack_noted(job, &at.out, &layers, plan.edits, plan.only_edits, plan.omit, note, place);
     let (files, edited, bytes) = wrote.map_err(|e| if late.is_empty() { e } else { backups::with_late(e.into(), &late).into() })?;
 
-    if let Some(p) = instead {
-        backup = Some(p.display().to_string());
+    let mut left = None;
+    match old {
+        backups::Old::Gone => {}
+        backups::Old::Backup(p) => backup = Some(p.display().to_string()),
+        backups::Old::Left(p) => left = Some(p.display().to_string()),
     }
     pack_is_there(state, of, &at, backup.as_ref());
     let dropped = backups::drop_old(state, &at.out);
@@ -615,6 +621,7 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
         other_data,
         backup,
         late: backups::listing(&late),
+        left,
         put_back,
         dropped,
         unrecorded,

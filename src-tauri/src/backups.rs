@@ -92,7 +92,7 @@ fn clean_up(dir: &Path) {
 }
 
 /// Puts a copy of `from` in place of `to`, which was `seen`; one cut short never has the name.
-fn copy_over(from: &Path, to: &Path, seen: Stamp, copy: Option<&Path>, late: &mut Vec<PathBuf>) -> Result<Option<PathBuf>, String> {
+fn copy_over(from: &Path, to: &Path, seen: Stamp, copy: Option<&Path>, late: &mut Vec<PathBuf>) -> Result<Old, String> {
     let tmp = copying_back(to);
     let copied = copy_whole(from, &tmp).map_err(|e| e.to_string()).and_then(|()| {
         #[cfg(test)]
@@ -133,10 +133,19 @@ fn next_no(there: &[PathBuf]) -> u32 {
     there.last().map_or(0, |p| file_name(p).rsplit(".bak").next().and_then(|n| n.parse().ok()).unwrap_or(1)) + 1
 }
 
+/// What became of a file that was replaced.
+pub enum Old {
+    Gone,
+    /// Its backup was lost, so it is the backup now.
+    Backup(PathBuf),
+    /// It is still here, but it could not be deleted.
+    Left(PathBuf),
+}
+
 /// Moves `new` to `pak`, in place of the file that was `seen` there. What another program put there since is kept, and named in `late`.
 /// `copy` is the backup made of that file; none when it is a pack of ours that needs no copy. When the copy is
-/// lost by now, the file itself is kept, and where it is then is returned.
-pub fn put_over(new: &Path, pak: &Path, seen: Stamp, copy: Option<&Path>, late: &mut Vec<PathBuf>) -> Result<Option<PathBuf>, String> {
+/// lost by now, the file itself is kept.
+pub fn put_over(new: &Path, pak: &Path, seen: Stamp, copy: Option<&Path>, late: &mut Vec<PathBuf>) -> Result<Old, String> {
     let before = late.len();
     let seen = keep_late(pak, seen, late)?;
     // The last file that came late is the one there now.
@@ -162,20 +171,18 @@ pub fn put_over(new: &Path, pak: &Path, seen: Stamp, copy: Option<&Path>, late: 
             }
         }
     }
-    let Some(old) = old else { return put.map(|()| None).map_err(|e| moves::why(&e)) };
+    let Some(old) = old else { return put.map(|()| Old::Gone).map_err(|e| moves::why(&e)) };
     match put {
         // Another window, or the creator, may have deleted the copy since. Then the file itself can have its name now.
         Ok(()) if copy.is_some_and(|c| same_place(&old, &c) || !same_bytes(&old, &c).unwrap_or(false)) => match came {
             Some(n) => {
                 late[n] = old;
-                Ok(None)
+                Ok(Old::Gone)
             }
-            None => Ok(Some(old)),
+            None => Ok(Old::Backup(old)),
         },
-        Ok(()) => {
-            remove_soon(&old);
-            Ok(None)
-        }
+        Ok(()) if remove_soon(&old) => Ok(Old::Gone),
+        Ok(()) => Ok(Old::Left(old)),
         Err(e) => match moves::move_new(&old, pak) {
             Ok(()) => Err(moves::why(&e)),
             Err(_) => Err(format!("{}. The file that was there is {} now", moves::why(&e), old.display())),
@@ -183,14 +190,17 @@ pub fn put_over(new: &Path, pak: &Path, seen: Stamp, copy: Option<&Path>, late: 
     }
 }
 
-/// Deletes `p`, also when a virus scanner has it open for a moment. Else it stays as one backup more.
-fn remove_soon(p: &Path) {
-    for _ in 0..10 {
-        match std::fs::remove_file(p) {
-            Err(e) if e.kind() != ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_millis(100)),
-            _ => return,
+/// Deletes `p`, also when a virus scanner has it open for some seconds. False when it is still there.
+fn remove_soon(p: &Path) -> bool {
+    (0..=50).any(|n| {
+        let wait = n > 0;
+        #[cfg(test)]
+        let wait = !super::seams::before_delete(p) && wait;
+        if wait {
+            std::thread::sleep(std::time::Duration::from_millis(100));
         }
-    }
+        !std::fs::remove_file(p).is_err_and(|e| e.kind() != ErrorKind::NotFound)
+    })
 }
 
 /// Keeps copies of what another program put at `pak` since it was `seen`, and returns how it is seen now.
@@ -685,6 +695,9 @@ pub fn listed(state: &AppState, packs: &Packs, pak: &Path) -> Vec<Backup> {
 pub struct Restored {
     /// Where the file that stood there is kept now, or those that came while this was done.
     kept: Option<String>,
+    /// Where that file still is, when it could not be deleted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    left: Option<String>,
     /// The edits lie on this other file now.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     moved: bool,
@@ -718,15 +731,21 @@ fn restore(state: &State<AppState>, pak: &str, backup: &str) -> Result<Restored,
     let kept = if out.exists() && !ours { Some(keep(&out)?) } else { None };
     let mut late = Vec::new();
     let put = copy_over(&from, &out, seen, kept.as_deref(), &mut late).map_err(|e| with_late(e, &late));
-    let instead = put.map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
-    let kept: Vec<PathBuf> = instead.or(kept).into_iter().collect();
+    let old = put.map_err(|e| format!("could not put {backup} back: {e}. Close Deadlock if it is running."))?;
+    let (kept, left) = match old {
+        Old::Gone => (kept, None),
+        Old::Backup(p) => (Some(p), None),
+        Old::Left(p) => (kept, Some(p.display().to_string())),
+    };
+    let kept: Vec<PathBuf> = kept.into_iter().collect();
     held(&state.packed).remove(&out);
     let opened = is_same_file(&out, &opened_path(state, &layers));
     if opened {
         super::read_opened_again(state, &layers, &out)?;
     }
     let moved = opened && has_edits && content != content_of(layers.top());
-    Ok(Restored { kept: listing(if late.is_empty() { &kept } else { &late }), moved, ours: moved && Packs::read(&out).packs.contains_key(&content) })
+    let ours = moved && Packs::read(&out).packs.contains_key(&content);
+    Ok(Restored { kept: listing(if late.is_empty() { &kept } else { &late }), left, moved, ours })
 }
 
 /// Fails when the mod `v` in this `backup` would miss a numbered part at `out`.
@@ -792,17 +811,22 @@ mod tests {
     #[test]
     #[cfg(windows)]
     fn a_file_that_a_scanner_has_open_is_deleted_when_it_is_free() {
+        use crate::seams;
         use std::os::windows::fs::OpenOptionsExt;
+        let _alone = held(&seams::ALONE);
         let p = std::env::temp_dir().join(format!("df-soon-{}", std::process::id()));
         std::fs::write(&p, "old").unwrap();
         let open = std::fs::OpenOptions::new().read(true).share_mode(1).open(&p).unwrap();
         assert!(std::fs::remove_file(&p).is_err());
-        let scan = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            drop(open);
-        });
-        remove_soon(&p);
+        let (mine, mut open, mut tries) = (p.clone(), Some(open), 0);
+        *held(&seams::BEFORE_DELETE) = Some(Box::new(move |at| {
+            tries += u32::from(at == mine);
+            if tries == 20 {
+                drop(open.take());
+            }
+        }));
+        assert!(remove_soon(&p));
+        *held(&seams::BEFORE_DELETE) = None;
         assert!(!p.exists());
-        scan.join().unwrap();
     }
 }
