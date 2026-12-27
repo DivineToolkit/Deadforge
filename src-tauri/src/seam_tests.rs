@@ -32,5 +32,14 @@ fn test_in_game_uses_the_recording_folder_only_when_one_is_set() {
 
 #[test]
 fn a_test_outside_a_sandbox_finds_no_installed_game() {
+    use super::creator_tests::{open, Files};
     assert_eq!(super::extra::game_pak(), None);
+    let f = Files::new();
+    // Nothing lies under the made-up game itself, and a mod beside it lies over that one.
+    assert_eq!(super::extra::game_for(&f.game_vpk()), None);
+    assert_eq!(super::extra::game_for(&f.a_mod("one_dir.vpk")), Some(f.game_vpk()));
+    let h = super::command_golden::harness::Harness::new();
+    assert_eq!(h.call("library_scan", serde_json::json!({ "gameVpk": null })).ok()["dir"], serde_json::Value::Null);
+    open(&h, &f, &f.game_vpk());
+    assert!(!super::held(&h.state().vpk).as_ref().unwrap().has_base());
 }

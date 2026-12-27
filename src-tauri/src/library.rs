@@ -58,7 +58,7 @@ fn scan(state: &State<AppState>, game_vpk: Option<String>) -> LibraryInfo {
     let from_open = || open_archive(state).ok().and_then(|l| addons_dir(&l));
     let from_steam = || {
         let here = std::env::current_dir().ok()?;
-        dl_game::guess_game_vpk(&here).and_then(|p| p.parent().map(|d| d.join("addons"))).filter(|d| d.is_dir())
+        extra::game_for(&here).and_then(|p| p.parent().map(|d| d.join("addons"))).filter(|d| d.is_dir())
     };
     let Some(dir) = from_game.or_else(from_open).or_else(from_steam) else {
         return LibraryInfo { dir: None, paks: vec![] };

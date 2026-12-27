@@ -603,6 +603,15 @@ pub fn game_pak() -> Option<PathBuf> {
     dl_game::GameInstall::discover().ok().map(|g| g.game_vpk())
 }
 
+/// The game's archive around the file `opened`, else the installed one.
+pub fn game_for(opened: &Path) -> Option<PathBuf> {
+    let found = dl_game::guess_game_vpk(opened);
+    // As in `game_pak`.
+    #[cfg(test)]
+    let found = found.filter(|p| held(&super::seams::HOME).is_some() || dl_game::GameInstall::discover().map(|g| g.game_vpk()).ok().as_ref() != Some(p));
+    found
+}
+
 /// Hero code names (`astro`) -> their names in game (`Holliday`), from the game's own text.
 #[tauri::command]
 pub async fn hero_names<R: Runtime>(app: AppHandle<R>) -> Result<BTreeMap<String, String>, AppError> {

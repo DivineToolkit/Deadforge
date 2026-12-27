@@ -146,11 +146,14 @@ mod tests {
         assert_eq!(background(&Sheet::scan(twice).unwrap(), "haze").as_deref(), Some("panorama/images/c_psd.vtex_c"));
     }
 
-    /// With the game installed: every title survives a rebuild byte for byte, and heroes have their parts.
+    /// Every title survives a rebuild byte for byte, and heroes have their parts.
     #[test]
+    #[ignore = "DF_GAME=1: reads the installed game"]
     fn the_real_game_round_trips() {
-        let Some(corpus) = s2_testkit::Corpus::open() else { return };
-        let l = Layers::new(VpkArchive::open(corpus.install().game_vpk()).unwrap(), None);
+        if std::env::var_os("DF_GAME").is_none() {
+            return;
+        }
+        let l = Layers::new(VpkArchive::open(s2_testkit::Corpus::open().expect("the game").install().game_vpk()).unwrap(), None);
         let list = heroes(&l).unwrap();
         for p in list.iter().flat_map(|h| &h.titles) {
             let b = l.read(p).unwrap();

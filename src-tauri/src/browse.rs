@@ -65,7 +65,7 @@ pub(crate) fn open_mod(state: &AppState, path: String, game_path: Option<String>
     let top = state.game.opened(opened)?;
     let base = match game_path.filter(|g| !is_same_file(Path::new(g), opened)) {
         Some(g) => Some(state.game.archive(Path::new(&g)).map_err(|e| format!("game VPK {g}: {e}"))?),
-        None => dl_game::guess_game_vpk(opened).and_then(|g| state.game.archive(&g).ok()),
+        None => extra::game_for(opened).and_then(|g| state.game.archive(&g).ok()),
     };
     let layers = Layers::shared(top, base);
     let result = dl_workspace::search(&layers, "", None, false);
