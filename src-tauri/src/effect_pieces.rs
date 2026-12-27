@@ -1,5 +1,6 @@
 //! Pieces: emitters and effects kept on this computer, to use in any mod. Each is one file with all the effect files of it.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -63,11 +64,12 @@ fn read(file: &Path) -> Result<Saved, String> {
     let bytes = std::fs::read(file).map_err(|e| format!("The saved piece cannot be read: {e}."))?;
     let newer = "A newer version of Deadforge saved this piece.";
     let saved: Saved = serde_json::from_slice(&bytes).map_err(|_| match serde_json::from_slice::<serde_json::Value>(&bytes) {
-        // A whole file of another shape is not a damaged one.
-        Ok(v) if v["format"].as_u64().is_some_and(|f| f > u64::from(FORMAT)) => newer.into(),
-        Ok(v) if v.is_object() => {
-            "An older version of Deadforge saved this piece, and this one cannot read it. Delete it and save the piece again from its effect.".into()
-        }
+        // A whole file of another shape is not a damaged one, and another version may still read it.
+        Ok(v) if v.is_object() => match v["format"].as_u64().map(|f| f.cmp(&u64::from(FORMAT))) {
+            Some(Ordering::Greater) => newer.into(),
+            Some(Ordering::Less) => "An older version of Deadforge saved this piece, and this one cannot read it. Save the piece again from its effect.".into(),
+            _ => "This version of Deadforge cannot read this piece. Its file is whole, so the version that saved it may still read it.".into(),
+        },
         _ => "The file of the piece is damaged, so it cannot be used. Delete it and save the piece again.".to_owned(),
     })?;
     if saved.format > FORMAT {
@@ -306,16 +308,21 @@ mod tests {
         std::fs::create_dir_all(&pieces).unwrap();
         std::fs::write(pieces.join("bad.json"), b"{").unwrap();
         std::fs::write(pieces.join("new.json"), br#"{"format":9,"name":"n","at":1,"picture":null,"files":[]}"#).unwrap();
-        std::fs::write(pieces.join("old.json"), br#"{"format":1,"name":"n"}"#).unwrap();
+        std::fs::write(pieces.join("old.json"), br#"{"format":0,"name":"n"}"#).unwrap();
+        std::fs::write(pieces.join("other.json"), br#"{"format":1,"name":"n","at":1,"picture":null,"files":[{"path":"a"}]}"#).unwrap();
+        std::fs::write(pieces.join("plain.json"), br#"{"name":"n"}"#).unwrap();
         std::fs::write(pieces.join("my_empty.json"), br#"{"format":1,"name":"n","at":1,"picture":null,"files":[]}"#).unwrap();
         let mut list = all(&h);
         list.sort_by_key(|p| p["id"].to_string());
         let fault = |i: usize| list[i]["fault"].as_str().unwrap();
-        assert_eq!((list.len(), &list[1]["name"]), (4, &json!("my empty")));
+        assert_eq!((list.len(), &list[1]["name"]), (6, &json!("my empty")));
         assert!(fault(0).contains("damaged") && fault(1).contains("no effect") && fault(2).contains("newer version"));
         assert!(fault(3).contains("older version"), "{}", fault(3));
+        // Only a lower number is older, and a whole file is never to be thrown away.
+        assert!([4, 5].iter().all(|i| fault(*i).starts_with("This version of Deadforge cannot read")), "{} {}", fault(4), fault(5));
+        assert!((2..6).all(|i| !fault(i).to_lowercase().contains("delete")));
         h.call("piece_delete", json!({ "id": "bad" })).ok();
-        assert_eq!(all(&h).len(), 3);
+        assert_eq!(all(&h).len(), 5);
         let Reply::Err(e) = edit(&h, "effect_edit_borrow", json!({ "path": HAT, "from": "x", "piece": "new" })) else { panic!() };
         assert_eq!(e["said"], "The emitter was not added. A newer version of Deadforge saved this piece.");
     }
