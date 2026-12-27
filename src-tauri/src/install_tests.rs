@@ -2096,6 +2096,34 @@ fn the_watcher_looks_again_after_a_switch() {
     assert_eq!(super::backups::opened_path(s, &open), off);
 }
 
+/// The pack in addons has the changes in it already: read as the mod, it would get them twice.
+#[test]
+fn an_update_of_the_game_goes_under_the_open_mod() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &pak);
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    let shifted = color(&h);
+    let mut watch = super::Watch::default();
+    let mut looks = || [(); 3].map(|()| watch.look(&h.state()));
+    assert_eq!(looks(), [None, None, None]);
+    let game = |text: &[u8]| f.game(vec![(EFFECT.into(), effect([1, 2, 3])), ("a/of_today.txt".into(), text.to_vec())]);
+    game(b"new");
+    assert_eq!(looks(), [None, Some(f.game_vpk()), None]);
+    let read = || super::view(&h.state()).unwrap().current("a/of_today.txt").unwrap().to_vec();
+    assert_eq!((read(), color(&h)), (b"new".to_vec(), shifted.clone()));
+    // The pack is still known as ours.
+    shift(&h);
+    install(&h, "pak05_dir.vpk");
+    assert_eq!((packed_color(&pak), backups(&pak, &[]).len()), (shifted, 1));
+    game(b"newer");
+    assert_eq!(looks(), [None, Some(f.game_vpk()), None]);
+    assert_eq!(read(), b"newer");
+}
+
 /// Writes `bytes` to `p` at step `at` of what comes next.
 fn lands_at(at: usize, p: &Path, bytes: &'static [u8]) -> Steps {
     let (p, mut n) = (p.to_path_buf(), 0);
