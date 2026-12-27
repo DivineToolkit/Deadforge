@@ -18,7 +18,7 @@ import FileThumb from "../components/FileThumb";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { filesToVpk, toFolder } from "../lib/extract";
 import { notedCancel, wasCancelled } from "../lib/jobs";
-import { latest } from "../lib/latest";
+import { latest, listReplies } from "../lib/latest";
 import { reloadedText, withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
 import VpkOverview from "../components/VpkOverview";
@@ -145,7 +145,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   const gameRef = useRef(gameFiles);
   gameRef.current = gameFiles;
   const reqId = useRef(0);
-  const listAsked = useRef(latest()).current;
+  const listAsked = useRef(listReplies()).current;
   // Counts the folders shown: a folder that fails to open leaves the shown one loading.
   const listShown = useRef(latest()).current;
   // The folder last asked for, which may not be shown yet.
@@ -163,7 +163,10 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   // The opened VPK was rewritten on disk (a Blender build, a pack) or the game was updated: show the new files.
   useEffect(() => {
     const un = listen<string>("vpk-changed", (e) => {
-      void loadDir(wanted.current);
+      // The shown folder is read again even while another one is being opened.
+      const clicked = wanted.current;
+      void loadDir(dirRef.current);
+      if (clicked !== dirRef.current) void loadDir(clicked);
       setReloads((n) => n + 1);
       setPreviewVer((v) => v + 1);
       setUndoVer((v) => v + 1);
@@ -194,11 +197,11 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   }, []);
 
   const loadDir = useCallback(async (d: string) => {
-    const current = listAsked();
+    const request = listAsked();
     wanted.current = d;
     try {
       const list = (await editCall("list_dir", { dir: d, game: gameRef.current })) as DirResult;
-      if (!current()) return;
+      if (!request.apply(d === dirRef.current)) return;
       setListing(list);
       if (d !== dirRef.current) setFocused(null);
       setDir(d);
@@ -212,7 +215,7 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
         .then((x) => stillShown() && setSamples(x))
         .catch(() => {});
     } catch (e) {
-      if (!current()) return;
+      if (!request.latest()) return;
       wanted.current = dirRef.current;
       setStatus(`Error: ${e}`);
     }
