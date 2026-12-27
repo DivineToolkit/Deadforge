@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { call, showError } from "../lib/call";
 import { editCall } from "../lib/editCall";
 import { confirm } from "@tauri-apps/plugin-dialog";
@@ -21,6 +22,7 @@ export const openSite = (id: string) => call("open_link", { which: id }).catch((
 export default function SideTools({ opened, epoch, openVpk }: { opened: Opened | null; epoch: number; openVpk: (path?: string) => void }) {
   const st = useEditState(epoch);
   const next = useUndoPeek();
+  const [packing, setPacking] = useState(false);
   const base = opened ? fileName(opened.path).replace(/(_dir)?\.(vpk|zip)$/i, "") : "mod";
   const recent = recentVpks().filter((r) => r.path !== opened?.path);
   const opens = (): MenuItem[] => [
@@ -28,10 +30,13 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
     ...(recent.length ? (["line", { title: "Opened before" }] as MenuItem[]) : []),
     ...recent.slice(0, 6).map((r) => ({ label: r.path.split(/[\\/]/).slice(-2).join(" / "), run: () => openVpk(r.path) })),
   ];
-  const pack = (onlyEdits: boolean, omitBundledMedia = false) =>
-    toVpk(onlyEdits ? `${base}_changes` : omitBundledMedia ? `${base}_swap` : base,
+  // The button is off while a pack runs: a second one could write the same file.
+  const pack = (onlyEdits: boolean, omitBundledMedia = false) => {
+    setPacking(true);
+    return toVpk(onlyEdits ? `${base}_changes` : omitBundledMedia ? `${base}_swap` : base,
       // As on the pages: the save check and the question about effects that never play.
-      (output) => editCall<VpkOut>("pack_vpk", { output, onlyEdits, omitBundledMedia }));
+      (output) => editCall<VpkOut>("pack_vpk", { output, onlyEdits, omitBundledMedia })).finally(() => setPacking(false));
+  };
   const packSwap = async () => {
     const ok = await confirm(
       "Leave out this mod's own voicelines and UI images (icons, portraits, store art) wherever the game has a file of the same name?\n\nOther mods, or the game, then supply them. Images and voicelines you edited here, and files with new names, stay in.",
@@ -65,8 +70,8 @@ export default function SideTools({ opened, epoch, openVpk }: { opened: Opened |
           <ChevronDown size={14} />
         </button>
       </div>
-      <button disabled={!opened} onClick={(e) => openMenu(e, outs())} title={opened ? "Save the mod, or only your changes, as a VPK" : "Open a VPK first"}>
-        <PackagePlus size={14} /> <span>Extract to VPK…</span>
+      <button disabled={!opened || packing} onClick={(e) => openMenu(e, outs())} title={opened ? "Save the mod, or only your changes, as a VPK" : "Open a VPK first"}>
+        <PackagePlus size={14} /> <span>{packing ? "Writing…" : "Extract to VPK…"}</span>
       </button>
       <div className="side-undo">
         <button disabled={!next.undo && !st?.undo} onClick={() => ask("undo")} title="Undo (Ctrl+Z)">
