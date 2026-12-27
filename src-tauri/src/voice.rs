@@ -1,11 +1,16 @@
-//! Voice lines: listing, playing and replacing them.
+//! The Voicelines page's commands, and the voice edits kept until packed. The work is in `dl_voice`.
 
-use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
+use dl_voice::{EventsMap, Prepared, Rebuilt, VoiceFilter, VoiceIndex, VoiceInfo, VoicePage};
 use dl_workspace::Kind;
 use s2_vpk::Layers;
 use serde::Serialize;
+use std::path::Path;
 use std::sync::Arc;
-use tauri::State;
+use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::{AppHandle, Manager, Runtime, State};
+
+use super::error::AppError;
+use super::jobs::{self, run_blocking, Progress};
 
 #[cfg(test)]
 use super::seams;
@@ -13,8 +18,16 @@ use super::{ability_data, held, open_archive, saves, select, view, AppState, Edi
 
 const NO_VOICE: &str = "voicelines not loaded";
 
+/// Runs `f` off the threads that answer the page.
+async fn with<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    f: impl FnOnce(&State<AppState>) -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    run_blocking(move || f(&app.state())).await
+}
+
 /// The voicelines the page lists.
-fn shown_voices(state: &AppState) -> Result<Arc<VoiceIndex>, String> {
+fn shown_voices(state: &AppState) -> Result<Arc<VoiceIndex>, AppError> {
     held(&state.voice).as_ref().and_then(|v| v.shown.clone()).ok_or_else(|| NO_VOICE.into())
 }
 
@@ -34,28 +47,10 @@ pub(crate) fn clear_voice(state: &AppState) {
     *held(&state.voice_events_map) = None;
 }
 
-#[derive(Serialize)]
-pub(crate) struct VoiceInfo {
-    /// Filter choices for the lines currently in scope.
-    facets: Facets,
-    /// Every playable hero that has voice events, to pick more from.
-    pub(crate) all_heroes: Vec<Facet>,
-    /// The other speakers: shopkeeper, announcers, lines without a hero.
-    pub(crate) others: Vec<Facet>,
-    /// Heroes in scope; `None` = all (the opened VPK is the game itself).
-    pub(crate) scope: Option<Vec<String>>,
-    /// Heroes found from the opened VPK's own files.
-    pub(crate) detected: Vec<String>,
-}
-
-fn voice_info(state: &State<AppState>) -> Result<VoiceInfo, String> {
-    let Voices { full, shown: Some(idx), scope } = held(&state.voice).clone().ok_or(NO_VOICE)? else { return Err(NO_VOICE.into()) };
-    let vpk = open_archive(state)?;
-    let playable = playable(state, full.heroes());
-    let detected = if vpk.has_base() { speakers_in(&vpk, &full, &playable) } else { Vec::new() };
-    let scope = if vpk.has_base() { Some(scope.unwrap_or(detected.clone())) } else { None };
-    let (all_heroes, others) = full.facets().heroes.into_iter().partition(|h| playable.contains(&h.id));
-    Ok(VoiceInfo { facets: idx.facets(), all_heroes, others, scope, detected })
+fn voice_info(state: &State<AppState>) -> Result<VoiceInfo, AppError> {
+    let Voices { full, shown: Some(shown), scope } = held(&state.voice).clone().ok_or(NO_VOICE)? else { return Err(NO_VOICE.into()) };
+    let layers = open_archive(state)?;
+    Ok(VoiceInfo::new(&full, &shown, scope, &playable(state, full.heroes()), &layers))
 }
 
 /// Those of `heroes` the hero select screen shows; all of them when it cannot be read.
@@ -64,75 +59,66 @@ pub(crate) fn playable(state: &State<AppState>, heroes: Vec<String>) -> Vec<Stri
     heroes.into_iter().filter(|h| known.is_empty() || known.contains(h)).collect()
 }
 
-/// Whose voicelines a mod has: heroes named in its paths, and other speakers it has clips of.
-fn speakers_in(vpk: &Layers, full: &VoiceIndex, playable: &[String]) -> Vec<String> {
-    let mut found = dl_voice::detect_heroes(vpk.top().entries().iter().map(|e| e.path()), &full.heroes());
-    let more = full.other_speakers(playable, |c| vpk.top().get(c).is_some());
-    found.extend(more.into_iter().filter(|s| !found.contains(s)).collect::<Vec<_>>());
-    found
-}
-
 /// Build (or reuse) the voiceline index. A mod VPK shows voicelines only for the
 /// heroes it is for (found from its files; changeable with `voice_set_scope`).
-#[tauri::command(async)]
-pub(crate) fn voice_open(state: State<AppState>) -> Result<VoiceInfo, String> {
-    if shown_voices(&state).is_err() {
-        let vpk = open_archive(&state)?;
-        let full = Arc::new(VoiceIndex::build(&vpk).map_err(|e| e.to_string())?);
-        let shown = if vpk.has_base() {
-            let det = speakers_in(&vpk, &full, &playable(&state, full.heroes()));
-            Arc::new(full.only_heroes(&det))
-        } else {
-            full.clone()
-        };
-        if !keep_voices(&state, &vpk, Voices { full, shown: Some(shown), scope: None }) {
-            return Err("The opened files changed while the voicelines were read. Open the page again.".into());
-        }
+#[tauri::command]
+pub(crate) async fn voice_open<R: Runtime>(app: AppHandle<R>) -> Result<VoiceInfo, AppError> {
+    let is_read = {
+        let state = app.state::<AppState>();
+        open_archive(&state)?;
+        shown_voices(&state).is_ok()
+    };
+    if is_read {
+        return with(app, voice_info).await;
     }
-    voice_info(&state)
+    jobs::run(app, "voice_open", |state, job| {
+        read_voices(state, job)?;
+        voice_info(state)
+    })
+    .await
+}
+
+fn read_voices(state: &State<AppState>, job: &dyn Progress) -> Result<(), AppError> {
+    let layers = open_archive(state)?;
+    let full = Arc::new(VoiceIndex::build_telling(&layers, |done, total, file| job.go_on(done, total, file))?);
+    let shown = full.shown_for(&layers, &playable(state, full.heroes()));
+    if !keep_voices(state, &layers, Voices { full, shown: Some(shown), scope: None }) {
+        return Err("The opened files changed while the voicelines were read. Open the page again.".into());
+    }
+    Ok(())
 }
 
 /// Choose which heroes' voicelines are shown (mod VPKs only).
 #[tauri::command]
-pub(crate) fn voice_set_scope(heroes: Vec<String>, state: State<AppState>) -> Result<VoiceInfo, String> {
-    {
-        let mut voice = held(&state.voice);
-        let v = voice.as_mut().ok_or(NO_VOICE)?;
-        v.shown = Some(Arc::new(v.full.only_heroes(&heroes)));
-        v.scope = Some(heroes);
-    }
-    voice_info(&state)
-}
-
-#[derive(Serialize)]
-pub(crate) struct VoicePage {
-    pub(crate) matches: usize,
-    pub(crate) rows: Vec<VoiceLine>,
+pub(crate) async fn voice_set_scope<R: Runtime>(app: AppHandle<R>, heroes: Vec<String>) -> Result<VoiceInfo, AppError> {
+    with(app, move |state| {
+        {
+            let mut voice = held(&state.voice);
+            let v = voice.as_mut().ok_or(NO_VOICE)?;
+            v.shown = Some(Arc::new(v.full.only_heroes(&heroes)));
+            v.scope = Some(heroes);
+        }
+        voice_info(state)
+    })
+    .await
 }
 
 /// One page of voice events that pass the filter.
 #[tauri::command]
-pub(crate) fn voice_search(filter: VoiceFilter, offset: usize, limit: usize, state: State<AppState>) -> Result<VoicePage, String> {
-    let idx = shown_voices(&state)?;
-    let filter = with_edit_sets(filter, &state);
-    let mut matches = 0usize;
-    let mut rows = Vec::new();
-    for l in idx.search(&filter) {
-        if matches >= offset && rows.len() < limit.min(1000) {
-            rows.push(l.clone());
-        }
-        matches += 1;
-    }
-    Ok(VoicePage { matches, rows })
+pub(crate) async fn voice_search<R: Runtime>(app: AppHandle<R>, filter: VoiceFilter, offset: usize, limit: usize) -> Result<VoicePage, AppError> {
+    with(app, move |state| Ok(shown_voices(state)?.page(&with_edit_sets(filter, state), offset, limit))).await
 }
 
 /// MP3 bytes of one clip (`.vsnd_c` path from a voice row), for an `<audio>` element.
 /// Plays the user's replacement if there is one.
-#[tauri::command(async)]
-pub(crate) fn voice_audio(clip: String, state: State<AppState>) -> Result<tauri::ipc::Response, String> {
-    let bytes = view(&state)?.current(&clip).map_err(|e| format!("{clip}: {e}"))?;
-    let mp3 = dl_voice::clip_mp3(&bytes).map_err(|e| format!("{clip}: {e}"))?;
-    Ok(tauri::ipc::Response::new(mp3))
+#[tauri::command]
+pub(crate) async fn voice_audio<R: Runtime>(app: AppHandle<R>, clip: String) -> Result<Response, AppError> {
+    with(app, move |state| Ok(Response::new(mp3_of(state, &clip)?))).await
+}
+
+fn mp3_of(state: &AppState, clip: &str) -> Result<Vec<u8>, String> {
+    let bytes = view(state)?.current(clip).map_err(|e| format!("{clip}: {e}"))?;
+    dl_voice::clip_mp3(&bytes).map_err(|e| format!("{clip}: {e}"))
 }
 
 /// Which events files name each clip, built once for these archives.
@@ -148,44 +134,30 @@ pub(crate) fn events_map(state: &AppState, layers: &Arc<Layers>) -> Arc<EventsMa
 
 pub(crate) type Clips = std::collections::BTreeSet<String>;
 
-/// Rebuilds one events file from its original bytes with every voice edit in `e`, so each event's `vsnd_duration`
-/// is its clips' length; a file that comes out unchanged is not kept.
-fn rebuild_events(e: &mut Edits, layers: &Layers, file: &str) -> Result<(), String> {
-    let original = layers.read(file).map_err(|err| format!("{file}: {err}"))?;
-    let read = |p: &str| if layers.contains(p) { layers.read(p).map(Some).map_err(|err| err.to_string()) } else { Ok(None) };
-    let rebuilt = dl_voice::update_durations(&original, &*e.voice_edits, &read).map_err(|err| format!("{file}: {err}"))?;
-    match rebuilt {
-        Some(bytes) => {
-            e.voice_events.insert(file.to_string(), bytes.into());
+/// Keeps the rebuilt events files, so each event's `vsnd_duration` is its clips' length; one that is as the
+/// original is not kept.
+fn put_events(e: &mut Edits, files: Rebuilt) {
+    for (file, now) in files {
+        match now {
+            Some(bytes) => drop(e.voice_events.insert(file, bytes.into())),
+            None if e.voice_events.contains_key(&file) => drop(e.voice_events.remove(&file)),
+            None => {}
         }
-        None if e.voice_events.contains_key(file) => {
-            e.voice_events.remove(file);
-        }
-        None => {}
     }
-    Ok(())
 }
 
 /// Rebuilds the events files that name any of `clips`; refuses when one of them cannot be read or rebuilt.
 pub(crate) fn sync_voice_events(e: &mut Edits, layers: &Layers, map: &EventsMap, clips: &Clips) -> Result<(), String> {
-    if let Some(u) = map.unreadable_naming(clips).next() {
-        let (of, how) =
-            if layers.top().get(&u.file).is_some() { ("the open mod", " Repair that file in the mod, then try again.") } else { ("the game's files", "") };
-        return Err(format!("{} in {of} is broken, so this voice change cannot be made. Nothing was changed.{how} ({})", u.file, u.why));
-    }
-    map.files_naming(clips).into_iter().try_for_each(|file| rebuild_events(e, layers, file))
+    let files = map.follow(layers, clips, &*e.voice_edits).map_err(|e| e.to_string())?;
+    put_events(e, files);
+    Ok(())
 }
 
 /// The same for taking edits back, which nothing may stop: a file that cannot be rebuilt goes back to the original.
 /// Returns those files.
 pub(crate) fn follow_voice_events(e: &mut Edits, layers: &Layers, map: &EventsMap, clips: &Clips) -> Vec<String> {
-    let mut left: Vec<String> = map.unreadable_naming(clips).map(|u| u.file.clone()).collect();
-    left.extend(map.files_naming(clips).into_iter().filter(|f| rebuild_events(e, layers, f).is_err()).map(str::to_string));
-    for f in &left {
-        if e.voice_events.contains_key(f) {
-            e.voice_events.remove(f);
-        }
-    }
+    let (files, left) = map.follow_back(layers, clips, &*e.voice_edits);
+    put_events(e, files);
     left
 }
 
@@ -262,40 +234,65 @@ pub(crate) struct ReplaceInfo {
 /// Replace clips with the user's sound file (MP3, WAV, OGG, FLAC or M4A).
 /// Give every take of a line to make the whole line say the new audio. Each
 /// clip being replaced is the template for its new `.vsnd_c`. All or nothing.
-#[tauri::command(async)]
-pub(crate) fn voice_replace(clips: Vec<String>, audio_path: String, state: State<AppState>) -> Result<ReplaceInfo, String> {
+#[tauri::command]
+pub(crate) async fn voice_replace<R: Runtime>(app: AppHandle<R>, clips: Vec<String>, audio_path: String) -> Result<ReplaceInfo, AppError> {
+    with(app, move |state| replace(state, clips, &audio_path)).await
+}
+
+fn replace(state: &State<AppState>, clips: Vec<String>, audio_path: &str) -> Result<ReplaceInfo, AppError> {
     if clips.is_empty() {
         return Err("no clip to replace".into());
     }
     let of = state.mod_no();
-    let audio = dl_voice::load_audio(std::path::Path::new(&audio_path)).map_err(|e| e.to_string())?;
-    let mut minted = Vec::with_capacity(clips.len());
-    let mut last = None;
-    let v = view(&state)?;
-    for clip in clips {
-        // The clip as it stands now is the template.
-        let donor = v.upto(Kind::Voice, &clip).map_err(|e| format!("{clip}: {e}"))?;
-        let (compiled, info) = dl_voice::mint_clip(&donor, &audio).map_err(|e| format!("{clip}: {e}"))?;
-        last = Some(info);
-        minted.push((clip, compiled));
-    }
-    let changed = minted.iter().map(|(c, _)| c.clone()).collect();
-    write_voice(&state, of, &changed, false, |e| {
-        for (clip, compiled) in minted {
-            e.voice_muted.remove(&clip);
-            e.voice_edits.insert(clip, compiled.into());
+    let audio = [dl_voice::load_audio(Path::new(audio_path))?];
+    let v = view(state)?;
+    // Each clip as it stands now is the template.
+    let plan = clips.into_iter().map(|c| (c, 0)).collect();
+    let made = dl_voice::mint_plan(plan, &audio, |c| v.upto(Kind::Voice, c), |done, total, clip| ().go_on(done, total, clip))?;
+    keep_clips(state, of, made.clips, false)?;
+    let info = made.last.ok_or("no clip to replace")?;
+    Ok(ReplaceInfo { duration: info.duration, rate: info.rate, channels: info.channels, reencoded: audio[0].reencoded })
+}
+
+/// Keeps the new files of clips, silent ones or the user's own sounds. Returns how many there are.
+fn keep_clips(state: &AppState, of: u64, clips: dl_voice::NewClips, is_silent: bool) -> Result<usize, String> {
+    let n = clips.len();
+    let changed = clips.iter().map(|(c, _)| c.clone()).collect();
+    write_voice(state, of, &changed, false, |e| {
+        for (clip, bytes) in clips {
+            if is_silent {
+                e.voice_muted.insert(clip.clone());
+            } else {
+                e.voice_muted.remove(&clip);
+            }
+            e.voice_edits.insert(clip, bytes.into());
         }
     })?;
-    let info = last.ok_or("no clip to replace")?;
-    Ok(ReplaceInfo { duration: info.duration, rate: info.rate, channels: info.channels, reencoded: audio.reencoded })
+    Ok(n)
 }
 
 /// Undo a replacement or a mute.
-#[tauri::command(async)]
-pub(crate) fn voice_revert(clip: String, state: State<AppState>) -> Result<(), String> {
-    write_voice(&state, state.mod_no(), &[clip.clone()].into(), true, |e| {
-        e.voice_edits.remove(&clip);
-        e.voice_muted.remove(&clip);
+#[tauri::command]
+pub(crate) async fn voice_revert<R: Runtime>(app: AppHandle<R>, clip: String) -> Result<(), AppError> {
+    with(app, move |state| {
+        put_back(state, state.mod_no(), vec![clip])?;
+        Ok(())
+    })
+    .await
+}
+
+/// Puts clips back to the original. Returns how many were edited.
+fn put_back(state: &AppState, of: u64, clips: Vec<String>) -> Result<usize, String> {
+    let changed = clips.iter().cloned().collect();
+    write_voice(state, of, &changed, true, |e| {
+        let mut n = 0;
+        for c in clips {
+            e.voice_muted.remove(&c);
+            if e.voice_edits.remove(&c).is_some() {
+                n += 1;
+            }
+        }
+        n
     })
 }
 
@@ -313,54 +310,61 @@ pub(crate) fn voice_edits(state: State<AppState>) -> Vec<EditInfo> {
     e.voice_edits.keys().map(|c| EditInfo { clip: c.clone(), muted: e.voice_muted.contains(c) }).collect()
 }
 
-/// Make clips silent (`mute`), or take the silence off again. Unmuting leaves
-/// clips that hold the user's own audio alone. Returns how many changed.
-fn set_muted(of: u64, clips: Vec<String>, mute: bool, state: &State<AppState>) -> Result<usize, String> {
-    if !mute {
-        let changed = clips.iter().cloned().collect();
-        return write_voice(state, of, &changed, true, |e| {
-            let mut n = 0;
-            for c in clips {
-                if e.voice_muted.remove(&c) {
-                    e.voice_edits.remove(&c);
-                    n += 1;
-                }
+/// Takes the silence off clips; those that hold the user's own audio are left alone. Returns how many changed.
+fn unmute(state: &AppState, of: u64, clips: Vec<String>) -> Result<usize, String> {
+    let changed = clips.iter().cloned().collect();
+    write_voice(state, of, &changed, true, |e| {
+        let mut n = 0;
+        for c in clips {
+            if e.voice_muted.remove(&c) {
+                e.voice_edits.remove(&c);
+                n += 1;
             }
-            n
-        });
-    }
-    let vpk = open_archive(state)?;
-    let already = state.edits().voice_muted;
-    let mut minted = Vec::new();
-    for clip in clips.into_iter().filter(|c| !already.contains(c)) {
-        // Template from the VPK's own clip, so muting a replaced clip works too.
-        let donor = vpk.read(&clip).map_err(|e| format!("{clip}: {e}"))?;
-        let silent = dl_voice::mint_silent(&donor).map_err(|e| format!("{clip}: {e}"))?;
-        minted.push((clip, silent));
-    }
-    let n = minted.len();
-    let changed = minted.iter().map(|(c, _)| c.clone()).collect();
-    write_voice(state, of, &changed, false, |e| {
-        for (clip, b) in minted {
-            e.voice_muted.insert(clip.clone());
-            e.voice_edits.insert(clip, b.into());
         }
-    })?;
-    Ok(n)
+        n
+    })
+}
+
+/// Makes clips silent. Returns how many changed.
+fn mute(state: &State<AppState>, job: &dyn Progress, of: u64, mut clips: Vec<String>) -> Result<usize, AppError> {
+    let layers = open_archive(state)?;
+    let already = state.edits().voice_muted;
+    clips.retain(|c| !already.contains(c));
+    // The VPK's own clip is the template, so muting a replaced clip works too.
+    let made = dl_voice::mint_silence(clips, |c| layers.read(c), |done, total, clip| job.go_on(done, total, clip))?;
+    Ok(keep_clips(state, of, made, true)?)
 }
 
 /// Mute or unmute the given clips (one line, or one take).
-#[tauri::command(async)]
-pub(crate) fn voice_mute_clips(clips: Vec<String>, mute: bool, state: State<AppState>) -> Result<usize, String> {
-    set_muted(state.mod_no(), clips, mute, &state)
+#[tauri::command]
+pub(crate) async fn voice_mute_clips<R: Runtime>(app: AppHandle<R>, clips: Vec<String>, mute: bool) -> Result<usize, AppError> {
+    with(app, move |state| {
+        let of = state.mod_no();
+        if mute {
+            self::mute(state, &(), of, clips)
+        } else {
+            Ok(unmute(state, of, clips)?)
+        }
+    })
+    .await
 }
 
 /// Mute or unmute every clip of every line that passes the filter (a whole tree branch).
-#[tauri::command(async)]
-pub(crate) fn voice_mute_matching(filter: VoiceFilter, mute: bool, state: State<AppState>) -> Result<usize, String> {
-    let of = state.mod_no();
-    let idx = shown_voices(&state)?;
-    set_muted(of, idx.clips_matching(&with_edit_sets(filter, &state)), mute, &state)
+#[tauri::command]
+pub(crate) async fn voice_mute_matching<R: Runtime>(app: AppHandle<R>, filter: VoiceFilter, mute: bool) -> Result<usize, AppError> {
+    if !mute {
+        return with(app, move |state| Ok(unmute(state, state.mod_no(), clips_matching(state, filter)?)?)).await;
+    }
+    jobs::run(app, "voice_mute", move |state, job| {
+        let of = state.mod_no();
+        self::mute(state, job, of, clips_matching(state, filter)?)
+    })
+    .await
+}
+
+/// Every clip of the lines that pass the filter.
+fn clips_matching(state: &State<AppState>, filter: VoiceFilter) -> Result<Vec<String>, AppError> {
+    Ok(shown_voices(state)?.clips_matching(&with_edit_sets(filter, state)))
 }
 
 /// The filter, with the edited/muted clip sets its `edited` field looks at.
@@ -377,12 +381,17 @@ fn with_edit_sets(mut f: VoiceFilter, state: &State<AppState>) -> VoiceFilter {
 /// path) to a temp file and return that path. Body = the file; header `x-ext`
 /// = its extension. Drops older than an hour are cleaned up on the way.
 #[tauri::command]
-pub(crate) fn voice_stage_file(request: tauri::ipc::Request<'_>) -> Result<String, String> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+pub(crate) async fn voice_stage_file(request: Request<'_>) -> Result<String, AppError> {
+    let InvokeBody::Raw(bytes) = request.body() else {
         return Err("expected the file's bytes".into());
     };
     let ext: String =
         request.headers().get("x-ext").and_then(|v| v.to_str().ok()).unwrap_or("bin").chars().filter(char::is_ascii_alphanumeric).take(5).collect();
+    let bytes = bytes.clone();
+    run_blocking(move || stage(&ext, &bytes)).await
+}
+
+fn stage(ext: &str, bytes: &[u8]) -> Result<String, String> {
     let dir = std::env::temp_dir().join("deadlock-tool-drops");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     if let Ok(rd) = std::fs::read_dir(&dir) {
@@ -394,28 +403,19 @@ pub(crate) fn voice_stage_file(request: tauri::ipc::Request<'_>) -> Result<Strin
         }
     }
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let path = dir.join(format!("drop-{n}.{}", if ext.is_empty() { "bin" } else { &ext }));
+    let path = dir.join(format!("drop-{n}.{}", if ext.is_empty() { "bin" } else { ext }));
     std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path.to_string_lossy().into_owned())
 }
 
 /// Put every edit of the lines that pass the filter back to the original (a whole tree branch).
-#[tauri::command(async)]
-pub(crate) fn voice_revert_matching(filter: VoiceFilter, state: State<AppState>) -> Result<usize, String> {
-    let of = state.mod_no();
-    let idx = shown_voices(&state)?;
-    let clips = idx.clips_matching(&with_edit_sets(filter, &state));
-    let changed = clips.iter().cloned().collect();
-    write_voice(&state, of, &changed, true, |e| {
-        let mut n = 0;
-        for c in clips {
-            e.voice_muted.remove(&c);
-            if e.voice_edits.remove(&c).is_some() {
-                n += 1;
-            }
-        }
-        n
+#[tauri::command]
+pub(crate) async fn voice_revert_matching<R: Runtime>(app: AppHandle<R>, filter: VoiceFilter) -> Result<usize, AppError> {
+    with(app, move |state| {
+        let of = state.mod_no();
+        Ok(put_back(state, of, clips_matching(state, filter)?)?)
     })
+    .await
 }
 
 #[derive(Serialize)]
@@ -436,13 +436,23 @@ pub(crate) fn is_zero(n: &usize) -> bool {
 /// Replace many clips from several sound files at once: the files are dealt out
 /// in shuffled order so each is used about equally and a line's takes differ.
 /// `clips` = the takes of one line; else every line that passes `filter`.
-#[tauri::command(async)]
-pub(crate) fn voice_replace_spread(
+#[tauri::command]
+pub(crate) async fn voice_replace_spread<R: Runtime>(
+    app: AppHandle<R>,
     clips: Option<Vec<String>>,
     filter: Option<VoiceFilter>,
     audio_paths: Vec<String>,
-    state: State<AppState>,
-) -> Result<SpreadInfo, String> {
+) -> Result<SpreadInfo, AppError> {
+    jobs::run(app, "voice_replace", move |state, job| spread(state, job, clips, filter, &audio_paths)).await
+}
+
+fn spread(
+    state: &State<AppState>,
+    job: &dyn Progress,
+    clips: Option<Vec<String>>,
+    filter: Option<VoiceFilter>,
+    audio_paths: &[String],
+) -> Result<SpreadInfo, AppError> {
     if audio_paths.is_empty() {
         return Err("no sound files".into());
     }
@@ -450,42 +460,27 @@ pub(crate) fn voice_replace_spread(
     let lines: Vec<Vec<String>> = match (clips, filter) {
         (Some(c), _) => vec![c],
         (None, Some(f)) => {
-            let idx = shown_voices(&state)?;
-            let f = with_edit_sets(f, &state);
-            idx.lines_matching(&f).into_iter().map(|l| l.clips.clone()).collect()
+            let f = with_edit_sets(f, state);
+            shown_voices(state)?.lines_matching(&f).into_iter().map(|l| l.clips.clone()).collect()
         }
         (None, None) => return Err("nothing to replace".into()),
     };
-    let mut mp3s = Vec::with_capacity(audio_paths.len());
-    for p in &audio_paths {
-        let m = dl_voice::load_audio(std::path::Path::new(p)).map_err(|e| format!("{p}: {e}"))?;
-        mp3s.push(m);
-    }
-    let seed = spread_seed();
-    let plan = dl_voice::spread_files(&lines, mp3s.len(), seed);
+    let load = |p: &String| -> Result<Prepared, AppError> {
+        // How many clips there are is known after the sounds.
+        job.go_on(0, 0, p)?;
+        Ok(dl_voice::load_audio(Path::new(p)).map_err(|e| format!("{p}: {e}"))?)
+    };
+    let audio = audio_paths.iter().map(load).collect::<Result<Vec<_>, _>>()?;
+    let plan = dl_voice::spread_files(&lines, audio.len(), spread_seed());
     if plan.is_empty() {
         return Err("those lines have no clips".into());
     }
-    let vpk = open_archive(&state)?;
-    let mut minted = Vec::with_capacity(plan.len());
-    let mut uses = vec![0usize; mp3s.len()];
-    for (clip, f) in plan {
-        // the VPK's own clip is the template, so a branch can be re-dealt any number of times
-        let donor = vpk.read(&clip).map_err(|e| format!("{clip}: {e}"))?;
-        let (b, _) = dl_voice::mint_clip(&donor, &mp3s[f]).map_err(|e| format!("{clip}: {e}"))?;
-        uses[f] += 1;
-        minted.push((clip, b));
-    }
-    let n = minted.len();
-    let changed = minted.iter().map(|(c, _)| c.clone()).collect();
-    write_voice(&state, of, &changed, false, |e| {
-        for (clip, b) in minted {
-            e.voice_muted.remove(&clip);
-            e.voice_edits.insert(clip, b.into());
-        }
-    })?;
-    let reencoded = mp3s.iter().filter(|m| m.reencoded).count();
-    Ok(SpreadInfo { clips: n, files: mp3s.len(), max_uses: uses.into_iter().max().unwrap_or(0), reencoded })
+    let layers = open_archive(state)?;
+    // The VPK's own clip is the template, so a branch can be re-dealt any number of times.
+    let made = dl_voice::mint_plan(plan, &audio, |c| layers.read(c), |done, total, clip| job.go_on(done, total, clip))?;
+    let clips = keep_clips(state, of, made.clips, false)?;
+    let reencoded = audio.iter().filter(|a| a.reencoded).count();
+    Ok(SpreadInfo { clips, files: audio.len(), max_uses: made.max_uses, reencoded })
 }
 
 /// The shuffle seed of `voice_replace_spread`: the clock.
@@ -499,17 +494,18 @@ pub(crate) fn spread_seed() -> u64 {
 
 /// The lines that pass the filter, as groups (power1, power2, ..., kill, ...) and topics.
 #[tauri::command]
-pub(crate) fn voice_tree(filter: VoiceFilter, state: State<AppState>) -> Result<Vec<dl_voice::TreeGroup>, String> {
-    let idx = shown_voices(&state)?;
-    Ok(idx.tree(&with_edit_sets(filter, &state)))
+pub(crate) async fn voice_tree<R: Runtime>(app: AppHandle<R>, filter: VoiceFilter) -> Result<Vec<dl_voice::TreeGroup>, AppError> {
+    with(app, move |state| Ok(shown_voices(state)?.tree(&with_edit_sets(filter, state)))).await
 }
 
 /// Save a clip's audio (the replacement if there is one) as an `.mp3` file.
-#[tauri::command(async)]
-pub(crate) fn voice_save_clip(clip: String, out_path: String, state: State<AppState>) -> Result<(), String> {
-    let bytes = view(&state)?.current(&clip).map_err(|e| format!("{clip}: {e}"))?;
-    let mp3 = dl_voice::clip_mp3(&bytes).map_err(|e| format!("{clip}: {e}"))?;
-    std::fs::write(&out_path, mp3).map_err(|e| format!("{out_path}: {e}"))
+#[tauri::command]
+pub(crate) async fn voice_save_clip<R: Runtime>(app: AppHandle<R>, clip: String, out_path: String) -> Result<(), AppError> {
+    with(app, move |state| {
+        let mp3 = mp3_of(state, &clip)?;
+        std::fs::write(&out_path, mp3).map_err(|e| AppError::internal(format!("{out_path}: {e}")))
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -520,6 +516,8 @@ mod tests {
     use dl_voice::testdata::{clip, events, wav};
     use s2_kv3::Value as V;
     use serde_json::{json, Value};
+    use std::sync::Mutex;
+    use tauri::Listener;
 
     const A1: &str = "sounds/vo/a/power_01.vsnd_c";
     const A2: &str = "sounds/vo/a/power_02.vsnd_c";
@@ -734,5 +732,83 @@ mod tests {
         assert_eq!(ends(&[("x-ext", "../M4a.exe")]), "M4aex", "only letters and digits, five at most");
         assert_eq!((ends(&[("x-ext", "..")]), ends(&[])), ("bin".into(), "bin".into()));
         assert!(matches!(h.call("voice_stage_file", json!({})), Reply::Err(e) if e == "expected the file's bytes"));
+    }
+
+    /// Calls `cmd` and gives its reply and the `job` events; with `cancel` the page cancels at the first.
+    fn job_of(h: &Harness, cmd: &str, args: Value, cancel: bool) -> (Reply, Vec<Value>) {
+        let events: Arc<Mutex<Vec<Value>>> = Arc::default();
+        let (sink, app) = (events.clone(), h.window());
+        let id = h.window().listen_any("job", move |e| {
+            let e: Value = serde_json::from_str(e.payload()).unwrap();
+            if cancel {
+                app.state::<jobs::Jobs>().cancel(e["id"].as_u64().unwrap());
+            }
+            held(&sink).push(e);
+        });
+        let reply = h.call(cmd, args);
+        h.window().unlisten(id);
+        let events = std::mem::take(&mut *held(&events));
+        (reply, events)
+    }
+
+    /// The kind of a job, how far it came and how it ended.
+    fn ended(events: &[Value]) -> (&str, u64, u64, &str) {
+        let e = events.last().unwrap();
+        (e["kind"].as_str().unwrap(), e["done"].as_u64().unwrap(), e["total"].as_u64().unwrap(), e["outcome"].as_str().unwrap())
+    }
+
+    #[test]
+    fn long_work_is_a_job_that_can_be_stopped() {
+        let (f, h) = opened();
+        let (r, events) = job_of(&h, "voice_open", json!({}), true);
+        assert_eq!((error(r).as_str(), ended(&events)), ("Cancelled.", ("voice_open", 0, 3, "cancelled")));
+        assert!(held(&h.state().voice).is_none());
+        let (r, events) = job_of(&h, "voice_open", json!({}), false);
+        assert_eq!((r.ok()["facets"]["total"].as_u64(), ended(&events)), (Some(2), ("voice_open", 3, 3, "done")));
+        assert!(job_of(&h, "voice_open", json!({}), false).1.is_empty(), "read already");
+
+        let before = h.state().edits();
+        let mute = json!({ "filter": {}, "mute": true });
+        let deal = json!({ "filter": {}, "audioPaths": [sound(&f, "tone.wav", 4410)] });
+        let (r, events) = job_of(&h, "voice_mute_matching", mute.clone(), true);
+        assert_eq!((error(r).as_str(), ended(&events)), ("Cancelled.", ("voice_mute", 0, 3, "cancelled")));
+        let (r, events) = job_of(&h, "voice_replace_spread", deal.clone(), true);
+        assert_eq!((error(r).as_str(), ended(&events)), ("Cancelled.", ("voice_replace", 0, 0, "cancelled")));
+        assert!(h.state().edits().same_as(&before));
+
+        let (r, events) = job_of(&h, "voice_mute_matching", mute, false);
+        assert_eq!((r.ok(), ended(&events)), (&json!(3), ("voice_mute", 3, 3, "done")));
+        let (r, events) = job_of(&h, "voice_replace_spread", deal, false);
+        assert_eq!((r.ok()["clips"].as_u64(), ended(&events)), (Some(3), ("voice_replace", 3, 3, "done")));
+        let unmute = json!({ "filter": {}, "mute": false });
+        assert!(job_of(&h, "voice_mute_matching", unmute, false).1.is_empty(), "taking silence off is quick");
+    }
+
+    /// Stops the work when this many clips are done.
+    struct StopAt(usize);
+
+    impl Progress for StopAt {
+        fn step(&self, done: usize, total: usize, _: &str) -> std::ops::ControlFlow<()> {
+            if total > 0 && done == self.0 {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        }
+    }
+
+    #[test]
+    fn stopped_at_any_clip_nothing_is_kept() {
+        let (f, h) = opened();
+        h.call("voice_open", json!({})).ok();
+        let (state, tone) = (h.state(), [sound(&f, "tone.wav", 4410)]);
+        let before = state.edits();
+        let all = || vec![A1.to_string(), A2.into(), A3.into()];
+        for n in 0..=3 {
+            assert_eq!(mute(&state, &StopAt(n), state.mod_no(), all()).unwrap_err(), AppError::cancelled(), "mute {n}");
+            let e = spread(&state, &StopAt(n), Some(all()), None, &tone).err().unwrap();
+            assert_eq!(e, AppError::cancelled(), "spread {n}");
+        }
+        assert!(state.edits().same_as(&before));
     }
 }
