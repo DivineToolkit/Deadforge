@@ -110,6 +110,6 @@ test("an edit makes old the pictures of what it changed and what starts that, an
   assert.equal(touched(["a.vpcf_c"], null), null);
   assert.equal(readText([4200, 18022]), " 4,200 of 18,022");
   assert.equal(readText(null), "");
-});
   assert.deepEqual(overLimit(["a", "b", "c", "d"], 2, (k) => k === "a"), ["b", "c"]);
   assert.deepEqual(overLimit(["a", "b"], 2, () => false), []);
+});
