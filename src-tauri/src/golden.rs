@@ -174,7 +174,7 @@ fn ui_image(game: &VpkArchive, layers: &Layers, run: &mut Run) {
 }
 
 fn model_swap(game: &VpkArchive, layers: &Layers, run: &mut Run) {
-    let mut g = dl_vfx::model_swap::gather(SWAP_SOURCE, SWAP_TARGET, |p| game.get(p).and_then(|e| game.read(e).ok())).unwrap();
+    let mut g = dl_model::model_swap::gather(SWAP_SOURCE, SWAP_TARGET, |p| game.get(p).and_then(|e| game.read(e).ok())).unwrap();
     g.files.retain(|p, _| !(p.starts_with("materials/default/") && layers.contains(p)));
     for (p, b) in g.files {
         run.put("model_swap", &p, b);

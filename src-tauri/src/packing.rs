@@ -182,7 +182,7 @@ pub fn extractor_vpk(paths: Vec<String>, output: String, state: State<AppState>)
     }
     // One model at a time; what several use goes in once.
     let mut seen = std::collections::HashSet::new();
-    let files = paths.iter().flat_map(|p| match dl_vfx::model_swap::gather(p, p, |x| l.read(x).ok()) {
+    let files = paths.iter().flat_map(|p| match dl_model::model_swap::gather(p, p, |x| l.read(x).ok()) {
         Ok(g) => g.files.into_iter().filter(|(f, _)| seen.insert(f.clone())).map(Ok).collect(),
         Err(e) => vec![Err(format!("{p}: {e}"))],
     });

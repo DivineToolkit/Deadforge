@@ -237,7 +237,7 @@ fn measure_command_performance() {
 
         let big = sb.inputs().join("big_source_dir.vpk");
         let game = s2_vpk::VpkArchive::open(&inp.game).unwrap();
-        let g = dl_vfx::model_swap::gather(BIG_SWAP, BIG_SWAP, |p| game.get(p).and_then(|e| game.read(e).ok())).unwrap();
+        let g = dl_model::model_swap::gather(BIG_SWAP, BIG_SWAP, |p| game.get(p).and_then(|e| game.read(e).ok())).unwrap();
         let held: usize = g.files.values().map(Vec::len).sum();
         s2_vpk::write_vpk(&big, &g.files.into_iter().collect::<Vec<_>>()).unwrap();
         open(&h, &inp.mod_vpk, &inp.game);

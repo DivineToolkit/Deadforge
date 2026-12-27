@@ -3728,7 +3728,7 @@ fn model_replace<R: tauri::Runtime>(
                 .ok_or("that VPK has more than one model: pick which one")?
         }
     };
-    let mut g = dl_vfx::model_swap::gather(&model, &target, |p| src.read(p))?;
+    let mut g = dl_model::model_swap::gather(&model, &target, |p| src.read(p))?;
     // Engine-wide default textures some builds ship: replacing them would change every
     // material in the game that falls back to them, so keep the game's own.
     let defaults = dl_data::newest().paths.materials.defaults.as_str();

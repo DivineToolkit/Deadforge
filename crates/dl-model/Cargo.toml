@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+s2-resource.workspace = true
 
 [lints]
 workspace = true

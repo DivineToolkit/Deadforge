@@ -72,7 +72,7 @@ pub fn make(game_vpk: &Path, dir: &Path) -> Inputs {
     }
     let mod_vpk = dir.join("mod").join("pak99_dir.vpk");
     s2_vpk::write_vpk(&mod_vpk, &files).unwrap();
-    let g = dl_vfx::model_swap::gather(SWAP_SOURCE, SWAP_SOURCE, |p| game.get(p).and_then(|e| game.read(e).ok())).unwrap();
+    let g = dl_model::model_swap::gather(SWAP_SOURCE, SWAP_SOURCE, |p| game.get(p).and_then(|e| game.read(e).ok())).unwrap();
     let swap_material = g.files.keys().find(|p| p.ends_with(".vmat_c")).unwrap().clone();
     let source_vpk = dir.join("source_dir.vpk");
     s2_vpk::write_vpk(&source_vpk, &g.files.into_iter().collect::<Vec<_>>()).unwrap();

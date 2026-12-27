@@ -866,7 +866,7 @@ pub fn extractor_export<R: tauri::Runtime>(
                 files.push(f.display().to_string());
             }
             if raw {
-                let g = dl_vfx::model_swap::gather(path, path, |p| l.read(p).ok())?;
+                let g = dl_model::model_swap::gather(path, path, |p| l.read(p).ok())?;
                 let base = out.join(format!("{stem}_files"));
                 for (p, b) in &g.files {
                     // A path from inside the game files must stay inside the output folder.

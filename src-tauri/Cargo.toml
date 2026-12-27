@@ -23,6 +23,7 @@ dl-effect.workspace = true
 dl-effect-edit.workspace = true
 dl-game.workspace = true
 dl-images.workspace = true
+dl-model.workspace = true
 dl-preview.workspace = true
 s2-kv3.workspace = true
 s2-model = { workspace = true, features = ["mesh"] }
