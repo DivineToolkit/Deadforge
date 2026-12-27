@@ -29,6 +29,9 @@ export function rowsOf(root: Node, place: number[] = []): Row[] {
   return [{ node: root, place }, ...root.children.flatMap((c, i) => rowsOf(c, [...place, i]))];
 }
 
+/** Whether the file draws nothing itself and starts others. */
+export const onlyStarts = (n: Node) => n.draws.every((c) => /Sound|Shake|DeferredLight/.test(c)) && n.children.some((c) => !leftOut(n, [n.children.indexOf(c)]));
+
 /** Why a system does not play with the others, or null when it does. */
 export function leftOut(root: Node, place: number[]): string | null {
   let atEnd = false;

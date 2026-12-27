@@ -1,7 +1,7 @@
 // The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LayoutGrid, Loader2 } from "lucide-react";
-import { abilityLabels, effectFolder, effectName, filterEffects, visibleRows, type EffectFile } from "./list";
+import { abilityLabels, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
 import { KINDS, type Ability, type Kind, type Known, type Plays } from "./tree";
 
 const ROW = 42;
@@ -30,6 +30,8 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const [kind, setKind] = useState<Kind | "">("");
   const [plays, setPlays] = useState<Plays | "">("");
   const [onlyMod, setOnlyMod] = useState(false);
+  /** The developers' tries and what the game gives no name are listed too. */
+  const [internal, setInternal] = useState(false);
   const [top, setTop] = useState(0);
   const [height, setHeight] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -39,7 +41,9 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const mine = onlyMod && hasMod;
   const heroNames = useMemo(() => [...new Set(files.flatMap((f) => f.hero ?? []))].sort((a, b) => a.localeCompare(b)), [files]);
   // Without a hero: what belongs to none, such as items.
-  const offered = useMemo(() => abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length)), [abilities, heroes, hero]);
+  const offered = useMemo(() => joinNamed(abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length) && (internal || (a.name && !isTest(a.code))))), [abilities, heroes, hero, internal]);
+  // A search finds them all the same.
+  const listed = useMemo(() => (internal || search.trim() ? files : withoutTests(files, new Set(abilities.flatMap((a) => a.effects)))), [files, abilities, internal, search]);
   const { named, unnamed } = useMemo(() => abilityLabels(offered), [offered]);
   const many = useMemo(() => new Map(offered.map((a) => [a.code, a.effects.length])), [offered]);
   const options = (of: [string, string][]) =>
@@ -52,8 +56,8 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
     const one = offered.find((a) => a.code === ability);
     // An ability may start effects of another hero's folder.
     const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined };
-    return filterEffects(files, search, mine, narrow, known);
-  }, [files, search, mine, offered, ability, hero, kind, plays, known]);
+    return filterEffects(listed, search, mine, narrow, known);
+  }, [listed, search, mine, offered, ability, hero, kind, plays, known]);
   const isNarrow = !!(hero || ability || kind || plays);
   const at = cursor ?? picked;
 
@@ -162,6 +166,17 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
             Clear filters
           </button>
         )}
+        <button
+          className={"chip" + (internal ? " on" : "")}
+          aria-pressed={internal}
+          title="Also lists the developers' tests, and abilities and items the game gives no name"
+          onClick={() => {
+            setInternal(!internal);
+            if (!offered.find((a) => a.code === ability)?.name) setAbility("");
+          }}
+        >
+          Show internal
+        </button>
         {hasMod && (
           <button className={"chip" + (mine ? " on" : "")} aria-pressed={mine} onClick={() => setOnlyMod(!mine)}>
             Only my mod
@@ -188,7 +203,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
               <span className="efx-where">
                 {f.mod && <span className="tag warn">mod</span>}
                 {f.hero && <b>{f.hero}</b>}
-                <span>{effectFolder(f.path)}</span>
+                <span>{shownFolder(f.path)}</span>
               </span>
             </div>
           ))}

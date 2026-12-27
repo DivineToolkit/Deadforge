@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { abilityLabels, effectFiles, effectFolder, effectName, filterEffects, visibleRows } from "../src/effects/list.ts";
+import { abilityLabels, effectFiles, effectFolder, effectName, filterEffects, isTest, joinNamed, realHeroes, shownFolder, visibleRows, withoutTests } from "../src/effects/list.ts";
+import { onlyStarts } from "../src/effects/tree.ts";
 
 const list = {
   mod_files: ["particles/abilities/astro/astro_glow.vpcf_c"],
@@ -32,6 +33,27 @@ test("the list narrows to a hero, an ability, a kind and what plays", () => {
   assert.deepEqual(effectFiles(list, undefined, (p) => (p === click ? "Haze" : undefined)).map((f) => f.hero), [undefined, undefined, undefined, "Haze"]);
 });
 
+test("the developers' tries are left out unless an ability or the mod has them", () => {
+  const paths = ["materials/dev/steam_test.vpcf_c", "models/heroes_wip/mcginnis/smoke.vpcf_c", "particles/abilities/a_debuff_test.vpcf_c", "particles/dev/ring.vpcf_c", "particles/ui/click.vpcf_c"];
+  const all = effectFiles({ mod_files: ["particles/dev/mine.vpcf_c"], game_files: paths });
+  assert.deepEqual(names(withoutTests(all, new Set([paths[2]]))), ["mine", "a debuff test", "click", "smoke"]);
+  assert.deepEqual(["latest", "contest_a", "devil", "hero_test", "x_debug_2"].map(isTest), [false, false, false, true, true]);
+  assert.deepEqual(realHeroes({ astro: "Holliday", test: "Test Hero", genericperson: "Generic Person", targetdummy: "TargetDummy" }), { astro: "Holliday" });
+});
+
+test("items of one name are one", () => {
+  const item = (code, name, ...effects) => ({ code, name, heroes: [], effects });
+  const all = joinNamed([item("grit", "Grit", "a"), item("x", null, "c"), item("upgrade_grit", "Grit", "a", "b"), item("y", null)]);
+  assert.deepEqual(all.map((a) => [a.code, a.effects]), [["grit", ["a", "b"]], ["x", ["c"]], ["y", []]]);
+});
+
+test("a file that draws nothing opens with what it starts", () => {
+  const node = (draws, children = [], more = {}) => ({ path: "a", found: true, disabled: false, end_cap: false, draws, children, ...more });
+  const kid = node(["C_OP_RenderSprites"]);
+  assert.deepEqual([[], ["C_OP_RenderSound"], ["C_OP_RenderRopes"]].map((d) => onlyStarts(node(d, [kid]))), [true, true, false]);
+  assert.deepEqual([onlyStarts(node([])), onlyStarts(node([], [node([], [], { disabled: true })]))], [false, false]);
+});
+
 test("the mod's own effects come first and can be shown alone", () => {
   assert.deepEqual([files[0].mod, files[1].mod], [true, false]);
   assert.deepEqual(names(filterEffects(files, "", true)), ["astro glow"]);
@@ -41,6 +63,7 @@ test("the mod's own effects come first and can be shown alone", () => {
 test("a file is shown by its name and folder", () => {
   assert.equal(effectFolder(files[0].path), "abilities/astro");
   assert.equal(effectFolder("particles/a.vpcf_c"), "particles");
+  assert.deepEqual([shownFolder(files[0].path), shownFolder("particles/deadforge/mod_93/a.vpcf_c")], ["abilities/astro", "made for your mod"]);
 });
 
 test("only the rows on screen are drawn", () => {

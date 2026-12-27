@@ -385,44 +385,46 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
   const off = session == null || busy || loading || !!gone;
   return (
     <div className="efx-stage" onKeyDown={keys}>
-      <div className="efx-view" tabIndex={0} aria-label="Effect. Drag to turn, right drag to move, wheel to zoom. Space plays and pauses.">
-        <div className="efx-canvas" ref={host} />
-        {marks && session != null && (
-          <div className="efx-pins">
-            {rows.map((r) => (
-              <button
-                key={r.point}
-                ref={(el) => void (el ? pins.current.set(r.point, el) : pins.current.delete(r.point))}
-                className={"efx-pin" + (r.byHand ? " hand" : "")}
-                aria-label={`Control point ${r.point}. Drag to move it, or type its place on the right.`}
-                title={`Control point ${r.point}. ${pointSource(r, !!model)} Drag to move it.`}
-                onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-                onPointerMove={(e) => drag(e, r.point)}
-              >
-                {r.point}
-              </button>
-            ))}
-          </div>
-        )}
-        {(gone || fault || hud.fault || (none && !hud.drawn)) && (
-          <div className="efx-over" role="status">
-            <p>{gone ? `With this change the effect cannot be opened, so the picture is the one before it: ${gone}` : (fault ?? hud.fault ?? none)}</p>
-          </div>
-        )}
-        <div className="efx-notes" role="status">
-          {again > 0 && !fault && <div className="efx-note">Your change is in. It plays from the start, as going on from here would take too long.</div>}
-          {loading && <div className="efx-note">Loading its textures and models…</div>}
-          {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
-          {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen}.</div>}
-          {stuck && (
-            <div className="efx-note">
-              Paused: it still runs {PATIENCE} s after its end. {stuck}
+      <div className="efx-screen">
+        <div className="efx-view" tabIndex={0} aria-label="Effect. Drag to turn, right drag to move, wheel to zoom. Space plays and pauses.">
+          <div className="efx-canvas" ref={host} />
+          {marks && session != null && (
+            <div className="efx-pins">
+              {rows.map((r) => (
+                <button
+                  key={r.point}
+                  ref={(el) => void (el ? pins.current.set(r.point, el) : pins.current.delete(r.point))}
+                  className={"efx-pin" + (r.byHand ? " hand" : "")}
+                  aria-label={`Control point ${r.point}. Drag to move it, or type its place on the right.`}
+                  title={`Control point ${r.point}. ${pointSource(r, !!model)} Drag to move it.`}
+                  onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+                  onPointerMove={(e) => drag(e, r.point)}
+                >
+                  {r.point}
+                </button>
+              ))}
             </div>
           )}
-          {hud.broken && !none && <div className="efx-note">{brokenText(info.points.length > 0)}</div>}
-          {!Object.keys(hand).length && !none && tinyText(info) && <div className="efx-note">{tinyText(info)}</div>}
-          {!Object.keys(hand).length && !none && farText(info) && <div className="efx-note">{farText(info)}</div>}
-          {backdrop === "dark" && !none && needsBackdrop(info) && <div className="efx-note">This effect darkens or brightens what is behind it. Pick the grey background to see it.</div>}
+          {(gone || fault || hud.fault || (none && !hud.drawn)) && (
+            <div className="efx-over" role="status">
+              <p>{gone ? `With this change the effect cannot be opened, so the picture is the one before it: ${gone}` : (fault ?? hud.fault ?? none)}</p>
+            </div>
+          )}
+          <div className="efx-notes" role="status">
+            {again > 0 && !fault && <div className="efx-note">Your change is in. It plays from the start, as going on from here would take too long.</div>}
+            {loading && <div className="efx-note">Loading its textures and models…</div>}
+            {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
+            {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen}.</div>}
+            {stuck && (
+              <div className="efx-note">
+                Paused: it still runs {PATIENCE} s after its end. {stuck}
+              </div>
+            )}
+            {hud.broken && !none && <div className="efx-note">{brokenText(info.points.length > 0)}</div>}
+            {!Object.keys(hand).length && !none && tinyText(info) && <div className="efx-note">{tinyText(info)}</div>}
+            {!Object.keys(hand).length && !none && farText(info) && <div className="efx-note">{farText(info)}</div>}
+            {backdrop === "dark" && !none && needsBackdrop(info) && <div className="efx-note">This effect darkens or brightens what is behind it. Pick the grey background to see it.</div>}
+          </div>
         </div>
         <div className="efx-tools">
           <span className="seg" role="group" aria-label="Background">

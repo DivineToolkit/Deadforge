@@ -271,14 +271,19 @@ export const standText = ({ stand }: Pick<Playable, "stand">): string | null =>
 export function tinyText({ probe, points }: Playable): string | null {
   const values = points.filter((p) => p.is_value);
   if (!probe?.most_drawn || probe.reach > 3 || !values.length) return null;
-  return `It is tiny here. Its size may come from ${pointNames(values)}, a number an ability sets, such as a radius. Try a greater one on the right, such as 100.`;
+  return `It is tiny here. Its size may come from ${pointNames(values)}, a number the game sets, such as a radius. Try a greater one on the right, such as 100.`;
 }
+
+/** How many times farther than its size asks a view leaves of it hardly more than a dot. */
+const SPECK = 12;
+/** Its look cannot be judged from where the game shows it. */
+export const isSpeck = ({ probe }: Pick<Playable, "probe">) => !!probe?.most_drawn && probe.distance > SPECK * probe.fits;
 
 /** Why the view stands much farther away than its size asks. */
 export function farText({ probe }: Pick<Playable, "probe">): string | null {
   if (!probe?.most_drawn || (probe.distance <= 4 * probe.fits && probe.distance <= 4000)) return null;
   const metres = probe.distance * 0.0254;
-  return `The game fades it or cuts it off close up. It is seen from about ${metres < 10 ? metres.toFixed(1) : Math.round(metres)} m, so the view starts there.`;
+  return `The game fades it or cuts it off close up. It is seen from about ${metres < 10 ? metres.toFixed(1) : Math.round(metres)} m, so the view starts there.${isSpeck({ probe }) ? " It is only a speck from there." : ""}`;
 }
 
 /** Why an effect that was told to end still runs. */

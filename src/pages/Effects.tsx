@@ -15,13 +15,13 @@ import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
 import type { Fit } from "../effects/fit";
 import { madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
-import { effectFiles, effectName, type EffectFile } from "../effects/list";
+import { effectFiles, effectName, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
 import type { Hand } from "../effects/points";
 import { forgetStills } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
-import { homesOf, leftOut, placeIn, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
+import { homesOf, leftOut, onlyStarts, placeIn, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
 import { useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { memory, remember } from "../lib/settings";
@@ -45,7 +45,8 @@ const NOTHING_PLACED: Hand = {};
 
 /** Play an effect of the game by the game's own rules, and see what it is made of. */
 export default function Effects({ active, epoch }: { active: boolean; epoch: number }) {
-  const names = useHeroNames();
+  const every = useHeroNames();
+  const names = useMemo(() => realHeroes(every), [every]);
   const [list, setList] = useState<{ mod_files: string[]; game_files: string[] } | null>(null);
   const [files, setFiles] = useState<EffectFile[]>([]);
   const [listFault, setListFault] = useState<string | null>(null);
@@ -150,7 +151,11 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
         const place = root && placeIn(root, path);
         if (place) return void go({ path: home, place, together: false, inside: true, picked: path }, root);
       }
-      void go({ path, place: [], together: false });
+      setPicked({ path, place: [], together: false });
+      setBusy(true);
+      const root = await readTree(path).catch(() => undefined);
+      if (mine !== turn.current) return;
+      void go({ path, place: [], together: !!root && onlyStarts(root) }, root);
     },
     [go, known, named],
   );
@@ -351,7 +356,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
                 )}
               </span>
             )}
-            <span className="muted small efx-path">{path}</span>
+            <span className="muted small efx-path" title={path}>{path}</span>
           </header>
         )}
         {fault && !play ? (

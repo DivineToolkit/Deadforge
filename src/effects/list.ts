@@ -1,5 +1,5 @@
 // The Effects page's list: which files a search finds, and which rows are on screen.
-import { isKind, namesClass, type Kind, type Known, type Plays } from "./tree.ts";
+import { isKind, namesClass, type Ability, type Kind, type Known, type Plays } from "./tree.ts";
 
 export type EffectFile = { path: string; mod: boolean; /** Who the effect belongs to, by the name players know. */ hero?: string };
 
@@ -12,6 +12,29 @@ export function effectFiles(list: { mod_files: string[]; game_files: string[] },
     return { path, mod, hero: known.get(folder) ?? ownerOf(path) };
   };
   return [...list.mod_files.map(file(true)), ...list.game_files.map(file(false))];
+}
+
+/** Whether a code name or a path is of the developers' own tries. */
+export const isTest = (code: string) => /(^|[/_])(tests?|debug|dev|template|dummy|targetdummy|genericperson)(?=[/_.\d]|$)/.test(code.toLowerCase());
+
+/** The heroes a player can know. */
+export const realHeroes = (names: Record<string, string>) => Object.fromEntries(Object.entries(names).filter(([code]) => !isTest(code)));
+
+/** Without the tries that no ability names; what lies outside the folder of effects comes last. The mod's own all stay. */
+export function withoutTests(files: EffectFile[], named: Set<string>): EffectFile[] {
+  const real = files.filter((f) => f.mod || named.has(f.path) || !isTest(f.path));
+  const apart = (f: EffectFile) => !f.mod && !f.path.startsWith("particles/");
+  return [...real.filter((f) => !apart(f)), ...real.filter(apart)];
+}
+
+/** Abilities or items of one name as one, with the effects of all. */
+export function joinNamed(all: Ability[]): Ability[] {
+  const of = new Map<string, Ability>();
+  for (const a of all) {
+    const [key, old] = [a.name || `/${a.code}`, of.get(a.name || `/${a.code}`)];
+    of.set(key, old ? { ...old, heroes: [...new Set([...old.heroes, ...a.heroes])], effects: [...new Set([...old.effects, ...a.effects])] } : a);
+  }
+  return [...of.values()];
 }
 
 /** What the list is narrowed to, the search aside. */
@@ -41,6 +64,9 @@ export function filterEffects(files: EffectFile[], search: string, onlyMod = fal
 
 export const effectName = (path: string) => (path.split("/").pop() ?? path).replace(/\.vpcf(_c)?$/, "").replace(/_/g, " ");
 export const effectFolder = (path: string) => path.split("/").slice(0, -1).join("/").replace(/^particles\/?/, "") || "particles";
+
+/** The folder as the list says it: the app's own names say nothing. */
+export const shownFolder = (path: string) => (path.startsWith("particles/deadforge/") ? "made for your mod" : effectFolder(path));
 
 /** What an ability or item is called in a choice, by name; those the game gives no name come apart. */
 export function abilityLabels(all: { code: string; name?: string | null }[]): { named: [code: string, label: string][]; unnamed: [code: string, label: string][] } {

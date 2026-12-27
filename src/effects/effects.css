@@ -29,7 +29,8 @@
 .efx-badge.not { color: var(--bad); background: color-mix(in srgb, var(--bad) 15%, transparent); }
 
 .efx-stage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.efx-view { position: relative; flex: 1; min-height: 160px; overflow: hidden; background: #0b0a10; }
+.efx-screen { position: relative; flex: 1; min-height: 160px; display: flex; flex-direction: column; }
+.efx-view { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #0b0a10; }
 .efx-canvas, .efx-canvas canvas { position: absolute; inset: 0; display: block; }
 .efx-over { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; pointer-events: none; }
 .efx-over p { max-width: 440px; margin: 0; padding: 12px 16px; border-radius: 10px; text-align: center; background: var(--panel); border: 1px solid var(--line); }
@@ -88,6 +89,18 @@
 @media (max-width: 1100px) {
   .efx-list { width: 220px; }
   .efx-report { width: 290px; }
+}
+/* A small window: the picture stays free, its controls stand below it, and what has no room is scrolled to. */
+@media (max-width: 1100px), (max-height: 700px) {
+  .efx-main { overflow: auto; }
+  .efx-stage { flex: 1 0 auto; }
+  .efx-screen { flex: 1 0 auto; min-height: 0; }
+  .efx-view { flex: 1 0 220px; }
+  .efx-tools { position: static; justify-content: flex-start; gap: 4px 6px; padding: 6px 10px; border-width: 0 0 1px; border-radius: 0; }
+  .efx-head { padding: 8px 10px; }
+  .efx-path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .efx-bar { gap: 6px 10px; padding: 6px 10px 0; }
+  .efx-play { flex-wrap: wrap; }
 }
 
 /* Filters, the way down, and what plays. */

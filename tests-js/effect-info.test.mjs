@@ -163,7 +163,7 @@ test("the badge tells a small difference from one that is seen", () => {
   assert.equal(of(guess), "close");
   assert.equal(inShort(info(guess), "close"), "It should look the same.");
   const moved = { ...lit, points: [{ ...point(1), from: "file" }] };
-  assert.deepEqual([of(moved), /An ability can move it/.test(inShort(info(moved), "close"))], ["close", true]);
+  assert.deepEqual([of(moved), /The game can move it/.test(inShort(info(moved), "close"))], ["close", true]);
   assert.match(inShort(info(lit), "not"), /left out/, "a sprite without a number shows only while it plays");
   const carried = info({ ...lit, stand: { ...point(0), follows: true, classes: ["C_OP_PositionLock"] } });
   assert.match(inShort(carried, "close"), /^In the game it moves.* Its light or shading differs too\.$/);
@@ -243,7 +243,7 @@ test("sprites without a number are explained", () => {
 test("a dot says which number may make it greater", () => {
   const probe = { ...info().probe, reach: 0.5 };
   const size = { ...point(1), is_value: true };
-  assert.match(tinyText(info({ probe, points: [size, point(2)] })), /control point 1, a number an ability sets/);
+  assert.match(tinyText(info({ probe, points: [size, point(2)] })), /control point 1, a number the game sets/);
   assert.equal(tinyText(info({ probe, points: [point(2)] })), null);
   assert.equal(tinyText(info({ points: [size] })), null);
 });
@@ -254,6 +254,11 @@ test("a view from far away has a reason", () => {
   assert.match(of(40, 200), /from about 5\.1 m/);
   assert.match(of(3000, 6000), /from about 152 m/);
   assert.equal(of(6, 4000, 0), null);
+  assert.doesNotMatch(of(400, 4100), /speck/);
+  assert.match(of(400, 12000), /only a speck from there/);
+  const far = info({ exact: false, probe: { ...info().probe, fits: 400, distance: 12000, lit: true } });
+  assert.equal(verdict(far, false), "close");
+  for (const v of ["close", "exact"]) assert.match(inShort(far, v), /^It is only a speck/);
 });
 
 test("an effect that does not finish has a reason", () => {

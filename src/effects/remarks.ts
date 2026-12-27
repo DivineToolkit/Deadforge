@@ -1,6 +1,6 @@
 // What differs from the game, in the words of somebody who makes a mod: how much it changes the look and what to do.
 import { plainName } from "./classes.ts";
-import { standText } from "./info.ts";
+import { isSpeck, standText } from "./info.ts";
 import type { EffectInfo, JointInfo, PartState, Playable, PointUse, Verdict } from "./info.ts";
 
 /** `same`: it should look right. `light`: brightness, colour or fine shading. `maybe`: it depends on the ability or the model.
@@ -78,15 +78,17 @@ function ofPoints(points: PointUse[]): Remark[] {
   const of = (...from: PointUse["from"][]) => points.filter((p) => from.includes(p.from));
   const [filed, coded, open] = [of("file"), of("code"), of("open", "child")];
   const out: Remark[] = [];
-  if (open.length) out.push({ look: "differs", text: "The ability gives this effect places or sizes that are not known here, so its position, length or size can be wrong.", todo: PLACE, detail: [`The game sets ${pointNames(open)}. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you change that.`] });
+  if (open.length) out.push({ look: "differs", text: "The game gives this effect places or sizes that are not known here, so its position, length or size can be wrong.", todo: PLACE, detail: [`The game sets ${pointNames(open)}. Here ${open.length > 1 ? "they stand" : "it stands"} at 0 until you change that.`] });
   if (coded.length) out.push({ look: "same", text: "Its places and sizes are those that the ability gives it.", detail: [`The ability's code sets ${pointNames(coded)}${coded.every((p) => p.code?.sure) ? "" : ", as far as that is known"}.`] });
-  if (filed.length) out.push({ look: "maybe", text: "It plays as its file says. An ability can move it or change its size in the game.", detail: [`Its file sets ${pointNames(filed)}.`] });
+  if (filed.length) out.push({ look: "maybe", text: "It plays as its file says. The game can move it or change its size.", detail: [`Its file sets ${pointNames(filed)}.`] });
   return out;
 }
 
 /** Why sprites are left out. */
 export const brokenText = (hasPoints: boolean) =>
   `Some particles are left out: their colour or direction cannot be worked out here.${hasPoints ? " That happens when a control point stands at zero: give it another place on the right." : ""}`;
+
+const SPECK: Remark = { look: "maybe", text: "It is only a speck from where the game shows it, so its look cannot be judged here.", todo: IN_GAME, detail: ["The game fades it or cuts it off close up."] };
 
 function shared(info: Playable): Remark[] {
   const out: Remark[] = [];
@@ -96,6 +98,7 @@ function shared(info: Playable): Remark[] {
     ? { look: "differs", text: "It does not play: the game's list of random numbers was not found.", todo: "Check in Settings that the game is found, or play it with other numbers below.", detail: why }
     : { look: "differs", text: "It plays with other random numbers than the game's, so sizes, places and times differ.", todo: "Check in Settings that the game is found.", detail: why });
   if (table.state === "new_build") out.push({ look: "same", text: "The game was updated since the preview was last checked against it.", todo: "If something looks odd, compare it in the game.", detail: ["Its random numbers were found, but the rules were checked with the version before.", ...why] });
+  if (isSpeck(info)) out.push(SPECK);
   out.push(...ofPoints(info.points));
   if (probe?.lit) out.push({ look: "light", text: "The map lights it in the game, so it gets brighter, darker or tinted from place to place.", todo: "Click the moon under the picture to see it in dim and in white light.", detail: ["Here one light falls on it from all sides: a dim blue as at one place of a map at night, or white."] });
   if (probe?.broken) out.push({ look: "differs", text: brokenText(info.points.length > 0), detail: ["By the game's own rule a value that is no number is not drawn."] });
@@ -137,7 +140,7 @@ export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, en
 export function inShort(info: EffectInfo | JointInfo, of: Verdict): string | null {
   if (of === "edited") return "You changed what plays. Your mod stays as it is.";
   const carried = of !== "not" && info.stand && standText(info);
-  if (of === "exact" || of === "seeded") return carried || null;
+  if (of === "exact" || of === "seeded") return (isSpeck(info) && SPECK.text) || carried || null;
   const all = remarks(info);
   const seen = all.filter((r) => r.look === (of === "close" ? "maybe" : "differs")).map((r) => r.text);
   if (carried) seen.push(carried);
