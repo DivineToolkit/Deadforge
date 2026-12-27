@@ -37,8 +37,9 @@ mod select;
 mod stock;
 mod torn;
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+use dl_images::material::{color_texture as material_color_texture, picture_textures as material_picture_textures};
 use dl_images::panorama;
+use dl_images::picture::{self, TexturePreview};
 use dl_preview::ModelSession;
 use dl_voice::{EventsMap, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 use dl_workspace::{Blob, Kind, Shared, View};
@@ -492,17 +493,6 @@ fn list_dir(dir: String, game: Option<bool>, state: State<AppState>) -> Result<D
     })
 }
 
-#[derive(Serialize)]
-struct TexturePreview {
-    width: u32,
-    height: u32,
-    source_width: u32,
-    source_height: u32,
-    data_url: String,
-    /// Sprite-sheet frames, when the texture is cut into frames (particle textures).
-    sheet: Option<Vec<dl_preview::SheetSequence>>,
-}
-
 /// Decode a `.vtex_c` from the open VPK into a PNG data URL for the preview pane.
 /// `async` so decoding runs on a worker thread, not the UI thread.
 #[tauri::command(async)]
@@ -519,52 +509,7 @@ fn preview_texture(path: String, max_dim: Option<u32>, opaque: Option<bool>, sta
         let tex = material_color_texture(&bytes).ok_or_else(|| format!("{path}: no color texture in this material"))?;
         bytes = v.current(&tex).map_err(|e| format!("{tex}: {e}"))?;
     }
-    let png = if opaque == Some(true) { dl_preview::texture_to_png_opaque } else { dl_preview::texture_to_png };
-    let p = png(&bytes, max_dim.unwrap_or(2048)).map_err(|e| format!("{path}: {e} ({} bytes)", bytes.len()))?;
-    Ok(TexturePreview {
-        width: p.width,
-        height: p.height,
-        source_width: p.source_width,
-        source_height: p.source_height,
-        data_url: format!("data:image/png;base64,{}", STANDARD.encode(&p.png)),
-        sheet: dl_preview::sprite_sheet(&bytes),
-    })
-}
-
-/// The color texture (`g_tColor`, else the first texture) of a compiled material, as a `.vtex_c` path.
-/// Every texture of a material that holds its main picture: the color texture and the copies
-/// the toon shader samples too (`g_tNprTransmissiveColor`). Engine defaults are left out.
-fn material_picture_textures(vmat_c: &[u8]) -> Vec<String> {
-    let Some(main) = material_color_texture(vmat_c) else { return vec![] };
-    let mut out = vec![main];
-    let Some(v) = material_json(vmat_c) else { return out };
-    let (k, defaults) = (&dl_data::newest().keys.material, dl_data::newest().paths.materials.defaults.as_str());
-    for p in v.get(&k.textures).and_then(|x| x.as_array()).into_iter().flatten() {
-        let name = p.get(&k.name).and_then(|n| n.as_str()).unwrap_or("");
-        let Some(t) = p.get(&k.value).and_then(|n| n.as_str()) else { continue };
-        if !(name.starts_with(k.color.as_str()) || name == k.transmissive_color) || t.starts_with(defaults) {
-            continue;
-        }
-        let t = if t.ends_with("_c") { t.to_string() } else { format!("{t}_c") };
-        if !out.contains(&t) {
-            out.push(t);
-        }
-    }
-    out
-}
-
-// Materials are read on the cache's worker threads too, so each decode gets the lower limit.
-fn material_json(vmat_c: &[u8]) -> Option<serde_json::Value> {
-    dl_vfx::data_json(vmat_c, Some(dl_vfx::PARALLEL_MAX_HEAP)).ok()
-}
-
-fn material_color_texture(vmat_c: &[u8]) -> Option<String> {
-    let (v, k) = (material_json(vmat_c)?, &dl_data::newest().keys.material);
-    let params = v.get(&k.textures)?.as_array()?;
-    let pick =
-        params.iter().find(|p| p.get(&k.name).and_then(|n| n.as_str()).map(|n| n.starts_with(k.color.as_str())).unwrap_or(false)).or_else(|| params.first())?;
-    let t = pick.get(&k.value)?.as_str()?;
-    Some(if t.ends_with("_c") { t.to_string() } else { format!("{t}_c") })
+    Ok(picture::preview(&path, &bytes, max_dim.unwrap_or(2048), opaque == Some(true))?)
 }
 
 #[derive(Serialize)]
@@ -605,42 +550,12 @@ fn material_users(v: &View, texture: &str) -> dl_preview::TextureUse {
     dl_preview::texture_users(material_versions(v), texture)
 }
 
-/// The first three of `names`, and how many more there are.
-fn some_of(names: &[&str]) -> String {
-    let more = names.len().saturating_sub(3);
-    let shown = names[..names.len() - more].join(", ");
-    if more == 0 {
-        shown
-    } else {
-        format!("{shown} and {more} more")
-    }
-}
-
 /// The refusal of a transparency given to `texture` while materials read its alpha as something else. `by` is the
 /// material it was given through, when it was not given by path.
 fn opaque_users_refusal(v: &View, texture: &str, by: Option<&str>) -> Option<String> {
-    use dl_preview::AlphaUse;
     let mut users = dl_preview::opaque_color_users(material_versions(v), texture.strip_suffix("_c").unwrap_or(texture));
     users.retain(|(p, _)| Some(p.as_str()) != by);
-    let pick = |f: &dyn Fn(AlphaUse) -> bool| users.iter().filter(|(_, u)| f(*u)).map(|(p, _)| p.as_str()).collect::<Vec<_>>();
-    let (readers, unreadable) = (pick(&|u| u != AlphaUse::Unreadable), pick(&|u| u == AlphaUse::Unreadable));
-    let (all, unread) = (some_of(&readers), some_of(&unreadable));
-    if users.is_empty() {
-        return None;
-    }
-    if all.is_empty() {
-        let (verb, them) = if unreadable.len() == 1 { ("uses", "it") } else { ("use", "them") };
-        return Some(format!("{unread} {verb} this texture and could not be read, so its transparency might break {them}; nothing was written"));
-    }
-    let verb = if readers.len() == 1 { "reads" } else { "read" };
-    let why = format!("{all} {verb} this texture's alpha as something other than transparency, so it would");
-    Some(match by {
-        Some(_) => format!("{why} look wrong there; use a picture without transparency; nothing was written"),
-        None if users.iter().all(|(_, u)| *u == AlphaUse::Patchable) => {
-            format!("{why} not show there; give the picture to the material instead, which makes it see-through; nothing was written")
-        }
-        None => format!("{why} not show there; nothing was written"),
-    })
+    dl_images::material::alpha_refusal(&users, by)
 }
 
 /// The alpha patch of the material at `path`, read from `v`, the view of the store `e`.
@@ -4223,29 +4138,6 @@ mod zip_tests {
 }
 
 #[cfg(test)]
-mod material_tests {
-    use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
-
-    // A compiled material naming these textures.
-    fn material(params: &[(&str, &str)]) -> Vec<u8> {
-        let p = |(n, t): &(&str, &str)| Value::Object(vec![("m_name".into(), Value::String((*n).into())), ("m_pValue".into(), Value::String((*t).into()))]);
-        let v = Value::Object(vec![("m_textureParams".into(), Value::Array(params.iter().map(p).collect()))]);
-        let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
-        let mut buf = s2_resource::ResourceBuf::new(0);
-        buf.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V4).unwrap()).encode().unwrap()).unwrap();
-        buf.encode()
-    }
-
-    #[test]
-    fn materials_name_their_textures() {
-        let m = material(&[("g_tNormal", "materials/n.vtex"), ("g_tColor", "materials/c.vtex"), ("g_tNprOutlineMask", "materials/o.vtex")]);
-        assert_eq!(super::material_color_texture(&m).as_deref(), Some("materials/c.vtex_c"));
-        assert_eq!(super::material_picture_textures(&m), ["materials/c.vtex_c"]);
-        assert_eq!(super::material_json(&m).and_then(|v| v["m_textureParams"].as_array().map(|a| a.len())), Some(3));
-    }
-}
-
-#[cfg(test)]
 mod seam_tests {
     #[test]
     #[should_panic(expected = "run it in a Sandbox")]
@@ -4464,13 +4356,6 @@ mod store_tests {
         let notes = super::retune_physics(&state, 0, &["models/x.vmdl_c".into()]);
         assert!(notes.len() == 1 && notes[0].contains("models/x.vmdl_c"), "{notes:?}");
         assert!(state.edits().phys_edits.is_empty() && super::has_unsaved(&state));
-    }
-
-    #[test]
-    fn a_long_list_of_names_is_cut() {
-        assert_eq!(super::some_of(&["a"]), "a");
-        assert_eq!(super::some_of(&["a", "b", "c"]), "a, b, c");
-        assert_eq!(super::some_of(&["a", "b", "c", "d", "e"]), "a, b, c and 2 more");
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+pub mod material;
 pub mod panorama;
 pub mod picture;
 pub mod samples;
