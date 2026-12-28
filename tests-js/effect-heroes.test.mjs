@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { effectFiles, effectHeroes, realHeroes, withoutTests } from "../src/effects/list.ts";
+import { effectFiles, effectHeroes, filterEffects, otherNames, realHeroes, withoutTests } from "../src/effects/list.ts";
 import { codeOf } from "../src/lib/heroCode.ts";
 
 // Recolor's list is held to the same file, in crates/dl-vfx/src/owner.rs.
@@ -25,4 +25,18 @@ test("an effect belongs to the hero its folder is called after, else to the one 
   // A mod's new name is shown; the folders keep the game's.
   const now = Object.fromEntries(Object.entries(renamed).map(([code, name]) => [names[code], name]));
   assert.deepEqual(said({ ...names, ...renamed }), Object.fromEntries(Object.entries(of).map(([path, hero]) => [path, now[hero] ?? hero])));
+});
+
+test("a search finds all effects of a hero by the game's name, its code name and the one a mod gave it", () => {
+  const { names, old, abilities, of } = CASE;
+  const game = realHeroes(names);
+  const shown = { ...game, hat: "Fire", mole: "Digger" };
+  const { heroOf, ownerOf } = effectHeroes(game, shown, abilities, (x, n) => codeOf(x, n, old));
+  const files = effectFiles({ mod_files: [], changed: [], game_files: Object.keys(of) }, heroOf, ownerOf, otherNames(game, shown));
+  const all = filterEffects(files, "", false, { hero: "Fire" });
+  assert.ok(all.some((f) => !/top.hat/.test(f.path)), "its path alone does not tell");
+  for (const word of ["Top Hat", "hat", "fire"]) assert.deepEqual(all.filter((f) => !filterEffects(files, word).includes(f)), [], word);
+  assert.deepEqual(filterEffects(files, "top hat").filter((f) => f.hero !== "Fire"), [], "and nobody else's");
+  const spook = filterEffects(files, "", false, { hero: "Spook" });
+  assert.deepEqual(spook.filter((f) => !filterEffects(files, "ghost").includes(f)), [], "one that was not renamed has a code name too");
 });

@@ -40,6 +40,12 @@ test("files that hold the same are one emitter with everybody who uses it", () =
   assert.deepEqual([all[1].heroes, all[1].parents], [["Haze", "Abrams"], [files[4].path]]);
 });
 
+test("the library finds a renamed hero by the game's name too", () => {
+  const renamed = files.map((f) => (f.hero === "Abrams" ? { ...f, hero: "Bully", also: "Abrams atlas" } : f));
+  const of = (search) => findEmitters(emitters(renamed, index), { ...ANY, search }).map((e) => e.path);
+  assert.deepEqual(["abrams", "atlas", "bully"].map(of), Array(3).fill([files[1].path]));
+});
+
 test("filters and words narrow the library", () => {
   const all = emitters(files, index);
   const paths = (w) => findEmitters(all, { ...ANY, ...w }).map((e) => e.path.split("/").slice(1).join("/").replace(".vpcf_c", ""));

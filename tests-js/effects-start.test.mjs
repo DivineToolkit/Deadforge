@@ -19,7 +19,7 @@ const FAKES = {
   "react/jsx-runtime": `const { note } = globalThis.page; export { note as jsx, note as jsxs }; export const Fragment = "all";`,
   "../lib/toast": `export const { toast } = globalThis.page;`,
   "../lib/settings": `export const { memory, remember } = globalThis.page;`,
-  "../lib/heroes": `const names = { game: {}, shown: {} }; export const useHeroNames = () => names; export const heroCode = (x) => x;`,
+  "../lib/heroes": `const names = { game: {}, shown: { hat: "Fire" } }; export const useHeroNames = () => names; export const heroCode = (x) => x;`,
 };
 /** Empty stand-ins for what `source` takes from a module. */
 const standIn = (source, name) => {
@@ -200,6 +200,15 @@ test("one that an item names plays by itself and as that item uses it, though an
   await p.end();
   TREES.other.uses = [];
   delete TREES.blob;
+});
+
+test("the list knows what the game calls a hero that a mod renamed", async () => {
+  const p = await start({});
+  api.listEffects = async () => ({ game_files: ["particles/hat/a.vpcf_c"], mod_files: ["other"], changed: [], heroes: { hat: "Top Hat" } });
+  await edit();
+  await p.now();
+  assert.deepEqual(drawn.EffectList.files.find((f) => /hat/.test(f.path)), { path: "particles/hat/a.vpcf_c", mod: false, hero: "Fire", also: "Top Hat hat" });
+  await p.end();
 });
 
 test("an effect that the list leaves out and that cannot be read says why", async () => {

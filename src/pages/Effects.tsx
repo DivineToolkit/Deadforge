@@ -20,7 +20,7 @@ import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
 import type { Fit } from "../effects/fit";
 import { lacksDrawing, madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
-import { effectFiles, effectHeroes, effectName, realHeroes, type EffectFile } from "../effects/list";
+import { effectFiles, effectHeroes, effectName, otherNames, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
 import { goneText, isGone, homesFor, Opening, sameAt, wayBack, wayIn, without, type At } from "../effects/opening";
@@ -261,8 +261,9 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
 
   useEffect(() => {
     if (!list) return void setFiles([]);
-    const { heroOf, ownerOf } = effectHeroes(realHeroes(list.heroes), names, abilities, (x, game) => heroCode(x, { game, shown: game }));
-    setFiles(effectFiles(list, heroOf, ownerOf));
+    const game = realHeroes(list.heroes);
+    const { heroOf, ownerOf } = effectHeroes(game, names, abilities, (x, game) => heroCode(x, { game, shown: game }));
+    setFiles(effectFiles(list, heroOf, ownerOf, otherNames(game, names)));
   }, [list, names, abilities]);
 
   // An edit may change how what is near it plays, and another mod anything.

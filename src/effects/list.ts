@@ -1,18 +1,30 @@
 // The Effects page's list: which files a search finds, and which rows are on screen.
 import { isKind, namesClass, type Ability, type Kind, type Known, type Plays } from "./tree.ts";
 
-export type EffectFile = { path: string; /** The mod has it, or changes the one of the game. */ mod: boolean; /** Who the effect belongs to, by the name players know. */ hero?: string };
+export type EffectFile = { path: string; /** The mod has it, or changes the one of the game. */ mod: boolean; /** Who the effect belongs to, by the name players know. */ hero?: string; /** What else that hero is found by: the game's name and code name. */ also?: string };
 
 /** The opened mod's own files first, then the game's, each by path. */
-export function effectFiles(list: { mod_files: string[]; changed: string[]; game_files: string[] }, heroOf: (folder: string) => string | undefined = () => undefined, ownerOf: (path: string) => string | undefined = () => undefined): EffectFile[] {
+export function effectFiles(list: { mod_files: string[]; changed: string[]; game_files: string[] }, heroOf: (folder: string) => string | undefined = () => undefined, ownerOf: (path: string) => string | undefined = () => undefined, others: Map<string, string> = new Map()): EffectFile[] {
   const known = new Map<string, string | undefined>();
   const changed = new Set(list.changed);
   const file = (mod: boolean) => (path: string) => {
     const folder = effectFolder(path);
     if (!known.has(folder)) known.set(folder, heroOf(folder));
-    return { path, mod: mod || changed.has(path), hero: known.get(folder) ?? ownerOf(path) };
+    const hero = known.get(folder) ?? ownerOf(path);
+    const also = hero && others.get(hero);
+    return { path, mod: mod || changed.has(path), hero, ...(also && { also }) };
   };
   return [...list.mod_files.map(file(true)), ...list.game_files.map(file(false))];
+}
+
+/** The game's names and the code names of the heroes, by the names in `shown`, which a mod may change. */
+export function otherNames(game: Record<string, string>, shown: Record<string, string>): Map<string, string> {
+  const all = new Map<string, string>();
+  for (const [code, name] of Object.entries(game)) {
+    const now = shown[code] ?? name;
+    all.set(now, [all.get(now), name, code].filter(Boolean).join(" "));
+  }
+  return all;
 }
 
 /** Folders heroes share, where a file starts with the name of its hero. */
@@ -94,7 +106,7 @@ export function filterEffects(files: EffectFile[], search: string, onlyMod = fal
     if ((hero && f.hero !== hero) || (paths && !paths.has(f.path))) return false;
     const about = known?.get(f.path);
     if ((kind && !(about && isKind(about.classes, kind))) || (plays && about?.plays !== plays)) return false;
-    const text = `${f.path} ${f.hero ?? ""}`.toLowerCase();
+    const text = `${f.path} ${f.hero ?? ""} ${f.also ?? ""}`.toLowerCase();
     return words.every((w) => text.includes(w) || (about != null && namesClass(w, about.classes)));
   });
 }
