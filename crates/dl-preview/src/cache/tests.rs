@@ -261,7 +261,8 @@ fn workers_give_way_until_they_are_to_end() {
     static SEEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
     let settings: fn() -> PathBuf = || settings_in().with_extension("priority");
     let color_texture = |_: &[u8]| {
-        held(&SEEN).push(priority());
+        // The thread that started this one lowers it.
+        until(|| priority() == -2);
         let texture = GATE.pass();
         held(&SEEN).push(priority());
         texture
@@ -295,20 +296,38 @@ fn workers_give_way_until_they_are_to_end() {
             GATE.open.store(true, Relaxed);
             assert_ne!(ended.join().unwrap(), Ended::Done, "{what}");
         });
-        assert_eq!(*held(&SEEN), [-2, 0], "{what}");
+        assert_eq!(*held(&SEEN), [0], "{what}");
+        assert!(held(&c.workers.0).is_empty(), "{what}");
     }
     // One that starts only after the stop does not step back.
     assert!(c.stop.load(Relaxed));
-    let worker = c.workers.step_back(&c.stop);
-    assert_eq!(priority(), 0);
-    drop(worker);
-    let worker = c.workers.step_back(&AtomicBool::new(false));
-    assert_eq!(priority(), -2);
-    drop(worker);
-    assert_eq!(priority(), 0);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            c.workers.step_back(vec![Thread::this()], &c.stop);
+            assert_eq!(priority(), 0);
+        });
+    });
     drop((c, l));
     std::fs::remove_dir_all(&d).unwrap();
     std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
+fn no_worker_needs_the_lock_that_a_stop_takes() {
+    let d = scratch("df_cache_worker_lock");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vtex_c", b"one"), ("a/y.vtex_c", b"two")]), None));
+    let c = cache_in(&d);
+    let filling = c.start(|| Ok::<_, CacheError>(l.clone())).unwrap().unwrap();
+    std::thread::scope(|s| {
+        let lock = held(&c.workers.0);
+        let ended = s.spawn(|| filling.run(&|_, _| ControlFlow::Continue(())));
+        // They start, make everything and end while someone else has it.
+        until(|| c.total.load(Relaxed) == 2 && c.all_done());
+        drop(lock);
+        assert_eq!(ended.join().unwrap(), Ended::Done);
+    });
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
 }
 
 #[test]
@@ -461,7 +480,7 @@ fn fills_from_the_game() {
         std::thread::scope(|s| {
             for _ in 0..8 {
                 s.spawn(|| {
-                    let _worker = c.workers.step_back(&c.stop);
+                    c.workers.step_back(vec![Thread::this()], &c.stop);
                     while let Some(p) = list.get(next.fetch_add(step, Relaxed)) {
                         if what == "models" { c.make_model(&l, p) } else { c.make_picture(&l, p) }.unwrap();
                     }

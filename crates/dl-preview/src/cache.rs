@@ -26,7 +26,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 use pace::{Kinds, Pace, DRAWINGS, MODELS, PICTURES};
-use priority::Workers;
+use priority::{Thread, Workers};
 use store::{Deps, Store, Writer};
 
 /// Width, height, the texture's own width and height, and its sprite frames.
@@ -675,10 +675,19 @@ impl Cache {
         self.tell(progress);
         let next = AtomicUsize::new(0);
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let (tell, told) = std::sync::mpsc::channel();
         std::thread::scope(|s| {
             for _ in 0..(cores * 2 / 3).clamp(1, 12) {
-                s.spawn(|| self.make(l, &pics, &models, &later, &next));
+                let tell = tell.clone();
+                let (pics, models, later, next) = (&pics, &models, &later, &next);
+                s.spawn(move || {
+                    let _ = tell.send(Thread::this());
+                    drop(tell);
+                    self.make(l, pics, models, later, next);
+                });
             }
+            drop(tell);
+            self.workers.step_back(told.iter().collect(), &self.stop);
             // Report while it works, and wait for the models the window draws.
             let (mut pace, started) = (Pace::default(), Instant::now());
             s.spawn(move || loop {
@@ -703,7 +712,6 @@ impl Cache {
 
     /// One worker: takes the next picture or model until none is left.
     fn make(&self, l: &Arc<Layers>, pics: &[String], models: &[String], later: &HashSet<String>, next: &AtomicUsize) {
-        let _worker = self.workers.step_back(&self.stop);
         while !self.stop.load(Relaxed) {
             let i = next.fetch_add(1, Relaxed);
             let model = i.checked_sub(pics.len()).map(|m| models.get(m));
@@ -792,6 +800,7 @@ impl Drop for Running {
         let c = &self.0;
         held(&c.to_draw).clear();
         held(&c.drawing).clear();
+        c.workers.clear();
         *held(&c.minutes) = None;
         *held(&c.writer) = None;
         *held(&c.game) = None;
