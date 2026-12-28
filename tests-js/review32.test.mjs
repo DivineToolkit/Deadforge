@@ -79,3 +79,17 @@ const mount = () => createRoot({ ...on, nodeType: 1, tagName: "DIV", ownerDocume
 test("recolor forgets the end it noted when another effect takes the note off the page", () => {
   assert.match(source("pages/VfxRecolor.tsx"), /async function open\(path: string\) \{(?:(?!\n  \})[\s\S])*setSaveNote\(null\);\s+said\.forget\("recolor"\);/);
 });
+
+test("a Files page that is opened again shows the mod that is still open", async () => {
+  words = [];
+  const root = mount();
+  await act(() => root.render(React.createElement(Browser, { mod: LAYERS.mod_path, request: { n: 0 }, onChanged() {}, onMoved() {} })));
+  assert.ok(!words.includes("Open a VPK to start"), words.join(" | "));
+  assert.ok(asked.includes("search_vpk") && asked.includes("list_dir"), asked.join(" "));
+  assert.ok(!asked.includes("open_vpk"));
+  await act(() => root.unmount());
+  assert.match(source("App.tsx"), /<Browser\s+mod=\{opened\?\.path\}/);
+});
+
+const ev = (id, outcome, kind = "extract") => ({ id, kind, done: 0, total: 5, item: "", over: !!outcome, outcome });
+const run = (events) => events.reduce((jobs, e) => reduce(jobs, e, 0), []);

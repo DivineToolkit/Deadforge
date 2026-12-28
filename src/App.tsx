@@ -274,6 +274,7 @@ function MainApp() {
         <div className="page" hidden={page !== "browser"}>
           <Safe onReopen={() => setOpenReq({ n: 0 })}>
             <Browser
+              mod={opened?.path}
               request={openReq}
               onChanged={(o) => {
                 setOpened(o);

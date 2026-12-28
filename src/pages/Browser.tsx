@@ -90,8 +90,9 @@ function playSound(path: string) {
 /** An extract writes all or nothing. */
 const EXTRACT_CANCELLED = "Extract cancelled. Nothing was written.";
 
-export default function Browser({ onChanged, onMoved, request }: { onChanged: (o: Opened) => void; onMoved: (path: string) => void; request?: OpenRequest }) {
-  const [vpkPath, setVpkPath] = useState<string | null>(null);
+export default function Browser({ mod, onChanged, onMoved, request }: { mod?: string; onChanged: (o: Opened) => void; onMoved: (path: string) => void; request?: OpenRequest }) {
+  // `mod` is one already open: the page starts from it when it is built again after a failure.
+  const [vpkPath, setVpkPath] = useState<string | null>(mod ?? null);
   const [, setTotalFiles] = useState(0);
   const [layers, setLayers] = useState<LayerInfo | null>(null);
   const [query, setQuery] = useState("");
@@ -297,6 +298,22 @@ export default function Browser({ onChanged, onMoved, request }: { onChanged: (o
   useEffect(() => {
     if (vpkPath) void loadTexEdits();
   }, [vpkPath, loadTexEdits]);
+
+  useEffect(() => {
+    if (!mod) return;
+    void (async () => {
+      try {
+        const r = (await editCall("search_vpk", { query: "", game: gameRef.current })) as SearchResult;
+        setLayers(r.layers);
+        setTotalFiles(r.total_files);
+        loadChanged();
+        await loadDir("");
+      } catch (e) {
+        setStatus(`Error: ${e}`);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Open asked for from the Home page.
   const lastReq = useRef(0);
