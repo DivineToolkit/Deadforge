@@ -1775,6 +1775,8 @@ html[data-layout="rail"] .side-tools .side-more { display: none; }
 .gc-status { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; margin-bottom: 6px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); text-align: left; font-size: 12px; }
 .gc-label { display: flex; justify-content: space-between; width: 100%; white-space: nowrap; overflow: hidden; }
 .gc-sure { display: inline-flex; gap: 6px; }
+/* The opened mod below it stays in view. */
+@media (max-height: 880px) { html[data-layout="classic"] .sidebar:has(.gc-status) .nav { padding-top: 4px; padding-bottom: 4px; } }
 html[data-layout="rail"] .gc-label span { display: none; }
 html[data-layout="rail"] .gc-status { padding: 6px; width: 44px; }
 html[data-layout="rail"] .gc-label { justify-content: center; }

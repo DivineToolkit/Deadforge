@@ -195,6 +195,8 @@ function MainApp() {
     window.addEventListener("resize", place);
     const ro = navRef.current ? new ResizeObserver(place) : null;
     if (navRef.current) ro?.observe(navRef.current);
+    const row = navRef.current?.querySelector(".nav");
+    if (row) ro?.observe(row); // rows get lower while the preload is shown
     return () => {
       window.removeEventListener("resize", place);
       ro?.disconnect();
