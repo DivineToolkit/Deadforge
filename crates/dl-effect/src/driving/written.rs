@@ -190,6 +190,8 @@ mod tests {
         for l in lines.clone() {
             assert!(line(l).is_some(), "{l}");
         }
+        let is_guess = |r: &Row| !r.points.is_empty() && r.points.iter().all(|(.., told)| *told == Told::Maybe);
+        assert!(!lines.clone().filter_map(line).any(|(_, r)| r.closed && is_guess(&r)), "one of which nothing was read says nothing of the others");
         assert_eq!(ALL.len(), lines.count(), "each once");
         assert_eq!(gets_of("me@hand"), Some(Gets::Hero(Some("hand"))));
         let three = [once(Base::Property("Radius")), once(Base::Time), is(-0.5)];
