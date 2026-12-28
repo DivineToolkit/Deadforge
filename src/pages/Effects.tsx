@@ -275,10 +275,9 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     const all = [...inMod.current, ...now];
     inMod.current = now;
     if (graded.current !== epoch) grades.forget();
-    else if (all.length && grades.of.size) {
-      const was = grades.isRunning;
+    else if (all.length && (grades.of.size || grades.isRunning)) {
       grades.forget(touched(all, known));
-      if (was) grade();
+      if (grades.isRunning) grade();
     }
     graded.current = epoch;
     // eslint-disable-next-line react-hooks/exhaustive-deps

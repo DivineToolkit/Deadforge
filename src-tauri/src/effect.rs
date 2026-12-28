@@ -13,9 +13,11 @@ use s2_kv3::Value;
 use s2_vpk::{Layers, VpkArchive};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
+use super::error::AppError;
 use super::game::{mark, vpk_signature, Mark, Signature};
+use super::jobs::run_blocking;
 use super::{ability_data, extra, held, select, view_of, AppState, Blob, Edits, View};
 
 pub mod recolor;
@@ -33,6 +35,8 @@ pub struct Playing {
     count: AtomicU32,
     /// The number of the last one asked for.
     latest: AtomicU32,
+    /// The number of the last `effect_look_at`.
+    looks: AtomicU32,
     /// What the game's own effects are made of, for its pack as it was.
     entries: Mutex<Option<(Stamp, HashMap<String, Entry>)>>,
     /// The game's scripts, the packs they were read from, and the ability data the mod changed.
@@ -305,16 +309,26 @@ pub struct ToLook {
 }
 
 /// Plays the first seconds of each with everything it starts, beside what plays, and says what differs from the game.
-/// `None` for one that does not open.
-#[tauri::command(async)]
-pub fn effect_look_at(all: Vec<ToLook>, state: State<AppState>) -> Result<Vec<Option<JointInfo>>, String> {
-    let r = ready(&state, false)?;
-    let scripts = scripts(&state)?;
+/// `None` for one that does not open. Asked again, the one before stops and fails; for none, it only stops.
+#[tauri::command]
+pub async fn effect_look_at<R: tauri::Runtime>(all: Vec<ToLook>, app: tauri::AppHandle<R>) -> Result<Vec<Option<JointInfo>>, AppError> {
+    let mine = app.state::<AppState>().effect.looks.fetch_add(1, Ordering::Relaxed) + 1;
+    // It takes long: the threads that answer the page stay free.
+    run_blocking(move || look_at(&all, mine, &app.state::<AppState>())).await
+}
+
+fn look_at(all: &[ToLook], mine: u32, state: &AppState) -> Result<Vec<Option<JointInfo>>, AppError> {
+    let is_last = || state.effect.looks.load(Ordering::Relaxed) == mine;
+    if all.is_empty() {
+        return Ok(Vec::new());
+    }
+    let r = ready(state, false)?;
+    let scripts = scripts(state)?;
     let look = |one: &ToLook| {
         let place = |home: &str| place_of(&dl_effect::tree(home, &*r.files).ok()?, &one.path);
         let (root, part) = one.homes.iter().find_map(|h| Some((h.as_str(), place(h)?))).unwrap_or((&one.path, Vec::new()));
         let by = driving::uses(scripts.iter(), root).into_iter().next();
-        let mut info = together(&state, &r, root, &part, by.as_ref(), None).ok()?.2;
+        let mut info = together(state, &r, root, &part, by.as_ref(), None).ok()?.2;
         info.members.iter_mut().flat_map(|m| &mut m.lists).flat_map(|l| &mut l.parts).for_each(|p| p.settings.clear());
         Some(info)
     };
@@ -323,15 +337,18 @@ pub fn effect_look_at(all: Vec<ToLook>, state: State<AppState>) -> Result<Vec<Op
     let (next, out) = (AtomicU32::new(0), Mutex::new(all.iter().map(|_| None).collect::<Vec<_>>()));
     std::thread::scope(|s| {
         for _ in 0..threads.min(all.len()) {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed) as usize;
-                let Some(one) = all.get(i) else { break };
-                let info = look(one);
-                held(&out)[i] = info;
+            s.spawn(|| {
+                while is_last() {
+                    let i = next.fetch_add(1, Ordering::Relaxed) as usize;
+                    let Some(one) = all.get(i) else { break };
+                    let info = look(one);
+                    held(&out)[i] = info;
+                }
             });
         }
     });
-    Ok(out.into_inner().unwrap_or_else(|e| e.into_inner()))
+    // One that stopped knows nothing of the rest.
+    is_last().then(|| out.into_inner().unwrap_or_else(|e| e.into_inner())).ok_or_else(AppError::cancelled)
 }
 
 /// Where the effect plays `path` before it is told to end.

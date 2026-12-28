@@ -25,9 +25,11 @@ test("every effect is graded once, those that may be exact first", async () => {
 
 test("grading stops, says a fault, and goes on", async () => {
   let answer;
-  const g = new Grades(() => new Promise((r, no) => (answer = { r, no })));
+  const asked = [];
+  const g = new Grades((all) => (asked.push(all.length), all.length ? new Promise((r, no) => (answer = { r, no })) : Promise.resolve([])));
   const first = g.run(["b"], known, () => []);
   g.stop();
+  assert.deepEqual(asked, [1, 0], "the backend is told to stop");
   answer.r([info({ exact: true })]);
   await first;
   assert.deepEqual([g.of.size, g.isRunning], [0, false], "what comes after the stop does not count");
@@ -36,6 +38,26 @@ test("grading stops, says a fault, and goes on", async () => {
   answer.no("no scripts");
   await second;
   assert.deepEqual([g.fault, g.isRunning], ["no scripts", false]);
+});
+
+test("an edit while it grades asks for nothing twice at once", async () => {
+  const asked = [];
+  const g = new Grades((all) => new Promise((r) => asked.push({ all: all.map((a) => a.path), r: () => r(all.map(() => info({ exact: true }))) })));
+  const settled = () => new Promise((r) => setTimeout(r));
+  const many = [...paths, ...Array.from({ length: 50 }, (_, i) => `x${i}`)];
+  const whole = g.run(many, known, () => []);
+  for (let i = 0; i < 3; i++) {
+    g.forget(new Set(["b"]));
+    assert.equal(g.run(many, known, () => []), whole, "the same one goes on");
+  }
+  assert.deepEqual([asked.length, g.isRunning], [1, true]);
+  asked[0].r();
+  await settled();
+  assert.deepEqual([g.of.size, g.of.has("b")], [47, false], "what the edit did not touch counts");
+  assert.ok(asked[1].all.includes("b"));
+  asked[1].r();
+  await whole;
+  assert.deepEqual([asked.length, g.of.size, g.isRunning], [2, 55, false]);
 });
 
 test("an edit touches what starts the file and all that those start", () => {

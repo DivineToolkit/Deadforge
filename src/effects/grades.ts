@@ -18,7 +18,9 @@ const EACH = 48;
 /** Those that may be exact come first. */
 const FIRST: Plays[] = ["alike", "fully", "partly", "nothing"];
 type Asked = { path: string; homes: string[] };
+/** Asking again stops the one before; for none, it only stops. */
 type Look = (all: Asked[]) => Promise<(JointInfo | null)[]>;
+type Want = { paths: string[]; known: Map<string, Known>; homes: (path: string) => string[] };
 
 /** What an edit of the files `changed` can change: them, all that starts them, and all that those start. */
 export function touched(changed: Iterable<string>, known: Map<string, Known>): Set<string> {
@@ -39,6 +41,13 @@ export class Grades {
   private turn = 0;
   private tell = new Set<() => void>();
   private look: Look;
+  private want: Want | null = null;
+  /** What is left has to be found anew. */
+  private isStale = false;
+  /** Changed since the batch that is out was asked for. */
+  private changed = new Set<string>();
+  private going: Promise<void> = Promise.resolve();
+  private left: string[] = [];
   constructor(look: Look) {
     this.look = look;
   }
@@ -54,20 +63,31 @@ export class Grades {
     this.tell.forEach((f) => f());
   }
 
-  /** Goes on with those of `paths` that have none yet. */
-  async run(paths: string[], known: Map<string, Known>, homes: (path: string) => string[]) {
-    const mine = ++this.turn;
-    const at = (p: string) => FIRST.indexOf(known.get(p)?.plays ?? "nothing");
-    const left = paths.filter((p) => !this.of.has(p)).sort((a, b) => at(a) - at(b));
+  /** Goes on with those of `paths` that have none yet. One that runs takes them over. */
+  run(paths: string[], known: Map<string, Known>, homes: (path: string) => string[]): Promise<void> {
+    this.want = { paths, known, homes };
+    this.isStale = true;
+    if (!this.isRunning) this.going = this.go(this.want, ++this.turn);
+    return this.going;
+  }
+  private async go(want: Want, mine: number) {
     [this.isRunning, this.fault] = [true, null];
     this.say();
     try {
-      for (let i = 0; i < left.length; i += EACH) {
-        const some = left.slice(i, i + EACH);
-        const infos = await this.look(some.map((path) => ({ path, homes: homes(path) })));
+      for (;;) {
+        want = this.want ?? want;
+        if (this.isStale) {
+          const at = (p: string) => FIRST.indexOf(want.known.get(p)?.plays ?? "nothing");
+          this.left = want.paths.filter((p) => !this.of.has(p)).sort((a, b) => at(a) - at(b));
+          this.isStale = false;
+        }
+        const some = this.left.splice(0, EACH);
+        if (!some.length) break;
+        this.changed.clear();
+        const infos = await this.look(some.map((path) => ({ path, homes: want.homes(path) })));
         if (mine !== this.turn) return;
         const of = new Map(this.of);
-        some.forEach((p, k) => of.set(p, infos[k] ? (verdict(infos[k], false) as Grade) : "shut"));
+        some.forEach((p, k) => this.changed.has(p) || of.set(p, infos[k] ? (verdict(infos[k], false) as Grade) : "shut"));
         this.of = of;
         this.say();
       }
@@ -79,14 +99,18 @@ export class Grades {
     this.say();
   }
   stop() {
+    if (this.isRunning) void this.look([]).catch(() => {});
     this.turn++;
     this.isRunning = false;
     this.say();
   }
-  /** Those of `paths` may be graded otherwise now; all without it. */
+  /** Those of `paths` may be graded otherwise now, and one that runs grades them again; all without it, and it stops. */
   forget(paths?: Set<string>) {
     this.of = paths ? new Map([...this.of].filter(([p]) => !paths.has(p))) : new Map();
-    this.stop();
+    if (!paths) return this.stop();
+    paths.forEach((p) => this.changed.add(p));
+    this.isStale = true;
+    this.say();
   }
 }
 

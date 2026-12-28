@@ -221,9 +221,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     use serde_json::{json, Value};
+    use tauri::ipc::InvokeBody;
 
     use crate::ability_data::tests::data;
-    use crate::command_golden::harness::{Harness, Reply};
+    use crate::command_golden::harness::{invoke, Harness, Reply};
     use crate::creator_tests::{edit, effect, open, paths, Files};
 
     const HAT: &str = "particles/hat.vpcf_c";
@@ -345,6 +346,33 @@ mod tests {
         let said = h.call("effect_look_at", json!({ "all": all })).ok().clone();
         assert_eq!((&said[0]["part"], &said[1]["part"], &said[2]), (&json!([0]), &json!([]), &Value::Null));
         assert_eq!((said[0]["members"].as_array().unwrap().len(), said[3]["exact"].is_boolean()), (2, true));
+    }
+
+    #[test]
+    fn an_edit_never_waits_for_grading() {
+        let (_f, h, _) = start();
+        let all: Vec<_> = (0..4000).map(|_| json!({ "path": HAT, "homes": [] })).collect();
+        let (told, over) = std::sync::mpsc::channel();
+        // One for each thread that answers the page, and one more.
+        let looks = std::thread::available_parallelism().map_or(1, |n| n.get()) + 1;
+        std::thread::scope(|s| {
+            for n in 0..looks {
+                let (window, all, told) = (h.window(), &all, told.clone());
+                s.spawn(move || {
+                    let said = invoke(&window, "effect_look_at", InvokeBody::Json(json!({ "all": all })), &[]);
+                    told.send((n, said.is_ok())).unwrap();
+                });
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            let most = json!([{ "op": "set", "at": { "on": "system", "path": ["m_nMaxParticles"] }, "value": { "kind": "int", "value": 24 } }]);
+            edit(&h, "effect_edit_apply", json!({ "path": HAT, "label": "most", "ops": most })).ok();
+            h.call("edits_save", json!({ "replace": true })).ok();
+            let ended: Vec<_> = over.try_iter().collect();
+            h.call("effect_look_at", json!({ "all": [] })).ok();
+            assert!(ended.iter().all(|(_, whole)| !whole), "the edit waited until one was whole: {ended:?}");
+        });
+        drop(told);
+        assert!(over.iter().all(|(_, whole)| !whole), "each stops when the next is asked for");
     }
 
     #[test]
