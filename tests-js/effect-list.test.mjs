@@ -88,6 +88,9 @@ test("items go by the name players know, those without one apart", () => {
   const { named, unnamed } = abilityLabels(all);
   assert.deepEqual(named.map((n) => n[1]), ["Beam", "Silencer · proc silence", "Silencer · silencer", "Tesla Bullets"]);
   assert.deepEqual([named[0][0], unnamed], ["ability_x", [["upgrade_a_b", "A b"]]]);
+  const weapons = (...of) => abilityLabels(of.map((x) => ({ code: `citadel_weapon_${x}_set` }))).unnamed.map((n) => n[1]);
+  assert.deepEqual([weapons("bull"), weapons("bull", "tengu")], [["Weapon"], ["Weapon bull set", "Weapon tengu set"]]);
+  assert.deepEqual(["particles/a/fire_ring_bad.vpcf_c", "particles/a/bad_fire_ring.vpcf_c"].map(effectName), ["fire_ring_bad", "bad fire ring"], "no verdict on the effect");
   // Two that would read the same keep the whole of it.
   assert.deepEqual(abilityLabels([{ code: "citadel_ability_sprint" }, { code: "ability_a" }, { code: "upgrade_a" }]).unnamed.map((n) => n[1]), ["Ability a", "Sprint", "Upgrade a"]);
 });

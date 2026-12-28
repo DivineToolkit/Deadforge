@@ -99,14 +99,15 @@ export function filterEffects(files: EffectFile[], search: string, onlyMod = fal
   });
 }
 
-export const effectName = (path: string) => (path.split("/").pop() ?? path).replace(/\.vpcf(_c)?$/, "").replace(/_/g, " ");
+/** A name that would read as an opinion stays as the file has it. */
+export const effectName = (path: string) => (path.split("/").pop() ?? path).replace(/\.vpcf(_c)?$/, "").replace(/^(?!.*_(bad|wrong|broken)$).*$/, (n) => n.replace(/_/g, " "));
 export const effectFolder = (path: string) => path.split("/").slice(0, -1).join("/").replace(/^particles\/?/, "") || "particles";
 
 /** The folder as the list says it: the app's own names say nothing. */
 export const shownFolder = (path: string) => (path.startsWith("particles/deadforge/") ? "made for your mod" : effectFolder(path));
 
-/** An ability or item without a name for players: "sprint" from "citadel_ability_sprint" */
-export const codeWords = (code: string) => (code.replace(/^(citadel_)?(ability_|upgrade_)/, "") || code).replace(/_/g, " ");
+/** An ability or item without a name for players: "sprint" from "citadel_ability_sprint", "weapon" from "citadel_weapon_bull_set" */
+export const codeWords = (code: string) => (code.replace(/^citadel_(weapon)_\w+_set$/, "$1").replace(/^(citadel_)?(ability_|upgrade_)|^citadel_/, "") || code).replace(/_/g, " ");
 
 /** The same where a name stands: "Sprint" */
 export const codeName = (code: string) => codeWords(code).replace(/^./, (c) => c.toUpperCase());
@@ -114,7 +115,7 @@ export const codeName = (code: string) => codeWords(code).replace(/^./, (c) => c
 /** What an ability or item is called in a choice, by name; those the game gives no name come apart. */
 export function abilityLabels(all: { code: string; name?: string | null }[]): { named: [code: string, label: string][]; unnamed: [code: string, label: string][] } {
   const short = all.map((a) => codeWords(a.code));
-  const plain = (code: string) => (short.filter((s) => s === codeWords(code)).length > 1 ? code.replace(/_/g, " ") : codeWords(code));
+  const plain = (code: string) => (short.filter((s) => s === codeWords(code)).length > 1 ? code.replace(/^citadel_(?=weapon_)/, "").replace(/_/g, " ") : codeWords(code));
   const count = new Map<string, number>();
   for (const { name } of all) if (name) count.set(name, (count.get(name) ?? 0) + 1);
   const label = (a: { code: string; name?: string | null }): [string, string] => [a.code, !a.name ? plain(a.code).replace(/^./, (c) => c.toUpperCase()) : count.get(a.name)! > 1 ? `${a.name} · ${plain(a.code)}` : a.name];
