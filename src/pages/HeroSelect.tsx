@@ -56,7 +56,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     setErr("");
     editCall("select_heroes")
       .then((l) => {
-        const sorted = [...l].sort((a, b) => Number(b.in_mod) - Number(a.in_mod) || (names[a.code] ?? a.code).localeCompare(names[b.code] ?? b.code));
+        const sorted = [...l].sort((a, b) => Number(b.in_mod) - Number(a.in_mod) || (names.shown[a.code] ?? a.code).localeCompare(names.shown[b.code] ?? b.code));
         setHeroes(sorted);
         const first = rememberedHero(sorted.map((h) => h.code), sorted.filter((h) => h.in_mod).map((h) => h.code), names) ?? sorted[0]?.code ?? "";
         setCode((c) => (sorted.some((h) => h.code === c) && sorted.find((h) => h.code === c)!.in_mod ? c : first));

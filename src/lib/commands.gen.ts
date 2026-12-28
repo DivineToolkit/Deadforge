@@ -423,6 +423,7 @@ export type GroupSettingArg = {
 export type Has = "set" | "given";
 export type HeatStop = { pos: number; rgb: [number, number, number] };
 export type Hero = { code: string; in_mod: boolean; titles: string[]; pictures: Picture[] };
+export type HeroNames = { game: Record<string, string>; shown: Record<string, string> };
 export type HeroText = { title: string | null; name: string | null; title_edited: boolean; name_edited: boolean };
 export type ImageEntry = { path: string; size: number; origin: string; edited: boolean };
 export type Imported = { added: number; refused?: string[] };
@@ -1260,7 +1261,7 @@ export interface Commands {
   extractor_vpk: { args: { paths: string[]; output: string }; reply: VpkOut };
   game_addons: { args: Record<string, never>; reply: AddonsInfo };
   hero_name_set: { args: { code: string; name?: string | null }; reply: null };
-  hero_names: { args: Record<string, never>; reply: Record<string, string> };
+  hero_names: { args: Record<string, never>; reply: HeroNames };
   hero_title_set: { args: { code: string; svg: string }; reply: null };
   image_list: { args: { prefix: string }; reply: ImageEntry[] };
   image_png: { args: { path: string; original: boolean; max?: number | null }; reply: string };

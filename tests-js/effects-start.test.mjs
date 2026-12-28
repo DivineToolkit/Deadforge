@@ -19,7 +19,7 @@ const FAKES = {
   "react/jsx-runtime": `const { note } = globalThis.page; export { note as jsx, note as jsxs }; export const Fragment = "all";`,
   "../lib/toast": `export const { toast } = globalThis.page;`,
   "../lib/settings": `export const { memory, remember } = globalThis.page;`,
-  "../lib/heroes": `const names = {}; export const useHeroNames = () => names; export const heroCode = (x) => x;`,
+  "../lib/heroes": `const names = { game: {}, shown: {} }; export const useHeroNames = () => names; export const heroCode = (x) => x;`,
 };
 /** Empty stand-ins for what `source` takes from a module. */
 const standIn = (source, name) => {

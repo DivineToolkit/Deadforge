@@ -46,7 +46,7 @@ const NOTHING_PLACED: Hand = {};
 /** Play an effect of the game by the game's own rules, and see what it is made of. */
 export default function Effects({ active, epoch }: { active: boolean; epoch: number }) {
   const every = useHeroNames();
-  const names = useMemo(() => realHeroes(every), [every]);
+  const names = useMemo(() => realHeroes(every.shown), [every]);
   const [list, setList] = useState<Listed | null>(null);
   const [files, setFiles] = useState<EffectFile[]>([]);
   const [listFault, setListFault] = useState<string | null>(null);
@@ -262,7 +262,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
 
   useEffect(() => {
     if (!list) return void setFiles([]);
-    const { heroOf, ownerOf } = effectHeroes(realHeroes(list.heroes), names, abilities, heroCode);
+    const { heroOf, ownerOf } = effectHeroes(realHeroes(list.heroes), names, abilities, (x, game) => heroCode(x, { game, shown: game }));
     setFiles(effectFiles(list, heroOf, ownerOf));
   }, [list, names, abilities]);
 

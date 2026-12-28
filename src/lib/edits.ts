@@ -60,6 +60,9 @@ export function notifyEdits(external = false) {
   window.dispatchEvent(new CustomEvent("df-edits", { detail: { external } }));
 }
 
+/** Another VPK was opened. */
+export const notifyMod = () => void window.dispatchEvent(new Event("df-mod"));
+
 export async function invoke<T>(cmd: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
   const label = EDIT_LABELS[cmd];
   if (cmd === "backup_restore") await finished("Put it back");

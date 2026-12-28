@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { ChevronRight, Folder, FolderOpen, Package } from "lucide-react";
+import type { HeroNames } from "../lib/commands.gen";
 import { heroLabel, useHeroNames } from "../lib/heroes";
 
 /** A hero's folder (models/heroes_staging/astro): show "Holliday (astro)". */
-export function folderLabel(path: string, name: string, names: Record<string, string>) {
+export function folderLabel(path: string, name: string, names: HeroNames) {
   const parent = path.split("/").slice(-2, -1)[0] ?? "";
   return /hero/i.test(parent) ? heroLabel(name, names) : name;
 }

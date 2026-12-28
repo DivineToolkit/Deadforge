@@ -713,11 +713,16 @@ fn a_renamed_hero_goes_by_the_new_name_at_once() {
     std::fs::write(dir.join(&paths.hero_names_english), "\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t\"hero_astro:n\" \"Holliday\"\r\n\t}\r\n}\r\n").unwrap();
     let h = Harness::new();
     open(&h, &f, &f.a_mod("one_dir.vpk"));
-    let name = || h.call("hero_names", json!({})).ok()["astro"].clone();
+    let name = || h.call("hero_names", json!({})).ok()["shown"]["astro"].clone();
     assert_eq!(name(), "Holliday");
     edit(&h, "hero_name_set", json!({ "code": "astro", "name": "Doc" })).ok();
-    assert_eq!(name(), "Doc");
+    assert_eq!(h.call("hero_names", json!({})).ok(), &json!({ "game": { "astro": "Holliday" }, "shown": { "astro": "Doc" } }));
     h.call("undo", json!({})).ok();
+    assert_eq!(name(), "Holliday");
+    // The next mod has names of its own.
+    edit(&h, "hero_name_set", json!({ "code": "astro", "name": "Doc" })).ok();
+    h.call("edits_save", json!({})).ok();
+    open(&h, &f, &f.a_mod("two_dir.vpk"));
     assert_eq!(name(), "Holliday");
 }
 

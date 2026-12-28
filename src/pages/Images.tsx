@@ -5,7 +5,7 @@ import { Copy, Download, Image as ImageIcon, ImageUp, PackagePlus, Search, Squar
 import { useExternalEdits } from "../lib/edits";
 import { showError } from "../lib/call";
 import { editCall } from "../lib/editCall";
-import type { ImageEntry, TexturePreview } from "../lib/commands.gen";
+import type { HeroNames, ImageEntry, TexturePreview } from "../lib/commands.gen";
 import { filesToVpk, safeName } from "../lib/extract";
 import { toast } from "../lib/toast";
 import { heroCode, heroLabel, useHeroNames } from "../lib/heroes";
@@ -41,13 +41,13 @@ type ModView = "included" | "hero" | "shared" | "store";
 const sharedPick = (p: string) => p.startsWith(ROOT + "main_menu/pick_screen/") ||
   p === ROOT + "main_menu/play/card_roster_subject_psd.vtex_c" || p === ROOT + "masks/hero_roster_psd.vtex_c";
 
-function heroCatalog(images: ImageEntry[], models: string[], names: Record<string, string>) {
+function heroCatalog(images: ImageEntry[], models: string[], names: HeroNames) {
   const aliases = new Map<string, string>();
   function register(raw: string) {
     const code = heroCode(raw, names);
     aliases.set(raw, code);
     aliases.set(code, code);
-    if (names[code]) aliases.set(names[code].toLowerCase().replace(/[^a-z0-9]/g, ""), code);
+    if (names.game[code]) aliases.set(names.game[code].toLowerCase().replace(/[^a-z0-9]/g, ""), code);
   }
   for (const e of images) {
     const raw = heroPicture(e.path)?.hero ?? /^hud\/abilities\/([^/]+)\//.exec(e.path.slice(ROOT.length))?.[1];
@@ -74,7 +74,7 @@ function heroCatalog(images: ImageEntry[], models: string[], names: Record<strin
     if (code && byHero.has(code)) detected.add(code);
   }
   const heroes = [...byHero.keys()].sort((a, b) => Number(detected.has(b)) - Number(detected.has(a)) ||
-    (names[a] ?? a).localeCompare(names[b] ?? b));
+    (names.shown[a] ?? a).localeCompare(names.shown[b] ?? b));
   return { byHero, heroes, detected };
 }
 
@@ -105,7 +105,7 @@ const ORDER: string[] = [...storeSections, ...Object.keys(FOLDER)];
 const rank = (g: { id: string }) => (ORDER.includes(g.id) ? ORDER.indexOf(g.id) : 99);
 type Group = { id: string; hero?: string; name?: string };
 /** Where an image belongs on a tab: a hero, or a folder. */
-function groupOf(p: string, tab: TabId, names: Record<string, string>): Group {
+function groupOf(p: string, tab: TabId, names: HeroNames): Group {
   const rel = p.slice(ROOT.length);
   const hm = heroPicture(p);
   const hero = (x: string) => ({ id: heroCode(x, names), hero: heroCode(x, names) });
@@ -154,7 +154,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
   }, [epoch]);
   const catalog = useMemo(() => heroCatalog(list ?? [], models, names), [list, models, names]);
   const currentHero = chosenHero || catalog.heroes.find((h) => catalog.detected.has(h)) || "";
-  const heroName = names[currentHero] ?? tidy(currentHero);
+  const heroName = names.shown[currentHero] ?? tidy(currentHero);
   const linked = useMemo(() => list?.some((e) => e.origin === "game"), [list]);
   const modImages = useMemo(() => (list ?? []).filter((e) => e.origin === "mod" || e.edited), [list]);
   const scoped = useMemo(() => {
@@ -253,7 +253,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     const no = t.in.filter((x) => x.startsWith("-")).map((x) => ROOT + x.slice(1));
     return (list ?? []).filter((e) => yes.some((p) => e.path.startsWith(p)) && !no.some((p) => e.path.startsWith(p)));
   }, [list, t, scoped]);
-  const label = (g: Group) => (g.hero ? (names[g.hero] ?? tidy(g.hero)) : g.name!);
+  const label = (g: Group) => (g.hero ? (names.shown[g.hero] ?? tidy(g.hero)) : g.name!);
   function imageGroup(path: string): Group {
     if (tab === "mod" && view === "store") {
       const name = storeGroup(path);
@@ -277,7 +277,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     return inTab.filter((e) => {
       if (onlyChanged && !e.edited) return false;
       const g = imageGroup(e.path);
-      const hay = `${e.path} ${displayName(e.path)} ${g.hero ? heroLabel(g.hero, names) : g.name}`.toLowerCase();
+      const hay = `${e.path} ${displayName(e.path)} ${g.hero ? `${heroLabel(g.hero, names)} ${names.game[g.hero] ?? ""}` : g.name}`.toLowerCase();
       return words.every((w) => hay.includes(w));
     });
   }, [inTab, q, names, onlyChanged, tab, view]);
@@ -311,7 +311,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     else setSel([path]);
   };
 
-  const named = (p: string) => pictureName(p, (raw) => names[heroCode(raw, names)] ?? tidy(raw), displayName);
+  const named = (p: string) => pictureName(p, (raw) => names.shown[heroCode(raw, names)] ?? tidy(raw), displayName);
   /** What a saved file is offered as. */
   const stemFor = (p: string) => (heroPicture(p) ? fileStemFor(named(p)) : base(p).replace(/_(psd|png|tga)$/, ""));
   async function replace(paths: string[], file?: string) {
@@ -475,7 +475,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
           {view === "hero" && (
             <select aria-label="Hero" value={currentHero} onChange={(e) => changeView("hero", e.target.value)}>
               {!currentHero && <option value="">Choose a hero</option>}
-              {catalog.heroes.map((h) => <option key={h} value={h}>{names[h] ?? tidy(h)}{catalog.detected.has(h) ? " (in mod)" : ""}</option>)}
+              {catalog.heroes.map((h) => <option key={h} value={h}>{names.shown[h] ?? tidy(h)}{catalog.detected.has(h) ? " (in mod)" : ""}</option>)}
             </select>
           )}
           <span className="muted small">

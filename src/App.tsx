@@ -26,7 +26,7 @@ import ContextMenu from "./components/ContextMenu";
 import SideTools from "./components/SideTools";
 import { CacheAsk, CacheStatus } from "./components/GameCache";
 import { beginCache, useCache } from "./lib/gameCache";
-import { askNow, leaveMod } from "./lib/edits";
+import { askNow, leaveMod, notifyMod } from "./lib/edits";
 import { editCall } from "./lib/editCall";
 import { toast } from "./lib/toast";
 import { fileCount } from "./components/fileTypes";
@@ -286,6 +286,7 @@ function MainApp() {
                 mod={opened?.path}
                 request={openReq}
                 onChanged={(o) => {
+                  notifyMod();
                   setOpened(o);
                   remember({ lastVpk: o.path });
                   setEpoch((n) => n + 1);

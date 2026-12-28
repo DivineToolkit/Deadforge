@@ -345,7 +345,7 @@ mod tests {
         assert_eq!((&found()["detected"], &found()["files"][0]["hero"]), (&json!(["atlas"]), &json!("atlas")));
         // A new name in the mod changes no folder of the game; the Effects page is told both.
         edit(&h, "hero_name_set", json!({ "code": "atlas", "name": "Haze" })).ok();
-        assert_eq!(h.call("hero_names", json!({})).ok()["atlas"], "Haze");
+        assert_eq!(h.call("hero_names", json!({})).ok()["shown"]["atlas"], "Haze");
         assert_eq!(h.call("effect_list", json!({})).ok()["heroes"], json!({ "atlas": "Abrams", "haze": "Haze" }));
         assert_eq!((listed(&h, "atlas"), listed(&h, "haze")), ([bull, shot].map(String::from).into(), [smoke.to_owned()].into()));
         assert_eq!(found()["detected"], json!(["atlas"]));
@@ -364,7 +364,7 @@ mod tests {
         for (code, name) in [("shiv", "Fire"), ("atlas", "Bob the Second")] {
             edit(&h, "hero_name_set", json!({ "code": code, "name": name })).ok();
         }
-        let names = h.call("hero_names", json!({})).ok().clone();
+        let names = h.call("hero_names", json!({})).ok()["shown"].clone();
         assert_eq!((&names["shiv"], &names["atlas"]), (&json!("Fire"), &json!("Bob the Second")));
         let answers = json!({ "names": names, "abilities": h.call("effect_abilities", json!({})).ok(), "list": h.call("effect_list", json!({})).ok() });
         let file = f.0.join("answers.json");

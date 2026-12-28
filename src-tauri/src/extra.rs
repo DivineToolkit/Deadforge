@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use dl_heroes::names::{english_names, names_in};
+use dl_heroes::names::{english_names, game_names, names_in};
 use dl_images::list::{images, ImageEntry};
 use dl_workspace::Kind;
 use s2_vpk::{Layers, VpkArchive};
@@ -612,18 +612,30 @@ pub fn game_for(opened: &Path) -> Option<PathBuf> {
     found
 }
 
-/// Hero code names (`astro`) -> their names in game (`Holliday`), from the game's own text.
+/// Hero code names (`astro`) -> their names in game (`Holliday`).
+#[derive(Serialize)]
+pub struct HeroNames {
+    /// The game's own, which its files go by.
+    game: BTreeMap<String, String>,
+    /// Those of now: a mod may have others.
+    shown: BTreeMap<String, String>,
+}
+
+/// The heroes' names, from the text files of the game and the opened mod.
 #[tauri::command]
-pub async fn hero_names<R: Runtime>(app: AppHandle<R>) -> Result<BTreeMap<String, String>, AppError> {
+pub async fn hero_names<R: Runtime>(app: AppHandle<R>) -> Result<HeroNames, AppError> {
     run_blocking(move || {
-        // A rename not packed yet counts.
-        let now = super::view(&app.state::<AppState>()).ok().and_then(|v| english_names(&v)).map(|b| names_in(&b));
-        if let Some(m) = now.filter(|m| !m.is_empty()) {
-            return Ok::<_, AppError>(m);
+        let view = super::view(&app.state::<AppState>()).ok();
+        let mut game = view.as_ref().map(|v| game_names(v.layers())).unwrap_or_default();
+        if game.is_empty() {
+            let l = &dl_data::newest().paths.localization;
+            let file = game_pak().and_then(|p| std::fs::read(p.parent()?.join(&l.hero_names).join(&l.hero_names_english)).ok());
+            game = file.map(|b| names_in(&b)).unwrap_or_default();
         }
-        let l = &dl_data::newest().paths.localization;
-        let file = game_pak().and_then(|p| std::fs::read(p.parent()?.join(&l.hero_names).join(&l.hero_names_english)).ok());
-        Ok(file.map(|b| names_in(&b)).unwrap_or_default())
+        let mut shown = game.clone();
+        // A rename not packed yet counts.
+        shown.extend(view.and_then(|v| english_names(&v)).map(|b| names_in(&b)).unwrap_or_default());
+        Ok::<_, AppError>(HeroNames { game, shown })
     })
     .await
 }

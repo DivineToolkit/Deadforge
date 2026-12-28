@@ -5,7 +5,8 @@ import { folderHero, heroRank } from "../src/lib/modelHeroes.ts";
 import { SOFTEN_HELP, softenLabel } from "../src/lib/animNames.ts";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8").replaceAll("\r\n", "\n");
-const names = { orion: "Grey Talon", atlas: "Abrams" };
+const game = { orion: "Grey Talon", atlas: "Abrams" };
+const names = { game, shown: game };
 const codeOf = (x) => ({ archer: "orion", bull: "atlas" })[x.replace(/_v\d+$/, "")] ?? x.replace(/_v\d+$/, "");
 
 test("a hero's folders go by one name", () => {

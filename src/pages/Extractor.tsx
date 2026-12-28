@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../lib/call";
 import { noted } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
-import type { ExtractResult as Result, ModelEntry } from "../lib/commands.gen";
+import type { ExtractResult as Result, HeroNames, ModelEntry } from "../lib/commands.gen";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
 import { heroCode, heroFace, heroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
@@ -48,7 +48,7 @@ const save = (p: object) => localStorage.setItem(KEY, JSON.stringify({ ...saved(
 const heroOf = (p: string) => /^models\/heroes[^/]*\/([^/_][^/]*)\//.exec(p)?.[1] ?? null;
 /** Its portrait: panorama/images/heroes/<hero>_sm_psd (without _v2 and the like). */
 const portrait = (hero: string) => `panorama/images/heroes/${heroFace(hero)}_sm_psd.vtex_c`;
-const modelHero = (p: string, names: Record<string, string>) => {
+const modelHero = (p: string, names: HeroNames) => {
   const folder = heroOf(p);
   return folder ? folderHero(folder, names, heroCode) : null;
 };
@@ -122,7 +122,9 @@ export default function Extractor({ active }: { active: boolean }) {
   const { shown, outside } = useMemo(() => {
     const g = GROUPS.find((x) => x.id === group)!;
     const inFilter = (m: ModelEntry) => g.test(m.path) && (group !== "heroes" || !hero || modelHero(m.path, names)?.key === hero);
-    return searchModels(models ?? [], q, (m) => m.path + " " + (modelHero(m.path, names)?.name ?? ""), inFilter);
+    // A renamed hero is found by the game's name too.
+    const called = (h: ReturnType<typeof modelHero>) => (h ? `${h.name} ${names.game[h.key] ?? ""}` : "");
+    return searchModels(models ?? [], q, (m) => m.path + " " + called(modelHero(m.path, names)), inFilter);
   }, [models, group, hero, q, names]);
   const rows = shown.slice(0, 500);
   const only = (group === "heroes" && heroes.find(([h]) => h === hero)?.[1].name) || GROUPS.find((x) => x.id === group)!.label;
@@ -266,7 +268,7 @@ export default function Extractor({ active }: { active: boolean }) {
                 )}
                 <span className="ex2-rname">
                   <b>{stem(m.path)}</b>
-                  <span className="muted small">{h && names[h.key] ? `${h.name} · ${folder}` : folder}</span>
+                  <span className="muted small">{h && names.shown[h.key] ? `${h.name} · ${folder}` : folder}</span>
                 </span>
                 <span className="muted small ex2-size">{fmt(m.size)}</span>
               </div>
@@ -366,7 +368,7 @@ function FocusCard({
   busy,
 }: {
   path: string;
-  names: Record<string, string>;
+  names: HeroNames;
   picked: boolean;
   onPick: () => void;
   onExtract: () => void;

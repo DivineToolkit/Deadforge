@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { listRank } from "../src/lib/modelHeroes.ts";
 
 test("the model a hero uses comes before the other files of the game", () => {
-  const names = { familiar: "Rem" };
+  const game = { familiar: "Rem" };
+  const names = { game, shown: game };
   const at = (path, more) => listRank({ path: `models/${path}.vmdl_c`, origin: "game", ...more }, names, (x) => x);
   assert.equal(at("heroes_wip/familiar/familiar_wip"), 0);
   assert.equal(at("heroes_wip/familiar/familiar", { not_main: true }), 1);

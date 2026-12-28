@@ -8,6 +8,7 @@ import { editCall } from "../lib/editCall";
 import { notPut } from "../lib/pending";
 import { toast } from "../lib/toast";
 import { ask } from "../lib/ask";
+import type { HeroNames } from "../lib/commands.gen";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { listRank, tellApart } from "../lib/modelHeroes";
 import { decideLeave } from "../lib/leave";
@@ -55,10 +56,10 @@ const addedKey = (s: PhysSettings) => JSON.stringify([s.added, s.added_body, s.l
 
 const modelName = (p: string) => p.split("/").pop()!.replace(".vmdl_c", "");
 /** "Geist (geist)" for a hero's main model, "Geist: hat" for another file of the hero, else the file's name. */
-function modelLabel(path: string, names: Record<string, string>): string {
+function modelLabel(path: string, names: HeroNames): string {
   const file = modelName(path);
   const folder = path.match(/^models\/heroes[^/]*\/([^/]+)\//)?.[1];
-  const hero = folder && names[heroCode(folder, names)];
+  const hero = folder && names.shown[heroCode(folder, names)];
   if (!hero) return file;
   return file === folder || heroCode(file, names) === heroCode(folder, names) ? `${hero} (${file})` : `${hero}: ${file}`;
 }
