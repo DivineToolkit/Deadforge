@@ -256,6 +256,8 @@ const TABLE: Record<string, [name: string, what: string]> = {
   C_OP_EnableChildrenFromParentParticleCount: ["As many child effects as particles", "Starts as many effects of a group as there are particles"],
   C_OP_SetControlPointToHMD: ["Point at a headset", "Does nothing in this game"],
   C_OP_RenderScreenVelocityRotate: ["Turn along the screen", "Turns particles the way they move on the screen"],
+  C_OP_MovementRigidAttachToCP: ["Fixed to a point", "Turns a stored place on a control point into where that is now"],
+  C_OP_RemapScalarOnceTimed: ["Number to a number, once", "Sets a number from another one of the same particle, once at a set time"],
 };
 
 /** A class without what every class of its kind starts with. */
