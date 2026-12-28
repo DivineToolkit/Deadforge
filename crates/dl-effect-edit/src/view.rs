@@ -7,7 +7,7 @@ use s2_particle::List;
 use serde::Serialize;
 
 use crate::field::Field;
-use crate::op::{is_on, leads, look, At, Change, On, VERSION};
+use crate::op::{is_end, is_on, leads, look, At, Change, On, END, VERSION};
 use crate::places::{PlacesView, WRITES};
 use crate::refusal::{field_name, list_name, part_name, Refusal};
 use crate::session::Session;
@@ -246,6 +246,11 @@ impl Session {
         // An object that is not there is looked at with its owner's defaults in it.
         if !look(self.file(), &At { path: Vec::new(), ..at.clone() }, |o| leads(&o.as_ref(), &at.path))? {
             all.iter_mut().filter(|f| f.state == ValueState::Stored).for_each(|f| f.state = ValueState::Default);
+        }
+        // Stored beside a change of the path, and still what holds without one.
+        let is_own = |f: &FieldView| f.state == ValueState::Stored && f.value.as_ref() == Some(&END) && is_end(&at.then(f.field));
+        if let Some(end) = all.iter_mut().find(|f| is_own(f)).filter(|_| self.began_without_path(&at.on)) {
+            end.state = ValueState::Default;
         }
         Ok(all)
     }

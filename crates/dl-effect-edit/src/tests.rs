@@ -1095,6 +1095,56 @@ fn a_reset_end_of_a_bolt_is_what_the_file_had() {
     assert!(!s.is_changed() && bolt_ends(s.file())[1] == Some(Value::Int(9)));
 }
 
+/// The end comes into the file beside another change, so it has none of its own.
+#[test]
+fn an_end_stored_beside_a_changed_start_stays_the_games_own() {
+    let on = |index| part(List::PreEmission, index, BOLT);
+    let ends = |index, name: &str| at(on(index), &["m_PathParams", name]);
+    let (start, end) = (|i| ends(i, "m_nStartControlPointNumber"), |i| ends(i, "m_nEndControlPointNumber"));
+    let reset = |at| vec![Op::Reset { at }];
+    let shown = |s: &Session, index| {
+        let all = s.fields(&at(on(index), &["m_PathParams"])).unwrap();
+        let f = all.into_iter().find(|f| f.field == "m_nEndControlPointNumber").unwrap();
+        (f.state, f.value)
+    };
+    let own = || (ValueState::Default, Some(Field::Int { value: 1 }));
+    let begun = || {
+        let mut s = session_of(&bolt_without_end(false), Starts::ByGame);
+        s.apply("start", vec![Op::Set { at: start(0), value: Field::Int { value: 7 } }], &files()).unwrap();
+        s
+    };
+    for order in [[end(0), start(0)], [start(0), end(0)]] {
+        let mut s = begun();
+        assert_eq!((bolt_ends(s.file()), shown(&s, 0)), ([Some(Value::Int(7)), Some(Value::Int(1))], own()));
+        for at in order {
+            s.apply("reset", reset(at), &files()).unwrap();
+            assert_eq!(shown(&s, 0), own());
+        }
+        assert!(!s.is_changed() && s.bytes() == s.start());
+    }
+    // Points with other numbers, and a part that stands elsewhere now.
+    let mut s = session_of(&bolt_without_end(false), Starts::AsChild);
+    s.apply("points", vec![Op::Renumber { points: vec![(1, 9)] }], &files()).unwrap();
+    assert_eq!(shown(&s, 0), (ValueState::Stored, Some(Field::Int { value: 9 })));
+    s.apply("reset", reset(end(0)), &files()).unwrap();
+    assert_eq!(shown(&s, 0), own());
+
+    // Each is judged by where it came from, wherever it stands.
+    let mut two = bolt_without_end(true);
+    two.insert_function(List::PreEmission, 0, BOLT).unwrap();
+    let mut s = session_of(&two, Starts::ByGame);
+    s.apply("start", vec![Op::Set { at: start(0), value: Field::Int { value: 7 } }], &files()).unwrap();
+    s.apply("move", vec![Op::Move { target: on(0), to: 1 }], &files()).unwrap();
+    s.apply("copy", vec![Op::Duplicate { target: on(1) }], &files()).unwrap();
+    s.apply("remove", vec![Op::Remove { target: on(1) }], &files()).unwrap();
+    s.apply("end", vec![Op::Set { at: end(0), value: Field::Int { value: 1 } }], &files()).unwrap();
+    assert_eq!((shown(&s, 0).0, shown(&s, 1)), (ValueState::Stored, own()));
+    for index in [0, 1] {
+        s.apply("reset", reset(end(index)), &files()).unwrap();
+    }
+    assert_eq!((shown(&s, 0), shown(&s, 1)), ((ValueState::Default, Some(Field::Int { value: 0 })), own()));
+}
+
 #[test]
 fn names_are_words() {
     assert_eq!(part_name("C_INIT_CreateWithinSphereTransform"), "Create within sphere transform");

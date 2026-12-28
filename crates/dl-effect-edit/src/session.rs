@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use s2_kv3::same_values;
+use s2_kv3::{same_values, Val};
 use s2_particle::validate::{validate, Report};
 use s2_particle::{Format, ParticleFile};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::op::{is_in_path, without_leftovers, Change, On, Op, Original};
+use crate::op::{is_end, is_in_path, without_leftovers, Change, On, Op, Original, END, PATH};
 use crate::refusal::{Refusal, Why, NEWER, TOO_OLD};
 use crate::{checks, Files};
 
@@ -197,8 +197,34 @@ impl Session {
         let before = || self.changes().into_iter().find(|c| is_in_path(at) && c.op.value_at() == op.value_at())?.was;
         match before() {
             Some(Original::Stored { value }) => Op::Set { at: at.clone(), value: *value },
+            None if is_end(at) && self.began_without_path(&at.on) => Op::Set { at: at.clone(), value: END },
             _ => op,
         }
+    }
+
+    /// Whether a part had no path where it came from: the file at the start, or what was put in.
+    pub(crate) fn began_without_path(&self, on: &On) -> bool {
+        let On::Part { list, index, .. } = on else { return false };
+        let of = |f: &ParticleFile| f.system().functions(*list).iter().map(|e| e.function().is_some_and(|f| f.get(PATH).is_none())).collect::<Vec<_>>();
+        let Ok(start) = read(&self.start) else { return false };
+        let mut all = of(&start);
+        for c in &self.now.changes {
+            match &c.op {
+                Op::Insert { list: l, index, part } if l == list => {
+                    let has = matches!(&part.0.node().value, Val::Object(m) if m.iter().any(|(k, _)| k == PATH));
+                    all.insert((*index).min(all.len()), !has);
+                }
+                Op::Duplicate { target: On::Part { list: l, index, .. } } if l == list && *index < all.len() => all.insert(index + 1, all[*index]),
+                Op::Remove { target: On::Part { list: l, index, .. } } if l == list && *index < all.len() => drop(all.remove(*index)),
+                Op::Move { target: On::Part { list: l, index, .. }, to } if l == list && *index < all.len() => {
+                    let one = all.remove(*index);
+                    all.insert((*to).min(all.len()), one);
+                }
+                Op::Replace { file, .. } => all = read(&file.0).map(|f| of(&f)).unwrap_or_default(),
+                _ => {}
+            }
+        }
+        all.get(*index).copied().unwrap_or(false)
     }
 
     pub(crate) fn finish(&self, label: &str, file: ParticleFile, made: Vec<Change>, files: &dyn Files) -> Result<Planned, Why> {

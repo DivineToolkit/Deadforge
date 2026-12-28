@@ -250,11 +250,19 @@ pub(crate) fn leads(o: &ObjectRef<'_>, path: &[Step]) -> bool {
 }
 
 const BOLT: &str = "C_OP_LightningSnapshotGenerator";
-const PATH: &str = "m_PathParams";
+pub(crate) const PATH: &str = "m_PathParams";
+const PATH_END: &str = "m_nEndControlPointNumber";
+/// Where lightning without a path ends.
+pub(crate) const END: Field = Field::Int { value: 1 };
 
 /// Whether a setting lies in the path of a part. Unset there is not what holds without a path.
 pub(crate) fn is_in_path(at: &At) -> bool {
     matches!(at.path.as_slice(), [Step::Field(k), _, ..] if k == PATH)
+}
+
+/// Whether it is the end of a bolt.
+pub(crate) fn is_end(at: &At) -> bool {
+    matches!((&at.on, at.path.as_slice()), (On::Part { class, .. }, [Step::Field(k), Step::Field(e)]) if class == BOLT && k == PATH && e == PATH_END)
 }
 
 /// Takes away the path of lightning that says only what holds without one.
@@ -359,6 +367,11 @@ impl On {
 }
 
 impl At {
+    /// The setting `name` of what this leads to.
+    pub(crate) fn then(&self, name: &str) -> At {
+        At { on: self.on.clone(), path: self.path.iter().cloned().chain([Step::Field(name.to_owned())]).collect() }
+    }
+
     fn split(&self) -> Result<(&[Step], &str), Why> {
         if is_own_list(&self.on, &self.path) {
             return Err(Why::stale(NO_SETTING));
@@ -619,7 +632,7 @@ pub(crate) fn without_leftovers(mut file: ParticleFile) -> Result<ParticleFile, 
 /// Settings that the newer format of a class has inside another: the class, the old name, both new ones, and what the
 /// converted file holds for one that was not stored.
 const RENAMED: [(&str, &str, [&str; 2], i64); 2] =
-    [(BOLT, "m_nCPStartPnt", [PATH, "m_nStartControlPointNumber"], 0), (BOLT, "m_nCPEndPnt", [PATH, "m_nEndControlPointNumber"], 1)];
+    [(BOLT, "m_nCPStartPnt", [PATH, "m_nStartControlPointNumber"], 0), (BOLT, "m_nCPEndPnt", [PATH, PATH_END], 1)];
 
 impl Change {
     /// Points a change of an older format at where the setting is now, as the file itself is converted.
