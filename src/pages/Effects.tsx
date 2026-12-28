@@ -28,7 +28,7 @@ import type { Hand } from "../effects/points";
 import { forgetStills, stillsKnow } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
 import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
-import { useOf, type Use } from "../effects/uses";
+import { useFrom, useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { hasPending, onPending } from "../lib/pending";
 import { memory, remember, type Memory } from "../lib/settings";
@@ -148,7 +148,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setFault(null);
       pick({ ...at, place, inside });
       setOpen({ at: { ...at, place, inside }, tree: root, info, joint, again });
-      remember({ effect: at.picked ?? at.path, within: at.picked && inside ? at.path : undefined, system: !at.picked && place.length ? { place, path, together: at.together, inside: !!inside } : undefined });
+      remember({ effect: at.picked ?? at.path, within: at.picked && inside ? at.path : undefined, from: came.current, system: !at.picked && place.length ? { place, path, together: at.together, inside: !!inside } : undefined });
     } catch (e) {
       if (!isNewest()) return;
       const gone = isGone(e, at.path);
@@ -169,12 +169,15 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   /** What starts each effect is read: without it, one that others start opens alone. */
   const isKnown = !!known && (abilities.length > 0 || !!abilityFault);
   const sought = useRef<Memory["system"]>(undefined);
+  /** The ability or item that what is open was picked at. */
+  const came = useRef<string[] | undefined>(undefined);
   /** What only others start plays inside the first of them that does: they give it its control points.
-   *  `system`: the one of it that was open the last time. */
+   *  `system`: the one of it that was open the last time. `from`: the ability or item it was picked at, whose use plays. */
   const openPath = useCallback(
-    async (path: string, system?: Memory["system"]) => {
+    async (path: string, system?: Memory["system"], from?: string[]) => {
       setLibrary(null);
       sought.current = system;
+      came.current = from;
       const isNewest = opening.find(path, isKnown);
       const before = memory();
       const homes = !isKnown && before.effect === path && before.within ? [before.within] : homesFor(path, known, named);
@@ -182,13 +185,13 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setBusy(true);
       const back = system && (await wayBack(path, system, readTree));
       if (!isNewest()) return;
-      if (back) return void go(back.at, back.tree);
+      if (back) return void go({ ...back.at, use: useFrom(back.tree.uses, from) }, back.tree);
       const way = await wayIn(path, homes, readTree, isNewest);
-      if (way) void go(way.at, way.tree, "found");
+      if (way) void go(way.at.path === path && way.tree ? { ...way.at, use: useFrom(way.tree.uses, from) } : way.at, way.tree, "found");
     },
     [go, opening, pick, isKnown, known, named],
   );
-  const whole = useCallback((path: string) => go({ path, place: [], together: true }), [go]);
+  const whole = useCallback((path: string) => ((came.current = undefined), go({ path, place: [], together: true })), [go]);
   /** The system at `gone` of the effect at `path` was removed. */
   const leave = useCallback(
     (path: string, gone: number[]) => {
@@ -279,8 +282,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   useEffect(() => {
     if (!active || started.current || !list) return;
     started.current = true;
-    const { effect: last, system } = memory();
-    if (last && !picked && (list.game_files.includes(last) || list.mod_files.includes(last))) void openPath(last, system);
+    const { effect: last, system, from } = memory();
+    if (last && !picked && (list.game_files.includes(last) || list.mod_files.includes(last))) void openPath(last, system, from);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, list]);
   useEffect(() => {
@@ -288,7 +291,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     const why = old.current;
     old.current = null;
     const again = opening.edited(now.current);
-    if (again && "find" in again) void openPath(again.find, sought.current);
+    if (again && "find" in again) void openPath(again.find, sought.current, came.current);
     else if (again) void go(again.play, undefined, why);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch, edits]);
@@ -327,7 +330,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     if (!active || !isKnown) return;
     const isTouched = edited || ends != null || !!(sheet || library || putting || naming);
     const again = opening.known(isTouched, (p) => !!now.current?.inside !== homesFor(p, known, named).length > 0, isTyping);
-    if (again) void openPath(again, sought.current);
+    if (again) void openPath(again, sought.current, came.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, isKnown, isTyping]);
   const word = broken && !edited ? "not" : verdict(play, edited, ends != null, seeded);
@@ -343,7 +346,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           <p className="efx-none vfx-err">{listFault}</p>
         </div>
       ) : list ? (
-        <EffectList library={() => setLibrary({ place: [] })} make={() => setNaming(true)} files={files} picked={picked?.picked ?? picked?.path ?? null} onPick={openPath} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} read={read} abilities={abilities} heroes={names} />
+        <EffectList library={() => setLibrary({ place: [] })} make={() => setNaming(true)} files={files} picked={picked?.picked ?? picked?.path ?? null} onPick={(path, from) => void openPath(path, undefined, from)} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} read={read} abilities={abilities} heroes={names} />
       ) : (
         <div className="efx-list">
           <p className="efx-none muted">

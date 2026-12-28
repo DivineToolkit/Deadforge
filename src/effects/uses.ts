@@ -1,5 +1,5 @@
 // How the game's code plays an effect, from `crates/dl-effect/src/driving.rs`.
-import { codeWords, effectName } from "./list.ts";
+import { codeName, effectName } from "./list.ts";
 import type { DrivingSet } from "../lib/commands.gen";
 import type { Ability } from "./tree";
 
@@ -37,18 +37,24 @@ export const KIND: Record<UseKind, string> = {
   map: "at a place of the map",
   panel: "on a panel of the screen",
   code: "by the game's own code",
-  other: "in a way not known",
+  other: "when it plays is not known",
 };
 
 /** One name for each use: who plays it, and as what. The field tells apart those that would read the same. */
 export function useNames(uses: Use[], abilities: Pick<Ability, "code" | "name">[]): string[] {
   const names = new Map(abilities.map((a) => [a.code, a.name]));
-  const short = uses.map((u) => `${names.get(u.by) || codeWords(u.by)}: ${KIND[u.kind]}`);
+  const short = uses.map((u) => `${names.get(u.by) || codeName(u.by)}: ${KIND[u.kind]}`);
   return short.map((s, i) => (short.indexOf(s) === short.lastIndexOf(s) ? s : `${s} (${uses[i].field.replace(/^m_/, "")})`));
 }
 
 /** The use that is played; none for the file alone (-1). */
 export const useOf = (uses: Use[], chosen: number | undefined): Use | null => uses[chosen ?? 0] ?? null;
+
+/** The use of what the creator came from, one of the codes `from`; none when that is the first anyway. */
+export function useFrom(uses: Use[], from: string[] | undefined): number | undefined {
+  const at = uses.findIndex((u) => from?.includes(u.by));
+  return at > 0 ? at : undefined;
+}
 
 const ENDS: Record<Ends, string> = {
   alone: "The game lets it end by itself.",

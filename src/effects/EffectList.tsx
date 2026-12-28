@@ -11,7 +11,8 @@ const SETTLE = 180;
 type Props = {
   files: EffectFile[];
   picked: string | null;
-  onPick: (path: string) => void;
+  /** `from`: the codes of the ability or item that the list is narrowed to. */
+  onPick: (path: string, from?: string[]) => void;
   search: string;
   setSearch: (s: string) => void;
   /** What the index says; null while the game's files are read. */
@@ -62,6 +63,10 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
     const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined };
     return filterEffects(listed, search, mine, narrow, known);
   }, [listed, search, mine, offered, ability, hero, kind, plays, known]);
+  const from = useMemo(() => {
+    const one = offered.find((a) => a.code === ability);
+    return one && abilities.filter((a) => a.code === one.code || (!!a.name && a.name === one.name)).map((a) => a.code);
+  }, [offered, abilities, ability]);
   const isNarrow = !!(hero || ability || kind || plays);
   const at = cursor ?? picked;
 
@@ -90,12 +95,12 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
     const by = ({ ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page } as Record<string, number>)[e.key];
     if (e.key === "Enter" && at) {
       clearTimeout(timer.current);
-      onPick(at);
+      onPick(at, from);
     }
     if (!by || !found.length) return;
     e.preventDefault();
-    const from = found.findIndex((f) => f.path === at);
-    const to = from < 0 ? 0 : Math.max(0, Math.min(found.length - 1, from + by));
+    const was = found.findIndex((f) => f.path === at);
+    const to = was < 0 ? 0 : Math.max(0, Math.min(found.length - 1, was + by));
     const el = box.current!;
     if (to * ROW < el.scrollTop) el.scrollTop = to * ROW;
     if ((to + 1) * ROW > el.scrollTop + height) el.scrollTop = (to + 1) * ROW - height;
@@ -103,11 +108,11 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
       setCursor(null);
-      onPick(found[to].path);
+      onPick(found[to].path, from);
     }, SETTLE);
   };
 
-  const { from, to } = visibleRows(found.length, ROW, top, height);
+  const { from: first, to } = visibleRows(found.length, ROW, top, height);
   return (
     <div className="efx-list" onKeyDown={move}>
       <button className="small-btn efx-lib-open" title="See every emitter of the game, and copy one into the open effect" onKeyDown={(e) => e.stopPropagation()} onClick={library}>
@@ -192,18 +197,18 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
       </div>
       <div className="efx-rows" ref={box} tabIndex={0} role="listbox" aria-label="Effects" onScroll={(e) => setTop(e.currentTarget.scrollTop)}>
         <div style={{ height: found.length * ROW, position: "relative" }}>
-          {found.slice(from, to).map((f, i) => (
+          {found.slice(first, to).map((f, i) => (
             <div
               key={f.path}
               role="option"
               aria-selected={f.path === at}
               className={"efx-row" + (f.path === at ? " on" : "")}
-              style={{ top: (from + i) * ROW, height: ROW }}
+              style={{ top: (first + i) * ROW, height: ROW }}
               title={f.path}
               onClick={() => {
                 clearTimeout(timer.current);
                 setCursor(null);
-                onPick(f.path);
+                onPick(f.path, from);
               }}
             >
               <span className="efx-name">{effectName(f.path)}</span>

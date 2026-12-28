@@ -204,6 +204,33 @@ fn frame_bytes(reply: &[u8]) -> &[u8] {
     &reply[40..]
 }
 
+/// Items whose effects a winter item uses too, and one of those effects.
+const SHARED: [(&str, &str); 5] = [
+    ("upgrade_ability_refresher", "items/tech_refresher"),
+    ("upgrade_ability_power_shard", "items/tech_power_shard"),
+    ("upgrade_health_regen_aura", "upgrades/healing_aura_buff"),
+    ("upgrade_return_fire", "upgrades/reactive_armor_attacker_hit"),
+    ("upgrade_trophy_collector", "upgrades/trophy_collector_earned"),
+];
+
+/// The page opens an effect that was picked at an item on the use of that item, so it has to be there.
+#[test]
+#[ignore = "reads the installed game"]
+fn an_effect_that_items_share_keeps_the_use_of_each() {
+    let (files, _) = game();
+    let b = files.read("scripts/abilities.vdata_c").unwrap();
+    let abilities = s2_resource::kv3::data_document(&b, Default::default()).unwrap().to_value();
+    let place = |code: &str| abilities.as_object().unwrap().iter().position(|(k, _)| k == code);
+    for (item, path) in SHARED {
+        let uses = dl_effect::driving::uses([&abilities], &format!("particles/{path}.vpcf_c"));
+        let by: Vec<&str> = uses.iter().map(|u| u.by.as_str()).collect();
+        println!("{path}: {:?}", by.iter().map(|b| (*b, place(b))).collect::<Vec<_>>());
+        assert!(by.contains(&item) && by.len() > 1, "{path}: {by:?}");
+        let old = place(item);
+        assert!(by.iter().filter(|b| **b != item).any(|b| place(b) > old), "{path}: no newer one");
+    }
+}
+
 /// How many of the effects that the scripts name have points only the code places, and how many of those the rules fill.
 #[test]
 #[ignore = "reads the installed game"]

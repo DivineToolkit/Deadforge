@@ -74,7 +74,7 @@ async function start(memory) {
   kept = memory;
   away.clear();
   broken.clear();
-  Object.assign(page, { told: [], words: [], buttons: [] });
+  Object.assign(page, { told: [], words: [], buttons: [], by: [] });
   let learn;
   const index = new Promise((r) => (learn = () => r(INDEX)));
   const played = [];
@@ -84,7 +84,7 @@ async function start(memory) {
     listEffects: async () => ({ game_files: FILES.filter((p) => !away.has(p)), mod_files: [], changed: [] }),
     listAbilities: async () => [{ code: "a", name: "A", heroes: [], effects: ["other"] }],
     readTree: async (path) => TREES[await there(path)] ?? Promise.reject(new Error("not there")),
-    openEffect: async (path) => info(await there(path)),
+    openEffect: async (path, _inexact, by) => (page.by.push(by?.by), info(await there(path))),
     openTogether: async (path, _inexact, _by, _hero, part) => info(await there(path), part ?? []),
     closeEffect: async () => {},
     indexReads: async () => () => {},
@@ -172,6 +172,22 @@ test("an effect that is gone when it is clicked says so in plain words", async (
   await edit();
   assert.equal((await p.now()).isOpen, true);
   await p.end();
+});
+
+test("an effect picked at an item plays as that item uses it, also after an edit and a restart", async () => {
+  const uses = ["winter", "own"].map((by) => ({ by, field: "", kind: "other", ends: "alone", configuration: null, sets: [], whole: false, like: null }));
+  TREES.other.uses = uses;
+  const p = await start({});
+  await act(() => drawn.EffectList.onPick("other"));
+  await act(() => drawn.EffectList.onPick("other", ["own"]));
+  await edit();
+  assert.deepEqual(page.by, ["winter", "own", "own"]);
+  await p.end();
+  const again = await start(kept);
+  await act(() => drawn.EffectList.onPick("sound"));
+  assert.deepEqual([page.by, kept.from], [["own", undefined], undefined]);
+  await again.end();
+  TREES.other.uses = [];
 });
 
 test("an effect that the list leaves out and that cannot be read says why", async () => {

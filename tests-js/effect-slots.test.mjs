@@ -9,7 +9,7 @@ const slot = (more = {}) => ({ path: "particles/a.vpcf_c", use: use(more), other
 
 test("a place is called by when it plays, and by its field where that says too little", () => {
   const all = [slot(), slot({ kind: "carried", field: "m_BuffParticle" }), slot({ kind: "carried", field: "m_DebuffParticle" }), slot({ kind: "other", field: "m_strChargeUp" })];
-  assert.deepEqual(slotNames(all), ["on who is hit", "on somebody (buff particle)", "on somebody (debuff particle)", "in a way not known (charge up)"]);
+  assert.deepEqual(slotNames(all), ["on who is hit", "on somebody (buff particle)", "on somebody (debuff particle)", "when it plays is not known (charge up)"]);
 });
 
 test("all that plays the same file is named, or it is said that not all is known", () => {

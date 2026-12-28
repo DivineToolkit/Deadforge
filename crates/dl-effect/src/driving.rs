@@ -171,9 +171,20 @@ fn in_scripts(scripts: &[&Value], path: &str) -> Vec<Use> {
             }
         }
     }
-    // What was read in an ability's own code comes first; one function starts all previews.
-    out.sort_by_key(|u| u.kind == Kind::Preview || !u.sets.iter().any(|s| (s.sure || s.chosen) && !s.what.is_empty()));
+    // What was read in an ability's own code comes first; one function starts all previews. Of the rest the one the effect is
+    // named after, then the older one: the scripts have new ones last.
+    let is_read = |u: &Use| u.kind != Kind::Preview && u.sets.iter().any(|s| (s.sure || s.chosen) && !s.what.is_empty());
+    out.sort_by_key(|u| (!is_read(u), !named_after(path, &u.by)));
     out
+}
+
+/// Whether the path of an effect holds the name of `by`, an ability or unit.
+fn named_after(path: &str, by: &str) -> bool {
+    let mut name = by;
+    for front in ["citadel_", "modifier_", "ability_", "upgrade_", "ability_", "npc_"] {
+        name = name.strip_prefix(front).unwrap_or(name);
+    }
+    name.len() > 2 && path.contains(name)
 }
 
 /// Folders of effects that play on no hero, and what is in the names of others.
@@ -828,6 +839,13 @@ mod tests {
         let own = [named("particles/environmental/street_light_glow_02.vpcf")];
         assert_eq!(of(&own, "environmental/street_light_glow_02")[0].by, "ability_a");
         let unused = "particles/abilities/abrams/abrams_anim_leap_inair_book_ring.vpcf_c";
+        // Of equals the one that the effect is named after comes first, then the older one.
+        let entry = |by: &'static str| (by, object(vec![("_class", text(by)), ("m_strPlain", text("particles/items/tech_refresher.vpcf"))]));
+        let both = [object(vec![entry("upgrade_older"), entry("upgrade_newer"), entry("upgrade_ability_refresher")])];
+        assert_eq!(
+            of(&both, "items/tech_refresher").iter().map(|u| u.by.as_str()).collect::<Vec<_>>(),
+            ["upgrade_ability_refresher", "upgrade_older", "upgrade_newer"]
+        );
         let own = |part| part_unstarted("particles/abilities/chargedsnipe_shotlaser_cutter_sparks.vpcf_c", Some(part));
         assert!(
             own("particles/abilities/chargedsnipe_shotlaser_cutter_sparks_b.vpcf_c")
