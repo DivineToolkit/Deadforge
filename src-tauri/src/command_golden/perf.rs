@@ -132,7 +132,7 @@ fn perf_probe() {
         return;
     }
     let corpus = s2_testkit::Corpus::open().unwrap();
-    let sb = Sandbox::new(std::env::temp_dir().join("deadforge-perf-probe"));
+    let sb = Sandbox::new(std::env::temp_dir().join(format!("deadforge-perf-probe-{}", std::process::id())));
     let inp = inputs::make(&corpus.install().game_vpk(), &sb.inputs());
     let h = Harness::new();
     open(&h, &inp.mod_vpk, &inp.game);
@@ -162,6 +162,10 @@ fn perf_probe() {
     let largest = v.entries().iter().map(|e| e.size()).max().unwrap_or(0);
     let index = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0) - v.entries().iter().map(|e| e.size()).sum::<u64>();
     println!("perf-probe-result: {t:.2} {before} {after} {largest} {index}");
+    drop((v, h));
+    let root = sb.root.clone();
+    drop(sb);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// The game's own pictures of heroes, as the thumbnail grid of the Images page asks for them.
@@ -193,7 +197,8 @@ fn measure_command_performance() {
     assert!(crate::install::since(&dl_data::newest().paths.install.exe).is_none(), "close Deadlock first");
     let real = super::sandbox::real_places(corpus.install().root());
     let before = super::sandbox::Listing::of(&real);
-    let sb = Sandbox::new(std::env::temp_dir().join("deadforge-perf"));
+    let sb = Sandbox::new(std::env::temp_dir().join(format!("deadforge-perf-{}", std::process::id())));
+    let sandbox_root = sb.root.clone();
     // The app and harness are gone when this ends, before the sandbox is.
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let inp = inputs::make(&corpus.install().game_vpk(), &sb.inputs());
@@ -283,6 +288,7 @@ fn measure_command_performance() {
     if let Err(panic) = run {
         std::panic::resume_unwind(panic);
     }
+    let _ = std::fs::remove_dir_all(sandbox_root);
     std::fs::write(&file, r.0.join("\n") + "\n").unwrap();
     println!("{}", r.0.join("\n"));
 }
