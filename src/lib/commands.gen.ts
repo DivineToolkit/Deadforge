@@ -1014,6 +1014,7 @@ export type TextureUse = {
 };
 export type Toggled = { id: string; moved: string };
 export type Torn = { text: string; ready: boolean };
+export type Touched = { lines: number; clips: number; speakers: string[] };
 export type Tree = { uses: Use[]; uses_fault: string | null } & Node;
 export type TreeGroup = { id: string; count: number; subs: TreeSub[] };
 export type TreeSub = { id: string; count: number; topics: Facet[] };
@@ -1148,7 +1149,7 @@ export type VoiceLine = {
   source: string;
   origin: string;
 };
-export type VoicePage = { matches: number; rows: VoiceLine[] };
+export type VoicePage = { matches: number; rows: VoiceLine[]; touched?: Touched };
 export type VpkOut = { path: string; files: number; bytes: number };
 export type VpkOverview = {
   files: number;

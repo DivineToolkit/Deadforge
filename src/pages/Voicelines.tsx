@@ -11,6 +11,7 @@ import { editCall } from "../lib/editCall";
 import { packNotes } from "../lib/pack";
 import { blame, noted, wasCancelled } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
+import { groupWords, replacePlan, takes, type Branch } from "../lib/voiceAsk";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -68,9 +69,8 @@ const subName = (id: string) => PING_SUBS.find(([k]) => k === id)?.[1] ?? id;
 
 /** Clips of a drop target are kept on the element as JSON, so a file dropped anywhere on it finds them. */
 const DROP_ATTR = "data-drop-clips";
-/** A tree branch as a drop target: JSON of { patch: filter fields, lines: count, name }. */
+/** A tree branch as a drop target: JSON of { patch: filter fields, name }. */
 const BRANCH_ATTR = "data-drop-branch";
-type BranchDrop = { patch: Partial<VoiceFilter>; lines: number; name: string };
 
 /** Said instead of an error; it also keeps the page from reading again by itself. */
 const READ_CANCELLED = "Reading the voicelines was cancelled.";
@@ -134,6 +134,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const editKey = filter.edited ? edited : null;
 
   const fail = (e: unknown) => setNote({ ok: false, text: String(e) });
+  const label = (hero: string) => heroLabel(hero, heroNames);
   const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
   /** Replace clips (one take, or every take of a line) with a sound file. Asks for the file if none is given. */
@@ -195,7 +196,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     try {
       const n = await editCall("voice_mute_clips", { clips, mute });
       await refreshEdits();
-      setNote({ ok: true, text: mute ? `Muted ${n} clip(s).` : `Unmuted ${n} clip(s).` });
+      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)}.` });
     } catch (e) {
       fail(e);
     } finally {
@@ -205,13 +206,14 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
 
   /** Mute or unmute a whole tree branch: every line that passes the filter plus the branch. */
   async function muteBranch(patch: Partial<VoiceFilter>, name: string, mute: boolean) {
+    const where = groupWords(filter, { patch, name }, label);
     setBusy(true);
     // Muting is a job, shown in the strip.
-    setNote(mute ? null : { ok: true, text: `Unmuting ${name}…` });
+    setNote(mute ? null : { ok: true, text: `Unmuting ${where}…` });
     try {
       const n = await editCall("voice_mute_matching", { filter: { ...filter, ...patch }, mute });
       await refreshEdits();
-      setNote({ ok: true, text: mute ? `Muted ${n} clip(s) in ${name}.` : `Unmuted ${n} clip(s) in ${name}.` });
+      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)} in ${where}.` });
     } catch (e) {
       said.ended("voice_mute", e);
       if (wasCancelled(e)) setNote({ ok: true, text: "Muting cancelled." });
@@ -380,15 +382,15 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       }
       return spread({ clips }, paths, `${clips.length} takes`);
     }
-    const b = JSON.parse(target.slice(2)) as BranchDrop;
-    const ok = await confirm(
-      `Replace every line in "${b.name}" (${b.lines.toLocaleString()} line${b.lines === 1 ? "" : "s"}${
-        filter.hero ? `, hero ${filter.hero}` : filter.text ? ", with your current filters" : ", all heroes"
-      }) with ${paths.length === 1 ? "this file" : `these ${paths.length} files in random order`}?
-
-You can undo it with Reset on the branch.`,
-    );
-    if (ok) return spread({ filter: { ...filter, ...b.patch } }, paths, `"${b.name}"`);
+    const b = JSON.parse(target.slice(2)) as Branch;
+    try {
+      const count = (where: VoiceFilter) => editCall("voice_search", { filter: where, offset: 0, limit: 0 });
+      const { where, question } = await replacePlan(count, filter, b, paths.length, label);
+      if (!question) return setNote({ ok: false, text: "No line there has a sound to replace." });
+      if (await confirm(question)) return spread({ filter: where }, paths, groupWords(filter, b, label));
+    } catch (e) {
+      fail(e);
+    }
   }
 
   /** Deal several files over lines in shuffled order (each file used about equally). */
@@ -406,8 +408,8 @@ You can undo it with Reset on the branch.`,
         ok: true,
         text:
           r.files === 1
-            ? `Replaced ${r.clips} clip(s) in ${name} with ${fileName(paths[0])}.`
-            : `Replaced ${r.clips} clip(s) in ${name} with ${r.files} files in random order (each file used at most ${r.max_uses} time${r.max_uses === 1 ? "" : "s"}).`,
+            ? `Replaced ${takes(r.clips)} in ${name} with ${fileName(paths[0])}.`
+            : `Replaced ${takes(r.clips)} in ${name} with ${r.files} files in random order (each file used at most ${r.max_uses} time${r.max_uses === 1 ? "" : "s"}).`,
       });
     } catch (e) {
       said.ended("voice_replace", e);
@@ -423,7 +425,7 @@ You can undo it with Reset on the branch.`,
     try {
       const n = await editCall("voice_revert_matching", { filter: { ...filter, ...patch } });
       await refreshEdits();
-      setNote({ ok: true, text: `${name}: ${n} clip(s) back to the original.` });
+      setNote({ ok: true, text: `${groupWords(filter, { patch, name }, label)}: ${takes(n)} back to the original.` });
     } catch (e) {
       fail(e);
     }
@@ -660,13 +662,12 @@ You can undo it with Reset on the branch.`,
     patch: Partial<VoiceFilter>,
     name: string,
     info: string,
-    lines: number,
     cls: string,
     loadsRows = false,
   ) => {
     const key = branchKey(patch);
     const open = openGroups.has(key);
-    const drop: BranchDrop = { patch, lines, name };
+    const drop: Branch = { patch, name };
     const dropJson = JSON.stringify(drop);
     const flip = () => toggleBranch(key, loadsRows ? patch : undefined);
     return (
@@ -695,7 +696,7 @@ You can undo it with Reset on the branch.`,
   };
 
   /** "Replace…" on a branch: pick one or more files, then the same as dropping them. */
-  async function pickForBranch(drop: BranchDrop) {
+  async function pickForBranch(drop: Branch) {
     const picked = await openDialog({
       multiple: true,
       title: `Pick audio files for "${drop.name}" (several = spread in random order)`,
@@ -1017,14 +1018,14 @@ You can undo it with Reset on the branch.`,
                 const kinds = g.subs.reduce((n, x) => n + x.topics.length, 0);
                 return (
                   <div key={branchKey(gp)} className="vo-branch">
-                    {branchHead(gp, groupName(g.id), `${g.count.toLocaleString()} line${g.count === 1 ? "" : "s"} · ${kinds} kind${kinds === 1 ? "" : "s"}`, g.count, "vo-group")}
+                    {branchHead(gp, groupName(g.id), `${g.count.toLocaleString()} line${g.count === 1 ? "" : "s"} · ${kinds} kind${kinds === 1 ? "" : "s"}`, "vo-group")}
                     {gOpen &&
                       g.subs.map((sb) => {
                         const sp = { ...gp, sub: sb.id };
                         const sOpen = !hasSubs || openGroups.has(branchKey(sp));
                         return (
                           <div key={branchKey(sp)} className={hasSubs ? "vo-branch vo-sub" : ""}>
-                            {hasSubs && branchHead(sp, subName(sb.id), `${sb.count.toLocaleString()} lines`, sb.count, "vo-subhead")}
+                            {hasSubs && branchHead(sp, subName(sb.id), `${sb.count.toLocaleString()} lines`, "vo-subhead")}
                             {sOpen &&
                               sb.topics.map((t) => {
                                 const tp = { ...sp, topic: t.id };
@@ -1032,7 +1033,7 @@ You can undo it with Reset on the branch.`,
                                 const page = topicRows.get(tk);
                                 return (
                                   <div key={tk} className="vo-branch vo-topic">
-                                    {branchHead(tp, t.id, `${t.count.toLocaleString()} line${t.count === 1 ? "" : "s"}`, t.count, "", true)}
+                                    {branchHead(tp, t.id, `${t.count.toLocaleString()} line${t.count === 1 ? "" : "s"}`, "", true)}
                                     {openGroups.has(tk) && (
                                       <div className="vo-topic-rows">
                                         {!page && <p className="muted small vo-msg">Reading these lines…</p>}

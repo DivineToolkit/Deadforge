@@ -38,6 +38,19 @@ impl VoiceInfo {
 pub struct VoicePage {
     pub matches: usize,
     pub rows: Vec<VoiceLine>,
+    /// Only for a page of no rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub touched: Option<Touched>,
+}
+
+/// What a change of every line that passes a filter touches.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Touched {
+    /// Those with a clip.
+    pub lines: usize,
+    /// Each once, also when lines share it.
+    pub clips: usize,
+    pub speakers: Vec<String>,
 }
 
 impl VoiceIndex {
@@ -58,9 +71,15 @@ impl VoiceIndex {
         }
     }
 
+    fn touched(&self, f: &VoiceFilter) -> Touched {
+        let lines: Vec<&VoiceLine> = self.search(f).filter(|l| !l.clips.is_empty()).collect();
+        let speakers: std::collections::BTreeSet<&str> = lines.iter().map(|l| l.speaker()).collect();
+        Touched { lines: lines.len(), clips: self.clips_matching(f).len(), speakers: speakers.into_iter().map(str::to_owned).collect() }
+    }
+
     /// The lines that pass `f`, from number `offset` on, and how many there are in all.
     pub fn page(&self, f: &VoiceFilter, offset: usize, limit: usize) -> VoicePage {
-        let mut page = VoicePage { matches: 0, rows: Vec::new() };
+        let mut page = VoicePage { matches: 0, rows: Vec::new(), touched: (limit == 0).then(|| self.touched(f)) };
         for l in self.search(f) {
             if page.matches >= offset && page.rows.len() < limit.min(MOST_ROWS) {
                 page.rows.push(l.clone());

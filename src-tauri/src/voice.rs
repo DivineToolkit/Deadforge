@@ -608,6 +608,35 @@ mod tests {
     }
 
     #[test]
+    fn what_a_branch_would_change_is_counted_as_the_command_changes_it() {
+        let (f, h) = opened();
+        h.call("voice_open", json!({})).ok();
+        h.call("voice_set_scope", json!({ "heroes": ["a", "b", dl_voice::NO_HERO] })).ok();
+        let tone = sound(&f, "tone.wav", 4410);
+        let no_hero = dl_voice::NO_HERO;
+        for (filter, lines, clips, speakers) in [
+            (json!({}), 4, 5, vec![no_hero, "a", "b"]),
+            (json!({ "hero": "a" }), 2, 3, vec!["a"]),
+            (json!({ "text": "kill" }), 1, 1, vec!["a"]),
+            (json!({ "group": "power1" }), 2, 3, vec!["a", "b"]),
+            (json!({ "group": "power1", "hero": "b" }), 1, 1, vec!["b"]),
+            (json!({ "text": "nothing" }), 0, 0, vec![]),
+        ] {
+            let page = h.call("voice_search", json!({ "filter": filter, "offset": 0, "limit": 0 })).ok().clone();
+            assert_eq!(page["touched"], json!({ "lines": lines, "clips": clips, "speakers": speakers }), "{filter}");
+            if clips > 0 {
+                let r = edit(&h, "voice_replace_spread", json!({ "filter": filter, "audioPaths": [tone] })).ok().clone();
+                assert_eq!((&r["clips"], edited(&h).len()), (&json!(clips), clips), "{filter}");
+                edit(&h, "voice_revert_matching", json!({ "filter": {} })).ok();
+            }
+            assert_eq!(edit(&h, "voice_mute_matching", json!({ "filter": filter, "mute": true })).ok(), &json!(clips), "{filter}");
+            edit(&h, "voice_revert_matching", json!({ "filter": {} })).ok();
+        }
+        let page = h.call("voice_search", json!({ "filter": {}, "offset": 0, "limit": 1 })).ok().clone();
+        assert!(page.get("touched").is_none());
+    }
+
+    #[test]
     fn a_line_is_replaced_heard_saved_and_put_back() {
         let (f, h) = opened();
         h.call("voice_open", json!({})).ok();
