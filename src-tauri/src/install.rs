@@ -287,6 +287,9 @@ pub(crate) struct AddonPak {
     /// A pack this app installed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) mine: bool,
+    /// Deadlock runs and may have it open: it can't be replaced now.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
 }
 
 #[derive(Serialize)]
@@ -366,12 +369,40 @@ pub(crate) async fn start_game() -> Result<bool, AppError> {
 }
 
 pub(crate) fn deadlock_running() -> bool {
-    runs(&dl_data::newest().paths.install.exe)
+    deadlock_since().is_some()
 }
 
-/// Whether a program of this file name runs, in any case of letters.
+/// When Deadlock was started, in ms since 1970; none when it does not run.
+#[cfg(not(test))]
+fn deadlock_since() -> Option<u64> {
+    since(&dl_data::newest().paths.install.exe)
+}
+
+#[cfg(test)]
+fn deadlock_since() -> Option<u64> {
+    *held(&seams::DEADLOCK)
+}
+
+/// The game takes its addons in the first minutes, in ms.
+const LOADING: u64 = 180_000;
+
+/// Whether Deadlock, started at `since`, may have the pak at `out` open: any that was there then. A pack of ours that came later is not in it.
+fn in_game(state: &AppState, packs: &backups::Packs, out: &Path, since: Option<u64>) -> bool {
+    since.is_some_and(|t| out.exists() && !(backups::written(out) > t.saturating_add(LOADING) && packs.has(state, out)))
+}
+
+/// Fails when Deadlock may have the pak at `out` open. `or`: what can be done besides closing it.
+pub(crate) fn not_in_game(state: &AppState, out: &Path, or: &str) -> Result<(), AppError> {
+    if !in_game(state, &backups::Packs::read(out), out, deadlock_since()) {
+        return Ok(());
+    }
+    let name = out.file_name().unwrap_or_default().to_string_lossy();
+    Err(AppError::refused(format!("Deadlock is running and may have {name} open, so it was not replaced. Close Deadlock first{or}.")))
+}
+
+/// When the newest running program of this file name was started, in ms since 1970. The case of letters does not matter.
 #[cfg(windows)]
-fn runs(exe: &str) -> bool {
+pub(crate) fn since(exe: &str) -> Option<u64> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
     #[repr(C)]
     struct Entry {
@@ -390,24 +421,41 @@ fn runs(exe: &str) -> bool {
         fn CreateToolhelp32Snapshot(what: u32, id: u32) -> RawHandle;
         fn Process32FirstW(list: RawHandle, entry: *mut Entry) -> i32;
         fn Process32NextW(list: RawHandle, entry: *mut Entry) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, id: u32) -> RawHandle;
+        fn GetProcessTimes(process: RawHandle, start: *mut u64, end: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     }
     const PROCESSES: u32 = 2;
+    const ONLY_ASK: u32 = 0x1000;
+    /// From 1601, where Windows counts from, to 1970.
+    const TO_1970: u64 = 11_644_473_600_000;
+    let started = |id: u32| {
+        let p = unsafe { OpenProcess(ONLY_ASK, 0, id) };
+        if p.is_null() {
+            return None;
+        }
+        let p = unsafe { OwnedHandle::from_raw_handle(p) };
+        let (mut start, mut end, mut kernel, mut user) = (0u64, 0u64, 0u64, 0u64);
+        let told = unsafe { GetProcessTimes(p.as_raw_handle(), &mut start, &mut end, &mut kernel, &mut user) };
+        (told != 0).then(|| (start / 10_000).saturating_sub(TO_1970))
+    };
     let list = unsafe { CreateToolhelp32Snapshot(PROCESSES, 0) };
     if list as isize == -1 {
-        return false;
+        return None;
     }
     let list = unsafe { OwnedHandle::from_raw_handle(list) };
     let size = std::mem::size_of::<Entry>() as u32;
     let mut e = Entry { size, usage: 0, id: 0, heap: 0, module: 0, threads: 0, parent: 0, priority: 0, flags: 0, exe: [0; 260] };
     let mut more = unsafe { Process32FirstW(list.as_raw_handle(), &mut e) };
+    let mut newest = None;
     while more != 0 {
         let name = e.exe.split(|c| *c == 0).next().unwrap_or_default();
         if String::from_utf16_lossy(name).eq_ignore_ascii_case(exe) {
-            return true;
+            // One that does not tell counts as started after everything.
+            newest = newest.max(Some(started(e.id).unwrap_or(u64::MAX)));
         }
         more = unsafe { Process32NextW(list.as_raw_handle(), &mut e) };
     }
-    false
+    newest
 }
 
 #[cfg(test)]
@@ -415,8 +463,11 @@ mod running_tests {
     #[test]
     fn a_running_program_is_found_by_its_whole_name() {
         let me = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
-        assert!(super::runs(&me) && super::runs(&me.to_ascii_uppercase()));
-        assert!(!super::runs(me.trim_end_matches(".exe")) && !super::runs(&me[1..]) && !super::runs(""));
+        let start = super::since(&me).unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        assert!(start <= now && now - start < 24 * 3_600_000, "{start} is not when this test began: {now}");
+        assert_eq!(super::since(&me.to_ascii_uppercase()), Some(start));
+        assert!([me.trim_end_matches(".exe"), &me[1..], ""].iter().all(|n| super::since(n).is_none()));
     }
 }
 
@@ -429,6 +480,7 @@ pub(crate) async fn game_addons<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> 
 fn addons_info(state: &State<AppState>) -> Result<AddonsInfo, AppError> {
     let layers = open_archive(state)?;
     let opened = backups::opened_path(state, &layers);
+    let since = deadlock_since();
     let mut info = AddonsInfo {
         dir: None,
         enabled: false,
@@ -441,14 +493,18 @@ fn addons_info(state: &State<AppState>) -> Result<AddonsInfo, AppError> {
         vpk: opened.display().to_string(),
         game: layers.opened_game(),
         free: None,
-        running: deadlock_running(),
+        running: since.is_some(),
         edits: EditCounts::of(&state.edits()),
     };
     let Some(dir) = addons_dir(&layers) else { return Ok(info) };
     info.enabled = dl_addons::reads_addons(&dir);
     let packs = backups::Packs::read(&dir.join("pak01_dir.vpk"));
     let paks = dl_addons::mounted(&dir)?.into_iter();
-    info.paks = paks.map(|(name, bytes)| AddonPak { mine: packs.has(state, &dir.join(&name)), name, bytes }).collect();
+    let pak = |(name, bytes): (String, u64)| {
+        let p = dir.join(&name);
+        AddonPak { mine: packs.has(state, &p), held: in_game(state, &packs, &p, since), name, bytes }
+    };
+    info.paks = paks.map(pak).collect();
     info.opened = info.paks.iter().find(|p| is_same_file(&dir.join(&p.name), &opened)).map(|p| p.name.clone());
     info.free = first_free(info.paks.iter().map(|p| p.name.as_str()));
     // Also of a pak that is gone.
@@ -526,6 +582,9 @@ pub(crate) struct TestResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     unrecorded: Option<String>,
     launched: bool,
+    /// Deadlock runs: it takes the pack when it is started again.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    running: bool,
 }
 
 /// Packs the opened mod with every edit into addons as `name`; over the opened file, the edits stay on the mod as it was.
@@ -539,6 +598,8 @@ pub(crate) async fn test_in_game<R: tauri::Runtime>(
 ) -> Result<TestResult, AppError> {
     jobs::run(app, "test", move |state, job| pack_into_addons(state, job, &name, launch, LeaveOut::of(omit_bundled_media, leave_unplayed))).await
 }
+
+const OR_NEW: &str = ", or save the pack under a new name";
 
 /// Where a test pack goes, as it was found before anything is written.
 struct Place {
@@ -572,6 +633,7 @@ impl Place {
             // The opened mod would lose those files, and packing twice would lose its backup too.
             return Err("Leaving out voice and UI files would remove them from the mod you have open. Choose another pak name.".into());
         }
+        not_in_game(state, &out, OR_NEW)?;
         let save_dir = extra::save_dir_for(&opened);
         Ok(Place {
             seen: stamp(&out),
@@ -613,6 +675,8 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
         unrecorded = at.note(pack, layers.top(), original.as_ref()).err();
     };
     let place = |tmp: &Path| {
+        // It may have been started meanwhile.
+        not_in_game(state, &at.out, OR_NEW)?;
         old = backups::put_over(tmp, &at.out, at.seen, copy.as_deref(), &mut late).map_err(|e| format!("{}: {e}", at.out.display()))?;
         Ok(())
     };
@@ -627,7 +691,8 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
     }
     pack_is_there(state, of, &at, backup.as_ref());
     let dropped = backups::drop_old(state, &at.out);
-    let launched = launch && play().is_ok();
+    let running = deadlock_running();
+    let launched = launch && !running && play().is_ok();
     Ok(TestResult {
         path: at.out.display().to_string(),
         files,
@@ -643,6 +708,7 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
         dropped,
         unrecorded,
         launched,
+        running,
     })
 }
 

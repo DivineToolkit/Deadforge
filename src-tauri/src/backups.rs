@@ -724,6 +724,7 @@ fn restore(state: &State<AppState>, pak: &str, backup: &str) -> Result<Restored,
     let content = content_of(&v);
     #[cfg(test)]
     super::seams::not_the_games(&dir);
+    super::install::not_in_game(state, &out, "")?;
     let seen = stamp(&out);
     let has_edits = EditCounts::of(&state.edits()).total() > 0;
     let lie_on_it = has_edits && held(&state.replaced).is_none() && is_same_file(&out, &opened_path(state, &layers));

@@ -57,7 +57,7 @@ export type AddChainArg = {
   bounce_max?: number;
 };
 export type AddInfo = { bones: AddBone[]; body: AddBody[] };
-export type AddonPak = { name: string; bytes: number; mine?: boolean };
+export type AddonPak = { name: string; bytes: number; mine?: boolean; held?: boolean };
 export type AddonsInfo = {
   dir: string | null;
   enabled: boolean;
@@ -955,6 +955,7 @@ export type TestResult = {
   dropped?: string[];
   unrecorded?: string;
   launched: boolean;
+  running?: boolean;
 };
 export type TexAlpha = {
   texture: string;

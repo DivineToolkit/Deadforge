@@ -82,7 +82,7 @@ fn record_command_outputs() {
     let label = std::env::var("DEADFORGE_GOLDEN_LABEL").ok();
     let out = commands_root(Path::new(&dir), label.as_deref()).unwrap_or_else(|e| panic!("{e}"));
     let Some(corpus) = s2_testkit::Corpus::open() else { panic!("the game install was not found: the recorder needs it") };
-    assert!(!crate::deadlock_running(), "close Deadlock first: the library commands refuse to run while it is open");
+    assert!(crate::install::since(&dl_data::newest().paths.install.exe).is_none(), "close Deadlock first");
     let real = sandbox::real_places(corpus.install().root());
     let before = sandbox::Listing::of(&real);
     let sb = sandbox::Sandbox::new(std::env::temp_dir().join(format!("deadforge-command-golden-{}", std::process::id())));

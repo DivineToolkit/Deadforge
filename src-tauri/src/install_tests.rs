@@ -3429,3 +3429,85 @@ fn a_replaced_file_that_can_not_be_deleted_is_told() {
         assert_eq!(pack_now(&h).get("left"), None);
     }
 }
+
+/// A Deadlock that was started this many minutes ago; none runs any more when it is dropped.
+struct Game;
+
+impl Game {
+    fn started(minutes_ago: u64) -> Game {
+        Game.again(minutes_ago)
+    }
+
+    fn again(self, minutes_ago: u64) -> Game {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        *held(&seams::DEADLOCK) = Some(now - minutes_ago * 60_000);
+        self
+    }
+}
+
+impl Drop for Game {
+    fn drop(&mut self) {
+        *held(&seams::DEADLOCK) = None;
+    }
+}
+
+#[test]
+fn a_running_game_keeps_the_paks_it_loaded_and_leaves_new_names_free() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+    std::fs::copy(&pak, f.addons().join("pak05_dir.vpk.bak")).unwrap();
+    let h = Harness::new();
+    open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+    shift(&h);
+    save(&h);
+    let pack = |name: &str| h.call("test_in_game", json!({ "name": name, "launch": false }));
+    let is_held = |name: &str| {
+        let i = h.call("game_addons", json!({})).ok().clone();
+        let p = i["paks"].as_array().unwrap().iter().find(|p| p["name"] == name).unwrap().clone();
+        (i["running"] == true, p["held"] == true)
+    };
+    let refused = |r| {
+        let e = error(r);
+        assert!(e.contains("Deadlock is running and may have pak0") && e.contains("not replaced"), "{e}");
+    };
+    assert_eq!(is_held("pak05_dir.vpk"), (false, false));
+    let there = files_in(&f.addons());
+    let game = Game::started(0);
+    assert_eq!(is_held("pak05_dir.vpk"), (true, true));
+    refused(pack("pak05_dir.vpk"));
+    refused(h.call("backup_restore", json!({ "pak": "pak05_dir.vpk", "backup": "pak05_dir.vpk.bak" })));
+    assert_eq!(files_in(&f.addons()), there, "refused before anything is written");
+    assert!(std::fs::read(&pak).unwrap() == theirs);
+
+    // A new name, which a game that is still loading may have taken.
+    assert_eq!(pack("pak06_dir.vpk").ok()["running"], true);
+    assert_eq!(packed_color(&f.addons().join("pak06_dir.vpk")), color(&h));
+    refused(pack("pak06_dir.vpk"));
+    // It came long after this game was started; the other mod may have been swapped by anybody.
+    let game = game.again(10);
+    assert_eq!((is_held("pak06_dir.vpk"), is_held("pak05_dir.vpk")), ((true, false), (true, true)));
+    pack("pak06_dir.vpk").ok();
+    refused(pack("pak05_dir.vpk"));
+    drop(game);
+    assert_eq!(pack("pak05_dir.vpk").ok().get("running"), None);
+}
+
+#[test]
+fn a_game_started_while_packing_keeps_its_pak_whole() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+    shift(&h);
+    save(&h);
+    let game = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let starts = game.clone();
+    *held(&seams::BEFORE_RENAME) = Some((pak.clone(), Box::new(move || *held(&starts) = Some(Game::started(0)))));
+    let e = error(h.call("test_in_game", json!({ "name": "pak05_dir.vpk", "launch": false })));
+    assert!(e.contains("Deadlock is running"), "{e}");
+    assert!(held(&game).take().is_some());
+    assert!(std::fs::read(&pak).unwrap() == theirs);
+    assert_eq!(files_in(&f.addons()), ["pak05_dir.vpk", "pak05_dir.vpk.bak"], "no half-written pack is left");
+}

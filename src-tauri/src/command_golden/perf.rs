@@ -190,7 +190,7 @@ fn measure_command_performance() {
     r.line(format!("memory {:.1} GB", total_memory() as f64 / 1e9));
     r.runs("cold start (process start to first edit_state, mock runtime)", (0..RUNS).map(|_| probe("cold")[0]).collect());
 
-    assert!(!crate::deadlock_running(), "close Deadlock first");
+    assert!(crate::install::since(&dl_data::newest().paths.install.exe).is_none(), "close Deadlock first");
     let real = super::sandbox::real_places(corpus.install().root());
     let before = super::sandbox::Listing::of(&real);
     let sb = Sandbox::new(std::env::temp_dir().join("deadforge-perf"));

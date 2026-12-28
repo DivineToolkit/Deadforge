@@ -8,7 +8,7 @@ import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
 import { fileCount } from "./fileTypes";
 import Safe from "./Safe";
-import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, leftText, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
+import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, leftText, movedText, packChoice, packLine, putBackMoves, runningText, startText, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
 
 type Kept = ReturnType<typeof backupChoices>[number];
 type Props = { refresh?: number; bare?: boolean };
@@ -76,6 +76,12 @@ function Panel({ refresh = 0, bare = false }: Props) {
     return () => window.removeEventListener("df-edits", load);
   }, [refresh]);
 
+  // Closed or started since the last look.
+  useEffect(() => {
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
+
   /** A .zip for Deadlock Mod Manager ("Add Local Mod"). */
   async function exportDmm() {
     const base = (modName.trim() || "my_mod").replace(/[\\/:*?"<>|]+/g, "_");
@@ -105,12 +111,13 @@ function Panel({ refresh = 0, bare = false }: Props) {
     try {
       const r = await editCall("test_in_game", { name, launch, omitBundledMedia: omitMedia });
       setModTitle(name, modName.trim());
-      setNote({ ok: true, text: installedText(r, name) + (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : "") });
+      setNote({ ok: true, text: installedText(r, name) + startText(r, launch) });
       void load();
     } catch (e) {
       if (wasCancelled(e)) noted("test", "cancelled", e);
       else blame("test", e);
       setNote(wasCancelled(e) ? { ok: true, text: "Test in game cancelled.", brief: true } : { ok: false, text: String(e) });
+      void load();
     } finally {
       setBusy(false);
     }
@@ -221,14 +228,14 @@ function Panel({ refresh = 0, bare = false }: Props) {
           {existing && existing.name !== info.opened && !existing.mine && (
             <p className="small status">That file is another mod in your game. A copy of it is kept (see Backups below), but the mod stops loading until you put it back.</p>
           )}
-          {!info.opened && name === info.free && info.paks.length > 0 && (
+          {name === info.free && info.paks.length > 0 && (
             <p className="small muted">If another pak in addons changes the same files, the lower number wins.</p>
           )}
           <label className="small" title="For a model swap: leaves out the mod's own voicelines and UI images wherever the game has a file of the same name. Your edits and files with new names stay in.">
             <input type="checkbox" checked={omitMedia} onChange={(e) => setOmitMedia(e.target.checked)} /> leave out the mod's own voice and UI files
           </label>
           {strips && <p className="small status">This would remove them from the mod you have open. Pick another pak name to test it. The zip export is fine.</p>}
-          {info.running && <p className="small status">Deadlock is running. Close it first: it only reads addons when it starts, and it may hold the file.</p>}
+          {info.running && <p className="small status">{runningText(info, name)}</p>}
           {!info.enabled && <p className="small status">The game's gameinfo.gi does not load citadel/addons, so the game will not see the pack.</p>}
           {unsaved && (
             <div className="save-gate">
@@ -240,11 +247,11 @@ function Panel({ refresh = 0, bare = false }: Props) {
           )}
           <div className="gt-row">
             <button className="primary" disabled={busy || unsaved || nothing || strips || !name || !modName.trim()} onClick={go} title={unsaved ? "Save your changes first (Ctrl+S)" : !modName.trim() ? "Name the mod first" : edits ? "" : "Install the existing mod files"}>
-            {launch ? "Pack and start Deadlock" : "Pack into addons"}
+            {launch && !info.running ? "Pack and start Deadlock" : "Pack into addons"}
           </button>
             {!modName.trim() && !unsaved && !nothing && !strips && <span className="small muted">Name the mod first.</span>}
   <label className="small">
-            <input type="checkbox" checked={launch} onChange={(e) => setStartsGame(e.target.checked)} /> start Deadlock after
+            <input type="checkbox" checked={launch} disabled={info.running} onChange={(e) => setStartsGame(e.target.checked)} /> start Deadlock after
           </label>
           </div>
           <button className="ghost" disabled={busy || unsaved || nothing} onClick={exportDmm} title={unsaved ? "Save your changes first (Ctrl+S)" : "A .zip with your mod's VPK inside, for Deadlock Mod Manager's Add Local Mod (or to share)"}>

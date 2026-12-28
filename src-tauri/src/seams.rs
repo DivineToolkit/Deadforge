@@ -9,6 +9,9 @@ pub static HOME: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex
 /// The time an install is recorded with, in ms since 1970.
 pub static NOW: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
 
+/// When the made-up Deadlock was started, in ms since 1970; none runs without it. Set it only while `ALONE` is held.
+pub static DEADLOCK: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+
 type Once = Box<dyn FnOnce() + Send>;
 /// Run once right before a pack or a backup goes over the file at this path.
 pub static BEFORE_RENAME: std::sync::Mutex<Option<(std::path::PathBuf, Once)>> = std::sync::Mutex::new(None);
