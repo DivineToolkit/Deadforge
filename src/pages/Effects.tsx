@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
-import { closeEffect, indexEffects, indexReads, listAbilities, listEffects, lookAt, openEffect, openTogether, readTree, type Off } from "../effects/api";
+import { closeEffect, indexEffects, indexReads, listAbilities, listEffects, lookAt, openEffect, openTogether, readTree, type EffectList as Listed, type Off } from "../effects/api";
 import { newEffect } from "../effect-edit/api";
 import EffectActions from "../effect-edit/EffectActions";
 import NameSheet from "../effect-edit/NameSheet";
@@ -47,7 +47,7 @@ const NOTHING_PLACED: Hand = {};
 export default function Effects({ active, epoch }: { active: boolean; epoch: number }) {
   const every = useHeroNames();
   const names = useMemo(() => realHeroes(every), [every]);
-  const [list, setList] = useState<{ mod_files: string[]; changed: string[]; game_files: string[] } | null>(null);
+  const [list, setList] = useState<Listed | null>(null);
   const [files, setFiles] = useState<EffectFile[]>([]);
   const [listFault, setListFault] = useState<string | null>(null);
   const [known, setKnown] = useState<Map<string, Known> | null>(null);
@@ -262,7 +262,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
 
   useEffect(() => {
     if (!list) return void setFiles([]);
-    const { heroOf, ownerOf } = effectHeroes(names, abilities, heroCode);
+    const { heroOf, ownerOf } = effectHeroes(realHeroes(list.heroes), names, abilities, heroCode);
     setFiles(effectFiles(list, heroOf, ownerOf));
   }, [list, names, abilities]);
 

@@ -341,11 +341,17 @@ mod tests {
         open(&h, &f, &own);
         assert_eq!(listed(&h, "atlas"), [bull, shot].map(String::from).into());
         assert_eq!(listed(&h, "haze"), [smoke.to_owned()].into());
-        let found = h.call("vfx_list", json!({ "includeGame": false, "heroes": null })).ok().clone();
-        assert_eq!((&found["detected"], &found["files"][0]["hero"]), (&json!(["atlas"]), &json!("atlas")));
+        let found = || h.call("vfx_list", json!({ "includeGame": false, "heroes": null })).ok().clone();
+        assert_eq!((&found()["detected"], &found()["files"][0]["hero"]), (&json!(["atlas"]), &json!("atlas")));
+        // A new name in the mod changes no folder of the game; the Effects page is told both.
+        edit(&h, "hero_name_set", json!({ "code": "atlas", "name": "Haze" })).ok();
+        assert_eq!(h.call("hero_names", json!({})).ok()["atlas"], "Haze");
+        assert_eq!(h.call("effect_list", json!({})).ok()["heroes"], json!({ "atlas": "Abrams", "haze": "Haze" }));
+        assert_eq!((listed(&h, "atlas"), listed(&h, "haze")), ([bull, shot].map(String::from).into(), [smoke.to_owned()].into()));
+        assert_eq!(found()["detected"], json!(["atlas"]));
     }
 
-    /// Every hero has the same effects here as on the Effects page. `DF_GAME`: another archive than the installed one.
+    /// Every hero has the same effects here as on the Effects page, also in a mod that renames two. `DF_GAME`: another archive than the installed one.
     #[test]
     #[ignore = "reads the installed game; needs node"]
     fn every_hero_has_the_effects_the_effects_page_lists() {
@@ -354,7 +360,12 @@ mod tests {
         let f = Files::new();
         let h = Harness::new();
         h.call("open_vpk", json!({ "path": f.a_mod("one_dir.vpk"), "gamePath": pak })).ok();
+        // One name of a folder the game has, one nobody has.
+        for (code, name) in [("shiv", "Fire"), ("atlas", "Bob the Second")] {
+            edit(&h, "hero_name_set", json!({ "code": code, "name": name })).ok();
+        }
         let names = h.call("hero_names", json!({})).ok().clone();
+        assert_eq!((&names["shiv"], &names["atlas"]), (&json!("Fire"), &json!("Bob the Second")));
         let answers = json!({ "names": names, "abilities": h.call("effect_abilities", json!({})).ok(), "list": h.call("effect_list", json!({})).ok() });
         let file = f.0.join("answers.json");
         std::fs::write(&file, answers.to_string()).unwrap();

@@ -15,29 +15,38 @@ export function effectFiles(list: { mod_files: string[]; changed: string[]; game
   return [...list.mod_files.map(file(true)), ...list.game_files.map(file(false))];
 }
 
-const LOOSE = ["abilities", "weapon_fx/tracers"];
+/** Folders heroes share, where a file starts with the name of its hero. */
+const LOOSE = ["abilities", "generic", "hideout", "status_fx", "weapon_fx/tracers"];
+/** Effects of others that start with a hero's code name. */
+const OTHERS = /^ghost_(of_|soldier_|box_|fire)/;
 
-/** Who the effects belong to, by the names in `names`: which hero a folder is called after, and whose abilities alone name an effect.
+/** Who the effects belong to: which hero a folder is called after, and whose abilities alone name an effect. Found by the names the `game`
+ *  has, as its folders keep them, and said by those in `shown`, which a mod may change.
  *  Recolor tells it the same way (crates/dl-vfx/src/owner.rs). */
-export function effectHeroes(names: Record<string, string>, abilities: Pick<Ability, "heroes" | "effects">[], codeOf: (name: string, names: Record<string, string>) => string) {
+export function effectHeroes(game: Record<string, string>, shown: Record<string, string>, abilities: Pick<Ability, "heroes" | "effects">[], codeOf: (name: string, names: Record<string, string>) => string) {
   const owners = new Map<string, string | null>();
   for (const a of abilities)
     for (const h of a.heroes)
-      for (const p of a.effects) owners.set(p, names[h] && (owners.get(p) ?? names[h]) === names[h] && owners.get(p) !== null ? names[h] : null);
+      for (const p of a.effects) {
+        const other = owners.get(p);
+        owners.set(p, game[h] && other !== null && (other === undefined || game[other] === game[h]) ? h : null);
+      }
+  const nameOf = (code: string | null | undefined) => (code && game[code] ? (shown[code] ?? game[code]) : undefined);
+  const called = (part: string) => nameOf(codeOf(part, game));
   const heroOf = (folder: string) => {
+    const last = folder.split("/").pop()!;
     // A copy has the name of its effect as a folder.
-    for (const part of folder.startsWith("deadforge/") ? [folder.split("/").pop()!.split("_")[0]] : folder.split("/")) {
+    for (const part of !folder.startsWith("deadforge/") ? folder.split("/") : OTHERS.test(last) ? [] : [last.split("_")[0]]) {
       // Shared effects, not the hero of that code name.
       if (part === "generic") continue;
-      const name = names[codeOf(part, names)];
+      const name = called(part);
       if (name) return name;
     }
   };
   const ownerOf = (path: string) => {
-    if (owners.has(path)) return owners.get(path) ?? undefined;
-    // In a folder heroes share, a file starts with the name of its hero.
+    if (owners.has(path)) return nameOf(owners.get(path));
     const start = LOOSE.includes(effectFolder(path)) ? path.split("/").pop()!.match(/^([^_]+)_/)?.[1] : undefined;
-    return start && start !== "generic" ? names[codeOf(start, names)] : undefined;
+    return start && start !== "generic" ? called(start) : undefined;
   };
   return { heroOf, ownerOf };
 }

@@ -6,7 +6,10 @@ use std::collections::{BTreeMap, HashMap};
 const MADE: &str = "particles/deadforge/";
 
 /// Folders many heroes share, where a file starts with the name of its hero.
-const LOOSE: [&str; 2] = ["particles/abilities", "particles/weapon_fx/tracers"];
+const LOOSE: [&str; 5] = ["particles/abilities", "particles/generic", "particles/hideout", "particles/status_fx", "particles/weapon_fx/tracers"];
+
+/// Effects of others that start with a hero's code name.
+const OTHERS: [&str; 4] = ["ghost_of_", "ghost_soldier_", "ghost_box_", "ghost_fire"];
 
 /// Whose effects are whose, by the heroes' code names.
 #[derive(Debug, Default)]
@@ -80,7 +83,7 @@ impl Owners {
         let lower = path.to_lowercase();
         let (folder, file) = lower.rsplit_once('/').unwrap_or(("", &lower));
         let found = if lower.starts_with(MADE) {
-            folder.rsplit('/').next().and_then(|f| self.called(f.split('_').next()?))
+            folder.rsplit('/').next().filter(|f| !OTHERS.iter().any(|o| f.starts_with(o))).and_then(|f| self.called(f.split('_').next()?))
         } else {
             folder.split('/').find_map(|f| self.called(f))
         };

@@ -323,7 +323,7 @@ export type EffectInfo = {
   max_particles: number;
   probe: Probe | null;
 };
-export type EffectList = { mod_files: string[]; changed: string[]; game_files: string[] };
+export type EffectList = { mod_files: string[]; changed: string[]; game_files: string[]; heroes: Record<string, string> };
 export type End = { seconds: number; way: Way };
 export type Ending = "full" | "plain" | "gone";
 export type Ends = "alone" | "full" | "gone" | "unknown";

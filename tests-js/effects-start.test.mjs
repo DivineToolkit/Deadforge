@@ -81,7 +81,7 @@ async function start(memory) {
   const none = Object.fromEntries("renderers lists points models textures children system unproven missing lowered shared".split(" ").map((k) => [k, []]));
   const info = (path, part) => (played.push([path, ...(part ?? [])].join(" ")), { ...none, table: {}, counts: {}, path, session: played.length, ...(part && { members: [] }) });
   api = {
-    listEffects: async () => ({ game_files: FILES.filter((p) => !away.has(p)), mod_files: [], changed: [] }),
+    listEffects: async () => ({ game_files: FILES.filter((p) => !away.has(p)), mod_files: [], changed: [], heroes: {} }),
     listAbilities: async () => [{ code: "a", name: "A", heroes: [], effects: ["other"] }],
     readTree: async (path) => TREES[await there(path)] ?? Promise.reject(new Error("not there")),
     openEffect: async (path, _inexact, by) => (page.by.push(by?.by), info(await there(path))),

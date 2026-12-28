@@ -106,13 +106,15 @@ pub struct EffectList {
     /// Those of `game_files` that the mod changes.
     changed: Vec<String>,
     game_files: Vec<String>,
+    /// The game's own names of the heroes, by code name.
+    heroes: BTreeMap<String, String>,
 }
 
 /// Every effect of the open mod, those only an edit holds too, and of the game, each once, by path.
 #[tauri::command(async)]
 pub fn effect_list(state: State<AppState>) -> Result<EffectList, String> {
     let (layers, edits) = layers(&state)?;
-    let mut list = EffectList { mod_files: Vec::new(), changed: Vec::new(), game_files: Vec::new() };
+    let mut list = EffectList { mod_files: Vec::new(), changed: Vec::new(), game_files: Vec::new(), heroes: dl_heroes::names::game_names(&layers) };
     for (origin, e) in layers.entries().filter(|(_, e)| e.extension() == "vpcf_c") {
         let own = matches!(origin, s2_vpk::Origin::Mod) && !layers.opened_game();
         if own { &mut list.mod_files } else { &mut list.game_files }.push(e.path().to_owned());
