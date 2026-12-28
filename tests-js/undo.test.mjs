@@ -27,7 +27,8 @@ test("undo and redo reach the backend one at a time, in order", async () => {
   const ends = [];
   const slow = (name) => () => (log.push(name), new Promise((done, fail) => ends.push({ done, fail })));
   const backend = { undo: slow("undo"), redo: slow("redo") };
-  const tick = () => new Promise((r) => setTimeout(r));
+  // All that was queued has run.
+  const tick = () => new Promise((r) => setImmediate(r));
   noteEdit();
   noteEdit();
   const steps = [undoStep(backend), undoStep(backend), redoStep(backend)];

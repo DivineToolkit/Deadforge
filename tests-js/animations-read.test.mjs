@@ -41,6 +41,7 @@ globalThis.window = Object.assign(new EventTarget(), {
   },
 });
 globalThis.document = { ...on, nodeType: 9, activeElement: null, body: null };
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // A row that lingers does not hold up the end of the tests.
 const later = globalThis.setTimeout;
 globalThis.setTimeout = (f, ms, ...rest) => {
@@ -53,9 +54,8 @@ const { stateText, useJobs } = await import("../src/lib/jobs.ts");
 const { default: Animations } = await import(PAGE.href);
 hooks.deregister();
 
-const settle = async () => {
-  for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 1));
-};
+/** Does `f` and waits for all that React and the backend do after it. */
+const act = (f) => React.act(async () => void (await f()));
 const text = (x) => (Array.isArray(x) ? x.map(text).join("") : typeof x === "string" ? x : "");
 
 let strip = [];
@@ -75,17 +75,16 @@ async function start() {
   let epoch = 0;
   /** `null`: the page is closed. */
   const show = async (active) => {
-    root.render([React.createElement(Strip, { key: 1 }), active !== null && React.createElement(Animations, { key: 2, active, epoch })]);
-    await settle();
+    await act(() => root.render([React.createElement(Strip, { key: 1 }), active !== null && React.createElement(Animations, { key: 2, active, epoch })]));
   };
   await show(true);
-  event(++job);
+  await act(() => event(++job));
   return {
     id: job,
     show,
-    nextMod: async () => (epoch++, await show(true), event(++job), job),
+    nextMod: async () => (epoch++, await show(true), await act(() => event(++job)), job),
     said: (words) => drawn.filter((p) => text(p.children).includes(words)).length,
-    end: async () => (root.unmount(), await settle()),
+    end: () => act(() => root.unmount()),
   };
 }
 
@@ -93,10 +92,7 @@ async function start() {
 async function finish(first, id, outcome, answer, error) {
   const steps = [() => event(id, outcome), () => answer(error)];
   if (first === "answer") steps.reverse();
-  for (const step of steps) {
-    step();
-    await settle();
-  }
+  for (const step of steps) await act(step);
 }
 
 const TORN = { message: "the file is torn", kind: "other" };
@@ -139,11 +135,9 @@ for (const first of ["event", "answer"]) {
 test("a page opened between the answer and the event says it alone", async () => {
   const p = await start();
   await p.show(false);
-  reads[0](TORN);
-  await settle();
+  await act(() => reads[0](TORN));
   await p.show(true);
-  event(p.id, "failed");
-  await settle();
+  await act(() => event(p.id, "failed"));
   assert.deepEqual([p.said(ENDS[0][3]), strip], [1, []]);
   await p.end();
 });

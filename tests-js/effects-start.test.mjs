@@ -47,6 +47,7 @@ const hooks = registerHooks({
 const on = { addEventListener() {}, removeEventListener() {} };
 globalThis.window = Object.assign(new EventTarget(), { HTMLIFrameElement: class {} });
 globalThis.document = { ...on, nodeType: 9, activeElement: null, body: null };
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const React = (await import("react")).default;
 const { createRoot } = (await import("react-dom/client")).default;
 const { default: Effects } = await import(PAGE.href);
@@ -57,14 +58,13 @@ const TREES = { trail: node("trail", [node("blob", [node("sound")])]), sound: no
 const FILES = Object.keys({ ...TREES, blob: 0 });
 const row = (path, children) => ({ path, classes: [], children, plays: "alike", look: { kinds: [] }, uses: [], alike: FILES.indexOf(path) });
 const INDEX = { classes: [], uses: [], files: FILES.map((p) => row(p, { trail: [3], blob: [1] }[p] ?? [])) };
-const settle = async () => {
-  for (let i = 0; i < 30; i++) await new Promise((r) => setTimeout(r, 1));
-};
+/** Does `f` and waits for all that React and the backend do after it. */
+const act = (f) => React.act(async () => void (await f()));
 
 /** Effects that were deleted or undone. */
 const away = new Set();
 const there = (path) => (away.has(path) ? Promise.reject(`io error: not in archive: ${path}`) : path);
-const edit = async () => (window.dispatchEvent(new Event("df-edits")), await settle());
+const edit = () => act(() => window.dispatchEvent(new Event("df-edits")));
 
 /** The page of an app that starts anew; `learn` lets the index of all effects come. */
 async function start(memory) {
@@ -88,7 +88,7 @@ async function start(memory) {
     indexEffects: () => index,
   };
   const root = createRoot({ ...on, nodeType: 1, tagName: "DIV", ownerDocument: document, textContent: "" });
-  const show = async (epoch) => (root.render(React.createElement(Effects, { active: true, epoch })), await settle());
+  const show = (epoch) => act(() => root.render(React.createElement(Effects, { active: true, epoch })));
   await show(0);
   /** What is on the page now. */
   const now = async () => {
@@ -97,12 +97,12 @@ async function start(memory) {
     await show(0);
     return { isOpen: "EffectActions" in drawn, words: page.words.join(" ") };
   };
-  return { now, played, show, learn: async () => (learn(), await settle()), end: async () => (root.unmount(), await settle()), seen: () => [drawn.EffectActions?.root.path, drawn.EffectActions?.node.path] };
+  return { now, played, show, learn: () => act(learn), end: () => act(() => root.unmount()), seen: () => [drawn.EffectActions?.root.path, drawn.EffectActions?.node.path] };
 }
 
 for (const [what, happens] of [
   ["the last mod opens after it", (p) => p.show(1)],
-  ["saved changes come back after it", async () => (window.dispatchEvent(new Event("df-edits")), await settle())],
+  ["saved changes come back after it", edit],
   ["nothing else happens", () => {}],
 ])
   test(`an emitter from the last time is inside its effect once all effects are read, when ${what}`, async () => {
@@ -122,8 +122,7 @@ test("the effect it was in is kept, so it opens there before all effects are rea
   const before = p.played.length;
   await p.learn();
   assert.equal(p.played.length, before, "and not once more");
-  drawn.EffectList.onPick("other");
-  await settle();
+  await act(() => drawn.EffectList.onPick("other"));
   assert.deepEqual(kept, { effect: "other" });
   await p.end();
 });
@@ -152,8 +151,7 @@ test("an undo that takes the open effect away closes it, in plain words", async 
   // It can be opened again once a redo brings it back.
   away.clear();
   await edit();
-  drawn.EffectList.onPick("other");
-  await settle();
+  await act(() => drawn.EffectList.onPick("other"));
   assert.equal((await p.now()).isOpen, true);
   await p.end();
 });
@@ -161,8 +159,7 @@ test("an undo that takes the open effect away closes it, in plain words", async 
 test("an effect that is gone when it is clicked says so in plain words", async () => {
   const p = await start({});
   away.add("sound").add("trail");
-  drawn.EffectList.onPick("sound");
-  await settle();
+  await act(() => drawn.EffectList.onPick("sound"));
   const { isOpen, words } = await p.now();
   assert.equal(isOpen, false);
   assert.match(words, /Neither the game nor your mod has “sound” now/);
@@ -177,12 +174,10 @@ test("an effect that is gone when it is clicked says so in plain words", async (
 for (const [how, mode] of [["alone", { inside: false }], ["inside its effect", { inside: true }], ["with what it starts", { inside: false, together: true }]])
   test(`a system picked in the list of an effect, ${how}, is open again after a restart`, async () => {
     const first = await start({ effect: "trail" });
-    drawn.EffectTree.open([0]);
-    await settle();
+    await act(() => drawn.EffectTree.open([0]));
     if (mode.inside || mode.together) {
       const { onClick } = page.buttons.findLast((b) => (mode.inside ? /starts it in the game/ : /everything it starts/).test(b.title ?? ""));
-      onClick();
-      await settle();
+      await act(onClick);
     }
     const [saw, played] = [first.seen(), first.played.at(-1)];
     assert.deepEqual(saw, ["trail", "blob"]);
@@ -193,8 +188,7 @@ for (const [how, mode] of [["alone", { inside: false }], ["inside its effect", {
       await p.learn();
       assert.deepEqual([p.seen(), p.played.at(-1)], [saw, played]);
       // The effect itself, when it is what is picked.
-      drawn.EffectList.onPick("trail");
-      await settle();
+      await act(() => drawn.EffectList.onPick("trail"));
       assert.deepEqual(p.seen(), ["trail", "trail"]);
       await p.end();
       kept = { effect: "trail", system: { place: [0], path: "blob", together: !!mode.together, inside: mode.inside } };
