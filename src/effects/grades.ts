@@ -3,13 +3,14 @@ import type { JointInfo, Verdict } from "./info";
 import { verdict } from "./remarks.ts";
 import type { Known, Plays } from "./tree";
 
-export type Grade = Extract<Verdict, "exact" | "close" | "not" | "sound" | "unused">;
+export type Grade = Extract<Verdict, "exact" | "close" | "not" | "sound" | "unused"> | "shut";
 export const GRADES: Record<Grade, string> = {
   exact: "Exact",
   close: "Close to the game",
   not: "Differs from the game",
   sound: "Only a sound",
   unused: "Not started by the game",
+  shut: "Does not open here",
 };
 
 /** Effects asked for at once. */
@@ -66,7 +67,7 @@ export class Grades {
         const infos = await this.look(some.map((path) => ({ path, homes: homes(path) })));
         if (mine !== this.turn) return;
         const of = new Map(this.of);
-        some.forEach((p, k) => of.set(p, verdict(infos[k], false) as Grade));
+        some.forEach((p, k) => of.set(p, infos[k] ? (verdict(infos[k], false) as Grade) : "shut"));
         this.of = of;
         this.say();
       }
@@ -91,7 +92,7 @@ export class Grades {
 
 /** How many of `paths` have each grade. */
 export function countGrades(paths: string[], of: ReadonlyMap<string, Grade>): Record<Grade, number> & { all: number } {
-  const n = { all: 0, exact: 0, close: 0, not: 0, sound: 0, unused: 0 };
+  const n = { all: 0, exact: 0, close: 0, not: 0, sound: 0, unused: 0, shut: 0 };
   for (const p of paths) {
     const g = of.get(p);
     if (g) n[g]++, n.all++;

@@ -9,13 +9,13 @@ const paths = [...known.keys()];
 
 test("every effect is graded once, those that may be exact first", async () => {
   const asked = [];
-  const g = new Grades(async (all) => (asked.push(...all), all.map(({ path }) => ({ b: info({ exact: true }), d: info({ unstarted: true }), c: null })[path] ?? info({ missing: ["x"] }))));
+  const g = new Grades(async (all) => (asked.push(...all), all.map(({ path }) => (path === "c" ? null : ({ b: info({ exact: true }), d: info({ unstarted: true }) })[path] ?? info({ missing: ["x"] })))));
   let steps = 0;
   g.subscribe(() => steps++);
   await g.run(paths, known, (p) => known.get(p).parents);
   assert.deepEqual(asked.map((a) => a.path), ["b", "d", "e", "c", "a"]);
   assert.deepEqual(asked.find((a) => a.path === "d").homes, ["c"]);
-  assert.deepEqual(countGrades(paths, g.of), { all: 5, exact: 1, close: 0, not: 3, sound: 0, unused: 1 });
+  assert.deepEqual(countGrades(paths, g.of), { all: 5, exact: 1, close: 0, not: 2, sound: 0, unused: 1, shut: 1 }, "one that does not open is no difference from the game");
   assert.ok(steps >= 3 && !g.isRunning);
   await g.run(paths, known, () => []);
   assert.equal(asked.length, 5, "none is played again");
