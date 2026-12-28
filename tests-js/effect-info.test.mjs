@@ -106,7 +106,6 @@ const GENERAL = [
   "its ripples are not drawn",
   "not proven: {what}",
   "nothing of it is drawn",
-  "rope segments are not numbered",
   "the box round the model is the one things collide with in the game, and here the one it is seen by",
   "sprites show the angle in the frame after the one it is made in",
   "the class is not implemented",
