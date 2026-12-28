@@ -1831,3 +1831,5 @@ div.hs-bg { display: grid; place-items: center; }
 }
 .anim-clip .anim-soften { flex: none; font-size: 11px; }
 .anim-clip .anim-soften.warn { color: #f5a524; border-color: rgba(245,165,36,.45); }
+
+.broken { padding: 16px 24px; max-width: 640px; }

@@ -7,15 +7,26 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
 import { fileCount } from "./fileTypes";
+import Safe from "./Safe";
 import { packNotes, asideLine, backupChoices, backupsSize, editTotal, forSavesLine, freedText, freeQuestion, installedText, mb, leftText, movedText, packChoice, packLine, putBackMoves, type AddonsInfo, type Aside, type Choice } from "../lib/pack";
 
 type Kept = ReturnType<typeof backupChoices>[number];
+type Props = { refresh?: number; bare?: boolean };
+
+/** The panel fails alone: the page around it goes on. */
+export default function GameTest(props: Props) {
+  return (
+    <Safe panel>
+      <Panel {...props} />
+    </Safe>
+  );
+}
 
 /**
  * Pack the opened mod with every edit (voicelines and recolors) straight into the game's
  * addons folder, then start Deadlock. `refresh` changes when edits change.
  */
-export default function GameTest({ refresh = 0, bare = false }: { refresh?: number; bare?: boolean }) {
+function Panel({ refresh = 0, bare = false }: Props) {
   const [info, setInfo] = useState<AddonsInfo | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);

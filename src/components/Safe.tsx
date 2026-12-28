@@ -1,0 +1,36 @@
+import { Component, type ReactNode } from "react";
+
+// What a failed part takes with it: its own state. The mod's changes are held by the backend.
+const HELD = "Changes you made but did not save are still held by the app: Save at the top keeps them.";
+const PAGE = `${HELD} What you had typed or set on this page without putting it into the mod is lost.`;
+const PANEL = `${HELD} The mod name and the ticks in this panel start over.`;
+
+type Props = { children: ReactNode; panel?: boolean; onReopen?: () => void };
+
+/** Keeps one failing part from blanking the window, and offers a way back. */
+export default class Safe extends Component<Props, { broke: string | null }> {
+  state: { broke: string | null } = { broke: null };
+  static getDerivedStateFromError(e: unknown) {
+    return { broke: String(e) };
+  }
+  reopen = () => {
+    this.props.onReopen?.();
+    this.setState({ broke: null });
+  };
+  render() {
+    if (this.state.broke === null) return this.props.children;
+    return (
+      <div className="broken" role="alert">
+        <p>This part stopped working. Your saved changes are safe. Reopen the page.</p>
+        <p className="muted small">{this.props.panel ? PANEL : PAGE}</p>
+        <button className="primary" onClick={this.reopen}>
+          Reopen
+        </button>
+        <details className="small muted">
+          <summary>What went wrong</summary>
+          {this.state.broke}
+        </details>
+      </div>
+    );
+  }
+}

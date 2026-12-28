@@ -14,6 +14,7 @@ import Extractor from "./pages/Extractor";
 import Settings from "./pages/Settings";
 import Library from "./pages/Library";
 import Tour from "./components/Tour";
+import Safe from "./components/Safe";
 import Snow, { THEME_PARTICLES } from "./components/Snow";
 import Ritoshark from "./components/Ritoshark";
 import Welcome from "./components/Welcome";
@@ -254,72 +255,92 @@ function MainApp() {
         <EditBar epoch={epoch} opened={opened != null} />
         {/* Pages stay mounted so switching tabs keeps their state. */}
         <div className="page" hidden={page !== "home"}>
-          <Home
-            active={page === "home"}
-            opened={opened}
-            epoch={epoch}
-            go={go}
-            startTour={() => setTouring(true)}
-            openVpk={(path) => {
-              go("browser");
-              setOpenReq((r) => ({ n: r.n + 1, path }));
-            }}
-          />
+          <Safe>
+            <Home
+              active={page === "home"}
+              opened={opened}
+              epoch={epoch}
+              go={go}
+              startTour={() => setTouring(true)}
+              openVpk={(path) => {
+                go("browser");
+                setOpenReq((r) => ({ n: r.n + 1, path }));
+              }}
+            />
+          </Safe>
         </div>
         <div className="page" hidden={page !== "browser"}>
-          <Browser
-            request={openReq}
-            onChanged={(o) => {
-              setOpened(o);
-              remember({ lastVpk: o.path });
-              setEpoch((n) => n + 1);
-            }}
-            onMoved={(path) => {
-              setOpened((o) => movedTo(o, path));
-              remember({ lastVpk: path });
-            }}
-          />
+          <Safe onReopen={() => setOpenReq({ n: 0 })}>
+            <Browser
+              request={openReq}
+              onChanged={(o) => {
+                setOpened(o);
+                remember({ lastVpk: o.path });
+                setEpoch((n) => n + 1);
+              }}
+              onMoved={(path) => {
+                setOpened((o) => movedTo(o, path));
+                remember({ lastVpk: path });
+              }}
+            />
+          </Safe>
         </div>
         {show("voicelines") && (
           <div className="page" hidden={page !== "voicelines"}>
-            <Voicelines active={page === "voicelines"} epoch={epoch} />
+            <Safe>
+              <Voicelines active={page === "voicelines"} epoch={epoch} />
+            </Safe>
           </div>
         )}
         {show("vfx") && (
           <div className="page" hidden={page !== "vfx"}>
-            <VfxRecolor active={page === "vfx"} epoch={epoch} />
+            <Safe>
+              <VfxRecolor active={page === "vfx"} epoch={epoch} />
+            </Safe>
           </div>
         )}
         {visited.has("effects") && (
           <div className="page" hidden={page !== "effects"}>
-            <Suspense fallback={<p className="muted">Opening the Effects page: loading the 3D preview. This takes a moment the first time…</p>}>
-              <Effects active={page === "effects"} epoch={epoch} />
-            </Suspense>
+            <Safe>
+              <Suspense fallback={<p className="muted">Opening the Effects page: loading the 3D preview. This takes a moment the first time…</p>}>
+                <Effects active={page === "effects"} epoch={epoch} />
+              </Suspense>
+            </Safe>
           </div>
         )}
         {show("anims") && (
           <div className="page" hidden={page !== "anims"}>
-            <Animations active={page === "anims"} epoch={epoch} />
+            <Safe>
+              <Animations active={page === "anims"} epoch={epoch} />
+            </Safe>
           </div>
         )}
         {show("images") && (
           <div className="page" hidden={page !== "images"}>
-            <Images modName={opened ? fileName(opened.path) : ""} active={page === "images"} epoch={epoch} />
+            <Safe>
+              <Images modName={opened ? fileName(opened.path) : ""} active={page === "images"} epoch={epoch} />
+            </Safe>
           </div>
         )}
         {show("select") && (
           <div className="page" hidden={page !== "select"}>
-            <HeroSelect active={page === "select"} epoch={epoch} />
+            <Safe>
+              <HeroSelect active={page === "select"} epoch={epoch} />
+            </Safe>
           </div>
         )}
         {show("physics") && (
           <div className="page" hidden={page !== "physics"}>
-            <Physics active={page === "physics"} epoch={epoch} />
+            <Safe>
+              <Physics active={page === "physics"} epoch={epoch} />
+            </Safe>
           </div>
         )}
         {visited.has("extract") && (
           <div className="page" hidden={page !== "extract"}>
-            <Extractor active={page === "extract"} />
+            <Safe>
+              <Extractor active={page === "extract"} />
+            </Safe>
           </div>
         )}
         {current.needsVpk && !opened && (
@@ -335,18 +356,22 @@ function MainApp() {
         )}
         {visited.has("mods") && (
           <div className="page" hidden={page !== "mods"}>
-            <Library
-              active={page === "mods"}
-              openVpk={(path) => {
-                go("browser");
-                setOpenReq((r) => ({ n: r.n + 1, path }));
-              }}
-            />
+            <Safe>
+              <Library
+                active={page === "mods"}
+                openVpk={(path) => {
+                  go("browser");
+                  setOpenReq((r) => ({ n: r.n + 1, path }));
+                }}
+              />
+            </Safe>
           </div>
         )}
         {page === "settings" && (
           <div className="page scrolls">
-            <Settings startTour={() => setTouring(true)} />
+            <Safe>
+              <Settings startTour={() => setTouring(true)} />
+            </Safe>
           </div>
         )}
         {!current.ready && <Placeholder title={current.label} blurb={current.blurb ?? ""} />}
