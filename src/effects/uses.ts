@@ -61,6 +61,8 @@ export function useText(use: Use | null, named: boolean): string {
   if (!use) return named ? "The file alone: its own control points, none of an ability." : "No ability, unit or modifier in the game's data names this effect, so what the game sets for it is not known here. It plays as its file says.";
   if (use.like) return `The game starts it through ${effectName(use.like)}, or in its place. It gets what that one gets here, which is likely, not read. ${ENDS[use.ends]}`;
   const read = use.sets.some((s) => s.sure || s.chosen);
-  const how = use.whole && use.sets.some((s) => !s.sure && !s.chosen) ? "Which points its code sets was read from the game, but not all that it puts there." : read || use.whole ? "What the game sets for it was read from the game." : use.sets.length ? "What its code sets goes by what the game does for this kind of use, not by this ability's own code." : "";
+  const guessed = use.sets.some((s) => !s.sure && !s.chosen);
+  const map = use.kind === "map" && "Where it stands and what the map sets for it were read in an earlier version of the map. The map changed since, and this was not compared again.";
+  const how = map ? map : use.whole && guessed ? "Which points its code sets was read from the game, but not all that it puts there." : read && guessed ? "Some of what the game sets for it was read from the game. The rest is worked out and can be wrong." : read || use.whole ? "What the game sets for it was read from the game." : use.sets.length ? "What its code sets goes by what the game does for this kind of use, not by this ability's own code." : "";
   return [how, use.sets.some((s) => s.at.some((v) => v)) && "Sizes and times are those without upgrades.", ENDS[use.ends]].filter(Boolean).join(" ");
 }

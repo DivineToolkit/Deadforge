@@ -33,7 +33,7 @@ export function pointSource(r: PointRow, hero = false, unstarted = false): strin
     if (r.code && !r.code.what) return `${r.code.sure ? "Nothing in the game's code sets this" : "No code was found that sets this"}, so it stays at 0. You can still move it here.`;
     const file = r.filed ? ` The file has ${r.filed.map(digits).join(", ")}${r.code?.sure || r.code?.chosen ? ", which counts for nothing in the game" : ""}.` : "";
     if (r.code?.chosen) return `This changes in play, and here you see one case of it: ${r.code.what}. Move it to see others.${r.code.known ? "" : " Not all of its numbers are known here."}${file}${follows}`;
-    return `${r.code?.sure ? "The game sets this" : "Code sets this in effects of this kind"}: ${r.code?.what}.${r.code?.known ? "" : " Not all of its numbers are known here."}${file}${follows}`;
+    return `${r.code?.sure ? "The game sets this" : "Worked out, not read from the game, so it can be wrong"}: ${r.code?.what}.${r.code?.known ? "" : " Not all of its numbers are known here."}${file}${follows}`;
   }
   if (unstarted && !r.code) return "Nothing was found that sets this, so it stays at 0.";
   return `The game sets this; value unknown.${r.code ? ` It is ${r.code.what}.` : ""}`;

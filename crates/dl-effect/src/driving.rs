@@ -375,11 +375,13 @@ fn of_row(row: &written::Row, kind: Kind, data: &Data<'_>) -> Vec<Set> {
     let habit = usual(kind, data);
     let of = |(point, gets, told): &(i64, Gets, Told)| {
         let read = *told == Told::Read;
+        // The maps changed since, and what they set was not compared again.
+        let is_old = |what: &str| kind == Kind::Map && *point > 0 && !what.is_empty();
         let set = |at, on: Option<&str>, what: String, sure| Set {
             point: *point,
             at,
             on: on.map(str::to_owned),
-            what,
+            what: if is_old(&what) { format!("{what}, as in an earlier version of the map") } else { what },
             sure: sure && read,
             over: true,
             written: true,
@@ -810,6 +812,8 @@ mod tests {
         assert_eq!(of(&[], "npc/tier1boss/tier1boss_melee_staff")[0].configuration.as_deref(), Some("anim"));
         let lamp = &of(&[], "environmental/street_light_glow_02")[0];
         assert_eq!((put(lamp, 1), lamp.whole), (([Some(31.0), Some(36.0), Some(28.0)], false, true), false));
+        let told = |p: i64| lamp.sets.iter().find(|s| s.point == p).unwrap().what.as_str();
+        assert_eq!((told(0), told(1)), ("the place where it happens", "31, 36 and 28, as in an earlier version of the map"));
         assert_eq!(put(&of(&[], "impact_fx/impact_dirt")[0], 1), (zero, false, true));
         let child = &of(&[], "impact_fx/impact_dirt_back")[0];
         assert!(child.like.as_deref() == Some("particles/impact_fx/impact_dirt.vpcf_c") && child.sets.iter().all(|s| !s.sure));
