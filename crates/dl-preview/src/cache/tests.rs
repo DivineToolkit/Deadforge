@@ -27,8 +27,9 @@ fn cache_in(dir: &Path) -> Arc<Cache> {
 fn game() -> Option<VpkArchive> {
     s2_testkit::Corpus::open().map(|c| VpkArchive::open(c.install().game_vpk()).unwrap())
 }
+/// A folder of this run alone.
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(name);
+    let d = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
