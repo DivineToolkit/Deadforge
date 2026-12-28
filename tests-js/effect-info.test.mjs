@@ -48,6 +48,10 @@ test("everything that differs from the game is said, with what to do", () => {
   assert.match(said(info({ table: { state: "missing", why: "x" }, session: null })), /It does not play.*Settings/);
   assert.match(said(info({ table: { state: "missing", why: "x" } })), /plays with other random numbers/);
   assert.match(said(info({ table: { state: "new_build", why: null } })), /same: Your game is not the version/);
+  const order = (state) => said(info({ table: { state, why: null }, members: [], missing: [], lowered: [], unproven: ["The order of some of its sprites was measured in another build of the game than the one that is installed, so it can be wrong."] }));
+  assert.match(order("verified"), /Only the order .* earlier version of the game.*everything else were checked with this version/);
+  assert.match(order("new_build"), /Only the order .* another version of the game/);
+  assert.doesNotMatch(order("new_build"), /everything else/);
   const open = remarks(info({ points: [{ ...point(1), from: "file" }, point(4), point(5)] }));
   assert.deepEqual(open.map((r) => r.look), ["differs", "maybe"], "what is seen most first");
   assert.match(open[0].todo, /Control points/);
