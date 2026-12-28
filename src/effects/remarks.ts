@@ -27,12 +27,22 @@ const ORDER_TEXT = "Only the order in which its layers lie over each other was m
 /** What fits when the rules were checked with the game as it is now. */
 const ORDER_NOW = "Only the order in which its layers lie over each other was measured with an earlier version of the game, so some may be in another order. The rules for everything else were checked with this version.";
 
+const GUESS_TEXT = "Some of its layers may lie over each other in another order than in the game.";
+/** Both at once: the one sentence says what the other does. */
+function oneOrder(all: Remark[]): Remark[] {
+  const guess = all.find((r) => r.text === GUESS_TEXT);
+  const measured = all.find((r) => r.text === ORDER_TEXT || r.text === ORDER_NOW);
+  if (!guess || !measured) return all;
+  const text = `${GUESS_TEXT.slice(0, -1)}: for some it is a guess, and the rest was measured with ${measured.text === ORDER_NOW ? "an earlier" : "another"} version of the game.`;
+  return all.flatMap((r) => (r === measured ? [] : r === guess ? { ...guess, text, detail: [...new Set([...guess.detail, ...measured.detail])] } : r));
+}
+
 type Rule = [RegExp, Look, string, string?];
 /** The first that fits a reason of the backend counts. */
 export const RULES: Rule[] = [
   [/lights the floor|light on it is only|how brightly that is lit|falls on its relief|light gets weaker|light that is a line|light of a line falls|shadows are not/, "light", "Its light and shading are a little brighter or darker here than in the game."],
   [/sheen is not|soft edges where it touches/, "light", "A fine shine or soft edge is missing."],
-  [/For some it is a guess/, "differs", "Some of its layers may lie over each other in another order than in the game.", IN_GAME],
+  [/For some it is a guess/, "differs", GUESS_TEXT, IN_GAME],
   [/in another build of the game/, "differs", ORDER_TEXT, IN_GAME],
   [/last part of the number they are sorted by/, "same", "Which layer lies on top follows the game's own rules, but part of that was not checked in the game."],
   [/lies over the others is worked out|does not sort its sprites|changes only what is under|takes its turn among the others|lie before or behind it as sprites do|very same place/, "same", "Which layer lies on top follows the game's own rules, but was not compared with the game for this effect."],
@@ -187,11 +197,11 @@ export function remarks(info: EffectInfo | JointInfo): Remark[] {
   if ("members" in info) {
     const gone = info.missing.map((p) => p.split("/").pop()!);
     const lost: Remark[] = gone.length ? [{ look: "differs", text: "It starts effects whose files are not there, so part of it is missing.", todo: "In the game they are missing too, unless your mod brings them.", detail: [`Not found: ${words(gone)}.`] }] : [];
-    return joined([...lost, ...ofTable(info), ...ofHero(info.system), ...shared(info), ...ofParts(info.lowered), ...info.unproven.map((u) => said(u, "unsure")).map((r) => (r.text === ORDER_TEXT && info.table.state === "verified" ? { ...r, text: ORDER_NOW } : r)), ...ofSystem(info.system)]);
+    return oneOrder(joined([...lost, ...ofTable(info), ...ofHero(info.system), ...shared(info), ...ofParts(info.lowered), ...info.unproven.map((u) => said(u, "unsure")).map((r) => (r.text === ORDER_TEXT && info.table.state === "verified" ? { ...r, text: ORDER_NOW } : r)), ...ofSystem(info.system)]));
   }
   const kids = info.children.filter((c) => !c.disabled).length;
   const alone: Remark[] = kids ? [{ look: "differs", text: `You see one layer. The game plays ${kids === 1 ? "another" : `${kids} others`} with it.`, todo: "Pick “Together” above the picture.", detail: [`${kids} child effect${kids > 1 ? "s are" : " is"} not played with it.`] }] : [];
-  return joined([...ofTable(info), ...alone, ...ofHero(info.system), ...shared(info), ...ofParts(lowered(info)), ...ofSystem(info.system)]);
+  return oneOrder(joined([...ofTable(info), ...alone, ...ofHero(info.system), ...shared(info), ...ofParts(lowered(info)), ...ofSystem(info.system)]));
 }
 
 function lowered(info: EffectInfo | JointInfo): Lowered[] {

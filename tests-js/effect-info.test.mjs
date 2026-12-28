@@ -52,6 +52,9 @@ test("everything that differs from the game is said, with what to do", () => {
   assert.match(order("verified"), /Only the order .* earlier version of the game.*everything else were checked with this version/);
   assert.match(order("new_build"), /Only the order .* another version of the game/);
   assert.doesNotMatch(order("new_build"), /everything else/);
+  const both = (state) => remarks(info({ table: { state, why: null }, members: [], missing: [], lowered: [], unproven: ["It is worked out. For some it is a guess: a.", "It was measured in another build of the game than the one that is installed."] })).filter((r) => r.look === "differs");
+  assert.deepEqual(both("verified").map((r) => [r.text, r.detail.length]), [["Some of its layers may lie over each other in another order than in the game: for some it is a guess, and the rest was measured with an earlier version of the game.", 2]], "the order is said once");
+  assert.match(both("new_build")[0].text, /with another version/);
   const open = remarks(info({ points: [{ ...point(1), from: "file" }, point(4), point(5)] }));
   assert.deepEqual(open.map((r) => r.look), ["differs", "maybe"], "what is seen most first");
   assert.match(open[0].todo, /Control points/);
