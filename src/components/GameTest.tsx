@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { setStartsGame, startsGame, watchStartsGame } from "../lib/startChoice";
 import { bringBack, saveEdits, useEditState } from "../lib/edits";
 import { editCall } from "../lib/editCall";
-import { blame, LINGER, noted, wasCancelled } from "../lib/jobs";
+import { LINGER, noted, wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
+import { OnPage } from "../lib/onPage";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { modTitle, setModTitle } from "../pages/Library";
 import { ask } from "../lib/ask";
@@ -47,6 +49,12 @@ function Panel({ refresh = 0, bare = false }: Props) {
   // A model swap that leaves voice and UI to the game or to other mods. Off every time: it drops files.
   const [omitMedia, setOmitMedia] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string; brief?: boolean } | null>(null);
+  // The panel is on several pages, and only the one that is shown can say what failed.
+  const failed = useSaidHere(useContext(OnPage));
+  useEffect(() => {
+    failed.showing("export", note?.text);
+    failed.showing("test", note?.text);
+  }, [note]);
   // What a pack did can land below the fold of a side column.
   const said = useRef<HTMLParagraphElement>(null);
   useEffect(() => void said.current?.scrollIntoView({ block: "nearest" }), [note]);
@@ -98,7 +106,7 @@ function Panel({ refresh = 0, bare = false }: Props) {
       });
     } catch (e) {
       if (wasCancelled(e)) noted("export", "cancelled", e);
-      else blame("export", e);
+      else failed.ended("export", e);
       setNote(wasCancelled(e) ? { ok: true, text: "Export cancelled.", brief: true } : { ok: false, text: String(e) });
     } finally {
       setBusy(false);
@@ -115,7 +123,7 @@ function Panel({ refresh = 0, bare = false }: Props) {
       void load();
     } catch (e) {
       if (wasCancelled(e)) noted("test", "cancelled", e);
-      else blame("test", e);
+      else failed.ended("test", e);
       setNote(wasCancelled(e) ? { ok: true, text: "Test in game cancelled.", brief: true } : { ok: false, text: String(e) });
       void load();
     } finally {

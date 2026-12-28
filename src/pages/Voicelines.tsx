@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invokeGroup, useExternalEdits } from "../lib/edits";
 import { editCall } from "../lib/editCall";
 import { packNotes } from "../lib/pack";
-import { blame, noted, wasCancelled } from "../lib/jobs";
+import { noted, wasCancelled } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
 import { alsoWords, groupWords, replacePlan, rowAlso, takes, takesOf, type Branch } from "../lib/voiceAsk";
 import type { LineTakes } from "../lib/commands.gen";
@@ -96,6 +96,9 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const [onlyEdits, setOnlyEdits] = useState(false);
   const [busy, setBusy] = useState(false);
   const said = useSaidHere(active);
+  useEffect(() => {
+    said.showing("pack", note?.text);
+  }, [note]);
 
   const [now, setNow] = useState<Now>(null);
   const [playError, setPlayError] = useState("");
@@ -273,7 +276,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         noted("pack", "cancelled", e);
         setNote({ ok: true, text: "Pack cancelled." });
       } else {
-        blame("pack", e);
+        said.ended("pack", e);
         fail(e);
       }
     } finally {

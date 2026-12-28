@@ -153,10 +153,14 @@ export function holding(jobs: Job[], kind: string, state: "cancelled" | "failed"
   return job ? jobs.map((j) => (j === job ? { ...j, held: state } : j)) : jobs;
 }
 
-/** `jobs` with the holds of `kinds` let go: each such row stays for its usual time from `now`. */
-export function released(jobs: Job[], kinds: string[], now: number): Job[] {
-  if (!jobs.some((j) => j.held && kinds.includes(j.kind))) return jobs;
-  return jobs.map((j) => (j.held && kinds.includes(j.kind) ? { ...j, held: undefined, endedAt: j.state === "running" ? null : now } : j));
+/** An end a page holds: of job `id`, or of any of `kind` where the number is not known. */
+export type Held = { kind: string; id: number | null };
+const meant = (ends: Held[], id: number, kind?: string) => ends.some((x) => (x.id === null ? x.kind === kind : x.id === id));
+
+/** `jobs` with the holds of `ends` let go: each such row stays for its usual time from `now`. */
+export function released(jobs: Job[], ends: Held[], now: number): Job[] {
+  const goes = (j: Job) => !!j.held && meant(ends, j.id, j.kind);
+  return jobs.some(goes) ? jobs.map((j) => (goes(j) ? { ...j, held: undefined, endedAt: j.state === "running" ? null : now } : j)) : jobs;
 }
 
 let all: Job[] = [];
@@ -211,10 +215,11 @@ export function hold(kind: string, state: "cancelled" | "failed", e: unknown) {
   set(holding(all, kind, state, id));
 }
 
-/** The page dropped what it had to say of `kinds`, or is gone. */
-export function release(kinds: string[]) {
-  for (const known of early.values()) if (known.kind && kinds.includes(known.kind)) delete known.held;
-  set(released(all, kinds, Date.now()));
+/** A page dropped what it had to say of the jobs that failed with `ends`, or is gone. */
+export function release(ends: { kind: string; e: unknown }[]) {
+  const gone = ends.map((x) => ({ kind: x.kind, id: jobOf(x.e) }));
+  for (const [id, known] of early) if (meant(gone, id, known.kind)) delete known.held;
+  set(released(all, gone, Date.now()));
 }
 
 /** The jobs to put on screen. */

@@ -1,7 +1,8 @@
 import { modelsToVpk } from "../lib/extract";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { call } from "../lib/call";
-import { blame, noted } from "../lib/jobs";
+import { noted } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
 import type { ExtractResult as Result, ModelEntry } from "../lib/commands.gen";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
@@ -70,6 +71,10 @@ export default function Extractor({ active }: { active: boolean }) {
   const [glb, setGlb] = useState(saved().glb ?? true);
   const [raw, setRaw] = useState(saved().raw ?? false);
   const [busy, setBusy] = useState(false);
+  const said = useSaidHere(active);
+  useEffect(() => {
+    said.showing("extract", err);
+  }, [err]);
   const [stopped, setStopped] = useState("");
   const [results, setResults] = useState<Result[] | null>(null);
   const names = useHeroNames();
@@ -174,7 +179,7 @@ export default function Extractor({ active }: { active: boolean }) {
       setResults(await call("extractor_export", { paths, outDir: dir, glb, raw }));
     } catch (e) {
       // It says how many are done.
-      if (!String(e).startsWith("Cancelled.")) return blame("extract", e), setErr(String(e));
+      if (!String(e).startsWith("Cancelled.")) return said.ended("extract", e), setErr(String(e));
       noted("extract", "cancelled", e);
       setStopped(String(e));
     } finally {

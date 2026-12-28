@@ -15,6 +15,7 @@ import Settings from "./pages/Settings";
 import Library from "./pages/Library";
 import Tour from "./components/Tour";
 import Safe from "./components/Safe";
+import { OnPage } from "./lib/onPage";
 import Snow, { THEME_PARTICLES } from "./components/Snow";
 import Ritoshark from "./components/Ritoshark";
 import Welcome from "./components/Welcome";
@@ -280,32 +281,38 @@ function MainApp() {
         </div>
         <div className="page" hidden={page !== "browser"}>
           <Safe onReopen={() => setOpenReq({ n: 0 })}>
-            <Browser
-              mod={opened?.path}
-              request={openReq}
-              onChanged={(o) => {
-                setOpened(o);
-                remember({ lastVpk: o.path });
-                setEpoch((n) => n + 1);
-              }}
-              onMoved={(path) => {
-                setOpened((o) => movedTo(o, path));
-                remember({ lastVpk: path });
-              }}
-            />
+            <OnPage.Provider value={page === "browser"}>
+              <Browser
+                mod={opened?.path}
+                request={openReq}
+                onChanged={(o) => {
+                  setOpened(o);
+                  remember({ lastVpk: o.path });
+                  setEpoch((n) => n + 1);
+                }}
+                onMoved={(path) => {
+                  setOpened((o) => movedTo(o, path));
+                  remember({ lastVpk: path });
+                }}
+              />
+            </OnPage.Provider>
           </Safe>
         </div>
         {show("voicelines") && (
           <div className="page" hidden={page !== "voicelines"}>
             <Safe>
-              <Voicelines active={page === "voicelines"} epoch={epoch} />
+              <OnPage.Provider value={page === "voicelines"}>
+                <Voicelines active={page === "voicelines"} epoch={epoch} />
+              </OnPage.Provider>
             </Safe>
           </div>
         )}
         {show("vfx") && (
           <div className="page" hidden={page !== "vfx"}>
             <Safe>
-              <VfxRecolor active={page === "vfx"} epoch={epoch} />
+              <OnPage.Provider value={page === "vfx"}>
+                <VfxRecolor active={page === "vfx"} epoch={epoch} />
+              </OnPage.Provider>
             </Safe>
           </div>
         )}
@@ -321,21 +328,27 @@ function MainApp() {
         {show("anims") && (
           <div className="page" hidden={page !== "anims"}>
             <Safe>
-              <Animations active={page === "anims"} epoch={epoch} />
+              <OnPage.Provider value={page === "anims"}>
+                <Animations active={page === "anims"} epoch={epoch} />
+              </OnPage.Provider>
             </Safe>
           </div>
         )}
         {show("images") && (
           <div className="page" hidden={page !== "images"}>
             <Safe>
-              <Images modName={opened ? fileName(opened.path) : ""} active={page === "images"} epoch={epoch} />
+              <OnPage.Provider value={page === "images"}>
+                <Images modName={opened ? fileName(opened.path) : ""} active={page === "images"} epoch={epoch} />
+              </OnPage.Provider>
             </Safe>
           </div>
         )}
         {show("select") && (
           <div className="page" hidden={page !== "select"}>
             <Safe>
-              <HeroSelect active={page === "select"} epoch={epoch} />
+              <OnPage.Provider value={page === "select"}>
+                <HeroSelect active={page === "select"} epoch={epoch} />
+              </OnPage.Provider>
             </Safe>
           </div>
         )}

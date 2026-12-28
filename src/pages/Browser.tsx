@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { leaveMod, notifyEdits, offerSaved, useExternalEdits, undoLast } from "../lib/edits";
 import { showError } from "../lib/call";
 import { editCall } from "../lib/editCall";
@@ -17,7 +17,9 @@ import { Boxes, Check, ImageUp, ChevronRight, Copy, Download, Droplet, Undo2, Fo
 import FileThumb from "../components/FileThumb";
 import { openMenu, type MenuItem } from "../components/ContextMenu";
 import { filesToVpk, toFolder } from "../lib/extract";
-import { blame, noted, wasCancelled } from "../lib/jobs";
+import { noted, wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
+import { OnPage } from "../lib/onPage";
 import { latest, listReplies } from "../lib/latest";
 import { reloadedText, withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
@@ -102,6 +104,10 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [focused, setFocused] = useState<EntryInfo | null>(null);
   const [status, setStatus] = useState("");
+  const said = useSaidHere(useContext(OnPage));
+  useEffect(() => {
+    said.showing("extract", status);
+  }, [status]);
   const [wide, setWide] = useState(false);
   const [kind, setKind] = useState<string | null>(null);
   const [view, setView] = useState<"list" | "grid">(() => (localStorage.getItem("df.browser.view") === "list" ? "list" : "grid"));
@@ -367,7 +373,7 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
       const n = await editCall("extract_entries", { paths, outDir: out });
       setStatus(`Extracted ${n} file(s) to ${out}`);
     } catch (e) {
-      if (!wasCancelled(e)) return blame("extract", e), setStatus(`Error: ${e}`);
+      if (!wasCancelled(e)) return said.ended("extract", e), setStatus(`Error: ${e}`);
       noted("extract", "cancelled", e);
       setStatus(EXTRACT_CANCELLED);
     }

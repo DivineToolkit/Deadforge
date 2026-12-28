@@ -31,7 +31,7 @@ test("a failed row carries its reason, whether the event or the answer comes fir
   const two = blamed(run([ev(3, "extract", "done"), ev(4, "extract", "failed"), ev(5, "extract")]), "extract", why);
   assert.deepEqual(two.map((j) => j.reason), [undefined, why, undefined]);
   for (const file of ["components/GameTest.tsx", "pages/Browser.tsx", "pages/Voicelines.tsx", "pages/Library.tsx"])
-    assert.match(source(file), /blame\(/, file);
+    assert.match(source(file), /(said|failed)\.ended\("\w+", e\)/, file);
 });
 
 test("two files of one hero are told apart, and the physics list takes the column", () => {
