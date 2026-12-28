@@ -686,3 +686,42 @@ fn a_pause_holds_until_the_user_goes_on() {
     drop((c, l));
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn a_pause_is_written_before_the_workers_have_ended() {
+    static GATE: Gate = Gate::new();
+    let settings: fn() -> PathBuf = || settings_in().with_extension("pausing");
+    let host = Host { settings, folder: settings, color_texture: |_| GATE.pass() };
+    let d = scratch("df_cache_pausing");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &MATERIAL[..1]), None));
+    let c = Arc::new(Cache::new(host));
+    c.choose(CacheMode::Pictures).unwrap();
+    // Closed in the middle, it starts paused; done by the end of the wait, it does not.
+    for done in [false, true] {
+        GATE.reached.store(false, Relaxed);
+        GATE.open.store(false, Relaxed);
+        let filling = c.start(|| Ok::<_, CacheError>(l.clone())).unwrap().unwrap();
+        let (written, waiting) = std::thread::scope(|s| {
+            let ended = s.spawn(|| filling.run(&|_, _| ControlFlow::Continue(())));
+            until(|| GATE.reached.load(Relaxed));
+            let pausing = s.spawn(|| c.pause());
+            let written = (0..500).any(|_| {
+                std::thread::sleep(Duration::from_millis(10));
+                Cache::new(host).is_paused()
+            });
+            let waiting = !pausing.is_finished();
+            if done {
+                c.one_done(PICTURES);
+            }
+            GATE.open.store(true, Relaxed);
+            pausing.join().unwrap().unwrap();
+            ended.join().unwrap();
+            (written, waiting)
+        });
+        assert!(written && waiting, "written {written}, still waiting {waiting}");
+        assert_eq!(Cache::new(host).is_paused(), !done);
+    }
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}

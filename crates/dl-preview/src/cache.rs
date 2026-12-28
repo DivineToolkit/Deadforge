@@ -592,9 +592,16 @@ impl Cache {
     /// Stops the filling until the user asks for it again.
     pub fn pause(&self) -> Result<(), CacheError> {
         let ran = *held(&self.running);
+        self.ask_stop();
+        let left = || self.total.load(Relaxed) == 0 || !self.all_done();
+        // Before the wait: the app may be closed during it.
+        if ran && left() {
+            drop(self.set_config(|c| c.paused = true));
+        }
         self.halt();
-        if ran && (self.total.load(Relaxed) == 0 || !self.all_done()) {
-            self.set_config(|c| c.paused = true)?;
+        // The last piece may have been made meanwhile, or the write failed.
+        if ran && self.all().is_some() && self.is_paused() != left() {
+            self.set_config(|c| c.paused = left())?;
         }
         Ok(())
     }
