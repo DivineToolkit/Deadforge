@@ -78,6 +78,8 @@ fn owners(state: &State<AppState>, layers: &Layers) -> Owners {
     for a in effect::effect_abilities(state.clone()).unwrap_or_default() {
         owners.ability(&a.heroes, &a.effects);
     }
+    // What the creator changed stays listed.
+    owners.keep(state.edits().vfx_edits.keys().cloned());
     owners
 }
 

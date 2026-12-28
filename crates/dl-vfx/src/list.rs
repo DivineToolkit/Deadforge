@@ -86,7 +86,7 @@ impl<'a> Opened<'a> {
         let row = |(origin, e): (Origin, VpkEntry<'_>)| {
             let mine = matches!(origin, Origin::Mod) && !self.as_game(&e);
             let hero = owners.among(e.path(), heroes);
-            if !mine && !(games && hero.is_some()) && !every {
+            if !mine && !(games && hero.is_some() && !owners.is_internal(e.path())) && !every {
                 return None;
             }
             let (colors, error) = if mine { colors_in(self.layers.read(e.path()).map_err(|x| x.to_string())) } else { (None, None) };

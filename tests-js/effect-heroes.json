@@ -3,13 +3,25 @@
   "renamed": { "hat": "Fire", "cap": "Top Hat", "cap_again": "Top Hat" },
   "old": { "bonnet": "hat", "generic": "genericperson" },
   "abilities": [
-    { "heroes": ["hat"], "effects": ["particles/weapon_fx/tracers/hat_shared.vpcf_c", "particles/weapons/a.vpcf_c", "particles/weapons/both.vpcf_c", "particles/abilities/cap/lent.vpcf_c"] },
+    { "heroes": ["hat"], "effects": ["particles/weapon_fx/tracers/hat_shared.vpcf_c", "particles/weapons/a.vpcf_c", "particles/weapons/both.vpcf_c", "particles/abilities/cap/lent.vpcf_c", "particles/abilities/hat/dummy_named.vpcf_c"] },
     { "heroes": ["cap"], "effects": ["particles/weapons/both.vpcf_c", "particles/weapons/c.vpcf_c", "particles/weapon_fx/tracers/hat_shared.vpcf_c"] },
     { "heroes": ["cap_again"], "effects": ["particles/weapons/c.vpcf_c"] },
     { "heroes": ["hat"], "effects": ["particles/weapons/both.vpcf_c"] },
     { "heroes": ["test_hero"], "effects": ["particles/weapons/t.vpcf_c"] },
     { "heroes": [], "effects": ["particles/items/i.vpcf_c"] }
   ],
+  "internal": {
+    "particles/abilities/hat/a.vpcf_c": false,
+    "particles/abilities/hat/debug.vpcf_c": true,
+    "particles/abilities/hat/hat_glow_test.vpcf_c": true,
+    "particles/abilities/hat/hat_test2_glow.vpcf_c": true,
+    "particles/abilities/hat/Hat_Debug.vpcf_c": true,
+    "particles/abilities/hat/hat_latest.vpcf_c": false,
+    "particles/abilities/hat/hat_tested.vpcf_c": false,
+    "particles/abilities/hat/device.vpcf_c": false,
+    "particles/dev/hat/a.vpcf_c": true,
+    "particles/abilities/hat/dummy_named.vpcf_c": false
+  },
   "of": {
     "particles/abilities/hat/a.vpcf_c": "Top Hat",
     "particles/abilities/hat_v2/a.vpcf_c": "Top Hat",

@@ -1,6 +1,6 @@
-//! Which hero an effect belongs to, told as the Effects page tells it (`effectHeroes` in src/effects/list.ts).
+//! Which hero an effect belongs to, and which are tries, told as the Effects page tells it (`effectHeroes` and `isTest` in src/effects/list.ts).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The folder of the effects this app made; the one below it has the name of the effect it began with.
 const MADE: &str = "particles/deadforge/";
@@ -22,6 +22,8 @@ pub struct Owners {
     old: HashMap<String, String>,
     /// The one hero whose abilities name an effect.
     named: HashMap<String, Option<String>>,
+    /// Effects listed even when their names are those of tries.
+    kept: HashSet<String>,
 }
 
 /// A name as a folder has it: letters and digits.
@@ -34,10 +36,11 @@ fn without_version(name: &str) -> &str {
     name.rsplit_once("_v").filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).map_or(name, |(n, _)| n)
 }
 
-/// A hero of the developers' own tries.
-fn is_try(code: &str) -> bool {
+/// Whether a code name or a path is of the developers' own tries.
+fn is_try(name: &str) -> bool {
     const TRIES: [&str; 8] = ["test", "tests", "debug", "dev", "template", "dummy", "targetdummy", "genericperson"];
-    code.split('_').any(|w| TRIES.contains(&w.trim_end_matches(|c: char| c.is_ascii_digit())))
+    let ends = |rest: &str| rest.is_empty() || rest.starts_with(|c: char| c == '.' || c.is_ascii_digit());
+    name.to_lowercase().split(['/', '_']).any(|w| TRIES.iter().any(|t| w.strip_prefix(t).is_some_and(ends)))
 }
 
 impl Owners {
@@ -47,17 +50,28 @@ impl Owners {
         for (code, name) in &names {
             folders.entry(plain(name)).or_insert_with(|| code.clone());
         }
-        Owners { names, folders, old, named: HashMap::new() }
+        Owners { names, folders, old, named: HashMap::new(), kept: HashSet::new() }
     }
 
     /// An ability of `heroes` names these effects.
     pub fn ability(&mut self, heroes: &[String], effects: &[String]) {
+        self.keep(effects.iter().cloned());
         for hero in heroes {
             for path in effects {
                 let one = self.names.contains_key(hero) && self.named.get(path).is_none_or(|h| h.as_ref().is_some_and(|h| self.same(h, hero)));
                 self.named.insert(path.clone(), one.then(|| hero.clone()));
             }
         }
+    }
+
+    /// These stay listed, whatever their names.
+    pub fn keep(&mut self, effects: impl IntoIterator<Item = String>) {
+        self.kept.extend(effects);
+    }
+
+    /// A try of the developers that no ability names.
+    pub fn is_internal(&self, path: &str) -> bool {
+        is_try(path) && !self.kept.contains(path)
     }
 
     /// Two code names of one hero.
@@ -121,6 +135,7 @@ mod tests {
         old: HashMap<String, String>,
         abilities: Vec<Ability>,
         of: BTreeMap<String, Option<String>>,
+        internal: BTreeMap<String, bool>,
     }
 
     #[test]
@@ -131,6 +146,11 @@ mod tests {
         for (path, hero) in &case.of {
             assert_eq!(owners.of(path).map(|c| owners.names[c].as_str()), hero.as_deref(), "{path}");
         }
+        for (path, internal) in &case.internal {
+            assert_eq!(owners.is_internal(path), *internal, "{path}");
+        }
+        owners.keep(["particles/abilities/hat/debug.vpcf_c".to_owned()]);
+        assert!(!owners.is_internal("particles/abilities/hat/debug.vpcf_c"));
         let heroes = ["cap".to_string(), "hat".to_string()];
         assert_eq!(owners.among("particles/abilities/top_hat/a.vpcf_c", &heroes).as_deref(), Some("hat"));
         assert_eq!(owners.among("particles/abilities/top_hat/a.vpcf_c", &heroes[..1]), None);
