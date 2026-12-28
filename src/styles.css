@@ -594,7 +594,7 @@ h1 { font-size: 18px; }
 /* test in game */
 .game-test, .vo-pack.game-test { gap: 6px; }
 .gt-save { display: flex; align-items: center; gap: 6px; }
-.gt-save select { flex: 1; min-width: 0; }
+.gt-save select, .gt-save input { flex: 1; min-width: 0; }
 .gt-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 /* recolor */

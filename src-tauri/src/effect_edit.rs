@@ -320,6 +320,14 @@ pub(super) fn put_all(state: &AppState, now: &Moment, lead: &str, all: Vec<Put>,
         let gone: Vec<_> = effect_copy::left_over(&layers, e).difference(&left).filter_map(|p| Some((p.clone(), e.vfx_edits.remove(p)?))).collect();
         drops.extend(lost.iter().filter_map(|(p, old)| Dropped::of(p, old, e, true)));
         drops.extend(gone.iter().filter_map(|(p, old)| Dropped::of(p, old, e, false)));
+        // A question names every copy that goes, also one nothing was changed in.
+        if !drops.is_empty() {
+            for (p, _) in &gone {
+                if !drops.iter().any(|d| d.path == *p) {
+                    drops.push(Dropped { path: p.clone(), changes: 0, look: false, here: false });
+                }
+            }
+        }
         if drops.is_empty() || drop == Some(true) {
             Ok(())
         } else {

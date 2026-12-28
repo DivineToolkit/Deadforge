@@ -3,7 +3,7 @@ import { Component, type ReactNode } from "react";
 // What a failed part takes with it: its own state. The mod's changes are held by the backend.
 const HELD = "Changes you made but did not save are still held by the app: Save at the top keeps them.";
 const PAGE = `${HELD} What you had typed or set on this page without putting it into the mod is lost.`;
-const PANEL = `${HELD} The mod name and the ticks in this panel start over.`;
+const PANEL = `${HELD} The ticks in this panel start over; a mod name comes back only if you had packed or exported with it. A pack or export you had started may already have written its file.`;
 
 /** `line`: a strip or a dialog, which gives way to that line; `float` = over the window; `instead` goes with it. */
 type Props = { children: ReactNode; panel?: boolean; onReopen?: () => void; line?: string; float?: boolean; instead?: ReactNode };

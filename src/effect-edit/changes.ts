@@ -62,7 +62,7 @@ export function newerFile(doc: Pick<Doc, "other_start" | "unlisted" | "changes">
 
 /** "2 changes and what the Recolor page did" */
 const lostIn = (d: Dropped) => [d.changes > 0 && `${d.changes} change${d.changes === 1 ? "" : "s"}`, d.look && "what the Recolor page did"].filter(Boolean).join(" and ");
-const lostWith = (d: Dropped) => `“${fileName(d.path)}” with ${lostIn(d)}`;
+const lostWith = (d: Dropped) => `“${fileName(d.path)}”${lostIn(d) && ` with ${lostIn(d)}`}`;
 /** What the deletion of an effect takes with it. */
 export function deleteText(drops: Dropped[]): string {
   const [here, copies] = [drops.find((d) => d.here), drops.filter((d) => !d.here)];

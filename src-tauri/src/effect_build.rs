@@ -295,6 +295,17 @@ mod tests {
     }
 
     #[test]
+    fn the_delete_question_names_a_copy_nothing_was_changed_in() {
+        let (_f, h, _) = start();
+        let (glow, spark) = glow(&h);
+        let most = json!([{ "op": "set", "at": { "on": "system", "path": ["m_nMaxParticles"] }, "value": { "kind": "int", "value": 7 } }]);
+        edit(&h, "effect_edit_apply", json!({ "path": glow, "label": "x", "ops": most })).ok();
+        let Reply::Err(no) = edit(&h, "effect_delete", json!({ "path": glow })) else { panic!("it was deleted") };
+        let untouched = json!({ "path": spark, "changes": 0, "look": false });
+        assert!(no["drops"].as_array().unwrap().contains(&untouched), "{no}");
+    }
+
+    #[test]
     fn a_new_effect_stays_until_it_is_deleted_and_no_pack_holds_it() {
         let (f, h, file) = start();
         let (glow, spark) = glow(&h);

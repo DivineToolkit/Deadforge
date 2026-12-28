@@ -204,7 +204,7 @@ function Panel({ refresh = 0, bare = false }: Props) {
           {!info.game && <p className="small muted">Files identical to the linked game are left out.</p>}
           <label className="small gt-save">
             Mod name{" "}
-            <input value={modName} placeholder="What is this mod called?" onChange={(e) => setModName(e.target.value)} />
+            <input value={modName} placeholder="Name your mod" onChange={(e) => setModName(e.target.value)} />
           </label>
           <label className="small gt-save">
             Save as{" "}

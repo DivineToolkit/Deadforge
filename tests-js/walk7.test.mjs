@@ -77,9 +77,19 @@ const { createRoot } = (await import("react-dom/client")).default;
 const { default: Voicelines } = await import(PAGE.href);
 const { default: JobBar } = await import(STRIP.href);
 const { LINGER } = await import("../src/lib/jobs.ts");
+const { deleteText } = await import("../src/effect-edit/changes.ts");
 hooks.deregister();
 
 const act = (f) => React.act(async () => void (await f()));
+
+test("the delete question names a copy nothing was changed in, and the panel says what is kept", () => {
+  const here = { path: "a/walk_ring.vpcf_c", changes: 1, look: false, here: true };
+  const copy = { path: "a/mid.vpcf_c", changes: 0, look: false };
+  assert.equal(deleteText([here, copy]), "The effect is deleted, with 1 change. A copy that only this effect starts goes too: “mid”. Undo brings everything back.");
+  assert.match(source("components/Safe.tsx"), /a mod name comes back only if you had packed or exported with it\. A pack or export you had started may already have written its file/);
+});
+const text = (x) => (Array.isArray(x) ? x.map(text).join("") : typeof x === "string" ? x : "");
+const said = (words) => drawn.some((d) => text(d.props.children).includes(words));
 
 const ENDS = [
   ["cancelled", "Replace voicelines cancelled.", "Replacing cancelled."],
