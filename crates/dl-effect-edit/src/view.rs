@@ -7,7 +7,7 @@ use s2_particle::List;
 use serde::Serialize;
 
 use crate::field::Field;
-use crate::op::{is_on, look, At, Change, On, VERSION};
+use crate::op::{is_on, leads, look, At, Change, On, VERSION};
 use crate::places::{PlacesView, WRITES};
 use crate::refusal::{field_name, list_name, part_name, Refusal};
 use crate::session::Session;
@@ -242,7 +242,12 @@ impl Session {
     /// Every setting of what `at` leads to, those at their default too. An empty path is the part, child or emitter itself.
     pub fn fields(&self, at: &At) -> Result<Vec<FieldView>, Refusal> {
         let top = at.on == On::System && at.path.is_empty();
-        look(self.file(), at, |o| views(o.as_ref(), |name| top && (name == "m_Children" || name == VERSION || List::from_key(name).is_some())))
+        let mut all = look(self.file(), at, |o| views(o.as_ref(), |name| top && (name == "m_Children" || name == VERSION || List::from_key(name).is_some())))?;
+        // An object that is not there is looked at with its owner's defaults in it.
+        if !look(self.file(), &At { path: Vec::new(), ..at.clone() }, |o| leads(&o.as_ref(), &at.path))? {
+            all.iter_mut().filter(|f| f.state == ValueState::Stored).for_each(|f| f.state = ValueState::Default);
+        }
+        Ok(all)
     }
 }
 

@@ -7,7 +7,7 @@ use s2_particle::validate::{validate, Report};
 use s2_particle::{Format, ParticleFile};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::op::{without_leftovers, Change, On, Op, Original};
+use crate::op::{is_in_path, without_leftovers, Change, On, Op, Original};
 use crate::refusal::{Refusal, Why, NEWER, TOO_OLD};
 use crate::{checks, Files};
 
@@ -105,7 +105,7 @@ pub struct Saved {
 /// Changes that an older version of the app saved, at the names that settings have now.
 fn of_this_format<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Arc<Change>>, D::Error> {
     let mut all = Vec::<Change>::deserialize(d)?;
-    all.iter_mut().for_each(|c| c.op.rename_settings());
+    all.iter_mut().for_each(Change::rename_settings);
     Ok(all.into_iter().map(Arc::new).collect())
 }
 
@@ -184,10 +184,21 @@ impl Session {
             _ => "Nothing was changed.".into(),
         };
         for op in ops {
+            let op = self.resetting(op);
             let was = op.apply(&mut file, self.starts).map_err(whole)?;
             made.push(Change::new(op, was));
         }
         self.finish(label, file, made, files).map_err(|w| w.refuse(&lead))
+    }
+
+    /// A reset in the path of a part leads back to what the file had: unset means another point there than without a path.
+    fn resetting(&self, op: Op) -> Op {
+        let Op::Reset { at } = &op else { return op };
+        let before = || self.changes().into_iter().find(|c| is_in_path(at) && c.op.value_at() == op.value_at())?.was;
+        match before() {
+            Some(Original::Stored { value }) => Op::Set { at: at.clone(), value: *value },
+            _ => op,
+        }
     }
 
     pub(crate) fn finish(&self, label: &str, file: ParticleFile, made: Vec<Change>, files: &dyn Files) -> Result<Planned, Why> {

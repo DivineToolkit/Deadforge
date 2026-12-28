@@ -984,6 +984,13 @@ fn changes_saved_before_the_ends_of_a_bolt_moved_go_to_their_new_place() {
     assert_eq!((bolt_ends(s.file()), lost), ([int(7), int(9)], vec![]));
     assert_eq!(ParticleFile::read(s.bytes()).unwrap().format(), Format::CURRENT);
 
+    // The older format had no path: an end that was not set is 1 there.
+    let list = saved(&[set("m_nCPEndPnt", 9)]);
+    let nine = Session::replay(PATH, &old, old.clone(), Starts::ByGame, list.clone(), &files).unwrap().0;
+    let mut went = Session::resume(PATH, old.clone(), nine.bytes().clone(), Starts::ByGame, &list).unwrap();
+    went.apply("reset", vec![Op::Reset { at: at(part(List::PreEmission, 0, BOLT), &["m_PathParams", "m_nEndControlPointNumber"]) }], &files).unwrap();
+    assert_eq!((bolt_ends(went.file()), went.is_changed()), ([int(0), int(1)], false));
+
     // Of the same start the list goes on, and one more change of the setting is no second one.
     let made: Bytes = s.bytes().clone();
     let mut s = Session::resume(PATH, old.clone(), made, Starts::ByGame, &saved(&[set("m_nCPEndPnt", 9)])).unwrap();
@@ -1016,21 +1023,76 @@ fn a_bolt_between_other_points_is_another_bolt() {
     // Said or not, it goes from 0 to 1.
     assert_eq!(lost([None, None], [Some(0), Some(1)]), 0);
     assert_eq!(lost([None, None], [Some(0), Some(0)]), 1);
+    // A stored path without an end goes to 0.
+    let of = |old: ParticleFile, new: [Option<i64>; 2]| {
+        let mut s = session_of(&old, Starts::ByGame);
+        let offset = set(part(List::PreEmission, 0, BOLT), &["m_flOffset"], Field::FloatInput(FloatIn::literal(9.0)));
+        s.apply("a", vec![offset], &files()).unwrap();
+        Session::replay(PATH, s.start(), bolt(new, 8.0).write().unwrap().into(), Starts::ByGame, s.saved(), &files()).unwrap().1.len()
+    };
+    assert_eq!([Some(0), Some(1)].map(|end| of(bolt_without_end(true), [Some(3), end])), [0, 1]);
 }
 
+/// Lightning whose path is not stored, or is stored with a start alone.
+fn bolt_without_end(is_stored: bool) -> ParticleFile {
+    let mut f = file(&[(List::PreEmission, BOLT)], &[]);
+    if is_stored {
+        let mut o = f.function_mut(List::PreEmission, 0).unwrap();
+        let mut path = o.object("m_PathParams").unwrap();
+        path.set("m_nStartControlPointNumber", &Value::Int(3)).unwrap();
+        path.reset("m_nEndControlPointNumber").unwrap();
+    }
+    f
+}
+
+/// Without a path the class says 1; a stored one is read by itself.
 #[test]
-fn an_end_of_a_bolt_that_is_not_set_is_point_1() {
-    let mut s = session_of(&file(&[(List::PreEmission, BOLT)], &[]), Starts::ByGame);
+fn an_end_of_a_bolt_that_is_not_set_is_point_1_without_a_path_and_0_in_one() {
     let end = || at(part(List::PreEmission, 0, BOLT), &["m_PathParams", "m_nEndControlPointNumber"]);
+    let to = |value| Op::Set { at: end(), value: Field::Int { value } };
     let shown = |s: &Session| {
         let above = At { path: end().path[..1].to_vec(), ..end() };
-        s.fields(&above).unwrap().into_iter().find(|f| f.field == "m_nEndControlPointNumber").unwrap().value
+        let Some(Field::Int { value }) = s.fields(&above).unwrap().into_iter().find(|f| f.field == "m_nEndControlPointNumber").unwrap().value else { panic!() };
+        value
     };
-    let one = Some(Field::Int { value: 1 });
-    assert_eq!(shown(&s), one);
-    s.apply("end", vec![Op::Set { at: end(), value: Field::Int { value: 5 } }], &files()).unwrap();
-    s.apply("back", vec![Op::Reset { at: end() }], &files()).unwrap();
-    assert_eq!(shown(&s), one);
+    for (is_stored, unset) in [(false, 1), (true, 0)] {
+        let mut s = session_of(&bolt_without_end(is_stored), Starts::ByGame);
+        assert_eq!(shown(&s), unset);
+        s.apply("nothing to reset", vec![Op::Reset { at: end() }], &files()).unwrap();
+        assert!(shown(&s) == unset && !s.is_changed(), "{is_stored}");
+        s.apply("the other", vec![to(1 - unset)], &files()).unwrap();
+        assert_eq!((shown(&s), bolt_ends(s.file())[1].clone()), (1 - unset, Some(Value::Int(1 - unset))), "{is_stored}");
+        // As the page goes back, by what the change says was there, and by a plain reset.
+        let was = s.changes().iter().find_map(|c| c.was.clone()).unwrap();
+        let back = if let Original::Stored { value } = was { Op::Set { at: end(), value: *value } } else { Op::Reset { at: end() } };
+        for back in [back, Op::Reset { at: end() }] {
+            s.apply("back", vec![back], &files()).unwrap();
+            assert!(shown(&s) == unset && !s.is_changed() && s.bytes() == s.start(), "{is_stored}");
+            s.apply("the other", vec![to(1 - unset)], &files()).unwrap();
+        }
+    }
+}
+
+/// The path goes only when nothing in it is left, and an end of the file's own comes back.
+#[test]
+fn a_reset_end_of_a_bolt_is_what_the_file_had() {
+    let ends = |name: &str| at(part(List::PreEmission, 0, BOLT), &["m_PathParams", name]);
+    let (start, end) = (|| ends("m_nStartControlPointNumber"), || ends("m_nEndControlPointNumber"));
+    let to = |at, value| vec![Op::Set { at, value: Field::Int { value } }];
+    let mut s = session_of(&bolt_without_end(false), Starts::ByGame);
+    s.apply("start", to(start(), 7), &files()).unwrap();
+    s.apply("end", to(end(), 5), &files()).unwrap();
+    s.apply("reset", vec![Op::Reset { at: end() }], &files()).unwrap();
+    assert_eq!(bolt_ends(s.file()), [Some(Value::Int(7)), Some(Value::Int(1))]);
+    s.apply("reset", vec![Op::Reset { at: start() }], &files()).unwrap();
+    assert!(!s.is_changed() && s.file().system().functions(List::PreEmission)[0].function().unwrap().get("m_PathParams").is_none());
+
+    let mut own = bolt_without_end(true);
+    own.function_mut(List::PreEmission, 0).unwrap().object("m_PathParams").unwrap().set("m_nEndControlPointNumber", &Value::Int(9)).unwrap();
+    let mut s = session_of(&own, Starts::ByGame);
+    s.apply("end", to(end(), 5), &files()).unwrap();
+    s.apply("reset", vec![Op::Reset { at: end() }], &files()).unwrap();
+    assert!(!s.is_changed() && bolt_ends(s.file())[1] == Some(Value::Int(9)));
 }
 
 #[test]

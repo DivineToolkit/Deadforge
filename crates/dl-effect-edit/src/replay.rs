@@ -63,13 +63,14 @@ fn is_path(setting: &str) -> bool {
     setting == "m_PathParams" || setting == "m_PathParameters"
 }
 
-/// The control points where the path of a part starts, bends and ends: 0, none and 0 when not stored, but lightning ends at 1.
+/// The control points where the path of a part starts, bends and ends: 0, none and 0 when not stored, but lightning
+/// without a path ends at 1.
 fn ends(class: &str, path: Option<NodeRef>) -> [i64; 3] {
     let stored = |name: &str| match path?.value {
         Val::Object(m) => m.iter().find(|(k, _)| k == name).and_then(|(_, v)| NodeRef::from(v).as_i64()),
         _ => None,
     };
-    let end = i64::from(class == "C_OP_LightningSnapshotGenerator");
+    let end = i64::from(path.is_none() && class == "C_OP_LightningSnapshotGenerator");
     [("m_nStartControlPointNumber", 0), ("m_nMidControlPointNumber", -1), ("m_nEndControlPointNumber", end)].map(|(k, unset)| stored(k).unwrap_or(unset))
 }
 
