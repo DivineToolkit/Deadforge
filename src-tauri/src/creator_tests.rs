@@ -132,6 +132,20 @@ fn the_window_stays_open_for_unsaved_edits_and_unapplied_sliders() {
 }
 
 #[test]
+fn a_save_with_nothing_in_it_offers_nothing() {
+    let f = Files::new();
+    let one = f.a_mod("one_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &one);
+    mute(&h, LINE);
+    assert_eq!(h.call("edits_save", json!({})).ok()["saved"], true);
+    h.call("undo", json!({})).ok();
+    let now = h.call("edits_save", json!({})).ok().clone();
+    assert_eq!((&now["saved"], now.get("unloaded_save")), (&json!(false), None));
+    assert_eq!(h.call("edit_state", json!({})).ok()["saved"], false);
+}
+
+#[test]
 fn a_save_that_was_not_restored_is_never_replaced_by_itself() {
     let f = Files::new();
     let one = f.a_mod("one_dir.vpk");
