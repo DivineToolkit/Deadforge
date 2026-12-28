@@ -317,7 +317,7 @@ pub struct Renderer {
     pub textures: Vec<TextureUse>,
     /// With it no colour is added of the sprite itself.
     pub relief: Option<Relief>,
-    /// `None` where no two frames are blended.
+    /// `None` where the first texture has no sheet or is not a plain one.
     pub motion: Option<Motion>,
     pub refract: Option<Refract>,
     /// Its textures are read as they are stored, never as sRGB.

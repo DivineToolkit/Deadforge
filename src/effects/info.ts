@@ -86,7 +86,7 @@ export type RendererInfo = {
   textures: TextureUse[];
   /** With it no colour is added of the sprite itself. */
   relief: Relief | null;
-  /** Null where no two frames are blended. */
+  /** Null where the first texture has no sheet or is not a plain one. */
   motion: Motion | null;
   refract: Refract | null;
   /** Its textures are read as they are stored, never as sRGB. */
