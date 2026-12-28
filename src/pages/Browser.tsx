@@ -127,11 +127,19 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
   const [previewVer, setPreviewVer] = useState(0);
   // Every file changed in the mod, in lowercase.
   const [changed, setChanged] = useState<Set<string>>(new Set());
-  const loadChanged = () =>
+  // A replaced model is as large as the files that came in its place, which the listing does not count.
+  const [swapped, setSwapped] = useState<Map<string, number>>(new Map());
+  const sizeOf = (r: EntryInfo) => swapped.get(r.path) ?? r.size;
+  const loadChanged = () => {
     void editCall("edited_paths")
       .then((l) => setChanged(new Set(l.map((p) => p.toLowerCase()))))
       .catch(() => {});
+    void editCall("model_edits")
+      .then((l) => setSwapped(new Map(l.map((e) => [e.target, e.bytes]))))
+      .catch(() => {});
+  };
   useEffect(() => {
+    loadChanged();
     window.addEventListener("df-edits", loadChanged);
     return () => window.removeEventListener("df-edits", loadChanged);
   }, []);
@@ -391,7 +399,7 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
   const kinds = KIND_ORDER.filter((k) => kindCounts.has(k.id));
   const activeKind = kind && kindCounts.has(kind) ? kind : null;
   const unsorted = activeKind ? allRows.filter((r) => fileKind(r.ext).id === activeKind) : allRows;
-  const sorted = sort === "name" ? unsorted : [...unsorted].sort((a, b) => (sort === "size" ? b.size - a.size : fileKind(a.ext).label.localeCompare(fileKind(b.ext).label) || a.path.localeCompare(b.path)));
+  const sorted = sort === "name" ? unsorted : [...unsorted].sort((a, b) => (sort === "size" ? sizeOf(b) - sizeOf(a) : fileKind(a.ext).label.localeCompare(fileKind(b.ext).label) || a.path.localeCompare(b.path)));
   const rows = sorted.slice(0, most);
   const thumbVer = `${vpkPath}:${previewVer}`;
   const openModel = (path: string) => void editCall("open_viewer_window", { path }).catch((e) => showError(e));
@@ -710,7 +718,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                       )}
                       <span className="fcard-name">{baseName(r.path).replace(`.${r.ext}`, "")}</span>
                       <span className="fcard-sub">
-                        <span className={`tbadge ft-${k.tone}`}>{k.label}</span> {fmtSize(r.size)}
+                        <span className={`tbadge ft-${k.tone}`}>{k.label}</span> {fmtSize(sizeOf(r))}
                         {isChanged(r.path) && <span className="tbadge ft-purple">edited</span>}
                       </span>
                     </div>
@@ -773,7 +781,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                         </span>
                       )}
                     </span>
-                    <span className="size">{fmtSize(r.size)}</span>
+                    <span className="size">{fmtSize(sizeOf(r))}</span>
                   </div>
                 );
               })}

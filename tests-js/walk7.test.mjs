@@ -56,6 +56,7 @@ const REPLIES = {
   list_dir: { folders: [], files: [FILE] },
   search_vpk: { total_files: 1, matches: 0, exts: {}, rows: [], layers: LAYERS },
   edited_paths: [],
+  model_edits: [],
   texture_edits: [],
   edit_state: { edits: 0, dirty: false, undo: null, redo: null, saved: false },
   pack_unplayed: 0,
@@ -255,4 +256,19 @@ test("a part that lets go of its row leaves the other rows of that kind held", (
   jobs = holding(holding(jobs, "export", "failed", 1), "export", "failed", 2);
   const left = released(jobs, [{ kind: "export", id: 1 }], 50);
   assert.deepEqual(left.map((j) => [j.held, j.endedAt]), [[undefined, 50], ["failed", 0]]);
+});
+
+test("the tile of a replaced model says the size the details say", async () => {
+  const root = createRoot({ ...on, nodeType: 1, tagName: "DIV", ownerDocument: document, textContent: "" });
+  REPLIES.model_edits = [{ target: FILE.path, source: "C:/s_dir.vpk", model: MODEL, files: 2, bytes: 7270, missing: [] }];
+  const tile = () => text(drawn.findLast((d) => d.props.className === "fcard-sub")?.props.children).trim();
+  drawn = [];
+  await act(() => root.render(React.createElement(Browser, { mod: "C:/m_dir.vpk", request: { n: 0 }, onChanged: nothing, onMoved: nothing })));
+  await act(() => {});
+  assert.equal(tile(), "7.1 KB");
+  // Back to the original model.
+  REPLIES.model_edits = [];
+  await act(() => window.dispatchEvent(new CustomEvent("df-edits", { detail: { external: false } })));
+  assert.equal(tile(), "1 B");
+  await act(() => root.unmount());
 });
