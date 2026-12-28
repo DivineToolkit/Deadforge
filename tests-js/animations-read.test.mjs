@@ -118,6 +118,18 @@ for (const first of ["event", "answer"]) {
       assert.deepEqual([p.said(words), strip], [1, []]);
       await p.end();
     });
+
+  test(`a read that ${what} stays in the strip past its time while another page is open, when the ${first} comes first`, async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: (ahead += 60_000) + now() });
+      const p = await start();
+      await p.show(false);
+      await finish(first, p.id, outcome, reads[0], error);
+      await act(() => t.mock.timers.tick(30_000));
+      assert.deepEqual(strip, [row]);
+      await p.show(true);
+      assert.deepEqual([p.said(words), strip], [1, []]);
+      await p.end();
+    });
   }
 
   test(`the late answer of an older read leaves the newer job alone, when its ${first} comes first`, async () => {

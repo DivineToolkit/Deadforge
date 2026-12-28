@@ -35,6 +35,8 @@ export type Job = {
   reason?: string;
   /** A page says itself that it ended this way. */
   said?: "cancelled" | "failed";
+  /** Its page has not shown this end yet: the row does not go by itself. */
+  held?: "cancelled" | "failed";
   since: number;
   endedAt: number | null;
 };
@@ -88,7 +90,8 @@ export function reduce(jobs: Job[], e: JobEvent, now: number): Job[] {
   return old ? jobs.map((j) => (j === old ? job : j)) : [...jobs, job].sort((a, b) => a.id - b.id);
 }
 
-const over = (j: Job, now: number) => j.state !== "running" && now - j.endedAt! >= LINGER[j.state];
+const waits = (j: Job) => j.held === j.state && j.said !== j.state;
+const over = (j: Job, now: number) => j.state !== "running" && !waits(j) && now - j.endedAt! >= LINGER[j.state];
 
 export const prune = (jobs: Job[], now: number) => (jobs.some((j) => over(j, now)) ? jobs.filter((j) => !over(j, now)) : jobs);
 
@@ -103,7 +106,7 @@ export function isShown(j: Job, now: number): boolean {
 /** When what is shown changes without an event. */
 export function nextChange(jobs: Job[], now: number): number | null {
   const at = jobs
-    .map((j) => (j.state === "running" ? j.since + SHOW_AFTER : j.endedAt! + LINGER[j.state]))
+    .map((j) => (j.state === "running" ? j.since + SHOW_AFTER : waits(j) ? 0 : j.endedAt! + LINGER[j.state]))
     .filter((t) => t > now);
   return at.length ? Math.min(...at) : null;
 }
@@ -140,9 +143,26 @@ export function blamed(jobs: Job[], kind: string, reason: string, id: number | n
   return job ? jobs.map((j) => (j === job ? { ...j, reason } : j)) : jobs;
 }
 
+/**
+ * `jobs` with the row of an end held until it is said: that of job `id`, else the newest of `kind` that ended so,
+ * else the running one.
+ */
+export function holding(jobs: Job[], kind: string, state: "cancelled" | "failed", id: number | null = null): Job[] {
+  const mine = jobs.filter((j) => j.kind === kind && !j.said && !j.held);
+  const job = id !== null ? jobs.find((j) => j.id === id) : (mine.filter((j) => j.state === state).pop() ?? mine.filter((j) => j.state === "running").pop());
+  return job ? jobs.map((j) => (j === job ? { ...j, held: state } : j)) : jobs;
+}
+
+/** `jobs` with the holds of `kinds` let go: each such row stays for its usual time from `now`. */
+export function released(jobs: Job[], kinds: string[], now: number): Job[] {
+  if (!jobs.some((j) => j.held && kinds.includes(j.kind))) return jobs;
+  return jobs.map((j) => (j.held && kinds.includes(j.kind) ? { ...j, held: undefined, endedAt: j.state === "running" ? null : now } : j));
+}
+
 let all: Job[] = [];
 // What was answered for a job whose first event is still to come.
-const early = new Map<number, Pick<Job, "said" | "reason">>();
+type Answer = Partial<Pick<Job, "kind" | "said" | "reason" | "held">>;
+const early = new Map<number, Answer>();
 let shown: Job[] = [];
 let timer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
@@ -180,8 +200,21 @@ function told(jobs: Job[], id: number) {
   return jobs.map((j) => (j.id === id ? { ...j, ...known } : j));
 }
 
-function answered(id: number | null, known: Pick<Job, "said" | "reason">) {
+function answered(id: number | null, known: Answer) {
   if (id !== null && !all.some((j) => j.id === id)) early.set(id, { ...early.get(id), ...known });
+}
+
+/** A page has an end to say that is not on screen yet. */
+export function hold(kind: string, state: "cancelled" | "failed", e: unknown) {
+  const id = jobOf(e);
+  answered(id, { kind, held: state });
+  set(holding(all, kind, state, id));
+}
+
+/** The page dropped what it had to say of `kinds`, or is gone. */
+export function release(kinds: string[]) {
+  for (const known of early.values()) if (known.kind && kinds.includes(known.kind)) delete known.held;
+  set(released(all, kinds, Date.now()));
 }
 
 /** The jobs to put on screen. */

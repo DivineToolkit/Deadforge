@@ -6,7 +6,8 @@ import { heroLabel, heroNames as readHeroNames, rememberedHero, rememberHero, us
 import { clipFolder, clipName, graphGroups, homeFolder, screenOf, words, softenLabel, SOFTEN_HELP } from "../lib/animNames";
 import { Eye, Repeat, RotateCcw, Shuffle, Undo2 } from "lucide-react";
 import GameTest from "../components/GameTest";
-import { blame, noted, wasCancelled } from "../lib/jobs";
+import { blame, wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
 import { latest } from "../lib/latest";
 
 
@@ -42,14 +43,12 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
 
   // Reading the heroes also puts moved menu cameras back, so it is done again after every undo.
   const asked = useRef(latest()).current;
-  const onScreen = useRef(active);
-  // How a read ended while another page was open.
-  const unseen = useRef<{ how: "cancelled" | "failed"; e: unknown } | null>(null);
+  const said = useSaidHere(active);
   const mod = useRef(epoch);
   mod.current = epoch;
   const loadHeroes = async () => {
     const newest = asked();
-    unseen.current = null;
+    said.forget("animations");
     // A read that was overtaken has nothing to say, not even that it failed.
     const hs = await editCall("anim_heroes").catch((e) => {
       if (!newest()) {
@@ -57,13 +56,8 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
         if (!wasCancelled(e)) blame("animations", e);
         return null;
       }
-      const how = wasCancelled(e) ? "cancelled" : "failed";
       // The strip says it while the page is not there to.
-      if (onScreen.current) noted("animations", how, e);
-      else {
-        unseen.current = { how, e };
-        if (how === "failed") blame("animations", e);
-      }
+      said.ended("animations", e);
       throw e;
     });
     if (!hs) return;
@@ -148,18 +142,10 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const stale = useRef(false);
   useExternalEdits(() => {
     setErr("");
-    unseen.current = null;
+    said.forget("animations");
     if (active) void reload().catch(fail);
     else stale.current = true;
   });
-  useEffect(() => {
-    onScreen.current = active;
-    if (active && unseen.current) {
-      noted("animations", unseen.current.how, unseen.current.e);
-      unseen.current = null;
-    }
-    return () => void (onScreen.current = false);
-  }, [active]);
   useEffect(() => {
     if (!active || !stale.current) return;
     stale.current = false;
