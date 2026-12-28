@@ -1,5 +1,5 @@
 import { characterShader } from "./characterShader";
-import { gameLight } from "./gameLight";
+import { gameLight, GRID } from "./gameLight";
 import { reflectPlace } from "./place";
 import ShaderToggle, { useDeadlockShader } from "./ShaderToggle";
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
@@ -115,11 +115,7 @@ function createViewer(host: HTMLElement, cb: Callbacks): Viewer {
   scene.add(shadow);
 
   const grid = new THREE.GridHelper(2, 20, 0x4a2f6e, 0x221c2e);
-  // Blended, and yet among the solid things: only those show through glass.
-  Object.assign(grid.material, {
-    opacity: 0.7, depthWrite: false, blending: THREE.CustomBlending,
-    blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
-  });
+  Object.assign(grid.material, GRID, { opacity: 0.7 });
   scene.add(grid);
 
   const controls = new OrbitControls(camera, renderer.domElement);

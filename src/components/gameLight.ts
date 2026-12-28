@@ -1,4 +1,4 @@
-import { CustomToneMapping, DepthTexture, DoubleSide, Light, Material, Matrix4, Mesh, MeshBasicMaterial, ShaderChunk, Vector2, Vector4, WebGLRenderTarget, type Camera, type MeshPhysicalMaterial, type MeshStandardMaterial, type Scene, type Texture, type WebGLRenderer } from "three";
+import { CustomBlending, CustomToneMapping, DepthTexture, DoubleSide, Light, Material, Matrix4, Mesh, MeshBasicMaterial, OneFactor, OneMinusSrcAlphaFactor, ShaderChunk, SrcAlphaFactor, Vector2, Vector4, WebGLRenderTarget, type Camera, type MeshPhysicalMaterial, type MeshStandardMaterial, type Scene, type Texture, type WebGLRenderer } from "three";
 import { CURVE } from "../effects/shaders.ts";
 
 /** How strong the preview's lights are under the game's curve, so that a lit grey looks as a film curve showed it. */
@@ -40,6 +40,12 @@ export const screen = { dfScreen: { value: new Vector2(1, 1) } };
 export const around = { dfPlace: { value: null as Texture | null }, dfPlaced: { value: 0 } };
 /** The most pixels of the picture that glass shows: everything opaque is drawn once more for it. */
 const GLASS_PIXELS = 1_400_000;
+
+/** For a floor grid: blended, and yet among the solid things, for only those show through glass. */
+export const GRID = {
+  depthWrite: false, blending: CustomBlending,
+  blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneMinusSrcAlphaFactor,
+} as const;
 
 /** The materials that cut out in their own way, by the material they stand in for. Their maker disposes of them. */
 export const cuts = new WeakMap<Material, MeshBasicMaterial | MeshStandardMaterial>();
