@@ -63,7 +63,9 @@ const act = (f) => React.act(async () => void (await f()));
 
 /** Effects that were deleted or undone. */
 const away = new Set();
-const there = (path) => (away.has(path) ? Promise.reject(`io error: not in archive: ${path}`) : path);
+/** Effects that are there and cannot be read. */
+const broken = new Set();
+const there = (path) => (away.has(path) || broken.has(path) ? Promise.reject(broken.has(path) ? `${path} cannot be read: io error` : `Neither the game nor your mod has ${path}.`) : path);
 const edit = () => act(() => window.dispatchEvent(new Event("df-edits")));
 
 /** The page of an app that starts anew; `learn` lets the index of all effects come. */
@@ -71,6 +73,7 @@ async function start(memory) {
   for (const k of Object.keys(drawn)) delete drawn[k];
   kept = memory;
   away.clear();
+  broken.clear();
   Object.assign(page, { told: [], words: [], buttons: [] });
   let learn;
   const index = new Promise((r) => (learn = () => r(INDEX)));
@@ -168,6 +171,16 @@ test("an effect that is gone when it is clicked says so in plain words", async (
   away.clear();
   await edit();
   assert.equal((await p.now()).isOpen, true);
+  await p.end();
+});
+
+test("an effect that the list leaves out and that cannot be read says why", async () => {
+  const p = await start({ effect: "other" });
+  broken.add("engine");
+  await act(() => drawn.EffectList.onPick("engine"));
+  const { words } = await p.now();
+  assert.match(words, /engine cannot be read: io error/);
+  assert.doesNotMatch(words, /Neither the game/);
   await p.end();
 });
 

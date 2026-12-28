@@ -20,6 +20,9 @@ export function goneText(path: string, another = false): string {
   return path.startsWith("particles/deadforge/") ? `${name} is not in your mod any more. Undo or Redo can bring it back.` : `Neither the game nor your mod has ${name} now.`;
 }
 
+/** Whether the backend found no file at `path`, and not that it could not be read. */
+export const isGone = (error: unknown, path: string): boolean => String(error).includes(`Neither the game nor your mod has ${path}.`);
+
 /** Effects looked at to play one inside. */
 const MOST_HOMES = 8;
 

@@ -23,7 +23,7 @@ import { lacksDrawing, madeAlike, nothingSeen, nothingTogether, shownMembers, ve
 import { effectFiles, effectName, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
-import { goneText, homesFor, Opening, sameAt, wayBack, wayIn, without, type At } from "../effects/opening";
+import { goneText, isGone, homesFor, Opening, sameAt, wayBack, wayIn, without, type At } from "../effects/opening";
 import type { Hand } from "../effects/points";
 import { forgetStills, stillsKnow } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
@@ -150,16 +150,16 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setOpen({ at: { ...at, place, inside }, tree: root, info, joint, again });
       remember({ effect: at.picked ?? at.path, within: at.picked && inside ? at.path : undefined, system: !at.picked && place.length ? { place, path, together: at.together, inside: !!inside } : undefined });
     } catch (e) {
-      const isGone = await listEffects().then((l) => !l.mod_files.includes(at.path) && !l.game_files.includes(at.path), () => false);
       if (!isNewest()) return;
-      const said = isGone ? goneText(at.path, why === "another") : String(e);
+      const gone = isGone(e, at.path);
+      const said = gone ? goneText(at.path, why === "another") : String(e);
       // An undo or another mod took away what was open.
-      if (isGone && why && why !== "found" && last.current?.at.path === at.path) return shut(), void toast(said);
+      if (gone && why && why !== "found" && last.current?.at.path === at.path) return shut(), void toast(said);
       // It may still play when only the tree of the new one could not be read.
       if (session.current != null) void closeEffect(session.current).catch(() => {});
       session.current = null;
       // The tree stays, to go back to a system that opens, and the editor, to undo what broke it.
-      const here = isGone ? undefined : root;
+      const here = gone ? undefined : root;
       setOpen((o) => (edited && o && sameAt(o.at, at) ? { ...o, tree: here ?? o.tree } : here ? { at, tree: here, info: null, joint: null } : null));
       setFault(said);
     }
