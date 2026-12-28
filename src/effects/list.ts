@@ -111,8 +111,9 @@ export function filterEffects(files: EffectFile[], search: string, onlyMod = fal
   });
 }
 
-/** A name that would read as an opinion stays as the file has it. */
-export const effectName = (path: string) => (path.split("/").pop() ?? path).replace(/\.vpcf(_c)?$/, "").replace(/^(?!.*_(bad|wrong|broken)$).*$/, (n) => n.replace(/_/g, " "));
+/** The name of a file in words; one that would read as an opinion stays as the file has it. */
+export const inWords = (name: string) => (/_(bad|wrong|broken)$/.test(name) ? name : name.replace(/_/g, " "));
+export const effectName = (path: string) => inWords((path.split("/").pop() ?? path).replace(/\.vpcf(_c)?$/, ""));
 export const effectFolder = (path: string) => path.split("/").slice(0, -1).join("/").replace(/^particles\/?/, "") || "particles";
 
 /** The folder as the list says it: the app's own names say nothing. */

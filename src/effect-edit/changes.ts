@@ -1,10 +1,10 @@
 // The creator's changes as lines to read.
 import { fieldName, plainName } from "../effects/classes.ts";
+import { effectName } from "../effects/list.ts";
 import type { At, Change, Doc, Dropped, On } from "./model";
 import { brief } from "./words.ts";
 
-const fileName = (name: string) => (name.split("/").pop() ?? name).replace(/\.vpcf(_c)?$/, "").replace(/_/g, " ");
-export const targetName = (on: On): string => (on.on === "system" ? "this emitter" : on.on === "part" ? plainName(on.class) || "a part" : fileName(on.name) || "an emitter");
+export const targetName = (on: On): string => (on.on === "system" ? "this emitter" : on.on === "part" ? plainName(on.class) || "a part" : effectName(on.name) || "an emitter");
 /** "Value" or "Textures 1, Texture" */
 export const pathName = (path: At["path"]): string =>
   path
@@ -17,7 +17,7 @@ export const settingLabel = (at: At): string => `change ${pathName(at.path).toLo
 export function changeText(c: Change): string {
   switch (c.op) {
     case "set": {
-      if (c.at.on === "child" && c.value.kind === "file") return c.value.name.startsWith("particles/deadforge/") ? `${targetName(c.at)} made this effect's own` : `${targetName(c.at)} replaced by ${fileName(c.value.name)}`;
+      if (c.at.on === "child" && c.value.kind === "file") return c.value.name.startsWith("particles/deadforge/") ? `${targetName(c.at)} made this effect's own` : `${targetName(c.at)} replaced by ${effectName(c.value.name)}`;
       const was = c.was?.state === "stored" ? `${brief(c.was.value)} → ` : "";
       return `${targetName(c.at)}: ${pathName(c.at.path).toLowerCase()} ${was}${brief(c.value)}`;
     }
@@ -36,7 +36,7 @@ export function changeText(c: Change): string {
     case "insert_child":
       return `An emitter added at place ${c.index + 1}`;
     case "add_child":
-      return `${fileName(c.name)} added`;
+      return `${effectName(c.name)} added`;
     case "add_item":
       return `${targetName(c.at)}: one more in ${pathName(c.at.path).toLowerCase()}`;
     case "remove_item":
@@ -44,7 +44,7 @@ export function changeText(c: Change): string {
     case "move_item":
       return `${targetName(c.at)}: another order in ${pathName(c.at.path).toLowerCase()}`;
     case "replace":
-      return `“${fileName(c.name)}” put here instead`;
+      return `“${effectName(c.name)}” put here instead`;
     case "renumber":
       return `Control points ${c.points.map(([a, b]) => `${a} → ${b}`).join(", ")}`;
   }
@@ -62,7 +62,7 @@ export function newerFile(doc: Pick<Doc, "other_start" | "unlisted" | "changes">
 
 /** "2 changes and what the Recolor page did" */
 const lostIn = (d: Dropped) => [d.changes > 0 && `${d.changes} change${d.changes === 1 ? "" : "s"}`, d.look && "what the Recolor page did"].filter(Boolean).join(" and ");
-const lostWith = (d: Dropped) => `“${fileName(d.path)}”${lostIn(d) && ` with ${lostIn(d)}`}`;
+const lostWith = (d: Dropped) => `“${effectName(d.path)}”${lostIn(d) && ` with ${lostIn(d)}`}`;
 /** What the deletion of an effect takes with it. */
 export function deleteText(drops: Dropped[]): string {
   const [here, copies] = [drops.find((d) => d.here), drops.filter((d) => !d.here)];
@@ -74,7 +74,7 @@ export function deleteText(drops: Dropped[]): string {
     .filter(Boolean)
     .join(" ");
 }
-export const deleteTitle = (path: string): string => `Delete “${fileName(path)}”?`;
+export const deleteTitle = (path: string): string => `Delete “${effectName(path)}”?`;
 
 /** What goes with a change besides what it says. */
 export function dropText(drops: Dropped[]): string {

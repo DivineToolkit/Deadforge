@@ -1,4 +1,5 @@
 // What a snapshot holds, in words.
+import { inWords } from "../effects/list.ts";
 import type { Shape } from "./model.ts";
 import { grouped } from "../lib/numbers.ts";
 
@@ -8,6 +9,6 @@ export function shapeText(s: Shape): { name: string; what: string } {
   const more = s.holds.map((h) => HOLDS[h] ?? h).filter(Boolean);
   const size = s.size.map((n) => Math.round(n)).join(" × ");
   const points = `${grouped(s.points)} ${s.points === 1 ? "point" : "points"}`;
-  const name = s.file.split("/").pop()!.replace(/\.vsnap$/, "").replace(/_/g, " ");
+  const name = inWords(s.file.split("/").pop()!.replace(/\.vsnap$/, ""));
   return { name, what: `${points}, ${size} units${more.length ? `, with ${more.join(" and ")}` : ""}` };
 }

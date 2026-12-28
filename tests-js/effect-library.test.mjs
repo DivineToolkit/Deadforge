@@ -15,6 +15,7 @@ test("an emitter is told in words", () => {
   assert.equal(lookText(look({ kinds: ["ropes", "lights"], burst: false, stream: true, endless: true, life: [2, 2] })), "Ropes and beams and lights in a stream without an end, each lives 2 s");
   assert.equal(lookText(look({ kinds: [] })), "Draws nothing itself");
   assert.equal(useName("materials/particle/beam_01.vtex"), "beam 01");
+  assert.equal(useName("materials/particle/particle_heroring_bad.vtex"), "particle_heroring_bad", "the file's own name, not an opinion");
   assert.equal(usesText(["a/x_1.vtex", "b/x_1.vtex", "a/y.vmat", "a/z.vmdl"]), "x 1, y and 1 more");
   assert.deepEqual([[], [4], [1, 4]].map(pointsText), ["Works anywhere", "Needs control point 4", "Needs control points 1, 4"]);
 });

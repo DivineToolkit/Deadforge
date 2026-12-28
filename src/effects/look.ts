@@ -1,4 +1,5 @@
 // What an emitter looks like on its own, in words.
+import { inWords } from "./list.ts";
 
 /** Shape of `crates/dl-effect/src/look.rs`. `kinds` is empty for one that shows nothing itself. */
 export type Look = {
@@ -41,7 +42,7 @@ export function lookText(l: Look): string {
 }
 
 /** A texture, material or model by its name alone. */
-export const useName = (path: string) => (path.split("/").pop() ?? path).replace(/\.v\w+$/, "").replace(/_/g, " ");
+export const useName = (path: string) => inWords((path.split("/").pop() ?? path).replace(/\.v\w+$/, ""));
 
 /** The first few of them, and how many more. */
 export function usesText(uses: string[], most = 2): string {
