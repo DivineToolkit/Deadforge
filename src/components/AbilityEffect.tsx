@@ -1,6 +1,7 @@
 // Where an effect of the mod may have a name of its own: one that the game itself starts from the ability data.
 import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { codeWords } from "../effects/list";
 import { editCall } from "../lib/editCall";
 import { placeLabels, previewText, refusedText, type Preview } from "../lib/preview";
 import { toast } from "../lib/toast";
@@ -37,7 +38,7 @@ export default function AbilityEffect({ path, edits, names, busy, open }: Props)
   }
 
   if (!previews.length && !fault) return null;
-  const places = placeLabels(previews, (a) => names.get(a) || a);
+  const places = placeLabels(previews, (a) => names.get(a) || codeWords(a));
   const refused = refusedText(previews);
   const one = refused ? undefined : (places.find((x) => x.id === chosen) ?? places[0]);
   return (

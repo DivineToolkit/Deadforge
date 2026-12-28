@@ -7,6 +7,7 @@ const use = (by, kind, more = {}) => ({ by, field: "m_BeamParticle", kind, ends:
 test("each use has a name of its own", () => {
   const uses = [use("a", "beam"), use("b", "beam", { field: "m_One" }), use("b", "beam", { field: "m_Two" })];
   assert.deepEqual(useNames(uses, [{ code: "a", name: "Hyper Beam" }]), ["Hyper Beam: a beam", "b: a beam (One)", "b: a beam (Two)"]);
+  assert.deepEqual(useNames([use("citadel_ability_sprint", "carried")], []), ["sprint: on somebody"], "without a name it is said in words");
 });
 
 test("the first use is played unless another or the file alone is chosen", () => {
@@ -23,7 +24,7 @@ test("it is said how far the use is known and how it ends", () => {
   assert.match(useText(use("a", "ground", { ...set(false), whole: true }), true), /not all that it puts there/);
   const child = useText(use("a", "ground", { ...set(false), like: "particles/a/keep_out.vpcf_c" }), true);
   assert.match(child, /^The game starts it through keep out, or in its place\. .*likely, not read/);
-  assert.match(useNames([use("reload_run", "clip")], [])[0], /reload_run: at a moment of an animation/);
+  assert.match(useNames([use("reload_run", "clip")], [])[0], /reload run: at a moment of an animation/);
   assert.match(useText(null, true), /file alone/);
   assert.match(useText(null, false), /No ability/);
 });

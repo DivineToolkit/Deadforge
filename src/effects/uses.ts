@@ -1,5 +1,5 @@
 // How the game's code plays an effect, from `crates/dl-effect/src/driving.rs`.
-import { effectName } from "./list.ts";
+import { codeWords, effectName } from "./list.ts";
 import type { DrivingSet } from "../lib/commands.gen";
 import type { Ability } from "./tree";
 
@@ -43,7 +43,7 @@ export const KIND: Record<UseKind, string> = {
 /** One name for each use: who plays it, and as what. The field tells apart those that would read the same. */
 export function useNames(uses: Use[], abilities: Pick<Ability, "code" | "name">[]): string[] {
   const names = new Map(abilities.map((a) => [a.code, a.name]));
-  const short = uses.map((u) => `${names.get(u.by) || u.by}: ${KIND[u.kind]}`);
+  const short = uses.map((u) => `${names.get(u.by) || codeWords(u.by)}: ${KIND[u.kind]}`);
   return short.map((s, i) => (short.indexOf(s) === short.lastIndexOf(s) ? s : `${s} (${uses[i].field.replace(/^m_/, "")})`));
 }
 
