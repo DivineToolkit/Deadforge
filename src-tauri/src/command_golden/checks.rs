@@ -149,8 +149,8 @@ fn every_hero_has_its_menu_graph() {
             }
         }
         assert!(heroes.as_array().unwrap().len() > 30);
-        // Two leftovers of the game's own work have no menu graph.
-        assert_eq!(without, ["gen_man", "haze_wip"]);
+        // The menu graph of the first plays no clip, the second has none.
+        assert_eq!(without, ["fortuna", "haze_wip"]);
     });
 }
 
