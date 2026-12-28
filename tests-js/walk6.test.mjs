@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { awaitsReason, reduce, sayFailed, unsaid } from "../src/lib/jobs.ts";
 import { tellApart } from "../src/lib/modelHeroes.ts";
 import { outsideText, searchModels } from "../src/lib/modelSearch.ts";
 
@@ -39,4 +40,26 @@ test("the extractor's last lines wrap, and a cancel is said in a small window to
   // The small layout hides the column's muted lines.
   assert.match(css, /\.ex2-side > p\.muted[^{]*\{ display: none; \}/);
   assert.match(source("pages/Extractor.tsx"), /\{stopped && <p className="ex2-stopped small">/);
+});
+
+test("a refused extract is said once: by its row, or by a toast when there is none", () => {
+  const ev = (id, over) => ({ id, kind: "pack", done: 0, total: 0, item: "", over, outcome: over ? "failed" : undefined });
+  const failed = reduce([], ev(1, true), 0);
+  assert.equal(awaitsReason(failed, "pack"), true);
+  assert.equal(awaitsReason(failed, "extract"), false);
+  // The answer came first: the toast says it, and the row that ends later does not.
+  const early = reduce([], ev(2, false), 0);
+  assert.equal(awaitsReason(early, "pack"), false);
+  assert.equal(awaitsReason(reduce(unsaid(early, "pack", "failed"), ev(2, true), 0), "pack"), false);
+  const toasts = [];
+  globalThis.window = { dispatchEvent: (e) => toasts.push(e.detail) };
+  try {
+    sayFailed("pack", "Choose a different output file.", "Could not extract");
+  } finally {
+    delete globalThis.window;
+  }
+  assert.deepEqual(toasts, ["Could not extract: Choose a different output file."]);
+  const lib = source("lib/extract.ts");
+  assert.equal(lib.match(/sayFailed\(/g).length, 2);
+  assert.doesNotMatch(lib, /showError|blame\(/);
 });

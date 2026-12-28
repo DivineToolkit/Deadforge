@@ -1,8 +1,8 @@
 // "Extract to VPK": put files of the opened mod (your changes included) in a VPK of their own.
-import { call, CallError, showError } from "./call";
+import { call, CallError } from "./call";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { fmtSize } from "../components/fileTypes";
-import { blame, noted, wasCancelled } from "./jobs";
+import { noted, sayFailed, wasCancelled } from "./jobs";
 import { packNotes } from "./pack";
 import { toast } from "./toast";
 
@@ -30,10 +30,7 @@ export async function toVpk(name: string, run: (output: string) => Promise<VpkOu
       toast("Nothing to extract: the mod has no changes");
     }
     // The job strip says it was cancelled.
-    else if (!wasCancelled(e)) {
-      blame(kind, e);
-      showError(e, "Could not extract");
-    }
+    else if (!wasCancelled(e)) sayFailed(kind, e, "Could not extract");
     return null;
   }
 }
@@ -52,10 +49,7 @@ export async function toFolder(run: (dir: string) => Promise<string>): Promise<s
     toast(text);
     return text;
   } catch (e) {
-    if (!wasCancelled(e)) {
-      blame("extract", e);
-      showError(e, "Could not extract");
-    }
+    if (!wasCancelled(e)) sayFailed("extract", e, "Could not extract");
     return null;
   }
 }

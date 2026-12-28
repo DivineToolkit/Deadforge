@@ -170,6 +170,16 @@ export const noted = (kind: string, state?: "cancelled" | "failed") => set(unsai
 /** A command that is a job answered with an error. */
 export const blame = (kind: string, e: unknown) => set(blamed(all, kind, String(e)));
 
+/** The strip has a failed row of `kind` that waits for its reason. */
+export const awaitsReason = (jobs: Job[], kind: string) => jobs.some((j) => j.kind === kind && j.state === "failed" && !j.reason && !j.said);
+
+/** `blame`, where no page says it: a toast does when the strip has no row for it. */
+export function sayFailed(kind: string, e: unknown, what: string) {
+  if (awaitsReason(all, kind)) return blame(kind, e);
+  noted(kind, "failed");
+  showError(e, what);
+}
+
 const patch = (id: number, change: (j: Job) => Job) => set(all.map((j) => (j.id === id ? change(j) : j)));
 
 /** Cancel did nothing: the job's last event, here or on the way, says how it went. */
