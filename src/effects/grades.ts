@@ -22,6 +22,9 @@ type Asked = { path: string; homes: string[] };
 type Look = (all: Asked[]) => Promise<(JointInfo | null)[]>;
 type Want = { paths: string[]; known: Map<string, Known>; homes: (path: string) => string[] };
 
+/** Batches that the time left goes by, and how many it takes to tell. */
+const [LAST, ENOUGH] = [60, 6];
+
 /** What an edit of the files `changed` can change: them, all that starts them, and all that those start. */
 export function touched(changed: Iterable<string>, known: Map<string, Known>): Set<string> {
   const above = new Set(changed);
@@ -41,6 +44,7 @@ export class Grades {
   private turn = 0;
   private tell = new Set<() => void>();
   private look: Look;
+  private clock: () => number;
   private want: Want | null = null;
   /** What is left has to be found anew. */
   private isStale = false;
@@ -48,8 +52,11 @@ export class Grades {
   private changed = new Set<string>();
   private going: Promise<void> = Promise.resolve();
   private left: string[] = [];
-  constructor(look: Look) {
+  /** When each batch was over, in seconds, and how many were asked for by then. */
+  private seen: [number, number][] = [];
+  constructor(look: Look, clock = () => performance.now() / 1000) {
     this.look = look;
+    this.clock = clock;
   }
 
   /** Changes with each step. */
@@ -71,10 +78,10 @@ export class Grades {
     return this.going;
   }
   private async go(want: Want, mine: number) {
-    [this.isRunning, this.fault] = [true, null];
+    [this.isRunning, this.fault, this.seen] = [true, null, [[this.clock(), 0]]];
     this.say();
     try {
-      for (;;) {
+      for (let asked = 0; ; ) {
         want = this.want ?? want;
         if (this.isStale) {
           const at = (p: string) => FIRST.indexOf(want.known.get(p)?.plays ?? "nothing");
@@ -89,6 +96,7 @@ export class Grades {
         const of = new Map(this.of);
         some.forEach((p, k) => this.changed.has(p) || of.set(p, infos[k] ? (verdict(infos[k], false) as Grade) : "shut"));
         this.of = of;
+        this.seen = [...this.seen, [this.clock(), (asked += some.length)] as [number, number]].slice(-LAST - 1);
         this.say();
       }
     } catch (e) {
@@ -111,6 +119,18 @@ export class Grades {
     paths.forEach((p) => this.changed.add(p));
     this.isStale = true;
     this.say();
+  }
+
+  /** The minutes that the rest takes, as fast and as slow as it went lately. Null while there is no telling. */
+  time(): { least: number; most: number } | null {
+    const n = this.seen.length - 1;
+    if (!this.isRunning || n < ENOUGH) return null;
+    const third = Math.floor(n / 3);
+    const speeds = [0, 1, 2].map((i) => {
+      const [a, b] = [this.seen[n - (i + 1) * third], this.seen[n - i * third]];
+      return ((b[1] - a[1]) * 60) / Math.max(b[0] - a[0], 1e-3);
+    });
+    return { least: Math.floor(this.left.length / Math.max(...speeds)), most: Math.max(1, Math.ceil(this.left.length / Math.min(...speeds))) };
   }
 }
 

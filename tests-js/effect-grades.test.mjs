@@ -60,6 +60,18 @@ test("an edit while it grades asks for nothing twice at once", async () => {
   assert.deepEqual([asked.length, g.of.size, g.isRunning], [2, 55, false]);
 });
 
+test("the time left goes by the last batches", async () => {
+  let now = 0;
+  const told = [];
+  const g = new Grades(async (all) => ((now += now < 60 ? 6 : 12), all.map(() => null)), () => now);
+  g.subscribe(() => told.push(g.time()));
+  await g.run(Array.from({ length: 4800 }, (_, i) => `x${i}`), known, () => []);
+  assert.deepEqual(told.slice(0, 6), Array(6).fill(null), "not after a few");
+  assert.deepEqual(told[6], { least: 9, most: 10 }, "94 batches of 6 seconds");
+  assert.deepEqual(told[70], { least: 6, most: 6 }, "30 of 12 seconds");
+  assert.equal(told.at(-1), null);
+});
+
 test("an edit touches what starts the file and all that those start", () => {
   assert.deepEqual([...touched(["c"], known)].sort(), ["a", "c", "d"]);
   assert.deepEqual([...touched(["new"], known)], ["new"]);

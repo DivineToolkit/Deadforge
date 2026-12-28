@@ -1,6 +1,8 @@
 // The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LayoutGrid, Loader2, Plus } from "lucide-react";
+import { timeLeft } from "../lib/cacheText";
+import type { CacheInfo } from "../lib/commands.gen";
 import { abilityLabels, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
 import { countGrades, GRADES, type Grade, type Grades } from "./grades";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
@@ -75,6 +77,8 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   // As many as the list shows with nothing else chosen.
   const counts = useMemo(() => countGrades(listed.map((f) => f.path), gradeOf), [listed, gradeOf]);
   const done = useMemo(() => countGrades(files.map((f) => f.path), gradeOf).all, [files, gradeOf]);
+  const time = grades.time();
+  const left = !grades.isRunning ? "" : time ? timeLeft({ running: true, time } as CacheInfo) : "working out how long it takes";
   const from = useMemo(() => {
     const one = offered.find((a) => a.code === ability);
     return one && abilities.filter((a) => a.code === one.code || (!!a.name && a.name === one.name)).map((a) => a.code);
@@ -181,8 +185,8 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
       </div>
       {done < files.length && (
         <div className="efx-count muted small">
-          {done > 0 && <span>{`${grouped(done)} of ${grouped(files.length)} graded`}</span>}
-          <button className="chip" disabled={!grade} title="Plays the first seconds of every effect once, those that may be exact first. It takes some minutes, and you can go on working. The grades last until the app closes." onClick={() => (grades.isRunning ? grades.stop() : grade!())}>
+          {done > 0 && <span>{`${grouped(done)} of ${grouped(files.length)} graded${left && `, ${left}`}`}</span>}
+          <button className="chip" disabled={!grade} title="Plays the first seconds of every effect once, those that may be exact first. It can take half an hour or more; once it runs, it says how much is left. You can go on working. The grades last until the app closes." onClick={() => (grades.isRunning ? grades.stop() : grade!())}>
             {grades.isRunning ? "Stop grading" : done ? "Go on grading" : "Grade every effect"}
           </button>
         </div>
