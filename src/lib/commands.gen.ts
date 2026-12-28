@@ -248,6 +248,7 @@ export type DrivingSet = {
   over: boolean;
   written: boolean;
   chosen: boolean;
+  loose: boolean;
 };
 export type DrivingSetArg = {
   point: number;
@@ -258,6 +259,7 @@ export type DrivingSetArg = {
   over: boolean;
   written?: boolean;
   chosen?: boolean;
+  loose?: boolean;
 };
 export type Dropped = { kind: string; path: string };
 export type EditCounts = {

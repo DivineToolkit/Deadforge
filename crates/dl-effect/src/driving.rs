@@ -84,6 +84,9 @@ pub struct Set {
     /// It changes in play; this is one case of it, for the page to show.
     #[serde(default)]
     pub chosen: bool,
+    /// A place of which it is not known which way it is turned.
+    #[serde(default)]
+    pub loose: bool,
 }
 
 /// One way the game plays an effect.
@@ -397,6 +400,7 @@ fn of_row(row: &written::Row, kind: Kind, data: &Data<'_>) -> Vec<Set> {
             over: true,
             written: true,
             chosen: *told == Told::Chosen,
+            loose: matches!(gets, Gets::Place(_) | Gets::Turned(..)),
         };
         let here = [Some(0.0); 3];
         match gets {
@@ -462,10 +466,24 @@ fn attachment(what: &str, at: [Option<f32>; 3]) -> Option<String> {
     (at == [Some(0.0); 3]).then(|| name.to_owned())
 }
 
+/// Whether `what` is a place that is turned some way that `at` does not tell.
+fn is_loose(what: &str, at: [Option<f32>; 3]) -> bool {
+    [OTHER, BEAM].map(Some).contains(&at[0]) || what.contains("forwards") || what.starts_with("the place that is hit")
+}
+
 /// What the code for one kind of use writes, by the trace of its call sites.
 fn usual(kind: Kind, data: &Data<'_>) -> Vec<Set> {
-    let set =
-        |point, at, what: &str, over| Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: false, over, written: false, chosen: false };
+    let set = |point, at, what: &str, over| Set {
+        point,
+        at,
+        on: attachment(what, at),
+        what: what.to_owned(),
+        sure: false,
+        over,
+        written: false,
+        chosen: false,
+        loose: is_loose(what, at),
+    };
     let zero = [Some(0.0); 3];
     let at_origin = |what| set(0, zero, what, true);
     let apply = |whose: &str| set(1, zero, &format!("\"ability_apply\" on {whose}"), false);
@@ -659,7 +677,7 @@ fn exact(effect: &str, by: &str, data: &Data<'_>) -> Option<(Vec<Set>, Ends)> {
     };
     let set = |(point, at, what): Row| {
         let at = at.map(value);
-        Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: true, over: true, written: true, chosen: false }
+        Set { point, at, on: attachment(what, at), what: what.to_owned(), sure: true, over: true, written: true, chosen: false, loose: is_loose(what, at) }
     };
     Some((rows.into_iter().map(set).collect(), ends))
 }

@@ -1292,7 +1292,17 @@ fn points_begin_where_the_file_says() {
     assert_eq!(sizes(vec![(1, 12.0)]), (vec![Origin::File, Origin::Child], vec![12.0, 0.0]));
     // As an ability plays it: over the file, or only where it says nothing.
     let driven = |own, over| {
-        let set = |point, x| Set { point, at: [Some(x), None, None], on: None, what: "the radius".into(), sure: false, over, written: false, chosen: false };
+        let set = |point, x| Set {
+            point,
+            at: [Some(x), None, None],
+            on: None,
+            what: "the radius".into(),
+            sure: false,
+            over,
+            written: false,
+            chosen: false,
+            loose: false,
+        };
         let by = Use {
             by: "x".into(),
             field: "y".into(),
@@ -1411,7 +1421,7 @@ fn a_child_is_not_asked_for_what_its_parent_sets_for_it() {
 
 /// Whether what code sets of point 1 is said to be all that `m`, played with `kids`, reads of it; all of it never is.
 fn enough(m: Vec<(&'static str, Node)>, at: [Option<f32>; 3], kids: Vec<Vec<(&'static str, Node)>>) -> bool {
-    let set = Set { point: 1, at, on: None, what: "a size".into(), sure: true, over: true, written: true, chosen: false };
+    let set = Set { point: 1, at, on: None, what: "a size".into(), sure: true, over: true, written: true, chosen: false, loose: false };
     let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
     let role = Role { by: Some(&by), on: None };
     let mut all = Arc::try_unwrap(files(m)).ok().unwrap();
@@ -1462,6 +1472,25 @@ fn a_number_that_nothing_reads_need_not_be_known() {
 }
 
 #[test]
+fn a_place_is_not_all_when_its_turn_is_read() {
+    let of = |m, loose| {
+        let set = Set { point: 1, at: [Some(0.0); 3], on: None, what: "a place".into(), sure: true, over: true, written: true, chosen: false, loose };
+        let by =
+            Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
+        let info = Effect::open(PATH, files(m), Some(Tables::stand_in()), None, Role { by: Some(&by), on: None }).unwrap().info;
+        info.points.iter().find(|p| p.point == 1).and_then(|p| p.code.clone()).map(|c| (c.known, c.enough))
+    };
+    let turned = |loose| {
+        let mut m = burst(1, GLOW);
+        m.retain(|(k, _)| *k != "m_Operators");
+        m.push(("m_Operators", arr(vec![class("C_OP_RemapControlPointOrientationToRotation", vec![("m_nCP", int(1))])])));
+        of(m, loose)
+    };
+    assert_eq!([turned(true), turned(false)], [Some((true, false)), Some((true, true))], "numbers have no turn");
+    assert_eq!(of(reads(&[0, 1, 2]), true), Some((true, true)), "only its place is read");
+}
+
+#[test]
 fn what_systems_read_of_a_point_adds_up() {
     let parent = |components: &[i64], kids: usize, more: Vec<Node>| {
         let mut m = reads(components);
@@ -1485,7 +1514,7 @@ fn what_systems_read_of_a_point_adds_up() {
 
 #[test]
 fn point_0_is_known_by_all_of_its_numbers() {
-    let set = Set { point: 0, at: FIRST, on: None, what: "a place".into(), sure: true, over: true, written: true, chosen: false };
+    let set = Set { point: 0, at: FIRST, on: None, what: "a place".into(), sure: true, over: true, written: true, chosen: false, loose: false };
     let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
     let i = Effect::open(PATH, files(reads(&[0])), None, None, Role { by: Some(&by), on: None }).unwrap().info;
     assert_eq!(i.stand.code.map(|c| (c.known, c.enough)), Some((false, false)));
@@ -1579,6 +1608,7 @@ fn a_point_begins_at_the_attachment() {
         over: true,
         written: true,
         chosen: false,
+        loose: false,
     };
     let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
     let i = Effect::open(PATH, files(looks(&[1])), None, None, Role { by: Some(&by), on: Some(&hero) }).unwrap().info;

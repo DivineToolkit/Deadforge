@@ -237,7 +237,8 @@ pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: 
         let known = set.at.iter().all(Option::is_some);
         // Which way it is turned is not told by numbers.
         let by_numbers = p.needs & PLACE != 0 && p.needs & (TURN | CARRIED) == 0;
-        let enough = known || by_numbers && set.at.iter().enumerate().all(|(i, n)| p.needs & 1 << i == 0 || n.is_some());
+        let is_turned = p.needs & TURN != 0 && set.loose;
+        let enough = known && !is_turned || by_numbers && set.at.iter().enumerate().all(|(i, n)| p.needs & 1 << i == 0 || n.is_some());
         p.code = Some(Code { what: set.what.clone(), sure: set.sure, known, enough, chosen: set.chosen });
         if set.at.iter().all(Option::is_none) {
             continue;
