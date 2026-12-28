@@ -110,6 +110,11 @@ export default function EffectTree({ root, note, hero, place, busy, open, togeth
                     </span>
                   )}
                   {node.delay > 0 && <span className="tag">after {Number(node.delay.toFixed(2))} s</span>}
+                  {together && own != null && system == null && (
+                    <span className="tag" title={why ?? undefined}>
+                      not played
+                    </span>
+                  )}
                   {node.found && <span>{parts(node)}</span>}
                 </span>
               </div>
@@ -126,11 +131,6 @@ export default function EffectTree({ root, note, hero, place, busy, open, togeth
                   </button>
                 )}
               </span>
-              {together && own != null && system == null && (
-                <span className="tag" title={why ?? undefined}>
-                  not played
-                </span>
-              )}
             </li>
           );
         })}
