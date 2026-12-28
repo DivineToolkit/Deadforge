@@ -23,6 +23,7 @@ import { OnPage } from "../lib/onPage";
 import { latest, listReplies } from "../lib/latest";
 import { reloadedText, withMoved, withOpened, type Opened, type Recent } from "../lib/recent";
 import { toast } from "../lib/toast";
+import { shortPath } from "../lib/shortPath";
 import VpkOverview from "../components/VpkOverview";
 import type { LayerInfo } from "../types";
 
@@ -836,6 +837,7 @@ function FileDetails({
 }) {
   const k = fileKind(file.ext);
   const [copied, setCopied] = useState(false);
+  const [swap, setSwap] = useState<ModelEditInfo | null>(null);
   useEffect(() => void setCopied(false), [file.path]);
   const dirPart = file.path.slice(0, file.path.lastIndexOf("/"));
   return (
@@ -852,8 +854,12 @@ function FileDetails({
             <span className={`tbadge ft-${k.tone}`}>{k.label}</span>
             <span className="muted">.{file.ext || "?"}</span>
             <span className="muted">·</span>
-            <span className="muted">{fmtSize(file.size)}</span>
-            {file.origin === "game" && <span className="tbadge ft-slate">from game</span>}
+            <span className="muted" title={swap && swap.files > 1 ? `With all ${swap.files} files that come with it` : undefined}>{fmtSize(swap?.bytes ?? file.size)}</span>
+            {swap ? (
+              <span className="tbadge ft-purple" title={`${swap.model} from ${swap.source}`}>replaced</span>
+            ) : (
+              file.origin === "game" && <span className="tbadge ft-slate">from game</span>
+            )}
           </div>
         </div>
       </div>
@@ -865,7 +871,7 @@ function FileDetails({
       {(file.ext === "vtex_c" || file.ext === "vmat_c") && (
         <TextureCards file={file} ver={previewVer} onPatched={onPatched} />
       )}
-      {file.ext === "vmdl_c" && <ModelSwapCard file={file} onChanged={onPatched} />}
+      {file.ext === "vmdl_c" && <ModelSwapCard file={file} edit={swap} setEdit={setSwap} onChanged={onPatched} />}
       {editCount > 0 && (file.ext === "vtex_c" || file.ext === "vmat_c") && (
         <div className="fd-test">
           <div className="sec-title">Try it in game</div>
@@ -1054,8 +1060,7 @@ function AlphaCard({ file, cards, both, onPatched }: CardProps) {
 }
 
 /** Put another model (from a VPK, or a compiled .vmdl_c on disk) in place of this one. */
-function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => void }) {
-  const [edit, setEdit] = useState<ModelEditInfo | null>(null);
+function ModelSwapCard({ file, edit, setEdit, onChanged }: { file: EntryInfo; edit: ModelEditInfo | null; setEdit: (e: ModelEditInfo | null) => void; onChanged: () => void }) {
   const [choices, setChoices] = useState<{ source: string; models: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -1144,7 +1149,7 @@ function ModelSwapCard({ file, onChanged }: { file: EntryInfo; onChanged: () => 
       </div>
       {edit ? (
         <p className="muted small">
-          Now <span className="mono">{baseName(edit.model)}</span> from <span className="mono">{baseName(edit.source)}</span>, with {edit.files} file
+          Now <span className="mono swap-path" title={edit.model}>{baseName(edit.model)}</span> from <span className="mono swap-path" title={edit.source}>{shortPath(edit.source)}</span>, with {edit.files} file
           {edit.files === 1 ? "" : "s"} ({fmtSize(edit.bytes)}). The viewer shows it now; it goes into the game when you test or save the mod.
         </p>
       ) : (

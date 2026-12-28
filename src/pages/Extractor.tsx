@@ -201,7 +201,7 @@ export default function Extractor({ active }: { active: boolean }) {
         </div>
         <label className="img-search">
           <Search size={14} />
-          <input placeholder="Search models… (hero names work)" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input placeholder="Model or hero name…" title="Search models by their name, folder or hero" aria-label="Search models" value={q} onChange={(e) => setQ(e.target.value)} />
           {q && (
             <button className="search-clear" onClick={() => setQ("")}>
               <X size={13} />

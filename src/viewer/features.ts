@@ -24,7 +24,7 @@ const SETTINGS: Record<string, [name: string, does: string, instead?: string]> =
   F_ALPHA_TEST: ["Cut-out", "Holes are cut where its texture is transparent."],
   F_ADDITIVE_BLEND: ["Adds light", "It brightens what is behind it instead of covering it."],
   F_ADVANCED_TRANSLUCENCY: ["Second opacity", "A second texture also decides how see-through it is.", "that second texture is missing"],
-  F_GLASS: ["Glass", "It is glass: what is behind it shows through, tinted, and can be bent and blurred."],
+  F_GLASS: ["Glass", "What is behind it shows through, tinted, and can be bent and blurred."],
   F_CLOAK: ["Cloak", "The game can make it invisible.", "it stays solid"],
   F_USE_STATUS_EFFECTS_PROXY: ["Status effects", "The game can recolor it while a status effect is on the hero.", "it keeps its own look"],
   F_SHEEN: ["Sheen", "It has a soft shine, like cloth.", "the shine is only close to the game's"],

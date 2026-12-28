@@ -13,6 +13,7 @@ test("the viewer says which settings of a material it does not show", () => {
   }
   assert.match(says("F_DO_NOT_CAST_SHADOWS"), /nothing casts a shadow/);
   for (const f of ["F_SELF_ILLUM", "F_USE_NPR_LIGHTING", "F_GLASS"]) assert.match(says(f), /Shown here\.$/);
+  assert.match(says("F_GLASS"), /^Glass: What is behind it/);
   assert.match(says("F_GLASS", { on: ["F_USE_NPR_LIGHTING"] }), /plain light/);
   assert.match(says("F_LAYER_COUNT", {}, "environment_blend.vfx"), /first layer only/);
   assert.match(says("F_TRANSLUCENT", {}, "zipline.vfx"), /only roughly/);

@@ -14,6 +14,8 @@ function fmt(t: number) {
   return t.toFixed(2) + "s";
 }
 
+const s = (n: number) => (n === 1 ? "" : "s");
+
 function fileName(p: string) {
   return p.split("/").pop() ?? p;
 }
@@ -76,8 +78,8 @@ export default function ViewerWindow() {
         <span className="muted small vw-path">{path}</span>
         {summary && (
           <span className="muted small vw-stats">
-            {summary.stats.triangles.toLocaleString()} triangles · {summary.stats.bones} bones ·{" "}
-            {summary.stats.materials} materials · {summary.stats.clips} clips
+            {summary.stats.triangles.toLocaleString()} triangle{s(summary.stats.triangles)} · {summary.stats.bones} bone{s(summary.stats.bones)} ·{" "}
+            {summary.stats.materials} material{s(summary.stats.materials)} · {summary.stats.clips} clip{s(summary.stats.clips)}
           </span>
         )}
       </header>

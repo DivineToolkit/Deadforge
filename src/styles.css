@@ -1261,6 +1261,7 @@ input.grad-range::-moz-range-track { background: transparent; }
 .anim-tagbtn:hover { filter: brightness(1.25); }
 
 /* Replace model card */
+.swap-path { overflow-wrap: anywhere; }
 .model-choices { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow: auto; }
 .model-choices button { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
