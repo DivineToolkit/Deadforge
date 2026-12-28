@@ -1,5 +1,5 @@
 // What the card and the sidebar say about preloading the game.
-import type { CacheInfo } from "./commands.gen";
+import type { CacheInfo, Rate } from "./commands.gen";
 import { grouped } from "./numbers.ts";
 
 /** What was asked for and is not over yet. */
@@ -30,12 +30,18 @@ export function timeLeft(i: CacheInfo): string {
   return `about ${least < most ? `${least} to ${most}` : most} minutes left`;
 }
 
+/** "2,850 models left to draw, 258 a minute." */
+function rateText({ n, of, left }: Rate): string {
+  const what = of === "pictures" ? "picture" : "model";
+  const how = of === "drawings" ? "draw" : "prepare";
+  return `${grouped(left)} ${what}${left === 1 ? "" : "s"} left to ${how}, ${n ? `${grouped(n)} a minute` : "none done in the last minute"}.`;
+}
+
 /** What the card says of the time for as long as it runs. */
 export function speedText(i: CacheInfo): string {
   if (!i.running) return "";
   const left = timeLeft(i);
-  const n = i.a_minute;
-  const rate = n === null ? "" : n === 0 ? "No file was finished in the last minute." : `${grouped(n)} ${n === 1 ? "file" : "files"} a minute.`;
+  const rate = i.a_minute ? rateText(i.a_minute) : "";
   const busy = i.busy ? "Other programs are using most of the processor, so it is slower." : "";
   return [left ? `${left[0].toUpperCase()}${left.slice(1)}.` : "Working out how long it takes…", rate, busy].filter(Boolean).join(" ");
 }

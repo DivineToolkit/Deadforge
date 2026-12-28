@@ -25,6 +25,22 @@ pub struct TimeLeft {
     pub most: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Making {
+    Pictures,
+    Models,
+    Drawings,
+}
+
+/// How many of a kind are made in a minute, and how many are left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Rate {
+    pub n: u32,
+    pub of: Making,
+    pub left: usize,
+}
+
 pub struct Pace {
     seen: Vec<(Duration, Kinds)>,
 }
@@ -46,17 +62,42 @@ impl Pace {
         due
     }
 
-    /// Files a minute over the last minute, or as much as there was. Zero only once a whole minute brought none.
-    pub fn a_minute(&self) -> Option<u32> {
+    /// The files a minute of the kind that the time for what is `left` goes by.
+    pub fn rate(&self, left: Kinds) -> Option<Rate> {
+        let kind = self.longest(left);
+        let of = [Making::Pictures, Making::Models, Making::Drawings][kind];
+        Some(Rate { n: self.a_minute(kind)?, of, left: left[kind] })
+    }
+
+    /// Of `kind` over the last minute, or as much as there was. Zero only once a whole minute brought none.
+    fn a_minute(&self, kind: usize) -> Option<u32> {
         let now = self.seen.last()?;
-        let from = self.seen.iter().find(|(t, _)| now.0 - *t <= Duration::from_secs(60)).filter(|(t, _)| *t < now.0)?;
-        let sum = |k: &Kinds| k.iter().sum::<usize>();
-        let made = sum(&now.1) - sum(&from.1);
+        // No models are made while pictures still are.
+        let mut seen = self.seen.iter().filter(|(_, made)| kind != MODELS || made[PICTURES] == now.1[PICTURES]);
+        let from = seen.clone().find(|(t, _)| now.0 - *t <= Duration::from_secs(60)).filter(|(t, _)| *t < now.0)?;
+        let made = now.1[kind] - from.1[kind];
         if made == 0 {
-            let before = self.seen.iter().rfind(|(t, _)| now.0 - *t >= Duration::from_secs(60))?;
-            return (sum(&before.1) == sum(&now.1)).then_some(0);
+            let before = seen.rfind(|(t, _)| now.0 - *t >= Duration::from_secs(60))?;
+            return (before.1[kind] == now.1[kind]).then_some(0);
         }
         Some((made as f64 * 60.0 / (now.0 - from.0).as_secs_f64()).round().max(1.0) as u32)
+    }
+
+    /// The kind that is done last, as far as it is known.
+    fn longest(&self, left: Kinds) -> usize {
+        let first = if left[PICTURES] > 0 { PICTURES } else { MODELS };
+        if left[DRAWINGS] == 0 || left[first] == 0 {
+            return if left[DRAWINGS] == 0 { first } else { DRAWINGS };
+        }
+        let (Some(a), Some(b)) = (self.seconds(first, left[first]), self.seconds(DRAWINGS, left[DRAWINGS])) else { return first };
+        // Without an end to compare, the time that is told is the least.
+        let open = first == PICTURES && left[MODELS] > 0 || a[1].is_infinite() || b[1].is_infinite();
+        let by = usize::from(!open);
+        if b[by] > a[by] {
+            DRAWINGS
+        } else {
+            first
+        }
     }
 
     /// The time for what is `left`. `None` until something can be said.
@@ -187,21 +228,45 @@ mod tests {
         }
         // It stands still: no number, and the files a minute say so.
         let p = after(600, |s| [14 * s.min(30), 0, 0]);
-        assert_eq!((time(&p, [25_000, 0, 0]), p.a_minute()), (None, Some(0)));
+        assert_eq!((time(&p, [25_000, 0, 0]), p.a_minute(PICTURES)), (None, Some(0)));
     }
 
     #[test]
     fn files_a_minute_are_those_of_the_last_minute() {
-        assert_eq!(after(4, |s| [s, 0, 0]).a_minute(), None);
-        assert_eq!(after(5, |s| [2 * s, 0, s]).a_minute(), Some(180));
+        assert_eq!(after(4, |s| [s, 0, 0]).a_minute(PICTURES), None);
+        let p = after(5, |s| [2 * s, 0, s]);
+        assert_eq!([PICTURES, DRAWINGS].map(|k| p.a_minute(k)), [Some(120), Some(60)]);
         for (seconds, says) in [(5, None), (55, None), (60, Some(0))] {
-            assert_eq!(after(seconds, |_| [0; 3]).a_minute(), says, "none in {seconds} s");
+            assert_eq!(after(seconds, |_| [0; 3]).a_minute(PICTURES), says, "none in {seconds} s");
         }
         let mut p = Pace::default();
         for (s, made) in [(10, 0), (16, 1), (75, 1)] {
             p.look(Duration::from_secs(s), [made, 0, 0]);
         }
-        assert_eq!(p.a_minute(), None, "one may have been made less than a minute ago");
-        assert_eq!(after(600, |s| [s.min(540) + 5 * s.saturating_sub(540), 0, 0]).a_minute(), Some(300));
+        assert_eq!(p.a_minute(PICTURES), None, "one may have been made less than a minute ago");
+        assert_eq!(after(600, |s| [s.min(540) + 5 * s.saturating_sub(540), 0, 0]).a_minute(PICTURES), Some(300));
+        // The pictures were done half a minute ago.
+        let p = after(90, |s| [10 * s.min(60), 2 * s.saturating_sub(60), 0]);
+        assert_eq!(p.a_minute(MODELS), Some(120));
+        assert_eq!(after(90, |s| [10 * s.min(60), 0, 0]).a_minute(MODELS), None, "none yet");
+    }
+
+    #[test]
+    fn the_rate_is_of_what_the_time_goes_by() {
+        // 9.400 quick pictures, and drawings at 1,5 and then 4,3 a second.
+        let p = after(90, |s| [104 * s, 0, (3 * s.min(30) + s.saturating_sub(30) * 43 / 5) / 2]);
+        let left = [14_140, 0, 2_850];
+        let (least, most) = time(&p, left).unwrap();
+        assert_eq!((least, most), (11, Some(32)));
+        let r = p.rate(left).unwrap();
+        assert_eq!(r, Rate { n: 258, of: Making::Drawings, left: 2_850 });
+        assert!((least..=32).contains(&(r.left as u32 / r.n)), "the two agree");
+        // The pictures take longer.
+        assert_eq!(p.rate([200_000, 0, 100]).unwrap(), Rate { n: 6_240, of: Making::Pictures, left: 200_000 });
+        assert_eq!(p.rate([10, 0, 0]).unwrap().of, Making::Pictures);
+        assert_eq!(p.rate([0, 0, 10]).unwrap().of, Making::Drawings);
+        // Models come later: what is told is a least, of the drawings here.
+        assert_eq!(time(&p, [14_140, 900, 2_850]), Some((11, None)));
+        assert_eq!(p.rate([14_140, 900, 2_850]).unwrap().of, Making::Drawings);
     }
 }

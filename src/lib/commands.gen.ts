@@ -126,7 +126,7 @@ export type CacheInfo = {
   done: number;
   total: number;
   time: TimeLeft | null;
-  a_minute: number | null;
+  a_minute: Rate | null;
   busy: boolean;
   error: string | null;
 };
@@ -521,6 +521,7 @@ export type Look = {
 export type Lost = { change: Change; why: Refusal };
 export type Lowered = { class: string; state: PartState; reason: string; parts: number };
 export type Made = { path: string; notes: string[] };
+export type Making = "pictures" | "models" | "drawings";
 export type Map =
   | { map: "direct" }
   | { map: "times"; factor: number }
@@ -778,6 +779,7 @@ export type Probe = {
 };
 export type ProblemView = { said: string; detail: string; part: [string, number] | null; is_error: boolean };
 export type Quick = "on" | "off" | "not_instant" | "not_confirm";
+export type Rate = { n: number; of: Making; left: number };
 export type Recolor =
   | { mode: "shift"; t: Shift }
   | { mode: "pick"; color: [number, number, number]; keepBrightness: boolean }

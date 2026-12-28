@@ -27,7 +27,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 use load::Load;
-use pace::{Kinds, Pace, TimeLeft, DRAWINGS, MODELS, PICTURES};
+use pace::{Kinds, Pace, Rate, TimeLeft, DRAWINGS, MODELS, PICTURES};
 use priority::{Thread, Workers};
 use store::{Deps, Store, Writer};
 
@@ -297,7 +297,7 @@ fn model_in(s: &Store, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> boo
 #[derive(Clone, Copy, Default)]
 struct Speed {
     time: Option<TimeLeft>,
-    a_minute: Option<u32>,
+    a_minute: Option<Rate>,
     busy: bool,
 }
 
@@ -324,8 +324,8 @@ pub struct CacheInfo {
     total: usize,
     /// `null` while that is being worked out.
     time: Option<TimeLeft>,
-    /// Files it does a minute now.
-    a_minute: Option<u32>,
+    /// How fast what takes longest goes now.
+    a_minute: Option<Rate>,
     /// Other programs have most of the processor.
     busy: bool,
     error: Option<String>,
@@ -711,8 +711,8 @@ impl Cache {
             s.spawn(move || loop {
                 let made: Kinds = std::array::from_fn(|k| self.made[k].load(Relaxed));
                 if pace.look(started.elapsed(), made) {
-                    let time = pace.time(std::array::from_fn(|k| todo[k].saturating_sub(made[k])));
-                    *held(&self.speed) = Speed { time, a_minute: pace.a_minute(), busy: load.look() };
+                    let left = std::array::from_fn(|k| todo[k].saturating_sub(made[k]));
+                    *held(&self.speed) = Speed { time: pace.time(left), a_minute: pace.rate(left), busy: load.look() };
                 }
                 drop(self.bell.wait_timeout_while(held(&self.running), Duration::from_millis(400), |_| !self.over()));
                 self.tell(progress);

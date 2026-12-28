@@ -85,7 +85,7 @@ mod tests {
             now = Times { all: now.all + 100, idle: now.idle + idle, own: 0 };
             load.add(now)
         };
-        assert!(!(0..9).map(|_| more(90)).any(|busy| busy));
+        assert!(!(0..9).any(|_| more(90)));
         assert!(!more(0), "a burst");
         assert!((0..9).map(|_| more(0)).last().unwrap());
         assert!(!(0..9).map(|_| more(90)).last().unwrap());

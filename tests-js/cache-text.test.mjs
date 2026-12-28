@@ -49,12 +49,14 @@ test("the time left is a range measured in this run, or a least when that says m
 test("the card always says something of the time while it runs", () => {
   const says = (time, more) => speedText(running(time, more));
   assert.equal(says(null), "Working out how long it takes…");
-  assert.equal(says(null, { a_minute: 840 }), "Working out how long it takes… 840 files a minute.");
-  assert.equal(says([24, 35], { a_minute: 1 }), "About 24 to 35 minutes left. 1 file a minute.");
-  assert.equal(says([18, 458], { a_minute: 40, busy: true }), "More than 18 minutes left at this speed. 40 files a minute. Other programs are using most of the processor, so it is slower.");
-  assert.equal(says(null, { a_minute: 0 }), "Working out how long it takes… No file was finished in the last minute.");
+  const rate = (n, of, left) => ({ a_minute: { n, of, left } });
+  assert.equal(says(null, rate(5388, "pictures", 14040)), "Working out how long it takes… 14,040 pictures left to prepare, 5,388 a minute.");
+  assert.equal(says([11, 32], rate(258, "drawings", 2850)), "About 11 to 32 minutes left. 2,850 models left to draw, 258 a minute.");
+  assert.equal(says([0, 1], rate(1, "models", 1)), "About a minute left. 1 model left to prepare, 1 a minute.");
+  assert.equal(says([18, 458], { ...rate(40, "models", 900), busy: true }), "More than 18 minutes left at this speed. 900 models left to prepare, 40 a minute. Other programs are using most of the processor, so it is slower.");
+  assert.equal(says(null, rate(0, "drawings", 20)), "Working out how long it takes… 20 models left to draw, none done in the last minute.");
   // `null` until a whole minute was watched: then nothing is said of one.
-  assert.doesNotMatch(says(null, { a_minute: null }), /minute|No file/);
+  assert.doesNotMatch(says(null, { a_minute: null }), /minute|none/);
   assert.equal(speedText(info(half)), "");
   assert.match(sidebarLine(running([24, 35]), null).title, /999 done, about 24 to 35 minutes left\. Click/);
   assert.match(sidebarLine(running(null), null).title, /999 done, working out how long it takes\. Click/);
