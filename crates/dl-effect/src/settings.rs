@@ -204,6 +204,8 @@ fn source(s: &FloatSource) -> Option<String> {
         FloatSource::ParticleNumber { reverse: false } => "particle's number".into(),
         FloatSource::ParticleNumber { reverse: true } => "particle's number, from the last".into(),
         FloatSource::ParticleNumberNormalized => "particle's number, 0 to 1".into(),
+        FloatSource::RopeSegment { reverse: false } => "particle's place in its rope".into(),
+        FloatSource::RopeSegment { reverse: true } => "particle's place in its rope, from the last".into(),
         FloatSource::RopeSegmentNormalized => "place along the rope, 0 to 1".into(),
         FloatSource::Invalid => "nothing".into(),
         _ => return None,
@@ -370,6 +372,23 @@ mod tests {
         assert_eq!(of(vec![key(0.0, 0.0, 1.0), key(1.0, 1.0, 1.0)], 1.0), None);
         assert_eq!(of(vec![key(0.0, 0.0, 0.0), key(1.0, 3.0, 0.0)], 2.0), Some([0.0, 2.0]));
         assert_eq!(of(vec![key(0.0, 1.0, 9.0), key(1.0, 1.0, -9.0)], 1.0), Some([0.0, 1.0]), "between its points");
+    }
+
+    #[test]
+    fn every_way_to_decide_a_number_has_words() {
+        let mut typed = 0;
+        for (name, _) in schema().enum_named("ParticleFloatType_t").unwrap().values {
+            let stored = crate::testutil::obj(vec![("m_nType", crate::testutil::s(name))]);
+            let n = NodeRef { ty: stored.ty, flag: stored.flag, value: &stored.value };
+            let Value::FloatInput(f) = Value::read(Type::FloatInput("CPerParticleFloatInput"), n).unwrap() else { panic!("{name}") };
+            // One the reader has no kind for is shown as it is stored.
+            if matches!(f.source, FloatSource::Other(_)) {
+                continue;
+            }
+            typed += 1;
+            assert!(float(&f).is_some(), "{name} has no words here");
+        }
+        assert!(typed > 20, "{typed}");
     }
 
     #[test]

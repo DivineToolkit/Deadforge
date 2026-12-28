@@ -525,6 +525,49 @@ fn places_go_into_game_files() {
     assert!(done > 2500 && refused.is_empty());
 }
 
+/// The only two effects that read a particle's place in its rope.
+#[test]
+#[ignore = "reads the installed game"]
+fn a_place_in_a_rope_is_edited_and_put_back() {
+    let (game, names) = game();
+    let mut seen = 0;
+    for part in ["bluster", "additional_wind"] {
+        let mut found = 0;
+        for path in names.iter().filter(|p| p.contains("christmas_north_wind") && p.contains(part)) {
+            let bytes: bytes::Bytes = game.read(path).unwrap().into();
+            let mut s = Session::open(path, bytes.clone(), Starts::ByGame).unwrap();
+            let parts = s.doc().lists.into_iter().flat_map(|l| l.parts.into_iter().map(move |p| (l.list, p.index, p.class))).collect::<Vec<_>>();
+            for (list, index, class) in parts {
+                let on = On::Part { list: List::from_key(list).unwrap(), index, class };
+                for f in s.fields(&At { on: on.clone(), path: vec![] }).unwrap() {
+                    let Some(Field::FloatInput(input)) = f.value.clone() else { continue };
+                    let Source::RopePlace { reverse } = input.source else { continue };
+                    found += 1;
+                    println!("{path}: {list} {index} {}: {input:?}", f.field);
+                    let at = At { on: on.clone(), path: vec![Step::Field(f.field.to_owned())] };
+                    let set = |reverse| {
+                        let value = Field::FloatInput(FloatIn { source: Source::RopePlace { reverse }, map: input.map.clone() });
+                        vec![Op::Set { at: at.clone(), value }]
+                    };
+                    s.apply("the same", set(reverse), &game).unwrap();
+                    assert!(!s.is_changed() && *s.bytes() == bytes, "{path}: the same value changed it");
+                    s.apply("turned", set(!reverse), &game).unwrap();
+                    assert!(s.is_changed());
+                    let again = Session::open(path, s.bytes().clone(), Starts::ByGame).unwrap();
+                    let now = again.fields(&At { on: on.clone(), path: vec![] }).unwrap().into_iter().find(|x| x.field == f.field).unwrap().value;
+                    assert!(matches!(now, Some(Field::FloatInput(FloatIn { source: Source::RopePlace { reverse: r }, .. })) if r != reverse));
+                    s.apply("back", set(reverse), &game).unwrap();
+                    let (was, is) = (ParticleFile::read(&bytes).unwrap(), ParticleFile::read(s.bytes()).unwrap());
+                    assert!(same_values(&was.document().root, &is.document().root), "{path}: it does not come back");
+                }
+            }
+        }
+        assert!(found > 0, "{part} reads none");
+        seen += found;
+    }
+    assert_eq!(seen, 2);
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn plain_textures_look_as_they_say() {

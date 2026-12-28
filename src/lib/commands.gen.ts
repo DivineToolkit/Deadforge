@@ -891,6 +891,7 @@ export type Source =
   | { from: "particle_speed" }
   | { from: "particle_number"; reverse: boolean }
   | { from: "particle_number_share" }
+  | { from: "rope_place"; reverse: boolean }
   | { from: "rope_share" }
   | { from: "other"; choice: Choice };
 export type SpreadInfo = { clips: number; files: number; max_uses: number; reencoded?: number };

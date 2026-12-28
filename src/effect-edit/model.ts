@@ -39,7 +39,7 @@ export type Source =
   | ({ from: "noise" } & Noise)
   | { from: "attribute" | "attribute_at_birth"; attribute: number }
   | { from: "vector_attribute"; attribute: number; component: number }
-  | { from: "particle_number"; reverse: boolean }
+  | { from: "particle_number" | "rope_place"; reverse: boolean }
   | { from: "other"; choice: Choice };
 
 /** What is done with the number then. */

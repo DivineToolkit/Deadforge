@@ -11,7 +11,7 @@ import { shapeText } from "../src/effect-edit/shapes.ts";
 import { emitterName, neededAs, neededFrom, othersOf, newSnapshotText, partNames, sharedText, snapshotText, timesIn, usesOf } from "../src/effect-edit/parts.ts";
 import { arranged, firstPlaces, MOST_PLACES, oneMore } from "../src/effect-edit/places.ts";
 import { commit, exact } from "../src/effect-edit/typed.ts";
-import { blank, brief, choiceNames, howOf, idleText, straight, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
+import { blank, brief, choiceNames, howOf, idleText, straight, sourceName, vecHowOf, withHow, withVecHow } from "../src/effect-edit/words.ts";
 
 const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
 const part = (index, cls = "C_OP_Decay", list = "m_Operators") => ({ on: "part", list, index, class: cls });
@@ -26,6 +26,14 @@ test("every command that changes an effect counts as an edit, so it can be undon
   for (const c of changing) assert.match(labels, new RegExp(`\\b${c}: "`));
   // Reading is none.
   assert.doesNotMatch(labels, /effect_edit_(open|fields|new_parts|part|first_ops|place_ops|plain_textures|shapes|borrow_plan)/);
+});
+
+test("every way the backend decides a number has a name", () => {
+  const kinds = source("lib/commands.gen.ts").split("\nexport type ").find((t) => t.startsWith("Source ="));
+  const all = [...kinds.matchAll(/\bfrom: "(\w+)"/g)].map((m) => m[1]);
+  assert.ok(all.length > 20 && all.includes("rope_place"), all.join());
+  for (const from of all) assert.ok(sourceName({ from }), from);
+  assert.deepEqual([false, true].map((reverse) => sourceName({ from: "rope_place", reverse })), ["The particle's place in its rope", "The particle's place in its rope, from the last"]);
 });
 
 test("an old version of the file can always be left", () => {

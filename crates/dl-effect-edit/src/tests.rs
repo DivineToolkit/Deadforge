@@ -787,6 +787,32 @@ fn open_points_come_first_and_missing_files_are_told() {
     assert_eq!(s.judge(&m).0, []);
 }
 
+/// The toolkit's list of kinds is open, so the compiler does not tell of a new one.
+#[test]
+fn every_way_to_decide_a_number_can_be_edited() {
+    use s2_particle::typed::{EnumValue, FloatMap, FloatSource};
+    const KIND: &str = "ParticleFloatType_t";
+    let mut typed = 0;
+    for (name, _) in s2_particle::schema::schema().enum_named(KIND).unwrap().values {
+        // Only the type is stored, and the reader says which kind that is.
+        let source = FloatSource::Other(EnumValue::named(KIND, name).unwrap());
+        let mut f = file(&[(List::Initializers, SPHERE)], &[]);
+        let mut o = f.function_mut(List::Initializers, 0).unwrap();
+        o.set("m_fRadiusMax", &Value::FloatInput(FloatInput { source, map: FloatMap::Direct })).unwrap();
+        let read = o.as_ref().get("m_fRadiusMax").unwrap().unwrap();
+        let Value::FloatInput(input) = &read else { panic!("{name}: {read:?}") };
+        if matches!(input.source, FloatSource::Other(_)) {
+            continue;
+        }
+        typed += 1;
+        let shown = Field::of(&read).unwrap_or_else(|| panic!("{name} has no case in FloatIn::of"));
+        assert!(!matches!(&shown, Field::FloatInput(FloatIn { source: Source::Other { .. }, .. })), "{name}");
+        let kind = s2_particle::schema::Type::FloatInput("CPerParticleFloatInput");
+        assert_eq!(shown.value(kind).unwrap(), read, "{name}");
+    }
+    assert!(typed > 20, "{typed}");
+}
+
 /// Each number of an input is another one, so none can take the place of another.
 #[test]
 fn inputs_come_back_as_they_were_put_in() {

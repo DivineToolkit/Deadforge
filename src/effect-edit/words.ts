@@ -170,6 +170,7 @@ const SOURCES: Record<Source["from"], string> = {
   particle_speed: "The particle's speed",
   particle_number_share: "The particle's place among all, 0 to 1",
   particle_number: "The particle's number",
+  rope_place: "The particle's place in its rope",
   rope_share: "The place along the rope, 0 to 1",
   point: "A number of a control point",
   point_change_age: "The seconds since a control point changed",
@@ -181,7 +182,7 @@ const SOURCES: Record<Source["from"], string> = {
   vector_attribute: "One number of a vector of the particle",
   other: "A way this version cannot show",
 };
-export const sourceName = (s: Source) => SOURCES[s.from];
+export const sourceName = (s: Source) => SOURCES[s.from] + ("reverse" in s && s.reverse ? ", from the last" : "");
 
 /** How three numbers are decided. */
 export type VecHow = "color" | "fixed" | "random" | "gradient" | "point" | "components" | "other";
