@@ -1,5 +1,6 @@
 // Which effect is being opened, and what an edit or the index of all effects changes about that.
 import { isMade } from "../effect-edit/slots.ts";
+import { effectName } from "./list.ts";
 import { placeKey } from "./shown.ts";
 import { homesOf, onlyStarts, placeIn, type Known, type Node } from "./tree.ts";
 
@@ -10,6 +11,13 @@ export type At = { path: string; place: number[]; together: boolean; use?: numbe
 
 /** The same effect, played the same way. */
 export const sameAt = (a: At, b: At) => a.path === b.path && placeKey(a.place) === placeKey(b.place) && a.together === b.together && a.use === b.use && a.hero === b.hero && !a.inside === !b.inside;
+
+/** Why the effect at `path` does not open when no file is there. `another`: the mod is not the one it was opened in. */
+export function goneText(path: string, another = false): string {
+  const name = `“${effectName(path)}”`;
+  if (another) return `${name} is not in the mod that is open now.`;
+  return path.startsWith("particles/deadforge/") ? `${name} is not in your mod any more. Undo or Redo can bring it back.` : `Neither the game nor your mod has ${name} now.`;
+}
 
 /** Effects looked at to play one inside. */
 const MOST_HOMES = 8;

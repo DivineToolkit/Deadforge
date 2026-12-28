@@ -57,6 +57,9 @@ impl Files for Now {
         if let Some((core, e)) = self.core.as_ref().filter(|_| !self.view.contains(path)).and_then(|c| Some((c, c.get(path)?))) {
             return core.read(e).map_err(|e| e.to_string());
         }
+        if !self.view.contains(path) {
+            return Err(format!("Neither the game nor your mod has {path}."));
+        }
         self.view.current(path).map(Vec::from).map_err(|e| e.to_string())
     }
 

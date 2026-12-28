@@ -317,6 +317,10 @@ mod tests {
         assert_eq!(said(edit(&h, "effect_delete", json!({ "path": HAT }))), "The effect was not deleted. Only one you made here can be deleted.");
         edit(&h, "effect_delete", json!({ "path": glow, "drop": true })).ok();
         assert_eq!(edited(&h), [HAT]);
+        for gone in [&glow, &spark] {
+            let Reply::Err(e) = h.call("effect_tree", json!({ "path": gone })) else { panic!("it opened") };
+            assert_eq!(e, json!(format!("Neither the game nor your mod has {gone}.")));
+        }
         h.call("undo", json!({})).ok();
         assert_eq!(edited(&h).len(), 3);
     }

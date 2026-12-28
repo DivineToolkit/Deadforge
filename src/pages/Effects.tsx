@@ -23,7 +23,7 @@ import { lacksDrawing, madeAlike, nothingSeen, nothingTogether, shownMembers, ve
 import { effectFiles, effectName, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
-import { homesFor, Opening, sameAt, wayIn, without, type At } from "../effects/opening";
+import { goneText, homesFor, Opening, sameAt, wayIn, without, type At } from "../effects/opening";
 import type { Hand } from "../effects/points";
 import { forgetStills, stillsKnow } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
@@ -92,6 +92,19 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   now.current = picked;
   // A slow action may ask before the page is drawn again.
   const pick = useCallback((at: At | null) => setPicked((now.current = at)), []);
+  /** Nothing is open any more. */
+  const shut = useCallback(() => {
+    opening.stop();
+    if (session.current != null) void closeEffect(session.current).catch(() => {});
+    session.current = null;
+    pick(null);
+    setOpen(null);
+    setFault(null);
+    setBusy(false);
+    setLibrary(null);
+    setSheet(null);
+    setPutting(null);
+  }, [opening, pick]);
 
   /** `why`, when nobody chose this way to play it. `edited`: what plays may have changed, and is not another effect.
    *  `another`: another mod is open. `found`: `openPath` found it. */
@@ -137,17 +150,21 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setOpen({ at: { ...at, place, inside }, tree: root, info, joint, again });
       remember({ effect: at.picked ?? at.path, within: at.picked && inside ? at.path : undefined });
     } catch (e) {
+      const isGone = await listEffects().then((l) => !l.mod_files.includes(at.path) && !l.game_files.includes(at.path), () => false);
       if (!isNewest()) return;
+      const said = isGone ? goneText(at.path, why === "another") : String(e);
+      // An undo or another mod took away what was open.
+      if (isGone && why && why !== "found" && last.current?.at.path === at.path) return shut(), void toast(said);
       // It may still play when only the tree of the new one could not be read.
       if (session.current != null) void closeEffect(session.current).catch(() => {});
       session.current = null;
       // The tree stays, to go back to a system that opens, and the editor, to undo what broke it.
-      const here = root;
+      const here = isGone ? undefined : root;
       setOpen((o) => (edited && o && sameAt(o.at, at) ? { ...o, tree: here ?? o.tree } : here ? { at, tree: here, info: null, joint: null } : null));
-      setFault(String(e));
+      setFault(said);
     }
     setBusy(false);
-  }, [opening, pick]);
+  }, [opening, pick, shut]);
   const named = useMemo(() => new Set(abilities.flatMap((a) => a.effects)), [abilities]);
   /** What starts each effect is read: without it, one that others start opens alone. */
   const isKnown = !!known && (abilities.length > 0 || !!abilityFault);
@@ -467,16 +484,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
               node={node}
               busy={busy}
               use={() => setPutting(open.at.path)}
-              gone={() => {
-                // Another effect may have been picked meanwhile.
-                if (!opening.isAt(now.current, tree.path)) return;
-                opening.stop();
-                if (session.current != null) void closeEffect(session.current).catch(() => {});
-                session.current = null;
-                pick(null);
-                setOpen(null);
-                setFault(null);
-              }}
+              // Another effect may have been picked meanwhile.
+              gone={() => opening.isAt(now.current, tree.path) && shut()}
             />
           )}
           {play && !fault && (
