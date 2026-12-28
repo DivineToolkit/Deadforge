@@ -9,6 +9,7 @@ import ColorChangeWheel from "../components/ColorChangeWheel";
 import GameTest from "../components/GameTest";
 import { applyRecolor, changesNothing, css, heatRange, PALETTES, parseHex, rgbToHsv, toHex, tweaked, type HeatBy, type Recolor, type Rgb, type Tweak } from "../vfx/color";
 import { wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
 import { endsLine, EVERY, filesHere, firstHero, hiddenOf, madeText, nextStep, noColors, withChanged, type Found } from "../vfx/effectList";
 import type { ColorSlot } from "../types";
 
@@ -43,6 +44,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   const [page, setPage] = useState(0);
   const [rows, setRows] = useState(ROWS);
   const [file, setFile] = useState<string | null>(null);
+  // The note stands in the one-effect view.
+  const said = useSaidHere(active && view === "edit" && !!file);
   const [slots, setSlots] = useState<ColorSlot[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -141,6 +144,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
   }, [active, epoch]);
   useExternalEdits(() => {
     setSaveNote(null);
+    said.forget("recolor");
     void loadSaved();
   });
 
@@ -163,6 +167,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
           (ok.length ? " Save your changes (Ctrl+S), then try it in the game below." : ""),
       });
     } catch (e) {
+      said.ended("recolor", e);
       setSaveNote(wasCancelled(e) ? { ok: false, muted: true, text: "Recolor cancelled." } : { ok: false, text: String(e) });
     } finally {
       setSaving(false);
@@ -188,6 +193,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
             : "Nothing to hide: these files emit no particles of their own.",
       });
     } catch (e) {
+      said.ended("recolor", e);
       setSaveNote(wasCancelled(e) ? { ok: false, muted: true, text: "Hiding cancelled." } : { ok: false, text: String(e) });
     } finally {
       setSaving(false);
@@ -200,6 +206,8 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     setSaveNote(null);
     void loadSaved();
   }
+
+  useEffect(() => said.forget("recolor"), [epoch]);
 
   // A new VPK: go back to the heroes found in it.
   useEffect(() => setHeroPick(null), [epoch]);

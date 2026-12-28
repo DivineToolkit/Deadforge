@@ -10,6 +10,7 @@ import { invokeGroup, useExternalEdits } from "../lib/edits";
 import { editCall } from "../lib/editCall";
 import { packNotes } from "../lib/pack";
 import { blame, noted, wasCancelled } from "../lib/jobs";
+import { useSaidHere } from "../lib/saidHere";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -90,6 +91,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [onlyEdits, setOnlyEdits] = useState(false);
   const [busy, setBusy] = useState(false);
+  const said = useSaidHere(active);
 
   const [now, setNow] = useState<Now>(null);
   const [playError, setPlayError] = useState("");
@@ -116,6 +118,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     editCall("voice_edits").then((l) => setEdited(new Map(l.map((e) => [e.clip, e.muted]))));
   useExternalEdits(() => {
     setNote(null);
+    said.forget("voice_mute", "voice_replace");
     setPlayError("");
     void refreshEdits().catch(() => {});
   });
@@ -210,6 +213,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       await refreshEdits();
       setNote({ ok: true, text: mute ? `Muted ${n} clip(s) in ${name}.` : `Unmuted ${n} clip(s) in ${name}.` });
     } catch (e) {
+      said.ended("voice_mute", e);
       if (wasCancelled(e)) setNote({ ok: true, text: "Muting cancelled." });
       else fail(e);
     } finally {
@@ -280,7 +284,10 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         return last ? editCall("voice_set_scope", { heroes: [last] }) : i;
       })
       .then(applyInfo)
-      .catch((e) => setLoadError(wasCancelled(e) ? READ_CANCELLED : String(e)))
+      .catch((e) => {
+        said.ended("voice_open", e);
+        setLoadError(wasCancelled(e) ? READ_CANCELLED : String(e));
+      })
       .finally(() => setLoading(false));
   }, [applyInfo]);
 
@@ -289,6 +296,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   useEffect(() => {
     if (seenEpoch.current === epoch) return;
     seenEpoch.current = epoch;
+    said.forget("voice_open", "voice_mute", "voice_replace");
     setFacets(null);
     setInfo(null);
     setEdited(new Map());
@@ -402,6 +410,7 @@ You can undo it with Reset on the branch.`,
             : `Replaced ${r.clips} clip(s) in ${name} with ${r.files} files in random order (each file used at most ${r.max_uses} time${r.max_uses === 1 ? "" : "s"}).`,
       });
     } catch (e) {
+      said.ended("voice_replace", e);
       if (wasCancelled(e)) setNote({ ok: true, text: "Replacing cancelled." });
       else fail(e);
     } finally {

@@ -111,15 +111,12 @@ test("the answer of a cancelled command is told apart from an error", () => {
   assert.equal(wasCancelled("Nothing was packed."), false);
 });
 
-test("the voice jobs have names, and their page alone says how one ended early", () => {
+test("the voice jobs have names, and the strip says how one ended until its page does", () => {
   const kinds = ["voice_open", "voice_mute", "voice_replace"];
   assert.deepEqual(kinds.map(jobName), ["Read voicelines", "Mute voicelines", "Replace voicelines"]);
   const last = (kind, outcome) => run([ev(1, 1, 5, false, "a", kind), { ...ev(1, 1, 5, true, "", kind), outcome }])[0];
-  for (const kind of kinds) {
-    assert.equal(isShown(last(kind, "failed"), 0), false);
-    assert.equal(isShown(last(kind, "cancelled"), 0), false);
-  }
-  // The animations page notes how a read ended while it is on screen (animations-read.test.mjs).
+  // A page notes how a job ended while it is on screen (page-rows.test.mjs, animations-read.test.mjs).
+  for (const kind of kinds) assert.equal(isShown(last(kind, "failed"), 0), true);
   assert.equal(isShown(last("animations", "cancelled"), 0), true);
   assert.equal(isShown(last("animations", "failed"), 0), true);
   assert.equal(isShown(last("pack", "failed"), 0), true);
@@ -145,10 +142,10 @@ test("a cancelled reading of the animations is no error and can be tried again",
   assert.match(page, /stopped \? <p className="muted">\{err\} \{tryAgain\}<\/p>/);
 });
 
-test("a recolor that failed or was cancelled is said once, on its page", () => {
+test("a recolor that failed or was cancelled is noted on its page", () => {
   const last = (outcome) => run([ev(1, 1, 5, false, "a", "recolor"), { ...ev(1, 1, 5, true, "", "recolor"), outcome }])[0];
-  assert.equal(isShown(last("failed"), 0), false);
-  assert.equal(isShown(last("cancelled"), 0), false);
+  assert.equal(isShown(last("failed"), 0), true);
+  assert.equal(isShown(last("cancelled"), 0), true);
   assert.equal(jobName("recolor"), "Recolor");
   const [running] = run([ev(1, 1, 5, false, "a", "recolor")]);
   assert.equal(isShown(running, SHOW_AFTER), true);
@@ -180,5 +177,5 @@ test("another mod's animations page does not keep the last mod's heroes", () => 
   const page = readFileSync(new URL("../src/pages/Animations.tsx", import.meta.url), "utf8");
   assert.match(page, /setHeroes\(null\);[^}]*readAll\(\);\s+\}, \[epoch\]\);/);
   // The older read's late failure is not said over the newer one.
-  assert.match(page, /editCall\("anim_heroes"\)\.catch\(\(e\) => \{\s+if \(!newest\(\)\) return null;/);
+  assert.match(page, /editCall\("anim_heroes"\)\.catch\(\(e\) => \{\s+if \(!newest\(\)\) \{[^}]*blame\("animations", e\);\s+return null;/);
 });

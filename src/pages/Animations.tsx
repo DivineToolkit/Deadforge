@@ -52,7 +52,11 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
     unseen.current = null;
     // A read that was overtaken has nothing to say, not even that it failed.
     const hs = await editCall("anim_heroes").catch((e) => {
-      if (!newest()) return null;
+      if (!newest()) {
+        // Its row stays, with why.
+        if (!wasCancelled(e)) blame("animations", e);
+        return null;
+      }
       const how = wasCancelled(e) ? "cancelled" : "failed";
       // The strip says it while the page is not there to.
       if (onScreen.current) noted("animations", how);
