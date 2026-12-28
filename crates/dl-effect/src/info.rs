@@ -389,6 +389,9 @@ pub struct PointUse {
     pub attach: Option<String>,
     /// It goes on moving with that.
     pub follows: bool,
+    /// The parts of it that nothing in the effect sets, as in [`Parts`](crate::points::Parts).
+    #[serde(skip)]
+    pub(crate) needs: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -399,6 +402,8 @@ pub struct Code {
     pub sure: bool,
     /// All of its numbers are known here.
     pub known: bool,
+    /// Those of its numbers that the effect reads are.
+    pub enough: bool,
     /// It changes in play; the page shows one case of it.
     pub chosen: bool,
 }

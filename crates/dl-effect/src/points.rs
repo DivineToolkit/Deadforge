@@ -57,10 +57,10 @@ impl Points {
         self.beyond(&self.places)
     }
 
-    /// The points of which it reads a part that nobody has set.
+    /// The points of which it reads a part that nobody has set, with those parts.
     pub fn beyond(&self, set: &Parts) -> Vec<PointUse> {
-        let is_open = |p: &i64| self.needs.get(p).copied().unwrap_or(0) & !set.get(p).copied().unwrap_or(0) != 0;
-        self.reads.values().filter(|p| is_open(&p.point)).cloned().collect()
+        let left = |p: &i64| self.needs.get(p).copied().unwrap_or(0) & !set.get(p).copied().unwrap_or(0);
+        self.reads.values().map(|p| PointUse { needs: left(&p.point), ..p.clone() }).filter(|p| p.needs != 0).collect()
     }
 
     /// Puts the points it reads where a file says.
@@ -89,6 +89,7 @@ impl Points {
             (p.start, p.from, p.hint) = (new.start, new.from, new.hint);
         }
         (p.is_place, p.is_value) = (p.is_place || new.is_place, p.is_value || new.is_value);
+        p.needs |= new.needs;
         for c in new.classes {
             if !p.classes.contains(&c) {
                 p.classes.push(c);
@@ -113,6 +114,7 @@ impl Points {
             hint: Some(hint),
             attach: None,
             follows: false,
+            needs: 0,
         };
         let p = self.reads.entry(point).or_insert_with(new);
         if is_place && !p.is_place {
@@ -213,6 +215,7 @@ pub(crate) fn stand(starts: &[Start], classes: Vec<String>) -> PointUse {
         hint: None,
         attach: start.and_then(|s| s.attach.clone()),
         follows: start.is_some_and(|s| s.follows),
+        needs: 0,
     }
 }
 
@@ -221,7 +224,8 @@ pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: 
     for p in points {
         let Some(set) = by.sets.iter().find(|s| s.point == p.point) else {
             if by.whole && p.point > 0 && matches!(p.from, Origin::Open | Origin::Child) {
-                (p.start, p.from, p.code) = ([0.0; 3], Origin::Code, Some(Code { what: String::new(), sure: by.like.is_none(), known: true, chosen: false }));
+                (p.start, p.from, p.code) =
+                    ([0.0; 3], Origin::Code, Some(Code { what: String::new(), sure: by.like.is_none(), known: true, enough: true, chosen: false }));
             }
             continue;
         };
@@ -230,7 +234,9 @@ pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: 
         if filed && p.point > 0 && !set.written && (!set.over || p.attach.is_some()) {
             continue;
         }
-        p.code = Some(Code { what: set.what.clone(), sure: set.sure, known: set.at.iter().all(Option::is_some), chosen: set.chosen });
+        let known = set.at.iter().all(Option::is_some);
+        let enough = known || p.needs & PLACE != 0 && set.at.iter().enumerate().all(|(i, n)| p.needs & 1 << i == 0 || n.is_some());
+        p.code = Some(Code { what: set.what.clone(), sure: set.sure, known, enough, chosen: set.chosen });
         if set.at.iter().all(Option::is_none) {
             continue;
         }

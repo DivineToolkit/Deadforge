@@ -1391,6 +1391,81 @@ fn a_child_is_not_asked_for_what_its_parent_sets_for_it() {
     assert_eq!((asked(0), asked(7)), (vec![3], vec![2, 3]));
 }
 
+/// Whether what code sets of point 1 is said to be all that `m`, played with `kids`, reads of it; all of it never is.
+fn enough(m: Vec<(&'static str, Node)>, at: [Option<f32>; 3], kids: Vec<Vec<(&'static str, Node)>>) -> bool {
+    let set = Set { point: 1, at, on: None, what: "a size".into(), sure: true, over: true, written: true, chosen: false };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
+    let role = Role { by: Some(&by), on: None };
+    let mut all = Arc::try_unwrap(files(m)).ok().unwrap();
+    let alone = kids.is_empty();
+    for (i, kid) in kids.into_iter().enumerate() {
+        all.0.insert(format!("particles/kid{i}.vpcf_c"), effect(kid));
+    }
+    let all = Arc::new(all);
+    let told = |points: &[crate::info::PointUse]| {
+        let c = points.iter().find(|p| p.point == 1).and_then(|p| p.code.clone()).unwrap();
+        assert!(!c.known);
+        c.enough
+    };
+    let together = told(&Joint::open(PATH, all.clone(), Some(Tables::stand_in()), None, role).unwrap().info.points);
+    if alone {
+        assert_eq!(told(&Effect::open(PATH, all, Some(Tables::stand_in()), None, role).unwrap().info.points), together);
+    }
+    together
+}
+
+/// Sizes that are these numbers of point 1.
+fn reads(components: &[i64]) -> Vec<(&'static str, Node)> {
+    let mut m = burst(1, GLOW);
+    m.retain(|(k, _)| *k != "m_Operators");
+    let number = |c: &i64| obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(1)), ("m_nVectorComponent", int(*c))]);
+    m.push(("m_Operators", arr(components.iter().map(|c| class("C_OP_SetFloat", vec![("m_nOutputField", int(3)), ("m_InputValue", number(c))])).collect())));
+    m
+}
+
+const FIRST: [Option<f32>; 3] = [Some(4.0), None, None];
+
+#[test]
+fn a_number_that_nothing_reads_need_not_be_known() {
+    assert_eq!([&[0][..], &[1], &[0, 2]].map(|c| enough(reads(c), FIRST, vec![])), [true, false, false]);
+    assert!(!enough(looks(&[1]), FIRST, vec![]), "all of it is read");
+    // Only the way it is turned, of which nothing is said.
+    let mut turned = burst(1, GLOW);
+    turned.retain(|(k, _)| *k != "m_Operators");
+    turned.push(("m_Operators", arr(vec![class("C_OP_RemapControlPointOrientationToRotation", vec![("m_nCP", int(1))])])));
+    assert!(!enough(turned, FIRST, vec![]));
+}
+
+#[test]
+fn what_systems_read_of_a_point_adds_up() {
+    let parent = |components: &[i64], kids: usize, more: Vec<Node>| {
+        let mut m = reads(components);
+        m.push(("m_Children", arr((0..kids).map(|i| obj(vec![("m_ChildRef", res(&format!("particles/kid{i}.vpcf")))])).collect())));
+        m.push(("m_PreEmissionOperators", arr(more)));
+        m
+    };
+    assert_eq!([0, 1].map(|c| enough(parent(&[0], 1, vec![]), FIRST, vec![reads(&[c])])), [true, false]);
+    // The first child gets the point from its parent, its brother does not.
+    let brothers = |first: &[i64], second: &[i64]| {
+        let gives = class("C_OP_SetPerChildControlPoint", vec![("m_nFirstControlPoint", int(1)), ("m_nNumControlPoints", int(1))]);
+        let mut m = parent(&[], 2, vec![]);
+        m.retain(|(k, _)| *k != "m_Operators");
+        m.push(("m_Operators", arr(vec![gives])));
+        let mut other = reads(second);
+        other.push(("m_nGroupID", int(7)));
+        enough(m, FIRST, vec![reads(first), other])
+    };
+    assert_eq!((brothers(&[1], &[0]), brothers(&[0], &[1])), (true, false));
+}
+
+#[test]
+fn point_0_is_known_by_all_of_its_numbers() {
+    let set = Set { point: 0, at: FIRST, on: None, what: "a place".into(), sure: true, over: true, written: true, chosen: false };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set], whole: false, like: None };
+    let i = Effect::open(PATH, files(reads(&[0])), None, None, Role { by: Some(&by), on: None }).unwrap().info;
+    assert_eq!(i.stand.code.map(|c| (c.known, c.enough)), Some((false, false)));
+}
+
 #[test]
 fn every_class_that_runs_has_a_plain_name() {
     let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src/effects/classes.ts")).unwrap();

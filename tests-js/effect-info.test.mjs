@@ -287,7 +287,7 @@ test("a hero that is not whom or how the game plays it on is a difference", () =
 });
 
 test("a point that no code sets is known", () => {
-  const code = (what) => ({ from: "code", code: { what, sure: true, known: true } });
+  const code = (what) => ({ from: "code", code: { what, sure: true, known: true, enough: true } });
   const i = info({ exact: false, points: [{ ...point(1), ...code("") }, { ...point(2), ...code("the radius") }] });
   assert.equal(verdict(i, false), "close");
   const [r] = remarks(i);
@@ -296,7 +296,7 @@ test("a point that no code sets is known", () => {
 });
 
 test("a point the page chose or worked out is said, and never passes for a known one", () => {
-  const at = (n, more) => ({ ...point(n), from: "code", code: { what: "where the other one stands", sure: false, known: true, chosen: true, ...more } });
+  const at = (n, more) => ({ ...point(n), from: "code", code: { what: "where the other one stands", sure: false, known: true, enough: true, chosen: true, ...more } });
   const i = info({ exact: false, points: [at(1), at(2), at(3, { what: "", chosen: false })] });
   assert.equal(verdict(i, false), "close");
   const said = remarks(i).filter((r) => r.look === "maybe");
@@ -313,13 +313,13 @@ test("a point the page chose or worked out is said, and never passes for a known
 });
 
 test("a point with a number that is missing is not known", () => {
-  const code = (from, known) => ({ from, code: { what: "its radii", sure: true, known } });
+  const code = (from, enough) => ({ from, code: { what: "its radii", sure: true, known: false, enough } });
   for (const from of ["code", "file"]) {
     const i = info({ exact: false, points: [{ ...point(1), ...code(from, false) }] });
     assert.equal(verdict(i, false), "not");
     assert.match(remarks(i)[0].detail[0], /^The game sets control point 1, and not all of what it puts there is known here/);
   }
-  assert.equal(verdict(info({ exact: false, points: [{ ...point(1), ...code("code", true) }] }), false), "close");
+  assert.equal(verdict(info({ exact: false, points: [{ ...point(1), ...code("code", true) }] }), false), "close", "nothing reads the missing one");
 });
 
 test("what was never compared is said beside the badge", () => {

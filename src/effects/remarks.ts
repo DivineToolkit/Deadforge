@@ -95,7 +95,7 @@ const ofParts = (all: Lowered[]) => all.map((l) => said(l.reason, l.state, `${pl
 export const pointNames = (p: PointUse[]) => `control point${p.length > 1 ? "s" : ""} ${words(p.map((u) => String(u.point)))}`;
 
 function ofPoints(points: PointUse[], unstarted: boolean): Remark[] {
-  const part = points.filter((p) => p.code && !p.code.known && p.from !== "open" && p.from !== "child");
+  const part = points.filter((p) => p.code && !p.code.enough && p.from !== "open" && p.from !== "child");
   const of = (...from: PointUse["from"][]) => points.filter((p) => from.includes(p.from) && !part.includes(p));
   const [filed, coded, open] = [of("file"), of("code"), of("open", "child")];
   const out: Remark[] = [];

@@ -158,7 +158,7 @@ export type ClipInfo = {
   root_motion?: [number, number, number, number][];
 };
 export type ClipKind = "embedded" | "loose";
-export type Code = { what: string; sure: boolean; known: boolean; chosen: boolean };
+export type Code = { what: string; sure: boolean; known: boolean; enough: boolean; chosen: boolean };
 export type Colors = "now" | "before" | { with: Recolor };
 export type CopyNeed = {
   point: number;
