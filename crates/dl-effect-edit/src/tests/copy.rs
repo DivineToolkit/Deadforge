@@ -77,6 +77,20 @@ fn a_plan_says_what_comes_along_and_what_is_needed() {
 }
 
 #[test]
+fn a_copy_that_cannot_be_read_as_a_whole_is_not_said_to_end() {
+    let m = theirs();
+    let host = Host { path: HOST, root: HOST };
+    // Its file was another one when it was taken: one that hands over to an effect that is not there.
+    let mut before = theirs();
+    change(&mut before, FROM, |f| f.definition_mut().unwrap().set("m_hReferenceReplacement", &Value::Resource("particles/gone.vpcf".into())).unwrap());
+    let p = Branch::read(FROM, &before, LEAD).unwrap().plan(&host, &[], &m, LEAD).unwrap();
+    assert_eq!((p.ends, p.lasts, p.end), (None, true, None));
+    let fault = p.end_fault.unwrap();
+    assert_eq!(fault.said, "No end could be made for it. The copy cannot be read as a whole.");
+    assert!(fault.detail.is_some());
+}
+
+#[test]
 fn numbers_take_no_place() {
     let mut m = theirs();
     let mut f = file(&[(List::Emitters, "C_OP_ContinuousEmitter")], &[]);

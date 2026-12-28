@@ -123,8 +123,9 @@ export function lateText(p: Pick<CopyPlan, "ends" | "host_ends" | "delay">, atEn
 }
 
 /** Of a copy without an end where none is proposed. */
-export function goesOnText(p: Pick<CopyPlan, "lasts" | "host_ends" | "host_known">, atEnd: boolean, into: string): string | null {
+export function goesOnText(p: Pick<CopyPlan, "lasts" | "host_ends" | "host_known" | "end_fault">, atEnd: boolean, into: string): string | null {
   if (!p.lasts || staysOn(p, atEnd)) return null;
+  if (p.end_fault) return `${p.end_fault.said} Whether it ends by itself cannot be told.`;
   return p.host_known ? `This emitter never ends by itself, and neither does “${into}”. Both stay until the game ends them.` : `This emitter never ends by itself. “${into}” shows nothing here yet, so nobody can tell whether something ends it.`;
 }
 
@@ -151,7 +152,7 @@ export function alsoIn(others: string[], into: string): string | null {
 export const staysOn = (p: Pick<CopyPlan, "lasts" | "host_ends">, atEnd: boolean) => p.lasts && (p.host_ends !== null || atEnd);
 /** What becomes of a copy that would stay; `end` is the one it gets. */
 export function endText(p: Pick<CopyPlan, "end" | "end_fault">, end: End | null, into: string): { text: string; ok: boolean } {
-  if (!p.end && p.end_fault) return { ok: false, text: `This emitter never ends. ${p.end_fault.said} In the game it stays after “${into}” is over.` };
+  if (!p.end && p.end_fault) return { ok: false, text: `${p.end_fault.said} In the game it may stay after “${into}” is over.` };
   if (!p.end) return { ok: false, text: `This emitter never ends, and nothing safe ends it. In the game it stays after “${into}” is over. Better take another one.` };
   if (!end) return { ok: false, text: `Without an end the copy stays in the game after “${into}” is over.` };
   return { ok: true, text: end.way === "fade" ? "Then all of the copy stops giving particles, also what would have stopped by itself later. Those there play out." : "Its particles have no end of their own, so then they all go at once, also what would have ended by itself later." };

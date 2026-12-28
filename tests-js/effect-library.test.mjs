@@ -112,7 +112,7 @@ test("the sheet says what comes along", () => {
   const end = { seconds: 1.5, way: "fade" };
   assert.deepEqual([staysOn(plan, false), staysOn({ ...plan, host_ends: null }, false), staysOn({ ...plan, host_ends: null }, true), staysOn({ ...plan, lasts: false }, true)], [true, false, true, false]);
   assert.match(endText(plan, null, "hat").text, /nothing safe ends it/);
-  assert.match(endText({ end: null, end_fault: { said: "No end could be made for it. Why." } }, null, "hat").text, /never ends\. No end could be made for it\. Why\. In the game it stays after “hat”/);
+  assert.match(endText({ end: null, end_fault: { said: "No end could be made for it. Why." } }, null, "hat").text, /^No end could be made for it\. Why\. In the game it may stay after “hat”/);
   const late = (more, atEnd = false) => lateText({ ends: 11.4, host_ends: 1.5, delay: 0.5, ...more }, atEnd, "hat");
   assert.match(late({}), /ends by itself, about 10 s after “hat” is over/);
   assert.match(late({}, true), /about 11 s after/);
@@ -120,6 +120,7 @@ test("the sheet says what comes along", () => {
   const on = (more, atEnd = false) => goesOnText({ lasts: true, host_ends: null, host_known: false, ...more }, atEnd, "hat");
   assert.match(on({}), /never ends by itself\. “hat” shows nothing here yet/);
   assert.match(on({ host_known: true }), /neither does “hat”/);
+  assert.equal(on({ end_fault: { said: "No end could be made for it. Why." } }), "No end could be made for it. Why. Whether it ends by itself cannot be told.");
   assert.deepEqual([on({ lasts: false }), on({ host_ends: 1.5 }), on({}, true)], [null, null, null]);
   assert.deepEqual([endText({ end }, end, "hat").ok, endText({ end }, null, "hat").ok], [true, false]);
   assert.match(endText({ end }, { ...end, way: "cut" }, "hat").text, /all go at once/);

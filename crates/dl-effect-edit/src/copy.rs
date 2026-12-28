@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use s2_particle::typed::{EnumValue, TransformInput, Value, ValueError, VecInput};
 use s2_particle::validate::validate_effect;
 use s2_particle::{List, ParticleFile};
-use s2_particle_sim::{Anchor, Configuration, Effect, EffectLimits, Given, Need, NeedUse, PointKind, Program, Traits};
+use s2_particle_sim::{Anchor, Configuration, Effect, EffectLimits, Given, Need, NeedUse, PointKind, Program, SimError, Traits};
 use serde::{Deserialize, Serialize};
 
 use crate::ending::{end_for, ends_by, host_ends, told, End, Told, SHORTEST};
@@ -422,7 +422,8 @@ impl Branch {
         for (path, bytes) in &made {
             all.insert(path.clone(), read(bytes).map_err(|w| w.refuse(lead))?);
         }
-        let Some((top, _)) = made.first() else { return Ok((Some(0.0), (None, None))) };
+        let unread = |e: SimError| Ok((None, told(Err(Why::detailed("The copy cannot be read as a whole.", e)))));
+        let Some((top, first)) = made.first().and_then(|(top, _)| Some((top, all.get(top)?))) else { return unread(SimError::NoFile(host.path.to_owned())) };
         let whole = |first: &ParticleFile| {
             let one = |n: &str| {
                 let path = compiled(n);
@@ -434,8 +435,11 @@ impl Branch {
             };
             Effect::load(top.trim_end_matches("_c"), one, EffectLimits::default())
         };
-        let Some(first) = all.get(top) else { return Ok((Some(0.0), (None, None))) };
-        Ok(match whole(first).ok().map_or(Some(0.0), |e| ends_by(&e, over)) {
+        let effect = match whole(first) {
+            Ok(e) => e,
+            Err(e) => return unread(e),
+        };
+        Ok(match ends_by(&effect, over) {
             Some(s) => (Some(s), (None, None)),
             None => (None, told(end_for(first, seconds, whole))),
         })
