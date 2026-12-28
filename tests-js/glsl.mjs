@@ -13,7 +13,7 @@ const vec = (n) => (...v) => {
   return all.length === 1 ? Array(n).fill(all[0]) : all.slice(0, n);
 };
 const BUILT_IN = {
-  float: Number, int: Math.trunc, vec2: vec(2), vec3: vec(3), vec4: vec(4), ivec2: vec(2), Cell: (crop, first, second, mixed) => ({ crop, first, second, mixed }),
+  float: Number, int: Math.trunc, vec2: vec(2), vec3: vec(3), vec4: vec(4), ivec2: vec(2), Cell: (crop, first, second, mixed, between) => ({ crop, first, second, mixed, between }),
   mix: (a, b, t) => each((a, b, t) => a + (b - a) * t, a, b, t),
   pow: (a, b) => each(Math.pow, a, b),
   step: (e, x) => each((e, x) => (x < e ? 0 : 1), e, x),

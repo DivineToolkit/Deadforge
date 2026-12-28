@@ -1190,19 +1190,39 @@ fn a_texture_that_bends_or_colours_the_others_is_drawn() {
 }
 
 #[test]
-fn a_texture_of_motion_is_told_while_it_moves_something() {
-    let sprite = |more: Vec<(&'static str, Node)>| {
+fn a_texture_of_motion_moves_the_first_between_two_frames() {
+    let opened = |class_name: &str, base: Vec<u8>, moves: Option<Vec<u8>>, more: Vec<(&'static str, Node)>| {
         let mut members = burst(1, GLOW);
         members.retain(|(k, _)| *k != "m_Renderers");
-        let all = [0, 6].map(|kind| obj(vec![("m_hTexture", res(GLOW)), ("m_nTextureType", int(kind))])).to_vec();
-        members.push(("m_Renderers", arr(vec![class("C_OP_RenderSprites", [vec![("m_vecTexturesInput", arr(all))], more].concat())])));
-        let part = open(files(members)).info.lists[6].parts[0].clone();
-        (part.state, part.reasons)
+        let all = [("materials/base.vtex", 0), ("materials/moves.vtex", 6)].map(|(t, kind)| obj(vec![("m_hTexture", res(t)), ("m_nTextureType", int(kind))]));
+        members.push(("m_Renderers", arr(vec![class(class_name, [vec![("m_vecTexturesInput", arr(all.into()))], more].concat())])));
+        let mut files = Memory(files(members).0.clone());
+        files.0.insert("materials/base.vtex_c".into(), base);
+        files.0.extend(moves.map(|m| ("materials/moves.vtex_c".to_owned(), m)));
+        let info = open(Arc::new(files)).info;
+        let part = &info.lists[6].parts[0];
+        let r = &info.renderers[0];
+        assert_eq!(r.textures.len(), 1, "it is no layer");
+        (r.motion.map(|m| (info.textures[m.texture].name.clone(), m.reach)), part.state, part.reasons.join("; "))
     };
-    let said = "a texture that moves its pictures or holds light worked out before is not used";
-    assert_eq!(sprite(vec![]), (PartState::About, vec![said.to_owned()]));
+    let sprites = "C_OP_RenderSprites";
+    let (motion, state, said) = opened(sprites, sheet(&[1.0]), Some(moving(-6)), vec![]);
+    assert_eq!((motion, state), (Some(("materials/moves.vtex_c".to_owned(), [-6.0; 2])), PartState::Unsure));
+    assert!(said.contains("texture of motion moves its pictures between two frames was not compared"), "{said}");
+    let off = vec![("m_bBlendFramesSeq0", Node::new(WireType::False, Val::None))];
+    let (motion, state, said) = opened(sprites, sheet(&[1.0]), Some(moving(6)), off);
+    assert_eq!((motion.is_some(), state), (true, PartState::Unsure), "it moves where frames do not blend: {said}");
+    // Nothing moves without a sheet; it is still not called exact.
+    let (motion, state, said) = opened(sprites, texture(), Some(moving(6)), vec![]);
+    assert_eq!((motion, state), (None, PartState::Unsure), "{said}");
     let still = vec![("m_flMotionVectorScaleU", num(0.0)), ("m_flMotionVectorScaleV", num(0.0))];
-    assert_eq!(sprite(still), (PartState::Exact, vec![]));
+    assert_eq!(opened(sprites, sheet(&[1.0]), Some(moving(6)), still), (None, PartState::Exact, String::new()));
+    let (motion, state, said) = opened("C_OP_RenderRopes", sheet(&[1.0]), Some(moving(6)), vec![]);
+    assert_eq!((motion, state), (None, PartState::About));
+    assert!(said.contains(crate::open::MOVES_NOT), "{said}");
+    let (motion, state, said) = opened(sprites, sheet(&[1.0]), None, vec![]);
+    assert_eq!((motion, state), (None, PartState::About));
+    assert!(said.contains("moves.vtex_c is not drawn"), "{said}");
 }
 
 #[test]

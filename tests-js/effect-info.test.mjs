@@ -183,6 +183,12 @@ test("a sound is no difference that is seen", () => {
   assert.deepEqual(of("draws nothing, but the game can turn its particles into bodies of its physics").map((r) => r.look), ["maybe"]);
 });
 
+test("what a texture of motion moves is close, never exact", () => {
+  const of = info({ exact: false, lists: [{ name: "Renderers", parts: [{ ...part("C_OP_RenderSprites", "unsure"), reasons: ["how its texture of motion moves its pictures between two frames was not compared with the game"] }] }] });
+  assert.deepEqual(remarks(of).map((r) => [r.look, r.text]), [["maybe", "How its pictures move into each other was not compared with the game."]]);
+  assert.equal(verdict(of, false), "close");
+});
+
 test("what is only a sound says so and is not graded by its look", () => {
   const sound = { ...part("C_OP_RenderSound", "about"), reasons: ["draws nothing, but plays a sound at its particles"] };
   const lists = (...r) => [{ name: "Emitters", parts: [part("E")] }, { name: "Renderers", parts: r }];

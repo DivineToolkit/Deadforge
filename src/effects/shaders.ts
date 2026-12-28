@@ -4,7 +4,7 @@ import type { RendererInfo } from "./info";
 /** Layers over the base texture that the game's shader takes. */
 export const MAX_TEXTURES = 5;
 
-type Look = Pick<RendererInfo, "textures" | "cut" | "lit" | "crops" | "relief">;
+type Look = Pick<RendererInfo, "textures" | "cut" | "lit" | "crops" | "relief"> & Partial<Pick<RendererInfo, "motion">>;
 
 /** Lights of the effect that are drawn at once. */
 export const LAMP_LIMIT = 8;
@@ -80,6 +80,7 @@ out vec4 tint;
 invariant gl_Position;
 ${r.cut ? "out vec2 cut;" : ""}
 ${r.relief ? "uniform sampler2D reliefSheet; uniform bool hasReliefSheet;\nout vec4 reliefUv; out float reliefMix; out vec3 spot, across, over;" : r.lit ? `out vec3 near;\n${LAMPS}` : ""}
+${r.motion ? "uniform sampler2D motionSheet; uniform bool hasMotionSheet;\nout vec4 motionUv; out vec2 motionMix; // of the first two; below 0 without a sheet" : ""}
 
 vec3 toLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
 
@@ -90,7 +91,7 @@ vec4 onScreen(vec3 place) {
   return at;
 }
 
-struct Cell { vec4 crop, first, second; float mixed; };
+struct Cell { vec4 crop, first, second; float mixed, between; };
 
 // The baked sheet: 256 slots a sequence.
 Cell cell(sampler2D sheet, float number, float at) {
@@ -102,8 +103,9 @@ Cell cell(sampler2D sheet, float number, float at) {
   float whole = floor(x);
   int slot = int(info.z > 0.5 ? min(whole, 255.0) : mod(whole, 256.0));
   vec4 timing = texelFetch(sheet, ivec2(slot, row), 0);
+  float between = mix(timing.x, timing.y, x - whole);
   return Cell(texelFetch(sheet, ivec2(slot, row + 1), 0), texelFetch(sheet, ivec2(slot, row + 2), 0),
-    texelFetch(sheet, ivec2(slot, row + 3), 0), sheetBlend ? mix(timing.x, timing.y, x - whole) : 0.0);
+    texelFetch(sheet, ivec2(slot, row + 3), 0), sheetBlend ? between : 0.0, between);
 }
 
 vec2 within(vec2 q, vec4 crop, vec4 rect) { return rect.xy + (q - crop.xy) / (crop.zw - crop.xy) * (rect.zw - rect.xy); }
@@ -138,7 +140,7 @@ function placed(r: Look, shrunk: string): string {
     ${r.crops && i === 0 ? `if (place0 == vec4(1.0, 1.0, 0.0, 0.0)) { ${shrunk} }` : ""}
     vec2 t = q / place${i}.xy + place${i}.zw;
     uv${i} = vec4(within(t, c.crop, c.first), within(t, c.crop, c.second));
-    mix${i} = c.mixed;
+    mix${i} = c.mixed;${r.motion && i < 2 ? `\n    motionMix.${"xy"[i]} = c.between;` : ""}
   } else {
     vec2 t = turned(${i === 0 ? "q" : "whole"}, radians(turn${i} * ${of(4)})) / (place${i}.xy * ${of(1)}) + fract(${at} + 0.5);
     ${scatter}
@@ -149,7 +151,7 @@ function placed(r: Look, shrunk: string): string {
   });
   const cut = r.cut ? `\n  cut = vec2(1.0 - ${by(r.cut.by, "238.839996")}, ${by(r.cut.window, "84.745598")});` : "";
   // A layer without a sheet lies whole on the smaller quad.
-  return `  vec2 whole = q;\n${each.join("\n")}${cut}`;
+  return `  vec2 whole = q;${r.motion ? "\n  motionMix = vec2(-1.0);" : ""}\n${each.join("\n")}${cut}`;
 }
 
 /** With a sheet the map of normals shows the frame that the base texture's number and time name. */
@@ -164,6 +166,18 @@ function reliefPlaced(r: Look): string {
   } else {
     reliefUv = whole.xyxy;
     reliefMix = 0.0;
+  }
+`;
+}
+
+/** It goes by the place, number and time of the first texture; only its own sheet says where the frames are. */
+function motionPlaced(r: Look): string {
+  const base = r.textures[0];
+  return `  motionUv = (q / place0.xy + place0.zw).xyxy;
+  if (hasMotionSheet) {
+    float rate = turn0 * ${by(base.by[4], base.seeds[7].toFixed(6))};
+    c = cell(motionSheet, sequence.x, rate != 0.0 ? age * rate : age);
+    motionUv = vec4(within(motionUv.xy, c.crop, c.first), within(motionUv.xy, c.crop, c.second));
   }
 `;
 }
@@ -190,7 +204,7 @@ void main() {
   vec3 ownAngles = angles;
   Cell c;
 ${placed(r, "q = mix(c.crop.xy, c.crop.zw, corner);")}
-${r.relief ? reliefPlaced(r) : ""}
+${r.relief ? reliefPlaced(r) : ""}${r.motion ? motionPlaced(r) : ""}
   vec3 stands = origin + pull * (eye - origin) / max(length(eye - origin), 1e-6);
   vec3 toEye = eye - stands;
   float d = length(toEye);
@@ -419,12 +433,14 @@ float outlined(float a) {
 export const splits = (r: Partial<Pick<RendererInfo, "blend" | "refract">>) => r.blend !== "mod2x" && !r.refract;
 
 /** `null` for a texture entry that is left out. `area`: only how near it is, for what bends. */
-export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit"> & Partial<Pick<RendererInfo, "relief" | "refract" | "outline" | "soft_edges">>, strip = false, area = false): string {
+export function spriteFragment(r: Pick<RendererInfo, "textures" | "blend" | "blend_frames" | "cut" | "lit"> & Partial<Pick<RendererInfo, "relief" | "motion" | "refract" | "outline" | "soft_edges">>, strip = false, area = false): string {
   // Where particles cut it, the game does neither.
   const outline = !r.cut && r.outline;
   const soft = !r.cut && r.soft_edges && r.soft_edges.end < r.soft_edges.start;
   const over = (c: string) => (outline ? `mix(${c}, outline.rgb, line)` : c);
   const used = r.textures.slice(0, MAX_TEXTURES);
+  const moves = r.motion && used[0]?.kind === 0;
+  const both = moves && used[1]?.kind === 0;
   // What bends the entry before it needs that one.
   const drawn = (t: (typeof used)[number], i: number) => t.texture != null && (t.kind < 3 || used[Math.max(i - 1, 0)].texture != null);
   return `precision highp float;
@@ -441,6 +457,7 @@ ${r.cut ? "in vec2 cut; // where, and how much stays above\nuniform float softne
 ${strip ? "in float width;" : ""}
 ${outline ? OUTLINED : ""}
 ${soft ? "uniform vec2 softEdge; // end, start" : ""}
+${moves ? "uniform sampler2D motion;\nuniform vec2 motionReach; // of the first texture\nin vec4 motionUv; in vec2 motionMix;" : ""}
 ${r.relief ? `uniform sampler2D relief;\nuniform float reliefStrength;\nuniform vec3 eye;\nin vec4 reliefUv;\nin float reliefMix;\nin vec3 spot, across, over;\n${LAMPS}` : r.lit ? "in vec3 near;" : ""}
 ${r.refract ? "uniform sampler2D behind;\nuniform highp sampler2D bending;\nuniform vec2 pixel; // a pixel's size\nuniform float bends;" : area ? MARKED : splits(r) ? APART : ""}
 out vec4 shown;
@@ -474,6 +491,13 @@ vec4 grown(sampler2D map, vec2 uv, float zoom) {
 void main() {
   vec4 p = vec4(1.0), c, b;
 ${list(used.length, (i) => `  vec4 at${i} = uv${i};${strip ? ` at${i} = vec4(at${i}.x / max(width, 1e-6), at${i}.y, at${i}.z / max(width, 1e-6), at${i}.w);` : ""}`)}
+${
+  // The frame that goes moves on even where the next one does not fade in.
+  moves
+    ? `  vec2 goes = (2.0 * texture(motion, motionUv.xy).ga - 1.0) * motionReach, comes = (2.0 * texture(motion, motionUv.zw).ga - 1.0) * motionReach;
+  if (motionMix.x > -0.5) at0 += vec4(-goes * motionMix.x, comes * (1.0 - motionMix.x));${both ? "\n  if (min(motionMix.x, motionMix.y) > -0.5) at1 += vec4(-goes * motionMix.y, comes * (1.0 - motionMix.y));" : ""}`
+    : ""
+}
 ${used
   .map((t, i) =>
     drawn(t, i)

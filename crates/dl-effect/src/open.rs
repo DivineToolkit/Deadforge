@@ -16,8 +16,8 @@ use crate::decal::{self, Marks};
 use crate::driving::Use;
 use crate::figure::{Dressed, Figure, Figures, Paints, Troupe};
 use crate::info::{
-    Blend, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Origin, Outline, Part, PartList, PartState, PointUse, Probe, Refract, Relief,
-    Renderer, SoftEdges, Surface, Table, TableState, Texture, TextureUse,
+    Blend, Child, Counts, Decal, Draws, EffectInfo, JointInfo, Lowered, Member, Motion, Origin, Outline, Part, PartList, PartState, PointUse, Probe, Refract,
+    Relief, Renderer, SoftEdges, Surface, Table, TableState, Texture, TextureUse,
 };
 use crate::order::{Features, Flags, MEASURED_IN, SHADERS_BEFORE};
 use crate::paint::{is_translucent, named, Paint};
@@ -133,6 +133,9 @@ fn uncompared<'a, S: Iterator<Item = &'a Surface>>(surfaces: impl Fn() -> S, in_
     there.into_iter().filter(|(there, _)| *there).map(|(_, why)| why)
 }
 
+/// Of a texture that is left out.
+pub(crate) const MOVES_NOT: &str = "a texture that moves its pictures or holds light worked out before is not used";
+
 /// `number` is the system's place among those that play together, `first` what its renderers' numbers begin with.
 fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: usize, first: usize) -> Opened {
     let clothless: Vec<usize> = program.models().into_iter().filter(|(_, s)| s.cloth && !stock.may_have_cloth(s)).map(|(i, _)| i).collect();
@@ -156,6 +159,10 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             };
             Some(Relief { texture, strength: m.strength })
         });
+        // It moves the first two that have a sheet; here only plain ones.
+        let sheeted = |t: &TextureUse| t.texture.and_then(|i| stock.textures.list.get(i)).is_some_and(|t| t.sequences > 0);
+        let is_plain = !r.textures.iter().take(2).any(|t| t.kind != 0 && sheeted(t));
+        let motion = d.settings.motion.as_ref().filter(|_| rows > 0 && is_plain).and_then(|m| stock.textures.motion(&m.texture, &r, &mut faults));
         let features = Features::of(&now, d.index, d.strip.is_some(), d.blend());
         let flags = Flags::of(&now, d.index, d.settings.crops, d.settings.feathering != Feathering::Off);
         let refraction = d.settings.refraction;
@@ -169,6 +176,12 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
             judge_drawing(p, &d, program);
             if relief.is_some() && lit {
                 lower(p, PartState::About, "how the light falls on its relief is only about right".into());
+            }
+            if d.settings.motion.is_some() && rows > 0 && !is_plain {
+                lower(p, PartState::About, MOVES_NOT.into());
+            }
+            if d.settings.motion.is_some() {
+                lower(p, PartState::Unsure, "how its texture of motion moves its pictures between two frames was not compared with the game".into());
             }
             if d.settings.reverse_depth_test {
                 lower(p, PartState::Unsure, "it shows only where something solid stands before it".into());
@@ -195,7 +208,7 @@ fn open(file: &ParticleFile, program: &Program, stock: &mut Stock<'_>, number: u
         if pull != 0.0 {
             props.pulls.insert(d.index, pull);
         }
-        renderers.push(Renderer { index: first + r.index, system: number, features, flags, lit, glow, relief, refract, as_stored, pull, ..r });
+        renderers.push(Renderer { index: first + r.index, system: number, features, flags, lit, glow, relief, motion, refract, as_stored, pull, ..r });
     }
     let waits = renderers.len() == 1 || renderers.iter().all(|r| r.blend == Blend::Add);
     renderers.iter_mut().for_each(|r| r.late = waits && !r.strip.is_some_and(|s| s.along));
@@ -368,6 +381,7 @@ pub(crate) const PLAIN: Renderer = Renderer {
     fade_dot: [1.0, 2.0],
     textures: Vec::new(),
     relief: None,
+    motion: None,
     refract: None,
     as_stored: false,
     outline: None,
@@ -1144,6 +1158,13 @@ impl Textures<'_> {
         None
     }
 
+    fn motion(&mut self, name: &str, drawn: &Renderer, gone: &mut Vec<String>) -> Option<Motion> {
+        let texture = self.usable(name, gone)?;
+        let base = self.list.get(drawn.textures.first()?.texture?)?;
+        let far = self.files.read(&compiled(name)).and_then(|b| texture::reach(&b)).unwrap_or(0.0);
+        Some(Motion { texture, reach: [base.width, base.height].map(|v| far / v.max(1) as f32) })
+    }
+
     fn gradient(&mut self, row: &Row) -> usize {
         let picture = Picture::Gradient(row.clone());
         if let Some(i) = self.pictures.iter().position(|p| *p == picture) {
@@ -1218,6 +1239,7 @@ fn renderer(d: &Drawer, textures: &mut Textures<'_>, faults: &mut Vec<String>) -
         fade_dot: [s.start_fade_dot, s.end_fade_dot],
         textures: uses,
         relief: None,
+        motion: None,
         refract: None,
         as_stored: false,
         outline: s.outline.map(|o| Outline { color: o.color, alpha: o.alpha, start0: o.start0, start1: o.start1, end0: o.end0, end1: o.end1 }),

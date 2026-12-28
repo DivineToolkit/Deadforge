@@ -14,7 +14,7 @@ const camera = { clip: ONE, eye: [-1000, 0, 0], forward: [1, 0, 0], up: [0, 0, 1
 const none0 = [0, 0, 0, 0, 0, 0, 0];
 const seeds = [4574.431, 5657.411, 1231.6704, 1542.8706, 2969.8618, 1944.3452, 2704.2253, 1.347, 1718.4362, 1271.8901];
 /** `look`: `by` of each texture, `kinds`, and the cut. */
-const looks = (layers, { by = [], kinds = [], cut = null, crops = true, relief = null } = {}) => ({ textures: Array.from({ length: layers }, (_, i) => ({ kind: kinds[i] ?? 0, by: by[i] ?? none0, seeds })), cut, crops, relief });
+const looks = (layers, { by = [], kinds = [], cut = null, crops = true, relief = null, motion = null } = {}) => ({ textures: Array.from({ length: layers }, (_, i) => ({ kind: kinds[i] ?? 0, by: by[i] ?? none0, seeds })), cut, crops, relief, motion });
 const vertex = ({ aRandom = 0, age = 0, ...over } = {}, layers = 1, look = {}) => {
   const none = {};
   for (let i = 0; i < layers; i++) Object.assign(none, { [`hasSheet${i}`]: false, [`place${i}`]: [1, 1, 0, 0], [`turn${i}`]: 0, [`scatter${i}`]: false });
@@ -130,6 +130,20 @@ test("a map of normals lies whole on the quad, or shows the frame of its own she
   near(bumped({ ...own, hasSheet0: true, sheet0: sheet, turn0: 2, age: 0.3 }).reliefUv, vertex({ hasSheet0: true, sheet0: sheet, turn0: 2, age: 0.3 }).uv0, "at the base texture's pace");
 });
 
+test("a texture of motion lies where the first does, in the frames of its own sheet", () => {
+  const on = { hasSheet0: true, sheet0: sheet, age: 0.6, place0: [2, 1, 0.25, 0] };
+  const moved = (over = {}) => vertex({ ...on, hasMotionSheet: true, motionSheet: sheet, ...over }, 1, { motion: true });
+  const same = moved();
+  near(same.motionUv, same.uv0);
+  const turned = moved({ turn0: 2, age: 0.3 });
+  near(turned.motionUv, turned.uv0, "at the first one's pace");
+  near(moved({ hasMotionSheet: false, corner: [1, 0] }).motionUv.slice(0, 2), moved({ hasMotionSheet: false, corner: [1, 0] }).motionUv.slice(2), "whole without a sheet");
+  const still = moved({ sheetBlend: false }), blends = moved({ sheetBlend: true });
+  near([still.mix0, ...still.motionMix], [0, blends.mix0, -1], "it moves on where frames do not blend");
+  assert.ok(blends.mix0 > 0);
+  near(vertex({ ...on, hasSheet1: true, sheet1: sheet, hasMotionSheet: false, sheetBlend: true }, 2, { motion: true }).motionMix, [blends.mix0, blends.mix0]);
+});
+
 test("a sheet of a texture over the first goes by the second sequence number", () => {
   const on = { hasSheet1: true, sheet1: sheet };
   near(vertex({ ...on, sequence: [0, 1] }, 2).uv1.slice(0, 2), [1, 0.5]);
@@ -146,7 +160,7 @@ const pixel = (textures, over = {}, blend = "alpha", cut = null, strip = false, 
   const each = {};
   textures.forEach((_, i) => Object.assign(each, { [`map${i}`]: () => [P, C][i], [`uv${i}`]: [0.5, 0.5, 0.5, 0.5], [`mix${i}`]: 0, [`amount${i}`]: 1, [`zoom${i}`]: 0, [`distort${i}`]: 0 }));
   // In place of the lamps: how it faces.
-  const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, relief: over.relief, refract: over.refract, outline: over.lined, soft_edges: over.soft }, strip, area);
+  const text = spriteFragment({ textures: textures.map((t) => ({ ...plain, ...t })), blend, blend_frames: false, cut, motion: over.motion, relief: over.relief, refract: over.refract, outline: over.lined, soft_edges: over.soft }, strip, area);
   return run(text.replace(LAMPS, "vec3 lamps(vec3 at, vec3 n) { return n; }"), {
     light: [1, 1, 1], selfIllum: 1, diffuse: 0, overbright: 1, addSelf: 0, desaturation: 0, hsv: [0, 0, 0], blendMode: BLEND[blend], alphaWindow: [0, 1], tint: [1, 1, 1, 1], part: 0, gl_FragCoord: [0, 0, 0.5, 0.5], ...each, ...over,
   });
@@ -175,6 +189,23 @@ test("what bends shows what is behind it, never its own texture", () => {
   near(twice({ tint: [1, 1, 1, 0.001] }), [0.5, 0.5, 0.5003, 1], "a faint edge leaves the picture as it is");
   near(twice({ overbright: 1.5 }), [1.5 * (x + even(1.5)), 1.5 * (0.4 - even(2.5)), 1.5].map((c) => P[3] * (c - 0.5) + 0.5).map((c) => Math.min(c, 1)).concat(1));
   near(twice({}, true), [x + even(1.5), 0.4 - even(2.5), 1, 1], "one that covers all shows the picture itself");
+});
+
+test("between two frames both are moved towards each other", () => {
+  // The picture shows its own place; what moves points right and down in the first frame, left in the second.
+  const motion = ([u]) => (u < 0.5 ? [0, 1, 0, 0.75] : [1, 0, 1, 0.5]);
+  const moves = { map0: ([u, v]) => [u, v, 0, 1], uv0: [0.25, 0.5, 0.75, 0.5], motion, motionUv: [0, 0, 1, 0], motionReach: [0.2, 0.1] };
+  const look = (mix0, over = {}, layers = [{}]) => pixel(layers, { ...moves, mix0, motionMix: [mix0, -1], ...over }).shown.slice(0, 2);
+  near(look(0), [0.25, 0.5], "the first frame alone lies still");
+  near(look(1), [0.75, 0.5]);
+  near(look(0.25), [0.75 * (0.25 - 0.2 * 0.25) + 0.25 * (0.75 - 0.2 * 0.75), 0.75 * (0.5 - 0.05 * 0.25) + 0.25 * 0.5]);
+  near(look(0.5, { motionReach: [-0.2, 0] }), [0.5 * (0.25 + 0.1) + 0.5 * (0.75 + 0.1), 0.5], "it can go the other way");
+  near(look(0, { motionMix: [0.5, -1] }), [0.25 - 0.2 * 0.5, 0.5 - 0.05 * 0.5], "frames that do not blend move all the same");
+  // The second alone is seen.
+  const second = (motionMix) => look(0, { amount0: 0, map1: moves.map0, uv1: moves.uv0, mix1: 0.5, motionMix }, [{}, {}]);
+  near(second([0.25, 0.5]), [0.5 * (0.25 - 0.2 * 0.5) + 0.5 * (0.75 - 0.2 * 0.5), 0.5 * (0.5 - 0.05 * 0.5) + 0.5 * 0.5], "the same way, by its own share");
+  near(second([0.25, -1]), [0.5, 0.5], "one without a sheet lies still");
+  near(second([-1, 0.5]), [0.5, 0.5], "only with the first");
 });
 
 test("what bends marks how near it is, at fewer pixels the clearer it is", () => {

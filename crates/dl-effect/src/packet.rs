@@ -26,12 +26,12 @@
 //! Texture: magic, 1 for half floats, width, height, mips, number of sheet sequences; per sequence four rows of 256
 //! four-float texels (blend at the slot's start and end, clamp, total time; crop; first rect; second rect); then the mips.
 
-pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXD");
+pub const FRAMES: u32 = u32::from_le_bytes(*b"DFXE");
 pub const TEXTURE: u32 = u32::from_le_bytes(*b"DFT1");
 pub const MODEL: u32 = u32::from_le_bytes(*b"DFM3");
 pub const MOTION: u32 = u32::from_le_bytes(*b"DFH1");
 /// Floats a batch holds for its renderer.
-pub const PARAMS: usize = 22;
+pub const PARAMS: usize = 24;
 /// Floats a batch holds for each texture.
 pub const TEXTURE_PARAMS: usize = 8;
 /// Floats that a surface has for one piece or one cable.

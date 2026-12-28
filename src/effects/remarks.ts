@@ -45,6 +45,7 @@ export const RULES: Rule[] = [
   [/only where something solid/, "maybe", "It shows only behind something solid, such as a wall or a hero. Where nothing stands in front of it here, you do not see it."],
   [/the light style by which it flickers could/, "light", "Its light flickers in the game. Here it shines evenly."],
   [/moves its pictures or holds light/, "differs", "Its pictures change less smoothly here than in the game, or lack some of their light."],
+  [/texture of motion moves/, "maybe", "How its pictures move into each other was not compared with the game."],
   [OUTLINE, "maybe", "Its outline was not compared with the game."],
   [/texture of details is read|surface shakes is read/, "maybe", "Its fine surface pattern or its shaking was not compared with the game."],
   [/put in order by the box/, "maybe", "Where its model is seen through, another layer may lie on top once the model moves."],

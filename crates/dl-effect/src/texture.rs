@@ -1,6 +1,6 @@
 //! Textures and their sheets for the graphics card.
 
-use s2_texture::{Pixels, Sequence, Texture, SHEET_SLOTS};
+use s2_texture::{ExtraKind, Pixels, Sequence, Texture, SHEET_SLOTS};
 
 use crate::packet::{put_f32s, put_u32, TEXTURE};
 use crate::paint::linear;
@@ -26,6 +26,13 @@ pub(crate) fn check(bytes: &[u8]) -> Result<Look, String> {
         Some(Ok(s)) => Ok(Look { sequences: s.sequences.len(), frames: s.sequences.iter().map(|s| s.frames.len()).sum(), ..look }),
         Some(Err(_)) => Err("its sprite sheet cannot be read".into()),
     }
+}
+
+/// How far a texture of motion moves another, in that one's pixels.
+pub(crate) fn reach(bytes: &[u8]) -> Result<f32, String> {
+    let t = Texture::parse(bytes).map_err(|e| e.to_string())?;
+    let stored = t.extra(ExtraKind::FILL_TO_POWER_OF_TWO).and_then(|b| b.get(6..8)?.try_into().ok());
+    Ok(stored.map_or(0.0, |b| i16::from_le_bytes(b).into()))
 }
 
 /// How long each sequence of its sheet takes, empty without one; `None` when it cannot be read.

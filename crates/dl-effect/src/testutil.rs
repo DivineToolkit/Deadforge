@@ -87,16 +87,29 @@ pub fn texture() -> Vec<u8> {
 
 /// One texel with a sheet whose sequences, without frames, take these times.
 pub fn sheet(times: &[f32]) -> Vec<u8> {
-    let words = |v: &[u32]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
     let sequences = times.iter().flat_map(|t| [0, 0, 0, 0, t.to_bits(), 0, 0, 0]);
     let sheet: Vec<u32> = [1, times.len() as u32].into_iter().chain(sequences).collect();
+    texel(2, &words(&sheet))
+}
+
+/// One texel that moves another texture by so many pixels.
+pub fn moving(pixels: i16) -> Vec<u8> {
+    texel(3, &[&[0, 0, 1, 0, 1, 0][..], &pixels.to_le_bytes()].concat())
+}
+
+fn words(v: &[u32]) -> Vec<u8> {
+    v.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// One texel with a piece of extra data of this kind.
+fn texel(kind: u32, extra: &[u8]) -> Vec<u8> {
     // The version, the flags and the reflectivity; then the size, the format and the number of mips.
     let mut data = [&1u16.to_le_bytes()[..], &[0; 18]].concat();
     data.extend([1u16; 3].iter().flat_map(|v| v.to_le_bytes()));
     data.extend([4, 1, 0, 0, 0, 0]);
-    // One piece of extra data right after its entry.
-    data.extend(words(&[8, 1, 2, 8, sheet.len() as u32 * 4]));
-    data.extend(words(&sheet));
+    // The extra data comes right after its entry.
+    data.extend(words(&[8, 1, kind, 8, extra.len() as u32]));
+    data.extend(extra);
     let mut buf = ResourceBuf::new(1);
     buf.push(FourCC::DATA, data).unwrap();
     buf.set_tail(vec![255; 4]);

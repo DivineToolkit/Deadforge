@@ -544,6 +544,7 @@ export type ModelEntry = { path: string; size: number };
 export type ModelOutline = { solid: boolean; width: number; tint: [number, number, number]; painted: number };
 export type ModelReplaced = { dropped: Dropped[] } & ModelEditInfo;
 export type ModelStats = { vertices: number; triangles: number; bones: number; materials: number; clips: number };
+export type Motion = { texture: number; reach: [number, number] };
 export type NeedView = {
   point: number;
   is_open: boolean;
@@ -805,6 +806,7 @@ export type Renderer = {
   fade_dot: [number, number];
   textures: TextureUse[];
   relief: Relief | null;
+  motion: Motion | null;
   refract: Refract | null;
   as_stored: boolean;
   outline: Outline | null;

@@ -57,6 +57,18 @@ test("a map of normals is no colour, and one that did not arrive leaves the spri
   assert.doesNotMatch(flat.mesh.material.fragmentShader + flat.mesh.material.vertexShader, /relief/);
 });
 
+test("a texture of motion is read as numbers, and its reach goes by the frame's values", () => {
+  const up = new Uploads([picture(), picture({ sequences: 1, data: new Float32Array(256 * 16) }), null]);
+  const [moved, still] = [1, 2].map((texture) => new Layer(renderer({ blend_frames: true, motion: { texture, reach: [0.5, -0.25] } }), up));
+  const u = uniforms(moved);
+  assert.deepEqual([u.motion.value.colorSpace, u.hasMotionSheet.value], [THREE.NoColorSpace, true]);
+  const params = { ...Object.fromEntries(PARAMS.map((p) => [p, 0])), motionU: 2, motionV: 4 };
+  for (const l of [moved, still]) l.show({ renderer: 0, params, textures: new Float32Array(8), layout: SPRITE, strip: null, count: 0, floats: new Float32Array(), bytes: new Uint8Array() });
+  assert.deepEqual(u.motionReach.value.toArray(), [1, -1]);
+  assert.match(moved.mesh.material.fragmentShader, /motionReach/);
+  assert.doesNotMatch(still.mesh.material.fragmentShader + still.mesh.material.vertexShader, /motion/);
+});
+
 test("all that bend the picture share one copy of it, as it is before the first that draws", () => {
   const behind = new Behind();
   const [layer, second, empty] = [0, 1, 2].map(() => new Layer(renderer({ refract: { solid: false }, as_stored: true }), new Uploads([picture()]), undefined, behind));

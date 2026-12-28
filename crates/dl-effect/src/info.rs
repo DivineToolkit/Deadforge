@@ -82,6 +82,15 @@ pub struct Relief {
     pub strength: f32,
 }
 
+/// Between two frames of a sheet it moves the first two textures.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Motion {
+    /// Index into [`EffectInfo::textures`].
+    pub texture: usize,
+    /// How far at most, in widths and heights of the first texture, before the values of a frame.
+    pub reach: [f32; 2],
+}
+
 /// It shows what is behind it, shifted by its textures; they are not seen themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Refract {
@@ -308,6 +317,8 @@ pub struct Renderer {
     pub textures: Vec<TextureUse>,
     /// With it no colour is added of the sprite itself.
     pub relief: Option<Relief>,
+    /// `None` where no two frames are blended.
+    pub motion: Option<Motion>,
     pub refract: Option<Refract>,
     /// Its textures are read as they are stored, never as sRGB.
     pub as_stored: bool,

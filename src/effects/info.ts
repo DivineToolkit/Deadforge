@@ -37,6 +37,8 @@ export type TextureUse = {
 };
 /** A map of normals: it bends the light on a sprite. */
 export type Relief = { texture: number; strength: number };
+/** Between two frames of a sheet it moves the first two textures; `reach` is how far at most, in widths and heights of the first. */
+export type Motion = { texture: number; reach: [number, number] };
 /** It shows what is behind it, shifted by its textures; `solid` covers that wholly. */
 export type Refract = { solid: boolean };
 /** A band of the texture's alpha in one colour, linear; it comes in from `start0` to `start1` and goes from `end0` to `end1`. */
@@ -84,6 +86,8 @@ export type RendererInfo = {
   textures: TextureUse[];
   /** With it no colour is added of the sprite itself. */
   relief: Relief | null;
+  /** Null where no two frames are blended. */
+  motion: Motion | null;
   refract: Refract | null;
   /** Its textures are read as they are stored, never as sRGB. */
   as_stored: boolean;

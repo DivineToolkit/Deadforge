@@ -462,9 +462,7 @@ fn reason(r: &engine::Reason) -> String {
         engine::Reason::Dropped => "the game drops it when it loads the file".into(),
         engine::Reason::SheetTimes => "how long the pictures of a texture play could not be read, so what should live that long keeps the life it had".into(),
         engine::Reason::LightStyle => "the light style by which it flickers could not be read, so it shines evenly".into(),
-        engine::Reason::Field { field } if field.ends_with(".m_nTextureType") => {
-            "a texture that moves its pictures or holds light worked out before is not used".into()
-        }
+        engine::Reason::Field { field } if field.ends_with(".m_nTextureType") => crate::open::MOVES_NOT.into(),
         r => r.to_string(),
     }
 }
@@ -1153,6 +1151,8 @@ fn params(p: &SpriteParams) -> [f32; PARAMS] {
         p.hsv_shift[0],
         p.hsv_shift[1],
         p.hsv_shift[2],
+        p.motion_scale[0],
+        p.motion_scale[1],
         p.refract_amount,
     ]
 }
@@ -1338,7 +1338,8 @@ mod tests {
         params.alpha_to_one = 17.0;
         params.alpha_softness = 18.0;
         params.hsv_shift = [19.0, 20.0, 21.0];
-        params.refract_amount = 22.0;
+        params.motion_scale = [22.0, 23.0];
+        params.refract_amount = 24.0;
         let mut texture = TextureParams::default();
         (texture.blend, texture.scale, texture.offset) = (1.0, [2.0, 3.0], [4.0, 5.0]);
         (texture.rotation, texture.zoom, texture.distortion) = (6.0, 7.0, 8.0);
@@ -1399,7 +1400,7 @@ mod tests {
         f.add(&Head { tick: 0, seconds: 0.0, alive: &[0], ended: false, broken: 0, sort: [0.0; 4] }, |_| 0);
         f.add(&Head { tick: 1, seconds: 0.5, alive: &[1, 2], ended: true, broken: 5, sort: [1.0, 2.0, 3.0, -4.0] }, |o| drawn.write(4, o));
         let bytes = f.finish(false);
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v13.bin");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/packet-v14.bin");
         if std::env::var_os("DL_EFFECT_WRITE").is_some() {
             std::fs::create_dir_all(concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures")).unwrap();
             std::fs::write(path, &bytes).unwrap();

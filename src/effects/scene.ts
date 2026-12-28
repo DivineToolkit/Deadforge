@@ -327,6 +327,11 @@ export class Layer {
       const sheet = uploads.sheet(info.relief.texture);
       Object.assign(uniforms, { relief: { value: bumps }, reliefStrength: { value: info.relief.strength }, reliefSheet: { value: sheet }, hasReliefSheet: { value: sheet != null } });
     }
+    const moves = info.motion && uploads.picture(info.motion.texture, false, uses[0]?.clamp ?? false);
+    if (info.motion && moves) {
+      const sheet = uploads.sheet(info.motion.texture);
+      Object.assign(uniforms, { motion: { value: moves }, motionReach: { value: new THREE.Vector2() }, motionSheet: { value: sheet }, hasMotionSheet: { value: sheet != null } });
+    }
     if (info.outline) {
       const { color, alpha, start0, start1, end0, end1 } = info.outline;
       Object.assign(uniforms, { outline: { value: new THREE.Vector4(...color, alpha) }, band: { value: new THREE.Vector4(start0, start1, end0, end1) } });
@@ -334,7 +339,7 @@ export class Layer {
     if (info.soft_edges) uniforms.softEdge = { value: new THREE.Vector2(info.soft_edges.end, info.soft_edges.start) };
     if (splits(info)) Object.assign(uniforms, behind.parts);
     if (info.refract) Object.assign(uniforms, { behind: behind.copy, bending: behind.bending, pixel: behind.pixel, bends: { value: 0 } });
-    const look = { ...info, textures: uses, relief: bumps && info.relief };
+    const look = { ...info, textures: uses, relief: bumps && info.relief, motion: moves && info.motion };
     // A texture that did not arrive draws nothing for its entry.
     const drawn = { ...look, textures: uses.map((u, i) => ({ ...u, texture: uniforms[`map${i}`].value ? u.texture : null })) };
     const mod2x = info.blend === "mod2x";
@@ -409,6 +414,8 @@ export class Layer {
     u.alphaWindow.value.set(p.alphaToZero, p.alphaToOne);
     u.hsv.value.set(p.hue, p.saturation, p.value);
     for (const k of ["selfIllum", "diffuse", "overbright", "addSelf", "desaturation", "depthBias"] as const) u[k].value = p[k];
+    const reach = this.info.motion?.reach;
+    if (reach) u.motionReach?.value.set(reach[0] * p.motionU, reach[1] * p.motionV);
     if (this.info.refract) u.bends.value = p.bends;
     for (let i = 0; i < Math.min(MAX_TEXTURES, this.info.textures.length); i++) {
       const [amount, su, sv, ou, ov, turn, zoom, distort] = batch.textures.subarray(i * 8, i * 8 + 8);
