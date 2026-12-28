@@ -62,7 +62,7 @@ mod tests {
         for l in include_str!("starters.txt").lines().filter(|l| !l.starts_with('#')) {
             assert!(line(l).is_some(), "{l}");
         }
-        assert_eq!(ALL.values().filter(|s| **s == Starter::None).count(), 1952);
+        assert_eq!(ALL.values().filter(|s| **s == Starter::None).count(), 1968);
         for (from, s) in ALL.iter() {
             let mut at = s;
             for _ in 0..super::super::STEPS {
