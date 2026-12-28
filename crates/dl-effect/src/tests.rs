@@ -738,7 +738,7 @@ fn an_effect_of_a_newer_game_says_so() {
 }
 
 #[test]
-fn a_bolt_that_bends_is_told() {
+fn a_bolt_bends_as_in_the_game() {
     let said = |more: Vec<(&'static str, Node)>| {
         let mut members = burst(1, GLOW);
         members.push(("m_PreEmissionOperators", arr(vec![class("C_OP_LightningSnapshotGenerator", more)])));
@@ -746,11 +746,9 @@ fn a_bolt_that_bends_is_told() {
         (part.state, part.reasons)
     };
     let path = |more| vec![("m_PathParams", obj(more))];
-    let bent = (PartState::About, vec!["the path its bolt takes is bent or moved, and here it runs straight from end to end".to_owned()]);
-    assert_eq!(said(vec![]), (PartState::Exact, vec![]));
-    assert_eq!(said(path(vec![("m_flBulge", num(2.0))])), bent);
-    assert_eq!(said(vec![("m_bSaveOffset", yes())]), bent);
-    assert!(!crate::sim::bends_bolt("m_PathParams.m_nStartControlPointNumber = -1"), "a point that cannot be");
+    for more in [vec![], path(vec![("m_flBulge", num(2.0))]), vec![("m_bSaveOffset", yes())]] {
+        assert_eq!(said(more.clone()), (PartState::Exact, vec![]), "{}", more.len());
+    }
 }
 
 #[test]

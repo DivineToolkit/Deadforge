@@ -465,14 +465,8 @@ fn reason(r: &engine::Reason) -> String {
         engine::Reason::Field { field } if field.ends_with(".m_nTextureType") => {
             "a texture that moves its pictures or holds light worked out before is not used".into()
         }
-        engine::Reason::Field { field } if bends_bolt(field) => "the path its bolt takes is bent or moved, and here it runs straight from end to end".into(),
         r => r.to_string(),
     }
-}
-
-/// Whether the field is one that only lightning leaves unread; one with ` = ` names a point that cannot be.
-pub(crate) fn bends_bolt(field: &str) -> bool {
-    field == "m_bSaveOffset" || field.starts_with("m_PathParams") && !field.contains(" = ")
 }
 
 fn name(l: List) -> &'static str {
