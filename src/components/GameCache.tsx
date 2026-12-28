@@ -2,7 +2,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Images, Rocket, X, Zap } from "lucide-react";
 import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
-import { cardTitle, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
+import { canContinue, cardTitle, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
 import { grouped } from "../lib/numbers";
 
 /** Some room has to stay on the drive. */
@@ -121,7 +121,7 @@ export function CacheSettings() {
                 Pause
               </button>
             ) : (
-              (left || info.error) && (
+              canContinue(info) && (
                 <button className="primary" disabled={busy} onClick={() => wait(() => startCache())}>
                   Continue
                 </button>

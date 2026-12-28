@@ -128,6 +128,20 @@ struct Config {
     /// The user paused it: it goes on only when asked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     paused: bool,
+    /// What was done, and of how many, when it was paused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    counted: Option<(usize, usize)>,
+}
+
+impl Config {
+    fn pause(&mut self, (done, total): (usize, usize)) {
+        self.paused = true;
+        self.counted = (total > 0).then_some((done, total));
+    }
+    fn go_on(&mut self) {
+        self.paused = false;
+        self.counted = None;
+    }
 }
 
 pub struct Cache {
@@ -392,9 +406,8 @@ impl Cache {
     pub fn info(&self, game: bool) -> CacheInfo {
         let dir = self.dir();
         let mode = self.config().mode;
+        let (done, total) = self.counts();
         let speed = *held(&self.speed);
-        // After a delete the workers may still be ending.
-        let count = |n: &AtomicUsize| if mode == Some(CacheMode::Off) { 0 } else { n.load(Relaxed) };
         CacheInfo {
             mode,
             bytes: store::size(&dir),
@@ -402,12 +415,23 @@ impl Cache {
             folder: dir.display().to_string(),
             game,
             running: *held(&self.running),
-            done: count(&self.done),
-            total: count(&self.total),
+            done,
+            total,
             time: speed.time,
             a_minute: speed.a_minute,
             busy: speed.busy,
             error: held(&self.error).clone(),
+        }
+    }
+
+    /// How many are done, and of how many. 0 of 0 until they are counted.
+    fn counts(&self) -> (usize, usize) {
+        let config = self.config();
+        match self.total.load(Relaxed) {
+            // After a delete the workers may still be ending.
+            _ if config.mode == Some(CacheMode::Off) => (0, 0),
+            0 => config.counted.unwrap_or_default(),
+            total => (self.done.load(Relaxed), total),
         }
     }
 
@@ -596,12 +620,14 @@ impl Cache {
         let left = || self.total.load(Relaxed) == 0 || !self.all_done();
         // Before the wait: the app may be closed during it.
         if ran && left() {
-            drop(self.set_config(|c| c.paused = true));
+            let counts = self.counts();
+            drop(self.set_config(|c| c.pause(counts)));
         }
         self.halt();
         // The last piece may have been made meanwhile, or the write failed.
         if ran && self.all().is_some() && self.is_paused() != left() {
-            self.set_config(|c| c.paused = left())?;
+            let counts = self.counts();
+            self.set_config(|c| if left() { c.pause(counts) } else { c.go_on() })?;
         }
         Ok(())
     }
@@ -625,7 +651,7 @@ impl Cache {
     pub fn start<E: From<CacheError>>(self: &Arc<Self>, open: impl FnOnce() -> Result<Arc<Layers>, E>) -> Result<Option<Filling>, E> {
         let Some(all) = self.all() else { return Ok(None) };
         if self.is_paused() {
-            self.set_config(|c| c.paused = false)?;
+            self.set_config(Config::go_on)?;
         }
         let Some(running) = self.begin() else { return Ok(None) };
         let game = open()?;
@@ -684,7 +710,7 @@ impl Cache {
         self.wipe()?;
         self.set_config(|c| {
             c.mode = Some(CacheMode::Off);
-            c.paused = false;
+            c.go_on();
         })
     }
 
@@ -694,8 +720,16 @@ impl Cache {
             return Err(CacheError::NoFolder);
         }
         self.halt();
+        let (_, total) = self.counts();
         self.wipe()?;
-        self.set_config(|c| c.folder = folder.map(|f| f.join("Deadforge")))
+        // All of it is to be made again there.
+        if !*held(&self.running) {
+            self.total.store(total, Relaxed);
+        }
+        self.set_config(|c| {
+            c.folder = folder.map(|f| f.join("Deadforge"));
+            c.counted = c.counted.map(|(_, total)| (0, total));
+        })
     }
 
     /// What is missing or old: pictures, models to draw, and models to keep ready.

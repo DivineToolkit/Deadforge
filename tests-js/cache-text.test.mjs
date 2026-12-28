@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cardTitle, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
+import { canContinue, cardTitle, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
 
 const info = (more) => ({ mode: "all", folder: "C:\\x", bytes: 5, free: null, game: true, running: false, done: 0, total: 0, time: null, a_minute: null, busy: false, error: null, ...more });
 const half = { done: 500, total: 999 };
@@ -23,6 +23,21 @@ test("a preload that is not finished stays in the sidebar with how far it got", 
   assert.deepEqual(line({}), ["Preload paused", 50]);
   assert.deepEqual(line({ error: "the drive is full" }), ["Preload stopped", 50]);
   assert.match(sidebarLine(info(half), null).title, /500 of 999 done\. Click to continue/);
+});
+
+test("the card says that it is preloaded only when all is known to be done", () => {
+  const card = (more) => [cardTitle(info(more), null), canContinue(info(more))];
+  assert.deepEqual(card(half), ["Paused", true]);
+  // The cache was moved: none of it is in the new folder.
+  assert.deepEqual(card({ done: 0, total: 999, bytes: 0 }), ["Paused", true]);
+  // The first seconds after a start.
+  for (const mode of ["all", "pictures"]) assert.deepEqual(card({ mode }), ["Not checked yet", true]);
+  assert.deepEqual(card({ error: "the drive is full" }), ["Stopped", true]);
+  assert.deepEqual(card({ error: "the drive is full", ...half }), ["Stopped", true]);
+  assert.deepEqual(card({ done: 999, total: 999 }), ["Everything is preloaded", false]);
+  assert.deepEqual(card({ mode: "pictures", done: 9, total: 9 }), ["Pictures are preloaded", false]);
+  assert.deepEqual(card({ running: true }), ["Preloading the game: 0%", false]);
+  assert.match(readFileSync(new URL("../src/components/GameCache.tsx", import.meta.url), "utf8"), /canContinue\(info\) && \(\s*<button className="primary"[^\n]*startCache\(\)/);
 });
 
 const running = (time, more) => info({ running: true, ...half, time: time && { least: time[0], most: time[1] }, ...more });

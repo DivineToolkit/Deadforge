@@ -9,6 +9,10 @@ export const percent = (i: CacheInfo) => (i.total ? Math.min(100, Math.floor((i.
 export const isOn = (i: CacheInfo) => i.mode === "all" || i.mode === "pictures";
 /** Some of it is still to be made. */
 export const isLeft = (i: CacheInfo) => i.total > 0 && i.done < i.total;
+/** Nobody has looked yet what is there. */
+const isUncounted = (i: CacheInfo) => !i.running && i.total === 0;
+/** Whether there is a Continue: not only when nothing is known to be left. */
+export const canContinue = (i: CacheInfo) => !i.running && (isLeft(i) || isUncounted(i) || !!i.error);
 
 const hours = (n: number) => (n === 1 ? "an hour" : `${n} hours`);
 /** Never more than it is. */
@@ -52,6 +56,7 @@ export function cardTitle(i: CacheInfo, doing: Doing): string {
   if (i.running) return `Preloading the game: ${percent(i)}%`;
   if (i.error) return "Stopped";
   if (isLeft(i)) return "Paused";
+  if (isUncounted(i)) return "Not checked yet";
   return i.mode === "all" ? "Everything is preloaded" : "Pictures are preloaded";
 }
 
