@@ -1429,6 +1429,7 @@ const FIRST: [Option<f32>; 3] = [Some(4.0), None, None];
 fn a_number_that_nothing_reads_need_not_be_known() {
     assert_eq!([&[0][..], &[1], &[0, 2]].map(|c| enough(reads(c), FIRST, vec![])), [true, false, false]);
     assert!(!enough(looks(&[1]), FIRST, vec![]), "all of it is read");
+    assert_eq!([-1, 3].map(|c| enough(reads(&[0, c]), FIRST, vec![])), [false; 2], "no number of the point");
     // Only the way it is turned, of which nothing is said.
     let mut turned = burst(1, GLOW);
     turned.retain(|(k, _)| *k != "m_Operators");
