@@ -9,11 +9,8 @@ import type { Doing } from "./cacheText";
 
 export type { CacheInfo, CacheMode };
 
-/** What each choice takes for the whole game, measured in December 2026. */
-export const NEEDS: Record<"pictures" | "all", { bytes: number; minutes: string }> = {
-  pictures: { bytes: 0.21e9, minutes: "15 minutes" },
-  all: { bytes: 2.2e9, minutes: "20 minutes" },
-};
+/** The bytes each choice takes for the whole game, measured in December 2026. */
+export const NEEDS: Record<"pictures" | "all", number> = { pictures: 0.21e9, all: 2.2e9 };
 export const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`);
 
 let info: CacheInfo | null = null;

@@ -123,6 +123,7 @@ export type CacheInfo = {
   running: boolean;
   done: number;
   total: number;
+  minutes: [number, number] | null;
   error: string | null;
 };
 export type CacheMode = "off" | "pictures" | "all";

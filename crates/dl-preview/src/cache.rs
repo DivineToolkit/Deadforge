@@ -12,7 +12,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dl_workspace::View;
 use s2_vpk::{Layers, Origin};
@@ -20,10 +20,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
 
+mod pace;
 mod priority;
 mod store;
 #[cfg(test)]
 mod tests;
+use pace::{Kinds, Pace, DRAWINGS, MODELS, PICTURES};
 use priority::Workers;
 use store::{Deps, Store, Writer};
 
@@ -137,6 +139,9 @@ pub struct Cache {
     workers: Workers,
     done: AtomicUsize,
     total: AtomicUsize,
+    /// Of the kinds, what this filling has made.
+    made: [AtomicUsize; 3],
+    minutes: Mutex<Option<[u32; 2]>>,
     error: Mutex<Option<String>>,
     /// Models still to be drawn (the window does that, it has the graphics card), and what the
     /// ones it is drawing were made from.
@@ -307,6 +312,8 @@ pub struct CacheInfo {
     running: bool,
     done: usize,
     total: usize,
+    /// The least and the most minutes it still takes; `null` when that is not known.
+    minutes: Option<[u32; 2]>,
     error: Option<String>,
 }
 
@@ -330,6 +337,8 @@ impl Cache {
             workers: Default::default(),
             done: Default::default(),
             total: Default::default(),
+            made: Default::default(),
+            minutes: Default::default(),
             error: Default::default(),
             to_draw: Default::default(),
             drawing: Default::default(),
@@ -377,6 +386,7 @@ impl Cache {
             running: *held(&self.running),
             done: count(&self.done),
             total: count(&self.total),
+            minutes: *held(&self.minutes),
             error: held(&self.error).clone(),
         }
     }
@@ -516,7 +526,8 @@ impl Cache {
         self.bell.notify_all();
     }
 
-    fn one_done(&self) {
+    fn one_done(&self, kind: usize) {
+        self.made[kind].fetch_add(1, Relaxed);
         self.done.fetch_add(1, Relaxed);
         if self.over() {
             self.bell.notify_all();
@@ -654,6 +665,8 @@ impl Cache {
         let every = l.top().entries().iter().map(|e| items_of(e.path(), all)).sum::<usize>();
         self.done.store(every - (pics.len() + draw.len() + models.len()), Relaxed);
         self.total.store(every, Relaxed);
+        self.made.iter().for_each(|m| m.store(0, Relaxed));
+        let todo: Kinds = [pics.len(), models.len(), draw.len()];
         // A model that is being made is drawn after that, from what was made: much quicker.
         let coming: HashSet<&String> = models.iter().collect();
         let (later, now): (Vec<_>, Vec<_>) = draw.into_iter().partition(|p| coming.contains(p));
@@ -667,7 +680,12 @@ impl Cache {
                 s.spawn(|| self.make(l, &pics, &models, &later, &next));
             }
             // Report while it works, and wait for the models the window draws.
-            s.spawn(|| loop {
+            let (mut pace, started) = (Pace::default(), Instant::now());
+            s.spawn(move || loop {
+                let made: Kinds = std::array::from_fn(|k| self.made[k].load(Relaxed));
+                if pace.look(started.elapsed(), made) {
+                    *held(&self.minutes) = pace.minutes(std::array::from_fn(|k| todo[k].saturating_sub(made[k])));
+                }
                 drop(self.bell.wait_timeout_while(held(&self.running), Duration::from_millis(400), |_| !self.over()));
                 self.tell(progress);
                 if self.over() {
@@ -702,7 +720,7 @@ impl Cache {
             }
             match made {
                 Ok(Err(e)) => self.fail(&e),
-                _ => self.one_done(),
+                _ => self.one_done(if model.is_some() { MODELS } else { PICTURES }),
             }
         }
     }
@@ -722,7 +740,7 @@ impl Cache {
                 s.glb(&src, 256).ok()
             }));
             let Some(deps) = src.deps() else {
-                self.one_done();
+                self.one_done(DRAWINGS);
                 continue;
             };
             if let Ok(Some(glb)) = glb {
@@ -750,7 +768,7 @@ impl Cache {
         if let Err(e) = self.put(format!("{DRAWING}{path}"), picture.as_bytes(), deps) {
             self.fail(&e);
         }
-        self.one_done();
+        self.one_done(DRAWINGS);
     }
 }
 
@@ -774,6 +792,7 @@ impl Drop for Running {
         let c = &self.0;
         held(&c.to_draw).clear();
         held(&c.drawing).clear();
+        *held(&c.minutes) = None;
         *held(&c.writer) = None;
         *held(&c.game) = None;
         *held(&c.running) = false;

@@ -2,10 +2,10 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Images, Rocket, X, Zap } from "lucide-react";
 import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
-import { cardTitle, isLeft, isOn, percent, sidebarLine } from "../lib/cacheText";
+import { cardTitle, isLeft, isOn, percent, sidebarLine, timeLeft } from "../lib/cacheText";
 
 /** Some room has to stay on the drive. */
-const fits = (i: CacheInfo, k: "pictures" | "all") => i.free == null || i.free + i.bytes > NEEDS[k].bytes + 1e9;
+const fits = (i: CacheInfo, k: "pictures" | "all") => i.free == null || i.free + i.bytes > NEEDS[k] + 1e9;
 
 function Choices({ info, pick }: { info: CacheInfo; pick: (k: "pictures" | "all") => void }) {
   const one = (k: "pictures" | "all", Icon: typeof Zap, title: string, text: string) => (
@@ -13,7 +13,7 @@ function Choices({ info, pick }: { info: CacheInfo; pick: (k: "pictures" | "all"
       <Icon size={20} />
       <b>{title}</b>
       <span>{text}</span>
-      <span className="gc-need">{fits(info, k) ? `${size(NEEDS[k].bytes)} · about ${NEEDS[k].minutes}` : `Needs ${size(NEEDS[k].bytes)}, not enough space`}</span>
+      <span className="gc-need">{fits(info, k) ? `${size(NEEDS[k])} on this drive` : `Needs ${size(NEEDS[k])}, not enough space`}</span>
     </button>
   );
   return (
@@ -49,7 +49,7 @@ export function CacheAsk() {
       <div className="welcome-card">
         <Rocket size={34} className="gc-icon" />
         <h1>Make everything load instantly?</h1>
-        <p className="muted">Deadforge can prepare the game's files once and keep them on this computer. It works in the background, so you can start right away.</p>
+        <p className="muted">Deadforge can prepare the game's files once and keep them on this computer. It works in the background, so you can start right away. How long it takes depends on this computer.</p>
         <Choices info={info} pick={(k) => void startCache(k)} />
         <Where info={info} />
         <button className="ghost" onClick={() => void startCache("off")}>
@@ -111,7 +111,7 @@ export function CacheSettings() {
             <div className="set-text">
               <b>{cardTitle(info, doing)}</b>
               <span>
-                {info.error ?? (info.running || left ? `${info.done.toLocaleString()} of ${info.total.toLocaleString()} done · ` : "Takes ") + size(info.bytes)}
+                {info.error ?? (info.running || left ? `${info.done.toLocaleString()} of ${info.total.toLocaleString()} done · ` : "Takes ") + size(info.bytes)}{doing === null && timeLeft(info) && ` · ${timeLeft(info)}`}
               </span>
             </div>
             {deleting ? null : info.running ? (
@@ -135,7 +135,7 @@ export function CacheSettings() {
             <div className="set-row">
               <div className="set-text">
                 <b>Preload the 3D models too</b>
-                <span>{fits(info, "all") ? `Takes about ${size(NEEDS.all.bytes)} in total.` : "Not enough free space on this drive."}</span>
+                <span>{fits(info, "all") ? `Takes about ${size(NEEDS.all)} in total.` : "Not enough free space on this drive."}</span>
               </div>
               <button disabled={busy || info.running || !fits(info, "all")} onClick={() => wait(() => startCache("all"))}>
                 Add models

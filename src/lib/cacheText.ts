@@ -9,6 +9,15 @@ export const isOn = (i: CacheInfo) => i.mode === "all" || i.mode === "pictures";
 /** Some of it is still to be made. */
 export const isLeft = (i: CacheInfo) => i.total > 0 && i.done < i.total;
 
+/** "about 25 to 35 minutes left"; empty when it is not known. */
+export function timeLeft(i: CacheInfo): string {
+  if (!i.running || !i.minutes) return "";
+  const [least, most] = i.minutes;
+  if (most <= 1) return "about a minute left";
+  const low = Math.max(1, least);
+  return `about ${low < most ? `${low} to ${most}` : most} minutes left`;
+}
+
 export function cardTitle(i: CacheInfo, doing: Doing): string {
   if (doing === "deleting") return "Deleting the preloaded files…";
   if (doing === "pausing") return "Pausing…";
@@ -24,5 +33,6 @@ export function sidebarLine(i: CacheInfo | null, doing: Doing): { label: string;
   if (!i || !isOn(i) || !isLeft(i)) return null;
   const label = i.running ? "Preloading game" : i.error ? "Preload stopped" : "Preload paused";
   const next = i.running ? "Click for settings." : "Click to continue it in Settings.";
-  return { label, percent: percent(i), title: `${label}: ${i.done.toLocaleString()} of ${i.total.toLocaleString()} done. ${next}` };
+  const time = doing ? "" : timeLeft(i);
+  return { label, percent: percent(i), title: `${label}: ${i.done.toLocaleString()} of ${i.total.toLocaleString()} done${time && `, ${time}`}. ${next}` };
 }
