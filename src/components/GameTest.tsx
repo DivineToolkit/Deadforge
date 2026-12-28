@@ -91,7 +91,7 @@ function Panel({ refresh = 0, bare = false }: Props) {
         text: `Exported ${r.path} (${fileCount(r.files)}, ${r.edited} edited, ${mb(r.bytes)}).${packNotes(r)} In Deadlock Mod Manager: Add Local Mod, drop this zip in, give it a name.`,
       });
     } catch (e) {
-      if (wasCancelled(e)) noted("export");
+      if (wasCancelled(e)) noted("export", "cancelled", e);
       else blame("export", e);
       setNote(wasCancelled(e) ? { ok: true, text: "Export cancelled.", brief: true } : { ok: false, text: String(e) });
     } finally {
@@ -108,7 +108,7 @@ function Panel({ refresh = 0, bare = false }: Props) {
       setNote({ ok: true, text: installedText(r, name) + (launch ? (r.launched ? " Starting Deadlock through Steam…" : " Could not start Steam: start Deadlock yourself.") : "") });
       void load();
     } catch (e) {
-      if (wasCancelled(e)) noted("test");
+      if (wasCancelled(e)) noted("test", "cancelled", e);
       else blame("test", e);
       setNote(wasCancelled(e) ? { ok: true, text: "Test in game cancelled.", brief: true } : { ok: false, text: String(e) });
     } finally {

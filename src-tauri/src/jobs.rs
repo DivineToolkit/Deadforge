@@ -348,12 +348,14 @@ pub async fn run<R: Runtime, T: Send + 'static>(
 ) -> Result<T, AppError> {
     let page = app.clone();
     let job = app.state::<Jobs>().start(kind, move |e| drop(page.emit("job", e)));
+    let id = job.id;
     run_blocking(move || {
         let made = work(&app.state::<AppState>(), &job);
         job.end(&made);
         made
     })
     .await
+    .map_err(|e| e.of_job(id))
 }
 
 #[cfg(test)]

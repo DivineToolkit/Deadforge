@@ -44,7 +44,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   const asked = useRef(latest()).current;
   const onScreen = useRef(active);
   // How a read ended while another page was open.
-  const unseen = useRef<"cancelled" | "failed" | null>(null);
+  const unseen = useRef<{ how: "cancelled" | "failed"; e: unknown } | null>(null);
   const mod = useRef(epoch);
   mod.current = epoch;
   const loadHeroes = async () => {
@@ -59,9 +59,9 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
       }
       const how = wasCancelled(e) ? "cancelled" : "failed";
       // The strip says it while the page is not there to.
-      if (onScreen.current) noted("animations", how);
+      if (onScreen.current) noted("animations", how, e);
       else {
-        unseen.current = how;
+        unseen.current = { how, e };
         if (how === "failed") blame("animations", e);
       }
       throw e;
@@ -155,7 +155,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
   useEffect(() => {
     onScreen.current = active;
     if (active && unseen.current) {
-      noted("animations", unseen.current);
+      noted("animations", unseen.current.how, unseen.current.e);
       unseen.current = null;
     }
     return () => void (onScreen.current = false);

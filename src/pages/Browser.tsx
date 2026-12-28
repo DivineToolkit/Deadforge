@@ -368,7 +368,7 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
       setStatus(`Extracted ${n} file(s) to ${out}`);
     } catch (e) {
       if (!wasCancelled(e)) return blame("extract", e), setStatus(`Error: ${e}`);
-      noted("extract");
+      noted("extract", "cancelled", e);
       setStatus(EXTRACT_CANCELLED);
     }
   }

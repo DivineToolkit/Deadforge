@@ -26,7 +26,7 @@ export async function toVpk(name: string, run: (output: string) => Promise<VpkOu
     return text;
   } catch (e) {
     if (kind === "pack" && empty(e)) {
-      noted(kind, "failed");
+      noted(kind, "failed", e);
       toast("Nothing to extract: the mod has no changes");
     }
     // The job strip says it was cancelled.

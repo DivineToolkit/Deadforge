@@ -174,7 +174,7 @@ export default function Extractor({ active }: { active: boolean }) {
     } catch (e) {
       // It says how many are done.
       if (!String(e).startsWith("Cancelled.")) return blame("extract", e), setErr(String(e));
-      noted("extract");
+      noted("extract", "cancelled", e);
       setStopped(String(e));
     } finally {
       setBusy(false);

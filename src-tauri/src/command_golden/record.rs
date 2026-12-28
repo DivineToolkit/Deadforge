@@ -202,7 +202,12 @@ impl<'a> Scenario<'a> {
                 out.insert("ok".into(), masked(&self.norm.value(v, &mut side), self.mask));
             }
             Reply::Err(v) => {
-                out.insert("err".into(), self.norm.value(v, &mut side));
+                // A job's number is no part of the answer: recordings stay comparable without it.
+                let mut said = v.clone();
+                if said.as_object_mut().is_some_and(|e| e.remove("job").is_some() && e.len() == 1) {
+                    said = said["message"].take();
+                }
+                out.insert("err".into(), self.norm.value(&said, &mut side));
             }
             Reply::Raw(b) => {
                 std::fs::write(self.dir.join(format!("{stem}.bin")), b).unwrap();

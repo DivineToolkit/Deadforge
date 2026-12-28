@@ -248,6 +248,7 @@ mod tests {
         };
 
         let (r, last) = extracted(&h, args(&["two.txt", "a/three.vtex_c"]), true);
+        assert!(matches!(&r, Reply::Err(e) if e["job"] == last["id"]), "the error names its job: {r:?}");
         assert_eq!((error(r).as_str(), &last["outcome"]), ("Cancelled.", &json!("cancelled")));
         untouched();
         let (r, last) = extracted(&h, args(&["two.txt", "none.txt"]), false);

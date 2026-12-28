@@ -148,7 +148,7 @@ export default function Library({ active, openVpk }: { active: boolean; openVpk:
       setNote(`Exported ${out} (${fmtSize(bytes)}). In Deadlock Mod Manager: Add Local Mod and drop it in.`);
     } catch (e) {
       if (wasCancelled(e)) {
-        noted("export");
+        noted("export", "cancelled", e);
         setNote("Export cancelled.");
       } else {
         blame("export", e);

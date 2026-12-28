@@ -159,13 +159,13 @@ test("a cancel the page noted leaves the strip", () => {
   assert.deepEqual(unsaid(jobs, "extract").map((j) => j.id), [2, 3]);
   const page = readFileSync(new URL("../src/pages/Browser.tsx", import.meta.url), "utf8");
   const extract = page.slice(page.indexOf("async function extractPaths"), page.indexOf("const searching ="));
-  assert.match(extract, /if \(!wasCancelled\(e\)\) return blame\("extract", e\), setStatus\(`Error: \$\{e\}`\);\s+noted\("extract"\);\s+setStatus\(EXTRACT_CANCELLED\);/);
+  assert.match(extract, /if \(!wasCancelled\(e\)\) return blame\("extract", e\), setStatus\(`Error: \$\{e\}`\);\s+noted\("extract", "cancelled", e\);\s+setStatus\(EXTRACT_CANCELLED\);/);
   assert.doesNotMatch(extract, /Extracting…/);
 });
 
 test("the extractor says once that it was cancelled, and how far it came", () => {
   const page = readFileSync(new URL("../src/pages/Extractor.tsx", import.meta.url), "utf8");
-  assert.match(page, /startsWith\("Cancelled\."\)\) return blame\("extract", e\), setErr\(String\(e\)\);\s+noted\("extract"\);\s+setStopped\(String\(e\)\);/);
+  assert.match(page, /startsWith\("Cancelled\."\)\) return blame\("extract", e\), setErr\(String\(e\)\);\s+noted\("extract", "cancelled", e\);\s+setStopped\(String\(e\)\);/);
 });
 
 test("the extractor says which models got another name", () => {

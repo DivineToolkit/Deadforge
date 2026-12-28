@@ -262,7 +262,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       });
     } catch (e) {
       if (wasCancelled(e)) {
-        noted("pack");
+        noted("pack", "cancelled", e);
         setNote({ ok: true, text: "Pack cancelled." });
       } else {
         blame("pack", e);

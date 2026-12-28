@@ -93,3 +93,38 @@ test("a Files page that is opened again shows the mod that is still open", async
 
 const ev = (id, outcome, kind = "extract") => ({ id, kind, done: 0, total: 5, item: "", over: !!outcome, outcome });
 const run = (events) => events.reduce((jobs, e) => reduce(jobs, e, 0), []);
+
+test("a failed command keeps the number of its job", async () => {
+  const fails = through(() => Promise.reject({ message: "no room", job: 7 }));
+  const e = await fails("list_dir").catch((e) => e);
+  assert.deepEqual([String(e), e.job], ["no room", 7]);
+  assert.equal(new CallError("x").job, null);
+});
+
+test("an answer marks its own job, not another of the same kind", () => {
+  const jobs = run([ev(1), ev(2)]);
+  assert.deepEqual(unsaid(jobs, "extract", "failed", 1).map((j) => j.said), ["failed", undefined]);
+  assert.deepEqual(blamed(jobs, "extract", "torn", 1).map((j) => j.reason), ["torn", undefined]);
+  // Its events are still to come: the others are left alone.
+  assert.deepEqual([unsaid(jobs, "extract", "failed", 3), blamed(jobs, "extract", "torn", 3)], [jobs, jobs]);
+});
+
+test("a refusal answered before its events does not hide the failure of the running job", async () => {
+  let strip = [];
+  const Strip = () => ((strip = useJobs().filter((j) => j.state !== "running").map(stateText)), null);
+  const root = mount();
+  await act(() => root.render(React.createElement(Strip)));
+  await act(() => tell(ev(1)));
+  await act(() => sayFailed("extract", new CallError("no room", null, 2), "Could not extract"));
+  await act(() => tell(ev(2, "failed")));
+  assert.deepEqual(strip, []);
+  await act(() => tell(ev(1, "failed")));
+  assert.deepEqual(strip, ["Extract failed."]);
+  // A page's own note that comes first waits for its job too.
+  await act(() => noted("extract", "cancelled", new CallError("Cancelled.", null, 3)));
+  await act(() => tell(ev(3, "cancelled")));
+  assert.deepEqual(strip, ["Extract failed."]);
+  await act(() => root.unmount());
+});
+
+const text = (x) => (Array.isArray(x) ? x.map(text).join(" ") : x?.props ? text(x.props.children) : typeof x === "string" ? x : "");

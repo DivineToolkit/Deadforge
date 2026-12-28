@@ -19,18 +19,19 @@ pub enum ErrorKind {
     Cancelled,
 }
 
-/// Reaches the page as its text alone; `Empty` with its kind, which the page asks for.
+/// Reaches the page as its text alone; `Empty` with its kind and a job's with its number, which the page asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppError {
     text: String,
     kind: ErrorKind,
     cause: Option<String>,
     logged: bool,
+    job: Option<u64>,
 }
 
 impl AppError {
     pub fn new(kind: ErrorKind, text: impl Into<String>) -> AppError {
-        AppError { text: text.into(), kind, cause: None, logged: false }
+        AppError { text: text.into(), kind, cause: None, logged: false, job: None }
     }
 
     pub fn user(text: impl Into<String>) -> AppError {
@@ -51,6 +52,12 @@ impl AppError {
 
     pub fn because(mut self, cause: impl fmt::Display) -> AppError {
         self.cause = Some(cause.to_string());
+        self
+    }
+
+    /// The job it ended.
+    pub fn of_job(mut self, id: u64) -> AppError {
+        self.job = Some(id);
         self
     }
 
@@ -99,12 +106,18 @@ impl Serialize for AppError {
     // A command's error is serialized once, on its way to the page: the one place that sees them all.
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         self.log();
-        if self.kind != ErrorKind::Empty {
+        let empty = self.kind == ErrorKind::Empty;
+        if !empty && self.job.is_none() {
             return s.serialize_str(&self.text);
         }
-        let mut e = s.serialize_struct("AppError", 2)?;
+        let mut e = s.serialize_struct("AppError", 1 + usize::from(empty) + usize::from(self.job.is_some()))?;
         e.serialize_field("message", &self.text)?;
-        e.serialize_field("kind", "empty")?;
+        if empty {
+            e.serialize_field("kind", "empty")?;
+        }
+        if let Some(job) = self.job {
+            e.serialize_field("job", &job)?;
+        }
         e.end()
     }
 }
@@ -209,6 +222,14 @@ mod tests {
         assert_eq!(serde_json::to_string(&e).unwrap(), serde_json::to_string("no VPK open").unwrap());
         assert_eq!((e.to_string().as_str(), e.kind(), e.cause()), ("no VPK open", ErrorKind::Refused, Some("the log's alone")));
         assert_eq!(String::from(e), "no VPK open");
+    }
+
+    #[test]
+    fn a_job_s_error_says_which_job() {
+        let sent = |e: AppError| serde_json::to_value(e).unwrap();
+        assert_eq!(sent(AppError::cancelled().of_job(7)), serde_json::json!({ "message": "Cancelled.", "job": 7 }));
+        let empty = AppError::new(ErrorKind::Empty, "nothing").of_job(8);
+        assert_eq!(sent(empty), serde_json::json!({ "message": "nothing", "kind": "empty", "job": 8 }));
     }
 
     #[test]

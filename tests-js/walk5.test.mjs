@@ -14,7 +14,7 @@ test("an extract of a mod with nothing of its own is said once, and is no failur
   const lib = source("lib/extract.ts");
   // By its kind: the words may change.
   assert.match(lib, /const empty = \(e: unknown\) => e instanceof CallError && e\.kind === "empty";/);
-  assert.match(lib, /kind === "pack" && empty\(e\)\) \{\s+noted\(kind, "failed"\);\s+toast\("Nothing to extract: the mod has no changes"\);/);
+  assert.match(lib, /kind === "pack" && empty\(e\)\) \{\s+noted\(kind, "failed", e\);\s+toast\("Nothing to extract: the mod has no changes"\);/);
   assert.match(source("components/SideTools.tsx"), /editCall\("pack_vpk"[^\n]*\), "pack"\)/);
 });
 
@@ -43,7 +43,7 @@ test("two files of one hero are told apart, and the physics list takes the colum
 
 test("a cancel a page notes is not said again by the strip", () => {
   for (const [file, kinds] of [["components/GameTest.tsx", ["export", "test"]], ["pages/Voicelines.tsx", ["pack"]], ["pages/Library.tsx", ["export"]]])
-    for (const kind of kinds) assert.match(source(file), new RegExp(`wasCancelled\\(e\\)\\)[^;]*noted\\("${kind}"\\)`), `${file} ${kind}`);
+    for (const kind of kinds) assert.match(source(file), new RegExp(`wasCancelled\\(e\\)\\)[^;]*noted\\("${kind}", "cancelled", e\\)`), `${file} ${kind}`);
   assert.deepEqual(unsaid(run([ev(1, "export", "cancelled")]), "export"), []);
 });
 

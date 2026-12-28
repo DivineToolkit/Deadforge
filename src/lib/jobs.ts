@@ -1,7 +1,7 @@
 // Long backend work: what runs, how far it is, and how to stop it (see jobs.rs).
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
-import { call, showError } from "./call.ts";
+import { call, CallError, showError } from "./call.ts";
 import { mb } from "./pack.ts";
 
 /** The `job` event, as the backend sends it. */
@@ -108,11 +108,19 @@ export function nextChange(jobs: Job[], now: number): number | null {
   return at.length ? Math.min(...at) : null;
 }
 
+/** The number of the job whose command answered `e`, where the backend gave it. */
+const jobOf = (e: unknown) => (e instanceof CallError ? e.job : null);
+
 /**
  * `jobs` without those of `kind` that ended as `state`. When the last event is still to come, the
- * running job of `kind` is marked instead, and stays unsaid if it ends that way.
+ * running job of `kind` is marked instead, and stays unsaid if it ends that way. With `id` only that job.
  */
-export function unsaid(jobs: Job[], kind: string, state: "cancelled" | "failed" = "cancelled"): Job[] {
+export function unsaid(jobs: Job[], kind: string, state: "cancelled" | "failed" = "cancelled", id: number | null = null): Job[] {
+  if (id !== null) {
+    const mine = jobs.find((j) => j.id === id);
+    if (mine?.state === state) return jobs.filter((j) => j !== mine);
+    return mine?.state === "running" ? jobs.map((j) => (j === mine ? { ...j, said: state } : j)) : jobs;
+  }
   // One noted before it ended stays here, hidden, until it is pruned: it is not the one meant now.
   const left = jobs.filter((j) => !(j.kind === kind && j.state === state && !j.said));
   if (left.length < jobs.length) return left;
@@ -124,7 +132,8 @@ export function unsaid(jobs: Job[], kind: string, state: "cancelled" | "failed" 
  * The last event says only that a job failed: gives the reason to the failed job of `kind`, or to the
  * running one when that event is still to come.
  */
-export function blamed(jobs: Job[], kind: string, reason: string): Job[] {
+export function blamed(jobs: Job[], kind: string, reason: string, id: number | null = null): Job[] {
+  if (id !== null) return jobs.some((j) => j.id === id) ? jobs.map((j) => (j.id === id ? { ...j, reason } : j)) : jobs;
   const mine = jobs.filter((j) => j.kind === kind && !j.reason);
   // The newest: an older row without a reason was overtaken and is not the one answered.
   const job = mine.filter((j) => j.state === "failed").pop() ?? mine.filter((j) => j.state === "running").pop();
@@ -132,6 +141,8 @@ export function blamed(jobs: Job[], kind: string, reason: string): Job[] {
 }
 
 let all: Job[] = [];
+// What was answered for a job whose first event is still to come.
+const early = new Map<number, Pick<Job, "said" | "reason">>();
 let shown: Job[] = [];
 let timer: ReturnType<typeof setTimeout> | undefined;
 let listening = false;
@@ -153,7 +164,7 @@ function subscribe(f: () => void) {
   subs.add(f);
   if (!listening) {
     listening = true;
-    listen<JobEvent>("job", (e) => set(reduce(all, e.payload, Date.now()))).catch((e) => {
+    listen<JobEvent>("job", (e) => set(told(reduce(all, e.payload, Date.now()), e.payload.id))).catch((e) => {
       listening = false;
       console.error(e);
     });
@@ -161,22 +172,43 @@ function subscribe(f: () => void) {
   return () => void subs.delete(f);
 }
 
+/** `jobs` with what was answered for job `id` before it was heard of. */
+function told(jobs: Job[], id: number) {
+  const known = early.get(id);
+  if (!known || !jobs.some((j) => j.id === id)) return jobs;
+  early.delete(id);
+  return jobs.map((j) => (j.id === id ? { ...j, ...known } : j));
+}
+
+function answered(id: number | null, known: Pick<Job, "said" | "reason">) {
+  if (id !== null && !all.some((j) => j.id === id)) early.set(id, { ...early.get(id), ...known });
+}
+
 /** The jobs to put on screen. */
 export const useJobs = () => useSyncExternalStore(subscribe, () => shown);
 
 /** A page said itself how the job ended: the strip does not say it again. */
-export const noted = (kind: string, state?: "cancelled" | "failed") => set(unsaid(all, kind, state));
+export function noted(kind: string, state: "cancelled" | "failed" = "cancelled", e?: unknown) {
+  const id = jobOf(e);
+  answered(id, { said: state });
+  set(unsaid(all, kind, state, id));
+}
 
 /** A command that is a job answered with an error. */
-export const blame = (kind: string, e: unknown) => set(blamed(all, kind, String(e)));
+export function blame(kind: string, e: unknown) {
+  const id = jobOf(e);
+  answered(id, { reason: String(e) });
+  set(blamed(all, kind, String(e), id));
+}
 
 /** The strip has a failed row of `kind` that waits for its reason. */
 export const awaitsReason = (jobs: Job[], kind: string) => jobs.some((j) => j.kind === kind && j.state === "failed" && !j.reason && !j.said);
 
 /** `blame`, where no page says it: a toast does when the strip has no row for it. */
 export function sayFailed(kind: string, e: unknown, what: string) {
-  if (awaitsReason(all, kind)) return blame(kind, e);
-  noted(kind, "failed");
+  const id = jobOf(e);
+  if (awaitsReason(id === null ? all : all.filter((j) => j.id === id), kind)) return blame(kind, e);
+  noted(kind, "failed", e);
   showError(e, what);
 }
 

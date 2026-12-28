@@ -1111,7 +1111,7 @@ fn an_edit_that_ends_after_another_mod_was_opened_is_dropped() {
             wrong.push(format!("{cmd} {args}: {e}"));
         }
         let (h, r) = run(true);
-        if r != Reply::Err(json!(super::LEFT)) {
+        if !matches!(&r, Reply::Err(e) if e.as_str().or(e["message"].as_str()) == Some(super::LEFT)) {
             wrong.push(format!("{cmd} {args}: {r:?}"));
         }
         let now = h.call("edit_state", json!({})).ok().clone();
