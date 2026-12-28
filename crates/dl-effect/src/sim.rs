@@ -30,7 +30,7 @@ use crate::points;
 use crate::scene::Scene;
 
 /// The `particles.dll` the rules were worked out from: its length and hash.
-const TRACED: (usize, &str) = (6_125_720, "6b5fc218b59281c028a17bdce96c0199e0cf1c97d6b5664804de428cc41f8302");
+const TRACED: (usize, &str) = (6_126_744, "931b0ccafaeb5616ea0d2c176fd28672adf6065e5dd7e7a36241e148a4dd4536");
 
 fn is_traced(dll: &[u8]) -> bool {
     dll.len() == TRACED.0 && blake3::hash(dll).to_hex().as_str() == TRACED.1
