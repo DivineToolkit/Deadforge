@@ -3,8 +3,11 @@ const GROUPS = new Intl.NumberFormat("en-US");
 
 export const grouped = (n: number) => GROUPS.format(n);
 
-/** What is typed into a number field, with a comma for a point. */
-export const typedNumber = (text: string) => text.replace(",", ".");
+/** Thousands as the app writes them; none starts with 0, so 0,123 is a decimal. */
+const GROUPED = /^\s*-?[1-9]\d{0,2}(,\d{3})+(\.\d*)?\s*$/;
+
+/** The number meant by what is typed: grouped, or with a comma for a point. */
+export const typedNumber = (text: string) => (GROUPED.test(text) ? text.replaceAll(",", "") : text.replace(",", "."));
 
 /** The number in a field after an arrow key; null when the text is no number. */
 export function stepped(text: string, by: number): string | null {
