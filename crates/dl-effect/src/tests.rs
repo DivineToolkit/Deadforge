@@ -749,6 +749,9 @@ fn a_bolt_bends_as_in_the_game() {
     for more in [vec![], path(vec![("m_flBulge", num(2.0))]), vec![("m_bSaveOffset", yes())]] {
         assert_eq!(said(more.clone()), (PartState::Exact, vec![]), "{}", more.len());
     }
+    // The game fills a pool of more corners up with what is in memory.
+    let (state, reasons) = said(vec![("m_bSaveOffset", yes()), ("m_flDedicatedPool", num(9.0))]);
+    assert_eq!((state, reasons.len()), (PartState::Unsure, 1), "{reasons:?}");
 }
 
 #[test]
@@ -1488,6 +1491,35 @@ fn a_place_is_not_all_when_its_turn_is_read() {
     };
     assert_eq!([turned(true), turned(false)], [Some((true, false)), Some((true, true))], "numbers have no turn");
     assert_eq!(of(reads(&[0, 1, 2]), true), Some((true, true)), "only its place is read");
+}
+
+#[test]
+fn numbers_of_a_point_do_not_give_its_snapshot() {
+    let set = || Set { point: 1, at: [Some(4.0); 3], on: None, what: "a place".into(), sure: true, over: true, written: true, chosen: false, loose: false };
+    let by = Use { by: "x".into(), field: "y".into(), kind: Kind::Other, ends: Ends::Alone, configuration: None, sets: vec![set()], whole: false, like: None };
+    let from = |also_place: bool| {
+        let mut m = if also_place { looks(&[1]) } else { burst(1, GLOW) };
+        let Some((_, Node { value: Val::Array(all), .. })) = m.iter_mut().find(|(k, _)| *k == "m_Initializers") else { panic!() };
+        all.push(class("C_INIT_InitFromCPSnapshot", vec![("m_nControlPointNumber", int(1))]));
+        m
+    };
+    let own = || [("m_hSnapshot", res("particles/five.vsnap")), ("m_nSnapshotControlPoint", int(1))];
+    let told = |m: Vec<(&'static str, Node)>, kid: Option<Vec<(&'static str, Node)>>| {
+        let mut all = Arc::try_unwrap(files(m)).ok().unwrap();
+        all.0.insert("particles/five.vsnap_c".into(), snapshot(5));
+        all.0.extend(kid.map(|k| ("particles/kid.vpcf_c".into(), effect(k))));
+        let info = Joint::open(PATH, Arc::new(all), Some(Tables::stand_in()), None, Role { by: Some(&by), on: None }).unwrap().info;
+        info.points.iter().find(|p| p.point == 1).and_then(|p| p.code.clone()).map(|c| (c.known, c.enough))
+    };
+    assert_eq!([false, true].map(|p| told(from(p), None)), [Some((true, false)); 2]);
+    assert_eq!(told(looks(&[1]), None), Some((true, true)));
+    // One that the system has itself, or one above it.
+    assert_eq!([false, true].map(|p| told([from(p), own().to_vec()].concat(), None)), [None, Some((true, true))]);
+    let mut above = [looks(&[1]), own().to_vec()].concat();
+    above.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("particles/kid.vpcf"))])])));
+    assert_eq!(told(above.clone(), Some(from(true))), Some((true, true)));
+    above.retain(|(k, _)| *k != "m_hSnapshot");
+    assert_eq!(told(above, Some(from(true))), Some((true, false)));
 }
 
 #[test]

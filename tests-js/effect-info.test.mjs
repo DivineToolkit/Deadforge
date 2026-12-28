@@ -183,6 +183,12 @@ test("a sound is no difference that is seen", () => {
   assert.deepEqual(of("draws nothing, but the game can turn its particles into bodies of its physics").map((r) => r.look), ["maybe"]);
 });
 
+test("what the game saves past the end of a bolt is not known", () => {
+  const reasons = ["past the last corner of the bolt the game saves whatever is in memory there"];
+  const of = info({ exact: false, lists: [{ name: "Before emission", parts: [{ ...part("C_OP_LightningSnapshotGenerator", "unsure"), reasons }] }] });
+  assert.deepEqual([verdict(of, false), remarks(of).map((r) => [r.look, /anywhere in the game/.test(r.text)])], ["close", [["maybe", true]]]);
+});
+
 test("what a texture of motion moves is close, never exact", () => {
   const of = info({ exact: false, lists: [{ name: "Renderers", parts: [{ ...part("C_OP_RenderSprites", "unsure"), reasons: ["how its texture of motion moves its pictures between two frames was not compared with the game"] }] }] });
   assert.deepEqual(remarks(of).map((r) => [r.look, r.text]), [["maybe", "How its pictures move into each other was not compared with the game."]]);

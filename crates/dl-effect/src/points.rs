@@ -26,13 +26,18 @@ const TURN: u8 = 0b1000;
 const CARRIED: u8 = 0b1_0000;
 /// A model that the effect draws itself.
 const DRAWN: u8 = 0b10_0000;
+/// Stored points, which no hero has.
+const SNAPSHOT: u8 = 0b100_0000;
 
 /// What a use reads or sets of a point.
 pub(crate) fn part(component: Option<usize>, kind: PointKind, sets: bool) -> u8 {
     match (component, kind) {
         (Some(c), _) => 1 << c.min(2),
-        (None, PointKind::Model) if sets => PLACE | TURN | CARRIED | DRAWN,
-        (None, PointKind::Snapshot | PointKind::Model) => CARRIED,
+        (None, PointKind::Model) if sets => PLACE | TURN | CARRIED | DRAWN | SNAPSHOT,
+        (None, PointKind::Model) => CARRIED,
+        // Whoever sets one gives what is asked of a model there too.
+        (None, PointKind::Snapshot) if sets => CARRIED | SNAPSHOT,
+        (None, PointKind::Snapshot) => SNAPSHOT,
         (None, PointKind::Orientation) => TURN,
         (None, PointKind::Placement) if sets => PLACE | TURN,
         _ => PLACE,
@@ -236,9 +241,10 @@ pub(crate) fn drive<'a>(points: impl Iterator<Item = &'a mut PointUse>, begins: 
         }
         let known = set.at.iter().all(Option::is_some);
         // Which way it is turned is not told by numbers.
-        let by_numbers = p.needs & PLACE != 0 && p.needs & (TURN | CARRIED) == 0;
+        let by_numbers = p.needs & PLACE != 0 && p.needs & (TURN | CARRIED | SNAPSHOT) == 0;
         let is_turned = p.needs & TURN != 0 && set.loose;
-        let enough = known && !is_turned || by_numbers && set.at.iter().enumerate().all(|(i, n)| p.needs & 1 << i == 0 || n.is_some());
+        let enough =
+            known && !is_turned && p.needs & SNAPSHOT == 0 || by_numbers && set.at.iter().enumerate().all(|(i, n)| p.needs & 1 << i == 0 || n.is_some());
         p.code = Some(Code { what: set.what.clone(), sure: set.sure, known, enough, chosen: set.chosen });
         if set.at.iter().all(Option::is_none) {
             continue;

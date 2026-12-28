@@ -53,6 +53,7 @@ export const RULES: Rule[] = [
   [/only some of its pixels are drawn/, "light", "Where it is half clear, its fine grain has another pattern than in the game."],
   [/bends nothing where|only adds shows nothing|how much it then hides|all of its map of normals|seen only as a glow|which frame of its animation/, "same", "Fine details of how it is drawn were not compared with the game for this effect."],
   [/random numbers of the game's own/, "same", "The game rolls some of it anew each time, so no two casts look alike."],
+  [/past the last corner of the bolt/, "maybe", "Particles past the end of its lightning can be anywhere in the game, and elsewhere each time.", IN_GAME],
   [/plays a sound at its particles/, "same", "It plays a sound in the game, which is not heard here."],
   [/bodies of its physics/, "maybe", "The game can hand its particles to its physics. What that shows is left out here.", IN_GAME],
   [/hitboxes/, "maybe", "Its particles move along with the model here. On a model without hitboxes the game can leave some of them behind."],
