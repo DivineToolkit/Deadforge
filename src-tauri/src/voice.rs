@@ -103,10 +103,20 @@ pub(crate) async fn voice_set_scope<R: Runtime>(app: AppHandle<R>, heroes: Vec<S
     .await
 }
 
-/// One page of voice events that pass the filter.
+/// One page of voice events that pass the filter; one of no rows tells what a change of them all touches.
 #[tauri::command]
 pub(crate) async fn voice_search<R: Runtime>(app: AppHandle<R>, filter: VoiceFilter, offset: usize, limit: usize) -> Result<VoicePage, AppError> {
-    with(app, move |state| Ok(shown_voices(state)?.page(&with_edit_sets(filter, state), offset, limit))).await
+    with(app, move |state| {
+        let shown = shown_voices(state)?;
+        let filter = with_edit_sets(filter, state);
+        let mut page = shown.page(&filter, offset, limit);
+        if limit == 0 {
+            let full = held(&state.voice).as_ref().map(|v| v.full.clone()).ok_or(NO_VOICE)?;
+            page.touched = Some(shown.touched(&filter, &full));
+        }
+        Ok(page)
+    })
+    .await
 }
 
 /// MP3 bytes of one clip (`.vsnd_c` path from a voice row), for an `<audio>` element.
@@ -623,7 +633,7 @@ mod tests {
             (json!({ "text": "nothing" }), 0, 0, vec![]),
         ] {
             let page = h.call("voice_search", json!({ "filter": filter, "offset": 0, "limit": 0 })).ok().clone();
-            assert_eq!(page["touched"], json!({ "lines": lines, "clips": clips, "speakers": speakers }), "{filter}");
+            assert_eq!(page["touched"], json!({ "lines": lines, "clips": clips, "speakers": speakers, "also": [] }), "{filter}");
             if clips > 0 {
                 let r = edit(&h, "voice_replace_spread", json!({ "filter": filter, "audioPaths": [tone] })).ok().clone();
                 assert_eq!((&r["clips"], edited(&h).len()), (&json!(clips), clips), "{filter}");
@@ -634,6 +644,43 @@ mod tests {
         }
         let page = h.call("voice_search", json!({ "filter": {}, "offset": 0, "limit": 1 })).ok().clone();
         assert!(page.get("touched").is_none());
+    }
+
+    #[test]
+    fn lines_outside_a_branch_that_share_its_takes_are_told_and_change_too() {
+        let f = Files::new();
+        let mut game: Vec<(String, Vec<u8>)> = [A1, A2, A3].iter().map(|c| (c.to_string(), clip(1, 4410, -1))).collect();
+        game.push((EVENTS_A.into(), events(vec![("a_self_power1_use_01", line(&[A1, A2])), ("a_ally_kill_01", line(&[A2, A3]))])));
+        // Hero b is not among the lines the page shows.
+        game.push(("soundevents/vo/generated_vo_hero_b.vsndevts_c".into(), events(vec![("b_self_power1_use_01", line(&[A1]))])));
+        f.game(game);
+        let path = f.0.join("mods").join("one_dir.vpk");
+        s2_vpk::write_vpk(&path, &[("models/heroes_staging/a/a.txt".to_string(), b"mod".to_vec())]).unwrap();
+        let h = Harness::new();
+        open(&h, &f, &path);
+        h.call("voice_open", json!({})).ok();
+        let touched = |filter: &Value| h.call("voice_search", json!({ "filter": filter, "offset": 0, "limit": 0 })).ok()["touched"].clone();
+        // The takes each line plays now, by who says it.
+        let lines = [
+            (json!({ "speaker": "a", "label": "ally kill" }), vec![A2, A3]),
+            (json!({ "speaker": "a", "label": "self power1 use" }), vec![A1, A2]),
+            (json!({ "speaker": "b", "label": "self power1 use" }), vec![A1]),
+        ];
+        let tone = sound(&f, "tone.wav", 4410);
+        for (filter, inside) in [(json!({ "group": "power1" }), vec![1]), (json!({ "group": "kill" }), vec![0]), (json!({}), vec![0, 1])] {
+            let said = touched(&filter)["also"].as_array().unwrap().clone();
+            for (cmd, args) in [
+                ("voice_replace_spread", json!({ "filter": filter, "audioPaths": [tone] })),
+                ("voice_mute_matching", json!({ "filter": filter, "mute": true })),
+            ] {
+                edit(&h, cmd, args).ok();
+                let now = edited(&h);
+                let changed = lines.iter().enumerate().filter(|(i, (_, takes))| !inside.contains(i) && now.iter().any(|(c, _)| takes.contains(&c.as_str())));
+                assert_eq!(said, changed.map(|(_, (who, _))| who.clone()).collect::<Vec<_>>(), "{cmd} {filter}");
+                edit(&h, "voice_revert_matching", json!({ "filter": {} })).ok();
+            }
+        }
+        assert_eq!(touched(&json!({ "group": "power1" }))["also"].as_array().unwrap().len(), 2);
     }
 
     #[test]

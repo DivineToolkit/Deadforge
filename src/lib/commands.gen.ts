@@ -73,6 +73,7 @@ export type AddonsInfo = {
   running: boolean;
 } & EditCounts;
 export type Alpha = "none" | "cut" | "blend";
+export type AlsoTouched = { speaker: string; label: string };
 export type AnimClip = {
   clip: string;
   name: string;
@@ -1015,7 +1016,7 @@ export type TextureUse = {
 };
 export type Toggled = { id: string; moved: string };
 export type Torn = { text: string; ready: boolean };
-export type Touched = { lines: number; clips: number; speakers: string[] };
+export type Touched = { lines: number; clips: number; speakers: string[]; also: AlsoTouched[] };
 export type Tree = { uses: Use[]; uses_fault: string | null } & Node;
 export type TreeGroup = { id: string; count: number; subs: TreeSub[] };
 export type TreeSub = { id: string; count: number; topics: Facet[] };

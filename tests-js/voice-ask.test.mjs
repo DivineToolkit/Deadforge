@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { groupWords, replacePlan } from "../src/lib/voiceAsk.ts";
+import { alsoWords, groupWords, replacePlan } from "../src/lib/voiceAsk.ts";
 
 const none = { hero: null, category: null, perspective: null, group: null, sub: null, topic: null, edited: null, origin: null, text: "", min_duration: null, max_duration: null, only_with_clips: false };
 const line = (hero, group, text, ...clips) => ({ hero, group, text, clips });
+const whole = (t) => ({ touched: { also: [], ...t } });
 // Two lines share a take, and one has none.
 const LINES = [
   line("violet", "kill", "laugh one", "v1", "v2"),
@@ -19,7 +20,8 @@ const passes = (f) => LINES.filter((l) => (!f.hero || l.hero === f.hero) && (!f.
 const takesOf = (lines) => new Set(lines.flatMap((l) => l.clips)).size;
 const search = async (f) => {
   const lines = passes(f);
-  return { touched: { lines: lines.length, clips: takesOf(lines), speakers: [...new Set(lines.map((l) => l.hero))].sort() } };
+  const also = LINES.filter((l) => !lines.includes(l) && l.clips.some((c) => lines.some((x) => x.clips.includes(c))));
+  return whole({ lines: lines.length, clips: takesOf(lines), speakers: [...new Set(lines.map((l) => l.hero))].sort(), also: also.map((l) => ({ speaker: l.hero, label: l.text })) });
 };
 const label = (h) => h[0].toUpperCase() + h.slice(1);
 const kill = { patch: { group: "kill" }, name: "Kill" };
@@ -28,7 +30,7 @@ for (const [what, filter, branch, says] of [
   ["no filter", none, { patch: {}, name: "Everything" }, 'Replace 6 lines (6 takes) in "Everything" with this file?\n\nWhose lines: 4 voices.'],
   ["a group", none, kill, 'Replace 5 lines (5 takes) in "Kill" with this file?\n\nWhose lines: 4 voices.'],
   ["a hero", { ...none, hero: "violet" }, kill, 'Replace 2 lines (2 takes) in "Kill" (Violet) with this file?\n\nWhose lines: Violet.'],
-  ["a search", { ...none, text: "laugh" }, kill, 'Replace 2 lines (3 takes) in "Kill" (search "laugh") with this file?\n\nWhose lines: Haze, Violet.'],
+  ["a search", { ...none, text: "laugh" }, kill, 'Replace 2 lines (3 takes) in "Kill" (search "laugh") with this file?\n\nWhose lines: Haze, Violet.\n\n1 more line elsewhere shares these takes and changes too: Violet "taunt".'],
 ])
   test(`with ${what}, the question counts the lines the command gets`, async () => {
     const { where, question } = await replacePlan(search, filter, branch, 1, label);
@@ -39,9 +41,19 @@ for (const [what, filter, branch, says] of [
   });
 
 test("a mod of one hero is never called all heroes, whatever the filter", async () => {
-  const one = async () => ({ touched: { lines: 921, clips: 1034, speakers: ["violet"] } });
+  const one = async () => whole({ lines: 921, clips: 1034, speakers: ["violet"] });
   const { question } = await replacePlan(one, none, kill, 3, label);
   assert.match(question, /^Replace 921 lines \(1\D?034 takes\) in "Kill" with these 3 files in random order\?\n\nWhose lines: Violet\./);
+});
+
+test("lines elsewhere that share the takes are counted and named, and left out when there are none", () => {
+  const some = (n) => Array.from({ length: n }, (_, i) => ({ speaker: "haze", label: `line ${i + 1}` }));
+  assert.equal(alsoWords([], label), "");
+  assert.equal(alsoWords(some(2), label), '2 more lines elsewhere share these takes and change too: Haze "line 1", Haze "line 2".');
+  assert.match(alsoWords(some(12), label), /^12 more lines elsewhere .*"line 3", 9 more\.$/);
+  assert.equal(alsoWords(some(1), label, true), '1 more line elsewhere shares these takes, silent there too: Haze "line 1".');
+  const page = readFileSync(new URL("../src/pages/Voicelines.tsx", import.meta.url), "utf8");
+  assert.match(page, /const also = mute \? alsoWords\(\(await countLines\(lines\)\)\.touched\?\.also \?\? \[\], label, true\) : "";\s+const n = await editCall\("voice_mute_matching", \{ filter: lines, mute \}\);/);
 });
 
 test("nothing is asked where no line has a sound", async () => {
@@ -56,7 +68,7 @@ test("the filters that narrow a group are named, not those the group sets", () =
 
 test("the page replaces by the filter that was counted", () => {
   const page = readFileSync(new URL("../src/pages/Voicelines.tsx", import.meta.url), "utf8");
-  assert.match(page, /const \{ where, question \} = await replacePlan\(count, filter, b, paths\.length, label\);/);
+  assert.match(page, /const \{ where, question \} = await replacePlan\(countLines, filter, b, paths\.length, label\);/);
   assert.match(page, /if \(await confirm\(question\)\) return spread\(\{ filter: where \}, paths,/);
   assert.doesNotMatch(page, /all heroes"/);
 });

@@ -11,7 +11,7 @@ import { editCall } from "../lib/editCall";
 import { packNotes } from "../lib/pack";
 import { blame, noted, wasCancelled } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
-import { groupWords, replacePlan, takes, type Branch } from "../lib/voiceAsk";
+import { alsoWords, groupWords, replacePlan, takes, type Branch } from "../lib/voiceAsk";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -204,6 +204,8 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     }
   }
 
+  const countLines = (where: VoiceFilter) => editCall("voice_search", { filter: where, offset: 0, limit: 0 });
+
   /** Mute or unmute a whole tree branch: every line that passes the filter plus the branch. */
   async function muteBranch(patch: Partial<VoiceFilter>, name: string, mute: boolean) {
     const where = groupWords(filter, { patch, name }, label);
@@ -211,9 +213,12 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     // Muting is a job, shown in the strip.
     setNote(mute ? null : { ok: true, text: `Unmuting ${where}…` });
     try {
-      const n = await editCall("voice_mute_matching", { filter: { ...filter, ...patch }, mute });
+      const lines = { ...filter, ...patch };
+      // Before the change: a filter by edits passes other lines after it.
+      const also = mute ? alsoWords((await countLines(lines)).touched?.also ?? [], label, true) : "";
+      const n = await editCall("voice_mute_matching", { filter: lines, mute });
       await refreshEdits();
-      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)} in ${where}.` });
+      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)} in ${where}.${n && also ? " " + also : ""}` });
     } catch (e) {
       said.ended("voice_mute", e);
       if (wasCancelled(e)) setNote({ ok: true, text: "Muting cancelled." });
@@ -384,8 +389,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     }
     const b = JSON.parse(target.slice(2)) as Branch;
     try {
-      const count = (where: VoiceFilter) => editCall("voice_search", { filter: where, offset: 0, limit: 0 });
-      const { where, question } = await replacePlan(count, filter, b, paths.length, label);
+      const { where, question } = await replacePlan(countLines, filter, b, paths.length, label);
       if (!question) return setNote({ ok: false, text: "No line there has a sound to replace." });
       if (await confirm(question)) return spread({ filter: where }, paths, groupWords(filter, b, label));
     } catch (e) {
