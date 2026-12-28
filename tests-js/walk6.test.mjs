@@ -63,3 +63,10 @@ test("a refused extract is said once: by its row, or by a toast when there is no
   assert.equal(lib.match(/sayFailed\(/g).length, 2);
   assert.doesNotMatch(lib, /showError|blame\(/);
 });
+
+test("the test card says why it waits, and drops a cancel after a while", () => {
+  const card = source("components/GameTest.tsx");
+  assert.match(card, /<\/button>\s+\{!modName\.trim\(\) && [^}]*>Name the mod first\.<\/span>\}/);
+  assert.match(card, /if \(!note\?\.brief\) return;\s+const t = setTimeout\(\(\) => setNote\(null\), LINGER\.cancelled\);\s+return \(\) => clearTimeout\(t\);/);
+  assert.equal(card.match(/cancelled\.", brief: true/g).length, 2);
+});

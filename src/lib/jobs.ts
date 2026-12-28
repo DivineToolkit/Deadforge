@@ -41,7 +41,7 @@ export type Job = {
 
 /** A shorter job never shows a bar. */
 export const SHOW_AFTER = 400;
-const LINGER: Record<Outcome, number> = { done: 1500, ended: 1500, failed: 10000, cancelled: 5000 };
+export const LINGER: Record<Outcome, number> = { done: 1500, ended: 1500, failed: 10000, cancelled: 5000 };
 
 /** The command of a job answers this when it was cancelled. */
 export const wasCancelled = (e: unknown) => String(e) === "Cancelled.";
