@@ -13,6 +13,7 @@ import { blame, noted, wasCancelled } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
 import { alsoWords, groupWords, replacePlan, rowAlso, takes, takesOf, type Branch } from "../lib/voiceAsk";
 import type { LineTakes } from "../lib/commands.gen";
+import { whyEmpty } from "../lib/voiceEmpty";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -85,6 +86,8 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const [filter, setFilter] = useState<VoiceFilter>(EMPTY);
   const [rows, setRows] = useState<VoiceLine[]>([]);
   const [matches, setMatches] = useState(0);
+  // What the rows answer: an empty list says why only once it is the answer to the filter now.
+  const [answered, setAnswered] = useState<{ facets: VoiceFacets; filter: VoiceFilter } | null>(null);
   const [openRow, setOpenRow] = useState<string | null>(null);
 
   // Clips the user edited (kept in memory until packed): clip -> true if muted, false if replaced.
@@ -337,6 +340,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         .then((p) => {
           if (!live) return;
           setRows(p.rows);
+          setAnswered({ facets, filter });
           setMatches(p.matches);
         })
         .catch((e) => live && setLoadError(String(e)));
@@ -821,6 +825,21 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     (filter.only_with_clips ? 0 : 1);
   const moreOpen = moreCount > 0 || undefined;
   const filtersOn = JSON.stringify(filter) !== JSON.stringify(EMPTY);
+  const emptyList = () => {
+    if (answered?.facets !== facets || answered.filter !== filter) return null;
+    const why = whyEmpty({ scope: info?.scope ?? null, detected: info?.detected ?? [], total: facets.total, filtered: filtersOn }, label);
+    const act = () => {
+      if (why.act === "scope") void setScope(info!.detected);
+      else if (why.act === "filters") setFilter(EMPTY);
+      else set({ only_with_clips: false });
+    };
+    return (
+      <div className="vo-msg">
+        <p>{why.text}</p>
+        {why.button && <button onClick={act}>{why.button}</button>}
+      </div>
+    );
+  };
 
   return (
     <div className="vo">
@@ -845,7 +864,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
                 </button>
               ))}
               {info.scope.length === 0 && (
-                <span className="muted small">Your mod has no voicelines yet. Pick whose lines to change:</span>
+                <span className="muted small">{info.detected.length ? "No hero is picked." : "Your mod has no voicelines yet."} Pick whose lines to change:</span>
               )}
             </div>
             <select
@@ -1014,14 +1033,14 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
                   Show more ({(matches - rows.length).toLocaleString()} left)
                 </button>
               )}
-              {!rows.length && <p className="muted vo-msg">Nothing matches these filters.</p>}
+              {!rows.length && emptyList()}
             </>
           )}
           {view === "tree" &&
             (tree == null ? (
               <p className="muted vo-msg">Building the tree…</p>
             ) : tree.length === 0 ? (
-              <p className="muted vo-msg">Nothing matches these filters.</p>
+              emptyList()
             ) : (
               tree.map((g) => {
                 const gp = { group: g.id };
