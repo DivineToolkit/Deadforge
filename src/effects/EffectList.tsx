@@ -59,6 +59,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const offered = useMemo(() => joinNamed(abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length) && (internal || (a.name && !isTest(a.code))))), [abilities, heroes, hero, internal]);
   // A search finds them all the same.
   const listed = useMemo(() => (internal || search.trim() ? files : withoutTests(files, new Set(abilities.flatMap((a) => a.effects)))), [files, abilities, internal, search]);
+  const tries = useMemo(() => files.length - withoutTests(files, new Set(abilities.flatMap((a) => a.effects))).length, [files, abilities]);
   const { named, unnamed } = useMemo(() => abilityLabels(offered), [offered]);
   const many = useMemo(() => new Map(offered.map((a) => [a.code, a.effects.length])), [offered]);
   const options = (of: [string, string][]) =>
@@ -217,13 +218,13 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         <button
           className={"chip" + (internal ? " on" : "")}
           aria-pressed={internal}
-          title="Also lists the developers' tests, and abilities and items the game gives no name"
+          title={`Also lists ${grouped(tries)} tests of the developers, and abilities and items the game gives no name${internal ? "" : ". The counts of the grades leave those tests out"}`}
           onClick={() => {
             setInternal(!internal);
             if (!offered.find((a) => a.code === ability)?.name) setAbility("");
           }}
         >
-          Show internal
+          Show internal{tries > 0 && ` (${grouped(tries)})`}
         </button>
         {hasMod && (
           <button className={"chip" + (mine ? " on" : "")} aria-pressed={mine} onClick={() => setOnlyMod(!mine)}>
