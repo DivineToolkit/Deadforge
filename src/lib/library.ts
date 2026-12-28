@@ -18,8 +18,8 @@ export const exportMod = async (info: Seen, id: string, output: string) => call(
 /** What a card says while its switch or its repair runs. */
 export const busyText = (what: "on" | "off" | "together" | "export") =>
   ({
-    on: "Turning it on: first checking that Deadlock is not running, then moving its files. This can take a while on a busy computer.",
-    off: "Turning it off: first checking that Deadlock is not running, then moving its files. This can take a while on a busy computer.",
+    on: "Turning it on: moving its files. This can take a while on a busy computer.",
+    off: "Turning it off: first checking that Deadlock does not have it open, then moving its files. This can take a while on a busy computer.",
     together: "Putting it together: checking that Deadlock is not running, then moving its files.",
     export: "Writing the zip…",
   })[what];

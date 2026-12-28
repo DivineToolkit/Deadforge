@@ -3569,3 +3569,38 @@ fn no_route_writes_over_a_pak_the_running_game_may_hold() {
         h.call(cmd, to(args, &pak)).ok();
     }
 }
+
+#[test]
+fn a_running_game_lets_a_mod_be_turned_on_but_not_off() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let (on, off) = (f.addons(), f.addons().join("_disabled"));
+    let (pak, _) = downloaded(&f, "pak05_dir.vpk");
+    downloaded(&f, "pak07_dir.vpk");
+    let h = Harness::new();
+    let turn = |id: &str, enable: bool| h.call("library_toggle", json!({ "dir": on, "id": id, "enable": enable }));
+    let r = turn("pak07_dir.vpk", false).ok().clone();
+    assert!(!r["moved"].as_str().unwrap().contains("Deadlock"), "{r}");
+    let refused = |r| {
+        let e = error(r);
+        assert!(e.contains("Deadlock is running and may have pak0") && e.contains("not turned off. Close Deadlock first."), "{e}");
+    };
+
+    let game = Game::started(10);
+    refused(turn("pak05_dir.vpk", false));
+    assert!(pak.is_file() && files_in(&off) == ["pak07_dir.vpk"]);
+    let r = turn("_disabled/pak07_dir.vpk", true).ok().clone();
+    assert_eq!(r["id"], "pak07_dir.vpk");
+    assert!(r["moved"].as_str().unwrap().ends_with("Deadlock is running: it will see this after you restart it."), "{r}");
+    // Its file is old, but this game was running when it came.
+    turn("pak07_dir.vpk", false).ok();
+    turn("_disabled/pak07_dir.vpk", true).ok();
+    // The game was restarted: now it has it.
+    let game = game.again(0);
+    refused(turn("pak07_dir.vpk", false));
+    let e = error(h.call("library_put_together", json!({ "dir": on, "id": "pak05_dir.vpk" })));
+    assert!(e.contains("Deadlock is running") && e.contains("not moved"), "{e}");
+    drop(game);
+    turn("pak05_dir.vpk", false).ok();
+    assert_eq!(files_in(&on), ["pak07_dir.vpk"]);
+}

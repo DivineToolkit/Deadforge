@@ -7,7 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::error::AppError;
-use super::install::may_write;
+use super::install::{arrived, may_write, not_in_game};
 use super::jobs::{self, run_blocking, Passes, Progress};
 #[cfg(test)]
 use super::seams;
@@ -37,14 +37,10 @@ fn addons(dir: impl Into<PathBuf>) -> Addons<'static> {
     Addons::new(dir, &OurNotes)
 }
 
-/// Fails while Deadlock runs. No test touches the folder of a real game.
-fn may_move(_dir: &str) -> Result<(), AppError> {
+/// No test touches the folder of a real game.
+fn not_the_games(_dir: &str) {
     #[cfg(test)]
     seams::not_the_games(Path::new(_dir));
-    if cfg!(not(test)) && deadlock_running() {
-        return Err("Deadlock is running: close it first, it holds the mods open.".into());
-    }
-    Ok(())
 }
 
 /// The mods in the game's addons folder, newest first. Works without an opened mod: the
@@ -117,11 +113,15 @@ pub(crate) async fn library_toggle<R: Runtime>(app: AppHandle<R>, dir: String, i
 
 fn toggle<R: Runtime>(app: &AppHandle<R>, dir: String, id: &str, enable: bool) -> Result<Toggled, AppError> {
     let state = app.state::<AppState>();
-    may_move(&dir)?;
+    not_the_games(&dir);
     let addons = addons(dir);
     let what = if enable { "on" } else { "off" };
     let _one = held(&state.files);
     let was = addons.before_switch(id, enable)?;
+    // Turned on, a mod only gets a name that is free.
+    if !enable {
+        not_in_game(&was, "turned off", "")?;
+    }
     let name = was.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let open = open_archive(&state).ok().filter(|l| same_place(&backups::opened_path(&state, l), &was));
     if open.is_some_and(|l| held(&state.replaced).is_some() && !backups::in_one_file(l.top())) {
@@ -131,6 +131,9 @@ fn toggle<R: Runtime>(app: &AppHandle<R>, dir: String, id: &str, enable: bool) -
     }
     let moved = addons.switch(id, enable)?;
     let now = &moved.now;
+    if enable {
+        arrived(now);
+    }
     let save = saves::sum(&extra::save_dir_for(&was));
     let open = follow(&state, &was, now).map_err(|e| {
         let stay = moved.undo();
@@ -155,14 +158,19 @@ fn toggle<R: Runtime>(app: &AppHandle<R>, dir: String, id: &str, enable: bool) -
         let _ = app.emit("mod-moved", now.display().to_string());
     }
     along.map_err(|e| format!("{name} was moved to {}, but not {e}", now.file_name().unwrap_or_default().to_string_lossy()))?;
-    Ok(Toggled { moved: format!("Turned {what}. {}", moved.moved()), id: moved.id })
+    let later = if deadlock_running() { " Deadlock is running: it will see this after you restart it." } else { "" };
+    Ok(Toggled { moved: format!("Turned {what}. {}{later}", moved.moved()), id: moved.id })
 }
 
 /// Moves the files of a mod that lies in two places together, as `library_scan` told. Returns what was moved.
 #[tauri::command]
 pub(crate) async fn library_put_together<R: Runtime>(app: AppHandle<R>, dir: String, id: String) -> Result<String, AppError> {
     run_blocking(move || {
-        may_move(&dir)?;
+        not_the_games(&dir);
+        // Its files may lie on both sides, and parts have no record of when they came.
+        if deadlock_running() {
+            return Err(AppError::refused("Deadlock is running and may have files of this mod open, so they were not moved. Close Deadlock first."));
+        }
         let addons = addons(dir);
         let state = app.state::<AppState>();
         let _one = held(&state.files);

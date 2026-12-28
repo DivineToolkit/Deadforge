@@ -30,7 +30,8 @@ test("with one, it goes along", async () => {
 
 test("a card says what is being done to its mod", () => {
   for (const [what, word] of [["on", "Turning it on"], ["off", "Turning it off"], ["together", "Putting it together"], ["export", "zip"]]) assert.match(busyText(what), new RegExp(word));
-  assert.match(busyText("off"), /Deadlock is not running/);
+  assert.match(busyText("off"), /Deadlock does not have it open/);
+  assert.doesNotMatch(busyText("on"), /Deadlock/);
 });
 
 test("a torn mod is not extracted: it says to put it together first", () => {
