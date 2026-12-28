@@ -1,5 +1,6 @@
 // What the card and the sidebar say about preloading the game.
 import type { CacheInfo } from "./commands.gen";
+import { grouped } from "./numbers.ts";
 
 /** What was asked for and is not over yet. */
 export type Doing = "pausing" | "deleting" | null;
@@ -34,7 +35,7 @@ export function speedText(i: CacheInfo): string {
   if (!i.running) return "";
   const left = timeLeft(i);
   const n = i.a_minute;
-  const rate = n === null ? "" : n === 0 ? "No file was finished in the last minute." : `${n.toLocaleString()} ${n === 1 ? "file" : "files"} a minute.`;
+  const rate = n === null ? "" : n === 0 ? "No file was finished in the last minute." : `${grouped(n)} ${n === 1 ? "file" : "files"} a minute.`;
   const busy = i.busy ? "Other programs are using most of the processor, so it is slower." : "";
   return [left ? `${left[0].toUpperCase()}${left.slice(1)}.` : "Working out how long it takes…", rate, busy].filter(Boolean).join(" ");
 }
@@ -55,5 +56,5 @@ export function sidebarLine(i: CacheInfo | null, doing: Doing): { label: string;
   const label = i.running ? "Preloading game" : i.error ? "Preload stopped" : "Preload paused";
   const next = i.running ? "Click for settings." : "Click to continue it in Settings.";
   const time = doing || !i.running ? "" : timeLeft(i) || "working out how long it takes";
-  return { label, percent: percent(i), title: `${label}: ${i.done.toLocaleString()} of ${i.total.toLocaleString()} done${time && `, ${time}`}. ${next}` };
+  return { label, percent: percent(i), title: `${label}: ${grouped(i.done)} of ${grouped(i.total)} done${time && `, ${time}`}. ${next}` };
 }

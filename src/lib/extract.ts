@@ -5,12 +5,13 @@ import { fmtSize } from "../components/fileTypes";
 import { noted, sayFailed, wasCancelled } from "./jobs";
 import { packNotes } from "./pack";
 import { toast } from "./toast";
+import { grouped } from "./numbers.ts";
 
 export type VpkOut = { path: string; files: number; bytes: number; left_out?: number; unplayed?: number; other_data?: boolean };
 export const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "_").trim() || "files";
 const said = (r: VpkOut) => {
   const notes = packNotes(r);
-  return `${r.files.toLocaleString()} file${r.files === 1 ? "" : "s"} (${fmtSize(r.bytes)}) in ${r.path}${notes && "."}${notes}`;
+  return `${grouped(r.files)} file${r.files === 1 ? "" : "s"} (${fmtSize(r.bytes)}) in ${r.path}${notes && "."}${notes}`;
 };
 
 /** The backend's answer to a pack that would hold nothing: here that is no failure. */

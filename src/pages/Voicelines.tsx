@@ -25,6 +25,7 @@ import type {
   VoicePage,
   VoiceTreeGroup,
 } from "../types";
+import { grouped } from "../lib/numbers";
 
 const PAGE = 200;
 
@@ -269,7 +270,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       });
       setNote({
         ok: true,
-        text: `Packed ${r.files} file(s), ${r.edited} edited file(s), ${(r.bytes / 1024 / 1024).toFixed(1)} MB: ${r.path}.${packNotes(r)} Copy it into Deadlock's game/citadel/addons folder.`,
+        text: `Packed ${grouped(r.files)} file(s), ${grouped(r.edited)} edited file(s), ${(r.bytes / 1024 / 1024).toFixed(1)} MB: ${r.path}.${packNotes(r)} Copy it into Deadlock's game/citadel/addons folder.`,
       });
     } catch (e) {
       if (wasCancelled(e)) {
@@ -907,7 +908,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
             .filter((h) => !otherIds.has(h.id))
             .sort((x, y) => heroLabel(x.id, heroNames).localeCompare(heroLabel(y.id, heroNames)))
             .map((h) => (
-              <button key={h.id} className={"vo-face" + (filter.hero === h.id ? " on" : "")} onClick={() => set({ hero: filter.hero === h.id ? null : h.id, topic: null })} title={`${heroLabel(h.id, heroNames)}: ${h.count.toLocaleString()} lines`}>
+              <button key={h.id} className={"vo-face" + (filter.hero === h.id ? " on" : "")} onClick={() => set({ hero: filter.hero === h.id ? null : h.id, topic: null })} title={`${heroLabel(h.id, heroNames)}: ${grouped(h.count)} lines`}>
                 <HeroFace hero={h.id} size={34} />
               </button>
             ))}
@@ -1016,15 +1017,15 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
             <button className={view === "list" ? "on" : ""} onClick={() => setView("list")} title="Every line, one per row">List</button>
             <button className={view === "tree" ? "on" : ""} onClick={() => setView("tree")} title="Grouped by what they are about; whole groups can be replaced or muted">Groups</button>
           </span>
-          <span title={`${facets.total.toLocaleString()} voice events${info?.scope ? " for the chosen heroes" : " in this VPK"}. “What” is guessed from the event name.`}>
-            {matches.toLocaleString()} of {facets.total.toLocaleString()} lines
+          <span title={`${grouped(facets.total)} voice events${info?.scope ? " for the chosen heroes" : " in this VPK"}. “What” is guessed from the event name.`}>
+            {grouped(matches)} of {grouped(facets.total)} lines
           </span>
           {filter.topic && (
             <button className="vo-topic-chip" onClick={() => set({ topic: null })} title="Show other lines again">
               {filter.topic} <X size={11} />
             </button>
           )}
-          {view === "list" && rows.length < matches && ` · showing ${rows.length}`}
+          {view === "list" && rows.length < matches && ` · showing ${grouped(rows.length)}`}
           <span className="vo-hint">{dragging ? "Drop on a line to replace it" : "Space plays, R replaces, M mutes"}</span>
         </div>
         <div className={"vo-list" + (dragging ? " dragging" : "")} ref={listRef} tabIndex={0} onKeyDown={onKeys}>
@@ -1033,7 +1034,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
               {rows.map((r) => renderRow(r, ""))}
               {rows.length < matches && (
                 <button className="vo-more" onClick={more}>
-                  Show more ({(matches - rows.length).toLocaleString()} left)
+                  Show more ({grouped(matches - rows.length)} left)
                 </button>
               )}
               {!rows.length && emptyList()}
@@ -1052,14 +1053,14 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
                 const kinds = g.subs.reduce((n, x) => n + x.topics.length, 0);
                 return (
                   <div key={branchKey(gp)} className="vo-branch">
-                    {branchHead(gp, groupName(g.id), `${g.count.toLocaleString()} line${g.count === 1 ? "" : "s"} · ${kinds} kind${kinds === 1 ? "" : "s"}`, "vo-group")}
+                    {branchHead(gp, groupName(g.id), `${grouped(g.count)} line${g.count === 1 ? "" : "s"} · ${kinds} kind${kinds === 1 ? "" : "s"}`, "vo-group")}
                     {gOpen &&
                       g.subs.map((sb) => {
                         const sp = { ...gp, sub: sb.id };
                         const sOpen = !hasSubs || openGroups.has(branchKey(sp));
                         return (
                           <div key={branchKey(sp)} className={hasSubs ? "vo-branch vo-sub" : ""}>
-                            {hasSubs && branchHead(sp, subName(sb.id), `${sb.count.toLocaleString()} lines`, "vo-subhead")}
+                            {hasSubs && branchHead(sp, subName(sb.id), `${grouped(sb.count)} lines`, "vo-subhead")}
                             {sOpen &&
                               sb.topics.map((t) => {
                                 const tp = { ...sp, topic: t.id };
@@ -1067,14 +1068,14 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
                                 const page = topicRows.get(tk);
                                 return (
                                   <div key={tk} className="vo-branch vo-topic">
-                                    {branchHead(tp, t.id, `${t.count.toLocaleString()} line${t.count === 1 ? "" : "s"}`, "", true)}
+                                    {branchHead(tp, t.id, `${grouped(t.count)} line${t.count === 1 ? "" : "s"}`, "", true)}
                                     {openGroups.has(tk) && (
                                       <div className="vo-topic-rows">
                                         {!page && <p className="muted small vo-msg">Reading these lines…</p>}
                                         {page?.rows.map((r) => renderRow(r, tk))}
                                         {page && page.matches > page.rows.length && (
                                           <p className="muted small vo-msg">
-                                            Showing the first {page.rows.length} of {page.matches.toLocaleString()}. Pick a hero
+                                            Showing the first {grouped(page.rows.length)} of {grouped(page.matches)}. Pick a hero
                                             to narrow it down.
                                           </p>
                                         )}

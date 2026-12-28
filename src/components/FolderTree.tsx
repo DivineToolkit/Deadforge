@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight, Folder, FolderOpen, Package } from "lucide-react";
 import type { HeroNames } from "../lib/commands.gen";
 import { heroLabel, useHeroNames } from "../lib/heroes";
+import { grouped } from "../lib/numbers";
 
 /** A hero's folder (models/heroes_staging/astro): show "Holliday (astro)". */
 export function folderLabel(path: string, name: string, names: HeroNames) {
@@ -85,7 +86,7 @@ function Node({ name, path, count, depth, selected, onSelect, loadChildren, star
         </span>
         <span className="ticon">{depth === 0 ? <Package size={14} /> : open ? <FolderOpen size={14} /> : <Folder size={14} />}</span>
         <span className="tname">{folderLabel(path, name, heroNames)}</span>
-        {count !== undefined && <span className="tcount">{count.toLocaleString()}</span>}
+        {count !== undefined && <span className="tcount">{grouped(count)}</span>}
       </div>
       {open &&
         children?.map((c) => (

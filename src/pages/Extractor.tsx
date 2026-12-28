@@ -13,6 +13,7 @@ import { fetchOpening } from "../lib/backend";
 import type { BoneConstraint } from "../types";
 import ModelPreview from "../components/ModelPreview";
 import Thumb from "../components/Thumb";
+import { grouped } from "../lib/numbers";
 
 type TexRef = { slot: string; path: string; file: string; found: boolean };
 type Summary = {
@@ -53,7 +54,7 @@ const modelHero = (p: string, names: HeroNames) => {
   return folder ? folderHero(folder, names, heroCode) : null;
 };
 const fmt = (b: number) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
-const count = (n: number) => `${n.toLocaleString()} model${n === 1 ? "" : "s"}`;
+const count = (n: number) => `${grouped(n)} model${n === 1 ? "" : "s"}`;
 const stem = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.vmdl_c$/, "");
 const img = (path: string, max = 128) => call("extractor_image", { path, max });
 
@@ -275,7 +276,7 @@ export default function Extractor({ active }: { active: boolean }) {
             );
           })}
           {models && !shown.length && !outside && <p className="muted small ex2-empty">Nothing matches.</p>}
-          {shown.length > rows.length && <p className="muted small ex2-empty">Showing 500 of {shown.length.toLocaleString()}. Search to narrow it down.</p>}
+          {shown.length > rows.length && <p className="muted small ex2-empty">Showing 500 of {grouped(shown.length)}. Search to narrow it down.</p>}
         </div>
 
         <section className="ex2-preview">
@@ -420,7 +421,7 @@ function FocusCard({
       {sum && (
         <div className="ex2-stats">
           <span>
-            <Triangle size={13} /> {sum.stats.triangles.toLocaleString()} triangles
+            <Triangle size={13} /> {grouped(sum.stats.triangles)} triangles
           </span>
           <span>
             <Bone size={13} /> {sum.stats.bones} bones

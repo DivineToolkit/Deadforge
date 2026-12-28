@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
 import { call, CallError, showError } from "./call.ts";
 import { mb } from "./pack.ts";
+import { grouped } from "./numbers.ts";
 
 /** The `job` event, as the backend sends it. */
 export type JobEvent = {
@@ -54,7 +55,7 @@ const NAMES: Record<string, string> = { extract: "Extract", pack: "Pack", export
 export const jobName = (kind: string) => NAMES[kind] ?? (kind.charAt(0).toUpperCase() + kind.slice(1)).replace(/[_-]+/g, " ");
 
 export const countText = (done: number, total: number) =>
-  total > 0 ? `${Math.min(done, total).toLocaleString()} of ${total.toLocaleString()}` : "";
+  total > 0 ? `${grouped(Math.min(done, total))} of ${grouped(total)}` : "";
 
 /** A total of 0: the files are still being found. */
 export const countLabel = (j: Job) => (j.bytes?.[1] ? `${mb(j.bytes[0])} of ${mb(j.bytes[1])}` : "") || countText(j.done, j.total) || (j.kind === "extract" ? "gathering" : "");

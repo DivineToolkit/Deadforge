@@ -9,6 +9,7 @@ import type { BoneConstraint } from "../types";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { grouped } from "../lib/numbers";
 
 type Stats = { meshes: number; vertices: number; triangles: number };
 
@@ -586,7 +587,7 @@ const ModelViewer = forwardRef<ViewerHandle, Props>(function ModelViewer(
         <span className="muted small">drag: rotate · wheel: zoom · right-drag: pan</span>
         {stats && (
           <span className="muted viewer-info">
-            {stats.meshes} mesh{stats.meshes === 1 ? "" : "es"} · {Math.round(stats.triangles).toLocaleString()} triangles
+            {stats.meshes} mesh{stats.meshes === 1 ? "" : "es"} · {grouped(Math.round(stats.triangles))} triangles
           </span>
         )}
       </div>

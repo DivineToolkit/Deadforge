@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
 import ColorPicker from "../components/ColorPicker";
+import NumberInput from "../components/NumberInput";
 import { cssColor, cssGradient, curvePath, digits, type Rgba } from "../effects/settings";
 import { usePending } from "../lib/edits";
 import type { Rgb } from "../vfx/color";
@@ -54,17 +55,15 @@ export function Num({ label, value, set, whole, most, unit, tag }: { label: stri
   return (
     <span className="fxe-num">
       {tag && <span className="muted">{tag}</span>}
-      <input
+      <NumberInput
         {...typed.props}
-        type="number"
-        step={whole ? 1 : "any"}
         aria-label={label}
         aria-invalid={typed.bad}
-        onChange={(e) => {
-          typed.write(e.target.value);
+        onText={(text, byKey) => {
+          typed.write(text);
           clearTimeout(step.current);
-          // The arrows send no kind of input: nobody presses Enter after them.
-          if (!(e.nativeEvent as InputEvent).inputType) step.current = setTimeout(typed.leave, 250);
+          // Nobody presses Enter after the arrows.
+          if (byKey) step.current = setTimeout(typed.leave, 250);
         }}
       />
       {unit && <span className="muted">{unit}</span>}

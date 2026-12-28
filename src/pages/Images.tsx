@@ -16,6 +16,7 @@ import ColorTool, { adjusted, isAdj, NO_ADJ, type Adj } from "../components/Colo
 import { pictureUrl } from "../lib/picture";
 import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
 import Thumb, { clearThumbs } from "../components/Thumb";
+import { grouped } from "../lib/numbers";
 
 
 const ROOT = "panorama/images/";
@@ -321,7 +322,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     try {
       const x = (await replaceImages(paths, img))[0];
       const resized = x.png_width !== x.width || x.png_height !== x.height;
-      toast(paths.length > 1 ? `Replaced ${paths.length} images.` : `Replaced ${named(paths[0])}${resized ? `, resized from ${x.png_width}×${x.png_height} to ${x.width}×${x.height}` : ""}.`);
+      toast(paths.length > 1 ? `Replaced ${grouped(paths.length)} images.` : `Replaced ${named(paths[0])}${resized ? `, resized from ${x.png_width}×${x.png_height} to ${x.width}×${x.height}` : ""}.`);
     } catch (e) {
       showError(e, "Could not replace it");
     } finally {
@@ -336,7 +337,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     try {
       await recolorImages(paths, adj, (n) => {
         done = n;
-        if (n < paths.length) setBusy(`Recoloring ${n + 1} of ${paths.length}…`);
+        if (n < paths.length) setBusy(`Recoloring ${grouped(n + 1)} of ${grouped(paths.length)}…`);
       });
       toast(`Recolored ${done} image${done === 1 ? "" : "s"}.`);
       setAdj(NO_ADJ);
@@ -363,7 +364,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
         await editCall("image_save", { path: paths[0], out });
         toast(`Saved ${out}`);
       } else {
-        const dir = await open({ directory: true, title: `Where to save ${paths.length} images` });
+        const dir = await open({ directory: true, title: `Where to save ${grouped(paths.length)} images` });
         if (typeof dir !== "string") return;
         toast(`Saved ${await editCall("images_save", { paths, dir })} images in ${dir}`);
       }
@@ -377,7 +378,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     if (!many) setSel([path]);
     const edits = paths.filter((p) => edited.has(p));
     const items: MenuItem[] = [
-      { title: many ? `${paths.length} images` : named(path) },
+      { title: many ? `${grouped(paths.length)} images` : named(path) },
       { label: "Replace…", icon: ImageUp, run: () => void replace(paths) },
       { label: "Back to the original", icon: Undo2, off: !edits.length, run: () => void revert(edits) },
       "line",
@@ -460,7 +461,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
             onClick={() => switchTab(x.id)}
             title={x.id === "mod" ? modName : x.hint}
           >
-            {x.label}{x.id === "mod" && list ? ` (${modImages.length.toLocaleString()})` : ""}
+            {x.label}{x.id === "mod" && list ? ` (${grouped(modImages.length)})` : ""}
           </button>
         ))}
       </nav>
@@ -490,14 +491,14 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
         {groups.length > 1 && !(tab === "mod" && view === "hero") && (
           <aside className="ui-groups">
             <button className={"ui-group" + (group ? "" : " on")} onClick={() => setGroup(null)}>
-              <ImageIcon size={16} /> <span>All</span> <i>{found.length.toLocaleString()}</i>
+              <ImageIcon size={16} /> <span>All</span> <i>{grouped(found.length)}</i>
             </button>
             {groups.map((g) => (
               <button key={g.id} className={"ui-group" + (group === g.id ? " on" : "")} onClick={() => setGroup(group === g.id ? null : g.id)} title={g.id}>
                 {g.hero && <HeroFace hero={g.hero} size={24} />}
                 <span>{label(g)}</span>
                 {g.list.some((x) => x.edited) && <b className="ui-dot" />}
-                <i>{g.list.length}</i>
+                <i>{grouped(g.list.length)}</i>
               </button>
             ))}
           </aside>
@@ -508,7 +509,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
               <Search size={14} />
               <input placeholder={tab === "icons" || tab === "mod" || tab === "abilities" ? "Search a hero or image" : "Search"} value={q} onChange={(e) => setQ(e.target.value)} />
             </label>
-            <span className="muted small">{list ? `${flat.length.toLocaleString()} images` : "Reading the game's images…"}</span>
+            <span className="muted small">{list ? `${grouped(flat.length)} images` : "Reading the game's images…"}</span>
             {changedHere > 0 && (
               <button className={"chip" + (onlyChanged ? " on" : "")} onClick={() => setOnlyChanged(!onlyChanged)}>
                 {changedHere} changed
@@ -550,7 +551,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
                 <section key={g.id}>
                   <h3 className="ui-head">
                     {g.hero && <HeroFace hero={g.hero} size={28} />}
-                    {label(g)} <span className="muted">{g.list.length}</span>
+                    {label(g)} <span className="muted">{grouped(g.list.length)}</span>
                     <button className="ghost" onClick={() => setSel(g.list.map((x) => x.path))}>
                       Pick all
                     </button>
@@ -586,7 +587,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
             })}
             {flat.length > limit && (
               <button className="ghost" onClick={() => setLimit((l) => l + 300)}>
-                Show more ({(flat.length - limit).toLocaleString()} left)
+                Show more ({grouped(flat.length - limit)} left)
               </button>
             )}
           </div>
@@ -608,7 +609,7 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
                 )}
               </div>
               <div className="fd-name" title={entry.path}>
-                {sel.length > 1 ? `${sel.length} images picked` : mainHero ? `${heroLabel(heroCode(mainHero.hero, names), names)}: ${variants.get(main) ?? mainHero.label}` : displayName(main)}
+                {sel.length > 1 ? `${grouped(sel.length)} images picked` : mainHero ? `${heroLabel(heroCode(mainHero.hero, names), names)}: ${variants.get(main) ?? mainHero.label}` : displayName(main)}
               </div>
               {big && sel.length === 1 && (
                 <div className="muted small">

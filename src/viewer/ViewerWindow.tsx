@@ -7,6 +7,7 @@ import { clearTextureCache, fetchClip, loadTexture } from "../lib/backend";
 import { useDeadlockShader } from "../components/ShaderToggle";
 import { byGame, overTime, setting, slotName, switchedOff, type Line } from "./features";
 import type { ClipInfo, MaterialInfo, SessionSummary, TexturePreview } from "../types";
+import { grouped } from "../lib/numbers";
 
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 
@@ -78,7 +79,7 @@ export default function ViewerWindow() {
         <span className="muted small vw-path">{path}</span>
         {summary && (
           <span className="muted small vw-stats">
-            {summary.stats.triangles.toLocaleString()} triangle{s(summary.stats.triangles)} · {summary.stats.bones} bone{s(summary.stats.bones)} ·{" "}
+            {grouped(summary.stats.triangles)} triangle{s(summary.stats.triangles)} · {summary.stats.bones} bone{s(summary.stats.bones)} ·{" "}
             {summary.stats.materials} material{s(summary.stats.materials)} · {summary.stats.clips} clip{s(summary.stats.clips)}
           </span>
         )}

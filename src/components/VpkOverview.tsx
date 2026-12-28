@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { call, type Reply } from "../lib/call";
 import { Folder, MousePointerClick, Package } from "lucide-react";
 import { fileCount, fileKind, fmtSize } from "./fileTypes";
+import { grouped } from "../lib/numbers";
 
 /** What the opened mod holds, shown until a file is picked. */
 export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) => void }) {
@@ -46,7 +47,7 @@ export default function VpkOverview({ onOpenDir }: { onOpenDir: (dir: string) =>
           <div key={k.label} className="ov-kind">
             <span className={`ov-dot ft-${k.tone}`} />
             <span>{k.label}</span>
-            <span className="muted">{k.count.toLocaleString()}</span>
+            <span className="muted">{grouped(k.count)}</span>
             <span className="muted r">{fmtSize(k.bytes)}</span>
           </div>
         ))}

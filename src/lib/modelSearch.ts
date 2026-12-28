@@ -1,4 +1,5 @@
 // The Extractor's search: what the page's own filter hides from it is counted, never lost.
+import { grouped } from "./numbers.ts";
 
 export function searchModels<T>(models: T[], query: string, text: (m: T) => string, inFilter: (m: T) => boolean): { shown: T[]; outside: number } {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -13,4 +14,4 @@ export function searchModels<T>(models: T[], query: string, text: (m: T) => stri
 
 /** `only`: the name of the filter that hides `outside` models. */
 export const outsideText = (only: string, shown: number, outside: number) =>
-  `${shown ? `Only ${only} is shown.` : `Nothing in ${only} matches.`} ${outside.toLocaleString()} ${shown ? "more " : ""}${outside === 1 ? "model matches" : "models match"} elsewhere.`;
+  `${shown ? `Only ${only} is shown.` : `Nothing in ${only} matches.`} ${grouped(outside)} ${shown ? "more " : ""}${outside === 1 ? "model matches" : "models match"} elsewhere.`;

@@ -8,7 +8,7 @@ const run = (events, at = 0) => events.reduce((jobs, e) => reduce(jobs, e, at), 
 
 test("counts and percent", () => {
   // Written as the rest of the app writes numbers.
-  assert.equal(countText(4200, 18022), `${(4200).toLocaleString()} of ${(18022).toLocaleString()}`);
+  assert.equal(countText(4200, 18022), "4,200 of 18,022");
   assert.equal(countText(9, 0), "");
   assert.equal(percent(4200, 18022), 23);
   assert.equal(percent(3, 2), 100);

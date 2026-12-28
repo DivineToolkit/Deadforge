@@ -11,6 +11,8 @@ import { placedPoints, pointRows, pointSource, type Hand } from "./points";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { farthest, type Fit } from "./fit";
 import { BACKDROPS, EffectScene, type Backdrop, type Light } from "./scene";
+import NumberInput from "../components/NumberInput";
+import { grouped } from "../lib/numbers";
 
 const RATES = [30, 60, 144, 240, 360, 600];
 const SPEEDS = [0.1, 0.25, 0.5, 1, 2];
@@ -547,7 +549,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         </span>
         {runsOn && session != null && <span className="efx-num muted">of {Math.round(end / rate)} s and on</span>}
         <span className="efx-num muted" title={`${hud.drawn} sprites, strips and models drawn`}>
-          {hud.alive.toLocaleString("en")} {hud.alive === 1 ? "particle" : "particles"}
+          {grouped(hud.alive)} {hud.alive === 1 ? "particle" : "particles"}
         </span>
       </div>
       <div className="efx-bar efx-more">
@@ -580,14 +582,11 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         </label>
         <label className="efx-field" title="The game picks other random values for every cast. The same number always gives the same one here.">
           {seeded ? "Seed" : "Cast"}
-          <input
-            type="number"
-            min={1}
-            max={9999}
+          <NumberInput
             disabled={off}
             value={cast}
-            onChange={(e) => {
-              const n = Math.round(Number(e.target.value));
+            onText={(text) => {
+              const n = Math.round(Number(text));
               if (n >= 1 && n <= 9999) change({ cast: n });
             }}
           />

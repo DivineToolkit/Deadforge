@@ -1,13 +1,14 @@
 // Changing a group of voicelines or one line: what is said is counted from the very lines the command gets.
 import type { LineTakes, Touched, VoicePage } from "./commands.gen.ts";
 import type { VoiceFilter, VoiceLine } from "../types.ts";
+import { grouped } from "./numbers.ts";
 
 /** A branch of the groups view: the filter fields it sets, and its name. */
 export type Branch = { patch: Partial<VoiceFilter>; name: string };
 type Label = (hero: string) => string;
 type Search = (filter: VoiceFilter) => Promise<Pick<VoicePage, "touched">>;
 
-const count = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+const count = (n: number, one: string) => `${grouped(n)} ${one}${n === 1 ? "" : "s"}`;
 export const takes = (n: number) => count(n, "take");
 
 /** The branch's name with the filters that narrow it. */
@@ -25,7 +26,7 @@ export function groupWords(filter: VoiceFilter, { patch, name }: Branch, label: 
 export function alsoWords(also: Touched["also"], label: Label, muted = false, of = 2): string {
   if (!also.length) return "";
   const named = also.slice(0, 3).map((l) => `${label(l.speaker)} "${l.label}"`);
-  if (also.length > 3) named.push(`${(also.length - 3).toLocaleString()} more`);
+  if (also.length > 3) named.push(`${grouped(also.length - 3)} more`);
   const one = also.length === 1;
   const so = muted ? ", silent there too" : one ? " and changes too" : " and change too";
   return `${count(also.length, "more line")} elsewhere ${one ? "shares" : "share"} ${of === 1 ? "this take" : "these takes"}${so}: ${named.join(", ")}.`;

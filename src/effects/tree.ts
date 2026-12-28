@@ -2,6 +2,7 @@
 import { className } from "./classes.ts";
 import type { Child, Counts } from "./info";
 import type { Look } from "./look";
+import { grouped } from "../lib/numbers.ts";
 
 /** `alike`: every part as in the game. `fully`: every part is there, some only about right. */
 export type Plays = "alike" | "fully" | "partly" | "nothing";
@@ -105,7 +106,7 @@ export function isKind(classes: string[], kind: Kind): boolean {
 }
 
 /** " 4,200 of 18,022", or nothing before the first word. */
-export const readText = (read: [number, number] | null) => (read ? ` ${read[0].toLocaleString("en")} of ${read[1].toLocaleString("en")}` : "");
+export const readText = (read: [number, number] | null) => (read ? ` ${grouped(read[0])} of ${grouped(read[1])}` : "");
 
 /** `alike`: the first file that holds the same. */
 export type Known = { classes: string[]; plays: Plays; parents: string[]; look: Look; alike: string; /** Itself, or the first below it that draws. */ shows?: string };

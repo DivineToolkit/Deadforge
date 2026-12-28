@@ -7,6 +7,7 @@ import { isShown, placeKey, toggled, type Shown } from "./shown";
 import Still from "./Still";
 import { leftOut, rowsOf, takenAt, type Node } from "./tree";
 import type { Taken } from "../effect-edit/taken";
+import { grouped } from "../lib/numbers";
 
 const PLAYS = {
   alike: { text: "plays as in the game", tag: "ok", hint: "Every part of it and of what it starts runs here by the game's rules" },
@@ -25,7 +26,7 @@ function Alive({ live, system }: { live: Live<number[]>; system: number }) {
   const n = useLive(live, (all) => all[system] ?? 0);
   return (
     <span className={"efx-alive" + (n ? "" : " none")} title="Particles alive now">
-      {n.toLocaleString("en")}
+      {grouped(n)}
     </span>
   );
 }

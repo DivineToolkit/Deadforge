@@ -47,8 +47,8 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-icon.on { color: var(--accent); border-color: var(--accent); }
 .efx-icon.main { width: 36px; height: 32px; }
 .efx-field { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
-.efx-field select, .efx-field input[type="number"] { padding: 3px 6px; font-size: 12px; color: var(--text); }
-.efx-field input[type="number"] { width: 64px; }
+.efx-field select, .efx-field input[inputmode="decimal"] { padding: 3px 6px; font-size: 12px; color: var(--text); }
+.efx-field input[inputmode="decimal"] { width: 64px; }
 .efx-field input[type="range"] { width: 90px; padding: 0; }
 .efx-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px 0; }
 .efx-more { padding-bottom: 10px; }

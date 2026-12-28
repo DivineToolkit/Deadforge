@@ -1,6 +1,7 @@
 // Where the control points are that the game sets while an ability runs.
 import { useEffect, useState } from "react";
 import { Plus, RotateCcw } from "lucide-react";
+import NumberInput from "../components/NumberInput";
 import { plainName } from "./classes";
 import type { Playable, Vec3 } from "./info";
 import { nextPoint, pointRows, pointSource, type Hand, type PointRow } from "./points";
@@ -16,15 +17,13 @@ function Axis({ label, title, value, set }: { label: string; title: string; valu
   return (
     <label title={title}>
       <span className="muted">{label.slice(-1)}</span>
-      <input
-        type="number"
-        step="any"
+      <NumberInput
         aria-label={label}
         value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const v = Number(e.target.value);
-          if (e.target.value.trim() && Number.isFinite(v)) set(v);
+        onText={(text) => {
+          setText(text);
+          const v = Number(text);
+          if (text.trim() && Number.isFinite(v)) set(v);
         }}
         onBlur={() => setText(digits(value))}
       />

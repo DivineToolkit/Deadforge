@@ -26,6 +26,7 @@ import { toast } from "../lib/toast";
 import { shortPath } from "../lib/shortPath";
 import VpkOverview from "../components/VpkOverview";
 import type { LayerInfo } from "../types";
+import { grouped } from "../lib/numbers";
 
 type EntryInfo = { path: string; size: number; ext: string; origin: "mod" | "game" };
 type SearchResult = { total_files: number; matches: number; exts: Record<string, number>; rows: EntryInfo[]; layers: LayerInfo };
@@ -398,7 +399,7 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
   const fileMenu = (e: React.MouseEvent, r: EntryInfo) => {
     const many = selected.has(r.path) && selected.size > 1;
     const paths = many ? [...selected] : [r.path];
-    const what = many ? `${paths.length} files` : baseName(r.path);
+    const what = many ? `${grouped(paths.length)} files` : baseName(r.path);
     if (!many) setFocused(r);
     const items: MenuItem[] = [
       { title: what },
@@ -472,7 +473,7 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
       </header>
       {selected.size > 0 && (
         <div className="pick-bar">
-          <b>{selected.size.toLocaleString()} ticked</b>
+          <b>{grouped(selected.size)} ticked</b>
           <button className="primary" onClick={() => extractPaths([...selected])} title="Copy the ticked files out to a folder">
             <Download size={15} /> Extract
           </button>
@@ -553,10 +554,10 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                 <span className="crumb-search">
                   <Search size={14} />
                   <span className="crumb-text">
-                  {search ? search.matches.toLocaleString() : "…"} result
+                  {search ? grouped(search.matches) : "…"} result
                   {search?.matches === 1 ? "" : "s"} for <b>“{query.trim()}”</b>
                   {search && search.matches > search.rows.length && (
-                    <span className="muted"> · first {search.rows.length.toLocaleString()} shown</span>
+                    <span className="muted"> · first {grouped(search.rows.length)} shown</span>
                   )}
                   </span>
                 </span>
@@ -677,7 +678,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                         {pics.length > 0 && <Folder className="fcard-mark" size={16} />}
                       </span>
                       <span className="fcard-name">{folderLabel(dir ? `${dir}/${f.name}` : f.name, f.name, heroNames)}</span>
-                      <span className="fcard-sub">{f.file_count.toLocaleString()} file{f.file_count === 1 ? "" : "s"}</span>
+                      <span className="fcard-sub">{grouped(f.file_count)} file{f.file_count === 1 ? "" : "s"}</span>
                     </button>
                   );
                 })}
@@ -717,7 +718,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                 })}
                 {sorted.length > rows.length && (
                   <button className="fgrid-more" onClick={() => setMost((n) => n + 400)}>
-                    Show {Math.min(400, sorted.length - rows.length)} more of {sorted.length.toLocaleString()}
+                    Show {Math.min(400, sorted.length - rows.length)} more of {grouped(sorted.length)}
                   </button>
                 )}
                 {!searching && listing && folders.length === 0 && rows.length === 0 && <div className="empty muted">Empty folder.</div>}
@@ -732,7 +733,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
                   </span>
                   <span className="path">{folderLabel(dir ? `${dir}/${f.name}` : f.name, f.name, heroNames)}</span>
                   <span className="muted small">Folder</span>
-                  <span className="size">{f.file_count.toLocaleString()} file{f.file_count === 1 ? "" : "s"}</span>
+                  <span className="size">{grouped(f.file_count)} file{f.file_count === 1 ? "" : "s"}</span>
                 </div>
               ))}
 
@@ -779,7 +780,7 @@ Used for your hero's voicelines, game effects and missing model textures. Only y
 
               {sorted.length > rows.length && (
                 <button className="fgrid-more" onClick={() => setMost((n) => n + 400)}>
-                  Show more ({sorted.length.toLocaleString()} files)
+                  Show more ({grouped(sorted.length)} files)
                 </button>
               )}
               {!searching && listing && folders.length === 0 && rows.length === 0 && (

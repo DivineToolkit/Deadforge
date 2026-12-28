@@ -4,6 +4,7 @@ import { LayoutGrid, Loader2, Plus } from "lucide-react";
 import { abilityLabels, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
 import { countGrades, GRADES, type Grade, type Grades } from "./grades";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
+import { grouped } from "../lib/numbers";
 
 const ROW = 42;
 /** Milliseconds the arrow keys rest on a row before it opens. */
@@ -172,7 +173,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
             <option value="">Any grade</option>
             {(Object.keys(GRADES) as Grade[]).map((g) => (
               <option key={g} value={g}>
-                {GRADES[g]} ({counts[g].toLocaleString("en")})
+                {GRADES[g]} ({grouped(counts[g])})
               </option>
             ))}
           </select>
@@ -180,7 +181,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
       </div>
       {done < files.length && (
         <div className="efx-count muted small">
-          {done > 0 && <span>{`${done.toLocaleString("en")} of ${files.length.toLocaleString("en")} graded`}</span>}
+          {done > 0 && <span>{`${grouped(done)} of ${grouped(files.length)} graded`}</span>}
           <button className="chip" disabled={!grade} title="Plays the first seconds of every effect once, those that may be exact first. It takes some minutes, and you can go on working. The grades last until the app closes." onClick={() => (grades.isRunning ? grades.stop() : grade!())}>
             {grades.isRunning ? "Stop grading" : done ? "Go on grading" : "Grade every effect"}
           </button>
@@ -189,7 +190,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
       {grades.fault && <p className="efx-none small vfx-err">The effects could not be graded: {grades.fault}</p>}
       {indexFault && <p className="efx-none small vfx-err">{indexFault}</p>}
       <div className="efx-count muted small">
-        <span>{found.length === files.length ? `${files.length.toLocaleString("en")} effects` : `${found.length.toLocaleString("en")} of ${files.length.toLocaleString("en")} effects`}</span>
+        <span>{found.length === files.length ? `${grouped(files.length)} effects` : `${grouped(found.length)} of ${grouped(files.length)} effects`}</span>
         {!known && !indexFault && files.length > 0 && (
           <span className="efx-reading" title="The filters below the search, class names and “Started by” work once this is done">
             <Loader2 size={11} className="spin" /> reading parts…{readText(read)}

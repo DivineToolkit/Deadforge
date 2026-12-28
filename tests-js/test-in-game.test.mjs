@@ -29,6 +29,6 @@ test("small words and fields fit", () => {
   assert.match(css, /\.alpha-opt b \{ flex: none; \}/);
   assert.match(css, /\.ex2-top \.img-search input \{ flex: 1; min-width: 0; \}/);
   const page = source("pages/Extractor.tsx");
-  assert.match(page, /`\$\{n\.toLocaleString\(\)\} model\$\{n === 1 \? "" : "s"\}`/);
+  assert.match(page, /`\$\{grouped\(n\)\} model\$\{n === 1 \? "" : "s"\}`/);
   assert.doesNotMatch(page, /\} models`/);
 });

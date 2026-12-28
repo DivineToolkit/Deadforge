@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Images, Rocket, X, Zap } from "lucide-react";
 import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
 import { cardTitle, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
+import { grouped } from "../lib/numbers";
 
 /** Some room has to stay on the drive. */
 const fits = (i: CacheInfo, k: "pictures" | "all") => i.free == null || i.free + i.bytes > NEEDS[k] + 1e9;
@@ -111,7 +112,7 @@ export function CacheSettings() {
             <div className="set-text">
               <b>{cardTitle(info, doing)}</b>
               <span>
-                {info.error ?? (info.running || left ? `${info.done.toLocaleString()} of ${info.total.toLocaleString()} done · ` : "Takes ") + size(info.bytes)}
+                {info.error ?? (info.running || left ? `${grouped(info.done)} of ${grouped(info.total)} done · ` : "Takes ") + size(info.bytes)}
               </span>
               {doing === null && info.running && <span>{speedText(info)}</span>}
             </div>

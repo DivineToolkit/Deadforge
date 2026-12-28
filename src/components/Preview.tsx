@@ -4,6 +4,7 @@ import { fetchOpening } from "../lib/backend";
 import type { BoneConstraint, TexturePreview } from "../types";
 import { Bone, Clapperboard, Layers, Maximize2, Minimize2, Triangle } from "lucide-react";
 import ModelPreview from "./ModelPreview";
+import { grouped } from "../lib/numbers";
 
 type Summary = { stats: { triangles: number; bones: number; clips: number }; materials: unknown[]; constraints?: BoneConstraint[] };
 
@@ -29,7 +30,7 @@ function ModelInline({ path }: { path: string }) {
       {sum && (
         <div className="ex2-stats">
           <span>
-            <Triangle size={13} /> {sum.stats.triangles.toLocaleString()}
+            <Triangle size={13} /> {grouped(sum.stats.triangles)}
           </span>
           <span>
             <Bone size={13} /> {sum.stats.bones} bones

@@ -8,6 +8,7 @@ import Pieces from "./Pieces";
 import Still from "./Still";
 import { readText, waysUp, type Known } from "./tree";
 import type { Taken } from "../effect-edit/taken";
+import { grouped } from "../lib/numbers";
 
 const TILE: [number, number] = [172, 176];
 const FEW = 6;
@@ -101,7 +102,7 @@ export default function EmitterLibrary({ files, known, named, fault, read, into,
         {chip("anywhere", "Works anywhere", "Only emitters that need nothing but the place of the effect")}
         {chip("glows", "Glows", "Only emitters that add light to what is behind them")}
         {chip("helpers", "Helpers too", "Also emitters that draw nothing themselves and only start or steer others")}
-        <span className="muted small efx-lib-count">{known ? `${found.length.toLocaleString("en")} emitter${found.length === 1 ? "" : "s"}` : ""}</span>
+        <span className="muted small efx-lib-count">{known ? `${grouped(found.length)} emitter${found.length === 1 ? "" : "s"}` : ""}</span>
       </div>
       <div className="efx-lib-body" hidden={mine}>
         <div className="efx-lib-tiles" ref={box} role="listbox" aria-label="Emitters" tabIndex={0} onScroll={(e) => setTop(e.currentTarget.scrollTop)}>

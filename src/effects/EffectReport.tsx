@@ -5,6 +5,7 @@ import { countParts, countText, soundText, standText, type EffectInfo, type Join
 import { brokenText, inShort, LOOK, remarks, UNUSED, type Look, type Remark } from "./remarks";
 import { leftOut, rowsOf, type Node } from "./tree";
 import { effectName } from "./list";
+import { grouped } from "../lib/numbers";
 
 export const VERDICT: Record<Verdict, { word: string; Icon: typeof Pencil }> = {
   exact: { word: "Exact", Icon: CircleCheck },
@@ -146,11 +147,11 @@ export function Facts({ info }: { info: EffectInfo }) {
       <h3>Numbers</h3>
       <dl className="efx-facts">
         <dt>Most particles the file allows</dt>
-        <dd>{info.max_particles.toLocaleString("en")}</dd>
+        <dd>{grouped(info.max_particles)}</dd>
         {info.probe && (
           <>
             <dt>Most alive in the first seconds</dt>
-            <dd>{info.probe.most_alive.toLocaleString("en")}</dd>
+            <dd>{grouped(info.probe.most_alive)}</dd>
             <dt>Ends after</dt>
             <dd>{info.probe.ends != null ? `${info.probe.ends.toFixed(2)} s` : "not in the first five seconds"}</dd>
           </>
