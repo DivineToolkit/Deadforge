@@ -156,7 +156,7 @@ export function Facts({ info }: { info: EffectInfo }) {
           </>
         )}
         <dt>Random numbers</dt>
-        <dd title={info.table.why ?? undefined}>{info.table.state === "verified" ? "read from your game, checked" : info.table.state === "new_build" ? "read from your game, new version" : "not found in your game"}</dd>
+        <dd title={info.table.why ?? undefined}>{info.table.state === "verified" ? "read from your game, checked" : info.table.state === "new_build" ? "read from your game, not the version that was checked" : "not found in your game"}</dd>
       </dl>
       {info.table.why && <p className="muted small">{info.table.why}</p>}
     </section>

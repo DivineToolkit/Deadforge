@@ -47,7 +47,7 @@ test("everything that differs from the game is said, with what to do", () => {
   assert.deepEqual(remarks(info({ children: [child(true)] })), []);
   assert.match(said(info({ table: { state: "missing", why: "x" }, session: null })), /It does not play.*Settings/);
   assert.match(said(info({ table: { state: "missing", why: "x" } })), /plays with other random numbers/);
-  assert.match(said(info({ table: { state: "new_build", why: null } })), /same: The game was updated/);
+  assert.match(said(info({ table: { state: "new_build", why: null } })), /same: Your game is not the version/);
   const open = remarks(info({ points: [{ ...point(1), from: "file" }, point(4), point(5)] }));
   assert.deepEqual(open.map((r) => r.look), ["differs", "maybe"], "what is seen most first");
   assert.match(open[0].todo, /Control points/);

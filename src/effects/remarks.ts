@@ -29,7 +29,7 @@ export const RULES: Rule[] = [
   [/lights the floor|light on it is only|how brightly that is lit|falls on its relief|light gets weaker|light that is a line|light of a line falls|shadows are not/, "light", "Its light and shading are a little brighter or darker here than in the game."],
   [/sheen is not|soft edges where it touches/, "light", "A fine shine or soft edge is missing."],
   [/For some it is a guess/, "differs", "Some of its layers may lie over each other in another order than in the game.", IN_GAME],
-  [/in another build of the game/, "differs", "The game was updated, so some layers may lie over each other in another order.", IN_GAME],
+  [/in another build of the game/, "differs", "The order of its layers was measured in another version of the game, so some may lie over each other in another order.", IN_GAME],
   [/last part of the number they are sorted by/, "same", "Which layer lies on top follows the game's own rules, but part of that was not checked in the game."],
   [/lies over the others is worked out|does not sort its sprites|changes only what is under|takes its turn among the others|lie before or behind it as sprites do|very same place/, "same", "Which layer lies on top follows the game's own rules, but was not compared with the game for this effect."],
   [/outline is left out while/, "maybe", "Its outline is left out here. The game may draw one."],
@@ -137,7 +137,7 @@ function ofTable({ table, session }: Playable): Remark[] {
   if (table.state === "missing") out.push(session == null
     ? { look: "differs", text: "It does not play: the game's list of random numbers was not found.", todo: "Check in Settings that the game is found, or play it with other numbers below.", detail: why }
     : { look: "differs", text: "It plays with other random numbers than the game's, so sizes, places and times differ.", todo: "Check in Settings that the game is found.", detail: why });
-  if (table.state === "new_build") out.push({ look: "same", text: "The game was updated since the preview was last checked against it.", todo: "If something looks odd, compare it in the game.", detail: ["Its random numbers were found, but the rules were checked with the version before.", ...why] });
+  if (table.state === "new_build") out.push({ look: "same", text: "Your game is not the version that the preview was checked with.", todo: "If something looks odd, compare it in the game.", detail: ["Its random numbers were found, but the rules were checked with another version.", ...why] });
   return out;
 }
 

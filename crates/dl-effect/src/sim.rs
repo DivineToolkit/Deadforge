@@ -29,7 +29,7 @@ use crate::packet::{put_f32s, put_u32, LAMP, PARAMS, SURFACE_VALUES, TEXTURE_PAR
 use crate::points;
 use crate::scene::Scene;
 
-/// The `particles.dll` the rules were worked out from: its length and hash.
+/// The `particles.dll` the rules were last compared with: its length and hash.
 const TRACED: (usize, &str) = (6_126_744, "931b0ccafaeb5616ea0d2c176fd28672adf6065e5dd7e7a36241e148a4dd4536");
 
 fn is_traced(dll: &[u8]) -> bool {
