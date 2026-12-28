@@ -1,0 +1,81 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import ts from "typescript";
+
+// Parts of the app in React, without a window: what they draw is noted, and the backend is made up.
+const source = (p) => readFileSync(new URL("../src/" + p, import.meta.url), "utf8").replaceAll("\r", "");
+const BROWSER = new URL("../src/pages/Browser.tsx", import.meta.url);
+let words = [];
+globalThis.page = { note: (_type, props) => (typeof props.children === "string" && words.push(props.children), null) };
+const JSX = `const { note } = globalThis.page; export { note as jsx, note as jsxs }; export const Fragment = "all";`;
+/** Empty stand-ins for what `text` takes from a module. */
+const standIn = (text, name) => {
+  const taken = text.split("\n").find((l) => l.startsWith("import ") && l.includes(`"${name}"`)) ?? "";
+  const names = (taken.match(/\{(.*)\}/)?.[1] ?? "").split(",").map((n) => n.trim()).filter((n) => n && !n.startsWith("type "));
+  return [...names.map((n) => `export const ${n} = () => {};`), /^import \w/.test(taken) ? "export default () => null;" : ""].join("\n");
+};
+const data = (text) => ({ url: `data:text/javascript,${encodeURIComponent(text)}`, shortCircuit: true });
+const hooks = registerHooks({
+  resolve: (name, context, next) => {
+    if (context.parentURL === BROWSER.href) {
+      if (name === "react/jsx-runtime") return data(JSX);
+      if (/^lucide/.test(name) || existsSync(new URL(`${name}.tsx`, BROWSER))) return data(standIn(source("pages/Browser.tsx"), name));
+    }
+    return name.startsWith(".") && existsSync(new URL(`${name}.ts`, context.parentURL)) ? next(`${name}.ts`, context) : next(name, context);
+  },
+  load: (url, context, next) => {
+    if (url.endsWith(".json")) return { format: "json", source: readFileSync(new URL(url), "utf8"), shortCircuit: true };
+    if (!/\/src\/.*\.tsx?$/.test(url)) return next(url, context);
+    const { outputText } = ts.transpileModule(readFileSync(new URL(url), "utf8"), { fileName: url, compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
+    return { format: "module", source: outputText, shortCircuit: true };
+  },
+});
+
+let tell;
+const asked = [];
+const LAYERS = { mod_path: "C:/m_dir.vpk", game_path: null, mod_files: 1, game_files: 0 };
+const REPLIES = {
+  search_vpk: { total_files: 1, matches: 0, exts: {}, rows: [], layers: LAYERS },
+  list_dir: { folders: [], files: [] },
+};
+const on = { addEventListener() {}, removeEventListener() {} };
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+globalThis.window = Object.assign(new EventTarget(), {
+  HTMLIFrameElement: class {},
+  __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+  __TAURI_INTERNALS__: {
+    transformCallback: (f) => f,
+    invoke: (name, args) => {
+      if (name === "plugin:event|listen") {
+        if (args.event === "job") tell = (payload) => args.handler({ payload });
+        return Promise.resolve(1);
+      }
+      asked.push(name);
+      return name in REPLIES ? Promise.resolve(REPLIES[name]) : new Promise(() => {});
+    },
+  },
+});
+globalThis.document = { ...on, nodeType: 9, activeElement: null, body: null };
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// A row that lingers does not hold up the end of the tests.
+const later = globalThis.setTimeout;
+globalThis.setTimeout = (f, ms, ...rest) => {
+  const t = later(f, ms, ...rest);
+  return ms > 1000 ? t.unref() : t;
+};
+const React = (await import("react")).default;
+const { createRoot } = (await import("react-dom/client")).default;
+const { CallError, through } = await import("../src/lib/call.ts");
+const { blamed, noted, reduce, sayFailed, stateText, unsaid, useJobs } = await import("../src/lib/jobs.ts");
+const { default: Safe } = await import("../src/components/Safe.tsx");
+const { default: Browser } = await import(BROWSER.href);
+hooks.deregister();
+
+const act = (f) => React.act(async () => void (await f()));
+const mount = () => createRoot({ ...on, nodeType: 1, tagName: "DIV", ownerDocument: document, textContent: "" });
+
+test("recolor forgets the end it noted when another effect takes the note off the page", () => {
+  assert.match(source("pages/VfxRecolor.tsx"), /async function open\(path: string\) \{(?:(?!\n  \})[\s\S])*setSaveNote\(null\);\s+said\.forget\("recolor"\);/);
+});

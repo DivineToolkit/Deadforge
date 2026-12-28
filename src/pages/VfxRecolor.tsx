@@ -88,6 +88,7 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     setSlots([]);
     setRaw(null);
     setSaveNote(null);
+    said.forget("recolor");
     try {
       setSlots(await editCall<ColorSlot[]>("vfx_scan", { path }));
     } catch (e) {
