@@ -63,6 +63,12 @@ test("the card always says something of the time while it runs", () => {
   assert.doesNotMatch(sidebarLine(info(half), null).title, /working out/);
 });
 
+test("the start of the app leaves a paused preload alone", () => {
+  const code = readFileSync(new URL("../src/lib/gameCache.ts", import.meta.url), "utf8");
+  assert.match(code, /setTimeout\(\(\) => void run\(call\("cache_start", \{ mode: null, launch: true \}\)\), 4000\)/);
+  assert.match(code, /startCache = .*launch: false/);
+});
+
 test("the highlight follows rows that only change their padding", () => {
   assert.match(readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8"), /observe\(row, \{ box: "border-box" \}\)/);
 });

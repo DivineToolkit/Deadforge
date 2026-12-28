@@ -73,7 +73,7 @@ async function draw() {
   }
 }
 
-/** Read how it stands, and go on with what is missing (after a game update, say). */
+/** Read how it stands, and go on with what is missing (after a game update, say), unless it was paused. */
 export async function beginCache() {
   await listen<CacheInfo>("game-cache", (e) => {
     const first = e.payload.running && e.payload.total > 0;
@@ -82,7 +82,7 @@ export async function beginCache() {
   });
   set(await call("cache_info"));
   // Not while the app is still starting.
-  if (info?.mode && info.mode !== "off" && info.game) setTimeout(() => void startCache(), 4000);
+  if (info?.mode && info.mode !== "off" && info.game) setTimeout(() => void run(call("cache_start", { mode: null, launch: true })), 4000);
 }
 
 const run = async (answer: Promise<CacheInfo>) => {
@@ -93,7 +93,7 @@ const run = async (answer: Promise<CacheInfo>) => {
     set(await call("cache_info"));
   }
 };
-export const startCache = (mode?: CacheMode) => run(call("cache_start", { mode: mode ?? null }));
+export const startCache = (mode?: CacheMode) => run(call("cache_start", { mode: mode ?? null, launch: false }));
 export const stopCache = () => during("pausing", run(call("cache_stop")));
 export const deleteCache = () => during("deleting", run(call("cache_delete")));
 export const moveCache = (folder: string | null) => run(call("cache_folder", { folder }));

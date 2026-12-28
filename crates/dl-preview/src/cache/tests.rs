@@ -20,7 +20,7 @@ fn vpk(dir: &Path, name: &str, files: &[(&str, &[u8])]) -> VpkArchive {
 }
 fn cache_in(dir: &Path) -> Arc<Cache> {
     let c = Arc::new(Cache::new(HOST));
-    *c.config.lock().unwrap() = Some(Config { mode: Some(CacheMode::All), folder: Some(dir.to_path_buf()) });
+    *c.config.lock().unwrap() = Some(Config { mode: Some(CacheMode::All), folder: Some(dir.to_path_buf()), paused: false });
     c
 }
 /// The installed game; `None` without one.
@@ -173,7 +173,7 @@ fn a_delete_does_not_wait_for_what_is_being_made() {
     let d = scratch("df_cache_delete");
     let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &MATERIAL), None));
     let c = Arc::new(Cache::new(Host { settings, color_texture: |_| GATE.pass(), ..HOST }));
-    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()) });
+    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()), paused: false });
     let start = || c.start(|| Ok::<_, CacheError>(l.clone())).unwrap();
     let go_on = |_, _| ControlFlow::Continue(());
     let filling = start().unwrap();
@@ -205,7 +205,7 @@ fn a_delete_while_the_filling_starts_leaves_nothing() {
     let d = scratch("df_cache_early_delete");
     let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &MATERIAL), None));
     let c = Arc::new(Cache::new(Host { settings, ..HOST }));
-    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()) });
+    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()), paused: false });
     std::thread::scope(|s| {
         let mut deleting = None;
         // The game is open only after the delete was asked for.
@@ -229,7 +229,7 @@ fn what_is_being_made_at_a_stop_ends_there_and_is_made_the_next_time() {
     let d = scratch("df_cache_cut_off");
     let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &MATERIAL[..1]), None));
     let c = Arc::new(Cache::new(Host { color_texture: |_| GATE.pass(), ..HOST }));
-    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()) });
+    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()), paused: false });
     let filling = c.start(|| Ok::<_, CacheError>(l.clone())).unwrap().unwrap();
     std::thread::scope(|s| {
         let ended = s.spawn(|| filling.run(&|_, _| ControlFlow::Continue(())));
@@ -270,7 +270,7 @@ fn workers_give_way_until_they_are_to_end() {
     let d = scratch("df_cache_priority");
     let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &MATERIAL[..1]), None));
     let c = Arc::new(Cache::new(Host { settings, color_texture, ..HOST }));
-    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()) });
+    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()), paused: false });
     let failed = CacheError::Stopped;
     let pause = || {
         // As `halt` starts; its wait would need the gate open.
@@ -641,4 +641,47 @@ fn a_choice_that_cannot_be_written_leaves_the_old_one() {
     assert!(c.choose(CacheMode::All).is_err());
     assert_eq!((c.info(true).mode, Cache::new(host).info(true).mode), (Some(CacheMode::Pictures), Some(CacheMode::Pictures)));
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_pause_holds_until_the_user_goes_on() {
+    let d = scratch("df_cache_pause");
+    let home = d.join("home");
+    static HOME: Mutex<Option<PathBuf>> = Mutex::new(None);
+    *held(&HOME) = Some(home.clone());
+    let at = || held(&HOME).clone().unwrap();
+    let open = || Arc::new(Cache::new(Host { settings: at, folder: at, color_texture: |_| None }));
+    // Only the window can draw the model, so it never ends by itself.
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vmdl_c", b"model"), ("a/y.vtex_c", b"picture")]), None));
+    let c = open();
+    c.choose(CacheMode::Pictures).unwrap();
+    c.pause().unwrap();
+    assert!(!c.is_paused(), "nothing ran");
+    let run = |c: &Arc<Cache>, end: &dyn Fn()| {
+        let filling = c.start(|| Ok::<_, CacheError>(l.clone())).unwrap().unwrap();
+        std::thread::scope(|s| {
+            let ended = s.spawn(|| filling.run(&|_, _| ControlFlow::Continue(())));
+            until(|| c.done.load(Relaxed) == 1);
+            end();
+            assert_eq!(ended.join().unwrap(), Ended::Stopped);
+        });
+    };
+    run(&c, &|| c.pause().unwrap());
+    drop(c);
+
+    // The app starts again.
+    let c = open();
+    assert!(c.is_paused());
+    c.count(&l);
+    assert_eq!((c.done.load(Relaxed), c.total.load(Relaxed), *held(&c.running)), (1, 2, false));
+    // A stop that is no pause.
+    run(&c, &|| c.halt());
+    drop(c);
+    let c = open();
+    assert!(!c.is_paused(), "it was asked to go on");
+    run(&c, &|| c.pause().unwrap());
+    c.delete().unwrap();
+    assert!(!c.is_paused() && !open().is_paused());
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
 }

@@ -125,6 +125,9 @@ struct Config {
     mode: Option<CacheMode>,
     /// The folder it is in, when the user picked one.
     folder: Option<PathBuf>,
+    /// The user paused it: it goes on only when asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    paused: bool,
 }
 
 pub struct Cache {
@@ -572,14 +575,51 @@ impl Cache {
         Some(Running(self.clone()))
     }
 
+    /// Whether the models are kept too. `None` when the user wants no cache.
+    fn all(&self) -> Option<bool> {
+        match self.config().mode? {
+            CacheMode::All => Some(true),
+            CacheMode::Pictures => Some(false),
+            CacheMode::Off => None,
+        }
+    }
+
+    /// Whether the user paused it, maybe before a restart.
+    pub fn is_paused(&self) -> bool {
+        self.config().paused
+    }
+
+    /// Stops the filling until the user asks for it again.
+    pub fn pause(&self) -> Result<(), CacheError> {
+        let ran = *held(&self.running);
+        self.halt();
+        if ran && (self.total.load(Relaxed) == 0 || !self.all_done()) {
+            self.set_config(|c| c.paused = true)?;
+        }
+        Ok(())
+    }
+
+    /// Counts what is done and what is left, and makes nothing.
+    pub fn count(&self, l: &Arc<Layers>) {
+        let Some(all) = self.all() else { return };
+        self.load();
+        let (pics, draw, models) = self.missing(l, all);
+        let every = every_item(l, all);
+        let running = held(&self.running);
+        // A filling counts for itself.
+        if !*running && self.all() == Some(all) {
+            self.done.store(every - (pics.len() + draw.len() + models.len()), Relaxed);
+            self.total.store(every, Relaxed);
+        }
+    }
+
     /// Gets ready to make what is missing, with the game that `open` gives. `None` when the user
     /// wants no cache, or when it is being filled already.
     pub fn start<E: From<CacheError>>(self: &Arc<Self>, open: impl FnOnce() -> Result<Arc<Layers>, E>) -> Result<Option<Filling>, E> {
-        let all = match self.config().mode {
-            Some(CacheMode::All) => true,
-            Some(CacheMode::Pictures) => false,
-            Some(CacheMode::Off) | None => return Ok(None),
-        };
+        let Some(all) = self.all() else { return Ok(None) };
+        if self.is_paused() {
+            self.set_config(|c| c.paused = false)?;
+        }
         let Some(running) = self.begin() else { return Ok(None) };
         let game = open()?;
         self.done.store(0, Relaxed);
@@ -635,7 +675,10 @@ impl Cache {
     /// Delete everything kept, and don't make it again until asked.
     pub fn delete(&self) -> Result<(), CacheError> {
         self.wipe()?;
-        self.set_config(|c| c.mode = Some(CacheMode::Off))
+        self.set_config(|c| {
+            c.mode = Some(CacheMode::Off);
+            c.paused = false;
+        })
     }
 
     /// Keep it in another folder (nothing = the usual place). What was in the old one is deleted.
@@ -679,7 +722,7 @@ impl Cache {
     /// Make everything that is missing. Returns once it is done or stopped.
     fn fill(&self, l: &Arc<Layers>, all: bool, progress: Told) {
         let (pics, draw, models) = self.missing(l, all);
-        let every = l.top().entries().iter().map(|e| items_of(e.path(), all)).sum::<usize>();
+        let every = every_item(l, all);
         self.done.store(every - (pics.len() + draw.len() + models.len()), Relaxed);
         self.total.store(every, Relaxed);
         self.made.iter().for_each(|m| m.store(0, Relaxed));
@@ -809,6 +852,10 @@ fn items_of(path: &str, all: bool) -> usize {
     } else {
         usize::from(path.ends_with(".vtex_c") || path.ends_with(".vmat_c"))
     }
+}
+
+fn every_item(l: &Layers, all: bool) -> usize {
+    l.top().entries().iter().map(|e| items_of(e.path(), all)).sum()
 }
 
 /// The cache while it is filled; no longer so when dropped, after a panic too.

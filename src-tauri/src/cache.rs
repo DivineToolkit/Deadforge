@@ -58,18 +58,24 @@ pub async fn cache_info<R: Runtime>(app: AppHandle<R>) -> Result<CacheInfo, AppE
 }
 
 /// Choose what to keep (nothing = as chosen before) and make what is
-/// missing in the background, as a `cache` job. Sends `game-cache` with a [`CacheInfo`] as it goes.
+/// missing in the background, as a `cache` job. `launch`: nobody asked, so what the user paused stays so.
+/// Sends `game-cache` with a [`CacheInfo`] as it goes.
 #[tauri::command]
-pub async fn cache_start<R: Runtime>(app: AppHandle<R>, mode: Option<CacheMode>) -> Result<CacheInfo, AppError> {
+pub async fn cache_start<R: Runtime>(app: AppHandle<R>, mode: Option<CacheMode>, launch: Option<bool>) -> Result<CacheInfo, AppError> {
     let page = app.clone();
     with(app, move |state| {
         if let Some(m) = mode {
             state.cache.choose(m)?;
         }
-        let filling = state.cache.start(|| {
+        let open = || {
             let pak = extra::game_pak().ok_or("Deadlock was not found on this computer")?;
             state.game.alone(&pak).map_err(|e| AppError::refused(format!("{}: {e}", pak.display())).because(format_args!("{e:?}")))
-        })?;
+        };
+        if launch == Some(true) && state.cache.is_paused() {
+            state.cache.count(&open()?);
+            return Ok(info(&state.cache));
+        }
+        let filling = state.cache.start(open)?;
         let now = info(&state.cache);
         if let Some(filling) = filling {
             let bar = page.clone();
@@ -101,11 +107,11 @@ fn fill<R: Runtime>(app: &AppHandle<R>, filling: Filling, job: Job) {
     tell();
 }
 
-/// Stop for now. What is done stays; it goes on from there next time.
+/// Pause, also over a restart. What is done stays; it goes on from there when asked.
 #[tauri::command]
 pub async fn cache_stop<R: Runtime>(app: AppHandle<R>) -> Result<CacheInfo, AppError> {
     with(app, |state| {
-        state.cache.halt();
+        state.cache.pause()?;
         Ok(info(&state.cache))
     })
     .await

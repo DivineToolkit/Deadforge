@@ -1203,7 +1203,7 @@ export interface Commands {
   cache_info: { args: Record<string, never>; reply: CacheInfo };
   cache_model_next: { args: Record<string, never>; reply: ArrayBuffer };
   cache_model_put: { args: { path: string; picture: string }; reply: null };
-  cache_start: { args: { mode?: CacheMode | null }; reply: CacheInfo };
+  cache_start: { args: { mode?: CacheMode | null; launch?: boolean | null }; reply: CacheInfo };
   cache_stop: { args: Record<string, never>; reply: CacheInfo };
   cancel_job: { args: { id: number }; reply: boolean };
   dir_samples: { args: { dir: string; game?: boolean | null }; reply: Record<string, string[]> };
