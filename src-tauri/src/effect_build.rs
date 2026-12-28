@@ -242,7 +242,7 @@ mod tests {
         let set = |at: Value| {
             let sets = json!([{ "point": 1, "at": at, "on": null, "what": "the radius", "sure": true, "over": true }]);
             let by = json!({ "by": "ice", "field": FIELD, "kind": "cast", "ends": "alone", "configuration": null, "sets": sets, "whole": false });
-            serde_json::from_value::<super::driving::Use>(by).map(|u| serde_json::to_value(&u.sets[0].at).unwrap())
+            serde_json::from_value::<super::driving::Use>(by).map(|u| serde_json::to_value(u.sets[0].at).unwrap())
         };
         assert_eq!(set(json!([276.0, null, null])).unwrap(), json!([276.0, null, null]));
         assert!(set(json!([276.0])).is_err() && set(json!([1.0, 2.0, 3.0, 4.0])).is_err());

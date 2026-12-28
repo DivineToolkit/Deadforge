@@ -37,10 +37,12 @@ pub struct Playing {
     entries: Mutex<Option<(Stamp, HashMap<String, Entry>)>>,
     /// The game's scripts, the packs they were read from, and the ability data the mod changed.
     scripts: Mutex<Option<(Read, Arc<Vec<Value>>)>>,
-    /// The random numbers and the file they were read from.
-    /// By the library and the `ClientVersion` of the game.
-    tables: Mutex<Option<((PathBuf, Mark, Option<u32>), Tables)>>,
+    /// The random numbers and what they were read from.
+    tables: Mutex<Option<(Library, Tables)>>,
 }
+
+/// The engine's library, and the `ClientVersion` of the game.
+type Library = (PathBuf, Mark, Option<u32>);
 
 /// A pack with its numbered files, and which files they are now.
 type Stamp = (PathBuf, Signature);
