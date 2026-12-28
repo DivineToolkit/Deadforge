@@ -241,6 +241,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
             <option key={x.variation} value={x.variation}>
               {heroLabel(x.variation, heroNames)}
               {x.in_mod ? "  (your mod)" : ""}
+              {x.unread?.length ? "  (could not be read in full)" : ""}
             </option>
           ))}
         </select>
@@ -289,6 +290,12 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
         </div>
         {g && g.shared.length > 0 && <p className="small anim-note">The game plays the same animations for {others(g)}, so a change here changes {g.shared.length === 1 ? "that hero" : "those heroes"} too.</p>}
         {!pickFor && errLine}
+        {h?.unread?.length ? (
+          <div className="vfx-err small">
+            Could not read {noGraphs ? "this hero's animations" : "all of this hero's animations"}:
+            <ul>{h.unread.map((x) => <li key={x.path}>{`${x.path}: ${x.why}`}</li>)}</ul>
+          </div>
+        ) : null}
         {lost.length > 0 && (
           <div className="vfx-err small">
             A change to the menu cameras dropped physics you had tuned:
@@ -300,7 +307,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
         <div className="vfx-card">
           <div className="step-head"><span className="step-n">3</span> What plays where</div>
           {playing.length === 0 ? (
-            <p className="muted small">{view ? "This graph plays no clips of its own." : noGraphs ? "The game has no animation graph for this hero." : "Reading what plays where…"}</p>
+            <p className="muted small">{view ? "This graph plays no clips of its own." : noGraphs ? (h?.unread?.length ? "Nothing to show: the files that say it could not be read." : "The game has no animation graph for this hero.") : "Reading what plays where…"}</p>
           ) : (
             <table className="vfx-table anim-table">
               <thead>
@@ -451,7 +458,7 @@ export default function Animations({ active = true, epoch }: { active?: boolean;
                 })}
               </Fragment>
             ))}
-            {!shown.length && <p className="muted small">{noClips ? "The game has no animation files made for this one, so there is nothing to pick here." : clips.length ? "No animation matches." : "Reading the list of animations…"}</p>}
+            {!shown.length && <p className="muted small">{noClips ? "The game has no animation files made for this one, so there is nothing to pick here." : clips.length ? "No animation matches." : noGraphs && h?.unread?.length ? "Nothing to list: the hero's animation files could not be read." : "Reading the list of animations…"}</p>}
           </div>
           <p className="muted small anim-note">
             Only clips made for this hero's skeleton fit it. "Old format" ones are older animations kept inside the hero's model; picking

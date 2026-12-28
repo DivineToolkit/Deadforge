@@ -100,6 +100,7 @@ export type AnimHero = {
   in_mod: boolean;
   cameras?: CameraReport;
   physics_dropped?: string[];
+  unread?: UnreadGraph[];
 };
 export type Applied = { effect: Edited; changed: boolean; notes: string[] };
 export type Aside = { name: string; at: number; edits?: number };
@@ -1048,6 +1049,7 @@ export type Unit =
   | "times"
   | "spin";
 export type Unplayed = { paths: string[]; said: string };
+export type UnreadGraph = { path: string; why: string };
 export type Use = {
   by: string;
   field: string;

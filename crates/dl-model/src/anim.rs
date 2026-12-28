@@ -38,10 +38,11 @@ fn decode(bytes: &[u8]) -> Result<Value, String> {
     dl_vfx::data_json(bytes, None)
 }
 
-/// Just the skeleton and variation id (cheap enough to run over every hero's main graph).
-pub fn graph_skeleton(bytes: &[u8]) -> Option<(String, String)> {
-    let v = decode(bytes).ok()?;
-    Some((v.get("m_skeleton")?.as_str()?.to_string(), v.get("m_variationID")?.as_str()?.to_string()))
+/// Just the skeleton and variation id (cheap enough to run over every hero's main graph). `None` when it names none.
+pub fn graph_skeleton(bytes: &[u8]) -> Result<Option<(String, String)>, Error> {
+    let v = decode(bytes)?;
+    let text = |k: &str| Some(v.get(k)?.as_str()?.to_string());
+    Ok(text("m_skeleton").zip(text("m_variationID")))
 }
 
 /// What a graph plays itself, and the graphs it hands over to.

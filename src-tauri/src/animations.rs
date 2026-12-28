@@ -1,7 +1,7 @@
 //! The Animations page's commands: which clip plays where, and swapping them. The work is in `dl_model`.
 
 use dl_model::anim_clips::{self, ClipEdits, Opened};
-use dl_model::anim_graphs::{self, AnimGraphRow, AnimGraphs};
+use dl_model::anim_graphs::{self, AnimGraphRow, AnimGraphs, UnreadGraph};
 use dl_model::anim_models::AnimModels;
 use dl_model::anim_slots::{self, Wish};
 use s2_vpk::Layers;
@@ -97,6 +97,9 @@ pub(crate) struct AnimHero {
     /// Physics changes that the camera repair took along, with why.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     physics_dropped: Vec<String>,
+    /// Its graphs that could not be read, with why.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    unread: Vec<UnreadGraph>,
 }
 
 /// Camera points put back as the game has them, and those that could not be, with why.
@@ -184,6 +187,7 @@ fn heroes(state: &State<AppState>, job: &dyn Progress) -> Result<Vec<AnimHero>, 
     let of = state.mod_no();
     let o = opened(state)?;
     let found = anim_graphs::heroes(&o, |done, total, hero| job.step(done, total, hero)).ok_or_else(AppError::cancelled)?;
+    let graphs = o.graphs();
     // No stopping from here on: physics that a repair drops is told only once.
     let mut out = Vec::new();
     for h in found {
@@ -191,7 +195,9 @@ fn heroes(state: &State<AppState>, job: &dyn Progress) -> Result<Vec<AnimHero>, 
             Some(m) if h.in_mod => repair_menu_cameras(&o.layers, state, of, m),
             _ => (None, vec![]),
         };
-        out.push(AnimHero { variation: h.variation, skeleton: h.skeleton, model: h.model, in_mod: h.in_mod, cameras, physics_dropped });
+        let more = graphs.unread_of(&h.variation).iter().filter(|u| h.unread.as_ref().is_none_or(|main| main.path != u.path)).cloned();
+        let unread = h.unread.iter().cloned().chain(more).collect();
+        out.push(AnimHero { variation: h.variation, skeleton: h.skeleton, model: h.model, in_mod: h.in_mod, cameras, physics_dropped, unread });
     }
     out.sort_by(|a, b| b.in_mod.cmp(&a.in_mod).then(a.variation.cmp(&b.variation)));
     out.dedup_by(|a, b| a.variation == b.variation);
@@ -545,6 +551,30 @@ mod tests {
         assert!((list[4]["duration"].as_f64().unwrap() - 2.0 / 30.0).abs() < 1e-6);
         assert_eq!(h.call("anim_clips", json!({ "skeleton": "models/none.vnmskel" })).ok(), &json!([]));
         assert!(h.state().edits().is_empty(), "looking changes nothing");
+    }
+
+    #[test]
+    fn a_hero_whose_graphs_cannot_be_read_is_listed_with_the_files() {
+        let (f, h) = hero();
+        let well = h.call("anim_heroes", json!({})).ok()[0].clone();
+        assert!(well.get("unread").is_none());
+        let goo = main_graph().replace("+ice", "+goo");
+        for (n, (junk, left)) in [(vec![main_graph(), menu()], 0), (vec![main_graph()], 1), (vec![menu()], 1)].into_iter().enumerate() {
+            let vpk = f.0.join("mods").join(format!("junk{n}_dir.vpk"));
+            let mut files: Vec<_> = junk.iter().map(|g| (g.clone(), b"this is no graph at all, only text".to_vec())).collect();
+            files.push((goo.clone(), made::graph("models/heroes_x/goo/goo.vnmskel", "goo", &[IDLE])));
+            s2_vpk::write_vpk(&vpk, &files).unwrap();
+            open(&h, &f, &vpk);
+            let list = h.call("anim_heroes", json!({})).ok().clone();
+            assert_eq!((list.as_array().unwrap().len(), &list[0]["variation"], &list[1]["variation"]), (2, &json!("goo"), &json!("ice")));
+            assert!(list[0].get("unread").is_none(), "{list}");
+            assert_eq!((&list[1]["model"], &list[1]["in_mod"]), (&json!(MODEL), &json!(false)));
+            let unread = list[1]["unread"].as_array().unwrap();
+            assert_eq!(unread.iter().map(|u| u["path"].as_str().unwrap()).collect::<Vec<_>>(), junk);
+            assert!(unread.iter().all(|u| !u["why"].as_str().unwrap().is_empty()), "{list}");
+            assert_eq!(h.call("anim_graphs", json!({ "variation": "ice" })).ok().as_array().unwrap().len(), left);
+            assert_eq!(h.call("anim_graphs", json!({ "variation": "goo" })).ok().as_array().unwrap().len(), 1);
+        }
     }
 
     #[test]

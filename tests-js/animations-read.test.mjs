@@ -29,6 +29,8 @@ const hooks = registerHooks({
 
 let tell;
 let reads = [];
+/** What other commands answer. */
+let answers = {};
 const on = { addEventListener() {}, removeEventListener() {} };
 globalThis.window = Object.assign(new EventTarget(), {
   HTMLIFrameElement: class {},
@@ -36,6 +38,7 @@ globalThis.window = Object.assign(new EventTarget(), {
     transformCallback: (f) => f,
     invoke: (name, args) => {
       if (name === "plugin:event|listen") return (tell = (payload) => args.handler({ payload })), Promise.resolve(1);
+      if (name in answers) return Promise.resolve(answers[name](args));
       return new Promise((_, fail) => name === "anim_heroes" && reads.push(fail));
     },
   },
@@ -159,5 +162,23 @@ test("a read that failed after the page was closed is in the strip", async () =>
   await p.show(null);
   await finish("event", p.id, "failed", reads[0], TORN);
   assert.deepEqual(strip, [ENDS[0][4]]);
+  await p.end();
+});
+
+test("a hero whose graphs cannot be read is marked in the list, and the page names the files", async () => {
+  const graph = { path: "g/goo.vnmgraph_c", name: "hero_ui", edited: 0, roles: ["Menu"], helper: false, shared: [] };
+  const hero = (variation, more) => ({ variation, skeleton: "", model: null, in_mod: false, ...more });
+  const torn = { path: "g/ice.vnmgraph_c", why: "no DATA block" };
+  answers = {
+    anim_heroes: () => [hero("ice", { unread: [torn] }), hero("goo")],
+    anim_graphs: ({ variation }) => (variation === "goo" ? [graph] : []),
+  };
+  const p = await start();
+  assert.deepEqual([p.said("ice  (could not be read in full)"), p.said("goo  (could"), p.said("Could not read this hero's animations:")], [1, 0, 1]);
+  assert.deepEqual([p.said("g/ice.vnmgraph_c: no DATA block"), p.said("Nothing to show"), p.said("has no animation graph")], [1, 1, 0]);
+  await act(() => drawn.find((x) => x.onChange && x.value === "ice").onChange({ target: { value: "goo" } }));
+  assert.deepEqual([p.said("Could not read"), p.said("no DATA block")], [0, 0]);
+  answers = {};
+  await act(() => event(p.id, "done"));
   await p.end();
 });
