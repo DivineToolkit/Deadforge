@@ -219,7 +219,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     const stop = indexReads(setRead);
     return () => void stop.then((f) => f());
   }, [known]);
-  useEffect(() => stillsKnow(known), [known]);
+  useEffect(() => void stillsKnow(known), [known]);
   // Reading the whole game takes some seconds once: after the page is seen, and again for edits.
   const indexed = useRef("");
   useEffect(() => {
@@ -233,7 +233,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   }, [active, list, epoch, edits]);
 
   useEffect(() => {
-    if (!list) return setFiles([]);
+    if (!list) return void setFiles([]);
     const heroOf = (folder: string) => {
       // A copy has the name of its effect as a folder.
       for (const part of folder.startsWith("deadforge/") ? [folder.split("/").pop()!.split("_")[0]] : folder.split("/")) {

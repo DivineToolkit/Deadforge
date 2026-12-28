@@ -94,7 +94,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     };
   }, [hero, ver, active]);
 
-  useEffect(() => setAdj(NO_ADJ), [part]);
+  useEffect(() => void setAdj(NO_ADJ), [part]);
   const shown = current ? pics[current.path] : undefined;
   useEffect(() => {
     setShot(null);
@@ -270,7 +270,7 @@ function TitleTool({ name, busy, edited, onUse, onReset }: { name: string; busy:
     });
   }, []);
   useEffect(() => {
-    if (!font || !words.trim()) return setSvg("");
+    if (!font || !words.trim()) return void setSvg("");
     let live = true;
     const h = setTimeout(() => {
       editCall("title_draw", { text: words, font: font.path, index: font.index, color, spacing }).then(

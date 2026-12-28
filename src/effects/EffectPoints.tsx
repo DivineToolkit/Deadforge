@@ -12,7 +12,7 @@ const HINT = ["x: forwards, in inches", "y: to the left, in inches", "z: up, in 
 function Axis({ label, title, value, set }: { label: string; title: string; value: number; set: (v: number) => void }) {
   const [text, setText] = useState(digits(value));
   // Dragged in the picture, or reset.
-  useEffect(() => setText((t) => (Number(t) === value && t.trim() ? t : digits(value))), [value]);
+  useEffect(() => void setText((t) => (Number(t) === value && t.trim() ? t : digits(value))), [value]);
   return (
     <label title={title}>
       <span className="muted">{label.slice(-1)}</span>

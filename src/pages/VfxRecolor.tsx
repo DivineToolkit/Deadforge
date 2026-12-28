@@ -207,10 +207,10 @@ export default function VfxEditor({ active, epoch }: { active: boolean; epoch: n
     void loadSaved();
   }
 
-  useEffect(() => said.forget("recolor"), [epoch]);
+  useEffect(() => void said.forget("recolor"), [epoch]);
 
   // A new VPK: go back to the heroes found in it.
-  useEffect(() => setHeroPick(null), [epoch]);
+  useEffect(() => void setHeroPick(null), [epoch]);
 
   // Colors of every file in the preview (child effects too), for the wheel and the table.
   useEffect(() => {

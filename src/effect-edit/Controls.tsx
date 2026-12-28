@@ -138,7 +138,7 @@ export function ColorField({ label, value, set }: { label: string; value: Color;
   }, []);
   const leave = useCallback(() => void commit().catch(() => {}), [commit]);
   usePending(draft != null, commit);
-  useEffect(() => leave, [leave]);
+  useEffect(() => () => leave(), [leave]);
   const pick = (c: Rgb) => {
     // The file keeps its opacity.
     now.current.draft = [...c, ...value.slice(3)];

@@ -87,7 +87,7 @@ function Editor({ root, place, infos, files, known, version, show, left, placed,
   const latest = useRef(root.path);
   latest.current = root.path;
   const here = placeKey(place);
-  useEffect(() => setChosen(place), [here]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => void setChosen(place), [here]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = rowsOf(root).filter((r) => r.node.found);
   // After a change the way down may be shorter.
   const way = wayTo(root, chosen);
@@ -98,7 +98,7 @@ function Editor({ root, place, infos, files, known, version, show, left, placed,
   const others = useMemo(() => othersOf(root, chosen, known), [root, chosen, known]);
   const shared = sharedText(timesIn(root, chosen));
   const [stopped, setStopped] = useState<Refusal | null>(null);
-  useEffect(() => setStopped(null), [node.path, version]);
+  useEffect(() => void setStopped(null), [node.path, version]);
 
   const removed = () => {
     // Another effect, or another emitter of this one, may have been picked meanwhile.
@@ -167,7 +167,7 @@ function Itself({ above, version, index, name, say, tell, gone }: { above: strin
   const [child, setChild] = useState<Child | null>(null);
   const [n, setN] = useState(0);
   const edit = useEdit(above, `${version}/${n}`);
-  useEffect(() => setChild(edit.doc?.children.find((c) => c.index === index) ?? null), [edit.doc, index]);
+  useEffect(() => void setChild(edit.doc?.children.find((c) => c.index === index) ?? null), [edit.doc, index]);
   const act = async (run: (now: Child) => Promise<Refusal | null | void>, after?: () => void) => {
     try {
       // Something else may have changed the file above.

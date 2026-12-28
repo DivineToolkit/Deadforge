@@ -38,7 +38,7 @@ export default function GameTest({ refresh = 0, bare = false }: { refresh?: numb
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   // What a pack did can land below the fold of a side column.
   const said = useRef<HTMLParagraphElement>(null);
-  useEffect(() => said.current?.scrollIntoView({ block: "nearest" }), [note]);
+  useEffect(() => void said.current?.scrollIntoView({ block: "nearest" }), [note]);
   // Nothing goes into the game until the changes are saved.
   const es = useEditState(refresh);
   const unsaved = !!es?.dirty;

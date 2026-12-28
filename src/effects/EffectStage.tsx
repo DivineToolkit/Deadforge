@@ -115,8 +115,8 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
       s.dispose();
     };
   }, []);
-  useEffect(() => scene.current?.backdrop(backdrop), [backdrop]);
-  useEffect(() => scene.current?.floor(grid), [grid]);
+  useEffect(() => void scene.current?.backdrop(backdrop), [backdrop]);
+  useEffect(() => void scene.current?.floor(grid), [grid]);
   // Only effects that look at a hero show one.
   const model = info.on_hero && info.hero && !info.hero.fault ? info.hero.model : null;
   const [person, setPerson] = useState(true);
@@ -152,12 +152,12 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
       scene.current?.moves(null);
     };
   }, [session, model, person]);
-  useEffect(() => scene.current?.exposure(exposure), [exposure]);
-  useEffect(() => scene.current?.lit(light), [light]);
+  useEffect(() => void scene.current?.exposure(exposure), [exposure]);
+  useEffect(() => void scene.current?.lit(light), [light]);
   useEffect(() => {
     if (player.current) player.current.speed = speed;
   }, [speed, info]);
-  useEffect(() => scene.current?.only(seen), [seen, info]);
+  useEffect(() => void scene.current?.only(seen), [seen, info]);
 
   // Changes go one at a time, each seen before the next; of those that wait only the newest counts.
   const now = useRef({ session, cast, seeded, without, hand, ends, how, speed });
@@ -217,7 +217,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
       scene.current?.clear();
       setLoading(session != null);
     }
-    if (session == null) return scene.current?.clear();
+    if (session == null) return void scene.current?.clear();
     const missed: string[] = [];
     const lost = (e: unknown) => (missed.push(text(e)), null);
     // The frame that shows the most tells which background it needs.
@@ -283,7 +283,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
     if (!changed.current && !without.length && !Object.keys(hand).length) return;
     changed.current = true;
     const go = () => send({ off: without, points: placedPoints(hand) });
-    if (!dragged) return go();
+    if (!dragged) return void go();
     // While a point is dragged the old one plays on, or one that starts over would show only its first frame.
     const timer = setTimeout(go, SETTLE * 1000);
     return () => clearTimeout(timer);

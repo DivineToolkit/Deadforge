@@ -813,7 +813,7 @@ function FileDetails({
 }) {
   const k = fileKind(file.ext);
   const [copied, setCopied] = useState(false);
-  useEffect(() => setCopied(false), [file.path]);
+  useEffect(() => void setCopied(false), [file.path]);
   const dirPart = file.path.slice(0, file.path.lastIndexOf("/"));
   return (
     <div className="fd">
