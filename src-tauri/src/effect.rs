@@ -20,6 +20,8 @@ use super::game::{mark, vpk_signature, Mark, Signature};
 use super::jobs::run_blocking;
 use super::{ability_data, extra, held, select, view_of, AppState, Blob, Edits, View};
 
+#[cfg(test)]
+mod census;
 pub mod recolor;
 
 /// Where `particles.dll` is below the folder `game`.
