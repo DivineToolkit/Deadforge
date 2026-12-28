@@ -1,6 +1,7 @@
 // The viewport of the Effects page with the controls below it.
 import { useEffect, useRef, useState } from "react";
 import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, RotateCcw, Square, StepBack, StepForward, User, X } from "lucide-react";
+import CastField, { LAST_CAST } from "./CastField";
 import { changeEffect, fetchFrames, fetchModel, fetchMotion, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { enter, follow, momentOf, type Moment } from "./change";
 import { brokenText, farText, needsBackdrop, quietText, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
@@ -11,7 +12,6 @@ import { placedPoints, pointRows, pointSource, type Hand } from "./points";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { farthest, type Fit } from "./fit";
 import { BACKDROPS, EffectScene, type Backdrop, type Light } from "./scene";
-import NumberInput from "../components/NumberInput";
 import { grouped } from "../lib/numbers";
 
 const RATES = [30, 60, 144, 240, 360, 600];
@@ -582,16 +582,9 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
         </label>
         <label className="efx-field" title="The game picks other random values for every cast. The same number always gives the same one here.">
           {seeded ? "Seed" : "Cast"}
-          <NumberInput
-            disabled={off}
-            value={cast}
-            onText={(text) => {
-              const n = Math.round(Number(text));
-              if (n >= 1 && n <= 9999) change({ cast: n });
-            }}
-          />
+          <CastField disabled={off} value={cast} set={(cast) => change({ cast })} />
         </label>
-        <button className="small-btn efx-dice" disabled={off} onClick={() => change({ cast: (cast % 9999) + 1 })}>
+        <button className="small-btn efx-dice" disabled={off} onClick={() => change({ cast: (cast % LAST_CAST) + 1 })}>
           <Dices size={14} /> {seeded ? "Next seed" : "New cast"}
         </button>
       </div>

@@ -8,9 +8,10 @@ import ts from "typescript";
 const FIELD = new URL("../src/effect-edit/Controls.tsx", import.meta.url);
 const INPUT = new URL("../src/components/NumberInput.tsx", import.meta.url);
 const BROWSER = new URL("../src/pages/Browser.tsx", import.meta.url);
-const OURS = [FIELD, INPUT, BROWSER].map((u) => u.href);
+const [TAKING, CAST, POINTS, LIST] = ["components/NumberField", "effects/CastField", "effects/EffectPoints", "effects/EffectList"].map((n) => new URL(`../src/${n}.tsx`, import.meta.url));
+const OURS = [FIELD, INPUT, BROWSER, TAKING, CAST, POINTS, LIST].map((u) => u.href);
 /** The parts that are drawn through; any other is left empty. */
-const DRAWN = ["Num", "NumberInput", "Safe", "FileDetails", "ModelSwapCard"];
+const DRAWN = ["Num", "NumberInput", "Safe", "FileDetails", "ModelSwapCard", "NumberField", "PointFields", "Axis"];
 let drawn = [];
 let React;
 /** Only the parts: there is nothing to put text into. A list is kept in one place, by its keys. */
@@ -36,7 +37,7 @@ const hooks = registerHooks({
     const from = context.parentURL;
     if (OURS.includes(from)) {
       if (name === "react/jsx-runtime") return data(JSX);
-      const real = name.endsWith("/NumberInput");
+      const real = /\/Number(Input|Field)$/.test(name);
       if (!real && (/^lucide/.test(name) || existsSync(new URL(`${name}.tsx`, from)))) return data(standIn(readFileSync(new URL(from), "utf8").replaceAll("\r", ""), name));
       if (real) return next(`${name}.tsx`, context);
     }
@@ -75,6 +76,9 @@ const { createRoot } = (await import("react-dom/client")).default;
 const { Num } = await import(FIELD.href);
 const { default: NumberInput } = await import(INPUT.href);
 const { default: Browser } = await import(BROWSER.href);
+const { default: CastField } = await import(CAST.href);
+const { default: EffectPoints } = await import(POINTS.href);
+const { default: EffectList } = await import(LIST.href);
 hooks.deregister();
 
 const act = (f) => React.act(async () => void (await f()));
@@ -176,4 +180,60 @@ test("the details of a replaced model say its new size", async () => {
   const head = drawn.findLast((d) => d.type === "span" && d.props.className === "muted" && "title" in d.props);
   assert.equal(head.props.children, "7.1 KB");
   await act(() => at.unmount());
+});
+
+/** What a field of the Effects page tells, with the page holding the value. */
+async function told(start, draw) {
+  const put = [];
+  let set;
+  const Held = () => {
+    const [value, setValue] = React.useState(start);
+    set = setValue;
+    return draw(value, (v) => (put.push(v), setValue(v)));
+  };
+  const at = root();
+  await act(() => at.render(React.createElement(Held)));
+  return { put, outside: (v) => act(() => set(v)), done: () => act(() => at.unmount()) };
+}
+const cast = () => told(5, (value, set) => React.createElement(CastField, { value, disabled: false, set }));
+const stand = { point: 0, at: [0, 0, 0], start: [0, 0, 0], classes: [], is_place: true, is_value: false, from: null, attach: null, hint: null };
+const point = () => told({}, (hand, setHand) => React.createElement(EffectPoints, { info: { stand, points: [] }, hand, setHand }));
+
+test("a cast, a seed and a control point count once the typed number is done", async () => {
+  // The last field drawn is the z of the point.
+  for (const [open, of] of [[cast, (n) => n], [point, (n) => ({ 0: [0, 0, n] })]])
+    for (const end of [() => press("Enter"), leave]) {
+      const f = await open();
+      for (const text of ["1", "1,", "1,2", "1,23", "1,234"]) {
+        await type(text);
+        assert.equal(field().value, text);
+      }
+      assert.deepEqual(f.put, [], "nothing counts while typing");
+      await end();
+      assert.deepEqual([f.put, String(field().value)], [[of(1234)], "1234"]);
+      await leave();
+      assert.equal(f.put.length, 1, "and not once more");
+      await press("ArrowUp");
+      assert.deepEqual(f.put.at(-1), of(1235));
+      await f.done();
+    }
+});
+
+test("what is no cast is not taken, and neither is a text that Escape or another value ends", async () => {
+  const f = await cast();
+  for (const text of ["", "0", "10000", "abc"]) {
+    await type(text);
+    await leave();
+    assert.deepEqual([f.put, String(field().value)], [[], "5"], text);
+  }
+  await type("7");
+  await press("Escape");
+  await leave();
+  assert.deepEqual([f.put, String(field().value)], [[], "5"]);
+  await type("7");
+  await f.outside(9);
+  assert.equal(String(field().value), "9");
+  await leave();
+  assert.deepEqual(f.put, []);
+  await f.done();
 });

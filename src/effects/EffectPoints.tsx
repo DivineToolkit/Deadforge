@@ -1,32 +1,21 @@
 // Where the control points are that the game sets while an ability runs.
-import { useEffect, useState } from "react";
 import { Plus, RotateCcw } from "lucide-react";
-import NumberInput from "../components/NumberInput";
+import NumberField from "../components/NumberField";
 import { plainName } from "./classes";
 import type { Playable, Vec3 } from "./info";
 import { nextPoint, pointRows, pointSource, type Hand, type PointRow } from "./points";
 import { digits } from "./settings";
 
+const place = (text: string) => (text.trim() && Number.isFinite(Number(text)) ? Number(text) : null);
+
 const AXES = ["x", "y", "z"] as const;
 const HINT = ["x: forwards, in inches", "y: to the left, in inches", "z: up, in inches"];
 
 function Axis({ label, title, value, set }: { label: string; title: string; value: number; set: (v: number) => void }) {
-  const [text, setText] = useState(digits(value));
-  // Dragged in the picture, or reset.
-  useEffect(() => void setText((t) => (Number(t) === value && t.trim() ? t : digits(value))), [value]);
   return (
     <label title={title}>
       <span className="muted">{label.slice(-1)}</span>
-      <NumberInput
-        aria-label={label}
-        value={text}
-        onText={(text) => {
-          setText(text);
-          const v = Number(text);
-          if (text.trim() && Number.isFinite(v)) set(v);
-        }}
-        onBlur={() => setText(digits(value))}
-      />
+      <NumberField aria-label={label} value={value} show={digits} read={place} set={set} />
     </label>
   );
 }
