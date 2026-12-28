@@ -677,6 +677,7 @@ operative_blindside m_ExplodeParticle 0=? 1=? ...
 operative_umbrella_maneuver m_LaunchParticle 0=me 1=me@ability_apply
 operative_umbrella_maneuver m_ShootParticle 0=me@muzzle_fx 1=me ...
 projectile_necro_zombiewall_projectile m_particle 0=? 2=d:m_flParticleRadius,d:m_flTriggerRadius,d:m_flPhysicsRadius 3=? 5=P:AbilityDuration,P:AbilityDuration+P:GroundAuraPopDelay,P:ZombieWallHeight
+projectile_santas_sleigh m_particle 0=? 2=d:m_flParticleRadius,d:m_flTriggerRadius,d:m_flPhysicsRadius 5=chosen:0,0,0 6=chosen:0,0,0
 shadow_pulse m_AoEParticle 0=? 1=P:Radius,P:Radius,P:Radius 2=?
 shadow_pulse m_ChannelParticle 0=me 1=? 2=P:Radius,P:Radius,P:Radius 3=? ...
 shadow_pulse m_HitParticle 0=me@ability_apply 1=? 2=me 3=?
@@ -814,6 +815,7 @@ modifier_neutral_ground_effect_aura * 1=radius,radius,50
 modifier_neutral_lobbook_aura *
 modifier_neutral_spore_aura * 1=radius,radius,50
 modifier_nikuman *
+modifier_north_wind_windswept * 1=me@ability_apply 2=?
 modifier_nurse_fear_buildup * 11=?
 modifier_obscured *
 modifier_operative_revelation_aura *
