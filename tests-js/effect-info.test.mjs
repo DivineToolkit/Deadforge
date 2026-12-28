@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { countParts, countText, farText, madeAlike, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, farText, lacksDrawing, madeAlike, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 import { inShort, remarks, RULES, tagNote } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
@@ -187,7 +187,11 @@ test("what is only a sound says so and is not graded by its look", () => {
   const alone = one({}, sound);
   assert.deepEqual([verdict(alone, false), verdict(alone, true), verdict({ ...alone, unstarted: true }, false)], ["sound", "edited", "unused"]);
   for (const said of [nothingSeen(alone), inShort(alone, "sound"), nothingSeen({ ...alone, points: [point(1)] })]) assert.match(said, /^It is only a sound: there is nothing to see in the game either/);
-  assert.match(nothingSeen(one({ children: [{}] }, sound)), /child effects may draw/);
+  const layer = one({ children: [{ disabled: false }] }, sound);
+  assert.match(nothingSeen(layer), /child effects may draw/);
+  assert.equal(verdict(layer, false), "not", "what it starts may draw");
+  const off = one({ children: [{ disabled: true }] }, sound);
+  assert.deepEqual([verdict(off, false), nothingSeen(off)], ["sound", nothingSeen(alone)]);
   assert.equal(onlySound(one({}, sound, part("C_OP_RenderSprites"))), false);
   assert.equal(onlySound(one({}, sound, part("C_OP_RenderSprites", "off"))), true, "what is off does not draw");
   assert.equal(onlySound(one({})), false, "one without a renderer may do anything");
@@ -199,9 +203,20 @@ test("what is only a sound says so and is not graded by its look", () => {
 });
 
 test("a moment without a picture is told", () => {
-  assert.equal(quietText(44 / 60, true), "Nothing is drawn at this moment. It shows most at about 0.7 s. Start it over or drag the time slider to see it.");
-  assert.equal(quietText(null, false), "Nothing is drawn at this moment. Play it or drag the time slider to see it.");
-  assert.doesNotMatch(quietText(0, true), /about/);
+  const said = (more) => quietText({ best: null, playing: true, lacks: false, changed: false, ...more });
+  assert.equal(said({ best: 44 / 60 }), "Nothing is drawn at this moment. It shows most at about 0.7 s. Start it over or drag the time slider to see it.");
+  assert.equal(said({ playing: false }), "Nothing is drawn at this moment. Play it or drag the time slider to see it.");
+  assert.doesNotMatch(said({ best: 0 }), /about/);
+  assert.equal(said({ best: 1, changed: true }), "Nothing is drawn at this moment.", "with what was changed it may never show");
+  assert.match(said({ lacks: true }), /^Nothing is drawn here at this moment\. Start/);
+});
+
+test("what the preview cannot draw may be drawing in the game", () => {
+  const of = (...parts) => ({ lists: [{ name: "Renderers", parts }] });
+  const [light, sound] = [part("C_OP_New", "missing"), { ...part("C_OP_RenderSound", "missing"), reasons: ["it plays a sound at its particles"] }];
+  assert.deepEqual([of(light), of(part("C_OP_New", "off")), of(sound), of(part("C_OP_RenderSprites"))].map(lacksDrawing), [true, false, false, false]);
+  const member = (n) => ({ place: [n], ...(n ? of(light) : of()) });
+  assert.deepEqual([[], [0], [1]].map((shown) => lacksDrawing({ part: shown, members: [member(0), member(1)] })), [true, false, true]);
 });
 
 test("the tags and the verdict tell one story", () => {

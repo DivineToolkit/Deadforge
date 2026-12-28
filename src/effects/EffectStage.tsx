@@ -44,6 +44,8 @@ type Props = {
   gone: string | null;
   /** Why there is nothing to see. */
   none: string | null;
+  /** Some of what the game draws in it is not drawn here. */
+  lacks: boolean;
   /** Whether a renderer is drawn. */
   seen: (renderer: number) => boolean;
   off: Off[];
@@ -61,7 +63,7 @@ type Props = {
   onBroken: () => void;
 };
 
-export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
+export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, lacks, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -444,7 +446,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             {again > 0 && !fault && <div className="efx-note">Your change is in. It plays from the start, as going on from here would take too long.</div>}
             {loading && <div className="efx-note">Loading its textures and models…</div>}
             {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
-            {hud.quiet && !none && !gone && !fault && !hud.fault && !loading && <div className="efx-note">{quietText(info.probe?.most_drawn && !without.length && !Object.keys(hand).length ? info.probe.best / PROBED : null, hud.playing)}</div>}
+            {hud.quiet && !none && !gone && !fault && !hud.fault && !loading && <div className="efx-note">{quietText({ best: info.probe?.most_drawn ? info.probe.best / PROBED : null, playing: hud.playing, lacks, changed: !!without.length || !!Object.keys(hand).length })}</div>}
             {hud.stale && !hud.fault && <div className="efx-note">The view was turned, but this effect is too heavy to play again up to this moment. Its particles still go by the earlier view: play it from the start to see it from here.</div>}
             {unseen && <div className="efx-note">The effect plays on the hero, but the hero cannot be shown: {unseen}.</div>}
             {stuck && (

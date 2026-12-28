@@ -1,6 +1,6 @@
 // What differs from the game, in the words of somebody who makes a mod: how much it changes the look and what to do.
 import { plainName } from "./classes.ts";
-import { isSpeck, onlySound, soundText, standText } from "./info.ts";
+import { isLayer, isSpeck, onlySound, soundText, standText } from "./info.ts";
 import type { EffectInfo, JointInfo, PartState, Playable, PointUse, Verdict } from "./info.ts";
 
 /** `same`: it should look right. `light`: brightness, colour or fine shading. `maybe`: it depends on the ability or the model.
@@ -214,7 +214,7 @@ export function verdict(info: EffectInfo | JointInfo | null, edited: boolean, en
   if (!info) return "not";
   if (edited) return "edited";
   if (info.unstarted) return "unused";
-  if (onlySound(info)) return "sound";
+  if (onlySound(info) && !isLayer(info)) return "sound";
   if (info.exact) return ended ? "close" : seeded ? "seeded" : "exact";
   return remarks(info).some((r) => r.look === "differs") ? "not" : "close";
 }

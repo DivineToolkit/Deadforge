@@ -321,17 +321,29 @@ export function onlySound(info: EffectInfo | JointInfo): boolean {
   if ("members" in info && info.missing.length) return false;
   const lists = "members" in info ? shownMembers(info).flatMap((m) => m.lists) : info.lists;
   const parts = lists.filter((l) => l.name === "Renderers").flatMap((l) => running([l], l.name));
-  return parts.length > 0 && parts.every((p) => p.reasons.some((r) => /plays a sound at its particles/.test(r)));
+  return parts.length > 0 && parts.every(sounds);
 }
+const sounds = (p: Part) => p.reasons.some((r) => /plays a sound at its particles/.test(r));
+/** One layer of several: it starts effects that do not play with it here. */
+export const isLayer = (info: EffectInfo | JointInfo) => !("members" in info) && info.children.some((c) => !c.disabled);
 /** What is said of it then. */
 export function soundText(info: EffectInfo | JointInfo): string {
-  if ("members" in info || !info.children.length) return "It is only a sound: there is nothing to see in the game either. The sound is not played here.";
+  if (!isLayer(info)) return "It is only a sound: there is nothing to see in the game either. The sound is not played here.";
   return "Alone it is only a sound, which is not played here. Its child effects may draw: play them together, or open one on the right.";
 }
 
-/** What is said while nothing of an effect is drawn that draws at other moments. `best`: the second that shows most, if known. */
-export const quietText = (best: number | null, playing: boolean) =>
-  `Nothing is drawn at this moment.${best && best >= 0.1 ? ` It shows most at about ${best.toFixed(1)} s.` : ""} ${playing ? "Start it over" : "Play it"} or drag the time slider to see it.`;
+/** A part that runs would draw in the game and does not here. */
+export function lacksDrawing(info: EffectInfo | JointInfo): boolean {
+  const lists = "members" in info ? shownMembers(info).flatMap((m) => m.lists) : info.lists;
+  return lists.some((l) => l.name === "Renderers" && running([l], l.name).some((p) => p.state === "missing" && !sounds(p)));
+}
+/** What is said while nothing of an effect is drawn that draws at other moments. `best`: the second that shows most, if known.
+ *  `lacks`: the game may draw now what is missing here. `changed`: parts are off or points moved, so it may never show. */
+export function quietText({ best, playing, lacks, changed }: { best: number | null; playing: boolean; lacks: boolean; changed: boolean }): string {
+  const now = `Nothing is drawn ${lacks ? "here " : ""}at this moment.`;
+  if (changed) return now;
+  return `${now}${best && best >= 0.1 ? ` It shows most at about ${best.toFixed(1)} s.` : ""} ${playing ? "Start it over" : "Play it"} or drag the time slider to see it.`;
+}
 
 /** Why there is nothing to see, or null when something is drawn. */
 export function nothingSeen(info: EffectInfo): string | null {
