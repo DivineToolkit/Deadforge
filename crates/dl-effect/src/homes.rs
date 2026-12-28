@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use crate::tree::{Node, Row};
-use crate::Files;
+use crate::{driving, Files};
 
 /// Effects looked at to play one inside.
 const MOST_HOMES: usize = 8;
@@ -21,21 +21,22 @@ pub(crate) fn fill(rows: &mut [Row]) {
     rows.iter_mut().zip(homes).for_each(|(r, h)| r.homes = h);
 }
 
-/// The likeliest first: those that a script names, then those that nothing starts, each the nearest first.
+/// The likeliest first: those that a script names, then those below no other, of these last the ones for which no starter was
+/// found; each the nearest first.
 fn of(row: u32, rows: &[Row], parents: &[Vec<u32>]) -> Vec<u32> {
     let (mut seen, mut below) = (HashSet::from([row]), vec![row]);
-    let (mut named, mut tops) = (Vec::new(), Vec::new());
+    let (mut named, mut tops, mut unstarted) = (Vec::new(), Vec::new(), Vec::new());
     while !below.is_empty() {
         below = below.iter().flat_map(|b| &parents[*b as usize]).copied().filter(|p| seen.insert(*p)).collect();
         for p in &below {
             if rows[*p as usize].named {
                 named.push(*p);
             } else if parents[*p as usize].is_empty() {
-                tops.push(*p);
+                if driving::unstarted(&rows[*p as usize].path) { &mut unstarted } else { &mut tops }.push(*p);
             }
         }
     }
-    named.extend(tops);
+    named.extend(tops.into_iter().chain(unstarted));
     named.truncate(MOST_HOMES);
     named
 }
@@ -81,5 +82,8 @@ mod tests {
         many.extend((0..20).map(|_| row(false, &[0])));
         fill(&mut many);
         assert_eq!(many[0].homes, [1, 2, 3, 4, 5, 6, 7, 8]);
+        many[1].path = "particles/abilities/warden/warden_high_alert_buff.vpcf_c".into();
+        fill(&mut many);
+        assert_eq!(many[0].homes, [2, 3, 4, 5, 6, 7, 8, 9], "the one that nothing starts comes last");
     }
 }

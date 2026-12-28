@@ -56,6 +56,9 @@ const BUFF: &str = "particles/abilities/warden/warden_high_alert_buff.vpcf_c";
 const CAST: &str = "particles/ice_cast.vpcf_c";
 const HIT: &str = "particles/hit.vpcf_c";
 const SPARK: &str = "particles/spark.vpcf_c";
+const SMOKE: &str = "particles/smoke.vpcf_c";
+/// No script names it, but it is not known that nothing starts it.
+const PUFF: &str = "particles/puff.vpcf_c";
 
 fn game() -> Vec<(String, Vec<u8>)> {
     let drawn = |children: &[&str]| {
@@ -70,7 +73,9 @@ fn game() -> Vec<(String, Vec<u8>)> {
     let script = |name: &str, by: &str, path: &str| (script_path(name), data(&[(by, &[("m_effect", path.trim_end_matches("_c"))])]));
     vec![
         (SHIELD.into(), drawn(&[])),
-        (BUFF.into(), drawn(&[SHIELD, SPARK])),
+        (BUFF.into(), drawn(&[SHIELD, SPARK, SMOKE])),
+        (PUFF.into(), drawn(&[SMOKE])),
+        (SMOKE.into(), drawn(&[])),
         (CAST.into(), drawn(&[HIT])),
         (HIT.into(), drawn(&[SPARK])),
         (SPARK.into(), drawn(&[])),
@@ -132,5 +137,5 @@ fn the_page_and_the_files_alone_say_the_same_of_every_effect() {
     assert_eq!(of(SHIELD), (None, false), "a creature's data names it, so no effect that nothing starts has it");
     assert_eq!(of(BUFF), (None, true));
     assert_eq!(of(HIT), (None, false), "it plays as the script that names it says, though an ability's effect starts it too");
-    assert_eq!(of(SPARK), (Some(HIT), false), "not inside the one that nothing starts");
+    assert_eq!([of(SPARK), of(SMOKE)], [(Some(HIT), false), (Some(PUFF), false)], "not inside the one that nothing starts");
 }
