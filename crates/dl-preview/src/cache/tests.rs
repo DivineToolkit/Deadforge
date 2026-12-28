@@ -246,6 +246,71 @@ fn what_is_being_made_at_a_stop_ends_there_and_is_made_the_next_time() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+/// The priority this thread has: -2 is the lowest, 0 is normal.
+fn priority() -> i32 {
+    extern "system" {
+        fn GetCurrentThread() -> isize;
+        fn GetThreadPriority(thread: isize) -> i32;
+    }
+    unsafe { GetThreadPriority(GetCurrentThread()) }
+}
+
+#[test]
+fn workers_give_way_until_they_are_to_end() {
+    static GATE: Gate = Gate::new();
+    static SEEN: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+    let settings: fn() -> PathBuf = || settings_in().with_extension("priority");
+    let color_texture = |_: &[u8]| {
+        held(&SEEN).push(priority());
+        let texture = GATE.pass();
+        held(&SEEN).push(priority());
+        texture
+    };
+    let d = scratch("df_cache_priority");
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &MATERIAL[..1]), None));
+    let c = Arc::new(Cache::new(Host { settings, color_texture, ..HOST }));
+    *held(&c.config) = Some(Config { mode: Some(CacheMode::Pictures), folder: Some(d.clone()) });
+    let failed = CacheError::Stopped;
+    let pause = || {
+        // As `halt` starts; its wait would need the gate open.
+        let _running = held(&c.running);
+        c.ask_stop();
+    };
+    let ways: [(&str, &(dyn Fn() + Sync)); 4] = [
+        ("pause", &pause),
+        ("failed write", &|| c.fail(&failed)),
+        ("broken off", &|| c.tell(&|_, _| ControlFlow::Break(()))),
+        ("delete", &|| c.delete().unwrap()),
+    ];
+    for (what, stop) in ways {
+        GATE.reached.store(false, Relaxed);
+        GATE.open.store(false, Relaxed);
+        held(&SEEN).clear();
+        // Each start is a resume of what the last stop cut off.
+        let filling = c.start(|| Ok::<_, CacheError>(l.clone())).unwrap().unwrap();
+        std::thread::scope(|s| {
+            let ended = s.spawn(|| filling.run(&|_, _| ControlFlow::Continue(())));
+            until(|| GATE.reached.load(Relaxed));
+            stop();
+            GATE.open.store(true, Relaxed);
+            assert_ne!(ended.join().unwrap(), Ended::Done, "{what}");
+        });
+        assert_eq!(*held(&SEEN), [-2, 0], "{what}");
+    }
+    // One that starts only after the stop does not step back.
+    assert!(c.stop.load(Relaxed));
+    let worker = c.workers.step_back(&c.stop);
+    assert_eq!(priority(), 0);
+    drop(worker);
+    let worker = c.workers.step_back(&AtomicBool::new(false));
+    assert_eq!(priority(), -2);
+    drop(worker);
+    assert_eq!(priority(), 0);
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
 #[test]
 fn a_stop_ends_a_model_between_its_pictures() {
     let d = scratch("df_cache_between_pictures");
@@ -396,7 +461,7 @@ fn fills_from_the_game() {
         std::thread::scope(|s| {
             for _ in 0..8 {
                 s.spawn(|| {
-                    step_back();
+                    let _worker = c.workers.step_back(&c.stop);
                     while let Some(p) = list.get(next.fetch_add(step, Relaxed)) {
                         if what == "models" { c.make_model(&l, p) } else { c.make_picture(&l, p) }.unwrap();
                     }

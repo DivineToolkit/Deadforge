@@ -20,9 +20,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
 
+mod priority;
 mod store;
 #[cfg(test)]
 mod tests;
+use priority::Workers;
 use store::{Deps, Store, Writer};
 
 /// Width, height, the texture's own width and height, and its sprite frames.
@@ -132,6 +134,7 @@ pub struct Cache {
     /// Rung with `running` when that ends, when it should stop, and when the last item is done.
     bell: Condvar,
     stop: AtomicBool,
+    workers: Workers,
     done: AtomicUsize,
     total: AtomicUsize,
     error: Mutex<Option<String>>,
@@ -250,16 +253,6 @@ impl ResourceSource for Recorder<'_> {
     }
 }
 
-/// Let everything else on the computer go first.
-#[cfg(windows)]
-fn step_back() {
-    extern "system" {
-        fn GetCurrentThread() -> isize;
-        fn SetThreadPriority(thread: isize, priority: i32) -> i32;
-    }
-    unsafe { SetThreadPriority(GetCurrentThread(), -2) };
-}
-
 fn with_head(head: &impl Serialize, body: &[u8]) -> Option<Vec<u8>> {
     let h = serde_json::to_vec(head).ok()?;
     let mut out = (h.len() as u32).to_le_bytes().to_vec();
@@ -334,6 +327,7 @@ impl Cache {
             running: Default::default(),
             bell: Default::default(),
             stop: Default::default(),
+            workers: Default::default(),
             done: Default::default(),
             total: Default::default(),
             error: Default::default(),
@@ -512,6 +506,13 @@ impl Cache {
         if !self.stop.swap(true, Relaxed) {
             *held(&self.error) = Some(e.to_string());
         }
+        self.ask_stop();
+    }
+
+    /// Asks the workers to end, and lets them at the processor so they get to it on a busy computer.
+    fn ask_stop(&self) {
+        self.stop.store(true, Relaxed);
+        self.workers.hurry();
         self.bell.notify_all();
     }
 
@@ -564,16 +565,14 @@ impl Cache {
     /// Stops the filling and waits until it has ended. What is done stays.
     pub fn halt(&self) {
         let running = held(&self.running);
-        self.stop.store(true, Relaxed);
-        self.bell.notify_all();
+        self.ask_stop();
         drop(self.bell.wait_timeout_while(running, Duration::from_secs(60), |running| *running));
     }
 
     /// Stops the filling and takes its files, without a wait for what it is making: that is kept nowhere.
     fn take_writer(&self) -> Option<Writer> {
         let mut running = held(&self.running);
-        self.stop.store(true, Relaxed);
-        self.bell.notify_all();
+        self.ask_stop();
         loop {
             // None while it still starts, or ends.
             let writer = held(&self.writer).take();
@@ -680,13 +679,13 @@ impl Cache {
 
     fn tell(&self, progress: Told) {
         if progress(self.done.load(Relaxed), self.total.load(Relaxed)).is_break() && !self.all_done() {
-            self.stop.store(true, Relaxed);
+            self.ask_stop();
         }
     }
 
     /// One worker: takes the next picture or model until none is left.
     fn make(&self, l: &Arc<Layers>, pics: &[String], models: &[String], later: &HashSet<String>, next: &AtomicUsize) {
-        step_back();
+        let _worker = self.workers.step_back(&self.stop);
         while !self.stop.load(Relaxed) {
             let i = next.fetch_add(1, Relaxed);
             let model = i.checked_sub(pics.len()).map(|m| models.get(m));
