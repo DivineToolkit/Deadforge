@@ -46,12 +46,17 @@ impl Pace {
         due
     }
 
-    /// Files a minute over the last minute.
+    /// Files a minute over the last minute, or as much as there was. Zero only once a whole minute brought none.
     pub fn a_minute(&self) -> Option<u32> {
         let now = self.seen.last()?;
         let from = self.seen.iter().find(|(t, _)| now.0 - *t <= Duration::from_secs(60)).filter(|(t, _)| *t < now.0)?;
         let sum = |k: &Kinds| k.iter().sum::<usize>();
-        Some(((sum(&now.1) - sum(&from.1)) as f64 * 60.0 / (now.0 - from.0).as_secs_f64()).round() as u32)
+        let made = sum(&now.1) - sum(&from.1);
+        if made == 0 {
+            let before = self.seen.iter().rfind(|(t, _)| now.0 - *t >= Duration::from_secs(60))?;
+            return (sum(&before.1) == sum(&now.1)).then_some(0);
+        }
+        Some((made as f64 * 60.0 / (now.0 - from.0).as_secs_f64()).round().max(1.0) as u32)
     }
 
     /// The time for what is `left`. `None` until something can be said.
@@ -189,6 +194,14 @@ mod tests {
     fn files_a_minute_are_those_of_the_last_minute() {
         assert_eq!(after(4, |s| [s, 0, 0]).a_minute(), None);
         assert_eq!(after(5, |s| [2 * s, 0, s]).a_minute(), Some(180));
+        for (seconds, says) in [(5, None), (55, None), (60, Some(0))] {
+            assert_eq!(after(seconds, |_| [0; 3]).a_minute(), says, "none in {seconds} s");
+        }
+        let mut p = Pace::default();
+        for (s, made) in [(10, 0), (16, 1), (75, 1)] {
+            p.look(Duration::from_secs(s), [made, 0, 0]);
+        }
+        assert_eq!(p.a_minute(), None, "one may have been made less than a minute ago");
         assert_eq!(after(600, |s| [s.min(540) + 5 * s.saturating_sub(540), 0, 0]).a_minute(), Some(300));
     }
 }

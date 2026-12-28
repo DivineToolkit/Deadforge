@@ -53,6 +53,8 @@ test("the card always says something of the time while it runs", () => {
   assert.equal(says([24, 35], { a_minute: 1 }), "About 24 to 35 minutes left. 1 file a minute.");
   assert.equal(says([18, 458], { a_minute: 40, busy: true }), "More than 18 minutes left at this speed. 40 files a minute. Other programs are using most of the processor, so it is slower.");
   assert.equal(says(null, { a_minute: 0 }), "Working out how long it takes… No file was finished in the last minute.");
+  // `null` until a whole minute was watched: then nothing is said of one.
+  assert.doesNotMatch(says(null, { a_minute: null }), /minute|No file/);
   assert.equal(speedText(info(half)), "");
   assert.match(sidebarLine(running([24, 35]), null).title, /999 done, about 24 to 35 minutes left\. Click/);
   assert.match(sidebarLine(running(null), null).title, /999 done, working out how long it takes\. Click/);
