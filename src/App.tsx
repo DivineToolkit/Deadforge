@@ -20,7 +20,7 @@ import Ritoshark from "./components/Ritoshark";
 import Welcome from "./components/Welcome";
 import EditBar from "./components/EditBar";
 import JobBar from "./components/JobBar";
-import AskBox from "./components/AskBox";
+import AskBox, { Unasked } from "./components/AskBox";
 import ContextMenu from "./components/ContextMenu";
 import SideTools from "./components/SideTools";
 import { CacheAsk, CacheStatus } from "./components/GameCache";
@@ -226,13 +226,17 @@ function MainApp() {
             <span className="nav-hint">{p.hint}</span>
           </button>
         ))}
-        <SideTools opened={opened} epoch={epoch} openVpk={openHere} />
-        <CacheStatus
-          onClick={() => {
-            go("settings");
-            setTimeout(() => document.getElementById("game-cache")?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
-          }}
-        />
+        <Safe line="The tools in this bar stopped working. Ctrl+O still opens a mod.">
+          <SideTools opened={opened} epoch={epoch} openVpk={openHere} />
+        </Safe>
+        <Safe line="The loading status stopped working. Loading goes on; Settings shows it too.">
+          <CacheStatus
+            onClick={() => {
+              go("settings");
+              setTimeout(() => document.getElementById("game-cache")?.scrollIntoView({ behavior: "smooth", block: "center" }), 100);
+            }}
+          />
+        </Safe>
         <div className="side-foot" data-tour="opened">
           <div className="side-foot-title">
             <span className={"dot" + (opened ? " on" : "")} />
@@ -254,7 +258,10 @@ function MainApp() {
         </div>
       </nav>
       <main className="content">
-        <EditBar epoch={epoch} opened={opened != null} />
+        {/* Save, Ctrl+S and the short messages go with it. Closing still asks, from the window itself. */}
+        <Safe line="The Save and Undo bar stopped working. Press Reopen, or close Deadforge and choose Save when it asks: only saved changes come back.">
+          <EditBar epoch={epoch} opened={opened != null} />
+        </Safe>
         {/* Pages stay mounted so switching tabs keeps their state. */}
         <div className="page" hidden={page !== "home"}>
           <Safe>
@@ -378,15 +385,33 @@ function MainApp() {
           </div>
         )}
         {!current.ready && <Placeholder title={current.label} blurb={current.blurb ?? ""} />}
-        <JobBar />
+        <Safe line="The list of running work stopped working. The work goes on, but you can't see or cancel it here.">
+          <JobBar />
+        </Safe>
       </main>
-      {asking && <CacheAsk />}
-      {touring && !asking && <Tour onDone={endTour} />}
-      {welcoming && <Welcome onContinue={() => closeWelcome(true)} onNew={() => closeWelcome(false)} />}
+      {asking && (
+        <Safe float line="The question about loading game files stopped working. You can answer it in Settings.">
+          <CacheAsk />
+        </Safe>
+      )}
+      {touring && !asking && (
+        <Safe float line="The tour stopped working. You can use Deadforge as usual.">
+          <Tour onDone={endTour} />
+        </Safe>
+      )}
+      {welcoming && (
+        <Safe float line="The start screen stopped working. You can use Deadforge as usual: Ctrl+O opens a mod.">
+          <Welcome onContinue={() => closeWelcome(true)} onNew={() => closeWelcome(false)} />
+        </Safe>
+      )}
       {THEME_PARTICLES[settings.theme] && settings.effects && !settings.reduceMotion && <Snow kind={THEME_PARTICLES[settings.theme]} />}
       <Ritoshark />
-      <ContextMenu />
-      <AskBox />
+      <Safe float line="The right-click menu stopped working. The buttons on the pages still work.">
+        <ContextMenu />
+      </Safe>
+      <Safe float line="A question could not be shown, so it was closed and nothing was done. Press Reopen and try again." instead={<Unasked />}>
+        <AskBox />
+      </Safe>
     </div>
   );
 }

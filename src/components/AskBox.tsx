@@ -1,6 +1,15 @@
 import { useEffect } from "react";
 import { useQuestion } from "../lib/ask";
 
+/** While AskBox is broken: closes each question unanswered, so nothing waits for one that can't be seen. */
+export function Unasked() {
+  const q = useQuestion();
+  useEffect(() => {
+    q?.answer(null);
+  }, [q]);
+  return null;
+}
+
 /** The open question, over everything else. Escape closes it without an answer. */
 export default function AskBox() {
   const q = useQuestion();

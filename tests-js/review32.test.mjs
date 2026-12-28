@@ -128,3 +128,22 @@ test("a refusal answered before its events does not hide the failure of the runn
 });
 
 const text = (x) => (Array.isArray(x) ? x.map(text).join(" ") : x?.props ? text(x.props.children) : typeof x === "string" ? x : "");
+
+test("a failing strip or dialog is one line with a way back", () => {
+  const part = new Safe({ children: "the part", line: "The list stopped working.", instead: "told" });
+  part.state = Safe.getDerivedStateFromError(new Error("no"));
+  const drawn = part.render();
+  assert.match(text(drawn), /^ ?The list stopped working\.\s+Reopen ?/);
+  assert.match(text(drawn), /told/);
+  assert.doesNotMatch(text(drawn), /Your saved changes are safe/);
+});
+
+test("every strip and dialog around the pages has a boundary of its own", () => {
+  const app = source("App.tsx");
+  for (const part of ["SideTools", "CacheStatus", "EditBar", "JobBar", "CacheAsk", "Tour", "Welcome", "ContextMenu", "AskBox"])
+    assert.match(app, new RegExp(`<Safe [^>]*line=(?:(?!</Safe>)[\\s\\S])*<${part}\\b`), part);
+  // What the lines claim: closing asks, and only saved changes come back.
+  assert.match(app, /close Deadforge and choose Save when it asks: only saved changes come back/);
+  // A question that cannot be shown is answered with nothing done.
+  assert.match(app, /instead=\{<Unasked \/>\}/);
+});

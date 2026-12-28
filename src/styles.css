@@ -1840,3 +1840,5 @@ div.hs-bg { display: grid; place-items: center; }
 .anim-clip .anim-soften.warn { color: #f5a524; border-color: rgba(245,165,36,.45); }
 
 .broken { padding: 16px 24px; max-width: 640px; }
+.broken-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12.5px; }
+.broken-line.float { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 1000; width: max-content; max-width: 90vw; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
