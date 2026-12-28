@@ -336,6 +336,21 @@ mod tests {
         let (told, over) = std::sync::mpsc::channel();
         // One for each thread that answers the page, and one more.
         let looks = std::thread::available_parallelism().map_or(1, |n| n.get()) + 1;
+        let state = h.state();
+        std::thread::scope(|s| {
+            // None of these can stop: each waits for the scripts.
+            let scripts = crate::held(&state.effect.scripts);
+            for _ in 0..looks {
+                let window = h.window();
+                s.spawn(move || drop(invoke(&window, "effect_look_at", InvokeBody::Json(json!({ "all": [{ "path": HAT, "homes": [] }] })), &[])));
+            }
+            let is_free = (0..400).any(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                state.effect.looks.load(std::sync::atomic::Ordering::Relaxed) as usize == looks
+            });
+            drop(scripts);
+            assert!(is_free, "the threads that answer the page wait for the grading");
+        });
         std::thread::scope(|s| {
             for n in 0..looks {
                 let (window, all, told) = (h.window(), &all, told.clone());

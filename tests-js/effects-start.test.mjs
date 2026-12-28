@@ -250,3 +250,41 @@ test("a system the effect does not start any more leaves the effect open", async
   assert.deepEqual(p.seen(), ["trail", "trail"]);
   await p.end();
 });
+
+/** A page that grades; each batch waits in `asked` until it is answered. */
+async function grading() {
+  const p = await start({});
+  const asked = [];
+  api.lookAt = (all) => new Promise((done) => asked.push({ all, answer: () => act(() => done(all.map(() => null))) }));
+  await p.learn();
+  await act(() => drawn.EffectList.grade());
+  return { p, asked };
+}
+
+test("an effect that is edited while the first ones are graded is graded again", async () => {
+  const { p, asked } = await grading();
+  assert.deepEqual([asked.length, asked[0].all.length], [1, FILES.length]);
+  api.listEffects = async () => ({ game_files: FILES, mod_files: [], changed: ["other"], heroes: {} });
+  await edit();
+  await asked[0].answer();
+  assert.ok(asked[1]?.all.some((a) => a.path === "other"), "the first answer may be from before the edit");
+  await asked[1].answer();
+  assert.deepEqual([asked.length, drawn.EffectList.grades.of.size], [2, FILES.length]);
+  await p.end();
+});
+
+test("a grading that runs goes on with the effects and parents that an edit brings", async () => {
+  const { p, asked } = await grading();
+  const made = "particles/made.vpcf_c";
+  const now = { ...INDEX, files: [...INDEX.files.map((f) => (f.path === "sound" ? { ...f, homes: [FILES.length] } : f)), { ...row(made, [FILES.indexOf("sound")]), alike: FILES.length }] };
+  api.listEffects = async () => ({ game_files: FILES, mod_files: [made], changed: [], heroes: {} });
+  let read;
+  api.indexEffects = () => new Promise((done) => (read = () => done(now)));
+  await edit();
+  await act(() => read());
+  await asked[0].answer();
+  const next = asked[1]?.all ?? [];
+  assert.ok(next.some((a) => a.path === made), "one that was made");
+  assert.deepEqual(next.find((a) => a.path === "sound"), { path: "sound", homes: [made] });
+  await p.end();
+});

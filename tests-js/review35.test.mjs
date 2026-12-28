@@ -237,3 +237,16 @@ test("what is no cast is not taken, and neither is a text that Escape or another
   assert.deepEqual(f.put, []);
   await f.done();
 });
+
+test("the list says how many tests of the developers it leaves out", async () => {
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+  const files = ["particles/a.vpcf_c", "particles/a_test.vpcf_c", "particles/b_test.vpcf_c"].map((path) => ({ path, mod: false }));
+  const grades = { of: new Map(), step: 0, isRunning: false, fault: null, subscribe: () => () => {}, time: () => null };
+  const at = root();
+  drawn = [];
+  await act(() => at.render(React.createElement(EffectList, { files, picked: null, onPick() {}, search: "", setSearch() {}, known: new Map(), indexFault: null, read: null, abilities: [], heroes: {}, grades, grade: null, library() {}, make() {} })));
+  const button = drawn.findLast((d) => d.type === "button" && /tests of the developers/.test(d.props.title ?? "")).props;
+  assert.match(button.title, /^Also lists 2 tests/);
+  assert.equal([button.children].flat(2).join(""), "Show internal (2)");
+  await act(() => at.unmount());
+});

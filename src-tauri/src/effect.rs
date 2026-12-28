@@ -38,11 +38,11 @@ pub struct Playing {
     /// The number of the last one asked for.
     latest: AtomicU32,
     /// The number of the last `effect_look_at`.
-    looks: AtomicU32,
+    pub(super) looks: AtomicU32,
     /// What the game's own effects are made of, for its pack as it was.
     entries: Mutex<Option<(Stamp, HashMap<String, Entry>)>>,
     /// The game's scripts, the packs they were read from, and the ability data the mod changed.
-    scripts: Mutex<Option<(Read, Arc<Vec<Value>>)>>,
+    pub(super) scripts: Mutex<Option<(Read, Arc<Vec<Value>>)>>,
     /// The random numbers and what they were read from.
     tables: Mutex<Option<(Library, Tables)>>,
 }
