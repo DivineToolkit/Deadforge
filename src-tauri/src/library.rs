@@ -7,6 +7,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 use super::error::AppError;
+use super::install::may_write;
 use super::jobs::{self, run_blocking, Passes, Progress};
 #[cfg(test)]
 use super::seams;
@@ -79,6 +80,7 @@ fn zip_mod(job: &dyn Progress, dir: &str, id: &str, output: &Path) -> Result<u64
     if files.iter().any(|f| is_same_file(f, output)) {
         return Err(AppError::user("pick another file than the mod itself"));
     }
+    may_write(output)?;
     let count = files.len();
     let bytes = files.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum::<u64>();
     let passes = Passes::new(job, 1, bytes);

@@ -3511,3 +3511,61 @@ fn a_game_started_while_packing_keeps_its_pak_whole() {
     assert!(std::fs::read(&pak).unwrap() == theirs);
     assert_eq!(files_in(&f.addons()), ["pak05_dir.vpk", "pak05_dir.vpk.bak"], "no half-written pack is left");
 }
+
+/// Every way to write a pack to a file the creator picks.
+#[test]
+fn no_route_writes_over_a_pak_the_running_game_may_hold() {
+    let _alone = held(&seams::ALONE);
+    let f = Files::new();
+    let on = f.addons();
+    let model = ("models/a.vmdl_c".to_string(), crate::packing::tests::compiled(&[]));
+    f.game(vec![model, (EFFECT.into(), effect([1, 2, 3]))]);
+    let (pak, theirs) = downloaded(&f, "pak05_dir.vpk");
+    downloaded(&f, "pak07_dir.vpk");
+    let h = Harness::new();
+    open(&h, &f, &with_effect(&f, "one_dir.vpk"));
+    h.call("extractor_open", json!({ "path": f.game_vpk() })).ok();
+    shift(&h);
+    save(&h);
+    let there = files_in(&on);
+    let mut game = Game::started(0);
+    let routes = [
+        ("pack_vpk", json!({ "onlyEdits": true })),
+        ("extract_vpk", json!({ "paths": [EFFECT], "folders": [] })),
+        ("library_vpk", json!({ "dir": on, "id": "pak07_dir.vpk" })),
+        ("extractor_vpk", json!({ "paths": ["models/a.vmdl_c"] })),
+        ("export_dmm", json!({})),
+        ("library_export", json!({ "dir": on, "id": "pak07_dir.vpk" })),
+    ];
+    let to = |args: &Value, out: &Path| {
+        let mut args = args.clone();
+        args["output"] = json!(out);
+        args
+    };
+    for (cmd, args) in &routes {
+        // However the path is written.
+        for out in [pak.clone(), f.0.join("mods").join("..").join(pak.strip_prefix(&f.0).unwrap()), on.join("PAK05_dir.vpk")] {
+            let e = error(h.call(cmd, to(args, &out)));
+            assert!(e.contains("Deadlock is running and may have") && e.contains("not replaced"), "{cmd}: {e}");
+        }
+        assert!(std::fs::read(&pak).unwrap() == theirs && files_in(&on) == there, "{cmd}: {:?}", files_in(&on));
+    }
+    for (n, (cmd, args)) in routes.iter().take(4).enumerate() {
+        // A new name; again when the game has been running for long; and a file elsewhere at any time.
+        let new = on.join(format!("pak{}_dir.vpk", 11 + n));
+        game = game.again(0);
+        h.call(cmd, to(args, &new)).ok();
+        error(h.call(cmd, to(args, &new)));
+        game = game.again(10);
+        h.call(cmd, to(args, &new)).ok();
+        game = game.again(0);
+        let other = f.0.join("mods").join("pak05_dir.vpk");
+        for _ in 0..2 {
+            h.call(cmd, to(args, &other)).ok();
+        }
+    }
+    drop(game);
+    for (cmd, args) in routes.iter().take(4) {
+        h.call(cmd, to(args, &pak)).ok();
+    }
+}

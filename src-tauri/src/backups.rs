@@ -303,6 +303,11 @@ impl Packs {
         self.of(state, p).is_some()
     }
 
+    /// `has`, by what is in the file now.
+    pub fn made(&self, p: &Path) -> bool {
+        content_at(p).is_some_and(|c| self.packs.contains_key(&c))
+    }
+
     fn of(&self, state: &AppState, p: &Path) -> Option<&Pack> {
         self.packs.get(&content_known(state, p)?)
     }
@@ -329,7 +334,7 @@ pub fn begin(pak: &Path, first: bool) {
     }
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     #[cfg(test)]
     if let Some(t) = *held(&super::seams::NOW) {
         return t;
@@ -724,7 +729,7 @@ fn restore(state: &State<AppState>, pak: &str, backup: &str) -> Result<Restored,
     let content = content_of(&v);
     #[cfg(test)]
     super::seams::not_the_games(&dir);
-    super::install::not_in_game(state, &out, "")?;
+    super::install::not_in_game(&out, "replaced", "")?;
     let seen = stamp(&out);
     let has_edits = EditCounts::of(&state.edits()).total() > 0;
     let lie_on_it = has_edits && held(&state.replaced).is_none() && is_same_file(&out, &opened_path(state, &layers));
@@ -740,6 +745,7 @@ fn restore(state: &State<AppState>, pak: &str, backup: &str) -> Result<Restored,
     };
     let kept: Vec<PathBuf> = kept.into_iter().collect();
     held(&state.packed).remove(&out);
+    super::install::arrived(&out);
     let opened = is_same_file(&out, &opened_path(state, &layers));
     if opened {
         super::read_opened_again(state, &layers, &out)?;

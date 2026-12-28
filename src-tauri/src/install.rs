@@ -59,7 +59,7 @@ pub(crate) fn write_pack(
 
 /// Moves a finished pack to `out`.
 fn over(out: &Path) -> impl FnOnce(&Path) -> Result<(), String> + '_ {
-    move |tmp| std::fs::rename(tmp, out).map_err(|e| format!("{}: {e}", out.display()))
+    move |tmp| Ok(put_at(tmp, out)?)
 }
 
 /// `write_pack` that shows the checked pack to `note`, and moves it into place with `place`.
@@ -205,6 +205,7 @@ fn pack_to_vpk(state: &State<AppState>, job: &dyn Progress, output: String, only
     if is_same_file(out, &backups::opened_path(state, &layers)) || layers.base().is_some_and(|b| is_same_file(out, b.dir_path())) {
         return Err(AppError::user("Choose a different output file to avoid overwriting the mod or game archive."));
     }
+    may_write(out)?;
     let plan = Plan::new(layers, &state.edits(), only_edits, leave)?;
     let (left_out, unplayed, other_data) = (plan.left_out, plan.omit.effects.len(), plan.omit.other_data);
     let (files, edited, bytes) = plan.write(&Passes::new(job, 2, 0), out)?;
@@ -261,6 +262,7 @@ pub(crate) fn export_zip(
         return Err("Save your changes first (the Save button at the top, or Ctrl+S).".into());
     }
     let pak = dmm_pak_name(pak_name)?;
+    may_write(Path::new(&output))?;
     let plan = Plan::new(layers, &state.edits(), false, leave)?;
     let (left_out, unplayed, other_data) = (plan.left_out, plan.omit.effects.len(), plan.omit.other_data);
     let scratch = dl_workspace::Scratch::new(&std::env::temp_dir()).map_err(|e| e.to_string())?;
@@ -386,18 +388,58 @@ fn deadlock_since() -> Option<u64> {
 /// The game takes its addons in the first minutes, in ms.
 const LOADING: u64 = 180_000;
 
-/// Whether Deadlock, started at `since`, may have the pak at `out` open: any that was there then. A pack of ours that came later is not in it.
-fn in_game(state: &AppState, packs: &backups::Packs, out: &Path, since: Option<u64>) -> bool {
-    since.is_some_and(|t| out.exists() && !(backups::written(out) > t.saturating_add(LOADING) && packs.has(state, out)))
+/// The paks this app put into addons since it was started, each as it was then, and when: a file that is moved keeps its old time.
+static ARRIVED: std::sync::Mutex<std::collections::BTreeMap<String, (Stamp, u64)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Notes that this app has just put the pak `p` there, when it is one in addons.
+pub(crate) fn arrived(p: &Path) {
+    if is_in_addons(p) {
+        held(&ARRIVED).insert(dl_addons::place(p), (stamp(p), backups::now()));
+    }
 }
 
-/// Fails when Deadlock may have the pak at `out` open. `or`: what can be done besides closing it.
-pub(crate) fn not_in_game(state: &AppState, out: &Path, or: &str) -> Result<(), AppError> {
-    if !in_game(state, &backups::Packs::read(out), out, deadlock_since()) {
+/// Whether the game may load a file of this name and place: a pak in addons or a numbered part of one.
+fn is_in_addons(p: &Path) -> bool {
+    let name = p.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    let after = name.strip_prefix("pak").and_then(|n| n.strip_suffix(".vpk"));
+    let numbered = after.is_some_and(|n| n.len() > 3 && n.as_bytes()[..2].iter().all(u8::is_ascii_digit) && n.as_bytes()[2] == b'_');
+    let dir = p.parent().and_then(|d| d.canonicalize().ok());
+    numbered && dir.is_some_and(|d| d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("addons")))
+}
+
+/// Whether Deadlock, started at `since`, may have the pak at `out` open: any that was there then. One this app put there later is not in it.
+fn in_game(packs: &backups::Packs, out: &Path, since: Option<u64>) -> bool {
+    let Some(loaded) = since.map(|t| t.saturating_add(LOADING)) else { return false };
+    let came = held(&ARRIVED).get(&dl_addons::place(out)).filter(|(at, _)| *at == stamp(out)).map(|(_, when)| *when);
+    let later = came.is_some_and(|when| when > loaded) || (backups::written(out) > loaded && packs.made(out));
+    out.exists() && !later
+}
+
+/// Fails when Deadlock may have the pak at `out` open. `what` would be done to it; `or`: what can be done besides closing the game.
+pub(crate) fn not_in_game(out: &Path, what: &str, or: &str) -> Result<(), AppError> {
+    let since = deadlock_since();
+    if since.is_none() || !in_game(&backups::Packs::read(out), out, since) {
         return Ok(());
     }
     let name = out.file_name().unwrap_or_default().to_string_lossy();
-    Err(AppError::refused(format!("Deadlock is running and may have {name} open, so it was not replaced. Close Deadlock first{or}.")))
+    Err(AppError::refused(format!("Deadlock is running and may have {name} open, so it was not {what}. Close Deadlock first{or}.")))
+}
+
+/// Fails when `out`, a file the creator chose, is a pak in addons that Deadlock may have open.
+pub(crate) fn may_write(out: &Path) -> Result<(), AppError> {
+    if !is_in_addons(out) {
+        return Ok(());
+    }
+    not_in_game(out, "replaced", ", or choose another name")
+}
+
+/// Moves the finished VPK `tmp` to `out`, a file the creator chose.
+pub(crate) fn put_at(tmp: &Path, out: &Path) -> Result<(), AppError> {
+    // The game may have been started meanwhile.
+    may_write(out)?;
+    std::fs::rename(tmp, out).map_err(|e| format!("{}: {e}", out.display()))?;
+    arrived(out);
+    Ok(())
 }
 
 /// When the newest running program of this file name was started, in ms since 1970. The case of letters does not matter.
@@ -502,7 +544,7 @@ fn addons_info(state: &State<AppState>) -> Result<AddonsInfo, AppError> {
     let paks = dl_addons::mounted(&dir)?.into_iter();
     let pak = |(name, bytes): (String, u64)| {
         let p = dir.join(&name);
-        AddonPak { mine: packs.has(state, &p), held: in_game(state, &packs, &p, since), name, bytes }
+        AddonPak { mine: packs.has(state, &p), held: in_game(&packs, &p, since), name, bytes }
     };
     info.paks = paks.map(pak).collect();
     info.opened = info.paks.iter().find(|p| is_same_file(&dir.join(&p.name), &opened)).map(|p| p.name.clone());
@@ -633,7 +675,7 @@ impl Place {
             // The opened mod would lose those files, and packing twice would lose its backup too.
             return Err("Leaving out voice and UI files would remove them from the mod you have open. Choose another pak name.".into());
         }
-        not_in_game(state, &out, OR_NEW)?;
+        not_in_game(&out, "replaced", OR_NEW)?;
         let save_dir = extra::save_dir_for(&opened);
         Ok(Place {
             seen: stamp(&out),
@@ -676,7 +718,7 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
     };
     let place = |tmp: &Path| {
         // It may have been started meanwhile.
-        not_in_game(state, &at.out, OR_NEW)?;
+        not_in_game(&at.out, "replaced", OR_NEW)?;
         old = backups::put_over(tmp, &at.out, at.seen, copy.as_deref(), &mut late).map_err(|e| format!("{}: {e}", at.out.display()))?;
         Ok(())
     };
@@ -689,6 +731,7 @@ fn pack_into_addons(state: &State<AppState>, job: &dyn Progress, name: &str, lau
         backups::Old::Backup(p) => backup = Some(p.display().to_string()),
         backups::Old::Left(p) => left = Some(p.display().to_string()),
     }
+    arrived(&at.out);
     pack_is_there(state, of, &at, backup.as_ref());
     let dropped = backups::drop_old(state, &at.out);
     let running = deadlock_running();

@@ -3,6 +3,7 @@
 
 use super::error::AppError;
 use super::images::{Ask, Source};
+use super::install::{may_write, put_at};
 use super::jobs::{self, run_blocking, Passes, Progress};
 use super::{effect, is_same_file, open_archive, open_url, view, view_of, AppState, VpkResolver};
 use dl_images::{picture, samples::Samples};
@@ -50,6 +51,7 @@ fn write_checked<B: Into<Blob>>(
         return Err(AppError::user("the file name must end with .vpk"));
     }
     let out = Path::new(output);
+    may_write(out)?;
     let mut read = 0;
     let files = files.map(|f| {
         let (p, b) = f?;
@@ -69,7 +71,7 @@ fn write_checked<B: Into<Blob>>(
             drop(pack);
             passes.at(1, 1, 1);
             job.go_on(total, total, "")?;
-            std::fs::rename(tmp, out).map_err(|e| AppError::from(format!("{output}: {e}")))
+            put_at(tmp, out)
         },
     )?;
     Ok(VpkOut { path: output.into(), files, bytes: std::fs::metadata(out).map(|m| m.len()).unwrap_or(0) })
