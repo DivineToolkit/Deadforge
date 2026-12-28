@@ -23,7 +23,7 @@ import { lacksDrawing, madeAlike, nothingSeen, nothingTogether, shownMembers, ve
 import { effectFiles, effectName, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
-import { goneText, homesFor, Opening, sameAt, wayIn, without, type At } from "../effects/opening";
+import { goneText, homesFor, Opening, sameAt, wayBack, wayIn, without, type At } from "../effects/opening";
 import type { Hand } from "../effects/points";
 import { forgetStills, stillsKnow } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
@@ -31,7 +31,7 @@ import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node 
 import { useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { hasPending, onPending } from "../lib/pending";
-import { memory, remember } from "../lib/settings";
+import { memory, remember, type Memory } from "../lib/settings";
 import { toast } from "../lib/toast";
 import "../effects/effects.css";
 
@@ -148,7 +148,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       setFault(null);
       pick({ ...at, place, inside });
       setOpen({ at: { ...at, place, inside }, tree: root, info, joint, again });
-      remember({ effect: at.picked ?? at.path, within: at.picked && inside ? at.path : undefined });
+      remember({ effect: at.picked ?? at.path, within: at.picked && inside ? at.path : undefined, system: !at.picked && place.length ? { place, path, together: at.together, inside: !!inside } : undefined });
     } catch (e) {
       const isGone = await listEffects().then((l) => !l.mod_files.includes(at.path) && !l.game_files.includes(at.path), () => false);
       if (!isNewest()) return;
@@ -168,15 +168,21 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const named = useMemo(() => new Set(abilities.flatMap((a) => a.effects)), [abilities]);
   /** What starts each effect is read: without it, one that others start opens alone. */
   const isKnown = !!known && (abilities.length > 0 || !!abilityFault);
-  /** What only others start plays inside the first of them that does: they give it its control points. */
+  const sought = useRef<Memory["system"]>(undefined);
+  /** What only others start plays inside the first of them that does: they give it its control points.
+   *  `system`: the one of it that was open the last time. */
   const openPath = useCallback(
-    async (path: string) => {
+    async (path: string, system?: Memory["system"]) => {
       setLibrary(null);
+      sought.current = system;
       const isNewest = opening.find(path, isKnown);
       const before = memory();
       const homes = !isKnown && before.effect === path && before.within ? [before.within] : homesFor(path, known, named);
-      if (!homes.length) pick({ path, place: [], together: false });
+      if (system || !homes.length) pick({ path, place: [], together: false });
       setBusy(true);
+      const back = system && (await wayBack(path, system, readTree));
+      if (!isNewest()) return;
+      if (back) return void go(back.at, back.tree);
       const way = await wayIn(path, homes, readTree, isNewest);
       if (way) void go(way.at, way.tree, "found");
     },
@@ -273,8 +279,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   useEffect(() => {
     if (!active || started.current || !list) return;
     started.current = true;
-    const last = memory().effect;
-    if (last && !picked && (list.game_files.includes(last) || list.mod_files.includes(last))) openPath(last);
+    const { effect: last, system } = memory();
+    if (last && !picked && (list.game_files.includes(last) || list.mod_files.includes(last))) void openPath(last, system);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, list]);
   useEffect(() => {
@@ -282,7 +288,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     const why = old.current;
     old.current = null;
     const again = opening.edited(now.current);
-    if (again && "find" in again) void openPath(again.find);
+    if (again && "find" in again) void openPath(again.find, sought.current);
     else if (again) void go(again.play, undefined, why);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, epoch, edits]);
@@ -321,7 +327,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     if (!active || !isKnown) return;
     const isTouched = edited || ends != null || !!(sheet || library || putting || naming);
     const again = opening.known(isTouched, (p) => !!now.current?.inside !== homesFor(p, known, named).length > 0, isTyping);
-    if (again) void openPath(again);
+    if (again) void openPath(again, sought.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, isKnown, isTyping]);
   const word = broken && !edited ? "not" : verdict(play, edited, ends != null, seeded);

@@ -1,8 +1,9 @@
 // Which effect is being opened, and what an edit or the index of all effects changes about that.
 import { isMade } from "../effect-edit/slots.ts";
+import type { Memory } from "../lib/settings";
 import { effectName } from "./list.ts";
 import { placeKey } from "./shown.ts";
-import { homesOf, onlyStarts, placeIn, type Known, type Node } from "./tree.ts";
+import { homesOf, onlyStarts, placeIn, wayTo, type Known, type Node } from "./tree.ts";
 
 /** What is open: an effect, the way down to one of its systems, whether that plays with what it starts, and as which use
  *  of the game: the first when none is chosen, the file alone for -1. `hero`: on whom, "" for nobody; when none is
@@ -87,6 +88,16 @@ export function without(now: At, gone: number[]): At | null {
 
 /** The effects that `path` can play inside: what only others start has its control points from them. */
 export const homesFor = (path: string, known: Map<string, Known> | null, named: Set<string>) => (known && !named.has(path) ? homesOf(path, known, named) : []);
+
+/** The system `last` of the effect at `path`, as it was open the last time; null when the effect does not start it any more. */
+export async function wayBack<T extends Node>(path: string, last: NonNullable<Memory["system"]>, read: (path: string) => Promise<T>): Promise<{ at: At; tree: T } | null> {
+  const tree = await read(path).catch(() => null);
+  if (!tree) return null;
+  const way = wayTo(tree, last.place);
+  const isThere = way.length > last.place.length && way[way.length - 1].path === last.path;
+  const place = isThere ? last.place : placeIn(tree, last.path);
+  return place && { at: { path, place, together: last.together, inside: last.inside }, tree };
+}
 
 /** How an effect plays when it is picked; null when a newer one was. */
 export async function wayIn<T extends Node>(path: string, homes: string[], read: (path: string) => Promise<T>, isNewest: () => boolean): Promise<{ at: At; tree?: T } | null> {

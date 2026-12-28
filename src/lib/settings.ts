@@ -145,6 +145,8 @@ export type Memory = {
   effect?: string;
   /** The effect that one played inside. */
   within?: string;
+  /** The system of it that was picked, and how that played. */
+  system?: { place: number[]; path: string; together: boolean; inside: boolean };
 };
 export function memory(): Memory {
   try {

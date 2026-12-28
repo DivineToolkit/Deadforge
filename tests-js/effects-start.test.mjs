@@ -173,3 +173,36 @@ test("an effect that is gone when it is clicked says so in plain words", async (
   assert.equal((await p.now()).isOpen, true);
   await p.end();
 });
+
+for (const [how, mode] of [["alone", { inside: false }], ["inside its effect", { inside: true }], ["with what it starts", { inside: false, together: true }]])
+  test(`a system picked in the list of an effect, ${how}, is open again after a restart`, async () => {
+    const first = await start({ effect: "trail" });
+    drawn.EffectTree.open([0]);
+    await settle();
+    if (mode.inside || mode.together) {
+      const { onClick } = page.buttons.findLast((b) => (mode.inside ? /starts it in the game/ : /everything it starts/).test(b.title ?? ""));
+      onClick();
+      await settle();
+    }
+    const [saw, played] = [first.seen(), first.played.at(-1)];
+    assert.deepEqual(saw, ["trail", "blob"]);
+    await first.end();
+    for (const early of [true, false]) {
+      const p = await start(kept);
+      if (early) await p.show(1);
+      await p.learn();
+      assert.deepEqual([p.seen(), p.played.at(-1)], [saw, played]);
+      // The effect itself, when it is what is picked.
+      drawn.EffectList.onPick("trail");
+      await settle();
+      assert.deepEqual(p.seen(), ["trail", "trail"]);
+      await p.end();
+      kept = { effect: "trail", system: { place: [0], path: "blob", together: !!mode.together, inside: mode.inside } };
+    }
+  });
+
+test("a system the effect does not start any more leaves the effect open", async () => {
+  const p = await start({ effect: "trail", system: { place: [3], path: "gone", together: false, inside: false } });
+  assert.deepEqual(p.seen(), ["trail", "trail"]);
+  await p.end();
+});
