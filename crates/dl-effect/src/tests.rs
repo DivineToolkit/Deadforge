@@ -1010,7 +1010,7 @@ fn an_index_says_what_uses_what_and_what_plays() {
     let files = family(true);
     let paths: Vec<String> = files.0.keys().filter(|p| p.ends_with(".vpcf_c")).cloned().chain(["particles/gone.vpcf_c".into()]).collect();
     let read = read_entries(&paths, &*files, &|_| {});
-    let i = Index::new(paths.into_iter().zip(read).collect());
+    let i = Index::new(paths.into_iter().zip(read).collect(), &Default::default());
     let row = |p: &str| i.files.iter().position(|f| f.path == p).unwrap();
     let (kid, parent, gone) = (row("particles/kid.vpcf_c"), row(PATH), row("particles/gone.vpcf_c"));
     assert_eq!(i.files[parent].children, [kid as u32, kid as u32, parent as u32]);
@@ -1045,7 +1045,7 @@ fn equal_files_are_known_and_points_come_from_what_is_started() {
     put("particles/b.vpcf_c", with(vec![lock(7)], &[]));
     put("particles/up.vpcf_c", with(vec![lock(3)], &["particles/a.vpcf"]));
     let paths = ["a", "b", "up"].map(|n| format!("particles/{n}.vpcf_c"));
-    let i = Index::new(paths.iter().cloned().zip(read_entries(&paths, &all, &|_| {})).collect());
+    let i = Index::new(paths.iter().cloned().zip(read_entries(&paths, &all, &|_| {})).collect(), &Default::default());
     assert_eq!(i.files.iter().map(|f| f.alike).collect::<Vec<_>>(), [0, 0, 2]);
     assert_eq!(i.files.iter().map(|f| f.look.points.clone()).collect::<Vec<_>>(), [vec![7], vec![7], vec![3, 7]]);
     assert_eq!(tree(&paths[2], &all).unwrap().look.points, [3, 7]);

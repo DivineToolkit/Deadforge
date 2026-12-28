@@ -1,6 +1,6 @@
 //! The Effects page: the list of effects and the one that plays. `dl-effect` does the work.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -325,8 +325,7 @@ fn look_at(all: &[ToLook], mine: u32, state: &AppState) -> Result<Vec<Option<Joi
     let r = ready(state, false)?;
     let scripts = scripts(state)?;
     let look = |one: &ToLook| {
-        let place = |home: &str| place_of(&dl_effect::tree(home, &*r.files).ok()?, &one.path);
-        let (root, part) = one.homes.iter().find_map(|h| Some((h.as_str(), place(h)?))).unwrap_or((&one.path, Vec::new()));
+        let (root, part) = dl_effect::home(&one.path, &one.homes, &*r.files).unwrap_or((&one.path, Vec::new()));
         let by = driving::uses(scripts.iter(), root).into_iter().next();
         let mut info = together(state, &r, root, &part, by.as_ref(), None).ok()?.2;
         info.members.iter_mut().flat_map(|m| &mut m.lists).flat_map(|l| &mut l.parts).for_each(|p| p.settings.clear());
@@ -349,14 +348,6 @@ fn look_at(all: &[ToLook], mine: u32, state: &AppState) -> Result<Vec<Option<Joi
     });
     // One that stopped knows nothing of the rest.
     is_last().then(|| out.into_inner().unwrap_or_else(|e| e.into_inner())).ok_or_else(AppError::cancelled)
-}
-
-/// Where the effect plays `path` before it is told to end.
-fn place_of(root: &Node, path: &str) -> Option<Vec<usize>> {
-    root.children.iter().enumerate().filter(|(_, c)| c.at.found && !c.at.disabled && !c.at.end_cap).find_map(|(i, c)| {
-        let below = if c.at.path == path { Vec::new() } else { place_of(c, path)? };
-        Some([vec![i], below].concat())
-    })
 }
 
 /// Opens an effect beside the one that plays, for a small picture. It lasts until the next one.
@@ -398,6 +389,8 @@ pub fn effect_tree(path: String, state: State<AppState>) -> Result<Tree, String>
 pub fn effect_index<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<AppState>) -> Result<Index, String> {
     let list = effect_list(state.clone())?;
     let files = ready(&state, false)?.files;
+    // The page says what keeps the scripts from being read.
+    let named = scripts(&state).map(|s| driving::named(s.iter())).unwrap_or_default();
     let (changed, own): (Vec<String>, Vec<String>) = list.game_files.into_iter().partition(|p| files.view.is_edited(p));
     let fresh: Vec<String> = list.mod_files.into_iter().chain(changed).collect();
     let read = read_entries(&fresh, &*files, &|_| {});
@@ -410,14 +403,14 @@ pub fn effect_index<R: tauri::Runtime>(app: tauri::AppHandle<R>, state: State<Ap
     let Some((_, kept)) = kept.as_mut() else {
         let read = read_entries(&own, &*files, &|_| {});
         all.extend(own.into_iter().zip(read));
-        return Ok(Index::new(all));
+        return Ok(Index::new(all, &named));
     };
     let new: Vec<String> = own.iter().filter(|p| !kept.contains_key(*p)).cloned().collect();
     let told = |n: usize| drop(app.emit("effect-index", (n, new.len())));
     let read = read_entries(&new, &*files, &told);
     kept.extend(new.into_iter().zip(read));
     all.extend(own.into_iter().filter_map(|p| Some((p.clone(), kept.get(&p)?.clone()))));
-    Ok(Index::new(all))
+    Ok(Index::new(all, &named))
 }
 
 /// Each file the edits hold, with a number of what is in it: to see which ones an edit changed.
@@ -437,10 +430,7 @@ fn stamp(pack: &VpkArchive) -> Option<Stamp> {
     Some((pack.dir_path().to_path_buf(), vpk_signature(pack.dir_path())?))
 }
 
-/// Every script that names effects, beside the one of the abilities. One that a game version lacks is left out.
-const SCRIPTS: [&str; 6] = ["heroes", "npc_units", "misc", "modifiers", "generic_data", "explosion_types"];
-
-/// The scripts, that of the abilities first.
+/// The scripts, that of the abilities first. One that a game version lacks is left out.
 pub(super) fn scripts(state: &AppState) -> Result<Arc<Vec<Value>>, String> {
     let (layers, edits) = layers(state)?;
     let changed = edits.data_edits.get(ability_data::path()).map(|d| d.bytes.clone());
@@ -457,7 +447,7 @@ pub(super) fn scripts(state: &AppState) -> Result<Arc<Vec<Value>>, String> {
     // An edit changes only the abilities.
     match kept.as_ref().filter(|((at, _), _)| *at == from.0) {
         Some((_, old)) => all.extend(old.iter().skip(1).cloned()),
-        None => all.extend(SCRIPTS.iter().filter_map(|n| select::vdata(&layers, &abilities.replace("abilities", n)).ok())),
+        None => all.extend(driving::SCRIPTS.iter().skip(1).filter_map(|n| select::vdata(&layers, &abilities.replace("abilities", n)).ok())),
     }
     let all = Arc::new(all);
     *kept = Some((from, all.clone()));
@@ -492,8 +482,7 @@ pub fn effect_abilities(state: State<AppState>) -> Result<Vec<Ability>, String> 
     let names = game_dir(&layers).map(|g| english_names(&g.join("citadel"))).unwrap_or_default();
     let mut out = Vec::new();
     for (code, a) in all.first().and_then(Value::as_object).unwrap_or_default() {
-        let mut effects = BTreeSet::new();
-        effects_in(a, &mut effects);
+        let effects = driving::named([a]);
         if !effects.is_empty() {
             let name = names.get(&code.to_ascii_lowercase()).cloned();
             out.push(Ability {
@@ -521,16 +510,6 @@ fn english_names(citadel: &Path) -> HashMap<String, String> {
         }
     }
     names
-}
-
-/// Every effect named anywhere in `v`.
-pub(super) fn effects_in(v: &Value, out: &mut BTreeSet<String>) {
-    if let Some(s) = v.as_str().filter(|s| s.ends_with(".vpcf")) {
-        let name = s.rsplit(':').next().unwrap_or(s).trim_matches('"');
-        out.insert(format!("{}_c", name.to_ascii_lowercase()));
-    }
-    v.as_object().unwrap_or_default().iter().for_each(|(_, v)| effects_in(v, out));
-    v.as_array().unwrap_or_default().iter().for_each(|v| effects_in(v, out));
 }
 
 fn session(state: &AppState, id: u32) -> Result<Arc<Session>, String> {

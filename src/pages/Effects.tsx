@@ -23,12 +23,12 @@ import { lacksDrawing, madeAlike, nothingSeen, nothingTogether, shownMembers, ve
 import { effectFiles, effectHeroes, effectName, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
-import { MOST_HOMES, goneText, isGone, homesFor, Opening, sameAt, wayBack, wayIn, without, type At } from "../effects/opening";
+import { goneText, isGone, homesFor, Opening, sameAt, wayBack, wayIn, without, type At } from "../effects/opening";
 import type { Hand } from "../effects/points";
 import { forgetStills, stillsKnow } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
 import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
-import { Grades, touched } from "../effects/grades";
+import { Grades, moved, touched } from "../effects/grades";
 import { useFrom, useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { hasPending, onPending } from "../lib/pending";
@@ -167,9 +167,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     setBusy(false);
   }, [opening, pick, shut]);
   const [grades] = useState(() => new Grades(lookAt));
-  const named = useMemo(() => new Set(abilities.flatMap((a) => a.effects)), [abilities]);
   /** What starts each effect is read: without it, one that others start opens alone. */
-  const isKnown = !!known && (abilities.length > 0 || !!abilityFault);
+  const isKnown = !!known;
   const sought = useRef<Memory["system"]>(undefined);
   /** The ability or item that what is open was picked at. */
   const came = useRef<string[] | undefined>(undefined);
@@ -182,7 +181,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       came.current = from;
       const isNewest = opening.find(path, isKnown);
       const before = memory();
-      const homes = !isKnown && before.effect === path && before.within ? [before.within] : homesFor(path, known, named);
+      const homes = !isKnown && before.effect === path && before.within ? [before.within] : homesFor(path, known);
       if (system || !homes.length) pick({ path, place: [], together: false });
       setBusy(true);
       const back = system && (await wayBack(path, system, readTree));
@@ -191,7 +190,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
       const way = await wayIn(path, homes, readTree, isNewest);
       if (way) void go(way.at.path === path && way.tree ? { ...way.at, use: useFrom(way.tree.uses, from) } : way.at, way.tree, "found");
     },
-    [go, opening, pick, isKnown, known, named],
+    [go, opening, pick, isKnown, known],
   );
   const whole = useCallback((path: string) => ((came.current = undefined), go({ path, place: [], together: true })), [go]);
   /** The system at `gone` of the effect at `path` was removed. */
@@ -269,21 +268,24 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   // An edit may change how what is near it plays, and another mod anything.
   const inMod = useRef<string[]>([]);
   const graded = useRef(epoch);
+  const homed = useRef(known);
   useEffect(() => {
     if (!list || !known) return;
     const now = [...list.mod_files, ...list.changed];
     const all = [...inMod.current, ...now];
     inMod.current = now;
+    const others = moved(homed.current, known);
+    homed.current = known;
     if (graded.current !== epoch) grades.forget();
-    else if (all.length && (grades.of.size || grades.isRunning)) {
-      grades.forget(touched(all, known));
+    else if ((all.length || others.length) && (grades.of.size || grades.isRunning)) {
+      grades.forget(new Set([...touched(all, known), ...others]));
       if (grades.isRunning) grade();
     }
     graded.current = epoch;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, known, epoch, edits]);
   useEffect(() => () => grades.stop(), [grades]);
-  const grade = () => known && void grades.run(files.map((f) => f.path), known, (p) => homesFor(p, known, named).slice(0, MOST_HOMES));
+  const grade = () => known && void grades.run(files.map((f) => f.path), known, (p) => homesFor(p, known));
 
   // The effect of the last time, once.
   const started = useRef(false);
@@ -319,7 +321,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   const path = node?.path ?? picked?.path;
   const inside = !!open?.at.inside;
   const within = !!tree && place.length > 0 && !leftOut(tree, place);
-  const homes = useMemo(() => (path && !place.length ? homesFor(path, known, named) : []), [path, known, place, named]);
+  const homes = useMemo(() => (path && !place.length ? homesFor(path, known) : []), [path, known, place]);
   const starter = within ? tree!.path : homes[0];
   // Systems that would play together with this one.
   const others = useMemo(() => (node ? rowsOf(node).filter((r) => r.place.length && !leftOut(node, r.place)).length : 0), [node]);
@@ -337,7 +339,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
   useEffect(() => {
     if (!active || !isKnown) return;
     const isTouched = edited || ends != null || !!(sheet || library || putting || naming);
-    const again = opening.known(isTouched, (p) => !!now.current?.inside !== homesFor(p, known, named).length > 0, isTyping);
+    const again = opening.known(isTouched, (p) => !!now.current?.inside !== homesFor(p, known).length > 0, isTyping);
     if (again) void openPath(again, sought.current, came.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, isKnown, isTyping]);
@@ -362,7 +364,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           </p>
         </div>
       )}
-      {library && <EmitterLibrary files={files} known={known} named={named} fault={indexFault} read={read} into={tree ? effectName(tree.path) : null} take={(from) => setSheet({ from, place: library.place })} open={openPath} close={() => setLibrary(null)} />}
+      {library && <EmitterLibrary files={files} known={known} fault={indexFault} read={read} into={tree ? effectName(tree.path) : null} take={(from) => setSheet({ from, place: library.place })} open={openPath} close={() => setLibrary(null)} />}
       {sheet && tree && (
         <CopySheet
           from={sheet.from}

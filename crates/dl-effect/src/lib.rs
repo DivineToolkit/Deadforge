@@ -6,6 +6,7 @@ mod clips;
 mod decal;
 pub mod driving;
 mod figure;
+mod homes;
 pub mod info;
 mod look;
 mod motion;
@@ -24,6 +25,7 @@ mod tree;
 mod units;
 
 pub use body::Body;
+pub use homes::home;
 pub use info::{EffectInfo, JointInfo};
 pub use look::Look;
 pub use open::{Effect, Joint, Role};

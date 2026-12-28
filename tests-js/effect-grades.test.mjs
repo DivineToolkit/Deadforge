@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { countGrades, Grades, touched } from "../src/effects/grades.ts";
+import { countGrades, Grades, moved, touched } from "../src/effects/grades.ts";
 
 const known = new Map(Object.entries({ a: ["partly"], b: ["alike"], c: ["fully", "a"], d: ["alike", "c"], e: ["alike"] }).map(([p, [plays, ...parents]]) => [p, { plays, parents }]));
 /** An effect as the backend tells of it, as far as a grade needs. */
@@ -21,6 +21,13 @@ test("every effect is graded once, those that may be exact first", async () => {
   assert.equal(asked.length, 5, "none is played again");
   g.forget(new Set(["b"]));
   assert.deepEqual([g.of.size, g.of.has("b")], [4, false]);
+});
+
+test("an edit that gives an effect other homes has it graded again", () => {
+  const of = (homes) => new Map(Object.entries(homes).map(([p, homes]) => [p, { homes }]));
+  const before = of({ a: [], b: ["a"], c: ["a", "b"] });
+  assert.deepEqual(moved(before, of({ a: [], b: [], c: ["a", "b"], d: [] })), ["b", "d"]);
+  assert.deepEqual([moved(before, before), moved(null, before)], [[], []]);
 });
 
 test("grading stops, says a fault, and goes on", async () => {

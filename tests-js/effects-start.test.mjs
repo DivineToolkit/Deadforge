@@ -56,8 +56,8 @@ hooks.deregister();
 const node = (path, children = []) => ({ path, found: true, disabled: false, end_cap: false, draws: ["C_OP_RenderSprites"], children, uses: [], uses_fault: null });
 const TREES = { trail: node("trail", [node("blob", [node("sound")])]), sound: node("sound"), other: node("other") };
 const FILES = Object.keys({ ...TREES, blob: 0 });
-const row = (path, children) => ({ path, classes: [], children, plays: "alike", look: { kinds: [] }, uses: [], alike: FILES.indexOf(path) });
-const INDEX = { classes: [], uses: [], files: FILES.map((p) => row(p, { trail: [3], blob: [1] }[p] ?? [])) };
+const row = (path, children) => ({ path, classes: [], children, plays: "alike", look: { kinds: [] }, uses: [], alike: FILES.indexOf(path), named: path === "other", homes: { blob: [0], sound: [0] }[path] ?? [] });
+const INDEX = { classes: [], uses: [], files: FILES.map((p) => row(p, { trail: [3], blob: [1, 2] }[p] ?? [])) };
 /** Does `f` and waits for all that React and the backend do after it. */
 const act = (f) => React.act(async () => void (await f()));
 
@@ -188,6 +188,18 @@ test("an effect picked at an item plays as that item uses it, also after an edit
   assert.deepEqual([page.by, kept.from], [["own", undefined], undefined]);
   await again.end();
   TREES.other.uses = [];
+});
+
+test("one that an item names plays by itself and as that item uses it, though another effect starts it", async () => {
+  TREES.other.uses = ["winter", "own"].map((by) => ({ by, field: "", kind: "other", ends: "alone", configuration: null, sets: [], whole: false, like: null }));
+  TREES.blob = node("blob", [node("sound"), TREES.other]);
+  const p = await start({});
+  await p.learn();
+  await act(() => drawn.EffectList.onPick("other", ["own"]));
+  assert.deepEqual([p.seen(), p.played, page.by], [["other", "other"], ["other"], ["own"]]);
+  await p.end();
+  TREES.other.uses = [];
+  delete TREES.blob;
 });
 
 test("an effect that the list leaves out and that cannot be read says why", async () => {

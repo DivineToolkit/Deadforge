@@ -83,32 +83,13 @@ pub fn effect_slots(ability: String, state: State<AppState>) -> Result<Vec<Slot>
     let alone = Value::Object(vec![(ability.clone(), data.clone())]);
     let starts = ability_data::started(&alone);
     let view = view_of(layers, &edits);
-    let mut paths = Default::default();
-    effect::effects_in(data, &mut paths);
-    let rest: Vec<(&String, BTreeSet<String>)> = scripts
-        .iter()
-        .skip(1)
-        .flat_map(|s| s.as_object().unwrap_or_default())
-        .map(|(k, v)| {
-            let mut all = BTreeSet::new();
-            effect::effects_in(v, &mut all);
-            (k, all)
-        })
-        .collect();
+    let paths = driving::named([data]);
+    let rest: Vec<(&String, BTreeSet<String>)> =
+        scripts.iter().skip(1).flat_map(|s| s.as_object().unwrap_or_default()).map(|(k, v)| (k, driving::named([v]))).collect();
     let mut out = Vec::new();
     for path in paths {
         let elsewhere: Vec<String> = rest.iter().filter(|(_, all)| all.contains(&path)).map(|(k, _)| (*k).clone()).collect();
-        let others: Vec<String> = abilities
-            .iter()
-            .filter(|(k, v)| {
-                let mut all = Default::default();
-                *k != ability && {
-                    effect::effects_in(v, &mut all);
-                    all.contains(&path)
-                }
-            })
-            .map(|(k, _)| k.clone())
-            .collect();
+        let others: Vec<String> = abilities.iter().filter(|(k, v)| *k != ability && driving::named([v]).contains(&path)).map(|(k, _)| k.clone()).collect();
         let own = edits.vfx_edits.get(&path).and_then(|e| e.own.as_ref());
         for by in driving::uses([&alone], &path) {
             let here = starts.iter().filter(|s| s.file == path && s.idle.is_none() && s.field.rsplit('/').next() == Some(by.field.as_str()));

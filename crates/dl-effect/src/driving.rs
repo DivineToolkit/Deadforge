@@ -203,6 +203,9 @@ pub fn on_no_hero(path: &str, by: Option<&Use>) -> bool {
         || by.is_some_and(|b| b.by.starts_with("npc_") || b.by.contains("pickup") || matches!(b.kind, Kind::Map | Kind::Panel))
 }
 
+/// The scripts that name effects, that of the abilities first: `scripts/<name>.vdata_c`.
+pub const SCRIPTS: [&str; 7] = ["abilities", "heroes", "npc_units", "misc", "modifiers", "generic_data", "explosion_types"];
+
 /// Every effect that `scripts` name.
 pub fn named<'a>(scripts: impl IntoIterator<Item = &'a Value>) -> std::collections::BTreeSet<String> {
     let mut out = std::collections::BTreeSet::new();

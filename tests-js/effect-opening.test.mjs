@@ -5,7 +5,7 @@ import { homesFor, Opening, placeWithout, wayIn, without } from "../src/effects/
 const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, draws: ["C_OP_RenderSprites"], children, ...more });
 const TREES = { kid: node("kid"), home: node("home", [node("kid")]), other: node("other"), starts: node("starts", [node("kid")], { draws: [] }) };
 const read = async (path) => TREES[path] ?? Promise.reject(new Error("not there"));
-const known = new Map(Object.entries({ kid: ["home"], home: [], other: [] }).map(([p, parents]) => [p, { classes: [], plays: "fully", parents }]));
+const known = new Map(Object.entries({ kid: ["home"], home: [], other: [] }).map(([p, homes]) => [p, { classes: [], plays: "fully", parents: homes, homes }]));
 const plain = (path) => ({ path, place: [], together: false });
 
 /** The page without its picture: what is picked, and what plays. */
@@ -20,7 +20,7 @@ function page(index = null) {
   };
   p.open = async (path) => {
     const isNewest = o.find(path, !!p.index);
-    const way = await wayIn(path, homesFor(path, p.index, new Set()), read, isNewest);
+    const way = await wayIn(path, homesFor(path, p.index), read, isNewest);
     if (way) await p.play(way.at, false);
   };
   p.edit = async () => {
@@ -29,7 +29,7 @@ function page(index = null) {
   };
   p.learn = async (isTouched = false, isTyping = false) => {
     p.index = known;
-    const again = o.known(isTouched, (path) => !!p.picked?.inside !== homesFor(path, known, new Set()).length > 0, isTyping);
+    const again = o.known(isTouched, (path) => !!p.picked?.inside !== homesFor(path, known).length > 0, isTyping);
     if (again) await p.open(again);
   };
   return p;

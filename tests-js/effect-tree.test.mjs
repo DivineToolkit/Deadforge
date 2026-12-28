@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ALL_SHOWN, allShown, isShown, placeKey, toggled } from "../src/effects/shown.ts";
-import { homesOf, isKind, leftOut, namesClass, placeIn, readIndex, rowsOf, takenAt, waysUp, wayTo } from "../src/effects/tree.ts";
+import { isKind, leftOut, namesClass, placeIn, readIndex, rowsOf, takenAt, waysUp, wayTo } from "../src/effects/tree.ts";
 
 const node = (path, children = [], more = {}) => ({ path, found: true, disabled: false, end_cap: false, delay: 0, counts: {}, draws: [], plays: "fully", children, ...more });
 const root = node("a", [node("b", [node("c"), node("d", [node("g", [], { end_cap: true })], { end_cap: true })]), node("e", [node("f")], { disabled: true })]);
@@ -30,12 +30,12 @@ test("the index says who starts an effect and what it is made of", () => {
     classes: ["C_OP_RenderSprites", "C_OP_PositionLock", "C_OP_RenderRopes"],
     uses: ["a.vtex", "b.vtex"],
     files: [
-      { path: "p", classes: [], children: [1, 1, 2], plays: "partly", look: { kinds: [] }, uses: [], alike: 0 },
-      { path: "x", classes: [0, 1], children: [], plays: "fully", look: { kinds: ["sprites"], uses: [] }, uses: [1], alike: 1 },
-      { path: "y", classes: [0, 2], children: [2], plays: "partly", look: { kinds: ["ropes"] }, uses: [], alike: 1 },
+      { path: "p", classes: [], children: [1, 1, 2], plays: "partly", look: { kinds: [] }, uses: [], alike: 0, named: true, homes: [] },
+      { path: "x", classes: [0, 1], children: [], plays: "fully", look: { kinds: ["sprites"], uses: [] }, uses: [1], alike: 1, named: false, homes: [0] },
+      { path: "y", classes: [0, 2], children: [2], plays: "partly", look: { kinds: ["ropes"] }, uses: [], alike: 1, named: false, homes: [0] },
     ],
   });
-  assert.deepEqual(known.get("x"), { classes: ["C_OP_RenderSprites", "C_OP_PositionLock"], plays: "fully", parents: ["p"], look: { kinds: ["sprites"], uses: ["b.vtex"] }, alike: "x", shows: "x" });
+  assert.deepEqual(known.get("x"), { classes: ["C_OP_RenderSprites", "C_OP_PositionLock"], plays: "fully", parents: ["p"], look: { kinds: ["sprites"], uses: ["b.vtex"] }, alike: "x", named: false, homes: ["p"], shows: "x" });
   assert.equal(known.get("p").shows, "x");
   assert.deepEqual([known.get("y").parents, known.get("y").alike], [["p"], "x"], "not itself");
   const kinds = (p) => ["sprites", "ropes", "trails", "models", "starts"].filter((k) => isKind(known.get(p).classes, k));
@@ -54,18 +54,14 @@ test("a taken emitter knows all that starts it", () => {
 
 test("one from the library knows every way up", () => {
   const all = { kid: ["mid", "side"], twin: ["far"], mid: ["top", "loop"], side: ["cast"], loop: ["mid"], cast: ["set"], top: [], set: [], far: [] };
-  const known = new Map(Object.entries(all).map(([p, parents]) => [p, { classes: [], plays: "fully", parents }]));
-  const ways = waysUp(["kid", "twin"], known, new Set(["cast"]));
-  assert.deepEqual(ways, [["side", "cast"], ["mid", "top"], ["mid", "loop"], ["side", "cast", "set"], ["far"]], "what an ability names first");
-  assert.deepEqual([waysUp(["top"], known, new Set(["top"])), waysUp(["kid"], null, new Set())], [[], []]);
+  const known = new Map(Object.entries(all).map(([p, parents]) => [p, { classes: [], plays: "fully", parents, named: p === "cast" }]));
+  const ways = waysUp(["kid", "twin"], known);
+  assert.deepEqual(ways, [["side", "cast"], ["mid", "top"], ["mid", "loop"], ["side", "cast", "set"], ["far"]], "what a script names first");
+  assert.deepEqual([waysUp(["top"], known), waysUp(["kid"], null)], [[], []]);
   known.set("spark", { classes: [], plays: "fully", parents: Array.from({ length: 500 }, (_, i) => `e${i}`) });
-  assert.equal(waysUp(["spark"], known, new Set()).length, 40);
+  assert.equal(waysUp(["spark"], known).length, 40);
 });
 
-test("what only others start plays inside the likeliest of them", () => {
-  const of = (parents) => ({ classes: [], plays: "fully", parents });
-  const known = new Map(Object.entries({ kid: of(["mid", "loop"]), loop: of(["kid"]), mid: of(["top", "cast"]), cast: of(["set"]), top: of([]), set: of([]) }));
-  assert.deepEqual(homesOf("kid", known, new Set(["cast"])), ["cast", "top", "set"], "one an ability names comes first");
-  assert.deepEqual([homesOf("top", known, new Set()), homesOf("gone", known, new Set())], [[], []]);
+test("an effect is found below another", () => {
   assert.deepEqual(["c", "a", "f", "d", "x"].map((p) => placeIn(root, p)), [[0, 0], null, null, null, null], "not itself, nor what is off or waits for the end");
 });

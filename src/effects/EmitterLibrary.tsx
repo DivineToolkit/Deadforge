@@ -21,7 +21,6 @@ type Props = {
   /** What the index says; null while the game's files are read. */
   known: Map<string, Known> | null;
   /** The effects that abilities name. */
-  named: Set<string>;
   fault: string | null;
   /** How many files the index has read, and of how many. */
   read: [number, number] | null;
@@ -32,7 +31,7 @@ type Props = {
   close: () => void;
 };
 
-export default function EmitterLibrary({ files, known, named, fault, read, into, take, open, close }: Props) {
+export default function EmitterLibrary({ files, known, fault, read, into, take, open, close }: Props) {
   const [wanted, setWanted] = useState(last);
   const [mine, setMine] = useState(false);
   const [chosen, setChosen] = useState<Emitter | null>(null);
@@ -135,13 +134,13 @@ export default function EmitterLibrary({ files, known, named, fault, read, into,
             ))}
           </div>
         </div>
-        {now && <Chosen key={now.path} emitter={now} into={into} known={known} named={named} take={take} open={open} />}
+        {now && <Chosen key={now.path} emitter={now} into={into} known={known} take={take} open={open} />}
       </div>
     </div>
   );
 }
 
-function Chosen({ emitter: e, into, known, named, take, open }: { emitter: Emitter; known: Props["known"]; named: Props["named"]; into: string | null; take: Props["take"]; open: Props["open"] }) {
+function Chosen({ emitter: e, into, known, take, open }: { emitter: Emitter; known: Props["known"]; into: string | null; take: Props["take"]; open: Props["open"] }) {
   const uses = [...new Map(e.look.uses.map((u) => [useName(u), u])).entries()];
   return (
     <aside className="efx-lib-one" aria-label="The chosen emitter">
@@ -161,7 +160,7 @@ function Chosen({ emitter: e, into, known, named, take, open }: { emitter: Emitt
           </ul>
         </>
       )}
-      <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: e.path, ways: waysUp(e.files, known, named) })}>
+      <button className="primary" disabled={!into} title={into ? undefined : "Open an effect first"} onClick={() => take({ path: e.path, ways: waysUp(e.files, known) })}>
         Copy into {into ? `“${into}”` : "my effect"}
       </button>
       <button className="ghost" onClick={() => open(e.path)}>

@@ -236,7 +236,7 @@ fn an_effect_that_items_share_keeps_the_use_of_each() {
 #[ignore = "reads the installed game"]
 fn points_that_the_rules_fill() {
     let (files, _) = game();
-    let scripts = ["abilities", "heroes", "npc_units", "misc", "modifiers", "generic_data", "explosion_types"].map(|n| {
+    let scripts = dl_effect::driving::SCRIPTS.map(|n| {
         let b = files.read(&format!("scripts/{n}.vdata_c")).unwrap();
         s2_resource::kv3::data_document(&b, Default::default()).unwrap().to_value()
     });
@@ -371,7 +371,7 @@ fn the_index_says_how_emitters_look() {
     let start = Instant::now();
     let read = dl_effect::read_entries(&paths, &*files, &|_| {});
     let read_for = start.elapsed();
-    let i = dl_effect::Index::new(paths.into_iter().zip(read).collect());
+    let i = dl_effect::Index::new(paths.into_iter().zip(read).collect(), &Default::default());
     let all = start.elapsed();
     let count = |is: &dyn Fn(&dl_effect::Look) -> bool| i.files.iter().filter(|f| is(&f.look)).count();
     let distinct = i.files.iter().enumerate().filter(|(n, f)| f.alike as usize == *n).count();

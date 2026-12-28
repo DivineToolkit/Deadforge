@@ -79,7 +79,7 @@ test("effects of a hero that nothing names are found, but not the mod's own", ()
 
 test("an effect that draws nothing is shown by the first below it that does", () => {
   const look = (kinds) => ({ kinds, glows: false, burst: false, stream: false, endless: false, moves: false, life: null, uses: [], points: [] });
-  const row = (path, kinds, children) => ({ path, classes: [], children, plays: "fully", look: look(kinds), uses: [], alike: 0 });
+  const row = (path, kinds, children) => ({ path, classes: [], children, plays: "fully", look: look(kinds), uses: [], alike: 0, named: false, homes: [] });
   const known = readIndex({ classes: [], uses: [], files: [row("root", [], [1, 2, 0]), row("light", ["lights"], [0]), row("spark", ["sprites"], []), row("none", [], [])] });
   assert.deepEqual(["root", "spark", "none"].map((p) => known.get(p).shows), ["spark", "spark", undefined]);
 });

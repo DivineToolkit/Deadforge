@@ -36,6 +36,9 @@ export function touched(changed: Iterable<string>, known: Map<string, Known>): S
   return above;
 }
 
+/** Those that play inside others now, as when an edit gives an ability another effect. */
+export const moved = (before: Map<string, Known> | null, known: Map<string, Known>) => (before && before !== known ? [...known].filter(([p, k]) => before.get(p)?.homes.join() !== k.homes.join()).map(([p]) => p) : []);
+
 export class Grades {
   /** Another map with each step. */
   of: ReadonlyMap<string, Grade> = new Map();
