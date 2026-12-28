@@ -162,3 +162,18 @@ test("a field that takes its value at once keeps the typed text while the number
   assert.equal(field().value, 7);
   await act(() => at.unmount());
 });
+
+test("the details of a replaced model say its new size", async () => {
+  const at = root();
+  const nothing = () => {};
+  await act(() => at.render(React.createElement(Browser, { mod: "C:/m_dir.vpk", request: { n: 0 }, onChanged: nothing, onMoved: nothing })));
+  await act(() => {});
+  drawn = [];
+  const tile = () => drawn.findLast((d) => d.props.onDoubleClick)?.props;
+  if (!tile()) await act(() => window.dispatchEvent(new CustomEvent("df-edits", { detail: { external: false } })));
+  await act(() => tile().onClick());
+  await act(() => {});
+  const head = drawn.findLast((d) => d.type === "span" && d.props.className === "muted" && "title" in d.props);
+  assert.equal(head.props.children, "7.1 KB");
+  await act(() => at.unmount());
+});
