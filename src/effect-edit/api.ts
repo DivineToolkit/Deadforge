@@ -3,24 +3,28 @@ import { call } from "../lib/call";
 import { ask } from "../lib/ask";
 import { editCall } from "../lib/editCall";
 import { invokeGroup } from "../lib/edits";
-import { dropText, dropTitle } from "./changes.ts";
+import { deleteText, deleteTitle, dropText, dropTitle } from "./changes.ts";
 import type { CopyPlan, End, PointFix } from "./copying.ts";
 import type { Slot, StandIn } from "./slots.ts";
 import { above, type Piece, type Taken } from "./taken.ts";
-import { refusalOf, type At, type Doc, type Lost, type NewPart, type On, type Op, type PartData, type Places, type PlainTexture, type Setting, type Shape } from "./model.ts";
+import { refusalOf, type At, type Doc, type Dropped, type Lost, type NewPart, type On, type Op, type PartData, type Places, type PlainTexture, type Setting, type Shape } from "./model.ts";
+
+type Question = { title: string; text: string; go: string };
+const losing = (drops: Dropped[]): Question => ({ title: dropTitle(drops), text: dropText(drops), go: drops.some((d) => d.here) ? "Put it here" : "Delete" });
 
 /** Asks before anything a creator changed is lost. */
-async function asking<T>(run: (drop: boolean) => Promise<T>): Promise<T> {
+async function asking<T>(run: (drop: boolean) => Promise<T>, question = losing): Promise<T> {
   try {
     return await run(false);
   } catch (e) {
     const { drops } = refusalOf(e);
     if (!drops?.length) throw e;
+    const { title, text, go } = question(drops);
     const answer = await ask({
-      title: dropTitle(drops),
-      text: dropText(drops),
+      title,
+      text,
       choices: [
-        { id: "drop", label: drops.some((d) => d.here) ? "Go on" : "Delete", primary: true },
+        { id: "drop", label: go, primary: true },
         { id: "keep", label: "Cancel" },
       ],
     });
@@ -75,7 +79,7 @@ export const borrow = (path: string, from: Taken, points: PointFix[], atEnd: boo
 
 /** Makes an effect of the mod that draws nothing yet. */
 export const newEffect = (name: string) => editCall<Made>("effect_new", { name });
-export const deleteEffect = (path: string) => asking((drop) => editCall<void>("effect_delete", { path, drop }));
+export const deleteEffect = (path: string) => asking((drop) => editCall<void>("effect_delete", { path, drop }), (drops) => ({ title: deleteTitle(path), text: deleteText(drops), go: "Delete" }));
 /** The effects an ability plays, and how. */
 export const readSlots = (ability: string) => call<Slot[]>("effect_slots", { ability });
 /** How `from` does in the place of `to`, where code writes the points `sets`. */

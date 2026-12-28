@@ -563,7 +563,7 @@ fn exact(effect: &str, by: &str, data: &Data<'_>) -> Option<(Vec<Set>, Ends)> {
             (
                 vec![
                     hit(),
-                    (1, size, "the radius, a 0 or 1 nobody knows the reason of, and 1"),
+                    (1, size, "the radius, a 0 or 1 (not known what for), and 1"),
                     (2, [Of("AuraDuration", 1.0), File, File], "how long its ground lasts"),
                 ],
                 Ends::Alone,
@@ -587,7 +587,7 @@ fn exact(effect: &str, by: &str, data: &Data<'_>) -> Option<(Vec<Set>, Ends)> {
                 (1, [File, File, File], "the end of the beam, every frame"),
                 (2, sizes, "the width of the beam, its radius near the hero and at the end"),
                 (3, HERE, "the origin of the caster"),
-                (7, [File, File, File], "0 or 1; nobody knows the reason"),
+                (7, [File, File, File], "0 or 1 (not known what for)"),
                 (30, [Is(0.0), File, File], "1 when another piece of the beam follows, 0 for the last"),
             ];
             (rows, Ends::Gone)

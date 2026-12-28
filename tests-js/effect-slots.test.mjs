@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { isMade, isShared, othersText, slotNames, standInText, startAt, startersOf, unnamedOf } from "../src/effect-edit/slots.ts";
-import { changeText, dropText, dropTitle } from "../src/effect-edit/changes.ts";
+import { changeText, dropText, dropTitle, deleteText, deleteTitle } from "../src/effect-edit/changes.ts";
 import { readIndex } from "../src/effects/tree.ts";
 
 const use = (more = {}) => ({ by: "ice", field: "m_strHitParticle", kind: "hit", ends: "alone", configuration: null, sets: [], whole: false, ...more });
@@ -30,6 +30,9 @@ test("changes made in the place itself are named apart from copies", () => {
   assert.equal(dropText([here]), "What you did here is lost: “hat” with 2 changes and what the Recolor page did. Undo brings everything back.");
   assert.match(dropText([here, copy]), /^What you did here is lost: “hat” [^.]+\. Your mod has a copy only for this effect: “mid” with 1 change\. It is deleted too\./);
   assert.deepEqual([dropTitle([here, copy]), dropTitle([copy]), dropTitle([copy, copy])], ["Lose your changes?", "Delete the copy too?", "Delete the copies too?"]);
+  assert.equal(deleteTitle("particles/deadforge/x/made/walk_ring.vpcf_c"), "Delete “walk ring”?");
+  assert.equal(deleteText([here, copy]), "The effect is deleted, with 2 changes and what the Recolor page did. A copy that only this effect starts goes too: “mid” with 1 change. Undo brings everything back.");
+  assert.equal(deleteText([copy, copy]).startsWith("The effect is deleted. Copies that only this effect starts go too: “mid”"), true);
 });
 
 test("what an effect gets in the place of another is told, good and bad", () => {

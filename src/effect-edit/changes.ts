@@ -60,16 +60,28 @@ export function newerFile(doc: Pick<Doc, "other_start" | "unlisted" | "changes">
     : { said: `${said} You changed nothing here that is still on the list, but your mod holds the old version.`, button: "Use the new version", way: "revert" };
 }
 
+/** "2 changes and what the Recolor page did" */
+const lostIn = (d: Dropped) => [d.changes > 0 && `${d.changes} change${d.changes === 1 ? "" : "s"}`, d.look && "what the Recolor page did"].filter(Boolean).join(" and ");
+const lostWith = (d: Dropped) => `“${fileName(d.path)}” with ${lostIn(d)}`;
+/** What the deletion of an effect takes with it. */
+export function deleteText(drops: Dropped[]): string {
+  const [here, copies] = [drops.find((d) => d.here), drops.filter((d) => !d.here)];
+  return [
+    `The effect is deleted${here ? `, with ${lostIn(here)}` : ""}.`,
+    copies.length > 0 && `${copies.length === 1 ? "A copy that only this effect starts goes" : "Copies that only this effect starts go"} too: ${copies.map(lostWith).join(", ")}.`,
+    "Undo brings everything back.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+export const deleteTitle = (path: string): string => `Delete “${fileName(path)}”?`;
+
 /** What goes with a change besides what it says. */
 export function dropText(drops: Dropped[]): string {
-  const one = (d: Dropped) => {
-    const what = [d.changes > 0 && `${d.changes} change${d.changes === 1 ? "" : "s"}`, d.look && "what the Recolor page did"].filter(Boolean);
-    return `“${fileName(d.path)}” with ${what.join(" and ")}`;
-  };
   const [here, copies] = [drops.filter((d) => d.here), drops.filter((d) => !d.here)];
   return [
-    here.length > 0 && `What you did here is lost: ${here.map(one).join(", ")}.`,
-    copies.length > 0 && `Your mod has ${copies.length === 1 ? "a copy" : "copies"} only for this effect: ${copies.map(one).join(", ")}. ${copies.length === 1 ? "It is" : "They are"} deleted too.`,
+    here.length > 0 && `What you did here is lost: ${here.map(lostWith).join(", ")}.`,
+    copies.length > 0 && `Your mod has ${copies.length === 1 ? "a copy" : "copies"} only for this effect: ${copies.map(lostWith).join(", ")}. ${copies.length === 1 ? "It is" : "They are"} deleted too.`,
     "Undo brings everything back.",
   ]
     .filter(Boolean)

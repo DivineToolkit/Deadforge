@@ -1,6 +1,6 @@
 // "Use for an ability": which effect of which ability the open one takes the place of.
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { abilityLabels, effectName, type EffectFile } from "../effects/list";
+import { abilityLabels, codeWords, effectName, type EffectFile } from "../effects/list";
 import Still from "../effects/Still";
 import type { Ability, Known } from "../effects/tree";
 import { toast } from "../lib/toast";
@@ -43,7 +43,7 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
   last = { from, hero, ability };
   const offered = useMemo(() => abilities.filter((a) => (hero ? a.heroes.some((h) => heroes[h] === hero) : !a.heroes.length)), [abilities, heroes, hero]);
   const { named, unnamed } = useMemo(() => abilityLabels(offered), [offered]);
-  const nameOf = useMemo(() => new Map(abilities.map((a) => [a.code, a.name || a.code.replace(/_/g, " ")])), [abilities]);
+  const nameOf = useMemo(() => new Map(abilities.map((a) => [a.code, a.name || codeWords(a.code)])), [abilities]);
   const others = useMemo(() => (hero && known ? unnamedOf(files, hero, new Set(abilities.flatMap((a) => a.effects)), known) : []), [files, hero, known, abilities]);
 
   useEffect(() => {
@@ -107,7 +107,7 @@ export default function SlotSheet({ from, files, known, abilities, heroes, close
   const slot = chosen?.slot;
   const own = !!slot && isOwnFile(slot);
   const starters = slot ? startersOf(slot.path, known) : null;
-  const shared = slot && !own ? othersText(slot, starters, (c) => nameOf.get(c) ?? c) : [];
+  const shared = slot && !own ? othersText(slot, starters, (c) => nameOf.get(c) ?? codeWords(c)) : [];
   const gets = chosen && (check || !why) && (
     <div className="fxe-gets" key={check ? "told" : "read"} ref={intoView}>
       <h4>What it gets there</h4>
