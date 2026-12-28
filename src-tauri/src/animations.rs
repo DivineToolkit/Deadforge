@@ -30,13 +30,19 @@ struct Mod<'a> {
 type Kept<T> = Mutex<Option<(Arc<Layers>, Arc<T>)>>;
 
 fn kept<T>(of: &Kept<T>, layers: &Arc<Layers>, read: impl FnOnce() -> T) -> Arc<T> {
+    let Ok(x) = kept_if(of, layers, || Ok::<_, std::convert::Infallible>(read()));
+    x
+}
+
+/// A read that ends early keeps nothing.
+fn kept_if<T, E>(of: &Kept<T>, layers: &Arc<Layers>, read: impl FnOnce() -> Result<T, E>) -> Result<Arc<T>, E> {
     let mut g = held(of);
     if let Some((_, x)) = g.as_ref().filter(|(l, _)| Arc::ptr_eq(l, layers)) {
-        return x.clone();
+        return Ok(x.clone());
     }
-    let x = Arc::new(read());
+    let x = Arc::new(read()?);
     *g = Some((layers.clone(), x.clone()));
-    x
+    Ok(x)
 }
 
 impl Opened for Mod<'_> {
@@ -54,9 +60,12 @@ impl Opened for Mod<'_> {
 }
 
 impl Mod<'_> {
-    fn graphs(&self) -> Arc<AnimGraphs> {
+    fn graphs(&self, job: &dyn Progress) -> Result<Arc<AnimGraphs>, AppError> {
         let models = self.models();
-        kept(&self.state.anim_graphs, &self.layers, || AnimGraphs::read(&self.layers, &models))
+        kept_if(&self.state.anim_graphs, &self.layers, || {
+            let step = |done: usize, total: usize, path: &str| job.step(done, total, path.rsplit('/').next().unwrap_or(path));
+            AnimGraphs::read(&self.layers, &models, step).ok_or_else(AppError::cancelled)
+        })
     }
 
     fn read(&self, path: &str) -> Result<Vec<u8>, AppError> {
@@ -187,7 +196,7 @@ fn heroes(state: &State<AppState>, job: &dyn Progress) -> Result<Vec<AnimHero>, 
     let of = state.mod_no();
     let o = opened(state)?;
     let found = anim_graphs::heroes(&o, |done, total, hero| job.step(done, total, hero)).ok_or_else(AppError::cancelled)?;
-    let graphs = o.graphs();
+    let graphs = o.graphs(job)?;
     // No stopping from here on: physics that a repair drops is told only once.
     let mut out = Vec::new();
     for h in found {
@@ -211,7 +220,7 @@ pub(crate) async fn anim_graphs<R: Runtime>(app: AppHandle<R>, variation: String
         let state = app.state::<AppState>();
         let o = opened(&state)?;
         let edits = state.edits().anim_edits;
-        Ok::<_, AppError>(o.graphs().rows(&variation, |g| edits.get(g).map_or(0, |e| e.swaps.len())))
+        Ok::<_, AppError>(o.graphs(&())?.rows(&variation, |g| edits.get(g).map_or(0, |e| e.swaps.len())))
     })
     .await
 }
@@ -588,6 +597,33 @@ mod tests {
         let (_f, h) = hero();
         let e = heroes(&h.state(), &Stop).map(|_| ()).unwrap_err();
         assert_eq!(e.kind(), crate::error::ErrorKind::Cancelled);
+    }
+
+    #[test]
+    fn a_listing_stopped_while_its_graphs_are_read_ends_there_and_can_be_read_again() {
+        /// Stops at the first graph; tells what it heard.
+        #[derive(Default)]
+        struct Heard(Mutex<Vec<String>>, bool);
+        impl Progress for Heard {
+            fn step(&self, _: usize, total: usize, item: &str) -> std::ops::ControlFlow<()> {
+                held(&self.0).push(format!("{total} {item}"));
+                if self.1 && item.ends_with(".vnmgraph_c") {
+                    return std::ops::ControlFlow::Break(());
+                }
+                std::ops::ControlFlow::Continue(())
+            }
+        }
+        let (_f, h) = hero();
+        let graphs = |x: &Heard| held(&x.0).iter().filter(|s| s.ends_with(".vnmgraph_c")).count();
+        let e = heroes(&h.state(), &Heard(Mutex::default(), true)).map(|_| ()).unwrap_err();
+        assert_eq!(e.kind(), crate::error::ErrorKind::Cancelled);
+        assert!(held(&h.state().anim_graphs).is_none());
+        // Read to the end, and not again.
+        for told in [2, 0] {
+            let job = Heard::default();
+            assert_eq!(heroes(&h.state(), &job).unwrap().len(), 1);
+            assert_eq!(graphs(&job), told, "{:?}", held(&job.0));
+        }
     }
 
     #[test]

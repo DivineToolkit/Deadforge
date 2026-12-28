@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use s2_vpk::Layers;
@@ -148,18 +149,27 @@ fn walk(links: &Links, start: &str, role: &str, seen: &mut BTreeSet<(String, Str
 }
 
 impl AnimGraphs {
-    pub fn read(layers: &Arc<Layers>, models: &AnimModels) -> Self {
+    /// `step` hears how far it is, from several threads, and stops it on `Break`: `None`.
+    pub fn read(layers: &Arc<Layers>, models: &AnimModels, step: impl Fn(usize, usize, &str) -> ControlFlow<()> + Sync) -> Option<Self> {
         let folder = dl_data::newest().paths.animation.graphs.as_str();
         let paths: Vec<&str> = layers.entries().map(|(_, e)| e.path()).filter(|p| p.starts_with(folder) && p.ends_with(".vnmgraph_c")).collect();
-        let one = |p: &&str| {
+        let one = |p: &str| {
             let links = layers.read(p).map_err(|e| e.to_string()).and_then(|b| Ok(crate::anim::graph_links(&b)?));
             (p.trim_end_matches("_c").to_string(), links)
         };
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+        let done = AtomicUsize::new(0);
+        let part = &|c: &[&str]| -> Option<Vec<_>> {
+            let next = |p| step(done.fetch_add(1, Ordering::Relaxed), paths.len(), p).is_continue().then(|| one(p));
+            c.iter().map(|p| next(p)).collect()
+        };
         let read: Vec<(String, Result<GraphLinks, String>)> = std::thread::scope(|s| {
-            let parts: Vec<_> = paths.chunks(paths.len().div_ceil(threads).max(1)).map(|c| s.spawn(move || c.iter().map(one).collect::<Vec<_>>())).collect();
-            parts.into_iter().filter_map(|t| t.join().ok()).flatten().collect()
-        });
+            let parts: Vec<_> = paths.chunks(paths.len().div_ceil(threads).max(1)).map(|c| s.spawn(move || part(c))).collect();
+            parts.into_iter().filter_map(|t| t.join().ok()).collect::<Option<Vec<_>>>()
+        })?
+        .into_iter()
+        .flatten()
+        .collect();
         let (mut links, mut unread) = (Links::new(), Unread::new());
         for (graph, x) in read {
             match x {
@@ -167,7 +177,7 @@ impl AnimGraphs {
                 Err(why) => drop(unread.insert(graph, why)),
             }
         }
-        Self::of(&links, &unread, models)
+        Some(Self::of(&links, &unread, models))
     }
 
     fn of(links: &Links, unread: &Unread, models: &AnimModels) -> Self {
@@ -321,10 +331,16 @@ mod tests {
     fn every_hero_has_its_idle_and_its_runs() {
         let game = s2_testkit::Corpus::open().expect("the game").install().game_vpk();
         let layers = Arc::new(Layers::new(s2_vpk::VpkArchive::open(game).unwrap(), None));
-        let models = AnimModels::read(&layers);
         let started = std::time::Instant::now();
-        let all = AnimGraphs::read(&layers, &models);
-        println!("read in {:?}", started.elapsed());
+        let models = AnimModels::read(&layers);
+        println!("models read in {:?}", started.elapsed());
+        let (started, files) = (std::time::Instant::now(), AtomicUsize::new(0));
+        let count = |_: usize, _: usize, _: &str| {
+            files.fetch_add(1, Ordering::Relaxed);
+            ControlFlow::Continue(())
+        };
+        let all = AnimGraphs::read(&layers, &models, count).unwrap();
+        println!("{} graphs read in {:?}", files.into_inner(), started.elapsed());
         let main = dl_data::newest().paths.animation.hero_graph.as_str();
         let heroes = layers.entries().filter(|(_, e)| e.path().starts_with(main)).count();
         assert!(heroes > 40 && all.playing.len() == heroes, "{} of {heroes}", all.playing.len());
