@@ -52,6 +52,7 @@ const modelHero = (p: string, names: Record<string, string>) => {
   return folder ? folderHero(folder, names, heroCode) : null;
 };
 const fmt = (b: number) => (b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
+const count = (n: number) => `${n.toLocaleString()} model${n === 1 ? "" : "s"}`;
 const stem = (p: string) => p.slice(p.lastIndexOf("/") + 1).replace(/\.vmdl_c$/, "");
 const img = (path: string, max = 128) => call("extractor_image", { path, max });
 
@@ -200,7 +201,7 @@ export default function Extractor({ active }: { active: boolean }) {
             </button>
           )}
         </label>
-        <span className="muted small">{models ? `${shown.length.toLocaleString()} models` : pak ? "Reading the list of models from the game files…" : ""}</span>
+        <span className="muted small">{models ? count(shown.length) : pak ? "Reading the list of models from the game files…" : ""}</span>
         <span className="ex2-src muted small" title={pak ?? ""}>
           <FolderOpen size={13} /> {pak ? pak.split(/[\\/]/).slice(-3).join("/") : "game files not found"}
           <button
@@ -224,7 +225,7 @@ export default function Extractor({ active }: { active: boolean }) {
             <span className="ex2-hname">All heroes</span>
           </button>
           {heroes.map(([h, { name, n }]) => (
-            <button key={h} className={"ex2-hero" + (hero === h ? " on" : "")} onClick={() => (setHero(hero === h ? null : h), rememberHero(h, names))} title={`${name}: ${n} models`}>
+            <button key={h} className={"ex2-hero" + (hero === h ? " on" : "")} onClick={() => (setHero(hero === h ? null : h), rememberHero(h, names))} title={`${name}: ${count(n)}`}>
               <Thumb id={"ex:" + portrait(h)} className="ex2-portrait" load={() => img(portrait(h), 96)} fallback={<span>{name.slice(0, 1)}</span>} />
               <span className="ex2-hname">{name}</span>
               <span className="ex2-hcount">{n}</span>

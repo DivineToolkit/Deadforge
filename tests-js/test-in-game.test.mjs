@@ -23,3 +23,12 @@ test("a running game is not said to start, nor Steam to fail", () => {
   assert.match(card, /addEventListener\("focus", load\)/);
   assert.match(card, /launch && !info\.running \? "Pack and start Deadlock"/);
 });
+
+test("small words and fields fit", () => {
+  const css = source("styles.css");
+  assert.match(css, /\.alpha-opt b \{ flex: none; \}/);
+  assert.match(css, /\.ex2-top \.img-search input \{ flex: 1; min-width: 0; \}/);
+  const page = source("pages/Extractor.tsx");
+  assert.match(page, /`\$\{n\.toLocaleString\(\)\} model\$\{n === 1 \? "" : "s"\}`/);
+  assert.doesNotMatch(page, /\} models`/);
+});

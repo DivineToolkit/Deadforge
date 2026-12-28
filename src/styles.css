@@ -1235,6 +1235,7 @@ input.grad-range::-moz-range-track { background: transparent; }
 .fd-test { display: flex; flex-direction: column; gap: 6px; }
 .fd-test .sec-title { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .alpha-opt { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+.alpha-opt b { flex: none; }
 
 /* ---- Animations page ---- */
 .anim .vfx-list select { width: 100%; }
@@ -1352,6 +1353,8 @@ input.grad-range::-moz-range-track { background: transparent; }
 .ex2 { display: flex; flex-direction: column; gap: 10px; height: 100%; min-height: 0; padding: 12px 14px; box-sizing: border-box; }
 .ex2-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .ex2-top .img-search { flex: 1; min-width: 200px; max-width: 380px; }
+.ex2-top .img-search input { flex: 1; min-width: 0; }
+.ex2-top .search-clear { flex: none; }
 .ex2-src { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .ex2-heroes { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; }
 .ex2-hero { flex: none; width: 76px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; border-radius: 14px !important; background: transparent; position: relative; scroll-snap-align: start; }
