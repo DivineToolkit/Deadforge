@@ -1377,6 +1377,9 @@ input.grad-range::-moz-range-track { background: transparent; }
 .ex2-rname b { font-weight: 600; font-size: 12.5px; }
 .ex2-size { font-variant-numeric: tabular-nums; }
 .ex2-empty { padding: 10px; }
+.ex2-outside { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.ex2-outside span { flex: 1; }
+.ex2-outside button { flex: none; }
 .ex2-preview { overflow: auto; min-width: 0; }
 .ex2-focus { display: flex; flex-direction: column; gap: 10px; }
 .ex2-fhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
@@ -1391,11 +1394,13 @@ input.grad-range::-moz-range-track { background: transparent; }
 .ex2-tex .thumb { aspect-ratio: 1; border-radius: 10px; border: 1px solid var(--line); color: var(--muted); }
 .ex2-tex span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ex2-clips { display: flex; flex-wrap: wrap; gap: 4px; max-height: 160px; overflow: auto; }
-.ex2-side { display: flex; flex-direction: column; gap: 8px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.ex2-side { display: flex; flex-direction: column; gap: 8px; overflow: auto; overflow-wrap: anywhere; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .ex2-side .primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-.ex2-queue { display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow: auto; }
+.ex2-queue { flex: none; display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow: auto; }
 .ex2-qrow { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 3px 4px 3px 10px; border-radius: 8px; background: var(--panel-2); font-size: 12px; animation: df-pop .2s ease-out both; }
-.ex2-qrow span { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ex2-qrow span { cursor: pointer; min-width: 0; }
+.ex2-qrow button { flex: none; }
+.ex2-stopped { color: var(--muted); }
 @media (max-width: 1250px) { .ex2-body { grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); } .ex2-side { grid-column: 1 / -1; } }
 
 /* ---------- browser: grid view, view toggle, overview ---------- */

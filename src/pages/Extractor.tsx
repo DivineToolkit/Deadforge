@@ -6,7 +6,8 @@ import type { ExtractResult as Result, ModelEntry } from "../lib/commands.gen";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
 import { heroCode, heroFace, heroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
-import { folderHero } from "../lib/modelHeroes";
+import { folderHero, tellApart } from "../lib/modelHeroes";
+import { outsideText, searchModels } from "../lib/modelSearch";
 import { fetchOpening } from "../lib/backend";
 import type { BoneConstraint } from "../types";
 import ModelPreview from "../components/ModelPreview";
@@ -72,6 +73,7 @@ export default function Extractor({ active }: { active: boolean }) {
   const [results, setResults] = useState<Result[] | null>(null);
   const names = useHeroNames();
   const listRef = useRef<HTMLDivElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
 
   const openPak = async (path?: string | null) => {
     setErr("");
@@ -102,19 +104,24 @@ export default function Extractor({ active }: { active: boolean }) {
     return [...m.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name));
   }, [models, names]);
 
-  const shown = useMemo(() => {
-    if (!models) return [];
+  // The chosen hero is often far along the strip.
+  useEffect(() => {
+    const strip = stripRef.current;
+    const on = strip?.querySelector(".ex2-hero.on");
+    if (!strip || !on) return;
+    const [a, b] = [on.getBoundingClientRect(), strip.getBoundingClientRect()];
+    if (a.left < b.left || a.right > b.right) on.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [active, group, hero, heroes]);
+
+  const { shown, outside } = useMemo(() => {
     const g = GROUPS.find((x) => x.id === group)!;
-    const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-    return models.filter((m) => {
-      if (!g.test(m.path)) return false;
-      const h = modelHero(m.path, names);
-      if (group === "heroes" && hero && h?.key !== hero) return false;
-      const hay = (m.path + " " + (h?.name ?? "")).toLowerCase();
-      return words.every((w) => hay.includes(w));
-    });
+    const inFilter = (m: ModelEntry) => g.test(m.path) && (group !== "heroes" || !hero || modelHero(m.path, names)?.key === hero);
+    return searchModels(models ?? [], q, (m) => m.path + " " + (modelHero(m.path, names)?.name ?? ""), inFilter);
   }, [models, group, hero, q, names]);
   const rows = shown.slice(0, 500);
+  const only = (group === "heroes" && heroes.find(([h]) => h === hero)?.[1].name) || GROUPS.find((x) => x.id === group)!.label;
+  const queued = tellApart([...picked], stem);
+  const ended = tellApart(results?.map((r) => r.path) ?? [], stem);
 
   // Something to look at straight away.
   useEffect(() => {
@@ -131,6 +138,7 @@ export default function Extractor({ active }: { active: boolean }) {
     });
 
   const onKey = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest("button")) return;
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== " ") return;
     e.preventDefault();
     if (e.key === " ") {
@@ -208,7 +216,7 @@ export default function Extractor({ active }: { active: boolean }) {
       </header>
 
       {group === "heroes" && heroes.length > 0 && (
-        <div className="ex2-heroes">
+        <div className="ex2-heroes" ref={stripRef}>
           <button className={"ex2-hero all" + (!hero ? " on" : "")} onClick={() => setHero(null)}>
             <span className="ex2-portrait">
               <Users size={20} />
@@ -229,6 +237,14 @@ export default function Extractor({ active }: { active: boolean }) {
 
       <div className="ex2-body">
         <div className="ex2-list" ref={listRef} tabIndex={0} onKeyDown={onKey}>
+          {outside > 0 && (
+            <div className="ex2-outside small">
+              <span>{outsideText(only, shown.length, outside)}</span>
+              <button className="small-btn" onClick={() => (setGroup("all"), setHero(null))}>
+                Search everything
+              </button>
+            </div>
+          )}
           {rows.map((m) => {
             const h = modelHero(m.path, names);
             const folder = m.path.slice(7, m.path.lastIndexOf("/"));
@@ -250,7 +266,7 @@ export default function Extractor({ active }: { active: boolean }) {
               </div>
             );
           })}
-          {models && shown.length === 0 && <p className="muted small ex2-empty">Nothing matches.</p>}
+          {models && !shown.length && !outside && <p className="muted small ex2-empty">Nothing matches.</p>}
           {shown.length > rows.length && <p className="muted small ex2-empty">Showing 500 of {shown.length.toLocaleString()}. Search to narrow it down.</p>}
         </div>
 
@@ -273,7 +289,7 @@ export default function Extractor({ active }: { active: boolean }) {
             <div className="ex2-queue">
               {[...picked].map((p) => (
                 <div key={p} className="ex2-qrow" title={p}>
-                  <span onClick={() => setFocus(p)}>{stem(p)}</span>
+                  <span onClick={() => setFocus(p)}>{queued.get(p)}</span>
                   <button className="ghost small-btn" onClick={() => toggle(p)} title="Take it off the list">
                     <X size={12} />
                   </button>
@@ -306,7 +322,7 @@ export default function Extractor({ active }: { active: boolean }) {
           <button disabled={!picked.size || busy} onClick={() => void modelsToVpk(picked.size === 1 ? stem([...picked][0]) : "models", [...picked])} title="The models with every material, texture and file they use, in one VPK">
             <PackagePlus size={14} /> Extract to VPK…
           </button>
-          {stopped && <p className="muted small">{stopped}</p>}
+          {stopped && <p className="ex2-stopped small">{stopped}</p>}
           {results && (
             <div className="ex-results small">
               <p className="ok-text">
@@ -316,7 +332,7 @@ export default function Extractor({ active }: { active: boolean }) {
                 .filter((r) => !r.ok)
                 .map((r) => (
                   <p key={r.path} className="vfx-err">
-                    {stem(r.path)}: {r.error}
+                    {ended.get(r.path)}: {r.error}
                   </p>
                 ))}
               {results

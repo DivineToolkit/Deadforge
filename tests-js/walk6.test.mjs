@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { tellApart } from "../src/lib/modelHeroes.ts";
+import { outsideText, searchModels } from "../src/lib/modelSearch.ts";
+
+const source = (p) => readFileSync(new URL("../src/" + p, import.meta.url), "utf8");
+
+test("a search says how many models its filter hides", () => {
+  const models = ["heroes_wip/wraith/wraith", "heroes_staging/wraith/wraith", "heroes_wip/artist/artist", "props/wraith_sign"];
+  const search = (q, filter) => searchModels(models, q, (m) => m, (m) => m.includes(filter));
+  assert.deepEqual(search("WRAITH", "artist"), { shown: [], outside: 3 });
+  assert.deepEqual(search("wip wraith", "heroes_"), { shown: [models[0]], outside: 0 });
+  assert.deepEqual(search("wraith", "heroes_"), { shown: models.slice(0, 2), outside: 1 });
+  // Without a search the filter is what was asked for.
+  assert.deepEqual(search(" ", "artist"), { shown: [models[2]], outside: 0 });
+  assert.equal(outsideText("Violet", 0, 6), "Nothing in Violet matches. 6 models match elsewhere.");
+  assert.equal(outsideText("Heroes", 2, 1), "Only Heroes is shown. 1 more model matches elsewhere.");
+});
+
+test("the extractor clears the filter in one click, and shows the chosen hero's chip", () => {
+  const page = source("pages/Extractor.tsx");
+  assert.match(page, /outside > 0 && \([\s\S]{0,260}onClick=\{\(\) => \(setGroup\("all"\), setHero\(null\)\)\}>\s+Search everything/);
+  assert.match(page, /!shown\.length && !outside && <p[^>]*>Nothing matches\./);
+  assert.match(page, /querySelector\("\.ex2-hero\.on"\)[\s\S]{0,300}scrollIntoView\([^)]*\);\s+\}, \[active, group, hero, heroes\]\);/);
+  assert.match(page, /className="ex2-heroes" ref=\{stripRef\}/);
+});
+
+test("two models of one name are told apart in the extract list", () => {
+  const paths = ["models/heroes_staging/wraith/wraith.vmdl_c", "models/heroes_wip/wraith/wraith.vmdl_c"];
+  assert.deepEqual([...tellApart(paths, () => "wraith").values()], ["wraith · heroes_staging/wraith", "wraith · heroes_wip/wraith"]);
+  assert.match(source("pages/Extractor.tsx"), /queued = tellApart\(\[\.\.\.picked\], stem\)[\s\S]+\{queued\.get\(p\)\}/);
+});
+
+test("the extractor's last lines wrap, and a cancel is said in a small window too", () => {
+  const css = source("styles.css");
+  assert.match(css, /\n\.ex2-side \{[^}]*overflow-wrap: anywhere;/);
+  assert.match(css, /\.ex2-queue \{ flex: none;/);
+  // The small layout hides the column's muted lines.
+  assert.match(css, /\.ex2-side > p\.muted[^{]*\{ display: none; \}/);
+  assert.match(source("pages/Extractor.tsx"), /\{stopped && <p className="ex2-stopped small">/);
+});
