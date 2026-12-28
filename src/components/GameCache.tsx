@@ -2,7 +2,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Images, Rocket, X, Zap } from "lucide-react";
 import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
-import { cardTitle, isLeft, isOn, percent, sidebarLine, timeLeft } from "../lib/cacheText";
+import { cardTitle, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
 
 /** Some room has to stay on the drive. */
 const fits = (i: CacheInfo, k: "pictures" | "all") => i.free == null || i.free + i.bytes > NEEDS[k] + 1e9;
@@ -111,8 +111,9 @@ export function CacheSettings() {
             <div className="set-text">
               <b>{cardTitle(info, doing)}</b>
               <span>
-                {info.error ?? (info.running || left ? `${info.done.toLocaleString()} of ${info.total.toLocaleString()} done · ` : "Takes ") + size(info.bytes)}{doing === null && timeLeft(info) && ` · ${timeLeft(info)}`}
+                {info.error ?? (info.running || left ? `${info.done.toLocaleString()} of ${info.total.toLocaleString()} done · ` : "Takes ") + size(info.bytes)}
               </span>
+              {doing === null && info.running && <span>{speedText(info)}</span>}
             </div>
             {deleting ? null : info.running ? (
               <button disabled={busy || doing !== null} onClick={() => wait(stopCache)}>

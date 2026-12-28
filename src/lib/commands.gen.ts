@@ -124,7 +124,9 @@ export type CacheInfo = {
   running: boolean;
   done: number;
   total: number;
-  minutes: [number, number] | null;
+  time: TimeLeft | null;
+  a_minute: number | null;
+  busy: boolean;
   error: string | null;
 };
 export type CacheMode = "off" | "pictures" | "all";
@@ -1016,6 +1018,7 @@ export type TextureUse = {
   by: [number, number, number, number, number, number, number];
   seeds: [number, number, number, number, number, number, number, number, number, number];
 };
+export type TimeLeft = { least: number; most: number | null };
 export type ToLook = { path: string; homes: string[] };
 export type Toggled = { id: string; moved: string };
 export type Torn = { text: string; ready: boolean };

@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cardTitle, sidebarLine, timeLeft } from "../src/lib/cacheText.ts";
+import { cardTitle, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
 
-const info = (more) => ({ mode: "all", folder: "C:\\x", bytes: 5, free: null, game: true, running: false, done: 0, total: 0, minutes: null, error: null, ...more });
+const info = (more) => ({ mode: "all", folder: "C:\\x", bytes: 5, free: null, game: true, running: false, done: 0, total: 0, time: null, a_minute: null, busy: false, error: null, ...more });
 const half = { done: 500, total: 999 };
 
 test("a delete is told at once, also while it is still preloading", () => {
@@ -25,13 +25,42 @@ test("a preload that is not finished stays in the sidebar with how far it got", 
   assert.match(sidebarLine(info(half), null).title, /500 of 999 done\. Click to continue/);
 });
 
-test("the time left is a range measured in this run, or not said", () => {
-  const left = (minutes, more) => timeLeft(info({ running: true, ...half, minutes, ...more }));
-  assert.deepEqual([[24, 35], [30, 30], [0, 3], [0, 1]].map((m) => left(m)), ["about 24 to 35 minutes left", "about 30 minutes left", "about 1 to 3 minutes left", "about a minute left"]);
-  assert.deepEqual([left(null), left([3, 4], { running: false })], ["", ""]);
-  assert.match(sidebarLine(info({ running: true, ...half, minutes: [24, 35] }), null).title, /999 done, about 24 to 35 minutes left\. Click/);
+const running = (time, more) => info({ running: true, ...half, time: time && { least: time[0], most: time[1] }, ...more });
+
+test("the time left is a range measured in this run, or a least when that says more", () => {
+  const says = {
+    "about 24 to 35 minutes left": [24, 35],
+    "about 30 minutes left": [30, 30],
+    "about a minute left": [0, 1],
+    "less than 3 minutes left": [0, 3],
+    "about 50 minutes to 2 hours left": [50, 120],
+    "about 2 to 4 hours left": [130, 200],
+    "more than 18 minutes left at this speed": [18, 458],
+    "more than an hour left at this speed": [70, null],
+    "more than 2 hours left at this speed": [150, 9000],
+    "": [0, null],
+  };
+  for (const [text, time] of Object.entries(says)) assert.equal(timeLeft(running(time)), text);
+  assert.equal(timeLeft(running([3, 4], { running: false })), "");
   for (const file of ["lib/gameCache.ts", "components/GameCache.tsx"])
     assert.doesNotMatch(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), /\d+ minutes/, file);
+});
+
+test("the card always says something of the time while it runs", () => {
+  const says = (time, more) => speedText(running(time, more));
+  assert.equal(says(null), "Working out how long it takes…");
+  assert.equal(says(null, { a_minute: 840 }), "Working out how long it takes… 840 files a minute.");
+  assert.equal(says([24, 35], { a_minute: 1 }), "About 24 to 35 minutes left. 1 file a minute.");
+  assert.equal(says([18, 458], { a_minute: 40, busy: true }), "More than 18 minutes left at this speed. 40 files a minute. Other programs are using most of the processor, so it is slower.");
+  assert.equal(says(null, { a_minute: 0 }), "Working out how long it takes… No file was finished in the last minute.");
+  assert.equal(speedText(info(half)), "");
+  assert.match(sidebarLine(running([24, 35]), null).title, /999 done, about 24 to 35 minutes left\. Click/);
+  assert.match(sidebarLine(running(null), null).title, /999 done, working out how long it takes\. Click/);
+  assert.doesNotMatch(sidebarLine(info(half), null).title, /working out/);
+});
+
+test("the highlight follows rows that only change their padding", () => {
+  assert.match(readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8"), /observe\(row, \{ box: "border-box" \}\)/);
 });
 
 test("the sidebar is silent when nothing is left, nothing is wanted or nothing is known", () => {

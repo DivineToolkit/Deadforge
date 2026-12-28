@@ -20,12 +20,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{glb_pack, FileResolver, ModelSession, ResourceSource, SessionSummary, SheetSequence};
 
+mod load;
 mod pace;
 mod priority;
 mod store;
 #[cfg(test)]
 mod tests;
-use pace::{Kinds, Pace, DRAWINGS, MODELS, PICTURES};
+use load::Load;
+use pace::{Kinds, Pace, TimeLeft, DRAWINGS, MODELS, PICTURES};
 use priority::{Thread, Workers};
 use store::{Deps, Store, Writer};
 
@@ -141,7 +143,7 @@ pub struct Cache {
     total: AtomicUsize,
     /// Of the kinds, what this filling has made.
     made: [AtomicUsize; 3],
-    minutes: Mutex<Option<[u32; 2]>>,
+    speed: Mutex<Speed>,
     error: Mutex<Option<String>>,
     /// Models still to be drawn (the window does that, it has the graphics card), and what the
     /// ones it is drawing were made from.
@@ -291,6 +293,14 @@ fn model_in(s: &Store, path: &str, l: &Arc<Layers>, edited: &dyn Fn(&str) -> boo
     Some((summary, glb_pack::join(packed, |name| s.bytes(name))?, s.deps(&key)?.clone()))
 }
 
+/// How fast a filling goes.
+#[derive(Clone, Copy, Default)]
+struct Speed {
+    time: Option<TimeLeft>,
+    a_minute: Option<u32>,
+    busy: bool,
+}
+
 /// How a filling ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ended {
@@ -312,8 +322,12 @@ pub struct CacheInfo {
     running: bool,
     done: usize,
     total: usize,
-    /// The least and the most minutes it still takes; `null` when that is not known.
-    minutes: Option<[u32; 2]>,
+    /// `null` while that is being worked out.
+    time: Option<TimeLeft>,
+    /// Files it does a minute now.
+    a_minute: Option<u32>,
+    /// Other programs have most of the processor.
+    busy: bool,
     error: Option<String>,
 }
 
@@ -338,7 +352,7 @@ impl Cache {
             done: Default::default(),
             total: Default::default(),
             made: Default::default(),
-            minutes: Default::default(),
+            speed: Default::default(),
             error: Default::default(),
             to_draw: Default::default(),
             drawing: Default::default(),
@@ -375,6 +389,7 @@ impl Cache {
     pub fn info(&self, game: bool) -> CacheInfo {
         let dir = self.dir();
         let mode = self.config().mode;
+        let speed = *held(&self.speed);
         // After a delete the workers may still be ending.
         let count = |n: &AtomicUsize| if mode == Some(CacheMode::Off) { 0 } else { n.load(Relaxed) };
         CacheInfo {
@@ -386,7 +401,9 @@ impl Cache {
             running: *held(&self.running),
             done: count(&self.done),
             total: count(&self.total),
-            minutes: *held(&self.minutes),
+            time: speed.time,
+            a_minute: speed.a_minute,
+            busy: speed.busy,
             error: held(&self.error).clone(),
         }
     }
@@ -676,6 +693,7 @@ impl Cache {
         let next = AtomicUsize::new(0);
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let (tell, told) = std::sync::mpsc::channel();
+        let started = Instant::now();
         std::thread::scope(|s| {
             for _ in 0..(cores * 2 / 3).clamp(1, 12) {
                 let tell = tell.clone();
@@ -689,11 +707,12 @@ impl Cache {
             drop(tell);
             self.workers.step_back(told.iter().collect(), &self.stop);
             // Report while it works, and wait for the models the window draws.
-            let (mut pace, started) = (Pace::default(), Instant::now());
+            let (mut pace, mut load) = (Pace::default(), Load::default());
             s.spawn(move || loop {
                 let made: Kinds = std::array::from_fn(|k| self.made[k].load(Relaxed));
                 if pace.look(started.elapsed(), made) {
-                    *held(&self.minutes) = pace.minutes(std::array::from_fn(|k| todo[k].saturating_sub(made[k])));
+                    let time = pace.time(std::array::from_fn(|k| todo[k].saturating_sub(made[k])));
+                    *held(&self.speed) = Speed { time, a_minute: pace.a_minute(), busy: load.look() };
                 }
                 drop(self.bell.wait_timeout_while(held(&self.running), Duration::from_millis(400), |_| !self.over()));
                 self.tell(progress);
@@ -801,7 +820,7 @@ impl Drop for Running {
         held(&c.to_draw).clear();
         held(&c.drawing).clear();
         c.workers.clear();
-        *held(&c.minutes) = None;
+        *held(&c.speed) = Speed::default();
         *held(&c.writer) = None;
         *held(&c.game) = None;
         *held(&c.running) = false;

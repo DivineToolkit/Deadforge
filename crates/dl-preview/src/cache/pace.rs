@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use serde::Serialize;
+
 /// Pictures, models, and drawings of models: each has its own speed.
 pub type Kinds = [usize; 3];
 pub const PICTURES: usize = 0;
@@ -15,9 +17,23 @@ const LOOKS: usize = 36;
 /// Looks and items a kind needs before its speed says something.
 const ENOUGH: (usize, usize) = (9, 60);
 
-#[derive(Default)]
+/// In minutes, by the fastest and the slowest it has been lately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TimeLeft {
+    pub least: u32,
+    /// `null` when there is no telling.
+    pub most: Option<u32>,
+}
+
 pub struct Pace {
     seen: Vec<(Duration, Kinds)>,
+}
+
+impl Default for Pace {
+    /// Nothing is made at the start; the first look can come late on a busy computer.
+    fn default() -> Self {
+        Pace { seen: vec![(Duration::ZERO, [0; 3])] }
+    }
 }
 
 impl Pace {
@@ -30,36 +46,55 @@ impl Pace {
         due
     }
 
-    /// The least and the most minutes for what is `left`. `None` until that can be known.
-    pub fn minutes(&self, left: Kinds) -> Option<[u32; 2]> {
-        // The same workers make the pictures and then the models; the window draws meanwhile.
-        let [pictures, models, drawings] = [PICTURES, MODELS, DRAWINGS].map(|k| self.seconds(k, left[k]));
-        let (p, m, d) = (pictures?, models?, drawings?);
-        let [least, most] = [0, 1].map(|i| (p[i] + m[i]).max(d[i]) / 60.0);
-        let (least, most) = (least.floor() as u32, most.ceil().max(1.0) as u32);
-        // Further apart it says nothing.
-        (most <= 3 * least.max(2)).then_some([least, most])
+    /// Files a minute over the last minute.
+    pub fn a_minute(&self) -> Option<u32> {
+        let now = self.seen.last()?;
+        let from = self.seen.iter().find(|(t, _)| now.0 - *t <= Duration::from_secs(60)).filter(|(t, _)| *t < now.0)?;
+        let sum = |k: &Kinds| k.iter().sum::<usize>();
+        Some(((sum(&now.1) - sum(&from.1)) as f64 * 60.0 / (now.0 - from.0).as_secs_f64()).round() as u32)
     }
 
+    /// The time for what is `left`. `None` until something can be said.
+    pub fn time(&self, left: Kinds) -> Option<TimeLeft> {
+        // The same workers make the pictures and then the models; the window draws meanwhile.
+        let pictures = self.seconds(PICTURES, left[PICTURES])?;
+        let later = left[PICTURES] > 0 && left[MODELS] > 0;
+        let models = if later { [0.0, f64::INFINITY] } else { self.seconds(MODELS, left[MODELS])? };
+        let drawings = self.seconds(DRAWINGS, left[DRAWINGS])?;
+        let [least, most] = [0, 1].map(|i| (pictures[i] + models[i]).max(drawings[i]) / 60.0);
+        let time = TimeLeft { least: least.floor() as u32, most: most.is_finite().then(|| most.ceil().max(1.0) as u32) };
+        (time.least > 0 || time.most.is_some()).then_some(time)
+    }
+
+    /// The least and the most seconds of a kind; the most is endless when it stood still at times.
     fn seconds(&self, kind: usize, left: usize) -> Option<[f64; 2]> {
         if left == 0 {
             return Some([0.0; 2]);
         }
         // From the last look before the first was made.
         let start = self.seen.iter().rposition(|(_, made)| made[kind] == 0)?;
-        let seen = &self.seen[start.max(self.seen.len().saturating_sub(LOOKS + 1))..];
-        let speed = |part: &[(Duration, Kinds)]| {
-            let (a, b) = (part.first()?, part.last()?);
-            Some((b.1[kind] - a.1[kind]) as f64 / (b.0 - a.0).as_secs_f64())
-        };
-        if seen.len() <= ENOUGH.0 || seen.last()?.1[kind] < ENOUGH.1 {
+        let looks = self.seen.len() - 1 - start;
+        // Slow for so long that waiting for more says no more.
+        let late = self.seen.len() > LOOKS;
+        let made = self.seen.last()?.1[kind];
+        if made == 0 {
+            return late.then_some([0.0, f64::INFINITY]);
+        }
+        if looks < ENOUGH.0 || (made < ENOUGH.1 && !late) {
             return None;
         }
+        let seen = &self.seen[start.max(self.seen.len().saturating_sub(LOOKS + 1))..];
         // It stays between the slowest and the fastest third of them.
         let third = (seen.len() - 1) / 3;
-        let speeds: Option<Vec<f64>> = (0..3).map(|i| speed(&seen[i * third..=(i + 1) * third])).collect();
-        let (slow, fast) = speeds?.into_iter().fold((f64::MAX, 0f64), |(a, b), s| (a.min(s), b.max(s)));
-        (slow > 0.0).then(|| [left as f64 / fast, left as f64 / slow])
+        let [slow, fast] = (0..3).fold([f64::MAX, 0f64], |[slow, fast], i| {
+            let (a, b) = (seen[i * third], seen[(i + 1) * third]);
+            let speed = (b.1[kind] - a.1[kind]) as f64 / (b.0 - a.0).as_secs_f64();
+            [slow.min(speed), fast.max(speed)]
+        });
+        if fast == 0.0 {
+            return Some([0.0, f64::INFINITY]);
+        }
+        Some([left as f64 / fast, left as f64 / slow])
     }
 }
 
@@ -70,51 +105,90 @@ mod tests {
     /// Looks every five seconds at what `made` says of the second.
     fn after(seconds: u64, made: impl Fn(usize) -> Kinds) -> Pace {
         let mut p = Pace::default();
-        for s in 0..=seconds {
+        for s in 1..=seconds {
             assert_eq!(p.look(Duration::from_secs(s), made(s as usize)), s % 5 == 0);
         }
         p
     }
 
+    fn time(p: &Pace, left: Kinds) -> Option<(u32, Option<u32>)> {
+        p.time(left).map(|t| (t.least, t.most))
+    }
+
     #[test]
     fn it_says_nothing_until_it_can_know() {
         let steady = |s| [14 * s, 0, 0];
-        assert_eq!(after(40, steady).minutes([25_000, 0, 0]), None, "too early");
-        assert_eq!(after(60, |s| [s / 2, 0, 0]).minutes([25_000, 0, 0]), None, "too few");
-        assert_eq!(after(600, |s| [14 * s.min(30), 0, 0]).minutes([25_000, 0, 0]), None, "it stands still");
-        // The models come after the pictures, so how long they take is not known yet.
-        assert_eq!(after(60, steady).minutes([25_000, 9_000, 0]), None);
-        assert_eq!(Pace::default().minutes([1, 0, 0]), None);
+        assert_eq!(time(&after(40, steady), [25_000, 0, 0]), None, "too early");
+        assert_eq!(time(&after(60, |s| [s / 2, 0, 0]), [25_000, 0, 0]), None, "too few");
+        assert_eq!(time(&after(60, |s| [14 * s, 0, s / 10]), [25_000, 0, 9_000]), None, "too few drawings");
+        assert_eq!(time(&Pace::default(), [1, 0, 0]), None);
+    }
+
+    #[test]
+    fn a_late_first_look_does_not_matter() {
+        // Some of each kind is there before anyone looks.
+        let mut p = Pace::default();
+        for s in 12..=72 {
+            p.look(Duration::from_secs(s), [14 * s as usize, 0, 2 * s as usize]);
+        }
+        assert_eq!(time(&p, [25_200, 0, 1_200]), Some((30, Some(30))));
     }
 
     #[test]
     fn a_steady_run_takes_what_its_speed_says() {
         // 25.200 at 14 a second are 30 minutes.
-        assert_eq!(after(60, |s| [14 * s, 0, 0]).minutes([25_200, 0, 0]), Some([30, 30]));
-        assert_eq!(after(60, |s| [14 * s, 0, 0]).minutes([100, 0, 0]), Some([0, 1]));
+        assert_eq!(time(&after(60, |s| [14 * s, 0, 0]), [25_200, 0, 0]), Some((30, Some(30))));
+        assert_eq!(time(&after(60, |s| [14 * s, 0, 0]), [100, 0, 0]), Some((0, Some(1))));
     }
 
     #[test]
     fn an_uneven_run_gives_a_range() {
         // 10 a second, then 20.
         let p = after(90, |s| [10 * s.min(45) + 20 * s.saturating_sub(45), 0, 0]);
-        assert_eq!(p.minutes([24_000, 0, 0]), Some([20, 40]));
-        // 10 a second, then hardly any: anything between 40 minutes and a day.
+        assert_eq!(time(&p, [24_000, 0, 0]), Some((20, Some(40))));
+        // 10 a second, then hardly any, then none.
         let p = after(90, |s| [10 * s.min(45) + s.saturating_sub(45) / 5, 0, 0]);
-        assert_eq!(p.minutes([24_000, 0, 0]), None);
-        assert_eq!(p.minutes([24, 0, 0]), Some([0, 2]));
+        assert_eq!(time(&p, [24_000, 0, 0]), Some((40, Some(2000))));
+        let p = after(90, |s| [10 * s.min(45), 0, 0]);
+        assert_eq!(time(&p, [24_000, 0, 0]), Some((40, None)));
         // What was slow long ago no longer counts.
         let p = after(600, |s| [s.min(300) + 20 * s.saturating_sub(300), 0, 0]);
-        assert_eq!(p.minutes([24_000, 0, 0]), Some([20, 20]));
+        assert_eq!(time(&p, [24_000, 0, 0]), Some((20, Some(20))));
     }
 
     #[test]
     fn drawings_go_on_beside_the_rest() {
         let p = after(60, |s| [10 * s, 0, 2 * s]);
-        assert_eq!(p.minutes([6_000, 0, 600]), Some([10, 10]), "the pictures take longer");
-        assert_eq!(p.minutes([600, 0, 3_600]), Some([30, 30]), "the drawings do");
+        assert_eq!(time(&p, [6_000, 0, 600]), Some((10, Some(10))), "the pictures take longer");
+        assert_eq!(time(&p, [600, 0, 3_600]), Some((30, Some(30))), "the drawings do");
         // Pictures for a minute, then models.
         let p = after(120, |s| [10 * s.min(60), 2 * s.saturating_sub(60), 0]);
-        assert_eq!(p.minutes([0, 1_200, 0]), Some([10, 10]));
+        assert_eq!(time(&p, [0, 1_200, 0]), Some((10, Some(10))));
+    }
+
+    #[test]
+    fn models_that_come_later_make_it_a_least() {
+        assert_eq!(time(&after(60, |s| [14 * s, 0, 0]), [25_200, 9_000, 0]), Some((30, None)));
+    }
+
+    #[test]
+    fn a_slow_computer_gets_an_answer_after_a_few_minutes() {
+        // As on a full processor: hardly any drawings, or none.
+        for (drawings, most) in [(20, Some(600)), (usize::MAX, None)] {
+            let slow = |s: usize| [14 * s, 0, s / drawings];
+            assert_eq!(time(&after(170, slow), [25_200, 0, 1_800]), None);
+            let (least, highest) = time(&after(240, slow), [25_200, 0, 1_800]).unwrap();
+            assert!(least >= 30 && highest == most, "{least} {highest:?}");
+        }
+        // It stands still: no number, and the files a minute say so.
+        let p = after(600, |s| [14 * s.min(30), 0, 0]);
+        assert_eq!((time(&p, [25_000, 0, 0]), p.a_minute()), (None, Some(0)));
+    }
+
+    #[test]
+    fn files_a_minute_are_those_of_the_last_minute() {
+        assert_eq!(after(4, |s| [s, 0, 0]).a_minute(), None);
+        assert_eq!(after(5, |s| [2 * s, 0, s]).a_minute(), Some(180));
+        assert_eq!(after(600, |s| [s.min(540) + 5 * s.saturating_sub(540), 0, 0]).a_minute(), Some(300));
     }
 }
