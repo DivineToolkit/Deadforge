@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use s2_vpk::{Layers, VpkArchive};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{detect_heroes, Facet, Facets, VoiceFilter, VoiceIndex, VoiceLine};
 
@@ -44,7 +44,7 @@ pub struct VoicePage {
     pub touched: Option<Touched>,
 }
 
-/// What a change of every line that passes a filter touches.
+/// What a change of every line that passes a filter, or of one line, touches.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Touched {
     /// Those with a clip.
@@ -52,7 +52,7 @@ pub struct Touched {
     /// Each once, also when lines share it.
     pub clips: usize,
     pub speakers: Vec<String>,
-    /// Lines that do not pass the filter and change too, as they share a clip.
+    /// Other lines, which change too as they share a clip.
     pub also: Vec<AlsoTouched>,
 }
 
@@ -60,6 +60,26 @@ pub struct Touched {
 pub struct AlsoTouched {
     pub speaker: String,
     pub label: String,
+}
+
+/// All clips of one line, or some of them.
+#[derive(Debug, Deserialize)]
+pub struct LineTakes {
+    pub event: String,
+    pub source: String,
+    pub clips: Vec<String>,
+}
+
+fn touch(lines: &[&VoiceLine], clips: &HashSet<&str>, all: &VoiceIndex) -> Touched {
+    let speakers: std::collections::BTreeSet<&str> = lines.iter().map(|l| l.speaker()).collect();
+    let counted: HashSet<(&str, &str)> = lines.iter().map(|l| (l.source.as_str(), l.event.as_str())).collect();
+    let also = all.lines().iter().filter(|l| l.clips.iter().any(|c| clips.contains(c.as_str())) && !counted.contains(&(l.source.as_str(), l.event.as_str())));
+    Touched {
+        lines: lines.len(),
+        clips: clips.len(),
+        speakers: speakers.into_iter().map(str::to_owned).collect(),
+        also: also.map(|l| AlsoTouched { speaker: l.speaker().to_owned(), label: l.label.clone() }).collect(),
+    }
 }
 
 impl VoiceIndex {
@@ -83,17 +103,14 @@ impl VoiceIndex {
     /// What a change of the lines here that pass `f` touches; `all` holds every line of the game and the mod.
     pub fn touched(&self, f: &VoiceFilter, all: &VoiceIndex) -> Touched {
         let lines: Vec<&VoiceLine> = self.search(f).filter(|l| !l.clips.is_empty()).collect();
-        let speakers: std::collections::BTreeSet<&str> = lines.iter().map(|l| l.speaker()).collect();
-        let clips: HashSet<&str> = lines.iter().flat_map(|l| &l.clips).map(String::as_str).collect();
-        let counted: HashSet<(&str, &str)> = lines.iter().map(|l| (l.source.as_str(), l.event.as_str())).collect();
-        let also =
-            all.lines().iter().filter(|l| l.clips.iter().any(|c| clips.contains(c.as_str())) && !counted.contains(&(l.source.as_str(), l.event.as_str())));
-        Touched {
-            lines: lines.len(),
-            clips: clips.len(),
-            speakers: speakers.into_iter().map(str::to_owned).collect(),
-            also: also.map(|l| AlsoTouched { speaker: l.speaker().to_owned(), label: l.label.clone() }).collect(),
-        }
+        let clips = lines.iter().flat_map(|l| &l.clips).map(String::as_str).collect();
+        touch(&lines, &clips, all)
+    }
+
+    /// What a change of `takes` touches; this index holds every line of the game and the mod.
+    pub fn touched_by(&self, takes: &LineTakes) -> Touched {
+        let line: Vec<&VoiceLine> = self.lines().iter().filter(|l| l.event == takes.event && l.source == takes.source).collect();
+        touch(&line, &takes.clips.iter().map(String::as_str).collect(), self)
     }
 
     /// The lines that pass `f`, from number `offset` on, and how many there are in all.

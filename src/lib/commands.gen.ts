@@ -498,6 +498,7 @@ export type Lasts = "alike" | "longer" | "shorter" | "unknown";
 export type LayerInfo = { mod_path: string; mod_files: number; game_path: string | null; game_files: number };
 export type LibraryInfo = { dir: string | null; paks: LibraryPak[] };
 export type LibraryPak = { id: string; enabled: boolean; name: string; bytes: number; modified: number; torn?: Torn };
+export type LineTakes = { event: string; source: string; clips: string[] };
 export type ListView = { list: string; name: string; parts: PartView[] };
 export type Loaded = { notes?: string[] } & EditState;
 export type Look = {
@@ -1344,7 +1345,7 @@ export interface Commands {
   voice_revert: { args: { clip: string }; reply: null };
   voice_revert_matching: { args: { filter: VoiceFilter }; reply: number };
   voice_save_clip: { args: { clip: string; outPath: string }; reply: null };
-  voice_search: { args: { filter: VoiceFilter; offset: number; limit: number }; reply: VoicePage };
+  voice_search: { args: { filter: VoiceFilter; offset: number; limit: number; line?: LineTakes | null }; reply: VoicePage };
   voice_set_scope: { args: { heroes: string[] }; reply: VoiceInfo };
   voice_stage_file: { args: RawBody; reply: string };
   voice_tree: { args: { filter: VoiceFilter }; reply: TreeGroup[] };

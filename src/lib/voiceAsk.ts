@@ -1,6 +1,6 @@
-// Changing a whole group of voicelines: what is asked is counted from the very filter the command gets.
-import type { Touched, VoicePage } from "./commands.gen.ts";
-import type { VoiceFilter } from "../types.ts";
+// Changing a group of voicelines or one line: what is said is counted from the very lines the command gets.
+import type { LineTakes, Touched, VoicePage } from "./commands.gen.ts";
+import type { VoiceFilter, VoiceLine } from "../types.ts";
 
 /** A branch of the groups view: the filter fields it sets, and its name. */
 export type Branch = { patch: Partial<VoiceFilter>; name: string };
@@ -21,14 +21,23 @@ export function groupWords(filter: VoiceFilter, { patch, name }: Branch, label: 
   return `"${name}"` + (by.length ? ` (${by.join(", ")})` : "");
 }
 
-/** The lines outside the group that change with it: named up to three. */
-export function alsoWords(also: Touched["also"], label: Label, muted = false): string {
+/** The other lines that change with the takes of these: named up to three. */
+export function alsoWords(also: Touched["also"], label: Label, muted = false, of = 2): string {
   if (!also.length) return "";
   const named = also.slice(0, 3).map((l) => `${label(l.speaker)} "${l.label}"`);
   if (also.length > 3) named.push(`${(also.length - 3).toLocaleString()} more`);
   const one = also.length === 1;
   const so = muted ? ", silent there too" : one ? " and changes too" : " and change too";
-  return `${count(also.length, "more line")} elsewhere ${one ? "shares" : "share"} these takes${so}: ${named.join(", ")}.`;
+  return `${count(also.length, "more line")} elsewhere ${one ? "shares" : "share"} ${of === 1 ? "this take" : "these takes"}${so}: ${named.join(", ")}.`;
+}
+
+/** A row's line, with all its takes or some. */
+export const takesOf = (r: VoiceLine, clips = r.clips): LineTakes => ({ event: r.event, source: r.source, clips });
+
+/** What to add to the result of a change of one line. */
+export async function rowAlso(search: (line: LineTakes) => Promise<Pick<VoicePage, "touched">>, line: LineTakes, label: Label, muted = false) {
+  const also = alsoWords((await search(line)).touched?.also ?? [], label, muted, line.clips.length);
+  return also && " " + also;
 }
 
 /** The filter for the command and the question before it; no question when no line there has a sound. */

@@ -1,6 +1,6 @@
 //! The Voicelines page's commands, and the voice edits kept until packed. The work is in `dl_voice`.
 
-use dl_voice::{EventsMap, Prepared, Rebuilt, VoiceFilter, VoiceIndex, VoiceInfo, VoicePage};
+use dl_voice::{EventsMap, LineTakes, Prepared, Rebuilt, VoiceFilter, VoiceIndex, VoiceInfo, VoicePage};
 use dl_workspace::Kind;
 use s2_vpk::Layers;
 use serde::Serialize;
@@ -103,16 +103,23 @@ pub(crate) async fn voice_set_scope<R: Runtime>(app: AppHandle<R>, heroes: Vec<S
     .await
 }
 
-/// One page of voice events that pass the filter; one of no rows tells what a change of them all touches.
+/// One page of voice events that pass the filter; one of no rows tells what a change of them all touches,
+/// or of the takes of `line`.
 #[tauri::command]
-pub(crate) async fn voice_search<R: Runtime>(app: AppHandle<R>, filter: VoiceFilter, offset: usize, limit: usize) -> Result<VoicePage, AppError> {
+pub(crate) async fn voice_search<R: Runtime>(
+    app: AppHandle<R>,
+    filter: VoiceFilter,
+    offset: usize,
+    limit: usize,
+    line: Option<LineTakes>,
+) -> Result<VoicePage, AppError> {
     with(app, move |state| {
         let shown = shown_voices(state)?;
         let filter = with_edit_sets(filter, state);
         let mut page = shown.page(&filter, offset, limit);
         if limit == 0 {
             let full = held(&state.voice).as_ref().map(|v| v.full.clone()).ok_or(NO_VOICE)?;
-            page.touched = Some(shown.touched(&filter, &full));
+            page.touched = Some(line.map_or_else(|| shown.touched(&filter, &full), |l| full.touched_by(&l)));
         }
         Ok(page)
     })
@@ -681,6 +688,22 @@ mod tests {
             }
         }
         assert_eq!(touched(&json!({ "group": "power1" }))["also"].as_array().unwrap().len(), 2);
+
+        // One line from its row: all its takes, or one of them.
+        for (takes, others) in [(vec![A1, A2], vec![0, 2]), (vec![A1], vec![2]), (vec![A2], vec![0])] {
+            let row = json!({ "event": "a_self_power1_use_01", "source": EVENTS_A, "clips": takes });
+            let page = h.call("voice_search", json!({ "filter": {}, "offset": 0, "limit": 0, "line": row })).ok().clone();
+            let also: Vec<_> = others.iter().map(|i: &usize| lines[*i].0.clone()).collect();
+            assert_eq!(page["touched"], json!({ "lines": 1, "clips": takes.len(), "speakers": ["a"], "also": also }), "{takes:?}");
+            for (cmd, args) in [("voice_replace", json!({ "clips": takes, "audioPath": tone })), ("voice_mute_clips", json!({ "clips": takes, "mute": true }))]
+            {
+                edit(&h, cmd, args).ok();
+                let now = edited(&h);
+                let changed: Vec<usize> = [0, 2].into_iter().filter(|i| now.iter().any(|(c, _)| lines[*i].1.contains(&c.as_str()))).collect();
+                assert_eq!(changed, others, "{cmd} {takes:?}");
+                edit(&h, "voice_revert_matching", json!({ "filter": {} })).ok();
+            }
+        }
     }
 
     #[test]

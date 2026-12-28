@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { alsoWords, groupWords, replacePlan } from "../src/lib/voiceAsk.ts";
+import { alsoWords, groupWords, replacePlan, rowAlso, takesOf as ofRow } from "../src/lib/voiceAsk.ts";
 
 const none = { hero: null, category: null, perspective: null, group: null, sub: null, topic: null, edited: null, origin: null, text: "", min_duration: null, max_duration: null, only_with_clips: false };
 const line = (hero, group, text, ...clips) => ({ hero, group, text, clips });
@@ -54,6 +54,28 @@ test("lines elsewhere that share the takes are counted and named, and left out w
   assert.equal(alsoWords(some(1), label, true), '1 more line elsewhere shares these takes, silent there too: Haze "line 1".');
   const page = readFileSync(new URL("../src/pages/Voicelines.tsx", import.meta.url), "utf8");
   assert.match(page, /const also = mute \? alsoWords\(\(await countLines\(lines\)\)\.touched\?\.also \?\? \[\], label, true\) : "";\s+const n = await editCall\("voice_mute_matching", \{ filter: lines, mute \}\);/);
+});
+
+test("a change from a row names the other lines that play its takes", async () => {
+  const row = (l) => ({ ...l, event: l.text, source: "a" });
+  const asked = [];
+  const count = async (line) => {
+    asked.push(line);
+    const also = LINES.filter((l) => l.text !== line.event && l.clips.some((c) => line.clips.includes(c)));
+    return whole({ also: also.map((l) => ({ speaker: l.hero, label: l.text })) });
+  };
+  const laugh = row(LINES[0]);
+  assert.equal(await rowAlso(count, ofRow(laugh), label), ' 1 more line elsewhere shares these takes and changes too: Violet "taunt".');
+  assert.equal(await rowAlso(count, ofRow(laugh, ["v2"]), label, true), ' 1 more line elsewhere shares this take, silent there too: Violet "taunt".');
+  assert.equal(await rowAlso(count, ofRow(laugh, ["v1"]), label), "");
+  assert.deepEqual(asked[0], { event: "laugh one", source: "a", clips: ["v1", "v2"] });
+  // Every way the page changes a line counts before it and says it after.
+  const page = readFileSync(new URL("../src/pages/Voicelines.tsx", import.meta.url), "utf8");
+  assert.match(page, /const also = await rowAlso\(countLine, line, label\);\s+const r = await editCall\("voice_replace", /);
+  assert.match(page, /const also = mute \? await rowAlso\(countLine, line, label, true\) : "";\s+const n = await editCall\("voice_mute_clips", \{ clips: line\.clips, mute \}\);/);
+  assert.match(page, /const also = line \? await rowAlso\(countLine, line, label\) : "";\s+const r = await editCall\("voice_replace_spread", /);
+  assert.equal(page.split("${also}`").length, 4);
+  assert.match(page, /\$\{n \? also : ""\}`/);
 });
 
 test("nothing is asked where no line has a sound", async () => {

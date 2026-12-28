@@ -11,7 +11,8 @@ import { editCall } from "../lib/editCall";
 import { packNotes } from "../lib/pack";
 import { blame, noted, wasCancelled } from "../lib/jobs";
 import { useSaidHere } from "../lib/saidHere";
-import { alsoWords, groupWords, replacePlan, takes, type Branch } from "../lib/voiceAsk";
+import { alsoWords, groupWords, replacePlan, rowAlso, takes, takesOf, type Branch } from "../lib/voiceAsk";
+import type { LineTakes } from "../lib/commands.gen";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { confirm, open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import type {
@@ -67,7 +68,7 @@ const PING_SUBS: [string, string][] = [
 ];
 const subName = (id: string) => PING_SUBS.find(([k]) => k === id)?.[1] ?? id;
 
-/** Clips of a drop target are kept on the element as JSON, so a file dropped anywhere on it finds them. */
+/** The line of a drop target and its takes are kept on the element as JSON, so a file dropped anywhere on it finds them. */
 const DROP_ATTR = "data-drop-clips";
 /** A tree branch as a drop target: JSON of { patch: filter fields, name }. */
 const BRANCH_ATTR = "data-drop-branch";
@@ -138,7 +139,8 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
   /** Replace clips (one take, or every take of a line) with a sound file. Asks for the file if none is given. */
-  async function replaceClips(clips: string[], file?: string) {
+  async function replaceClips(line: LineTakes, file?: string) {
+    const { clips } = line;
     let picked: string | null = file ?? null;
     if (!picked) {
       const p = await openDialog({
@@ -152,6 +154,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     setBusy(true);
     setNote(null);
     try {
+      const also = await rowAlso(countLine, line, label);
       const r = await editCall("voice_replace", {
         clips,
         audioPath: picked,
@@ -162,7 +165,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         return n;
       });
       const what = clips.length === 1 ? fileName(clips[0]) : `${clips.length} takes`;
-      setNote({ ok: true, text: `${what} replaced by ${fileName(picked)} (${r.duration.toFixed(1)}s). Play it to check, then pack.` });
+      setNote({ ok: true, text: `${what} replaced by ${fileName(picked)} (${r.duration.toFixed(1)}s). Play it to check, then pack.${also}` });
     } catch (e) {
       fail(e);
     } finally {
@@ -190,13 +193,14 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   }
 
   /** Mute or unmute clips (a take or a line). */
-  async function muteClips(clips: string[], mute: boolean) {
+  async function muteClips(line: LineTakes, mute: boolean) {
     setBusy(true);
     setNote(null);
     try {
-      const n = await editCall("voice_mute_clips", { clips, mute });
+      const also = mute ? await rowAlso(countLine, line, label, true) : "";
+      const n = await editCall("voice_mute_clips", { clips: line.clips, mute });
       await refreshEdits();
-      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)}.` });
+      setNote({ ok: true, text: `${mute ? "Muted" : "Unmuted"} ${takes(n)}.${n ? also : ""}` });
     } catch (e) {
       fail(e);
     } finally {
@@ -204,6 +208,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     }
   }
 
+  const countLine = (line: LineTakes) => editCall("voice_search", { filter: EMPTY, offset: 0, limit: 0, line });
   const countLines = (where: VoiceFilter) => editCall("voice_search", { filter: where, offset: 0, limit: 0 });
 
   /** Mute or unmute a whole tree branch: every line that passes the filter plus the branch. */
@@ -380,12 +385,13 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   /** Files dropped on a target (see targetAt below). */
   async function onDrop(target: string, paths: string[]) {
     if (target.startsWith("c:")) {
-      const clips = JSON.parse(target.slice(2)) as string[];
+      const line = JSON.parse(target.slice(2)) as LineTakes;
+      const { clips } = line;
       if (paths.length === 1 || clips.length === 1) {
         if (paths.length > 1) setNote({ ok: false, text: "One take holds one file: used the first one." });
-        return replaceClips(clips, paths[0]);
+        return replaceClips(line, paths[0]);
       }
-      return spread({ clips }, paths, `${clips.length} takes`);
+      return spread({ line }, paths, takes(clips.length));
     }
     const b = JSON.parse(target.slice(2)) as Branch;
     try {
@@ -398,13 +404,15 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   }
 
   /** Deal several files over lines in shuffled order (each file used about equally). */
-  async function spread(where: { clips?: string[]; filter?: VoiceFilter }, paths: string[], name: string) {
+  async function spread(where: { line: LineTakes } | { filter: VoiceFilter }, paths: string[], name: string) {
     setBusy(true);
     setNote(null);
     try {
+      const line = "line" in where ? where.line : null;
+      const also = line ? await rowAlso(countLine, line, label) : "";
       const r = await editCall("voice_replace_spread", {
-        clips: where.clips ?? null,
-        filter: where.filter ?? null,
+        clips: line?.clips ?? null,
+        filter: "filter" in where ? where.filter : null,
         audioPaths: paths,
       });
       await refreshEdits();
@@ -412,8 +420,8 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
         ok: true,
         text:
           r.files === 1
-            ? `Replaced ${takes(r.clips)} in ${name} with ${fileName(paths[0])}.`
-            : `Replaced ${takes(r.clips)} in ${name} with ${r.files} files in random order (each file used at most ${r.max_uses} time${r.max_uses === 1 ? "" : "s"}).`,
+            ? `Replaced ${takes(r.clips)} in ${name} with ${fileName(paths[0])}.${also}`
+            : `Replaced ${takes(r.clips)} in ${name} with ${r.files} files in random order (each file used at most ${r.max_uses} time${r.max_uses === 1 ? "" : "s"}).${also}`,
       });
     } catch (e) {
       said.ended("voice_replace", e);
@@ -441,7 +449,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
   // under the cursor (no screen-position maths, which went wrong with Windows display scaling).
   // The files' bytes are copied to a temp file in the backend, then used like a picked file.
   useEffect(() => {
-    // The drop target: "c:" + clips JSON (a line or take), or "b:" + branch JSON.
+    // The drop target: "c:" + takes JSON (a line or take), or "b:" + branch JSON.
     const targetOf = (node: EventTarget | null) => {
       const el = node instanceof Element ? node.closest(`[${DROP_ATTR}],[${BRANCH_ATTR}]`) : null;
       if (!el) return null;
@@ -605,8 +613,8 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
       else toggle();
     } else if (!r) return;
     else if (k === "enter") setOpenRow((o) => (o === cursor ? null : cursor));
-    else if (k === "m" && r.clips.length && !busy) void muteClips(r.clips, !r.clips.every((c) => edited.get(c) === true));
-    else if (k === "r" && r.clips.length && !busy) void replaceClips(r.clips);
+    else if (k === "m" && r.clips.length && !busy) void muteClips(takesOf(r), !r.clips.every((c) => edited.get(c) === true));
+    else if (k === "r" && r.clips.length && !busy) void replaceClips(takesOf(r));
     else return;
     e.preventDefault();
   };
@@ -617,8 +625,8 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     const items: MenuItem[] = [
       { title: r.label || r.event },
       { label: "Play", icon: Play, keys: "Space", off: !n, run: () => void play(r, r.clips[0]) },
-      { label: n > 1 ? `Replace all ${n} takes…` : "Replace…", icon: Upload, keys: "R", off: !n || busy, run: () => void replaceClips(r.clips) },
-      { label: muted ? "Unmute" : "Mute", icon: muted ? Volume2 : VolumeX, keys: "M", off: !n || busy, run: () => void muteClips(r.clips, !muted) },
+      { label: n > 1 ? `Replace all ${n} takes…` : "Replace…", icon: Upload, keys: "R", off: !n || busy, run: () => void replaceClips(takesOf(r)) },
+      { label: muted ? "Unmute" : "Mute", icon: muted ? Volume2 : VolumeX, keys: "M", off: !n || busy, run: () => void muteClips(takesOf(r), !muted) },
       { label: "Back to the original", icon: RotateCcw, off: !changed.length, run: () => void revertClips(changed) },
       "line",
       { label: "Save as MP3…", icon: Download, off: !n, run: () => void saveClip(r.clips[0]) },
@@ -715,7 +723,7 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
     const sel = now?.line.event === r.event;
     const rowKey = scope + "|" + r.event + r.source;
     const open = openRow === rowKey;
-    const lineDrop = JSON.stringify(r.clips);
+    const lineDrop = JSON.stringify(takesOf(r));
     const allMuted = r.clips.length > 0 && r.clips.every((c) => edited.get(c) === true);
     const anyReplaced = r.clips.some((c) => edited.get(c) === false);
     const anyMuted = r.clips.some((c) => edited.get(c) === true);
@@ -748,10 +756,10 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
           {anyReplaced && <span className="tag warn">replaced</span>}
           {anyMuted && <span className="tag muted-tag">muted</span>}
           <span className="vo-acts">
-            <button disabled={busy || !r.clips.length} title="Replace with your own sound" onClick={() => replaceClips(r.clips)}>
+            <button disabled={busy || !r.clips.length} title="Replace with your own sound" onClick={() => replaceClips(takesOf(r))}>
               <Upload size={14} /> Replace
             </button>
-            <button disabled={busy || !r.clips.length} title={allMuted ? "Unmute this line" : "Mute this line (every take)"} onClick={() => muteClips(r.clips, !allMuted)}>
+            <button disabled={busy || !r.clips.length} title={allMuted ? "Unmute this line" : "Mute this line (every take)"} onClick={() => muteClips(takesOf(r), !allMuted)}>
               {allMuted ? <Volume2 size={14} /> : <VolumeX size={14} />}
             </button>
             <button title="More (or right click)" aria-label="More" onClick={(e) => rowMenu(e, r)}>
@@ -774,14 +782,14 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
             {r.clips.length > 1 && (
               <div className="vo-clip">
                 <span className="muted">all {r.clips.length} takes:</span>
-                <button disabled={busy} onClick={() => replaceClips(r.clips)}>Replace all…</button>
+                <button disabled={busy} onClick={() => replaceClips(takesOf(r))}>Replace all…</button>
                 {r.clips.some((c) => edited.has(c)) && (
                   <button onClick={() => revertClips(r.clips.filter((c) => edited.has(c)))}>Undo all</button>
                 )}
               </div>
             )}
             {r.clips.map((c) => {
-              const takeDrop = JSON.stringify([c]);
+              const takeDrop = JSON.stringify(takesOf(r, [c]));
               const st = edited.get(c);
               return (
                 <div key={c} className={"vo-clip" + (dropOver === "c:" + takeDrop ? " drop" : "")} {...{ [DROP_ATTR]: takeDrop }}>
@@ -789,8 +797,8 @@ export default function Voicelines({ active, epoch }: { active: boolean; epoch: 
                   <code title={c}>{c.split("/").slice(-2).join("/")}</code>
                   {st === false && <span className="tag warn">replaced</span>}
                   {st === true && <span className="tag muted-tag">muted</span>}
-                  <button disabled={busy} onClick={() => replaceClips([c])}>Replace…</button>
-                  {st !== true && <button disabled={busy} onClick={() => muteClips([c], true)}>Mute</button>}
+                  <button disabled={busy} onClick={() => replaceClips(takesOf(r, [c]))}>Replace…</button>
+                  {st !== true && <button disabled={busy} onClick={() => muteClips(takesOf(r, [c]), true)}>Mute</button>}
                   {st !== undefined && <button onClick={() => revertClips([c])}>Undo</button>}
                   <button onClick={() => saveClip(c)}>Save mp3</button>
                 </div>

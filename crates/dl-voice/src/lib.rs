@@ -19,7 +19,7 @@ mod testdata;
 pub mod testdata;
 pub use audio::{clip_mp3, load_audio, mint_clip, mint_silent, prepare, silent_mp3, Prepared};
 pub use events::{update_durations, EventsMap, Rebuilt};
-pub use page::{AlsoTouched, Touched, VoiceInfo, VoicePage};
+pub use page::{AlsoTouched, LineTakes, Touched, VoiceInfo, VoicePage};
 pub use plan::{mint_plan, mint_silence, Minted, NewClips};
 
 use std::collections::BTreeMap;
