@@ -73,14 +73,15 @@ async function twice(effect) {
   globalThis.window ??= { HTMLIFrameElement: class {} };
   globalThis.document ??= { nodeType: 9, activeElement: null, body: null, addEventListener() {}, removeEventListener() {} };
   const root = createRoot({ nodeType: 1, tagName: "DIV", ownerDocument: document, textContent: "", addEventListener() {}, removeEventListener() {} });
+  // `act` returns when the render and its effects have run, however busy the machine is.
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const quiet = console.error;
   console.error = () => {};
   for (const note of [1, 2]) {
-    root.render(React.createElement(Catch, null, React.createElement(Note, { note })));
-    await new Promise((r) => setTimeout(r, 30));
+    await React.act(async () => root.render(React.createElement(Catch, null, React.createElement(Note, { note }))));
   }
+  await React.act(async () => root.unmount());
   console.error = quiet;
-  root.unmount();
   return broke;
 }
 

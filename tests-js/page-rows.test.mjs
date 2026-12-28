@@ -36,9 +36,9 @@ const { createRoot } = (await import("react-dom/client")).default;
 const { stateText, useJobs } = await import("../src/lib/jobs.ts");
 const { useSaidHere } = await import("../src/lib/saidHere.ts");
 
-const settle = async () => {
-  for (let i = 0; i < 20; i++) await new Promise((r) => later(r, 1));
-};
+// `act` returns when what `f` set off has been drawn and its effects have run: no clock to lose against.
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const act = (f) => React.act(async () => void (await f()));
 let strip = [];
 let said;
 const Strip = () => ((strip = useJobs().filter((j) => j.state !== "running").map(stateText)), null);
@@ -52,16 +52,14 @@ async function page() {
   ahead += 60_000;
   const root = createRoot({ ...on, nodeType: 1, tagName: "DIV", ownerDocument: document, textContent: "" });
   const show = async (onScreen) => {
-    root.render([React.createElement(Strip, { key: 1 }), React.createElement(Page, { key: 2, onScreen })]);
-    await settle();
+    await act(() => root.render([React.createElement(Strip, { key: 1 }), React.createElement(Page, { key: 2, onScreen })]));
   };
   await show(true);
-  return { show, end: async () => (root.unmount(), await settle()) };
+  return { show, end: () => act(() => root.unmount()) };
 }
 const job = async (kind, outcome) => {
-  tell({ id: ++id, kind, done: 0, total: 5, item: "", over: false });
-  if (outcome) tell({ id, kind, done: 0, total: 5, item: "", over: true, outcome });
-  await settle();
+  await act(() => tell({ id: ++id, kind, done: 0, total: 5, item: "", over: false }));
+  if (outcome) await act(() => tell({ id, kind, done: 0, total: 5, item: "", over: true, outcome }));
 };
 
 for (const first of ["event", "answer"])
@@ -77,10 +75,7 @@ for (const first of ["event", "answer"])
         const event = () => tell({ id, kind: "recolor", done: 0, total: 5, item: "", over: true, outcome });
         const steps = [event, () => said.ended("recolor", error)];
         if (first === "answer") steps.reverse();
-        for (const step of steps) {
-          step();
-          await settle();
-        }
+        for (const step of steps) await act(step);
         assert.deepEqual(strip, onScreen ? [] : [row]);
         await p.show(true);
         assert.deepEqual(strip, []);
@@ -92,9 +87,8 @@ test("a message taken off the page unread leaves the row in the strip", async ()
   const p = await page();
   await p.show(false);
   await job("voice_mute", "failed");
-  said.ended("voice_mute", "no");
-  await settle();
-  said.forget("voice_mute");
+  await act(() => said.ended("voice_mute", "no"));
+  await act(() => said.forget("voice_mute"));
   await p.show(true);
   assert.deepEqual(strip, ["Mute voicelines failed: no"]);
   await p.end();
