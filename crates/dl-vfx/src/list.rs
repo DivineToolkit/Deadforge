@@ -3,6 +3,7 @@
 use s2_vpk::{Layers, Origin, VpkArchive, VpkEntry};
 use serde::Serialize;
 
+use crate::owner::Owners;
 use crate::scan_vpcf;
 
 /// Among the chosen heroes: every effect of the game.
@@ -14,7 +15,7 @@ pub struct VfxFile {
     pub size: u64,
     /// `mod` (in the opened VPK) or `game` (only the game VPK has it).
     pub origin: String,
-    /// Hero this particle belongs to, judged from its folder or file name.
+    /// The hero listed that this particle belongs to.
     pub hero: Option<String>,
     /// Colors found. Only counted for the opened VPK's own files; `None` for game files.
     pub colors: Option<usize>,
@@ -25,11 +26,11 @@ pub struct VfxFile {
 }
 
 impl VfxFile {
-    /// An effect that only an edit holds: `read` is its file, `named` the path that tells its hero.
-    pub fn of_edit(path: &str, named: &str, read: Result<Vec<u8>, String>, heroes: &[String]) -> VfxFile {
+    /// An effect that only an edit holds, of one of `heroes`: `read` is its file.
+    pub fn of_edit(path: &str, owners: &Owners, read: Result<Vec<u8>, String>, heroes: &[String]) -> VfxFile {
         let size = read.as_ref().map_or(0, |b| b.len() as u64);
         let (colors, error) = colors_in(read);
-        VfxFile { path: path.to_owned(), size, origin: Origin::Mod.as_str().into(), hero: hero_of(named, heroes), colors, error, only_edit: true }
+        VfxFile { path: path.to_owned(), size, origin: Origin::Mod.as_str().into(), hero: owners.among(path, heroes), colors, error, only_edit: true }
     }
 }
 
@@ -38,14 +39,6 @@ fn colors_in(read: Result<Vec<u8>, String>) -> (Option<usize>, Option<String>) {
         Ok(slots) => (Some(slots.len()), None),
         Err(e) => (None, Some(e)),
     }
-}
-
-/// A folder named after the hero, or a file name that starts with `<hero>_`.
-fn hero_of(path: &str, heroes: &[String]) -> Option<String> {
-    let lower = path.to_lowercase();
-    let mut parts: Vec<&str> = lower.split('/').collect();
-    let file = parts.pop().unwrap_or("");
-    heroes.iter().find(|h| parts.iter().any(|s| s == h) || file.starts_with(&format!("{h}_"))).cloned()
 }
 
 /// The opened VPK, with what in it is the creator's own told from what is the game's.
@@ -87,12 +80,12 @@ impl<'a> Opened<'a> {
     }
 
     /// The creator's effects with their colours counted; of the game's only names, those of `heroes`, when asked for.
-    pub fn effects(&self, heroes: &[String], include_game: bool) -> Vec<VfxFile> {
+    pub fn effects(&self, heroes: &[String], owners: &Owners, include_game: bool) -> Vec<VfxFile> {
         let every = self.whole_game() && heroes.iter().any(|h| h == EVERY_EFFECT);
         let games = include_game || self.whole_game();
         let row = |(origin, e): (Origin, VpkEntry<'_>)| {
             let mine = matches!(origin, Origin::Mod) && !self.as_game(&e);
-            let hero = hero_of(e.path(), heroes);
+            let hero = owners.among(e.path(), heroes);
             if !mine && !(games && hero.is_some()) && !every {
                 return None;
             }

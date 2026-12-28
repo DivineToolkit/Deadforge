@@ -1,0 +1,36 @@
+{
+  "names": { "cap": "Cap", "cap_again": "Cap", "genericperson": "Person", "hat": "Top Hat", "mole": "Mo & Dig", "test_hero": "Tryout" },
+  "old": { "bonnet": "hat", "generic": "genericperson" },
+  "abilities": [
+    { "heroes": ["hat"], "effects": ["particles/weapon_fx/tracers/hat_shared.vpcf_c", "particles/weapons/a.vpcf_c", "particles/weapons/both.vpcf_c", "particles/abilities/cap/lent.vpcf_c"] },
+    { "heroes": ["cap"], "effects": ["particles/weapons/both.vpcf_c", "particles/weapons/c.vpcf_c", "particles/weapon_fx/tracers/hat_shared.vpcf_c"] },
+    { "heroes": ["cap_again"], "effects": ["particles/weapons/c.vpcf_c"] },
+    { "heroes": ["hat"], "effects": ["particles/weapons/both.vpcf_c"] },
+    { "heroes": ["test_hero"], "effects": ["particles/weapons/t.vpcf_c"] },
+    { "heroes": [], "effects": ["particles/items/i.vpcf_c"] }
+  ],
+  "of": {
+    "particles/abilities/hat/a.vpcf_c": "Top Hat",
+    "particles/abilities/hat_v2/a.vpcf_c": "Top Hat",
+    "particles/abilities/top_hat/a.vpcf_c": "Top Hat",
+    "particles/abilities/bonnet/a.vpcf_c": "Top Hat",
+    "particles/abilities/mo_dig/a.vpcf_c": "Mo & Dig",
+    "particles/abilities/cap/lent.vpcf_c": "Cap",
+    "particles/weapons/a.vpcf_c": "Top Hat",
+    "particles/weapons/both.vpcf_c": null,
+    "particles/weapons/c.vpcf_c": "Cap",
+    "particles/weapons/t.vpcf_c": null,
+    "particles/items/i.vpcf_c": null,
+    "particles/generic/a.vpcf_c": null,
+    "particles/abilities/test_hero/a.vpcf_c": null,
+    "particles/hats/a.vpcf_c": null,
+    "particles/abilities/hat_spin.vpcf_c": "Top Hat",
+    "particles/abilities/generic_spin.vpcf_c": null,
+    "particles/abilities/hat.vpcf_c": null,
+    "particles/weapon_fx/tracers/bonnet_shot.vpcf_c": "Top Hat",
+    "particles/weapon_fx/tracers/hat_shared.vpcf_c": null,
+    "particles/event/hat_of_ice.vpcf_c": null,
+    "particles/deadforge/bonnet_glow_1/a.vpcf_c": "Top Hat",
+    "particles/deadforge/glow_cap_1/a.vpcf_c": null
+  }
+}

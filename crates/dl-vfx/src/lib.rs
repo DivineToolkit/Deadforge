@@ -6,6 +6,7 @@ mod adapter;
 mod error;
 pub mod heat;
 pub mod list;
+pub mod owner;
 mod particle;
 pub use adapter::{data_json, raw_json, to_json, PARALLEL_MAX_HEAP};
 pub use error::VfxError;

@@ -71,6 +71,15 @@ pub fn name_bytes(l: &Layers, path: &str) -> Option<Vec<u8>> {
     l.read(path).ok().or_else(|| std::fs::read(citadel(l)?.join(path)).ok())
 }
 
+/// The game's own English names of the heroes by code name, whatever the mod calls them.
+pub fn game_names(l: &Layers) -> BTreeMap<String, String> {
+    let path = format!("{}{}", folder(), dl_data::newest().paths.localization.hero_names_english);
+    let game = if l.opened_game() { Some(l.top()) } else { l.base() };
+    let packed = game.and_then(|g| g.read(g.get(&path)?).ok());
+    let file = packed.or_else(|| std::fs::read(citadel(l)?.join(&path)).ok());
+    file.map(|b| names_in(&b)).unwrap_or_default()
+}
+
 /// The English name file as it is now.
 pub fn english_names(v: &View) -> Option<Vec<u8>> {
     let path = name_files(v.layers()).into_iter().find(|p| p.ends_with("_english.txt"))?;

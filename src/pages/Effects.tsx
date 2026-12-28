@@ -20,7 +20,7 @@ import EffectTree from "../effects/EffectTree";
 import EffectUse from "../effects/EffectUse";
 import type { Fit } from "../effects/fit";
 import { lacksDrawing, madeAlike, nothingSeen, nothingTogether, shownMembers, verdict, type EffectInfo, type JointInfo, type Vec3 } from "../effects/info";
-import { effectFiles, effectName, realHeroes, type EffectFile } from "../effects/list";
+import { effectFiles, effectHeroes, effectName, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
 import { MOST_HOMES, goneText, isGone, homesFor, Opening, sameAt, wayBack, wayIn, without, type At } from "../effects/opening";
@@ -262,21 +262,8 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
 
   useEffect(() => {
     if (!list) return void setFiles([]);
-    const heroOf = (folder: string) => {
-      // A copy has the name of its effect as a folder.
-      for (const part of folder.startsWith("deadforge/") ? [folder.split("/").pop()!.split("_")[0]] : folder.split("/")) {
-        // Shared effects, not the hero of that code name.
-        if (part === "generic") continue;
-        const name = names[heroCode(part, names)];
-        if (name) return name;
-      }
-    };
-    // An effect only one hero's abilities name is that hero's, whatever its folder.
-    const owners = new Map<string, string | null>();
-    for (const a of abilities)
-      for (const h of a.heroes)
-        for (const p of a.effects) owners.set(p, names[h] && (owners.get(p) ?? names[h]) === names[h] && owners.get(p) !== null ? names[h] : null);
-    setFiles(effectFiles(list, heroOf, (path) => owners.get(path) ?? undefined));
+    const { heroOf, ownerOf } = effectHeroes(names, abilities, heroCode);
+    setFiles(effectFiles(list, heroOf, ownerOf));
   }, [list, names, abilities]);
 
   // An edit may change how what is near it plays, and another mod anything.

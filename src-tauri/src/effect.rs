@@ -172,9 +172,11 @@ const STANDS_IN: &str = "It plays on a hero, and nobody chose one: this one stan
 const NO_HERO: &str = "In the game it plays on a creature, a thing or a part of the map, and a hero stands in for that.";
 
 /// The older code names that files still go by, with those of today; the page has them too.
+pub(super) static OLD_HEROES: LazyLock<HashMap<String, String>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../src/lib/oldHeroes.json")).unwrap_or_default());
+
 fn renamed(folder: &str) -> &str {
-    static OLD: LazyLock<HashMap<String, String>> = LazyLock::new(|| serde_json::from_str(include_str!("../../src/lib/oldHeroes.json")).unwrap_or_default());
-    OLD.get(folder).map_or(folder, String::as_str)
+    OLD_HEROES.get(folder).map_or(folder, String::as_str)
 }
 
 /// What the hero who stands there leaves open, whoever chose it.
@@ -450,8 +452,8 @@ pub struct Ability {
     /// The name players know, from the game's English text.
     name: Option<String>,
     /// Code names of the heroes that have it; none for an item.
-    heroes: Vec<String>,
-    effects: Vec<String>,
+    pub(super) heroes: Vec<String>,
+    pub(super) effects: Vec<String>,
 }
 
 #[tauri::command(async)]

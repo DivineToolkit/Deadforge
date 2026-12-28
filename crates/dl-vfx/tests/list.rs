@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use dl_vfx::list::{Opened, VfxFile};
+use dl_vfx::owner::Owners;
 use s2_kv3::{Compression, Document, Header, Node, Val, Version, WireType};
 use s2_particle::Format;
 use s2_resource::{FourCC, ResourceBuf};
@@ -47,6 +48,10 @@ fn effect(red: i64) -> Vec<u8> {
     buf.encode()
 }
 
+fn owners() -> Owners {
+    Owners::new([("abrams", "Abrams"), ("haze", "Haze")].map(|(c, n)| (c.into(), n.into())).into(), Default::default())
+}
+
 fn named(heroes: &[&str]) -> Vec<String> {
     heroes.iter().map(|h| h.to_string()).collect()
 }
@@ -79,10 +84,10 @@ fn a_mod_lists_its_own_effects_and_the_games_of_its_heroes() {
     assert_eq!(o.heroes(None, &named(&["abrams"]), &known), ["abrams"]);
     let bad = ("particles/bad.vpcf_c", "mod", None, None);
     let mine = ("particles/mine.vpcf_c", "mod", None, Some(1));
-    let all = o.effects(&heroes, true);
+    let all = o.effects(&heroes, &owners(), true);
     assert_eq!(short(&all), [(HAZE, "game", Some("haze"), None), bad, mine]);
     assert!(all.iter().all(|f| f.error.is_some() == (f.path == bad.0) && !f.only_edit));
-    assert_eq!(short(&o.effects(&heroes, false)), [bad, mine]);
+    assert_eq!(short(&o.effects(&heroes, &owners(), false)), [bad, mine]);
 }
 
 #[test]
@@ -94,18 +99,18 @@ fn a_copy_of_the_games_pak_has_only_what_differs_as_the_creators() {
     let o = Opened::new(&layers);
     assert!(o.whole_game());
     assert_eq!(o.own_paths().collect::<Vec<_>>(), [HAZE]);
-    assert_eq!(short(&o.effects(&[], false)), [(HAZE, "mod", None, Some(1))]);
+    assert_eq!(short(&o.effects(&[], &owners(), false)), [(HAZE, "mod", None, Some(1))]);
     let every = o.heroes(Some(named(&["*"])), &[], &[]);
-    let all = o.effects(&every, false);
+    let all = o.effects(&every, &owners(), false);
     assert_eq!(short(&all), [(HAZE, "mod", None, Some(1)), (ABRAMS, "game", None, None), ("particles/hazel.vpcf_c", "game", None, None)]);
 }
 
 #[test]
 fn an_effect_that_only_an_edit_holds_is_the_mods() {
     let heroes = named(&["haze"]);
-    let f = VfxFile::of_edit("particles/own/haze_x/1.vpcf_c", "particles/own/haze_x", Ok(effect(5)), &heroes);
+    let f = VfxFile::of_edit("particles/deadforge/haze_x/1.vpcf_c", &owners(), Ok(effect(5)), &heroes);
     assert_eq!((f.origin.as_str(), f.hero.as_deref(), f.colors, f.only_edit), ("mod", Some("haze"), Some(1), true));
     assert_eq!(f.size, effect(5).len() as u64);
-    let gone = VfxFile::of_edit("a.vpcf_c", "a.vpcf_c", Err("gone".into()), &heroes);
+    let gone = VfxFile::of_edit("a.vpcf_c", &owners(), Err("gone".into()), &heroes);
     assert_eq!((gone.size, gone.colors, gone.error.as_deref()), (0, None, Some("gone")));
 }

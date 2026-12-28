@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use dl_vfx::list::{Opened, VfxFile};
+use dl_vfx::owner::Owners;
 use dl_voice::VoiceIndex;
 use s2_vpk::Layers;
 use serde::Serialize;
@@ -11,7 +12,7 @@ use tauri::{AppHandle, Manager, Runtime, State};
 use super::error::AppError;
 use super::jobs::{self, run_blocking};
 use super::particle_edit::Recolor;
-use super::{effect_edit, held, keep_voices, open_archive, particle_edit, playable, put, view_of, AppState, Voices};
+use super::{effect, held, keep_voices, open_archive, particle_edit, playable, put, view_of, AppState, Voices};
 
 /// The kind of the jobs here.
 const RECOLOR: &str = "recolor";
@@ -70,6 +71,16 @@ fn known_heroes(state: &State<AppState>, layers: &Arc<Layers>) -> Vec<String> {
     }
 }
 
+/// Whose effects are whose, in the open game.
+fn owners(state: &State<AppState>, layers: &Layers) -> Owners {
+    let mut owners = Owners::new(dl_heroes::names::game_names(layers), effect::OLD_HEROES.clone());
+    // Without the scripts the folders still tell.
+    for a in effect::effect_abilities(state.clone()).unwrap_or_default() {
+        owners.ability(&a.heroes, &a.effects);
+    }
+    owners
+}
+
 /// Particle files for the VFX tab: the opened (custom) VPK's own and copies made in the effect editor, each already scanned for
 /// colors, so the tab fills itself. `include_game` adds the game's particles of the mod's
 /// hero(es) (or of `heroes`, when the user picked them). Over the game's own archive no hero is
@@ -83,16 +94,16 @@ fn list(state: &State<AppState>, include_game: bool, heroes: Option<Vec<String>>
     let layers = open_archive(state)?;
     let known = known_heroes(state, &layers);
     let opened = Opened::new(&layers);
-    let detected = dl_voice::detect_heroes(opened.own_paths(), &known);
+    let owners = owners(state, &layers);
+    let mut detected = dl_voice::detect_heroes(opened.own_paths(), &known);
+    detected.extend(opened.own_paths().filter(|p| p.ends_with(".vpcf_c")).filter_map(|p| owners.among(p, &known)));
+    detected.sort_unstable();
+    detected.dedup();
     let heroes = opened.heroes(heroes, &detected, &known);
-    let mut files = opened.effects(&heroes, include_game);
+    let mut files = opened.effects(&heroes, &owners, include_game);
     let (_, now, edits) = state.now()?;
     let v = view_of(now.clone(), &edits);
-    files.extend(edits.vfx_edits.keys().filter(|p| !now.contains(p)).map(|p| {
-        // The folder of a copy has the name of the effect that starts it.
-        let named = if p.starts_with(effect_edit::OWN) { p.rsplit_once('/').map_or(p.as_str(), |(dir, _)| dir) } else { p };
-        VfxFile::of_edit(p, named, particle_edit::before_look(&v, p, &edits), &heroes)
-    }));
+    files.extend(edits.vfx_edits.keys().filter(|p| !now.contains(p)).map(|p| VfxFile::of_edit(p, &owners, particle_edit::before_look(&v, p, &edits), &heroes)));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(VfxList { heroes, detected, whole_game: opened.whole_game(), all_heroes: playable(state, known), files })
 }
@@ -169,6 +180,7 @@ pub(crate) async fn vfx_revert<R: Runtime>(app: AppHandle<R>, paths: Option<Vec<
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
     use std::ops::ControlFlow;
     use std::sync::Mutex;
 
@@ -288,6 +300,83 @@ mod tests {
         let rows = h.call("vfx_apply", json!({ "paths": [HAT, HAT], "recolor": green() })).ok().clone();
         assert_eq!((&rows[0], &rows[0]["error"]), (&rows[1], &Value::Null));
         assert_eq!(changed(&h), [HAT]);
+    }
+
+    /// The paths `vfx_list` gives for one hero.
+    fn listed(h: &Harness, hero: &str) -> BTreeSet<String> {
+        let list = h.call("vfx_list", json!({ "includeGame": true, "heroes": [hero] })).ok().clone();
+        list["files"].as_array().unwrap().iter().filter(|f| f["origin"] == "game").map(|f| f["path"].as_str().unwrap().to_owned()).collect()
+    }
+
+    #[test]
+    fn a_hero_has_the_effects_in_the_folder_of_the_name_players_know() {
+        use s2_kv3::{Compression, Document, Guid, Header, Node, Value as V, Version};
+        let object = |m: Vec<(&str, V)>| V::Object(m.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+        let file = |v: V| {
+            let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+            let mut buf = s2_resource::ResourceBuf::new(0);
+            buf.push(s2_resource::FourCC::DATA, Document::new(header, Node::from_value(&v, Version::V5).unwrap()).encode().unwrap()).unwrap();
+            buf.encode()
+        };
+        let hero = |ability: &str| object(vec![("m_mapBoundAbilities", object(vec![("ESlot_Signature_1", V::String(ability.into()))]))]);
+        let heroes = file(object(vec![("hero_atlas", hero("charge")), ("hero_haze", hero("smoke"))]));
+        let charge = object(vec![("m_strParticle", V::String("particles/weapons/shot.vpcf".into()))]);
+        let paths = &dl_data::newest().paths;
+        let voice = |h: &str| format!("soundevents/vo/generated_vo_hero_{h}.vsndevts_c");
+        let (abrams, bull, shot, smoke) =
+            ("particles/abilities/abrams/a.vpcf_c", "particles/abilities/bull/b.vpcf_c", "particles/weapons/shot.vpcf_c", "particles/abilities/haze/s.vpcf_c");
+        let line = |h: &str| file(object(vec![("line", object(vec![("context_name", V::String(format!("hero_{h}")))]))]));
+        let mut files: Vec<_> = [abrams, bull, shot, smoke].map(|p| (p.to_owned(), effect([200, 40, 0]))).into();
+        files.extend([(paths.scripts.heroes.clone(), heroes), (paths.scripts.abilities.clone(), file(object(vec![("charge", charge)])))]);
+        files.extend(["atlas", "haze"].map(|h| (voice(h), line(h))));
+        let f = Files::new();
+        f.game(files);
+        let dir = f.citadel().join(&paths.localization.hero_names);
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = "\"lang\"\n{\n\"Tokens\"\n{\n\"hero_atlas:n\" \"Abrams\"\n\"hero_haze:n\" \"Haze\"\n}\n}\n";
+        std::fs::write(dir.join(&paths.localization.hero_names_english), names).unwrap();
+        let h = Harness::new();
+        let own = f.0.join("mods").join("one_dir.vpk");
+        s2_vpk::write_vpk(&own, &[(abrams.to_owned(), effect([0, 0, 200]))]).unwrap();
+        open(&h, &f, &own);
+        assert_eq!(listed(&h, "atlas"), [bull, shot].map(String::from).into());
+        assert_eq!(listed(&h, "haze"), [smoke.to_owned()].into());
+        let found = h.call("vfx_list", json!({ "includeGame": false, "heroes": null })).ok().clone();
+        assert_eq!((&found["detected"], &found["files"][0]["hero"]), (&json!(["atlas"]), &json!("atlas")));
+    }
+
+    /// Every hero has the same effects here as on the Effects page. `DF_GAME`: another archive than the installed one.
+    #[test]
+    #[ignore = "reads the installed game; needs node"]
+    fn every_hero_has_the_effects_the_effects_page_lists() {
+        let pak =
+            std::env::var_os("DF_GAME").map_or_else(|| s2_testkit::Corpus::open().expect("the game install was not found").install().game_vpk(), Into::into);
+        let f = Files::new();
+        let h = Harness::new();
+        h.call("open_vpk", json!({ "path": f.a_mod("one_dir.vpk"), "gamePath": pak })).ok();
+        let names = h.call("hero_names", json!({})).ok().clone();
+        let answers = json!({ "names": names, "abilities": h.call("effect_abilities", json!({})).ok(), "list": h.call("effect_list", json!({})).ok() });
+        let file = f.0.join("answers.json");
+        std::fs::write(&file, answers.to_string()).unwrap();
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests-js/effect-heroes.mjs");
+        let node = std::process::Command::new("node").arg("--experimental-strip-types").arg(script).arg(&file).output().unwrap();
+        assert!(node.status.success(), "{}", String::from_utf8_lossy(&node.stderr));
+        let of: BTreeMap<String, String> = serde_json::from_slice(&node.stdout).unwrap();
+        let there = h.call("vfx_list", json!({ "includeGame": true, "heroes": [] })).ok()["all_heroes"].clone();
+        let there: BTreeSet<String> = serde_json::from_value(there).unwrap();
+        let mut wrong = Vec::new();
+        for hero in &there {
+            let name = names[hero].as_str().unwrap_or(hero);
+            let (here, page) = (listed(&h, hero), of.iter().filter(|(_, n)| *n == name).map(|(p, _)| p.clone()).collect::<BTreeSet<_>>());
+            eprintln!("{hero} ({name}): recolor {}, effects page {}", here.len(), page.len());
+            if here != page || page.is_empty() {
+                wrong.push((hero, here.symmetric_difference(&page).cloned().collect::<Vec<_>>()));
+            }
+        }
+        let shown: BTreeSet<String> = crate::select::hero_codes(&h.state());
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        assert_eq!(there, shown, "heroes the select screen has");
+        assert!(there.len() > 30, "{}", there.len());
     }
 
     #[test]
