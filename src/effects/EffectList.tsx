@@ -1,7 +1,8 @@
 // The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LayoutGrid, Loader2, Plus } from "lucide-react";
 import { abilityLabels, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
+import { countGrades, GRADES, type Grade, type Grades } from "./grades";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
 
 const ROW = 42;
@@ -23,17 +24,23 @@ type Props = {
   abilities: Ability[];
   /** Heroes' code names to the names players know. */
   heroes: Record<string, string>;
+  grades: Grades;
+  /** Begins to grade every effect, or goes on; null while it is not known what starts them. */
+  grade: (() => void) | null;
   /** Opens the library of emitters. */
   library: () => void;
   /** Begins an effect from nothing. */
   make: () => void;
 };
 
-export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, read, abilities, heroes, library, make }: Props) {
+export default function EffectList({ files, picked, onPick, search, setSearch, known, indexFault, read, abilities, heroes, grades, grade, library, make }: Props) {
   const [hero, setHero] = useState("");
   const [ability, setAbility] = useState("");
   const [kind, setKind] = useState<Kind | "">("");
   const [plays, setPlays] = useState<Plays | "">("");
+  const [graded, setGraded] = useState<Grade | "">("");
+  useSyncExternalStore(grades.subscribe, () => grades.step);
+  const gradeOf = grades.of;
   const [onlyMod, setOnlyMod] = useState(false);
   /** The developers' tries and what the game gives no name are listed too. */
   const [internal, setInternal] = useState(false);
@@ -61,13 +68,15 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
     const one = offered.find((a) => a.code === ability);
     // An ability may start effects of another hero's folder.
     const narrow = { hero: one ? undefined : hero || undefined, paths: one && new Set(one.effects), kind: kind || undefined, plays: plays || undefined };
-    return filterEffects(listed, search, mine, narrow, known);
-  }, [listed, search, mine, offered, ability, hero, kind, plays, known]);
+    const all = filterEffects(listed, search, mine, narrow, known);
+    return graded ? all.filter((f) => gradeOf.get(f.path) === graded) : all;
+  }, [listed, search, mine, offered, ability, hero, kind, plays, known, graded, gradeOf]);
+  const counts = useMemo(() => countGrades(files.map((f) => f.path), gradeOf), [files, gradeOf]);
   const from = useMemo(() => {
     const one = offered.find((a) => a.code === ability);
     return one && abilities.filter((a) => a.code === one.code || (!!a.name && a.name === one.name)).map((a) => a.code);
   }, [offered, abilities, ability]);
-  const isNarrow = !!(hero || ability || kind || plays);
+  const isNarrow = !!(hero || ability || kind || plays || graded);
   const at = cursor ?? picked;
 
   useLayoutEffect(() => {
@@ -78,7 +87,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);
   // Another search starts at its first result.
-  useEffect(() => void box.current?.scrollTo({ top: 0 }), [search, mine, hero, ability, kind, plays]);
+  useEffect(() => void box.current?.scrollTo({ top: 0 }), [search, mine, hero, ability, kind, plays, graded]);
 
   // An effect opened from elsewhere, such as the one of the last time, is brought into view.
   const mineNow = useRef<string | null>(null);
@@ -156,7 +165,26 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
           <option value="partly">Some parts missing</option>
           <option value="nothing">Nothing to see yet</option>
         </select>
+        {counts.all > 0 && (
+          <select className="efx-grade" aria-label="How alike the game it plays" title="How the whole effect plays, with everything it starts" value={graded} onChange={(e) => setGraded(e.target.value as Grade | "")}>
+            <option value="">Any grade</option>
+            {(Object.keys(GRADES) as Grade[]).map((g) => (
+              <option key={g} value={g}>
+                {GRADES[g]} ({counts[g].toLocaleString("en")})
+              </option>
+            ))}
+          </select>
+        )}
       </div>
+      {counts.all < files.length && (
+        <div className="efx-count muted small">
+          {counts.all > 0 && <span>{`${counts.all.toLocaleString("en")} of ${files.length.toLocaleString("en")} graded`}</span>}
+          <button className="chip" disabled={!grade} title="Plays the first seconds of every effect once, those that may be exact first. It takes some minutes, and you can go on working. The grades last until the app closes." onClick={() => (grades.isRunning ? grades.stop() : grade!())}>
+            {grades.isRunning ? "Stop grading" : counts.all ? "Go on grading" : "Grade every effect"}
+          </button>
+        </div>
+      )}
+      {grades.fault && <p className="efx-none small vfx-err">The effects could not be graded: {grades.fault}</p>}
       {indexFault && <p className="efx-none small vfx-err">{indexFault}</p>}
       <div className="efx-count muted small">
         <span>{found.length === files.length ? `${files.length.toLocaleString("en")} effects` : `${found.length.toLocaleString("en")} of ${files.length.toLocaleString("en")} effects`}</span>
@@ -173,6 +201,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
               setAbility("");
               setKind("");
               setPlays("");
+              setGraded("");
             }}
           >
             Clear filters

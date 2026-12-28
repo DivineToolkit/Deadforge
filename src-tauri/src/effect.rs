@@ -270,17 +270,71 @@ pub fn effect_open_together(
     part: Vec<usize>,
     state: State<AppState>,
 ) -> Result<Opened<JointInfo>, String> {
-    play(&state, || {
-        let r = ready(&state, inexact)?;
-        let (free, (mut hero, body)) = (hero.is_none(), self::hero(&state, &r.files, hero.as_deref(), by.as_ref()).unzip());
-        let open = |on: Option<&Body>| Joint::open_part(&path, &part, r.files.clone(), r.tables.clone(), r.why.clone(), Role { by: by.as_ref(), on });
-        let mut joint = open(body.flatten().as_ref())?;
-        if let Some((other, body)) = (free && hero.is_none() && joint.wants_hero()).then(|| stand_in(&state, &r.files, &path)).flatten() {
-            joint = open(Some(&body))?;
-            hero = Some(other);
+    play(&state, || together(&state, &ready(&state, inexact)?, &path, &part, by.as_ref(), hero.as_deref()))
+}
+
+/// The effect with everything it starts, on `hero` or on the one it takes by itself.
+fn together(
+    state: &AppState,
+    r: &Ready,
+    path: &str,
+    part: &[usize],
+    by: Option<&driving::Use>,
+    hero: Option<&str>,
+) -> Result<(Option<Session>, Option<OnHero>, JointInfo), String> {
+    let (free, (mut hero, body)) = (hero.is_none(), self::hero(state, &r.files, hero, by).unzip());
+    let open = |on: Option<&Body>| Joint::open_part(path, part, r.files.clone(), r.tables.clone(), r.why.clone(), Role { by, on });
+    let mut joint = open(body.flatten().as_ref())?;
+    if let Some((other, body)) = (free && hero.is_none() && joint.wants_hero()).then(|| stand_in(state, &r.files, path)).flatten() {
+        joint = open(Some(&body))?;
+        hero = Some(other);
+    }
+    joint.info.system.extend(wrong_hero(path, by, hero.as_ref(), joint.info.on_hero).map(str::to_owned));
+    Ok((joint.play()?, hero, joint.info))
+}
+
+/// An effect to look at, and those that may start it: it plays inside the first that does.
+#[derive(Deserialize)]
+pub struct ToLook {
+    path: String,
+    homes: Vec<String>,
+}
+
+/// Plays the first seconds of each with everything it starts, beside what plays, and says what differs from the game.
+/// `None` for one that does not open.
+#[tauri::command(async)]
+pub fn effect_look_at(all: Vec<ToLook>, state: State<AppState>) -> Result<Vec<Option<JointInfo>>, String> {
+    let r = ready(&state, false)?;
+    let scripts = scripts(&state)?;
+    let look = |one: &ToLook| {
+        let place = |home: &str| place_of(&dl_effect::tree(home, &*r.files).ok()?, &one.path);
+        let (root, part) = one.homes.iter().find_map(|h| Some((h.as_str(), place(h)?))).unwrap_or((&one.path, Vec::new()));
+        let by = driving::uses(scripts.iter(), root).into_iter().next();
+        let mut info = together(&state, &r, root, &part, by.as_ref(), None).ok()?.2;
+        info.members.iter_mut().flat_map(|m| &mut m.lists).flat_map(|l| &mut l.parts).for_each(|p| p.settings.clear());
+        Some(info)
+    };
+    // The rest of the computer stays usable.
+    let threads = std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).clamp(1, 6));
+    let (next, out) = (AtomicU32::new(0), Mutex::new(all.iter().map(|_| None).collect::<Vec<_>>()));
+    std::thread::scope(|s| {
+        for _ in 0..threads.min(all.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed) as usize;
+                let Some(one) = all.get(i) else { break };
+                let info = look(one);
+                held(&out)[i] = info;
+            });
         }
-        joint.info.system.extend(wrong_hero(&path, by.as_ref(), hero.as_ref(), joint.info.on_hero).map(str::to_owned));
-        Ok((joint.play()?, hero, joint.info))
+    });
+    Ok(out.into_inner().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Where the effect plays `path` before it is told to end.
+fn place_of(root: &Node, path: &str) -> Option<Vec<usize>> {
+    root.children.iter().enumerate().filter(|(_, c)| c.at.found && !c.at.disabled && !c.at.end_cap).find_map(|(i, c)| {
+        let below = if c.at.path == path { Vec::new() } else { place_of(c, path)? };
+        Some([vec![i], below].concat())
     })
 }
 

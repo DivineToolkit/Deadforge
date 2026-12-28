@@ -25,6 +25,8 @@ export const openTogether = (path: string, inexact: boolean, by: Use | null, her
 export const fetchModel = (path: string) => call<ArrayBuffer>("model_thumb_glb", { path });
 /** Beside the effect that plays, for a small picture; it lasts until the next one. */
 export const openStill = (path: string) => call<EffectInfo>("effect_open_still", { path });
+/** What differs from the game in each, played with everything it starts inside the first of `homes` that starts it. Null: it does not open. */
+export const lookAt = (all: { path: string; homes: string[] }[]) => call<(JointInfo | null)[]>("effect_look_at", { all });
 export const closeEffect = (session: number) => call<void>("effect_close", { session });
 /** Where an effect is looked at from, in the game's space; `wide`: how far it sees to a side and up, one unit ahead. */
 export type Camera = { eye: Vec3; forward: Vec3; up: Vec3; wide: [number, number] };

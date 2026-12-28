@@ -1016,6 +1016,7 @@ export type TextureUse = {
   by: [number, number, number, number, number, number, number];
   seeds: [number, number, number, number, number, number, number, number, number, number];
 };
+export type ToLook = { path: string; homes: string[] };
 export type Toggled = { id: string; moved: string };
 export type Torn = { text: string; ready: boolean };
 export type Touched = { lines: number; clips: number; speakers: string[]; also: AlsoTouched[] };
@@ -1223,6 +1224,7 @@ export interface Commands {
   effect_hero: { args: { session: number }; reply: ArrayBuffer };
   effect_index: { args: Record<string, never>; reply: Index };
   effect_list: { args: Record<string, never>; reply: EffectList };
+  effect_look_at: { args: { all: ToLook[] }; reply: (JointInfo | null)[] };
   effect_model: { args: { session: number; model: number }; reply: ArrayBuffer };
   effect_new: { args: { name: string }; reply: Made };
   effect_open: { args: { path: string; inexact: boolean; by?: UseArg | null; hero?: string | null }; reply: Opened<EffectInfo> };

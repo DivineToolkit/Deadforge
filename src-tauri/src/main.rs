@@ -259,6 +259,7 @@ fn app<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             effect::recolor::effect_recolor_tree,
             effect::effect_tree,
             effect::effect_index,
+            effect::effect_look_at,
             effect::effect_edited_files,
             effect::effect_abilities,
             effect::effect_stop,

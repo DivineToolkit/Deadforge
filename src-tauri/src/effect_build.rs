@@ -337,6 +337,17 @@ mod tests {
     }
 
     #[test]
+    fn effects_are_looked_at_inside_what_starts_them() {
+        let (_f, h, _) = start();
+        let (glow, spark) = glow(&h);
+        let one = |path: &str, homes: &[&str]| json!({ "path": path, "homes": homes });
+        let all = [one(&spark, &[HAT, &glow]), one(&spark, &[]), one("particles/nowhere.vpcf_c", &[]), one(HAT, &[])];
+        let said = h.call("effect_look_at", json!({ "all": all })).ok().clone();
+        assert_eq!((&said[0]["part"], &said[1]["part"], &said[2]), (&json!([0]), &json!([]), &Value::Null));
+        assert_eq!((said[0]["members"].as_array().unwrap().len(), said[3]["exact"].is_boolean()), (2, true));
+    }
+
+    #[test]
     fn an_ability_says_what_it_plays() {
         let (_f, h, _) = start();
         let all = slots(&h, "ice");

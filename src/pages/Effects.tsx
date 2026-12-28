@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronRight, Loader2 } from "lucide-react";
-import { closeEffect, indexEffects, indexReads, listAbilities, listEffects, openEffect, openTogether, readTree, type Off } from "../effects/api";
+import { closeEffect, indexEffects, indexReads, listAbilities, listEffects, lookAt, openEffect, openTogether, readTree, type Off } from "../effects/api";
 import { newEffect } from "../effect-edit/api";
 import EffectActions from "../effect-edit/EffectActions";
 import NameSheet from "../effect-edit/NameSheet";
@@ -23,11 +23,12 @@ import { lacksDrawing, madeAlike, nothingSeen, nothingTogether, shownMembers, ve
 import { effectFiles, effectName, realHeroes, type EffectFile } from "../effects/list";
 import EmitterLibrary from "../effects/EmitterLibrary";
 import { Live } from "../effects/live";
-import { goneText, isGone, homesFor, Opening, sameAt, wayBack, wayIn, without, type At } from "../effects/opening";
+import { MOST_HOMES, goneText, isGone, homesFor, Opening, sameAt, wayBack, wayIn, without, type At } from "../effects/opening";
 import type { Hand } from "../effects/points";
 import { forgetStills, stillsKnow } from "../effects/stills";
 import { ALL_SHOWN, allShown, isShown, placeKey, type Shown } from "../effects/shown";
 import { leftOut, readIndex, rowsOf, wayTo, type Ability, type Known, type Node } from "../effects/tree";
+import { Grades, touched } from "../effects/grades";
 import { useFrom, useOf, type Use } from "../effects/uses";
 import { heroCode, useHeroNames } from "../lib/heroes";
 import { hasPending, onPending } from "../lib/pending";
@@ -165,6 +166,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     }
     setBusy(false);
   }, [opening, pick, shut]);
+  const [grades] = useState(() => new Grades(lookAt));
   const named = useMemo(() => new Set(abilities.flatMap((a) => a.effects)), [abilities]);
   /** What starts each effect is read: without it, one that others start opens alone. */
   const isKnown = !!known && (abilities.length > 0 || !!abilityFault);
@@ -277,6 +279,26 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
     setFiles(effectFiles(list, heroOf, (path) => owners.get(path) ?? undefined));
   }, [list, names, abilities]);
 
+  // An edit may change how what is near it plays, and another mod anything.
+  const inMod = useRef<string[]>([]);
+  const graded = useRef(epoch);
+  useEffect(() => {
+    if (!list || !known) return;
+    const now = [...list.mod_files, ...list.changed];
+    const all = [...inMod.current, ...now];
+    inMod.current = now;
+    if (graded.current !== epoch) grades.forget();
+    else if (all.length && grades.of.size) {
+      const was = grades.isRunning;
+      grades.forget(touched(all, known));
+      if (was) grade();
+    }
+    graded.current = epoch;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, known, epoch, edits]);
+  useEffect(() => () => grades.stop(), [grades]);
+  const grade = () => known && void grades.run(files.map((f) => f.path), known, (p) => homesFor(p, known, named).slice(0, MOST_HOMES));
+
   // The effect of the last time, once.
   const started = useRef(false);
   useEffect(() => {
@@ -346,7 +368,7 @@ export default function Effects({ active, epoch }: { active: boolean; epoch: num
           <p className="efx-none vfx-err">{listFault}</p>
         </div>
       ) : list ? (
-        <EffectList library={() => setLibrary({ place: [] })} make={() => setNaming(true)} files={files} picked={picked?.picked ?? picked?.path ?? null} onPick={(path, from) => void openPath(path, undefined, from)} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} read={read} abilities={abilities} heroes={names} />
+        <EffectList library={() => setLibrary({ place: [] })} make={() => setNaming(true)} files={files} picked={picked?.picked ?? picked?.path ?? null} onPick={(path, from) => void openPath(path, undefined, from)} search={search} setSearch={setSearch} known={known} indexFault={indexFault ?? abilityFault} read={read} abilities={abilities} heroes={names} grades={grades} grade={isKnown ? grade : null} />
       ) : (
         <div className="efx-list">
           <p className="efx-none muted">

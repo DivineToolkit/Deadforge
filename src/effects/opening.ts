@@ -24,7 +24,7 @@ export function goneText(path: string, another = false): string {
 export const isGone = (error: unknown, path: string): boolean => String(error).includes(`Neither the game nor your mod has ${path}.`);
 
 /** Effects looked at to play one inside. */
-const MOST_HOMES = 8;
+export const MOST_HOMES = 8;
 
 /** Only the newest opening may show what it read. */
 export class Opening {
