@@ -580,7 +580,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             <option value="seeded">with a fixed seed</option>
           </select>
         </label>
-        <label className="efx-field" title="The game picks other random values for every cast. The same number always gives the same one here.">
+        <label className="efx-field" title="The game picks other random values for every cast. The same number, from 1 to 4,294,967,295, always gives the same one here.">
           {seeded ? "Seed" : "Cast"}
           <CastField disabled={off} value={cast} set={(cast) => change({ cast })} />
         </label>

@@ -221,7 +221,7 @@ test("a cast, a seed and a control point count once the typed number is done", a
 
 test("what is no cast is not taken, and neither is a text that Escape or another value ends", async () => {
   const f = await cast();
-  for (const text of ["", "0", "10000", "abc"]) {
+  for (const text of ["", " ", "abc"]) {
     await type(text);
     await leave();
     assert.deepEqual([f.put, String(field().value)], [[], "5"], text);
@@ -235,6 +235,20 @@ test("what is no cast is not taken, and neither is a text that Escape or another
   assert.equal(String(field().value), "9");
   await leave();
   assert.deepEqual(f.put, []);
+  await f.done();
+});
+
+test("a cast takes every number of the game, and the nearest one of any other", async () => {
+  const f = await cast();
+  for (const [text, takes] of [["10,000", 10000], ["4294967295", 4294967295], ["0", 1], ["4,294,967,296", 4294967295], ["-3", 1], ["1e99", 4294967295]]) {
+    await type(text);
+    await leave();
+    assert.deepEqual([f.put.at(-1), String(field().value)], [takes, String(takes)], text);
+  }
+  await press("ArrowUp");
+  assert.deepEqual([f.put.length, String(field().value)], [6, "4294967295"], "there is none after the last");
+  await press("ArrowDown");
+  assert.equal(f.put.at(-1), 4294967294);
   await f.done();
 });
 
