@@ -650,6 +650,46 @@ fn a_move_takes_the_empty_folder_it_made_along() {
 }
 
 #[test]
+fn a_move_never_removes_a_link() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("linked");
+    let usual: fn() -> PathBuf = || settings_in().with_extension("linked").join("Deadforge");
+    let d = scratch("df_cache_linked");
+    let folder = |name: &str| {
+        let p = d.join(name);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    };
+    let junction = |link: &Path, to: &Path| {
+        let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(link).arg(to).output();
+        made.is_ok_and(|o| o.status.success())
+    };
+    let is_link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
+    std::fs::create_dir_all(settings()).unwrap();
+    let behind = folder("behind");
+    std::fs::write(behind.join("mine.txt"), "").unwrap();
+    if junction(&usual(), &behind) {
+        let c = Cache::new(Host { settings, folder: usual, color_texture: |_| None });
+        let first = folder("first");
+        c.move_to(Some(&first)).unwrap();
+        assert!(is_link(&usual()) && behind.join("mine.txt").exists());
+        // The files themselves are behind one, in an empty folder.
+        let files = folder("first/Deadforge").join("game cache");
+        assert!(junction(&files, &folder("empty")));
+        c.move_to(Some(&folder("second"))).unwrap();
+        assert!(is_link(&files));
+        // What this one leads to is gone.
+        let lost = folder("third").join("Deadforge");
+        assert!(junction(&lost, &folder("gone")));
+        std::fs::remove_dir(d.join("gone")).unwrap();
+        assert!(c.move_to(Some(&d.join("third"))).is_err() && is_link(&lost));
+    } else {
+        eprintln!("no link can be made here");
+    }
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
 fn old_files_that_stay_do_not_keep_the_old_folder() {
     use std::os::windows::fs::OpenOptionsExt;
     let settings: fn() -> PathBuf = || settings_in().with_extension("left");

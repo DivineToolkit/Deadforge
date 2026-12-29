@@ -240,6 +240,13 @@ pub fn delete(dir: &Path) -> Result<(), CacheError> {
     Ok(())
 }
 
+/// Removes `dir` when nothing is in it. A link to a folder stays, whatever is behind it.
+pub fn remove_empty(dir: &Path) {
+    if std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
 /// Whether files can be made in `dir`, which need not be there yet. Leaves nothing behind.
 pub fn try_writing(dir: &Path) -> std::io::Result<()> {
     let new: Vec<&Path> = dir.ancestors().take_while(|d| !d.is_dir()).collect();
@@ -248,7 +255,7 @@ pub fn try_writing(dir: &Path) -> std::io::Result<()> {
     let tried = std::fs::create_dir_all(dir).and_then(|()| write()).and_then(|()| std::fs::remove_file(&file));
     // The innermost comes first.
     for d in new {
-        let _ = std::fs::remove_dir(d);
+        remove_empty(d);
     }
     tried
 }

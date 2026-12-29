@@ -748,7 +748,7 @@ impl Cache {
         store::delete(dir)?;
         drop(ours);
         let _ = std::fs::remove_file(dir.join("in_use"));
-        let _ = std::fs::remove_dir(dir); // only when nothing else is in it
+        store::remove_empty(dir);
         Ok(())
     }
 
@@ -809,9 +809,9 @@ impl Cache {
             c.counted = c.counted.map(|(_, total)| (0, total));
         })?;
         let cleared = self.clear(&old, ours);
-        // Only when it is empty; one the user had stays.
+        // One the user had stays.
         if let (true, Some(up)) = (before.ours || before.folder.is_none(), old.parent()) {
-            let _ = std::fs::remove_dir(up);
+            store::remove_empty(up);
         }
         // All of it is to be made again there.
         if !*held(&self.running) {
