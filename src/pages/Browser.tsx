@@ -5,7 +5,7 @@ import { editCall } from "../lib/editCall";
 import type { ModelEditInfo, TexCards } from "../lib/commands.gen";
 import { afterPending } from "../lib/pending";
 import { cardUndo, droppedHead, droppedText, type Dropped } from "../lib/dropped";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/listen";
 import { open } from "@tauri-apps/plugin-dialog";
 import FolderTree, { folderLabel } from "../components/FolderTree";
 import { useHeroNames } from "../lib/heroes";

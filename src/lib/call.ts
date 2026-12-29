@@ -2,7 +2,7 @@
 import { invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import type { Commands, RawBody } from "./commands.gen.ts";
 import { toast } from "./toast.ts";
-import { plain, plainReply } from "./plain.ts";
+import { plain, plainReply, QUIET } from "./plain.ts";
 
 type Args<K extends keyof Commands> = Commands[K]["args"];
 export type Reply<K extends keyof Commands> = Commands[K]["reply"];
@@ -57,7 +57,8 @@ export function through(run: typeof invoke): Call {
   return async <T>(name: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> => {
     try {
       // No trailing arguments that the caller did not give.
-      return plainReply(await (options ? run<T>(name, args, options) : args !== undefined ? run<T>(name, args) : run<T>(name)));
+      const reply = await (options ? run<T>(name, args, options) : args !== undefined ? run<T>(name, args) : run<T>(name));
+      return QUIET.has(name) ? reply : plainReply(reply);
     } catch (e) {
       throw failure(e);
     }

@@ -1,7 +1,7 @@
 // The game cache: pictures and ready-made models of the whole game on disk (see cache.rs).
 import { call, showError } from "./call";
 import type { CacheInfo, CacheMode } from "./commands.gen";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./listen";
 import { useSyncExternalStore } from "react";
 import { drawModel } from "../components/modelThumb";
 import { toast } from "./toast";

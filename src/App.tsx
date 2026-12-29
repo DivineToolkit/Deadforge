@@ -36,7 +36,7 @@ import { getSettings, memory, remember, setSettings, useSettings } from "./lib/s
 const ViewerWindow = lazy(() => import("./viewer/ViewerWindow"));
 const Effects = lazy(() => import("./pages/Effects"));
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./lib/listen";
 
 /** The model viewer lives in its own window, labelled "viewer" by the backend. */
 function isViewerWindow() {

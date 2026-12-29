@@ -1,5 +1,5 @@
 // Long backend work: what runs, how far it is, and how to stop it (see jobs.rs).
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./listen.ts";
 import { useSyncExternalStore } from "react";
 import { call, CallError, showError } from "./call.ts";
 import { mb } from "./pack.ts";
