@@ -64,7 +64,11 @@ impl<'a> Addons<'a> {
             let id = if enabled { name.clone() } else { format!("{DISABLED}/{name}") };
             let torn = torn.then(|| self.look(&e.path())).flatten();
             // A split mod is as large as its list and its parts together.
-            let parts = files::pak_files(dir, &name[3..5]);
+            let mut parts = files::pak_files(dir, &name[3..5]);
+            // Parts in the other folder are this one's when no list of the same number is there.
+            for other in self.folders().iter().filter(|d| *d != dir && !d.join(&name).exists()) {
+                parts.extend(files::pak_files(other, &name[3..5]));
+            }
             let bytes = parts.iter().map(|f| std::fs::metadata(f).map_or(0, |m| m.len())).sum();
             Some(LibraryPak { id, enabled, name, bytes, modified: since.map_or(0, |d| d.as_millis() as u64), torn })
         };
