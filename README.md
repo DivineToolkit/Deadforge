@@ -71,7 +71,7 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 - **Add physics** to bones that have none, with presets for hair, skirts, capes, cloth and jiggle.
 
 ### Icons and HUD
-- Change hero portraits, cards, minimap icons, HUD and item images. Your image is resized to fit automatically.
+- Change hero portraits, cards, minimap icons, HUD and item images. Your image is resized to the size the game uses. One of another shape is stretched, so crop it to the right shape first.
 
 ### Hero select
 - Change a hero's title, name and art on the select screen.
@@ -79,7 +79,7 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 
 ### Extractor
 - Get game models out as **`.glb`** (mesh, skeleton and textures, opens in Blender) or as the raw game files.
-- Browse by **Heroes** (with portraits), Abilities, Weapons, NPCs, Items, Props or World.
+- Browse by **Heroes** (with portraits; some unreleased or variant models show only a letter), Abilities, Weapons, NPCs, Items, Props or World.
 - A **live 3D preview** of every model, with its triangle, bone, material and animation counts, texture thumbnails and animation names.
 - Build an extract list and extract everything in one go.
 
@@ -92,8 +92,8 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 ### Saving, testing and sharing
 - Every change is held until you press **Save**. **Ctrl+Z** undoes and **Ctrl+Y** redoes edits.
 - Deadforge asks before unsaved changes are lost, and offers your saved ones when you open the mod again. When you save over earlier changes you did not restore, **Keep both** sets the earlier ones aside, and you can bring them back under **Backups**. **Replace them** deletes them.
-- **Extract to VPK** from any page: save your changes as a mod file wherever you like.
-- **Test in game:** packs your mod into the game's `addons` folder and starts Deadlock.
+- **Extract to VPK** from any page: once your changes are saved, put them in a mod file wherever you like.
+- **Test in game:** packs your mod into the game's `addons` folder, and starts Deadlock when **start Deadlock after** is ticked.
 - **Export for Mod Manager:** a `.zip` with your mod's VPK inside, ready for Deadlock Mod Manager, GameBanana or a friend.
 - Packing, exporting, extracting and recoloring run in the background. You see their progress and can cancel them.
 
@@ -105,7 +105,7 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 
 ### Look and feel
 - Several themes, compact or comfortable spacing, and smooth animations.
-- A **Reduce motion** setting, which Windows' own motion setting also triggers.
+- A **Reduce motion** setting turns off animations and moving effects. Windows' own motion setting stills most animations too.
 - Adapts to small windows: the sidebar folds to icons.
 
 ## Safety
