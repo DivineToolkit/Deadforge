@@ -46,6 +46,226 @@ code burning_fx/burning_character burning - 0=here 1=me
 code abilities/teleport_end teleport - 0=here 1=none 2=1,1,1
 modifier modifiers/muted_player_debuff muted_player - 2=maybe:none ...
 modifier modifiers/root root - 3=maybe:none ...
+model abilities/abrams/abrams_ambient_book abrams preview
+clip abilities/abrams/abrams_anim_leap_inair ability_leap_upwards anim
+clip abilities/airheart/airheart_air_dash dash_air_back - 0=chosen:me@attach_jetpack_left_bot_fx
+clip abilities/archer/archer_owl_start ability_guided_arrow_intro - 0=me@attach_owl_fx
+clip abilities/archer/archer_owl_takeoff ability_guided_arrow_intro - 0=me@attach_owl_fx
+model abilities/archer/archer_owl_zipline_exit archer - 0=me@attach_owl_fx
+clip abilities/baba/baba_anim_homing_pigeon_end ability_pigeon_assault_castcomplete preview
+clip abilities/baba/baba_anim_reload reload_idle preview
+clip abilities/baba/baba_anim_witching_hour_ground_pound_charge ability_bench_slam_start preview
+model abilities/bebop/bebop_anim_loading bebop anim
+clip abilities/bookworm/bookworm_dash dash_ground - 0=me@attach_book_dash_fx
+model abilities/bookworm/bookworm_dragonfire_mouth_core bookworm_dragon - 0=here
+clip abilities/bookworm/bookworm_sword_preview ability_excalibur_cast - 0=me@attach_excalibur_fx
+clip abilities/bookworm/bookworm_sword_preview_payoff ability_excalibur_cast_complete - 0=me@attach_excalibur_fx
+model abilities/bull/bull_anim_thruster shiv_ult preview
+model abilities/chessmaster/chessmaster_ambient chessmaster preview
+clip abilities/chessmaster/chessmaster_anim_bishop_cast ability_bishop_start preview
+clip abilities/chessmaster/chessmaster_anim_bishop_cast_loop ability_bishop_stand_idle preview
+clip abilities/chessmaster/chessmaster_anim_knight_cast ability_knight_start preview
+clip abilities/chessmaster/chessmaster_anim_knight_cast_loop ability_knight_stand_idle preview
+clip abilities/chessmaster/chessmaster_anim_queen_cast ability_queen_end preview
+clip abilities/chessmaster/chessmaster_anim_queen_cast_loop ability_queen_stand_idle preview
+clip abilities/chrono/chrono_spending_time ui_pose - 0=me
+clip abilities/chrono/chrono_sphere_charge_beams_anim ui_pose - 0=me@hourglass_fx_loadout
+clip abilities/chrono/chrono_swap_projectile_endcap_flash_anim ui_pose - 0=me@hourglass_fx_loadout
+model abilities/doorman/doorman_ambient doorman preview
+model abilities/dynamo/dyanmo_reload_smoke prof_dynamo - 0=me@gun_smoke 1=me@gun_smoke
+model abilities/dynamo/dynamo_anim_primary_shop_idle_ambient dynamo preview
+clip abilities/dynamo/dynamo_anim_reload_chamber_glow reload_idle preview
+clip abilities/dynamo/dynamo_anim_reload_charge reload_idle preview
+clip abilities/dynamo/dynamo_anim_reload_steam reload_idle preview
+model abilities/dynamo/dynamo_anim_singularity_start dynamo preview
+code abilities/energy_tower_active energy_tower - 0=here
+code abilities/energy_tower_chargeup energy_tower - 0=here 1=?
+map abilities/familiar/familiar_ambient_ui familiar_shop - 0=here
+clip abilities/familiar/familiar_anim_melee melee_quick_1 preview
+clip abilities/familiar/familiar_anim_naptime_cast ability_naptime_start preview
+clip abilities/familiar/familiar_anim_tagalong_call ability_tag_along_call preview
+model abilities/familiar/familiar_staring_self_body_glow familiar_helpinghands_aura_statue - 0=here
+model abilities/frank/frank_ambient frank preview
+clip abilities/frank/frank_anim_pain_battery_end ability_pain_battery preview
+clip abilities/frank/frank_anim_reload reload_idle preview
+clip abilities/frank/frank_anim_slide_hand slide_loop preview
+clip abilities/frank/frank_anim_zipline zipline_attached_loop preview
+clip abilities/ghost/ghost_life_drain_cast_preview_fire mantle_128 preview
+code abilities/gigawatt_lightning_cone lightning_cone - 0=here 1=? 2=?
+model abilities/hornet/hornet_leap_smoke car_01_breakable - 0=chosen:here 1=chosen:here
+model abilities/lash/lash_flog_cast_hand_left lash - 0=me@weapon_l_fx
+model abilities/mcginnis/mcginnis_ambient mcginnis preview
+model abilities/mcginnis/mcginnis_sentry_ambient turret preview
+model abilities/melee/melee_activate_smoke car_01_breakable2 - 0=chosen:here
+model abilities/melee_impact_sparks large_truck_02_breakable - 0=chosen:here 1=chosen:here
+clip abilities/mirage/mirage_anim_reload reload_in_air preview
+clip abilities/mirage/mirage_anim_zipline_idle zipline_attached_loop preview
+clip abilities/mirage/mirage_anim_zipline_start zipline_awaiting_tether preview
+clip abilities/nano/nano_anim_reload_glow reload_idle - 0=me@reload_02
+clip abilities/nano/nano_anim_reload_steam reload_idle - 0=me@reload 1=me@reload
+code abilities/nano/nano_cohesion control_point - 0=other 1=me@ability_apply_ground 2=10,1,1
+clip abilities/pocket/pocket_satchel_beam_pull_down ability_enchant_satchel_start preview
+model abilities/priest/priest_ambient priest preview
+clip abilities/punkgoat/punkgoat_slide_sparks slide_loop - 0=me@bat_fx_attach
+clip abilities/ratking/ratking_anim_flag_plant ability_bearer_air_loop preview
+clip abilities/ratking/ratking_anim_reload reload_run preview
+clip abilities/ratking/ratking_anim_slide_ground_sparks slide_loop preview
+clip abilities/ratking/ratking_anim_tunnel ability_tunnel_squeeze preview
+model abilities/ratking/ratking_minion_ambient ratking_minion preview
+code abilities/ratking/ratking_minion_ambient_notrail ratking_minion preview
+code abilities/rutger/rutger_force_field force_field - 0=here 1=?
+model abilities/shiv/shiv_anim_butterfly_open shiv preview
+model abilities/shiv/shiv_killing_blow_cast_smoke neutral_vault - 0=chosen:here
+clip abilities/tengu/tengu_takeoff_dust falling_grace_attached_intro - 0=me
+model abilities/unicorn/unicorn_ambient_horn unicorn preview
+clip abilities/unicorn/unicorn_anim_dash dash_air_forward preview
+clip abilities/unicorn/unicorn_anim_dash_back dash_air_back preview
+clip abilities/unicorn/unicorn_anim_dash_l dash_air_left preview
+clip abilities/unicorn/unicorn_anim_dash_r dash_air_right preview
+clip abilities/unicorn/unicorn_anim_heavy_melee melee_dash preview
+clip abilities/unicorn/unicorn_anim_heavy_melee_start melee_in_air_start preview
+clip abilities/unicorn/unicorn_anim_slide slide_start preview
+clip abilities/vampirebat/vampirebat_anim_ads vampirebat_in_air_loop_glide preview
+clip abilities/vampirebat/vampirebat_anim_reload vampirebat_reload_idle preview
+model abilities/warden/warden_temp_gun_open_smoke_v02 warden - 0=me@top_core_reload 1=me@top_core_reload
+model abilities/warden/wardern_temp_reload_core warden - 0=me@top_core_reload 1=me@top_core_reload
+model abilities/wraith/wraith_ambient_hand_energy wraith preview
+code cast_range_indicator cast_range - 0=me 1=?
+code dev/anime_explosion_test tier2_boss - 0=here
+map endgame/endgame_amber_barrel_fire dl_midtown - 0=here
+map endgame/endgame_zipline_start_blue dl_midtown - 0=here
+map endgame/endgame_zipline_start_green dl_midtown - 0=here
+map endgame/endgame_zipline_start_yellow dl_midtown - 0=here
+map environment/backdrop_street_01 dl_hideout - 0=here
+map environment/basketball_shrink dl_midtown - 0=here
+model environment/breakable_item_drop_dust jar_01 - 0=here 1=chosen:0,0,0 2=here 3=here 9=1,1,1
+model environment/breakable_item_vault neutral_vault - 0=chosen:here
+map environment/candle_flame dl_hideout - 0=here
+model environment/chinatown_bell_rings chinatown_bell_large_01 - 0=here
+code environment/cp_capture_progress_beam control_point - 0=here 1=other
+map environment/crows_circling_tower dl_midtown - 0=here
+model environment/end_game/titan_damage_smoke titan preview
+map environment/fan_wind dl_midtown - 0=here
+model environment/halloween/halloween_breakable_item_drop_destroy pumpkin_a - 0=here 1=chosen:0,0,0 2=here 3=here 6=? 9=1,1,1
+map environment/industrial_smoke_stack_thin dl_midtown - 0=here
+map environment/plaza_fog_01_ dl_midtown - 0=here
+map environment/plaza_fog_02 dl_midtown - 0=here
+map environment/plaza_fog_mouth dl_midtown - 0=here
+model environment/rooftop_antenna_a_ambient rooftop_arcane_antenna_a - 0=here
+model environment/shop_open_ambient shop_01 preview
+model environment/shop_open_ambient_curiosity_trace_static shop_curiosity_sign_01 preview
+map environment/shop_sign hero_testing - 0=here
+map environment/shop_sign_aoe hero_testing - 0=here
+model environment/spirit_orb_vault_ambient sinners_sacrifice preview
+model environment/spirit_orb_vault_death sinners_sacrifice - 0=here
+surface environment/tree_bullet_exit foliage - 0=here ...
+surface environment/tree_bullet_impact foliage - 0=here 1=chosen:here 2=chosen:here 3=1,1,1 4=1,1,1
+model environment/winter/winter_shop_open_ambient shop_xmas_01 preview
+model environment/wooden_crate_01_break item_crate - 0=here 1=chosen:0,0,0 2=here 3=here 6=? 9=1,1,1
+code environment/zip_line_path_universal zipline - 0=? ...
+code environment/zip_line_selection zipline - 0=here ...
+map environmental/campus_fireflies_01 dl_midtown - 0=here
+map environmental/street_light_glow_01 dl_midtown - 0=here 1=chosen:50,37,28
+map event/christmas/christmas_hideout_exterior_snow dl_hideout - 0=here
+map event/christmas/christmas_hideout_exterior_snow_flakes_longerfall_neonsigncolor dl_hideout - 0=here
+map event/christmas/christmas_hideout_exterior_snow_longerfall dl_hideout - 0=here
+map fire/simple_candle dl_hideout - 0=here
+code generic/ability_point ability_point - 0=me 1=me@ability_apply 2=? ...
+code generic/ability_point_gained ability_point - 0=me 1=me@ability_apply
+code generic/control_point_blocker control_point - 0=other 1=me@ability_apply_ground 2=10,1,1
+code generic/electric_beam energy_tower - 0=here 1=other
+code generic/generic_cone targeting - 0=? ...
+code generic/generic_rangefinder rangefinder - 0=me 1=chosen:196.85,0,0 2=chosen:0,5,0 3=chosen:1,0,0
+code generic/generic_rangefinder_falloff rangefinder - 0=me 1=? 2=? 3=? 4=? 5=? 6=? 7=?
+code generic/headshot headshot - 0=me@head_fx 1=other
+code generic/holding_gold_neutral holding_gold - 0=me@carry 1=?
+code generic/payload_push_aoe payload - 0=here 1=?
+code generic/titan_invunerable_end titan_invuln - 0=here
+code generic/titan_invunerable_start titan_invuln - 0=here
+model heroes/archer/archer_ambient_eye archer_v2 - 0=me@eye_glow
+model heroes/archer/archer_ambient_trap archer_v2 preview
+model heroes/dynamo/dynamo_head_ambient prof_dynamo preview
+map hideout/familiar_candle dl_hideout - 0=here
+map hideout/findingmatch_old_woman_smoke dl_hideout - 0=here
+map hideout/hideout_deadlock_logo dl_hideout - 0=here
+map hideout/hideout_fireplace_fire dl_hideout - 0=here
+map hideout/hideout_fireplace_fire_noshadows dl_midtown - 0=here
+model hideout/hideout_snowglobe_ambient hideout_snowglobe - 0=here
+map hideout/hideout_winter_train_headlight dl_hideout - 0=here
+map hideout/hideout_winter_treetopper_default dl_hideout - 0=here
+map hideout/hideout_winter_treetopper_maxearned dl_hideout - 0=here
+map hideout/learn_floating_book_model dl_hideout - 0=here
+map hideout/painting_eyes dl_hideout - 0=here
+model impact_fx/impact_caldera_glass_child_small caldera_base_glass_horiz_01_breakable - 0=chosen:here
+model impact_fx/ricochet_sparks neutral_vault_breakable - 0=here
+model impact_glass car_01_breakable2 - 0=chosen:here
+code items/blurred_vision blurred_vision - 0=me@ability_apply
+code items/deflector_shield deflector_shield - 0=me 1=here 2=?
+code modifiers/armor_reduction armor_reduction - 0=me
+modifier modifiers/muted_debuff muted - 0=? ...
+modifier modifiers/silenced_player_debuff silenced_player - 0=? ...
+model npc/patron_amber/patron_amber_core_wood_debris core_amber - 0=here
+model npc/shrine/shrine_sapphire_ambient_smoke shrine_sapphire - 0=here
+clip npc/tier1boss/tier1boss_melee melee_close_range_01 anim
+clip npc/tier1boss/tier1boss_melee_staff_start melee_long_range_attack anim
+clip npc/tier1boss/tier1boss_melee_start melee_close_range_01 anim
+map npc/tier2boss/tier2boss_barrage_fireball_projectile_fire dl_midtown - 0=here
+model npc/tier3boss/tier3_boss_idle titan - 0=here 1=here
+code status_fx/status_fx_nano_clone nano_clone - 0=? ...
+modifier status_fx/status_fx_silenced silenced - 0=? ...
+code status_fx/status_fx_titan_invunerable titan_invuln - 0=? ...
+model trooper/tier1_boss_head_ambient boss_tier_01_brazier_guardian preview
+model trooper/tier1_boss_head_ambient_friendly boss_tier_01_brazier_guardian preview
+clip trooper/tier1_boss_head_ambient_start dormant_to_active_idle preview
+model trooper/trooper_ambient_head_enemy_candle super_trooper_humanoid preview
+model trooper/trooper_ambient_head_friendly_candle super_trooper_humanoid preview
+model trooper/trooper_death_hot_flek neutral_vault_breakable - 0=here 1=here
+model trooper/trooper_death_smoke neutral_vault_breakable - 0=chosen:here 1=chosen:here
+model trooper/trooper_jetpack_thruster_anim medic_model preview
+model ui/changehero_fx game_change_hero_cards - 0=chosen:here
+model ui/changehero_fx_core game_change_hero_cards - 0=here
+panel ui/ui_commend citadel_db_post_game_progress_mvp - 0=? ...
+panel ui/ui_commend_persistent citadel_ui_commend_notification - 0=? ...
+map ui/ui_dust_motes hero_select_backer - 0=here
+panel ui/ui_hideout_findingmatch_corner citadel_matchmaking_status - 0=? ...
+panel ui/ui_hideout_findingmatch_corner_ranked citadel_matchmaking_status - 0=? ...
+panel ui/ui_player_select_stylized citadel_tooltip_roster_select_hero_hover - 0=? ...
+panel ui/ui_player_spirit_stat_max citadel_hud_active_player_stats - 0=? ...
+panel ui/ui_player_spirit_stat_mid citadel_hud_active_player_stats - 0=? ...
+panel ui/ui_player_vitality_stat_max citadel_hud_active_player_stats - 0=? ...
+panel ui/ui_player_vitality_stat_mid citadel_hud_active_player_stats - 0=? ...
+panel ui/ui_player_weapon_stat_max citadel_hud_active_player_stats - 0=? ...
+panel ui/ui_player_weapon_stat_mid citadel_hud_active_player_stats - 0=? ...
+model ui/ui_rank_badge_ascendent_ambient hideout_ranked_badge_ascendent - 0=here
+model ui/ui_rank_badge_eternus_ambient hideout_ranked_badge_eternus - 0=here
+model ui/ui_rank_badge_phantom_ambient hideout_ranked_badge_phantom - 0=here
+panel ui/ui_rank_down citadel_db_post_game_progress_ranked - 0=? ...
+panel ui/ui_rank_loss_protection citadel_db_post_game_progress_ranked - 0=? ...
+panel ui/ui_rank_up citadel_db_post_game_progress_ranked - 0=? ...
+panel ui/ui_rank_up_sublevel citadel_db_post_game_progress_ranked - 0=? ...
+model upgrades/upgrades_berserker_buff_energy ghost - 0=me@ability_apply 1=me@ability_apply
+code vehicle/vehicle_destroy vehicle - 0=here 1=?
+model vehicle/vehicle_remove_sparks neutral_vault - 0=chosen:here
+clip weapon_fx/airheart/airheart_reload reload_idle - 0=me@attach_fuel_cable_fx
+clip weapon_fx/airheart/airheart_reload_port reload_idle - 0=me@attach_port_fx
+clip weapon_fx/bookworm/bookworm_reload reload_idle - 0=me@attach_book_fx
+model weapon_fx/bull/bull_muzzle_flash_ember bike_breakable - 0=chosen:here 1=chosen:here
+model weapon_fx/bull/bull_muzzle_flash_smoke bike_breakable - 0=chosen:here 1=chosen:here
+clip weapon_fx/fencer/fencer_reload reload_in_air - 0=me@attach_pommel_fx
+clip weapon_fx/fencer/fencer_reload_sword_dissolve reload_in_air - 0=me@attach_sword_reload_fx
+clip weapon_fx/fencer/fencer_reload_sword_dissolve_embers reload_in_air - 0=me@attach_sword_reload_fx
+clip weapon_fx/fencer/fencer_reload_sword_materialize reload_in_air - 0=me@attach_sword_reload_fx
+model weapon_fx/forge/forge_barrel_charge_circle_tip engineer - 0=me@barrel_heat_02
+clip weapon_fx/forge/forge_reload_handle_charge reload_idle - 0=me@charge_handle
+model weapon_fx/forge/forge_reload_ring engineer - 0=me@cord_02
+code weapon_fx/grenade_warning_aoe grenade - 0=here 2=? 60=0,255,0 61=1,0,0
+code weapon_fx/grenade_warning_aoe_friendly grenade - 0=here 2=? 60=0,255,0 61=1,0,0
+clip weapon_fx/necro/necro_weapon_reload_burst_erode reload_idle - 0=me@muzzle_fx
+clip weapon_fx/necro/necro_weapon_reload_burst_sparks reload_idle - 0=me@muzzle_fx
+clip weapon_fx/nurse/nurse_reload primary_stand_reload - 0=me@muzzle_fx
+clip weapon_fx/nurse/nurse_reload_healing reload_healing_needles_idle - 0=me@muzzle_fx
+code weapon_fx/tracers/shotgun_weapon_tracer_impact_dust tier2_boss - 0=0,0,100 1=here
+model weapon_fx/tracers/shotgun_weapon_tracer_muzzle_smoke neutral_vault_breakable - 0=here 1=here
 child abilities/abrams/abrams_siphon_life_buff_stop_magic abilities/abrams/abrams_siphon_life_buff
 instead abilities/abrams/abrams_siphon_life_debuff_beam_lv abilities/abrams/abrams_siphon_life_debuff_beam
 instead abilities/abrams/abrams_siphon_life_debuff_symbol_lv abilities/abrams/abrams_siphon_life_debuff_symbol
@@ -225,7 +445,291 @@ instead weapon_fx/burning_bullets_tgt_lv weapon_fx/burning_bullets_tgt
 child weapon_fx/burning_bullets_tgt_lv_crit_impact_burst weapon_fx/burning_bullets_tgt_lv
 child weapon_fx/burning_bullets_tgt_lv_crit_impact_drips weapon_fx/burning_bullets_tgt_lv
 child weapon_fx/fencer/fencer_tracer_impact_slash weapon_fx/fencer/fencer_tracer_left
-none  impact_armor_ricochet impact_armor_ricochet_smokebody impact_concrete_cheap impact_concrete_child_base impact_concrete_child_smoke impact_glass_child_smoke
+child abilities/area_leash_tether_a2a abilities/area_leash_tether_a2
+child abilities/artist/artist_immobilize_buildup_endcap abilities/artist/artist_immobilize_buildup
+child abilities/artist/artist_immobilize_projectile_impact_splatter abilities/artist/artist_immobilize_projectile
+child abilities/baba/baba_bench_run_cast_endcap abilities/baba/baba_bench_run_cast
+child abilities/baba/baba_bubbling_brew_string_cast_magic abilities/baba/baba_bubbling_brew_string_cast_endcap
+child abilities/baba/baba_hexing_bolt_tgt_revert_beam abilities/baba/baba_hexing_bolt_tgt_revert
+child abilities/baba/baba_witching_hour_hold_jump_endcap abilities/baba/baba_witching_hour_hold_jump
+child abilities/barrage_projectile_impact abilities/barrage_projectile
+child abilities/barrage_projectile_impact_flash abilities/barrage_projectile_impact
+child abilities/barrage_projectile_impact_spray abilities/barrage_projectile_impact
+child abilities/bookworm/bookworm_dragonfire_endcap_book_close abilities/bookworm/bookworm_dragonfire
+child abilities/bookworm/bookworm_dragonfire_endcap_embers abilities/bookworm/bookworm_dragonfire
+child abilities/bookworm/bookworm_dragonfire_endcap_flames abilities/bookworm/bookworm_dragonfire
+child abilities/bookworm/bookworm_dragonfire_endcap_fleks abilities/bookworm/bookworm_dragonfire
+child abilities/bookworm/bookworm_dragonfire_endcap_pages abilities/bookworm/bookworm_dragonfire
+child abilities/bookworm/bookworm_dragonfire_endcap_rays abilities/bookworm/bookworm_dragonfire
+child abilities/bookworm/bookworm_immobilize_root_end abilities/bookworm/bookworm_immobilize_root
+child abilities/bookworm/bookworm_ultimate_endcap abilities/bookworm/bookworm_ultimate
+child abilities/bookworm/bookworm_ultimate_endcap_dust abilities/bookworm/bookworm_ultimate_endcap
+child abilities/bookworm/bookworm_ultimate_endcap_fizzle abilities/bookworm/bookworm_ultimate_endcap
+child abilities/bookworm/bookworm_ultimate_endcap_flash abilities/bookworm/bookworm_ultimate_endcap
+child abilities/chessmaster/chessmaster_knight_buff_endcap abilities/chessmaster/chessmaster_knight_buff
+child abilities/chessmaster/chessmaster_knight_projectile_endcap_model abilities/chessmaster/chessmaster_knight_projectile_endcap
+child abilities/chrono/chrono_sphere_projectile_endcap abilities/chrono/chrono_sphere_projectile
+child abilities/chrono/chrono_sphere_projectile_endcap_flash abilities/chrono/chrono_sphere_projectile_endcap
+child abilities/chrono/chrono_swap_projectile_endcap abilities/chrono/chrono_swap_projectile
+child abilities/chrono/chrono_swap_projectile_endcap_flash abilities/chrono/chrono_swap_projectile_endcap
+child abilities/chrono/chrono_time_carbine_tracer_impact abilities/chrono/chrono_time_carbine_tracer
+child abilities/chrono/chrono_time_carbine_tracer_impact_elec abilities/chrono/chrono_time_carbine_tracer_impact
+child abilities/chrono/chrono_time_carbine_tracer_impact_flash abilities/chrono/chrono_time_carbine_tracer_impact
+child abilities/chrono/chrono_time_carbine_tracer_impact_sparks abilities/chrono/chrono_time_carbine_tracer_impact
+child abilities/doorman/doorman_hotel_debuff_end abilities/doorman/doorman_hotel_debuff
+instead abilities/drifter/drifter_claw_channel_lv abilities/drifter/drifter_claw_channel
+child abilities/drifter/drifter_claw_channel_lv_hand abilities/drifter/drifter_claw_channel_lv
+child abilities/drifter/drifter_claw_channel_lv_hand_streaks abilities/drifter/drifter_claw_channel_lv_hand
+child abilities/drifter/drifter_claw_channel_lv_sparks abilities/drifter/drifter_claw_channel_lv
+instead abilities/drifter/drifter_claw_impact_lv abilities/drifter/drifter_claw_impact
+child abilities/drifter/drifter_claw_impact_lv_base abilities/drifter/drifter_claw_impact_lv
+child abilities/drifter/drifter_claw_impact_lv_beam abilities/drifter/drifter_claw_impact_lv
+child abilities/drifter/drifter_claw_impact_lv_body abilities/drifter/drifter_claw_impact_lv
+child abilities/drifter/drifter_claw_impact_lv_drips abilities/drifter/drifter_claw_impact_lv
+child abilities/drifter/drifter_claw_impact_lv_ground_drips abilities/drifter/drifter_claw_impact_lv
+child abilities/drifter/drifter_claw_lv_cone abilities/drifter/drifter_claw_lv
+child abilities/drifter/drifter_claw_lv_swipe_arc_l abilities/drifter/drifter_claw_lv
+child abilities/drifter/drifter_claw_lv_swipe_arc_l_shadow abilities/drifter/drifter_claw_lv
+child abilities/drifter/drifter_claw_lv_swipe_arc_r abilities/drifter/drifter_claw_lv
+child abilities/drifter/drifter_claw_lv_swipe_arc_r_shadow abilities/drifter/drifter_claw_lv
+instead abilities/drifter/drifter_darkness_cast_glow_lv abilities/drifter/drifter_darkness_cast_glow
+instead abilities/drifter/drifter_darkness_cast_sphere_lv abilities/drifter/drifter_darkness_cast_sphere
+child abilities/drifter/drifter_hunger_target_lv_splatter abilities/drifter/drifter_hunger_target_lv
+child abilities/drifter/drifter_hunger_target_player_lv_body abilities/drifter/drifter_hunger_target_player_lv
+child abilities/dynamo/dynamo_singularity_end_spiral abilities/dynamo/dynamo_singularity
+child abilities/dynamo/dynamo_singularity_endcap_body_glow abilities/dynamo/dynamo_singularity
+child abilities/dynamo/dynamo_void_sphere_buff_end abilities/dynamo/dynamo_void_sphere_buff
+child abilities/dynamo/dynamo_void_sphere_end_energy abilities/dynamo/dynamo_void_sphere_end_endcap
+child abilities/dynamo/dynamo_void_sphere_end_ring abilities/dynamo/dynamo_void_sphere_end_endcap
+child abilities/dynamo/dynamo_void_sphere_end_shockwave abilities/dynamo/dynamo_void_sphere_end_endcap
+child abilities/familiar/familiar_tag_along_projectile_endcap abilities/familiar/familiar_tag_along_projectile
+child abilities/familiar/familiar_tag_along_projectile_endcap_magic abilities/familiar/familiar_tag_along_projectile_endcap
+instead abilities/fencer/fencer_lunge_impact_perfect_lv abilities/fencer/fencer_lunge_impact_perfect
+child abilities/fencer/fencer_lunge_impact_perfect_lv_directional abilities/fencer/fencer_lunge_impact_perfect_lv
+child abilities/fencer/fencer_lunge_impact_perfect_lv_droplets abilities/fencer/fencer_lunge_impact_perfect_lv
+child abilities/fencer/fencer_lunge_impact_perfect_lv_ground_drips abilities/fencer/fencer_lunge_impact_perfect_lv
+child abilities/fencer/fencer_lunge_impact_perfect_lv_wide abilities/fencer/fencer_lunge_impact_perfect_lv
+instead abilities/fencer/fencer_lunge_strike_target_lv abilities/fencer/fencer_lunge_strike_target
+child abilities/fencer/fencer_lunge_strike_target_lv_blood_splatter abilities/fencer/fencer_lunge_strike_target_lv
+child abilities/fencer/fencer_lunge_strike_target_lv_blood_spurt abilities/fencer/fencer_lunge_strike_target_lv
+child abilities/fencer/fencer_lunge_strike_target_lv_burst abilities/fencer/fencer_lunge_strike_target_lv
+child abilities/fencer/fencer_lunge_strike_target_lv_slash abilities/fencer/fencer_lunge_strike_target_lv
+instead abilities/fencer/fencer_ult_impact_slash_creep_lv abilities/fencer/fencer_ult_impact_slash_creep
+child abilities/fencer/fencer_ult_impact_slash_creep_lv_blood_splurt abilities/fencer/fencer_ult_impact_slash_creep_lv
+child abilities/fencer/fencer_ult_impact_slash_creep_lv_directional abilities/fencer/fencer_ult_impact_slash_creep_lv
+child abilities/fencer/fencer_ult_impact_slash_creep_lv_flare abilities/fencer/fencer_ult_impact_slash_creep_lv
+child abilities/fencer/fencer_ult_impact_slash_creep_lv_rays abilities/fencer/fencer_ult_impact_slash_creep_lv
+child abilities/fencer/fencer_ult_impact_slash_creep_lv_rays_jagged abilities/fencer/fencer_ult_impact_slash_creep_lv
+child abilities/fencer/fencer_ult_impact_slash_creep_lv_ring abilities/fencer/fencer_ult_impact_slash_creep_lv
+child abilities/fencer/fencer_ult_impact_slash_creep_lv_swipe_long abilities/fencer/fencer_ult_impact_slash_creep_lv
+instead abilities/fencer/fencer_ult_impact_slash_lv abilities/fencer/fencer_ult_impact_slash
+child abilities/fencer/fencer_ult_impact_slash_lv_blood_directional abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_blood_splurt abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_body abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_circle abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_detail abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_directional abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_flare abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_glow abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_ground_blood abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_gushing abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_gushing_02 abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_gushing_03 abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_rays abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_rays_jagged abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_ring abilities/fencer/fencer_ult_impact_slash_lv
+child abilities/fencer/fencer_ult_impact_slash_lv_swipe_long abilities/fencer/fencer_ult_impact_slash_lv
+instead abilities/frank/frank_revive_marker_model_lv abilities/frank/frank_revive_marker_model
+child abilities/ghost/ghost_blood_exchange_precast_debuff abilities/ghost/ghost_blood_exchange_precast_endcap
+child abilities/ghost/ghost_blood_exchange_precast_endcap abilities/ghost/ghost_blood_exchange_precast
+instead abilities/ghost/ghost_blood_exchange_precast_flash_lv abilities/ghost/ghost_blood_exchange_precast_flash
+instead abilities/ghost/ghost_blood_shard_dagger_impact_lv abilities/ghost/ghost_blood_shard_dagger_impact
+child abilities/ghost/ghost_blood_shard_dagger_impact_lv_energy abilities/ghost/ghost_blood_shard_dagger_impact_lv
+child abilities/ghost/ghost_blood_shard_dagger_impact_lv_flash abilities/ghost/ghost_blood_shard_dagger_impact_lv
+child abilities/ghost/ghost_life_drain_debuff_lv abilities/ghost/ghost_life_drain_lv
+child abilities/ghost/ghost_life_drain_debuff_ring_lv abilities/ghost/ghost_life_drain_debuff_lv
+instead abilities/ghost/ghost_life_drain_lv abilities/ghost/ghost_life_drain
+child abilities/ghost/ghost_life_drain_lv_beam abilities/ghost/ghost_life_drain_lv
+child abilities/ghost/ghost_life_drain_lv_start_player abilities/ghost/ghost_life_drain_lv
+child abilities/ghost/ghost_life_drain_lv_start_target abilities/ghost/ghost_life_drain_lv
+child abilities/gigawatt/gigawatt_lightning_ball_explode abilities/gigawatt/gigawatt_lightning_ball
+child abilities/gigawatt/gigawatt_lightning_ball_explode_b abilities/gigawatt/gigawatt_lightning_ball_explode
+child abilities/gigawatt/gigawatt_lightning_ball_explode_c abilities/gigawatt/gigawatt_lightning_ball_explode
+child abilities/gigawatt/gigawatt_lightning_ball_explode_d abilities/gigawatt/gigawatt_lightning_ball_explode
+child abilities/gunslinger/gunslinger_carbine_tracer_impact abilities/gunslinger/gunslinger_carbine_tracer
+instead abilities/hornet/hornet_dagger_debuff_drips_lv abilities/hornet/hornet_dagger_debuff_drips
+instead abilities/hornet/hornet_dagger_debuff_trail_lv abilities/hornet/hornet_dagger_debuff_trail
+instead abilities/hornet/hornet_dagger_impact_blood_drops_lv abilities/hornet/hornet_dagger_impact_blood_drops
+instead abilities/hornet/hornet_dagger_splash_blood_lv abilities/hornet/hornet_dagger_splash_blood
+child abilities/inferno/inferno_napalm_tracking_proj_impact abilities/inferno/inferno_napalm_tracking_proj
+child abilities/inferno/inferno_napalm_tracking_proj_impact_flash abilities/inferno/inferno_napalm_tracking_proj_impact
+child abilities/kali/kali_bolo_projectile_endcap abilities/kali/kali_bolo_projectile
+child abilities/kali/spinning_blade_projectile_endcap abilities/kali/spinning_blade_projectile
+child abilities/kelvin/kelvin_ice_dome_particle_end_smoke abilities/kelvin/kelvin_ice_dome_particle
+child abilities/mirage/mirage_flying_beetle_projectile_endcap_embers abilities/mirage/mirage_flying_beetle_projectile
+child abilities/mirage/mirage_flying_beetle_projectile_endcap_flash abilities/mirage/mirage_flying_beetle_projectile
+child abilities/nano/nano_cat_tower_projectile_dust_expand abilities/nano/nano_cat_tower_projectile
+child abilities/nano/nano_cat_tower_projectile_dust_ring abilities/nano/nano_cat_tower_projectile
+child abilities/nano/nano_cat_tower_projectile_smokey abilities/nano/nano_cat_tower_projectile
+instead abilities/nano/nano_pounce_blood_splurt_lv abilities/nano/nano_pounce_blood_splurt
+instead abilities/necro/necro_corpse_explosion_lv abilities/necro/necro_corpse_explosion
+instead abilities/necro/necro_gravestone_ambient_lv abilities/necro/necro_gravestone_ambient
+instead abilities/necro/necro_gravestone_spawn_lv abilities/necro/necro_gravestone_spawn
+instead abilities/necro/necro_haunting_skull_container_break_lv abilities/necro/necro_haunting_skull_container_break
+instead abilities/necro/necro_wall_souls_lv abilities/necro/necro_wall_souls
+child abilities/nurse/nurse_smelling_salts_endcap abilities/nurse/nurse_smelling_salts
+child abilities/nurse/nurse_smelling_salts_spirit_crash_base_dmg_ring abilities/nurse/nurse_smelling_salts_spirit_crash_base
+child abilities/nurse/nurse_smelling_salts_spirit_crash_body abilities/nurse/nurse_smelling_salts_spirit_crash_base
+child abilities/pocket/pocket_flying_cloak_projectile_endcap abilities/pocket/pocket_flying_cloak_projectile
+child abilities/pocket/pocket_flying_cloak_projectile_endcap_bits abilities/pocket/pocket_flying_cloak_projectile_endcap
+child abilities/pocket/pocket_flying_cloak_projectile_endcap_dust abilities/pocket/pocket_flying_cloak_projectile_endcap
+child abilities/pocket/pocket_flying_cloak_projectile_endcap_flash abilities/pocket/pocket_flying_cloak_projectile_endcap
+child abilities/priest/priest_potent_vapors_buff_body abilities/priest/priest_potent_vapors_buff_endcap
+child abilities/priest/priest_potent_vapors_buff_endcap abilities/priest/priest_potent_vapors_buff
+child abilities/priest/priest_snaptrap_root_endcap abilities/priest/priest_snaptrap_root
+child abilities/ratking/ratking_ratswarm_debuff_endcap_models abilities/ratking/ratking_ratswarm_debuff
+child abilities/rupture_projectile_impact abilities/rupture_projectile
+child abilities/rupture_projectile_impact_flash abilities/rupture_projectile_impact
+child abilities/rupture_projectile_impact_spray abilities/rupture_projectile_impact
+child abilities/rutger/rutger_rocket_tracer_impact abilities/rutger/rutger_rocket_tracer
+child abilities/rutger/rutger_rocket_tracer_impact_flash abilities/rutger/rutger_rocket_tracer_impact
+child abilities/rutger/rutger_rocket_tracer_impact_spray abilities/rutger/rutger_rocket_tracer_impact
+child abilities/shiv/shiv_flash_charging_dust abilities/shiv/shiv_flash_charging_charge
+child abilities/shiv/shiv_thrown_shiv_endcap abilities/shiv/shiv_thrown_shiv
+child abilities/shiv/shiv_thrown_shiv_endcap_spark abilities/shiv/shiv_thrown_shiv_endcap
+child abilities/slow_projectile_impact abilities/slow_projectile
+child abilities/slow_projectile_impact_flash abilities/slow_projectile_impact
+child abilities/sumo/sumo_tackle_charge_endcap_dust abilities/sumo/sumo_tackle_charge_endcap_dust_soft
+child abilities/sumo/sumo_tackle_charge_endcap_dust_soft abilities/sumo/sumo_tackle_charge
+child abilities/sumo/sumo_tackle_charge_endcap_flare abilities/sumo/sumo_tackle_charge_endcap_dust_soft
+child abilities/sumo/sumo_tackle_charge_endcap_ring abilities/sumo/sumo_tackle_charge_endcap_dust_soft
+child abilities/teleport_end_arcs abilities/teleport_end
+child abilities/teleport_end_flash abilities/teleport_end
+child abilities/teleport_end_ground_drop abilities/teleport_end_ground_flash
+child abilities/teleport_end_ground_flash abilities/teleport_end
+child abilities/teleport_end_ground_glow abilities/teleport_end_ground_flash
+child abilities/teleport_end_streak abilities/teleport_end
+child abilities/teleport_end_warp abilities/teleport_end
+child abilities/teleport_start_dust_bits abilities/teleport_start
+child abilities/teleport_start_endcap abilities/teleport_start
+child abilities/teleport_start_endcap_flash abilities/teleport_start_endcap
+child abilities/teleport_start_endcap_glow abilities/teleport_start_endcap
+child abilities/teleport_start_endcap_soft abilities/teleport_start
+child abilities/unicorn/unicorn_lighteater_projectile_endcap abilities/unicorn/unicorn_lighteater_projectile_core
+instead abilities/vampirebat/vampirebat_batswarm_explosion_lv abilities/vampirebat/vampirebat_batswarm_explosion
+child abilities/vampirebat/vampirebat_batswarm_explosion_lv_blood abilities/vampirebat/vampirebat_batswarm_explosion_lv
+child abilities/vampirebat/vampirebat_batswarm_explosion_lv_core abilities/vampirebat/vampirebat_batswarm_explosion_lv
+child abilities/vampirebat/vampirebat_batswarm_explosion_lv_proj abilities/vampirebat/vampirebat_batswarm_explosion_lv
+child abilities/vampirebat/vampirebat_batswarm_explosion_lv_ring abilities/vampirebat/vampirebat_batswarm_explosion_lv
+instead abilities/vampirebat/vampirebat_batswarm_tracer_lv abilities/vampirebat/vampirebat_batswarm_tracer
+child abilities/vampirebat/vampirebat_batswarm_tracer_lv_model abilities/vampirebat/vampirebat_batswarm_tracer_lv
+child abilities/vampirebat/vampirebat_batswarm_tracer_lv_trail abilities/vampirebat/vampirebat_batswarm_tracer_lv
+instead abilities/vampirebat/vampirebat_blink_flash_lv abilities/vampirebat/vampirebat_blink_flash
+child abilities/vampirebat/vampirebat_blink_flash_lv_burst abilities/vampirebat/vampirebat_blink_flash_lv
+child abilities/vampirebat/vampirebat_blink_flash_lv_embers abilities/vampirebat/vampirebat_blink_flash_lv
+child abilities/vampirebat/vampirebat_blink_flash_lv_ring abilities/vampirebat/vampirebat_blink_flash_lv
+child abilities/vampirebat/vampirebat_blink_flash_lv_smoke abilities/vampirebat/vampirebat_blink_flash_lv
+child abilities/vampirebat/vampirebat_blink_flash_lv_streaks abilities/vampirebat/vampirebat_blink_flash_lv
+instead abilities/vampirebat/vampirebat_blink_lv abilities/vampirebat/vampirebat_blink
+child abilities/vampirebat/vampirebat_blink_lv_bat_glow abilities/vampirebat/vampirebat_blink_lv_bats
+child abilities/vampirebat/vampirebat_blink_lv_bats abilities/vampirebat/vampirebat_blink_lv
+child abilities/vampirebat/vampirebat_blink_lv_bats_trail abilities/vampirebat/vampirebat_blink_lv_bats
+instead abilities/vampirebat/vampirebat_blink_lv_end abilities/vampirebat/vampirebat_blink_end
+child abilities/vampirebat/vampirebat_blink_lv_end_flash_body abilities/vampirebat/vampirebat_blink_lv_end
+child abilities/vampirebat/vampirebat_blink_lv_end_ring abilities/vampirebat/vampirebat_blink_lv_end
+child abilities/vampirebat/vampirebat_blink_lv_end_smoke abilities/vampirebat/vampirebat_blink_lv_end
+child abilities/vampirebat/vampirebat_blink_lv_end_streaks abilities/vampirebat/vampirebat_blink_lv_end
+child abilities/vampirebat/vampirebat_blink_lv_flash_burst abilities/vampirebat/vampirebat_blink_lv_end
+child abilities/vampirebat/vampirebat_steallife_cast_lv_edge_l abilities/vampirebat/vampirebat_steallife_cast_lv
+child abilities/vampirebat/vampirebat_steallife_cast_lv_proj abilities/vampirebat/vampirebat_steallife_cast_lv
+child abilities/vampirebat/vampirebat_steallife_cast_lv_smoke abilities/vampirebat/vampirebat_steallife_cast_lv
+child abilities/vampirebat/vampirebat_steallife_cast_lv_swoosh abilities/vampirebat/vampirebat_steallife_cast_lv
+instead abilities/vampirebat/vampirebat_steallife_dmg_body_lv abilities/vampirebat/vampirebat_steallife_dmg_body
+child abilities/viper/viper_petrifybola_proj_endcap abilities/viper/viper_petrifybola_proj
+child abilities/viper/viper_petrifybola_proj_endcap_bits abilities/viper/viper_petrifybola_proj_endcap
+child abilities/viper/viper_petrifybola_proj_endcap_core abilities/viper/viper_petrifybola_proj_endcap
+child abilities/viper/viper_petrifybola_proj_endcap_flash abilities/viper/viper_petrifybola_proj_endcap
+child abilities/warden/warden_keep_out_debuff_endcap_blast abilities/warden/warden_keep_out_debuff
+child abilities/warden/warden_keep_out_debuff_endcap_dust abilities/warden/warden_keep_out_debuff_endcap_blast
+child abilities/warden/warden_keep_out_debuff_endcap_dust_ring abilities/warden/warden_keep_out_debuff_endcap_blast
+child abilities/warden/warden_lockdown_root_cuff_model_endcap abilities/warden/warden_lockdown_root
+child abilities/warden/warden_riot_protocol_channel_glow_release abilities/warden/warden_riot_protocol_channel
+child abilities/warden/warden_riot_protocol_channel_pulse_endcap abilities/warden/warden_riot_protocol_channel
+child abilities/werewolf/werewolf_bolo_projectile_endcap abilities/werewolf/werewolf_bolo_projectile
+child abilities/werewolf/werewolf_bolo_projectile_endcap_shock abilities/werewolf/werewolf_bolo_projectile
+child abilities/wraith/wraith_projectmind_shield_endcap abilities/wraith/wraith_projectmind_shield
+child abilities/wraith/wraith_psychic_lift_projectile_impact abilities/wraith/wraith_psychic_lift_projectile
+child abilities/wraith/wraith_psychic_lift_projectile_impact_flash abilities/wraith/wraith_psychic_lift_projectile_impact
+child abilities/wrecker/wrecker_garbage_endcap abilities/wrecker/wrecker_garbage
+child abilities/wrecker/wrecker_ultimate_charge_endcap abilities/wrecker/wrecker_ultimate_charge
+child abilities/yamato/yamato_infinity_slash_invincible_buff_timer_endcap abilities/yamato/yamato_infinity_slash_invincible_buff_timer
+child blood_impact/blood_impact_red_01_lv_mist blood_impact/blood_impact_red_01_lv
+instead empty abilities/priest/priest_ambient
+child environment/rejuv_attackable_mist_endcap environment/rejuv_attackable
+child environment/rejuv_attackable_sparks_endcap environment/rejuv_attackable
+child environment/rejuv_projectile_debris_endcap environment/rejuv_projectile
+child environment/rejuv_projectile_mist_endcap environment/rejuv_projectile
+child environment/rejuv_projectile_sparks_endcap environment/rejuv_projectile
+child environment/soul_jar_drop_endcap environment/soul_jar_drop
+child environment/soul_jar_drop_endcap_burst environment/soul_jar_drop_endcap
+child environment/spirit_orb_dropped_ambient_endcap environment/spirit_orb_dropped_ambient
+child generic/koth_aura_endcap generic/koth_aura
+child generic/koth_aura_endcap_streaks generic/koth_aura_endcap
+instead generic/player_damage_screen_lv generic/player_damage_screen
+child generic/player_damage_screen_lv_pattern generic/player_damage_screen_lv
+instead generic/player_low_health_screen_lv generic/player_low_health_screen
+child generic/player_low_health_screen_lv_pattern generic/player_low_health_screen_lv
+instead impact_fx/impact_armor_cheap impact_fx/tier2boss/tier2boss_impact_metal
+child impact_fx/impact_generic_burst impact_fx/impact_tile_cheap
+instead impact_fx/impact_glass_cheap impact_glass
+instead impact_fx/impact_tile_cheap impact_fx/impact_dirt
+child impact_fx/impact_tile_child_base impact_fx/impact_tile_cheap
+child items/magic_carpet_endcap items/magic_carpet
+child modifiers/respawn_credit_buff_beam_endcap modifiers/respawn_credit_buff
+child modifiers/respawn_credit_buff_endcap_energy modifiers/respawn_credit_buff
+child npc/neutrals/plant_neutral/neutral_attack_plant_aoe_spikes_dirt_throw_start npc/neutrals/plant_neutral/neutral_attack_plant_aoe_spike_tracker
+child npc/tier2boss/tier2boss_electric_beam_charge_end npc/tier2boss/tier2boss_electric_beam_charge
+child trooper/tier1_boss_invulerability_shield_pop_endcap trooper/tier1_boss_invulerability_shield
+child trooper/tier1_boss_invulerability_shield_pop_warp_endcap trooper/tier1_boss_invulerability_shield
+child trooper/tier2_boss_invulerability_shield_pop_endcap trooper/tier2_boss_invulerability_shield
+child trooper/tier2_boss_invulerability_shield_pop_warp_endcap trooper/tier2_boss_invulerability_shield
+child upgrades/discord_projectile_endcap upgrades/discord_projectile
+child upgrades/discord_projectile_impact_flash upgrades/discord_projectile_endcap
+instead upgrades/discord_projectile_lv upgrades/discord_projectile
+child upgrades/drain_will_projectile_endcap upgrades/drain_will_projectile
+child upgrades/drain_will_projectile_endcap_burst upgrades/drain_will_projectile_endcap
+child upgrades/drain_will_projectile_endcap_dust upgrades/drain_will_projectile_endcap
+child upgrades/focus_lens_projectile_endcap upgrades/focus_lens_projectile
+child upgrades/focus_lens_projectile_endcap_sparks upgrades/focus_lens_projectile_endcap
+child upgrades/infuser_buff_endcap upgrades/infuser_buff
+child upgrades/quarantine_projectile_endcap upgrades/quarantine_projectile
+child upgrades/quarantine_projectile_endcap_flash upgrades/quarantine_projectile_endcap
+instead upgrades/rupture_debuff_streak_lv upgrades/rupture_debuff_streak
+child upgrades/rupture_projectile_endcap upgrades/rupture_projectile
+child upgrades/rupture_projectile_endcap_light upgrades/rupture_projectile_endcap
+child upgrades/rupture_projectile_endcap_smoke upgrades/rupture_projectile
+child upgrades/rupture_projectile_endcap_sparks upgrades/rupture_projectile_endcap
+child upgrades/shifting_shroud_invulerability_shield_pop_endcap upgrades/shifting_shroud_invulerability_shield
+child upgrades/shifting_shroud_invulerability_shield_pop_warp_endcap upgrades/shifting_shroud_invulerability_shield
+child upgrades/shrink_ray_cast_elec_endcap upgrades/shrink_ray_cast
+child upgrades/shrink_ray_cast_endcap_beam upgrades/shrink_ray_cast
+child upgrades/stimpak_heal_buff_endcap upgrades/stimpak_heal_buff
+child upgrades/upgrade_containment_projectile_endcap_bits abilities/astro/astro_lasso_proj
+child upgrades/upgrade_glitch_projectile_impact upgrades/upgrade_glitch_projectile
+child upgrades/upgrade_glitch_projectile_impact_flash upgrades/upgrade_glitch_projectile_impact
+child upgrades/vex_shield_buff_endcap upgrades/spell_shield_buff
+child weapon_fx/burning_bullets_tgt_lv_crit_impact_spurt weapon_fx/burning_bullets_tgt_lv
+child weapon_fx/burning_bullets_tgt_lv_ground_blood weapon_fx/burning_bullets_tgt_lv
+child weapon_fx/burning_bullets_tgt_lv_ground_blood_core weapon_fx/burning_bullets_tgt_lv_ground_blood
+child weapon_fx/drifter/drifter_weapon_tracer_v2_glow weapon_fx/drifter/drifter_weapon_tracer_v2
+child weapon_fx/fencer/fencer_tracer_impact_endcap weapon_fx/fencer/fencer_tracer
+child weapon_fx/fencer/fencer_tracer_impact_endcap_glow weapon_fx/fencer/fencer_tracer_impact_endcap
+child weapon_fx/fencer/fencer_tracer_impact_endcap_sparks weapon_fx/fencer/fencer_tracer_impact_endcap
+instead weapon_fx/vampirebat/vampirebat_tracer_impact_lv weapon_fx/vampirebat/vampirebat_tracer_impact
+child weapon_fx/vampirebat/vampirebat_tracer_impact_lv_energy weapon_fx/vampirebat/vampirebat_tracer_impact_lv
+child weapon_fx/vampirebat/vampirebat_tracer_impact_lv_flash weapon_fx/vampirebat/vampirebat_tracer_impact_lv
+child weapon_fx/vampirebat/vampirebat_tracer_impact_lv_smoke weapon_fx/vampirebat/vampirebat_tracer_impact_lv
+none  impact_armor_ricochet impact_armor_ricochet_smokebody impact_concrete_cheap impact_concrete_child_base impact_concrete_child_smoke impact_glass_child_smoke npc_range_indicator
 none abilities area_leash_b area_leash_c area_leash_d area_leash_e area_leash_e0 area_leash_f area_leash_h area_leash_i area_leash_k area_leash_l assassinate_laser assassinate_laser_targetting assassinate_laser_travel barrage_projectile_friendly barrage_projectile_friendly_trail_rope bull_drain_beam_stretch bull_kinetic_charge_buff_ground_smoke bull_kinetic_charge_buff_ground_splash bull_kinetic_charge_buff_ovr_cont bull_kinetic_charge_buff_ovr_cont_dark bull_kinetic_charge_buff_ovr_cont_halo bull_kinetic_charge_buff_ovr_cont_moon bull_kinetic_charge_buff_ovr_cont_moon_ring bull_kinetic_charge_buff_ovr_cont_ring bull_kinetic_charge_buff_ovr_end bull_kinetic_charge_buff_ovr_end_burst bull_kinetic_charge_buff_ovr_start bull_kinetic_charge_hit bull_kinetic_charge_hit_soft bull_siphon_modifier_parent_end chargedsnipe_shotlaser_cutter_sparks chargedsnipe_shotlaser_cutter_sparks_b chargedsnipe_shotlaser_cutter_sparks_c chargedsnipe_shotlaser_cutter_sparks_d chargedsnipe_shotlaser_cutter_sparks_f chargedsnipe_shotlaser_cutter_sparks_g chargedsnipe_shotlaser_cutter_sparks_h chargedsnipe_shotlaser_cutter_sparks_i chargedsnipe_shotlaser_cutter_sparks_j chargedsnipe_shotlaser_cutter_sparks_k chargedsnipe_shottinker_laser_g disarm_projectile disarm_projectile_trail_rope electric_beam_end electric_beam_ground_rope electric_beam_sparks fastbomb_projectile fire_bomb_charge_d fire_bomb_charge_f flame_dash_ground flame_dash_ground_char_glow flame_dash_ground_char_glow_friendly flame_dash_ground_char_halo flame_dash_ground_fire flame_dash_ground_fire_friendly flame_dash_ground_friendly flame_dash_ground_wingtip flame_dash_ground_wingtip_rope hornet_funnel_core hornet_funnel_debris hornet_spinup incendiary_trail inferno_afterburn_body inferno_incendiary_ground inferno_incendiary_ground_friend inferno_incendiary_ground_trace inferno_incendiary_ground_trace_fire laser_mines_beam lightning_ball_zap_light line_slow_zap_impact_b line_slow_zap_light markedfordeath_projectile markedfordeath_projectile_trail_rope medic_heal_cast medic_heal_cast_aoe medic_heal_cast_ring psychic_dagger_aoe psychic_dagger_aoe_ring psychic_dagger_fail psychic_dagger_laser_tgt_burst psychic_dagger_pretarget_laser psychic_dagger_spawn psychic_dagger_spawn_burst psychic_dagger_spawn_endcap_back psychic_dagger_spawn_flare psychic_lift_debuff_end psychic_lift_slam psychic_lift_slam_dist psychic_lift_slam_ring psychic_lift_slam_shockwave rallyingcry_buff rallyingcry_buff_a rallyingcry_buff_a0 rallyingcry_buff_a1 rallyingcry_buff_a1a rallyingcry_buff_a1a0 skillshot_default_hit_hit skillshot_default_hit_owner skillshot_default_hit_tgt skillshot_default_miss_beam_dissolve skillshot_default_miss_hit skillshot_default_miss_light smoke_bomb_smoke sticky_grenade_flash sumo_stomp_dust sumo_stomp_embers sumo_stomp_shockwave_dust sumo_stomp_shockwave_impact sumo_stomp_shockwave_travel teleport_end_plasma teleport_end_tube teleport_end_volume_magic_small tier2boss_stomp_proj
 none abilities/abrams abrams_anim_leap_inair_book_ring abrams_anim_leap_inair_book_ring_top abrams_anim_leap_inair_glow abrams_anim_leap_inair_ring_burst abrams_anim_leap_inair_ring_dissolve abrams_anim_leap_inair_streak abrams_charge_ground_streak abrams_leap_impact_hot_symbol_proj abrams_siphon_life_buff_aoe_cone abrams_siphon_life_buff_book_rings abrams_siphon_life_buff_book_sphere abrams_siphon_life_buff_book_symbol abrams_siphon_life_buff_book_trail abrams_siphon_life_buff_start_pages abrams_siphon_life_debuff_energy
 none abilities/airheart airheart_jetpack_smoke airheart_jetpack_thruster_left airheart_jetpack_thruster_right
@@ -248,9 +752,9 @@ none abilities/demoman demoman_grenade_trail demoman_grenade_trail_smoke demoman
 none abilities/digger digger_scorn_aoe_dust digger_scorn_debuff_ring digger_scorn_debuff_test digger_throw_sand digger_throw_sand_debuff_detail digger_throw_sand_line_l digger_throw_sand_line_r digger_throw_sand_projectile_modifier_debug
 none abilities/doorman doorman_ambient_beam doorman_ambient_glow doorman_cart_projectile_cast_allied doorman_cart_projectile_vast_dark doorman_doorway_deploy_cast_enddoor doorman_doorway_deploy_preview doorman_doorway_deploy_preview_arrow_model doorman_doorway_deploy_projectile doorman_doorway_deploy_spawn_counter_duration doorman_doorway_deploy_spawn_counter_ring doorman_hotel_cast_key doorman_hotel_cast_keyhole doorman_hotel_debuff_keyhole doorman_hotel_debuff_ring_end doorman_hotel_debuff_rings doorman_hotel_debuff_streak doorman_hotel_map_ambient_ropes doorman_hotel_victim_buildup_streak
 none abilities/drifter drifter_anim_ui_hero_pose_ambient_eye_l drifter_claw_impact_slash drifter_claw_impact_slash_bonus drifter_claw_line_r drifter_claw_swipe_l drifter_claw_swipe_r drifter_darkness_blinded_model drifter_darkness_cast_ground_proj drifter_terror_buff_eye_light drifter_ult_victim_debuff_test_model_close
-none abilities/dynamo dynamo_anim_reload_charge_arcs dynamo_gravity_wave_model dynamo_gravity_wave_rings dynamo_heal_buff_aoe_preview dynamo_heal_buff_aurora dynamo_void_sphere_end_ring_collapse dynamo_void_sphere_preview_orbit dynamo_void_sphere_preview_ring
+none abilities/dynamo dynamo_anim_reload_charge_arcs dynamo_anim_ui_hero_pose_ambient dynamo_gravity_wave_model dynamo_gravity_wave_rings dynamo_heal_buff_aoe_preview dynamo_heal_buff_aurora dynamo_void_sphere_end_ring_collapse dynamo_void_sphere_preview_orbit dynamo_void_sphere_preview_ring
 none abilities/engineer engineer_barrage_explode_core engineer_barrage_explode_ground_hot engineer_barrage_explode_model_proxy engineer_barrage_projectile engineer_barrage_projectile_trail_rope_hot engineer_barrage_projectile_trail_rope_trace engineer_mobile_dispenser_spray engineer_mobile_dispenser_spray_mist engineer_mobile_dispenser_spray_streak engineer_sentry_laser_sight engineer_sentry_laser_sight_flare engineer_wall_barbed_aoe_rope engineer_wall_energy engineer_wall_model engineer_wall_spikes_model_flip
-none abilities/familiar familiar_anim_reload_light familiar_darkcloud_ground familiar_darkcloud_projectile familiar_helpinghand familiar_helpinghand_children familiar_helpinghand_given familiar_helpinghand_ground_glow familiar_helpinghand_ground_inactive_candle_flame familiar_helpinghand_ground_inactive_candle_flame_glow familiar_helpinghand_ground_inactive_start_projected familiar_helpinghand_ground_ring familiar_helpinghand_heal_candle_flame familiar_helpinghand_heal_candle_flame_glow familiar_helpinghand_heal_symbol familiar_helpinghand_heal_trail familiar_helpinghand_helper_spiritsuck familiar_helpinghand_helper_spiritsuck_magic familiar_helpinghand_infest_buff_body familiar_helpinghand_infest_buff_trail familiar_helpinghand_infested familiar_helpinghand_spiritbuff_ember_endcap familiar_helpinghand_spiritbuff_fire_endcap familiar_helpinghand_spiritbuff_trail familiar_naptime_activate familiar_naptime_activate_shock familiar_naptime_cone_indicator_beam familiar_naptime_cone_indicator_ground_aoe_projected familiar_naptime_marked_sleep_debuff_beam familiar_naptime_radius_indicator_energy familiar_naptime_radius_indicator_ground_bright_projected familiar_naptime_radius_indicator_ground_light familiar_naptime_radius_indicator_progress familiar_pillow_projectile_ground_projected familiar_spiritbomb_charging familiar_spotlight_ground familiar_spotlight_ground_beam familiar_staring_self_eye_beam_left familiar_staring_self_eye_beam_right familiar_staring_self_eye_left familiar_staring_self_glowing_cone familiar_staring_target_directional familiar_staring_target_spiral familiar_strike_impact familiar_strike_impact_explosion familiar_strike_preview familiar_strike_preview_edge familiar_tagalong_entity_heal_start familiar_tagalong_self familiar_ult_health_give familiar_ult_health_steal
+none abilities/familiar familiar_ambient_body familiar_anim_reload_light familiar_darkcloud_ground familiar_darkcloud_projectile familiar_helpinghand familiar_helpinghand_children familiar_helpinghand_given familiar_helpinghand_ground_glow familiar_helpinghand_ground_inactive_candle_flame familiar_helpinghand_ground_inactive_candle_flame_glow familiar_helpinghand_ground_inactive_start_projected familiar_helpinghand_ground_ring familiar_helpinghand_heal_candle_flame familiar_helpinghand_heal_candle_flame_glow familiar_helpinghand_heal_symbol familiar_helpinghand_heal_trail familiar_helpinghand_helper_spiritsuck familiar_helpinghand_helper_spiritsuck_magic familiar_helpinghand_infest_buff_body familiar_helpinghand_infest_buff_trail familiar_helpinghand_infested familiar_helpinghand_spiritbuff_ember_endcap familiar_helpinghand_spiritbuff_fire_endcap familiar_helpinghand_spiritbuff_trail familiar_naptime_activate familiar_naptime_activate_shock familiar_naptime_cone_indicator_beam familiar_naptime_cone_indicator_ground_aoe_projected familiar_naptime_marked_sleep_debuff_beam familiar_naptime_radius_indicator_energy familiar_naptime_radius_indicator_ground_bright_projected familiar_naptime_radius_indicator_ground_light familiar_naptime_radius_indicator_progress familiar_pillow_projectile_ground_projected familiar_spiritbomb_charging familiar_spotlight_ground familiar_spotlight_ground_beam familiar_staring_self_eye_beam_left familiar_staring_self_eye_beam_right familiar_staring_self_eye_left familiar_staring_self_glowing_cone familiar_staring_target_directional familiar_staring_target_spiral familiar_strike_impact familiar_strike_impact_explosion familiar_strike_preview familiar_strike_preview_edge familiar_tagalong_entity_heal_start familiar_tagalong_self familiar_ult_health_give familiar_ult_health_steal
 none abilities/fathom fathom_scalding_spray_cone_jet_core fathom_scalding_spray_cone_jet_left fathom_scalding_spray_cone_jet_right fathom_scalding_spray_cone_proj_ground fathom_scalding_spray_cone_proj_ground_camera_follow fathom_scalding_spray_cone_shape fathom_scalding_spray_cone_shape_bottom fathom_scalding_spray_cone_shape_ground fathom_scalding_spray_cone_steam fathom_scalding_spray_cone_water fathom_scalding_spray_hit_beam fathom_ult_channel_glow fathom_ult_projectile_impact_aoe_mesh
 none abilities/fencer fencer_lunge_charge_flames fencer_lunge_charge_ring fencer_lunge_charge_swirl_01 fencer_lunge_charge_swirl_02 fencer_lunge_charge_swirl_03 fencer_lunge_charge_vertical fencer_lunge_charge_weapon_glow fencer_lunge_dust_trail_center fencer_lunge_spike fencer_lunge_strike_cone_model fencer_lunge_strike_tunnel_model fencer_sigil_explode_dir_bursts fencer_sigil_explode_lightspike_core fencer_sigil_explode_ring fencer_sigil_preview_tube fencer_sigil_runes fencer_ult_dash_slash fencer_ult_dash_slash_bright_linger fencer_ult_ground_flame_dark fencer_ult_impact_slash_slash fencer_ult_impact_slash_sparks fencer_ult_impact_slash_swipe fencer_ult_root_ribbon fencer_ultimate_directional_preview_flames
 none abilities/frank frank_ambient_arm_bolt frank_ambient_shoulder_r_bolt frank_anim_zipline_zap_impact frank_painaura_aura_body frank_painaura_aura_ground_projected frank_painaura_aura_ring_flow frank_painaura_aura_ring_flow_elec frank_painaura_aura_ring_pnt frank_revive_explode_smoke frank_revive_marker_arm_lower_l_elec frank_shock_impact_bolt frank_shock_impact_rope frank_shock_impact_rope_elec frank_shock_projectile_endcap frank_shock_projectile_endcap_position
@@ -261,7 +765,7 @@ none abilities/grappler grappler_burrow_channel grappler_burrow_channel_beam gra
 none abilities/haze haze_flurry_band_dark haze_flurry_ground_proj_ring haze_invis_revealed_smoke haze_max_stacks_start haze_max_stacks_start_streak haze_sleep_dagger_bomb_explode_friendly haze_sleep_dagger_bomb_timer haze_sleep_dagger_bomb_timer_beam haze_sleep_dagger_bomb_timer_proj_bright
 none abilities/hijack hijack_teleport_end_streaks hijack_teleporting_to_drone_endcap hijack_teleporting_to_drone_orbit_b
 none abilities/hornet hornet_assassinate_laser_sight_player_beam hornet_grenade_explode_proj hornet_grenade_explode_ring hornet_tether_slow_debuff_detail hornet_tether_slow_debuff_hourglass_overhead_flowing hornet_tether_slow_debuff_icon
-none abilities/inferno inferno_fire_bomb_charge_orbit_b inferno_fire_bomb_charge_orbit_b_child inferno_fire_bomb_charge_smoke inferno_fire_bomb_charge_start_burst inferno_fire_bomb_charge_start_curves inferno_fire_bomb_charge_streak inferno_fire_bomb_explode_dust inferno_fire_bomb_explode_proj_edge inferno_fire_bomb_explode_streak inferno_flame_armor inferno_flame_dash_buff_shield inferno_flame_dash_ground inferno_flame_dash_ground_aoe inferno_flame_dash_ground_bubble inferno_flame_dash_ground_char inferno_flame_dash_ground_embers inferno_flame_dash_ground_friendly inferno_flame_dash_ground_glow inferno_flame_dash_ground_proj inferno_flame_dash_ground_shine_proj inferno_flame_dash_ground_steam inferno_incendiary_ground_fire_base inferno_incendiary_ground_flame_tip inferno_incendiary_ground_trace_fire_alt inferno_incendiary_ground_trace_moving_fire inferno_incendiary_trail inferno_incendiary_trail_endcap inferno_incendiary_trail_endcap_light inferno_napalm_explode_aoe inferno_napalm_explode_model inferno_napalm_napalm_spray_projectile_child inferno_napalm_spray_projectile_aoe_end inferno_napalm_tracking_proj_halo inferno_napalm_tracking_proj_trail_rope
+none abilities/inferno inferno_fire_bomb_charge_orbit_b inferno_fire_bomb_charge_orbit_b_child inferno_fire_bomb_charge_smoke inferno_fire_bomb_charge_start_burst inferno_fire_bomb_charge_start_curves inferno_fire_bomb_charge_streak inferno_fire_bomb_explode_dust inferno_fire_bomb_explode_proj_edge inferno_fire_bomb_explode_streak inferno_flame_armor inferno_flame_dash_buff_shield inferno_flame_dash_ground inferno_flame_dash_ground_aoe inferno_flame_dash_ground_bubble inferno_flame_dash_ground_char inferno_flame_dash_ground_embers inferno_flame_dash_ground_friendly inferno_flame_dash_ground_glow inferno_flame_dash_ground_proj inferno_flame_dash_ground_shine_proj inferno_flame_dash_ground_steam inferno_incendiary_ground inferno_incendiary_ground_fire_base inferno_incendiary_ground_flame_tip inferno_incendiary_ground_trace_fire_alt inferno_incendiary_ground_trace_moving_fire inferno_incendiary_trail inferno_incendiary_trail_endcap inferno_incendiary_trail_endcap_light inferno_napalm_explode_aoe inferno_napalm_explode_model inferno_napalm_napalm_spray_projectile_child inferno_napalm_spray_projectile_aoe_end inferno_napalm_tracking_proj_halo inferno_napalm_tracking_proj_trail_rope
 none abilities/kali dust_storm_generator dust_storm_generator_friendly dust_storm_generator_friendly_mist dust_storm_generator_friendly_streak dust_storm_generator_mist dust_storm_generator_streak kali_tornado_blade_bits kali_trappers_delight_reverse_lifesteal_debuff_arrow spinning_blade_combo spinning_blade_combo_model vortex_leaves vortex_trail vortex_trail_b vortex_wake whirling_blade_arcs whirling_blade_edge_dirt whirling_blade_edge_dust whirling_blade_edge_rope whirling_blade_ground_drk whirling_blade_swirl_shdw
 none abilities/kelvin ice_beam ice_beam_proj ice_beam_solid_ground_rope kelvin_ice_path_buff_ice kelvin_ice_path_buff_smoke kelvin_ice_path_buff_snow kelvin_ice_path_thinker_aoe kelvin_ice_path_thinker_model
 none abilities/lash lash_counter lash_counter_cast lash_counter_light lash_counter_rings lash_counter_smoke lash_counter_tgt lash_final_strike lash_final_strike_arc lash_final_strike_arc_core lash_final_strike_blur lash_final_strike_cast_aoe lash_final_strike_cast_cable_pnt lash_final_strike_cast_model lash_final_strike_channel_beam lash_final_strike_channel_blur lash_final_strike_channel_tgt lash_final_strike_flash lash_final_strike_impact lash_flog_cast_dust lash_flog_cast_line_l lash_flog_cast_line_r lash_flog_cast_model_cyl lash_flog_cast_model_ring lash_flog_debuff_detail lash_flog_lifeleach_beam lash_flog_whip_burst_child lash_flog_whip_burst_child_dirt lash_flog_whip_burst_child_dust lash_flog_whip_burst_child_light lash_flog_whip_burst_null lash_flog_whip_ground_mark lash_flog_whip_ground_mark_left lash_flog_whip_ground_mark_right lash_flog_whip_path lash_flog_whip_sonic_boom lash_grenade_charge_wick_move lash_grenade_charge_wick_move_spray lash_grenade_charge_wick_rope lash_grenade_charge_wick_trace lash_grenade_explode lash_grenade_explode_aoe lash_grenade_explode_halo lash_grenade_explode_smoke lash_ground_strike_aoe lash_ground_strike_cone_projection lash_ground_strike_preview_cone_proj lash_ground_strike_preview_cone_proj_dark lash_ground_strike_smoke_child lash_ground_strike_smoke_pnt lash_ground_strike_v2_cone_line_pulse lash_ultimate_locked_aura lash_ultimate_locked_symbol
@@ -302,7 +806,7 @@ none abilities/wrecker wrecker_garbage_center wrecker_garbage_center_timer wreck
 none abilities/yamato blink_travel blink_travel_model flash_bomb_explode_flash flash_bomb_explode_glow shadow_form_success_flash shadow_form_success_glow yamato_blade_dash_arc yamato_blade_dash_end_flash yamato_blade_dash_model yamato_blade_dash_model_glow yamato_blade_dash_proj_ground yamato_blade_dash_proj_ground_full yamato_blade_dash_trail_core yamato_blade_dash_trail_l yamato_blade_dash_tube yamato_blade_glow yamato_blade_glow_trail yamato_blade_glow_vsnap yamato_blade_sweep_disc yamato_blade_tracer yamato_blade_tracer_core yamato_blade_tracer_line yamato_blink_strike_model yamato_blink_travel_model yamato_counter_shadow_model yamato_counter_slash_travel yamato_crimson_slash_blade_glow_trail yamato_crimson_slash_blade_glow_vsnap yamato_crimson_slash_dust yamato_crimson_slash_proj yamato_crimson_slash_trail yamato_decimate_attack yamato_decimate_attack_core yamato_decimate_attack_line yamato_decimate_slash yamato_decimate_slash_flash yamato_decimate_slash_sparks yamato_decimate_target_beam yamato_decimate_targeting_light yamato_decimate_travel yamato_decimate_travel_model yamato_flying_strike_grapple_rope yamato_flying_strike_path_model yamato_flying_strike_rope_tracer_endcap yamato_fog_cloud yamato_infinity_slash_dash_model yamato_infinity_slash_end_beam yamato_infinity_slash_grow_ring yamato_infinity_slash_start_ground_proj yamato_infinity_slash_start_ground_proj_edge yamato_infinity_slash_start_model yamato_infinity_slash_start_vacuum_pnt yamato_infinity_slash_start_vacuum_rope yamato_power_slash_charge_model yamato_power_slash_charge_rings yamato_power_slash_impact_flash yamato_power_slash_impact_rope_bg yamato_power_stance_enter yamato_power_stance_sword_glow yamato_shadow_explosion_buff yamato_shadow_explosion_buff_base yamato_shadow_redemption_success_symbol yamato_strike_beam yamato_tracer_line
 none abilities/zealot summon_spirits_ring_end weapon_drain_pulse_cast weapon_drain_pulse_cast_aoe weapon_drain_pulse_cast_ring zealot_energy_spirit zealot_energy_spirit_elec zealot_energy_spirit_ground zealot_energy_spirit_main zealot_energy_spirit_model zealot_energy_spirit_outer_trace zealot_energy_spirit_trace_inner zealot_energy_spirit_trace_rope zealot_energy_warp_target zealot_energy_warp_target_proj zealot_spirit_echo_projectile zealot_tether_beam_magic zealot_tether_beam_stretch
 none blood_fx blood_impact_geo blood_impact_stringy_geo
-none blood_impact blood_impact_01_spray blood_impact_antlion_01 blood_impact_red_01_chunk blood_impact_red_01_goop blood_impact_spray blood_impact_spray_green
+none blood_impact blood_impact_01_spray blood_impact_antlion_01 blood_impact_red_01_cheap blood_impact_red_01_chunk blood_impact_red_01_goop blood_impact_spray blood_impact_spray_green
 none burning_fx burning_character_viewmodel smouldering_character smouldering_character_fire
 none creatures/antlion antlion_attack_m_fl_r antlion_attack_m_fr antlion_attack_m_fr_fl antlion_attack_m_fr_fl_l antlion_attack_m_fr_fl_ret
 none creatures/creeps core_ambient_lvl2_burst core_hit_sparks
@@ -313,7 +817,7 @@ none environmental corrupted_dealer_glow
 none event/halloween halloween_mask_ambient halloween_mask_ambient_eye_glow_left halloween_mask_ambient_eye_glow_right halloween_mask_ambient_rays halloween_mask_ambient_sparkles halloween_mask_eye_ribbon_left halloween_mask_eye_ribbon_right
 none event/winter fireworks_rocket_ember_trail fireworks_rocket_explode_fish fireworks_rocket_explode_fish_trail
 none familiar familiar_attach_traveling_trail_bits
-none generic ability_point_glow ability_point_icon ability_point_icon_burst ability_point_x2 ability_point_x2_pnt air_dash_dust_burst air_dash_ring air_dash_ring_b backdoor_protection_aura_flying generic_anim_fx_magic generic_anim_fx_smoke generic_anim_fx_smoke_b generic_anim_fx_smoke_c generic_aura_aoe generic_aura_aoe_enemy generic_aura_aoe_ring generic_blade_tracer generic_blade_tracer_core generic_cone_center_marker generic_disarmed_symbol generic_gold_ambient generic_gold_ambient_burst generic_gold_ambient_enemy generic_gold_ambient_flash generic_gold_ambient_target generic_gold_ambient_trail_rope generic_grenade_warning generic_grenade_warning_proj generic_grenade_warning_ring generic_line_arrow_anim generic_line_endpoint_proj generic_warning holding_gold_neutral_glow holding_gold_neutral_smoke holding_gold_neutral_trail_dark idol_carry_inner_orbs idol_carry_smoke idol_cashin_aura_enemy idol_cashin_zone_lines idol_pickup_aura_enemy idol_pickup_hit idol_pickup_hit_enemy idol_pickup_hit_ring idol_pickup_hit_spark idol_pickup_hit_streak koth_aura_rift_arcs koth_aura_rift_arcs_stretched koth_aura_rift_clouds koth_aura_rift_energy koth_aura_rift_lightning_vertical last_hit_coin_countdown_light last_hit_coin_countdown_ring last_hit_deny player_damage_screen_detail powerup_spawner_gained_icon slide_ring spirit_orb_ambient_enemy_model spirit_orb_ambient_target spirit_pigeon_ambient_model spirit_shard_ambient_pnt_glow spirit_shard_ambient_trail_main
+none generic ability_point_glow ability_point_icon ability_point_icon_burst ability_point_shrine ability_point_t1 ability_point_t2 ability_point_x2 ability_point_x2_pnt air_dash_dust_burst air_dash_ring air_dash_ring_b backdoor_protection_aura_flying debug_sphere gain_gold generic_anim_fx_magic generic_anim_fx_smoke generic_anim_fx_smoke_b generic_anim_fx_smoke_c generic_aura_aoe generic_aura_aoe_enemy generic_aura_aoe_ring generic_blade_tracer generic_blade_tracer_core generic_cone_center_marker generic_disarmed_symbol generic_gold_ambient generic_gold_ambient_burst generic_gold_ambient_enemy generic_gold_ambient_flash generic_gold_ambient_target generic_gold_ambient_trail_rope generic_grenade_warning generic_grenade_warning_proj generic_grenade_warning_ring generic_line_arrow_anim generic_line_endpoint_proj generic_warning holding_gold_neutral_glow holding_gold_neutral_smoke holding_gold_neutral_trail_dark idol_carry_inner_orbs idol_carry_smoke idol_cashin_aura_enemy idol_cashin_zone_lines idol_pickup_aura_enemy idol_pickup_hit idol_pickup_hit_enemy idol_pickup_hit_ring idol_pickup_hit_spark idol_pickup_hit_streak koth_aura_rift_arcs koth_aura_rift_arcs_stretched koth_aura_rift_clouds koth_aura_rift_energy koth_aura_rift_lightning_vertical last_hit_coin_countdown_light last_hit_coin_countdown_ring last_hit_deny player_damage_screen_detail powerup_spawner_gained_icon slide_ring spirit_orb_ambient_enemy_model spirit_orb_ambient_target spirit_pigeon_ambient_model spirit_shard_ambient_pnt_glow spirit_shard_ambient_trail_main
 none heroes/haze haze_head_ambient_backdrop haze_head_ambient_cable haze_head_ambient_inky haze_head_ambient_inky_smooth haze_head_ambient_smoke_erosion haze_head_ambient_smoke_obscure haze_head_ambient_smoke_shape haze_head_ambient_smokey haze_showcase_dagger_trail haze_showcase_dagger_trail_darkness
 none hideout censer_smoke findingmatch_active_cylinder findingmatch_active_edge findingmatch_active_edge_buildup findingmatch_active_graphic findingmatch_active_graphic_sword_blade findingmatch_active_graphic_sword_tip findingmatch_active_proj hideout_sandbox_ball_fx
 none impact_fx impact_asphalt impact_caldera_base_glass impact_grass impact_grass_back impact_lrg_dirt impact_lrg_dirt_hot impact_lrg_dirt_hot_fire impact_lrg_dirt_hot_glow impact_lrg_dirt_light impact_lrg_dirt_smoke impact_lrg_dirt_smoke_burst impact_lrg_dirt_smoke_burst_emit impact_lrg_dirt_streak impact_lrg_dirt_streak_big
@@ -321,7 +825,7 @@ none items ammo_zone_perimeter ammo_zone_perimeter_a bullet_shield_impact_model 
 none items/utility tech_defender tech_defender_endcap tech_defender_player tech_defender_player_sprite_elec tech_defender_sprite_arcs tech_defender_sprite_shield
 none library/fire fire_flamethrower_core
 none models/heroes_wip/mcginnis mcginnis_smoke
-none modifiers armor_suppressor_overhead armor_suppressor_panel_malfunction armor_suppressor_sparks_child barrage_aoe_ground base_bomb_hold base_bomb_hold_glow burning burning_fire burning_fire_start damagefield_radius_b electric_ball electric_ball_glow_trail electric_ball_main electric_ball_sparks_b electric_ball_sphere electric_ball_sphere_halo emp_debuff_overhead_arcs emp_debuff_overhead_model emp_debuff_overhead_model_glow emp_ray invis_loop_eye_flek invis_loop_eye_points invis_loop_eye_pointsl invis_loop_eyel invis_loop_eyer invis_loop_start lightning_ball_glow_trail lightning_ball_sparks_b lightning_ball_sphere line_slow line_slow_glow_trail line_slow_ring line_slow_sparks_b line_slow_spiral respawn_credit_buff_symbol root_area_line silenced_debuff_overhead silenced_debuff_overhead_glow silenced_debuff_overhead_model silenced_debuff_overhead_ray silenced_player_debuff_overhead slow_aoe slowl_aoe_ground
+none modifiers armor_suppressor_overhead armor_suppressor_panel_malfunction armor_suppressor_sparks_child barrage_aoe_ground base_bomb_hold base_bomb_hold_glow burning burning_fire burning_fire_start damagefield_radius_b electric_ball electric_ball_glow_trail electric_ball_main electric_ball_sparks_b electric_ball_sphere electric_ball_sphere_halo emp_debuff_overhead_arcs emp_debuff_overhead_model emp_debuff_overhead_model_glow emp_ray invis_loop_eye_flek invis_loop_eye_points invis_loop_eye_pointsl invis_loop_eyel invis_loop_eyer invis_loop_start level_up_ready lightning_ball_glow_trail lightning_ball_sparks_b lightning_ball_sphere line_slow line_slow_glow_trail line_slow_ring line_slow_sparks_b line_slow_spiral ping_target respawn_credit_buff_symbol root_area_line silenced_debuff_overhead silenced_debuff_overhead_glow silenced_debuff_overhead_model silenced_debuff_overhead_ray silenced_player_debuff_overhead slow_aoe slowl_aoe_ground
 none npc monster_plant_dirt monster_plant_dirt2 monster_plant_dirt3 neutral_gargoyle_stomp_ring neutral_trooper_death_gibs npc_boss_drone_laser_ground_rope npc_boss_tier3_shockwave npc_boss_tier3_shockwave_symbol npc_healthbar_base npc_trooper_jump_trail
 none npc/mother mother_ground_linger_model mother_ground_linger_steam
 none npc/neutrals/neutral_book_creature neutral_attack_sleep_ammo_counter_energy_beam_warning neutral_attack_sleep_ring_telegraph_closing_marker_inner_ring
@@ -335,7 +839,7 @@ none status_fx status_fx_shiv_shadow_form
 none trooper tier1_boss_invul_shield_endcap trooper_ambient_head_enemy_light trooper_ambient_head_friendly_light trooper_death_sn_core_spawn trooper_death_sn_flek trooper_death_sn_ray trooper_death_sn_rings trooper_death_sn_sparks trooper_death_sn_spawn trooper_death_sn_spawn_flash trooper_death_sn_spawn_streak trooper_death_sn_symbol trooper_medic_chargeup_light trooper_medic_chargeup_streaks trooper_siege_impact trooper_siege_impact_model trooper_siege_impact_shock trooper_siege_tracer trooper_siege_tracer_head trooper_siege_tracer_model trooper_siege_tracer_smokey
 none ui fill_test ui_boss_healthbar ui_boss_healthbar_base_fill ui_boss_healthbar_diamond_fill ui_commend_erode ui_commend_flash ui_commend_rays ui_commend_smoke_left ui_commend_smoke_right ui_confirm_proxy ui_hideout_findingmatch_corner_glow ui_hideout_findingmatch_screen_pattern_left ui_hideout_findingmatch_screen_pattern_right ui_invalid_target ui_invalid_target_icon ui_player_select_stylized_fill ui_player_spirit_stat_max_licks ui_player_vitality_stat_max_base ui_player_vitality_stat_max_symbol ui_player_vitality_stat_mid_ring ui_range_finder_aoe_rope ui_spectator_minimap ui_spectator_minimap_lane1_trace ui_spectator_minimap_lane1_trace_border ui_spectator_minimap_lane2_trace ui_spectator_minimap_lane3_trace ui_spectator_minimap_lane4_trace ui_target ui_target_icon zipline_logo_blue zipline_logo_bug_blue zipline_logo_bug_orange zipline_logo_bug_purple zipline_logo_bug_yellow zipline_logo_orange zipline_logo_purple zipline_logo_yellow
 none upgrades aoe_mute aoe_mute_ground_trace aoe_nuke_ground_proj_bright armor_aoe_bullet_armor armor_aoe_stun_e armor_spell_block_buff armor_spell_block_buff_enemy armor_spell_block_buff_ring bullet_shield_endcap bullet_shield_impact_model chain_lightning_secondary cheat_death_buff_start_cyl corpse_explosion_centervpcf corpse_explosion_warning_sphere detention_rounds_root_debuff_ring_end disarm_weapon_debuff_sand discord_preview_core fire_rate_aura_source_aoe healing_tempo_buff_ring infuser_buff_cross kinetic_sash_triggered_ring knock_down_cast_src knock_down_cast_tgt knock_down_cast_tgt_aura knock_down_cast_tgt_model knock_down_debuff_counter_icon knock_down_debuff_counter_sparkles lightning_scroll_warning_overhead magic_purge_child_hex magic_purge_smoke magic_reverb_aoe_debuff_counter_arcs magic_reverb_aoe_debuff_model magic_reverb_aoe_debuff_ring_arcs magic_reverb_aoe_debuff_symbol_bits magic_reverb_aoe_debuff_symbols_glow magic_reverb_debuff_endcap mystical_piano_backdrop mystical_piano_smoke_poof phantom_strike_anchor_target phantom_strike_target_sparks prism_blast_a0 prism_blast_end_proj_surface prism_blast_soft prism_blast_spiral prism_blast_spiral_sml prism_blast_tgt_light prism_blast_tube quarantine_cast quarantine_cast_src reactive_armor_impact_streak reactive_armor_impact_warp rescue_start rescue_start_beam rescue_start_beam_tgt rescue_start_buff rescue_start_details rescue_start_dir rescue_start_icon rescue_start_ring rescue_start_streaks restorative_locket_cast_beam roll_evasion roll_evasion_text root_area_ring_icon rupture_debuff_rays savior_buff_streaks silencer_active_buff_ring siphon_bullets_proc_self_ring siphon_bullets_proc_symbol siphon_bullets_proc_tgt siphon_bullets_proc_tgt_ring siphon_cast_debuff siphon_cast_debuff_beam siphon_cast_debuff_self_ring siphon_cast_debuff_symbol siphon_cast_debuff_tgt_ring spirit_power_steal_buff spirit_power_steal_buff_body spy_drone_aoe spy_drone_aoe_proj stasis_cast_src surging_power_buff surging_power_buff_clip surging_power_buff_clip_flash surging_power_buff_clip_pnt surging_power_buff_start surging_power_cast_clip surging_power_cast_clip_flash surging_power_cast_clip_pnt tech_overflow_success_tgt tech_overflow_success_tgt_beam tech_purge_burst tech_purge_energy tech_resist_debuff_model tech_resist_debuff_shield unstable_concoction_charge_endcap unstable_concoction_charge_model unstable_concoction_charge_start_shock upgrades_berserker_buff_counter vampiric_burst_buff_darkness vampiric_burst_buff_symbol vampiric_burst_cast_darkness_pull vitality_supressor_debuff_detail
-none weapon_fx aoe_bullets_proj burning_bullets_tgt_crit_impact_arterial_2 burning_bullets_tgt_crit_impact_blobs burning_bullets_tgt_crit_impact_burst_streak burning_bullets_tgt_crit_impact_burst_trail burning_bullets_tgt_crit_impact_drops_lrg burning_bullets_tgt_crit_impact_mist_streak grapple_chain_c grapple_chain_c0 grenade_impact_dust_child_03 impact_generic_aoe_ring impact_generic_aoe_sphere
+none weapon_fx aoe_bullets_proj burning_bullets_tgt_crit_impact_arterial_2 burning_bullets_tgt_crit_impact_blobs burning_bullets_tgt_crit_impact_burst_streak burning_bullets_tgt_crit_impact_burst_trail burning_bullets_tgt_crit_impact_drops_lrg burning_bullets_tgt_crit_impact_mist_streak grapple_chain_c grapple_chain_c0 grenade_impact_dust grenade_impact_dust_child_03 impact_generic_aoe_ring impact_generic_aoe_sphere
 none weapon_fx/airheart airheart_charge_shot_explode_edge_hard airheart_charge_shot_explode_ring_outer_02 airheart_charge_shot_explode_runes airheart_charged_shot_channel_trail_erode airheart_flamethrower_beam_test airheart_flamethrower_contact_flames airheart_flamethrower_flames airheart_flamethrower_stream airheart_flamethrower_test airheart_flamethrower_test_child airheart_muzzle_beam
 none weapon_fx/artist artist_weapon_projectile_head_glow artist_weapon_projectile_trail_ink
 none weapon_fx/astro astro_bullet_tracer astro_bullet_tracer_bullet astro_bullet_tracer_track astro_bullet_tracer_trail_hot
@@ -367,7 +871,7 @@ none weapon_fx/synth synth_tracer synth_tracer_bullet synth_tracer_track synth_t
 none weapon_fx/thumper thumper_tracer
 none weapon_fx/tier2boss tier2boss_tracer_impact_streak
 none weapon_fx/tokamak tokamak_tracer
-none weapon_fx/tracers boss_tracer_impact_flash boss_tracer_impact_gas bullet_drop_debug_bullet fat_bullet_trail fat_bullet_trail_bullet inferno_weapon_tracer_impact_flash inferno_weapon_tracer_impact_gas weapon_tracers_enemy_shot_glow weapon_tracers_friend_detail_lvl1 weapon_tracers_friend_detail_lvl2 weapon_tracers_friend_detail_lvl3 weapon_tracers_friendly weapon_tracers_friendly_lvl2 weapon_tracers_friendly_lvl3 weapon_tracers_friendly_muzzle_flash_gas_lvl3 weapon_tracers_friendly_shot weapon_tracers_friendly_shot_glow_lvl3 weapon_tracers_friendly_shot_lvl2 weapon_tracers_friendly_shot_lvl3 weapon_tracers_friendly_shot_rope_lvl3 weapon_tracers_friendly_streak_lvl2 weapon_tracers_friendly_trooper weapon_tracers_friendly_trooper_shot weapon_tracers_master
+none weapon_fx/tracers boss_tracer_impact_flash boss_tracer_impact_gas bullet_drop_debug_bullet fat_bullet_trail fat_bullet_trail_bullet gigawatt_chain_lightning_tracer inferno_weapon_tracer_impact_flash inferno_weapon_tracer_impact_gas weapon_tracers_enemy_shot_glow weapon_tracers_friend_detail_lvl1 weapon_tracers_friend_detail_lvl2 weapon_tracers_friend_detail_lvl3 weapon_tracers_friendly weapon_tracers_friendly_lvl2 weapon_tracers_friendly_lvl3 weapon_tracers_friendly_muzzle_flash_gas_lvl3 weapon_tracers_friendly_shot weapon_tracers_friendly_shot_glow_lvl3 weapon_tracers_friendly_shot_lvl2 weapon_tracers_friendly_shot_lvl3 weapon_tracers_friendly_shot_rope_lvl3 weapon_tracers_friendly_streak_lvl2 weapon_tracers_friendly_trooper weapon_tracers_friendly_trooper_shot weapon_tracers_master
 none weapon_fx/warden warden_tracer_smoke warden_tracer_track_trail
 none weapon_fx/wraith wraith_tracer_player_trail wraith_tracer_track_core wraith_weapon_beam wraith_weapon_beam_core wraith_weapon_beam_end_glow wraith_weapon_beam_end_light wraith_weapon_beam_end_sparks
 none weapon_fx/yamato yamato_weapon_arc yamato_weapon_arc_beam yamato_weapon_arc_trail

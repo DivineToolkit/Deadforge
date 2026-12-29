@@ -154,6 +154,11 @@ pub fn unstarted(path: &str) -> bool {
     starters::of(path) == Some(&Starter::None)
 }
 
+/// Whether a starter of the effect at `path` was read outside the scripts.
+pub(crate) fn started(path: &str) -> bool {
+    starters::of(path).is_some_and(|s| *s != Starter::None)
+}
+
 /// The same for the part `part` that is shown inside the effect at `path`.
 pub(crate) fn part_unstarted(path: &str, part: Option<&str>) -> bool {
     unstarted(path) && part.and_then(starters::of).is_none_or(|s| *s == Starter::None)

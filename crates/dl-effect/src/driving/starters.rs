@@ -62,7 +62,7 @@ mod tests {
         for l in include_str!("starters.txt").lines().filter(|l| !l.starts_with('#')) {
             assert!(line(l).is_some(), "{l}");
         }
-        assert_eq!(ALL.values().filter(|s| **s == Starter::None).count(), 1979);
+        assert_eq!(ALL.values().filter(|s| **s == Starter::None).count(), 1993);
         assert_eq!(of("particles/impact_concrete_cheap.vpcf_c"), Some(&Starter::None), "one in no folder");
         for (from, s) in ALL.iter() {
             let mut at = s;

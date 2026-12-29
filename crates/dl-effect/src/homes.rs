@@ -22,7 +22,7 @@ pub(crate) fn fill(rows: &mut [Row]) {
 }
 
 /// The likeliest first: those that a script names, then those below no other, of these last the ones for which no starter was
-/// found; each the nearest first.
+/// found; each the nearest first. One with a starter of its own is not played inside the latter.
 fn of(row: u32, rows: &[Row], parents: &[Vec<u32>]) -> Vec<u32> {
     let (mut seen, mut below) = (HashSet::from([row]), vec![row]);
     let (mut named, mut tops, mut unstarted) = (Vec::new(), Vec::new(), Vec::new());
@@ -35,6 +35,9 @@ fn of(row: u32, rows: &[Row], parents: &[Vec<u32>]) -> Vec<u32> {
                 if driving::unstarted(&rows[*p as usize].path) { &mut unstarted } else { &mut tops }.push(*p);
             }
         }
+    }
+    if driving::started(&rows[row as usize].path) {
+        unstarted.clear();
     }
     named.extend(tops.into_iter().chain(unstarted));
     named.truncate(MOST_HOMES);
@@ -85,5 +88,11 @@ mod tests {
         many[1].path = "particles/abilities/warden/warden_high_alert_buff.vpcf_c".into();
         fill(&mut many);
         assert_eq!(many[0].homes, [2, 3, 4, 5, 6, 7, 8, 9], "the one that nothing starts comes last");
+        many.truncate(2);
+        fill(&mut many);
+        assert_eq!(many[0].homes, [1], "there is no other");
+        many[0].path = "particles/trooper/trooper_death_smoke.vpcf_c".into();
+        fill(&mut many);
+        assert!(many[0].homes.is_empty(), "a model starts it on its own");
     }
 }
