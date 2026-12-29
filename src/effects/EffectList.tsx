@@ -4,7 +4,7 @@ import { LayoutGrid, Loader2, Plus } from "lucide-react";
 import { rangeLeft } from "../lib/cacheText";
 import { abilityLabels, countUnnamed, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
 import { countGrades, GRADES, type Grade, type Grades } from "./grades";
-import { UNNAMED, UNNAMED_WHY } from "./remarks";
+import { UNNAMED_WHY } from "./remarks";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
 import { grouped } from "../lib/numbers";
 
@@ -180,7 +180,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
         <select className="efx-wide" aria-label="Whether the game names it" disabled={!known} title={known ? UNNAMED_WHY : "Reading what the effects are made of…"} value={onlyUnnamed ? "unnamed" : ""} onChange={(e) => setOnlyUnnamed(e.target.value === "unnamed")}>
           <option value="">Named by the game or not</option>
           <option value="unnamed">
-            {UNNAMED} ({grouped(leftOver)})
+            Not named by the game ({grouped(leftOver)})
           </option>
         </select>
         {done > 0 && (
