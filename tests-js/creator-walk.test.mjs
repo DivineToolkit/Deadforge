@@ -42,5 +42,5 @@ test("the library's head wraps and the extractor's buttons stand above the pictu
 });
 
 test("a long path in a message of the voice panel wraps instead of scrolling it", () => {
-  assert.match(source("styles.css"), /\.vo-right p \{ overflow-wrap: anywhere; \}/);
+  assert.match(source("styles.css"), /\.vo-right p, \.details p \{ overflow-wrap: anywhere; \}/);
 });

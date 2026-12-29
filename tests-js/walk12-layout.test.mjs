@@ -7,7 +7,10 @@ const source = (f) => readFileSync(new URL(`../src/${f}`, import.meta.url), "utf
 test("the hero filter keeps its height and a narrow player keeps the line's name", () => {
   const css = source("styles.css");
   assert.match(css, /\.vo-heroes \{ flex: none;/);
-  assert.match(css, /@container \(max-width: 560px\) \{ \.vo-bar \.vo-time/);
+  assert.match(css, /@container \(max-width: 500px\) \{ \.vo-bar \.vo-time/);
+  assert.doesNotMatch(css, /\.vo-vol, \.vo-hint \{ display: none/);
+  // A refused picture's long path wraps in the browser's panel.
+  assert.match(css, /\.details p \{ overflow-wrap: anywhere; \}/);
   // The hint to open a VPK is not added to a message that names the VPK Browser itself.
   assert.match(source("pages/Voicelines.tsx"), /!loadError\.includes\("VPK Browser"\)/);
 });
