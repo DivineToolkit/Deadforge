@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { countParts, countText, farText, lacksDrawing, madeAlike, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
+import { countParts, countText, endedText, farText, lacksDrawing, madeAlike, mayGoOn, nothingSeen, nothingTogether, onlySound, quietText, standText, tinyText, verdict, whyNotOver } from "../src/effects/info.ts";
 import { inShort, remarks, RULES, tagNote } from "../src/effects/remarks.ts";
 
 const part = (c, state = "exact") => ({ index: 0, class: c, state, reasons: [], runs: "always", settings: [] });
@@ -227,6 +227,32 @@ test("a moment without a picture is told", () => {
   assert.doesNotMatch(said({ best: 0 }), /about/);
   assert.equal(said({ best: 1, changed: true }), "Nothing is drawn at this moment.", "with what was changed it may never show");
   assert.match(said({ lacks: true }), /^Nothing is drawn here at this moment\. Start/);
+});
+
+test("an end is claimed for the game only where it is known", () => {
+  const said = (more) => endedText({ seconds: 1.5, byYou: false, unsure: false, ...more });
+  assert.equal(said(), "It has ended, after 1.50 s. The game shows nothing more of it either.");
+  assert.equal(said({ unsure: true }), "The preview has ended, after 1.50 s.");
+  for (const unsure of [false, true]) assert.equal(said({ byYou: true, unsure }), "You ended it, and the preview is over after 1.50 s.");
+});
+
+test("after its end here an effect may go on in the game", () => {
+  const of = (name, ...parts) => ({ lists: [{ name, parts }], children: [] });
+  const sound = { ...part("C_OP_RenderSound", "missing"), reasons: ["it plays a sound at its particles"] };
+  assert.equal(mayGoOn(info()), false);
+  for (const name of ["Renderers", "Emitters", "Operators"]) assert.equal(mayGoOn(of(name, part("C_OP_New", "missing"))), true, name);
+  assert.deepEqual([part("C_OP_New", "off"), part("C_OP_New", "unsure"), sound].map((p) => mayGoOn(of("Renderers", p))), [false, false, false]);
+  assert.deepEqual([false, true].map((disabled) => mayGoOn(info({ children: [{ disabled }] }))), [true, false], "a layer alone");
+  const joint = (more) => ({ part: [], missing: [], members: [{ place: [0], ...of("Renderers") }, { place: [1], ...of("Renderers", part("C_OP_New", "missing")) }], ...more });
+  assert.deepEqual([joint(), joint({ part: [0] }), joint({ part: [0], missing: ["b"] })].map(mayGoOn), [true, false, true]);
+});
+
+test("changes by hand and an end by hand reach the note", () => {
+  const read = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), "utf8");
+  const page = read("pages/Effects.tsx");
+  assert.match(page, /const edited = off\.length > 0 \|\| Object\.keys\(hand\)\.length > 0 \|\| !allShown\(shown\);/);
+  assert.match(page, /unsure=\{edited \|\| mayGoOn\(play\)\}/);
+  assert.match(read("effects/EffectStage.tsx"), /endedText\(\{ seconds: hud\.seconds, byYou: ends != null, unsure \}\)/);
 });
 
 test("what the preview cannot draw may be drawing in the game", () => {

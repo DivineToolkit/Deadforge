@@ -4,7 +4,7 @@ import { Crosshair, Dices, Grid3x3, MapPin, Moon, Pause, Play, Repeat, RotateCcw
 import CastField, { LAST_CAST } from "./CastField";
 import { changeEffect, fetchFrames, fetchModel, fetchMotion, fetchParts, fetchTexture, stopEffect, type Change, type Ending, type Off } from "./api";
 import { enter, follow, momentOf, type Moment } from "./change";
-import { brokenText, farText, needsBackdrop, quietText, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
+import { brokenText, endedText, farText, needsBackdrop, quietText, tinyText, whyNotOver, type EffectInfo, type Playable, type Vec3 } from "./info";
 import type { Live } from "./live";
 import { drawnIn } from "./packet";
 import { Player, sliderEnd } from "./player";
@@ -48,6 +48,8 @@ type Props = {
   none: string | null;
   /** Some of what the game draws in it is not drawn here. */
   lacks: boolean;
+  /** Its end here says nothing of the game: it was changed by hand, or some of it does not run here. */
+  unsure: boolean;
   /** Whether a renderer is drawn. */
   seen: (renderer: number) => boolean;
   off: Off[];
@@ -65,7 +67,7 @@ type Props = {
   onBroken: () => void;
 };
 
-export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, lacks, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
+export default function EffectStage({ info, alone, active, busy, again: kept, fit, gone, none, lacks, unsure, seen, off: without, hand, place, ends, setEnds, seeded, setSeeded, live: alive, onBroken }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const scene = useRef<EffectScene | null>(null);
   const player = useRef<Player | null>(null);
@@ -462,7 +464,7 @@ export default function EffectStage({ info, alone, active, busy, again: kept, fi
             {hud.slow && hud.playing && !hud.fault && <div className="efx-note bad">Slower than real time. No step is skipped.</div>}
             {hud.ended && !none && !gone && !fault && !hud.fault && !loading && (
               <div className="efx-note efx-ended">
-                It has ended, after {hud.seconds.toFixed(2)} s. The game shows nothing more of it either.
+                {endedText({ seconds: hud.seconds, byYou: ends != null, unsure })}
                 <button className="small-btn" disabled={off} onClick={restart}>
                   <RotateCcw size={12} /> Play it again
                 </button>
