@@ -485,7 +485,9 @@ fn spread(
     let load = |p: &String| -> Result<Prepared, AppError> {
         // How many clips there are is known after the sounds.
         job.go_on(0, 0, p)?;
-        Ok(dl_voice::load_audio(Path::new(p)).map_err(|e| format!("{p}: {e}"))?)
+        // A file that could not be read is named already.
+        let named = |e: String| if e.starts_with(p.as_str()) { e } else { format!("{p}: {e}") };
+        Ok(dl_voice::load_audio(Path::new(p)).map_err(|e| named(e.to_string()))?)
     };
     let audio = audio_paths.iter().map(load).collect::<Result<Vec<_>, _>>()?;
     let plan = dl_voice::spread_files(&lines, audio.len(), spread_seed());

@@ -153,7 +153,10 @@ fn paths(g: &usvg::Group, opacity: f32, page: usvg::Rect, out: &mut String) -> R
 
 /// The SVG file at `path`, redrawn as [`plain_svg`] does.
 pub fn read_svg(path: &str) -> Result<String, HeroError> {
-    let b = std::fs::read(path).map_err(|e| unread(path, e))?;
+    let b = std::fs::read(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => unread(path, "this picture is not there any more. Pick it again from where it is now."),
+        _ => unread(path, e),
+    })?;
     plain_svg(&String::from_utf8(b).map_err(|_| bad("that SVG is not plain text"))?)
 }
 
@@ -187,6 +190,12 @@ fn clean_svg(text: &str) -> Result<String, HeroError> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_that_is_gone_is_said_in_words() {
+        let said = read_svg("no/such.svg").unwrap_err().to_string();
+        assert_eq!(said, "no/such.svg: this picture is not there any more. Pick it again from where it is now.");
+    }
 
     #[test]
     fn svgs_are_checked_and_trimmed() {

@@ -62,7 +62,12 @@ fn file_of(state: &AppState, id: &str) -> Result<PathBuf, String> {
 }
 
 fn read(file: &Path) -> Result<Saved, String> {
-    let bytes = std::fs::read(file).map_err(|e| format!("The saved piece cannot be read: {e}."))?;
+    let bytes = std::fs::read(file).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            "The saved piece cannot be read: it is not there any more. Pick another one, or save it again from its effect.".to_owned()
+        }
+        _ => format!("The saved piece cannot be read: {e}."),
+    })?;
     let newer = "A newer version of Deadforge saved this piece.";
     let saved: Saved = serde_json::from_slice(&bytes).map_err(|_| match serde_json::from_slice::<serde_json::Value>(&bytes) {
         // A whole file of another shape is not a damaged one, and another version may still read it.
@@ -230,7 +235,10 @@ pub fn piece_list(state: State<AppState>) -> Vec<Piece> {
 /// Deletes a piece. Copies of it in mods stay.
 #[tauri::command(async)]
 pub fn piece_delete(id: String, state: State<AppState>) -> Result<(), String> {
-    std::fs::remove_file(file_of(&state, &id)?).map_err(|e| format!("The piece was not deleted: {e}."))
+    std::fs::remove_file(file_of(&state, &id)?).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "The piece was not deleted: it is not there any more. Open the list again to see the pieces you have.".to_owned(),
+        _ => format!("The piece was not deleted: {e}."),
+    })
 }
 
 #[cfg(test)]
@@ -238,11 +246,20 @@ mod tests {
     use serde_json::{json, Value};
 
     use crate::command_golden::harness::{Harness, Reply};
-    use crate::creator_tests::{edit, effect, open, Files};
+    use crate::creator_tests::{edit, effect, error, open, Files};
 
     const HAT: &str = "particles/hat.vpcf_c";
     const KID: &str = "particles/a/kid.vpcf_c";
     const TWIN: &str = "particles/b/kid.vpcf_c";
+
+    #[test]
+    fn a_piece_that_is_gone_is_said_in_words() {
+        let (_f, h) = start();
+        let said = "The piece was not deleted: it is not there any more. Open the list again to see the pieces you have.";
+        assert_eq!(error(h.call("piece_delete", json!({ "id": "gone" }))), said);
+        let said = "The saved piece cannot be read: it is not there any more. Pick another one, or save it again from its effect.";
+        assert_eq!(super::read(std::path::Path::new("no/such.json")).err().as_deref(), Some(said));
+    }
 
     fn start() -> (Files, Harness) {
         let f = Files::new();
