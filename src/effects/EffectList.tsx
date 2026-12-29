@@ -1,8 +1,7 @@
 // The list of effects. Only the rows on screen exist: the game has some eighteen thousand.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LayoutGrid, Loader2, Plus } from "lucide-react";
-import { timeLeft } from "../lib/cacheText";
-import type { CacheInfo } from "../lib/commands.gen";
+import { rangeLeft } from "../lib/cacheText";
 import { abilityLabels, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
 import { countGrades, GRADES, type Grade, type Grades } from "./grades";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
@@ -79,7 +78,7 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
   const counts = useMemo(() => countGrades(listed.map((f) => f.path), gradeOf), [listed, gradeOf]);
   const done = useMemo(() => countGrades(files.map((f) => f.path), gradeOf).all, [files, gradeOf]);
   const time = grades.time();
-  const left = !grades.isRunning ? "" : time ? timeLeft({ running: true, time } as CacheInfo) : "working out how long it takes";
+  const left = !grades.isRunning ? "" : time ? rangeLeft(time) : "working out how long it takes";
   const from = useMemo(() => {
     const one = offered.find((a) => a.code === ability);
     return one && abilities.filter((a) => a.code === one.code || (!!a.name && a.name === one.name)).map((a) => a.code);

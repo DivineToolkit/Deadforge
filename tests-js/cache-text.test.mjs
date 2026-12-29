@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { canContinue, cardTitle, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
+import { canContinue, cardTitle, rangeLeft, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
 
 const info = (more) => ({ mode: "all", folder: "C:\\x", bytes: 5, free: null, game: true, running: false, done: 0, total: 0, time: null, a_minute: null, busy: false, error: null, ...more });
 const half = { done: 500, total: 999 };
@@ -40,25 +40,29 @@ test("the card says that it is preloaded only when all is known to be done", () 
   assert.match(readFileSync(new URL("../src/components/GameCache.tsx", import.meta.url), "utf8"), /canContinue\(info\) && \(\s*<button className="primary"[^\n]*startCache\(\)/);
 });
 
-const running = (time, more) => info({ running: true, ...half, time: time && { least: time[0], most: time[1] }, ...more });
+const running = (time, more) => info({ running: true, ...half, time: time && { minutes: time[0], more: time[1] }, ...more });
 
-test("the time left is a range measured in this run, or a least when that says more", () => {
+test("the time left is told in minutes or hours, or as a least while more is to come", () => {
   const says = {
-    "about 24 to 35 minutes left": [24, 35],
-    "about 30 minutes left": [30, 30],
-    "about a minute left": [0, 1],
-    "less than 3 minutes left": [0, 3],
-    "about 50 minutes to 2 hours left": [50, 120],
-    "about 2 to 4 hours left": [130, 200],
-    "more than 18 minutes left at this speed": [18, 458],
-    "more than an hour left at this speed": [70, null],
-    "more than 2 hours left at this speed": [150, 9000],
-    "": [0, null],
+    "about a minute left": [1, false],
+    "about 30 minutes left": [30, false],
+    "about 90 minutes left": [90, false],
+    "about 2 hours left": [120, false],
+    "about 8 to 9 hours left": [482, false],
+    "more than a minute left at this speed": [1, true],
+    "more than 18 minutes left at this speed": [18, true],
+    "more than an hour left at this speed": [119, true],
+    "more than 8 hours left at this speed": [482, true],
   };
   for (const [text, time] of Object.entries(says)) assert.equal(timeLeft(running(time)), text);
-  assert.equal(timeLeft(running([3, 4], { running: false })), "");
+  assert.equal(timeLeft(running([3, false], { running: false })), "");
   for (const file of ["lib/gameCache.ts", "components/GameCache.tsx"])
     assert.doesNotMatch(readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8"), /\d+ minutes/, file);
+});
+
+test("a range of minutes is told by both ends, or by its least when they are far apart", () => {
+  const says = { "about 24 to 35 minutes left": [24, 35], "less than 3 minutes left": [0, 3], "about 50 minutes to 2 hours left": [50, 120], "about 2 to 4 hours left": [130, 200], "more than 18 minutes left at this speed": [18, 458] };
+  for (const [text, [least, most]] of Object.entries(says)) assert.equal(rangeLeft({ least, most }), text);
 });
 
 test("the card always says something of the time while it runs", () => {
@@ -66,14 +70,14 @@ test("the card always says something of the time while it runs", () => {
   assert.equal(says(null), "Working out how long it takes…");
   const rate = (n, of, left) => ({ a_minute: { n, of, left } });
   assert.equal(says(null, rate(5388, "pictures", 14040)), "Working out how long it takes… 14,040 pictures left to prepare, 5,388 a minute.");
-  assert.equal(says([11, 32], rate(258, "drawings", 2850)), "About 11 to 32 minutes left. 2,850 models left to draw, 258 a minute.");
-  assert.equal(says([0, 1], rate(1, "models", 1)), "About a minute left. 1 model left to prepare, 1 a minute.");
-  assert.equal(says([18, 458], { ...rate(40, "models", 900), busy: true }), "More than 18 minutes left at this speed. 900 models left to prepare, 40 a minute. Other programs are using most of the processor, so it is slower.");
+  assert.equal(says([11, false], rate(258, "drawings", 2850)), "About 11 minutes left. 2,850 models left to draw, 258 a minute.");
+  assert.equal(says([1, false], rate(1, "models", 1)), "About a minute left. 1 model left to prepare, 1 a minute.");
+  assert.equal(says([482, true], { ...rate(35, "pictures", 16891), busy: true }), "More than 8 hours left at this speed. 16,891 pictures left to prepare, 35 a minute. Other programs are using most of the processor, so it is slower.");
   assert.equal(says(null, rate(0, "drawings", 20)), "Working out how long it takes… 20 models left to draw, none done in the last minute.");
   // `null` until a whole minute was watched: then nothing is said of one.
   assert.doesNotMatch(says(null, { a_minute: null }), /minute|none/);
   assert.equal(speedText(info(half)), "");
-  assert.match(sidebarLine(running([24, 35]), null).title, /999 done, about 24 to 35 minutes left\. Click/);
+  assert.match(sidebarLine(running([24, false]), null).title, /999 done, about 24 minutes left\. Click/);
   assert.match(sidebarLine(running(null), null).title, /999 done, working out how long it takes\. Click/);
   assert.doesNotMatch(sidebarLine(info(half), null).title, /working out/);
 });

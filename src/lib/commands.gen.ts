@@ -1029,7 +1029,7 @@ export type TextureUse = {
   by: [number, number, number, number, number, number, number];
   seeds: [number, number, number, number, number, number, number, number, number, number];
 };
-export type TimeLeft = { least: number; most: number | null };
+export type TimeLeft = { minutes: number; more: boolean };
 export type ToLook = { path: string; homes: string[] };
 export type Toggled = { id: string; moved: string };
 export type Torn = { text: string; ready: boolean };

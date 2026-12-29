@@ -18,12 +18,10 @@ const hours = (n: number) => (n === 1 ? "an hour" : `${n} hours`);
 /** Never more than it is. */
 const span = (minutes: number) => (minutes >= 60 ? hours(Math.floor(minutes / 60)) : minutes === 1 ? "a minute" : `${minutes} minutes`);
 
-/** "about 25 to 35 minutes left"; empty when it is not known. */
-export function timeLeft(i: CacheInfo): string {
-  if (!i.running || !i.time) return "";
-  const { least, most } = i.time;
-  // Too far apart to name both ends, or no telling.
-  if (most === null || (least > 0 && most > 3 * Math.max(least, 2))) return least > 0 ? `more than ${span(least)} left at this speed` : "";
+/** "about 25 to 35 minutes left", of a range in minutes. */
+export function rangeLeft({ least, most }: { least: number; most: number }): string {
+  // Too far apart to name both ends.
+  if (least > 0 && most > 3 * Math.max(least, 2)) return `more than ${span(least)} left at this speed`;
   if (most <= 1) return "about a minute left";
   if (least === 0) return `less than ${most >= 60 ? hours(Math.ceil(most / 60)) : `${most} minutes`} left`;
   if (least >= 120) {
@@ -32,6 +30,13 @@ export function timeLeft(i: CacheInfo): string {
   }
   if (most >= 120) return `about ${span(least)} to ${Math.ceil(most / 60)} hours left`;
   return `about ${least < most ? `${least} to ${most}` : most} minutes left`;
+}
+
+/** "about 25 minutes left"; empty when it is not known. */
+export function timeLeft(i: CacheInfo): string {
+  if (!i.running || !i.time) return "";
+  const { minutes, more } = i.time;
+  return more ? `more than ${span(minutes)} left at this speed` : rangeLeft({ least: minutes, most: minutes });
 }
 
 /** "2,850 models left to draw, 258 a minute." */
