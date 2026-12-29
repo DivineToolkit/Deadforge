@@ -581,12 +581,10 @@ mod tests {
     use super::*;
     use s2_resource::{FourCC, Resource};
 
-    /// DF_GAME=1: which game models count as having bones to add physics to, in the game build of 2026-12.
+    /// Which game models count as having bones to add physics to, in game build 27678042.
     #[test]
+    #[ignore = "reads the installed game"]
     fn models_with_bones_are_the_ones_recorded() {
-        if std::env::var("DF_GAME").is_err() {
-            return;
-        }
         let v = s2_vpk::VpkArchive::open("C:/Program Files (x86)/Steam/steamapps/common/Deadlock/game/citadel/pak01_dir.vpk").unwrap();
         let (mut many, mut names) = (0, 0);
         for e in v.entries().iter().filter(|e| e.path().ends_with(".vmdl_c")) {
@@ -595,7 +593,7 @@ mod tests {
                 (many, names) = (many + 1, crate::fnv(format!("{names:x} {}", e.path()).as_bytes()));
             }
         }
-        assert_eq!((many, names), (258, 0xbc3b_4987_4563_95f2));
+        assert_eq!((many, names), (265, 0x552d_3b2f_ec79_a1a7));
     }
     #[test]
     fn patch_writes_constants_and_skips_only_paths_the_block_lacks() {
