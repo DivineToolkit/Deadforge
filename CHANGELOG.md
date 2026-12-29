@@ -60,7 +60,9 @@ before you update.
 
 ### Preload
 
-- Turn it off without deleting what is made, or move it to another folder.
+- After updating, the preload is made again once. It starts by itself.
+- Turn it off without deleting what is made.
+- Choose another folder for it: what is made is deleted, not moved, and made again there.
 - See how fast it goes and how long is left.
 
 ### Faster and steadier
@@ -68,4 +70,4 @@ before you update.
 - Faster thumbnails, pictures, effects and recoloring.
 - A failing page no longer blanks the window.
 - Errors are told in plain words, and number fields take what you type, thousands included.
-- The app writes a log file.
+- The app writes a log to `%APPDATA%\Deadforge\logs`, kept for seven days and never sent anywhere.

@@ -61,7 +61,7 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 - **Inspect it part by part:** leave parts out, move control points, and pick the **cast** or **seed** that sets the random values.
 - **Edit this effect:** change its settings (lightning bolts and a particle's place in its rope included), add or copy parts and emitters, keep pieces for later, put the effect in an ability, and undo step by step.
 - **Grades** say how close the preview is: Exact, Close to the game, Differs from the game, Only a sound, Not started by the game or Does not open here. Where it differs, the page says what and what you can do.
-- An effect marked **Nothing in the game's files names it** may never show up in a match.
+- An effect marked **not named** (the list's filter says **Not named by the game**) is one that nothing in the game's files names. It is most likely left over and may never show up in a match.
 
 ### Animations
 - See which animation plays when, and swap clips between them.
@@ -85,13 +85,13 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 
 ### Mod Library
 - Every mod in your `addons` folder, with your own names, thumbnails, authors and licenses.
-- Turn mods on and off with one switch. A mod that is off waits in `addons/_disabled`.
+- Turn mods on and off with one switch. A mod that is off waits in `addons/_disabled`. If its pak number was taken meanwhile, it comes back under the first free one.
 - **Put it together** gathers a mod whose files lie in both places.
 - **Export** any mod as a `.zip` that works with **Deadlock Mod Manager** (Add Local Mod).
 
 ### Saving, testing and sharing
 - Every change is held until you press **Save**. **Ctrl+Z** undoes and **Ctrl+Y** redoes edits.
-- Deadforge asks before unsaved changes are lost, and offers your saved ones when you open the mod again. Saved changes that make way for others are set aside, and you can bring them back under **Backups**.
+- Deadforge asks before unsaved changes are lost, and offers your saved ones when you open the mod again. When you save over earlier changes you did not restore, **Keep both** sets the earlier ones aside, and you can bring them back under **Backups**. **Replace them** deletes them.
 - **Extract to VPK** from any page: save your changes as a mod file wherever you like.
 - **Test in game:** packs your mod into the game's `addons` folder and starts Deadlock.
 - **Export for Mod Manager:** a `.zip` with your mod's VPK inside, ready for Deadlock Mod Manager, GameBanana or a friend.
@@ -100,7 +100,8 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 ### Instant loading
 - On the first start, Deadforge offers to prepare the whole game once (about 2.2 GB, or 210 MB for pictures only). After that, pictures and 3D models of game files open right away.
 - It runs in the background and only redoes what a game update changed.
-- In **Settings** you can pause it, turn it off and keep what is made, move it to another folder, or delete it.
+- After you update from 0.2.0, the whole preload is made again once. It starts by itself.
+- In **Settings** you can pause it, turn it off and keep what is made, or delete it. You can also choose another folder for it: what is made is deleted, not moved, and made again there.
 
 ### Look and feel
 - Several themes, compact or comfortable spacing, and smooth animations.
@@ -110,12 +111,13 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 ## Safety
 
 - Deadforge changes the game's `addons` folder only when you ask it to:
-  - **Test in game** and **Pack into addons** write your mod there, and keep backups there of files they replace. **Put back** and deleting those backups work on the same folder.
-  - The switches in **Mod Library** move a mod to `addons/_disabled` and back.
+  - **Test in game** and **Pack into addons** write your mod there, and keep backups there of files they replace. Files that are not from Deadforge are always kept. Of your own earlier packs the newest 3 stay for each pak, plus any that saved changes were made on; a pack made since you started Deadforge is replaced without a new copy. **Put back** and deleting those backups work on the same folder.
+  - The switches in **Mod Library** move a mod to `addons/_disabled` and back. A mod turned on again may get another pak number, and the number decides which mod wins.
   - **Put it together** moves the files of one mod to the same place.
 - Your edits stay in Deadforge until you pack, extract or export them. **Extract to VPK** and the exports write where you choose.
 - The app loads nothing from the internet. Its only outside links, which open in your browser, are Ko-fi and the two sites in the "Looking for mods?" menu.
 - Animation edits keep the game's camera positions as they are, so nothing gives an unfair advantage.
+- Deadforge writes a log to `%APPDATA%\Deadforge\logs`, one file a day. Logs are kept for seven days and never sent anywhere.
 
 ## Support
 
@@ -136,6 +138,8 @@ The file-format crates (VPK, resources, KeyValues3, game discovery) come from th
   Deadforge/
   DTK/deadlock-toolkit/
 ```
+
+To build a release, check out the toolkit at the commit it was built with: the line "This copy is Deadforge …" near the top of [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) names it. A newer toolkit need not fit an older Deadforge.
 
 ```
 pnpm install
