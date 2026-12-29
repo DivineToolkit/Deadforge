@@ -31,7 +31,7 @@ fn line(l: &'static str) -> Option<Vec<(String, Starter)>> {
     let (effect, rest) = rest.split_once(' ')?;
     let one = |s| Some(vec![(effect.to_owned(), s)]);
     let kind = match word {
-        "none" => return Some(rest.split(' ').map(|n| (format!("{effect}/{n}"), Starter::None)).collect()),
+        "none" => return Some(rest.split(' ').map(|n| (format!("{effect}/{n}").trim_start_matches('/').to_owned(), Starter::None)).collect()),
         "child" | "instead" => return one(Starter::Like(rest)),
         "clip" => Kind::Clip,
         "model" => Kind::Model,
@@ -63,6 +63,7 @@ mod tests {
             assert!(line(l).is_some(), "{l}");
         }
         assert_eq!(ALL.values().filter(|s| **s == Starter::None).count(), 1979);
+        assert_eq!(of("particles/impact_concrete_cheap.vpcf_c"), Some(&Starter::None), "one in no folder");
         for (from, s) in ALL.iter() {
             let mut at = s;
             for _ in 0..super::super::STEPS {
