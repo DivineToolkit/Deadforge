@@ -133,7 +133,8 @@ pub fn fit_picture(vtex_c: &[u8], png: &[u8]) -> Result<Option<Fitted>, PreviewE
         return Ok(None);
     }
     let src = src.into_rgba8();
-    if !src.pixels().any(|p| p.0[3] < 250) {
+    // A few clear pixels do not make a cut-out: from one in a hundred on.
+    if src.pixels().filter(|p| p.0[3] < 250).count() * 100 < src.pixels().len() {
         return Ok(None);
     }
     let (w, h) = crate::shown_size(&parsed(vtex_c, "HDR textures cannot take a PNG")?);
@@ -822,6 +823,10 @@ mod shape_tests {
         // The card's own shape and an opaque picture stay as they are.
         assert!(fit_picture(&card, &icon(56, 76, 200)).unwrap().is_none());
         assert!(fit_picture(&card, &icon(56, 56, 255)).unwrap().is_none());
+        // Nor is a solid one with a few clear pixels: 31 of 3,136 are too few, 32 are enough.
+        let holed = |n| encoded(&image::RgbaImage::from_fn(56, 56, |x, y| image::Rgba([255, 0, 0, if y * 56 + x < n { 0 } else { 255 }])));
+        assert!(fit_picture(&card, &holed(31)).unwrap().is_none());
+        assert!(fit_picture(&card, &holed(32)).unwrap().is_some());
     }
 
     #[test]
