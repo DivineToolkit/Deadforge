@@ -278,6 +278,10 @@ fn copy_tree(root: &Path, dir: &Path, to: &Path, norm: &Normaliser, mask: &[&str
     items.sort();
     let mut drops = 0;
     for p in items {
+        // The app holds these for as long as a mod is open.
+        if p.is_dir() && p.ends_with("Deadforge/locks") {
+            continue;
+        }
         let mut rel: Vec<String> = p.strip_prefix(root).unwrap().components().map(|c| stable_name(&c.as_os_str().to_string_lossy())).collect();
         if let Some(i) = rel.iter().position(|c| c == "imports").map(|i| i + 1).filter(|i| *i < rel.len()) {
             rel[i] = import_name(&rel[i]);
@@ -330,7 +334,11 @@ fn staged_files_are_numbered_in_order() {
     for n in ["drop-1734567890123456789.mp3", "drop-1734567890123456700.wav", "dropped.txt"] {
         std::fs::write(d.join(n), n).unwrap();
     }
+    let held = dir.join("temp").join("Deadforge").join("locks");
+    std::fs::create_dir_all(&held).unwrap();
+    std::fs::write(held.join("mod_dir.lock"), "").unwrap();
     copy_tree(&dir, &dir.join("temp"), &dir.join("to"), &Normaliser::new(&[]), &[], &mut HashMap::new());
+    assert!(!dir.join("to").join("temp").join("Deadforge").exists(), "locks are no output");
     let kept = dir.join("to").join("temp").join("deadlock-tool-drops");
     assert_eq!(std::fs::read_to_string(kept.join("drop-1.wav")).unwrap(), "drop-1734567890123456700.wav");
     assert_eq!(std::fs::read_to_string(kept.join("drop-2.mp3")).unwrap(), "drop-1734567890123456789.mp3");
