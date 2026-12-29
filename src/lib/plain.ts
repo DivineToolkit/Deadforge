@@ -8,28 +8,80 @@ const SYSTEM: Record<number, string> = { 2: GONE, 3: GONE, 5: "Windows did not a
 
 const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-/** A file that is not held, whose name may have brackets of its own. */
-const ARCHIVE = /io error: not in archive: ((?:\([^()\n]*\)|[^)\n])+?)(\. |\.$|\)|$)/gm;
+// No pattern here may start over along a line: a long text would hold the page for seconds.
 
-// The system's sentence starts the text, or follows ": ", "(" or a sentence of the app's; it has no brackets.
-const SAID = /(^|: |\(|\. )(?:io error: )?(?:(?!\. (?!\(os error ))[^:\n()])*? \(os error (\d+)\)\.?/g;
+/** A file that is not held, whose name may have brackets of its own. */
+const ARCHIVE = /io error: not in archive: ((?:\([^()\n]*\)|[^)\n])+?)(\. |\.$|; |\)|$)/gm;
+
+const TWICE = ` ${NOT_HELD.slice(0, 20)}`;
+/** The longest name, and the longest sentence of the system, that is looked back for. */
+const BACK = 400;
+/** A longer text is no message: it stays as it is. */
+const LONGEST = 200_000;
+
+/** `text` with a name that stands twice before its sentence told once. */
+function once(text: string): string {
+  let out = "";
+  let from = 0;
+  for (let p = text.indexOf(TWICE); p >= 0; p = text.indexOf(TWICE, p + 1)) {
+    for (let n = Math.min(BACK, (p - from - 2) >> 1); n > 0; n--) {
+      const q = p - n;
+      if (text[q - 2] !== ":" || text[q - 1] !== " ") continue;
+      const name = text.slice(q, p);
+      if (name.includes("\n") || !text.startsWith(name, q - 2 - n)) continue;
+      out += text.slice(from, q - 2 - n);
+      from = q;
+      break;
+    }
+  }
+  return out + text.slice(from);
+}
+
+/** Whether a sentence may begin at `at`: at the start, or after ": ", "(" or a sentence of the app's. */
+const opens = (text: string, at: number) => at === 0 || text[at - 1] === "(" || (text[at - 1] === " " && (text[at - 2] === ":" || text[at - 2] === "."));
+
+/** Where the system's sentence that ends at `end` begins, or -1. It has no colon and no brackets. */
+function begins(text: string, end: number): number {
+  for (let i = end - 1; i >= Math.max(0, end - BACK); i--) {
+    const c = text[i];
+    if (c === "(") return i + 1;
+    if (c === ":") return text[i + 1] === " " ? i + 2 : -1;
+    if (c === ")" || c === "\n") return -1;
+    if (c === "." && text[i + 1] === " " && !text.startsWith("(os error ", i + 2)) return i + 2;
+  }
+  return end <= BACK ? 0 : -1;
+}
+
+/** The system's sentences, each found from its number. In whatever language Windows speaks, it stands before it. */
+function system(text: string): string {
+  let out = "";
+  let from = 0;
+  for (const m of text.matchAll(/ \(os error (\d+)\)\.?/g)) {
+    let at = begins(text, m.index);
+    if (at < from) continue;
+    const io = at - "io error: ".length;
+    if (io >= from && text.startsWith("io error: ", io) && opens(text, io)) at = io;
+    const words = SYSTEM[Number(m[1])] ?? `Windows refused it (error ${m[1]}).`;
+    // Inside brackets the app's own sentence goes on after them.
+    const said = text[at - 1] === "(" ? words.slice(0, -1) : text[at - 2] === ":" ? words : capital(words);
+    out += text.slice(from, at) + said;
+    from = m.index + m[0].length;
+  }
+  return out + text.slice(from);
+}
 
 export function plain(text: string): string {
-  return (
-    text
-      .replace(ARCHIVE, (_, path, end) => (end === ")" ? `${path} ${NOT_HELD.slice(0, -1)})` : `${path} ${NOT_HELD}${end === ". " ? " " : ""}`))
-      // The file may be named already, before its own sentence.
-      .replace(new RegExp(`([^\\n]+?): \\1(?= ${NOT_HELD.slice(0, 20)})`, "g"), "$1")
-      // In whatever language Windows speaks: its sentence stands before its number.
-      .replace(SAID, (_, lead, code) => {
-        const words = SYSTEM[Number(code)] ?? `Windows refused it (error ${code}).`;
-        // Inside brackets the app's own sentence goes on after them.
-        if (lead === "(") return lead + words.slice(0, -1);
-        return lead + (lead === ": " ? words : capital(words));
-      })
-      .replace(/ \(os error (\d+)\)/g, " (error $1)")
-      .replace(/\bio error: /g, "the file could not be read: ")
+  if (text.length > LONGEST) return text;
+  // The file may be named already, before its own sentence.
+  const held = once(
+    text.replace(ARCHIVE, (_, path, end) => {
+      const cut = end === ")" || end === "; ";
+      return `${path} ${cut ? NOT_HELD.slice(0, -1) + end : NOT_HELD + (end === ". " ? " " : "")}`;
+    }),
   );
+  return system(held)
+    .replace(/ \(os error (\d+)\)/g, " (error $1)")
+    .replace(/\bio error: /g, "the file could not be read: ");
 }
 
 /** Whether a text holds words a creator is not to read. */

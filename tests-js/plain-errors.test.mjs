@@ -146,6 +146,29 @@ test("a raw text is rewritten in whatever field it comes", async () => {
   assert.deepEqual(got, { added: 0, refused: [said], any: { other_name: said, sizes: [1, 2] } });
 });
 
+test("a very long line is rewritten at once", () => {
+  const files = (one) => Array.from({ length: 300 }, (_, i) => one(`sounds/vo/line_${i}.mp3`)).join("; ");
+  const style = ".a { color: red; } ".repeat(3200);
+  const texts = [
+    files((f) => `${f}: ${OS}`),
+    files((f) => `${f}: io error: not in archive: ${f}`),
+    `${style}io error: x`,
+    `${"It was read. ".repeat(1600)}${OS}`,
+    `${": a".repeat(11000)} (os error 5)`,
+    `${"a: ".repeat(2000)}${"a".repeat(20000)} ${NOT_HELD}`,
+  ];
+  const began = performance.now();
+  const [system, held, styled] = texts.map(plain);
+  // The slowest of these took over a minute.
+  assert.ok(performance.now() - began < 5000, `${Math.round(performance.now() - began)} ms`);
+  assert.equal(system, files((f) => `${f}: ${GONE}`));
+  assert.equal(held, `${files((f) => `${f} ${NOT_HELD.slice(0, -1)}`)}.`);
+  assert.equal(styled, `${style}the file could not be read: x`);
+  // Past the guard a text is left alone.
+  const huge = `${"x".repeat(200_000)}: ${OS}`;
+  assert.equal(plain(huge), huge);
+});
+
 test("the page and the backend say the same of a file that is not held", () => {
   const error = readFileSync(new URL("../src-tauri/src/error.rs", import.meta.url), "utf8");
   assert.ok(error.includes(`"${NOT_HELD}"`));
