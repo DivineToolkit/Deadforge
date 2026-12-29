@@ -19,6 +19,12 @@ test("a search that names a hero as the game shows them also looks for the code 
   for (const [typed, also] of Object.entries(said)) assert.equal(heroQuery(typed, names), also, typed);
 });
 
+test("a renamed hero is found by the game's name, the mod's and the code", () => {
+  const renamed = { game: shown, shown: { ...shown, atlas: "Big Abe" } };
+  for (const typed of ["vo/abrams", "vo/big abe", "vo/Big_Abe"]) assert.equal(heroQuery(typed, renamed), "vo/atlas", typed);
+  assert.equal(heroQuery("vo/atlas", renamed), "vo/atlas");
+});
+
 test("a code, a longer token and a text that names no hero stay as typed", () => {
   for (const typed of ["atlas", "atlas_v2", "haze_v2", "Haze", "abrams_v2", "abrams.vsnd", "myabrams", ".vpcf_c", "vo/nobody", ""]) assert.equal(heroQuery(typed, names), typed);
   assert.equal(heroQuery("abrams", { game: {}, shown: {} }), "abrams");
