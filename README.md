@@ -71,7 +71,7 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 - **Add physics** to bones that have none, with presets for hair, skirts, capes, cloth and jiggle.
 
 ### Icons and HUD
-- Change hero portraits, cards, minimap icons, HUD and item images. Your image is resized to the size the game uses. One of another shape is stretched, so crop it to the right shape first.
+- Change hero portraits, cards, minimap icons, HUD and item images. Your image is resized to the size the game uses. A solid one of another shape is stretched, so crop it first; a see-through one is padded with clear space and stays whole.
 
 ### Hero select
 - Change a hero's title, name and art on the select screen.

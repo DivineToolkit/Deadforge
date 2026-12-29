@@ -6,6 +6,7 @@ import { showError } from "../lib/call";
 import type { Font, Hero, HeroText, Picture } from "../lib/commands.gen";
 import { editCall } from "../lib/editCall";
 import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
+import { shapeNote } from "../lib/shapeNote";
 import { heroLabel, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { toast } from "../lib/toast";
 import ColorTool, { adjusted, isAdj, NO_ADJ, type Adj } from "../components/ColorTool";
@@ -125,9 +126,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
     run("Rebuilding…", async () => {
       const x = (await replaceImages([path], file, oldShape))[0];
       if (role === "ability" && x.transparent < 0.02) return "That picture has no see-through parts, so the game shows a solid square. Use a PNG with a transparent background.";
-      const ratio = (a: number, b: number) => a / b;
-      const bent = Math.abs(ratio(x.png_width, x.png_height) / ratio(x.width, x.height) - 1) > 0.05;
-      return `Replaced.${bent ? ` Your picture is ${x.png_width}×${x.png_height}; it was stretched to ${x.width}×${x.height}.` : ""}`;
+      return `Replaced.${shapeNote(x)}`;
     });
   async function drop(e: React.DragEvent, to: Part) {
     e.preventDefault();
@@ -223,7 +222,7 @@ export default function HeroSelect({ active, epoch }: { active: boolean; epoch: 
           ) : current ? (
             <>
               <div className="fd-name">{ROLE[current.role]}</div>
-              {shown && <div className="muted small">{shown.source_width}×{shown.source_height} in the game. Use this shape to keep your picture from being stretched.</div>}
+              {shown && <div className="muted small">{shown.source_width}×{shown.source_height} in the game. A picture of this shape fills it as it is.</div>}
               {current.role === "ability" && <div className="muted small">The game draws this in one color: only the shape of the see-through parts counts.</div>}
               <div className="ui-acts">
                 <button className="primary" disabled={!!busy} onClick={() => void pickImage().then((f) => (f ? replace(current.path, f) : undefined))}>

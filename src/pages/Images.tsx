@@ -15,6 +15,7 @@ import GameTest from "../components/GameTest";
 import ColorTool, { adjusted, isAdj, NO_ADJ, type Adj } from "../components/ColorTool";
 import { pictureUrl } from "../lib/picture";
 import { pickImage, recolorImages, replaceImages, stage } from "../lib/imageEdits";
+import { isStretched, shapeNote } from "../lib/shapeNote";
 import Thumb, { clearThumbs } from "../components/Thumb";
 import { grouped } from "../lib/numbers";
 
@@ -320,9 +321,12 @@ export default function Images({ active, epoch, modName }: { active: boolean; ep
     if (!img) return;
     setBusy("Rebuilding…");
     try {
-      const x = (await replaceImages(paths, img))[0];
-      const resized = x.png_width !== x.width || x.png_height !== x.height;
-      toast(paths.length > 1 ? `Replaced ${grouped(paths.length)} images.` : `Replaced ${named(paths[0])}${resized ? `, resized from ${x.png_width}×${x.png_height} to ${x.width}×${x.height}` : ""}.`);
+      const all = await replaceImages(paths, img);
+      const x = all[0];
+      const note = shapeNote(x);
+      const resized = !note && (x.png_width !== x.width || x.png_height !== x.height);
+      const several = all.some((y) => y.fitted) ? " Some were padded with clear space to fit." : all.some(isStretched) ? " Some were stretched to fit." : "";
+      toast(paths.length > 1 ? `Replaced ${grouped(paths.length)} images.${several}` : `Replaced ${named(paths[0])}${resized ? `, resized from ${x.png_width}×${x.png_height} to ${x.width}×${x.height}` : ""}.${note}`);
     } catch (e) {
       showError(e, "Could not replace it");
     } finally {

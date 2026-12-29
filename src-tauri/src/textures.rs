@@ -206,6 +206,9 @@ pub(crate) struct TexImage {
     png_height: u32,
     png_alpha: bool,
     pub(crate) transparent: f32,
+    /// The picture was of another shape and got clear space around it instead of being stretched.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    fitted: bool,
     /// The material made to show the picture's transparency, when it was opaque.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) material: Option<String>,
@@ -246,7 +249,20 @@ fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -
                 (mp.color_path.clone(), c.width, c.height, c.png_width, c.png_height, c.transparent);
             let written = put(state, of, |e| store_patch(e, &path, *mp, Some(png), copies))?;
             let material = written.contains(&path).then_some(path);
-            return Ok(TexImage { texture, also, skipped, width, height, png_width, png_height, png_alpha: true, transparent, material, written });
+            return Ok(TexImage {
+                texture,
+                also,
+                skipped,
+                width,
+                height,
+                png_width,
+                png_height,
+                png_alpha: true,
+                transparent,
+                fitted: false,
+                material,
+                written,
+            });
         }
         Imaged::Texture(texture, p) => (texture, p),
     };
@@ -278,6 +294,7 @@ fn put_image(state: &AppState, path: String, png_path: &str, keep_shape: bool) -
         png_height,
         png_alpha: p.png_alpha,
         transparent: p.transparent,
+        fitted: picked.is_some(),
         material: None,
         written: vec![],
     })

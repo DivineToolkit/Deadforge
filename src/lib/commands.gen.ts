@@ -1000,6 +1000,7 @@ export type TexImage = {
   png_height: number;
   png_alpha: boolean;
   transparent: number;
+  fitted?: boolean;
   material?: string;
   written?: string[];
 };

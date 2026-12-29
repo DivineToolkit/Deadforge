@@ -9,6 +9,7 @@ import { listen } from "../lib/listen";
 import { open } from "@tauri-apps/plugin-dialog";
 import FolderTree, { folderLabel } from "../components/FolderTree";
 import { useHeroNames } from "../lib/heroes";
+import { isStretched } from "../lib/shapeNote";
 import { bothSearches, heroQuery } from "../lib/heroSearch";
 import GameTest from "../components/GameTest";
 import Preview from "../components/Preview";
@@ -961,6 +962,7 @@ function ImageCard({ file, cards, both, onPatched }: CardProps) {
     png_width: number;
     png_height: number;
     png_alpha: boolean;
+    fitted?: boolean;
     material?: string;
     written?: string[];
   } | null>(null);
@@ -984,7 +986,7 @@ function ImageCard({ file, cards, both, onPatched }: CardProps) {
     setLast(null);
     onPatched();
   }
-  const size = last && `, at the texture's size (${last.width}×${last.height}${last.png_width !== last.width || last.png_height !== last.height ? `, scaled from ${last.png_width}×${last.png_height}` : ""})`;
+  const size = last && `, at the texture's size (${last.width}×${last.height}${last.png_width !== last.width || last.png_height !== last.height ? `, ${last.fitted ? "padded with clear space from" : isStretched(last) ? "stretched from" : "scaled from"} ${last.png_width}×${last.png_height}` : ""})`;
   const alpha = !last ? "" : last.material ? ` Its transparency came along: ${baseName(last.material)} was opaque, so it now cuts the clear parts out (written: ${(last.written ?? []).map(baseName).join(", ")}).` : last.png_alpha ? " Its transparency came along." : " The texture kept its own transparency.";
   return (
     <div className={"alpha-card" + (done ? " done" : "")}>
