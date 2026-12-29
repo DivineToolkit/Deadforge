@@ -11,11 +11,14 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-row { position: absolute; left: 0; right: 0; padding: 4px 12px; display: flex; flex-direction: column; justify-content: center; cursor: pointer; }
 .efx-row:hover { background: var(--hover); }
 .efx-row.on { background: var(--sel); box-shadow: inset 2px 0 0 var(--accent); }
-.efx-name, .efx-where > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.efx-name, .efx-folder > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .efx-name { font-size: 13px; line-height: 18px; }
 .efx-where { display: flex; align-items: center; gap: 6px; font-size: 11px; line-height: 15px; color: var(--muted); min-width: 0; }
 .efx-where b { color: var(--lilac, var(--accent)); flex: none; }
 .efx-where .tag { flex: none; white-space: nowrap; }
+.efx-folder { flex: 1; min-width: 0; display: flex; }
+/* Cut at its start, as names of a kind differ at the end. */
+.efx-folder > span:last-child { flex: none; max-width: 100%; direction: rtl; }
 .efx-none { padding: 12px; margin: 0; }
 
 .efx-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }

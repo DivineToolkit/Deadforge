@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { abilityLabels, effectFiles, effectFolder, effectName, filterEffects, isTest, joinNamed, realHeroes, shownFolder, visibleRows, withoutTests } from "../src/effects/list.ts";
+import { readFileSync } from "node:fs";
+import { abilityLabels, effectFiles, effectFolder, effectName, filterEffects, folderParts, isTest, joinNamed, realHeroes, shownFolder, visibleRows, withoutTests } from "../src/effects/list.ts";
 import { onlyStarts } from "../src/effects/tree.ts";
 
 const list = {
@@ -67,6 +68,16 @@ test("a file is shown by its name and folder", () => {
   assert.equal(effectFolder(files[0].path), "abilities/astro");
   assert.equal(effectFolder("particles/a.vpcf_c"), "particles");
   assert.deepEqual([shownFolder(files[0].path), shownFolder("particles/deadforge/mod_93/a.vpcf_c")], ["abilities/astro", "made for your mod"]);
+});
+
+test("a folder that does not fit keeps its last name", () => {
+  const of = (folder) => folderParts(`particles/${folder}/a.vpcf_c`);
+  assert.deepEqual(of("abilities/abrams"), ["abilities", "/abrams"]);
+  assert.deepEqual(of("npc/neutrals/neutral_laser"), ["npc/neutrals", "/neutral_laser"]);
+  assert.deepEqual([of("npc"), folderParts("particles/a.vpcf_c"), of("deadforge/mod_93")], [["", "npc"], ["", "particles"], ["", "made for your mod"]]);
+  const css = readFileSync(new URL("../src/effects/effects.css", import.meta.url), "utf8");
+  assert.match(css, /\.efx-folder \{ flex: 1; min-width: 0; display: flex; \}/);
+  assert.match(css, /\.efx-folder > span:last-child \{ flex: none; max-width: 100%; direction: rtl; \}/, "the first part gives way, then the start of the last");
 });
 
 test("only the rows on screen are drawn", () => {

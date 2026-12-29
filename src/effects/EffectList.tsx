@@ -2,7 +2,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { LayoutGrid, Loader2, Plus } from "lucide-react";
 import { rangeLeft } from "../lib/cacheText";
-import { abilityLabels, countUnnamed, effectName, filterEffects, isTest, joinNamed, shownFolder, visibleRows, withoutTests, type EffectFile } from "./list";
+import { abilityLabels, countUnnamed, effectName, filterEffects, folderParts, isTest, joinNamed, visibleRows, withoutTests, type EffectFile } from "./list";
 import { countGrades, GRADES, type Grade, type Grades } from "./grades";
 import { UNNAMED_WHY } from "./remarks";
 import { KINDS, readText, type Ability, type Kind, type Known, type Plays } from "./tree";
@@ -269,7 +269,13 @@ export default function EffectList({ files, picked, onPick, search, setSearch, k
                   </span>
                 )}
                 {f.hero && <b>{f.hero}</b>}
-                <span>{shownFolder(f.path)}</span>
+                <span className="efx-folder">
+                  {folderParts(f.path).map((part, i) => (
+                    <span key={i}>
+                      <bdi>{part}</bdi>
+                    </span>
+                  ))}
+                </span>
               </span>
             </div>
           ))}

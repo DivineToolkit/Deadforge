@@ -124,6 +124,13 @@ export const effectFolder = (path: string) => path.split("/").slice(0, -1).join(
 /** The folder as the list says it: the app's own names say nothing. */
 export const shownFolder = (path: string) => (path.startsWith("particles/deadforge/") ? "made for your mod" : effectFolder(path));
 
+/** The same in two parts: the first gives way where both do not fit, so the last folder stays readable. */
+export function folderParts(path: string): [start: string, last: string] {
+  const folder = shownFolder(path);
+  const cut = folder.lastIndexOf("/");
+  return cut < 0 ? ["", folder] : [folder.slice(0, cut), folder.slice(cut)];
+}
+
 /** An ability or item without a name for players: "sprint" from "citadel_ability_sprint", "weapon" from "citadel_weapon_bull_set" */
 export const codeWords = (code: string) => (code.replace(/^citadel_(weapon)_\w+_set$/, "$1").replace(/^(citadel_)?(ability_|upgrade_)|^citadel_/, "") || code).replace(/_/g, " ");
 
