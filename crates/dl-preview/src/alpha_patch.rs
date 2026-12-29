@@ -9,6 +9,10 @@ use image::{imageops::FilterType, GrayImage};
 use s2_texture::{Error, Flags, Format, Image, MipFilters, Pixels, Texture};
 
 use crate::PreviewError;
+use std::io::Cursor;
+
+/// A padded picture, and the size of the one it was made from.
+pub type Fitted = (Vec<u8>, (u32, u32));
 
 /// The texture, refused on its header alone when it cannot be written.
 fn parsed<'a>(vtex_c: &'a [u8], hdr: &str) -> Result<Texture<'a>, PreviewError> {
@@ -118,6 +122,28 @@ pub enum ColorInput<'a> {
 /// Whether `png` has transparency a patch keeps (an alpha below 250 somewhere).
 pub fn picture_has_alpha(png: &[u8]) -> bool {
     image::load_from_memory(png).is_ok_and(|src| src.color().has_alpha() && src.to_rgba8().pixels().any(|p| p.0[3] < 250))
+}
+
+/// A see-through `png` of another shape than the texture, with clear space around it so that it is fitted whole and
+/// not stretched. None when it needs none.
+pub fn fit_picture(vtex_c: &[u8], png: &[u8]) -> Result<Option<Fitted>, PreviewError> {
+    if !picture_has_alpha(png) {
+        return Ok(None);
+    }
+    let (w, h) = crate::shown_size(&parsed(vtex_c, "HDR textures cannot take a PNG")?);
+    let src = image::load_from_memory(png).map_err(|e| PreviewError::Picture(e.to_string()))?.to_rgba8();
+    let (pw, ph) = src.dimensions();
+    let (wide, tall) = (u64::from(pw) * u64::from(h), u64::from(ph) * u64::from(w));
+    // A flat texture grows to the picture's size; within a hundredth the shape is the same.
+    if w.max(h) <= FLAT || wide.abs_diff(tall) * 100 <= wide.max(tall) {
+        return Ok(None);
+    }
+    let (cw, ch) = if wide > tall { (pw, wide.div_ceil(u64::from(w)) as u32) } else { (tall.div_ceil(u64::from(h)) as u32, ph) };
+    let mut canvas = image::RgbaImage::new(cw, ch);
+    image::imageops::replace(&mut canvas, &src, i64::from((cw - pw) / 2), i64::from((ch - ph) / 2));
+    let mut out = Cursor::new(Vec::new());
+    canvas.write_to(&mut out, image::ImageFormat::Png).map_err(|e| PreviewError::Picture(e.to_string()))?;
+    Ok(Some((out.into_inner(), (pw, ph))))
 }
 
 /// The colour alpha of the material, when `texture` is its colour texture.
@@ -773,6 +799,21 @@ mod shape_tests {
         let thumb = tex.extra(s2_texture::ExtraKind::FALLBACK_BITS).unwrap();
         // A DXT5 block of opaque red: alpha 255, then the colour endpoints 0xF800.
         assert_eq!((thumb[0], &thumb[8..10]), (255, &[0x00, 0xF8][..]));
+    }
+
+    #[test]
+    fn a_see_through_picture_of_another_shape_is_fitted_and_not_stretched() {
+        let card = crate::tests::vtex(28, 0, (28, 38), 1, &[(1, &[0, 0, 0, 255].repeat(28 * 38))], &[]);
+        let icon = |w, h, a| encoded(&image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, a])));
+        let (out, picked) = fit_picture(&card, &icon(56, 56, 200)).unwrap().unwrap();
+        assert_eq!(picked, (56, 56));
+        let out = image::load_from_memory(&out).unwrap().to_rgba8();
+        // As wide as it was, as tall as the card's shape asks, in the middle.
+        assert_eq!(out.dimensions(), (56, 76));
+        assert_eq!((out.get_pixel(0, 9).0[3], out.get_pixel(0, 10).0[3], out.get_pixel(55, 65).0[3], out.get_pixel(0, 66).0[3]), (0, 200, 200, 0));
+        // The card's own shape and an opaque picture stay as they are.
+        assert!(fit_picture(&card, &icon(56, 76, 200)).unwrap().is_none());
+        assert!(fit_picture(&card, &icon(56, 56, 255)).unwrap().is_none());
     }
 
     // The text of a refusal, or what came instead.
