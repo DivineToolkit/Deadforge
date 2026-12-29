@@ -231,6 +231,20 @@ mod tests {
     }
 
     #[test]
+    fn a_split_mod_is_as_large_as_its_files_together() {
+        let f = Files::new();
+        let on = f.addons();
+        s2_vpk::write_vpk(on.join("pak07_dir.vpk"), &[("a.txt".into(), vec![1; 10])]).unwrap();
+        std::fs::write(on.join("pak07_000.vpk"), vec![2; 1000]).unwrap();
+        std::fs::write(on.join("pak08_000.vpk"), vec![3; 500]).unwrap();
+        let list = std::fs::metadata(on.join("pak07_dir.vpk")).unwrap().len();
+        let reply = Harness::new().call("library_scan", json!({ "gameVpk": on.parent().unwrap().join("pak01_dir.vpk") }));
+        let got = reply.ok();
+        let paks = got["paks"].as_array().unwrap();
+        assert_eq!((paks.len(), paks[0]["bytes"].as_u64()), (1, Some(list + 1000)));
+    }
+
+    #[test]
     fn a_mod_is_zipped_as_a_job() {
         let f = Files::new();
         let (on, out) = (f.addons(), f.0.join("out"));
