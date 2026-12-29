@@ -247,7 +247,7 @@ function Panel({ refresh = 0, bare = false }: Props) {
           {!info.enabled && <p className="small status">The game's gameinfo.gi does not load citadel/addons, so the game will not see the pack.</p>}
           {unsaved && (
             <div className="save-gate">
-              <span>Save your changes before they go into the pak.</span>
+              <span>Save your changes before they go into the game.</span>
               <button className="small-btn primary" onClick={() => saveEdits().catch((e) => setNote({ ok: false, text: String(e) }))}>
                 Save changes
               </button>
