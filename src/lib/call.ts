@@ -2,6 +2,7 @@
 import { invoke, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
 import type { Commands, RawBody } from "./commands.gen.ts";
 import { toast } from "./toast.ts";
+import { plain, plainReply } from "./plain.ts";
 
 type Args<K extends keyof Commands> = Commands[K]["args"];
 export type Reply<K extends keyof Commands> = Commands[K]["reply"];
@@ -43,10 +44,12 @@ export class CallError extends Error {
 }
 
 function failure(e: unknown): unknown {
-  if (typeof e === "string") return new CallError(e);
+  if (typeof e === "string") return new CallError(plain(e));
   if (e instanceof Error || typeof e !== "object" || e === null) return e;
-  const { message, kind, job } = e as { message?: unknown; kind?: unknown; job?: unknown };
-  return typeof message === "string" ? new CallError(message, typeof kind === "string" ? kind : null, typeof job === "number" ? job : null) : e;
+  const { message, kind, job, said } = e as { message?: unknown; kind?: unknown; job?: unknown; said?: unknown };
+  // A refusal of the effects is handed on as it is, but for its words.
+  if (typeof said === "string") return plain(said) === said ? e : { ...e, said: plain(said) };
+  return typeof message === "string" ? new CallError(plain(message), typeof kind === "string" ? kind : null, typeof job === "number" ? job : null) : e;
 }
 
 /** `run`, failing with a `CallError`. */
@@ -54,7 +57,7 @@ export function through(run: typeof invoke): Call {
   return async <T>(name: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> => {
     try {
       // No trailing arguments that the caller did not give.
-      return await (options ? run<T>(name, args, options) : args !== undefined ? run<T>(name, args) : run<T>(name));
+      return plainReply(await (options ? run<T>(name, args, options) : args !== undefined ? run<T>(name, args) : run<T>(name)));
     } catch (e) {
       throw failure(e);
     }
