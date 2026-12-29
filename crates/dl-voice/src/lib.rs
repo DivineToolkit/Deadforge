@@ -4,8 +4,7 @@
 //! -> `vsnd_files`, `context_name`, `vsnd_duration`, ...). Each clip is a
 //! `.vsnd_c` with an MP3 appended, which a browser `<audio>` can play directly.
 //!
-//! The event layout and the label rules follow vpkmerge's `catalog.rs` (MIT,
-//! https://github.com/Slush97/vpkmerge), reimplemented here on `s2-vpk`.
+//! The index is built on `s2-vpk`.
 
 mod audio;
 mod events;
