@@ -35,10 +35,11 @@ test("a text shared by packages is written once", () => {
 });
 
 test("the commit built from does not make the notices stale", () => {
-  const a = builtFrom("0.2.0", "a".repeat(40));
-  assert.match(a, /v0\.2\.0.*commit aaaa/);
-  assert.equal(uncommitted(`x\n${a}\ny`), uncommitted(`x\n${builtFrom("0.2.0", null)}\ny`));
-  assert.notEqual(uncommitted(a), uncommitted(builtFrom("0.3.0", null)));
+  const a = builtFrom("0.3.0", "0.2.0", "a".repeat(40));
+  assert.match(a, /Deadforge v0\.3\.0.*deadlock-toolkit v0\.2\.0.*commit aaaa/);
+  assert.equal(uncommitted(`x\n${a}\ny`), uncommitted(`x\n${builtFrom("0.3.0", "0.2.0", null)}\ny`));
+  assert.notEqual(uncommitted(a), uncommitted(builtFrom("0.4.0", "0.2.0", null)));
+  assert.notEqual(uncommitted(a), uncommitted(builtFrom("0.3.0", "0.3.0", null)));
 });
 
 test("the committed notices are current", (t) => {
