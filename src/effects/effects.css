@@ -41,6 +41,8 @@ body:has(.page:not([hidden]) > .efx) .edit-toast { top: 8px; bottom: auto; max-w
 .efx-notes { position: absolute; left: 10px; top: 10px; max-width: calc(100% - 20px); display: grid; justify-items: start; gap: 6px; pointer-events: none; }
 .efx-note { padding: 3px 10px; border-radius: 6px; font-size: 12px; background: var(--panel); border: 1px solid var(--line); }
 .efx-note.bad { color: var(--bad); }
+.efx-ended { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.efx-ended button { display: inline-flex; align-items: center; gap: 4px; pointer-events: auto; }
 .efx-tools { position: absolute; right: 10px; bottom: 10px; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
 .efx .seg button { padding: 3px 9px; font-size: 12px; }
 .efx-icon { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; }

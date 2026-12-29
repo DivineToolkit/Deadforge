@@ -54,6 +54,29 @@ test("an effect that ends rests and starts over", async () => {
   assert.ok(seen.indexOf(0, 5) > 0, `${seen}`);
 });
 
+test("an effect that plays once stops at its end and plays again when asked or changed", async () => {
+  const b = backend(10);
+  const p = new Player(b.fetch);
+  p.loop = false;
+  const seen = await run(p, 1.2);
+  assert.deepEqual([seen.at(-1), seen.filter((t) => !t).length, p.playing, p.ended], [10, 1, false, true]);
+  p.restart();
+  assert.deepEqual([p.playing, p.ended], [true, false], "nothing says that it has ended while it plays");
+  assert.equal((await run(p, 1.2)).at(-1), 10);
+  // Seen from the start, or an edit would show nothing.
+  const was = momentOf(p, { most_drawn: 1 });
+  assert.deepEqual([was.shown, was.playing], [0, true]);
+  await follow(p, undefined, answers(b, 4000), always);
+  const after = await run(p, 1.2);
+  assert.deepEqual([after[0], after.at(-1), p.ended], [0, 10, true]);
+  // One that is paused before its end stays so.
+  p.step(-4);
+  await run(p, 0.1);
+  p.restart();
+  await run(p, 0.1);
+  assert.deepEqual([p.tick, p.playing, p.ended], [0, false, false]);
+});
+
 test("a slow simulation is told, and nothing is skipped", async () => {
   const waiting = [];
   const b = backend(Infinity, 1);
