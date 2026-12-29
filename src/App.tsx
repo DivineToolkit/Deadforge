@@ -291,6 +291,7 @@ function MainApp() {
                   remember({ lastVpk: o.path });
                   setEpoch((n) => n + 1);
                 }}
+                onCounted={(files) => setOpened((o) => (o && o.files !== files ? { ...o, files } : o))}
                 onMoved={(path) => {
                   setOpened((o) => movedTo(o, path));
                   remember({ lastVpk: path });

@@ -9,6 +9,7 @@ import { listen } from "../lib/listen";
 import { open } from "@tauri-apps/plugin-dialog";
 import FolderTree, { folderLabel } from "../components/FolderTree";
 import { useHeroNames } from "../lib/heroes";
+import { bothSearches, heroQuery } from "../lib/heroSearch";
 import GameTest from "../components/GameTest";
 import Preview from "../components/Preview";
 import { fileCount, fileKind, fmtSize, KIND_ORDER } from "../components/fileTypes";
@@ -94,7 +95,7 @@ function playSound(path: string) {
 /** An extract writes all or nothing. */
 const EXTRACT_CANCELLED = "Extract cancelled. Nothing was written.";
 
-export default function Browser({ mod, onChanged, onMoved, request }: { mod?: string; onChanged: (o: Opened) => void; onMoved: (path: string) => void; request?: OpenRequest }) {
+export default function Browser({ mod, onChanged, onMoved, onCounted, request }: { mod?: string; onChanged: (o: Opened) => void; onMoved: (path: string) => void; onCounted: (files: number) => void; request?: OpenRequest }) {
   // `mod` is one already open: the page starts from it when it is built again after a failure.
   const [vpkPath, setVpkPath] = useState<string | null>(mod ?? null);
   const [, setTotalFiles] = useState(0);
@@ -187,6 +188,8 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
       setReloads((n) => n + 1);
       setPreviewVer((v) => v + 1);
       setUndoVer((v) => v + 1);
+      // The mod may hold more or fewer files now.
+      void editCall("search_vpk", { query: "", game: false }).then((r) => onCounted((r as SearchResult).total_files), () => {});
       // No path: the app itself went back to the file under your changes.
       if (!e.payload) return;
       const text = reloadedText(e.payload, gamePath.current);
@@ -342,9 +345,14 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
 
   /** Files with every word of `q`; `only` = of one type. */
   const find = async (q: string, only: string | null) => {
-    const all = (await editCall("search_vpk", { query: q, game: gameRef.current })) as SearchResult;
+    const byCode = heroQuery(q, heroNames);
+    const search = async (exts?: string[]) => {
+      const one = async (query: string) => (await editCall("search_vpk", { query, exts, game: gameRef.current })) as SearchResult;
+      return byCode === q ? one(q) : bothSearches(await one(q), await one(byCode));
+    };
+    const all = await search();
     const exts = only ? Object.keys(all.exts).filter((x) => fileKind(x).id === only) : [];
-    return exts.length ? ((await editCall("search_vpk", { query: q, exts, game: gameRef.current })) as SearchResult) : all;
+    return exts.length ? search(exts) : all;
   };
 
   // Debounced global search. Empty query = back to folder view.
@@ -364,7 +372,7 @@ export default function Browser({ mod, onChanged, onMoved, request }: { mod?: st
       }
     }, 150);
     return () => clearTimeout(t);
-  }, [query, kind, vpkPath, gameFiles, reloads]);
+  }, [query, kind, vpkPath, gameFiles, reloads, heroNames]);
 
   function toggle(path: string) {
     setSelected((prev) => {
