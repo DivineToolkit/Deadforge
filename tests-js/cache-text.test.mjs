@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { canContinue, canDelete, cardTitle, rangeLeft, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
 
 const info = (more) => ({ mode: "all", folder: "C:\\x", bytes: 5, free: null, game: true, running: false, done: 0, total: 0, time: null, a_minute: null, busy: false, error: null, ...more });
+const source = (file) => readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+const card = source("components/GameCache.tsx");
 const half = { done: 500, total: 999 };
 
 test("a delete is told at once, also while it is still preloading", () => {
@@ -26,25 +28,25 @@ test("a preload that is not finished stays in the sidebar with how far it got", 
 });
 
 test("the card says that it is preloaded only when all is known to be done", () => {
-  const card = (more, doing = null) => [cardTitle(info(more), doing), canContinue(info(more), doing)];
-  assert.deepEqual(card(half), ["Paused", true]);
+  const says = (more, doing = null) => [cardTitle(info(more), doing), canContinue(info(more), doing)];
+  assert.deepEqual(says(half), ["Paused", true]);
   // The cache was moved: none of it is in the new folder.
-  assert.deepEqual(card({ done: 0, total: 999, bytes: 0 }), ["Paused", true]);
+  assert.deepEqual(says({ done: 0, total: 999, bytes: 0 }), ["Paused", true]);
   for (const mode of ["all", "pictures"]) {
     // The first seconds after a start.
-    assert.deepEqual(card({ mode }, "checking"), ["Checking what is preloaded…", false]);
-    assert.deepEqual(card({ mode, running: true }), ["Checking what is preloaded…", false]);
+    assert.deepEqual(says({ mode }, "checking"), ["Checking what is preloaded…", false]);
+    assert.deepEqual(says({ mode, running: true }), ["Checking what is preloaded…", false]);
     // The check failed.
-    assert.deepEqual(card({ mode }), ["Not checked yet", true]);
+    assert.deepEqual(says({ mode }), ["Not checked yet", true]);
   }
   // What a pause left behind is known at once.
-  assert.deepEqual(card(half, "checking"), ["Paused", true]);
-  assert.deepEqual(card({ error: "the drive is full" }, "checking"), ["Stopped", true]);
-  assert.deepEqual(card({ error: "the drive is full" }), ["Stopped", true]);
-  assert.deepEqual(card({ error: "the drive is full", ...half }), ["Stopped", true]);
-  assert.deepEqual(card({ done: 999, total: 999 }), ["Everything is preloaded", false]);
-  assert.deepEqual(card({ mode: "pictures", done: 9, total: 9 }), ["Pictures are preloaded", false]);
-  assert.deepEqual(card({ running: true, total: 999 }), ["Preloading the game: 0%", false]);
+  assert.deepEqual(says(half, "checking"), ["Paused", true]);
+  assert.deepEqual(says({ error: "the drive is full" }, "checking"), ["Stopped", true]);
+  assert.deepEqual(says({ error: "the drive is full" }), ["Stopped", true]);
+  assert.deepEqual(says({ error: "the drive is full", ...half }), ["Stopped", true]);
+  assert.deepEqual(says({ done: 999, total: 999 }), ["Everything is preloaded", false]);
+  assert.deepEqual(says({ mode: "pictures", done: 9, total: 9 }), ["Pictures are preloaded", false]);
+  assert.deepEqual(says({ running: true, total: 999 }), ["Preloading the game: 0%", false]);
   assert.equal(speedText(info({ running: true })), "");
   assert.match(readFileSync(new URL("../src/components/GameCache.tsx", import.meta.url), "utf8"), /canContinue\(info, doing\) && \(\s*<button className="primary"[^\n]*startCache\(\)/);
 });
@@ -53,7 +55,16 @@ test("a delete is offered only when it frees something", () => {
   const offered = (bytes, doing = null) => canDelete(info({ ...half, bytes }), doing);
   assert.deepEqual([0, 499_999, 500_000, 2e9].map((b) => offered(b)), [false, false, true, true]);
   assert.equal(offered(0, "deleting"), true, "it still says that it deletes");
-  assert.match(readFileSync(new URL("../src/components/GameCache.tsx", import.meta.url), "utf8"), /\{canDelete\(info, doing\) && \(\s*<div className="set-row">\s*<div className="set-text">\s*<b>Delete the preloaded files/);
+  assert.match(card, /const remove = canDelete\(info, doing\) && \(\s*<div className="set-row">\s*<div className="set-text">\s*<b>Delete the preloaded files/);
+  assert.equal(card.match(/^ +\{remove\}$/gm).length, 2, "also once it is turned off");
+});
+
+test("a preload can be turned off at any time, and that deletes nothing", () => {
+  // Right in the part for a preload that is on, under no other condition.
+  assert.match(card, /\n {10}<div className="set-row">\s*<div className="set-text">\s*<b>Turn off preloading<\/b>[^]*?<button disabled=\{held\} onClick=\{\(\) => wait\(turnOffCache\)\}>/);
+  assert.match(card, /held = busy \|\| \(doing !== null && doing !== "checking"\);/);
+  assert.match(source("lib/gameCache.ts"), /turnOffCache = \(\) => during\("turning off", startCache\("off"\)\)/);
+  assert.equal(cardTitle(info({ running: true, ...half }), "turning off"), "Turning off…");
 });
 
 const running = (time, more) => info({ running: true, ...half, time: time && { minutes: time[0], more: time[1] }, ...more });

@@ -435,9 +435,19 @@ impl Cache {
         }
     }
 
-    /// Choose what to keep.
+    /// Choose what to keep. `Off` ends a filling; what is made stays and is still used.
     pub fn choose(&self, mode: CacheMode) -> Result<(), CacheError> {
-        self.set_config(|c| c.mode = Some(mode))
+        let off = mode == CacheMode::Off;
+        self.set_config(|c| {
+            c.mode = Some(mode);
+            if off {
+                c.go_on();
+            }
+        })?;
+        if off {
+            self.halt();
+        }
+        Ok(())
     }
 
     /// Read the index, once.

@@ -3,7 +3,7 @@ import type { CacheInfo, Rate } from "./commands.gen";
 import { grouped } from "./numbers.ts";
 
 /** What was asked for and is not over yet. */
-export type Doing = "checking" | "pausing" | "deleting" | null;
+export type Doing = "checking" | "pausing" | "turning off" | "deleting" | null;
 
 export const percent = (i: CacheInfo) => (i.total ? Math.min(100, Math.floor((i.done / i.total) * 100)) : 0);
 export const isOn = (i: CacheInfo) => i.mode === "all" || i.mode === "pictures";
@@ -63,6 +63,7 @@ export function speedText(i: CacheInfo): string {
 export function cardTitle(i: CacheInfo, doing: Doing): string {
   if (doing === "deleting") return "Deleting the preloaded files…";
   if (doing === "pausing") return "Pausing…";
+  if (doing === "turning off") return "Turning off…";
   if (isChecking(i, doing)) return "Checking what is preloaded…";
   if (i.running) return `Preloading the game: ${percent(i)}%`;
   if (i.error) return "Stopped";

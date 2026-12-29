@@ -1,16 +1,16 @@
 import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Images, Rocket, X, Zap } from "lucide-react";
-import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
+import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, turnOffCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
 import { canContinue, canDelete, cardTitle, isChecking, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
 import { grouped } from "../lib/numbers";
 
 /** Some room has to stay on the drive. */
 const fits = (i: CacheInfo, k: "pictures" | "all") => i.free == null || i.free + i.bytes > NEEDS[k] + 1e9;
 
-function Choices({ info, pick }: { info: CacheInfo; pick: (k: "pictures" | "all") => void }) {
+function Choices({ info, held, pick }: { info: CacheInfo; held?: boolean; pick: (k: "pictures" | "all") => void }) {
   const one = (k: "pictures" | "all", Icon: typeof Zap, title: string, text: string) => (
-    <button className={"welcome-choice" + (k === "all" ? " primary-choice" : "")} disabled={!fits(info, k)} onClick={() => pick(k)}>
+    <button className={"welcome-choice" + (k === "all" ? " primary-choice" : "")} disabled={held || !fits(info, k)} onClick={() => pick(k)}>
       <Icon size={20} />
       <b>{title}</b>
       <span>{text}</span>
@@ -96,6 +96,29 @@ export function CacheSettings() {
   const left = isLeft(info);
   const checking = isChecking(info, doing);
   const deleting = doing === "deleting";
+  const held = busy || (doing !== null && doing !== "checking");
+  const remove = canDelete(info, doing) && (
+    <div className="set-row">
+      <div className="set-text">
+        <b>Delete the preloaded files</b>
+        <span title={info.folder}>Frees {size(info.bytes)}. Deadforge still works, files just take longer to show.</span>
+      </div>
+      {sure ? (
+        <span className="gc-sure">
+          <button className="danger-btn" disabled={held} onClick={() => wait(deleteCache)}>
+            Delete {size(info.bytes)}
+          </button>
+          <button aria-label="Keep them" title="Keep them" onClick={() => setSure(false)}>
+            <X size={14} />
+          </button>
+        </span>
+      ) : (
+        <button disabled={held} onClick={() => setSure(true)}>
+          {deleting ? "Deleting…" : "Delete…"}
+        </button>
+      )}
+    </div>
+  );
   return (
     <section className="set-card" id="game-cache">
       <h2>Instant loading</h2>
@@ -104,8 +127,9 @@ export function CacheSettings() {
       ) : !on ? (
         <>
           <p className="muted">Prepare the game's files once and keep them on this computer, so pictures and models show at once.</p>
-          <Choices info={info} pick={(k) => wait(() => startCache(k))} />
+          <Choices info={info} held={held} pick={(k) => wait(() => startCache(k))} />
           <Where info={info} />
+          {remove}
         </>
       ) : (
         <>
@@ -123,7 +147,7 @@ export function CacheSettings() {
               </button>
             ) : (
               canContinue(info, doing) && (
-                <button className="primary" disabled={busy} onClick={() => wait(() => startCache())}>
+                <button className="primary" disabled={held} onClick={() => wait(() => startCache())}>
                   Continue
                 </button>
               )
@@ -140,33 +164,21 @@ export function CacheSettings() {
                 <b>Preload the 3D models too</b>
                 <span>{fits(info, "all") ? `Takes about ${size(NEEDS.all)} in total.` : "Not enough free space on this drive."}</span>
               </div>
-              <button disabled={busy || info.running || !fits(info, "all")} onClick={() => wait(() => startCache("all"))}>
+              <button disabled={held || info.running || !fits(info, "all")} onClick={() => wait(() => startCache("all"))}>
                 Add models
               </button>
             </div>
           )}
-          {canDelete(info, doing) && (
-            <div className="set-row">
-              <div className="set-text">
-                <b>Delete the preloaded files</b>
-                <span title={info.folder}>Frees {size(info.bytes)}. Deadforge still works, files just take longer to show.</span>
-              </div>
-              {sure ? (
-                <span className="gc-sure">
-                  <button className="danger-btn" disabled={busy} onClick={() => wait(deleteCache)}>
-                    Delete {size(info.bytes)}
-                  </button>
-                  <button aria-label="Keep them" title="Keep them" onClick={() => setSure(false)}>
-                    <X size={14} />
-                  </button>
-                </span>
-              ) : (
-                <button disabled={busy || deleting} onClick={() => setSure(true)}>
-                  {deleting ? "Deleting…" : "Delete…"}
-                </button>
-              )}
+          <div className="set-row">
+            <div className="set-text">
+              <b>Turn off preloading</b>
+              <span>Nothing more is made. What is already made stays, and is still used.</span>
             </div>
-          )}
+            <button disabled={held} onClick={() => wait(turnOffCache)}>
+              {doing === "turning off" ? "Turning off…" : "Turn off"}
+            </button>
+          </div>
+          {remove}
         </>
       )}
     </section>

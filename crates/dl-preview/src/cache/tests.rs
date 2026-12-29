@@ -695,6 +695,14 @@ fn a_pause_holds_until_the_user_goes_on() {
     run(&c, &|| c.halt());
     c.move_to(None).unwrap();
     assert_eq!((counts(&c), c.is_paused()), ((0, 2), false));
+    // Turned off: it ends and is not paused, and what is made stays.
+    run(&c, &|| c.choose(CacheMode::Off).unwrap());
+    assert_eq!((open().info(true).mode, c.is_paused(), open().is_paused()), (Some(CacheMode::Off), false, false));
+    c.choose(CacheMode::Pictures).unwrap();
+    let again = open();
+    again.count(&l);
+    assert_eq!(counts(&again), (1, 2), "it goes on from there");
+    drop(again);
     c.delete().unwrap();
     assert!(!c.is_paused() && !open().is_paused());
     assert_eq!((counts(&c), counts(&open())), ((0, 0), (0, 0)));
