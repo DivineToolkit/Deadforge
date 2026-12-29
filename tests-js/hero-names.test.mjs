@@ -72,3 +72,12 @@ test("the names of one mod are gone when another is opened", async () => {
   await act(() => root.unmount());
   assert.match(read("../src/App.tsx"), /onChanged=\{\(o\) => \{\s*notifyMod\(\);/);
 });
+
+test("a portrait is asked for by the name the game has for it", async () => {
+  const { portraitPath } = await import("../src/lib/heroes.ts");
+  const at = (name) => `panorama/images/heroes/${name}.vtex_c`;
+  assert.deepEqual(["frog", "hornet", "atlas", "haze"].map(portraitPath), ["frog_mm_psd", "hornet_sm_png", "bull_sm_psd", "haze_sm_psd"].map(at));
+  // No page builds the name for itself.
+  const src = new URL("../src/", import.meta.url);
+  for (const f of ["components/HeroFace.tsx", "pages/Extractor.tsx"]) assert.doesNotMatch(readFileSync(new URL(f, src), "utf8"), /_sm_psd\.vtex_c/);
+});

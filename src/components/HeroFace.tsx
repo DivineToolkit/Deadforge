@@ -1,5 +1,5 @@
 import { User } from "lucide-react";
-import { heroCode, heroFace, useHeroNames } from "../lib/heroes";
+import { heroCode, heroFace, portraitPath, useHeroNames } from "../lib/heroes";
 import { pictureUrl } from "../lib/picture";
 import Thumb from "./Thumb";
 
@@ -13,7 +13,7 @@ export default function HeroFace({ hero, size = 26 }: { hero: string | null | un
         <Thumb
           key={h}
           id={"face:" + h}
-          load={() => pictureUrl(`panorama/images/heroes/${h}_sm_psd.vtex_c`, 96)}
+          load={() => pictureUrl(portraitPath(h), 96)}
           fallback={<User size={size * 0.55} />}
         />
       ) : (

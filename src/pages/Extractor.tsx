@@ -6,7 +6,7 @@ import { useSaidHere } from "../lib/saidHere";
 import type { ExtractResult as Result, HeroNames, ModelEntry } from "../lib/commands.gen";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Bone, Boxes, Check, Clapperboard, Download, FolderOpen, Image as ImageIcon, Layers, Plus, Search, Triangle, Users, X, PackagePlus } from "lucide-react";
-import { heroCode, heroFace, heroNames, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
+import { heroCode, heroNames, portraitPath as portrait, rememberedHero, rememberHero, useHeroNames } from "../lib/heroes";
 import { folderHero, tellApart } from "../lib/modelHeroes";
 import { outsideText, searchModels } from "../lib/modelSearch";
 import { fetchOpening } from "../lib/backend";
@@ -47,8 +47,6 @@ const save = (p: object) => localStorage.setItem(KEY, JSON.stringify({ ...saved(
 
 /** The hero folder a model lies in: models/heroes_staging/<hero>/... */
 const heroOf = (p: string) => /^models\/heroes[^/]*\/([^/_][^/]*)\//.exec(p)?.[1] ?? null;
-/** Its portrait: panorama/images/heroes/<hero>_sm_psd (without _v2 and the like). */
-const portrait = (hero: string) => `panorama/images/heroes/${heroFace(hero)}_sm_psd.vtex_c`;
 const modelHero = (p: string, names: HeroNames) => {
   const folder = heroOf(p);
   return folder ? folderHero(folder, names, heroCode) : null;
