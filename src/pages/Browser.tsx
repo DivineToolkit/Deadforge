@@ -193,7 +193,11 @@ export default function Browser({ mod, onChanged, onMoved, onCounted, request }:
       setUndoVer((v) => v + 1);
       // The mod may hold more or fewer files now.
       const counted = openedRef.current;
-      void editCall("search_vpk", { query: "", game: false }).then((r) => onCounted((r as SearchResult).total_files, counted), () => {});
+      void editCall("search_vpk", { query: "", game: false }).then((r) => {
+        const { total_files, layers: now } = r as SearchResult;
+        onCounted(total_files, counted);
+        setLayers((l) => (l && openedRef.current === counted ? { ...l, mod_files: now.mod_files } : l));
+      }, () => {});
       // No path: the app itself went back to the file under your changes.
       if (!e.payload) return;
       const text = reloadedText(e.payload, gamePath.current);
