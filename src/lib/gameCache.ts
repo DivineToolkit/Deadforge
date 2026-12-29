@@ -35,17 +35,20 @@ const subscribe = (f: () => void) => {
 export const useCache = () => useSyncExternalStore(subscribe, () => info);
 
 let doing: Doing = null;
+let asked = 0;
 export const useDoing = () => useSyncExternalStore(subscribe, () => doing);
 const during = async (what: Doing, answer: Promise<void>) => {
   const say = (d: Doing) => {
     doing = d;
     subs.forEach((f) => f());
   };
+  const mine = ++asked;
   say(what);
   try {
     await answer;
   } finally {
-    say(null);
+    // Something else may have been asked for meanwhile.
+    if (mine === asked) say(null);
   }
 };
 
@@ -84,7 +87,7 @@ export async function beginCache() {
   });
   set(await call("cache_info"));
   // Not while the app is still starting.
-  if (info?.mode && info.mode !== "off" && info.game) await during("checking", later(4000).then(() => run(call("cache_start", { mode: null, launch: true }))));
+  if (info?.mode && info.mode !== "off" && info.game) await during("checking", later(4000).then(() => (doing === "checking" ? run(call("cache_start", { mode: null, launch: true })) : undefined)));
 }
 
 const run = async (answer: Promise<CacheInfo>) => {

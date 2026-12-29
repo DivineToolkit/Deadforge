@@ -126,7 +126,7 @@ test("the card always says something of the time while it runs", () => {
 
 test("the start of the app leaves a paused preload alone", () => {
   const code = readFileSync(new URL("../src/lib/gameCache.ts", import.meta.url), "utf8");
-  assert.match(code, /during\("checking", later\(4000\)\.then\(\(\) => run\(call\("cache_start", \{ mode: null, launch: true \}\)\)\)\)/);
+  assert.match(code, /during\("checking", later\(4000\)\.then\(\(\) => \(doing === "checking" \? run\(call\("cache_start", \{ mode: null, launch: true \}\)\) : undefined\)\)\)/);
   assert.match(code, /startCache = .*launch: false/);
 });
 
