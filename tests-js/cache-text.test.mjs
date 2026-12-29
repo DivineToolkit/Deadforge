@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { canContinue, cardTitle, rangeLeft, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
+import { canContinue, canDelete, cardTitle, rangeLeft, sidebarLine, speedText, timeLeft } from "../src/lib/cacheText.ts";
 
 const info = (more) => ({ mode: "all", folder: "C:\\x", bytes: 5, free: null, game: true, running: false, done: 0, total: 0, time: null, a_minute: null, busy: false, error: null, ...more });
 const half = { done: 500, total: 999 };
@@ -47,6 +47,13 @@ test("the card says that it is preloaded only when all is known to be done", () 
   assert.deepEqual(card({ running: true, total: 999 }), ["Preloading the game: 0%", false]);
   assert.equal(speedText(info({ running: true })), "");
   assert.match(readFileSync(new URL("../src/components/GameCache.tsx", import.meta.url), "utf8"), /canContinue\(info, doing\) && \(\s*<button className="primary"[^\n]*startCache\(\)/);
+});
+
+test("a delete is offered only when it frees something", () => {
+  const offered = (bytes, doing = null) => canDelete(info({ ...half, bytes }), doing);
+  assert.deepEqual([0, 499_999, 500_000, 2e9].map((b) => offered(b)), [false, false, true, true]);
+  assert.equal(offered(0, "deleting"), true, "it still says that it deletes");
+  assert.match(readFileSync(new URL("../src/components/GameCache.tsx", import.meta.url), "utf8"), /\{canDelete\(info, doing\) && \(\s*<div className="set-row">\s*<div className="set-text">\s*<b>Delete the preloaded files/);
 });
 
 const running = (time, more) => info({ running: true, ...half, time: time && { minutes: time[0], more: time[1] }, ...more });

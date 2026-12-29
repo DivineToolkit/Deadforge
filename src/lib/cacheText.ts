@@ -16,6 +16,9 @@ export const isChecking = (i: CacheInfo, doing: Doing) => (i.running ? i.total =
 /** Whether there is a Continue: not only when nothing is known to be left. */
 export const canContinue = (i: CacheInfo, doing: Doing) => !i.running && !isChecking(i, doing) && (isLeft(i) || isUncounted(i) || !!i.error);
 
+/** Less than half a megabyte would read as "Frees 0 MB". */
+export const canDelete = (i: CacheInfo, doing: Doing) => i.bytes >= 5e5 || doing === "deleting";
+
 const hours = (n: number) => (n === 1 ? "an hour" : `${n} hours`);
 /** Never more than it is. */
 const span = (minutes: number) => (minutes >= 60 ? hours(Math.floor(minutes / 60)) : minutes === 1 ? "a minute" : `${minutes} minutes`);

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Images, Rocket, X, Zap } from "lucide-react";
 import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
-import { canContinue, cardTitle, isChecking, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
+import { canContinue, canDelete, cardTitle, isChecking, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
 import { grouped } from "../lib/numbers";
 
 /** Some room has to stay on the drive. */
@@ -145,26 +145,28 @@ export function CacheSettings() {
               </button>
             </div>
           )}
-          <div className="set-row">
-            <div className="set-text">
-              <b>Delete the preloaded files</b>
-              <span title={info.folder}>Frees {size(info.bytes)}. Deadforge still works, files just take longer to show.</span>
+          {canDelete(info, doing) && (
+            <div className="set-row">
+              <div className="set-text">
+                <b>Delete the preloaded files</b>
+                <span title={info.folder}>Frees {size(info.bytes)}. Deadforge still works, files just take longer to show.</span>
+              </div>
+              {sure ? (
+                <span className="gc-sure">
+                  <button className="danger-btn" disabled={busy} onClick={() => wait(deleteCache)}>
+                    Delete {size(info.bytes)}
+                  </button>
+                  <button aria-label="Keep them" title="Keep them" onClick={() => setSure(false)}>
+                    <X size={14} />
+                  </button>
+                </span>
+              ) : (
+                <button disabled={busy || deleting} onClick={() => setSure(true)}>
+                  {deleting ? "Deleting…" : "Delete…"}
+                </button>
+              )}
             </div>
-            {sure ? (
-              <span className="gc-sure">
-                <button className="danger-btn" disabled={busy} onClick={() => wait(deleteCache)}>
-                  Delete {size(info.bytes)}
-                </button>
-                <button aria-label="Keep them" title="Keep them" onClick={() => setSure(false)}>
-                  <X size={14} />
-                </button>
-              </span>
-            ) : (
-              <button disabled={busy || deleting} onClick={() => setSure(true)}>
-                {deleting ? "Deleting…" : "Delete…"}
-              </button>
-            )}
-          </div>
+          )}
         </>
       )}
     </section>
