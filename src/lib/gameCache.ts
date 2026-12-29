@@ -73,6 +73,8 @@ async function draw() {
   }
 }
 
+const later = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
+
 /** Read how it stands, and go on with what is missing (after a game update, say), unless it was paused. */
 export async function beginCache() {
   await listen<CacheInfo>("game-cache", (e) => {
@@ -82,7 +84,7 @@ export async function beginCache() {
   });
   set(await call("cache_info"));
   // Not while the app is still starting.
-  if (info?.mode && info.mode !== "off" && info.game) setTimeout(() => void run(call("cache_start", { mode: null, launch: true })), 4000);
+  if (info?.mode && info.mode !== "off" && info.game) await during("checking", later(4000).then(() => run(call("cache_start", { mode: null, launch: true }))));
 }
 
 const run = async (answer: Promise<CacheInfo>) => {

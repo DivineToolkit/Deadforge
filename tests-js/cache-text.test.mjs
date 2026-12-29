@@ -26,18 +26,27 @@ test("a preload that is not finished stays in the sidebar with how far it got", 
 });
 
 test("the card says that it is preloaded only when all is known to be done", () => {
-  const card = (more) => [cardTitle(info(more), null), canContinue(info(more))];
+  const card = (more, doing = null) => [cardTitle(info(more), doing), canContinue(info(more), doing)];
   assert.deepEqual(card(half), ["Paused", true]);
   // The cache was moved: none of it is in the new folder.
   assert.deepEqual(card({ done: 0, total: 999, bytes: 0 }), ["Paused", true]);
-  // The first seconds after a start.
-  for (const mode of ["all", "pictures"]) assert.deepEqual(card({ mode }), ["Not checked yet", true]);
+  for (const mode of ["all", "pictures"]) {
+    // The first seconds after a start.
+    assert.deepEqual(card({ mode }, "checking"), ["Checking what is preloaded…", false]);
+    assert.deepEqual(card({ mode, running: true }), ["Checking what is preloaded…", false]);
+    // The check failed.
+    assert.deepEqual(card({ mode }), ["Not checked yet", true]);
+  }
+  // What a pause left behind is known at once.
+  assert.deepEqual(card(half, "checking"), ["Paused", true]);
+  assert.deepEqual(card({ error: "the drive is full" }, "checking"), ["Stopped", true]);
   assert.deepEqual(card({ error: "the drive is full" }), ["Stopped", true]);
   assert.deepEqual(card({ error: "the drive is full", ...half }), ["Stopped", true]);
   assert.deepEqual(card({ done: 999, total: 999 }), ["Everything is preloaded", false]);
   assert.deepEqual(card({ mode: "pictures", done: 9, total: 9 }), ["Pictures are preloaded", false]);
-  assert.deepEqual(card({ running: true }), ["Preloading the game: 0%", false]);
-  assert.match(readFileSync(new URL("../src/components/GameCache.tsx", import.meta.url), "utf8"), /canContinue\(info\) && \(\s*<button className="primary"[^\n]*startCache\(\)/);
+  assert.deepEqual(card({ running: true, total: 999 }), ["Preloading the game: 0%", false]);
+  assert.equal(speedText(info({ running: true })), "");
+  assert.match(readFileSync(new URL("../src/components/GameCache.tsx", import.meta.url), "utf8"), /canContinue\(info, doing\) && \(\s*<button className="primary"[^\n]*startCache\(\)/);
 });
 
 const running = (time, more) => info({ running: true, ...half, time: time && { minutes: time[0], more: time[1] }, ...more });
@@ -84,7 +93,7 @@ test("the card always says something of the time while it runs", () => {
 
 test("the start of the app leaves a paused preload alone", () => {
   const code = readFileSync(new URL("../src/lib/gameCache.ts", import.meta.url), "utf8");
-  assert.match(code, /setTimeout\(\(\) => void run\(call\("cache_start", \{ mode: null, launch: true \}\)\), 4000\)/);
+  assert.match(code, /during\("checking", later\(4000\)\.then\(\(\) => run\(call\("cache_start", \{ mode: null, launch: true \}\)\)\)\)/);
   assert.match(code, /startCache = .*launch: false/);
 });
 

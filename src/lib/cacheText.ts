@@ -3,7 +3,7 @@ import type { CacheInfo, Rate } from "./commands.gen";
 import { grouped } from "./numbers.ts";
 
 /** What was asked for and is not over yet. */
-export type Doing = "pausing" | "deleting" | null;
+export type Doing = "checking" | "pausing" | "deleting" | null;
 
 export const percent = (i: CacheInfo) => (i.total ? Math.min(100, Math.floor((i.done / i.total) * 100)) : 0);
 export const isOn = (i: CacheInfo) => i.mode === "all" || i.mode === "pictures";
@@ -11,8 +11,10 @@ export const isOn = (i: CacheInfo) => i.mode === "all" || i.mode === "pictures";
 export const isLeft = (i: CacheInfo) => i.total > 0 && i.done < i.total;
 /** Nobody has looked yet what is there. */
 const isUncounted = (i: CacheInfo) => !i.running && i.total === 0;
+/** What is there is being looked at: before a filling starts, or as its first step. */
+export const isChecking = (i: CacheInfo, doing: Doing) => (i.running ? i.total === 0 : isUncounted(i) && !i.error && doing === "checking");
 /** Whether there is a Continue: not only when nothing is known to be left. */
-export const canContinue = (i: CacheInfo) => !i.running && (isLeft(i) || isUncounted(i) || !!i.error);
+export const canContinue = (i: CacheInfo, doing: Doing) => !i.running && !isChecking(i, doing) && (isLeft(i) || isUncounted(i) || !!i.error);
 
 const hours = (n: number) => (n === 1 ? "an hour" : `${n} hours`);
 /** Never more than it is. */
@@ -48,7 +50,7 @@ function rateText({ n, of, left }: Rate): string {
 
 /** What the card says of the time for as long as it runs. */
 export function speedText(i: CacheInfo): string {
-  if (!i.running) return "";
+  if (!i.running || i.total === 0) return "";
   const left = timeLeft(i);
   const rate = i.a_minute ? rateText(i.a_minute) : "";
   const busy = i.busy ? "Other programs are using most of the processor, so it is slower." : "";
@@ -58,6 +60,7 @@ export function speedText(i: CacheInfo): string {
 export function cardTitle(i: CacheInfo, doing: Doing): string {
   if (doing === "deleting") return "Deleting the preloaded files…";
   if (doing === "pausing") return "Pausing…";
+  if (isChecking(i, doing)) return "Checking what is preloaded…";
   if (i.running) return `Preloading the game: ${percent(i)}%`;
   if (i.error) return "Stopped";
   if (isLeft(i)) return "Paused";

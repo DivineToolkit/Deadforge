@@ -2,7 +2,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, Images, Rocket, X, Zap } from "lucide-react";
 import { deleteCache, moveCache, NEEDS, size, startCache, stopCache, useCache, useDoing, type CacheInfo } from "../lib/gameCache";
-import { canContinue, cardTitle, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
+import { canContinue, cardTitle, isChecking, isLeft, isOn, percent, sidebarLine, speedText } from "../lib/cacheText";
 import { grouped } from "../lib/numbers";
 
 /** Some room has to stay on the drive. */
@@ -94,6 +94,7 @@ export function CacheSettings() {
   };
   const on = isOn(info);
   const left = isLeft(info);
+  const checking = isChecking(info, doing);
   const deleting = doing === "deleting";
   return (
     <section className="set-card" id="game-cache">
@@ -112,7 +113,7 @@ export function CacheSettings() {
             <div className="set-text">
               <b>{cardTitle(info, doing)}</b>
               <span>
-                {info.error ?? (info.running || left ? `${grouped(info.done)} of ${grouped(info.total)} done · ` : "Takes ") + size(info.bytes)}
+                {info.error ?? ((info.running && !checking) || left ? `${grouped(info.done)} of ${grouped(info.total)} done · ` : "Takes ") + size(info.bytes)}
               </span>
               {doing === null && info.running && <span>{speedText(info)}</span>}
             </div>
@@ -121,7 +122,7 @@ export function CacheSettings() {
                 Pause
               </button>
             ) : (
-              canContinue(info) && (
+              canContinue(info, doing) && (
                 <button className="primary" disabled={busy} onClick={() => wait(() => startCache())}>
                   Continue
                 </button>
