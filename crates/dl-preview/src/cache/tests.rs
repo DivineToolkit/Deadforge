@@ -733,6 +733,30 @@ fn a_choice_that_cannot_be_written_leaves_the_old_one() {
 }
 
 #[test]
+fn turning_off_stops_it_also_when_that_cannot_be_saved() {
+    let settings: fn() -> PathBuf = || settings_in().with_extension("off");
+    let d = scratch("df_cache_off");
+    // Only the window can draw the model, so it never ends by itself.
+    let l = Arc::new(Layers::new(vpk(&d, "game_dir.vpk", &[("a/x.vmdl_c", b"model")]), None));
+    let c = Arc::new(Cache::new(Host { settings, folder: settings, color_texture: |_| None }));
+    c.choose(CacheMode::Pictures).unwrap();
+    let filling = c.start(|| Ok::<_, CacheError>(l.clone())).unwrap().unwrap();
+    std::fs::create_dir(settings().join("cache.json.part")).unwrap();
+    std::thread::scope(|s| {
+        let ended = s.spawn(|| filling.run(&|_, _| ControlFlow::Continue(())));
+        until(|| c.total.load(Relaxed) == 1);
+        let failed = c.choose(CacheMode::Off).is_err();
+        let running = *held(&c.running);
+        c.halt();
+        assert_eq!((failed, running, ended.join().unwrap()), (true, false, Ended::Stopped));
+    });
+    assert_eq!(c.info(true).mode, Some(CacheMode::Pictures));
+    drop((c, l));
+    std::fs::remove_dir_all(&d).unwrap();
+    std::fs::remove_dir_all(settings()).unwrap();
+}
+
+#[test]
 fn a_pause_holds_until_the_user_goes_on() {
     let d = scratch("df_cache_pause");
     let home = d.join("home");

@@ -470,16 +470,20 @@ impl Cache {
     /// Choose what to keep. `Off` ends a filling; what is made stays and is still used.
     pub fn choose(&self, mode: CacheMode) -> Result<(), CacheError> {
         let off = mode == CacheMode::Off;
-        self.set_config(|c| {
+        // Also when the choice cannot be saved.
+        if off {
+            self.ask_stop();
+        }
+        let saved = self.set_config(|c| {
             c.mode = Some(mode);
             if off {
                 c.go_on();
             }
-        })?;
+        });
         if off {
             self.halt();
         }
-        Ok(())
+        saved
     }
 
     /// Read the index, once.
