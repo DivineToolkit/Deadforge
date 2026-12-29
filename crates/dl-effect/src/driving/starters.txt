@@ -4,7 +4,7 @@
 # unnamed: the same for what no file of the game names, which proves less.
 clip abilities/baba/baba_bench_run_foot_l ability_bench_item_run_e preview
 clip abilities/baba/baba_bench_run_foot_r ability_bench_item_run_e preview
-model abilities/chargedsnipe_shotlaser_cutter_sparks_e neutral_vault - 0=here 1=here
+model abilities/chargedsnipe_shotlaser_cutter_sparks_e neutral_vault - 0=chosen:here 1=chosen:here
 clip abilities/doorman/doorman_anim_reload parry preview
 clip abilities/doorman/doorman_anim_reload_blue reload_idle preview
 clip abilities/drifter/drifter_anim_reload reload_run preview
@@ -17,13 +17,13 @@ clip abilities/priest/priest_anim_reload reload_idle preview
 clip abilities/ratking/ratking_anim_reload_sparks reload_run preview
 clip abilities/ratking/ratking_anim_reload_start reload_run preview
 model abilities/ratking/ratking_standard_bearer_exploded_aura_ambient ratking_ult_banner preview
-model abilities/wraith/wraith_anim_arm_modelswap wraith_magician - 0=here
-model impact_fx/impact_car_glass large_truck_02_breakable - 0=here
+model abilities/wraith/wraith_anim_arm_modelswap wraith_magician - 0=chosen:here
+model impact_fx/impact_car_glass large_truck_02_breakable - 0=chosen:here
 model npc/tier1boss/tier1boss_melee_staff boss_tier_01_brazier_guardian anim
 model npc/tier1boss/tier1boss_melee_staff_backswing boss_tier_01_brazier_guardian anim
 model npc/tier1boss/tier1boss_melee_stomp boss_tier_01_brazier_guardian anim
 model npc/tier1boss/tier1boss_melee_stomp_hit boss_tier_01_brazier_guardian anim
-model weapon_fx/forge/forge_reload_sparks engineer - 0=here 1=here
+model weapon_fx/forge/forge_reload_sparks engineer - 0=chosen:me@charge_handle 1=chosen:me@charge_handle
 model abilities/familiar/familiar_sprite_ambient familiar_helper_npc preview
 model npc/npc_super_trooper_ambient super_medic_model preview
 model npc/tier2boss/tier2_boss_head_ambient boss_tier_02_sun_walker preview
@@ -865,7 +865,7 @@ none weapon_fx/warden warden_tracer_smoke warden_tracer_track_trail
 none weapon_fx/wraith wraith_tracer_player_trail wraith_tracer_track_core wraith_weapon_beam wraith_weapon_beam_core wraith_weapon_beam_end_glow wraith_weapon_beam_end_light wraith_weapon_beam_end_sparks
 none weapon_fx/yamato yamato_weapon_arc yamato_weapon_arc_beam yamato_weapon_arc_trail
 code event/christmas/xmas_2026_present_claim hideout_present - 0=maybe:here 1=maybe:128,0,0 ...
-model hideout/reward_winter2026_medium_purple winter_reward - 0=maybe:here ...
+model hideout/reward_winter2026_medium_purple hideout_winter2026_reward_medium - 0=here
 child event/christmas/upgrades/christmas_broker_item_sleigh_reindeer_endcap event/christmas/upgrades/christmas_broker_item_sleigh_reindeer
 child event/christmas/upgrades/christmas_broker_item_sleigh_reindeer_endcap_fizzle event/christmas/upgrades/christmas_broker_item_sleigh_reindeer_endcap
 child event/christmas/upgrades/turtle_dove_impact event/christmas/upgrades/turtle_dove_projectile
