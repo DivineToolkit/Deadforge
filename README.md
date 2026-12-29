@@ -18,7 +18,7 @@
 
 ## Download and install
 
-1. Go to [Releases](https://github.com/DivineToolkit/Deadforge/releases/latest) and download **Deadforge Setup.exe**.
+1. Go to [Releases](https://github.com/DivineToolkit/Deadforge/releases/latest) and download **Deadforge.Setup.exe**.
 2. Run it. It installs for your Windows user and adds Start menu and desktop shortcuts.
 3. Windows may show **"Windows protected your PC"** because the installer isn't code-signed. Click **More info**, then **Run anyway**.
 
@@ -56,6 +56,13 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 - **Palette:** pick several colors, and each color of the effect takes one by how hot or cold it is, so multi-color recolors stay clean.
 - **Hide in game:** make an effect invisible without deleting the file.
 
+### Effects
+- Watch any game effect play by the game's own rules, and see which systems, emitters, operators and renderers it is made of.
+- **Inspect it part by part:** leave parts out, move control points, and pick the **cast** or **seed** that sets the random values.
+- **Edit this effect:** change its settings (lightning bolts and a particle's place in its rope included), add or copy parts and emitters, keep pieces for later, put the effect in an ability, and undo step by step.
+- **Grades** say how close the preview is: Exact, Close to the game, Differs from the game, Only a sound, Not started by the game or Does not open here. Where it differs, the page says what and what you can do.
+- An effect marked **Nothing in the game's files names it** may never show up in a match.
+
 ### Animations
 - See which animation plays when, and swap clips between them.
 
@@ -66,6 +73,10 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 ### Icons and HUD
 - Change hero portraits, cards, minimap icons, HUD and item images. Your image is resized to fit automatically.
 
+### Hero select
+- Change a hero's title, name and art on the select screen.
+- Draw a title from a font on your computer, or use your own SVG.
+
 ### Extractor
 - Get game models out as **`.glb`** (mesh, skeleton and textures, opens in Blender) or as the raw game files.
 - Browse by **Heroes** (with portraits), Abilities, Weapons, NPCs, Items, Props or World.
@@ -74,18 +85,22 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 
 ### Mod Library
 - Every mod in your `addons` folder, with your own names, thumbnails, authors and licenses.
-- Turn mods on and off with one switch.
+- Turn mods on and off with one switch. A mod that is off waits in `addons/_disabled`.
+- **Put it together** gathers a mod whose files lie in both places.
 - **Export** any mod as a `.zip` that works with **Deadlock Mod Manager** (Add Local Mod).
 
 ### Saving, testing and sharing
 - Every change is held until you press **Save**. **Ctrl+Z** undoes and **Ctrl+Y** redoes edits.
+- Deadforge asks before unsaved changes are lost, and offers your saved ones when you open the mod again. Saved changes that make way for others are set aside, and you can bring them back under **Backups**.
 - **Extract to VPK** from any page: save your changes as a mod file wherever you like.
 - **Test in game:** packs your mod into the game's `addons` folder and starts Deadlock.
 - **Export for Mod Manager:** a `.zip` with your mod's VPK inside, ready for Deadlock Mod Manager, GameBanana or a friend.
+- Packing, exporting, extracting and recoloring run in the background. You see their progress and can cancel them.
 
 ### Instant loading
 - On the first start, Deadforge offers to prepare the whole game once (about 2.2 GB, or 210 MB for pictures only). After that, pictures and 3D models of game files open right away.
-- It runs in the background, can be paused or deleted in **Settings**, and only redoes what a game update changed.
+- It runs in the background and only redoes what a game update changed.
+- In **Settings** you can pause it, turn it off and keep what is made, move it to another folder, or delete it.
 
 ### Look and feel
 - Several themes, compact or comfortable spacing, and smooth animations.
@@ -94,7 +109,11 @@ Windows 10 or 11, 64-bit. You need Deadlock installed through Steam for the game
 
 ## Safety
 
-- Deadforge only writes into the game's `addons` folder when you press **Test in game**. Everything else stays inside Deadforge until you save or export.
+- Deadforge changes the game's `addons` folder only when you ask it to:
+  - **Test in game** and **Pack into addons** write your mod there, and keep backups there of files they replace. **Put back** and deleting those backups work on the same folder.
+  - The switches in **Mod Library** move a mod to `addons/_disabled` and back.
+  - **Put it together** moves the files of one mod to the same place.
+- Your edits stay in Deadforge until you pack, extract or export them. **Extract to VPK** and the exports write where you choose.
 - The app loads nothing from the internet. Its only outside links, which open in your browser, are Ko-fi and the two sites in the "Looking for mods?" menu.
 - Animation edits keep the game's camera positions as they are, so nothing gives an unfair advantage.
 
@@ -108,7 +127,7 @@ Deadforge is free. If it saved you time, you can help pay for my guitar:
 
 ## Build from source
 
-Prerequisites: Rust 1.100.1 (rustup installs it from rust-toolchain.toml), Node 20+, pnpm, WebView2, and the Visual Studio C++ Build Tools.
+Prerequisites: Rust 1.100.1 (rustup installs it from rust-toolchain.toml), Node 22.13+, pnpm 11, WebView2, and the Visual Studio C++ Build Tools.
 
 The file-format crates (VPK, resources, KeyValues3, game discovery) come from the toolkit repository. Clone it next to this one so that `../DTK/deadlock-toolkit` resolves:
 
