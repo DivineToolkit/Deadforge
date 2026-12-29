@@ -137,9 +137,9 @@ impl VoiceIndex {
         files.sort_unstable();
         if files.is_empty() {
             let why = if layers.has_base() {
-                "no voice files (soundevents/vo/*.vsndevts_c) in this VPK or the game VPK"
+                "Neither your mod nor the linked game has voicelines. Link the game's pak01_dir.vpk in the VPK Browser."
             } else {
-                "no voice files (soundevents/vo/*.vsndevts_c) in this VPK - pick the game's pak01_dir.vpk as the game VPK"
+                "No game is linked, so there are no voicelines to show. Link the game VPK in the VPK Browser."
             };
             return Err(VoiceError(why.into()).into());
         }

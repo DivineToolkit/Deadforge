@@ -819,7 +819,10 @@ mod tests {
             assert_eq!(error(h.call(cmd, args)), why, "{cmd}");
         }
         open(&h, &f, &f.a_mod("one_dir.vpk"));
-        assert!(error(h.call("voice_open", json!({}))).starts_with("no voice files (soundevents/vo/*.vsndevts_c)"));
+        assert_eq!(
+            error(h.call("voice_open", json!({}))),
+            "Neither your mod nor the linked game has voicelines. Link the game's pak01_dir.vpk in the VPK Browser."
+        );
     }
 
     #[test]
