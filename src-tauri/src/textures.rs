@@ -21,6 +21,7 @@ impl From<TextureError> for AppError {
         match e {
             TextureError::Preview(e) => e.into(),
             TextureError::Unread(e) => e.into(),
+            TextureError::Texture { why, .. } if crate::error::not_held(&why).is_some() => why.into(),
             e => AppError::refused(e.to_string()),
         }
     }
@@ -28,7 +29,10 @@ impl From<TextureError> for AppError {
 
 /// The creator's image file at `path`.
 fn image_file(path: &str) -> Result<Blob, AppError> {
-    std::fs::read(path).map(Blob::from).map_err(|e| AppError::user(format!("{path}: {e}")))
+    std::fs::read(path).map(Blob::from).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => AppError::user(format!("{path}: this picture is not there any more. Pick it again from where it is now.")),
+        _ => AppError::user(format!("{path}: {e}")),
+    })
 }
 
 /// Shows the textures as they are now, here and in the viewer.
@@ -450,12 +454,12 @@ mod tests {
         assert_eq!(h.call("texture_cards", json!({ "path": SKIN })).ok(), &none);
 
         let h = opened(&f);
-        let unread = |path: &str| crate::view(&h.state()).unwrap().current(path).unwrap_err().to_string();
+        let unread = |path: &str| crate::error::vpk_words(&crate::view(&h.state()).unwrap().current(path).unwrap_err());
         let (no_texture, no_material) = ("m/none.vtex_c", "m/none.vmat_c");
         for cmd in ["texture_alpha", "texture_image"] {
-            assert!(give(&h, cmd, SKIN, "gone.png").starts_with("gone.png: "), "{cmd}");
+            assert_eq!(give(&h, cmd, SKIN, "gone.png"), "gone.png: this picture is not there any more. Pick it again from where it is now.", "{cmd}");
             assert!(give(&h, cmd, SKIN, &junk).starts_with("Could not read this picture: "), "{cmd}");
-            assert_eq!(give(&h, cmd, no_texture, &whole), format!("{no_texture}: {}", unread(no_texture)), "{cmd}");
+            assert_eq!(give(&h, cmd, no_texture, &whole), unread(no_texture), "{cmd}");
             assert_eq!(give(&h, cmd, no_material, &whole), unread(no_material), "{cmd}");
         }
         assert_eq!(error(h.call("texture_cards", json!({ "path": no_material }))), unread(no_material));

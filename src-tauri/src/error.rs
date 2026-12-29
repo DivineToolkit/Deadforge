@@ -208,8 +208,24 @@ impl From<dl_effect_edit::Refusal> for AppError {
 
 impl From<s2_vpk::VpkError> for AppError {
     fn from(e: s2_vpk::VpkError) -> AppError {
-        AppError::refused(e.to_string()).because(format_args!("{e:?}"))
+        AppError::refused(vpk_words(&e)).because(format_args!("{e:?}"))
     }
+}
+
+/// Said after a file that neither the mod nor the game holds.
+pub const NOT_HELD: &str = "is not in the mod or in the game's files. Open the mod that has it, or pick another file.";
+
+/// The file the open archives do not hold, when that is what `e` says.
+pub fn not_held(e: &s2_vpk::VpkError) -> Option<String> {
+    match e {
+        s2_vpk::VpkError::Io(io) if io.kind() == std::io::ErrorKind::NotFound => io.to_string().strip_prefix("not in archive: ").map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// `e` as a creator is told it.
+pub fn vpk_words(e: &s2_vpk::VpkError) -> String {
+    not_held(e).map_or_else(|| e.to_string(), |path| format!("{path} {NOT_HELD}"))
 }
 
 #[cfg(test)]

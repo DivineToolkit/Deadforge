@@ -345,7 +345,9 @@ pub async fn image_save<R: Runtime>(app: AppHandle<R>, path: String, out: String
 pub async fn images_save<R: Runtime>(app: AppHandle<R>, paths: Vec<String>, dir: String) -> Result<usize, AppError> {
     run_blocking(move || {
         let v = view(&app.state::<AppState>())?;
-        picture::save_all(&paths, &dir, |path| v.current(path).map_err(|e| e.to_string())).map_err(|e| AppError::from(e.to_string()))
+        // The list names the file itself.
+        let said = |e: s2_vpk::VpkError| if crate::error::not_held(&e).is_some() { format!("it {}", crate::error::NOT_HELD) } else { e.to_string() };
+        picture::save_all(&paths, &dir, |path| v.current(path).map_err(said)).map_err(|e| AppError::from(e.to_string()))
     })
     .await
 }
@@ -708,10 +710,14 @@ pub(crate) mod tests {
         assert_eq!(h.call("images_save", json!({ "paths": [tex, none], "dir": out })).ok(), &json!(1));
         assert_eq!(names(&out), ["a.png", "one.png"]);
 
-        let said = format!("io error: not in archive: {none}");
+        let not_held = "is not in the mod or in the game's files. Open the mod that has it, or pick another file.";
+        let said = format!("{none} {not_held}");
         assert_eq!(error(h.call("image_png", json!({ "path": none, "original": false }))), said);
         assert_eq!(error(h.call("image_save", json!({ "path": none, "out": out.join("two.png") }))), said);
-        assert_eq!(error(h.call("images_save", json!({ "paths": [none], "dir": out }))), format!("{none}: {said}"));
+        assert_eq!(error(h.call("images_save", json!({ "paths": [none], "dir": out }))), format!("{none}: it {not_held}"));
+        assert_eq!(error(h.call("picture_url", json!({ "path": none, "max": 256, "opaque": false }))), said);
+        let clip = "sounds/vo/none.vsnd_c";
+        assert_eq!(error(h.call("voice_audio", json!({ "clip": clip }))), format!("{clip} {not_held}"));
         assert_eq!(error(h.call("model_thumb_glb", json!({ "path": none }))), said);
     }
 

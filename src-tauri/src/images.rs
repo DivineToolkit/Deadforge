@@ -75,7 +75,8 @@ impl Ask {
             Source::Below => v.below(Kind::Texture, path),
         }
         .map_err(|e| {
-            let text = if path == self.path { e.to_string() } else { format!("{path}: {e}") };
+            let words = crate::error::vpk_words(&e);
+            let text = if path == self.path || crate::error::not_held(&e).is_some() { words } else { format!("{path}: {words}") };
             AppError::refused(text).because(format_args!("{}: {e:?}", self.path))
         })
     }

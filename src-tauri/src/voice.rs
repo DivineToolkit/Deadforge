@@ -134,7 +134,9 @@ pub(crate) async fn voice_audio<R: Runtime>(app: AppHandle<R>, clip: String) -> 
 }
 
 fn mp3_of(state: &AppState, clip: &str) -> Result<Vec<u8>, String> {
-    let bytes = view(state)?.current(clip).map_err(|e| format!("{clip}: {e}"))?;
+    // What is not held is named by its own words.
+    let said = |e: s2_vpk::VpkError| if crate::error::not_held(&e).is_some() { crate::error::vpk_words(&e) } else { format!("{clip}: {e}") };
+    let bytes = view(state)?.current(clip).map_err(said)?;
     dl_voice::clip_mp3(&bytes).map_err(|e| format!("{clip}: {e}"))
 }
 
