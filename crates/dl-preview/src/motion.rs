@@ -391,8 +391,8 @@ pub(crate) mod tests {
             }
         }
         println!("{offsets} of {stored} stored clips are offsets");
-        // The game at build 27545739.
-        assert_eq!((stored, offsets), (15_066, 2_497));
+        // The game at build 27678042.
+        assert_eq!((stored, offsets), (15_075, 2_497));
         for name in ["loco_lean_n", "zipline_swing_additive", "flinch_melee_left_add", "invis_run_lean_center"] {
             assert_eq!(named.get(name), Some(&true), "{name}");
         }

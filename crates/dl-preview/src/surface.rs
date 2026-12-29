@@ -1910,7 +1910,7 @@ mod tests {
         assert!(of(&levels(0.5)).at("extras").is_null());
     }
 
-    /// Numbers of the game build of 2026-12.
+    /// Numbers of game build 27678042.
     #[test]
     #[ignore = "reads the installed game"]
     fn the_games_glows_follow_their_expressions() {
@@ -1936,7 +1936,7 @@ mod tests {
                 seen.insert(*name, scale);
             }
         }
-        assert_eq!((played, kept, seen.len()), (74, 271, want.len()));
+        assert_eq!((played, kept, seen.len()), (74, 277, want.len()));
     }
 
     #[test]

@@ -24,7 +24,7 @@ fn the_rules_are_those_of_the_shader() {
     assert!(info.features.iter().filter(|f| f.max > 1).all(|f| f.name == "F_JITTER_VERTICES"));
 }
 
-/// The counts are those of the engine's own function, run over the same files.
+/// The counts are those of the engine's own function over the files of build 27545739, plus the two outlines 27678042 added.
 #[test]
 #[ignore = "reads every material of the installed game"]
 fn as_many_materials_lose_a_feature_as_in_the_engine() {
@@ -41,6 +41,6 @@ fn as_many_materials_lose_a_feature_as_in_the_engine() {
     }
     println!("{materials} {lost:?}");
     let engine =
-        [("F_DETAIL", 1), ("F_OVERRIDE_NPR_OUTLINE", 8), ("F_PAINT_VERTEX_COLORS", 3), ("F_SELF_ILLUM", 75), ("F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING", 306)];
-    assert_eq!((materials, lost), (390, engine.into()));
+        [("F_DETAIL", 1), ("F_OVERRIDE_NPR_OUTLINE", 10), ("F_PAINT_VERTEX_COLORS", 3), ("F_SELF_ILLUM", 75), ("F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING", 306)];
+    assert_eq!((materials, lost), (392, engine.into()));
 }
